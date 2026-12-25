@@ -9,19 +9,23 @@ The request quotes everything the person wrote since the last job ended, oldest
 first, with the files sent along by name. Which of it is the task is not for the
 app to guess: a question asked in passing and a "yes" are quoted with the rest.
 When all of it is a go-ahead or too short to say what to do, what the last goal
-quoted stands before it. None when no message says what to do.
+quoted stands before it. When it says a job of its own and the last job ended with
+work left, the beginning of the last goal follows it: "Yes please, keep at it until
+it works" has the words of a job and means the last one. None when no message says
+what to do.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Sequence
+from pathlib import Path
 
 from .attachments import IMAGE_NOTE_OPENING
 from .autonomy.runner import CONTINUE_PREFIX
 from .branch_log import branch_events, jobs
 from .chat_history_rows import typed_text
-from .protocol import DaemonEvent, TodoLoop, UserTurn, WorkGoal
+from .protocol import DaemonEvent, LineCommentAnchor, TodoLoop, TurnComplete, UserTurn, WorkGoal
 from .provider import ChatMessage
 from .session_goal import goal_directive, parse_goal_command
 from .todo_notes import NOTE_PREFIX
@@ -49,6 +53,12 @@ _WROTE = re.compile(
 )
 #: Stands for the middle of a request that is longer.
 _CUT = " … "
+#: Shorter than this, the cut words of an older message say nothing.
+_LEAST_CHARS = 40
+#: Follows the words of a job when the one before it left work.
+_LEFT = "(The job before it ended with work left: {})"
+_LEFT_CHARS = 200
+_LEFT_BEFORE = re.compile(r"\s*\(The job before it ended with work left: .*\)\Z", re.DOTALL)
 
 #: A file or picture sent along: from here on the text is not the person's.
 _ATTACHED = re.compile(r"(?:^|\n\n)(?:--- attached file: |" + re.escape(IMAGE_NOTE_OPENING) + ")")
@@ -118,6 +128,7 @@ def app_goal(
     # Not among them: a turn tried again, or one whose message the log dropped.
     if not any(isinstance(event, UserTurn) and event.content == start for event in now):
         said = [*([] if _by_app(start) else [own_words(start)]), *said]
+    left = _left_by(earlier) if says_a_job(said) else ""
     for job in reversed(earlier):
         if says_a_job(said):
             break
@@ -126,7 +137,18 @@ def app_goal(
         said = [*_quoted_last(events, messages, said), *said]
     if not any(map(says_what_to_do, said)):
         return None
-    return WorkGoal(request=_fitted(_joined(said)), quality=APP_QUALITY, check=APP_CHECK)
+    request = _fitted(said, REQUEST_MAX_CHARS - len(left))
+    return WorkGoal(request=request + left, quality=APP_QUALITY, check=APP_CHECK)
+
+
+def _left_by(earlier: Sequence[Sequence[DaemonEvent]]) -> str:
+    """What stands after the words of a job when the one before it left work."""
+    last = earlier[-1][-1] if earlier else None
+    if not isinstance(last, TurnComplete) or all(need.kind == "changed" for need in last.needs):
+        return ""
+    goals = [e.goal for job in earlier for e in job if isinstance(e, TodoLoop) and e.goal]
+    asked = goals[-1].request if goals else _joined(words_of(earlier[-1]))
+    return " " + _LEFT.format(asked[:_LEFT_CHARS].rstrip()) if asked else ""
 
 
 def app_goal_is_over(goal: WorkGoal | None, events: Sequence[DaemonEvent]) -> bool:
@@ -148,10 +170,21 @@ def words_of(events: Iterable[DaemonEvent]) -> list[str]:
     """The person's messages in *events*, oldest first, also those sent while a turn
     ran. What the app sends as a user message is left out."""
     return [
-        own_words(event.typed or event.content, [file.name for file in event.attachments or []])
+        _comments(event.line_comments)
+        if event.line_comments
+        else own_words(
+            event.typed or event.content, [file.name for file in event.attachments or []]
+        )
         for event in events
         if isinstance(event, UserTurn) and not _by_app(event.content)
     ]
+
+
+def _comments(comments: Iterable[LineCommentAnchor]) -> str:
+    """What the person wrote about lines of the files, without the code it is about."""
+    return _joined(
+        f"{Path(c.path).name}, line {c.start_line}: {' '.join(c.body.split())}" for c in comments
+    )
 
 
 def _by_app(text: str) -> bool:
@@ -167,10 +200,11 @@ def _quoted_last(
     goals = [e for e in branch_events(events) if isinstance(e, TodoLoop) and e.goal is not None]
     if goals and goals[-1].by_app and goals[-1].goal is not None:
         request = goals[-1].goal.request
+        own = _LEFT_BEFORE.sub("", request)
         for end in range(len(said), 0, -1):
             again = _joined(said[:end])
-            if again and f" {request}".endswith(f" {again}"):
-                return [request.removesuffix(again).rstrip()]
+            if again and f" {own}".endswith(f" {again}"):
+                return [own.removesuffix(again).rstrip()]
         return [request]
     before: list[str] = []
     for message in reversed(messages):
@@ -220,9 +254,26 @@ def _joined(texts: Iterable[str]) -> str:
     return line
 
 
-def _fitted(line: str) -> str:
-    """*line* as the goal holds it: too long, it keeps its beginning and its end."""
-    if len(line) <= REQUEST_MAX_CHARS:
+def _fitted(texts: Sequence[str], room: int) -> str:
+    """*texts* as the goal holds them: too long, the older ones are cut first.
+
+    The newest that says what to do is kept whole as far as it fits, with what
+    came after it.
+    """
+    line = _joined(texts)
+    if len(line) <= room:
         return line
-    half = (REQUEST_MAX_CHARS - len(_CUT)) // 2
+    newest = max((at for at, text in enumerate(texts) if says_what_to_do(text)), default=0)
+    whole = _joined(texts[newest:])
+    left = room - len(whole) - len(". ")
+    if left < _LEAST_CHARS:
+        return _cut(whole, room)
+    return _joined([_cut(_joined(texts[:newest]), left), whole])
+
+
+def _cut(line: str, room: int) -> str:
+    """*line* with its beginning and its end when it is too long."""
+    if len(line) <= room:
+        return line
+    half = (room - len(_CUT)) // 2
     return f"{line[:half].rstrip()}{_CUT}{line[-half:].lstrip()}"

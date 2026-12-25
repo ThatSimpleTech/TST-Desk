@@ -14,23 +14,40 @@ and one that has none, or a bad one, is left until it passes itself:
 
 A hidden or stopped run counts only when its command is plainly a check
 (:mod:`tstd.plain_checks`): a page fetched through ``head`` leaves nothing open.
+
+A check that an earlier job left is kept apart (:attr:`JobChecks.before`) until
+this job touches it: it runs the check, changes a file of that job, or works on
+one of its steps. From then on it is one of this job's (:mod:`tstd.last_ending`).
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .check_commands import CheckLine, CheckName, read_line
+from .protocol import ToolCall
 from .shell_edits import changes_files, shell_edits
-from .work_checks import WorkChecks, is_check, shown_command
+from .work_checks import (
+    HELPERS_WORK,
+    WorkChecks,
+    changed_files,
+    is_check,
+    shown_command,
+    shown_file,
+    took_effect,
+)
 
 if TYPE_CHECKING:
+    from .protocol import DaemonEvent, TaskListItem
     from .session import Session
+    from .tools.results import ToolResult
 
 HIDDEN = "gave no result: its exit code was hidden"
+#: Tools whose work other agents do.
+HELPERS = frozenset({"delegate", "workflow"})
 
 
 @dataclass
@@ -54,6 +71,16 @@ class LeftCheck:
     carried: bool = False
     #: The parts that plainly test, build, lint or type-check.
     plain: frozenset[CheckName] = frozenset()
+    #: Those with a hidden exit code that only a script's file name calls a check:
+    #: a plain check that passes after them settles them.
+    by_name: frozenset[CheckName] = frozenset()
+    #: What the job that left it changed, and its list at the end: each step's status.
+    files: frozenset[str] = frozenset()
+    steps: Mapping[str, str] = field(default_factory=dict)
+    #: It can no longer be run, so only a run of it makes it count.
+    gone: bool = False
+    #: The last ending named it as from before: once is enough.
+    told: bool = False
 
     @property
     def plainly(self) -> bool:
@@ -66,11 +93,22 @@ class JobChecks(WorkChecks):
 
     def __init__(self, session: Session) -> None:
         super().__init__(session)
+        self._session = session
+        self._began = self._logged()
+        #: Where the log stood when a check last passed.
+        self._passed_at = self._began
         self._root = Path(session.workspace_path) if session.workspace_path else None
         #: Every check that has not passed since it failed or gave no result.
         self.left: list[LeftCheck] = []
+        #: Those an earlier job left, which say nothing of this one so far.
+        self.before: list[LeftCheck] = []
         # The checks that passed since the last edit.
         self._passed: frozenset[CheckName] = frozenset()
+
+    def _logged(self) -> int:
+        """Where the log stands."""
+        events = self._session.event_log.all_events
+        return events[-1].seq if events else 0
 
     @property
     def failing(self) -> list[LeftCheck]:
@@ -83,15 +121,48 @@ class JobChecks(WorkChecks):
         return [check for check in self.left if not check.failed or check.unsettled]
 
     @property
-    def carries(self) -> bool:
-        """Whether a check the last ending named has not run since."""
-        return any(check.carried for check in self.left)
+    def from_before(self) -> list[LeftCheck]:
+        """What the ending names beside this job's own checks."""
+        return [check for check in self.before if not check.told]
 
-    def drop_carried(self) -> None:
-        """Leave the last job's checks out: this is another job."""
-        self.left = [check for check in self.left if not check.carried]
-        if not self.left and self._passed:
-            self.last, self.unchecked = "passed", False
+    def count(self, check: LeftCheck, names: frozenset[CheckName] | None = None) -> None:
+        """Take *check*, or the part of it in *names*, as one of this job's."""
+        part = check.left if names is None else check.left & names
+        if part:
+            self.left.append(replace(check, left=part, carried=True))
+        check.left -= part
+        self.before = [check for check in self.before if check.left]
+
+    def works_on(self, items: Iterable[TaskListItem]) -> None:
+        """The list was written: a step of the job that left a check is this job's too."""
+        items = list(items)
+        for check in list(self.before):
+            known = [item for item in items if item.content in check.steps]
+            taken = any(
+                item.status == "in_progress" or item.status != check.steps[item.content]
+                for item in known
+            )
+            if taken and not check.gone:
+                self.count(check)
+
+    def track(
+        self, ran: Sequence[tuple[str, Mapping[str, Any], ToolResult]], root: Path | None
+    ) -> bool:
+        checked = False
+        for call in ran:
+            if self.before and took_effect(call[2]):
+                self._changed(call[0], call[1])
+            checked = super().track([call], root) or checked
+        return checked
+
+    def _changed(self, name: str, arguments: Mapping[str, Any]) -> None:
+        files = changed_files(name, arguments, self._root)
+        if name in HELPERS:
+            logged = self._session.event_log.all_events
+            files |= helpers_files((e for e in logged if e.seq > self._began), self._root)
+        for check in list(self.before):
+            if files & check.files and not check.gone:
+                self.count(check)
 
     def line_of(self, name: str, arguments: Mapping[str, Any]) -> CheckLine | None:
         """The check a command runs, or the background one whose output a call reads."""
@@ -114,8 +185,15 @@ class JobChecks(WorkChecks):
         # A note about a failure, read again, says nothing about what failed.
         return not self.left and super()._rereads(name, arguments, root)
 
-    def _edit(self, doc: Path | None) -> None:
-        super()._edit(doc)
+    def _written(self, name: str, arguments: Mapping[str, Any], root: Path | None) -> list[str]:
+        if name not in HELPERS:
+            return super()._written(name, arguments, root)
+        logged = self._session.event_log.all_events
+        files = helpers_files((e for e in logged if e.seq > self._passed_at), root)
+        return sorted(shown_file(f, root) for f in files) or [HELPERS_WORK]
+
+    def _edit(self, doc: Path | None, files: Sequence[str]) -> None:
+        super()._edit(doc, files)
         self._files_changed()
 
     def _other(self, name: str, arguments: Mapping[str, Any]) -> None:
@@ -125,11 +203,13 @@ class JobChecks(WorkChecks):
     def _files_changed(self, untouched: frozenset[CheckName] = frozenset()) -> None:
         """What ran before says nothing any more, *untouched* aside."""
         self._passed &= untouched
-        for check in self.left:
+        for check in (*self.left, *self.before):
             check.edited = check.edited or not check.left <= untouched
 
     def _checked(self, code: int | None, command: str) -> None:
         line = read_line(command, self._root) or CheckLine({0: (command,)})
+        for check in list(self.before):
+            self.count(check, line.names)
         edits = shell_edits(command, self._root)
         if edits.changes_first:
             self._files_changed()
@@ -138,14 +218,21 @@ class JobChecks(WorkChecks):
             super()._checked(code, command)
         elif found.passed:
             super()._checked(0, command)
+            self._passed_at = self._logged()
         elif found.unended or code is None:
             super()._checked(None, command)
         elif found.hidden & self._passed:
             self.ended += 1  # it passed before, with nothing edited since: that stands
         shown = shown_command(command)
         self._pass(found.passed)
-        hidden = found.hidden - self._passed
-        self._no_result(hidden, LeftCheck(shown, HIDDEN, hidden, hidden & line.plain, failed=False))
+        sure = found.passed & (line.plain - line.by_name)
+        if sure:
+            self._settle_by_name()
+        last = max((k for k, name in line.checks.items() if name in sure), default=-1)
+        settled = {name for k, name in line.checks.items() if k < last} & line.by_name
+        hidden = found.hidden - self._passed - settled
+        left = LeftCheck(shown, HIDDEN, hidden, hidden & line.plain, failed=False)
+        self._no_result(hidden, replace(left, by_name=line.by_name))
         ended = found.unended
         self._no_result(ended, LeftCheck(shown, found.why, ended, ended, failed=False))
         if found.failed:
@@ -160,8 +247,15 @@ class JobChecks(WorkChecks):
             return
         self._passed |= names
         self._drop(names)
-        for check in self.left:
+        for check in (*self.left, *self.before):
             check.unsettled = True
+
+    def _settle_by_name(self) -> None:
+        """A plain check passed: what only a file name calls a check needs no more."""
+        for check in (*self.left, *self.before):
+            check.left -= check.by_name
+        self.left = [check for check in self.left if check.left]
+        self.before = [check for check in self.before if check.left]
 
     def _no_result(self, names: frozenset[CheckName], left: LeftCheck) -> None:
         """What was known of a check that failed stays known, until an edit."""
@@ -192,3 +286,9 @@ class JobChecks(WorkChecks):
         elif self.left:
             self.last, self.last_command = None, self.left[-1].command
         self.unchecked = self.edited and self.last != "passed"
+
+
+def helpers_files(events: Iterable[DaemonEvent], root: Path | None) -> frozenset[str]:
+    """The files that helpers changed in *events*."""
+    calls = [e for e in events if isinstance(e, ToolCall) and e.worker_id is not None]
+    return frozenset().union(*(changed_files(e.name, e.arguments, root) for e in calls))

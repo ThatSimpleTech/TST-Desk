@@ -92,6 +92,9 @@ PUNCH_REVIEW = (
     "done."
 )
 
+#: Ends a review's note when files changed after the last check that passed.
+CHANGED_SINCE_PASS = "Files changed after the last check passed: {files}"
+
 RUN_CHECKS = (
     f"{NOTE_PREFIX} This review round ran no checks. Run each item's check now on the work as it "
     "is, rather than recalling earlier results. Then add an item for any problem, or give your "
@@ -120,16 +123,32 @@ PUNCH_CHECKS_UNENDED = (
 )
 CHECK_STILL_RUNS = "is still running in the background"
 CHECK_NOT_RUN = "was refused, failed to start or did not run to its end"
-CHECK_SAYS_NOTHING = (
-    "ended with another command's exit code (a pipe, or a command after it), so nothing says "
-    "whether it passed"
-)
+CHECK_SAYS_NOTHING = "ended with an exit code that does not say whether it passed"
 
 
 def checks_left_text(left: Iterable[LeftCheck]) -> str:
     """The note that names every check in *left*, with how it fell short."""
     lines = "\n".join(f"- `{check.command}`: {check.reason}" for check in left)
     return PUNCH_CHECKS_LEFT.format(left=lines)
+
+
+#: The first request of a turn: what the last ending named (TD-5521).
+_LEFT_BEFORE = "[Checks that had not passed when the last job ended]"
+_LEFT_COUNT = "If you work on, these count until they pass on the work as it is then:"
+_LEFT_ONLY_NAMED = (
+    "From before. These say nothing about this job, unless it changes the same files, works on "
+    "the same steps or runs them:"
+)
+
+
+def left_before_text(count: Iterable[LeftCheck], before: Iterable[LeftCheck]) -> str | None:
+    """Which checks of the last ending count in this job, and which are only named."""
+    parts = [
+        "\n".join([head, *(f"- `{check.command}`: {check.reason}" for check in checks)])
+        for head, checks in ((_LEFT_COUNT, list(count)), (_LEFT_ONLY_NAMED, list(before)))
+        if checks
+    ]
+    return "\n".join([_LEFT_BEFORE, *parts]) if parts else None
 
 
 REMIND_NO_LIST = (

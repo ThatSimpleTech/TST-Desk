@@ -244,7 +244,7 @@ async def test_several_changes_in_one_reply_are_one_refusal(tmp_path: Path) -> N
             assert steps.refusal(name, arguments, goal_in_batch=False) == told
         steps.before_batch()
         assert steps.offered(tools) == offered
-    assert steps.goalless_calls == 10
+    assert steps.sent_back.calls == 10
 
 
 async def test_a_goal_written_in_the_same_batch_lets_the_change_run(tmp_path: Path) -> None:

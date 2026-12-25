@@ -1,0 +1,95 @@
+"""Whether a check can still be run (TD-5521)."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+from tstd.check_commands import NOT_FOUND
+from tstd.checks_gone import checks_gone
+
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX command lines")
+
+FAILED = "exited with code 1"
+
+
+@pytest.fixture
+def root(tmp_path: Path) -> Path:
+    """A project with a test script and a check in ``tools``."""
+    package = {"scripts": {"test": "jest", "build": "vite build"}}
+    (tmp_path / "package.json").write_text(json.dumps(package), encoding="utf-8")
+    (tmp_path / "tools").mkdir()
+    (tmp_path / "tools" / "check_page.py").write_text("", encoding="utf-8")
+    (tmp_path / "web").mkdir()
+    (tmp_path / "web" / "package.json").write_text('{"name": "web"}', encoding="utf-8")
+    return tmp_path
+
+
+@pytest.mark.parametrize(
+    ("command", "output"),
+    [
+        ("npm run typecheck", 'npm error Missing script: "typecheck"'),
+        # The project says it, whatever its last run printed.
+        ("npm run lint", ""),
+        ("yarn test:e2e", ""),
+        ("cd web && npm test", ""),
+        ("cd shop && npm test", ""),
+        ("python tests/check_total.py", ""),
+        ("./run_tests.sh", ""),
+        ("python -m pytest", "/usr/bin/python: No module named pytest"),
+        ("make check", "make: *** No rule to make target 'check'.  Stop."),
+        ("uv run python -m mypy src", "/work/.venv/bin/python3: No module named mypy"),
+        ("no-such-linter-here src", "sh: 1: no-such-linter-here: not found"),
+    ],
+)
+def test_a_check_that_can_no_longer_be_run(command: str, output: str, root: Path) -> None:
+    assert len(checks_gone(command, FAILED, output, root)) == 1
+
+
+def test_a_program_that_was_not_found(root: Path) -> None:
+    """Unless the computer has it by now."""
+    assert checks_gone("no-such-linter-here src", NOT_FOUND, "", root)
+    assert not checks_gone("make lint", NOT_FOUND, "", root)
+
+
+@pytest.mark.parametrize(
+    ("command", "output"),
+    [
+        ("npm test", "1 failing"),
+        ("npm run build", "error TS2322"),
+        # Another folder's scripts, which are not looked up.
+        ("npm test --prefix ../api", ""),
+        ("npm --workspace api run lint", ""),
+        # yarn starts the program of that name, npm audit is npm's own.
+        ("yarn jest", ""),
+        ("npm audit", "3 vulnerabilities"),
+        ("python tools/check_page.py", "Traceback"),
+        ("python $TOOLS/check_all.py", ""),
+        # The project's own code lacks a module, not the check.
+        ("python -m pytest", "E   ModuleNotFoundError: No module named 'requests'"),
+        ("make check", "1 test failed"),
+        ("pytest", "sh: 1: jq: not found"),
+    ],
+)
+def test_a_check_that_can_run_and_fails(command: str, output: str, root: Path) -> None:
+    assert checks_gone(command, FAILED, output, root) == frozenset()
+
+
+def test_only_the_part_that_is_gone(root: Path) -> None:
+    gone = checks_gone("npm run lint; npm test", FAILED, "1 failing", root)
+    assert len(gone) == 1
+    assert "lint" in str(gone)
+
+
+def test_a_script_that_is_there_again(root: Path) -> None:
+    assert checks_gone("npm run lint", FAILED, "", root)
+    (root / "package.json").write_text('{"scripts": {"lint": "eslint"}}', encoding="utf-8")
+    assert not checks_gone("npm run lint", FAILED, 'Missing script: "lint"', root)
+
+
+def test_nothing_is_said_without_a_folder_or_a_check(root: Path) -> None:
+    assert not checks_gone("npm run lint", FAILED, "", None)
+    assert not checks_gone("ls -la", FAILED, "", root)

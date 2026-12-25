@@ -127,6 +127,29 @@ describe("noticeFor", () => {
 		});
 	});
 
+	it("names what an earlier job left, after this one's own ending (TD-5521)", () => {
+		const before = [{ kind: "unsettled", text: "npm test", reason: "exited with code 1" }];
+		const needs = [{ kind: "unsettled", text: "npm run lint", reason: null }];
+		const body = (more: object) => noticeFor({ ...turn(), ...more } as unknown as DaemonEventUnion)?.body;
+		const old = "From before: npm test has not passed (exited with code 1)";
+		expect(body({ outcome: "checked", needs: [], before })).toBe(old);
+		expect(body({ outcome: "unchecked", needs, before })).toBe(`Has not passed: npm run lint. ${old}`);
+	});
+
+	it("names the files that changed after the last check that passed (TD-5521)", () => {
+		const needs = [{ kind: "changed", text: "CHANGELOG.md" }];
+		const event = { ...turn(), outcome: "unchecked", needs } as unknown as DaemonEventUnion;
+		expect(noticeFor(event)).toMatchObject({
+			title: "Done, not checked",
+			body: "Files changed after the last check passed: CHANGELOG.md",
+		});
+	});
+
+	it("does not change for a turn that was no job and left a command unrun (TD-5524)", () => {
+		const notice = noticeFor({ ...turn(), not_run: "Not run: npm run deploy" } as unknown as DaemonEventUnion);
+		expect(notice).toMatchObject({ title: "Turn complete", body: "The agent finished a turn" });
+	});
+
 	it("says why a turn failed in the window's words, not the raw code (TD-5233)", () => {
 		expect(noticeFor(turn(true, "output_cap_thinking"))?.body).toBe("Model ran out of room to answer");
 		expect(noticeFor(turn(true, "empty_completion"))?.body).toBe("No answer");

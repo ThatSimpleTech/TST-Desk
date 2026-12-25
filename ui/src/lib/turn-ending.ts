@@ -15,7 +15,7 @@ const TITLES: Record<TurnOutcome, string> = {
 
 export function endingFromEvent(event: TurnComplete): TurnEnding | null {
   if (event.outcome == null) return null;
-  return { outcome: event.outcome, needs: event.needs ?? [] };
+  return { outcome: event.outcome, needs: event.needs ?? [], before: event.before ?? [] };
 }
 
 export function endingTitle(ending: Pick<TurnEnding, "outcome">): string {
@@ -29,6 +29,7 @@ const NEEDS: Record<TurnNeed["kind"], string> = {
   open: "Not done",
   check: "Check still fails",
   unsettled: "Has not passed",
+  changed: "Files changed after the last check passed",
 };
 
 export function needLabel(need: TurnNeed): string {
@@ -42,9 +43,19 @@ export function failedFirst(needs: readonly TurnNeed[]): TurnNeed[] {
   return [...needs.filter(failed), ...needs.filter((need) => !failed(need))];
 }
 
-/** One need on one line, for a notice. A check's report can run over many
- *  lines; the last says how it ended. */
+/** One need on one line, for a notice. */
 export function needLine(need: TurnNeed): string {
+  return `${needLabel(need)}: ${need.text}${inBrackets(need)}`;
+}
+
+/** What an earlier job left, for a notice. */
+export function beforeLine(before: readonly TurnNeed[]): string {
+  const left = failedFirst(before).map((need) => `${need.text} has not passed${inBrackets(need)}`);
+  return left.length === 0 ? "" : `From before: ${left.join("; ")}`;
+}
+
+/** A check's report can run over many lines; the last says how it ended. */
+function inBrackets(need: TurnNeed): string {
   const reason = (need.reason ?? "").trim().split("\n").pop() ?? "";
-  return `${needLabel(need)}: ${need.text}${reason === "" ? "" : ` (${reason})`}`;
+  return reason === "" ? "" : ` (${reason})`;
 }

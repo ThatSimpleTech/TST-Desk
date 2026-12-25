@@ -803,15 +803,15 @@ def turn_summary(session: Session) -> str:
 def job_ending(session: Session) -> tuple[TurnOutcome | None, str | None]:
     """How the job of the turn just finished ended, and what it left (TD-5521).
 
-    What it left is one line, and None unless the job ended as "Needs you" or
-    a check that failed never passed again. Nobody watched it, so its receipt
-    has to open with that line. The outcome is None too when the turn failed
-    or was no job.
+    What it left is one line, and None unless the job ended as "Needs you", or a
+    check that failed never passed again, its own or an earlier job's. Nobody
+    watched it, so its receipt has to open with that line. The outcome is None
+    too when the turn failed or was no job.
     """
     event = _finished_turn(session)
     if event is None:
         return None, None
-    return event.outcome, ending_of(event) if event.needs else None
+    return event.outcome, ending_of(event) if event.needs or event.before else None
 
 
 def _left_open(session: Session) -> bool:

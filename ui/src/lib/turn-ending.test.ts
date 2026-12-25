@@ -26,9 +26,13 @@ function ev(event: Record<string, unknown>): DaemonEventUnion {
   return { session_id: "s1", seq, ...event } as DaemonEventUnion;
 }
 
-function ended(outcome: TurnOutcome | null | undefined, needs: TurnNeed[] = []): DaemonEventUnion {
+function ended(
+  outcome: TurnOutcome | null | undefined,
+  needs: TurnNeed[] = [],
+  more: { before?: TurnNeed[]; not_run?: string } = {},
+): DaemonEventUnion {
   const turn = { tokens: 1, cost: 0, tier: "brain", duration: 1, failed: false, error_code: null };
-  return ev({ type: "turn_complete", ...turn, ...(outcome === undefined ? {} : { outcome, needs }) });
+  return ev({ type: "turn_complete", ...turn, ...(outcome === undefined ? {} : { outcome, needs }), ...more });
 }
 
 function chat() {
@@ -79,6 +83,14 @@ describe("a job's ending in the chat", () => {
     );
   });
 
+  it("not checked: names the files that changed after the last pass", () => {
+    const row = show(ended("unchecked", [{ kind: "changed", text: "CHANGELOG.md" }]));
+    expect(row?.querySelector(".title")?.textContent).toBe("Done, not checked");
+    expect(row?.querySelector("li")?.textContent?.replace(/\s+/g, " ").trim()).toBe(
+      "Files changed after the last check passed: CHANGELOG.md",
+    );
+  });
+
   it("needs you: every item left is listed with its reason", () => {
     const row = show(ended("needs_you", NEEDS));
     expect(row?.querySelector(".title")?.textContent).toBe("Needs you");
@@ -91,6 +103,27 @@ describe("a job's ending in the chat", () => {
       "Check still fails: npm test exited with code 1",
       "No goal: The agent never wrote its goal 4 changes were sent back",
     ]);
+  });
+
+  it("names what an earlier job left, apart from its own ending", () => {
+    const before: TurnNeed[] = [{ kind: "unsettled", text: "npm test", reason: "exited with code 1" }];
+    const row = show(ended("checked", [], { before }));
+    expect(row?.querySelector(".title")?.textContent).toBe("Done and checked");
+    const items = [...(row?.querySelectorAll("li") ?? [])].map((li) => li.textContent?.replace(/\s+/g, " ").trim());
+    expect(items).toEqual(["From before, has not passed: npm test exited with code 1"]);
+  });
+
+  it("says what never ran, with no outcome of its own", () => {
+    const line = "Nothing was changed: 1 change was sent back because no goal was written";
+    expect(show(ended(null, [], { not_run: line }))).toBeNull();
+    expect(target.querySelector(".not-run")?.textContent).toBe(line);
+  });
+
+  it("says it below the outcome of a turn that has one", () => {
+    const { state, apply } = chat();
+    apply(ended("unchecked", [], { not_run: "Not run: npm run deploy" }));
+    const parts = state.messages[state.messages.length - 1].parts;
+    expect(parts?.map((part) => part.kind)).toEqual(["text", "ending", "not_run"]);
   });
 
   it.each([

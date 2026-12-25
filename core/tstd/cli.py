@@ -306,7 +306,9 @@ def _visible_event_line(event: dict[str, Any]) -> str | None:
             code = f"turn failed: {event.get('error_code') or 'turn_failed'}"
             return f"{code}: {detail}" if detail else code
         # TD-5521: how the job ended, and what it leaves for the person.
-        return ending_line(event.get("outcome"), event.get("needs") or []) or "turn complete"
+        needs, before = event.get("needs") or [], event.get("before") or []
+        not_run = event.get("not_run")
+        return ending_line(event.get("outcome"), needs, before, not_run) or "turn complete"
     return None
 
 

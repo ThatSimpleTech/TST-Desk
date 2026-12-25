@@ -135,7 +135,7 @@ async def test_a_summary_brings_its_goal_back(
         ChatMessage(role="user", content="ok"),
     ]
     session.work_goal = WorkGoal(**_own("A packing list"))
-    await follow_branch(session)
+    await follow_branch(session, session._emit_reset(0, "ok"))
     assert session.work_goal == (goal if carried else None)
 
 
@@ -147,7 +147,7 @@ async def test_a_message_that_quotes_the_apps_note_sets_no_goal(tmp_path: Path) 
         ChatMessage(role="assistant", content=f"The app wrote this: {note}"),
     ]
     session.work_goal = WorkGoal(**_own("A packing list"))
-    await follow_branch(session)
+    await follow_branch(session, session._emit_reset(0, "ok"))
     assert session.work_goal is None
 
 
@@ -344,15 +344,17 @@ ANSWER = "No, nothing answers on the mail port."
 
 
 async def test_an_answer_after_a_command_that_came_back_is_the_end(chat: Chat) -> None:
+    """Asked about the command once; the same answer again ends it."""
     after = [listed(("Try the port", "done"), goal=_own("Say if it is open")), LOOK, say(ANSWER)]
-    ended = await chat.send("Is the mail port open on this computer?", LOOK, say(ANSWER), *after)
-    assert len(chat.mock.calls) == 2
+    answers = [say(ANSWER)] * 2
+    ended = await chat.send("Is the mail port open on this computer?", LOOK, *answers, *after)
+    assert len(chat.mock.calls) == 3
     assert (ended.outcome, named(ended), chat.goal()) == (None, [], None)
 
 
 async def test_a_command_that_came_back_twice_may_still_be_answered(chat: Chat) -> None:
-    ended = await chat.send("Is the mail port open here?", LOOK, LOOK, say(ANSWER))
-    assert len(chat.mock.calls) == 3
+    ended = await chat.send("Is the mail port open here?", LOOK, LOOK, say(ANSWER), say(ANSWER))
+    assert len(chat.mock.calls) == 4
     assert (ended.outcome, chat.goal()) == (None, None)
 
 
@@ -360,6 +362,7 @@ QUESTIONS = [
     "Which colour do you want for the header, red or blue?",
     "I can do that. Which colour do you want: **red or blue?**",
     "¿De qué color lo quieres, rojo o azul? 🙂",
+    "Ready? Then I go on.",
 ]
 
 
@@ -379,7 +382,7 @@ async def test_a_question_to_the_request_for_the_goal_alone_is_the_end(chat: Cha
     assert (ended.outcome, chat.goal()) == (None, None)
 
 
-@pytest.mark.parametrize("words", ["I will write it now.", "Ready? Then I go on.", "It is done."])
+@pytest.mark.parametrize("words", ["I will write it now.", "It is done."])
 async def test_words_that_claim_to_go_on_are_asked_for_the_goal(chat: Chat, words: str) -> None:
     await chat.send(MENU, write(), say(words), say(words), write("page"), *[say("Done.")] * 4)
     assert chat.goals() == [(MENU, True)]

@@ -576,6 +576,10 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         const row = currentAssistant(ctx, eventMs(event));
         pushPart(row, { kind: "ending", ending }, clockOf(event));
       }
+      if (event.not_run) {
+        const row = currentAssistant(ctx, eventMs(event));
+        pushPart(row, { kind: "not_run", text: event.not_run }, clockOf(event));
+      }
       sealInFlightAssistant(state, clockOf(event));
       state.lastTurnOutcome = event.outcome ?? null;
       state.review = null;

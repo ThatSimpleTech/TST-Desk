@@ -3639,11 +3639,12 @@ class TurnNeed(BaseModel):
     failed and only another one passed after it, or gave no result (a pipe hid
     its exit code, or it was stopped). Once the review rounds are used up, a
     test, build, lint or type check that failed makes it ``needs_you`` by
-    itself. ``reason`` is the item's note, or how the
-    check fell short.
+    itself. ``changed`` names the files that changed after the last check that
+    passed, when nothing else says why the job is ``unchecked``. ``reason`` is
+    the item's note, or how the check fell short.
     """
 
-    kind: Literal["goal", "blocked", "open", "check", "unsettled"]
+    kind: Literal["goal", "blocked", "open", "check", "unsettled", "changed"]
     text: str = Field(max_length=200)
     reason: str | None = Field(default=None, max_length=500)
 
@@ -3682,13 +3683,18 @@ class TurnComplete(DaemonEvent):
 
     ``outcome`` says how a job ended (TD-5521), and ``needs`` what it leaves
     for the person: what ``needs_you`` waits for, or the failed checks that
-    make it ``unchecked``. ``outcome`` is ``None`` for a turn that
+    make it ``unchecked``. ``before`` are checks that an earlier job left and
+    that say nothing of this one: they are named once more, apart, and do not
+    change the outcome. ``outcome`` is ``None`` for a turn that
     was no job (a question answered), one that failed on an error or was
     stopped, plan mode, unattended steps, the grok engine and older daemons.
 
     ``not_loaded`` names the project files the turn started without, because
     the folder's trust card was unanswered or declined (TD-5529): "AGENTS.md
     and 2 more". ``None`` when it had them all.
+
+    ``not_run`` says what the turn left unrun because no goal was written
+    (TD-5524): "Not run: npm run deploy". ``None`` when nothing was left so.
 
     ``failure`` says more about a call to a model that failed (TD-5530).
     Before it existed the same sentence was logged as an
@@ -3705,7 +3711,9 @@ class TurnComplete(DaemonEvent):
     error_code: str | None = None
     outcome: TurnOutcome | None = None
     needs: list[TurnNeed] = Field(default_factory=list)
+    before: list[TurnNeed] = Field(default_factory=list)
     not_loaded: str | None = None
+    not_run: str | None = None
     failure: TurnFailure | None = None
 
 

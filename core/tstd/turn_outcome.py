@@ -32,6 +32,9 @@ _REASON_CHARS = 500
 # How many a one-line text names before it counts the rest; the chat lists all.
 _LINE_NEEDS = 5
 
+#: Heads what an earlier job left, after this one's own ending.
+FROM_BEFORE = ". From before: "
+
 _TITLES = {
     "checked": "Done and checked",
     "unchecked": "Done, not checked",
@@ -43,6 +46,7 @@ _NEED_WORDS = {
     "open": "not done",
     "check": "check still fails",
     "unsettled": "has not passed",
+    "changed": "files changed after the last check passed",
 }
 
 
@@ -52,6 +56,8 @@ class TurnEnding:
 
     outcome: TurnOutcome
     needs: list[TurnNeed] = field(default_factory=list)
+    #: What an earlier job left, which did not decide the outcome.
+    before: list[TurnNeed] = field(default_factory=list)
 
 
 def turn_ending(
@@ -75,16 +81,23 @@ def turn_ending(
     # and has not passed since, whatever else passed after it. A command that is
     # not plainly a check may have failed at what no longer matters.
     given_up = todo.at_limit and any(check.failed and check.plainly for check in open_checks)
+    before = [
+        need
+        for kind in ("check", "unsettled")
+        for need in _left(kind, (c for c in work.from_before if c.unsettled == (kind != "check")))
+    ]
     if needs or given_up:
-        return TurnEnding("needs_you", [*needs, *unsettled])
+        return TurnEnding("needs_you", [*needs, *unsettled], before)
     if unsettled:
-        return TurnEnding("unchecked", unsettled)
-    if stop_check.outcome == "passed":
-        return TurnEnding("checked")
+        return TurnEnding("unchecked", unsettled, before)
     judged = work.last == "passed" and not work.unchecked and not todo.round_unchecked
-    if judged and stop_check.outcome is None and not steps.left_unanswered:
-        return TurnEnding("checked")
-    return TurnEnding("unchecked")
+    judged = judged and stop_check.outcome is None and not steps.left_unanswered
+    if stop_check.outcome == "passed" or judged:
+        return TurnEnding("checked", before=before)
+    changed = work.changed_since_pass
+    return TurnEnding(
+        "unchecked", [TurnNeed(kind="changed", text=changed)] if changed else [], before
+    )
 
 
 def _goal(steps: TurnGoalSteps) -> list[TurnNeed]:
@@ -94,10 +107,10 @@ def _goal(steps: TurnGoalSteps) -> list[TurnNeed]:
     """
     if not steps.gave_up_on_goal:
         return []
-    count = steps.goalless_calls
-    if steps.goalless_edits == count:
+    count, edits = steps.sent_back.calls, steps.sent_back.edits
+    if edits == count:
         left, calls = "changes were not made", "changes"
-    elif steps.goalless_edits == 0:
+    elif edits == 0:
         left, calls = "commands did not run", "commands"
     else:
         left, calls = "commands and changes did not run", "calls"
@@ -154,21 +167,31 @@ def _left(kind: Literal["check", "unsettled"], checks: Iterable[LeftCheck]) -> l
     return [TurnNeed(kind=kind, text=check.command, reason=check.reason) for check in checks]
 
 
-def ending_line(outcome: str | None, needs: Iterable[Mapping[str, Any]]) -> str | None:
+def ending_line(
+    outcome: str | None,
+    needs: Iterable[Mapping[str, Any]],
+    before: Iterable[Mapping[str, Any]] = (),
+    not_run: str | None = None,
+) -> str | None:
     """The ending in one line of plain text, for an alert, a receipt and the command line.
 
-    *needs* is the event's list as JSON has it, which is what a client reads.
+    *needs*, *before* and *not_run* are the event's as JSON has them, which is
+    what a client reads.
     """
     title = _TITLES.get(outcome or "")
     if title is None:
-        return None
+        return not_run
     # What failed goes first, so that the cut never takes it.
-    lines = [_need_line(need) for need in sorted(needs, key=_no_failure)]
+    left = _in_one_line([_need_line(need) for need in sorted(needs, key=_no_failure)])
+    line = f"{title}: {left}" if left else title
+    old = _in_one_line([_before_line(need) for need in sorted(before, key=_no_failure)])
+    line = f"{line}{FROM_BEFORE}{old}." if old else line
+    return f"{line.rstrip('.')}. {not_run}" if not_run else line
+
+
+def _in_one_line(lines: list[str]) -> str:
     more = len(lines) - _LINE_NEEDS
-    if more > 0:
-        lines[_LINE_NEEDS:] = [f"and {more} more"]
-    left = "; ".join(lines)
-    return f"{title}: {left}" if left else title
+    return "; ".join([*lines[:_LINE_NEEDS], *([f"and {more} more"] if more > 0 else [])])
 
 
 def _no_failure(need: Mapping[str, Any]) -> bool:
@@ -179,11 +202,20 @@ def _no_failure(need: Mapping[str, Any]) -> bool:
 
 def _need_line(need: Mapping[str, Any]) -> str:
     words = _NEED_WORDS.get(str(need.get("kind")), "left")
+    return f"{words}: {need.get('text')}{_in_brackets(need)}"
+
+
+def _before_line(need: Mapping[str, Any]) -> str:
+    return f"{need.get('text')} has not passed{_in_brackets(need)}"
+
+
+def _in_brackets(need: Mapping[str, Any]) -> str:
     # A check's report can run over many lines; the last says how it ended.
     reason = str(need.get("reason") or "").strip().rpartition("\n")[2]
-    return f"{words}: {need.get('text')}" + (f" ({reason})" if reason else "")
+    return f" ({reason})" if reason else ""
 
 
 def ending_of(event: TurnComplete) -> str | None:
     """:func:`ending_line` for the event itself."""
-    return ending_line(event.outcome, [need.model_dump() for need in event.needs])
+    needs, before = ([need.model_dump() for need in left] for left in (event.needs, event.before))
+    return ending_line(event.outcome, needs, before)

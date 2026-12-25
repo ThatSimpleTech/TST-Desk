@@ -124,6 +124,7 @@ export type ChatPart =
   | { kind: "todo"; todo: TodoNote }
   | { kind: "goal"; goal: GoalNote }
   | { kind: "ending"; ending: TurnEnding }
+  | { kind: "not_run"; text: string }
   | { kind: "not_loaded"; files: string };
 
 /** One step's thinking on an assistant row (TD-5470). `startedAt` is the
@@ -158,6 +159,8 @@ export interface TodoNote {
 export interface TurnEnding {
   outcome: TurnOutcome;
   needs: TurnNeed[];
+  /** Checks an earlier job left, which did not decide the outcome. */
+  before: TurnNeed[];
 }
 
 /** The agent's answer about a step or an item against its goal (TD-5466),

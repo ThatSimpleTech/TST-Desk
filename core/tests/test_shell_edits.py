@@ -19,7 +19,7 @@ from tstd.job_checks import JobChecks
 from tstd.protocol import TodoLoop
 from tstd.session import Session
 from tstd.tools.results import ToolResult
-from tstd.work_checks import WorkChecks, changes_the_work
+from tstd.work_checks import WorkChecks, changed_files, changes_the_work
 
 __all__ = ["project"]
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX command lines")
@@ -248,3 +248,25 @@ async def test_a_command_that_leaves_the_work_alone_takes_nothing_back(
         "Fix the total.", *JOB, say("Fixed."), shell(TEST), after, say("Tidied up.")
     )
     assert (ended.outcome, _rounds(chat)) == ("checked", 1)
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments", "files"),
+    [
+        ("fs_write", {"path": "src/a.js", "content": "x"}, {"src/a.js"}),
+        ("fs_edit", {"path": "./src/../a.js", "old": "x", "new": "y"}, {"a.js"}),
+        ("fs_read", {"path": "a.js"}, set()),
+        ("shell", {"command": "sed -i s/x/y/ a.js && npm test"}, {"a.js"}),
+        ("shell", {"command": "cd src && echo x > a.js"}, {"src/a.js"}),
+        ("shell", {"command": "mv a.js b.js"}, {"a.js", "b.js"}),
+        ("shell", {"command": "rm a.js"}, {"a.js"}),
+        ("shell", {"command": "npm test > /tmp/out.txt"}, set()),
+        ("shell", {"command": "cat a.js"}, set()),
+    ],
+)
+def test_the_files_a_call_changes(
+    name: str, arguments: dict[str, str], files: set[str], tmp_path: Path
+) -> None:
+    (tmp_path / "a.js").write_text("x", encoding="utf-8")
+    found = changed_files(name, arguments, tmp_path)
+    assert found == {str(tmp_path / file) for file in files}

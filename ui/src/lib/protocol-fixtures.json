@@ -1719,7 +1719,9 @@
     "error_code": null,
     "outcome": null,
     "needs": [],
+    "before": [],
     "not_loaded": null,
+    "not_run": null,
     "failure": null
   },
   "turn_complete_failed": {
@@ -1734,7 +1736,9 @@
     "error_code": "auth_failed",
     "outcome": null,
     "needs": [],
+    "before": [],
     "not_loaded": null,
+    "not_run": null,
     "failure": {
       "detail": "Authentication failed.",
       "raw": "{\"error\":{\"message\":\"invalid key\"}}",
@@ -1766,7 +1770,9 @@
         "reason": "exited with code 1"
       }
     ],
+    "before": [],
     "not_loaded": null,
+    "not_run": null,
     "failure": null
   },
   "turn_complete_unchecked": {
@@ -1787,7 +1793,72 @@
         "reason": "exited with code 1"
       }
     ],
+    "before": [],
     "not_loaded": null,
+    "not_run": null,
+    "failure": null
+  },
+  "turn_complete_changed": {
+    "type": "turn_complete",
+    "seq": 14,
+    "session_id": "sess-1",
+    "tokens": 1500,
+    "cost": 0.03,
+    "tier": "brain",
+    "duration": 2.5,
+    "failed": false,
+    "error_code": null,
+    "outcome": "unchecked",
+    "needs": [
+      {
+        "kind": "changed",
+        "text": "CHANGELOG.md",
+        "reason": null
+      }
+    ],
+    "before": [],
+    "not_loaded": null,
+    "not_run": null,
+    "failure": null
+  },
+  "turn_complete_from_before": {
+    "type": "turn_complete",
+    "seq": 14,
+    "session_id": "sess-1",
+    "tokens": 1500,
+    "cost": 0.03,
+    "tier": "brain",
+    "duration": 2.5,
+    "failed": false,
+    "error_code": null,
+    "outcome": "checked",
+    "needs": [],
+    "before": [
+      {
+        "kind": "unsettled",
+        "text": "npm test",
+        "reason": "exited with code 1"
+      }
+    ],
+    "not_loaded": null,
+    "not_run": null,
+    "failure": null
+  },
+  "turn_complete_not_run": {
+    "type": "turn_complete",
+    "seq": 14,
+    "session_id": "sess-1",
+    "tokens": 1500,
+    "cost": 0.03,
+    "tier": "brain",
+    "duration": 2.5,
+    "failed": false,
+    "error_code": null,
+    "outcome": null,
+    "needs": [],
+    "before": [],
+    "not_loaded": null,
+    "not_run": "Not run: npm run deploy",
     "failure": null
   },
   "turn_retried": {

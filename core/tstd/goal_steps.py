@@ -12,7 +12,9 @@ closer to the stated goal, at top quality? On top of the todo loop
   list and rides with it at the end of every request. A model that goes on
   without one is offered ``task_list`` alone for one request; when that
   brings none, the app writes it from the user's own message
-  (TD-5524, :mod:`tstd.app_goal`), and the work goes on.
+  (TD-5524, :mod:`tstd.app_goal`), and the work goes on. A model that
+  answers in words instead is asked too, always where nobody can answer it;
+  a turn that ends with such a call unrun says so (:mod:`tstd.sent_back`).
 - **Each changing step is asked** (``loop.goal_check: per_change``).
   After a batch in which a change ran and its result came back, a note
   asks: closer, not closer or not sure, and why, resting on something seen
@@ -73,6 +75,7 @@ from .file_rewind_log import RewindError
 from .logging import get_logger
 from .protocol import GoalAnswer, GoalCheck, TaskListItem, WorkGoal
 from .provider import ChatMessage, ToolDefinition
+from .sent_back import SentBack, asks_the_person, last_turn_left_calls_unrun
 from .step_undo import StepPreimages, StepUndo, uncopied_labels
 from .task_list import ListRefused, next_open, note_goal_change, read_call, set_task_list
 from .todo_loop import CHECK_GUIDE, NOTE_PREFIX, add_note
@@ -122,6 +125,14 @@ PUNCH_NO_GOAL = (
 LIST_ONLY = (
     "The next request offers only task_list, so write the goal there. Every other tool comes "
     "back right after."
+)
+
+#: The model answered in words after a command came back, which it may have meant
+#: only to look: whether the person asked for what it does is for the model to say.
+COMMAND_CAME_BACK = (
+    f"{NOTE_PREFIX} Not run, because no goal is written: {{commands}}. If the user's message asks "
+    "for what this does, write the goal with task_list and run it. If your answer stands "
+    "without it, say so in one line."
 )
 
 #: The model answered in words where a goal was asked for.
@@ -276,14 +287,6 @@ def read_answer(text: str, scope: Scope) -> tuple[GoalAnswer, str, bool] | None:
 #: The request itself is at fault: a bad request, or one that cannot be processed.
 _REQUEST_REFUSED = frozenset({400, 422})
 
-#: A question mark, and nothing but signs after it.
-_ASKS = re.compile(r"[?\uff1f\u061f][\W_]*\Z")
-
-
-def asks_the_person(text: str) -> bool:
-    """Whether the last sentence of a reply is a question."""
-    return _ASKS.search(text) is not None
-
 
 def _yes_needs(run: str, shortfall: str | None) -> str:
     """What a "yes" with no passed check behind it is told; *run* names the check."""
@@ -342,6 +345,7 @@ class TurnGoalSteps:
         *,
         review: LoopReview = "punch_list",
         asked: str = "",
+        unattended: bool = False,
     ) -> None:
         self.session = session
         self._no_goal = NO_GOAL if review == "basic" else PUNCH_NO_GOAL
@@ -358,10 +362,9 @@ class TurnGoalSteps:
         # The latest question about finished items got no answer at all, so
         # nothing says they meet the goal's bar (TD-5521).
         self.left_unanswered = False
-        # Changes sent back because no goal is written, and the replies that
+        # Calls sent back because no goal is written, and the replies that
         # sent them (TD-5524).
-        self.goalless_calls = 0
-        self.goalless_edits = 0
+        self.sent_back = SentBack()
         self._goalless_replies = 0
         self._goalless_now = False
         # The message that started the job: the app's goal is made of its words.
@@ -375,6 +378,12 @@ class TurnGoalSteps:
         # What the app's goal said when the chat was last told of it.
         self._announced: WorkGoal | None = None
         self._asks_the_person = False
+        # Nobody can answer this turn: a scheduled run, or one that denies every ask.
+        self._unattended = unattended
+        # The person's last message got words for an answer and its call never
+        # ran, so this one is not turned away the same way.
+        self._at_once = last_turn_left_calls_unrun(session.event_log.all_events)
+        self._words_sent_back = False
         self.acted = False
         self.undone_this_reply = False
         self.needs_check = False
@@ -444,11 +453,13 @@ class TurnGoalSteps:
         self._asks_the_person = asks_the_person(text)
         root = self._root()
         changes = any(is_change(name, arguments, root) for name, arguments in calls)
-        goalless = self._last_chance and self.session.work_goal is None and not sets_goal(calls)
-        # Before the gate reads the reply's changes, so that they run. With other
-        # calls it waits: a list that is saved or cleared comes first.
-        if goalless and self.active() and (changes or not (calls or self._words_end_it)):
-            await self._write_goal(messages)
+        if self.active() and self.session.work_goal is None and not sets_goal(calls):
+            # Before the gate reads the reply's changes, so that they run. With other
+            # calls it waits: a list that is saved or cleared comes first.
+            if self._last_chance and (changes or not (calls or self._after_words != "list")):
+                await self._write_goal(messages)
+            elif changes and self._at_once and (goal := self._app_goal(messages)) is not None:
+                await self._save_goal(goal)
         if not self.active() or not self.asks_steps or self.pending is None:
             return
         scope = self.pending
@@ -523,8 +534,7 @@ class TurnGoalSteps:
         if self.unanswered:
             return f"Not run: answer the question first.\n{self.question()}"
         if self.session.work_goal is None and not goal_in_batch:
-            self.goalless_calls += 1
-            self.goalless_edits += name in EDIT_TOOLS
+            self.sent_back.add(name, arguments, self._root())
             self._goalless_now = True
             if self._goalless_replies == 0 or self.gave_up_on_goal:
                 return self._no_goal
@@ -538,17 +548,30 @@ class TurnGoalSteps:
     @property
     def goalless(self) -> bool:
         """Changes came back for want of a goal, and none has been written since."""
-        return self.goalless_calls > 0 and self.session.work_goal is None
+        return self.sent_back.calls > 0 and self.session.work_goal is None
 
     @property
-    def _words_end_it(self) -> bool:
-        """Whether a reply in words may be the last one with no goal written.
+    def _after_words(self) -> Literal["end", "once", "list"]:
+        """What a reply in words leads to while a call is unrun for want of a goal.
 
-        A command that came back may have been meant only to look, and a question
-        to the person is for the person to answer. A change to a file is work: the
-        model that says it goes on, or is done, is asked for its goal.
+        ``list``: the goal is asked for with nothing else on offer. A change to a
+        file is work, and so is every call where nobody can answer the words.
+        ``end``: a question about a change is for the person to answer, and a check
+        that came back was there to look. ``once``: another command may be either,
+        so the first words are sent back, and the next ones are the end.
         """
-        return self.goalless_edits == 0 or self._asks_the_person
+        if self._unattended:
+            return "list"
+        if self.sent_back.edits:
+            return "end" if self._asks_the_person else "list"
+        return "once" if self.sent_back.did_more and not self._words_sent_back else "end"
+
+    def not_run(self, *, changed: bool) -> str | None:
+        """What the turn's end says of the calls that never ran for want of a goal;
+        *changed* when others did change files."""
+        if not self.goalless or self.gave_up_on_goal or not self.active():
+            return None
+        return self.sent_back.line(changed=changed)
 
     def offered(self, tools: list[ToolDefinition] | None) -> list[ToolDefinition] | None:
         """*tools*, or ``task_list`` alone once the goal was asked for twice (TD-5524).
@@ -577,11 +600,17 @@ class TurnGoalSteps:
 
     async def _write_goal(self, messages: Sequence[ChatMessage]) -> None:
         """Write the goal in the person's words, or give up when no message has any."""
-        session = self.session
-        goal = app_goal(self._asked, messages, session.event_log.all_events)
+        goal = self._app_goal(messages)
         if goal is None:
             self.gave_up_on_goal = True
-            return
+        else:
+            await self._save_goal(goal)
+
+    def _app_goal(self, messages: Sequence[ChatMessage]) -> WorkGoal | None:
+        return app_goal(self._asked, messages, self.session.event_log.all_events)
+
+    async def _save_goal(self, goal: WorkGoal) -> None:
+        session = self.session
         await set_task_list(session, session.task_list, goal)
         # Once per text: a call that clears the list takes the goal with it.
         if goal != self._announced:
@@ -596,8 +625,7 @@ class TurnGoalSteps:
 
     def _goal_written(self) -> None:
         """There is a goal: a later one that goes missing is asked for from the start."""
-        self.goalless_calls = 0
-        self.goalless_edits = 0
+        self.sent_back = SentBack()
         self._goalless_replies = 0
 
     def before_batch(self) -> None:
@@ -685,8 +713,8 @@ class TurnGoalSteps:
     async def at_turn_end(self, messages: list[ChatMessage]) -> Literal["end", "retry"]:
         """The reply that ended the turn: ask again, or go on after acting on its answer.
 
-        Words after a change came back for want of a goal are not the end
-        (TD-5524): the goal is asked for with nothing else on offer.
+        Words after a call came back for want of a goal may not be the end
+        (TD-5524): see :attr:`_after_words`.
         """
         if not self.active():
             await self.preimages.clear()
@@ -694,9 +722,15 @@ class TurnGoalSteps:
         await self.at_cut(messages)
         if self.unanswered or self.acted:
             return "retry"
-        if self.goalless and not self.gave_up_on_goal and not self._words_end_it:
+        then = self._after_words if self.goalless and not self.gave_up_on_goal else "end"
+        if then == "list":
             self._only_list = True
             await self._note(messages, STILL_NO_GOAL)
+            return "retry"
+        if then == "once":
+            self._words_sent_back = True
+            commands = self.sent_back.commands()
+            await self._note(messages, COMMAND_CAME_BACK.format(commands=commands))
             return "retry"
         await self.preimages.clear()
         return "end"

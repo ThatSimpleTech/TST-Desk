@@ -237,19 +237,20 @@ async def test_a_done_check_that_passed_checks_the_job(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "script",
+    ("script", "changed"),
     [
-        [_write(), _say(), _say()],
-        [_exits(0), _write(), _say(), _say()],
-        [_list(("Read up on it", "done", None)), _say(), _say(), _say()],
+        ([_write(), _say(), _say()], []),
+        ([_exits(0), _write(), _say(), _say()], [("changed", "page.py")]),
+        ([_list(("Read up on it", "done", None)), _say(), _say(), _say()], []),
     ],
     ids=["no-check", "changed-after-its-check", "list-with-no-check"],
 )
 async def test_a_job_nothing_checked_is_done_not_checked(
-    tmp_path: Path, script: list[Script]
+    tmp_path: Path, script: list[Script], changed: list[tuple[str, str]]
 ) -> None:
     ended = await _end(tmp_path, script, mode="off")
-    assert (ended.outcome, ended.needs) == ("unchecked", [])
+    assert ended.outcome == "unchecked"
+    assert [(need.kind, need.text) for need in ended.needs] == changed
 
 
 async def test_the_last_round_allowed_that_still_edits_is_not_checked(tmp_path: Path) -> None:
@@ -308,6 +309,32 @@ def test_a_long_list_is_counted_after_the_first_five() -> None:
     assert line.endswith("not done: Item 5; and 2 more")
 
 
+def test_what_an_earlier_job_left_comes_after_the_ending() -> None:
+    """The same check fails for this job, or is only named once more: the line tells which."""
+    red = [{"kind": "unsettled", "text": "npm test", "reason": "exited with code 1"}]
+    old = [{"kind": "unsettled", "text": "npm run lint", "reason": "gave no result"}, *red]
+    assert ending_line("checked", [], old) == (
+        "Done and checked. From before: npm test has not passed (exited with code 1); "
+        "npm run lint has not passed (gave no result)."
+    )
+    assert ending_line("unchecked", red, old[:1]) == (
+        "Done, not checked: has not passed: npm test (exited with code 1). "
+        "From before: npm run lint has not passed (gave no result)."
+    )
+
+
+NOT_RUN = "Not run: npm run deploy"
+
+
+def test_what_never_ran_is_said_with_and_without_an_ending() -> None:
+    red = [{"kind": "unsettled", "text": "npm test", "reason": None}]
+    assert ending_line(None, [], [], NOT_RUN) == NOT_RUN
+    assert ending_line("unchecked", [], [], NOT_RUN) == f"Done, not checked. {NOT_RUN}"
+    assert ending_line("checked", [], red, NOT_RUN) == (
+        f"Done and checked. From before: npm test has not passed. {NOT_RUN}"
+    )
+
+
 # ── Where it is said ─────────────────────────────────────────────────────
 
 
@@ -348,6 +375,34 @@ async def test_the_alert_and_the_command_line_say_it(
     assert done.exit_code == 0
     assert done.as_json()["outcome"] == outcome
     assert done.as_json()["needs"] == [n.model_dump() for n in event.needs]
+
+
+async def test_what_is_from_before_is_in_the_alert_and_on_the_command_line(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    before = [TurnNeed(kind="unsettled", text="npm test", reason="exited with code 1")]
+    event = _ended("checked").model_copy(update={"before": before})
+    line = "Done and checked. From before: npm test has not passed (exited with code 1)."
+    assert message_for(event) == line
+    assert _visible_event_line(event.model_dump()) == line
+    text = _Reader(session_id="s1", output="text", ours=True, content=None)
+    done = await text.feed(None, event.model_dump())
+    assert capsys.readouterr().err.strip() == line
+    assert done is not None
+    assert done.as_json()["before"] == [need.model_dump() for need in before]
+
+
+async def test_the_command_line_says_what_never_ran(capsys: pytest.CaptureFixture[str]) -> None:
+    """The alert stays as it is for a turn that was no job."""
+    event = _ended(None).model_copy(update={"not_run": NOT_RUN})
+    assert message_for(event) == "Turn complete: The agent finished a turn"
+    assert _visible_event_line(event.model_dump()) == NOT_RUN
+    text = _Reader(session_id="s1", output="text", ours=True, content=None)
+    done = await text.feed(None, event.model_dump())
+    assert capsys.readouterr().err.strip() == NOT_RUN
+    assert done is not None
+    assert done.exit_code == 0
+    assert (done.as_json()["outcome"], done.as_json()["not_run"]) == (None, NOT_RUN)
 
 
 def test_a_turn_that_was_no_job_is_said_as_before() -> None:

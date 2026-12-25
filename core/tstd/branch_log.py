@@ -26,6 +26,8 @@ class _Branches:
 
     def __init__(self, *, whole: bool) -> None:
         self.turns: list[Turn] = []
+        # What was logged before the first message, or before the first the log has.
+        self.first: Turn = []
         # False until the turns can be numbered.
         self._counted = whole
         # Each edited turn's versions, as the session keeps them: every one is
@@ -37,15 +39,15 @@ class _Branches:
         self._ended = False
 
     def add(self, event: DaemonEvent, *, starts: bool) -> None:
-        if starts or not self.turns:
+        if starts:
             self.turns.append([])
-        self.turns[-1].append(event)
+        (self.turns[-1] if self.turns else self.first).append(event)
         self._ended = self._ended or isinstance(event, TurnComplete)
 
     def reset(self, event: ConversationReset) -> None:
         at = max(event.user_index, 0)
         if not self._counted:
-            self.turns, self._counted = [[] for _ in range(at)], True
+            self.turns, self.first, self._counted = [[] for _ in range(at)], [], True
         for turn, version in self._active.items():
             if self._ended or turn == at:
                 self._versions[turn][version] = list(self.turns)
@@ -88,7 +90,7 @@ def branch_events(events: Sequence[DaemonEvent]) -> list[DaemonEvent]:
             branches.reset(event)
         else:
             branches.add(event, starts=isinstance(event, UserTurn) and event.steer is None)
-    return [event for turn in branches.turns for event in turn]
+    return [event for turn in (branches.first, *branches.turns) for event in turn]
 
 
 def ended_job(event: DaemonEvent) -> bool:

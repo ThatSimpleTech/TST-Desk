@@ -18,6 +18,9 @@ The clearing policy is ``clear_tool_results`` in config.yaml:
   answer (TD-5121), the user's words, so it is never cleared whatever
   the config says: a placeholder telling the model to run the tool
   again would have it ask the person again, or guess.
+* A cleared ``task_list`` result keeps the line that says it was saved: an
+  edited message reads the goal and the list back from the calls that were
+  (TD-5524).
 * Clearing triggers at the compaction budget, like the in-turn trim,
   and one clear takes every stale result at once. It has to land at or
   under the trim's target, 70% of the budget (the TD-5010 hysteresis),
@@ -50,6 +53,7 @@ from .context.tokens import TokenCounter
 from .context_fit import ELIDE_TARGET_FRACTION, turn_start_index
 from .provider import ChatMessage, ToolDefinition, content_as_text
 from .provider import ToolCall as ProviderToolCall
+from .task_list import saved_line
 
 #: Every placeholder starts with this, so a cleared result is never
 #: cleared again (and never changes).
@@ -178,8 +182,10 @@ def cleared_placeholder(tool: str, target: str, chars: int, images: int = 0) -> 
 
 def _placeholder_for(message: ChatMessage, call: tuple[str, str]) -> str:
     tool, target = call
-    chars = len(content_as_text(message.content))
-    return cleared_placeholder(tool, target, chars, _image_count(message))
+    text = content_as_text(message.content)
+    line = cleared_placeholder(tool, target, len(text), _image_count(message))
+    saved = saved_line(text) if tool == "task_list" else ""
+    return f"{line}\n{saved}" if saved else line
 
 
 def stale_tool_indexes(

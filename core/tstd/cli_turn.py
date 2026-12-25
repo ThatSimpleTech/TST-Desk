@@ -107,6 +107,9 @@ class TurnOutcome:
     # what it leaves for the person. None and empty for a turn that was no job.
     ending: str | None = None
     needs: list[dict[str, Any]] = field(default_factory=list)
+    before: list[dict[str, Any]] = field(default_factory=list)
+    # TD-5524: what never ran because no goal was written.
+    not_run: str | None = None
 
     @property
     def exit_code(self) -> int:
@@ -125,6 +128,8 @@ class TurnOutcome:
             "error": error,
             "outcome": self.ending,
             "needs": self.needs,
+            "before": self.before,
+            "not_run": self.not_run,
         }
 
 
@@ -198,6 +203,8 @@ class _TurnReader:
     cost: float = 0.0
     ending: str | None = None
     needs: list[dict[str, Any]] = field(default_factory=list)
+    before: list[dict[str, Any]] = field(default_factory=list)
+    not_run: str | None = None
     refusals: list[_Refusal] = field(default_factory=list)
     tool_names: dict[str, str] = field(default_factory=dict)
     line_open: bool = False
@@ -219,6 +226,8 @@ class _TurnReader:
             error_message=message,
             ending=self.ending,
             needs=self.needs,
+            before=self.before,
+            not_run=self.not_run,
         )
 
     def end_line(self) -> None:
@@ -408,7 +417,9 @@ class _TurnReader:
         self.ending = event.get("outcome")
         self.needs = [need for need in event.get("needs") or [] if isinstance(need, dict)]
         # TD-5521: stderr, like the done-check's line; stdout stays the reply.
-        line = ending_line(self.ending, self.needs)
+        self.before = [need for need in event.get("before") or [] if isinstance(need, dict)]
+        self.not_run = event.get("not_run")
+        line = ending_line(self.ending, self.needs, self.before, self.not_run)
         if line is not None and self.output == "text":
             print(line, file=sys.stderr)
         if event.get("failed"):

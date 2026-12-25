@@ -34,6 +34,9 @@ _NEW_BRANCH = frozenset({"-b", "-B", "-c", "-C", "--create", "--force-create", "
 _STASH_KEEPS = frozenset({"clear", "create", "drop", "list", "show", "store"})
 _APPLY_KEEPS = frozenset({"--cached", "--check", "--numstat", "--stat", "--summary"})
 
+#: What stands before a command that may not have run.
+_BRANCH = frozenset({"then", "elif", "else", "do"})
+
 
 @dataclass(frozen=True)
 class ShellEdits:
@@ -43,6 +46,8 @@ class ShellEdits:
     after: tuple[str, ...] = ()
     #: It writes files and checks nothing.
     only: bool = False
+    #: What it takes away.
+    removed: tuple[str, ...] = ()
     #: It writes or removes files, and it does so before its last check.
     changes: bool = False
     changes_first: bool = False
@@ -62,17 +67,25 @@ def shell_edits(command: str, root: Path | None) -> ShellEdits:
     work = _Work(root, found)
     before: list[str] = []
     after: list[str] = []
+    removed: list[str] = []
     last, changed = max(checks, default=-1), []
     for k, (part, folder) in enumerate(zip(found, folders_of(found, root), strict=True)):
         if any(place in checks for place in _pipe_to(found, k)):
             continue  # `npm test | tee out.txt` keeps what the check printed
         files = [file for f in _written(part) if work.has(file := _from(folder, f))]
+        gone = [file for f in _removed(part) if work.has(file := _from(folder, f))]
+        removed.extend(gone)
+        by_name = (bare(part.words) or [""])[0] in ("mv", "rm")
+        if by_name and part.joint != "||" and not _BRANCH.intersection(part.led):
+            # `echo $! > server.pid; …; rm server.pid` leaves nothing behind.
+            before, after = ([f for f in fs if f not in gone] for fs in (before, after))
         (before if k < last else after).extend(files)
-        if files or any(work.has(_from(folder, f)) for f in _removed(part)):
+        if files or gone:
             changed.append(k)
     return ShellEdits(
         tuple(before),
         tuple(after),
+        removed=tuple(removed),
         only=bool(after) and not checks,
         changes=bool(changed),
         changes_first=any(k < last for k in changed),

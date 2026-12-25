@@ -9,7 +9,7 @@ import { namedTurnFailureCopy } from "./error-copy";
 import type { DaemonEventUnion, JobEntry } from "./protocol";
 import { redact } from "./redact";
 import { jobNeedsYou } from "./scheduled";
-import { endingFromEvent, endingTitle, failedFirst, needLine } from "./turn-ending";
+import { beforeLine, endingFromEvent, endingTitle, failedFirst, needLine } from "./turn-ending";
 
 /** The name a paired computer is shown under, by its `mch_` handle
  *  (TD-5015). Null for a handle the list doesn't name yet. */
@@ -82,9 +82,10 @@ export function noticeFor(event: DaemonEventUnion, nameOf?: MachineNamer): OsNot
 		// TD-5521: a job says how it ended, and what it leaves for the person.
 		const ending = event.failed ? null : endingFromEvent(event);
 		if (ending !== null) {
+			const left = [failedFirst(ending.needs).map(needLine).join("; "), beforeLine(ending.before)];
 			return {
 				title: onWhere(endingTitle(ending), event.session_id, nameOf),
-				body: banner(failedFirst(ending.needs).map(needLine).join("; ")) || "The agent finished the job",
+				body: banner(left.filter((text) => text !== "").join(". ")) || "The agent finished the job",
 				kind: "turn",
 			};
 		}

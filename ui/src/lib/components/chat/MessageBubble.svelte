@@ -192,8 +192,10 @@
 				{#each reply.closing as part, i (i)}
 					{#if part.kind === "ending"}
 						<TurnEndingRow ending={part.ending} />
+					{:else if part.kind === "not_run"}
+						<p class="closing-note not-run" role="note">{part.text}</p>
 					{:else if part.kind === "not_loaded"}
-						<p class="not-loaded" role="note">Ran without {part.files}</p>
+						<p class="closing-note not-loaded" role="note">Ran without {part.files}</p>
 					{/if}
 				{/each}
 			{:else}
@@ -364,7 +366,8 @@
 </div>
 
 <style>
-	.not-loaded {
+	.closing-note {
+		overflow-wrap: anywhere;
 		margin: var(--space-1) 0;
 		font-size: var(--text-sm);
 		color: var(--color-ink-muted);

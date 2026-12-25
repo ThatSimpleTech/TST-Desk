@@ -91,6 +91,11 @@ def carried(text: str) -> str:
     return text.partition(_CARRY_MARK)[2].partition(_FILES_MARK)[0]
 
 
+def with_carry(text: str, carry: str) -> str:
+    """The summary *text* with *carry* in place of what it carried."""
+    return compose(summary_core(text), carry, text.partition(_FILES_MARK)[2])
+
+
 def summary_core(text: str) -> str:
     """A summary without what it carried or the files it read again."""
     cuts = [at for at in (text.find(_CARRY_MARK), text.find(_FILES_MARK)) if at >= 0]

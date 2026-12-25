@@ -1074,6 +1074,23 @@ describe("Daemon event fixtures match TypeScript types", () => {
     expect(m.needs?.map((need) => need.kind)).toEqual(["unsettled"]);
   });
 
+  it("turn_complete_changed", () => {
+    const m = fixtures.turn_complete_changed as TurnComplete;
+    expect(m.needs?.map((need) => [need.kind, need.text])).toEqual([["changed", "CHANGELOG.md"]]);
+  });
+
+  it("turn_complete_from_before", () => {
+    const m = fixtures.turn_complete_from_before as TurnComplete;
+    expect(m.outcome).toBe("checked");
+    expect(m.before?.map((need) => need.text)).toEqual(["npm test"]);
+  });
+
+  it("turn_complete_not_run", () => {
+    const m = fixtures.turn_complete_not_run as TurnComplete;
+    expect(m.outcome).toBeNull();
+    expect(m.not_run).toBe("Not run: npm run deploy");
+  });
+
   it("context_compacted", () => {
     const m = fixtures.context_compacted as ContextCompacted;
     expect(m.type).toBe("context_compacted");

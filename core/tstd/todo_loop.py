@@ -71,8 +71,8 @@ from .logging import get_logger
 from .protocol import TaskListItem, TodoLoop, TodoLoopKind
 from .provider import ChatMessage, ToolDefinition
 from .task_list import next_open, open_items, pinned_text
-from .todo_notes import CHECK_GUIDE as CHECK_GUIDE
 from .todo_notes import (
+    CHANGED_SINCE_PASS,
     CHECK_NOT_RUN,
     CHECK_SAYS_NOTHING,
     CHECK_STILL_RUNS,
@@ -82,9 +82,11 @@ from .todo_notes import (
     REMIND_STALE,
     REVIEW_TEXTS,
     checks_left_text,
+    left_before_text,
 )
+from .todo_notes import CHECK_GUIDE as CHECK_GUIDE
 from .todo_notes import NOTE_PREFIX as NOTE_PREFIX
-from .work_checks import ShellChecks, changes_the_work, is_change, is_check
+from .work_checks import ShellChecks, changes_the_work, is_change, is_check, took_effect
 
 if TYPE_CHECKING:
     from .check_commands import CheckLine
@@ -167,11 +169,11 @@ def request_messages(session: Session, messages: list[ChatMessage]) -> list[Chat
     items = session.task_list
     steps = session.goal_steps
     pending = steps.pending_line() if steps is not None else None
-    if not items:
-        return _tail(messages, pending) if pending else messages
     review_round = loop.review_round if isinstance(loop, TurnTodoLoop) else 0
-    text = pinned_text(items, review_round, session.work_goal)
-    return _tail(messages, f"{text}\n{pending}" if pending else text)
+    pinned = pinned_text(items, review_round, session.work_goal) if items else None
+    left = loop.left_before() if isinstance(loop, TurnTodoLoop) else None
+    text = "\n".join(part for part in (pinned, left, pending) if part)
+    return _tail(messages, text) if text else messages
 
 
 async def add_note(session: Session, messages: list[ChatMessage], text: str) -> None:
@@ -250,6 +252,8 @@ class TurnTodoLoop:
         # Calls this round that changed the work (:func:`changes_the_work`):
         # once the list is finished again, another round checks what they did.
         self.round_edits = 0
+        # The round in which each command line first ran, 0 before the first.
+        self._first_run: dict[str, int] = {}
         # ``remind``: work began (a change or the third call), and calls
         # since the list last changed.
         self.work_began = False
@@ -281,15 +285,18 @@ class TurnTodoLoop:
     def carry_over(self) -> None:
         """Start from what the last ending named: it stays until it is settled (TD-5521)."""
         last = LastEnding(self.session)
-        if last.needs and not last.over():
-            self.work.left = last.checks()
-            self.steps_named = last.named_steps
+        last.carry_into(self.work)
+        self.steps_named = last.named_steps and not last.over()
+
+    def left_before(self) -> str | None:
+        """What the model reads of the last ending's checks, for as long as they stand."""
+        carried = [check for check in self.work.left if check.carried]
+        return left_before_text(carried, self.work.from_before)
 
     def goal_written(self) -> None:
-        """A goal was written: what the last ending named may be another job's."""
-        if (self.steps_named or self.work.carries) and LastEnding(self.session).over():
+        """A goal was written: the steps the last ending named may be another job's."""
+        if self.steps_named and LastEnding(self.session).over():
             self.steps_named = False
-            self.work.drop_carried()
 
     async def after_batch(
         self,
@@ -304,6 +311,8 @@ class TurnTodoLoop:
             root,
         )
         listed = any(name == "task_list" for name, _ in calls)
+        if listed:
+            self.work.works_on(self.session.task_list)
         self.touched = self.touched or listed
         if not self.active() or not calls:
             return
@@ -311,9 +320,10 @@ class TurnTodoLoop:
         self.calls_since_end += len(calls)
         if self.review_round:
             self._count_checks(calls, results, root)
-            self.round_edits += sum(
-                1 for name, arguments in calls if changes_the_work(name, arguments, root)
-            )
+            self.round_edits += sum(self._is_new_work(name, args, root) for name, args in calls)
+        for (name, arguments), result in zip(calls, results, strict=True):
+            if name == "shell" and took_effect(result):
+                self._first_run.setdefault(str(arguments.get("command")), self.review_round)
         self.calls_since_list += len(calls)
         if listed:
             self.calls_since_list = 0
@@ -327,6 +337,13 @@ class TurnTodoLoop:
         self.list_asked = True
         await self._note(messages, self.texts.list_ask)
         await self._event("list_asked")
+
+    def _is_new_work(self, name: str, arguments: Mapping[str, Any], root: Path | None) -> bool:
+        """Whether the call changed the work in a way that no round has looked at: a
+        command line that ran in an earlier round only does the same again."""
+        first = self._first_run.get(str(arguments.get("command"))) if name == "shell" else None
+        again = first is not None and first < self.review_round
+        return not again and changes_the_work(name, arguments, root)
 
     def _count_checks(
         self,
@@ -414,7 +431,7 @@ class TurnTodoLoop:
             self.end_checked = True
             self.review_round = 1
             self._ended_before = self.work.ended
-            await self._note(messages, self.texts.end_check)
+            await self._note(messages, self._review_text(self.texts.end_check))
             await self._event("review_started")
             return "retry"
         if open_items(items):
@@ -440,7 +457,8 @@ class TurnTodoLoop:
             self.round_edits = 0
             self.sent_back = False
             self.calls_since_end = 0
-            await self._note(messages, self.texts.review.format(round=self.review_round))
+            text = self.texts.review.format(round=self.review_round)
+            await self._note(messages, self._review_text(text))
             await self._event("review_started")
             return "retry"
         if self.round_calls == 0 and not self.round_nudged:
@@ -453,6 +471,11 @@ class TurnTodoLoop:
             return "retry"
         await self._end_round()
         return "end"
+
+    def _review_text(self, text: str) -> str:
+        """*text*, with the files that no check has passed on since they changed."""
+        changed = self.work.changed_since_pass
+        return f"{text}\n{CHANGED_SINCE_PASS.format(files=changed)}" if changed else text
 
     async def _end_round(self) -> None:
         found = self._round_end()

@@ -1937,10 +1937,11 @@ class Session:
         self._branch_cursor[user_index] = len(siblings) - 1
         self.conversation[cut:] = []
         self._drain_user_queue()
-        await follow_branch(self)
+        reset = self._emit_reset(user_index, text)
+        await follow_branch(self, reset)
         sent = await asyncio.to_thread(sent_now, self.person_zone)
         await self.add_user_message(QueuedUserMessage(display=text, provider=text, sent=sent))
-        return self._emit_reset(user_index, text)
+        return reset
 
     def retry_turn(self) -> str | None:
         """Run the failed last turn again on the conversation as it stands (TD-5530).
@@ -2142,9 +2143,6 @@ class Session:
         self._branch_cursor[user_index] = sibling_index
         self.conversation[:] = deepcopy(siblings[sibling_index])
         self._drain_user_queue()
-        await follow_branch(self)
-        async with self._queue_lock:
-            await self._write_queue()
         position = self._find_user_turn(user_index)
         text = (
             ""
@@ -2153,9 +2151,13 @@ class Session:
         )
         # No user_turn follows a sibling switch, so the reset says how many
         # turns the restored sibling holds.
-        return self._emit_reset(
+        reset = self._emit_reset(
             user_index, text, user_turns=len(window_user_turns(self.conversation))
         )
+        await follow_branch(self, reset)
+        async with self._queue_lock:
+            await self._write_queue()
+        return reset
 
     @property
     def summary(self) -> dict[str, Any]:

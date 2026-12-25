@@ -79,6 +79,24 @@ def changes_the_work(name: str, arguments: Mapping[str, Any], root: Path | None)
         return True
 
 
+def changed_files(name: str, arguments: Mapping[str, Any], root: Path | None) -> frozenset[str]:
+    """The files of the work that the call writes or removes, as far as it names them."""
+    if name == "shell":
+        edits = shell_edits(str(arguments.get("command") or ""), root)
+        files = [*edits.before, *edits.after, *edits.removed]
+    else:
+        written = name in ("fs_write", "fs_edit") and changes_the_work(name, arguments, root)
+        files = [str(arguments.get("path") or "")] if written else []
+    return frozenset(os.path.normpath(os.path.join(root or "", file)) for file in files if file)
+
+
+def shown_file(file: str, root: Path | None) -> str:
+    """*file* of the work as a person knows it."""
+    if root is not None and os.path.isabs(file) and file.startswith(f"{root}{os.sep}"):
+        file = os.path.relpath(file, root) + (os.sep if file.endswith(os.sep) else "")
+    return "the project folder" if os.path.normpath(file) in (".", str(root)) else file
+
+
 def is_check(name: str, arguments: Mapping[str, Any], root: Path | None) -> bool:
     """True when the call runs the work or looks at it (TD-5481, TD-5482): a shell
     command the read-only list does not cover (tests, a build, a script), or a
@@ -159,6 +177,11 @@ NOT_ENDED = "has not finished"
 
 _COMMAND_CHARS = 200
 
+#: How many changed files are named before the rest are counted.
+_FILES_NAMED = 5
+#: Stands for the files of a helper that named none.
+HELPERS_WORK = "the work of a helper"
+
 
 def took_effect(result: ToolResult) -> bool:
     """Whether the call did something: it succeeded, or it is a helper that was
@@ -190,12 +213,27 @@ class WorkChecks:
         self.last_command: str | None = None
         # How many checks have ended this turn, whatever came of them.
         self.ended = 0
+        # What was edited since a check last passed; None until one has.
+        self._since_pass: list[str] | None = None
         # The background jobs that are checks begun since the last edit.
         self._shell = ShellChecks(session)
         self._commands: dict[str, str] = {}
         # The documents the latest edits since a check wrote, or None when
         # one was not a document: re-reading one of them is their check.
         self._docs: set[Path] | None = set()
+
+    @property
+    def changed_since_pass(self) -> str | None:
+        """The files edited after the last check that passed, or None when there are none."""
+        files = self._since_pass
+        if not files:
+            return None
+        for shown in range(min(len(files), _FILES_NAMED), 0, -1):
+            more = f" and {len(files) - shown} more" if len(files) > shown else ""
+            text = ", ".join(files[:shown]) + more
+            if len(text) <= _COMMAND_CHARS:
+                return text
+        return f"…{text[1 - _COMMAND_CHARS :]}"
 
     def track(
         self,
@@ -210,7 +248,8 @@ class WorkChecks:
             if name in EDIT_TOOLS and not changes_the_work(name, arguments, root):
                 continue  # a check script in the scratch folder leaves the last check standing
             if name in EDIT_TOOLS:
-                self._edit(_doc_path(name, arguments, root))
+                files = self._written(name, arguments, root)
+                self._edit(_doc_path(name, arguments, root), files)
             elif name == "shell":
                 checked = self._ran(arguments, result, root) or checked
             elif self._counts(name, arguments, root):
@@ -248,7 +287,12 @@ class WorkChecks:
 
     def _wrote(self, files: Sequence[str], root: Path | None) -> None:
         for file in files:
-            self._edit(_doc_path("fs_write", {"path": file}, root))
+            self._edit(_doc_path("fs_write", {"path": file}, root), [shown_file(file, root)])
+
+    def _written(self, name: str, arguments: Mapping[str, Any], root: Path | None) -> list[str]:
+        """What a call of an edit tool changed, as a person knows it."""
+        path = arguments.get("path")
+        return [shown_file(path, root)] if isinstance(path, str) else [HELPERS_WORK]
 
     def _counts(self, name: str, arguments: Mapping[str, Any], root: Path | None) -> bool:
         """Whether the call is a check."""
@@ -257,7 +301,9 @@ class WorkChecks:
     def _other(self, name: str, arguments: Mapping[str, Any]) -> None:
         """A call that is neither an edit nor a check."""
 
-    def _edit(self, doc: Path | None) -> None:
+    def _edit(self, doc: Path | None, files: Sequence[str]) -> None:
+        if self._since_pass is not None:
+            self._since_pass += [file for file in files if file not in self._since_pass]
         if not self.unchecked:
             self._docs = set()
         self.unchecked = self.edited = True
@@ -288,6 +334,7 @@ class WorkChecks:
         if code == 0:
             self.unchecked = False
             self.shortfall = None
+            self._since_pass = []
         else:
             self.unchecked = self.edited
             self.shortfall = f"exited with code {code}"

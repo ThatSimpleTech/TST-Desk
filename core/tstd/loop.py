@@ -571,6 +571,7 @@ async def _emit_turn_complete(
     error_code: str | None = None,
     ending: TurnEnding | None = None,
     failure: TurnFailure | None = None,
+    not_run: str | None = None,
 ) -> None:
     """Emit a ``turn_complete`` event with cost and duration.
 
@@ -581,6 +582,7 @@ async def _emit_turn_complete(
     can key tailored copy off the provider's typed code (TD-1008).
     ``ending`` is how the job ended, for a turn that was one (TD-5521).
     ``failure`` is what the window's card says about it (TD-5530).
+    ``not_run`` names the calls that never ran for want of a goal (TD-5524).
     """
     await session.workers.stop_all("the turn ended")
     # TD-5476: thinking held for the running turn goes with it.
@@ -597,7 +599,9 @@ async def _emit_turn_complete(
             error_code=error_code,
             outcome=ending.outcome if ending is not None else None,
             needs=ending.needs if ending is not None else [],
+            before=ending.before if ending is not None else [],
             not_loaded=session.not_loaded,
+            not_run=not_run,
             failure=failure,
             seq=1,  # overwritten by event log
         )
@@ -2811,6 +2815,7 @@ async def agent_loop(
             config.loop.goal_check,
             review=config.loop.review,
             asked=queued.display,
+            unattended=_nobody_can_resume(session),
         )
         await steps.drop_last_jobs_goal()
         todo.carry_over()
@@ -3775,6 +3780,7 @@ async def agent_loop(
                 failed=checked == "failed",
                 error_code="stop_check_failed" if checked == "failed" else None,
                 ending=turn_ending(todo, steps, stop_check),
+                not_run=steps.not_run(changed=todo.work.edited),
             )
             await maybe_verify_after_turn(
                 session, config, tracker, client_for, assembler, calibration

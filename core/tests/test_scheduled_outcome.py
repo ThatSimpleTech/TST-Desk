@@ -18,11 +18,18 @@ from tests.test_turn_outcome import _exits
 from tstd.config import DEFAULT_REVIEW_ROUNDS, LoopConfig, LoopEnforcement
 from tstd.daemon import Daemon, _job_entry
 from tstd.mock import MockProvider, Script
-from tstd.protocol import ApprovalRequest
+from tstd.protocol import ApprovalRequest, TurnComplete, TurnNeed
 from tstd.scheduler.edit import apply_job_edit
+from tstd.scheduler.email_delivery import deliver_job
 from tstd.scheduler.history import history_path, list_runs
 from tstd.scheduler.models import DeliverTo, Job
-from tstd.scheduler.runner import NOT_TRUSTED_NOTE, InFlight, begin_manual_run
+from tstd.scheduler.runner import (
+    NOT_TRUSTED_NOTE,
+    InFlight,
+    RecordingDeliver,
+    begin_manual_run,
+    job_ending,
+)
 from tstd.scheduler.store import get_job, save_job
 from tstd.session import Session
 
@@ -369,3 +376,22 @@ async def test_work_left_open_starts_no_follow_on(
         assert len(list_runs(data, "after")) == (1 if goes_on else 0)
     finally:
         await daemon._shutdown()
+
+
+@pytest.mark.parametrize("channel", ["window", "slack", "email"])
+async def test_what_an_earlier_job_left_opens_the_receipt_once(
+    tmp_path: Path, channel: DeliverTo
+) -> None:
+    """The job itself is done; a check from before it still has to pass."""
+    session = Session(str(tmp_path))
+    old = TurnNeed(kind="unsettled", text="npm test", reason="exited with code 1")
+    end = TurnComplete(session_id=session.id, seq=1, tokens=1, cost=0.0, tier="brain", duration=1.0)
+    await session.event_log.add(end.model_copy(update={"outcome": "checked", "before": [old]}))
+    outcome, ending = job_ending(session)
+    told = "Done and checked. From before: npm test has not passed (exited with code 1)."
+    assert (outcome, ending) == ("checked", told)
+    deliver = RecordingDeliver()
+    await deliver_job(
+        deliver, tmp_path, None, channel, f"{ending}\nI sent it.", NOW, outcome=outcome
+    )
+    assert deliver.records == [(channel, f"{told}\nI sent it.")]

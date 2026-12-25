@@ -277,8 +277,9 @@ async def test_a_question_whose_command_came_back_still_ends_as_no_job(tmp_path:
     )
     ended = await _ends(session)
     assert (ended.outcome, ended.needs) == (None, [])
-    # The answer is the end: one command that came back was a look, not a job.
-    assert _offered(mock) == ["all", "all"]
+    # Asked once whether the person wanted what the command does; its answer is the end.
+    assert _offered(mock) == ["all", "all", "all"]
+    assert ended.not_run == "Not run: curl -s localhost/health"
 
 
 async def test_the_end_check_mode_does_the_same(tmp_path: Path) -> None:

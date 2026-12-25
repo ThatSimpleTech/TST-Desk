@@ -2480,9 +2480,10 @@ export type TurnOutcome = "checked" | "unchecked" | "needs_you";
  *  never wrote (TD-5524). `unsettled` alone makes the job "unchecked": a check
  *  that has not passed on the work as it is, because it failed and only another
  *  one passed after it, or gave no result. Once the review rounds are used up, a
- *  test, build, lint or type check that failed makes it "needs_you" by itself. */
+ *  test, build, lint or type check that failed makes it "needs_you" by itself.
+ *  `changed` names the files that changed after the last check that passed. */
 export interface TurnNeed {
-  kind: "goal" | "blocked" | "open" | "check" | "unsettled";
+  kind: "goal" | "blocked" | "open" | "check" | "unsettled" | "changed";
   text: string;
   reason?: string | null;
 }
@@ -2501,6 +2502,10 @@ export interface TurnComplete extends DaemonEvent {
   /** Null for a turn that was no job, and absent from an older daemon. */
   outcome?: TurnOutcome | null;
   needs?: TurnNeed[];
+  /** Checks an earlier job left that say nothing of this one: named once more. */
+  before?: TurnNeed[];
+  /** What never ran because no goal was written (TD-5524): "Not run: npm run deploy". */
+  not_run?: string | null;
   /** The project files this turn started without (TD-5529): "AGENTS.md and 2 more". */
   not_loaded?: string | null;
   // TD-5530: what went wrong, when a model call failed. Absent on any other
