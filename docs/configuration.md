@@ -736,7 +736,9 @@ With email enabled, alerts go to your own mailbox too (TD-5507):
 `from_address`, or the signed-in Microsoft or Google mailbox when that is
 blank. Every pause is mailed. An approval, a question or a plan to review is
 mailed only from unattended work (a scheduled job or a charter run), and so
-is a charter run's stop. A finished turn is never mailed.
+is a charter run's stop. A finished turn is never mailed, with one exception
+(TD-5521): a chat that ends as "Needs you" because its review rounds
+(`loop.review_rounds`) are used up. It paused there before.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|

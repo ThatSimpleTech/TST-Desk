@@ -5025,6 +5025,9 @@ class Daemon:
             event,
             unattended=waiting is not None and (waiting.scheduled_run or waiting.autonomy),
             charter=waiting is not None and waiting.autonomy,
+            log=waiting.event_log.all_events
+            if waiting is not None and isinstance(event, TurnComplete)
+            else (),
         )
         if task is not None:
             self._tasks.append(task)

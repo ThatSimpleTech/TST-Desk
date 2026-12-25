@@ -9,6 +9,7 @@ from: that is the owner's own, and the only address the config holds.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 from .alert_text import message_for, waiting_text
@@ -24,8 +25,9 @@ from .keychain import (
 from .logging import get_logger
 from .notify.email import EmailNotifyError, is_address
 from .notify.email import send as send_email
-from .protocol import AlertChannel, DaemonEvent, TurnComplete
+from .protocol import AlertChannel, DaemonEvent, TodoLoop, TurnComplete, UserTurn
 from .protocol import SessionState as SessionStateEvent
+from .todo_loop import REVIEW_ENDS
 from .turn_seal import LOOP_CRASHED
 
 if TYPE_CHECKING:
@@ -85,22 +87,44 @@ async def _email_ready(config: ModelConfig) -> bool:
     )
 
 
+def rounds_used_up(event: DaemonEvent, log: Sequence[DaemonEvent]) -> bool:
+    """Whether *event* ends a job that needs the person in the last round allowed."""
+    if not isinstance(event, TurnComplete) or event.outcome != "needs_you":
+        return False
+    for logged in reversed(log):
+        if isinstance(logged, TodoLoop) and logged.kind in REVIEW_ENDS:
+            return logged.kind == "review_limit"
+        if isinstance(logged, UserTurn) or (isinstance(logged, TurnComplete) and logged != event):
+            return False
+    return False
+
+
 def schedule_email_alert(
-    config: ModelConfig, event: DaemonEvent, *, unattended: bool, charter: bool = False
+    config: ModelConfig,
+    event: DaemonEvent,
+    *,
+    unattended: bool,
+    charter: bool = False,
+    log: Sequence[DaemonEvent] = (),
 ) -> asyncio.Task[None] | None:
     """Email a chat that waits on a person. ``None`` when *event* is no such thing.
 
     A pause is always mailed. An approval, a question or a plan is mailed
     only from unattended work: the person is sitting at any other chat, and
     a mailbox set up for job reports would fill with their own clicks. A
-    finished job already mails its report, so an ended turn never does, but
-    for a *charter* run whose loop crashed: nothing else says that one ended.
+    finished job already mails its report, so an ended turn never does, with
+    two exceptions. Nothing else says that a *charter* run's loop crashed. And
+    a chat whose review rounds are used up (its *log* says so) ends as "Needs
+    you" where it paused before, and that pause was mailed (TD-5521).
     """
     if not config.notify.email.enabled:
         return None
     if charter and isinstance(event, TurnComplete) and event.error_code == LOOP_CRASHED:
         crashed = message_for(event) or LOOP_CRASHED
         return asyncio.create_task(send_email_alert(config, crashed), name="email-alert")
+    if not unattended and rounds_used_up(event, log):
+        ended = message_for(event) or "Needs you"
+        return asyncio.create_task(send_email_alert(config, ended), name="email-alert")
     if not unattended and not isinstance(event, SessionStateEvent):
         return None
     text = waiting_text(event)
