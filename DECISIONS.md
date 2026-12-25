@@ -23403,6 +23403,19 @@ Each entry names the choice and the other option.
   `npm test | tail` then ended as "Done and checked".
 - A signal that stops a program (hang-up, interrupt, kill, terminate) is no result; one from a crash is a
   failure. In `a || b` only `b` can give the code of a failure, so `a` has no result there.
+- The text that a line feeds to a command (`python3 - <<'PY'`) is that command's, so a bracket or a
+  bar in it says nothing about the line.
+- A line that collects its own result is read as its checks' result: `fail=0; npm test || fail=1; exit
+  $fail`. The variable has to start at 0, be set to nothing but a fixed number after `||` or in a
+  failing branch, and be what the line leaves with. When such a line fails with two checks in it, each of
+  them counts as failed, because nobody can tell which it was. Any other line is read as before.
+- A check is looked for behind the programs that take a command (`docker run`, `kubectl exec`,
+  `xvfb-run`, `uvx`) and behind any program's `--`. No list of those is ever complete, so the first
+  command there that is known as a check is what the line runs. Not behind the `--` of a task runner or a
+  search, where a file or a word stands.
+- By its name alone a script is a check only when the name starts or ends with the word
+  (`check_invoice.py`, `run_tests.sh`), not `seed_test_data.py`. A hidden exit code of such a script
+  leaves nothing behind once a check passes that is known by more than a file name.
 - A hidden run after the same check's own pass changes nothing until the next edit. Shell commands that
   write files (`mv`, `sed -i`, `>`) count as an edit. A hidden rerun of a check that had failed leaves it
   without a result when the work was edited in between, and failed when not.
@@ -23445,14 +23458,27 @@ Each entry names the choice and the other option.
 - "Used up" means that the turn ends in the last round allowed, whether or not that round changed a
   file. With `review_rounds: 0` they are never used up.
 - Handing a job that is stuck to a stronger model is not built. It is a question of its own.
-- What an ending named stays until it is settled. After "continue", or any message that brings no
-  new goal, the next ending names it again until the check has passed or the step is done or
-  dropped, also after a restart. Other option: judge each turn by what ran in it, as before. After
-  "continue", a job whose tests still failed could then end as "Done and checked".
-- A new goal ends that, because it is another job. A goal that a model writes anew after a bare
-  "continue" does not, nor one after fewer than five words when the goal before it was the app's or
-  there was none: those words cannot say what the job is. The other way round, a real new job in
-  four words keeps the old check in its ending until that check passes.
+- What an ending named and what counts in the next job are two things, and the goal has no part in
+  either. A check that the last ending named counts again when the message says no job by itself ("continue"),
+  when it names the check or its kind ("the lint"), when the job changes a file that the earlier job
+  changed or takes up a step of its list, or when it runs the check itself. That can begin in the middle of a
+  turn, and holds until the check passes, also after a restart. Other option: a new goal ends it. A failing
+  test was then forgotten when the model only worded its goal anew, and a check that could never pass held up
+  every later job that came without one.
+- Otherwise it changes no outcome and starts no round, and is named once more, apart: "Done and checked.
+  From before: npm test has not passed (exited with code 1)." The ending after that leaves it out, unless
+  it counted in between or the person only said "continue". The price: a message such as "build a page"
+  makes a failing build count, and so does a step with a general name ("Run the tests") that two jobs share.
+- A check that can no longer be run is only named: its script is not in `package.json`, or its file or its
+  program is gone. Where the project can't say so, the check's last output does.
+- The model is told at the start of a turn which checks count and which are from before.
+- When files changed after the last pass and nothing else says why a job is not checked, the ending names
+  them: "Done, not checked: files changed after the last check passed: CHANGELOG.md". Five are named and
+  the rest counted. Where a command does not say which files it changes, it is "the project folder", and
+  for a helper that does not either, "the work of a helper". The review round is told the same.
+- A command line that ran in an earlier round is no new work when it runs again, so `cp .env.example .env
+  && npm test` does not start round after round. It is compared as it was written. What it changed still
+  needs a check after it. A file that one line writes and also removes or moves on is not left changed by it.
 - A command that changes files of the work after the last pass counts as an edit, for the review
   rounds and for the ending: `sed -i`, `cp`, a redirect, `git checkout -- file`, an unpacked archive.
   Not when it only removes files, nor when all it writes is outside the workspace, in the chat's
@@ -23522,20 +23548,36 @@ Each entry names the choice and the other option.
   left out. Quality and check are one fixed line each. No model is called and nothing is made up
   about the task. Other option: have a model write the goal, which costs a call and can put words in
   the person's mouth.
+- The newest message is kept whole as far as it fits, and older ones are cut first. Comments on lines
+  are the comments with their file and line, without the code they quote. When the last ending named
+  something and the message says a job of its own, the goal says so in brackets behind the person's words
+  ("The job before it ended with work left: ..."), with up to 200 characters of what the last goal quoted.
 - A goal the app wrote lasts for its job. The next message is asked for its own goal, and gets one
   of the app's again only when the model writes none. A goal the model wrote stays, as before.
 - The goal follows the branch, as the to-do list does: after an edited message or a switch to
   another version, the goal is the one that branch set, or none. Other option: keep the newest goal,
   which left the goal of a message that was gone at the head of other work.
+  Both are read from the log, so clearing old tool results or a summary takes neither away.
 - When a provider refuses the request that offers only `task_list` (status 400 or 422), that is a
   request that brought no goal: the app writes it and the turn goes on. Any other error ends the
   turn as it does elsewhere.
 - Go-aheads are known by a list of English and Spanish words, the app's two languages. In another
   language a bare "continue" is taken as the request.
-- Words after a call came back count as going on without a goal, except in two cases, where they end
-  the turn as before: only commands came back, no change to a file, or the reply's last sentence
-  asks the person something. Other option: always go on, which cost a plain question two more
-  requests and put a goal on it, and answered the model's own question for the person.
+- Words after a call came back count as going on without a goal where nobody can answer: a scheduled
+  run, and one that denies and continues. Words never end such a turn.
+- In a chat it depends on what came back. After a change to a file, a question to the person ends the turn,
+  and any other words are asked for the goal. After a command, the first words are sent back once, with the
+  condition in the note: write the goal if the message asks for what the command does, else say that the
+  answer stands. The second end the turn. After nothing but a check (`npm test` for "why does it fail?") the
+  first do. Other option: always go on, which put a goal on a plain question.
+- When words end a turn in which something came back, the ending says what never ran: "Not run: tar czf
+  notes.tar.gz notes", "Nothing was changed: 1 change was sent back because no goal was written". It names
+  five commands and counts the rest. That is no outcome and sends no alert.
+- In the turn after that, the first call that needs a goal is not sent back again: the app writes the goal,
+  as after a go-ahead, and the call runs. "Yes" after a polite question then gets the work done.
+- A question to the person is known by its question mark. A list of options or one more sentence may stand
+  after it ("Which style? Just reply with a number."). Reading too much as a question costs little, because
+  the ending says what did not run.
 - The chat says once per text that the app wrote a goal. A model that clears its list clears the goal
   with it, and the app then writes the same one again without a second line in the chat.
 - The chat says that the app wrote the goal, in full ink, and the model may rewrite it. The to-do
@@ -23812,3 +23854,14 @@ Each entry names the choice and the other option.
   sent would need a new field and a hello feature, would save no disk, and would not help the old
   phones the finding is about, because they would not ask for it. What is left to gain is small: a
   finished 5,000-word answer (about 5,000 events, 0.85 MB) opens in 0.25 s.
+
+### TD-5469, once more — Taking hold of the chat's end again
+
+- A small move up still lets go of the end, as before. Sending a message with the view within 48 px of
+  the end takes hold again. Other option: ignore moves of a few pixels. A reader who starts to look back
+  slowly would then be pulled down again. The distance is the one at the last look at the view, plus what a
+  running reply has added since, and not the room a long message takes while it is typed.
+- A wheel or a finger over a box that scrolls by itself is not a move of the chat. When that box is at its
+  top and the browser moves the chat instead, the chat lets go.
+- End, Page Down and the arrow down take hold again when they come to the end. A click on a turn in the
+  Activity pane does not, since the person asked for that turn.

@@ -16444,6 +16444,8 @@ The owner: "The chat should naturally follow the typing of the model unless the 
 - [x] Tests: `autoscroll.test.ts` (a follow judged after more content arrived stays pinned; growth while pinned follows and while unpinned does not; Jump to latest through late measurements; wheel up, wheel down, a short chat; back to the bottom pins; shrinking keeps the pin; `observeSize`). Judging every scroll by position again, or not following growth, fails them.
 - [x] While a reply is written, looking back holds for every hand: a finger that draws the page down lets go as it moves, Page Up and the arrow keys let go before they move the view, and a view that only moves up never pins again, however near the end it still is. Coming back down to the end pins, as before.
 - [x] Tests in a browser that lays the chat out: `e2e/chat-scroll.spec.ts` (one click on a turn in the Activity pane, in a chat of 8, 15 and 30 turns just opened, shows that turn). Without the jump letting go first, all eleven fail. The same file scrolls up by trackpad, wheel, Page Up and finger while a reply grows by 0, 100 and 400 characters a second.
+- [x] Sending a message with the view within 48 px of the end takes hold of the end again: two fingers resting on a trackpad are enough to let go of it, and the message and its reply ran on out of sight.
+- [x] A wheel or a finger inside a box that scrolls by itself, such as the details of a failure card, does not let go of the end, unless that box has no more to give and the chat itself moves. End, Page Down and the arrow down take hold again when they come to the end, also when the view already stood there.
 
 **Size:** 2 · **Status:** Done
 
@@ -17086,6 +17088,12 @@ review round whose own check failed, or that ran none, ended with "found nothing
       command whose exit code is hidden (`node show.py | head`) stays out of it
 - [x] The same command in another folder of the project is another check
 - [x] Making a folder, git, printing, installing and asking for a version are not checks
+- [x] The text of an inline script (`python3 - <<'PY'`) says nothing about the line it stands in, and a
+      line that collects its own result (`fail=0; npm test || fail=1; exit $fail`) has that result
+- [x] A check is seen behind the programs that take a command (`docker run`, `kubectl exec`, `uvx`,
+      `eval`) and behind any program's `--`
+- [x] A script is a check by its name only when the name starts or ends with the word, and its hidden
+      exit code leaves nothing behind once another check passed
 - [x] The note to the model names every check that is left, also when another one passed in that round
 - [x] The window says "Not reviewed" where a review gave no verdict
 
@@ -17122,8 +17130,13 @@ whose check still failed after the last review round. Only the agent's own words
       had something pass after it, leaves the job `unchecked`. An emptied list does not hide a failed check
 - [x] A chat that ends that way is mailed where email is on, as its pause was. So is one that needs you
       after a review round that changed no file, with its check failed or never run. No other ending is
-- [x] What an ending named is named again after "continue" and after a restart, until the check has
-      passed, the step is done or dropped, or a new goal is written
+- [x] A check an ending named counts in the next job when that job goes on with it: the message is a bare
+      "continue" or names the check, the job changes a file the earlier one changed, works on a step of
+      its list, or runs the check. It then counts until it has passed, also after a restart
+- [x] In any other job it is named once more, apart ("From before: npm test has not passed"), and changes
+      no outcome. So is a check that can no longer be run. Goals have no part in this
+- [x] An ending that has no other reason names the files that changed after the last check passed
+- [x] The same command line run again in a later review round does not start another round
 - [x] A command that changes files of the work after the last pass counts as an edit
 - [x] A test run inside `$( )`, backticks or a wrapper program is seen as one, and asking a tool for its
       help, its version or its list of tests is no check
@@ -17135,7 +17148,8 @@ whose check still failed after the last review round. Only the agent's own words
 - [x] Tests: `test_ending_table.py`, `test_turn_outcome.py`, `test_turn_checks.py`,
       `test_scheduled_outcome.py`, `test_session_attention.py`, `test_last_ending.py`,
       `test_last_round.py`, `test_hidden_checks.py`, `test_shell_edits.py`, `test_tool_lookups.py`,
-      `test_pause_alert.py`, `turn-ending.test.ts`, `os-notify.test.ts`, `scheduled.test.ts`,
+      `test_pause_alert.py`, `test_changed_after_pass.py`, `test_checks_gone.py`,
+      `test_plain_checks.py`, `test_check_commands.py`, `turn-ending.test.ts`, `os-notify.test.ts`, `scheduled.test.ts`,
       `rail-attention.test.ts`, `autoscroll.test.ts`
 
 **Size:** 5 · **Depends on:** TD-5459, TD-5466, TD-5520 · **Status:** In review
@@ -17201,14 +17215,23 @@ Nothing ended that. A scripted model that never wrote one had sixty edits in a r
 - [x] Only when no message says what to do does the job end as "Needs you", which says so and how many
       changes, or commands, were sent back
 - [x] The model that had sixty edits sent back builds the page
-- [x] A question whose command came back is still no job, and costs no extra request. A reply that ends
-      with a question to the person ends the turn too
-- [x] The goal follows the branch, and one the app wrote lasts for its job
+- [x] A question whose command came back is still no job. The first answer in words is sent back once, the
+      second ends the turn; after nothing but a check the first does. A question to the person ends the
+      turn too, also with a list of options or one sentence behind it
+- [x] Where nobody can answer, words never end a turn in which a call came back: a scheduled job whose
+      only work is one command runs it
+- [x] When words do end such a turn, the ending says what never ran, in the window and on the command
+      line, and the message after it gets the work done
+- [x] The app's goal keeps the newest message whole as far as it fits, takes comments on lines with their
+      file, and says when the job before it ended with work left
+- [x] The goal follows the branch, and one the app wrote lasts for its job. Clearing old tool results or a
+      summary takes neither the goal nor the list away
 - [x] A provider that refuses the request for the goal alone does not fail the turn
 - [x] A command that only looks (`df`, `uname`, `which`, `id`, `node --version`, a file outside the
       folder) is no change, so it needs no goal and a plain question gets its answer
 - [x] Several changes in one reply count as one; a goal the model writes itself goes on as usual
-- [x] Tests: `test_app_goal.py`, `test_goal_follows.py`, `test_goal_steps.py`, `test_scheduled_outcome.py`, `todo-loop.test.ts`,
+- [x] Tests: `test_app_goal.py`, `test_app_goal_words.py`, `test_goal_follows.py`, `test_goal_steps.py`,
+      `test_sent_back.py`, `test_branch_state.py`, `test_scheduled_outcome.py`, `todo-loop.test.ts`,
       `reply-notes.test.ts`
 
 **Size:** 3 · **Depends on:** TD-5466, TD-5521 · **Status:** In review
