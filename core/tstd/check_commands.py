@@ -25,7 +25,7 @@ from pathlib import Path
 from .command_runners import bare
 from .line_ends import line_end
 from .look_only import part_looks
-from .plain_checks import plainly_a_check
+from .plain_checks import by_file_name, plainly_a_check
 from .shell_parts import Part, parts
 from .shell_scripts import script_of, with_scripts
 from .tool_lookups import asks_about_itself
@@ -97,6 +97,8 @@ class CheckLine:
     found: tuple[Part, ...] = ()
     #: Those that plainly test, build, lint or type-check.
     plain: frozenset[CheckName] = frozenset()
+    #: Those of *plain* that only the file name of a script calls a check.
+    by_name: frozenset[CheckName] = frozenset()
     #: The whole line runs under ``timeout``.
     timed: bool = False
 
@@ -159,15 +161,18 @@ def read_line(command: str, root: Path | None = None) -> CheckLine | None:
     folders = folders_of(found, root)
     checks: dict[int, CheckName] = {}
     plain: set[CheckName] = set()
+    by_name: set[CheckName] = set()
     for k, part in enumerate(found):
-        plainly = plainly_a_check(bare(part.words))
+        words = bare(part.words)
+        plainly = plainly_a_check(words)
         # A server in the background is there for the check after it.
         if _is_check(part) and (plainly or not (part.background or part.depth)):
             checks[k] = _name(part, folders[k])
             plain |= {checks[k]} if plainly else set()
+            by_name |= {checks[k]} if by_file_name(words, "/" in part.words[0]) else set()
     if not checks:
         return None
-    return CheckLine(checks, tuple(found), plain=frozenset(plain))
+    return CheckLine(checks, tuple(found), frozenset(plain), frozenset(by_name))
 
 
 def folders_of(found: Sequence[Part], root: Path | None) -> list[str]:

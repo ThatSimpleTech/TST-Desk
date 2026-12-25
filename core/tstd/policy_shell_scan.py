@@ -78,6 +78,9 @@ class Scanner:
         #: Each `$( … )`, `<( … )` and backtick outside all others: its span, and
         #: the commands in it. Only read by :mod:`tstd.shell_parts`.
         self.inner: list[tuple[int, int, str]] = []
+        #: The spans of the heredoc bodies, closing lines and all. Also for
+        #: :mod:`tstd.shell_parts`.
+        self.fed: list[tuple[int, int]] = []
         self._heredocs: list[Heredoc] = []
         self._subs = 0  # how many $( … ) we are inside
         self._nest = 0  # how many $( and ${ we are inside
@@ -358,6 +361,7 @@ class Scanner:
             start = self.i
             end, resume = body_end(self.text, start, doc, in_sub=self._subs > 0)
             doc.bodies.append(self.text[start:resume].rstrip("\n"))
+            self.fed.append((start, resume))
             if not doc.quoted:
                 self._body(self.text[start:end])
             self.i = resume

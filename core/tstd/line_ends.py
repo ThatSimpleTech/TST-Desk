@@ -3,16 +3,17 @@
 ``npm run build && npm test`` ends with 0 only when both passed.
 ``npm test | tail`` ends with ``tail``'s code and ``npm test || echo failed``
 with 0, whatever the tests did. Reading the last command is not enough: a group,
-``|| exit 1``, ``set -e`` or a saved ``$?`` each change whose code it is. So the
-line is walked as the shell walks it, and for every way it can end it is kept
-what each command had done by then.
+``|| exit 1``, ``set -e``, a saved ``$?`` or a result the line collects by itself
+(``npm test || fail=1; exit $fail``) each change whose code it is. So the line is
+walked as the shell walks it, and for every way it can end it is kept what each
+command had done by then.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 
 from .shell_parts import Part
 
@@ -25,6 +26,8 @@ _ALWAYS_PASS = frozenset({":", "echo", "printf", "true"})
 #: ``exit $rc``, where the line saved ``rc=$?`` earlier.
 _SAVED = re.compile(r"^\$\{?([A-Za-z_]\w*)\}?$")
 _LAST_CODE = re.compile(r"^(\$\?|\$\{?PIPESTATUS\[0\]\}?)$")
+#: A number that a variable takes to say that something failed.
+_FAILS = re.compile(r"^[1-9][0-9]*$")
 
 
 @dataclass(frozen=True)
@@ -74,28 +77,75 @@ def line_end(
     found: Sequence[Part], checks: Collection[int], code: int, *, sure: Collection[int] = ()
 ) -> LineEnd:
     """What *code* says of *checks*, places in *found*. Those in *sure* did not fail."""
-    kept, whole_pipe = _with_the_saved_code(found)
     sets = [part.words[1:] for part in found if part.words[:1] == ("set",) and not part.depth]
-    walk = _Walk(
-        kept,
-        checks,
-        sure,
-        strict=any(re.match(r"-[a-z]*e", word) for words in sets for word in words),
-        whole_pipe=whole_pipe or any("pipefail" in words for words in sets),
-    )
-    ends = walk.line().shut
-    way = ends.zero if code == 0 else ends.fail
+
+    def walk(kept: Sequence[Part], whole_pipe: bool, collects: bool) -> _Ends | None:
+        walked = _Walk(
+            kept,
+            checks,
+            sure,
+            strict=any(re.match(r"-[a-z]*e", word) for words in sets for word in words),
+            whole_pipe=whole_pipe or any("pipefail" in words for words in sets),
+            collects=collects,
+        )
+        ends = walked.line().shut
+        return None if walked.unclear else ends
+
     every = frozenset(checks)
+    collected = _with_the_collected_code(found)
+    ends = walk(collected, False, True) if collected is not None else None
+    if ends is not None:
+        way = ends.zero if code == 0 else ends.fail
+        # The line went on after the check that failed, and says no more of the rest.
+        unread = every - way.did.keys() if way is not None and code else frozenset[int]()
+    else:
+        kept, whole_pipe = _with_the_saved_code(found)
+        ends = walk(kept, whole_pipe, False) or _Ends()
+        way = ends.zero if code == 0 else ends.fail
+        unread = every - {k for k, part in enumerate(kept) if k in every and part is found[k]}
     if way is None:
         return LineEnd(frozenset(), frozenset(), every)
-    seen = {k for k, part in enumerate(kept) if k in every and part is found[k]}
-    did = {**way.did, **dict.fromkeys(every - seen, frozenset({_FAILED}))}
+    did = {**way.did, **dict.fromkeys(unread, frozenset({_FAILED}))}
     failed = way.codes if code else frozenset[int]()
     return LineEnd(
         passed=frozenset(k for k, what in did.items() if what == {_PASSED}) - failed,
         failed=failed,
         hidden=frozenset(k for k, what in did.items() if _FAILED in what) - failed,
     )
+
+
+def _with_the_collected_code(found: Sequence[Part]) -> list[Part] | None:
+    """``fail=0; npm test || fail=1; exit $fail`` as ``npm test || exit 1; exit 0``.
+
+    None for a line that does not end that way: its variable has to start at 0, be
+    set to nothing but another fixed number, and be what the line leaves with.
+    """
+    last = found[-1].words if found else ()
+    saved = _SAVED.match(last[1]) if last[:1] == ("exit",) and len(last) == 2 else None
+    if saved is None:
+        return None
+    kept, started = list(found), False
+    for k, part in enumerate(found):
+        value = next((w.partition("=")[2] for w in part.led if _sets(w, saved.group(1))), None)
+        if any(_sets(word, saved.group(1)) for word in part.words):  # `export fail=1`
+            return None
+        if value is None or part.words or part.depth:
+            continue
+        if not started:
+            if value != "0" or part.joint == "||" or _KEYWORDS & set(part.led):
+                return None
+            started = True
+        elif _FAILS.match(value) or (value == "$?" and part.joint == "||"):
+            led = tuple(word for word in part.led if word in _KEYWORDS)
+            kept[k] = replace(part, words=("exit", "1"), led=led)
+        else:
+            return None
+    kept[-1] = replace(found[-1], words=("exit", "0"))
+    return kept if started else None
+
+
+def _sets(word: str, name: str) -> bool:
+    return word.partition("=")[0] == name and "=" in word
 
 
 def _with_the_saved_code(found: Sequence[Part]) -> tuple[Sequence[Part], bool]:
@@ -132,6 +182,7 @@ class _Walk:
         *,
         strict: bool,
         whole_pipe: bool,
+        collects: bool = False,
         span: range | None = None,
     ) -> None:
         self._found = found
@@ -141,6 +192,17 @@ class _Walk:
         self._whole_pipe = whole_pipe
         self._tokens = list(_tokens(found, range(len(found)) if span is None else span))
         self._at = 0
+        #: The line collects its result, and says "failed" where nothing did.
+        self.unclear = False
+        self._collects = collects
+        # What is read runs only when something before it failed.
+        self._failing = False
+
+    def _when_failed(self, read: Callable[[], _Ends], *, failed: bool = True) -> _Ends:
+        before, self._failing = self._failing, self._failing or failed
+        ends = read()
+        self._failing = before
+        return ends
 
     def _peek(self) -> str | int | None:
         return self._tokens[self._at] if self._at < len(self._tokens) else None
@@ -180,7 +242,7 @@ class _Walk:
         ends = self._pipe()
         while (sign := self._peek()) in ("&&", "||"):
             self._at += 1
-            then = self._pipe()
+            then = self._when_failed(self._pipe, failed=sign == "||")
             ends = _both(ends, then) if sign == "&&" else _or(ends, then)
         return ends
 
@@ -222,14 +284,16 @@ class _Walk:
     def _if(self) -> _Ends:
         asked = self.line("then")
         self._skip("then")
-        then = self.line("elif", "else", "fi")
+        turned = asked.zero is not None and bool(asked.zero.codes)  # `if ! npm test`
+        then = self._when_failed(lambda: self.line("elif", "else", "fi"), failed=turned)
         token = self._take()
         left = _Ends(None, None, asked.left_zero, asked.left_fail)
         ran = _join(left, _follow(asked.zero, None, then))
         if token == "elif":
-            return _join(ran, _follow(None, asked.fail, self._if()))
+            other = self._when_failed(self._if, failed=not turned)
+            return _join(ran, _follow(None, asked.fail, other))
         if token == "else":
-            other = self.line("fi")
+            other = self._when_failed(lambda: self.line("fi"), failed=not turned)
             self._skip("fi")
             return _join(ran, _follow(None, asked.fail, other))
         # `if [ -f package.json ]; then npm test; fi` is read as having run it.
@@ -266,6 +330,7 @@ class _Walk:
                 return _LEAVES
             ends = _Ends(left_zero=_Way(), left_fail=_Way())
             if code[0].isdigit():
+                self.unclear |= self._collects and code[0] != "0" and not self._failing
                 ends = _Ends(left_zero=_Way()) if int(code[0]) == 0 else _Ends(left_fail=_Way())
             return ends
         if program in _ALWAYS_PASS:

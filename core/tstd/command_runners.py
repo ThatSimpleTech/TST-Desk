@@ -1,8 +1,10 @@
 """The command behind what only starts it: ``uv run``, ``docker exec``, ``npx`` (TD-5521).
 
 ``docker compose exec -T app npm test`` runs ``npm test``. Read as a run of
-``docker`` it said nothing about the tests. Only the forms listed here are
-looked through; a word this misses leaves the command as it was written.
+``docker`` it said nothing about the tests. The forms listed here are looked
+through. A list always misses some, so of a program that takes a command, and
+behind any program's ``--``, the first check that is known as one is what it runs.
+A word all this misses leaves the command as it was written.
 """
 
 from __future__ import annotations
@@ -11,7 +13,8 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from .policy_shell_words import program_name
+from .plain_checks import CHECK_PROGRAMS, TASK_RUNNERS, known_check
+from .policy_shell_words import SHELLS, program_name
 
 
 @dataclass(frozen=True)
@@ -58,10 +61,36 @@ _RUNNERS = (
     _Runner(("docker", "compose", "exec"), _COMPOSE, place=True),
     _Runner(("docker", "compose", "run"), _COMPOSE_RUN, place=True),
 )
+#: The words that start a command whose own options and names are not listed here.
+_TAKE_A_COMMAND = (
+    ("bunx",),
+    ("cargo", "with"),
+    ("conda", "run"),
+    ("docker", "run"),
+    ("dotenv",),
+    ("doppler", "run"),
+    ("hatch", "run"),
+    ("kubectl", "exec"),
+    ("mamba", "run"),
+    ("micromamba", "run"),
+    ("pdm", "run"),
+    ("pipx", "run"),
+    ("pnpm", "dlx"),
+    ("uv", "tool", "run"),
+    ("uvx",),
+    ("xvfb-run",),
+    ("yarn", "dlx"),
+    ("yarn", "exec"),
+)
+#: What stands behind their `--` is a file, a word to look for, or for the task.
+_NAMES_AFTER_DASHES = TASK_RUNNERS | CHECK_PROGRAMS | {"git", "grep", "rg"}
 _PYTHON = re.compile(r"^python[0-9.]*$")
 _ASSIGNS = re.compile(r"^[A-Za-z_]\w*=")
 #: Their short names for ``test``.
-_SHORT_TEST = {"npm": frozenset({"t", "tst"}), "pnpm": frozenset({"t", "tst"})}
+_SHORT_TEST = {
+    "npm": frozenset({"cit", "install-ci-test", "install-test", "it", "t", "tst"}),
+    "pnpm": frozenset({"it", "install-test", "t", "tst"}),
+}
 
 
 def bare(words: Sequence[str]) -> list[str]:
@@ -72,12 +101,33 @@ def bare(words: Sequence[str]) -> list[str]:
     left[0] = program_name(left[0])
     if _PYTHON.match(left[0]):
         left[0] = "python"
-    elif left[0] == "docker-compose":
+    elif left[0] in ("docker-compose", "podman-compose"):
         left[:1] = ["docker", "compose"]
+    elif left[0] == "podman":
+        left[0] = "docker"
     for runner in _RUNNERS:
         if behind := _behind(left, runner):
             return bare(behind)
+    if taken := _taken(left):
+        return bare(taken)
     return _test_in_full(left)
+
+
+def _taken(words: Sequence[str]) -> list[str]:
+    """The command that a program takes, when it is known as one that checks or that
+    starts another; empty otherwise."""
+    takes = any(tuple(words[: len(starts)]) == starts for starts in _TAKE_A_COMMAND)
+    at = 0
+    if not takes:
+        if "--" not in words or words[0] in _NAMES_AFTER_DASHES:
+            return []
+        at = words.index("--")
+    for k in range(at + 1, len(words)):
+        behind = list(words[k:])
+        starts = any(_behind(behind, runner) for runner in _RUNNERS)
+        if starts or behind[0] in SHELLS or known_check(behind):
+            return behind
+    return []
 
 
 def _behind(words: Sequence[str], runner: _Runner) -> list[str]:

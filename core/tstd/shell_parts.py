@@ -87,7 +87,7 @@ def parts(command: str) -> list[Part] | None:
     joint: Joint = ""
     opens = _brackets("(", command[: outer[0].start]) if outer else ""
     for seg, after in zip(outer, [*outer[1:], None], strict=True):
-        gap = command[seg.end : after.start if after is not None else len(command)]
+        gap = _between(scanner, seg.end, after.start if after is not None else len(command))
         behind = _joint(gap)
         part, first = _part(seg, joint, background=behind == "&"), seg.raw_words()[:1]
         if found and not part.words and (first == ["}"] or (found[-1].closes and _redirects(seg))):
@@ -113,6 +113,17 @@ def _inside(text: str) -> list[Part]:
     found[first] = replace(found[first], opens="(" + found[first].opens)
     found[-1] = replace(found[-1], closes=found[-1].closes + ")")
     return found
+
+
+def _between(scanner: Scanner, start: int, end: int) -> str:
+    """The line from *start* to *end*, without the texts it feeds its commands: a
+    bracket in a script is the script's."""
+    kept: list[str] = []
+    for begins, ends in scanner.fed:
+        if start <= begins and ends <= end:
+            kept.append(scanner.text[start:begins])
+            start = ends
+    return "".join((*kept, scanner.text[start:end]))
 
 
 def _brackets(bracket: str, gap: str) -> str:

@@ -15,8 +15,10 @@ from collections.abc import Iterable, Sequence
 #: The words that say so, as a program, a script or an argument has them.
 _WORDS = frozenset(
     {"build", "builds", "check", "checks", "compile", "e2e", "lint", "linter", "spec", "specs"}
-    | {"test", "testing", "tests", "typecheck", "verify"}
+    | {"test", "testing", "tests", "typecheck", "validate", "verify"}
 )
+#: Those that say it only as the name of a task: `make ci`, `go vet`, `cargo nextest`.
+_TASKS = frozenset({"ci", "nextest", "vet"})
 #: Programs that do nothing else, whose name says it to those who know them.
 CHECK_PROGRAMS = frozenset(
     {"biome", "clippy", "cmake", "ctest", "cypress", "eslint", "flake8", "jest", "mocha"}
@@ -40,6 +42,11 @@ _ASKS = frozenset(
     {"[", "cksum", "cmp", "comm", "createdb", "curl", "diff", "dropdb", "http", "jq", "mongosh"}
     | {"mysql", "psql", "redis-cli", "sqlite3", "ssh", "test", "wget"}
 )
+#: Tools with a command that checks: `cargo test`, `go vet`, `terraform validate`.
+_TOOLS = TASK_RUNNERS | frozenset(
+    {"cargo", "dart", "dotnet", "flutter", "go", "golangci-lint", "mix", "playwright"}
+    | {"prettier", "ruff", "swift", "terraform", "tofu", "vite"}
+)
 INTERPRETERS = re.compile(
     r"^(ba|da|z|k)?sh$|^(bun|deno|node|perl|php|pwsh|python|ruby|ts-node|tsx)[0-9.]*$"
 )
@@ -60,7 +67,7 @@ def plainly_a_check(words: Sequence[str]) -> bool:
     if not words or words[0] in _ASKS or _WATCHES & set(words):
         return False
     program, rest = words[0], [w for w in words[1:] if not w.startswith("-")]
-    if program in CHECK_PROGRAMS or _says(program) or _FLAGS & set(words[1:]):
+    if program in CHECK_PROGRAMS or _named_for_it(program) or _FLAGS & set(words[1:]):
         return True
     if program in _BUILDS_BARE and not rest:
         return True
@@ -74,6 +81,55 @@ def plainly_a_check(words: Sequence[str]) -> bool:
     return _any_says(rest[:1])
 
 
+def by_file_name(words: Sequence[str], in_folder: bool) -> bool:
+    """Whether nothing but the name of the script they run says that *words* check:
+    ``python build_price_table.py``, ``./smoke-test.sh``. *in_folder* tells that the
+    program itself was started from a folder, as a script without an ending is."""
+    at = 0
+    if INTERPRETERS.match(words[0]):
+        at = next((k for k, w in enumerate(words) if k and not w.startswith("-")), 0)
+    elif words[0] in CHECK_PROGRAMS | _TOOLS or not (in_folder or "." in words[0]):
+        return False
+    folder = words[at].rpartition("/")[0] if at else ""
+    unnamed = [*words[:at], f"{folder}/script", *words[at + 1 :]]
+    return plainly_a_check(words) and not plainly_a_check(unnamed)
+
+
+def known_check(words: Sequence[str]) -> bool:
+    """Whether *words* begin with a program known by its name and say that they check:
+    ``npm test`` in ``docker run --rm node:20 npm test``, not the ``test`` in it."""
+    known = words[0] in CHECK_PROGRAMS | _TOOLS or INTERPRETERS.match(words[0])
+    return bool(known) and plainly_a_check(words)
+
+
+#: What a person calls the kinds of check, and the names that say each.
+_KINDS = {
+    "build": frozenset({"build", "builds", "cmake", "compile", "webpack", "xcodebuild"}),
+    "lint": frozenset(
+        {"biome", "clippy", "eslint", "flake8", "lint", "linter", "oxlint", "phpstan"}
+        | {"pylint", "rubocop", "ruff", "shellcheck", "stylelint", "vet"}
+    ),
+    "test": frozenset(
+        {"ctest", "cypress", "e2e", "jest", "mocha", "nextest", "nox", "phpunit", "playwright"}
+        | {"pytest", "rspec", "spec", "specs", "test", "testing", "tests", "tox", "unittest"}
+        | {"vitest"}
+    ),
+    "typecheck": frozenset({"mypy", "pyright", "tsc", "typecheck"}),
+}
+
+
+def kinds_of(words: Sequence[str]) -> frozenset[str]:
+    """Which kinds of check *words* name: ``npm run test:lint`` tests and lints."""
+    for word in words:
+        tokens = {*_tokens(word), word}
+        found = {kind for kind, names in _KINDS.items() if names & tokens}
+        if {"type", "check"} <= tokens:
+            found.add("typecheck")
+        if found:
+            return frozenset(found)
+    return frozenset({"build"}) if words[:1] == ["make"] else frozenset()
+
+
 def _runs_a_check(arguments: Sequence[str]) -> bool:
     """Whether the script an interpreter runs is one: its name, its folder, its task."""
     for k, word in enumerate(arguments):
@@ -82,15 +138,25 @@ def _runs_a_check(arguments: Sequence[str]) -> bool:
         if word.startswith("-"):
             continue
         *folders, script = re.split(r"[/\\]", word)
-        named = _says(script.rsplit(".", 1)[0]) or bool(_TEST_FOLDERS & set(folders))
+        named = _named_for_it(script) or bool(_TEST_FOLDERS & set(folders))
         return named or _any_says(arguments[k + 1 : k + 2])  # `manage.py test`
     return False
 
 
 def _any_says(words: Iterable[str]) -> bool:
-    return any(_BARE_WORD.match(word) and _says(word) for word in words)
+    return any(_BARE_WORD.match(word) and (word in _TASKS or _says(word)) for word in words)
 
 
 def _says(name: str) -> bool:
-    tokens = {token.lower() for token in _TOKEN.findall(name)}
-    return bool(tokens & (_WORDS | CHECK_PROGRAMS))
+    return any(token in _WORDS | CHECK_PROGRAMS for token in _tokens(name))
+
+
+def _named_for_it(file: str) -> bool:
+    """Whether a file is named for a check: ``run_tests.sh`` and ``check_invoice.py``
+    are, ``seed_test_data.py`` is not."""
+    tokens = _tokens(file.rsplit(".", 1)[0])
+    return any(token in _WORDS | CHECK_PROGRAMS for token in (*tokens[:1], *tokens[-1:]))
+
+
+def _tokens(name: str) -> list[str]:
+    return [token.lower() for token in _TOKEN.findall(name)]

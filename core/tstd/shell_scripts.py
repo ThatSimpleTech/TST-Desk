@@ -1,4 +1,4 @@
-"""The commands of a script that a line hands to a shell: ``bash -c "…"`` (TD-5521).
+"""The commands of a script that a line hands to a shell: ``bash -c "…"``, ``eval "…"`` (TD-5521).
 
 ``docker compose exec app sh -c "npm test" | tail`` runs the tests as
 ``npm test | tail`` does, so the script's commands are read in the place of the
@@ -33,8 +33,10 @@ def with_scripts(found: Sequence[Part]) -> list[Part]:
 
 
 def _script(words: Sequence[str]) -> str | None:
-    if not words or program_name(words[0]) not in SHELLS:
+    if not words or program_name(words[0]) not in SHELLS | {"eval"}:
         return None
+    if words[0] == "eval" and any(sign in word for word in words for sign in "$`"):
+        return None  # what it runs is not known until it runs
     scripts = run_strings(list(words), True)
     return scripts[0][0] if scripts else None
 

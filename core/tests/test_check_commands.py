@@ -136,6 +136,134 @@ def test_what_an_exit_code_says(
     assert (_said(command, 0), _said(command, 1)) == (zero, one)
 
 
+_SCRIPT = "def f(x):\n    return (x\n+ 1)\nassert f(1) == 2, ')'\nprint('done')"
+
+
+@pytest.mark.parametrize(
+    ("command", "zero", "one"),
+    [
+        (f"python3 - <<'PY'\n{_SCRIPT}\nPY", {"passed": ["PY"]}, {"failed": ["PY"]}),
+        (f"python3 - <<PY\n{_SCRIPT}\nPY\n", {"passed": ["PY"]}, {"failed": ["PY"]}),
+        (f"node - <<-'JS'\n{_SCRIPT}\n\tJS", {"passed": ["JS"]}, {"failed": ["JS"]}),
+        (f"python3 /dev/stdin << 'PY'\n{_SCRIPT}\nPY", {"passed": ["PY"]}, {"failed": ["PY"]}),
+        (f"(python3 - <<'PY'\n{_SCRIPT}\nPY\n)", {"passed": ["PY"]}, {"failed": ["PY"]}),
+        # Two texts, one after the other and both on one line.
+        (
+            f"python3 - <<'A' && node - <<'B'\n{_SCRIPT}\nA\n{_SCRIPT}\nB",
+            {"passed": ["A", "B"]},
+            {"failed": ["A", "B"]},
+        ),
+        (
+            f"python3 - <<'A'\n{_SCRIPT}\nA\nnode - <<'B'\n{_SCRIPT}\nB",
+            {"passed": ["B"], "hidden": ["A"]},
+            {"failed": ["B"], "hidden": ["A"]},
+        ),
+        # A command after the text: the exit code is its own.
+        (
+            f"python3 - <<'PY'\n{_SCRIPT}\nPY\nnpm test",
+            {"passed": ["test"], "hidden": ["PY"]},
+            {"failed": ["test"], "hidden": ["PY"]},
+        ),
+        (
+            f"set -e\npython3 - <<'PY'\n{_SCRIPT}\nPY\nnpm test",
+            {"passed": ["PY", "test"]},
+            {"failed": ["PY", "test"]},
+        ),
+        # A text that begins with a sign of the shell's is still text.
+        (
+            "python3 - <<'PY' || exit 1\n&& print(1) | (\nPY\nnpm test",
+            {"passed": ["PY", "test"]},
+            {"failed": ["PY", "test"]},
+        ),
+        (f"cat > x.py <<'E'\n{_SCRIPT}\nE\nnpm test", {"passed": ["test"]}, {"failed": ["test"]}),
+        # The pipe is there, on the first line.
+        (f"python3 - <<'PY' | tail -3\n{_SCRIPT}\nPY", {"hidden": ["PY"]}, {"hidden": ["PY"]}),
+    ],
+)
+def test_the_text_a_command_is_fed_is_no_part_of_the_line(
+    command: str, zero: dict[str, list[str]], one: dict[str, list[str]]
+) -> None:
+    assert (_fed(command, 0), _fed(command, 1)) == (zero, one)
+
+
+def _fed(command: str, code: int) -> dict[str, list[str]]:
+    """What the code says, a fed script by the word that closes it."""
+    return {
+        word: sorted(name.split("\n")[-1].strip() for name in names)
+        for word, names in _said(command, code).items()
+    }
+
+
+@pytest.mark.parametrize(
+    ("command", "zero", "one"),
+    [
+        (
+            'code=0; for p in a b; do [ -f "$p" ] || code=1; done; exit $code',
+            {"passed": ["]"]},
+            {"failed": ["]"]},
+        ),
+        (
+            "fail=0; pytest || fail=1; npm test || fail=1; exit $fail",
+            {"passed": ["pytest", "test"]},
+            {"failed": ["pytest", "test"]},
+        ),
+        (
+            'cd app && fail=0\npytest || fail=1\nnpm test || fail=2\nexit "${fail}"',
+            {"passed": ["pytest", "test"]},
+            {"failed": ["pytest", "test"]},
+        ),
+        (
+            "rc=0; npm test || { echo bad; rc=1; }; tail log; exit $rc",
+            {"passed": ["test"]},
+            {"failed": ["test"]},
+        ),
+        (
+            "rc=0; if ! npm test; then rc=1; fi; echo done; exit $rc",
+            {"passed": ["test"]},
+            {"failed": ["test"]},
+        ),
+        (
+            "rc=0; if npm test; then echo ok; else rc=1; fi; exit $rc",
+            {"passed": ["test"]},
+            {"failed": ["test"]},
+        ),
+        (
+            "rc=0; pytest || rc=$?; npm test || rc=$?; exit $rc",
+            {"passed": ["pytest", "test"]},
+            {"failed": ["pytest", "test"]},
+        ),
+        # What only fetches a value for it stands aside.
+        (
+            'rc=0; for p in a b; do s=$(curl -s x/$p); [ "$s" = 200 ] || rc=1; done; exit $rc',
+            {"passed": ["]"]},
+            {"failed": ["]"]},
+        ),
+        # A check whose result it does not take in.
+        (
+            "fail=0; npm run lint; npm test || fail=1; exit $fail",
+            {"passed": ["test"], "hidden": ["lint"]},
+            {"failed": ["test"], "hidden": ["lint"]},
+        ),
+        (
+            "fail=0; npm test || fail=1; npm run lint; exit $fail",
+            {"passed": ["test"], "hidden": ["lint"]},
+            {"failed": ["test"], "hidden": ["lint"]},
+        ),
+        # It does not say what the tests did.
+        ("fail=0; npm test || fail=1; fail=0; exit $fail", *[{"hidden": ["test"]}] * 2),
+        ("fail=1; npm test || fail=1; exit $fail", *[{"hidden": ["test"]}] * 2),
+        ("fail=0; npm test || (echo bad; fail=1); exit $fail", *[{"hidden": ["test"]}] * 2),
+        ("fail=0; npm test | tail || fail=1; exit $fail", *[{"hidden": ["test"]}] * 2),
+        ("fail=0; npm test || fail=1; exit $other", *[{"hidden": ["test"]}] * 2),
+        ("fail=0; npm test || fail=1; echo $fail", *[{"hidden": ["test"]}] * 2),
+    ],
+)
+def test_a_line_that_collects_its_own_result(
+    command: str, zero: dict[str, list[str]], one: dict[str, list[str]]
+) -> None:
+    assert (_said(command, 0), _said(command, 1)) == (zero, one)
+
+
 def test_a_line_that_cannot_be_cut_is_one_check() -> None:
     line = "echo $((1+2)); npm test"
     assert _said(line, 1) == {"failed": [line]}
