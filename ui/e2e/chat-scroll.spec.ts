@@ -232,6 +232,23 @@ test("a wheel over details that are at their top moves the chat, which lets go",
 	expect(await view(page)).toMatchObject({ letGo: true });
 });
 
+test("and it lets go too while a reply grows from one frame to the next", async ({ page }) => {
+	await failed(page);
+	await page.evaluate(() => window.__chatHarness!.send(0));
+	await page.waitForTimeout(300);
+	await page.locator(BOX).last().hover();
+	await page.evaluate(() => {
+		const reply = [...document.querySelectorAll<HTMLElement>("#chat [aria-posinset]")].at(-1)!;
+		let grown = 0;
+		setInterval(() => (reply.style.paddingBottom = `${(grown += 0.5)}px`), 5);
+	});
+	await page.waitForTimeout(200);
+	expect(await view(page)).toMatchObject({ letGo: false });
+	await page.mouse.wheel(0, -40);
+	await page.waitForTimeout(500);
+	expect(await view(page)).toMatchObject({ letGo: true });
+});
+
 test.describe("a message sent on a phone", () => {
 	test.use({ viewport: { width: 412, height: 839 }, isMobile: true, hasTouch: true });
 	test("after a finger moved the chat a little is followed", async ({ page }) => {

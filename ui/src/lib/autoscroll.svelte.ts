@@ -21,7 +21,7 @@
 // Two fingers resting on a trackpad move the chat a few px, and that lets go
 // too. So a message sent from within reach of the end takes hold of it again,
 // and so does a key that goes to the end. A wheel or a finger inside a box that
-// scrolls by itself is not a move of the chat.
+// scrolls by itself is not a move of the chat, until that box is at its top.
 //
 // TD-5521: a scroll that moved up is the browser's own when the chat or its
 // content changed size since the last look: at the end of a turn the chat gets
@@ -145,7 +145,7 @@ export function createAutoScroll(
       // Down to the bottom, or up because the content shrank to the view.
       const atEnd = isAtBottom(top, container.clientHeight, container.scrollHeight, 1);
       if (top > lastTop || (top < lastTop && atEnd)) pinnedState.pinned = true;
-      // That box was at its top already, so it was the chat that moved.
+      // That box came to its top, so it was the chat that moved.
       else if (top < lastTop && inside && !resized) pinnedState.pinned = false;
     } else if (top < lastTop - UP_MOVE_PX) {
       if (pinnedState.pinned && resized) return toBottom();
@@ -177,6 +177,8 @@ export function createAutoScroll(
     if (y < finger.y) finger = { x, y };
     const down = y - finger.y;
     if (down <= FINGER_MOVE_PX || down <= Math.abs(x - finger.x)) return;
+    // Drawn up first, it moved the box, which now has room to go back.
+    inside ||= scrollsInside(event.target);
     if (scrollable() && !inside) pinnedState.pinned = false;
   }
 
@@ -228,14 +230,14 @@ export function createAutoScroll(
   return self;
 }
 
-/** Whether a wheel or a finger on something in *container* moves a box in there
- *  that scrolls by itself, such as a long error, and not the container. */
+/** Whether a wheel or a finger that goes up on something in *container* moves a
+ *  box in there that scrolls by itself, such as a long error. One that is at its
+ *  top leaves the move to the container. */
 export function innerScroll(container: Element): (target: unknown) => boolean {
   return (target) => {
     let el = target instanceof Element ? target : null;
     for (; el !== null && el !== container; el = el.parentElement) {
-      const overflows = el.scrollHeight > el.clientHeight + 1;
-      if (overflows && /auto|scroll/.test(getComputedStyle(el).overflowY)) return true;
+      if (el.scrollTop > 0 && /auto|scroll/.test(getComputedStyle(el).overflowY)) return true;
     }
     return false;
   };

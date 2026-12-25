@@ -282,10 +282,18 @@ describe("only the reader unpins (TD-5469)", () => {
     c.wheel(-40, "box");
     c.finger([150, 200], [150, 260], "box");
     expect(auto.pinned).toBe(true);
-    // It is at its top, and the browser moves the chat instead.
+    // It came to its top, and the browser moves the chat instead.
     c.scrollTop = 460;
     c.fireScroll();
     expect(auto.pinned).toBe(false);
+  });
+
+  it("a finger that first moved such a box on, then back, is that box's", () => {
+    const c = fakeContainer({ scrollTop: 500 });
+    const at = [false, true];
+    const auto = createAutoScroll(c, undefined, () => at.shift() ?? true);
+    c.finger([150, 200], [150, 140], [150, 190], "box");
+    expect(auto.pinned).toBe(true);
   });
 
   it("scrolling back down to the bottom pins again", () => {
