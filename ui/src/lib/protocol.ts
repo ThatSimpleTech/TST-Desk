@@ -2479,7 +2479,8 @@ export type TurnOutcome = "checked" | "unchecked" | "needs_you";
  *  blocked, one it never finished, a check that still fails, or the goal it
  *  never wrote (TD-5524). `unsettled` alone makes the job "unchecked": a check
  *  that has not passed on the work as it is, because it failed and only another
- *  one passed after it, or gave no result. */
+ *  one passed after it, or gave no result. Once the review rounds are used up, a
+ *  test, build, lint or type check that failed makes it "needs_you" by itself. */
 export interface TurnNeed {
   kind: "goal" | "blocked" | "open" | "check" | "unsettled";
   text: string;

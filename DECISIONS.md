@@ -23429,11 +23429,41 @@ Each entry names the choice and the other option.
   whole list. The owner decided that. Other options: pause and wait, or end as "Done, not checked".
 - That is the one place where a failed check with a different pass after it is "Needs you". Before
   the last round it is "Done, not checked", because a later round can still run it. After the last
-  round nothing will. A check that gave no result and never failed stays "Done, not checked", and
-  when the last round's fixes were followed by passing checks the job is judged as any other.
+  round nothing will. It takes a command that is plainly a check: its name says that it tests,
+  builds, lints or checks types. Any other command that failed once and had something pass after it
+  (`node -e "require('./nothere')"` in the first minute) leaves "Done, not checked". A check that
+  gave no result and never failed does too, and when the last round's fixes were followed by passing
+  checks the job is judged as any other. An emptied to-do list changes none of this.
+- "Needs you" after the last round is the one ending of a chat that is mailed. The chat paused there
+  before, and a pause is mailed. Other option: mail every "Needs you", which fills a mailbox set up for job reports with
+  chats the person is sitting at.
+- The one-line text for alerts and receipts names five things and counts the rest, and the desktop
+  notice is cut at 200 characters. Both name the failed checks first, so the cut never hides that
+  the tests fail. The chat's own card shows everything and keeps its order.
 - "Used up" means that the turn ends in the last round allowed, whether or not that round changed a
   file. With `review_rounds: 0` they are never used up.
 - Handing a job that is stuck to a stronger model is not built. It is a question of its own.
+- What an ending named stays until it is settled. After "continue", or any message that brings no
+  new goal, the next ending names it again until the check has passed or the step is done or
+  dropped, also after a restart. Other option: judge each turn by what ran in it, as before. After
+  "continue", a job whose tests still failed could then end as "Done and checked".
+- A new goal ends that, because it is another job. A goal that a model writes anew after a bare
+  "continue" does not, nor one after fewer than five words when the goal before it was the app's or
+  there was none: those words cannot say what the job is. The other way round, a real new job in
+  four words keeps the old check in its ending until that check passes.
+- A command that changes files of the work after the last pass counts as an edit, for the review
+  rounds and for the ending: `sed -i`, `cp`, a redirect, `git checkout -- file`, an unpacked archive.
+  Not when it only removes files, nor when all it writes is outside the workspace, in the chat's
+  scratch folder or in a `.log` file. A new branch from the files as they are changes nothing. It is
+  read from the words of the command, so a script that writes files without saying so is not seen.
+  Other option: compare the files on disk before and after each command, which is slow in a large
+  folder and would count what a build writes.
+- A test run inside `$( )`, backticks or a wrapper such as `docker compose exec app` or `xvfb-run`
+  is a check like the same run on its own, and its hidden exit code counts as no result. Inside
+  `$( )` and backticks only what is plainly a check counts, since most such commands fetch a value.
+- Asking a tool about itself is no check, as asking its version is not: `--help`, `--list`,
+  `pytest --collect-only`, `make -n`. Asking the work's own program is one, since
+  `python3 cli.py --help` runs it.
 - A scheduled run that needs you keeps the status `ok` and carries the outcome beside it, and no
   retry is made: a second try would meet the same blocked step. Other option: record it as failed.
 - Whether its follow-on job starts is as it was. With the loop set to `enforce`, not when items
@@ -23480,15 +23510,28 @@ Each entry names the choice and the other option.
 - The one-tool request does not force a tool choice, since not every provider takes one. It has
   another tool list than the requests around it, so where a provider caches the start of a request,
   that one request is read in full.
-- The request is the person's own words, from the message that started the job, cut to the field's
-  600 characters. A bare go-ahead ("continue", "yes", "do it") names no work, so the last message
-  that does is taken. Quality and check are one fixed line each. No model is called and nothing is
-  made up about the task. Other option: have a model write the goal, which costs a call and can put
-  words in the person's mouth.
+- The request is the person's own words: everything they wrote since the last job ended, cut to the
+  field's 600 characters. When that is fewer than five words ("continue", "make it blue"),
+  what they wrote for the job before goes in front of it. Text the app added around their words is
+  left out. Quality and check are one fixed line each. No model is called and nothing is made up
+  about the task. Other option: have a model write the goal, which costs a call and can put words in
+  the person's mouth.
+- A goal the app wrote lasts for its job. The next message is asked for its own goal, and gets one
+  of the app's again only when the model writes none. A goal the model wrote stays, as before.
+- The goal follows the branch, as the to-do list does: after an edited message or a switch to
+  another version, the goal is the one that branch set, or none. Other option: keep the newest goal,
+  which left the goal of a message that was gone at the head of other work.
+- When a provider refuses the request that offers only `task_list` (status 400 or 422), that is a
+  request that brought no goal: the app writes it and the turn goes on. Any other error ends the
+  turn as it does elsewhere.
 - Go-aheads are known by a list of English and Spanish words, the app's two languages. In another
   language a bare "continue" is taken as the request.
-- Words after a call came back count as going on without a goal. So a question whose command came
-  back costs two more requests than before; it still ends as no job.
+- Words after a call came back count as going on without a goal, except in two cases, where they end
+  the turn as before: only commands came back, no change to a file, or the reply's last sentence
+  asks the person something. Other option: always go on, which cost a plain question two more
+  requests and put a goal on it, and answered the model's own question for the person.
+- The chat says once per text that the app wrote a goal. A model that clears its list clears the goal
+  with it, and the app then writes the same one again without a second line in the chat.
 - The chat says that the app wrote the goal, in full ink, and the model may rewrite it. The to-do
   list stays the model's: the app adds no items to it.
 - Commands that only look are a list of their own (`look_only.py`), apart from the permission list

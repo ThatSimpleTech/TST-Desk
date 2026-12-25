@@ -3637,7 +3637,9 @@ class TurnNeed(BaseModel):
     each of the four makes it ``needs_you``. ``unsettled`` alone makes it
     ``unchecked``: a check that has not passed on the work as it is, because it
     failed and only another one passed after it, or gave no result (a pipe hid
-    its exit code, or it was stopped). ``reason`` is the item's note, or how the
+    its exit code, or it was stopped). Once the review rounds are used up, a
+    test, build, lint or type check that failed makes it ``needs_you`` by
+    itself. ``reason`` is the item's note, or how the
     check fell short.
     """
 
@@ -3842,7 +3844,8 @@ class TaskList(DaemonEvent):
     The native loop's counterpart of ``grok_plan``. Each event carries the
     full list, so the newest one is the truth; an empty list clears it.
     ``goal`` is the goal that heads it (TD-5466), ``None`` before one is
-    written and from an older daemon.
+    written and from an older daemon. One the app wrote (TD-5524) can come
+    with an empty list.
     """
 
     type: Literal["task_list"] = "task_list"

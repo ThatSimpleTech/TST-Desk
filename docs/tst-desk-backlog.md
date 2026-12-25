@@ -17118,13 +17118,23 @@ whose check still failed after the last review round. Only the agent's own words
       it waited until its time limit. In the other modes the follow-on job starts, as before
 - [x] When the last review round allowed is over, a job with an item open or blocked, or a check that
       failed and has not passed since, is `needs_you`, with all of it listed; it ends and does not
-      pause. With nothing left it is judged as any other job
+      pause. With nothing left it is judged as any other job. A command that is not plainly a check, and
+      had something pass after it, leaves the job `unchecked`. An emptied list does not hide a failed check
+- [x] A chat that ends that way is mailed where email is on, as its pause was; no other ending of a chat is
+- [x] What an ending named is named again after "continue" and after a restart, until the check has
+      passed, the step is done or dropped, or a new goal is written
+- [x] A command that changes files of the work after the last pass counts as an edit
+- [x] A test run inside `$( )`, backticks or a wrapper program is seen as one, and asking a tool for its
+      help, its version or its list of tests is no check
+- [x] Alerts, receipts and the desktop notice, which are cut, name the failed checks first
 - [x] The chat stays at its end when a job ends. The box under the chat goes, the notes fold and the
       ending appears in one step, the browser moves the scroll up to fit, and the chat took that for the
       reader scrolling up: the ending could sit below the edge, behind "Jump to latest"
 
 - [x] Tests: `test_ending_table.py`, `test_turn_outcome.py`, `test_turn_checks.py`,
-      `test_scheduled_outcome.py`, `test_session_attention.py`, `turn-ending.test.ts`, `scheduled.test.ts`,
+      `test_scheduled_outcome.py`, `test_session_attention.py`, `test_last_ending.py`,
+      `test_last_round.py`, `test_hidden_checks.py`, `test_shell_edits.py`, `test_tool_lookups.py`,
+      `test_pause_alert.py`, `turn-ending.test.ts`, `os-notify.test.ts`, `scheduled.test.ts`,
       `rail-attention.test.ts`, `autoscroll.test.ts`
 
 **Size:** 5 · **Depends on:** TD-5459, TD-5466, TD-5520 · **Status:** In review
@@ -17190,11 +17200,14 @@ Nothing ended that. A scripted model that never wrote one had sixty edits in a r
 - [x] Only when no message says what to do does the job end as "Needs you", which says so and how many
       changes, or commands, were sent back
 - [x] The model that had sixty edits sent back builds the page
-- [x] A question whose command came back is still no job
+- [x] A question whose command came back is still no job, and costs no extra request. A reply that ends
+      with a question to the person ends the turn too
+- [x] The goal follows the branch, and one the app wrote lasts for its job
+- [x] A provider that refuses the request for the goal alone does not fail the turn
 - [x] A command that only looks (`df`, `uname`, `which`, `id`, `node --version`, a file outside the
       folder) is no change, so it needs no goal and a plain question gets its answer
 - [x] Several changes in one reply count as one; a goal the model writes itself goes on as usual
-- [x] Tests: `test_app_goal.py`, `test_goal_steps.py`, `test_scheduled_outcome.py`, `todo-loop.test.ts`,
+- [x] Tests: `test_app_goal.py`, `test_goal_follows.py`, `test_goal_steps.py`, `test_scheduled_outcome.py`, `todo-loop.test.ts`,
       `reply-notes.test.ts`
 
 **Size:** 3 · **Depends on:** TD-5466, TD-5521 · **Status:** In review
