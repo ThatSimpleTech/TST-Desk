@@ -127,6 +127,14 @@ ROWS = [
     Row("15 saved code", [BUILD, SAVED], "unchecked", [SAVED], FAILS),
     Row("15 counted", [BUILD, COUNTED], "needs_you", [COUNTED]),
     Row("15 page", [BUILD, PAGE], "needs_you", [PAGE]),
+    # The same line ends with 0 once that is mended, and the build passed too.
+    Row("15 counted, mended", [COUNTED, "touch a b", COUNTED, BUILD], "checked"),
+    Row(
+        "15 page, mended",
+        [PAGE, _write("Hello", path="index.html"), PAGE, BUILD],
+        "checked",
+        review=[PAGE, BUILD],
+    ),
 ]
 
 
@@ -182,6 +190,31 @@ async def test_the_ending_of_a_row(project: Path, row: Row, review: bool) -> Non
         left = [need.text for need in ended.needs if need.kind != "blocked"]
         assert len(told) == bool(left)
         assert all(f"`{command}`" in told[0] for command in left)
+
+
+async def test_a_question_takes_back_only_what_it_said(project: Path) -> None:
+    """The script failed by itself. That a line whose question had failed as well ends
+    with 0 later says nothing of the script, whose own code that line hides."""
+    (project / "show.py").write_text("raise SystemExit(1)\n", encoding="utf-8")
+    (project / "err.log").write_text("bad\n", encoding="utf-8")
+    asked = "python3 show.py; if [ -s err.log ]; then exit 1; fi"
+    done = _list(("Fix the cart", "done", None))
+    runs = _calls(["python3 show.py", asked, "rm err.log", asked, BUILD])
+    session = await _job(project, [_write(), *runs, done, *[_say("I ran it.")] * 6], mode="off")
+    _, ended = _ended(session)
+    assert (ended.outcome, [n.text for n in ended.needs]) == ("unchecked", ["python3 show.py"])
+
+
+async def test_two_lines_that_ask_the_same_of_other_files(project: Path) -> None:
+    """Each is settled by itself, although `$p` stands for both."""
+    ask = "for p in {}; do if [ ! -f $p ]; then exit 1; fi; done"
+    first, second = ask.format("a b"), ask.format("c d")
+    done = _list(("Fix the cart", "done", None))
+    for mended, left in ((["touch a b", first], [second]), (["touch c d", second], [])):
+        runs = _calls([first, second, *mended, BUILD])
+        session = await _job(project, [_write(), *runs, done, *[_say("I ran it.")] * 6], mode="off")
+        _, ended = _ended(session)
+        assert [need.text for need in ended.needs] == left
 
 
 # ── The review rounds are used up ────────────────────────────────────────

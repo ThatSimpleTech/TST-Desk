@@ -89,6 +89,8 @@ class Reading:
     #: These never ran to an end of their own, and why.
     unended: frozenset[CheckName] = frozenset()
     why: str = ""
+    #: What failed is a guess: the code came from a question on the line.
+    guessed: bool = False
 
 
 @dataclass(frozen=True)
@@ -120,11 +122,12 @@ class CheckLine:
             end = line_end(self.found, self.checks, code, sure=sure)
         passed, failed = self._names(end.passed), self._names(end.failed - unended)
         asked = {k for k in end.passed if (bare(self.found[k].words) or [""])[0] in _QUESTIONS}
+        guessed = False
         if code and asked and not end.failed:
             # `if [ $rc -ne 0 ]; then exit 1; fi`: that the question came true is no pass.
             # The code speaks for what may have failed before it, or else for the question.
             passed, hidden = self._names(end.passed - asked), self._names(end.hidden)
-            if not hidden & self.plain:
+            if guessed := not hidden & self.plain:
                 failed = hidden or self._names(asked)
         return Reading(
             passed=passed,
@@ -132,6 +135,7 @@ class CheckLine:
             hidden=self._names(end.hidden) - passed - failed,
             unended=self._names(unended) & (self.plain if why == WAS_STOPPED else self.names),
             why=why,
+            guessed=guessed,
         )
 
     def _unended(self, failed: frozenset[int], code: int) -> tuple[frozenset[int], str]:

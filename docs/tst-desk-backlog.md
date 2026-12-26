@@ -17149,7 +17149,8 @@ whose check still failed after the last review round. Only the agent's own words
       a "no" is asked about again, with the next items marked done, once something has changed
 - [x] After a "no" no edit waits for a check; after a "not sure" one waits until a check ran or the model looked
 - [x] A line that ended with another code than 0 is no pass because a question in it came true, as in
-      `if [ $rc -ne 0 ]; then exit 1; fi`; `if` and `!` are read wherever they stand on the line
+      `if [ $rc -ne 0 ]; then exit 1; fi`; `if` and `!` are read wherever they stand on the line. What the
+      question said is over when the same line ends with 0
 - [x] An ending that has no other reason names the files that changed after the last check passed
 - [x] The same command line run again in a later review round does not start another round
 - [x] A command that changes files of the work after the last pass counts as an edit

@@ -247,6 +247,9 @@ class JobChecks(WorkChecks):
             self.ended += 1  # it passed before, with nothing edited since: that stands
         shown = shown_command(command)
         self._pass(found.passed)
+        if code == 0 and line.read(1).guessed:
+            # Its question said that something was wrong. The same line says now that it is not.
+            self._forget(command)
         hidden = found.hidden - self._passed
         # `pytest tests/test_try.py; rm tests/test_try.py`: it was there.
         there = [rf"\b{re.escape(Path(file).stem)}\b" for file in edits.removed]
@@ -263,7 +266,13 @@ class JobChecks(WorkChecks):
         if found.failed:
             why, failed = f"exited with code {code}", found.failed
             left = replace(left, reason=why, names=failed, left=failed, failed=True)
-            self._leave(replace(left, plain=line.plain))
+            left = replace(left, plain=line.plain)
+            if found.guessed:  # known by its line, so the failures of other lines stay
+                self._passed -= failed
+                self._forget(command)
+                self.left.append(left)
+            else:
+                self._leave(left)
         if edits.changes:
             self._files_changed(edits.untouched)
 
@@ -289,6 +298,10 @@ class JobChecks(WorkChecks):
         self._drop(left.left)
         if left.left:
             self.left.append(left)
+
+    def _forget(self, line: str) -> None:
+        """What *line* left is over: it ran again."""
+        self.left = [left for left in self.left if left.line != line]
 
     def _drop(self, names: frozenset[CheckName]) -> None:
         """*names* ran again; an inline script did when any other of its program does."""

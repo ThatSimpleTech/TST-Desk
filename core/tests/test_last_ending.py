@@ -466,6 +466,16 @@ async def test_a_line_with_one_check_that_can_no_longer_be_run(chat: Chat, proje
         assert (ended.outcome, named(ended)) == ("unchecked", [("unsettled", line)])
 
 
+async def test_a_page_check_that_failed_passes_in_the_next_job(chat: Chat, project: Path) -> None:
+    """What its question said is over when the same line ends with 0."""
+    line = "if [ ! -s about.html ]; then echo missing; exit 1; fi"
+    ended = await chat.send(PAGE, *_job(line, BUILD))
+    assert named(ended) == [("unsettled", line)]
+    page = write(path="about.html")
+    ended = await chat.send("continue", page, shell(line), shell(BUILD), say("Done."))
+    assert (ended.outcome, named(ended), _before(ended)) == ("checked", [], [])
+
+
 async def test_a_check_that_can_no_longer_be_run(chat: Chat, project: Path) -> None:
     """It is named, also after a go-ahead, but holds up no job unless one runs it."""
     package = project / "package.json"
