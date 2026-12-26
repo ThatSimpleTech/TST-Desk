@@ -400,6 +400,8 @@ class TurnGoalSteps:
         self.undone_this_reply = False
         self.needs_check = False
         self._check_first = CHECK_FIRST
+        # The checks of the items it was put back for, which it was told to run.
+        self._named: list[str] = []
         # A "yes" per item needs a check that passed after the last edit.
         self._checks = StepChecks(session)
         # How much had changed when each item was last put back: it goes back once
@@ -694,9 +696,9 @@ class TurnGoalSteps:
             if result.error_code != GATE_CODE
         ]
         root = self._root()
-        # Only a check ends the wait for one; a look at the work is one here.
+        # A check ends the wait for one; a look at the work is one here.
         checked = self._checks.track(ran, root)
-        self.needs_check = self.needs_check and not checked
+        self.needs_check = self.needs_check and not checked and not self._ran_as_told(ran)
         tools = [
             name
             for name, arguments, result in ran
@@ -782,9 +784,8 @@ class TurnGoalSteps:
             await self._record("step", answer, reason)
             return
         if answer == "not_sure":
-            self.needs_check = True
+            self._wait_for_a_check(CHECK_FIRST)
             self._step_open = True
-            self._check_first = CHECK_FIRST
             self.acted = True
             await self._record("step", answer, reason)
             self._held.append(
@@ -864,14 +865,13 @@ class TurnGoalSteps:
             # They stay as the agent marked them and the turn goes on, so nothing waits.
             self.needs_check = self.needs_check and self._step_open
             return
+        checks = [i.check for i in reopened if i.content in back and i.check]
         # After a check that fell short, edits run: they fix what it found.
         if answer == "not_sure" and shortfall is None:
-            self.needs_check = True
-            self._check_first = NO_CHECK_YET if unchecked else CHECK_FIRST
+            self._wait_for_a_check(NO_CHECK_YET if unchecked else CHECK_FIRST, checks)
         self.acted = True
         text = f"{NOTE_PREFIX} Reopened: {'; '.join(back)}."
         if unchecked:
-            checks = [i.check for i in reopened if i.content in back and i.check]
             run = f"its check ({checks[0]})" if len(back) == 1 and checks else "the check"
             text += _yes_needs(run, shortfall)
         else:
@@ -937,12 +937,35 @@ class TurnGoalSteps:
         updated = [*items[:index], _with_note(items[index], text), *items[index + 1 :]]
         await set_task_list(self.session, updated, self.session.work_goal)
 
+    def _wait_for_a_check(self, told: str, checks: Sequence[str] = ()) -> None:
+        """No edit runs before a check does. *checks* are those of the items put back."""
+        self.needs_check = True
+        self._check_first = told
+        self._named = list(checks)
+
+    def _ran_as_told(self, ran: Sequence[tuple[str, Mapping[str, Any], ToolResult]]) -> bool:
+        """Whether a check that the app named was run word for word. That ends the wait,
+        whatever it shows, and checks no step: else who does as told never gets on."""
+        # Named from the list as the reply found it: it may tick the item off as well.
+        named = [check.split() for check in (self._check_of(self._before), *self._named) if check]
+        return any(
+            name == "shell"
+            and took_effect(result)
+            and str(arguments.get("command") or "").split() in named
+            for name, arguments, result in ran
+        )
+
     def _check_hint(self) -> str:
-        found = next_open(self.session.task_list)
+        check = self._check_of(self.session.task_list)
+        return f" ({check})" if check else ""
+
+    def _check_of(self, items: Sequence[TaskListItem]) -> str:
+        """The check to run now: the open item's, or else the goal's."""
+        found = next_open(items)
         if found is not None and found[1].check:
-            return f" ({found[1].check})"
+            return found[1].check
         goal = self.session.work_goal
-        return f" ({goal.check})" if goal is not None else ""
+        return goal.check if goal is not None else ""
 
     async def _clear(self) -> None:
         self.pending = None

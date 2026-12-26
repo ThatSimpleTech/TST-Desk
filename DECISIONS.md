@@ -23505,6 +23505,10 @@ Each entry names the choice and the other option.
   after a "not sure", since the model has looked and now has to mend it. A look that prints nothing shows
   nothing, except `grep -q`, which answers with its exit code. Other option: any look counts. An archive in the
   wrong folder was then ticked off after `ls` had said "No such file or directory".
+- A check that the app named and the model then ran word for word ends that wait, whatever it shows. It is no
+  check of the step, so a yes that rests on it alone is still put back. Word for word is the check as it stands
+  on the list, blanks aside, before the reply that ran it. Other option: only a look at the edited files ends
+  the wait. A step whose check is `git log -3` was then sent back to that same check for ever.
 - A step is put back once for each change. Marked done again and short again with nothing changed since, it
   stays done with what fell short in its note, and the turn goes on. Other option: put it back each time.
   "Search for the old number" finds nothing when the work is right, and that job never ended. A change is an

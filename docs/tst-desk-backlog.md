@@ -17148,6 +17148,7 @@ whose check still failed after the last review round. Only the agent's own words
       it stays done, and the job does not end as "Done and checked" until that is settled. One left so after
       a "no" is asked about again, with the next items marked done, once something has changed
 - [x] After a "no" no edit waits for a check; after a "not sure" one waits until a check ran or the model looked
+- [x] The check that the app named, run word for word, ends that wait whatever it shows, and checks no step
 - [x] A line that ended with another code than 0 is no pass because a question in it came true, as in
       `if [ $rc -ne 0 ]; then exit 1; fi`; `if` and `!` are read wherever they stand on the line. What the
       question said is over when the same line ends with 0

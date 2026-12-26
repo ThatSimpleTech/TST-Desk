@@ -1254,6 +1254,165 @@ async def test_a_step_that_git_did_ends_with_its_own_check(tmp_path: Path, first
     assert _outcome(session) == "unchecked"
 
 
+def _with_checks(*items: tuple[str, str, str], goal: str = GOAL["check"]) -> tuple[str, str]:
+    """A list whose items have a check each, or none, as one call of a reply."""
+    tasks = [{"content": c, "status": s} | ({"check": k} if k else {}) for c, s, k in items]
+    return "task_list", json.dumps({"tasks": tasks, "goal": GOAL | {"check": goal}})
+
+
+def _reply(*calls: tuple[str, str], text: str = "") -> Script:
+    return Script(kind="tool_call", tool_batch=calls, narration=text)
+
+
+def _shell(command: str) -> tuple[str, str]:
+    return "shell", json.dumps({"command": command})
+
+
+def _changed(path: str) -> tuple[str, str]:
+    return "fs_write", json.dumps({"path": path, "content": "hello\n"})
+
+
+async def _told_to_run(root: Path, check: str, *then: Script, goal: str = "x") -> Session:
+    """A page is written and marked done with nothing run, so it goes back. *then* follows,
+    and the notes, with a check that passes."""
+    repo = make_repo(root)
+    (repo / "docs").mkdir()
+    (repo / "docs" / "faq.txt").write_text("a\n")
+    page, more = "Write the page", "Write the notes"
+    session, _ = await _run(
+        repo,
+        [
+            _reply(_with_checks((page, "in_progress", check), (more, "pending", ""), goal=goal)),
+            _reply(_changed("page.py")),
+            _reply(_with_checks((page, "done", check), (more, "in_progress", ""), goal=goal)),
+            _say("Yes: it is written."),
+            *then,
+            _reply(_changed("notes.txt")),
+            _reply(_shell(RUN_IT)),
+            _reply(_with_checks((page, "done", check), (more, "done", ""), goal=goal)),
+            *[_say("Yes: the script printed hello.")] * 6,
+        ],
+        goal_check="per_item",
+    )
+    await wait_for_turn(session, 1, 9.0)
+    return session
+
+
+def _held(session: Session) -> list[str]:
+    return [r.output for r in _results(session) if r.error_code == GATE_CODE]
+
+
+@pytest.mark.parametrize(
+    ("check", "command"),
+    [
+        ("git log --oneline -1", "git log --oneline -1"),
+        # Nothing of it is cut off, and only blanks may differ.
+        ("ls docs/.", "ls docs/."),
+        ("(git log --oneline -1)", "(git log --oneline -1)"),
+        ("git log -1 `echo --oneline`", "git log -1 `echo --oneline`"),
+        ("git  log --oneline  -1 ", "git log --oneline -1"),
+        # Whatever it shows.
+        ("cat docs/faq.txt | grep nothing", "cat docs/faq.txt | grep nothing"),
+        ("wc -l < docs/faq.txt", "wc -l < docs/faq.txt"),
+        ("cat docs/gone.txt", "cat docs/gone.txt"),
+    ],
+)
+async def test_the_check_that_was_asked_for_ends_the_wait(
+    tmp_path: Path, check: str, command: str
+) -> None:
+    session = await _told_to_run(tmp_path, check, _reply(_shell(command)))
+    named = " ".join(check.split())
+    assert any(f"Run its check ({named}) now." in note for note in _notes(session))
+    assert _held(session) == []
+
+
+@pytest.mark.parametrize("together", [False, True], ids=["then the tick", "with the tick"])
+async def test_the_check_that_was_asked_for_checks_no_step(tmp_path: Path, together: bool) -> None:
+    """Unless it shows the change. A yes that rests on it falls short, once for each change."""
+    page, more, check = "Write the page", "Write the notes", "git log --oneline -1"
+    ran, tick = _shell(check), _with_checks((page, "done", check), (more, "in_progress", ""))
+    then = [_reply(tick, ran)] if together else [_reply(ran), _reply(tick)]
+    session = await _told_to_run(tmp_path, check, *then, _say("Yes: I ran its check."))
+    assert _held(session) == []
+    # Only the script at the end is a check.
+    said = [(c.answer, c.kept) for c in _checks(session)]
+    assert said[:3] == [("not_sure", False), ("not_sure", True), ("closer", False)]
+
+
+async def test_the_list_may_be_written_anew_with_the_check_that_was_asked_for(
+    tmp_path: Path,
+) -> None:
+    """Which check was meant is read from the list as the reply found it."""
+    page, more, check = "Write the page", "Write the notes", "git log --oneline -1"
+    anew = _with_checks((page, "in_progress", "look at the page"), (more, "pending", ""))
+    session = await _told_to_run(tmp_path, check, _reply(anew, _shell(check)))
+    assert _held(session) == []
+
+
+@pytest.mark.parametrize(
+    "command", ["git log --oneline -2", "git log --oneline", "cat docs/faq.txt", "ls docs"]
+)
+async def test_another_look_elsewhere_does_not_end_the_wait(tmp_path: Path, command: str) -> None:
+    check = "git log --oneline -1"
+    edit, named = _reply(_changed("notes.txt")), _reply(_shell(check))
+    session = await _told_to_run(tmp_path, check, _reply(_shell(command)), edit, named)
+    assert _held(session) == [NO_CHECK_YET.format(check=f" ({check})")]
+
+
+async def test_an_item_with_no_check_waits_for_that_of_the_goal(tmp_path: Path) -> None:
+    goal, edit = "git log --oneline -1", _reply(_changed("notes.txt"))
+    session = await _told_to_run(tmp_path, "", edit, _reply(_shell(goal)), goal=goal)
+    assert _held(session) == [NO_CHECK_YET.format(check=f" ({goal})")]
+
+
+async def test_the_check_of_the_item_put_back_ends_the_wait_too(tmp_path: Path) -> None:
+    """Another item, begun before it, is the first that is open."""
+    repo, check = make_repo(tmp_path), "git log --oneline -1"
+    first, page = ("Write the notes", "in_progress", RUN_IT), "Write the page"
+    session, _ = await _run(
+        repo,
+        [
+            _reply(_with_checks(first, (page, "in_progress", check))),
+            _reply(_changed("page.py")),
+            _reply(_with_checks(first, (page, "done", check))),
+            _say("Yes: it is written."),
+            _reply(_shell(check)),
+            _reply(_changed("notes.txt")),
+            _reply(_shell(RUN_IT)),
+            _reply(_with_checks((first[0], "done", RUN_IT), (page, "done", check))),
+            *[_say("Yes: the script printed hello.")] * 6,
+        ],
+        goal_check="per_item",
+    )
+    await wait_for_turn(session, 1, 9.0)
+    assert any(f"Run its check ({check}) now." in note for note in _notes(session))
+    assert _held(session) == []
+
+
+async def test_not_sure_of_a_change_waits_for_the_check_it_named(tmp_path: Path) -> None:
+    """Asked after each change, too; the step stays open until something shows it."""
+    repo, check = make_repo(tmp_path), "git log --oneline -1"
+    session, _ = await _run(
+        repo,
+        [
+            _reply(_with_checks(("Write the page", "in_progress", check))),
+            _reply(_changed("page.py")),
+            _say("Not sure: I have not looked."),
+            _reply(_shell(check)),
+            _reply(_changed("notes.txt")),
+            _say("Not sure: I have not looked at this one."),
+            _reply(_shell(RUN_IT)),
+            _say("Yes: the script printed hello."),
+            _reply(_with_checks(("Write the page", "done", check))),
+            *[_say("Yes: the script printed hello.")] * 6,
+        ],
+    )
+    await wait_for_turn(session, 1, 9.0)
+    assert any(f"Run the check now ({check}), before" in note for note in _notes(session))
+    assert _held(session) == []
+    assert (repo / "notes.txt").exists()
+
+
 async def _seen(root: Path, change: str, look: str) -> TurnGoalSteps:
     """The state after two commands that really run in *root*."""
     session = Session(str(root))
