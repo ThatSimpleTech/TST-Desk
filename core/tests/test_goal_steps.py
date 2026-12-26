@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from tests.test_checkpoint import make_repo
+from tests.test_checkpoint import _git, make_repo
 from tests.test_dispatch import make_config, start_loop, wait_for_turn
 from tests.test_shell_tools import _python, make_shell_dispatcher
 from tstd.config import GoalCheckMode, LoopConfig, LoopEnforcement, LoopReview
@@ -1045,6 +1045,8 @@ async def _looked(root: Path, name: str, code: int = 0, **arguments: Any) -> Tur
         "ls -R",
         "find . -name '*.html'",
         "head -n 1 README.md index.html",
+        "ls -la",
+        "du -sh .",
         # Its exit code says it, or is hidden: the place decides.
         "grep -q '555 0199' index.html",
         "! grep -q '555 0134' index.html",
@@ -1076,6 +1078,9 @@ async def test_a_look_at_a_changed_file_or_its_folder_counts(tmp_path: Path, com
         ("fs_grep", {"path": ".", "pattern": "555-0199"}, 0),
         # It has a match, in another file.
         ("fs_grep", {"path": ".", "pattern": "includes"}, 0),
+        ("fs_read", {"path": "index.html", "offset": 40}, 0),
+        # It names other files alone.
+        ("shell", {"command": "ls -l | grep js"}, 0),
         # Cut off before it names the page.
         ("fs_grep", {"path": ".", "pattern": "[a-z] ", "max_results": 1}, 0),
     ],
@@ -1104,6 +1109,46 @@ async def test_a_look_at_another_file_is_none(
 ) -> None:
     steps = await _looked(tmp_path, name, **arguments)
     assert (steps.unchecked, steps.shortfall, steps.needs_check) == (True, None, True)
+
+
+@pytest.mark.parametrize("command", ["git status", "git status -s", "git diff", "git diff --stat"])
+@pytest.mark.parametrize("others", [True, False])
+@pytest.mark.parametrize("took", [True, False])
+async def test_git_shows_the_change_only_when_there_is_one(
+    tmp_path: Path, command: str, others: bool, took: bool
+) -> None:
+    """A pattern that matched nothing left the page as it was; other files changed."""
+    repo = make_repo(tmp_path)
+    for file in ("index.html", "Makefile"):
+        (repo / file).write_text("Call 555 0134\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "pages")
+    for file, changed in (("index.html", took), ("Makefile", others)):
+        if changed:
+            (repo / file).write_text("Call 555 0199\n")
+    steps = TurnGoalSteps(Session(str(repo)), "turn")
+    await _step(steps, "fs_edit", path="index.html")
+    session = Session(str(repo))
+    result = await make_shell_dispatcher(repo).dispatch("c", "shell", {"command": command}, session)
+    steps.before_batch()
+    await steps.after_batch([], [("shell", {"command": command})], [result])
+    assert steps.unchecked is not took
+
+
+async def test_the_same_edit_again_does_not_take_a_failure_back(tmp_path: Path) -> None:
+    """Nothing changed since the check failed, so a look still will not do."""
+    _pages(tmp_path)
+    steps = TurnGoalSteps(Session(str(tmp_path)), "turn")
+    await _step(steps, "fs_write", path="index.html")
+    await _step(steps, "shell", "exit code: 1\n", command="npm test")
+    await _step(steps, "fs_write", path="index.html")
+    await _step(steps, "fs_read", path="index.html")
+    assert (steps.unchecked, steps.shortfall) == (True, "exited with code 1")
+    # An edit that changes the page is answered by a look.
+    (tmp_path / "index.html").write_text("Call 555 0200\n")
+    await _step(steps, "fs_write", path="index.html")
+    await _step(steps, "fs_read", path="index.html")
+    assert not steps.unchecked
 
 
 async def test_any_look_will_do_where_nobody_knows_the_files(tmp_path: Path) -> None:

@@ -23492,15 +23492,16 @@ Each entry names the choice and the other option.
   look will do. It never answers a check that failed. Where the exit code is hidden (`ls out | head`) the
   place decides. How the job ends is as it was: "Done, not checked" when nothing was run.
 - A look that shows nothing of the change finishes no step: the file is not there, the search has no match, or
-  only in files that were not edited. It does end the wait after a "not sure", since the model has looked and
-  now has to mend it. A look that prints nothing shows nothing, except `grep -q`, which answers with its exit
-  code. Other option: any look counts. An archive in the wrong folder was then ticked off after `ls` had said
-  "No such file or directory".
+  only in files that were not edited, or `git status` and `git diff` show only others. It does end the wait
+  after a "not sure", since the model has looked and now has to mend it. A look that prints nothing shows
+  nothing, except `grep -q`, which answers with its exit code. Other option: any look counts. An archive in the
+  wrong folder was then ticked off after `ls` had said "No such file or directory".
 - A step is put back once for each change. Marked done again and short again with nothing changed since, it
   stays done with what fell short in its note, and the turn goes on. Other option: put it back each time.
   "Search for the old number" finds nothing when the work is right, and that job never ended. A change is an
   edit, a helper or a workflow, or a check that ends differently than its own last run. An edit that leaves
-  its files as they were is none, so the same wrong `sed` again and again ends too.
+  its files as they were is none, so the same wrong `sed` again and again ends too, and a check that failed
+  before it still stands as failed.
 - Such a job does not end as "Done and checked" until the step is settled: by a "yes" after a change, or,
   where the model had only nothing to show for its "yes", by a test or a build that passes later.
 - The model is told at the start of a turn which checks count and which are from before.

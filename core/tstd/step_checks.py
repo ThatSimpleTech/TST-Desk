@@ -39,7 +39,9 @@ if TYPE_CHECKING:
 #: The file tools that look at the work, and what they say of a path that is not there.
 _LOOKS = frozenset({"fs_read", "fs_list", "fs_grep"})
 _NOT_THERE = frozenset({"read_failed", "list_failed", "search_failed"})
-_NO_MATCH = "(no matches)"
+_NOTHING = ("(no matches)", "(no lines in range)")
+#: What git says of a folder in which nothing changed.
+_CLEAN = "working tree clean"
 
 #: How a look fell short.
 SHOWED_NOTHING = "showed nothing of the change"
@@ -64,6 +66,7 @@ class StepChecks(WorkChecks):
         # What the call being taken in edits; then what was edited since the last
         # check, None when nobody knows.
         self._files: frozenset[str] = frozenset()
+        self._same = False  # it is known that they hold what they held before
         self._edited_files: frozenset[str] | None = frozenset()
         # What each file held after its last edit, and how each command ended since.
         self._held: dict[str, object] = {}
@@ -87,9 +90,9 @@ class StepChecks(WorkChecks):
         # A folder, or a file too large to read, is known by the call that wrote it.
         call = (name, str(arguments))
         held = {file: _content(file) or call for file in self._files}
-        if any(self._held.get(file) != now for file, now in held.items()) or (
-            not files and changes_the_work(name, arguments, self._root)
-        ):
+        same = bool(held) and all(self._held.get(file) == now for file, now in held.items())
+        self._same = same and call not in held.values()
+        if not same and (files or changes_the_work(name, arguments, self._root)):
             self.changes += 1
             self._ended.clear()
         self._held |= held
@@ -98,7 +101,10 @@ class StepChecks(WorkChecks):
         before = self._edited_files if self.unchecked else frozenset()
         known = self._files and not any(map(_UNREADABLE.search, self._files))
         self._edited_files = before | self._files if known and before is not None else None
+        fell = self.shortfall, self.last, self.last_command
         super()._edit(doc, files)
+        if self._same and fell[1] == "failed":  # what failed still does: a look won't do
+            self.shortfall, self.last, self.last_command = fell
 
     def _counts(self, name: str, arguments: Mapping[str, Any], root: Path | None) -> bool:
         """A command that only looks is a look, also one off the read-only list:
@@ -128,7 +134,7 @@ class StepChecks(WorkChecks):
         by_tool = name in _LOOKS
         if by_tool and (took_effect(result) or result.error_code in _NOT_THERE):
             places: Sequence[str] = [str(arguments.get("path") or ".")]
-            found = took_effect(result) and not result.output.startswith(_NO_MATCH)
+            found = took_effect(result) and not result.output.startswith(_NOTHING)
         elif name == "shell" and took_effect(result):
             edits = shell_edits(str(arguments.get("command") or ""), self._root)
             places, code = edits.looks, shell_exit_code(result.output)
@@ -160,10 +166,20 @@ class StepChecks(WorkChecks):
         files = self._edited_files
         if files is None or not any(_holds(path, file) and path != file for file in files):
             return True
-        words = {line.partition(":")[0].strip() for line in output.splitlines()} - {""}
-        spots = [os.path.join(base, word) for word in words for base in (self._root or "", path)]
-        named = [os.path.realpath(spot) for spot in spots if os.path.exists(spot)]
-        return not named or any(map(self._was_edited, named))
+        named = {file for line in set(output.splitlines()) for file in self._named(path, line)}
+        return any(map(self._was_edited, named)) if named else _CLEAN not in output
+
+    def _named(self, folder: str, line: str) -> list[str]:
+        """What a *line* of output names in *folder*: ``a.py:3: x``, or a word of
+        ``M a.py``, of ``ls -l`` or of ``diff --git a/a.py b/a.py``."""
+        bases = {folder, os.path.realpath(self._root or folder)}
+        for words in ([line.partition(":")[0].strip()], line.split()):
+            names = {name for word in words for name in (word, word.removeprefix("b/"))}
+            spots = [os.path.normpath(os.path.join(base, name)) for base in bases for name in names]
+            within = [spot for spot in spots if spot != folder and _holds(folder, spot)]
+            if found := [os.path.realpath(spot) for spot in within if os.path.exists(spot)]:
+                return found
+        return []
 
     def _full(self, place: str) -> str:
         return os.path.normpath(os.path.join(self._root or "", os.path.expanduser(place)))
