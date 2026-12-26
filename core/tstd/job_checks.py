@@ -300,8 +300,9 @@ class JobChecks(WorkChecks):
             self.left.append(left)
 
     def _forget(self, line: str) -> None:
-        """What *line* left is over: it ran again."""
-        self.left = [left for left in self.left if left.line != line]
+        """What *line* left is over: it ran again, perhaps as an ending shows it, with
+        its blanks and line breaks folded."""
+        self.left = [left for left in self.left if left.line.split() != line.split()]
 
     def _drop(self, names: frozenset[CheckName]) -> None:
         """*names* ran again; an inline script did when any other of its program does."""

@@ -418,6 +418,8 @@ class TurnGoalSteps:
         self._step_open = False
         self._batch_seq: int | None = None
         self._before: list[TaskListItem] = []
+        # The check that the app named, as the reply found it: it may write the list anew.
+        self._asked_for = ""
         # Notes made while reading a reply wait until its tool results are
         # in: a message between a call and its result breaks the request.
         self._held: list[str] = []
@@ -671,6 +673,7 @@ class TurnGoalSteps:
         # The previous step's commits all sit at or before it.
         self._batch_seq = max(0, self.session.event_log.last_seq - 1)
         self._before = list(self.session.task_list)
+        self._asked_for = self._open_check()
 
     async def after_batch(
         self,
@@ -946,8 +949,7 @@ class TurnGoalSteps:
     def _ran_as_told(self, ran: Sequence[tuple[str, Mapping[str, Any], ToolResult]]) -> bool:
         """Whether a check that the app named was run word for word. That ends the wait,
         whatever it shows, and checks no step: else who does as told never gets on."""
-        # Named from the list as the reply found it: it may tick the item off as well.
-        named = [check.split() for check in (self._check_of(self._before), *self._named) if check]
+        named = [check.split() for check in (self._asked_for, *self._named) if check]
         return any(
             name == "shell"
             and took_effect(result)
@@ -956,12 +958,12 @@ class TurnGoalSteps:
         )
 
     def _check_hint(self) -> str:
-        check = self._check_of(self.session.task_list)
+        check = self._open_check()
         return f" ({check})" if check else ""
 
-    def _check_of(self, items: Sequence[TaskListItem]) -> str:
+    def _open_check(self) -> str:
         """The check to run now: the open item's, or else the goal's."""
-        found = next_open(items)
+        found = next_open(self.session.task_list)
         if found is not None and found[1].check:
             return found[1].check
         goal = self.session.work_goal

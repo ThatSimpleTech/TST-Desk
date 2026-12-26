@@ -23415,7 +23415,7 @@ Each entry names the choice and the other option.
 - That a question came true (`[`, `[[`, `((`, `test`) is no pass on a line that ended with another code than
   0: `if [ $rc -ne 0 ]; then exit 1; fi` says that something failed. A test, a build or a lint on that line has
   no result then. With none on it the line's own script failed, or else the question itself. That is over
-  when the same line, word for word, ends with 0 later; it is no pass by itself. A failure that the script
+  when the same line, blanks aside, ends with 0 later; it is no pass by itself. A failure that the script
   had in another line stays.
 - A check is looked for behind the programs that take a command (`docker run`, `kubectl exec`,
   `xvfb-run`, `uvx`) and behind any program's `--`. No list of those is ever complete, so the first

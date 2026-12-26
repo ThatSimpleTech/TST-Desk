@@ -466,10 +466,14 @@ async def test_a_line_with_one_check_that_can_no_longer_be_run(chat: Chat, proje
         assert (ended.outcome, named(ended)) == ("unchecked", [("unsettled", line)])
 
 
-async def test_a_page_check_that_failed_passes_in_the_next_job(chat: Chat, project: Path) -> None:
-    """What its question said is over when the same line ends with 0."""
+@pytest.mark.parametrize("blank", [" ", "  ", "\n  "], ids=["one blank", "two", "a line break"])
+async def test_a_page_check_that_failed_passes_in_the_next_job(
+    chat: Chat, project: Path, blank: str
+) -> None:
+    """What its question said is over when the same line ends with 0, also when it is
+    run as the ending showed it."""
     line = "if [ ! -s about.html ]; then echo missing; exit 1; fi"
-    ended = await chat.send(PAGE, *_job(line, BUILD))
+    ended = await chat.send(PAGE, *_job(line.replace("; ", f";{blank}"), BUILD))
     assert named(ended) == [("unsettled", line)]
     page = write(path="about.html")
     ended = await chat.send("continue", page, shell(line), shell(BUILD), say("Done."))

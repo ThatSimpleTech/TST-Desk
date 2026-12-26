@@ -1365,6 +1365,22 @@ async def test_an_item_with_no_check_waits_for_that_of_the_goal(tmp_path: Path) 
     assert _held(session) == [NO_CHECK_YET.format(check=f" ({goal})")]
 
 
+@pytest.mark.parametrize("ran", ["the old", "the new"])
+async def test_a_goal_written_anew_does_not_change_which_check_was_asked_for(
+    tmp_path: Path, ran: str
+) -> None:
+    """The one that comes in the same reply was not asked for yet, so it is once more."""
+    page, more = "Write the page", "Write the notes"
+    old, new = "git log --oneline -1", "git log --oneline -2"
+    anew = _with_checks((page, "in_progress", ""), (more, "pending", ""), goal=new)
+    then = [_reply(anew, _shell(old if ran == "the old" else new))]
+    if ran == "the new":
+        then += [_reply(_changed("notes.txt")), _reply(_shell(new))]
+    session = await _told_to_run(tmp_path, "", *then, goal=old)
+    held = [] if ran == "the old" else [NO_CHECK_YET.format(check=f" ({new})")]
+    assert _held(session) == held
+
+
 async def test_the_check_of_the_item_put_back_ends_the_wait_too(tmp_path: Path) -> None:
     """Another item, begun before it, is the first that is open."""
     repo, check = make_repo(tmp_path), "git log --oneline -1"
