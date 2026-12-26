@@ -241,6 +241,17 @@ describe("the goal (TD-5466)", () => {
     );
   });
 
+  it("does not call an item reopened that stays done", () => {
+    const label = (extra: Partial<GoalCheck>) =>
+      goalLabel(goalFromEvent(check({ scope: "item", item: "Footer", kept: true, ...extra })));
+    expect(label({ answer: "not_closer", reason: "misaligned" })).toBe(
+      "“Footer” falls short, but stays done, as nothing changed since it was reopened: misaligned",
+    );
+    expect(label({ answer: "not_sure" })).toBe(
+      "“Footer” not sure, but stays done, as nothing changed since it was reopened",
+    );
+  });
+
   it("says when the app wrote the goal, and from whose words (TD-5524)", () => {
     const note = todoFromEvent(fixtures.todo_loop_goal_by_app as TodoLoop);
     expect(note.byApp).toBe(true);

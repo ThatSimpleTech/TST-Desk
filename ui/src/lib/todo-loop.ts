@@ -46,6 +46,11 @@ export function goalLabel(note: GoalNote): string {
   if (note.scope === "item") {
     const name = note.item ? `“${note.item}”` : "Item";
     if (note.answer === "closer") return `${name} meets the goal${why(note)}`;
+    // Reopened once already with nothing changed since, so it stays done.
+    if (note.kept) {
+      const short = note.answer === "not_closer" ? "falls short" : "not sure";
+      return `${name} ${short}, but stays done, as nothing changed since it was reopened${why(note)}`;
+    }
     if (note.answer === "not_closer") return `${name} falls short, reopened${why(note)}`;
     return `${name} not sure, reopened to check${why(note)}`;
   }

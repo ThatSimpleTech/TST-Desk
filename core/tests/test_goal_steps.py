@@ -36,6 +36,7 @@ from tstd.provider import FunctionDefinition, ToolDefinition, content_as_text
 from tstd.router import TierRouter
 from tstd.session import Session
 from tstd.shell_jobs import ShellJob
+from tstd.step_checks import SHOWED_NOTHING
 from tstd.task_list import carry_text, pinned_text
 from tstd.todo_loop import is_check
 from tstd.tools.dispatch import ToolDispatcher
@@ -876,8 +877,6 @@ LOOKS: dict[str, dict[str, Any]] = {
     "ls -la": {},
     "cat page.html | head -5": {},
     "find . -name '*.html'": {},
-    # Nothing found is an answer: the model says what it means.
-    "grep -n HELLO page.html": {},
 }
 
 
@@ -1003,6 +1002,337 @@ async def test_a_file_that_is_not_there_has_been_looked_for(tmp_path: Path) -> N
     await wait_for_turn(session, 1, 6.0)
     assert [c.answer for c in _checks(session)] == ["not_sure", "not_sure", "closer"]
     assert (repo / "index.html").exists()
+
+
+#: Page files as the tests below find them, and an edit of one of them.
+def _pages(root: Path) -> None:
+    for page in ("index.html", "kontakt.html", "docs/faq.html"):
+        (root / page).parent.mkdir(exist_ok=True)
+        (root / page).write_text("Call 555 0199\n")
+    (root / "README.md").write_text("The pages of the club\n")
+    (root / "test.js").write_text("includes('555 0199')\n")
+
+
+CHANGE = {"command": "sed -i 's/555 0134/555 0199/' index.html docs/faq.html"}
+
+
+async def _looked(root: Path, name: str, code: int = 0, **arguments: Any) -> TurnGoalSteps:
+    """The state after :data:`CHANGE` and one look, which really runs in *root*."""
+    _pages(root)
+    steps = TurnGoalSteps(Session(str(root)), "turn")
+    await _step(steps, "shell", "exit code: 0\n── stdout ──\n(empty)", **CHANGE)
+    assert steps.unchecked
+    steps.needs_check = True
+    dispatcher = make_shell_dispatcher(root)
+    result = await dispatcher.dispatch("c", name, arguments, Session(str(root)))
+    if name == "shell":
+        assert f"exit code: {code}\n" in result.output
+    steps.before_batch()
+    await steps.after_batch([], [(name, arguments)], [result])
+    return steps
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "grep -n '555 0199' index.html",
+        "grep -n '555 0199' index.html kontakt.html | head -3",
+        "grep -rn '555 0199' .",
+        "grep -rn '555 0199' docs",
+        "cd docs && cat faq.html",
+        "cat docs/*.html",
+        "ls",
+        "ls -R",
+        "find . -name '*.html'",
+        "head -n 1 README.md index.html",
+        # Its exit code says it, or is hidden: the place decides.
+        "grep -q '555 0199' index.html",
+        "test -f docs/faq.html",
+        "cat index.html; true",
+        "ls -la missing docs || true",
+        'for f in index.html; do grep -n 0199 "$f"; done',
+    ],
+)
+async def test_a_look_at_a_changed_file_or_its_folder_counts(tmp_path: Path, command: str) -> None:
+    steps = await _looked(tmp_path, "shell", command=command)
+    assert (steps.unchecked, steps.needs_check) == (False, False)
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments", "code"),
+    [
+        ("shell", {"command": "ls -lh backups/index.html"}, 2),
+        ("shell", {"command": "ls -lh backups/index.html | head -3"}, 0),
+        ("shell", {"command": "ls -lh backups/index.html 2>&1 | head -3"}, 0),
+        ("shell", {"command": "ls -lh $PWD/backups/index.html || true"}, 0),
+        ("shell", {"command": "grep -n '555-0199' index.html"}, 1),
+        ("shell", {"command": "grep -n '555-0199' index.html | head"}, 0),
+        ("shell", {"command": "find docs -name '*.pdf'"}, 0),
+        ("shell", {"command": "grep -rln includes ."}, 0),
+        ("fs_read", {"path": "backups/index.html"}, 0),
+        ("fs_grep", {"path": ".", "pattern": "555-0199"}, 0),
+        # It has a match, in another file.
+        ("fs_grep", {"path": ".", "pattern": "includes"}, 0),
+    ],
+)
+async def test_a_look_that_shows_nothing_of_the_change_is_no_check(
+    tmp_path: Path, name: str, arguments: dict[str, Any], code: int
+) -> None:
+    """The model has looked, so it may mend it; a yes on this alone is not taken."""
+    steps = await _looked(tmp_path, name, code, **arguments)
+    assert (steps.unchecked, steps.shortfall) == (True, SHOWED_NOTHING)
+    assert not steps.needs_check
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments"),
+    [
+        ("shell", {"command": "cat README.md"}),
+        ("shell", {"command": "grep -n '555 0199' kontakt.html"}),
+        ("shell", {"command": "ls README.md test.js | head"}),
+        ("shell", {"command": "date; pwd; echo index.html"}),
+        ("fs_read", {"path": "README.md"}),
+    ],
+)
+async def test_a_look_at_another_file_is_none(
+    tmp_path: Path, name: str, arguments: dict[str, Any]
+) -> None:
+    steps = await _looked(tmp_path, name, **arguments)
+    assert (steps.unchecked, steps.shortfall, steps.needs_check) == (True, None, True)
+
+
+async def test_any_look_will_do_where_nobody_knows_the_files(tmp_path: Path) -> None:
+    _pages(tmp_path)
+    for change in (("delegate", {"task": "x"}), ("shell", {"command": "sed -i s/a/b/ $PAGES"})):
+        steps = TurnGoalSteps(Session(str(tmp_path)), "turn")
+        await _step(steps, change[0], "exit code: 0\n", **change[1])
+        assert steps.unchecked
+        await _step(steps, "fs_read", path="README.md")
+        assert not steps.unchecked
+
+
+async def test_an_edit_after_a_look_needs_a_new_one(tmp_path: Path) -> None:
+    _pages(tmp_path)
+    steps = TurnGoalSteps(Session(str(tmp_path)), "turn")
+    for page in ("index.html", "kontakt.html"):
+        await _step(steps, "fs_edit", path=page)
+        assert steps.unchecked
+        await _step(steps, "fs_read", path="docs/faq.html")
+        assert steps.unchecked
+        await _step(steps, "fs_read", path=page)
+        assert not steps.unchecked
+
+
+# ── An item goes back once for each change ───────────────────────────────
+
+
+NUMBER = "Change the number"
+OLD, NEW = "555 0134", "555 0199"
+
+
+def _sed(old: str) -> Script:
+    return _call("shell", command=f"sed -i 's/{old}/{NEW}/' page.html")
+
+
+def _grep(text: str) -> Script:
+    return _call("shell", command=f"grep -n '{text}' page.html")
+
+
+def _done(answer: str) -> list[Script]:
+    return [_list((NUMBER, "done")), _say(answer)]
+
+
+def _page(session: Session) -> str:
+    return Path(session.workspace_path, "page.html").read_text()
+
+
+async def _number(
+    root: Path, *script: Script, goal_check: GoalCheckMode = "per_item"
+) -> tuple[list[tuple[str, bool]], str | None, Session]:
+    """The answers with whether the item stayed done, how the job ended, and the chat."""
+    repo = make_repo(root)
+    (repo / "page.html").write_text(f"Call {OLD}\n")
+    session, _ = await _run(
+        repo,
+        [_list((NUMBER, "in_progress")), *script, *[_say("It is done.")] * 5],
+        goal_check=goal_check,
+    )
+    await wait_for_turn(session, 1, 9.0)
+    return [(c.answer, c.kept) for c in _checks(session)], _outcome(session), session
+
+
+async def test_the_same_answer_with_nothing_changed_leaves_the_item_done(tmp_path: Path) -> None:
+    """To find nothing is the good result here, and it went round without end."""
+    asked, outcome, session = await _number(
+        tmp_path,
+        _sed(OLD),
+        _grep(OLD),
+        *_done("Yes: the old number is gone."),
+        _grep(OLD),
+        *_done("Yes: the old number is gone."),
+    )
+    assert asked == [("not_sure", False), ("not_sure", True)]
+    assert outcome == "unchecked"
+    [item] = session.task_list
+    assert item.status == "done"
+    # Its note says once what fell short.
+    assert item.note == "The last check showed nothing of the change. Check: read it back"
+    told = [note for note in _notes(session) if "Reopened" in note]
+    assert len(told) == 1
+    assert "the last one showed nothing of the change. Look at what you changed" in told[0]
+
+
+@pytest.mark.parametrize("answer", ["No: the logo is missing.", "Not sure: is it the right one?"])
+async def test_no_or_not_sure_twice_leaves_it_done_as_well(tmp_path: Path, answer: str) -> None:
+    asked, outcome, session = await _number(
+        tmp_path, _sed(OLD), _grep(NEW), *_done(answer), _grep(NEW), *_done(answer)
+    )
+    said = "not_closer" if answer.startswith("No:") else "not_sure"
+    assert asked == [(said, False), (said, True)]
+    assert (outcome, session.task_list[0].status) == ("unchecked", "done")
+    assert session.goal_steps is not None
+
+
+async def test_a_change_makes_a_new_put_back_possible(tmp_path: Path) -> None:
+    """The pattern never matched; mended, the item is done."""
+    asked, _, session = await _number(
+        tmp_path,
+        _sed("555-0134"),
+        _grep(NEW),
+        *_done("Yes: it shows the new number."),
+        _sed("555 013"),
+        _grep("555 0199$"),
+        *_done("Yes: it shows the new number."),
+        _sed("555 01994"),
+        _grep("555 0199$"),
+        *_done("Yes: it shows the new number."),
+    )
+    assert asked == [("not_sure", False), ("not_sure", False), ("closer", False)]
+    assert _page(session) == f"Call {NEW}\n"
+
+
+async def test_an_edit_that_changes_nothing_is_no_change(tmp_path: Path) -> None:
+    """The same wrong pattern again and again: the file holds what it held."""
+    wrong = [_sed("555-0134"), _grep(NEW), *_done("Yes: it shows the new number.")]
+    asked, outcome, _ = await _number(tmp_path, *wrong, *wrong)
+    assert asked == [("not_sure", False), ("not_sure", True)]
+    assert outcome == "unchecked"
+
+
+#: Fails while the page has the old number; what it shows is the same each time.
+FAILS = _python("import sys; sys.exit('0134' in open('page.html').read())")
+WORKS = _python("print(2)")
+
+
+async def test_the_same_failing_check_again_is_no_change(tmp_path: Path) -> None:
+    """Nor is one that works, between two runs of it."""
+    check = [_call("shell", command=WORKS), _call("shell", command=FAILS)]
+    round_ = [*check, *_done("Yes: it runs.")]
+    asked, outcome, session = await _number(
+        tmp_path, _write("x\n", path="a.py"), *round_, *round_, *round_
+    )
+    assert asked == [("not_sure", False), ("not_sure", True)]
+    assert (outcome, session.task_list[0].status) == ("needs_you", "done")
+
+
+async def test_a_check_that_ends_differently_is_a_change(tmp_path: Path) -> None:
+    steps = TurnGoalSteps(Session(str(tmp_path)), "turn")
+    counted = []
+    for code in (1, 1, 0, 0, 1):
+        await _step(steps, "shell", f"exit code: {code}\n── stdout ──\nx", command="npm test")
+        counted.append(steps._checks.changes)
+    assert counted == [1, 1, 2, 2, 3]
+
+
+async def test_only_the_item_that_was_put_back_before_stays(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path)
+    first, second = "Look round", "Write the page"
+    script = [
+        _list((first, "in_progress"), (second, "pending")),
+        _call("fs_list", path="."),
+        _list((first, "done"), (second, "pending")),
+        _call("fs_list", "Not sure: nothing is written yet.", path="."),
+        _list((first, "done"), (second, "done")),
+        _say("Not sure: nothing is written yet."),
+        _write("hello\n", path="page.html"),
+        _call("fs_read", path="page.html"),
+        _list((first, "done"), (second, "done")),
+        _say("Yes: it says hello."),
+        *[_say("It is done.")] * 4,
+    ]
+    session, _ = await _run(repo, script, goal_check="per_item")
+    await wait_for_turn(session, 1, 9.0)
+    assert [(c.item, c.answer, c.kept) for c in _checks(session)] == [
+        (first, "not_sure", False),
+        (second, "not_sure", False),
+        (first, "not_sure", True),
+        (second, "closer", False),
+    ]
+    reopened = [note for note in _notes(session) if "Reopened" in note]
+    assert reopened[1].startswith(f"[TST Desk] Reopened: {second}.")
+
+
+async def test_after_a_no_no_edit_waits_for_a_check(tmp_path: Path) -> None:
+    """Also when a not sure before it had asked for one."""
+    asked, _, session = await _number(
+        tmp_path,
+        _list((NUMBER, "done")),
+        _say("Not sure: I have not begun."),
+        _list((NUMBER, "done")),
+        _write(f"Call {NEW}\n", "No: the number is still the old one.", path="page.html"),
+    )
+    assert [answer for answer, _ in asked] == ["not_sure", "not_closer"]
+    assert all(r.error_code != GATE_CODE for r in _results(session))
+    assert _page(session) == f"Call {NEW}\n"
+
+
+# ── What such an item means for the job's end ────────────────────────────
+
+
+PASSES = "make check"
+
+
+def _with_check(root: Path) -> None:
+    (root / "Makefile").write_text("check:\n\t@grep -q 0199 page.html\n")
+
+
+@pytest.mark.parametrize(
+    ("answer", "then", "outcome"),
+    [
+        # The agent says itself that it falls short: a check says nothing of that.
+        ("No: the logo is missing.", [], "unchecked"),
+        # It had nothing to show for it, and now it has.
+        ("Yes: the old number is gone.", [], "checked"),
+        # A yes after a change settles the no.
+        ("No: the logo is missing.", ["fs_write", "again"], "checked"),
+    ],
+)
+async def test_an_item_that_fell_short_keeps_the_job_from_checked(
+    tmp_path: Path, answer: str, then: list[str], outcome: str
+) -> None:
+    repo = make_repo(tmp_path)
+    _with_check(repo)
+    (repo / "page.html").write_text(f"Call {OLD}\n")
+    more = [_write(f"Call {NEW}, with a logo\n", path="page.html"), *_again()] if then else []
+    script = [
+        _list((NUMBER, "in_progress")),
+        _sed(OLD),
+        *[_grep(OLD), *_done(answer)] * 2,
+        *more,
+        _call("shell", command=PASSES),
+        *[_say("It is done.")] * 5,
+    ]
+    session, _ = await _run(repo, script, goal_check="per_item")
+    await wait_for_turn(session, 1, 9.0)
+    assert _outcome(session) == outcome
+
+
+def _again() -> list[Script]:
+    return [
+        _list((NUMBER, "in_progress")),
+        _call("shell", command=PASSES),
+        *_done("Yes: the logo is there."),
+    ]
 
 
 @pytest.mark.parametrize("check_first", [True, False])

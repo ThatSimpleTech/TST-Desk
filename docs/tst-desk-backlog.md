@@ -17140,8 +17140,12 @@ whose check still failed after the last review round. Only the agent's own words
       no outcome. So is a check that can no longer be run, and an inline script. Goals have no part in this
 - [x] A check of the job itself is named and not counted when its test file or its script was removed or
       renamed since it ran. One that never was there still counts
-- [x] To read, list or search is check enough for one to-do step, and ends the wait after "not sure": work
-      done with `tar`, `cp`, `mv` or `sed` and looked at with `ls` or `grep` ends, as "Done, not checked"
+- [x] To read, list or search is check enough for one to-do step when it shows a file that was edited, or a
+      folder that holds one: work done with `tar`, `cp`, `mv` or `sed` and looked at with `ls` or `grep`
+      ends, as "Done, not checked". A look that finds nothing, or is at another file, is not
+- [x] A step that falls short is put back once for each change. Marked done again with nothing changed since,
+      it stays done, and the job does not end as "Done and checked" until that is settled
+- [x] After a "no" no edit waits for a check; after a "not sure" one waits until a check ran or the model looked
 - [x] An ending that has no other reason names the files that changed after the last check passed
 - [x] The same command line run again in a later review round does not start another round
 - [x] A command that changes files of the work after the last pass counts as an edit

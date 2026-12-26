@@ -92,7 +92,8 @@ def turn_ending(
     if unsettled:
         return TurnEnding("unchecked", unsettled, before)
     judged = work.last == "passed" and not work.unchecked and not todo.round_unchecked
-    judged = judged and stop_check.outcome is None and not steps.left_unanswered
+    judged = judged and stop_check.outcome is None
+    judged = judged and not (steps.left_unanswered or steps.fell_short)
     if stop_check.outcome == "passed" or judged:
         return TurnEnding("checked", before=before)
     changed = work.changed_since_pass

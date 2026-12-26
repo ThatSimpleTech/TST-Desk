@@ -19,7 +19,7 @@ from pathlib import Path
 
 from .check_commands import CheckName, folders_of, read_line
 from .command_runners import bare
-from .look_only import part_shows
+from .look_only import answers_by_code, places_shown
 from .scratch import SCRATCH_PARTS
 from .shell_parts import Part, parts
 from .shell_scripts import with_scripts
@@ -54,8 +54,10 @@ class ShellEdits:
     changes_first: bool = False
     #: The checks of the line with no such change after them.
     untouched: frozenset[CheckName] = frozenset()
-    #: It reads, lists or searches, with no such change after that.
-    looked: bool = False
+    #: What it reads, lists or searches with no such change after that, and whether
+    #: one of those commands prints nothing when it finds it.
+    looks: tuple[str, ...] = ()
+    quiet: bool = False
 
 
 def shell_edits(command: str, root: Path | None) -> ShellEdits:
@@ -70,7 +72,8 @@ def shell_edits(command: str, root: Path | None) -> ShellEdits:
     after: list[str] = []
     removed: list[str] = []
     last, changed = max(checks, default=-1), []
-    for k, (part, folder) in enumerate(zip(found, folders_of(found, root), strict=True)):
+    folders = folders_of(found, root)
+    for k, (part, folder) in enumerate(zip(found, folders, strict=True)):
         if any(place in checks for place in _pipe_to(found, k)):
             continue  # `npm test | tee out.txt` keeps what the check printed
         files = [file for f in _written(part) if work.has(file := _from(folder, f))]
@@ -92,7 +95,12 @@ def shell_edits(command: str, root: Path | None) -> ShellEdits:
         changes=bool(changed),
         changes_first=any(k < last for k in changed),
         untouched=frozenset(name for k, name in checks.items() if k > then),
-        looked=any(map(part_shows, found[then + 1 :])),
+        looks=tuple(
+            _from(folder, place)
+            for part, folder in list(zip(found, folders, strict=True))[then + 1 :]
+            for place in places_shown(part)
+        ),
+        quiet=any(map(answers_by_code, found[then + 1 :])),
     )
 
 

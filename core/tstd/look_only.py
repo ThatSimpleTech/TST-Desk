@@ -12,10 +12,12 @@ from __future__ import annotations
 import re
 import shlex
 from collections.abc import Sequence
+from itertools import takewhile
 
 from .policy_shell_words import program_name
 from .shell_parts import Part, every_part
 from .shell_read_only import reads_only
+from .shell_read_only_args import SPECS, Spec
 
 #: Programs that print and change nothing, whatever their options.
 _LOOKS = frozenset(
@@ -31,6 +33,12 @@ _LOOKS = frozenset(
 _SHOWS_NOTHING = frozenset(
     {":", "cd", "date", "echo", "expr", "printf", "pwd", "seq", "sleep", "true"}
 )
+#: Those that show the folder they run in when they name none.
+_SHOWS_HERE = frozenset({"du", "find", "git", "ls", "rg"})
+#: What makes ``grep`` go through folders, print nothing, and take its pattern from an option.
+_WALKS = re.compile(r"-[a-zA-Z]*[rR]|--(dereference-)?recursive$")
+_QUIET = re.compile(r"-[a-zA-Z]*q|--(quiet|silent)$")
+_GIVES_PATTERN = re.compile(r"-[a-zA-Z]*[ef]$|--(regexp|file)(=|$)")
 #: Programs that look unless this is among their arguments. Short options can
 #: be joined ("-uo") and long ones cut short ("--outp").
 _LOOKS_WITHOUT: dict[str, re.Pattern[str]] = {
@@ -77,6 +85,49 @@ def part_shows(part: Part) -> bool:
     if not part.words or program_name(part.words[0]) in _SHOWS_NOTHING:
         return False
     return part_looks(part)
+
+
+def places_shown(part: Part) -> tuple[str, ...]:
+    """The files and folders one command of a line shows, as its words name them: ``.``
+    for the one it runs in. A pattern or a number among its words is no file."""
+    if not part_shows(part):
+        return ()
+    program, args = program_name(part.words[0]), part.words[1:]
+    if program == "find":
+        named = list(takewhile(lambda word: not word.startswith(("-", "(", "!", "\\")), args))
+    elif program == "git":
+        command = next((word for word in args if not word.startswith("-")), "")
+        if command not in ("diff", "show", "status"):
+            return ()  # `git log` shows no file
+        named = list(args[args.index("--") + 1 :]) if "--" in args else []
+    else:
+        named = [word for word in _operands(program, args) if not word.isdigit()]
+    here = program in _SHOWS_HERE or (program == "grep" and any(map(_WALKS.match, args)))
+    return tuple(named) or ((".",) if here and part.joint != "|" else ())
+
+
+def answers_by_code(part: Part) -> bool:
+    """Whether one command of a line says what it found with its exit code alone."""
+    program = program_name(part.words[0]) if part.words else ""
+    return program in ("grep", "rg") and any(map(_QUIET.match, part.words[1:]))
+
+
+def _operands(program: str, args: Sequence[str]) -> list[str]:
+    """The words that are no option, nor the value or the pattern of one."""
+    spec = SPECS.get(program, Spec())
+    valued = {f"-{letter}" for letter in spec.value_short} | {f"--{n}" for n in spec.value_long}
+    found: list[str] = []
+    skip, pattern = False, program in ("grep", "rg")
+    for word in args:
+        if skip:
+            skip = False
+        elif word.startswith("-"):
+            gives = pattern and _GIVES_PATTERN.match(word) is not None
+            pattern = pattern and not gives
+            skip = word in valued or (gives and "=" not in word)
+        else:
+            found.append(word)
+    return found[1:] if pattern else found
 
 
 def _looks(words: Sequence[str]) -> bool:

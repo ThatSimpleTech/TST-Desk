@@ -110,8 +110,8 @@ _MODEL_HELP: dict[str, str | tuple[str, str]] = {
     ),
     "LoopConfig.goal_check": (
         "With enforce: per_item asks once per todo item, when it is marked done, and takes "
-        "yes only with a check run after the last edit. per_change asks after every change "
-        "and undoes one that is not closer."
+        "yes only with a check, or a look at what was edited, after the last edit. per_change "
+        "asks after every change and undoes one that is not closer."
     ),
     "DelegateConfig.background": (
         "Limits for a child started in the background. The turn waits for it."

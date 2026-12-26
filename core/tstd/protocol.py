@@ -3928,7 +3928,9 @@ class GoalCheck(DaemonEvent):
     model's why. A ``not_closer`` step is undone from its checkpoint, or
     outside git from its copies (TD-5478), unless ``kept`` (the model said
     why it stays): ``undone`` lists the files put back, and ``undo_note``
-    says why nothing was undone, or, from copies, what was not.
+    says why nothing was undone, or, from copies, what was not. An item that
+    falls short is reopened; ``kept``, it stays done, since nothing changed
+    after it was reopened last (TD-5521).
     """
 
     type: Literal["goal_check"] = "goal_check"

@@ -62,7 +62,9 @@ _CODE_FLAGS = (
 )
 _SHELL_CODE = re.compile(r"^-\w*c$")
 #: The next word is the option's: `python3 -W error -c "…"`, `ruby -r json -e "…"`.
-_VALUED = re.compile(r"^(python\S* -[WX]|\S+ (-r|--(import|loader|require)))$")
+_VALUED = re.compile(r"^(python\S* -[WX]|\S+ (-r|--(import|input-type|loader|require)))$")
+#: The script is what the command is fed: ``python3 /dev/stdin <<EOF``.
+_FED = frozenset({"-", "/dev/fd/0", "/dev/stdin"})
 _TEST_FOLDERS = frozenset({"__tests__", "e2e", "spec", "specs", "test", "tests"})
 #: A command with one of these flags checks, whatever its program does otherwise.
 _FLAGS = frozenset({"--build", "--check", "--lint", "--test"})
@@ -99,7 +101,7 @@ def given_code(words: Sequence[str]) -> bool:
         return False
     flag = next((flag for names, flag in _CODE_FLAGS if names.match(words[0])), _SHELL_CODE)
     for before, word in pairwise(words):
-        if word == "-" or flag.match(word):
+        if word in _FED or flag.match(word):
             return True
         if not (word.startswith("-") or _VALUED.match(f"{words[0]} {before}")):
             return False

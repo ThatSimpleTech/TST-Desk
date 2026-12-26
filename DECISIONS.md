@@ -23432,7 +23432,7 @@ Each entry names the choice and the other option.
 - Asking for a version is never a check, whatever its exit code: a program that is not there answers
   "is it installed?" as well.
 - The review round and the job's ending read commands this way. The goal's question about finished
-  items keeps its older, looser reading, so it asks no more often than before, and since TD-5521 a look will do.
+  items keeps its older, looser reading, so it asks no more often than before, and a look at the change will do.
 - What is not a check is a short list in `check_commands.py`; a command that is on no list still
   counts as one when its exit code shows, so a job can end as checked because an unrelated program ran well.
 
@@ -23486,11 +23486,23 @@ Each entry names the choice and the other option.
   check ran: a test file removed or renamed as asked. One that never was there still counts. Other option:
   whatever is not there is gone. `npm run tset`, or tests whose program is missing, then ended as "Done and
   checked" once a build passed, with nothing tested.
-- For one step of the to-do list to read, list or search is a check too, and it ends the wait after a "not
-  sure" (this changes TD-5481). A look doesn't answer a check that failed, and a file that is not there ends
-  the wait but finishes no step. How the job ends is as it was: "Done, not checked" when nothing was run.
-  Other option: ask for more. An archive, a copy or a new name has nothing to run, so the step was put back
-  each time and the job never ended.
+- For one step of the to-do list to read, list or search is a check too (this changes TD-5481): an archive,
+  a copy or a new name has nothing to run. The look has to succeed, after the last edit, and to be at a file
+  that was edited or at a folder that holds one; with a helper, or a command whose files nobody can tell, any
+  look will do. It never answers a check that failed. Where the exit code is hidden (`ls out | head`) the
+  place decides. How the job ends is as it was: "Done, not checked" when nothing was run.
+- A look that shows nothing of the change finishes no step: the file is not there, the search has no match, or
+  only in files that were not edited. It does end the wait after a "not sure", since the model has looked and
+  now has to mend it. A look that prints nothing shows nothing, except `grep -q`, which answers with its exit
+  code. Other option: any look counts. An archive in the wrong folder was then ticked off after `ls` had said
+  "No such file or directory".
+- A step is put back once for each change. Marked done again and short again with nothing changed since, it
+  stays done with what fell short in its note, and the turn goes on. Other option: put it back each time.
+  "Search for the old number" finds nothing when the work is right, and that job never ended. A change is an
+  edit, a helper or a workflow, or a check that ends differently than its own last run. An edit that leaves
+  its files as they were is none, so the same wrong `sed` again and again ends too.
+- Such a job does not end as "Done and checked" until the step is settled: by a "yes" after a change, or,
+  where the model had only nothing to show for its "yes", by a test or a build that passes later.
 - The model is told at the start of a turn which checks count and which are from before.
 - When files changed after the last pass and nothing else says why a job is not checked, the ending names
   them: "Done, not checked: files changed after the last check passed: CHANGELOG.md". Five are named and

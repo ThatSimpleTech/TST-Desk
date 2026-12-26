@@ -1,0 +1,197 @@
+"""What a finished step of the list rests on: a check, or a look at what was edited (TD-5521).
+
+:class:`~tstd.work_checks.WorkChecks` reads which calls check the work. For a step a
+look is a check too: ``tar`` made the archive and ``ls`` shows it, with nothing there
+to run. It has to succeed, after the last edit, and to be at a file that was edited
+since the last check or at a folder that holds one. Where nobody knows the files (a
+helper, ``$OUT``), any look will do. A check that failed it does not answer.
+
+A look that shows nothing of the change is no check: the file is not there, the search
+has no match, or only in other files. But the model has looked, so it may go on and
+write what is missing.
+
+A step goes back once for each change (``goal_steps.py``), so the changes are counted
+here: an edit that took effect, a helper, and a check that ended differently.
+
+How the job ends asks for more (``job_checks.py``): a look is no check there.
+"""
+
+from __future__ import annotations
+
+import glob
+import hashlib
+import os
+import re
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from .autonomy.dod import shell_exit_code
+from .check_commands import read_line
+from .look_only import looks_only
+from .shell_edits import shell_edits
+from .work_checks import WorkChecks, changed_files, changes_the_work, took_effect
+
+if TYPE_CHECKING:
+    from .session import Session
+    from .tools.results import ToolResult
+
+#: The file tools that look at the work, and what they say of a path that is not there.
+_LOOKS = frozenset({"fs_read", "fs_list", "fs_grep"})
+_NOT_THERE = frozenset({"read_failed", "list_failed", "search_failed"})
+_NO_MATCH = "(no matches)"
+_CUT = "[truncated: "
+
+#: How a look fell short.
+SHOWED_NOTHING = "showed nothing of the change"
+
+_PRINTED_NOTHING = re.compile(r"── stdout ──\s*(\(empty\)\s*)?(── stderr ──|\Z)")
+#: A name that only the shell can read.
+_UNREADABLE = re.compile(r"[$`{]")
+#: Files up to this size are read to see whether an edit changed them.
+_READ_BYTES = 1_000_000
+
+
+class StepChecks(WorkChecks):
+    """The turn's edits, checks and looks, and how often something changed."""
+
+    def __init__(self, session: Session) -> None:
+        super().__init__(session)
+        #: How often the work changed, or a check ended differently than before.
+        self.changes = 0
+        #: How many tests, builds and the like passed.
+        self.passes = 0
+        self._root: Path | None = None
+        # What the call being taken in edits; then what was edited since the last
+        # check, None when nobody knows.
+        self._files: frozenset[str] = frozenset()
+        self._edited_files: frozenset[str] | None = frozenset()
+        # What each file held after its last edit, and how each command ended since.
+        self._held: dict[str, object] = {}
+        self._ended: dict[str, bool] = {}
+
+    def track(
+        self, ran: Sequence[tuple[str, Mapping[str, Any], ToolResult]], root: Path | None
+    ) -> bool:
+        """Take in the calls that *ran*; True when one of them ends the wait for a check."""
+        self._root, seen = root, False
+        for call in ran:
+            if took_effect(call[2]):
+                self._take_edits(call[0], call[1])
+            seen = super().track([call], root) or self._look(*call) or seen
+        return seen
+
+    def _take_edits(self, name: str, arguments: Mapping[str, Any]) -> None:
+        """Count the call as a change, unless its files hold what they held before."""
+        files = changed_files(name, arguments, self._root)
+        self._files = frozenset(path for file in files for path in _paths(file))
+        # A folder, or a file too large to read, is known by the call that wrote it.
+        call = (name, str(arguments))
+        held = {file: _content(file) or call for file in self._files}
+        if any(self._held.get(file) != now for file, now in held.items()) or (
+            not files and changes_the_work(name, arguments, self._root)
+        ):
+            self.changes += 1
+            self._ended.clear()
+        self._held |= held
+
+    def _edit(self, doc: Path | None, files: Sequence[str]) -> None:
+        before = self._edited_files if self.unchecked else frozenset()
+        known = self._files and not any(map(_UNREADABLE.search, self._files))
+        self._edited_files = before | self._files if known and before is not None else None
+        super()._edit(doc, files)
+
+    def _counts(self, name: str, arguments: Mapping[str, Any], root: Path | None) -> bool:
+        """A command that only looks is a look, also one off the read-only list:
+        ``ls backup 2>&1``. ``diff`` compares, so it is a check."""
+        command = str(arguments.get("command") or "")
+        looks = name == "shell" and looks_only(command) and read_line(command, root) is None
+        return super()._counts(name, arguments, root) and not looks
+
+    def _rereads(self, name: str, arguments: Mapping[str, Any], root: Path | None) -> bool:
+        return False  # it is one of the looks
+
+    def _checked(self, code: int | None, command: str) -> None:
+        super()._checked(code, command)
+        if code is None:
+            return
+        line, passed = read_line(command, self._root), code == 0
+        self.passes += line is not None and bool(line.read(code).passed)
+        # Compared with its own last run: tests that fail and a `date` that works,
+        # one after the other, change nothing.
+        command = " ".join(command.split())
+        before = self._ended.get(command)
+        self.changes += passed not in self._ended.values() if before is None else before != passed
+        self._ended[command] = passed
+
+    def _look(self, name: str, arguments: Mapping[str, Any], result: ToolResult) -> bool:
+        """Take in a call that may look at the work; True when it ends the wait."""
+        by_tool = name in _LOOKS
+        if by_tool and (took_effect(result) or result.error_code in _NOT_THERE):
+            places: Sequence[str] = [str(arguments.get("path") or ".")]
+            found = took_effect(result) and not result.output.startswith(_NO_MATCH)
+        elif name == "shell" and took_effect(result):
+            edits = shell_edits(str(arguments.get("command") or ""), self._root)
+            places, code = edits.looks, shell_exit_code(result.output)
+            if code is None:
+                return False  # it goes on
+            printed = _PRINTED_NOTHING.search(result.output) is None
+            found = code == 0 and (printed or edits.quiet)
+        else:
+            return False
+        named = [path for place in places for path in _paths(self._full(place))]
+        there = [
+            path
+            for path in named
+            if (by_tool and found) or _UNREADABLE.search(path) or os.path.exists(path)
+        ]
+        at = [path for path in there if self._was_edited(path)]
+        if not named or (there and not at):
+            return False
+        if self.unchecked and self.last != "failed":
+            if found and any(self._shows(path, result.output) for path in at):
+                self.unchecked, self.shortfall = False, None
+            else:
+                self.shortfall = self.shortfall or SHOWED_NOTHING
+        return True
+
+    def _shows(self, path: str, output: str) -> bool:
+        """Whether a look at *path* that printed *output* shows something of what was
+        edited: where it names files of a folder, one of those has to be among them."""
+        files = self._edited_files
+        if files is None or not any(_holds(path, file) and path != file for file in files):
+            return True
+        words = {line.partition(":")[0].strip() for line in output.splitlines()} - {""}
+        spots = [os.path.join(base, word) for word in words for base in (self._root or "", path)]
+        named = [os.path.realpath(spot) for spot in spots if os.path.exists(spot)]
+        return not named or _CUT in output or any(map(self._was_edited, named))
+
+    def _full(self, place: str) -> str:
+        return os.path.normpath(os.path.join(self._root or "", os.path.expanduser(place)))
+
+    def _was_edited(self, path: str) -> bool:
+        """Whether *path* was edited since the last check, holds what was, or lies in it."""
+        files = self._edited_files if self.unchecked else None
+        if files is None or _UNREADABLE.search(path):
+            return True
+        return any(_holds(path, file) or _holds(file, path) for file in files)
+
+
+def _paths(file: str) -> list[str]:
+    """The files *file* names, links and patterns resolved."""
+    found = glob.glob(file) if glob.has_magic(file) else []
+    return [os.path.realpath(path) for path in found or [file]]
+
+
+def _holds(folder: str, path: str) -> bool:
+    return path == folder or path.startswith(folder.rstrip(os.sep) + os.sep)
+
+
+def _content(file: str) -> str | None:
+    """What *file* holds, in short; None when it is no file, or a large one."""
+    try:
+        if not os.path.isfile(file) or os.path.getsize(file) > _READ_BYTES:
+            return None
+        return hashlib.sha256(Path(file).read_bytes()).hexdigest()
+    except OSError:
+        return None

@@ -36,21 +36,27 @@ closer to the stated goal, at top quality? On top of the todo loop
 
 ``per_item`` (TD-5481, the default) asks only the item question, worded
 to name the check run and what it showed, and takes "yes" only when a
-check (:class:`~tstd.work_checks.StepChecks`: a command off the read-only
-list, a browser or desktop tool, or a look at the work) ran after the last
-edit. A command that exited non-zero is no such check, nor is one still
-running as a background job until ``shell_job_output`` shows it ended with
-0 (TD-5502): the item reopens with the exit code in its note, and no look
-answers that. It does end the wait after a not sure, so the model can fix
-what the check found. To read, list or search is a check here because for
-many steps it is the only one: an archive, a copy, a new name. Asked for
-more, the model went round in a circle. How the job ends still rests on
-what was run (:mod:`tstd.turn_outcome`). A "yes" without a check counts as
-not sure. Nothing is undone: an item spans many steps, and
-reopening it with its note is the remedy. Asking after every change cost
-about twice the calls on small tasks and was nearly always "closer".
+check (:class:`~tstd.step_checks.StepChecks`: a command off the read-only
+list, a browser or desktop tool, or a look at what was edited) ran after
+the last edit. A command that exited non-zero is no such check, nor is one
+still running as a background job until ``shell_job_output`` shows it ended
+with 0 (TD-5502): the item reopens with the exit code in its note, and no
+look answers that. It does end the wait after a not sure, so the model can
+fix what the check found. A look is a check here because for many steps it
+is the only one: an archive, a copy, a new name. One that shows nothing of
+the change is none (TD-5521). How the job ends still rests on what was run
+(:mod:`tstd.turn_outcome`). A "yes" without a check counts as not sure.
+Nothing is undone: an item spans many steps, and reopening it with its note
+is the remedy. Asking after every change cost about twice the calls on small
+tasks and was nearly always "closer".
 
-In both, only a check or a look ends the wait after a not sure. Reads and
+An item goes back once for each change (TD-5521). Marked done again and
+short again with nothing changed since, it stays done: asked for more, the
+model went round in a circle. Until that is settled the turn does not end as
+checked.
+
+In both, only a check or a look ends the wait after a not sure, and a no
+never makes an edit wait. Reads and
 searches are never asked: they complete no work. Each answer logs a
 ``goal_check`` event, the turn's record of how its steps went. Plan mode,
 unattended runs and delegate children are left alone.
@@ -78,13 +84,14 @@ from .logging import get_logger
 from .protocol import GoalAnswer, GoalCheck, TaskListItem, WorkGoal
 from .provider import ChatMessage, ToolDefinition
 from .sent_back import SentBack, asks_the_person, last_turn_left_calls_unrun
+from .step_checks import SHOWED_NOTHING, StepChecks
 from .step_undo import StepPreimages, StepUndo, uncopied_labels
 from .task_list import ListRefused, next_open, note_goal_change, read_call, set_task_list
 from .todo_loop import CHECK_GUIDE, NOTE_PREFIX, add_note
 from .todo_notes import PUNCH_CHECK_GUIDE
 from .tools.task_list import TASK_LIST_TOOL
 from .verdict import NOT_FAILED_TO, SIGNS
-from .work_checks import EDIT_TOOLS, NOT_ENDED, StepChecks, is_change, took_effect
+from .work_checks import EDIT_TOOLS, NOT_ENDED, is_change, took_effect
 
 if TYPE_CHECKING:
     from .session import Session
@@ -300,6 +307,8 @@ def _yes_needs(run: str, shortfall: str | None) -> str:
     text = f" Yes needs a check that passes after your last edit, and the last one {shortfall}. "
     if shortfall == NOT_ENDED:
         return text + "Read it with shell_job_output until it ends, or run it again."
+    if shortfall == SHOWED_NOTHING:
+        return text + f"Look at what you changed, or run another check ({CHECK_KINDS})."
     return (
         text + f"Fix what it found, then run {run} again. If it cannot pass, mark the item "
         "blocked with the reason in note."
@@ -392,6 +401,12 @@ class TurnGoalSteps:
         self._check_first = CHECK_FIRST
         # A "yes" per item needs a check that passed after the last edit.
         self._checks = StepChecks(session)
+        # How much had changed when each item was last put back: it goes back once
+        # for each change.
+        self._put_back: dict[str, int] = {}
+        # The items left done though they fell short, and how many checks had passed
+        # by then; None where the agent itself said no.
+        self._short: dict[str, int | None] = {}
         self.step_seq: int | None = None
         # The change tools the step ran, for the note when nothing can undo it.
         self._step_tools: list[str] = []
@@ -428,6 +443,16 @@ class TurnGoalSteps:
     def shortfall(self) -> str | None:
         """How the check that ran since the last edit fell short, or None."""
         return self._checks.shortfall
+
+    @property
+    def fell_short(self) -> bool:
+        """An item stands as done though it fell short, and nothing has settled it: no
+        yes about it, nor, where the agent only lacked a check, one that passed since."""
+        done = {item.content for item in self.session.task_list if item.status == "done"}
+        return any(
+            name in done and (passes is None or passes == self._checks.passes)
+            for name, passes in self._short.items()
+        )
 
     def _root(self) -> Path | None:
         path = self.session.workspace_path
@@ -668,15 +693,15 @@ class TurnGoalSteps:
         ]
         root = self._root()
         # Only a check ends the wait for one; a look at the work is one here.
-        if self._checks.track(ran, root):
-            self.needs_check = False
+        checked = self._checks.track(ran, root)
+        self.needs_check = self.needs_check and not checked
         tools = [
             name
             for name, arguments, result in ran
             if took_effect(result) and is_change(name, arguments, root)
         ]
         changed = bool(tools)
-        joins = self._step_open and not self.needs_check
+        joins = self._step_open and not self.needs_check and (changed or checked)
         if joins:
             self._step_open = False
             tools = [*self._step_tools, *tools]
@@ -790,9 +815,22 @@ class TurnGoalSteps:
             answer = "not_sure"
             said = f"Yes, but the last check {shortfall}" if shortfall else _UNCHECKED
             reason = f"{said}: {reason}"[:_REASON_CHARS] if reason else said
-        await self._record("item", answer, reason, item="; ".join(names)[:200])
+        changes = self._checks.changes
+        stay = [name for name in names if self._put_back.get(name) == changes]
+        back = [name for name in names if name not in stay]
         if answer == "closer":
+            for name in back:  # a yes to the same work that was a no settles nothing
+                self._short.pop(name, None)
+            await self._record("item", answer, reason, item="; ".join(names)[:200])
             return
+        if answer == "not_closer":
+            self.needs_check = False  # it said what is missing, so it may work on it
+        for group, kept in ((back, False), (stay, True)):
+            if group:
+                await self._record("item", answer, reason, item="; ".join(group)[:200], kept=kept)
+        self._put_back |= dict.fromkeys(back, changes)
+        passes = None if answer == "not_closer" else self._checks.passes
+        self._short |= dict.fromkeys(stay, passes)
         label = "Fell short" if answer == "not_closer" else "Not sure it meets the bar"
 
         def note(item: TaskListItem) -> str:
@@ -801,22 +839,29 @@ class TurnGoalSteps:
                 return f"{why}. Check: {item.check}" if item.check else why
             return f"{label}: {reason}" if reason else label
 
-        reopened = [
-            _with_note(item.model_copy(update={"status": "in_progress"}), note(item))
-            if item.content in names and item.status == "done"
-            else item
-            for item in self.session.task_list
-        ]
+        def told(item: TaskListItem) -> TaskListItem:
+            if item.content not in names or item.status != "done":
+                return item
+            text = note(item)
+            if item.content in stay:
+                return item if text in (item.note or "") else _with_note(item, text)
+            return _with_note(item.model_copy(update={"status": "in_progress"}), text)
+
+        reopened = [told(item) for item in self.session.task_list]
         await set_task_list(self.session, reopened, self.session.work_goal)
+        if not back:
+            # They stay as the agent marked them and the turn goes on, so nothing waits.
+            self.needs_check = self.needs_check and self._step_open
+            return
         # After a check that fell short, edits run: they fix what it found.
         if answer == "not_sure" and shortfall is None:
             self.needs_check = True
             self._check_first = NO_CHECK_YET if unchecked else CHECK_FIRST
         self.acted = True
-        text = f"{NOTE_PREFIX} Reopened: {'; '.join(names)}."
+        text = f"{NOTE_PREFIX} Reopened: {'; '.join(back)}."
         if unchecked:
-            checks = [i.check for i in reopened if i.content in names and i.check]
-            run = f"its check ({checks[0]})" if len(names) == 1 and checks else "the check"
+            checks = [i.check for i in reopened if i.content in back and i.check]
+            run = f"its check ({checks[0]})" if len(back) == 1 and checks else "the check"
             text += _yes_needs(run, shortfall)
         else:
             text += " Run its check, then finish it."

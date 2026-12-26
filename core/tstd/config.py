@@ -2073,7 +2073,8 @@ class LoopConfig(BaseModel):
     the wording and counting from before, so the two can be compared.
     ``goal_check`` (TD-5481, ``enforce`` only): ``per_item`` asks once per
     todo item, when the model marks it done, and takes "yes" only when a
-    check ran after the last edit. ``per_change`` asks after every step
+    check, or a look at what was edited, came after the last edit.
+    ``per_change`` asks after every step
     that changed the work and undoes a "not closer" step.
     ``review_rounds`` (TD-5485): after this many review rounds the turn
     ends even when the last one changed the work; 0 means no count.

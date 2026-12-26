@@ -27,6 +27,7 @@ LOOKS_FOR = "assert '{}' in open('notes.py').read()"
 FORMS = {
     "heredoc": "python3 - <<'PY'\n{}\nPY",
     "no dash": "python3 <<'PY'\n{}\nPY",
+    "stdin": "python3 /dev/stdin <<'PY'\n{}\nPY",
     "-c": 'python3 -c "{}"',
 }
 SLIP, RIGHT = (FORMS["heredoc"].format(LOOKS_FOR.format(name)) for name in ("Chess Club", "Chess"))
@@ -57,6 +58,12 @@ def _before(ended: TurnComplete) -> list[tuple[str, str]]:
 async def test_a_check_that_was_wrong_once_and_then_mended(chat: Chat, form: str) -> None:
     slip, right = (FORMS[form].format(LOOKS_FOR.format(name)) for name in ("Chess Club", "Chess"))
     ended = await chat.send(PAGE, *_job(slip, right, TEST))
+    assert (ended.outcome, named(ended)) == ("checked", [])
+
+
+async def test_a_check_mended_in_another_form(chat: Chat) -> None:
+    right = FORMS["stdin"].format(LOOKS_FOR.format("Chess"))
+    ended = await chat.send(PAGE, *_job(SLIP, right, TEST))
     assert (ended.outcome, named(ended)) == ("checked", [])
 
 
@@ -164,10 +171,13 @@ async def test_a_pass_with_another_text_is_no_pass_of_a_hidden_one(chat: Chat) -
         ("python3 <<'PY'\nprint(1)\nPY", "python"),
         ("cd api && python3 -u -I - <<'PY'\nprint(1)\nPY", "python"),
         ("echo 'print(1)' | python3.12", "python"),
+        ("python3 -u /dev/stdin <<'PY'\nprint(1)\nPY", "python"),
+        ("node /dev/fd/0 <<'JS'\nf()\nJS", "node"),
         ("python3 -c 'f()'", "python"),
         ("node -e 'f()'", "node"),
         ("node -p 'f()'", "node"),
         ("node --input-type=module --eval 'f()'", "node"),
+        ("node --input-type module -e 'f()'", "node"),
         ("perl -ne 'f()'", "perl"),
         ("php -r 'f();'", "php"),
         # A script file, a module and a syntax check have a name.
