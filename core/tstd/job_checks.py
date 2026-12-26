@@ -22,6 +22,7 @@ one of its steps. From then on it is one of this job's (:mod:`tstd.last_ending`)
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -248,11 +249,11 @@ class JobChecks(WorkChecks):
         self._pass(found.passed)
         hidden = found.hidden - self._passed
         # `pytest tests/test_try.py; rm tests/test_try.py`: it was there.
-        there = [Path(file).stem for file in edits.removed]
+        there = [rf"\b{re.escape(Path(file).stem)}\b" for file in edits.removed]
         missing = frozenset(
             name
             for name in checks_gone(command, "", "", self._root)
-            if not any(stem in " ".join(name) for stem in there)
+            if not any(re.search(file, " ".join(name)) for file in there)
         )
         left = LeftCheck(shown, HIDDEN, hidden, hidden & line.plain, False)
         left = replace(left, line=command, missing=missing)

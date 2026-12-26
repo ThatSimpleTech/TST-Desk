@@ -62,7 +62,7 @@ _CODE_FLAGS = (
 )
 _SHELL_CODE = re.compile(r"^-\w*c$")
 #: The next word is the option's: `python3 -W error -c "…"`, `ruby -r json -e "…"`.
-_VALUED = re.compile(r"^(-[WXr]|--(import|loader|require))$")
+_VALUED = re.compile(r"^(python\S* -[WX]|\S+ (-r|--(import|loader|require)))$")
 _TEST_FOLDERS = frozenset({"__tests__", "e2e", "spec", "specs", "test", "tests"})
 #: A command with one of these flags checks, whatever its program does otherwise.
 _FLAGS = frozenset({"--build", "--check", "--lint", "--test"})
@@ -101,7 +101,7 @@ def given_code(words: Sequence[str]) -> bool:
     for before, word in pairwise(words):
         if word == "-" or flag.match(word):
             return True
-        if not (word.startswith("-") or _VALUED.match(before)):
+        if not (word.startswith("-") or _VALUED.match(f"{words[0]} {before}")):
             return False
     runs = {word.partition("=")[0] for word in words[1:]}
     return not runs & (_FLAGS | {"--run"})  # `node --test`; else a heredoc or a pipe feeds it

@@ -105,6 +105,7 @@ async def test_the_rest_of_its_line_still_counts(chat: Chat) -> None:
         *["node --test", "node --inspect --test --test-reporter=spec", "tsx --test"],
         *["node --run=test", "node --check cart.js", "python3 check_page.py", "deno test"],
         *["python3 -d check_page.py -c conf.ini", "python3 -I check_page.py"],
+        "ruby -W check_page.rb",
     ],
 )
 def test_which_checks_have_one(command: str) -> None:
