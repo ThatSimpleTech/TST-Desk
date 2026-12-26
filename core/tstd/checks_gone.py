@@ -14,6 +14,7 @@ import json
 import re
 import shutil
 from collections.abc import Sequence
+from itertools import pairwise
 from pathlib import Path
 
 from .check_commands import NOT_FOUND, CheckName, folders_of, read_line
@@ -25,9 +26,9 @@ from .shell_parts import Part
 _SCRIPT_RUNNERS = frozenset({"bun", "npm", "pnpm", "yarn"})
 _RUN = frozenset({"run", "run-script"})
 #: What is run is somewhere else, in a folder these name.
-_ELSEWHERE = re.compile(
-    r"^(-C|-F|-w|--cwd|--dir|--directory|--filter|--prefix|--workspaces?)(=|$)|^PYTHONPATH="
-)
+_ELSEWHERE = re.compile(r"^(-C|-F|-w|--cwd|--dir|--directory|--filter|--prefix|--workspaces?)(=|$)")
+#: Modules are looked for there too.
+_PATH = "PYTHONPATH="
 _CONTAINERS = re.compile(r"^(docker|kubectl|podman)")
 #: What a shell, a runner or an interpreter prints of what it was to start.
 _NO_SCRIPT = re.compile(r"missing script:? \S|script not found|command \S+ not found", re.I)
@@ -39,7 +40,12 @@ _NO_RULE = re.compile(r"No rule to make target|don't know how to (build|make)", 
 _OWN_COMMANDS = frozenset({"bun", "deno", "tsx"})
 _ENDING = re.compile(r"\.[a-z]+$")
 #: The next word is the option's: `--ignore tests/old.py`, `-c conf/pytest.ini`.
-_VALUED = re.compile(r"^(--(?!test$)[^=]+|-[ckmnoprW])$")
+_VALUED = re.compile(r"^(--[^=]+|-[ckmnoprW])$")
+#: The long options of test programs that stand alone.
+_ALONE = re.compile(
+    r"^--(test|test-only|[fln]f|sw|(disable|experimental|no|strict)-(?!loader)[\w-]+)$"
+    r"|^--(buffer|failfast|failed-first|last-failed|quiet|stepwise|verbose)$"
+)
 _MODULE = re.compile(r"^[A-Za-z_][\w.]*$")
 _NOT_FOUND = r"(^|[\s:]){0}: (command )?not found|command not found: {0}\b"
 
@@ -77,7 +83,9 @@ def _is_gone(part: Part, folder: Path, reason: str, output: str) -> bool:
         return True
     if here and any(_no_file(file, folder) for file in _test_files(program, args)):
         return True
-    if here and program == "unittest" and any(_no_module(arg, folder) for arg in _modules(args)):
+    apart = any(word.startswith(_PATH) for word in (*part.led, *part.words))
+    modules = _modules(args) if here and program == "unittest" and not apart else []
+    if any(_no_module(module, folder) for module in modules):
         return True
     if here and INTERPRETERS.match(program) and args:
         return _no_code(program, args[0], folder)
@@ -150,8 +158,9 @@ def _modules(args: Sequence[str]) -> list[str]:
 
 def _named(args: Sequence[str]) -> list[str]:
     """What *args* name, without the options and their values."""
-    pairs = zip(("", *args), args, strict=False)
-    return [a for before, a in pairs if not (a.startswith("-") or _VALUED.match(before))]
+    pairs = pairwise(("", *args))
+    valued = (bool(_VALUED.match(before) and not _ALONE.match(before)) for before, _ in pairs)
+    return [a for a, value in zip(args, valued, strict=True) if not (value or a.startswith("-"))]
 
 
 def _no_module(name: str, folder: Path) -> bool:

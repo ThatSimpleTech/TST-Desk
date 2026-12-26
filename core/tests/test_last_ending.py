@@ -540,6 +540,14 @@ async def test_a_test_that_one_line_runs_and_removes(chat: Chat, project: Path) 
     assert (ended.outcome, _before(ended)) == ("checked", [("unsettled", line)])
 
 
+async def test_a_line_that_removes_something_else(chat: Chat, project: Path) -> None:
+    """The test it names never was there, so it checked nothing."""
+    _old_test(project, "pytest")
+    line = "pytest tests/test_none.py; rm tests/test_new.py"
+    ended = await chat.send(PAGE, *_job(line, BUILD))
+    assert (ended.outcome, _before(ended)) == ("unchecked", [])
+
+
 async def test_a_test_file_that_is_there_still_counts(chat: Chat, project: Path) -> None:
     command, _ = _old_test(project, "pytest")
     ended = await chat.send(PAGE, *_job(command, "rm tests/test_new.py", BUILD))

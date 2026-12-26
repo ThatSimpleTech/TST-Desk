@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Sequence
+from itertools import pairwise
 
 #: The words that say so, as a program, a script or an argument has them.
 _WORDS = frozenset(
@@ -60,6 +61,8 @@ _CODE_FLAGS = (
     (re.compile(r"^php"), re.compile(r"^(-r|--run)$")),
 )
 _SHELL_CODE = re.compile(r"^-\w*c$")
+#: The next word is the option's: `python3 -W error -c "…"`, `ruby -r json -e "…"`.
+_VALUED = re.compile(r"^(-[WXr]|--(import|loader|require))$")
 _TEST_FOLDERS = frozenset({"__tests__", "e2e", "spec", "specs", "test", "tests"})
 #: A command with one of these flags checks, whatever its program does otherwise.
 _FLAGS = frozenset({"--build", "--check", "--lint", "--test"})
@@ -95,10 +98,10 @@ def given_code(words: Sequence[str]) -> bool:
     if not words or not INTERPRETERS.match(words[0]):
         return False
     flag = next((flag for names, flag in _CODE_FLAGS if names.match(words[0])), _SHELL_CODE)
-    for word in words[1:]:
+    for before, word in pairwise(words):
         if word == "-" or flag.match(word):
             return True
-        if not word.startswith("-"):
+        if not (word.startswith("-") or _VALUED.match(before)):
             return False
     runs = {word.partition("=")[0] for word in words[1:]}
     return not runs & (_FLAGS | {"--run"})  # `node --test`; else a heredoc or a pipe feeds it

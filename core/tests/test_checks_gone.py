@@ -64,6 +64,9 @@ OLD = "tests/test_old.py"
     [
         f"pytest {OLD} -q",
         f"python3 -m pytest -x --tb=short {OLD}::test_a",
+        f"pytest --lf --disable-warnings {OLD}",
+        f"PYTHONPATH=. pytest {OLD}",
+        "PYTHONPATH=src python3 tests/check_old.py",
         f"uv run pytest tests/test_here.py {OLD}",
         "pytest tests/unit",
         f"python3 -m unittest {OLD}",
@@ -72,6 +75,7 @@ OLD = "tests/test_old.py"
         "cd web && python3 -m unittest test_old.Total",
         "node --test tests/old.test.js",
         "node --import tsx --test --test-reporter=spec tests/run.js tests/old.test.ts",
+        "node --test --experimental-strip-types tests/old.test.ts",
         f"pytest {OLD} 2>&1 | tail -3",
     ],
 )
@@ -92,6 +96,8 @@ def test_a_test_file_that_is_gone(command: str, root: Path) -> None:
         "node --test",
         "node --test 'tests/**/*.test.js'",
         "node -r dotenv/config --test tests/run.js",
+        "node --test --experimental-loader ./load.mjs tests/run.js",
+        "pytest --no-header --junitxml out/report.xml tests/test_here.py",
         # Python finds it in another folder.
         "python3 -m unittest shop.tests.test_old",
         "PYTHONPATH=src python3 -m unittest test_old",

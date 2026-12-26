@@ -104,12 +104,26 @@ async def test_the_rest_of_its_line_still_counts(chat: Chat) -> None:
     [
         *["node --test", "node --inspect --test --test-reporter=spec", "tsx --test"],
         *["node --run=test", "node --check cart.js", "python3 check_page.py", "deno test"],
+        *["python3 -d check_page.py -c conf.ini", "python3 -I check_page.py"],
     ],
 )
 def test_which_checks_have_one(command: str) -> None:
     line = read_line(command)
     assert line is not None
     assert [inline_program(name) for name in line.names] == [None]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        *["python3 -W error -c 'f()'", "python3 -I -X dev - <<'PY'\nf()\nPY"],
+        *["ruby -r json -e 'f'", "node --require ./env.js -e 'f()'", "perl -w -e 'f'"],
+    ],
+)
+def test_which_have_none(command: str) -> None:
+    line = read_line(command)
+    assert line is not None
+    assert [inline_program(name) is None for name in line.names] == [False]
 
 
 async def test_an_inline_script_does_not_settle_the_tests(chat: Chat, project: Path) -> None:

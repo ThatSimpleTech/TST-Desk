@@ -248,8 +248,12 @@ class JobChecks(WorkChecks):
         self._pass(found.passed)
         hidden = found.hidden - self._passed
         # `pytest tests/test_try.py; rm tests/test_try.py`: it was there.
-        there = bool(edits.removed)
-        missing = frozenset() if there else checks_gone(command, "", "", self._root)
+        there = [Path(file).stem for file in edits.removed]
+        missing = frozenset(
+            name
+            for name in checks_gone(command, "", "", self._root)
+            if not any(stem in " ".join(name) for stem in there)
+        )
         left = LeftCheck(shown, HIDDEN, hidden, hidden & line.plain, False)
         left = replace(left, line=command, missing=missing)
         self._no_result(hidden, left)
