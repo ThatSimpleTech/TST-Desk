@@ -39,6 +39,8 @@ _SHOWS_HERE = frozenset({"du", "find", "git", "ls", "rg"})
 _WALKS = re.compile(r"-[a-zA-Z]*[rR]|--(dereference-)?recursive$")
 _QUIET = re.compile(r"-[a-zA-Z]*q|--(quiet|silent)$")
 _GIVES_PATTERN = re.compile(r"-[a-zA-Z]*[ef]$|--(regexp|file)(=|$)")
+#: A file among the arguments of git, not a version: ``a.py``, ``HEAD~1:docs/a.md``.
+_IN_GIT = re.compile(r"(?!-|.*\.\.(?!/))(?:[^:]*:)?(.*\.[a-zA-Z]\w*)")
 #: Programs that look unless this is among their arguments. Short options can
 #: be joined ("-uo") and long ones cut short ("--outp").
 _LOOKS_WITHOUT: dict[str, re.Pattern[str]] = {
@@ -99,7 +101,8 @@ def places_shown(part: Part) -> tuple[str, ...]:
         command = next((word for word in args if not word.startswith("-")), "")
         if command not in ("diff", "show", "status"):
             return ()  # `git log` shows no file
-        named = list(args[args.index("--") + 1 :]) if "--" in args else []
+        files = args[args.index("--") + 1 :] if "--" in args else ()
+        named = list(files) or [m[1] for m in map(_IN_GIT.fullmatch, args) if m]
     else:
         named = [word for word in _operands(program, args) if not word.isdigit()]
     here = program in _SHOWS_HERE or (program == "grep" and any(map(_WALKS.match, args)))
@@ -116,13 +119,14 @@ def _operands(program: str, args: Sequence[str]) -> list[str]:
     """The words that are no option, nor the value or the pattern of one."""
     spec = SPECS.get(program, Spec())
     valued = {f"-{letter}" for letter in spec.value_short} | {f"--{n}" for n in spec.value_long}
+    searches = program in ("grep", "rg")
     found: list[str] = []
-    skip, pattern = False, program in ("grep", "rg")
+    skip, pattern = False, searches
     for word in args:
         if skip:
             skip = False
         elif word.startswith("-"):
-            gives = pattern and _GIVES_PATTERN.match(word) is not None
+            gives = searches and _GIVES_PATTERN.match(word) is not None
             pattern = pattern and not gives
             skip = word in valued or (gives and "=" not in word)
         else:

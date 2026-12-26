@@ -40,7 +40,6 @@ if TYPE_CHECKING:
 _LOOKS = frozenset({"fs_read", "fs_list", "fs_grep"})
 _NOT_THERE = frozenset({"read_failed", "list_failed", "search_failed"})
 _NO_MATCH = "(no matches)"
-_CUT = "[truncated: "
 
 #: How a look fell short.
 SHOWED_NOTHING = "showed nothing of the change"
@@ -164,7 +163,7 @@ class StepChecks(WorkChecks):
         words = {line.partition(":")[0].strip() for line in output.splitlines()} - {""}
         spots = [os.path.join(base, word) for word in words for base in (self._root or "", path)]
         named = [os.path.realpath(spot) for spot in spots if os.path.exists(spot)]
-        return not named or _CUT in output or any(map(self._was_edited, named))
+        return not named or any(map(self._was_edited, named))
 
     def _full(self, place: str) -> str:
         return os.path.normpath(os.path.join(self._root or "", os.path.expanduser(place)))

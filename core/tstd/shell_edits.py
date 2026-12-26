@@ -54,8 +54,8 @@ class ShellEdits:
     changes_first: bool = False
     #: The checks of the line with no such change after them.
     untouched: frozenset[CheckName] = frozenset()
-    #: What it reads, lists or searches with no such change after that, and whether
-    #: one of those commands prints nothing when it finds it.
+    #: What it reads, lists or searches with no such change after that, and whether its
+    #: exit code says what was found: `grep -q x a.md`, not with ` || true` behind it.
     looks: tuple[str, ...] = ()
     quiet: bool = False
 
@@ -100,7 +100,7 @@ def shell_edits(command: str, root: Path | None) -> ShellEdits:
             for part, folder in list(zip(found, folders, strict=True))[then + 1 :]
             for place in places_shown(part)
         ),
-        quiet=any(map(answers_by_code, found[then + 1 :])),
+        quiet=any(map(answers_by_code, found[then + 1 :][-1:])),
     )
 
 

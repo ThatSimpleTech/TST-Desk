@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from tstd.look_only import looks_only
+from tstd.shell_edits import shell_edits
 from tstd.work_checks import is_change
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX command lines")
@@ -94,3 +95,46 @@ pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX command l
 def test_what_only_looks(tmp_path: Path, command: str, looks: bool) -> None:
     assert looks_only(command) is looks
     assert is_change("shell", {"command": command}, tmp_path) is not looks
+
+
+@pytest.mark.parametrize(
+    ("command", "places"),
+    [
+        ("ls", ["."]),
+        ("ls -la out docs", ["out", "docs"]),
+        ("cat a.md | head -n 5", ["a.md"]),
+        ("tail -n 20 a.md", ["a.md"]),
+        ("grep -rn 'x y' .", ["."]),
+        ("grep -rn x", ["."]),
+        ("grep -e x -e y a.md", ["a.md"]),
+        ("grep -A 3 x a.md", ["a.md"]),
+        ("find out docs -name '*.md'", ["out", "docs"]),
+        ("cd docs && ls && cat ../a.md", ["docs/.", "docs/../a.md"]),
+        ("git diff", ["."]),
+        ("git diff HEAD~1", ["."]),
+        ("git diff main..dev", ["."]),
+        ("git diff v1.2 b.md", ["b.md"]),
+        ("git show HEAD~1:docs/b.md", ["docs/b.md"]),
+        ("git diff main -- src", ["src"]),
+        ("git log --oneline", []),
+        ("date; pwd; echo a.md", []),
+        ("sed -i s/a/b/ a.md && cat a.md", ["a.md"]),
+        ("cat a.md && sed -i s/a/b/ a.md", []),
+    ],
+)
+def test_what_a_command_looks_at(tmp_path: Path, command: str, places: list[str]) -> None:
+    assert list(shell_edits(command, tmp_path).looks) == places
+
+
+@pytest.mark.parametrize(
+    ("command", "quiet"),
+    [
+        ("grep -q x a.md", True),
+        ("grep -q x a.md && grep -q y b.md", True),
+        ("grep -q x a.md || true", False),
+        ("grep x a.md", False),
+        ("ls a.md", False),
+    ],
+)
+def test_whose_exit_code_says_what_was_found(tmp_path: Path, command: str, quiet: bool) -> None:
+    assert shell_edits(command, tmp_path).quiet == quiet

@@ -1047,6 +1047,7 @@ async def _looked(root: Path, name: str, code: int = 0, **arguments: Any) -> Tur
         "head -n 1 README.md index.html",
         # Its exit code says it, or is hidden: the place decides.
         "grep -q '555 0199' index.html",
+        "! grep -q '555 0134' index.html",
         "test -f docs/faq.html",
         "cat index.html; true",
         "ls -la missing docs || true",
@@ -1069,10 +1070,14 @@ async def test_a_look_at_a_changed_file_or_its_folder_counts(tmp_path: Path, com
         ("shell", {"command": "grep -n '555-0199' index.html | head"}, 0),
         ("shell", {"command": "find docs -name '*.pdf'"}, 0),
         ("shell", {"command": "grep -rln includes ."}, 0),
+        ("shell", {"command": "grep -q '555-0199' index.html || true"}, 0),
+        ("shell", {"command": "grep -q '555-0199' index.html; pwd >/dev/null"}, 0),
         ("fs_read", {"path": "backups/index.html"}, 0),
         ("fs_grep", {"path": ".", "pattern": "555-0199"}, 0),
         # It has a match, in another file.
         ("fs_grep", {"path": ".", "pattern": "includes"}, 0),
+        # Cut off before it names the page.
+        ("fs_grep", {"path": ".", "pattern": "[a-z] ", "max_results": 1}, 0),
     ],
 )
 async def test_a_look_that_shows_nothing_of_the_change_is_no_check(
