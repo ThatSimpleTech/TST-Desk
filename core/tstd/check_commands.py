@@ -43,8 +43,10 @@ _NOT_CHECKS = frozenset(
     | {"return", "rg", "rm", "rmdir", "sed", "set", "source", "stat", "tail", "tar", "tee", "touch"}
     | {"trap", "uniq", "unset", "unzip", "venv", "wait", "xargs", "zip"}
 )
+#: They answer a question; `[[ … ]]` and `(( … ))` are read as `[ … ]`.
+_QUESTIONS = frozenset({"[", "test"})
 #: Looks, but at the work: `test -f dist/app.js` says whether the build made it.
-_CHECKS_BY_LOOKING = frozenset({"[", "cksum", "cmp", "comm", "diff", "jq", "test"})
+_CHECKS_BY_LOOKING = _QUESTIONS | {"cksum", "cmp", "comm", "diff", "jq"}
 #: What fetches and unpacks what the work needs, and the first argument it does it with.
 _INSTALLERS = frozenset(
     {"apk", "apt", "apt-get", "brew", "bun", "bundle", "cargo", "composer", "conda"}
@@ -117,6 +119,13 @@ class CheckLine:
             sure = end.failed - unended
             end = line_end(self.found, self.checks, code, sure=sure)
         passed, failed = self._names(end.passed), self._names(end.failed - unended)
+        asked = {k for k in end.passed if (bare(self.found[k].words) or [""])[0] in _QUESTIONS}
+        if code and asked and not end.failed:
+            # `if [ $rc -ne 0 ]; then exit 1; fi`: that the question came true is no pass.
+            # The code speaks for what may have failed before it, or else for the question.
+            passed, hidden = self._names(end.passed - asked), self._names(end.hidden)
+            if not hidden & self.plain:
+                failed = hidden or self._names(asked)
         return Reading(
             passed=passed,
             failed=failed,

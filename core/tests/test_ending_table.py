@@ -54,6 +54,10 @@ API, WEB = "cd api && npm test", "cd web && npm test"
 SERVER = "timeout 1 node server.js"
 ONE_FILE = "node --test cart.test.js"
 LINT, LINT_FIX = "npm run lint", "npm run lint -- --fix"
+LOOP = "for t in lint test; do if ! npm run $t; then echo bad; exit 1; fi; done"
+SAVED = "npm test > t.log; rc=$?; if [ $rc -ne 0 ]; then tail t.log; exit $rc; fi"
+COUNTED = "bad=0; for p in a b; do if [ ! -f $p ]; then bad=$((bad+1)); fi; done; exit $bad"
+PAGE = "if [ ! -s index.html ]; then echo 'no page'; exit 1; fi; echo there"
 
 
 def _fix(path: str) -> Script:
@@ -117,6 +121,12 @@ ROWS = [
     Row("12", [TEST], "checked"),
     Row("13", [PIPED, TEST], "checked", review=[TEST]),
     Row("14", [LINT, LINT_FIX, LINT], "checked", [], {"lint": 1}, review=[LINT]),
+    # A question that came true is no pass on a line that ended with another code than 0.
+    Row("15 loop", [BUILD, LOOP], "needs_you", [LOOP], FAILS),
+    Row("15 loop, mended", [LOOP, _fix("test"), LOOP], "checked", [], FAILS, review=[LOOP]),
+    Row("15 saved code", [BUILD, SAVED], "unchecked", [SAVED], FAILS),
+    Row("15 counted", [BUILD, COUNTED], "needs_you", [COUNTED]),
+    Row("15 page", [BUILD, PAGE], "needs_you", [PAGE]),
 ]
 
 

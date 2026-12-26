@@ -3970,7 +3970,8 @@ export interface TodoLoop extends DaemonEvent {
 /** The agent's answer to whether its work brought the project closer to its
  *  goal (TD-5466). `scope`: `step` after a step that changed the work, `item`
  *  after it marked items done. A `not_closer` step is undone (`undone`)
- *  unless `kept`. */
+ *  unless `kept`. An item that falls short is reopened; `kept`, it stays done,
+ *  since nothing changed after it was reopened last (TD-5521). */
 export interface GoalCheck extends DaemonEvent {
   type: "goal_check";
   session_id: string;

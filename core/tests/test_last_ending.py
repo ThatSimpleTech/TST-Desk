@@ -452,6 +452,20 @@ async def test_a_job_that_runs_a_part_of_the_line(chat: Chat, project: Path) -> 
     assert (named(ended), _before(ended)) == ([("unsettled", LINT)], [("unsettled", line)])
 
 
+async def test_a_line_with_one_check_that_can_no_longer_be_run(chat: Chat, project: Path) -> None:
+    """The tests of that line still count, and are named until they pass."""
+    package = project / "package.json"
+    package.write_text(json.dumps({"scripts": {"test": "x", "build": "x"}}), encoding="utf-8")
+    line, message = "npm run typecheck && npm test", "Please mend the tests of the cart, too."
+    _set(project, "test", 1)
+    _set(project, "typecheck", 0)
+    ended = await chat.send(PAGE, *_job(line, BUILD))
+    assert named(ended) == [("unsettled", line)]
+    for page in ("a.py", "b.py"):
+        ended = await chat.send(message, write(path=page), shell(BUILD), say("Done."))
+        assert (ended.outcome, named(ended)) == ("unchecked", [("unsettled", line)])
+
+
 async def test_a_check_that_can_no_longer_be_run(chat: Chat, project: Path) -> None:
     """It is named, also after a go-ahead, but holds up no job unless one runs it."""
     package = project / "package.json"

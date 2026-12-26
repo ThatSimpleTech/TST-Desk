@@ -23409,6 +23409,12 @@ Each entry names the choice and the other option.
   $fail`. The variable has to start at 0, be set to nothing but a fixed number after `||` or in a
   failing branch, and be what the line leaves with. When such a line fails with two checks in it, each of
   them counts as failed, because nobody can tell which it was. Any other line is read as before.
+- `if`, `while` and `!` turn a result round wherever they stand on the line, also behind `do`, `then` and
+  `{`. A `!` with none of the others does only for what is plainly a check: `! npm test` ends with 0 when the
+  tests fail, and `! test -e old.txt` asks whether the file is gone.
+- That a question came true (`[`, `[[`, `((`, `test`) is no pass on a line that ended with another code than
+  0: `if [ $rc -ne 0 ]; then exit 1; fi` says that something failed. A test, a build or a lint on that line has
+  no result then. With none on it the line's own script failed, or else the question itself.
 - A check is looked for behind the programs that take a command (`docker run`, `kubectl exec`,
   `xvfb-run`, `uvx`) and behind any program's `--`. No list of those is ever complete, so the first
   command there that is known as a check is what the line runs. Not behind the `--` of a task runner or a
@@ -23481,16 +23487,17 @@ Each entry names the choice and the other option.
 - A check that can no longer be run is only named: its script is not in `package.json`, or its file or its
   program is gone. Its file is also one that `pytest`, `unittest` or `node --test` was given. Where the
   project can't say so, the check's last output does. What runs in a container or in a folder that an option
-  names is judged by its output alone.
+  names is judged by its output alone. The other checks of its line still count, and are named until they pass.
 - For the job's own checks that is asked at the end of the turn, and only of what the project had when the
   check ran: a test file removed or renamed as asked. One that never was there still counts. Other option:
   whatever is not there is gone. `npm run tset`, or tests whose program is missing, then ended as "Done and
   checked" once a build passed, with nothing tested.
 - For one step of the to-do list to read, list or search is a check too (this changes TD-5481): an archive,
   a copy or a new name has nothing to run. The look has to succeed, after the last edit, and to be at a file
-  that was edited or at a folder that holds one; with a helper, or a command whose files nobody can tell, any
-  look will do. It never answers a check that failed. Where the exit code is hidden (`ls out | head`) the
-  place decides. How the job ends is as it was: "Done, not checked" when nothing was run.
+  that was edited or at a folder that holds one; with a helper, or a command whose files nobody can tell
+  (`git pull`, `patch`, `$PAGES`), any look will do, also one that names no file: `git log`. A link is the file
+  it points to, and lies where it was made. It never answers a check that failed. Where the exit code is hidden
+  (`ls out | head`) the place decides. How the job ends is as it was: "Done, not checked" when nothing was run.
 - A look that shows nothing of the change finishes no step: the file is not there, the search has no match, or
   only in files that were not edited, or `git status` and `git diff` show only others. It does end the wait
   after a "not sure", since the model has looked and now has to mend it. A look that prints nothing shows
@@ -23503,7 +23510,10 @@ Each entry names the choice and the other option.
   its files as they were is none, so the same wrong `sed` again and again ends too, and a check that failed
   before it still stands as failed.
 - Such a job does not end as "Done and checked" until the step is settled: by a "yes" after a change, or,
-  where the model had only nothing to show for its "yes", by a test or a build that passes later.
+  where the model was not sure or had nothing to show for its "yes", by a test or a build that passes later.
+  After a "no" only a "yes" will do, so once something has changed that step is asked about again, together
+  with the next ones that are marked done. Other option: never again. One early "no" ("the page is not written
+  yet") then kept a finished job with passing tests from "Done and checked", and nothing said why.
 - The model is told at the start of a turn which checks count and which are from before.
 - When files changed after the last pass and nothing else says why a job is not checked, the ending names
   them: "Done, not checked: files changed after the last check passed: CHANGELOG.md". Five are named and

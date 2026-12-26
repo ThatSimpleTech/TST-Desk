@@ -19,7 +19,7 @@ from pathlib import Path
 
 from .check_commands import CheckName, folders_of, read_line
 from .command_runners import bare
-from .look_only import answers_by_code, places_shown
+from .look_only import answers_by_code, part_shows, places_shown
 from .scratch import SCRATCH_PARTS
 from .shell_parts import Part, parts
 from .shell_scripts import with_scripts
@@ -58,6 +58,10 @@ class ShellEdits:
     #: exit code says what was found: `grep -q x a.md`, not with ` || true` behind it.
     looks: tuple[str, ...] = ()
     quiet: bool = False
+    #: It looks at something after its last such change, file or not: `git log`.
+    looked: bool = False
+    #: git changed files that its words do not name: `git pull`.
+    unnamed: bool = False
 
 
 def shell_edits(command: str, root: Path | None) -> ShellEdits:
@@ -71,7 +75,7 @@ def shell_edits(command: str, root: Path | None) -> ShellEdits:
     before: list[str] = []
     after: list[str] = []
     removed: list[str] = []
-    last, changed = max(checks, default=-1), []
+    last, changed, unnamed = max(checks, default=-1), [], False
     folders = folders_of(found, root)
     for k, (part, folder) in enumerate(zip(found, folders, strict=True)):
         if any(place in checks for place in _pipe_to(found, k)):
@@ -79,7 +83,9 @@ def shell_edits(command: str, root: Path | None) -> ShellEdits:
         files = [file for f in _written(part) if work.has(file := _from(folder, f))]
         gone = [file for f in _removed(part) if work.has(file := _from(folder, f))]
         removed.extend(gone)
-        by_name = (bare(part.words) or [""])[0] in ("mv", "rm")
+        program = (bare(part.words) or [""])[0]
+        unnamed = unnamed or (program == "git" and bool(files or gone))
+        by_name = program in ("mv", "rm")
         if by_name and part.joint != "||" and not _BRANCH.intersection(part.led):
             # `echo $! > server.pid; …; rm server.pid` leaves nothing behind.
             before, after = ([f for f in fs if f not in gone] for fs in (before, after))
@@ -101,6 +107,8 @@ def shell_edits(command: str, root: Path | None) -> ShellEdits:
             for place in places_shown(part)
         ),
         quiet=any(map(answers_by_code, found[then + 1 :][-1:])),
+        looked=any(map(part_shows, found[then + 1 :])),
+        unnamed=unnamed,
     )
 
 

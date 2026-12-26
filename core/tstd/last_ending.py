@@ -122,7 +122,7 @@ class LastEnding:
         ]
         for check, need in zip(left, named, strict=True):
             check.unsettled = need.kind == "unsettled"
-            check.told = need in self.before
+            check.told = need not in self.needs
             check.files, check.steps = self._job_of(need)
         # An inline script has no name to be run again by: nobody can settle it.
         found = [replace(c, left=code, gone=True) for c in left if (code := _inline(c))]
@@ -191,7 +191,7 @@ class LastEnding:
         }
         return [
             need
-            for need in (*self.needs, *self.before)
+            for need in (*self.needs, *(n for n in self.before if n not in self.needs))
             if need.kind in ("check", "unsettled") and need.text not in items
         ]
 

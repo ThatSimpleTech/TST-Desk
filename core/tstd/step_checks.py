@@ -4,7 +4,8 @@
 look is a check too: ``tar`` made the archive and ``ls`` shows it, with nothing there
 to run. It has to succeed, after the last edit, and to be at a file that was edited
 since the last check or at a folder that holds one. Where nobody knows the files (a
-helper, ``$OUT``), any look will do. A check that failed it does not answer.
+helper, ``$OUT``, ``git pull``), any look will do, also one that names no file: ``git
+log``. A check that failed it does not answer.
 
 A look that shows nothing of the change is no check: the file is not there, the search
 has no match, or only in other files. But the model has looked, so it may go on and
@@ -22,7 +23,8 @@ import glob
 import hashlib
 import os
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence, Set
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -49,6 +51,10 @@ SHOWED_NOTHING = "showed nothing of the change"
 _PRINTED_NOTHING = re.compile(r"── stdout ──\s*(\(empty\)\s*)?(── stderr ──|\Z)")
 #: A name that only the shell can read.
 _UNREADABLE = re.compile(r"[$`{]")
+#: What stands between two names of a line, and where in it a name can begin.
+_BETWEEN = re.compile(r"\s(?:\||->|=>)\s")
+_BEGINS = re.compile(r"^\s*|[\s\"']+")
+_LONGEST_PATH = 4096
 #: Files up to this size are read to see whether an edit changed them.
 _READ_BYTES = 1_000_000
 
@@ -63,11 +69,14 @@ class StepChecks(WorkChecks):
         #: How many tests, builds and the like passed.
         self.passes = 0
         self._root: Path | None = None
-        # What the call being taken in edits; then what was edited since the last
-        # check, None when nobody knows.
+        # What the call being taken in edits, and whether that is all of it; then what
+        # was edited since the last check, None when nobody knows, and the folders
+        # that hold it.
         self._files: frozenset[str] = frozenset()
+        self._known = False
         self._same = False  # it is known that they hold what they held before
         self._edited_files: frozenset[str] | None = frozenset()
+        self._above: frozenset[str] = frozenset()
         # What each file held after its last edit, and how each command ended since.
         self._held: dict[str, object] = {}
         self._ended: dict[str, bool] = {}
@@ -87,6 +96,13 @@ class StepChecks(WorkChecks):
         """Count the call as a change, unless its files hold what they held before."""
         files = changed_files(name, arguments, self._root)
         self._files = frozenset(path for file in files for path in _paths(file))
+        command = str(arguments.get("command") or "") if name == "shell" else ""
+        # The project's folder stands for files in it that no word names: `patch -p1`.
+        self._known = bool(files) and not (
+            shell_edits(command, self._root).unnamed
+            or self._full(".") in files
+            or any(map(_UNREADABLE.search, self._files))
+        )
         # A folder, or a file too large to read, is known by the call that wrote it.
         call = (name, str(arguments))
         held = {file: _content(file) or call for file in self._files}
@@ -99,8 +115,8 @@ class StepChecks(WorkChecks):
 
     def _edit(self, doc: Path | None, files: Sequence[str]) -> None:
         before = self._edited_files if self.unchecked else frozenset()
-        known = self._files and not any(map(_UNREADABLE.search, self._files))
-        self._edited_files = before | self._files if known and before is not None else None
+        self._edited_files = before | self._files if self._known and before is not None else None
+        self._above = frozenset(up for file in self._edited_files or () for up in _folders(file))
         fell = self.shortfall, self.last, self.last_command
         super()._edit(doc, files)
         if self._same and fell[1] == "failed":  # what failed still does: a look won't do
@@ -140,6 +156,8 @@ class StepChecks(WorkChecks):
             places, code = edits.looks, shell_exit_code(result.output)
             if code is None:
                 return False  # it goes on
+            if self._since is None and edits.looked:
+                places = places or (".",)
             printed = _PRINTED_NOTHING.search(result.output) is None
             found = code == 0 and (printed or edits.quiet)
         else:
@@ -163,39 +181,75 @@ class StepChecks(WorkChecks):
     def _shows(self, path: str, output: str) -> bool:
         """Whether a look at *path* that printed *output* shows something of what was
         edited: where it names files of a folder, one of those has to be among them."""
-        files = self._edited_files
-        if files is None or not any(_holds(path, file) and path != file for file in files):
+        if self._since is None or path not in self._above:
             return True
-        named = {file for line in set(output.splitlines()) for file in self._named(path, line)}
+        within = partial(_within, path, {path, os.path.realpath(self._root or path)})
+        named = {file for line in set(output.splitlines()) for file in _named(line, within)}
         return any(map(self._was_edited, named)) if named else _CLEAN not in output
-
-    def _named(self, folder: str, line: str) -> list[str]:
-        """What a *line* of output names in *folder*: ``a.py:3: x``, or a word of
-        ``M a.py``, of ``ls -l`` or of ``diff --git a/a.py b/a.py``."""
-        bases = {folder, os.path.realpath(self._root or folder)}
-        for words in ([line.partition(":")[0].strip()], line.split()):
-            names = {name for word in words for name in (word, word.removeprefix("b/"))}
-            spots = [os.path.normpath(os.path.join(base, name)) for base in bases for name in names]
-            within = [spot for spot in spots if spot != folder and _holds(folder, spot)]
-            if found := [os.path.realpath(spot) for spot in within if os.path.exists(spot)]:
-                return found
-        return []
 
     def _full(self, place: str) -> str:
         return os.path.normpath(os.path.join(self._root or "", os.path.expanduser(place)))
 
+    @property
+    def _since(self) -> frozenset[str] | None:
+        """The files edited since the last check; None where any look will do, as nobody
+        knows them or there are none."""
+        return self._edited_files if self.unchecked else None
+
     def _was_edited(self, path: str) -> bool:
         """Whether *path* was edited since the last check, holds what was, or lies in it."""
-        files = self._edited_files if self.unchecked else None
+        files = self._since
         if files is None or _UNREADABLE.search(path):
             return True
-        return any(_holds(path, file) or _holds(file, path) for file in files)
+        # Not each file with each: a pattern can name thousands.
+        return path in files or path in self._above or any(up in files for up in _folders(path))
+
+
+def _named(line: str, within: Callable[[str], list[str]]) -> list[str]:
+    """What a *line* of output names, each name looked up *within* a folder: ``a.py:3: x``,
+    a name with spaces at the end of what ``ls -l`` says, or a word of ``M a.py`` or of
+    ``diff --git a/a.py b/a.py``."""
+    if found := within(line.partition(":")[0].strip()):
+        return found
+    for said in _BETWEEN.split(line):
+        said = said[-_LONGEST_PATH:].rstrip("\"' ")
+        ends = (said[begin.end() :] for begin in _BEGINS.finditer(said))
+        found += next(filter(None, (within(end) for end in ends if " " in end)), [])
+    return found or [path for word in line.split() for path in within(word)]
+
+
+def _within(folder: str, bases: Set[str], name: str) -> list[str]:
+    """The file in *folder* that *name* stands for, seen from one of the *bases*."""
+    spots = {
+        os.path.normpath(os.path.join(base, file))
+        for base in bases
+        for file in (name, name.removeprefix("b/"))
+    }
+    there = (spot for spot in spots if spot != folder and _holds(folder, spot))
+    return [path for spot in there if os.path.lexists(spot) for path in _real(spot)]
 
 
 def _paths(file: str) -> list[str]:
-    """The files *file* names, links and patterns resolved."""
+    """The files *file* names, patterns resolved."""
     found = glob.glob(file) if glob.has_magic(file) else []
-    return [os.path.realpath(path) for path in found or [file]]
+    return [path for each in found or [file] for path in _real(each)]
+
+
+def _real(file: str) -> list[str]:
+    """*file* with the links in its path resolved: a link is the file it points to, and
+    lies where it was made."""
+    folder, name = os.path.split(file)
+    there = os.path.realpath(file)
+    return (
+        [there, os.path.join(os.path.realpath(folder), name)] if os.path.islink(file) else [there]
+    )
+
+
+def _folders(path: str) -> Iterator[str]:
+    """The folders that *path* lies in, the nearest first."""
+    while (folder := os.path.dirname(path)) != path:
+        yield folder
+        path = folder
 
 
 def _holds(folder: str, path: str) -> bool:

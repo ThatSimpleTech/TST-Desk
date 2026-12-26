@@ -250,6 +250,18 @@ def _fed(command: str, code: int) -> dict[str, list[str]]:
             {"passed": ["test"], "hidden": ["lint"]},
             {"failed": ["test"], "hidden": ["lint"]},
         ),
+        # `if` and `!` count wherever they stand on the line.
+        (
+            "for t in lint test; do if ! npm run $t; then echo bad; exit 1; fi; done",
+            {"passed": ["$t"]},
+            {"failed": ["$t"]},
+        ),
+        (
+            "npm run build && { if ! npm test; then exit 1; fi; }",
+            {"passed": ["build", "test"]},
+            {"failed": ["build", "test"]},
+        ),
+        ("! npm test", {"hidden": ["test"]}, {"passed": ["test"]}),
         # It does not say what the tests did.
         ("fail=0; npm test || fail=1; fail=0; exit $fail", *[{"hidden": ["test"]}] * 2),
         ("fail=1; npm test || fail=1; exit $fail", *[{"hidden": ["test"]}] * 2),
@@ -263,6 +275,53 @@ def test_a_line_that_collects_its_own_result(
     command: str, zero: dict[str, list[str]], one: dict[str, list[str]]
 ) -> None:
     assert (_said(command, 0), _said(command, 1)) == (zero, one)
+
+
+QUESTIONS = {
+    "[": "[ $rc -ne 0 ]",
+    "[[": "[[ $rc -ne 0 ]]",
+    "((": "((rc != 0))",
+    "test": "test $rc -ne 0",
+}
+
+
+@pytest.mark.parametrize("question", QUESTIONS.values(), ids=QUESTIONS)
+@pytest.mark.parametrize(
+    ("line", "one"),
+    [
+        # The tests may have failed: they are named, and nothing passed.
+        ("npm test; rc=$?; if {q}; then exit $rc; fi", {"hidden": ["test"]}),
+        ("npm test; rc=$?; {q} && exit $rc; echo ok", {"hidden": ["test"]}),
+        ("for p in a b; do npm test; rc=$?; if {q}; then exit 1; fi; done", {"hidden": ["test"]}),
+        # An own script has no name to be left with, so the code is taken as its own.
+        ("python3 convert.py; rc=$?; if {q}; then exit $rc; fi", {"failed": ["convert.py"]}),
+        # Nothing else ran that can have failed: what was asked is what fell short.
+        ("if {q}; then echo bad; exit 1; fi", {"failed": ["asked"]}),
+        ("bad=0; for p in a b; do if {q}; then bad=1; fi; done; exit $bad", {"failed": ["asked"]}),
+    ],
+)
+def test_a_question_that_came_true_is_no_pass_on_a_line_that_failed(
+    question: str, line: str, one: dict[str, list[str]]
+) -> None:
+    command = line.format(q=question)
+    asked = _said(question, 0)["passed"]
+    assert _said(command, 1) == {k: asked if v == ["asked"] else v for k, v in one.items()}
+    assert "passed" not in _said(command, 0)
+
+
+@pytest.mark.parametrize(
+    ("command", "zero", "one"),
+    [
+        ("[ -f a.txt ] && [ -s a.txt ]", "passed", "failed"),
+        ("for p in a b; do [ -f $p ] || exit 1; done", "passed", "failed"),
+        ("if ! [ -f a.txt ]; then exit 1; fi", "passed", "failed"),
+        # Whether the file is gone, and whether the program turns a wrong value down.
+        ("! test -e old.txt", "passed", "failed"),
+        ("! python3 cli.py --size=-1", "passed", "failed"),
+    ],
+)
+def test_the_code_of_a_line_that_is_a_question(command: str, zero: str, one: str) -> None:
+    assert (list(_said(command, 0)), list(_said(command, 1))) == ([zero], [one])
 
 
 @pytest.mark.parametrize(

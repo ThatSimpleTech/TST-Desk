@@ -17142,10 +17142,14 @@ whose check still failed after the last review round. Only the agent's own words
       renamed since it ran. One that never was there still counts
 - [x] To read, list or search is check enough for one to-do step when it shows a file that was edited, or a
       folder that holds one: work done with `tar`, `cp`, `mv` or `sed` and looked at with `ls` or `grep`
-      ends, as "Done, not checked". A look that finds nothing, or is at another file, is not
+      ends, as "Done, not checked". A look that finds nothing, or is at another file, is not. After `git pull`
+      and the like, where nobody knows the files, any look is: `git log`
 - [x] A step that falls short is put back once for each change. Marked done again with nothing changed since,
-      it stays done, and the job does not end as "Done and checked" until that is settled
+      it stays done, and the job does not end as "Done and checked" until that is settled. One left so after
+      a "no" is asked about again, with the next items marked done, once something has changed
 - [x] After a "no" no edit waits for a check; after a "not sure" one waits until a check ran or the model looked
+- [x] A line that ended with another code than 0 is no pass because a question in it came true, as in
+      `if [ $rc -ne 0 ]; then exit 1; fi`; `if` and `!` are read wherever they stand on the line
 - [x] An ending that has no other reason names the files that changed after the last check passed
 - [x] The same command line run again in a later review round does not start another round
 - [x] A command that changes files of the work after the last pass counts as an edit

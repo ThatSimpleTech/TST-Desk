@@ -196,7 +196,8 @@ def _doc_path(name: str, arguments: Mapping[str, Any], root: Path | None) -> Pat
     path = arguments.get("path")
     if name not in ("fs_write", "fs_edit", "fs_read") or not isinstance(path, str):
         return None
-    resolved = Path(root, path).resolve() if root is not None else Path(path).resolve()
+    # Not Path.resolve(), which raises on a link to itself.
+    resolved = Path(os.path.realpath(Path(root, path) if root is not None else path))
     return resolved if resolved.suffix.lower() in DOC_SUFFIXES else None
 
 

@@ -53,7 +53,8 @@ tasks and was nearly always "closer".
 An item goes back once for each change (TD-5521). Marked done again and
 short again with nothing changed since, it stays done: asked for more, the
 model went round in a circle. Until that is settled the turn does not end as
-checked.
+checked. After a no only a yes settles it, so the item is asked about again,
+with the next ones marked done, once something has changed.
 
 In both, only a check or a look ends the wait after a not sure, and a no
 never makes an edit wait. Reads and
@@ -448,11 +449,12 @@ class TurnGoalSteps:
     def fell_short(self) -> bool:
         """An item stands as done though it fell short, and nothing has settled it: no
         yes about it, nor, where the agent only lacked a check, one that passed since."""
+        return any(passes in (None, self._checks.passes) for passes in self._left_done().values())
+
+    def _left_done(self) -> dict[str, int | None]:
+        """The items that stand as done though they fell short, as in ``_short``."""
         done = {item.content for item in self.session.task_list if item.status == "done"}
-        return any(
-            name in done and (passes is None or passes == self._checks.passes)
-            for name, passes in self._short.items()
-        )
+        return {name: passes for name, passes in self._short.items() if name in done}
 
     def _root(self) -> Path | None:
         path = self.session.workspace_path
@@ -722,7 +724,16 @@ class TurnGoalSteps:
             self.deferred_items.extend(newly_done)
         elif newly_done or self.deferred_items:
             self.pending = "item"
-            self.pending_items = [*self.deferred_items, *newly_done]
+            asked = [*self.deferred_items, *newly_done]
+            # What was left done after a no, once something has changed.
+            again = [
+                name
+                for name, passes in self._left_done().items()
+                if passes is None
+                and name not in asked
+                and self._put_back[name] != self._checks.changes
+            ]
+            self.pending_items = [*again, *asked]
             self.deferred_items = []
         else:
             return

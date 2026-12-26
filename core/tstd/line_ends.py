@@ -15,6 +15,8 @@ import re
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
+from .command_runners import bare
+from .plain_checks import plainly_a_check
 from .shell_parts import Part
 
 #: What a command had done when the line ended.
@@ -330,8 +332,9 @@ class _Walk:
 
 
 def _turned(part: Part) -> bool:
-    """``if ! npm test; then exit 1; fi``."""
-    return part.condition and "!" in part.led
+    """``if ! npm test; then exit 1; fi``, wherever it stands; ``! test -e old.txt`` asks
+    whether that file is gone, so there the line's code is the answer."""
+    return "!" in part.led and (part.condition or plainly_a_check(bare(part.words)))
 
 
 def _assigns(part: Part) -> bool:

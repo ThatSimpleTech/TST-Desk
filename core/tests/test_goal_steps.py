@@ -7,6 +7,7 @@ git workspace, so the checkpoints an undo restores from are real.
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -1151,6 +1152,10 @@ async def test_the_same_edit_again_does_not_take_a_failure_back(tmp_path: Path) 
     assert not steps.unchecked
 
 
+#: A command that worked and printed something.
+SHOWN = "exit code: 0\n── stdout ──\nx"
+
+
 async def test_any_look_will_do_where_nobody_knows_the_files(tmp_path: Path) -> None:
     _pages(tmp_path)
     for change in (("delegate", {"task": "x"}), ("shell", {"command": "sed -i s/a/b/ $PAGES"})):
@@ -1159,6 +1164,175 @@ async def test_any_look_will_do_where_nobody_knows_the_files(tmp_path: Path) -> 
         assert steps.unchecked
         await _step(steps, "fs_read", path="README.md")
         assert not steps.unchecked
+
+
+@pytest.mark.parametrize(
+    ("change", "look"),
+    [
+        ("git pull", "git log --oneline -3"),
+        ("git merge dev", "git branch --show-current"),
+        ("git switch dev", "git branch --show-current"),
+        ("git revert --no-edit HEAD", "git log -1"),
+        ("cd docs && git pull", "git log -1"),
+        ("git -C docs pull", "git log -1"),
+        ("patch -p1 < fix.patch", "git log -1"),
+        ("tar -xf pages.tar", "ls -la /srv"),
+        ("git pull", "cat /etc/hostname"),
+        ("git log -1; git pull && git log -1", None),
+    ],
+)
+async def test_any_look_will_do_after_git_changed_files(
+    tmp_path: Path, change: str, look: str | None
+) -> None:
+    """The step's check names no file: ``git log``. It was asked for, and then not taken."""
+    _pages(tmp_path)
+    steps = TurnGoalSteps(Session(str(tmp_path)), "turn")
+    await _step(steps, "shell", SHOWN, command=change)
+    if look is not None:
+        assert steps.unchecked
+        await _step(steps, "shell", SHOWN, command=look)
+    assert not steps.unchecked
+
+
+@pytest.mark.parametrize(
+    ("change", "look", "output"),
+    [
+        # The look came first, or it is none.
+        ("git log -1; git pull", None, ""),
+        ("git pull", "date", "exit code: 0\n── stdout ──\nx"),
+        # It did not work, or showed nothing.
+        ("git pull", "git log -1", "exit code: 128\n── stderr ──\nx"),
+        ("git pull", "git diff", "exit code: 0\n── stdout ──\n(empty)"),
+        # The words name what changed, so it has to be a look at that.
+        ("cp index.html docs/faq.html", "git log -1", "exit code: 0\n── stdout ──\nx"),
+        ("tar -xf pages.tar -C docs", "git log -1", "exit code: 0\n── stdout ──\nx"),
+        ("sed -i s/a/b/ index.html", "cat /etc/hostname", "exit code: 0\n── stdout ──\nx"),
+    ],
+)
+async def test_what_is_no_look_after_a_command_that_changed_files(
+    tmp_path: Path, change: str, look: str | None, output: str
+) -> None:
+    _pages(tmp_path)
+    steps = TurnGoalSteps(Session(str(tmp_path)), "turn")
+    await _step(steps, "shell", SHOWN, command=change)
+    if look is not None:
+        await _step(steps, "shell", output, command=look)
+    assert steps.unchecked
+
+
+@pytest.mark.parametrize("first", ["Yes: it is merged.", "Not sure: I have not looked."])
+async def test_a_step_that_git_did_ends_with_its_own_check(tmp_path: Path, first: str) -> None:
+    repo = make_repo(tmp_path)
+    for line in ("switch -c dev", "commit --allow-empty -m Opening-hours", "switch -"):
+        _git(repo, *line.split())
+    merge, write = "Merge the branch", "Write the notes"
+    begun = _list((merge, "done"), (write, "in_progress"))
+    look = _call("shell", command="git log --oneline -1")
+    session, _ = await _run(
+        repo,
+        [
+            _list((merge, "in_progress"), (write, "pending")),
+            _call("shell", command="git merge dev"),
+            *([look] if first.startswith("Yes") else []),
+            begun,
+            _call("shell", first, command="git log --oneline -1"),
+            *([begun, _say("Yes: it is merged.")] if first.startswith("Not") else []),
+            _write("hello\n"),
+            _call("fs_read", path="notes.txt"),
+            _list((merge, "done"), (write, "done")),
+            _say("Yes: it says hello."),
+            *[_say("It is done.")] * 4,
+        ],
+        goal_check="per_item",
+    )
+    await wait_for_turn(session, 1, 9.0)
+    assert (repo / "notes.txt").exists()
+    assert all(r.error_code != GATE_CODE for r in _results(session))
+    said = [c.answer for c in _checks(session)]
+    assert said == (["closer"] * 2 if first.startswith("Yes") else ["not_sure", *["closer"] * 2])
+    # Looks alone end no job as checked.
+    assert _outcome(session) == "unchecked"
+
+
+async def _seen(root: Path, change: str, look: str) -> TurnGoalSteps:
+    """The state after two commands that really run in *root*."""
+    session = Session(str(root))
+    steps, dispatcher = TurnGoalSteps(session, "turn"), make_shell_dispatcher(root)
+    for command in (change, look):
+        steps.before_batch()
+        result = await dispatcher.dispatch("c", "shell", {"command": command}, session)
+        assert "exit code: 0\n" in result.output
+        await steps.after_batch([], [("shell", {"command": command})], [result])
+    return steps
+
+
+@pytest.mark.parametrize("look", ["ls -la", "ls", "readlink photos", "ls photos", "ls -la photos/"])
+async def test_a_link_is_seen_where_it_was_made(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, look: str
+) -> None:
+    """Also when what it points to lies outside the project."""
+    disk = tmp_path_factory.mktemp("disk")
+    (disk / "a.txt").write_text("a\n")
+    (tmp_path / "README.md").write_text("The pages of the club\n")
+    steps = await _seen(tmp_path, f"ln -s {disk} photos", look)
+    assert not steps.unchecked
+
+
+@pytest.mark.parametrize(
+    ("look", "seen"),
+    [
+        ("ls -la", True),
+        ("ls -la photos", True),
+        ("ls -1 photos", True),
+        ("git status", True),
+        ("git status --short", True),
+        ("git diff --stat HEAD", True),
+        ("find . -name 'Our*'", True),
+        # It names another file with a space.
+        ("ls -la photos | grep 'Old house'", False),
+        ("ls photos | grep 'Old house'", False),
+    ],
+)
+async def test_a_name_with_spaces_is_seen(tmp_path: Path, look: str, seen: bool) -> None:
+    repo = make_repo(tmp_path)
+    (repo / "photos").mkdir()
+    for name in ("IMG 1.jpg", "Old house.jpg", "notes.txt"):
+        (repo / "photos" / name).write_text(f"{name}\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "photos")
+    change = "mv 'photos/IMG 1.jpg' 'photos/Our new house.jpg'"
+    if look.startswith("git"):
+        change += " && git add -A"
+    steps = await _seen(repo, change, look)
+    assert (steps.unchecked, steps.shortfall) == (not seen, None if seen else SHOWED_NOTHING)
+
+
+async def test_a_look_at_thousands_of_files_is_quick(tmp_path: Path) -> None:
+    """Each looked-at file was compared with each edited one, and the app stood still."""
+    for n in range(5000):
+        (tmp_path / f"{n}.html").write_text(f"{n}\n")
+    steps = TurnGoalSteps(Session(str(tmp_path)), "turn")
+    await _step(steps, "shell", SHOWN, command="sed -i s/a/b/ *.html")
+    began = time.process_time()
+    await _step(steps, "shell", SHOWN, command="cat *.html")
+    assert time.process_time() - began < 1.5
+    assert not steps.unchecked
+
+
+async def test_a_link_to_itself_ends_no_chat(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path)
+    script = [
+        _list(("Link the folder", "in_progress")),
+        _call("shell", command="ln -s shared shared"),
+        _call("shell", command="ls -la"),
+        _list(("Link the folder", "done")),
+        _say("Yes: it is linked."),
+        *[_say("It is done.")] * 3,
+    ]
+    session, _ = await _run(repo, script, goal_check="per_item")
+    await wait_for_turn(session, 1, 9.0)
+    assert (repo / "shared").is_symlink()
+    assert _outcome(session) == "unchecked"
 
 
 async def test_an_edit_after_a_look_needs_a_new_one(tmp_path: Path) -> None:
@@ -1322,6 +1496,84 @@ async def test_only_the_item_that_was_put_back_before_stays(tmp_path: Path) -> N
     assert reopened[1].startswith(f"[TST Desk] Reopened: {second}.")
 
 
+PASSES = "make check"
+FIRST, SECOND, THIRD = "Look round", "Write the page", "Write the hours"
+
+
+async def _left(root: Path, *script: Script) -> tuple[list[tuple[str, str, bool]], Session]:
+    """The answers of a job whose first step was left done after two times no."""
+    repo = make_repo(root)
+    (repo / "Makefile").write_text("check:\n\t@grep -q hello page.html\n")
+    session, _ = await _run(
+        repo,
+        [
+            _list((FIRST, "in_progress"), (SECOND, "pending")),
+            _call("fs_list", path="."),
+            *[
+                _list((FIRST, "done"), (SECOND, "pending")),
+                _call("fs_list", "No: the page is not written yet.", path="."),
+            ]
+            * 2,
+            *script,
+            # The review round runs the check once more.
+            _say("It is done."),
+            _call("shell", command=PASSES),
+            *[_say("It is done.")] * 4,
+        ],
+        goal_check="per_item",
+    )
+    await wait_for_turn(session, 1, 9.0)
+    asked = [(c.item or "", c.answer, c.kept) for c in _checks(session)]
+    assert asked[:2] == [(FIRST, "not_closer", False), (FIRST, "not_closer", True)]
+    return asked[2:], session
+
+
+BOTH = _list((FIRST, "done"), (SECOND, "done"))
+PAGE_WRITTEN = [_write("hello\n", path="page.html"), _call("shell", command=PASSES)]
+
+
+@pytest.mark.parametrize(
+    ("answer", "outcome"), [("Yes: both are done.", "checked"), ("No: no logo.", "unchecked")]
+)
+async def test_an_item_left_after_a_no_is_asked_about_with_the_next_one(
+    tmp_path: Path, answer: str, outcome: str
+) -> None:
+    """Its no was the last word on it, so a finished job never ended as checked."""
+    again = [BOTH, _say(answer)] if answer.startswith("No") else []
+    asked, session = await _left(tmp_path, *PAGE_WRITTEN, BOTH, _say(answer), *again)
+    said = "closer" if answer.startswith("Yes") else "not_closer"
+    # A second no with nothing changed leaves both, and nobody asks again.
+    kept = [False, True] if again else [False]
+    assert asked == [(f"{FIRST}; {SECOND}", said, k) for k in kept]
+    assert _outcome(session) == outcome
+
+
+async def test_an_item_left_after_a_no_is_not_asked_about_before_something_changed(
+    tmp_path: Path,
+) -> None:
+    asked, _ = await _left(tmp_path, BOTH, _say("Yes: there was nothing to write."))
+    assert [item for item, *_ in asked] == [SECOND]
+
+
+async def test_an_item_left_after_a_no_is_asked_about_once_for_each_change(
+    tmp_path: Path,
+) -> None:
+    """A yes settles it, so a later step brings it up no more."""
+    three = [(FIRST, "done"), (SECOND, "done"), (THIRD, "pending")]
+    asked, session = await _left(
+        tmp_path,
+        *PAGE_WRITTEN,
+        _list(*three),
+        _say("Yes: both are done."),
+        _write("hello, 9 to 5\n", path="page.html"),
+        _call("shell", command=PASSES),
+        _list(*three[:2], (THIRD, "done")),
+        _say("Yes: the hours are there."),
+    )
+    assert [item for item, *_ in asked] == [f"{FIRST}; {SECOND}", THIRD]
+    assert _outcome(session) == "checked"
+
+
 async def test_after_a_no_no_edit_waits_for_a_check(tmp_path: Path) -> None:
     """Also when a not sure before it had asked for one."""
     asked, _, session = await _number(
@@ -1337,9 +1589,6 @@ async def test_after_a_no_no_edit_waits_for_a_check(tmp_path: Path) -> None:
 
 
 # ── What such an item means for the job's end ────────────────────────────
-
-
-PASSES = "make check"
 
 
 def _with_check(root: Path) -> None:
