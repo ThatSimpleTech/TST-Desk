@@ -157,29 +157,6 @@ def test_a_check_behind_what_starts_it(command: str, same: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("command", "by_name"),
-    [
-        ("python3 scripts/build_price_table.py", True),
-        ("python3 -u check_invoice.py --month 12", True),
-        ("bash run_tests.sh", True),
-        ("./scripts/smoke-test.sh", True),
-        ("./check", True),
-        ("npm test", False),
-        ("node_modules/.bin/eslint src", False),
-        ("ansible-lint site.yml", False),
-        ("python3 tests/run_tests.py", False),
-        ("python3 test_site.py test", False),
-        ("./build.sh --check", False),
-        ("python3 show.py", False),
-    ],
-)
-def test_a_script_known_by_its_file_name_alone(command: str, by_name: bool) -> None:
-    line = read_line(command)
-    assert line is not None
-    assert line.by_name == (line.names if by_name else frozenset())
-
-
-@pytest.mark.parametrize(
     ("command", "kinds"),
     [
         ("npm test", {"test"}),

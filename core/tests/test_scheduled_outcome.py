@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from tests.test_dispatch import make_config
-from tests.test_turn_outcome import _exits
+from tests.test_turn_outcome import _call, _exits, _python
 from tstd.config import DEFAULT_REVIEW_ROUNDS, LoopConfig, LoopEnforcement
 from tstd.daemon import Daemon, _job_entry
 from tstd.mock import MockProvider, Script
@@ -56,6 +56,11 @@ UNCHECKED = [_list("completed"), *[_say("I sent it.")] * 3]
 ASKS = Script(kind="tool_call", tool_name="shell", tool_arguments='{"command": "echo hi"}')
 
 
+def _fails(file: str) -> Script:
+    """Runs *file* of the job's folder, which ends with 3."""
+    return _call("shell", command=f"{_python('').split(' -c ', 1)[0]} {file}")
+
+
 async def _run(
     tmp_path: Path,
     script: list[Script],
@@ -68,6 +73,8 @@ async def _run(
     data, work = tmp_path / "data", tmp_path / "ws"
     data.mkdir()
     work.mkdir()
+    for file in ("check_report.py", "send.py"):
+        (work / file).write_text("raise SystemExit(3)", encoding="utf-8")
     if rules:
         (work / "AGENTS.md").write_text(rules, encoding="utf-8")
     job = Job(
@@ -150,7 +157,7 @@ async def test_a_check_that_never_passed_again_is_named_in_the_receipt(
     tmp_path: Path, channel: DeliverTo
 ) -> None:
     script = [_list("completed"), _say("It is right.")]
-    checks = [_say("It is."), *[_exits(3), _exits(0), _say("I sent it.")] * 3]
+    checks = [_say("It is."), *[_fails("send.py"), _exits(0), _say("I sent it.")] * 3]
     daemon, data = await _run(tmp_path, script, channel, checks=checks)
     try:
         job = _stored(data)
@@ -169,7 +176,7 @@ async def test_a_job_whose_review_rounds_are_used_up_needs_you(tmp_path: Path, l
     """Nobody will look again, so the person is told, with everything still open."""
     script = [_list("completed"), _say("It is right.")]
     after = [_list("in_progress")] if left == "item" else []
-    checks = [_exits(3, "--check"), _exits(0), *after, *[_say("I sent it.")] * 3]
+    checks = [_fails("check_report.py"), _exits(0), *after, *[_say("I sent it.")] * 3]
     daemon, data = await _run(tmp_path, script, checks=checks, review_rounds=1)
     try:
         job, (run,) = _stored(data), list_runs(data, "report")
@@ -190,7 +197,7 @@ async def test_a_job_whose_review_rounds_are_used_up_needs_you(tmp_path: Path, l
 async def test_a_command_that_is_no_plain_check_leaves_the_job_unchecked(tmp_path: Path) -> None:
     """It failed once and others passed since, so nobody has to do anything."""
     script = [_list("completed"), _say("It is right.")]
-    checks = [_exits(3), _exits(0), *[_say("I sent it.")] * 3]
+    checks = [_fails("send.py"), _exits(0), *[_say("I sent it.")] * 3]
     daemon, data = await _run(tmp_path, script, checks=checks, review_rounds=1)
     try:
         job = _stored(data)

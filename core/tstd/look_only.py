@@ -27,6 +27,10 @@ _LOOKS = frozenset(
     | {"tty", "type", "uname", "uptime", "vm_stat", "vmstat", "w", "wc", "whereis", "which"}
     | {"who", "whoami"}
 )
+#: Those that show nothing of the work.
+_SHOWS_NOTHING = frozenset(
+    {":", "cd", "date", "echo", "expr", "printf", "pwd", "seq", "sleep", "true"}
+)
 #: Programs that look unless this is among their arguments. Short options can
 #: be joined ("-uo") and long ones cut short ("--outp").
 _LOOKS_WITHOUT: dict[str, re.Pattern[str]] = {
@@ -66,6 +70,13 @@ def part_looks(part: Part) -> bool:
         return True
     words = [program_name(part.words[0]), *part.words[1:]]
     return _looks(words) or reads_only(shlex.join(words))
+
+
+def part_shows(part: Part) -> bool:
+    """Whether one command of a line reads, lists or searches: ``ls``, not ``echo``."""
+    if not part.words or program_name(part.words[0]) in _SHOWS_NOTHING:
+        return False
+    return part_looks(part)
 
 
 def _looks(words: Sequence[str]) -> bool:

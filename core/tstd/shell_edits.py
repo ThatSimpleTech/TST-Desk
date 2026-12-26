@@ -19,9 +19,10 @@ from pathlib import Path
 
 from .check_commands import CheckName, folders_of, read_line
 from .command_runners import bare
+from .look_only import part_shows
 from .scratch import SCRATCH_PARTS
 from .shell_parts import Part, parts
-from .shell_scripts import script_of, with_scripts
+from .shell_scripts import with_scripts
 from .tools.shell_write_forms import gawk_in_place, perl_files, sed_files
 from .tools.shell_writes import WriteScope
 
@@ -53,15 +54,15 @@ class ShellEdits:
     changes_first: bool = False
     #: The checks of the line with no such change after them.
     untouched: frozenset[CheckName] = frozenset()
+    #: It reads, lists or searches, with no such change after that.
+    looked: bool = False
 
 
 def shell_edits(command: str, root: Path | None) -> ShellEdits:
     """The files of the work in *root* that *command* writes; a folder where its
     words name no file."""
-    found = parts(command) or []
-    while (script := script_of(found) if found else None) is not None:
-        found = parts(script) or []
-    found = with_scripts(found)
+    cut = parts(command) or []
+    found = with_scripts(cut) or cut
     line = read_line(command, root)
     checks = line.checks if line is not None else {}
     work = _Work(root, found)
@@ -82,6 +83,7 @@ def shell_edits(command: str, root: Path | None) -> ShellEdits:
         (before if k < last else after).extend(files)
         if files or gone:
             changed.append(k)
+    then = max(changed, default=-1)
     return ShellEdits(
         tuple(before),
         tuple(after),
@@ -89,7 +91,8 @@ def shell_edits(command: str, root: Path | None) -> ShellEdits:
         only=bool(after) and not checks,
         changes=bool(changed),
         changes_first=any(k < last for k in changed),
-        untouched=frozenset(name for k, name in checks.items() if k > max(changed, default=-1)),
+        untouched=frozenset(name for k, name in checks.items() if k > then),
+        looked=any(map(part_shows, found[then + 1 :])),
     )
 
 

@@ -5,7 +5,8 @@ job ends (``turn_outcome.py``): one reading of the same calls for both.
 
 A check is :func:`is_check`: a command off the read-only list, or
 a browser or desktop tool. When every edit since the last check was to a
-document, re-reading one of them is the check.
+document, re-reading one of them is the check. For a step of the list a look at the
+work is one too (:class:`StepChecks`); how the job ends asks for more.
 """
 
 from __future__ import annotations
@@ -266,7 +267,7 @@ class WorkChecks:
                 checked = True
                 self._checked(0, name)
             else:
-                self._other(name, arguments)
+                checked = self._other(name, arguments) or checked
         return checked
 
     def _ran(self, arguments: Mapping[str, Any], result: ToolResult, root: Path | None) -> bool:
@@ -299,8 +300,9 @@ class WorkChecks:
         """Whether the call is a check."""
         return is_check(name, arguments, root)
 
-    def _other(self, name: str, arguments: Mapping[str, Any]) -> None:
-        """A call that is neither an edit nor a check."""
+    def _other(self, name: str, arguments: Mapping[str, Any]) -> bool:
+        """A call that is neither an edit nor a check. True when it will do for one."""
+        return False
 
     def _edit(self, doc: Path | None, files: Sequence[str]) -> None:
         if self._since_pass is not None:
@@ -344,6 +346,38 @@ class WorkChecks:
             # something else (None) still counts: that needs a real check.
             if self._docs is not None:
                 self._docs = set()
+
+
+#: The tools that look at the work, and what they say of a path that is not there.
+_LOOKS = frozenset({"fs_read", "fs_list", "fs_grep"})
+_LOOKED_FOR = frozenset({"read_failed", "list_failed", "search_failed"})
+
+
+class StepChecks(WorkChecks):
+    """The same for a step of the list, where to read, list or search is a check too:
+    ``tar`` made the archive and ``ls`` shows it, with nothing there to run. What a
+    look shows is for the model to say; a check that failed it does not answer."""
+
+    def track(
+        self, ran: Sequence[tuple[str, Mapping[str, Any], ToolResult]], root: Path | None
+    ) -> bool:
+        # The file is not there: that checks no step, but the model may go on and write it.
+        missed = any(r.error_code in _LOOKED_FOR and r.name in _LOOKS for _, _, r in ran)
+        return super().track(ran, root) or missed
+
+    def _ran(self, arguments: Mapping[str, Any], result: ToolResult, root: Path | None) -> bool:
+        if super()._ran(arguments, result, root):
+            return True
+        return shell_edits(_command("shell", arguments), root).looked and self._looked()
+
+    def _other(self, name: str, arguments: Mapping[str, Any]) -> bool:
+        return name in _LOOKS and self._looked()
+
+    def _looked(self) -> bool:
+        if self.last != "failed":
+            self.unchecked = False
+            self.shortfall = None
+        return True
 
 
 def _command(name: str, arguments: Mapping[str, Any]) -> str:

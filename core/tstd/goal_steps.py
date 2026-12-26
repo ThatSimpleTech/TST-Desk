@@ -36,20 +36,22 @@ closer to the stated goal, at top quality? On top of the todo loop
 
 ``per_item`` (TD-5481, the default) asks only the item question, worded
 to name the check run and what it showed, and takes "yes" only when a
-check (``todo_loop.is_check``: a command off the read-only list, or a
-browser or desktop tool) ran after the last edit. A command that exited
-non-zero is no such check, nor is one still running as a background job
-until ``shell_job_output`` shows it ended with 0 (TD-5502): the item
-reopens with the exit code in its note. It does end the wait after a not
-sure, so the model can fix what the check found. When every edit since
-the last check was to a document, re-reading one of them is the check:
-"re-read it against the request" is how writing is checked. A "yes"
-without a check counts as not sure. Nothing is undone: an item spans many steps, and
+check (:class:`~tstd.work_checks.StepChecks`: a command off the read-only
+list, a browser or desktop tool, or a look at the work) ran after the last
+edit. A command that exited non-zero is no such check, nor is one still
+running as a background job until ``shell_job_output`` shows it ended with
+0 (TD-5502): the item reopens with the exit code in its note, and no look
+answers that. It does end the wait after a not sure, so the model can fix
+what the check found. To read, list or search is a check here because for
+many steps it is the only one: an archive, a copy, a new name. Asked for
+more, the model went round in a circle. How the job ends still rests on
+what was run (:mod:`tstd.turn_outcome`). A "yes" without a check counts as
+not sure. Nothing is undone: an item spans many steps, and
 reopening it with its note is the remedy. Asking after every change cost
 about twice the calls on small tasks and was nearly always "closer".
 
-In both, only a check ends the wait after a not sure. Reads and searches
-are never asked: they complete no work. Each answer logs a
+In both, only a check or a look ends the wait after a not sure. Reads and
+searches are never asked: they complete no work. Each answer logs a
 ``goal_check`` event, the turn's record of how its steps went. Plan mode,
 unattended runs and delegate children are left alone.
 
@@ -82,7 +84,7 @@ from .todo_loop import CHECK_GUIDE, NOTE_PREFIX, add_note
 from .todo_notes import PUNCH_CHECK_GUIDE
 from .tools.task_list import TASK_LIST_TOOL
 from .verdict import NOT_FAILED_TO, SIGNS
-from .work_checks import EDIT_TOOLS, NOT_ENDED, WorkChecks, is_change, took_effect
+from .work_checks import EDIT_TOOLS, NOT_ENDED, StepChecks, is_change, took_effect
 
 if TYPE_CHECKING:
     from .session import Session
@@ -152,8 +154,8 @@ CHECK_FIRST = (
 
 #: Per item (TD-5481): what a "yes" rests on.
 CHECK_KINDS = (
-    "a command such as the tests, a build or the app, or a screenshot; for writing, a re-read "
-    "of what you edited"
+    "a command such as the tests, a build or the app, or a screenshot; where nothing can be "
+    "run, a look at what you changed"
 )
 
 #: Per item: an edit while a "yes" with no check behind it waits for one.
@@ -389,7 +391,7 @@ class TurnGoalSteps:
         self.needs_check = False
         self._check_first = CHECK_FIRST
         # A "yes" per item needs a check that passed after the last edit.
-        self._checks = WorkChecks(session)
+        self._checks = StepChecks(session)
         self.step_seq: int | None = None
         # The change tools the step ran, for the note when nothing can undo it.
         self._step_tools: list[str] = []
@@ -665,7 +667,7 @@ class TurnGoalSteps:
             if result.error_code != GATE_CODE
         ]
         root = self._root()
-        # Only a check ends the wait for one.
+        # Only a check ends the wait for one; a look at the work is one here.
         if self._checks.track(ran, root):
             self.needs_check = False
         tools = [

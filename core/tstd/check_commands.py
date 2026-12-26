@@ -25,9 +25,9 @@ from pathlib import Path
 from .command_runners import bare
 from .line_ends import line_end
 from .look_only import part_looks
-from .plain_checks import by_file_name, plainly_a_check
+from .plain_checks import INTERPRETERS, given_code, plainly_a_check
 from .shell_parts import Part, parts
-from .shell_scripts import script_of, with_scripts
+from .shell_scripts import with_scripts
 from .tool_lookups import asks_about_itself
 from .tools.shell_write_forms import perl_files
 
@@ -61,8 +61,9 @@ _PRINT_FLAGS = re.compile(
     r"^(-q+|-v+|-x|-s|-r[a-zA-Z]+|--quiet|--silent|--verbose|--exitfirst|--no-header"
     r"|--tb=.*|--colou?r(=.*)?|--no-colou?r)$"
 )
-#: A line the scanner cannot cut, whose output still goes into a filter.
-_FILTERED = re.compile(r"\|&?\s*(tail|head|tee|grep|rg|cat|sed|awk|sort|less|wc)\b[^|;&]*$")
+#: Where the commands of a line that cannot be cut may begin.
+_PIECES = re.compile(r"[;&|\n(){}]+|\b(?:do|then|else)\b")
+_SHELL_SCRIPT = re.compile(r"\s-\w*c\s+['\"]")
 
 #: The signals that stop a program from outside. Another one is a crash.
 _STOP_SIGNALS = frozenset({1, 2, 9, 15})
@@ -97,10 +98,6 @@ class CheckLine:
     found: tuple[Part, ...] = ()
     #: Those that plainly test, build, lint or type-check.
     plain: frozenset[CheckName] = frozenset()
-    #: Those of *plain* that only the file name of a script calls a check.
-    by_name: frozenset[CheckName] = frozenset()
-    #: The whole line runs under ``timeout``.
-    timed: bool = False
 
     @property
     def names(self) -> frozenset[CheckName]:
@@ -112,10 +109,8 @@ class CheckLine:
             return Reading(unended=self.names & self.plain, why=STILL_RAN)
         if -code in _STOP_SIGNALS:
             return Reading(unended=self.names & self.plain, why=WAS_STOPPED)
-        if not self.found:  # a line the scanner cannot cut: it is one check
-            if any(_FILTERED.search(line) for (line,) in self.names):
-                return Reading(hidden=self.names)
-            return Reading(failed=self.names) if code else Reading(passed=self.names)
+        if not self.found:  # a line that cannot be cut: nobody knows whose code it is
+            return Reading(failed=self.names) if code else Reading(hidden=self.names)
         end = line_end(self.found, self.checks, code)
         unended, why = self._unended(end.failed, code)
         if why:
@@ -133,7 +128,7 @@ class CheckLine:
     def _unended(self, failed: frozenset[int], code: int) -> tuple[frozenset[int], str]:
         """Those of *failed* whose code says that they never ran to an end, and why."""
         if code == _TIMED_OUT:
-            timed = {k for k, part in enumerate(self.found) if self.timed or part.timed}
+            timed = {k for k, part in enumerate(self.found) if part.timed}
             return (failed & timed, RAN_OUT_OF_TIME) if timed else (frozenset(), "")
         if code == _NOT_FOUND:
             return failed, NOT_FOUND
@@ -147,32 +142,38 @@ class CheckLine:
 
 def read_line(command: str, root: Path | None = None) -> CheckLine | None:
     """The checks of *command*, or None when it holds none. *root* is where it starts."""
-    line = " ".join(command.split())
-    if not line:
+    if not command.strip():
         return None
-    found = parts(command)
+    cut = parts(command)
+    found = with_scripts(cut) if cut is not None else None
     if found is None:
-        return CheckLine({0: (line,)})
-    script = script_of(found)
-    if script is not None:
-        inner = read_line(script, root)
-        return replace(inner, timed=True) if inner and found[-1].timed else inner
-    found = with_scripts(found)
+        return _uncut(command)
     folders = folders_of(found, root)
     checks: dict[int, CheckName] = {}
     plain: set[CheckName] = set()
-    by_name: set[CheckName] = set()
     for k, part in enumerate(found):
-        words = bare(part.words)
-        plainly = plainly_a_check(words)
+        plainly = plainly_a_check(bare(part.words))
         # A server in the background is there for the check after it.
         if _is_check(part) and (plainly or not (part.background or part.depth)):
             checks[k] = _name(part, folders[k])
             plain |= {checks[k]} if plainly else set()
-            by_name |= {checks[k]} if by_file_name(words, "/" in part.words[0]) else set()
     if not checks:
         return None
-    return CheckLine(checks, tuple(found), frozenset(plain), frozenset(by_name))
+    return CheckLine(checks, tuple(found), frozenset(plain))
+
+
+def _uncut(command: str) -> CheckLine:
+    """A line with a ``case`` or a function, say: the checks that can be made out in
+    it, so that they can pass by themselves later, or the line when there are none."""
+    texts = [command]
+    if _SHELL_SCRIPT.search(command):  # `bash -c "…"`
+        texts.append(re.sub("['\"]", ";", command))
+    for text in texts:
+        pieces = (part for piece in _PIECES.split(text) for part in parts(piece) or ())
+        checks = (part for part in pieces if plainly_a_check(bare(part.words)))
+        if names := {_name(part, "") for part in checks if _is_check(part)}:
+            return CheckLine(dict(enumerate(sorted(names))), plain=frozenset(names))
+    return CheckLine({0: (" ".join(command.split()),)})
 
 
 def folders_of(found: Sequence[Part], root: Path | None) -> list[str]:
@@ -227,5 +228,15 @@ def _name(part: Part, folder: str) -> CheckName:
     words = bare(part.words)
     if len(words) > 2 and words[0] in _SCRIPT_RUNNERS and words[1] == "run":
         del words[1]  # `npm run test` is `npm test`
-    name = (words[0], *(w for w in words[1:] if not _PRINT_FLAGS.match(w)), *part.fed)
+    rest = (*(w for w in words[1:] if not _PRINT_FLAGS.match(w)), *part.fed)
+    name = (words[0], *(("-",) if given_code(words) and rest[:1] != ("-",) else ()), *rest)
     return ("cd", folder, *name) if folder else name
+
+
+def inline_program(name: CheckName) -> str | None:
+    """The interpreter of a check whose code stands on its command line, else None.
+
+    Such a check has no name to know it by: mended, it has another text, and nobody
+    will run the first one again."""
+    words = name[2:] if name[0] == "cd" else name
+    return words[0] if words[1:2] == ("-",) and INTERPRETERS.match(words[0]) else None

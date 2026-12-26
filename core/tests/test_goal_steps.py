@@ -129,6 +129,10 @@ async def _run(
     return session, mock
 
 
+def _outcome(session: Session) -> str | None:
+    return [e for e in session.event_log.all_events if isinstance(e, TurnComplete)][-1].outcome
+
+
 #: The end of a turn whose one item is done: the item question is answered,
 #: the review round reads the file, and the round adds nothing.
 FINISH = [
@@ -472,8 +476,7 @@ async def test_not_sure_runs_the_check_before_more_edits(tmp_path: Path) -> None
             _list(("Write the notes", "in_progress")),
             _write("hello\n", path="notes.py"),
             _write("hello again\n", "Not sure: I have not read it back yet.", path="notes.py"),
-            _call("fs_read", path="notes.py"),
-            _write("hello, world\n", path="notes.py"),  # a read of code is no check: not run
+            _write("hello again\n", path="notes.py"),  # not run either
             _call("shell", command=RUN_IT),
             _write("hello, world\n", "Closer: the script prints hello.", path="notes.py"),
             _say("Closer: read back, one line."),
@@ -792,7 +795,7 @@ async def test_per_item_asks_once_and_takes_yes_after_a_check(tmp_path: Path) ->
     questions = _item_questions(session)
     assert len(questions) == 1
     assert "then the check you ran and what it showed" in questions[0]
-    assert "for writing, a re-read of what you edited" in questions[0]
+    assert "where nothing can be run, a look at what you changed" in questions[0]
     assert [(c.scope, c.answer) for c in _checks(session)] == [("item", "closer")]
     assert session.task_list[0].status == "done"
     assert all(r.error_code != GATE_CODE for r in _results(session))
@@ -807,11 +810,9 @@ async def test_per_item_yes_with_no_check_after_the_edit_keeps_the_item_open(
         [
             _list(("Write the notes", "in_progress")),
             _write("hello\n", path="notes.py"),
-            _call("fs_read", path="notes.py"),
             _list(("Write the notes", "done")),
-            _say("Yes: I read it back."),
-            _call("fs_read", path="notes.py"),
-            _write("HELLO\n", path="notes.py"),  # a read ended no wait: not run
+            _say("Yes: I wrote it."),
+            _write("HELLO\n", path="notes.py"),  # nothing has looked at it: not run
             _call("shell", command=_python("print(open('notes.py').read())")),
             _list(("Write the notes", "done")),
             _say("Yes: the script printed hello."),
@@ -824,7 +825,7 @@ async def test_per_item_yes_with_no_check_after_the_edit_keeps_the_item_open(
 
     first, second = _checks(session)
     assert (first.scope, first.answer) == ("item", "not_sure")
-    assert first.reason == "Yes, with no check after the last edit: I read it back."
+    assert first.reason == "Yes, with no check after the last edit: I wrote it."
     assert (second.scope, second.answer) == ("item", "closer")
     reopened = next(i for i in _saved_items(session) if i.status == "in_progress" and i.note)
     assert reopened.note == "No check ran after the last edit. Check: read it back"
@@ -867,39 +868,141 @@ async def test_per_item_no_reopens_and_undoes_nothing(tmp_path: Path) -> None:
     assert all(r.error_code != GATE_CODE for r in _results(session))
 
 
+#: Ways to look at the work, and what each needs.
+LOOKS: dict[str, dict[str, Any]] = {
+    "fs_read": {"path": "page.html"},
+    "fs_list": {"path": "."},
+    "fs_grep": {"path": ".", "pattern": "hello"},
+    "ls -la": {},
+    "cat page.html | head -5": {},
+    "find . -name '*.html'": {},
+    # Nothing found is an answer: the model says what it means.
+    "grep -n HELLO page.html": {},
+}
+
+
+def _look(look: str, text: str = "") -> Script:
+    if look.startswith("fs_"):
+        return _call(look, text, **LOOKS[look])
+    return _call("shell", text, command=look)
+
+
+@pytest.mark.parametrize("look", LOOKS)
+async def test_a_look_after_the_edit_checks_a_step(tmp_path: Path, look: str) -> None:
+    """How the job ends is another matter: nothing has run."""
+    script = [
+        _list(("Write the notes", "in_progress")),
+        _write("hello\n", path="page.html"),
+        _look(look),
+        _list(("Write the notes", "done")),
+        _say("Yes: it shows what I wrote."),
+        *[_say("It is done.")] * 3,
+    ]
+    session, _ = await _run(make_repo(tmp_path), script, goal_check="per_item")
+    await wait_for_turn(session, 1, 6.0)
+    assert [c.answer for c in _checks(session)] == ["closer"]
+    assert _outcome(session) == "unchecked"
+
+
 @pytest.mark.parametrize(
-    ("edits", "read", "accepted"),
+    ("change", "check"),
     [
-        (["README.md"], "README.md", True),  # writing: a re-read is its check
-        (["app.py", "README.md"], "README.md", False),  # code in the mix needs a real check
-        (["README.md"], "GUIDE.md", False),  # a different file
-        (["page.html"], "page.html", False),  # a page is visual
+        ("tar czf notes.tar.gz notes", "ls -lh notes.tar.gz"),
+        ("cp -r notes backup", "ls -R backup"),
+        ("mv notes/a.md notes/monday.md", "ls notes"),
+        ("sed -i.old s/0134/0199/ notes/a.md", "grep -n 0199 notes/a.md"),
+        # In one line.
+        ("cp -r notes backup && ls backup", None),
     ],
 )
-async def test_per_item_a_re_read_checks_writing_only(
-    tmp_path: Path, edits: list[str], read: str, accepted: bool
+async def test_a_step_done_by_a_command_and_checked_by_a_look(
+    tmp_path: Path, change: str, check: str | None
 ) -> None:
+    """There is nothing to run here, so asking for more never came to an end."""
     repo = make_repo(tmp_path)
-    (repo / "GUIDE.md").write_text("guide\n")
-    brain = [
+    (repo / "notes").mkdir()
+    (repo / "notes" / "a.md").write_text("Call 555 0134\n")
+    script = [
         _list(("Write the notes", "in_progress")),
-        *[_write("hello\n", path=path) for path in edits],
-        _call("fs_read", path=read),
+        *[_call("shell", command=command) for command in (change, check) if command],
         _list(("Write the notes", "done")),
-        _say("Yes: I re-read it against the request."),
+        _say("Yes: it is there."),
+        *[_say("It is done.")] * 3,
     ]
-    if not accepted:
-        brain += [
-            _call("shell", command=_python(f"print(open('{edits[0]}').read())")),
-            _list(("Write the notes", "done")),
-            _say("Yes: the script ran."),
-        ]
-    brain += [_call("fs_read", path=read), _say("Checked.")]
-    session, _ = await _run(repo, brain, goal_check="per_item")
+    session, _ = await _run(repo, script, goal_check="per_item")
     await wait_for_turn(session, 1, 6.0)
+    assert [c.answer for c in _checks(session)] == ["closer"]
+    assert _outcome(session) == "unchecked"
 
-    answers = [c.answer for c in _checks(session)]
-    assert answers == (["closer"] if accepted else ["not_sure", "closer"])
+
+@pytest.mark.parametrize("look", LOOKS)
+async def test_a_look_ends_the_wait_a_not_sure_began(tmp_path: Path, look: str) -> None:
+    repo = make_repo(tmp_path)
+    (repo / "page.html").write_text("hello\n")
+    script = [
+        _list(("Write the notes", "done")),
+        _look(look, "Not sure: I have not looked at the folder."),
+        _write("hello\n", path="index.html"),
+        _call("shell", command="cat index.html"),
+        _list(("Write the notes", "done")),
+        _say("Yes: it says hello."),
+        *[_say("It is done.")] * 3,
+    ]
+    session, _ = await _run(repo, script, goal_check="per_item")
+    await wait_for_turn(session, 1, 6.0)
+    assert [c.answer for c in _checks(session)] == ["not_sure", "closer"]
+    assert all(r.error_code != GATE_CODE for r in _results(session))
+    assert (repo / "index.html").exists()
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "tar czf notes.tar.gz notes && /bin/echo done",
+        "cp -r notes backup; cd backup && pwd",
+        # The look came first.
+        "ls notes; tar czf notes.tar.gz notes",
+        "cat a.md > b.md",
+    ],
+)
+async def test_what_shows_nothing_of_the_change_is_no_look(tmp_path: Path, command: str) -> None:
+    steps = TurnGoalSteps(Session(str(tmp_path)), "turn")
+    steps.needs_check = True
+    await _step(steps, "shell", "exit code: 0\n── stdout ──\n", command=command)
+    assert (steps.unchecked, steps.needs_check) == (True, True)
+
+
+async def test_a_look_does_not_answer_a_check_that_failed(tmp_path: Path) -> None:
+    steps = TurnGoalSteps(Session(str(tmp_path)), "turn")
+    await _step(steps, "fs_edit", path="a.py")
+    await _step(steps, "shell", "exit code: 1\n── stdout ──\n", command="npm test")
+    await _step(steps, "fs_read", path="a.py")
+    assert (steps.unchecked, steps.shortfall) == (True, "exited with code 1")
+    await _step(steps, "fs_edit", path="a.py")
+    assert steps.unchecked
+    await _step(steps, "fs_read", path="a.py")
+    assert not steps.unchecked
+
+
+async def test_a_file_that_is_not_there_has_been_looked_for(tmp_path: Path) -> None:
+    """The model can go on and write it, but no step is done with that."""
+    repo = make_repo(tmp_path)
+    script = [
+        _list(("Write the notes", "done")),
+        _call("fs_read", "Not sure: I have not opened it.", path="index.html"),
+        _write("hello\n", path="index.html"),
+        _call("fs_read", path="page.html"),
+        _list(("Write the notes", "done")),
+        _say("Yes: it is there."),
+        _call("fs_read", path="index.html"),
+        _list(("Write the notes", "done")),
+        _say("Yes: it says hello."),
+        *[_say("It is done.")] * 3,
+    ]
+    session, _ = await _run(repo, script, goal_check="per_item")
+    await wait_for_turn(session, 1, 6.0)
+    assert [c.answer for c in _checks(session)] == ["not_sure", "not_sure", "closer"]
+    assert (repo / "index.html").exists()
 
 
 @pytest.mark.parametrize("check_first", [True, False])

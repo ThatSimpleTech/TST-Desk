@@ -17,17 +17,16 @@ from .shell_parts import Part, parts
 _LEADS = frozenset({"if", "then", "elif", "else", "while", "until", "do"})
 
 
-def script_of(found: Sequence[Part]) -> str | None:
-    """The script of a line that is one ``bash -c "…"``."""
-    return _script(found[-1].words) if [part.depth for part in found].count(0) == 1 else None
-
-
-def with_scripts(found: Sequence[Part]) -> list[Part]:
-    """*found* with the commands of each script where the shell that runs it stood."""
+def with_scripts(found: Sequence[Part]) -> list[Part] | None:
+    """*found* with the commands of each script where the shell that runs it stood, or
+    None when one of the scripts cannot be cut."""
     opened: list[Part] = []
     for part in found:
         script = _script(bare(part.words))
-        inner = with_scripts(parts(script) or ()) if script else []
+        cut = parts(script) if script else []
+        inner = with_scripts(cut) if cut is not None else None
+        if inner is None:
+            return None
         opened += _in_place(part, inner) if inner else [part]
     return opened
 
@@ -47,10 +46,12 @@ def _in_place(shell: Part, inner: Sequence[Part]) -> list[Part]:
     if "!" in shell.led:
         return [shell]  # a code turned round is read of one command, not of a group
     limit = ("timeout",) if shell.timed else ()
+    # `docker exec web sh -c "…"`: where its commands run.
+    place = shell.words[:1] if program_name(shell.words[0]) not in SHELLS else ()
     group = [
         replace(
             part,
-            led=limit + part.led,
+            led=limit + place + part.led,
             depth=shell.depth + part.depth,
             background=part.background or shell.background,
         )

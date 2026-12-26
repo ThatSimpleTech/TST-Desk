@@ -5,11 +5,13 @@ check that had not passed, a step that was blocked or still open.
 
 Such a check counts in the next job, as one that has not passed since, when the
 job has to do with it: the person's message says no job by itself ("continue"),
-or names the check; or the job works on a step of that list, changes a file that
-job changed, or runs the check itself (:class:`~tstd.job_checks.JobChecks`).
-Otherwise it says nothing of the job. The ending names it once more, as from
-before, so that a wrong guess can be seen, and the one after that no more. A
-check that can no longer be run (:mod:`tstd.checks_gone`) is only named.
+or names the check; or the job works on a step that was open or blocked then,
+changes a file that job changed, or runs the check itself
+(:class:`~tstd.job_checks.JobChecks`). Otherwise it says nothing of the job. The
+ending names it once more, as from before, so that a wrong guess can be seen, and
+the one after that no more. A check that can no longer be run
+(:mod:`tstd.checks_gone`) is only named, and so is an inline script
+(``python3 - <<'PY'``): once mended, it is another one.
 Whether a goal was written has no part in it: a model words its goal anew for the
 same work, and writes none for other work.
 
@@ -33,7 +35,7 @@ from typing import TYPE_CHECKING, Any
 
 from .app_goal import says_a_job, says_what_to_do, words_of
 from .branch_log import branch_events, jobs
-from .check_commands import CheckLine, CheckName, read_line
+from .check_commands import CheckLine, CheckName, inline_program, read_line
 from .checks_gone import checks_gone
 from .job_checks import HIDDEN, JobChecks, LeftCheck, helpers_files
 from .plain_checks import INTERPRETERS, kinds_of
@@ -101,7 +103,7 @@ class LastEnding:
         goes_on = not says_a_job([message])
         work.before = self._checks()
         for check in list(work.before):
-            check.told = check.told and not goes_on
+            check.told = check.told and (not goes_on or _inline(check) == check.left)
             if not check.gone and (goes_on or _names_it(message, check)):
                 work.count(check)
 
@@ -114,16 +116,21 @@ class LastEnding:
         work.track(before[_first_of_last_runs(before, named) :], self._root)
         # One line can leave two: `npm run lint; npm test` hides how the first ended.
         known = {(check.command, check.reason): check for check in work.left}
-        left = [known.get((need.text, need.reason or "")) or self._unseen(need) for need in named]
+        left = [
+            known.get((need.text, need.reason or "")) or self._unseen(need, before)
+            for need in named
+        ]
         for check, need in zip(left, named, strict=True):
             check.unsettled = need.kind == "unsettled"
             check.told = need in self.before
             check.files, check.steps = self._job_of(need)
+        # An inline script has no name to be run again by: nobody can settle it.
+        found = [replace(c, left=code, gone=True) for c in left if (code := _inline(c))]
+        left = [replace(check, left=check.left - _inline(check)) for check in left]
         names = {name: check for check in left for name in check.left}
         # What ran in a turn without an ending: a pass settles, nothing is added.
-        work.left = left
+        work.left = [check for check in left if check.left]
         work.track(since, self._root)
-        found: list[LeftCheck] = []
         for check in work.left:
             of = next((names[name] for name in check.left if name in names), None)
             if of is not None:
@@ -133,11 +140,7 @@ class LastEnding:
 
     def _by_whether_it_runs(self, check: LeftCheck, runs: Sequence[_Run]) -> list[LeftCheck]:
         """*check*, with the parts that can no longer be run apart."""
-        command, output = check.command, ""
-        for name, arguments, result in runs:
-            line = str(arguments.get("command") or "")
-            if name == "shell" and shown_command(line) == check.command:
-                command, output = line, result.output
+        command, output = _last_run(check.command, runs)
         gone = check.left & checks_gone(command, check.reason, output, self._root)
         parts = [replace(check, left=gone, gone=True), replace(check, left=check.left - gone)]
         return [part for part in parts if part.left]
@@ -171,9 +174,11 @@ class LastEnding:
         return helped.union(*own)
 
     def _steps_at(self, at: int) -> dict[str, str]:
-        """The list as it stood when job *at* ended."""
+        """What was open or blocked on the list when job *at* ended. What was done
+        says nothing: "Run the tests" is on every list."""
         lists = [e for job in self._jobs[: at + 1] for e in job if isinstance(e, TaskList)]
-        return {item.content: item.status for item in lists[-1].items} if lists else {}
+        items = lists[-1].items if lists else []
+        return {item.content: item.status for item in items if item.status != "done"}
 
     def _named_checks(self) -> list[TurnNeed]:
         """The commands it named. The done-check's items are left out: the
@@ -190,9 +195,10 @@ class LastEnding:
             if need.kind in ("check", "unsettled") and need.text not in items
         ]
 
-    def _unseen(self, need: TurnNeed) -> LeftCheck:
-        """A check whose runs the log no longer has, known by its command."""
-        line = read_line(need.text, self._root) or CheckLine({0: (need.text,)})
+    def _unseen(self, need: TurnNeed, runs: Sequence[_Run]) -> LeftCheck:
+        """A check that *runs* no longer show as left, known by its command."""
+        command, _ = _last_run(need.text, runs)
+        line = read_line(command, self._root) or CheckLine({0: (command,)})
         reason = need.reason or ""
         fell_short = _fell_short(line, reason)
         return LeftCheck(
@@ -203,8 +209,21 @@ class LastEnding:
             failed=reason.startswith("exited with"),
             edited=True,
             plain=line.plain,
-            by_name=line.by_name if reason == HIDDEN else frozenset(),
+            line=command,
         )
+
+
+def _inline(check: LeftCheck) -> frozenset[CheckName]:
+    return frozenset(filter(inline_program, check.left))
+
+
+def _last_run(shown: str, runs: Sequence[_Run]) -> tuple[str, str]:
+    """The whole command that an ending names as *shown*, and what it printed last."""
+    for name, arguments, result in reversed(runs):
+        command = str(arguments.get("command") or "")
+        if name == "shell" and shown_command(command) == shown:
+            return command, result.output
+    return shown, ""
 
 
 def _names_it(message: str, check: LeftCheck) -> bool:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -264,10 +265,66 @@ def test_a_line_that_collects_its_own_result(
     assert (_said(command, 0), _said(command, 1)) == (zero, one)
 
 
-def test_a_line_that_cannot_be_cut_is_one_check() -> None:
-    line = "echo $((1+2)); npm test"
-    assert _said(line, 1) == {"failed": [line]}
-    assert _said(f"{line} | tail -3", 0) == {"hidden": [f"{line} | tail -3"]}
+@pytest.mark.parametrize(
+    ("command", "zero", "one"),
+    [
+        # A sum runs nothing, and says nothing of what stands beside it.
+        ('npm test 2>&1 | tail -5; echo "$((1+1))"', *[{"hidden": ["test"]}] * 2),
+        ("echo $((1+2)); npm test", {"passed": ["test"]}, {"failed": ["test"]}),
+        ("printf $'a\\nb'; npm test", {"passed": ["test"]}, {"failed": ["test"]}),
+        ("for ((i=0; i<3; i++)); do npm test; done", {"hidden": ["test"]}, {"failed": ["test"]}),
+        # A line that counts its failures has its own result only when it leaves with it.
+        ("n=0; npm test || n=$((n+1)); exit $n", {"passed": ["test"]}, {"failed": ["test"]}),
+        ("n=0; npm test || ((n++)); exit $((n))", {"passed": ["test"]}, {"failed": ["test"]}),
+        ('n=0; npm test || ((n+=1)); echo "failed: $n"', *[{"hidden": ["test"]}] * 2),
+        ("n=0; npm test; n=$((n * 2)); exit $n", *[{"hidden": ["test"]}] * 2),
+        # `[[ … ]]` is `[ … ]`.
+        ("npm test; [[ -f out ]] && cat out", {"hidden": ["test"], "passed": ["]"]}, None),
+        ("[[ $a == x && ( $b || $c ) ]]; npm test", {"passed": ["test"], "hidden": ["]"]}, None),
+    ],
+)
+def test_a_line_with_a_sum_or_a_double_bracket(
+    command: str, zero: dict[str, list[str]], one: dict[str, list[str]] | None
+) -> None:
+    assert _said(command, 0) == zero
+    assert one is None or _said(command, 1) == one
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "if [[ $(npm test 2>&1 | grep -c fail) -gt 0 ]]; then echo bad; fi",
+        "files=(a b); npm test 2>&1 | tail -3; echo ${files[0]}",
+        "((cd api && npm test) || true)",
+        "x=$(( $(cat n) + 1 )); npm test",
+        "bash -c 'files=(a b); npm test'",
+    ],
+)
+def test_a_line_that_cannot_be_cut_never_passes(command: str) -> None:
+    """Nobody knows whose code it is. Its checks are known, and can pass by themselves."""
+    assert (_said(command, 0), _said(command, 1)) == ({"hidden": ["test"]}, {"failed": ["test"]})
+    line = read_line(command)
+    assert line is not None
+    assert line.plain == {("npm", "test")}
+
+
+@pytest.mark.parametrize(
+    "line", ["words=(a b); echo ${words[0]}", "a=(x y); git commit -m 'npm test passes'"]
+)
+def test_a_line_that_cannot_be_cut_and_names_no_check(line: str) -> None:
+    assert (_said(line, 0), _said(line, 1)) == ({"hidden": [line]}, {"failed": [line]})
+
+
+def test_a_long_line_of_double_brackets_is_read_at_once() -> None:
+    began = time.monotonic()
+    read_line("echo '" + "[[ 1, 2 ], " * 10_000 + "'")
+    assert time.monotonic() - began < 5
+
+
+@pytest.mark.parametrize("command", ["# nothing to run here", "()"])
+def test_a_command_that_runs_nothing(command: str) -> None:
+    assert read_line(command) is None
+    assert not changes_files(command)
 
 
 @pytest.mark.parametrize(

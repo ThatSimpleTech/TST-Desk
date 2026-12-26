@@ -415,6 +415,7 @@ class TurnTodoLoop:
         Two stops in a row with items open pause the turn, except in the last
         round allowed: there the job ends, and says that it needs the person.
         """
+        self.work.set_gone_aside()
         items = self.session.task_list
         self.session.quiet_round_open = False
         if not self.active() or self.mode == "remind" or not self.touched:

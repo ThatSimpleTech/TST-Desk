@@ -26,6 +26,7 @@ def root(tmp_path: Path) -> Path:
     (tmp_path / "tools" / "check_all.mjs").write_text("", encoding="utf-8")
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests" / "run.js").write_text("", encoding="utf-8")
+    (tmp_path / "tests" / "test_here.py").write_text("", encoding="utf-8")
     (tmp_path / "web").mkdir()
     (tmp_path / "web" / "package.json").write_text('{"name": "web"}', encoding="utf-8")
     return tmp_path
@@ -53,6 +54,58 @@ def root(tmp_path: Path) -> Path:
 )
 def test_a_check_that_can_no_longer_be_run(command: str, output: str, root: Path) -> None:
     assert len(checks_gone(command, FAILED, output, root)) == 1
+
+
+OLD = "tests/test_old.py"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        f"pytest {OLD} -q",
+        f"python3 -m pytest -x --tb=short {OLD}::test_a",
+        f"uv run pytest tests/test_here.py {OLD}",
+        "pytest tests/unit",
+        f"python3 -m unittest {OLD}",
+        "python3 -m unittest -v tests.test_old",
+        "python3 -m unittest tests.test_old.Total.test_tax",
+        "cd web && python3 -m unittest test_old.Total",
+        "node --test tests/old.test.js",
+        "node --import tsx --test --test-reporter=spec tests/run.js tests/old.test.ts",
+        f"pytest {OLD} 2>&1 | tail -3",
+    ],
+)
+def test_a_test_file_that_is_gone(command: str, root: Path) -> None:
+    assert len(checks_gone(command, FAILED, "1 failed", root)) == 1
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "pytest tests/test_here.py::test_a",
+        f"pytest --ignore {OLD}",
+        "pytest -k test_old.py -m slow",
+        "pytest -c conf/pytest.ini -o log_file=run/all.log -p my.plugin tests/test_here.py",
+        "python3 -m unittest tests.test_here.Here.test_a",
+        "python3 -m unittest -k test_old tests.test_here",
+        "python3 -m unittest discover -s tests -p 'old_*.py'",
+        "node --test",
+        "node --test 'tests/**/*.test.js'",
+        "node -r dotenv/config --test tests/run.js",
+        # Python finds it in another folder.
+        "python3 -m unittest shop.tests.test_old",
+        "PYTHONPATH=src python3 -m unittest test_old",
+        # Nor are these the files of this folder.
+        f"uv run --directory ../api pytest {OLD}",
+        f"docker compose exec -T app pytest {OLD}",
+        f"docker compose exec app sh -c 'cd /srv && pytest {OLD}'",
+        "kubectl exec web -- python3 tools/check_old.py",
+        "docker exec web npm run lint",
+        "cargo test --test tests/old.rs",
+    ],
+)
+def test_a_test_file_that_is_there_or_elsewhere(command: str, root: Path) -> None:
+    assert checks_gone(command, FAILED, "1 failed", root) == frozenset()
 
 
 def test_a_program_that_was_not_found(root: Path) -> None:

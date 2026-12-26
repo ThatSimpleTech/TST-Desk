@@ -50,8 +50,16 @@ _TOOLS = TASK_RUNNERS | frozenset(
 INTERPRETERS = re.compile(
     r"^(ba|da|z|k)?sh$|^(bun|deno|node|perl|php|pwsh|python|ruby|ts-node|tsx)[0-9.]*$"
 )
-#: The code itself comes after these, not a script.
-_INLINE = frozenset({"-", "-c", "-e", "-p", "-r", "--eval", "--print"})
+#: The option before the code itself, by interpreter. `node -c` checks a file's
+#: syntax, and `bash -e` runs one.
+_CODE_FLAGS = (
+    (
+        re.compile(r"^(bun|deno|node|perl|ruby|ts-node|tsx)"),
+        re.compile(r"^(-\w*[ep]|--eval|--print|eval)$"),
+    ),
+    (re.compile(r"^php"), re.compile(r"^(-r|--run)$")),
+)
+_SHELL_CODE = re.compile(r"^-\w*c$")
 _TEST_FOLDERS = frozenset({"__tests__", "e2e", "spec", "specs", "test", "tests"})
 #: A command with one of these flags checks, whatever its program does otherwise.
 _FLAGS = frozenset({"--build", "--check", "--lint", "--test"})
@@ -71,7 +79,7 @@ def plainly_a_check(words: Sequence[str]) -> bool:
         return True
     if program in _BUILDS_BARE and not rest:
         return True
-    if INTERPRETERS.match(program) and _runs_a_check(words[1:]):
+    if INTERPRETERS.match(program) and not given_code(words) and _runs_a_check(words[1:]):
         return True
     if program in TASK_RUNNERS:
         return not _LOOKS_UP & set(rest[:1]) and _any_says(rest)
@@ -81,18 +89,19 @@ def plainly_a_check(words: Sequence[str]) -> bool:
     return _any_says(rest[:1])
 
 
-def by_file_name(words: Sequence[str], in_folder: bool) -> bool:
-    """Whether nothing but the name of the script they run says that *words* check:
-    ``python build_price_table.py``, ``./smoke-test.sh``. *in_folder* tells that the
-    program itself was started from a folder, as a script without an ending is."""
-    at = 0
-    if INTERPRETERS.match(words[0]):
-        at = next((k for k, w in enumerate(words) if k and not w.startswith("-")), 0)
-    elif words[0] in CHECK_PROGRAMS | _TOOLS or not (in_folder or "." in words[0]):
+def given_code(words: Sequence[str]) -> bool:
+    """Whether an interpreter gets its code from the command line, not from a file:
+    ``python - <<EOF``, ``node -e "…"``."""
+    if not words or not INTERPRETERS.match(words[0]):
         return False
-    folder = words[at].rpartition("/")[0] if at else ""
-    unnamed = [*words[:at], f"{folder}/script", *words[at + 1 :]]
-    return plainly_a_check(words) and not plainly_a_check(unnamed)
+    flag = next((flag for names, flag in _CODE_FLAGS if names.match(words[0])), _SHELL_CODE)
+    for word in words[1:]:
+        if word == "-" or flag.match(word):
+            return True
+        if not word.startswith("-"):
+            return False
+    runs = {word.partition("=")[0] for word in words[1:]}
+    return not runs & (_FLAGS | {"--run"})  # `node --test`; else a heredoc or a pipe feeds it
 
 
 def known_check(words: Sequence[str]) -> bool:
@@ -133,8 +142,6 @@ def kinds_of(words: Sequence[str]) -> frozenset[str]:
 def _runs_a_check(arguments: Sequence[str]) -> bool:
     """Whether the script an interpreter runs is one: its name, its folder, its task."""
     for k, word in enumerate(arguments):
-        if word in _INLINE:
-            return False
         if word.startswith("-"):
             continue
         *folders, script = re.split(r"[/\\]", word)

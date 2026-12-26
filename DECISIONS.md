@@ -23414,8 +23414,16 @@ Each entry names the choice and the other option.
   command there that is known as a check is what the line runs. Not behind the `--` of a task runner or a
   search, where a file or a word stands.
 - By its name alone a script is a check only when the name starts or ends with the word
-  (`check_invoice.py`, `run_tests.sh`), not `seed_test_data.py`. A hidden exit code of such a script
-  leaves nothing behind once a check passes that is known by more than a file name.
+  (`check_invoice.py`, `run_tests.sh`), not `seed_test_data.py`. Only its own pass settles it. Other
+  option: any other check's pass does. Failing tests in a script file were then forgotten when a build passed.
+- An inline script (a heredoc, `python3 -c`, `node -e`) has no name of its own: the next one is written
+  differently, so one that was wrong once could never pass. In one job a later one of the same program that
+  passes settles it. The next message names it once, and it never counts there. The price: two inline
+  scripts about different things settle each other. A script file and a test command keep their names.
+- A line that can't be taken apart into its commands (a function call in `[[ … ]]`, an array) has no result
+  when it ends with 0, because nobody can tell whose code that is; ending with anything else it failed. It is
+  known by the checks that can be made out in it, so that their own pass settles it. Sums, `[[ … ]]`, `((…))`
+  and `$'…'` are read as plain words. Other option: 0 is a pass. `npm test | tail; echo $((1+1))` then passed.
 - A hidden run after the same check's own pass changes nothing until the next edit. Shell commands that
   write files (`mv`, `sed -i`, `>`) count as an edit. A hidden rerun of a check that had failed leaves it
   without a result when the work was edited in between, and failed when not.
@@ -23424,7 +23432,7 @@ Each entry names the choice and the other option.
 - Asking for a version is never a check, whatever its exit code: a program that is not there answers
   "is it installed?" as well.
 - The review round and the job's ending read commands this way. The goal's question about finished
-  items keeps its older, looser reading, so it asks no more often than before.
+  items keeps its older, looser reading, so it asks no more often than before, and since TD-5521 a look will do.
 - What is not a check is a short list in `check_commands.py`; a command that is on no list still
   counts as one when its exit code shows, so a job can end as checked because an unrelated program ran well.
 
@@ -23461,16 +23469,28 @@ Each entry names the choice and the other option.
 - What an ending named and what counts in the next job are two things, and the goal has no part in
   either. A check that the last ending named counts again when the message says no job by itself ("continue"),
   when it names the check or its kind ("the lint"), when the job changes a file that the earlier job
-  changed or takes up a step of its list, or when it runs the check itself. That can begin in the middle of a
+  changed or takes up a step it left open or blocked, or when it runs the check itself. That can begin in the middle of a
   turn, and holds until the check passes, also after a restart. Other option: a new goal ends it. A failing
   test was then forgotten when the model only worded its goal anew, and a check that could never pass held up
   every later job that came without one.
 - Otherwise it changes no outcome and starts no round, and is named once more, apart: "Done and checked.
   From before: npm test has not passed (exited with code 1)." The ending after that leaves it out, unless
   it counted in between or the person only said "continue". The price: a message such as "build a page"
-  makes a failing build count, and so does a step with a general name ("Run the tests") that two jobs share.
+  makes a failing build count, and so does a step with a general name ("Run the tests") that was left open. A
+  step that was done says nothing: many lists end with the same one.
 - A check that can no longer be run is only named: its script is not in `package.json`, or its file or its
-  program is gone. Where the project can't say so, the check's last output does.
+  program is gone. Its file is also one that `pytest`, `unittest` or `node --test` was given. Where the
+  project can't say so, the check's last output does. What runs in a container or in a folder that an option
+  names is judged by its output alone.
+- For the job's own checks that is asked at the end of the turn, and only of what the project had when the
+  check ran: a test file removed or renamed as asked. One that never was there still counts. Other option:
+  whatever is not there is gone. `npm run tset`, or tests whose program is missing, then ended as "Done and
+  checked" once a build passed, with nothing tested.
+- For one step of the to-do list to read, list or search is a check too, and it ends the wait after a "not
+  sure" (this changes TD-5481). A look doesn't answer a check that failed, and a file that is not there ends
+  the wait but finishes no step. How the job ends is as it was: "Done, not checked" when nothing was run.
+  Other option: ask for more. An archive, a copy or a new name has nothing to run, so the step was put back
+  each time and the job never ended.
 - The model is told at the start of a turn which checks count and which are from before.
 - When files changed after the last pass and nothing else says why a job is not checked, the ending names
   them: "Done, not checked: files changed after the last check passed: CHANGELOG.md". Five are named and

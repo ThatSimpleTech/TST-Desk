@@ -73,6 +73,7 @@ def turn_ending(
     work = todo.work
     if not (work.edited or todo.touched or stop_check.outcome or steps.gave_up_on_goal):
         return None
+    work.set_gone_aside()
     needs = [*_goal(steps), *_items(todo), *_checks(todo, stop_check)]
     settled = stop_check.outcome == "passed" and stop_check.ran_command
     open_checks = [] if settled else work.unsettled

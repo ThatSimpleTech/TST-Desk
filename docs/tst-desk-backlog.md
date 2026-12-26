@@ -17092,8 +17092,11 @@ review round whose own check failed, or that ran none, ended with "found nothing
       line that collects its own result (`fail=0; npm test || fail=1; exit $fail`) has that result
 - [x] A check is seen behind the programs that take a command (`docker run`, `kubectl exec`, `uvx`,
       `eval`) and behind any program's `--`
-- [x] A script is a check by its name only when the name starts or ends with the word, and its hidden
-      exit code leaves nothing behind once another check passed
+- [x] A script is a check by its name only when the name starts or ends with the word
+- [x] An inline script (`python3 - <<'PY'`, `python3 -c`, `node -e`) has no name: in one job a later one
+      of the same program that passes settles an earlier one that failed
+- [x] Sums, `[[ … ]]` and `$'…'` are read, and a line that still can't be taken apart into its commands
+      never passes by its exit code 0
 - [x] The note to the model names every check that is left, also when another one passed in that round
 - [x] The window says "Not reviewed" where a review gave no verdict
 
@@ -17131,10 +17134,14 @@ whose check still failed after the last review round. Only the agent's own words
 - [x] A chat that ends that way is mailed where email is on, as its pause was. So is one that needs you
       after a review round that changed no file, with its check failed or never run. No other ending is
 - [x] A check an ending named counts in the next job when that job goes on with it: the message is a bare
-      "continue" or names the check, the job changes a file the earlier one changed, works on a step of
-      its list, or runs the check. It then counts until it has passed, also after a restart
+      "continue" or names the check, the job changes a file the earlier one changed, works on a step that
+      was open or blocked, or runs the check. It then counts until it has passed, also after a restart
 - [x] In any other job it is named once more, apart ("From before: npm test has not passed"), and changes
-      no outcome. So is a check that can no longer be run. Goals have no part in this
+      no outcome. So is a check that can no longer be run, and an inline script. Goals have no part in this
+- [x] A check of the job itself is named and not counted when its test file or its script was removed or
+      renamed since it ran. One that never was there still counts
+- [x] To read, list or search is check enough for one to-do step, and ends the wait after "not sure": work
+      done with `tar`, `cp`, `mv` or `sed` and looked at with `ls` or `grep` ends, as "Done, not checked"
 - [x] An ending that has no other reason names the files that changed after the last check passed
 - [x] The same command line run again in a later review round does not start another round
 - [x] A command that changes files of the work after the last pass counts as an edit
@@ -17149,8 +17156,9 @@ whose check still failed after the last review round. Only the agent's own words
       `test_scheduled_outcome.py`, `test_session_attention.py`, `test_last_ending.py`,
       `test_last_round.py`, `test_hidden_checks.py`, `test_shell_edits.py`, `test_tool_lookups.py`,
       `test_pause_alert.py`, `test_changed_after_pass.py`, `test_checks_gone.py`,
-      `test_plain_checks.py`, `test_check_commands.py`, `turn-ending.test.ts`, `os-notify.test.ts`, `scheduled.test.ts`,
-      `rail-attention.test.ts`, `autoscroll.test.ts`
+      `test_plain_checks.py`, `test_check_commands.py`, `test_inline_checks.py`, `test_goal_steps.py`,
+      `turn-ending.test.ts`, `os-notify.test.ts`, `scheduled.test.ts`, `rail-attention.test.ts`,
+      `autoscroll.test.ts`
 
 **Size:** 5 · **Depends on:** TD-5459, TD-5466, TD-5520 · **Status:** In review
 

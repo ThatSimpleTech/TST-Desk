@@ -2,8 +2,10 @@
 
 ``npm run typecheck`` in a project without that script fails for the life of the
 chat, and no work of a later job makes it pass. What the project holds now says so:
-the scripts in ``package.json``, the file an interpreter was given. What it does not
-say is read from the check's last run: a program or a module that was not found.
+the scripts in ``package.json``, the file an interpreter or a test program was given.
+What it does not say is read from the check's last run: a program or a module that was
+not found. A command that runs in a container, or in a folder that one of its options
+names, is judged by its last run alone: its files are not the ones here.
 """
 
 from __future__ import annotations
@@ -17,13 +19,16 @@ from pathlib import Path
 from .check_commands import NOT_FOUND, CheckName, folders_of, read_line
 from .command_runners import bare
 from .plain_checks import CHECK_PROGRAMS, INTERPRETERS, plainly_a_check
+from .policy_shell_words import program_name
+from .shell_parts import Part
 
 _SCRIPT_RUNNERS = frozenset({"bun", "npm", "pnpm", "yarn"})
 _RUN = frozenset({"run", "run-script"})
-#: npm's own short words for its test script.
-_NPM_TEST = frozenset({"cit", "install-ci-test", "install-test", "it", "t", "tst"})
-#: The script is another project's, in a folder these name.
-_ELSEWHERE = re.compile(r"^(-C|-F|-w|--cwd|--dir|--filter|--prefix|--workspaces?)(=|$)")
+#: What is run is somewhere else, in a folder these name.
+_ELSEWHERE = re.compile(
+    r"^(-C|-F|-w|--cwd|--dir|--directory|--filter|--prefix|--workspaces?)(=|$)|^PYTHONPATH="
+)
+_CONTAINERS = re.compile(r"^(docker|kubectl|podman)")
 #: What a shell, a runner or an interpreter prints of what it was to start.
 _NO_SCRIPT = re.compile(r"missing script:? \S|script not found|command \S+ not found", re.I)
 _NO_PROJECT = re.compile(r"(could not read|couldn't find a|no) package\.json", re.I)
@@ -32,6 +37,10 @@ _NO_MODULE = re.compile(r": No module named ([\w.]+)$", re.M)
 _NO_RULE = re.compile(r"No rule to make target|don't know how to (build|make)", re.I)
 #: `deno test` is a command of deno's, not a file.
 _OWN_COMMANDS = frozenset({"bun", "deno", "tsx"})
+_ENDING = re.compile(r"\.[a-z]+$")
+#: The next word is the option's: `--ignore tests/old.py`, `-c conf/pytest.ini`.
+_VALUED = re.compile(r"^(--(?!test$)[^=]+|-[ckmnoprW])$")
+_MODULE = re.compile(r"^[A-Za-z_][\w.]*$")
 _NOT_FOUND = r"(^|[\s:]){0}: (command )?not found|command not found: {0}\b"
 
 
@@ -47,28 +56,34 @@ def checks_gone(command: str, reason: str, output: str, root: Path | None) -> fr
     return frozenset(
         name
         for k, name in line.checks.items()
-        if _is_gone(line.found[k].words, root / folders[k], reason, output)
+        if _is_gone(line.found[k], root / folders[k], reason, output)
     )
 
 
-def _is_gone(words: Sequence[str], folder: Path, reason: str, output: str) -> bool:
+def _is_gone(part: Part, folder: Path, reason: str, output: str) -> bool:
     if "$" in str(folder) or "`" in str(folder):
         return False
     if not folder.is_dir():
         return True
-    started_as, module, words = words[0], "-m" in words, bare(words)
-    program, args = words[0], words[1:]
+    started_as, module, (program, *args) = part.words[0], "-m" in part.words, bare(part.words)
+    starters = map(program_name, (*part.led, started_as))
+    here = not any(map(_ELSEWHERE.match, (*part.led, *part.words)))
+    here = here and not any(map(_CONTAINERS.match, starters))
     if "/" not in started_as and _not_found(started_as, reason, output):
         return True
-    if program in _SCRIPT_RUNNERS and not any(map(_ELSEWHERE.match, args)):
+    if here and program in _SCRIPT_RUNNERS:
         return _no_script(program, args, folder, output)
     if module and program in _NO_MODULE.findall(output):  # `python -m pytest`
         return True
-    if INTERPRETERS.match(program) and args:
+    if here and any(_no_file(file, folder) for file in _test_files(program, args)):
+        return True
+    if here and program == "unittest" and any(_no_module(arg, folder) for arg in _modules(args)):
+        return True
+    if here and INTERPRETERS.match(program) and args:
         return _no_code(program, args[0], folder)
     if program == "make" and _NO_RULE.search(output):
         return True
-    if "/" in started_as and started_as.endswith(program):
+    if here and "/" in started_as and started_as.endswith(program):
         return _no_file(started_as, folder)
     return _not_found(program, reason, output)
 
@@ -82,7 +97,6 @@ def _not_found(program: str, reason: str, output: str) -> bool:
 def _no_script(program: str, args: Sequence[str], folder: Path, output: str) -> bool:
     """Whether ``package.json`` has no such script (any more)."""
     task = next((arg for arg in args if arg not in _RUN and not arg.startswith("-")), "")
-    task = "test" if program == "npm" and task in _NPM_TEST else task
     scripts = _scripts(folder)
     if scripts is None:
         return bool(_NO_PROJECT.search(output))
@@ -116,6 +130,41 @@ def _no_code(program: str, script: str, folder: Path) -> bool:
     if script.startswith("-") or (program in _OWN_COMMANDS and not path.suffix):
         return False
     return _no_file(script, folder) and not any(path.parent.glob(f"{path.name}.*"))
+
+
+def _test_files(program: str, args: Sequence[str]) -> list[str]:
+    """The files that ``pytest``, ``unittest`` or ``node --test`` was given."""
+    node = "--test" in args and INTERPRETERS.match(program)
+    if program not in ("pytest", "unittest") and not node:
+        return []
+    files = (arg.partition("::")[0] for arg in _named(args))
+    return [file for file in files if "/" in file or _ENDING.search(file)]
+
+
+def _modules(args: Sequence[str]) -> list[str]:
+    """The modules that ``python -m unittest`` was given by name."""
+    if "discover" in args:
+        return []
+    return [arg for arg in _named(args) if _MODULE.match(arg) and not arg.endswith(".py")]
+
+
+def _named(args: Sequence[str]) -> list[str]:
+    """What *args* name, without the options and their values."""
+    pairs = zip(("", *args), args, strict=False)
+    return [a for before, a in pairs if not (a.startswith("-") or _VALUED.match(before))]
+
+
+def _no_module(name: str, folder: Path) -> bool:
+    """Whether ``tests.test_total.Total.test_tax`` is in no file of *folder*. False when
+    the folder it should be in is not there: then it is found some other way."""
+    path, module = folder, re.split(r"\.(?=[A-Z])", name)[0]
+    for step in module.split("."):
+        path /= step
+        if path.with_suffix(".py").is_file():
+            return False
+        if not path.is_dir():
+            return path.parent != folder or path.name == module
+    return False
 
 
 def _no_file(path: str, folder: Path) -> bool:

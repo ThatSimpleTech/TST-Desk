@@ -260,6 +260,26 @@ async def test_a_failure_nobody_was_told_of_is_not_checked(chat: Chat, command: 
     assert (ended.outcome, named(ended)) == ("unchecked", [("unsettled", command)])
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        'npm test 2>&1 | tail -5; echo "$((1+1))"',
+        'fail=0; npm test || fail=$((fail+1)); echo "failed: $fail"',
+        'npm test > t.log 2>&1; [[ $? -ne 0 && -n "$CI" ]] || cat t.log',
+        "case x in x) npm test 2>&1 | tail -5;; esac",
+    ],
+)
+async def test_a_line_that_cannot_be_read_does_not_pass_the_job(chat: Chat, command: str) -> None:
+    """Nothing but this line ran. The tests in it can still pass by themselves."""
+    job = [listed(("Fix the cart", "in_progress"), goal=GOAL), write(), shell(command)]
+    done = [listed(("Fix the cart", "done"), goal=GOAL), say("Fixed.")]
+    ended = await chat.send("Fix the cart.", *job, *done, shell(command), *[say("Fine.")] * 4)
+    assert (ended.outcome, named(ended)) == ("unchecked", [("unsettled", command)])
+    (chat.root / "test.code").write_text("0", encoding="utf-8")
+    ended = await chat.send("continue", write(), shell("npm test"), say("They pass."))
+    assert (ended.outcome, named(ended)) == ("checked", [])
+
+
 async def test_an_assignment_that_failed_is_a_failed_check(chat: Chat) -> None:
     command = "R=$(npm test 2>&1)"
     ran = [shell(BUILD), shell(command)]
@@ -274,8 +294,7 @@ async def test_an_assignment_that_failed_is_a_failed_check(chat: Chat) -> None:
 
 # ── A script that only its file name calls a check ───────────────────────
 
-SCRIPT = "python3 scripts/build_price_table.py | tail -3"
-BOTH = "npm run lint | tail; bash check_format.sh | tail"
+SCRIPT = "python3 scripts/check_invoice.py | tail -3"
 
 
 def _left(tmp_path: Path, *ran: tuple[str, int]) -> list[str]:
@@ -291,48 +310,28 @@ def _left(tmp_path: Path, *ran: tuple[str, int]) -> list[str]:
     ("ran", "left"),
     [
         ([(SCRIPT, 0)], [SCRIPT]),
-        ([(SCRIPT, 0), ("npm test", 0)], []),
-        ([(f"{SCRIPT}; npm test", 0)], []),
-        # It ran after the pass, or what passed is no more than a name either.
+        ([(SCRIPT, 0), ("npm run build", 0)], [SCRIPT]),
+        ([(SCRIPT, 0), ("npm test", 0)], [SCRIPT]),
         ([("npm test", 0), (SCRIPT, 0)], [SCRIPT]),
-        ([(f"npm test && {SCRIPT}", 0)], [f"npm test && {SCRIPT}"]),
-        ([(SCRIPT, 0), ("bash check_format.sh", 0)], [SCRIPT]),
-        ([(SCRIPT, 0), ("python3 show.py", 0)], [SCRIPT]),
-        # A check that failed, and one that says so in more than a name, need their own.
-        ([("bash run_tests.sh", 1), ("npm test", 0)], ["bash run_tests.sh"]),
-        ([("npm run lint | tail", 0), ("npm test", 0)], ["npm run lint | tail"]),
-        ([(BOTH, 0), ("npm test", 0)], [BOTH]),
+        ([(f"{SCRIPT}; npm test", 0)], [f"{SCRIPT}; npm test"]),
+        # It passed itself, or its name does not call it a check.
+        ([(SCRIPT, 0), ("python3 scripts/check_invoice.py", 0)], []),
+        ([("python3 seed_test_data.py | tail -3", 0), ("npm test", 0)], []),
     ],
-)  # fmt: skip
-def test_a_script_named_like_a_check_is_settled_by_a_plain_one(
+)
+def test_only_its_own_pass_settles_a_script(
     tmp_path: Path, ran: list[tuple[str, int]], left: list[str]
 ) -> None:
     assert _left(tmp_path, *ran) == left
 
 
-async def test_a_script_named_like_a_check_does_not_mark_the_job(chat: Chat) -> None:
-    root = Path(chat.session.workspace_path or "")
-    (root / "test.code").write_text("0", encoding="utf-8")
-    (root / "build_prices.sh").write_text("echo '100 -> 119'\n", encoding="utf-8")
-    command = "sh build_prices.sh | tail -3"
-    job = [listed(("Fix the cart", "in_progress"), goal=GOAL), write(), shell(command)]
+@pytest.mark.parametrize("last", [BUILD, "python3 -m py_compile check_invoice.py"])
+async def test_a_build_does_not_hide_the_tests_in_a_script(chat: Chat, last: str) -> None:
+    """``echo "exit:$?"`` shows that they fail, and the job was "Done and checked"."""
+    (chat.root / "check_invoice.py").write_text("raise SystemExit(1)\n", encoding="utf-8")
+    command = 'python3 check_invoice.py; echo "exit:$?"'
+    ran = [shell(command), shell(last)]
+    job = [listed(("Fix the cart", "in_progress"), goal=GOAL), write(), *ran]
     done = listed(("Fix the cart", "done"), goal=GOAL)
-    test = shell("npm test")
-    ended = await chat.send("Fix it.", *job, test, done, say("Fixed."), test, say("Fine."))
-    assert (ended.outcome, named(ended)) == ("checked", [])
-
-
-async def test_a_script_from_the_last_job_is_settled_by_a_plain_check(chat: Chat) -> None:
-    root = Path(chat.session.workspace_path or "")
-    (root / "test.code").write_text("0", encoding="utf-8")
-    (root / "build_prices.sh").write_text("echo '100 -> 119'\n", encoding="utf-8")
-    command = "sh build_prices.sh | tail -3"
-    job = [listed(("Fix the cart", "in_progress"), goal=GOAL), write(), shell(command)]
-    done = listed(("Fix the cart", "done"), goal=GOAL)
-    ended = await chat.send("Fix it.", *job, done, say("Fixed."), shell(command), say("Fine."))
+    ended = await chat.send("Fix it.", *job, done, say("Fixed."), *ran, say("One still fails."))
     assert (ended.outcome, named(ended)) == ("unchecked", [("unsettled", command)])
-    again = [listed(("Fix the page", "in_progress"), goal="The page works"), write("page.py")]
-    done = listed(("Fix the page", "done"), goal="The page works")
-    test = shell("npm test")
-    ended = await chat.send("Now the page.", *again, test, done, say("Fixed."), test, say("Fine."))
-    assert (ended.outcome, named(ended), ended.before) == ("checked", [], [])

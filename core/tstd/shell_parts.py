@@ -33,6 +33,16 @@ _QUOTED = {
     False: re.compile(r"""\^.|"[^"]*\"""", re.S),
 }
 _CONDITIONS = frozenset({"if", "elif", "while", "until"})
+#: ``$((n + 1))``, ``((n++))`` and ``[[ $a == b ]]``, where the scanner stops.
+_SUM = re.compile(r"(\$|\bfor\s*)?\(\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)\)")
+_TEST = re.compile(r"\[\[(\s(?:(?!\[\[\s)[^\n])*?\s)\]\]")
+#: A sum of one variable, and one that counts it up.
+_ONE_NAME = re.compile(r"\s*\$?([A-Za-z_]\w*)\s*")
+_COUNTS_UP = re.compile(r"\s*(?:\$?(\w+)\s*(?:\+\+|\+=?\s*[1-9]\d*)|\+\+\s*(\w+))\s*")
+#: Two words side by side are a command: ``((cd api && npm test) || true)``.
+_COMMAND = re.compile(r"\w\s+[\w\"'$]|\$\(|`")
+_HOLDS_ONE = re.compile(r"[$<>]\(|`")
+_SIGNS = re.compile(r"[()|&;<>]+")
 
 
 @dataclass(frozen=True)
@@ -80,12 +90,14 @@ def parts(command: str) -> list[Part] | None:
     scanner = _scanned(command)
     if not scanner.complete:
         return None
-    segs = scanner.segs
+    command, segs = scanner.text, scanner.segs
     outer = [s for s in segs if not s.foreign and not any(_holds(o, s) for o in segs)]
     outer.sort(key=lambda s: s.start)
+    if not outer:  # a comment
+        return []
     found: list[Part] = []
     joint: Joint = ""
-    opens = _brackets("(", command[: outer[0].start]) if outer else ""
+    opens = _brackets("(", command[: outer[0].start])
     for seg, after in zip(outer, [*outer[1:], None], strict=True):
         gap = _between(scanner, seg.end, after.start if after is not None else len(command))
         behind = _joint(gap)
@@ -141,8 +153,34 @@ def every_part(command: str) -> list[Part] | None:
     return [_part(seg, "") for seg in scanner.segs] if scanner.complete else None
 
 
+def _in_plain_words(command: str) -> str:
+    """*command* without the signs the scanner stops at, which run nothing: a sum and
+    ``[[ … ]]`` as the ``[ … ]`` it is, and ``$'\\n'`` as ``'\\n'``."""
+
+    def total(found: re.Match[str]) -> str:
+        sign, sum_ = (found.group(1) or "").strip(), found.group(2)
+        if _COMMAND.search(sum_):
+            return found.group()
+        if sign == "for":
+            return "for _"
+        if sign and (name := _ONE_NAME.fullmatch(sum_)):
+            return f"${name.group(1)}"
+        if up := _COUNTS_UP.fullmatch(sum_):  # more than 0: `fail=$((fail + 1))`
+            return "1" if sign else f"{up.group(1) or up.group(2)}=1"
+        return "$_" if sign else "[ _ ]"
+
+    def test(found: re.Match[str]) -> str:
+        said = found.group(1)
+        return found.group() if _HOLDS_ONE.search(said) else f"[{_SIGNS.sub(' ', said)}]"
+
+    return _TEST.sub(test, _SUM.sub(total, command)).replace("$'", "'")
+
+
 def _scanned(command: str) -> Scanner:
-    scanner = Scanner(command, host_dialects()[-1], 0)
+    dialect = host_dialects()[-1]
+    if dialect == "posix":
+        command = _in_plain_words(command)
+    scanner = Scanner(command, dialect, 0)
     scanner.run()
     return scanner
 

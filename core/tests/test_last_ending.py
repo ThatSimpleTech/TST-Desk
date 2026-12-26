@@ -386,24 +386,51 @@ async def test_a_file_that_nobody_could_change(
     assert (named(ended), _before(ended)) == ([], LAST)
 
 
+TESTS = "Run the tests"
+
+
 @pytest.mark.parametrize(
-    ("items", "counts"),
+    ("step", "now", "counts"),
     [
-        ([("Fix the cart", "in_progress"), ("Write it", "pending")], True),
-        ([("Fix the cart", "pending"), ("Write it", "in_progress")], True),
-        # Kept on the list as it was: nobody works on it.
-        ([("Fix the cart", "done"), ("Write it", "in_progress")], False),
-        ([("Fix the prices", "in_progress")], False),
+        (OPEN[0], ["in_progress", "done"], True),
+        (OPEN[0], ["done"], True),
+        (BLOCKED[0], ["in_progress", "done"], True),
+        # Nobody works on it.
+        (OPEN[0], ["pending"], False),
+        ("Fix the prices", ["in_progress", "done"], False),
+        # It was done: this is another job's step of that name.
+        ("Fix the cart", ["in_progress", "done"], False),
+        ("Fix the cart", ["pending", "in_progress", "done"], False),
     ],
-    ids=["in progress", "open again", "still done", "another name"],
 )
 async def test_a_job_that_works_on_the_same_step(
-    chat: Chat, project: Path, items: list[tuple[str, str]], counts: bool
+    chat: Chat, project: Path, step: str, now: list[str], counts: bool
 ) -> None:
+    """One that was open or blocked when the job ended that left the check."""
     _set(project, "test", 1)
-    await chat.send(PAGE, *_job(TEST, BUILD))
-    ended = await chat.send(NEXT_JOB, *_next(listed(*items), goal=DELIVERY))
+    await _used_up(chat)
+    lists = [listed(("Write it", "in_progress"), (step, status)) for status in now]
+    ended = await chat.send(NEXT_JOB, *_next(*lists, goal=DELIVERY))
     assert (named(ended), _before(ended)) == ((LAST, []) if counts else ([], LAST))
+
+
+async def test_a_step_that_every_list_has(chat: Chat, project: Path) -> None:
+    """The lint was red before the first job, and every job ends with "Run the tests"."""
+    _set(project, "lint", 1)
+    outcomes = []
+    for page, ran in (("rules", [LINT, TEST]), ("hours", [TEST]), ("prices", [TEST])):
+        goal = {**GOAL, "request": f"Write the page {page}."}
+        steps = [f"Write {page}", TESTS]
+        checks = [shell(check) for check in ran]
+        first = listed((steps[0], "in_progress"), (steps[1], "pending"), goal=goal)
+        then = listed((steps[0], "done"), (steps[1], "in_progress"), goal=goal)
+        done = listed(*[(step, "done") for step in steps], goal=goal)
+        script = [first, write(path=f"{page}.py"), then, *checks, done, say("Done."), *checks]
+        message = f"Please write a page about the {page} of our shop, with a picture."
+        ended = await chat.send(message, *script, *[say("Done.")] * 4)
+        outcomes.append((ended.outcome, named(ended), _before(ended)))
+    lint = [("unsettled", LINT)]
+    assert outcomes == [("unchecked", lint, []), ("checked", [], lint), ("checked", [], [])]
 
 
 @pytest.mark.parametrize("code", [0, 1])
@@ -441,6 +468,90 @@ async def test_a_check_that_can_no_longer_be_run(chat: Chat, project: Path) -> N
     assert (ended.outcome, named(ended), _before(ended)) == ("checked", [], missing)
     ended = await chat.send("Now our phone number goes there as well.", *_next(path="phone.py"))
     assert (ended.outcome, named(ended), _before(ended)) == ("checked", [], [])
+
+
+OLD_TESTS = {
+    "pytest": ("pytest tests/test_old.py -q", "tests/test_old.py"),
+    "unittest": ("python3 -m unittest tests.test_old", "tests/test_old.py"),
+    "node --test": ("node --test tests/old.test.js", "tests/old.test.js"),
+}
+
+
+def _old_test(project: Path, kind: str) -> tuple[str, str]:
+    """A test that fails for as long as it is there."""
+    command, file = OLD_TESTS[kind]
+    (project / "tests").mkdir()
+    (project / "tests" / "test_new.py").write_text("", encoding="utf-8")
+    (project / file).write_text("raise SystemExit(1)", encoding="utf-8")
+    for program in ("pytest", "python3"):  # stand-ins, beside that of node
+        (project.parent / "bin" / program).write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        (project.parent / "bin" / program).chmod(0o755)
+    return command, file
+
+
+@pytest.mark.parametrize("kind", OLD_TESTS)
+@pytest.mark.parametrize("change", ["rm {}", "git mv {0} tests/kept_{1} || mv {0} tests/kept_{1}"])
+async def test_a_test_file_that_the_job_took_away(
+    chat: Chat, project: Path, kind: str, change: str
+) -> None:
+    """Removed or renamed after it had failed; everything that is left passes."""
+    command, file = _old_test(project, kind)
+    began = [_items("in_progress"), write(), shell(command)]
+    took = shell(change.format(file, Path(file).name))
+    done = [shell(BUILD), _items("done"), say("It is gone.")]
+    ended = await chat.send(PAGE, *began, took, *done, shell(BUILD), *[say("Fine.")] * 4)
+    left = [("unsettled", command)]
+    assert (ended.outcome, named(ended), _before(ended)) == ("checked", [], left)
+    ended = await chat.send(NEXT_JOB, *_next(write("y"), goal=DELIVERY))
+    assert (ended.outcome, named(ended), _before(ended)) == ("checked", [], [])
+
+
+@pytest.mark.parametrize("kind", OLD_TESTS)
+async def test_a_test_file_that_a_later_message_has_removed(
+    chat: Chat, project: Path, kind: str
+) -> None:
+    command, file = _old_test(project, kind)
+    left = [("unsettled", command)]
+    ended = await chat.send(PAGE, *_job(command, BUILD))
+    assert (ended.outcome, named(ended)) == ("unchecked", left)
+    ask = "That test is out of date, please remove it. The others should pass."
+    ran = [shell(f"rm {file}"), write(), shell(BUILD), say("Removed; the others pass.")]
+    ended = await chat.send(ask, *ran)
+    assert (ended.outcome, named(ended), _before(ended)) == ("checked", [], left)
+    ended = await chat.send("Now a comment in that file.", *_next(write("y"), goal=DELIVERY))
+    assert (ended.outcome, named(ended), _before(ended)) == ("checked", [], [])
+
+
+async def test_a_test_file_that_came_back_counts_again(chat: Chat, project: Path) -> None:
+    """It was away when the first review round began, and is there at the end."""
+    command, file = _old_test(project, "pytest")
+    began = [_items("in_progress"), write(), shell(command), shell(f"mv {file} old.txt")]
+    first = [shell(BUILD), _items("done"), say("Done.")]
+    back = [shell(f"mv old.txt {file}"), shell(BUILD), *[say("It is back.")] * 4]
+    ended = await chat.send(PAGE, *began, *first, *back)
+    assert (ended.outcome, named(ended)) == ("unchecked", [("unsettled", command)])
+    assert _before(ended) == []
+
+
+async def test_a_test_that_one_line_runs_and_removes(chat: Chat, project: Path) -> None:
+    command, file = _old_test(project, "pytest")
+    line = f"{command}; rm {file}"
+    ended = await chat.send(PAGE, *_job(line, BUILD))
+    assert (ended.outcome, _before(ended)) == ("checked", [("unsettled", line)])
+
+
+async def test_a_test_file_that_is_there_still_counts(chat: Chat, project: Path) -> None:
+    command, _ = _old_test(project, "pytest")
+    ended = await chat.send(PAGE, *_job(command, "rm tests/test_new.py", BUILD))
+    assert (ended.outcome, named(ended)) == ("unchecked", [("unsettled", command)])
+
+
+async def test_nothing_passed_after_the_test_was_taken_away(chat: Chat, project: Path) -> None:
+    command, file = _old_test(project, "pytest")
+    began = [_items("in_progress"), write(), shell(command), shell(f"rm {file}")]
+    ended = await chat.send(PAGE, *began, _items("done"), *[say("It is gone.")] * 5)
+    assert ended.outcome == "unchecked"
+    assert _before(ended) == [("check", command)]
 
 
 async def test_the_model_is_told_which_count(chat: Chat, project: Path) -> None:
