@@ -135,9 +135,9 @@ class Window:
         """Send one message as the window does."""
         await self.send_text(json.dumps({"type": kind, **fields}))
 
-    async def send_text(self, text: str) -> None:
-        """Send these characters, whatever they are."""
-        self._log.note("window", text)
+    async def send_text(self, text: str | bytes) -> None:
+        """Send these characters, whatever they are; bytes go as a binary message."""
+        self._log.note("window", text if isinstance(text, str) else repr(text))
         await self._line.send(text)
 
     async def leave(self) -> None:
