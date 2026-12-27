@@ -15,6 +15,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
+from generate_protocol_fixtures import write_samples
 from protocol_copies.guide import write_guide
 from protocol_copies.schema import write_schema
 from protocol_copies.source import Wire, read_wire
@@ -26,6 +27,7 @@ REPO = Path(__file__).resolve().parent.parent.parent
 COPIES: dict[str, Callable[[Wire, str], str]] = {
     "docs/protocol.schema.json": lambda wire, _: write_schema(wire),
     "docs/architecture.md": write_guide,
+    "ui/src/lib/protocol-fixtures.json": lambda wire, _: write_samples(wire),
     "ui/src/lib/protocol.ts": lambda wire, _: write_typescript(wire),
 }
 

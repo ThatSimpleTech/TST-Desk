@@ -49,10 +49,14 @@ def test_check_says_which_copy_is_old_and_writes_nothing(
     assert generate_protocol.main(["--check"]) == 0
 
 
-def test_the_schema_takes_every_sample() -> None:
+def test_every_message_has_a_sample_and_the_schema_takes_it() -> None:
+    wire = generate_protocol.read_wire()
+    samples = {**fixtures.FIXTURES, **fixtures.made_samples(wire)}
+    known = {entry.message_type for entry in (*wire.client, *wire.daemon)}
+    assert {getattr(sample, "type", None) for sample in samples.values()} == known
     jsonschema.Draft202012Validator.check_schema(SCHEMA)
     validator = jsonschema.Draft202012Validator(SCHEMA)
-    for name, sample in fixtures.FIXTURES.items():
+    for name, sample in samples.items():
         errors = [error.message for error in validator.iter_errors(json.loads(_dump(sample)))]
         assert not errors, f"{name}: {errors}"
 
