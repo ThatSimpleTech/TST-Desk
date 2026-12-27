@@ -5,10 +5,12 @@ from __future__ import annotations
 import difflib
 import json
 from collections.abc import Iterable, Iterator, Mapping
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 from .job import Kind
 from .pages import Page, pages
+from .run import PARTS
 from .steady import Steady
 
 #: Where, and what.
@@ -23,26 +25,36 @@ def compare_all(one: Path, other: Path, kinds: Mapping[str, Kind]) -> int:
     *kinds* are the jobs asked for; one that is asked for and not there is told, too.
     """
     differ = 0
-    for name, kind in kinds.items():
-        first, second = one / name, other / name
-        there = [folder for folder in (first, second) if (folder / "job.json").is_file()]
-        if not there:
-            print(f"DIFFERENT  {name}: in neither")
-            differ += 1
-            continue
-        if len(there) == 1:
-            print(f"DIFFERENT  {name}: only in {there[0].parent}")
-            differ += 1
-            continue
-        found = list(compare(first, second, kind.may_swap))
-        print(f"{'DIFFERENT' if found else 'same'}  {name}")
-        for told, places in _together(found).items():
-            others = f" (also in {', '.join(places[1:])})" if places[1:] else ""
-            print(f"    {places[0]}: {told}{others}")
-        for swapped, why in kind.may_swap.items() if found else ():
-            print(f"    (the place of {swapped} is not compared: {why})")
-        differ += bool(found)
+    with ProcessPoolExecutor(PARTS) as pool:
+        jobs = {
+            name: pool.submit(_found, one / name, other / name, kind.may_swap)
+            for name, kind in kinds.items()
+            if all((folder / name / "job.json").is_file() for folder in (one, other))
+        }
+        for name, kind in kinds.items():
+            if name not in jobs:
+                there = [f for f in (one, other) if (f / name / "job.json").is_file()]
+                print(f"DIFFERENT  {name}: {f'only in {there[0]}' if there else 'in neither'}")
+                differ += 1
+                continue
+            differ += _tell(name, kind, jobs[name].result())
     return 1 if differ else 0
+
+
+def _found(first: Path, second: Path, may_swap: Mapping[str, str]) -> list[Difference]:
+    """The differences of one job, in a process of its own: a long chat takes a while."""
+    return list(compare(first, second, may_swap))
+
+
+def _tell(name: str, kind: Kind, found: list[Difference]) -> bool:
+    """Print what differs in one job."""
+    print(f"{'DIFFERENT' if found else 'same'}  {name}")
+    for told, places in _together(found).items():
+        others = f" (also in {', '.join(places[1:])})" if places[1:] else ""
+        print(f"    {places[0]}: {told}{others}")
+    for swapped, why in kind.may_swap.items() if found else ():
+        print(f"    (the place of {swapped} is not compared: {why})")
+    return bool(found)
 
 
 def recorded(*folders: Path) -> list[str]:

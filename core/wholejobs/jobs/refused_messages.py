@@ -7,6 +7,8 @@ from wholejobs import Job, equal, holds, job, say, wait
 
 #: The project's limits as shipped: 4 MB for a file, 8 MB and 10 files for a message.
 MB = 1_000_000
+#: A text that is one letter many times over as it is sent, too, which `compare` reads quickly.
+U = b"U"
 
 
 @job("A message that cannot be taken is refused with its reason, and the next one goes through.")
@@ -27,8 +29,8 @@ async def refused_messages(j: Job) -> None:
 
     # What a file may be: the whole message is refused for one that is not taken.
     for code, files in {
-        "attachment_too_large": {"ok.txt": b"ok", "a.txt": b"a" * (4 * MB + 1)},
-        "attachment_total_too_large": {f"{name}.txt": b"a" * (3 * MB) for name in "abc"},
+        "attachment_too_large": {"ok.txt": b"ok", "a.txt": U * (4 * MB + 1)},
+        "attachment_total_too_large": {f"{name}.txt": U * (3 * MB) for name in "abc"},
         "attachment_too_many": {f"{number}.txt": b"a" for number in range(11)},
         "attachment_binary": {"a.bin": bytes(range(256))},
         "attachment_unreadable": {"a.pdf": b"%PDF-1.7 and nothing more"},

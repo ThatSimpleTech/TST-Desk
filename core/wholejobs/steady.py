@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from functools import cache
 
 
 @dataclass(frozen=True)
@@ -132,8 +133,9 @@ class Steady:
 _LONG = re.compile(r"(.)\1{199,}")
 
 
+@cache
 def steady(text: str) -> Steady:
-    """The fixed form of *text*."""
+    """The fixed form of *text*; each window gets a long chat's messages once more."""
     text = _LONG.sub(lambda run: f"<{run[1]}, {len(run[0])} times>", text)
     values: list[str] = []
 
