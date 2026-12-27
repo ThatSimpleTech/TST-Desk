@@ -23,3 +23,51 @@
 	padding-bottom: 2px;
 	border-bottom: 1px solid var(--color-hairline);
 }
+
+/* The first heading of a text stands at its top. */
+:host([data-look="retro"]) .markdown > :is(h1, h2, h3, h4):first-child {
+	margin-top: 0;
+}
+
+/* The well of a block of code is its border, as with every box that scrolls:
+   what is scrolled goes under the edge, not over it. */
+:host([data-look="retro"]) .markdown .code-block pre {
+	border: var(--retro-frame-line);
+	border-image: var(--retro-frame);
+	box-shadow: none;
+}
+
+/* A word in a table stays whole: the table scrolls in its own box when it is
+   wider than the sheet. */
+:host([data-look="retro"]) .markdown :is(th, td) {
+	word-break: normal;
+	overflow-wrap: normal;
+}
+
+/* A bar in a message is the bar of the window: retro.css has the same rules. */
+:host([data-look="retro"]) .markdown ::-webkit-scrollbar {
+	width: 16px;
+	height: 16px;
+}
+
+:host([data-look="retro"]) .markdown ::-webkit-scrollbar-track,
+:host([data-look="retro"]) .markdown ::-webkit-scrollbar-corner {
+	background: var(--retro-weave);
+}
+
+:host([data-look="retro"]) .markdown ::-webkit-scrollbar-thumb {
+	background: var(--retro-grip);
+	box-shadow: var(--retro-raised);
+}
+
+@media (max-width: 639px), (pointer: coarse) and (max-device-height: 499px) {
+	:host([data-look="retro"]) .markdown ::-webkit-scrollbar {
+		width: 6px;
+		height: 6px;
+	}
+
+	:host([data-look="retro"]) .markdown ::-webkit-scrollbar-thumb {
+		background: var(--retro-edge);
+		box-shadow: none;
+	}
+}

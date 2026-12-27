@@ -6,6 +6,7 @@
 	import { classifyDiffLine, diffLines } from '../entry-view';
 	import { accept, dismiss, reject, saveEdit } from '../steering-proposal-store.svelte.js';
 	import { actionTitle, type PendingSteeringProposal } from '../steering-proposal';
+	import RetroSign from './RetroSign.svelte';
 
 	interface Props {
 		proposal: PendingSteeringProposal;
@@ -42,6 +43,7 @@
 
 <article class="card" data-part="steering-card card" tabindex="-1" aria-label="Steering edit proposal">
 	<p class="announce" data-part="steering-announce" role="status">{#if announced}The agent proposes an edit to an instructions file{/if}</p>
+	<RetroSign name="ask" />
 	<header class="card-head" data-part="steering-card-head card-head">
 		<span class="card-title" data-part="steering-card-title card-title title">The agent proposes a steering edit</span>
 		{#if proposal.autonomy}

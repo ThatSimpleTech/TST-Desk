@@ -9,6 +9,7 @@
 	import { ws } from "../../connection-status.svelte.js";
 	import { sessionMachineUp } from "../../machines.svelte.js";
 	import { SERVER_WAIT, waitLines } from "../../server-wait";
+	import RetroSign from '../RetroSign.svelte';
 
 	let { waiting }: { waiting: ProviderWait } = $props();
 
@@ -40,6 +41,7 @@
 </script>
 
 <section class="wait-card" data-part="wait-card card" aria-label={SERVER_WAIT} bind:this={card}>
+	<RetroSign name="wait" />
 	<p class="title" data-part="wait-title card-title title">{SERVER_WAIT}</p>
 	<p class="body" data-part="wait-body">{lines.body}</p>
 	<p class="past" data-part="wait-past">{lines.past}</p>

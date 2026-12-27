@@ -66,7 +66,7 @@
 	--color-ask:            #1f3f6e;
 	--color-ask-ink:        #1f3f6e;
 	--color-scrim:          rgb(22 21 15 / 0.32);
-	--color-scrim-soft:     rgb(212 208 199 / 0.7);
+	--color-scrim-soft:     rgb(22 21 15 / 0.32);
 
 	--syn-comment:          #6a6659;
 	--syn-keyword:          #1f3f6e;
@@ -155,13 +155,15 @@
 	--retro-pressed-thin:   inset 1px 1px 0 #827d73, inset -1px -1px 0 #ffffff;
 	--retro-well:           inset 1px 1px 0 #948e82, inset -1px -1px 0 #ffffff, inset 2px 2px 0 #3f3c34, inset -2px -2px 0 #d4d0c7;
 	--retro-tab:            inset 1px 1px 0 #ffffff, inset -1px 0 0 #3f3c34, inset -2px 0 0 #948e82;
+	--retro-rim:            -1px -1px 0 #827d73, 1px 1px 0 #ffffff;  /* a well drawn around a box that fills itself */
+	--retro-line:           1px 1px 0 #ffffff;  /* the light below an etched line */
 	--retro-frame-line:     2px solid #827d73;
 	--retro-frame:          url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='6' shape-rendering='crispEdges'%3E%3Cpath fill='%23fff' d='M0 0h6v6H0z'/%3E%3Cpath fill='%23948e82' d='M0 0h5v1H1v4H0z'/%3E%3Cpath fill='%23d4d0c7' d='M1 1h4v4H1z'/%3E%3Cpath fill='%233f3c34' d='M1 1h3v1H2v2H1z'/%3E%3Cpath fill='%23fff' d='M2 2h2v2H2z'/%3E%3C/svg%3E") 2;
 
 	/* ---- Small things ---- */
 	--retro-weave:          repeating-conic-gradient(#ffffff 0 25%, #d4d0c7 0 50%) 0 0 / 2px 2px;  /* held down; under a scroll bar's grip */
 	--retro-grip:           #d4d0c7;  /* a scroll bar's grip */
-	--retro-off:            #827d73;  /* the words of what cannot be pressed now */
+	--retro-off:            #5b574f;  /* the words of what cannot be pressed now */
 	--retro-off-shine:      1px 1px 0 #ffffff;
 	--retro-lamp-edge:      #3f3c34;
 	--retro-note:           #fffce0;
@@ -178,6 +180,10 @@
 	--retro-icon-paper:     #ffffff;
 	--retro-icon-bright:    #f5c944;
 	--retro-icon-shade:     #9db4d6;
+	--retro-icon-mark:      #1f3f6e;
+	--retro-icon-alarm:     #b2221c;
+	--retro-icon-cross:     #ffffff;
+	--retro-sign-shade:     #948e82;
 
 	/* ---- Drawings ----
 	   A picture in an address cannot read a variable, so what has a colour of
@@ -189,6 +195,9 @@
 	--retro-radio-night:    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' shape-rendering='crispEdges'%3E%3Cpath fill='%23a06f26' d='M4 0h4v1h2v1H8V1H4v1H2v2H1v4h1v2H1V8H0V4h1V2h1V1h2z'/%3E%3Cpath fill='%23a06f26' transform='rotate(180 6 6)' d='M4 0h4v1h2v1H8V1H4v1H2v2H1v4h1v2H1V8H0V4h1V2h1V1h2z'/%3E%3C/svg%3E");
 	--retro-radio:          var(--retro-radio-day);
 	--retro-radio-dot:      2.2px;
+	--retro-chip-pad:       6px;
+	--retro-fact-pad:       6px;      /* the same for the facts on a phone */
+	--retro-fact-tight:     0;
 	--retro-sign:           url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='11' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h2v1h1v1h1v1h1v1h1v1h1v1H6v1H5v1H4v1H3v1H2v1H0v-1h1V9h1V8h1V7h1V6h1V5H4V4H3V3H2V2H1V1H0z'/%3E%3C/svg%3E");
 }
 
@@ -223,7 +232,7 @@
 		--color-ask:            #ffe08c;
 		--color-ask-ink:        #ffe08c;
 		--color-scrim:          rgb(8 6 2 / 0.72);
-		--color-scrim-soft:     rgb(8 6 2 / 0.82);
+		--color-scrim-soft:     rgb(8 6 2 / 0.72);
 
 		--syn-comment:          #bd842f;
 		--syn-keyword:          #ffe08c;
@@ -266,12 +275,14 @@
 		--retro-pressed-thin:   inset 0 0 0 1px #6b4a18;
 		--retro-well:           inset 0 0 0 1px #6b4a18;
 		--retro-tab:            inset 1px 1px 0 #6b4a18, inset -1px 0 0 #6b4a18;
+		--retro-rim:            0 0 0 1px #6b4a18;
+		--retro-line:           none;
 		--retro-frame-line:     1px solid #6b4a18;
 		--retro-frame:          none;
 
 		--retro-weave:          repeating-conic-gradient(#3a2a0f 0 25%, #0f0b05 0 50%) 0 0 / 2px 2px;
 		--retro-grip:           #8a6124;
-		--retro-off:            #8a6124;
+		--retro-off:            #a5762e;
 		--retro-off-shine:      none;
 		--retro-lamp-edge:      transparent;
 		--retro-note:           #3a2a0f;
@@ -287,10 +298,17 @@
 		--retro-icon-paper:     none;
 		--retro-icon-bright:    none;
 		--retro-icon-shade:     none;
+		--retro-icon-mark:      #ffe08c;
+		--retro-icon-alarm:     none;
+		--retro-icon-cross:     #ffe08c;
+		--retro-sign-shade:     none;
 
 		--retro-tick:           var(--retro-tick-night);
 		--retro-radio:          var(--retro-radio-night);
 		--retro-radio-dot:      3px;
+		--retro-chip-pad:       4px;
+		--retro-fact-pad:       5px;
+		--retro-fact-tight:     -0.6px;
 	}
 }
 
@@ -323,7 +341,7 @@
 	--color-ask:            #ffe08c;
 	--color-ask-ink:        #ffe08c;
 	--color-scrim:          rgb(8 6 2 / 0.72);
-	--color-scrim-soft:     rgb(8 6 2 / 0.82);
+	--color-scrim-soft:     rgb(8 6 2 / 0.72);
 
 	--syn-comment:          #bd842f;
 	--syn-keyword:          #ffe08c;
@@ -366,12 +384,14 @@
 	--retro-pressed-thin:   inset 0 0 0 1px #6b4a18;
 	--retro-well:           inset 0 0 0 1px #6b4a18;
 	--retro-tab:            inset 1px 1px 0 #6b4a18, inset -1px 0 0 #6b4a18;
+	--retro-rim:            0 0 0 1px #6b4a18;
+	--retro-line:           none;
 	--retro-frame-line:     1px solid #6b4a18;
 	--retro-frame:          none;
 
 	--retro-weave:          repeating-conic-gradient(#3a2a0f 0 25%, #0f0b05 0 50%) 0 0 / 2px 2px;
 	--retro-grip:           #8a6124;
-	--retro-off:            #8a6124;
+	--retro-off:            #a5762e;
 	--retro-off-shine:      none;
 	--retro-lamp-edge:      transparent;
 	--retro-note:           #3a2a0f;
@@ -387,10 +407,17 @@
 	--retro-icon-paper:     none;
 	--retro-icon-bright:    none;
 	--retro-icon-shade:     none;
+	--retro-icon-mark:      #ffe08c;
+	--retro-icon-alarm:     none;
+	--retro-icon-cross:     #ffe08c;
+	--retro-sign-shade:     none;
 
 	--retro-tick:           var(--retro-tick-night);
 	--retro-radio:          var(--retro-radio-night);
 	--retro-radio-dot:      3px;
+	--retro-chip-pad:       4px;
+	--retro-fact-pad:       5px;
+	--retro-fact-tight:     -0.6px;
 }
 
 /* ==== Shared parts ======================================================= */
@@ -448,7 +475,7 @@
 	box-shadow: var(--retro-raised);
 }
 
-:root[data-look="retro"] :is([data-part~="chat-list"], [data-part~="chat-empty"], [data-part~="chat-opening"], [data-part~="rail-list"], [data-part~="activity-list"], [data-part~="approval-code"]) {
+:root[data-look="retro"] :is([data-part~="chat-list"], [data-part~="chat-empty"], [data-part~="chat-opening"], [data-part~="rail-list"], [data-part~="activity-list"], [data-part~="files-list"], [data-part~="work-writes"], [data-part~="stack-sources"], [data-part~="usage-groups"], [data-part~="hooks-list"], [data-part~="workers-rows"], [data-part~="plan-jobs"], [data-part~="plan-pane"] [data-part~="task-list"], [data-part~="palette-list"], [data-part~="doctor-rows"], [data-part~="decisions-rows"], [data-part~="restore-files"], [data-part~="restore-diff"], [data-part~="trust-rules"], [data-part~="plan-review-plan"], [data-part~="approval-code"], [data-part~="steering-code"], [data-part~="memory-card-code"]) {
 	background: var(--color-ground);
 	border: var(--retro-frame-line);
 	border-image: var(--retro-frame);
@@ -477,6 +504,12 @@
 	font-weight: var(--weight-semibold);
 	outline: 1px solid var(--color-ink);
 	outline-offset: 0;
+}
+
+:root[data-look="retro"] [data-part~="button-primary"]:focus-visible {
+	outline: var(--focus-ring);
+	outline-offset: -5px;
+	box-shadow: var(--retro-raised), 0 0 0 1px var(--color-ink);
 }
 
 :root[data-look="retro"] [data-part~="button-primary"]:hover:not(:disabled) {
@@ -581,6 +614,62 @@
 	gap: 4px;
 }
 
+/* ---- What opens and closes: the plus and the minus of a tree ---- */
+
+:root[data-look="retro"] :is([data-part~="chat-fold-chevron"], [data-part~="files-chevron-icon"], [data-part~="work-chevron-icon"], [data-part~="activity-entry-chevron"], [data-part~="activity-turn-fold-icon"]) {
+	position: relative;
+	flex: none;
+	width: 11px;
+	height: 11px;
+	transform: none;
+	background: var(--color-ground);
+	border: 1px solid var(--retro-edge);
+}
+
+:root[data-look="retro"] :is([data-part~="chat-fold-chevron"], [data-part~="files-chevron-icon"], [data-part~="work-chevron-icon"], [data-part~="activity-entry-chevron"], [data-part~="activity-turn-fold-icon"]) > * {
+	display: none;
+}
+
+:root[data-look="retro"] :is([data-part~="chat-fold-chevron"], [data-part~="files-chevron-icon"], [data-part~="work-chevron-icon"], [data-part~="activity-entry-chevron"], [data-part~="activity-turn-fold-icon"])::before,
+:root[data-look="retro"] :is([data-part~="chat-fold-chevron"], [data-part~="files-chevron-icon"], [data-part~="work-chevron-icon"], [data-part~="activity-entry-chevron"], [data-part~="activity-turn-fold-icon"]):not([data-state~="open"])::after {
+	content: '';
+	position: absolute;
+	inset: 4px 2px;
+	background: var(--color-ink);
+}
+
+:root[data-look="retro"] :is([data-part~="chat-fold-chevron"], [data-part~="files-chevron-icon"], [data-part~="work-chevron-icon"], [data-part~="activity-entry-chevron"], [data-part~="activity-turn-fold-icon"]):not([data-state~="open"])::after {
+	inset: 2px 4px;
+}
+
+:root[data-look="retro"] :is([data-part~="failure-card"], [data-part~="trust-card"], [data-part~="workers"], [data-part~="device-trust"], [data-part~="approval-rest"]) [data-part~="fold-summary"] {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: fit-content;
+	color: var(--color-ink-secondary);
+	list-style: none;
+}
+
+:root[data-look="retro"] :is([data-part~="failure-card"], [data-part~="trust-card"], [data-part~="workers"], [data-part~="device-trust"], [data-part~="approval-rest"]) [data-part~="fold-summary"]::before {
+	content: '';
+	flex: none;
+	width: 9px;
+	height: 9px;
+	border: 1px solid var(--retro-edge);
+	background:
+		linear-gradient(var(--color-ink), var(--color-ink)) center / 5px 1px no-repeat,
+		linear-gradient(var(--color-ink), var(--color-ink)) center / 1px 5px no-repeat,
+		var(--color-ground);
+}
+
+:root[data-look="retro"] :is([data-part~="failure-card"], [data-part~="trust-card"], [data-part~="workers"], [data-part~="device-trust"], [data-part~="approval-rest"]) [open] > [data-part~="fold-summary"]::before,
+:root[data-look="retro"] [data-part~="approval-rest"][open] > [data-part~="fold-summary"]::before {
+	background:
+		linear-gradient(var(--color-ink), var(--color-ink)) center / 5px 1px no-repeat,
+		var(--color-ground);
+}
+
 /* ---- Things to fill in ---- */
 
 :root[data-look="retro"] [data-part~="field"] {
@@ -594,6 +683,10 @@
 	border-color: transparent;
 	outline: 1px solid var(--color-field-focus);
 	outline-offset: 0;
+}
+
+:root[data-look="retro"] [data-part~="field-bare"]:disabled {
+	opacity: 1;
 }
 
 :root[data-look="retro"] ::placeholder {
@@ -644,6 +737,146 @@
 	color: inherit;
 }
 
+/* On the colour of a chosen row the mark of the keyboard takes the row's ink. */
+:root[data-look="retro"] :is([data-part~="menu-item"], [data-part~="option"][data-state~="active"], [data-part~="rail-mini"][data-state~="active"]):focus-visible,
+:root[data-look="retro"] :is([data-part~="rail-row"], [data-part~="slash-row"])[data-state~="active"] :focus-visible {
+	outline-color: var(--retro-title-ink);
+}
+
+/* The slash commands: the chosen one is marked as in any other menu. */
+:root[data-look="retro"] [data-part~="slash-palette"] {
+	gap: 0;
+}
+
+:root[data-look="retro"] [data-part~="slash-row"][data-state~="active"] {
+	background: var(--retro-title);
+}
+
+:root[data-look="retro"] [data-part~="slash-row"][data-state~="active"] > [data-part~="slash-pick"],
+:root[data-look="retro"] [data-part~="slash-row"][data-state~="active"] > [data-part~="slash-pick"] * {
+	color: var(--retro-title-ink);
+}
+
+:root[data-look="retro"] [data-part~="slash-pick"] {
+	gap: 0;
+	padding: 5px 9px;
+}
+
+:root[data-look="retro"] [data-part~="slash-pick"] > * {
+	max-width: 100%;
+}
+
+:root[data-look="retro"] [data-part~="slash-send"] {
+	height: 24px;
+	margin-right: 5px;
+}
+
+/* A word beside a choice is a word, not a box. */
+:root[data-look="retro"] [data-part~="menu"] [data-part~="badge"] {
+	padding: 0;
+	border: 0;
+	background: none;
+	font-weight: 400;
+}
+
+:root[data-look="retro"] [data-part~="menu-item"] [data-part~="model-label"] {
+	color: inherit;
+}
+
+:root[data-look="retro"] [data-part~="menu"] [data-part~="model-row-only"] {
+	height: 20px;
+	margin: 1px 6px 4px;
+	padding: 0 8px;
+}
+
+:root[data-look="retro"] [data-part~="workspace-menu"] [data-part~="menu-item"] {
+	align-items: center;
+}
+
+:root[data-look="retro"] [data-part~="workspace-menu"] [data-part~="workspace-switch"] {
+	align-items: flex-start;
+}
+
+:root[data-look="retro"] [data-part~="workspace-open"] {
+	display: flex;
+	gap: 8px;
+}
+
+/* ---- Two lists in a dialog: how the computer is, what was decided ---- */
+
+:root[data-look="retro"] :is([data-part~="doctor"], [data-part~="decisions"]) {
+	gap: 10px;
+	padding: 3px 3px 12px;
+}
+
+:root[data-look="retro"] :is([data-part~="doctor"], [data-part~="decisions"]) > [data-part~="dialog-head"] ~ * {
+	margin-inline: 10px;
+}
+
+:root[data-look="retro"] [data-part~="doctor-rows"] {
+	gap: 0;
+}
+
+:root[data-look="retro"] [data-part~="doctor-row"] {
+	align-items: flex-start;
+	padding: 5px 8px 6px;
+}
+
+:root[data-look="retro"] [data-part~="doctor-rows"] > :not(:last-child) {
+	border-bottom: 1px solid var(--color-sunken);
+}
+
+:root[data-look="retro"] [data-part~="doctor-row-body"] {
+	gap: 0;
+}
+
+:root[data-look="retro"] [data-part~="doctor-actions"] [data-part~="button"] {
+	justify-content: center;
+	min-width: 84px;
+	height: 28px;
+}
+
+:root[data-look="retro"] [data-part~="decisions-foot"] {
+	padding: 0;
+	border: 0;
+}
+
+:root[data-look="retro"] [data-part~="decisions-chip"] {
+	justify-content: center;
+	min-width: 24px;
+	height: 20px;
+	padding: 0 7px;
+}
+
+:root[data-look="retro"] [data-part~="decisions-class-chip"] {
+	background: none;
+}
+
+:root[data-look="retro"] :is([data-part~="decisions-link"], [data-part~="context-popover-action"], [data-part~="trust-notice"] [data-part~="link-button"]) {
+	text-decoration: underline;
+}
+
+/* ---- Search palette ---- */
+
+:root[data-look="retro"] [data-part~="palette"] {
+	padding: 9px;
+	gap: 7px;
+}
+
+:root[data-look="retro"] [data-part~="palette-field"] {
+	padding: 7px 10px;
+}
+
+:root[data-look="retro"] [data-part~="palette-list"] {
+	gap: 0;
+	padding: 0;
+}
+
+:root[data-look="retro"] [data-part~="palette-entry"] {
+	padding: 5px 10px;
+	outline-offset: -2px;
+}
+
 /* ---- Title bars: of the window, a dialog, a request ---- */
 
 :root[data-look="retro"] :is([data-part~="header"], [data-part~="dialog-head"], [data-part~="approval-chat"]) {
@@ -683,6 +916,293 @@
 	padding: 0;
 }
 
+:root[data-look="retro"] [data-part~="dialog-head"] [data-part~="icon-button"]:focus-visible {
+	outline-offset: -4px;
+}
+
+/* ---- Message boxes: what the agent asks, and what went wrong ----
+   A title bar, a sign, the matter, the buttons. The sign is only in this look
+   (RetroSign.svelte), and it is what makes a card one of these. */
+
+:root[data-look="retro"] [data-part~="card"]:has(> [data-part~="card-sign"]) {
+	--retro-box-left: 60px;
+	--retro-box-right: 16px;
+
+	position: relative;
+	min-height: 84px;
+	padding: 3px var(--retro-box-right) 13px var(--retro-box-left);
+	background: var(--color-lifted);
+	border: 0;
+	box-shadow: var(--retro-raised);
+	animation: none;
+}
+
+:root[data-look="retro"] [data-part~="card"]:has(> [data-part~="card-sign"]):focus {
+	outline-offset: -5px;
+}
+
+:root[data-look="retro"] [data-part~="card-sign"] {
+	position: absolute;
+	left: 14px;
+	top: 40px;
+	color: var(--color-ink);
+	--retro-icon-shade: var(--retro-sign-shade);
+}
+
+:root[data-look="retro"] [data-part~="card-sign"] > * {
+	display: block;
+	width: 32px;
+	height: 32px;
+}
+
+/* The sign says it already. */
+:root[data-look="retro"] :is([data-part~="question-head-icon"], [data-part~="plan-review-head-icon"], [data-part~="approval-head-icon"]) {
+	display: none;
+}
+
+:root[data-look="retro"] :is([data-part~="question-head"], [data-part~="plan-review-head"], [data-part~="memory-card-head"], [data-part~="schedule-card-head"], [data-part~="steering-card-head"], [data-part~="trust-card-head"]),
+:root[data-look="retro"] :is([data-part~="card-sign"] + [data-part~="failure-title"], [data-part~="wait-title"], [data-part~="wakeup-title"], [data-part~="restore-title"], [data-part~="device-trust-title"]) {
+	flex-wrap: nowrap;
+	height: 26px;
+	margin: 0 calc(3px - var(--retro-box-right)) 0 calc(3px - var(--retro-box-left));
+	padding: 0 8px;
+	color: var(--retro-title-ink);
+	background: var(--retro-title);
+}
+
+:root[data-look="retro"] :is([data-part~="question-title"], [data-part~="plan-review-title"], [data-part~="memory-card-title"], [data-part~="schedule-card-title"], [data-part~="steering-card-title"], [data-part~="trust-card-title"]),
+:root[data-look="retro"] :is([data-part~="card-sign"] + [data-part~="failure-title"], [data-part~="wait-title"], [data-part~="wakeup-title"], [data-part~="restore-title"], [data-part~="device-trust-title"]) {
+	overflow: hidden;
+	font: 700 16px/24px var(--font-display);
+	color: inherit;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+:root[data-look="retro"] :is([data-part~="card-sign"] + [data-part~="failure-title"], [data-part~="wait-title"], [data-part~="wakeup-title"], [data-part~="restore-title"], [data-part~="device-trust-title"]) {
+	padding-block: 1px;
+	color: var(--retro-title-ink);
+}
+
+:root[data-look="retro"] [data-part~="card-head"] > :is([data-part~="badge"], [data-part~="hint"]) {
+	flex: none;
+	margin-left: auto;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	font-size: var(--text-xs);
+	font-weight: 400;
+}
+
+:root[data-look="retro"] [data-part~="card-head"] > [data-part~="link-button"] {
+	height: 20px;
+	padding: 0 10px;
+	color: var(--color-ink);
+	background: var(--color-lifted);
+	box-shadow: var(--retro-raised-thin);
+	text-decoration: none;
+}
+
+:root[data-look="retro"] :is([data-part~="question-bar"], [data-part~="plan-review-bar"], [data-part~="steering-bar"], [data-part~="schedule-card-bar"], [data-part~="memory-card-bar"], [data-part~="trust-bar"]) {
+	padding: 0 6px 6px;
+	border: 0;
+}
+
+/* Several at once share the window and scroll; the chat keeps a part of it. */
+:root[data-look="retro"] [data-part~="shell-body"] {
+	min-height: min(250px, 36%);
+}
+
+:root[data-look="retro"] [data-part~="shell-body"] ~ [data-part~="bar"] {
+	flex-shrink: 1;
+	min-height: 0;
+}
+
+:root[data-look="retro"] [data-part~="shell-body"] ~ [data-part~="bar"] > [data-part~="card"] {
+	flex-shrink: 0;
+}
+
+:root[data-look="retro"] [data-part~="wakeup-card"] {
+	margin: 4px 0 0;
+}
+
+:root[data-look="retro"] [data-part~="wakeup-reason"] {
+	margin-top: 10px;
+}
+
+:root[data-look="retro"] [data-part~="restore-files"] {
+	gap: 6px;
+	padding: 6px 8px;
+}
+
+:root[data-look="retro"] [data-part~="restore-tick"] {
+	align-self: center;
+	gap: 6px;
+}
+
+:root[data-look="retro"] [data-part~="restore-diff"] > * {
+	border: 0;
+}
+
+:root[data-look="retro"] [data-part~="wakeup-open"] {
+	align-self: flex-end;
+}
+
+:root[data-look="retro"] [data-part~="chat-column"] > [data-part~="trust-bar"] {
+	margin: 0;
+	padding-inline: 0;
+}
+
+:root[data-look="retro"] [data-part~="card"]:has(> [data-part~="card-sign"]) [data-part~="card-actions"] {
+	justify-content: flex-end;
+}
+
+:root[data-look="retro"] [data-part~="card"]:has(> [data-part~="card-sign"]) [data-part~="button"] {
+	justify-content: center;
+	min-width: 84px;
+	height: 28px;
+	min-height: 0;
+	padding: 0 14px;
+}
+
+/* The two dialogs whose title is only a line of text. */
+:root[data-look="retro"] :is([data-part~="restore"], [data-part~="device-trust"]) {
+	--retro-box-left: 16px;
+	--retro-box-right: 16px;
+
+	padding: 3px 16px 14px;
+}
+
+/* A question: one of a few, or a box to tick for each when several may be
+   chosen. The answers stand under each other, as a form has them. */
+
+:root[data-look="retro"] [data-part~="question-ask"] {
+	gap: 0 8px;
+	margin-bottom: 4px;
+	font-weight: 700;
+}
+
+:root[data-look="retro"] [data-part~="question-chip"] {
+	padding: 0;
+	line-height: inherit;
+	border: 0;
+	background: none;
+	color: var(--color-ink-muted);
+	font-size: var(--text-sm);
+	font-weight: 400;
+}
+
+:root[data-look="retro"] [data-part~="question-chip"]::after {
+	content: ':' / '';
+}
+
+:root[data-look="retro"] [data-part~="question-options"] {
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 0;
+}
+
+:root[data-look="retro"] [data-part~="question-option"] {
+	position: relative;
+	padding: 4px 10px 5px 24px;
+	background: none;
+	border: 0;
+	opacity: 1;
+}
+
+:root[data-look="retro"] [data-part~="question-option"]::before {
+	content: '';
+	position: absolute;
+	left: 4px;
+	top: 7px;
+	width: 12px;
+	height: 12px;
+	background: var(--retro-radio);
+}
+
+:root[data-look="retro"] [data-part~="question-option"][data-state~="active"]::before {
+	background: radial-gradient(circle, var(--color-ink) var(--retro-radio-dot), transparent 0), var(--retro-radio);
+}
+
+:root[data-look="retro"] [data-part~="question"]:has([data-part~="question-hint"]) [data-part~="question-option"]::before {
+	left: 2px;
+	top: 5px;
+	width: 15px;
+	height: 15px;
+	background: var(--color-ground) no-repeat center;
+	box-shadow: var(--retro-well);
+}
+
+:root[data-look="retro"] [data-part~="question"]:has([data-part~="question-hint"]) [data-part~="question-option"][data-state~="active"]::before {
+	background-image: var(--retro-tick);
+}
+
+:root[data-look="retro"] [data-part~="question-option"]:hover:not(:disabled) [data-part~="question-label"] {
+	text-decoration: underline;
+}
+
+:root[data-look="retro"] [data-part~="question-option"]:disabled :is([data-part~="question-label"], [data-part~="question-detail"]) {
+	color: var(--color-ink-muted);
+}
+
+:root[data-look="retro"] :is([data-part~="question-own"], [data-part~="plan-review-note"]) {
+	height: 28px;
+	padding: 0 8px;
+}
+
+:root[data-look="retro"] [data-part~="plan-review-plan"] {
+	padding: 8px 12px;
+}
+
+:root[data-look="retro"] :is([data-part~="steering-code"], [data-part~="memory-card-code"]) {
+	padding: 6px 8px;
+}
+
+:root[data-look="retro"] [data-part~="card"] [data-part~="badge"][data-state]:is([data-part~="steering-file-action"], [data-part~="memory-card-file-action"]) {
+	color: var(--color-ink);
+}
+
+:root[data-look="retro"] [data-part~="trust-rules"] {
+	gap: 0;
+}
+
+:root[data-look="retro"] [data-part~="trust-rule"] {
+	padding: 5px 8px;
+	background: none;
+	border: 0;
+}
+
+:root[data-look="retro"] [data-part~="trust-rules"] > :not(:last-child) {
+	border-bottom: 1px solid var(--color-sunken);
+}
+
+/* The short one, before it is opened: a strip on the plate. */
+:root[data-look="retro"] [data-part~="trust-notice"] {
+	padding: 4px 6px 4px 12px;
+	color: var(--color-ink);
+	background: var(--color-lifted);
+	border: 0;
+	box-shadow: var(--retro-raised-thin);
+}
+
+:root[data-look="retro"] [data-part~="trust-notice"] [data-part~="button"] {
+	height: 24px;
+	padding: 0 12px;
+}
+
+/* In the chat they are as wide as a window, not as the chat. */
+:root[data-look="retro"] :is([data-part~="failure-card"], [data-part~="wait-card"]) {
+	max-width: 560px;
+	gap: 8px;
+}
+
+/* A failure that has been dealt with leaves one quiet line. */
+:root[data-look="retro"] [data-part~="failure-card"][data-state~="past"] {
+	padding: 6px 12px;
+	box-shadow: var(--retro-pressed-thin);
+}
+
 /* ==== The main window ==================================================== */
 
 /* ---- Title bar ---- */
@@ -707,6 +1227,7 @@
 }
 
 :root[data-look="retro"] [data-part~="header-button"] {
+	flex: none;
 	justify-content: center;
 	width: 28px;
 	height: 24px;
@@ -725,6 +1246,91 @@
 
 :root[data-look="retro"] [data-part~="header-button"]:focus-visible {
 	outline-offset: -4px;
+}
+
+/* While there is no connection the bar says so, with a lamp. */
+:root[data-look="retro"] [data-part~="connection-pill"] {
+	min-width: 0;
+	margin-left: 10px;
+	padding: 0;
+	color: inherit;
+	background: none;
+	border: 0;
+	animation: none;
+}
+
+:root[data-look="retro"] [data-part~="connection-dot"] {
+	box-shadow: 0 0 0 1px currentColor;
+}
+
+:root[data-look="retro"] [data-part~="connection-pair-again"] {
+	flex: none;
+	height: 20px;
+	padding: 0 10px;
+	color: var(--color-ink);
+	background: var(--color-lifted);
+	border: 0;
+	box-shadow: var(--retro-raised-thin);
+	text-decoration: none;
+}
+
+/* ---- What a strip under the title bar says ---- */
+
+:root[data-look="retro"] :is([data-part~="banner"], [data-part~="update"], [data-part~="safe-start"]) {
+	align-items: center;
+	color: var(--color-ink);
+	background: var(--color-lifted);
+	border: 0;
+	box-shadow: var(--retro-raised-thin);
+}
+
+:root[data-look="retro"] :is([data-part~="banner"], [data-part~="update"]) {
+	padding: 6px 8px 7px 16px;
+}
+
+:root[data-look="retro"] [data-part~="banner"]:not(:last-child) {
+	margin-bottom: 1px;
+}
+
+:root[data-look="retro"] [data-part~="banner-dot"] {
+	align-self: flex-start;
+	margin-top: 5px;
+}
+
+:root[data-look="retro"] :is([data-part~="banner-text"], [data-part~="update-text"]) {
+	gap: 0;
+}
+
+:root[data-look="retro"] :is([data-part~="banner-action"], [data-part~="update-actions"] [data-part~="button"]) {
+	height: 24px;
+	padding: 0 12px;
+}
+
+:root[data-look="retro"] :is([data-part~="banner-close"], [data-part~="toast-close"], [data-part~="safe-start-dismiss"]) {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	width: 22px;
+	height: 20px;
+	padding: 0;
+	color: var(--color-ink);
+	background: var(--color-lifted);
+	box-shadow: var(--retro-raised-thin);
+}
+
+/* ---- What comes up at the lower right, above the status bar ---- */
+
+:root[data-look="retro"] [data-part~="toast"] {
+	padding: 10px 8px 11px 12px;
+	background: var(--color-lifted);
+	border: 0;
+	box-shadow: var(--retro-raised), var(--shadow-lg);
+	animation: none;
+}
+
+:root[data-look="retro"] [data-part~="toast-title"] {
+	font-weight: 700;
 }
 
 /* ---- Status bar: the session's facts ----
@@ -749,6 +1355,16 @@
 :root[data-look="retro"] [data-part~="facts"] > [data-part~="workspace-picker"] {
 	display: flex;
 	align-items: center;
+}
+
+/* A long name ends in dots; the arrow behind it stays. */
+:root[data-look="retro"] [data-part~="workspace-button"] > :not([data-part]) {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+:root[data-look="retro"] [data-part~="workspace-chevron"] {
+	flex: none;
 }
 
 /* The status field has the whole bar to itself. */
@@ -823,6 +1439,10 @@
 		box-shadow: var(--retro-pressed-thin);
 	}
 
+	:root[data-look="retro"] [data-part~="toasts"]:not([data-state~="raised"]) {
+		bottom: calc(var(--clear, 0px) + 122px);
+	}
+
 	/* What opens from it opens upwards. */
 	:root[data-look="retro"] :is([data-part~="workspace-menu"], [data-part~="context-popover"], [data-part~="cost-popover"]) {
 		top: auto !important;
@@ -841,6 +1461,54 @@
 
 :root[data-look="retro"] [data-part~="rail"][data-state~="collapsed"] {
 	padding: 6px 0 0;
+}
+
+:root[data-look="retro"] [data-part~="rail"][data-state~="collapsed"] [data-part~="rail-fns"] {
+	border: 0;
+	padding-bottom: 0;
+}
+
+/* The lamps alone, in the same well as the list they are short for. */
+:root[data-look="retro"] [data-part~="rail-mini-list"] {
+	flex: 1;
+	width: 34px;
+	margin: 0 0 6px 6px;
+	padding: 2px 0;
+	background: var(--color-ground);
+	border: var(--retro-frame-line);
+	border-image: var(--retro-frame);
+}
+
+:root[data-look="retro"] [data-part~="rail-mini"] {
+	width: 100%;
+	height: 26px;
+	border: 0;
+}
+
+:root[data-look="retro"] [data-part~="rail-mini"]:hover {
+	background: var(--row-hover-bg);
+}
+
+:root[data-look="retro"] [data-part~="rail-mini"][data-state~="active"] {
+	color: var(--retro-title-ink);
+	background: var(--retro-title);
+}
+
+:root[data-look="retro"] [data-part~="rail-mini"][data-state~="active"] [data-part~="rail-dot"][data-state~="finished"] {
+	background: var(--retro-title-ink);
+}
+
+:root[data-look="retro"] [data-part~="rail-mini"]:focus-visible {
+	outline-offset: -3px;
+}
+
+:root[data-look="retro"] [data-part~="rail-mini-attention"] {
+	height: 20px;
+	padding: 0 6px;
+	border: 0;
+	color: var(--color-ink);
+	background: var(--retro-note);
+	box-shadow: inset 0 0 0 1px var(--color-ink);
 }
 
 :root[data-look="retro"] [data-part~="rail-head"] {
@@ -947,7 +1615,7 @@
 }
 
 /* A quiet chat has no lamp, only its place. */
-:root[data-look="retro"] [data-part~="rail-row-dot"][data-state~="finished"] {
+:root[data-look="retro"] :is([data-part~="rail-row-dot"], [data-part~="rail-dot"])[data-state~="finished"] {
 	width: 4px;
 	height: 4px;
 	margin: 0 2px;
@@ -967,7 +1635,42 @@
 	background: var(--color-sunken);
 }
 
-:root[data-look="retro"] [data-part~="rail-show-all"] {
+:root[data-look="retro"] [data-part~="rail-computer"] {
+	border: 0;
+}
+
+/* Each computer is a heading of the column. */
+:root[data-look="retro"] [data-part~="rail-computer-head"] {
+	height: 24px;
+	margin: 0;
+	padding: 0 3px 0 6px;
+	background: var(--color-lifted);
+	box-shadow: var(--retro-raised-thin);
+}
+
+:root[data-look="retro"] [data-part~="rail-computer-name"] {
+	font-weight: 700;
+	color: var(--color-ink);
+}
+
+:root[data-look="retro"] [data-part~="rail-computer-icon-button"] {
+	height: 18px;
+	padding: 0 5px;
+	color: var(--color-ink);
+	background: var(--color-lifted);
+	border: 0;
+	box-shadow: var(--retro-raised-thin);
+}
+
+:root[data-look="retro"] [data-part~="rail-computer-note"] {
+	padding: 4px 6px 0;
+}
+
+:root[data-look="retro"] [data-part~="rail-computer-group-label"] {
+	padding: 8px 6px 2px;
+}
+
+:root[data-look="retro"] :is([data-part~="rail-show-all"], [data-part~="rail-computer-show-all"]) {
 	margin: 6px 6px 0;
 	padding: 2px 0;
 	color: var(--color-link);
@@ -1013,21 +1716,95 @@
 	padding: 6px 14px;
 }
 
+:root[data-look="retro"] [data-part~="chat-status"] > * {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+:root[data-look="retro"] [data-part~="chat-status"] > [data-part~="button"] {
+	flex: none;
+}
+
 :root[data-look="retro"] [data-part~="chat-status"] {
 	height: 22px;
 	padding: 0 4px;
 }
 
-:root[data-look="retro"] [data-part~="chat-jump"] {
-	padding: 5px 14px;
-	font-weight: 400;
+/* The way back to the end stands beside the sheet's words, on the line below
+   it, so it never lies over what is being read. */
+:root[data-look="retro"] [data-part~="chat-list"] {
+	overflow: visible;
 }
 
-:root[data-look="retro"] [data-part~="tasks"] {
+:root[data-look="retro"] [data-part~="chat-jump"] {
+	left: auto;
+	right: -2px;
+	bottom: -23px;
+	height: 20px;
+	padding: 0 10px;
+	font-weight: 400;
+	transform: none;
+	animation: none;
+}
+
+:root[data-look="retro"] [data-part~="chat-list"]:has(> [data-part~="chat-jump"]) ~ [data-part~="chat-status"] {
+	padding-right: 150px;
+}
+
+/* What goes next stands on the plate, as wide as the box below it. */
+:root[data-look="retro"] :is([data-part~="tasks"], [data-part~="goal"]) {
 	margin: 0 0 6px;
-	border: 0;
+	color: var(--color-ink);
 	background: var(--color-lifted);
+	border: 0;
 	box-shadow: var(--retro-raised-thin);
+}
+
+:root[data-look="retro"] [data-part~="goal"] {
+	padding: 5px 12px 6px;
+}
+
+:root[data-look="retro"] [data-part~="goal-tag"] {
+	padding: 0;
+	border: 0;
+	background: none;
+	color: inherit;
+}
+
+:root[data-look="retro"] :is([data-part~="queue"], [data-part~="held"]) {
+	gap: 2px;
+	padding: 0 0 6px;
+}
+
+:root[data-look="retro"] [data-part~="held-label"] {
+	padding: 0 4px 2px;
+}
+
+:root[data-look="retro"] :is([data-part~="queue-row"], [data-part~="held-row"]) {
+	gap: 2px;
+	padding: 3px;
+	background: var(--color-lifted);
+	border: 0;
+	box-shadow: var(--retro-raised-thin);
+}
+
+:root[data-look="retro"] [data-part~="held-body"],
+:root[data-look="retro"] [data-part~="queue-text"] {
+	padding: 3px 8px;
+	color: var(--color-ink);
+}
+
+:root[data-look="retro"] [data-part~="held-text"] {
+	color: var(--color-ink);
+}
+
+:root[data-look="retro"] :is([data-part~="queue-act"], [data-part~="held-act"]) {
+	width: 28px;
+	height: 24px;
+	color: var(--color-ink);
+	background: var(--color-lifted);
+	opacity: 1;
 }
 
 /* Done is said by the tick and the word; the line through it only made it
@@ -1043,37 +1820,18 @@
 
 /* A step opens like a branch of a tree. */
 :root[data-look="retro"] [data-part~="chat-fold"] {
-	margin-bottom: 4px;
+	margin-bottom: 1px;
 }
 
+/* The box stands at the first line when the words take more than one. */
 :root[data-look="retro"] [data-part~="chat-fold-summary"] {
+	align-items: flex-start;
+	line-height: 19px;
 	text-align: left;
 }
 
 :root[data-look="retro"] [data-part~="chat-fold-chevron"] {
-	position: relative;
-	flex: none;
-	width: 11px;
-	height: 11px;
-	transform: none;
-	background: var(--color-ground);
-	border: 1px solid var(--retro-edge);
-}
-
-:root[data-look="retro"] [data-part~="chat-fold-chevron"] > * {
-	display: none;
-}
-
-:root[data-look="retro"] [data-part~="chat-fold-chevron"]::before,
-:root[data-look="retro"] [data-part~="chat-fold-chevron"]:not([data-state~="open"])::after {
-	content: '';
-	position: absolute;
-	inset: 4px 2px;
-	background: var(--color-ink);
-}
-
-:root[data-look="retro"] [data-part~="chat-fold-chevron"]:not([data-state~="open"])::after {
-	inset: 2px 4px;
+	margin-top: 4px;
 }
 
 :root[data-look="retro"] [data-part~="chat-fold-body"] {
@@ -1081,6 +1839,105 @@
 	padding-left: 15px;
 	border-left: 1px dotted var(--retro-edge);
 	color: var(--color-ink-secondary);
+}
+
+:root[data-look="retro"] [data-part~="chat-tool"] > [data-part~="chat-fold-body"] {
+	font-family: var(--font-mono);
+	font-size: 12px;
+	line-height: 17px;
+}
+
+/* A step that runs is printed darker; nothing runs across its words. */
+:root[data-look="retro"] :is([data-part~="chat-fold-label"], [data-part~="chat-status-working"]) {
+	background: none;
+	color: var(--color-ink-secondary);
+	animation: none;
+}
+
+:root[data-look="retro"] :is([data-part~="chat-fold"][data-state~="live"] [data-part~="chat-fold-label"], [data-part~="chat-status-working"]) {
+	color: var(--color-ink);
+}
+
+/* The place kept for a message's own buttons is as high as the buttons. */
+@media (hover: hover) {
+	:root[data-look="retro"] :is([data-part~="message-own-bar"], [data-part~="message-actions"]) {
+		height: 22px;
+		min-height: 0;
+		margin-top: 2px;
+	}
+}
+
+/* ---- What a turn ends with ---- */
+
+:root[data-look="retro"] [data-part~="turn-ending"][data-state~="needs_you"] {
+	border: 0;
+	background: var(--color-lifted);
+	box-shadow: var(--retro-raised-thin);
+}
+
+/* ---- Files in the chat: an icon on a sheet, its name, its buttons ---- */
+
+:root[data-look="retro"] [data-part~="file-card"] {
+	padding: 8px 10px 8px 8px;
+	background: var(--color-lifted);
+	border: 0;
+	box-shadow: var(--retro-raised-thin);
+}
+
+:root[data-look="retro"] [data-part~="file-card-kind"] {
+	background: var(--color-ground);
+	box-shadow: var(--retro-well);
+}
+
+:root[data-look="retro"] [data-part~="file-card-kind"] > * {
+	width: 32px;
+	height: 32px;
+}
+
+:root[data-look="retro"] [data-part~="file-card-primary"] {
+	height: 26px;
+}
+
+:root[data-look="retro"] :is([data-part~="attachment"], [data-part~="design-chip"]) {
+	background: var(--color-lifted);
+	border: 0;
+	box-shadow: var(--retro-raised-thin);
+}
+
+:root[data-look="retro"] [data-part~="message-edit-actions"] [data-part~="button"] {
+	min-width: 72px;
+	height: 24px;
+	justify-content: center;
+}
+
+:root[data-look="retro"] [data-part~="read-aloud-note"] {
+	color: var(--color-ink);
+	background: var(--color-lifted);
+	box-shadow: var(--retro-raised-thin);
+}
+
+:root[data-look="retro"] [data-part~="read-aloud-note"] progress {
+	appearance: none;
+	height: 14px;
+	padding: 2px;
+	background: var(--color-ground);
+	border: 0;
+	box-shadow: var(--retro-pressed-thin);
+}
+
+:root[data-look="retro"] [data-part~="read-aloud-note"] progress::-webkit-progress-bar {
+	background: none;
+}
+
+:root[data-look="retro"] [data-part~="read-aloud-note"] progress::-webkit-progress-value {
+	background: var(--color-meter);
+	mask: repeating-linear-gradient(90deg, #000 0 8px, transparent 8px 10px);
+}
+
+/* The page of a new chat is set from the left, so this is too. */
+:root[data-look="retro"] [data-part~="worktree-notice"] {
+	align-items: flex-start;
+	text-align: left;
 }
 
 /* ---- Message box ---- */
@@ -1167,6 +2024,11 @@
 	transform: none;
 }
 
+/* While the microphone is open its sign is in the colour of an alarm. */
+:root[data-look="retro"] [data-part~="dictation-button"][data-state~="holding"] {
+	color: var(--color-err);
+}
+
 :root[data-look="retro"] :is([data-part~="composer-attach"], [data-part~="dictation-button"], [data-part~="composer-send"]) {
 	width: 34px;
 	height: 26px;
@@ -1186,6 +2048,7 @@
 }
 
 :root[data-look="retro"] [data-part~="approval-bar"] {
+	max-height: 46%;
 	padding: 0 6px 6px;
 }
 
@@ -1221,16 +2084,11 @@
 	padding: 1px 8px;
 }
 
-:root[data-look="retro"] [data-part~="approval-head-icon"] {
+:root[data-look="retro"] [data-part~="approval-head"] > [data-part~="card-sign"] {
+	position: static;
 	grid-area: 2 / 1 / 5 / 2;
 	justify-self: center;
 	margin-top: 12px;
-	color: var(--color-ink);
-}
-
-:root[data-look="retro"] [data-part~="approval-head-icon"] > * {
-	width: 32px;
-	height: 32px;
 }
 
 :root[data-look="retro"] [data-part~="approval-title"] {
@@ -1292,7 +2150,7 @@
 
 :root[data-look="retro"] [data-part~="side-tabs"] [data-part~="tab"] {
 	height: 22px;
-	padding: 0 8px;
+	padding: 0 calc(var(--retro-chip-pad) + 2px);
 	border: 0;
 	font-size: var(--text-xs);
 	color: var(--color-ink);
@@ -1306,7 +2164,7 @@
 	z-index: 1;
 	height: 26px;
 	margin: 0 -2px -2px;
-	padding: 0 10px 3px;
+	padding: 0 calc(var(--retro-chip-pad) + 4px) 3px;
 	font-weight: 400;
 }
 
@@ -1325,14 +2183,98 @@
 	box-shadow: var(--retro-raised);
 }
 
+:root[data-look="retro"] [data-part~="side"] > :is([data-part~="activity-pane"], [data-part~="files"], [data-part~="work"], [data-part~="stack"], [data-part~="usage"], [data-part~="hooks-panel"], [data-part~="plan-pane"], [data-part~="preview"], [data-part~="browser"], [data-part~="screen"]) {
+	gap: 6px;
+	padding: 8px;
+}
+
+/* What is in a card lies in a well of its own, and the well scrolls. */
+:root[data-look="retro"] [data-part~="side"] > :is([data-part~="files"], [data-part~="work"], [data-part~="usage"], [data-part~="hooks-panel"]) {
+	overflow: hidden;
+}
+
+:root[data-look="retro"] :is([data-part~="files-list"], [data-part~="work-writes"], [data-part~="usage-groups"], [data-part~="hooks-list"]) {
+	flex: 1;
+	min-height: 0;
+	padding: 0;
+	overflow-y: auto;
+}
+
+:root[data-look="retro"] [data-part~="side"] > * > [data-part~="empty"]:not([data-state~="compact"]) {
+	flex: 1;
+	justify-content: center;
+	background: var(--color-ground);
+	box-shadow: var(--retro-well);
+}
+
+:root[data-look="retro"] :is([data-part~="files-item"], [data-part~="work-write"], [data-part~="stack-source"], [data-part~="hooks-item"], [data-part~="usage-group"], [data-part~="workers-row"]) {
+	padding: 6px 8px;
+	background: none;
+	border: 0;
+	border-bottom: 1px solid var(--color-sunken);
+}
+
+/* The box that opens a row is in front of its name, as in a tree. */
+:root[data-look="retro"] :is([data-part~="files-chevron"], [data-part~="work-chevron"]) {
+	order: -1;
+	width: 20px;
+	height: 20px;
+	margin-left: -4px;
+}
+
+:root[data-look="retro"] :is([data-part~="files-row"], [data-part~="work-row"]) {
+	gap: 4px;
+}
+
+:root[data-look="retro"] :is([data-part~="files-name"], [data-part~="work-name"], [data-part~="stack-name"], [data-part~="hooks-event"]) {
+	font-weight: 400;
+}
+
+:root[data-look="retro"] :is([data-part~="files-counts"], [data-part~="work-counts"]) {
+	margin-left: auto;
+}
+
+:root[data-look="retro"] :is([data-part~="files-meta"], [data-part~="work-meta"]) {
+	margin: 0;
+	padding-left: 20px;
+}
+
+:root[data-look="retro"] [data-part~="files-write"] {
+	border: 0;
+	background: none;
+}
+
+/* The line below the wells: how much it is all together. */
+:root[data-look="retro"] [data-part~="files-bottom"] {
+	position: static;
+	margin: 0;
+}
+
+:root[data-look="retro"] :is([data-part~="files-totals"], [data-part~="stack-totals"]) {
+	align-items: center;
+	height: 22px;
+	padding: 0 8px;
+	font-size: var(--text-xs);
+	color: var(--color-ink);
+	background: var(--color-lifted);
+	border: 0;
+	box-shadow: var(--retro-pressed-thin);
+}
+
+:root[data-look="retro"] [data-part~="review-bar"] {
+	padding: 0 0 6px;
+}
+
+/* ---- Activity ---- */
+
 :root[data-look="retro"] [data-part~="activity-pane"] {
-	padding: 6px;
+	overflow: hidden;
 }
 
 :root[data-look="retro"] [data-part~="activity-filters"] {
-	align-items: flex-start;
+	align-items: center;
 	gap: 0;
-	padding: 0 0 6px;
+	padding: 0;
 	border: 0;
 	background: none;
 }
@@ -1345,11 +2287,45 @@
 }
 
 :root[data-look="retro"] [data-part~="activity-chip"] {
-	padding: 3px 4px;
+	display: inline-flex;
+	align-items: center;
+	height: 22px;
+	padding: 0 var(--retro-chip-pad);
+	gap: 3px;
+	letter-spacing: var(--retro-fact-tight);
+}
+
+:root[data-look="retro"] [data-part~="activity-chip-count"] {
+	margin: 0;
+	padding: 0;
+	font-family: inherit;
 }
 
 :root[data-look="retro"] [data-part~="activity-fold-all"] {
-	padding-block: 3px;
+	letter-spacing: var(--retro-fact-tight);
+	padding: 3px 0 3px 4px;
+	color: var(--color-ink);
+	text-decoration: underline;
+	white-space: nowrap;
+}
+
+:root[data-look="retro"] [data-part~="activity-turn-metrics"] {
+	flex-shrink: 1;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+/* Less than a word of the message is not shown: it goes to the line below. */
+:root[data-look="retro"] [data-part~="activity-turn-jump"] {
+	flex-wrap: wrap;
+	min-width: 48px;
+	height: 18px;
+	overflow: hidden;
+	line-height: 18px;
+}
+
+:root[data-look="retro"] [data-part~="activity-turn-prompt"] {
+	flex-basis: 40px;
 }
 
 :root[data-look="retro"] [data-part~="activity-turn"] {
@@ -1360,6 +2336,174 @@
 
 :root[data-look="retro"] [data-part~="activity-entry"] {
 	border-bottom-color: var(--color-sunken);
+}
+
+:root[data-look="retro"] [data-part~="activity-entry-open"] > [data-part~="activity-entry-chevron"] {
+	order: -1;
+	margin: 0;
+}
+
+/* ---- Work, Stack, Hooks: small labels are words, not boxes ---- */
+
+:root[data-look="retro"] :is([data-part~="stack-chip"], [data-part~="hooks-chip"]) {
+	gap: 0;
+	padding: 0;
+	border: 0;
+	background: none;
+	font-size: var(--text-xs);
+}
+
+:root[data-look="retro"] :is([data-part~="stack-chip"], [data-part~="hooks-chip"])::before {
+	content: '[' / '';
+}
+
+:root[data-look="retro"] :is([data-part~="stack-chip"], [data-part~="hooks-chip"])::after {
+	content: ']' / '';
+}
+
+:root[data-look="retro"] [data-part~="stack-sources"] {
+	flex: none;
+	padding: 0;
+}
+
+:root[data-look="retro"] [data-part~="stack-memory"] {
+	border: 0;
+}
+
+:root[data-look="retro"] [data-part~="stack-memory-head"] {
+	padding: 2px 2px 4px;
+	color: var(--color-ink);
+	font-weight: 400;
+}
+
+:root[data-look="retro"] [data-part~="stack-memory-empty"] {
+	padding: 0 2px 4px;
+}
+
+:root[data-look="retro"] [data-part~="stack-totals"] {
+	flex: none;
+	bottom: -6px;
+	height: 34px;
+	margin: auto -6px -6px;
+	border: 6px solid var(--color-lifted);
+}
+
+/* ---- Usage: one of three spans of time ---- */
+
+:root[data-look="retro"] [data-part~="usage-buckets"] {
+	gap: 2px;
+}
+
+:root[data-look="retro"] [data-part~="usage-bucket"] {
+	height: 24px;
+	padding: 0 12px;
+	color: var(--color-ink);
+	background: var(--color-lifted);
+	border: 0;
+	box-shadow: var(--retro-raised);
+	font-weight: 400;
+}
+
+:root[data-look="retro"] [data-part~="usage-bucket"][data-state~="active"] {
+	background: var(--retro-weave);
+	box-shadow: var(--retro-pressed);
+}
+
+:root[data-look="retro"] [data-part~="usage-action"] {
+	width: 28px;
+	height: 24px;
+	padding: 0;
+	justify-content: center;
+}
+
+:root[data-look="retro"] [data-part~="usage-totals"] {
+	padding: 2px 10px 0 2px;
+	border: 0;
+}
+
+:root[data-look="retro"] [data-part~="usage-groups"] {
+	gap: 0;
+}
+
+:root[data-look="retro"] [data-part~="usage-group-key"] {
+	font-weight: 700;
+}
+
+:root[data-look="retro"] [data-part~="usage-exports"] {
+	margin: 0;
+	padding: 0;
+	border: 0;
+	flex-direction: row;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+
+:root[data-look="retro"] [data-part~="usage-export"] {
+	height: 24px;
+	padding: 0 12px;
+	font-family: inherit;
+}
+
+/* ---- Plan ---- */
+
+:root[data-look="retro"] :is([data-part~="plan-jobs"], [data-part~="plan-pane"] [data-part~="task-list"]) {
+	padding: 4px 8px;
+}
+
+:root[data-look="retro"] [data-part~="plan-jobs"] {
+	margin-bottom: 8px;
+}
+
+:root[data-look="retro"] [data-part~="plan-pane"] [data-part~="task"][data-state~="done"] :is([data-part~="task-content"], [data-part~="task-mark"]) {
+	color: var(--color-ink-secondary);
+}
+
+/* ---- Browser: its page is put exactly on the box, so the well is drawn
+   around it ---- */
+
+:root[data-look="retro"] [data-part~="browser-toolbar"] {
+	padding: 0;
+}
+
+:root[data-look="retro"] [data-part~="browser-nav"] {
+	width: 26px;
+	height: 26px;
+	padding: 0;
+	color: var(--color-ink);
+}
+
+:root[data-look="retro"] [data-part~="browser-nav"]:hover:not(:disabled) {
+	background: none;
+	box-shadow: var(--retro-raised-thin);
+}
+
+:root[data-look="retro"] [data-part~="browser-nav"]:active:not(:disabled) {
+	box-shadow: var(--retro-pressed-thin);
+}
+
+:root[data-look="retro"] :is([data-part~="browser-address"], [data-part~="browser-stop"]) {
+	height: 26px;
+}
+
+:root[data-look="retro"] [data-part~="browser"] > :is([data-part~="browser-title"], [data-part~="browser-notice"], [data-part~="browser-stopped"], [data-part~="browser-downloads"]) {
+	padding: 0 2px;
+}
+
+:root[data-look="retro"] [data-part~="browser-page"] {
+	margin: 1px;
+	border: 0;
+	box-shadow: var(--retro-rim);
+}
+
+:root[data-look="retro"] :is([data-part~="preview-head"], [data-part~="screen-toolbar"]) {
+	padding: 0;
+	border: 0;
+}
+
+:root[data-look="retro"] :is([data-part~="preview-body"], [data-part~="screen-stage"]) {
+	margin: 1px;
+	box-shadow: var(--retro-rim);
 }
 
 /* ==== On a phone ========================================================= */
@@ -1417,7 +2561,62 @@
 		height: 32px;
 	}
 
-	/* ---- The facts, in two lines: what can be pressed and read, the state ---- */
+	/* How things stand is said in the title bar, under the name: the state of
+	   the chat, or that there is no connection. */
+
+	:root[data-look="retro"] [data-part~="header-title"] {
+		align-self: flex-start;
+		height: 18px;
+		line-height: 18px;
+	}
+
+	:root[data-look="retro"] [data-part~="header"]:has([data-part~="facts-status"], [data-part~="connection-pill"]) {
+		position: relative;
+	}
+
+	:root[data-look="retro"] [data-part~="header"]:not(:has([data-part~="facts-status"], [data-part~="connection-pill"])) > [data-part~="header-title"] {
+		align-self: center;
+	}
+
+	:root[data-look="retro"] [data-part~="header"] > [data-part~="connection"]:has(> [data-part~="connection-pill"]),
+	:root[data-look="retro"] [data-part~="facts"] > [data-part~="facts-status"] {
+		position: absolute;
+		left: 10px;
+		right: 208px;
+		top: 21px;
+		height: 16px;
+		padding: 0 0 0 1px;
+		gap: 6px;
+		color: var(--retro-title-ink);
+		box-shadow: none;
+	}
+
+	:root[data-look="retro"] [data-part~="connection-pill"] {
+		margin: 0;
+		gap: 6px;
+	}
+
+	:root[data-look="retro"] [data-part~="connection-label"],
+	:root[data-look="retro"] [data-part~="facts-status"] > :not([data-part~="facts-dot"]) {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	:root[data-look="retro"] [data-part~="facts-status"] > :not([data-part]) {
+		flex: none;
+	}
+
+	:root[data-look="retro"] [data-part~="facts-status"] > [data-part~="facts-status-step"] {
+		color: inherit;
+	}
+
+	:root[data-look="retro"] [data-part~="facts-status"] > [data-part~="facts-dot"] {
+		box-shadow: 0 0 0 1px currentColor;
+	}
+
+	/* ---- The facts, in one line; what is there only now and then goes
+	   into a second ---- */
 
 	:root[data-look="retro"] [data-part~="header"] > [data-part~="facts"] {
 		flex-basis: calc(100% + 14px);
@@ -1427,22 +2626,38 @@
 		background: var(--color-lifted);
 	}
 
-	:root[data-look="retro"] [data-part~="facts"] > :is([data-part~="context-gauge"], [data-part~="cost-meter"]),
+	:root[data-look="retro"] [data-part~="facts"] > :is([data-part~="context-gauge"], [data-part~="cost-meter"], [data-part~="facts-cap"], [data-part~="facts-chip"]),
 	:root[data-look="retro"] [data-part~="facts"] :is([data-part~="workspace-button"], [data-part~="screen-stop"], [data-part~="facts-approvals-off"], [data-part~="reading-stop"]) {
 		height: 28px;
-		padding: 0 6px;
+		padding: 0 var(--retro-fact-pad);
+		font-size: 12px;
+		letter-spacing: var(--retro-fact-tight);
+	}
+
+	:root[data-look="retro"] [data-part~="facts"] > :is([data-part~="reading-stop"], [data-part~="facts-approvals-off"], [data-part~="facts-cap"], [data-part~="facts-chip"]) {
+		order: 1;
+		flex: 1 0 auto;
+		justify-content: center;
 	}
 
 	:root[data-look="retro"] [data-part~="facts"] > [data-part~="workspace-picker"] {
-		flex: 1 1 0;
+		flex: 1 1 80px;
+		min-width: 0;
 	}
 
 	:root[data-look="retro"] [data-part~="facts"] [data-part~="workspace-button"] {
 		width: 100%;
+		gap: 5px;
 	}
 
 	:root[data-look="retro"] [data-part~="context-button"] [data-part~="meter"] {
-		width: 32px;
+		width: 25px;
+	}
+
+	:root[data-look="retro"] [data-part~="facts"] [data-part~="context-button"] {
+		gap: 5px;
+		letter-spacing: inherit;
+		word-spacing: -2px;
 	}
 
 	:root[data-look="retro"] [data-part~="facts"] > [data-part~="cost-meter"] {
@@ -1450,22 +2665,15 @@
 	}
 
 	:root[data-look="retro"] [data-part~="facts"] [data-part~="cost-button"] {
-		min-width: 53px;
-		padding: 0 6px;
+		min-width: 44px;
+		letter-spacing: inherit;
+		padding: 0 var(--retro-fact-pad);
 	}
 
 	/* Its place comes from the field it belongs to, which centres what is in it. */
 	:root[data-look="retro"] [data-part~="cost-popover"] {
 		align-self: flex-start;
 		margin-top: 29px;
-	}
-
-	:root[data-look="retro"] [data-part~="facts"] > [data-part~="facts-status"] {
-		flex: 1 1 60%;
-		align-self: stretch;
-		height: auto;
-		min-width: 0;
-		min-height: 22px;
 	}
 
 	/* ---- List of chats ---- */
@@ -1520,8 +2728,11 @@
 		padding-block: 8px;
 	}
 
-	:root[data-look="retro"] [data-part~="chat-jump"] {
-		padding-block: 7px;
+	/* As thin as the line it stands on; a finger finds it from further off. */
+	:root[data-look="retro"] [data-part~="chat-jump"]::after {
+		content: '';
+		position: absolute;
+		inset: -10px 0;
 	}
 
 	:root[data-look="retro"] [data-part~="composer"] {
@@ -1547,6 +2758,41 @@
 	:root[data-look="retro"] [data-part~="approval-bar"] {
 		max-height: 52%;
 		padding: 0 4px 4px;
+	}
+
+	:root[data-look="retro"] :is([data-part~="question-bar"], [data-part~="plan-review-bar"], [data-part~="steering-bar"], [data-part~="schedule-card-bar"], [data-part~="memory-card-bar"], [data-part~="trust-bar"]) {
+		padding: 0 4px 4px;
+	}
+
+	:root[data-look="retro"] [data-part~="card"]:has(> [data-part~="card-sign"]) {
+		--retro-box-left: 52px;
+		--retro-box-right: 12px;
+	}
+
+	:root[data-look="retro"] [data-part~="card-sign"] {
+		left: 11px;
+	}
+
+	/* The box's own name first, then as much of the rest as there is room for. */
+	:root[data-look="retro"] [data-part~="schedule-card-title"] {
+		flex: none;
+	}
+
+	:root[data-look="retro"] [data-part~="schedule-card-badge"] {
+		flex: 0 1 auto;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	/* What a finger has to find is there to be seen. */
+	:root[data-look="retro"] :is([data-part~="message-actions"], [data-part~="message-own-actions"]) {
+		opacity: 1;
+	}
+
+	:root[data-look="retro"] :is([data-part~="queue-act"], [data-part~="held-act"]) {
+		width: 36px;
+		height: 32px;
 	}
 
 	:root[data-look="retro"] [data-part~="approval-head"] {
@@ -1585,6 +2831,10 @@
 		padding: 4px;
 	}
 
+	:root[data-look="retro"] [data-part~="side"] > :is([data-part~="activity-pane"], [data-part~="files"], [data-part~="work"], [data-part~="stack"], [data-part~="usage"], [data-part~="hooks-panel"], [data-part~="plan-pane"], [data-part~="preview"], [data-part~="browser"], [data-part~="screen"]) {
+		padding: 6px;
+	}
+
 	:root[data-look="retro"] [data-part~="side-tabs"] [data-part~="tab"] {
 		height: 32px;
 	}
@@ -1596,7 +2846,7 @@
 	:root[data-look="retro"] [data-part~="activity-chip"] {
 		justify-content: center;
 		min-width: 38px;
-		padding-block: 5px;
+		height: 28px;
 	}
 
 	:root[data-look="retro"] [data-part~="activity-fold-all"] {
@@ -1612,11 +2862,67 @@
 		padding-block: 0;
 	}
 
-	:root[data-look="retro"] [data-part~="header-button"] {
-		flex: none;
+	/* The state stands under the name, so the name keeps that much room. */
+	:root[data-look="retro"] [data-part~="header"]:has([data-part~="facts-status"]) > [data-part~="header-title"] {
+		min-width: 112px;
+	}
+
+	:root[data-look="retro"] [data-part~="header"]:has([data-part~="connection-pill"]) > [data-part~="header-title"] {
+		min-width: 176px;
+	}
+
+	:root[data-look="retro"] [data-part~="facts"] > [data-part~="facts-status"] {
+		right: auto;
+		max-width: 114px;
+	}
+
+	:root[data-look="retro"] [data-part~="header"] > [data-part~="connection"]:has(> [data-part~="connection-pill"]) {
+		right: auto;
+		max-width: 180px;
+	}
+
+	/* What is asked needs the height: the sheet gives some of its own, and the
+	   box stands in fewer lines. */
+	:root[data-look="retro"] [data-part~="shell-body"] {
+		min-height: 28%;
 	}
 
 	:root[data-look="retro"] [data-part~="approval-bar"] {
-		max-height: 60%;
+		max-height: 72%;
+	}
+
+	:root[data-look="retro"] [data-part~="approval-card"] {
+		gap: 4px;
+	}
+
+	:root[data-look="retro"] [data-part~="approval-head"] {
+		grid-template-columns: 48px minmax(0, 1fr) auto;
+	}
+
+	:root[data-look="retro"] [data-part~="approval-head"] > [data-part~="card-sign"] {
+		margin-top: 6px;
+	}
+
+	:root[data-look="retro"] [data-part~="approval-title"] {
+		margin-top: 6px;
+	}
+
+	:root[data-look="retro"] [data-part~="approval-meta"] {
+		grid-area: 2 / 3;
+		margin: 6px 12px 0 0;
+	}
+
+	:root[data-look="retro"] [data-part~="approval-actions"] {
+		flex-direction: row;
+		align-items: center;
+		gap: 12px;
+	}
+
+	:root[data-look="retro"] [data-part~="approval-decide"] {
+		flex: 1;
+	}
+
+	:root[data-look="retro"] [data-part~="approval-remember"] {
+		align-self: center;
 	}
 }

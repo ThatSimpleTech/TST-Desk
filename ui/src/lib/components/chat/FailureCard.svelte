@@ -17,6 +17,7 @@
 	} from "../../failure-fix.svelte.js";
 	import { machineNameFor, sessionMachineUp } from "../../machines.svelte.js";
 	import { settings } from "../../settings.svelte.js";
+	import RetroSign from '../RetroSign.svelte';
 
 	let { failure, open }: { failure: FailedTurn; open: boolean } = $props();
 
@@ -74,6 +75,7 @@
 </script>
 
 <section class="failure-card" data-part="failure-card card" class:past={!open} data-state={!open ? 'past' : undefined} aria-label={spec.title}>
+	{#if open}<RetroSign name="error" />{/if}
 	<p class="title" data-part="failure-title card-title title">{spec.title}</p>
 	{#if open}
 		<p class="body" data-part="failure-body">{spec.body}</p>

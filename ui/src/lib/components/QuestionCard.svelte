@@ -11,6 +11,7 @@
 	import { answer, canAnswer, decline, type QuestionCard } from '../question-store.svelte.js';
 	import { approvalWaitCopy } from '../machines';
 	import { machineNameFor } from '../machines.svelte.js';
+	import RetroSign from './RetroSign.svelte';
 
 	interface Props {
 		card: QuestionCard;
@@ -93,6 +94,7 @@
 	onkeydown={onKeydown}
 >
 	<p class="announce" data-part="question-announce" role="status">{#if announced}{title}{/if}</p>
+	<RetroSign name="ask" />
 	<header class="head" data-part="question-head card-head">
 		<span class="head-icon" data-part="question-head-icon" aria-hidden="true"><Icon name="message-square" size={16} /></span>
 		<span class="title" data-part="question-title card-title title">{title}</span>
