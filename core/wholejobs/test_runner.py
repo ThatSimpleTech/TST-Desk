@@ -8,6 +8,7 @@ import json
 import socket
 import sqlite3
 import subprocess
+import tempfile
 from collections.abc import AsyncIterator, Callable
 from contextlib import closing
 from dataclasses import replace
@@ -356,13 +357,13 @@ async def test_answers_beside_the_others(asked: _Asked) -> None:
 # -- the box -------------------------------------------------------------------------
 
 
-def _in_box(folder: Path, script: str) -> tuple[list[str], str]:
-    """What a script says in a box of its own: its lines, and its errors."""
+def _in_box(folder: Path, script: str, *engine: str) -> tuple[list[str], str]:
+    """What a script says in a box of its own that shows *engine*: its lines, and its errors."""
     if lack := box.missing():
         pytest.skip(lack)
     byte_code = folder / "byte-code"
     byte_code.mkdir(parents=True)
-    words = box.command(folder / "job", box.shown([]), ["sh", "-c", script], byte_code)
+    words = box.command(folder / "job", box.shown(engine), ["sh", "-c", script], byte_code)
     done = subprocess.run(words, capture_output=True, text=True, check=False)
     return done.stdout.splitlines(), done.stderr
 
@@ -378,6 +379,16 @@ def test_the_box_shows_nothing_of_this_computer(tmp_path: Path) -> None:
     # Of the folders above the runner's own only the way to it is there.
     seen, _ = _in_box(tmp_path / "4", f"ls -A {box.CORE.parent}")
     assert seen == ["core"]
+
+
+def test_an_engine_in_tmp_is_seen(tmp_path: Path) -> None:
+    with tempfile.TemporaryDirectory(dir="/tmp") as folder:
+        engine = Path(folder, "bin/engine")
+        engine.parent.mkdir()
+        engine.write_text("here")
+        said, told = _in_box(tmp_path / "1", f"cat {engine}; touch {engine}", str(engine))
+    assert said == ["here"], told
+    assert "Read-only file system" in told
 
 
 def test_a_program_of_the_job_comes_first(tmp_path: Path) -> None:

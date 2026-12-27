@@ -188,13 +188,14 @@ def _script(job: Path, show: Sequence[Path], inner: Sequence[str], byte_code: Pa
         f"ln -s /tmp {at}/var/tmp",
         f": > {at}/etc/fstab",  # umount asks for it when it is not root
     ]
+    # Before the folders that are shown: the engine or this runner may lie in the real /tmp.
+    bind(job / "tmp", Path("/tmp"), write=True)
     for folder in show:
         bind(folder, folder)
     bind(job / "stand-ins", STAND_INS)
     bind(byte_code, BYTE_CODE)
     bind(job / "home", HOME, write=True)
     bind(job / "record", RECORD, write=True)
-    bind(job / "tmp", Path("/tmp"), write=True)
     clean = shlex.join(["env", "-i", *(f"{k}={v}" for k, v in environment().items())])
     drop = "setpriv --inh-caps=-all --ambient-caps=-all --bounding-set=-all"
     lines += [
