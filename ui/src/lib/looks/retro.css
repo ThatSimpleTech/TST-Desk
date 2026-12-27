@@ -2647,7 +2647,36 @@
 
 	:root[data-look="retro"] [data-part~="facts"] [data-part~="workspace-button"] {
 		width: 100%;
+		max-width: none;
 		gap: 5px;
+	}
+
+	/* The list of folders stays inside the window, with its crosses. */
+	:root[data-look="retro"] [data-part~="workspace-menu"] {
+		max-width: min(26rem, 100vw - 12px);
+	}
+
+	/* What opens from the facts may leave their line. */
+	:root[data-look="retro"] [data-part~="facts"]:has([data-part~="workspace-menu"], [data-part~="context-popover"], [data-part~="cost-popover"]) {
+		overflow: visible;
+	}
+
+	:root[data-look="retro"] [data-part~="workspace-menu"] [data-part~="workspace-switch"] {
+		min-width: 0;
+	}
+
+	/* A note that finds no room beside the name of a box stands under it. */
+	:root[data-look="retro"] :is([data-part~="question-head"], [data-part~="plan-review-head"], [data-part~="memory-card-head"], [data-part~="schedule-card-head"], [data-part~="steering-card-head"], [data-part~="trust-card-head"]) {
+		flex-wrap: wrap;
+		justify-content: space-between;
+		gap: 0 8px;
+		height: auto;
+		min-height: 26px;
+	}
+
+	:root[data-look="retro"] [data-part~="card-head"] > :is([data-part~="badge"], [data-part~="hint"]) {
+		margin-left: 0;
+		line-height: 20px;
 	}
 
 	:root[data-look="retro"] [data-part~="context-button"] [data-part~="meter"] {
@@ -2773,18 +2802,6 @@
 		left: 11px;
 	}
 
-	/* The box's own name first, then as much of the rest as there is room for. */
-	:root[data-look="retro"] [data-part~="schedule-card-title"] {
-		flex: none;
-	}
-
-	:root[data-look="retro"] [data-part~="schedule-card-badge"] {
-		flex: 0 1 auto;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-
 	/* What a finger has to find is there to be seen. */
 	:root[data-look="retro"] :is([data-part~="message-actions"], [data-part~="message-own-actions"]) {
 		opacity: 1;
@@ -2851,6 +2868,22 @@
 
 	:root[data-look="retro"] [data-part~="activity-fold-all"] {
 		padding-block: 5px;
+	}
+}
+
+/* On an upright phone the note of a proposed job never fits beside the name of
+   its box: it has the second row, and the sign stands under both. */
+@media (max-width: 639px) {
+	:root[data-look="retro"] [data-part~="schedule-card-title"] {
+		flex: 1 0 100%;
+	}
+
+	:root[data-look="retro"] [data-part~="schedule-card-head"] {
+		padding-bottom: 2px;
+	}
+
+	:root[data-look="retro"] [data-part~="schedule-card"] > [data-part~="card-sign"] {
+		top: 58px;
 	}
 }
 
