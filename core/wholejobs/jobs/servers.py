@@ -6,6 +6,7 @@ from wholejobs import Job, call, equal, holds, job, say, wait
 @job(
     "When the model's server goes away, the chat says so, waits, and goes on by itself.",
     limit=240,
+    long=True,
 )
 async def server_goes_and_comes_back(j: Job) -> None:
     j.put("in.csv", "day,visitors\nmon,50\n")

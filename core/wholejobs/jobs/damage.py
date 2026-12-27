@@ -113,6 +113,7 @@ async def damaged_files(j: Job) -> None:
         "for the computer. Without the list the chats are gone from it, though their folders are "
         "there. In every run."
     },
+    long=True,
 )
 async def app_starts_with_any_file(j: Job) -> None:
     j.model.will(say("They are."))

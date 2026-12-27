@@ -8,7 +8,8 @@ CHECK = "test -s report.txt"
 
 @job(
     "A job runs at its hour with no window open, waits where it needs a yes, and its receipt "
-    "says how it really ended."
+    "says how it really ended.",
+    long=True,
 )
 async def scheduled_job_runs(j: Job) -> None:
     why = "no address to send it to"

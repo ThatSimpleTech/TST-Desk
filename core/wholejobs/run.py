@@ -91,7 +91,8 @@ class Runs:
         self._pool = ThreadPoolExecutor(max_workers=how.parts)
         self._running: set[subprocess.Popen[bytes]] = set()
         self.results: dict[str, Future[Result]] = {
-            kind.name: self._pool.submit(self._one, kind) for kind in kinds
+            kind.name: self._pool.submit(self._one, kind)
+            for kind in sorted(kinds, key=lambda k: not k.long)
         }
 
     def stop(self) -> None:

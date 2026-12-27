@@ -8,6 +8,7 @@ import importlib
 import inspect
 import json
 import pkgutil
+import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -49,6 +50,8 @@ class Kind:
     known_fault: Mapping[str, str] = field(default_factory=dict)
     #: Seconds after which the job is given up.
     limit: float = 180.0
+    #: It takes long, so it is begun before the others and nobody waits for it at the end.
+    long: bool = False
 
     def fault(self, why: str) -> str:
         """The known fault that *why* tells of, or nothing."""
@@ -64,6 +67,7 @@ def job(
     may_swap: Mapping[str, str] | None = None,
     known_fault: Mapping[str, str] | None = None,
     limit: float = 180.0,
+    long: bool = False,
 ) -> Callable[[Run], Run]:
     """Make a job of this function; *protects* says in one sentence what it keeps."""
 
@@ -73,7 +77,14 @@ def job(
         if name in _KINDS:
             raise ValueError(f"two jobs are called {name}: {_KINDS[name].subject} and {subject}")
         _KINDS[name] = Kind(
-            name, protects, run, subject, dict(may_swap or {}), dict(known_fault or {}), limit
+            name,
+            protects,
+            run,
+            subject,
+            dict(may_swap or {}),
+            dict(known_fault or {}),
+            limit,
+            long,
         )
         return run
 
@@ -203,13 +214,14 @@ class Job:
         """
         wanted = text.encode()
         async with asyncio.timeout(seconds):
-            before: dict[Path, tuple[int, int]] = {}
-            while (now := self._written()) != before or not (
+            before, since = self._written(), time.monotonic()
+            while time.monotonic() - since < 1 or not (
                 not wanted
-                or any(wanted in path.read_bytes() for path in now if "sessions" in path.parts)
+                or any(wanted in path.read_bytes() for path in before if "sessions" in path.parts)
             ):
-                before = now
-                await asyncio.sleep(1)
+                await asyncio.sleep(0.05)
+                if (now := self._written()) != before:
+                    before, since = now, time.monotonic()
 
     async def start_again(self, window: Window, *chats: str, parent: int | None = None) -> None:
         """Start the engine anew; *window* connects and shows no chat yet.

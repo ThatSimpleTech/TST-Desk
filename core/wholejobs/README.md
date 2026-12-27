@@ -50,6 +50,9 @@ async def stop_in_an_answer(j: Job) -> None:
 Check what a person or a window can see: how the turn ended, the answer, the files, how often
 the model was asked. Not how the engine is built, and not its log.
 
+A job that takes more than some 20 s says `long=True`. It is begun before the others, so that
+nobody waits for it at the end.
+
 **The settings are the shipped ones.** `open_chat()` does what a person does on a new
 computer: the server's address, a key, one try of the model, a project folder. A job that needs
 another setting makes it the way the window does, and says so in a comment:

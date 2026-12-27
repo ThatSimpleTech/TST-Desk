@@ -40,6 +40,7 @@ async def _ends(j: Job, window: Window) -> None:
 @job(
     "The engine has a folder for itself, and ends in order when it is told to or the app is gone.",
     may_swap=WOKEN,
+    long=True,
 )
 async def engine_comes_and_goes(j: Job) -> None:
     j.model.will(
@@ -79,9 +80,11 @@ async def engine_comes_and_goes(j: Job) -> None:
     await _until(lambda: not sign.exists())
 
     # Another one on the same folder gives up after ten seconds; a wrong word ends it at once.
-    equal(await _exit(j.engine.words(), str(j.home), 60), 1, "the exit code of a second engine")
+    second = _exit(j.engine.words(), str(j.home), 60)
+    wrong = _exit([*j.engine.words(), "--what"], str(j.home), 60)
+    codes = await asyncio.gather(second, wrong)
+    equal(codes, [1, 2], "the exit codes of a second engine and of one with a wrong word")
     true((j.data / "port.json").exists(), "the second engine took the first one's port file away")
-    equal(await _exit([*j.engine.words(), "--what"], str(j.home), 60), 2, "after a wrong word")
 
     # Quit from the window in the middle of an answer. The closed line is the answer.
     await window.write("Count to two.")

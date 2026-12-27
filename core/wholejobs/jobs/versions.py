@@ -25,6 +25,7 @@ def _kept(folder: Path) -> dict[str, bytes]:
 @job(
     "Older data opens as it is; a newer version's is only read until a backup of it is made.",
     may_swap=WOKEN,
+    long=True,
 )
 async def data_of_another_version(j: Job) -> None:
     j.model.will(say("They are."), say("It is."), say("Done."))
