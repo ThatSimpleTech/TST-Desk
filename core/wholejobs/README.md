@@ -136,8 +136,10 @@ tells an error (`wait("error")` for a job that expects one).
   all it started at once, `await j.start()` starts it again. Then `await window.come_back()`.
   Before a kill, `await j.saved("Two. ")` waits until a chat's file has the text and the engine
   has written nothing for a second. Without it the clock decides what is there after the restart,
-  and two runs differ. After a quit, `await j.start_again(window)` starts it,
-  waits until it has looked at every chat, and connects the window, which shows no chat yet.
+  and two runs differ. `await j.start_again(window)` starts the engine and
+  connects the window, which shows no chat yet, but the engine has woken it: a chat is woken by the
+  first message that names it, and what is written then comes as the past or as news by chance.
+  Two of these messages change places, too, so such a job says `may_swap=WOKEN`.
 - `await j.engine.ended()` waits until it has ended by itself and gives its exit code. A job that
   is about that starts it with `await j.engine.start(parent=...)` or with `j.engine.words()`.
 
