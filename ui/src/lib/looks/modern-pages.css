@@ -2127,14 +2127,8 @@
 	right: 10px;
 }
 
-/* Only what is alive or waits has a colour. */
-:root[data-look="modern"] [data-part~="projects-dot"] {
-	width: 8px;
-	height: 8px;
-	margin: 0 1px;
-}
-
-:root[data-look="modern"] [data-part~="projects-dot"]:not([data-state~="working"], [data-state~="waiting"], [data-state~="needs-you"], [data-state~="failed"], [data-state~="error"]) {
+/* The marks of the list of chats; a quiet chat has a light one. */
+:root[data-look="modern"] [data-part~="projects-dot"][data-state~="finished"] {
 	background: var(--modern-edge);
 }
 

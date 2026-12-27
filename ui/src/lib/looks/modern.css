@@ -6,7 +6,8 @@
  * The folder and the numbers are a thin line at the foot of the window: there
  * when looked for, never in the way. No line where a change of tone or some
  * air does it. Ink is for what a person presses. The yellow is for one thing
- * only: something is alive or waits for the person.
+ * only: something waits for the person, or listens to them. What works by
+ * itself has another shape, a ring that turns.
  *
  * Four files, read in this order:
  *   modern.css        values, shared parts, the window itself: header, foot
@@ -273,33 +274,44 @@
 
 /* ── Marks that mean something ── */
 
-/* Yellow: it runs, or it waits for the person. A fine ring keeps the yellow
-   visible on white. */
-:root[data-look="modern"] [data-part~="dot"][data-state~="working"],
-:root[data-look="modern"] [data-part~="dot"][data-state~="needs_you"],
-:root[data-look="modern"] [data-part~="dot"][data-state~="waiting"],
-:root[data-look="modern"] [data-part~="dot"][data-state~="waiting_server"],
-:root[data-look="modern"] [data-part~="facts-status"]:is([data-state~="working"], [data-state~="checking"], [data-state~="waiting"], [data-state~="waiting_server"]) [data-part~="facts-dot"] {
+/* Yellow and full: it waits for the person. Paused does too, and it is one of
+   those the count over the list counts. A fine ring keeps the yellow visible on
+   white. The list, the banner and the foot line show the same mark. */
+:root[data-look="modern"] [data-part~="dot"]:is([data-state~="needs_you"], [data-state~="waiting"], [data-state~="paused"]),
+:root[data-look="modern"] [data-part~="facts-status"][data-state~="waiting"] [data-part~="facts-dot"],
+:root[data-look="modern"] [data-part~="banner"][data-state~="paused"] [data-part~="banner-dot"] {
 	background: var(--modern-signal);
 	box-shadow: 0 0 0 1px var(--modern-ring);
 }
 
-/* A chat that waits breathes in the same yellow. */
+/* It works, or a computer is being reached: nothing to do for the person, so
+   no yellow and another shape, a ring in ink that turns. It is a pixel wider
+   all round than a dot and takes the same room. */
+:root[data-look="modern"] [data-part~="dot"]:is([data-state~="working"], [data-state~="waiting_server"], [data-state~="info"]),
+:root[data-look="modern"] [data-part~="facts-status"]:is([data-state~="working"], [data-state~="checking"], [data-state~="waiting_server"]) [data-part~="facts-dot"],
+:root[data-look="modern"] [data-part~="connection-pill"][data-state~="info"] [data-part~="connection-dot"] {
+	box-sizing: border-box;
+	width: 10px;
+	height: 10px;
+	margin: -1px;
+	border: 2px solid color-mix(in srgb, var(--color-ink) 20%, transparent);
+	border-top-color: var(--color-ink);
+	border-right-color: var(--color-ink);
+	background: transparent;
+	box-shadow: none;
+	animation: none;
+}
+
 @media (prefers-reduced-motion: no-preference) {
-	:root[data-look="modern"] [data-part~="rail-row-dot"][data-state~="needs_you"] {
-		animation-name: modern-waits;
+	:root[data-look="modern"] [data-part~="dot"]:is([data-state~="working"], [data-state~="waiting_server"], [data-state~="info"]),
+	:root[data-look="modern"] [data-part~="facts-status"]:is([data-state~="working"], [data-state~="checking"], [data-state~="waiting_server"]) [data-part~="facts-dot"],
+	:root[data-look="modern"] [data-part~="connection-pill"][data-state~="info"] [data-part~="connection-dot"] {
+		animation: modern-turns 1.2s linear infinite;
 	}
 }
 
-@keyframes modern-waits {
-	0%, 100% { box-shadow: 0 0 0 1px var(--modern-ring), 0 0 0 1px color-mix(in srgb, var(--modern-signal) 70%, transparent); }
-	60% { box-shadow: 0 0 0 1px var(--modern-ring), 0 0 0 6px transparent; }
-}
-
-/* Paused is a ring: nothing moves, nothing is wrong. */
-:root[data-look="modern"] [data-part~="dot"][data-state~="paused"] {
-	background: transparent;
-	box-shadow: inset 0 0 0 2px var(--color-ink-muted);
+@keyframes modern-turns {
+	to { transform: rotate(360deg); }
 }
 
 /* ── Buttons ── */
@@ -467,11 +479,6 @@
 	border-radius: 6px;
 	background: var(--modern-press);
 	font-weight: var(--weight-normal);
-}
-
-:root[data-look="modern"] [data-part~="connection-pill"][data-state~="info"] [data-part~="connection-dot"] {
-	background: var(--modern-signal);
-	box-shadow: 0 0 0 1px var(--modern-ring);
 }
 
 /* ── What a part takes from the state of another ──
@@ -844,7 +851,7 @@
 	line-height: 16px;
 }
 
-:root[data-look="modern"] [data-part~="rail-row"]:is([data-state~="needs_you"], [data-state~="waiting"], [data-state~="failed"], [data-state~="cut_off"], [data-state~="working"]) [data-part~="rail-row-state"] {
+:root[data-look="modern"] [data-part~="rail-row"]:is([data-state~="needs_you"], [data-state~="waiting"], [data-state~="paused"], [data-state~="failed"], [data-state~="cut_off"], [data-state~="working"]) [data-part~="rail-row-state"] {
 	color: var(--color-ink);
 }
 
