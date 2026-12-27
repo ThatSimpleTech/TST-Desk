@@ -18,6 +18,7 @@
 	import { permissionCopy } from '../phone-permissions';
 	import { isManaged, managedNote } from '../managed';
 	import ManagedNote from './ManagedNote.svelte';
+	import { look } from '../looks/store.svelte.js';
 	// Each switch is named by its title, not its On/Off text (TD-5412, A11Y-06).
 	const uid = $props.id();
 
@@ -131,6 +132,9 @@
 	>
 </div>
 
+{#if look.current === 'modern'}
+	<h2 data-part="settings-sub title">Saved rules</h2>
+{/if}
 {#if sessionId === null}
 	<EmptyState align="start" body="Open a workspace to see the rules saved for it." />
 {:else if remoteName !== null}

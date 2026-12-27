@@ -116,7 +116,7 @@
 	import { workspaces, closeWorkspaceMenu } from '../workspaces.svelte.js';
 	import ReadAloudStop from './ReadAloudStop.svelte';
 	import RemoteConnectForm from './RemoteConnectForm.svelte';
-	import { installBack, isBackPress } from '../back';
+	import { installBack, isBackPress, pageStep } from '../back';
 	import { narrowMediaQuery } from '../layout-mode';
 	import { states } from '../looks/parts';
 	import { look } from '../looks/store.svelte.js';
@@ -324,6 +324,7 @@
 		const offBack = installBack([
 			{ open: () => narrow && rightPane.open, close: () => setRightPaneOpen(false) },
 			{ open: () => narrow && showRail, close: () => (showRail = false) },
+			pageStep,
 			{ open: () => projects.surface !== 'home', close: showHome },
 		]);
 		const mq = window.matchMedia(narrowMediaQuery());

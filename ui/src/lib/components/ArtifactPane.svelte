@@ -8,7 +8,9 @@
 	//
 	// A file the agent sent (TD-5144) is a compact file card with its own
 	// buttons: it never asks for open_artifact or a text preview.
+	import { tick } from 'svelte';
 	import EmptyState from './EmptyState.svelte';
+	import Icon from './Icon.svelte';
 	import FileCard from './chat/FileCard.svelte';
 	import Markdown from './chat/Markdown.svelte';
 	import {
@@ -20,7 +22,8 @@
 		workspaceOpenPath,
 	} from '../artifacts';
 	import { artifactPreviewSrcdoc, STATIC_PREVIEW_NOTE } from '../artifact-html';
-	import { artifacts, selectArtifact } from '../artifacts.svelte.js';
+	import { artifacts, closeArtifact, selectArtifact } from '../artifacts.svelte.js';
+	import { look } from '../looks/store.svelte.js';
 	import { machineNameFor } from '../machines.svelte.js';
 	import { staysOnCopy } from '../machines';
 	import { sentFileFromEvent, type SentFileRef } from '../sent-files';
@@ -41,6 +44,25 @@
 			workspaceOpenPath(artifacts.workspacePath, preview.path, preview.artifactId) !== null,
 	);
 
+	// The list and the preview need room to stand beside each other. Where there
+	// is none, every look but Classic shows one of them at a time (TD-5567): the
+	// list first, the preview with a way back. The size decides, in the styles.
+	let paged = $derived(look.current !== 'classic');
+	let page = $derived(artifacts.selectedId === null ? 'list' : 'preview');
+	let pane = $state<HTMLElement | null>(null);
+	async function openRow(id: string): Promise<void> {
+		selectArtifact(id);
+		await tick();
+		const back = pane?.querySelector<HTMLElement>('[data-page-turn]');
+		if (back != null && back.getClientRects().length > 0) back.focus();
+	}
+	async function backToList(): Promise<void> {
+		const at = artifacts.items.findIndex((row) => row.artifact_id === artifacts.selectedId);
+		closeArtifact();
+		await tick();
+		pane?.querySelector<HTMLElement>(`[data-row="${at}"]`)?.focus();
+	}
+
 	function sandboxFrame(node: HTMLIFrameElement): void {
 		// Empty sandbox must stay on the element. Svelte can drop an empty
 		// string attribute; a missing sandbox is an unsandboxed iframe.
@@ -58,7 +80,7 @@
 	}
 </script>
 
-<div class="pane" data-part="artifacts-pane">
+<div class="pane" data-part="artifacts-pane" data-page={paged ? page : undefined} bind:this={pane}>
 	<section class="list-col" data-part="artifacts-list-col" aria-label="Artifacts">
 		<h1 class="title" data-part="artifacts-title title">Artifacts</h1>
 		<p class="lede" data-part="artifacts-lede hint">Files and outputs produced in this chat.</p>
@@ -66,7 +88,7 @@
 			<EmptyState align="start" body={empty} />
 		{:else}
 			<ul class="list" data-part="artifacts-list list">
-				{#each artifacts.items as row (row.artifact_id)}
+				{#each artifacts.items as row, at (row.artifact_id)}
 					{@const file = sentFile(row)}
 					<li>
 						{#if file !== null}
@@ -78,7 +100,8 @@
 								class:card-current={artifacts.selectedId === row.artifact_id}
 								data-state={artifacts.selectedId === row.artifact_id ? 'active' : undefined}
 								type="button"
-								onclick={() => selectArtifact(row.artifact_id)}
+								data-row={paged ? at : undefined}
+								onclick={() => (paged ? void openRow(row.artifact_id) : selectArtifact(row.artifact_id))}
 							>
 								<span class="card-name" data-part="artifacts-card-name">{row.title}</span>
 								<span class="card-meta" data-part="artifacts-card-meta">{row.mime}</span>
@@ -90,6 +113,12 @@
 		{/if}
 	</section>
 	<section class="preview-col" data-part="artifacts-preview-col" aria-label="Artifact preview">
+		{#if paged}
+			<button class="action turn" data-part="artifacts-action page-back button" data-page-turn type="button" onclick={() => void backToList()}>
+				<Icon name="chevron-left" size={14} />
+				All artifacts
+			</button>
+		{/if}
 		{#if preview === null}
 			<EmptyState
 				compact
@@ -155,6 +184,36 @@
 		min-width: 0;
 		min-height: 0;
 		overflow: auto;
+	}
+
+	.turn {
+		display: none;
+	}
+
+	/* One column at a time where two do not fit. Only a pane with pages turns. */
+	.pane[data-page] {
+		container: columns / inline-size;
+	}
+
+	@container columns (max-width: 559px) {
+		.turn {
+			display: inline-flex;
+			align-items: center;
+			align-self: flex-start;
+			gap: var(--space-1);
+			margin-bottom: var(--space-4);
+		}
+
+		[data-page='list'] > .preview-col,
+		[data-page='preview'] > .list-col {
+			display: none;
+		}
+
+		[data-page] > .list-col,
+		[data-page] > .preview-col {
+			flex: 1 1 auto;
+			border: 0;
+		}
 	}
 
 	.list-col {

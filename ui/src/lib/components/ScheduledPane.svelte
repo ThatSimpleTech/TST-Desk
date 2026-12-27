@@ -40,7 +40,7 @@
 		sessionMissingCopy,
 		workspaceSuggestions,
 	} from '../scheduled';
-	import { tick, untrack } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import type { JobEntry } from '../protocol';
 	import { showHome } from '../projects.svelte.js';
 	import { findOrFetchSession, selectRow } from '../sessions.svelte.js';
@@ -59,6 +59,7 @@
 	import ScheduledPinFields from './ScheduledPinFields.svelte';
 	import ScheduledTemplateFields from './ScheduledTemplateFields.svelte';
 	import { states } from '../looks/parts';
+	import { look } from '../looks/store.svelte.js';
 
 	let empty = $derived(jobsEmptyCopy());
 	let editing = $derived(scheduled.editingId !== null);
@@ -130,6 +131,26 @@
 		showHome();
 	}
 	let formCopy = $derived(jobFormCopy(editing));
+
+	// The jobs and the form need room to stand beside each other. Where there is
+	// none, every look but Classic shows one of them at a time (TD-5567): the jobs
+	// first, the form with a way back. The size decides, in the styles below.
+	let paged = $derived(look.current !== 'classic');
+	let pane = $state<HTMLElement | null>(null);
+	let turned = false;
+	$effect(() => {
+		const page = scheduled.page;
+		if (!turned) {
+			turned = true;
+			return;
+		}
+		void tick().then(() => {
+			const turn = pane?.querySelector<HTMLElement>(`[data-page-turn="${page}"]`);
+			if (turn != null && turn.getClientRects().length > 0) turn.focus();
+		});
+	});
+	onDestroy(() => (scheduled.page = 'list'));
+
 	let known = $derived(
 		workspaceSuggestions(
 			workspaces.pinned,
@@ -237,10 +258,15 @@
 	</div>
 {/snippet}
 
-<div class="pane" data-part="scheduled-pane">
+<div class="pane" data-part="scheduled-pane" data-page={paged ? scheduled.page : undefined} bind:this={pane}>
 	<section class="list-col" data-part="scheduled-list-col" aria-label="Scheduled">
 		<h1 class="title" data-part="scheduled-title title">Scheduled</h1>
 		<p class="lede" data-part="scheduled-lede hint">Jobs run on a schedule.</p>
+		{#if paged}
+			<button class="action turn" data-part="scheduled-action page-turn button button-primary" data-page-turn="list" type="button" onclick={() => (scheduled.page = 'form')}>
+				{formCopy.title}
+			</button>
+		{/if}
 		{#if scheduled.unreadable > 0}
 			<p class="unreadable" data-part="scheduled-unreadable notice" role="status">
 				{scheduled.unreadable === 1 ? '1 scheduled job' : `${scheduled.unreadable} scheduled jobs`}
@@ -288,6 +314,12 @@
 		{/if}
 	</section>
 	<section class="form-col" data-part="scheduled-form-col" bind:this={form} aria-label={editing ? 'Edit scheduled job' : 'New scheduled job'}>
+		{#if paged}
+			<button class="action turn" data-part="scheduled-action page-back button" data-page-turn="form" type="button" onclick={() => (scheduled.page = 'list')}>
+				<Icon name="chevron-left" size={14} />
+				All jobs
+			</button>
+		{/if}
 		<h2 class="form-title" data-part="scheduled-form-title">{formCopy.title}</h2>
 		<p class="lede" data-part="scheduled-lede hint">{formCopy.lede}</p>
 		<label class="field" data-part="scheduled-field form-field">
@@ -443,6 +475,35 @@
 		min-width: 0;
 		min-height: 0;
 		overflow: auto;
+	}
+
+	.turn {
+		display: none;
+	}
+
+	/* One column at a time where two do not fit. Only a pane with pages turns. */
+	.pane[data-page] {
+		container: columns / inline-size;
+	}
+
+	@container columns (max-width: 559px) {
+		.turn {
+			display: inline-flex;
+			align-items: center;
+			align-self: flex-start;
+			gap: var(--space-1);
+		}
+
+		[data-page='list'] > .form-col,
+		[data-page='form'] > .list-col {
+			display: none;
+		}
+
+		[data-page] > .list-col,
+		[data-page] > .form-col {
+			flex: 1 1 auto;
+			border: 0;
+		}
 	}
 
 	.list-col {

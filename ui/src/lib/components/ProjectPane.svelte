@@ -42,6 +42,7 @@
 	import MemoryColumn from './MemoryColumn.svelte';
 	import ContextColumn from './ContextColumn.svelte';
 	import CharterColumn from './CharterColumn.svelte';
+	import { look } from '../looks/store.svelte.js';
 
 	let known = $derived(workspaces.entries);
 	let pinned = $derived(pinnedProjects(workspaces.entries, workspaces.pinned));
@@ -63,6 +64,51 @@
 		showHome();
 	}
 </script>
+
+<!-- Modern (TD-5567) has the chats first, as the wide column; the others last. -->
+{#snippet chats()}
+	<section class="col" data-part="projects-column" aria-label="Recents">
+		<div class="recents-head" data-part="projects-recents-head">
+			<h2 class="section" data-part="projects-section section-label">{sessions.showArchived ? 'Archived' : 'Recents'}</h2>
+			<button
+				class="shelf"
+				data-part="projects-shelf link-button"
+				type="button"
+				aria-pressed={sessions.showArchived}
+				aria-label={shelf.hint}
+				title={shelf.hint}
+				onclick={() => toggleArchivedView()}
+			>
+				{shelf.label}
+			</button>
+		</div>
+		{#if recents.length === 0}
+			<EmptyState align="start" body={projectRecentsEmptyCopy(sessions.showArchived)} />
+		{:else}
+			<ul class="list" data-part="projects-list list">
+				{#each recents as row (row.sessionId)}
+					<li>
+						<button class="card" data-part="projects-card row-button" type="button" onclick={() => openRecent(row.sessionId)}>
+							<span
+								class="dot dot-{activityTone(liveActivity(row))}"
+								data-part="projects-dot dot"
+								class:dot-live={liveActivity(row) === 'working'}
+								data-state={liveActivity(row)}
+								aria-hidden="true"
+							></span>
+							<span class="card-text" data-part="projects-card-text">
+								<span class="card-name" data-part="projects-card-name" title={rowTitleFull(row)}>{look.current === 'modern' ? rowTitleFull(row) : rowTitle(row)}</span>
+								<span class="card-path" data-part="projects-card-path"
+									>{liveWord(row)} · {recencyLabel(row.updatedAt)}</span
+								>
+							</span>
+						</button>
+					</li>
+				{/each}
+			</ul>
+		{/if}
+	</section>
+{/snippet}
 
 <div class="pane" data-part="projects-pane">
 	<div class="column" data-part="projects-column">
@@ -152,51 +198,12 @@
 				</button>
 			</div>
 			<div class="home-cols" data-part="projects-home-cols">
+				{#if look.current === 'modern'}{@render chats()}{/if}
 				<InstructionsColumn workspacePath={selected} />
 				<MemoryColumn workspacePath={selected} />
 				<ContextColumn workspacePath={selected} />
 				<CharterColumn workspacePath={selected} />
-				<section class="col" data-part="projects-column" aria-label="Recents">
-					<div class="recents-head" data-part="projects-recents-head">
-						<h2 class="section" data-part="projects-section section-label">{sessions.showArchived ? 'Archived' : 'Recents'}</h2>
-						<button
-							class="shelf"
-							data-part="projects-shelf link-button"
-							type="button"
-							aria-pressed={sessions.showArchived}
-							aria-label={shelf.hint}
-							title={shelf.hint}
-							onclick={() => toggleArchivedView()}
-						>
-							{shelf.label}
-						</button>
-					</div>
-					{#if recents.length === 0}
-						<EmptyState align="start" body={projectRecentsEmptyCopy(sessions.showArchived)} />
-					{:else}
-						<ul class="list" data-part="projects-list list">
-							{#each recents as row (row.sessionId)}
-								<li>
-									<button class="card" data-part="projects-card row-button" type="button" onclick={() => openRecent(row.sessionId)}>
-										<span
-											class="dot dot-{activityTone(liveActivity(row))}"
-											data-part="projects-dot dot"
-											class:dot-live={liveActivity(row) === 'working'}
-											data-state={liveActivity(row)}
-											aria-hidden="true"
-										></span>
-										<span class="card-text" data-part="projects-card-text">
-											<span class="card-name" data-part="projects-card-name" title={rowTitleFull(row)}>{rowTitle(row)}</span>
-											<span class="card-path" data-part="projects-card-path"
-												>{liveWord(row)} · {recencyLabel(row.updatedAt)}</span
-											>
-										</span>
-									</button>
-								</li>
-							{/each}
-						</ul>
-					{/if}
-				</section>
+				{#if look.current !== 'modern'}{@render chats()}{/if}
 			</div>
 		{/if}
 	</div>

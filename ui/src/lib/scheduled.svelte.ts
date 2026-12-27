@@ -57,6 +57,8 @@ export const scheduled = $state({
 	fieldErrors: {} as Record<string, string>,
 	/** Goes up when `fieldErrors` is set, so the pane moves the cursor once. */
 	refusals: 0,
+	/** Which of the two columns shows where only one fits (TD-5567). */
+	page: "list" as "list" | "form",
 	draft: emptyDraft(null),
 	parseText: "",
 	editingId: null as string | null,
@@ -122,6 +124,7 @@ export function resetScheduled(): void {
 	draftId = newMessageId();
 	scheduled.restorable = [];
 	scheduled.deleted = [];
+	scheduled.page = "list";
 	templateFlags.templateSavePending = false;
 	templateFlags.awaitingSource = false;
 	stopEvents?.();
@@ -239,6 +242,7 @@ export function editJob(jobId: string): boolean {
 	scheduled.templateId = "";
 	scheduled.draft = draftFromJob(job);
 	opened = draftFromJob(job);
+	scheduled.page = "form";
 	return true;
 }
 
@@ -247,6 +251,7 @@ export function cancelEdit(): void {
 	if (scheduled.editingId === null) return;
 	savePending = false;
 	formSent = false;
+	scheduled.page = "list";
 	scheduled.editingId = null;
 	scheduled.templateId = "";
 	clearErrors();
@@ -394,6 +399,7 @@ export function openScheduledFromSession(sessionId: string): boolean {
 	scheduled.editingId = null;
 	scheduled.templateId = "";
 	clearErrors();
+	scheduled.page = "form";
 	showScheduled();
 	return true;
 }
@@ -425,6 +431,7 @@ function reduce(event: DaemonEventUnion): void {
 			// under way: that form and its answer are the row's.
 			if (scheduled.editingId === null) {
 				formSent = false;
+				scheduled.page = "list";
 				scheduled.templateId = "";
 				scheduled.draft = freshDraft();
 			}
@@ -435,6 +442,7 @@ function reduce(event: DaemonEventUnion): void {
 		if (savePending && (event.saved === undefined ? !created : event.saved === scheduled.editingId)) {
 			savePending = false;
 			formSent = false;
+			scheduled.page = "list";
 			scheduled.editingId = null;
 			scheduled.templateId = "";
 			scheduled.draft = freshDraft();
@@ -448,6 +456,7 @@ function reduce(event: DaemonEventUnion): void {
 		) {
 			savePending = false;
 			formSent = false;
+			scheduled.page = "list";
 			scheduled.editingId = null;
 			scheduled.draft = freshDraft();
 		}
