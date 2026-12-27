@@ -23929,3 +23929,12 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
   price: a sentence nobody has met yet ends the turn with its error, as before.
 - The turn moves at once and stays there. Only the next message asks the chat's own model again. Other option:
   remember the empty account for longer. Nothing says when it was topped up, and asking costs one refused call.
+
+### TD-5559 — An approved plan is carried out, and the planning note leaves
+
+- The note rides at the end of each request and is never stored. Other option: take it out of the stored message
+  at the approval. That changes what the model was already sent, so the provider's cache of the whole chat is lost.
+- The plan is open until a turn it belongs to ends with "Goal: met". Other option: until its steps are done on the
+  list. A plan may never reach the list, and its steps can get other words there.
+- A plan without the mark, from an older version, counts as carried out. Other option: open. Every old chat with a
+  plan would then be asked about work that was finished long ago.

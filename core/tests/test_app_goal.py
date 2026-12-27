@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.test_chat_history import with_plan_note
 from tests.test_goal_steps import FINISH, GOAL, _call, _list, _notes, _results, _say, _write
 from tests.test_goal_steps import _run as _run_turn
 from tstd.app_goal import APP_CHECK, APP_QUALITY, REQUEST_MAX_CHARS, app_goal, says_what_to_do
@@ -24,7 +25,6 @@ from tstd.goal_steps import GATE_CODE, LIST_ONLY, NO_GOAL
 from tstd.hooks import HOOK_BLOCKED_NOTE
 from tstd.local_time import sent_now, with_sent_note
 from tstd.mock import MockProvider, Script
-from tstd.plan_mode import with_plan_note
 from tstd.protocol import (
     AssistantDelta,
     ConversationReset,
@@ -292,12 +292,13 @@ async def test_the_end_check_mode_does_the_same(tmp_path: Path) -> None:
 
 
 async def test_a_list_cleared_at_the_end_is_not_a_missing_goal(tmp_path: Path) -> None:
-    """The model wrote its goal, did the work and cleared the list: nothing is owed."""
+    """The model wrote its goal, finished the work and cleared the list: nothing is owed."""
     clear = _call("task_list", tasks=[])
     script = [
         _write("a\n"),
         _list(("Write the notes", "in_progress")),
         _write("hello\n"),
+        _list(("Write the notes", "done")),
         _say("It says hello."),
         clear,
         *[_say("Done.")] * 6,

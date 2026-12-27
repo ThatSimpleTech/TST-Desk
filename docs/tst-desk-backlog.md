@@ -17843,3 +17843,23 @@ balance. That read as a bad request, a missing permission or a rate limit.
       more at the usual length
 
 **Size:** 3 · **Depends on:** TD-5120 · **Status:** In review
+
+### TD-5559 — An approved plan is carried out, and the planning note leaves
+
+The note that says "plan mode is on, change nothing" was stored with the person's message. After the approval
+the agent still read it with every step, asked for the approval again, or ended with a list of checks and no
+work done. After a summary of the chat it could not tell that the plan had been approved.
+
+- [x] The note stands at the end of each request while the chat plans, and in none after the approval. A chat
+      that an older version saved with the note loses it at its next message
+- [x] An approved plan stays open until a turn it belongs to ends with the goal met. The turn's end is
+      compared with the plan as well as with the request
+- [x] A summary written after the approval says that plan mode is off and carries the plan
+- [x] An agent that asks for the approval a second time reads that it still holds and that the work can start
+- [x] A plan with no step on the list is asked about once, then named under the reply as "Left open"
+- [x] An open plan is no order for another job: it is quoted only in a turn it was approved in, or one that
+      goes on with it
+- [x] Clearing old tool results keeps the approval and the plan as the person edited it
+- [x] A plan that an older version saved counts as carried out
+
+**Size:** 3 · **Depends on:** TD-5123, TD-5460 · **Status:** In review

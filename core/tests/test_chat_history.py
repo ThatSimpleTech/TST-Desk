@@ -18,7 +18,7 @@ from tstd.chat_history import history_before_window
 from tstd.chat_history_rows import MAX_ROWS
 from tstd.compaction_text import compose
 from tstd.hooks import with_hook_context
-from tstd.plan_mode import with_plan_note
+from tstd.plan_mode import PLAN_NOTE
 from tstd.protocol import (
     AssistantDelta,
     AssistantReasoning,
@@ -34,6 +34,11 @@ from tstd.provider import ChatMessage, FunctionCall
 from tstd.provider import ToolCall as WireCall
 
 SID = "s1"
+
+
+def with_plan_note(text: str) -> str:
+    """*text* as versions before this one stored it while planning."""
+    return f"{text}\n\n{PLAN_NOTE}"
 
 
 def _call(call_id: str, path: str) -> WireCall:
