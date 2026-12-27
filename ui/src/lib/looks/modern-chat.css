@@ -627,12 +627,12 @@
 	background: color-mix(in srgb, var(--color-ink) 9%, var(--modern-press));
 }
 
-:root[data-look="modern"] :is([data-part~="failure-fix"][data-part~="button-primary"], [data-part~="wait-action"][data-part~="button-primary"], [data-part~="read-aloud-primary"]) {
+:root[data-look="modern"] :is([data-part~="failure-fix"][data-part~="button-primary"], [data-part~="failure-fix"][data-state~="first"], [data-part~="wait-action"][data-part~="button-primary"], [data-part~="read-aloud-primary"]) {
 	background: var(--color-primary);
 	color: var(--color-on-primary);
 }
 
-:root[data-look="modern"] :is([data-part~="failure-fix"][data-part~="button-primary"], [data-part~="wait-action"][data-part~="button-primary"], [data-part~="read-aloud-primary"]):hover:not(:disabled) {
+:root[data-look="modern"] :is([data-part~="failure-fix"][data-part~="button-primary"], [data-part~="failure-fix"][data-state~="first"], [data-part~="wait-action"][data-part~="button-primary"], [data-part~="read-aloud-primary"]):hover:not(:disabled) {
 	background: var(--color-primary-hover);
 	color: var(--color-on-primary);
 }
