@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync, mount, unmount } from "svelte";
 import ConfirmButton from "./components/ConfirmButton.svelte";
 import { ARM_MS } from "./approval-arming";
+import { look, setLook } from "./looks/store.svelte.js";
 import { ROW_QUIET_MS, resetRowGuard, rowActionFired, rowsQuiet } from "./row-guard";
 
 let target: HTMLElement;
@@ -96,6 +97,29 @@ describe("a destructive row action", () => {
       .dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     flushSync();
     expect(within("Charlie").querySelector('[role="group"]')).toBeNull();
+    expect(removed).toEqual([]);
+  });
+
+  it("Modern calls the way back Keep, as its other questions do; the other looks say Cancel (TD-5567)", () => {
+    const back = (): string => {
+      press(within("Alpha").querySelector("button")!);
+      const button = within("Alpha").querySelector<HTMLButtonElement>('[data-part~="confirm-cancel"]')!;
+      const word = button.textContent!;
+      press(button);
+      expect(within("Alpha").querySelector('[role="group"]')).toBeNull();
+      return word;
+    };
+    const before = look.current;
+    try {
+      setLook("modern");
+      expect(back()).toBe("Keep");
+      setLook("classic");
+      expect(back()).toBe("Cancel");
+      setLook("retro");
+      expect(back()).toBe("Cancel");
+    } finally {
+      setLook(before);
+    }
     expect(removed).toEqual([]);
   });
 

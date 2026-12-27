@@ -476,7 +476,8 @@
 	background: color-mix(in srgb, var(--color-err) 9%, transparent);
 }
 
-/* The question of a row stands under it, at the right, where the button was. */
+/* The question of a row stands under it, left with the text, on every page: what
+   it asks, the yes, and the way back. */
 :root[data-look="modern"] [data-part~="settings-content"] :is([data-part~="settings-login"], [data-part~="settings-rule"], [data-part~="settings-device"], [data-part~="settings-machine"], [data-part~="settings-row"]):has(> :is([data-part~="confirm-ask"], [data-part~="settings-confirm"])) {
 	flex-wrap: wrap;
 }
@@ -485,9 +486,45 @@
 	flex: 1 1 100%;
 	flex-flow: row wrap;
 	align-items: center;
-	justify-content: flex-end;
+	justify-content: flex-start;
 	gap: 8px 6px;
 	margin: 10px 0 0;
+}
+
+/* Under the name of the computer or the phone, not under its dot. */
+:root[data-look="modern"] [data-part~="settings-content"] :is([data-part~="settings-device"], [data-part~="settings-machine"]) > [data-part~="settings-confirm"] {
+	margin-left: calc(8px + var(--space-3));
+}
+
+/* So have a key of a server and an app that computer use may not reach. */
+:root[data-look="modern"] :is([data-part~="settings-value"], [data-part~="settings-denied"] [data-part~="settings-list"] > li):has(> [data-part~="confirm-ask"]) {
+	flex-wrap: wrap;
+}
+
+:root[data-look="modern"] :is([data-part~="settings-value"], [data-part~="settings-denied"] [data-part~="settings-list"] > li) > [data-part~="confirm-ask"] {
+	flex: 1 1 100%;
+	gap: 8px 6px;
+	margin-bottom: 6px;
+}
+
+:root[data-look="modern"] [data-part~="confirm-ask"] > [data-part~="confirm-button"][data-part~="link-button"] {
+	min-height: 30px;
+	padding: 4px 12px;
+	border-radius: var(--radius-md);
+	background: color-mix(in srgb, var(--color-err) 10%, transparent);
+	color: var(--color-err);
+	font-weight: var(--weight-medium);
+}
+
+:root[data-look="modern"] [data-part~="confirm-ask"] > [data-part~="confirm-button"][data-part~="link-button"]:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--color-err) 16%, transparent);
+}
+
+/* More than one sentence: each on its own line, then the answers. */
+:root[data-look="modern"] [data-part~="settings-confirm-text"]:is(:has(~ [data-part~="settings-confirm-text"]), [data-part~="settings-confirm-text"] ~ [data-part~="settings-confirm-text"]) {
+	flex: 1 0 100%;
+	margin: 0;
+	text-align: left;
 }
 
 :root[data-look="modern"] [data-part~="confirm-question"],
@@ -779,6 +816,20 @@
 
 :root[data-look="modern"] [data-page="model"] [data-part~="settings-row"] > [data-part~="settings-actions"] {
 	margin-top: -5px;
+}
+
+/* On a phone the actions stand under their row anyway, and nothing moves. */
+@media (min-width: 640px) and (pointer: fine), (min-width: 640px) and (pointer: none), (min-width: 640px) and (min-device-height: 500px) {
+	:root[data-look="modern"] [data-page="model"] [data-part~="settings-row"]:has(> [data-part~="settings-actions"][data-state~="asking"]) {
+		flex-wrap: wrap;
+		row-gap: 10px;
+	}
+
+	:root[data-look="modern"] [data-page="model"] [data-part~="settings-row"] > [data-part~="settings-actions"][data-state~="asking"] {
+		flex: 1 1 100%;
+		justify-content: flex-start;
+		margin: 0;
+	}
 }
 
 :root[data-look="modern"] [data-page="model"] [data-part~="settings-ask"] {
