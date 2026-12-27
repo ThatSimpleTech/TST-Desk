@@ -114,6 +114,18 @@ def test_two_good_runs_do_not_differ(two: tuple[Path, Path]) -> None:
     assert list(compare(*two, {})) == []
 
 
+def test_a_broken_message_is_recorded_as_it_was(tmp_path: Path) -> None:
+    """A job may send what is no message at all; the recording must stay readable."""
+    frames = ('{"type": "ping"}', "{oops", '{"a": 1}\n{"b": 2}', "")
+    recording = Recording(tmp_path)
+    log = recording.window(1)
+    for frame in frames:
+        log.note("window", frame)
+    recording.close()
+    rows = [json.loads(line) for line in (tmp_path / "windows/1.jsonl").read_text().splitlines()]
+    assert [row["message"] for row in rows] == [{"type": "ping"}, *frames[1:]]
+
+
 def _rewrite(name: str, old: str, new: str) -> Callable[[Path], None]:
     def change(folder: Path) -> None:
         path = folder / name
