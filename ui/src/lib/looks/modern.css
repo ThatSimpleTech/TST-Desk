@@ -1958,6 +1958,14 @@
 		margin-block: -3px;
 	}
 
+	/* It stands a pixel lower than the others. With all of its border it would
+	   reach out of the window, and the page could be pushed up by that pixel. */
+	:root[data-look="modern"] [data-part~="foot"] [data-part~="screen-stop"] {
+		min-height: 29px;
+		margin-bottom: -2px;
+		border-bottom-width: 2px;
+	}
+
 	/* While the line over the message box says the state, once is enough. */
 	:root[data-look="modern"] [data-part~="facts-status"] {
 		display: var(--modern-step, inline-flex);
