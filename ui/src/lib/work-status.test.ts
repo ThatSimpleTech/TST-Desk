@@ -24,7 +24,8 @@ import { chat } from "./chat-store.svelte.js";
 import { createChatState, createChatStore, type ChatState } from "./chat-store";
 import MessageBubble from "./components/chat/MessageBubble.svelte";
 import TaskStrip from "./components/chat/TaskStrip.svelte";
-import TitleBar from "./components/TitleBar.svelte";
+import { FACTS_BARS } from "./looks/facts-bars.test-util";
+import { setLook } from "./looks/store.svelte.js";
 import { ingestEvent, resetSession } from "./session-status.svelte.js";
 import { workStatus } from "./work-status";
 
@@ -168,11 +169,12 @@ afterEach(() => {
 	target.remove();
 });
 
-describe("in the title bar", () => {
+describe.each(FACTS_BARS)("in %s", (_where, look, Bar) => {
 	it("is the turn's status, and nothing at rest in a new chat", () => {
+		setLook(look);
 		ingestEvent({ type: "session_state", session_id: "s1", state: "running", seq: 1 } as DaemonEventUnion);
 		chat.sessionId = "s1";
-		app = mount(TitleBar, { target, props: { pickDirectory: async () => null } });
+		app = mount(Bar, { target, props: { pickDirectory: async () => null } });
 		flushSync();
 		expect(target.querySelector(".indicator")).toBeNull();
 		expect(target.textContent).not.toContain("Running");

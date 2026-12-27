@@ -3,7 +3,7 @@
 	// Layout-only: positions two children side by side. Divider persistence is
 	// this component's concern; the math lives in ../splitpane for testability.
 	//
-	// Uses design tokens (--space-1) exclusively — no hardcoded spacing.
+	// Uses design tokens (--split-gap) exclusively — no hardcoded spacing.
 	// The right pane is a pixel width; the left pane takes the leftover.
 	import {
 		DEFAULT_RIGHT_PX,
@@ -103,7 +103,7 @@
 	data-state={dragging ? 'dragging' : undefined}
 	data-dragging={dragging ? "true" : "false"}
 	data-right-px={rightPx}
-	style={`grid-template-columns: minmax(0, 1fr) var(--space-1) ${rightPx}px; --divider-hit: ${DIVIDER_HIT_MIN_PX}px;`}
+	style={`grid-template-columns: minmax(0, 1fr) var(--split-gap) ${rightPx}px; --divider-hit: ${DIVIDER_HIT_MIN_PX}px;`}
 >
 	<div class="pane left" data-part="split-pane">{@render left()}</div>
 	<!-- ARIA window-splitter pattern: a focusable, keyboard-operable
@@ -152,7 +152,7 @@
 		touch-action: none;
 	}
 
-	/* Painted rule stays the grid track (`--space-1` = 4px). The hit
+	/* Painted rule stays the grid track (`--split-gap` = 4px). The hit
 	   target is at least 8px without widening the line (TD-1011). */
 	.divider::before {
 		content: "";

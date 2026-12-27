@@ -97,7 +97,8 @@ import MessageBubble from "./components/chat/MessageBubble.svelte";
 import { narrowMediaQuery } from "./layout-mode";
 import ReadAloudStop from "./components/ReadAloudStop.svelte";
 import SettingsPane from "./components/SettingsPane.svelte";
-import TitleBar from "./components/TitleBar.svelte";
+import { FACTS_BARS } from "./looks/facts-bars.test-util";
+import { setLook } from "./looks/store.svelte.js";
 import type { ChatMessage } from "./chat-message";
 import type { ReadAloudInfo } from "./protocol";
 import { focusables } from "./modal";
@@ -348,8 +349,8 @@ describe("playing", () => {
 	});
 });
 
-describe("Stop in the top bar (TD-5538)", () => {
-	const inBar = () => document.querySelector<HTMLButtonElement>(".titlebar button.reading");
+describe("Stop beside the facts (TD-5538)", () => {
+	const inBar = () => document.querySelector<HTMLButtonElement>("[data-part~='facts'] button.reading");
 	const overDialog = () => document.querySelector<HTMLButtonElement>("button.reading[data-modal-live]");
 
 	function add(component: Component<Record<string, never>>): void {
@@ -359,9 +360,10 @@ describe("Stop in the top bar (TD-5538)", () => {
 		flushSync();
 	}
 
-	it("is there from the tap to the last word, waiting included, and stops it", () => {
+	it.each(FACTS_BARS)("is there from the tap to the last word, waiting included, and stops it: %s", (_where, look, Bar) => {
 		voice("ready");
-		add(TitleBar);
+		setLook(look);
+		add(Bar);
 		expect(inBar()).toBeNull();
 		const button = speaker(show("m1", REPLY));
 		press(button);
@@ -375,9 +377,10 @@ describe("Stop in the top bar (TD-5538)", () => {
 		expect(button.title).toBe("Read aloud");
 	});
 
-	it("is there over Settings, which covers the top bar, and works by keyboard", async () => {
+	it.each(FACTS_BARS)("is there over Settings, which covers %s, and works by keyboard", async (_where, look, Bar) => {
 		voice("ready");
-		add(TitleBar);
+		setLook(look);
+		add(Bar);
 		add(ApprovalWaitingNotice);
 		add(SettingsPane);
 		shown.push(mount(ReadAloudStop, { target: document.body, props: { overDialog: true } }));

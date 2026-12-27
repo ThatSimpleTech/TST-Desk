@@ -1,0 +1,107 @@
+/* Modern (TD-5567), what opens instead of the chat or over it: Settings, first
+ * run, Scheduled, Projects, Artifacts, Code, Browser, connecting to a
+ * computer. Read after modern.css, which has every value, the shared parts
+ * (buttons, fields, switches, choices, menus, dialogs) and the window itself.
+ * The same rules hold here: parts by their `data-part` name, never a class,
+ * and :root[data-look="modern"] in front of everything.
+ */
+
+/* ══ Settings ═══════════════════════════════════════════════════════════ */
+
+:root[data-look="modern"] [data-part~="settings"] {
+	border-color: var(--modern-edge);
+}
+
+:root[data-look="modern"] [data-part~="settings-nav"] {
+	flex-basis: 11.5rem;
+	gap: 1px;
+	background: var(--modern-panel);
+	border-right: 0;
+	scrollbar-width: thin;
+}
+
+:root[data-look="modern"] [data-part~="settings-nav-item"] {
+	padding: 7px 10px;
+	line-height: 18px;
+}
+
+:root[data-look="modern"] [data-part~="settings-nav-item"]:hover {
+	background: var(--modern-soft-hover);
+	color: var(--color-ink);
+}
+
+:root[data-look="modern"] [data-part~="settings-nav-item"][data-state~="active"] {
+	background: var(--modern-soft);
+	color: var(--color-ink);
+}
+
+:root[data-look="modern"] [data-part~="settings-main"] {
+	padding: var(--space-4) var(--space-6);
+}
+
+:root[data-look="modern"] [data-part~="settings-page-title"] {
+	font-size: 1.0625rem;
+	letter-spacing: var(--tracking-display);
+}
+
+:root[data-look="modern"] [data-part~="settings-content"] {
+	scrollbar-width: thin;
+}
+
+:root[data-look="modern"] [data-part~="settings-block"],
+:root[data-look="modern"] [data-part~="settings-group"] {
+	margin-top: var(--space-6);
+	padding-top: 0;
+	border-top: 0;
+}
+
+:root[data-look="modern"] [data-part~="settings-row"] {
+	margin-top: var(--space-4);
+}
+
+:root[data-look="modern"] [data-part~="settings-hint"] {
+	color: var(--color-ink-muted);
+	line-height: 1.5;
+}
+
+:root[data-look="modern"] [data-part~="settings-block"] + [data-part~="settings-hint"] {
+	margin-top: 2px;
+	max-width: calc(100% - 64px);
+}
+
+/* A tile is its picture; the chosen one wears a ring of ink. */
+:root[data-look="modern"] [data-part~="settings-tiles"] {
+	gap: var(--space-4) var(--space-3);
+}
+
+:root[data-look="modern"] [data-part~="settings-tile"],
+:root[data-look="modern"] [data-part~="settings-tile"]:is(:hover, [data-state~="active"]) {
+	gap: 6px;
+	padding: 0;
+	border: 0;
+	box-shadow: none;
+}
+
+:root[data-look="modern"] [data-part~="settings-picture"],
+:root[data-look="modern"] [data-part~="settings-preview"] {
+	border-radius: var(--radius-md);
+	outline: 1px solid var(--modern-edge);
+	outline-offset: -1px;
+}
+
+:root[data-look="modern"] [data-part~="settings-tile"]:hover > :is([data-part~="settings-picture"], [data-part~="settings-preview"]) {
+	outline-color: var(--modern-edge-strong);
+}
+
+:root[data-look="modern"] [data-part~="settings-tile"][data-state~="active"] > :is([data-part~="settings-picture"], [data-part~="settings-preview"]) {
+	outline: 2px solid var(--color-ink);
+	outline-offset: 0;
+}
+
+:root[data-look="modern"] [data-part~="settings-name"] {
+	padding: 0 2px;
+}
+
+:root[data-look="modern"] [data-part~="settings-tile"][data-state~="active"] [data-part~="settings-name"] {
+	font-weight: var(--weight-medium);
+}

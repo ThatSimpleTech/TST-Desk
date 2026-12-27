@@ -8,7 +8,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
-import { BASE, LOOK_SHEETS, OWN_LOOKS, palette, valueOf, type Tokens } from "./sheets.test-util";
+import { BASE, LOOK_SHEETS, OWN_LOOKS, palette, sheetFiles, valueOf, type Tokens } from "./sheets.test-util";
 
 const read = (path: string): string => readFileSync(resolve(process.cwd(), path), "utf-8");
 const bare = (css: string): string => css.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -80,7 +80,18 @@ describe("Classic", () => {
 	});
 });
 
-describe.each(OWN_LOOKS)("%s.css", (id) => {
+describe("the files", () => {
+	it("are all read, in the order the window lays them: the values and the window first, the pages after", () => {
+		expect(sheetFiles("modern")).toEqual(["src/lib/looks/modern.css", "src/lib/looks/modern-pages.css"]);
+		const imported = [...OWN_LOOKS.flatMap(sheetFiles), "src/lib/looks/message.css"].map((path) => path.split("/").pop());
+		const present = readdirSync(resolve(process.cwd(), "src/lib/looks"), { withFileTypes: true })
+			.map((entry) => entry.name)
+			.filter((name) => name.endsWith(".css"));
+		expect(present.sort()).toEqual(imported.sort());
+	});
+});
+
+describe.each(OWN_LOOKS)("the sheets of %s", (id) => {
 	const { css, light, forced } = LOOK_SHEETS[id];
 
 	it("sets only tokens that tokens.css has, or its own", () => {

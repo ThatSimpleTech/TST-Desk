@@ -58,6 +58,7 @@
 	import { startScheduled, refreshJobs } from '../scheduled.svelte.js';
 	import { startCodeFeed, refreshCodeFeed } from '../code-feed.svelte.js';
 	import TitleBar from './TitleBar.svelte';
+	import FootLine from './FootLine.svelte';
 	import NotificationBanner from '../NotificationBanner.svelte';
 	import UpdateBanner from '../UpdateBanner.svelte';
 	import { startUpdates } from '../update.svelte';
@@ -118,6 +119,7 @@
 	import { installBack, isBackPress } from '../back';
 	import { narrowMediaQuery } from '../layout-mode';
 	import { states } from '../looks/parts';
+	import { look } from '../looks/store.svelte.js';
 
 	// TD-3701: one AppShell. Below 640px the CSS hides rail + inspector;
 	// showRail / rightPane.open reveal them again. The inspector starts
@@ -507,8 +509,23 @@
 
 <svelte:window onkeydown={onGlobalKeydown} onclick={onWindowClick} />
 
+{#snippet sessionsButton()}
+	<button
+		class="shell-gear"
+		data-part="header-sessions header-button icon-button"
+		type="button"
+		title="Sessions"
+		aria-label="Show sessions"
+		aria-pressed={showRail}
+		data-state={showRail ? 'on' : undefined}
+		onclick={toggleRail}><Icon name="panel-left" size={16} /></button
+	>
+{/snippet}
+
 <header class="shell-header" data-part="header">
 	<span class="shell-title" data-part="header-title">TST Desk</span>
+	<!-- Modern (TD-5567) has it at the left edge, before the chat's name. -->
+	{#if narrow && look.current === 'modern'}{@render sessionsButton()}{/if}
 	<!-- Connection state (TD-1003) sits beside the wordmark: nothing at all
 	     while connected, a labelled pill for anything else. -->
 	<ConnectionBanner />
@@ -543,18 +560,7 @@
 		aria-label="Run doctor diagnostics"
 		onclick={runDoctor}><Icon name="stethoscope" size={16} /></button
 	>
-	{#if narrow}
-		<button
-			class="shell-gear"
-			data-part="header-sessions header-button icon-button"
-			type="button"
-			title="Sessions"
-			aria-label="Show sessions"
-			aria-pressed={showRail}
-			data-state={showRail ? 'on' : undefined}
-			onclick={toggleRail}><Icon name="panel-left" size={16} /></button
-		>
-	{/if}
+	{#if narrow && look.current !== 'modern'}{@render sessionsButton()}{/if}
 	<button
 		class="shell-gear"
 		data-part="header-side header-button icon-button"
@@ -723,6 +729,10 @@
 <WorkspaceTrustCard />
 {#if projects.surface === 'home'}
 	<MemoryProposalBar />
+{/if}
+{#if look.current === 'modern'}
+	<!-- The folder and the facts, last as on the screen (TD-5567). -->
+	<FootLine />
 {/if}
 <ToastStack />
 <WizardPane />

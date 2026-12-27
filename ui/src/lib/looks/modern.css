@@ -1,16 +1,28 @@
-/* Modern (TD-5567): clean and quiet.
+/* Modern (TD-5567): the desk and the sheet.
  *
- * Three blocks of token values, then the rules that values cannot express.
- * A rule reaches a part through its `data-part` name (parts.ts says how the
- * names are built), never through a component's class name, and always
- * starts with :root[data-look="modern"], so nothing here can touch
- * another look. tokens.test.ts holds this file to the same rules as
- * tokens.css: known names, the two dark blocks in step, 4.5:1 for text.
+ * The list of chats, the name of the chat, the tools and the facts lie on a
+ * grey desk; the chat, the right pane and a card that asks something are
+ * white sheets on it. The strip over the chat holds its name and the tools.
+ * The folder and the numbers are a thin line at the foot of the window: there
+ * when looked for, never in the way. No line where a change of tone or some
+ * air does it. Ink is for what a person presses. The yellow is for one thing
+ * only: something is alive or waits for the person.
  *
- * The idea: the chat is the thing. One white ground, one grey panel for the
- * list; no line where a change of tone or some air does it. Ink is for what
- * a person presses. The yellow is for one thing only: something is alive or
- * waits for the person.
+ * Two files, read in this order:
+ *   modern.css        values, shared parts, the window itself: header, foot
+ *                     line, list, chat, message box, the cards that ask,
+ *                     right pane, palette
+ *   modern-pages.css  what opens instead of the chat or over it: Settings,
+ *                     first run, Scheduled, Projects, Artifacts, Code,
+ *                     Browser, connecting to a computer
+ *
+ * Three blocks of token values come first, then the rules that values cannot
+ * express. A rule reaches a part through its `data-part` name (parts.ts says
+ * how the names are built), never through a component's class name, and always
+ * starts with :root[data-look="modern"], so nothing here can touch another
+ * look. tokens.test.ts and look-sheets.test.ts hold both files to the same
+ * rules as tokens.css: known names, the two dark blocks in step, 4.5:1 for
+ * text.
  */
 
 /* Light, and what both themes share. This block is stronger than Classic's
@@ -22,7 +34,7 @@
 	--color-sunken:         #f6f6f6;
 	--color-ink:            #171717;
 	--color-ink-secondary:  #525252;
-	--color-ink-muted:      #696969;
+	--color-ink-muted:      #636363;
 	--color-hairline:       #e5e5e5;
 	--color-user-bubble:    #f3f3f3;
 	--color-accent:         #171717;
@@ -32,19 +44,21 @@
 	--color-warn:           #855400;
 	--color-err:            #bd3227;
 
-	--modern-panel:         #f6f6f6;   /* the list of chats, the settings menu */
-	--modern-soft:          #ebebeb;   /* the chosen row, a quiet button */
-	--modern-soft-hover:    #f0f0f0;   /* a row under the pointer */
+	--modern-desk:          #efefef;   /* what everything lies on */
+	--modern-sheet-edge:    #dedede;   /* round a sheet, and round the open chat's row */
+	--modern-field:         #f3f3f3;   /* the message box, on its sheet */
+	--modern-panel:         #f4f4f4;   /* the settings menu */
+	--modern-soft:          #e4e4e4;   /* the chosen one, a quiet button */
+	--modern-soft-hover:    #e7e7e7;   /* a row under the pointer */
 	--modern-press:         #e2e2e2;   /* a quiet button under the pointer */
 	--modern-edge:          #d9d9d9;   /* round a field, a card, a menu */
 	--modern-edge-strong:   #8f8f8f;   /* round a field being typed in */
-	--modern-edge-focus:    #bababa;   /* round the message box, which is nearly always typed in */
 	--modern-track:         #949494;   /* a switch that is off */
 	--modern-knob:          #ffffff;
 	--modern-raised:        #ffffff;   /* the chosen one of a few, on the soft ground */
 	--modern-ink-hover:     #3a3a3a;
 	--modern-ring:          rgb(0 0 0 / 0.45);   /* holds the yellow dot together on white */
-	--modern-signal:        #ffe501;
+	--modern-signal:        #ffe501;   /* the one signal; the same in both themes */
 	--modern-on-signal:     #171717;
 
 	--syn-comment:          #6b6b6b;
@@ -104,15 +118,17 @@
 	--radius-lg:          12px;
 	--radius-xl:          12px;
 	--radius-pill:        6px;
+	--header-height:      44px;
 	--header-pad:         var(--space-4);
-	--header-bg:          var(--color-ground);
+	--header-bg:          var(--modern-desk);
 	--header-line:        none;
+	--split-gap:          8px;
 	--tab-mark:           0px;
-	--row-pad:            5px var(--space-2);
+	--row-pad:            6px 10px;
 	--row-radius:         8px;
 	--row-mark:           0px;
 	--row-hover-bg:       var(--modern-soft-hover);
-	--row-active-bg:      var(--modern-soft);
+	--row-active-bg:      #ffffff;
 	--turn-gap:           var(--space-5);
 	--turn-line:          none;
 	--turn-pad:           0px;
@@ -151,20 +167,19 @@
 		--color-warn:           #dfa94a;
 		--color-err:            #f0897c;
 
-		--modern-panel:         #151515;
-		--modern-soft:          #292929;
-		--modern-soft-hover:    #202020;
+		--modern-desk:          #111111;
+		--modern-sheet-edge:    #2b2b2b;
+		--modern-field:         #282828;
+		--modern-panel:         #171717;
+		--modern-soft:          #2b2b2b;
+		--modern-soft-hover:    #1f1f1f;
 		--modern-press:         #353535;
 		--modern-edge:          #383838;
 		--modern-edge-strong:   #7d7d7d;
-		--modern-edge-focus:    #505050;
 		--modern-track:         #6f6f6f;
-		--modern-knob:          #ffffff;
 		--modern-raised:        #3b3b3b;
 		--modern-ink-hover:     #ffffff;
 		--modern-ring:          rgb(0 0 0 / 0);
-		--modern-signal:        #ffe501;
-		--modern-on-signal:     #171717;
 
 		--syn-comment:          #989898;
 		--syn-keyword:          #f0897c;
@@ -181,6 +196,8 @@
 		--bg-aurora-veil:           rgb(27 27 27 / 0.74);
 		--bg-constellation-veil:    rgb(27 27 27 / 0.2);
 		--bg-firefly-veil:          rgb(27 27 27 / 0.15);
+
+		--row-active-bg:        #292929;
 	}
 }
 
@@ -200,20 +217,19 @@
 	--color-warn:           #dfa94a;
 	--color-err:            #f0897c;
 
-	--modern-panel:         #151515;
-	--modern-soft:          #292929;
-	--modern-soft-hover:    #202020;
+	--modern-desk:          #111111;
+	--modern-sheet-edge:    #2b2b2b;
+	--modern-field:         #282828;
+	--modern-panel:         #171717;
+	--modern-soft:          #2b2b2b;
+	--modern-soft-hover:    #1f1f1f;
 	--modern-press:         #353535;
 	--modern-edge:          #383838;
 	--modern-edge-strong:   #7d7d7d;
-	--modern-edge-focus:    #505050;
 	--modern-track:         #6f6f6f;
-	--modern-knob:          #ffffff;
 	--modern-raised:        #3b3b3b;
 	--modern-ink-hover:     #ffffff;
 	--modern-ring:          rgb(0 0 0 / 0);
-	--modern-signal:        #ffe501;
-	--modern-on-signal:     #171717;
 
 	--syn-comment:          #989898;
 	--syn-keyword:          #f0897c;
@@ -230,9 +246,11 @@
 	--bg-aurora-veil:           rgb(27 27 27 / 0.74);
 	--bg-constellation-veil:    rgb(27 27 27 / 0.2);
 	--bg-firefly-veil:          rgb(27 27 27 / 0.15);
+
+	--row-active-bg:        #292929;
 }
 
-/* ══ Everywhere ═════════════════════════════════════════════════════════ */
+/* ══ Shared parts ═══════════════════════════════════════════════════════ */
 
 :root[data-look="modern"] {
 	scrollbar-color: var(--modern-edge) transparent;
@@ -244,8 +262,10 @@
 	font-family: inherit;
 }
 
-/* Marks that mean something. Yellow: it runs, or it waits for the person.
-   A fine ring keeps the yellow visible on white. */
+/* ── Marks that mean something ── */
+
+/* Yellow: it runs, or it waits for the person. A fine ring keeps the yellow
+   visible on white. */
 :root[data-look="modern"] [data-part~="dot"][data-state~="working"],
 :root[data-look="modern"] [data-part~="dot"][data-state~="needs_you"],
 :root[data-look="modern"] [data-part~="dot"][data-state~="waiting"],
@@ -272,12 +292,9 @@
 	box-shadow: inset 0 0 0 2px var(--color-ink-muted);
 }
 
-/* A quiet chat has nothing to say. Its place stays, so names line up. */
-:root[data-look="modern"] [data-part~="rail-row"] [data-part~="rail-row-dot"][data-state~="finished"] {
-	background: transparent;
-}
+/* ── Buttons ── */
 
-/* Icon buttons: no frame, a soft square under the pointer. */
+/* Only an icon: no frame, a soft square under the pointer. */
 :root[data-look="modern"] [data-part~="header-button"],
 :root[data-look="modern"] [data-part~="rail-icon-button"] {
 	justify-content: center;
@@ -299,7 +316,24 @@
 	background: var(--modern-soft);
 }
 
-/* A switch is a switch. The word stays for a screen reader. */
+/* Keys on a button: words, not boxes. */
+:root[data-look="modern"] [data-part~="button"] [data-part~="kbd"] {
+	padding: 0;
+	border: 0;
+	font-size: 11px;
+	font-weight: var(--weight-normal);
+	white-space: nowrap;
+	opacity: 0.85;
+}
+
+/* ── Fields and boxes to tick ── */
+
+:root[data-look="modern"] [data-part~="checkbox"] {
+	accent-color: var(--color-ink);
+}
+
+/* ── Switches: the word stays for a screen reader ── */
+
 :root[data-look="modern"] [data-part~="switch"] {
 	position: relative;
 	flex: none;
@@ -341,7 +375,8 @@
 	opacity: 0.4;
 }
 
-/* One of a few, side by side: one soft strip, the chosen one lifted. */
+/* ── One of a few, side by side: one soft strip, the chosen one lifted ── */
+
 :root[data-look="modern"] [data-part~="settings-choices"],
 :root[data-look="modern"] [data-part~="settings-seg"] {
 	gap: 0;
@@ -371,36 +406,72 @@
 	box-shadow: 0 1px 2px rgb(0 0 0 / 0.14);
 }
 
-/* Keys on a button: words, not boxes. */
-:root[data-look="modern"] [data-part~="button"] [data-part~="kbd"] {
-	padding: 0;
-	border: 0;
-	font-size: 11px;
-	font-weight: var(--weight-normal);
-	white-space: nowrap;
-	opacity: 0.85;
+/* ── Menus and cards that float ── */
+
+:root[data-look="modern"] [data-part~="menu"],
+:root[data-look="modern"] [data-part~="popover"] {
+	border-color: var(--modern-edge);
+	border-radius: 10px;
+	box-shadow: var(--shadow-md);
 }
 
-/* ══ Where you are, and the quiet facts ═════════════════════════════════ */
+/* The row's menu opens inside the list, so it does not float. */
+:root[data-look="modern"] [data-part~="rail-row-menu"] {
+	box-shadow: none;
+}
+
+/* ══ The desk ═══════════════════════════════════════════════════════════ */
+
+:root[data-look="modern"] main {
+	background: var(--modern-desk);
+}
+
+/* The gap between two sheets is where the width is dragged. */
+:root[data-look="modern"] [data-part~="split-divider"] {
+	background: transparent;
+}
+
+:root[data-look="modern"] [data-part~="split-divider"]:is(:hover, :focus-visible),
+:root[data-look="modern"] [data-part~="split"][data-state~="dragging"] [data-part~="split-divider"] {
+	background: linear-gradient(var(--color-ink), var(--color-ink)) center / 2px 32px no-repeat;
+}
+
+/* ══ Header: the chat's name and the tools ══════════════════════════════ */
 
 :root[data-look="modern"] [data-part~="header-title"] {
 	font-size: 14px;
 	letter-spacing: var(--tracking-display);
 }
 
-:root[data-look="modern"] [data-part~="workspace-button"] {
-	gap: 6px;
-	padding: 6px var(--space-2);
-	border: 0;
-	border-radius: 6px;
-	font-size: var(--text-sm);
-	font-weight: var(--weight-normal);
-	color: var(--color-ink-secondary);
+:root[data-look="modern"] [data-part~="header-chat"] {
+	font-size: 0.875rem;
+	font-weight: var(--weight-semibold);
+	letter-spacing: var(--tracking-display);
+	color: var(--color-ink);
 }
 
-:root[data-look="modern"] :is([data-part~="workspace-button"], [data-part~="workspace-picker"]) {
+/* Off the chat, the page has a name of its own. */
+:root[data-look="modern"] main:has([data-part~="main-layer"][data-state~="hidden"]) [data-part~="header-chat"] {
+	display: none;
+}
+
+/* ══ The line at the foot: the folder and the facts ═════════════════════ */
+
+:root[data-look="modern"] [data-part~="workspace-picker"] {
+	min-width: 0;
+}
+
+:root[data-look="modern"] [data-part~="workspace-button"] {
+	position: relative;
+	top: 1px;
+	gap: 6px;
 	min-width: 0;
 	max-width: 100%;
+	padding: 5px var(--space-2);
+	border: 0;
+	border-radius: 6px;
+	font-weight: var(--weight-normal);
+	color: var(--color-ink-muted);
 }
 
 /* The folder's name gives way, its icon and its arrow do not. */
@@ -416,24 +487,40 @@
 	color: var(--color-ink);
 }
 
-:root[data-look="modern"] [data-part~="facts-chat"] {
-	font-size: var(--text-sm);
+:root[data-look="modern"] [data-part~="facts"] {
+	flex: none;
+	gap: var(--space-1);
+}
+
+:root[data-look="modern"] [data-part~="facts-status"] {
+	gap: 6px;
+	min-width: 0;
+	padding: 0 var(--space-2);
+	font-weight: var(--weight-normal);
+	color: var(--color-ink-secondary);
+}
+
+:root[data-look="modern"] [data-part~="facts-status"]:is([data-state~="working"], [data-state~="checking"], [data-state~="waiting"], [data-state~="failed"], [data-state~="cut_off"]) {
 	font-weight: var(--weight-medium);
 	color: var(--color-ink);
 }
 
-/* Off the chat, the header says the folder; the page has its own name. */
-:root[data-look="modern"] main:has([data-part~="main-layer"][data-state~="hidden"]) [data-part~="facts-chat"] {
+/* Done and stopped are the resting state: the word is enough. */
+:root[data-look="modern"] [data-part~="facts-status"]:is([data-state~="done"], [data-state~="stopped"]) {
+	color: var(--color-ink-muted);
+}
+
+:root[data-look="modern"] [data-part~="facts-status"]:is([data-state~="done"], [data-state~="stopped"]) [data-part~="facts-dot"] {
 	display: none;
 }
 
-:root[data-look="modern"] [data-part~="facts"] {
-	gap: var(--space-1);
+/* The line over the message box says the step while the chat is in view. */
+:root[data-look="modern"] main:has([data-part~="chat-status-step"]):not(:has([data-part~="main-layer"][data-state~="hidden"])) [data-part~="facts-status-step"] {
+	display: none;
 }
 
-:root[data-look="modern"] [data-part~="context-button"],
-:root[data-look="modern"] [data-part~="cost-button"] {
-	padding: 6px var(--space-2);
+:root[data-look="modern"] :is([data-part~="context-button"], [data-part~="cost-button"]) {
+	padding: 4px var(--space-2);
 	border-radius: 6px;
 	font-family: var(--font-sans);
 	font-size: var(--text-xs);
@@ -459,7 +546,7 @@
 
 :root[data-look="modern"] [data-part~="screen-stop"] {
 	gap: 6px;
-	padding: 6px var(--space-2);
+	padding: 4px var(--space-2);
 	border-color: transparent;
 	border-radius: 6px;
 	font-weight: var(--weight-normal);
@@ -477,36 +564,16 @@
 	color: var(--color-err);
 }
 
-:root[data-look="modern"] [data-part~="facts-status"] {
-	gap: 6px;
-	font-weight: var(--weight-normal);
-	color: var(--color-ink-secondary);
-	min-width: 0;
-}
-
-:root[data-look="modern"] [data-part~="facts-status"]:is([data-state~="working"], [data-state~="checking"], [data-state~="waiting"], [data-state~="failed"], [data-state~="cut_off"]) {
-	font-weight: var(--weight-medium);
-	color: var(--color-ink);
-}
-
-/* Done and stopped are the resting state: the word is enough. */
-:root[data-look="modern"] [data-part~="facts-status"]:is([data-state~="done"], [data-state~="stopped"]) {
-	color: var(--color-ink-muted);
-}
-
-:root[data-look="modern"] [data-part~="facts-status"]:is([data-state~="done"], [data-state~="stopped"]) [data-part~="facts-dot"] {
-	display: none;
-}
-
-/* The line over the message box says the step while the chat is in view. */
-:root[data-look="modern"] main:has([data-part~="chat-status-step"]):not(:has([data-part~="main-layer"][data-state~="hidden"])) [data-part~="facts-status-step"] {
-	display: none;
+/* What opens from the foot of the window opens upward. */
+:root[data-look="modern"] :is([data-part~="context-popover"], [data-part~="cost-popover"], [data-part~="workspace-menu"]) {
+	top: auto !important;
+	bottom: 100%;
 }
 
 /* ══ List of chats ══════════════════════════════════════════════════════ */
 
 :root[data-look="modern"] [data-part~="rail"] {
-	background: var(--modern-panel);
+	background: transparent;
 	border-right: 0;
 }
 
@@ -541,6 +608,7 @@
 
 :root[data-look="modern"] [data-part~="rail-fn"] {
 	min-height: 28px;
+	padding-inline: 10px;
 	color: var(--color-ink-secondary);
 }
 
@@ -566,10 +634,12 @@
 	background: transparent;
 }
 
+/* ── Headings: History, Starred, Recent ── */
+
 :root[data-look="modern"] [data-part~="rail-section-head"] {
 	gap: 6px;
 	margin-top: var(--space-3);
-	padding: 0 0 0 var(--space-2);
+	padding: 0 0 0 10px;
 	min-height: 28px;
 	border-top: 0;
 }
@@ -615,7 +685,7 @@
 }
 
 :root[data-look="modern"] [data-part~="rail-group-label"] {
-	padding: var(--space-3) var(--space-2) var(--space-1);
+	padding: var(--space-3) var(--space-2) var(--space-1) 10px;
 	line-height: 16px;
 }
 
@@ -631,7 +701,29 @@
 	gap: 1px;
 }
 
+:root[data-look="modern"] [data-part~="rail-show-all"] {
+	margin-inline: 0;
+	padding-left: 10px;
+	color: var(--color-ink-muted);
+}
+
+:root[data-look="modern"] [data-part~="rail-show-all"]:hover {
+	background: var(--modern-soft-hover);
+}
+
+/* ── A chat: its name flush left, its state at the right edge ── */
+
+:root[data-look="modern"] [data-part~="rail-row"][data-state~="active"] {
+	box-shadow: 0 0 0 1px var(--modern-sheet-edge);
+}
+
+:root[data-look="modern"] [data-part~="rail-row-open"] {
+	position: relative;
+	gap: var(--space-2);
+}
+
 :root[data-look="modern"] [data-part~="rail-row-text"] {
+	flex: 1;
 	gap: 1px;
 }
 
@@ -653,14 +745,22 @@
 	color: var(--color-ink);
 }
 
-:root[data-look="modern"] [data-part~="rail-show-all"] {
-	padding-left: 24px;
-	color: var(--color-ink-muted);
+:root[data-look="modern"] [data-part~="rail-row-dot"] {
+	position: absolute;
+	top: 11px;
+	right: 4px;
 }
 
-:root[data-look="modern"] [data-part~="rail-show-all"]:hover {
-	background: var(--modern-soft-hover);
+/* A quiet chat has nothing to say. */
+:root[data-look="modern"] [data-part~="rail-row-dot"][data-state~="finished"] {
+	display: none;
 }
+
+:root[data-look="modern"] [data-part~="rail-row-open"]:has([data-part~="rail-row-dot"]:not([data-state~="finished"])) [data-part~="rail-row-title"] {
+	margin-right: 10px;
+}
+
+/* ── The account, under the list ── */
 
 :root[data-look="modern"] [data-part~="rail-account"] {
 	width: auto;
@@ -670,8 +770,16 @@
 	border-radius: var(--radius-md);
 }
 
+:root[data-look="modern"] [data-part~="rail-account"]:not([data-state~="compact"]) {
+	gap: 4px;
+}
+
 :root[data-look="modern"] [data-part~="rail-account"]:hover {
 	background: var(--modern-soft-hover);
+}
+
+:root[data-look="modern"] [data-part~="rail-account"]:not([data-state~="compact"]) [data-part~="rail-account-avatar"] {
+	margin-left: -4px;
 }
 
 :root[data-look="modern"] [data-part~="rail-account-label"] {
@@ -714,10 +822,7 @@
 	opacity: 0.8;
 }
 
-:root[data-look="modern"] [data-part~="message-body"] + [data-part~="chat-fold"] {
-	margin-top: 6px;
-}
-
+:root[data-look="modern"] [data-part~="message-body"] + [data-part~="chat-fold"],
 :root[data-look="modern"] [data-part~="chat-fold"] + [data-part~="message-body"] {
 	margin-top: 6px;
 }
@@ -743,10 +848,7 @@
 	margin-top: 2px;
 }
 
-:root[data-look="modern"] [data-part~="chat-status"] {
-	color: var(--color-ink-muted);
-}
-
+:root[data-look="modern"] [data-part~="chat-status"],
 :root[data-look="modern"] [data-part~="chat-status-step"] {
 	color: var(--color-ink-muted);
 }
@@ -783,18 +885,20 @@
 	border-color: var(--modern-edge);
 }
 
-/* ── Composer ── */
-
-:root[data-look="modern"] [data-part~="composer-draft"] [data-part~="field-bare"] {
-	display: block;
-}
+/* ══ The message box: one soft line ═════════════════════════════════════ */
 
 :root[data-look="modern"] [data-part~="composer-card"] {
-	border-color: var(--modern-edge);
+	padding: 6px 6px 6px 14px;
+	border-color: transparent;
+	background: var(--modern-field);
 }
 
 :root[data-look="modern"] [data-part~="composer-card"]:focus-within {
-	border-color: var(--modern-edge-focus);
+	border-color: var(--modern-edge);
+}
+
+:root[data-look="modern"] [data-part~="composer-draft"] [data-part~="field-bare"] {
+	display: block;
 }
 
 :root[data-look="modern"] [data-part~="composer-card"] [data-part~="field-bare"]::placeholder {
@@ -802,16 +906,14 @@
 	opacity: 1;
 }
 
-:root[data-look="modern"] [data-part~="model-mode"],
-:root[data-look="modern"] [data-part~="model-chip"] {
+:root[data-look="modern"] :is([data-part~="model-mode"], [data-part~="model-chip"]) {
 	border-radius: 6px;
 	font-weight: var(--weight-normal);
 	color: var(--color-ink-secondary);
 }
 
-:root[data-look="modern"] [data-part~="model-chip"]:hover,
-:root[data-look="modern"] [data-part~="model-mode"]:hover:not([aria-pressed="true"]) {
-	background: var(--modern-soft-hover);
+:root[data-look="modern"] :is([data-part~="model-mode"], [data-part~="model-chip"]):hover:not([aria-pressed="true"]) {
+	background: var(--modern-soft);
 	color: var(--color-ink);
 }
 
@@ -821,8 +923,7 @@
 	font-weight: var(--weight-medium);
 }
 
-:root[data-look="modern"] [data-part~="composer-attach"],
-:root[data-look="modern"] [data-part~="dictation-button"] {
+:root[data-look="modern"] :is([data-part~="composer-attach"], [data-part~="dictation-button"]) {
 	border-radius: var(--radius-md);
 	color: var(--color-ink-secondary);
 }
@@ -833,19 +934,6 @@
 	color: var(--color-ink-muted);
 }
 
-/* ══ Menus and cards that float ═════════════════════════════════════════ */
-
-:root[data-look="modern"] [data-part~="menu"],
-:root[data-look="modern"] [data-part~="popover"] {
-	border-color: var(--modern-edge);
-	border-radius: 10px;
-	box-shadow: var(--shadow-md);
-}
-
-:root[data-look="modern"] [data-part~="rail-row-menu"] {
-	box-shadow: none;
-}
-
 /* ══ A request for a yes ════════════════════════════════════════════════ */
 
 :root[data-look="modern"] main > [data-part~="approval-bar"] {
@@ -854,10 +942,11 @@
 	scrollbar-width: thin;
 }
 
+/* The bar is the sheet; the card only says what goes where on it. */
 :root[data-look="modern"] [data-part~="approval-card"] {
 	gap: var(--space-3);
-	border: 1px solid var(--modern-edge);
-	border-radius: var(--radius-lg);
+	border: 0;
+	background: transparent;
 	box-shadow: none;
 }
 
@@ -922,6 +1011,7 @@
 
 :root[data-look="modern"] [data-part~="approval-actions"] {
 	padding-top: 2px;
+	background: var(--color-ground);
 }
 
 :root[data-look="modern"] [data-part~="approval-note"] {
@@ -931,8 +1021,7 @@
 	background: var(--color-lifted);
 }
 
-:root[data-look="modern"] [data-part~="approval-deny"],
-:root[data-look="modern"] [data-part~="approval-approve"] {
+:root[data-look="modern"] :is([data-part~="approval-deny"], [data-part~="approval-approve"]) {
 	height: 34px;
 	padding: 0 14px;
 	border-color: transparent;
@@ -949,21 +1038,7 @@
 	color: var(--color-err);
 }
 
-:root[data-look="modern"] [data-part~="checkbox"] {
-	accent-color: var(--color-ink);
-}
-
 /* ══ Right pane ═════════════════════════════════════════════════════════ */
-
-:root[data-look="modern"] [data-part~="split-divider"] {
-	background: transparent;
-	border-left: 1px solid var(--color-hairline);
-}
-
-:root[data-look="modern"] [data-part~="split-divider"]:is(:hover, :focus-visible),
-:root[data-look="modern"] [data-part~="split"][data-state~="dragging"] [data-part~="split-divider"] {
-	border-left: 2px solid var(--color-ink);
-}
 
 :root[data-look="modern"] [data-part~="side-tabs"] {
 	flex-wrap: wrap;
@@ -973,8 +1048,7 @@
 	border-bottom: 0;
 }
 
-:root[data-look="modern"] [data-part~="side-tab"],
-:root[data-look="modern"] [data-part~="side-tab-more"] {
+:root[data-look="modern"] :is([data-part~="side-tab"], [data-part~="side-tab-more"]) {
 	min-height: 28px;
 	padding: 0 7px;
 	border: 0;
@@ -983,8 +1057,7 @@
 	white-space: nowrap;
 }
 
-:root[data-look="modern"] [data-part~="side-tab"][data-state~="active"],
-:root[data-look="modern"] [data-part~="side-tab-more"][data-state~="active"] {
+:root[data-look="modern"] :is([data-part~="side-tab"], [data-part~="side-tab-more"])[data-state~="active"] {
 	background: var(--modern-soft);
 	color: var(--color-ink);
 	font-weight: var(--weight-medium);
@@ -1003,7 +1076,8 @@
 	margin-left: 0;
 }
 
-/* Plan: a name over its text, not two narrow columns. */
+/* ── Plan: a name over its text, not two narrow columns ── */
+
 :root[data-look="modern"] [data-part~="plan-pane"] {
 	padding: var(--space-2) 15px var(--space-4);
 	gap: var(--space-6);
@@ -1041,7 +1115,8 @@
 	line-height: 1.45;
 }
 
-/* Files: names in the window's own face, a line of air between two files. */
+/* ── Files: names in the window's own face, air between two files ── */
+
 :root[data-look="modern"] [data-part~="files-item"] {
 	padding: var(--space-2) 15px;
 	border-bottom: 0;
@@ -1067,8 +1142,9 @@
 	font-size: var(--text-xs);
 }
 
-/* Activity: a list to read down, so no line under each step. A turn's name
-   carries the group. Rows keep their 32px: the list counts on it. */
+/* ── Activity: a list to read down, so no line under each step. A turn's
+   name carries the group. Rows keep their 32px: the list counts on it. ── */
+
 :root[data-look="modern"] [data-part~="activity-filters"] {
 	padding: 0 var(--space-2) var(--space-2);
 	border-bottom: 0;
@@ -1097,9 +1173,7 @@
 	opacity: 1;
 }
 
-:root[data-look="modern"] [data-part~="activity-chip-count"],
-:root[data-look="modern"] [data-part~="activity-turn-metrics"],
-:root[data-look="modern"] [data-part~="activity-turn-hidden"] {
+:root[data-look="modern"] :is([data-part~="activity-chip-count"], [data-part~="activity-turn-metrics"], [data-part~="activity-turn-hidden"]) {
 	font-family: var(--font-sans);
 }
 
@@ -1132,117 +1206,17 @@
 	color: var(--color-ink-muted);
 }
 
-/* ══ Settings ═══════════════════════════════════════════════════════════ */
+/* ══ The plan of the window, wide ═══════════════════════════════════════ */
 
-:root[data-look="modern"] [data-part~="settings"] {
-	border-color: var(--modern-edge);
-}
-
-:root[data-look="modern"] [data-part~="settings-nav"] {
-	flex-basis: 11.5rem;
-	gap: 1px;
-	background: var(--modern-panel);
-	border-right: 0;
-	scrollbar-width: thin;
-}
-
-:root[data-look="modern"] [data-part~="settings-nav-item"] {
-	padding: 7px 10px;
-	line-height: 18px;
-}
-
-:root[data-look="modern"] [data-part~="settings-nav-item"]:hover {
-	background: var(--modern-soft-hover);
-	color: var(--color-ink);
-}
-
-:root[data-look="modern"] [data-part~="settings-nav-item"][data-state~="active"] {
-	background: var(--modern-soft);
-	color: var(--color-ink);
-}
-
-:root[data-look="modern"] [data-part~="settings-main"] {
-	padding: var(--space-4) var(--space-6);
-}
-
-:root[data-look="modern"] [data-part~="settings-page-title"] {
-	font-size: 1.0625rem;
-	letter-spacing: var(--tracking-display);
-}
-
-:root[data-look="modern"] [data-part~="settings-content"] {
-	scrollbar-width: thin;
-}
-
-:root[data-look="modern"] [data-part~="settings-block"],
-:root[data-look="modern"] [data-part~="settings-group"] {
-	margin-top: var(--space-6);
-	padding-top: 0;
-	border-top: 0;
-}
-
-:root[data-look="modern"] [data-part~="settings-row"] {
-	margin-top: var(--space-4);
-}
-
-:root[data-look="modern"] [data-part~="settings-hint"] {
-	color: var(--color-ink-muted);
-	line-height: 1.5;
-}
-
-:root[data-look="modern"] [data-part~="settings-block"] + [data-part~="settings-hint"] {
-	margin-top: 2px;
-	max-width: calc(100% - 64px);
-}
-
-/* A tile is its picture; the chosen one wears a ring of ink. */
-:root[data-look="modern"] [data-part~="settings-tiles"] {
-	gap: var(--space-4) var(--space-3);
-}
-
-:root[data-look="modern"] [data-part~="settings-tile"],
-:root[data-look="modern"] [data-part~="settings-tile"]:is(:hover, [data-state~="active"]) {
-	gap: 6px;
-	padding: 0;
-	border: 0;
-	box-shadow: none;
-}
-
-:root[data-look="modern"] [data-part~="settings-picture"],
-:root[data-look="modern"] [data-part~="settings-preview"] {
-	border-radius: var(--radius-md);
-	outline: 1px solid var(--modern-edge);
-	outline-offset: -1px;
-}
-
-:root[data-look="modern"] [data-part~="settings-tile"]:hover > :is([data-part~="settings-picture"], [data-part~="settings-preview"]) {
-	outline-color: var(--modern-edge-strong);
-}
-
-:root[data-look="modern"] [data-part~="settings-tile"][data-state~="active"] > :is([data-part~="settings-picture"], [data-part~="settings-preview"]) {
-	outline: 2px solid var(--color-ink);
-	outline-offset: 0;
-}
-
-:root[data-look="modern"] [data-part~="settings-name"] {
-	padding: 0 2px;
-}
-
-:root[data-look="modern"] [data-part~="settings-tile"][data-state~="active"] [data-part~="settings-name"] {
-	font-weight: var(--weight-medium);
-}
-
-/* ══ The frame, on a window that is not a phone ═════════════════════════ */
-
-/* The window is a grid: the list runs from top to bottom, everything else
-   stands to its right. A card that asks something so comes up under the
-   chat it belongs to, and the list keeps its height. */
+/* A grid: the list runs from top to bottom, everything else stands to its
+   right. A card that asks something so comes up under the chat it belongs
+   to, and the list keeps its height. */
 @media (min-width: 640px) and (pointer: fine), (min-width: 640px) and (pointer: none), (min-width: 640px) and (min-device-height: 500px) {
 	:root[data-look="modern"] main {
 		position: relative;
 		display: grid;
 		grid-template-columns: auto minmax(0, 1fr);
-		grid-template-rows: auto auto auto minmax(0, 1fr) repeat(8, auto);
+		grid-template-rows: auto auto auto minmax(0, 1fr) repeat(7, auto) minmax(30px, auto);
 	}
 
 	:root[data-look="modern"] main > * {
@@ -1261,7 +1235,7 @@
 	:root[data-look="modern"] main > [data-part~="header"] { grid-row: 1; }
 	:root[data-look="modern"] main > [data-part~="banners"] { grid-row: 2; }
 	:root[data-look="modern"] main > [data-part~="update"] { grid-row: 3; }
-	:root[data-look="modern"] [data-part~="shell-body"] > [data-part~="split"] { grid-column: 2; grid-row: 4; min-height: 0; }
+	:root[data-look="modern"] [data-part~="shell-body"] > [data-part~="split"] { grid-column: 2; grid-row: 4; }
 	:root[data-look="modern"] main > :is([data-part~="approval-bar"], [data-part~="approval-strip"]) { grid-row: 5; }
 	:root[data-look="modern"] main > [data-part~="question-bar"] { grid-row: 6; }
 	:root[data-look="modern"] main > [data-part~="plan-review-bar"] { grid-row: 7; }
@@ -1269,41 +1243,50 @@
 	:root[data-look="modern"] main > [data-part~="schedule-card-bar"] { grid-row: 9; }
 	:root[data-look="modern"] main > [data-part~="trust-bar"] { grid-row: 10; }
 	:root[data-look="modern"] main > [data-part~="memory-card-bar"] { grid-row: 11; }
+	:root[data-look="modern"] main > [data-part~="foot"] { grid-row: 12; }
+
+	/* ── Sheets ── */
+
+	:root[data-look="modern"] [data-part~="shell-body"] > [data-part~="split"] {
+		width: auto;
+		min-height: 0;
+		margin-right: 8px;
+	}
+
+	:root[data-look="modern"] [data-part~="split"] > [data-part~="split-pane"] {
+		overflow: hidden;
+		border: 1px solid var(--modern-sheet-edge);
+		border-radius: 12px;
+		background: var(--color-ground);
+	}
+
+	:root[data-look="modern"] main > [data-part~="bar"] {
+		margin: 8px 8px 0 0;
+		border: 1px solid var(--modern-sheet-edge);
+		border-radius: 12px;
+		background: var(--color-ground);
+	}
 
 	:root[data-look="modern"] main > [data-part~="approval-bar"] { max-height: 46vh; }
 	:root[data-look="modern"] main > :is([data-part~="question-bar"], [data-part~="plan-review-bar"]) { max-height: 60vh; }
 
-	/* The card is as wide as the message box above it. */
-	:root[data-look="modern"] main > [data-part~="approval-bar"] {
-		padding: 0 var(--space-4) var(--space-3);
+	/* ── Header ── */
+
+	:root[data-look="modern"] [data-part~="header"] {
+		gap: 0;
+		padding-right: 6px;
 	}
 
-	:root[data-look="modern"] main > [data-part~="approval-bar"] > [data-part~="approval-card"] {
-		width: 100%;
-		max-width: calc(var(--chat-width) - 32px);
-		margin-inline: auto;
-	}
-
-	/* While it waits, the message box is one line: the card is what matters. */
-	:root[data-look="modern"] main:has(> [data-part~="approval-bar"]) [data-part~="composer-entry"] {
-		flex-direction: row;
-		align-items: flex-end;
-		gap: var(--space-2);
-	}
-
-	:root[data-look="modern"] main:has(> [data-part~="approval-bar"]) [data-part~="composer-draft"] {
-		flex: 1;
-	}
-
-	:root[data-look="modern"] main:has(> [data-part~="approval-bar"]) [data-part~="composer-draft"] [data-part~="field-bare"] {
-		padding: 5px 0;
-	}
+	/* What the connection says stands with the tools, not before the name. */
+	:root[data-look="modern"] [data-part~="header-spacer"] { order: 1; }
+	:root[data-look="modern"] :is([data-part~="connection"], [data-part~="connection-pair-again"], [data-part~="safe-start"]) { order: 2; }
+	:root[data-look="modern"] [data-part~="header-button"] { order: 3; }
 
 	/* The name of the app stands over the list, level with the header. */
 	:root[data-look="modern"] [data-part~="header-title"] {
 		position: absolute;
 		top: 0;
-		left: var(--space-4);
+		left: 18px;
 		z-index: 2;
 		line-height: var(--header-height);
 		pointer-events: none;
@@ -1311,7 +1294,27 @@
 
 	:root[data-look="modern"] main:has([data-part~="rail"][data-state~="collapsed"]) [data-part~="header-title"] {
 		position: static;
-		margin-right: calc(-1 * var(--space-2));
+		margin-right: var(--space-3);
+	}
+
+	/* ── Foot line ── */
+
+	:root[data-look="modern"] [data-part~="foot"] {
+		padding: 0 var(--space-2);
+	}
+
+	:root[data-look="modern"] [data-part~="foot"] > [data-part~="workspace-picker"] {
+		max-width: 36%;
+	}
+
+	:root[data-look="modern"] [data-part~="foot"] > [data-part~="facts"] {
+		max-width: 62%;
+	}
+
+	/* ── List of chats ── */
+
+	:root[data-look="modern"] [data-part~="rail-head"] {
+		padding-top: 6px;
 	}
 
 	:root[data-look="modern"] [data-part~="rail"]:not([data-state~="collapsed"]) [data-part~="rail-icon-button"]:first-of-type {
@@ -1323,99 +1326,115 @@
 		flex: 1 0 100%;
 		margin-top: var(--space-2);
 	}
-}
 
-:root[data-look="modern"] [data-part~="rail-row-open"] {
-	gap: var(--space-2);
-}
+	/* ── Message box: write, choose, send. The text grows upward ── */
 
-:root[data-look="modern"] [data-part~="rail-row-dot"] {
-	margin: 0 4px;
-}
-
-:root[data-look="modern"] [data-part~="rail-account"]:not([data-state~="compact"]) {
-	gap: 4px;
-}
-
-:root[data-look="modern"] [data-part~="rail-account"]:not([data-state~="compact"]) [data-part~="rail-account-avatar"] {
-	margin-left: -4px;
-}
-
-/* ── Design A ── the header carries where you are, the facts and the tools
-   in one row; the message box is a card of two rows. ── */
-
-:root[data-look="modern"]:not([data-look-variant="b"]) {
-	--header-line: 1px solid var(--color-hairline);
-}
-
-:root[data-look="modern"]:not([data-look-variant="b"]) [data-part~="facts"] {
-	flex: 1;
-}
-
-:root[data-look="modern"]:not([data-look-variant="b"]) [data-part~="header-spacer"] {
-	display: none;
-}
-
-:root[data-look="modern"]:not([data-look-variant="b"]) [data-part~="facts-chat"]::before {
-	content: "/";
-	margin: 0 var(--space-2) 0 0;
-	color: var(--modern-edge-strong);
-	font-weight: var(--weight-normal);
-}
-
-:root[data-look="modern"]:not([data-look-variant="b"]) [data-part~="composer-card"] {
-	padding: 10px 10px 8px 14px;
-}
-
-:root[data-look="modern"]:not([data-look-variant="b"]) [data-part~="composer-bar"] {
-	margin-left: -8px;
-}
-
-@media (min-width: 640px) and (pointer: fine), (min-width: 640px) and (pointer: none), (min-width: 640px) and (min-device-height: 500px) {
-	:root[data-look="modern"]:not([data-look-variant="b"]) [data-part~="header"] {
-		gap: 0;
-		padding: 0 var(--space-2);
+	:root[data-look="modern"] [data-part~="composer-entry"] {
+		flex-direction: row;
+		align-items: flex-end;
+		gap: var(--space-2);
 	}
 
-	:root[data-look="modern"]:not([data-look-variant="b"]) [data-part~="facts-where"] {
-		flex: 0 1 auto;
+	:root[data-look="modern"] [data-part~="composer-draft"] {
+		flex: 1;
+	}
+
+	:root[data-look="modern"] [data-part~="composer-draft"] [data-part~="field-bare"] {
+		padding: 5px 0;
+	}
+
+	/* ── A request for a yes: what it is on the left, the answer on the
+	   right, both in view at once ── */
+
+	:root[data-look="modern"] main > [data-part~="approval-bar"] {
+		padding: 0;
+	}
+
+	:root[data-look="modern"] [data-part~="approval-card"] {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 256px;
+		grid-template-rows: auto 1fr;
+		gap: var(--space-3) var(--space-6);
+	}
+
+	:root[data-look="modern"] :is([data-part~="approval-head"], [data-part~="approval-body"]) {
+		grid-column: 1;
+	}
+
+	:root[data-look="modern"] [data-part~="approval-body"] {
+		padding-left: 40px;
+	}
+
+	:root[data-look="modern"] [data-part~="approval-card"] [data-part~="approval-actions"] {
+		position: static;
+		grid-column: 2;
+		grid-row: 1 / -1;
+		display: flex;
+		flex-direction: column;
+		align-items: stretch;
+		justify-content: flex-start;
+		gap: var(--space-2);
+		margin: 0;
+		padding: 0;
+		border: 0;
+		background: transparent;
+	}
+
+	:root[data-look="modern"] [data-part~="approval-decide"] {
+		flex-direction: column;
+		align-items: stretch;
+		gap: var(--space-2);
+	}
+
+	:root[data-look="modern"] [data-part~="approval-note"] {
+		flex: none;
 		min-width: 0;
-		margin-right: var(--space-3);
 	}
 
-	/* The state belongs to the chat's name; numbers and tools go right. */
-	:root[data-look="modern"]:not([data-look-variant="b"]) [data-part~="facts-status"] {
-		order: -1;
-		margin-right: auto;
+	:root[data-look="modern"] [data-part~="approval-buttons"] {
+		width: 100%;
+		margin: 0;
 	}
 
-	:root[data-look="modern"]:not([data-look-variant="b"]) [data-part~="header"] > [data-part~="facts"] {
-		flex: 1 0 auto;
-		justify-content: flex-end;
+	:root[data-look="modern"] :is([data-part~="approval-deny"], [data-part~="approval-approve"]) {
+		flex: 1;
+		justify-content: center;
 	}
 
-	:root[data-look="modern"]:not([data-look-variant="b"]) [data-part~="workspace-picker"] {
-		flex: 0 1 auto;
-		max-width: 14rem;
+	/* ── Start screen: the message box in the middle, ready ── */
+
+	:root[data-look="modern"] [data-part~="chat-column"]:has([data-part~="chat-empty"]) {
+		justify-content: center;
+		padding-bottom: 8vh;
 	}
 
-	:root[data-look="modern"]:not([data-look-variant="b"]) [data-part~="screen-stop"] {
-		order: 8;
+	:root[data-look="modern"] [data-part~="chat-column"] > [data-part~="chat-empty"] {
+		display: contents;
 	}
 
-	:root[data-look="modern"]:not([data-look-variant="b"]) [data-part~="screen-stop-reason"] {
-		order: 7;
+	:root[data-look="modern"] [data-part~="chat-column"]:has([data-part~="chat-empty"]) > :not([data-part~="chat-empty"]) {
+		order: 2;
 	}
 
-	:root[data-look="modern"]:not([data-look-variant="b"]) [data-part~="facts"] {
-		margin-right: var(--space-2);
+	:root[data-look="modern"] [data-part~="chat-empty"] > * {
+		order: 1;
 	}
 
-	/* Start screen: the greeting stands just over the message box. */
-	:root[data-look="modern"]:not([data-look-variant="b"]) [data-part~="chat-empty"] {
-		justify-content: flex-end;
-		gap: var(--space-5);
-		padding-bottom: var(--space-8);
+	:root[data-look="modern"] [data-part~="chat-empty"] > [data-part~="chat-hello"] {
+		width: 100%;
+		margin-bottom: var(--space-3);
+		padding-inline: var(--space-4);
+	}
+
+	:root[data-look="modern"] [data-part~="chat-empty"] > [data-part~="chat-suggestions"] {
+		order: 3;
+		align-self: stretch;
+		justify-content: flex-start;
+		padding-inline: calc(var(--space-4) + 2px);
+	}
+
+	:root[data-look="modern"] [data-part~="chat-suggestion"] {
+		border-color: transparent;
 	}
 }
 
@@ -1425,24 +1444,29 @@
 	:root[data-look="modern"] {
 		--text-sm: 0.875rem;
 		--text-base: 1rem;
+		--header-height: 48px;
 	}
 
-	:root[data-look="modern"] [data-part~="message-body"] {
-		--leading-normal: 1.55;
+	/* One sheet at a time, from edge to edge. */
+	:root[data-look="modern"] main > [data-part~="shell-body"] {
+		border-radius: 14px;
+		overflow: hidden;
+		background: var(--color-ground);
 	}
 
-	/* One row, and a thin line of facts under it. */
-	:root[data-look="modern"]:not([data-look-variant="b"]) [data-part~="header"] {
+	/* ── Header: one row. Word of the connection, or of a safe start, on a
+	   line of its own ── */
+
+	:root[data-look="modern"] [data-part~="header"] {
 		display: grid;
 		grid-template-columns: 44px minmax(0, 1fr) repeat(4, 40px);
-		grid-template-rows: 48px;
-		grid-auto-rows: auto;
+		grid-template-rows: var(--header-height);
+		align-items: center;
 		gap: 0;
-		padding: 0 6px 2px;
-		border-bottom: 1px solid var(--color-hairline);
+		padding: 0;
 	}
 
-	:root[data-look="modern"]:not([data-look-variant="b"]) [data-part~="header-title"] {
+	:root[data-look="modern"] [data-part~="header-title"] {
 		position: absolute;
 		width: 1px;
 		height: 1px;
@@ -1450,89 +1474,80 @@
 		clip-path: inset(50%);
 	}
 
-	:root[data-look="modern"]:not([data-look-variant="b"]) [data-part~="header-button"] {
-		grid-row: 1;
-		width: auto;
-		height: 44px;
-		align-self: center;
-	}
-
-	:root[data-look="modern"]:not([data-look-variant="b"]) [data-part~="header-sessions"] { grid-column: 1; }
-	:root[data-look="modern"]:not([data-look-variant="b"]) [data-part~="header-search"] { grid-column: 3; }
-	:root[data-look="modern"]:not([data-look-variant="b"]) [data-part~="header-decisions"] { grid-column: 4; }
-	:root[data-look="modern"]:not([data-look-variant="b"]) [data-part~="header-doctor"] { grid-column: 5; }
-	:root[data-look="modern"]:not([data-look-variant="b"]) [data-part~="header-side"] { grid-column: 6; }
-
-	:root[data-look="modern"]:not([data-look-variant="b"]) [data-part~="header-button"][aria-pressed="true"] {
-		background: transparent;
-	}
-
-	:root[data-look="modern"]:not([data-look-variant="b"]) [data-part~="facts-where"] {
+	:root[data-look="modern"] [data-part~="header-chat"] {
 		grid-row: 1;
 		grid-column: 2;
-		flex-direction: column-reverse;
-		align-items: flex-start;
-		justify-content: center;
+		font-size: 1rem;
 	}
 
-	:root[data-look="modern"]:not([data-look-variant="b"]) [data-part~="facts-chat"] {
-		max-width: 100%;
-		font-size: 0.9375rem;
-		font-weight: var(--weight-semibold);
-		line-height: 20px;
-	}
-
-	:root[data-look="modern"]:not([data-look-variant="b"]) [data-part~="facts-chat"]::before {
-		content: none;
-	}
-
-	:root[data-look="modern"]:not([data-look-variant="b"]) [data-part~="workspace-picker"] {
-		max-width: 100%;
-	}
-
-	:root[data-look="modern"]:not([data-look-variant="b"]) [data-part~="workspace-button"] {
-		max-width: 100%;
-		padding: 4px 0;
-		font-size: var(--text-xs);
-		line-height: 16px;
-	}
-
-	:root[data-look="modern"]:not([data-look-variant="b"]) [data-part~="workspace-folder"] {
+	:root[data-look="modern"] [data-part~="header-spacer"] {
 		display: none;
 	}
 
-	:root[data-look="modern"]:not([data-look-variant="b"]) [data-part~="header"] > [data-part~="facts"] {
-		order: 0;
+	:root[data-look="modern"] [data-part~="header-button"] {
+		grid-row: 1;
+		width: auto;
+		height: 44px;
+	}
+
+	:root[data-look="modern"] [data-part~="header-button"][aria-pressed="true"] {
+		background: transparent;
+	}
+
+	:root[data-look="modern"] [data-part~="header-sessions"] { grid-column: 1; }
+	:root[data-look="modern"] [data-part~="header-search"] { grid-column: 3; }
+	:root[data-look="modern"] [data-part~="header-decisions"] { grid-column: 4; }
+	:root[data-look="modern"] [data-part~="header-doctor"] { grid-column: 5; }
+	:root[data-look="modern"] [data-part~="header-side"] { grid-column: 6; }
+
+	:root[data-look="modern"] [data-part~="header"] > :is([data-part~="connection"], [data-part~="connection-pair-again"], [data-part~="safe-start"]) {
+		grid-row: 2;
 		grid-column: 1 / -1;
+		justify-self: start;
+		margin: 0 var(--space-3) var(--space-2);
+	}
+
+	:root[data-look="modern"] [data-part~="header"] > :is([data-part~="connection-pair-again"], [data-part~="safe-start"]) {
+		justify-self: end;
+	}
+
+	/* ── Foot line: folder left, numbers right; more facts than fit go to a
+	   second line ── */
+
+	:root[data-look="modern"] [data-part~="foot"] {
+		min-height: 30px;
+		padding: 0 6px;
+	}
+
+	:root[data-look="modern"] [data-part~="foot"] > [data-part~="workspace-picker"] {
+		align-self: flex-start;
+		max-width: 108px;
+		margin-top: 1px;
+	}
+
+	:root[data-look="modern"] [data-part~="workspace-folder"] {
+		display: none;
+	}
+
+	:root[data-look="modern"] [data-part~="foot"] > [data-part~="facts"] {
 		flex-wrap: wrap;
-		row-gap: 0;
-		min-height: 28px;
-		padding-left: 6px;
+		justify-content: flex-end;
+		gap: 0;
+		max-width: calc(100vw - 116px);
 	}
 
-	:root[data-look="modern"]:not([data-look-variant="b"]) [data-part~="header"] > :is([data-part~="connection"], [data-part~="safe-start"]) {
-		grid-column: 1 / -1;
+	/* While the line over the message box says the state, once is enough. */
+	:root[data-look="modern"] main:has([data-part~="chat-status-step"]) [data-part~="facts-status"] {
+		display: none;
 	}
 
-	:root[data-look="modern"]:not([data-look-variant="b"]) [data-part~="facts-status"] {
-		order: -1;
-		padding: 0 var(--space-2);
-	}
-
-	:root[data-look="modern"]:not([data-look-variant="b"]) [data-part~="screen-stop"] {
-		order: 9;
-		margin-left: auto;
-	}
-
-	/* The name and the folder under it read as one; the button keeps its size. */
-	:root[data-look="modern"]:not([data-look-variant="b"]) [data-part~="workspace-picker"] {
-		margin: -5px 0 -4px;
+	:root[data-look="modern"] :is([data-part~="context-popover"], [data-part~="cost-popover"], [data-part~="workspace-menu"]) {
+		position: fixed;
+		bottom: 34px;
 	}
 
 	/* A list of folders takes the width of the phone, not of its button. */
 	:root[data-look="modern"] [data-part~="workspace-menu"] {
-		position: fixed;
-		top: 52px;
 		left: var(--space-3);
 		right: var(--space-3);
 		width: auto;
@@ -1540,9 +1555,42 @@
 		max-width: none;
 	}
 
-	/* What a thumb presses is no smaller than before. */
-	:root[data-look="modern"] [data-part~="side-tab"],
-	:root[data-look="modern"] [data-part~="side-tab-more"] {
+	/* ── List of chats ── */
+
+	:root[data-look="modern"] [data-part~="rail"] {
+		background: var(--color-ground);
+	}
+
+	:root[data-look="modern"] [data-part~="rail-row"][data-state~="active"] {
+		background: var(--modern-field);
+		box-shadow: none;
+	}
+
+	/* ── The chat and the message box ── */
+
+	:root[data-look="modern"] [data-part~="message-body"] {
+		--leading-normal: 1.55;
+	}
+
+	:root[data-look="modern"] [data-part~="composer-bar"] {
+		margin-left: -8px;
+	}
+
+	/* The card that waits comes first: all of it, before old messages. */
+	:root[data-look="modern"] main > [data-part~="approval-bar"] {
+		max-height: 60vh;
+		margin-top: 8px;
+		padding: var(--space-3) var(--space-4);
+		border-radius: 14px;
+	}
+
+	:root[data-look="modern"] [data-part~="approval-card"] {
+		padding: 0 var(--space-1);
+	}
+
+	/* ── What a thumb presses is no smaller than before ── */
+
+	:root[data-look="modern"] :is([data-part~="side-tab"], [data-part~="side-tab-more"]) {
 		min-height: 36px;
 		padding: 0 9px;
 	}
@@ -1564,17 +1612,6 @@
 
 	:root[data-look="modern"] [data-part~="switch"]:is([aria-checked="true"], [aria-pressed="true"])::after {
 		transform: translateX(20px);
-	}
-
-	/* The card that waits comes first: all of it, before old messages. */
-	:root[data-look="modern"] main > [data-part~="approval-bar"] {
-		max-height: 60vh;
-		padding: 0 var(--space-4) var(--space-3);
-	}
-
-	/* The list, at a thumb's size. */
-	:root[data-look="modern"] [data-part~="rail"] {
-		background: var(--color-ground);
 	}
 }
 

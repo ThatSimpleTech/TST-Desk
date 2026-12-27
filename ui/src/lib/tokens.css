@@ -265,6 +265,7 @@
 	--header-pad:     var(--space-6);                    /* left and right, on a wide window */
 	--header-bg:      var(--color-lifted);
 	--header-line:    var(--border-width) solid var(--color-hairline); /* under the header */
+	--split-gap:      var(--space-1);                    /* between the chat and the right pane, where the width is dragged */
 	--tab-mark:       2px;                               /* the line under the right pane's active tab */
 	--row-pad:        var(--space-1) var(--space-2);     /* inside a row of the list of chats */
 	--row-radius:     var(--radius-sm);

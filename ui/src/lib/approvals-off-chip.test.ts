@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
-// APPROVE-05: while approvals are off, the title bar says so, and the chip
-// opens the setting.
+// APPROVE-05: while approvals are off, the window says so in every look, and
+// the chip opens the setting.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { flushSync, mount, unmount } from "svelte";
@@ -11,7 +11,8 @@ vi.mock("./connection-status.svelte.js", async (orig) => ({
   sendToDaemon: () => true,
 }));
 
-import TitleBar from "./components/TitleBar.svelte";
+import { FACTS_BARS } from "./looks/facts-bars.test-util";
+import { setLook } from "./looks/store.svelte.js";
 import { settings } from "./settings.svelte.js";
 
 let app: ReturnType<typeof mount> | null = null;
@@ -24,15 +25,16 @@ afterEach(() => {
   settings.open = false;
 });
 
-function render(): HTMLElement {
-  const target = document.createElement("div");
-  document.body.appendChild(target);
-  app = mount(TitleBar, { target, props: { pickDirectory: async () => null } });
-  flushSync();
-  return target;
-}
+describe.each(FACTS_BARS)("the approvals-off chip in %s", (_where, look, Bar) => {
+  function render(): HTMLElement {
+    setLook(look);
+    const target = document.createElement("div");
+    document.body.appendChild(target);
+    app = mount(Bar, { target, props: { pickDirectory: async () => null } });
+    flushSync();
+    return target;
+  }
 
-describe("the approvals-off chip", () => {
   it("is absent while approvals ask", () => {
     expect(render().querySelector(".approvals-off")).toBeNull();
   });

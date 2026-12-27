@@ -12,7 +12,7 @@ export const DEFAULT_RIGHT_PX = 320;
 export const KEYBOARD_STEP_PX = 16;
 export const STORAGE_KEY = "tstd-desktop.splitpane.rightPx";
 /** Minimum pointer target for the divider (TD-1011). The painted rule
- *  stays `--space-1` (4px); the hit area is this wide. */
+ *  stays `--split-gap` (4px); the hit area is this wide. */
 export const DIVIDER_HIT_MIN_PX = 8;
 
 /** Widest the inspector may be in a container of this width. */

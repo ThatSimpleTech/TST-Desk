@@ -1,6 +1,7 @@
 // Tests read the token sheets the way the browser lays them over each other
-// (TD-5567): tokens.css, then the look's own file, each with a light block and
-// a dark one. `palette("retro", "dark")` is what a window in that look and
+// (TD-5567): tokens.css, then the look's own files in the order app.css
+// imports them. The first of them has a light block and two dark ones; a later
+// one may have. `palette("retro", "dark")` is what a window in that look and
 // theme computes.
 
 import { readFileSync } from "node:fs";
@@ -25,7 +26,7 @@ export function tokensIn(css: string, selector: string): Tokens {
 	return out;
 }
 
-/** One sheet's three blocks: what holds in both themes, dark because the
+/** The three blocks of tokens: what holds in both themes, dark because the
  *  system is, dark because the person chose it. */
 export interface Sheet {
 	css: string;
@@ -34,23 +35,38 @@ export interface Sheet {
 	forced: Tokens;
 }
 
-function read(path: string, root: string): Sheet {
-	const css = sheet(path);
+/** A rule opened by exactly this selector, in every one of *sheets* that has
+ *  one, a later sheet over an earlier. At least one must. */
+function layered(sheets: string[], selector: string): Tokens {
+	const has = sheets.filter((css) => css.includes(`${selector} {`));
+	if (has.length === 0) throw new Error(`no rule for ${selector}`);
+	return Object.assign({}, ...has.map((css) => tokensIn(css, `${selector} {`)));
+}
+
+function read(paths: string[], root: string): Sheet {
+	const sheets = paths.map(sheet);
 	return {
-		css,
-		light: tokensIn(css, `${root} {`),
-		media: tokensIn(css, `${root}:not([data-theme="light"]) {`),
-		forced: tokensIn(css, `${root}[data-theme="dark"] {`),
+		css: sheets.join("\n"),
+		light: layered(sheets, root),
+		media: layered(sheets, `${root}:not([data-theme="light"])`),
+		forced: layered(sheets, `${root}[data-theme="dark"]`),
 	};
 }
 
-export const BASE = read("src/lib/tokens.css", ":root");
+export const BASE = read(["src/lib/tokens.css"], ":root");
 
 /** The looks with a file of their own. Classic is the base. */
 export const OWN_LOOKS = LOOK_IDS.filter((id) => id !== "classic");
 
+/** A look's own files, as app.css imports them: retro.css, or modern.css and
+ *  then modern-pages.css. */
+export function sheetFiles(id: LookId): string[] {
+	const imports = [...sheet("src/app.css").matchAll(/^@import '\.\/(lib\/looks\/([a-z]+)(?:-[a-z]+)*\.css)';/gm)];
+	return imports.filter((m) => m[2] === id).map((m) => `src/${m[1]}`);
+}
+
 export const LOOK_SHEETS = Object.fromEntries(
-	OWN_LOOKS.map((id) => [id, read(`src/lib/looks/${id}.css`, `:root[data-look="${id}"]`)]),
+	OWN_LOOKS.map((id) => [id, read(sheetFiles(id), `:root[data-look="${id}"]`)]),
 ) as Record<LookId, Sheet>;
 
 export function palette(look: LookId, theme: Theme): Tokens {

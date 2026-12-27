@@ -9,7 +9,8 @@ import { mount, tick, unmount } from "svelte";
 
 import { DEFAULT_ATTACHMENT_LIMITS } from "./attachments";
 import Composer from "./components/chat/Composer.svelte";
-import TitleBar from "./components/TitleBar.svelte";
+import { FACTS_BARS } from "./looks/facts-bars.test-util";
+import { setLook } from "./looks/store.svelte.js";
 import { resetSession, session } from "./session-status.svelte.js";
 import { resetSettings, settings } from "./settings.svelte.js";
 import { resetWorkspaces } from "./workspaces.svelte.js";
@@ -101,8 +102,9 @@ describe("composer model controls", () => {
 		);
 	});
 
-	it("leaves the model name out of the title bar", async () => {
-		app = mount(TitleBar, {
+	it.each(FACTS_BARS)("leaves the model name out of %s", async (_where, look, Bar) => {
+		setLook(look);
+		app = mount(Bar, {
 			target: document.body,
 			props: { pickDirectory: async () => null },
 		});
