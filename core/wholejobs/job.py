@@ -8,6 +8,7 @@ import importlib
 import inspect
 import json
 import pkgutil
+import subprocess
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -48,6 +49,8 @@ class Kind:
     #: A fault today's engine is known to have: what the job says when it meets the
     #: fault, and what the fault is, with its proof.
     known_fault: Mapping[str, str] = field(default_factory=dict)
+    #: The clock decides whether that fault shows: a run without it says nothing of it.
+    by_chance: bool = False
     #: Seconds after which the job is given up.
     limit: float = 180.0
     #: It takes long, so it is begun before the others and nobody waits for it at the end.
@@ -66,6 +69,7 @@ def job(
     *,
     may_swap: Mapping[str, str] | None = None,
     known_fault: Mapping[str, str] | None = None,
+    by_chance: bool = False,
     limit: float = 180.0,
     long: bool = False,
 ) -> Callable[[Run], Run]:
@@ -83,6 +87,7 @@ def job(
             subject,
             dict(may_swap or {}),
             dict(known_fault or {}),
+            by_chance,
             limit,
             long,
         )
@@ -191,6 +196,23 @@ class Job:
         path.parent.mkdir(exist_ok=True)
         path.write_text(text)
         path.chmod(0o755)
+
+    def git(self, *words: str) -> str:
+        """What git says in the project's folder."""
+        whole = ("git", "-c", "init.defaultBranch=main", *words)
+        done = subprocess.run(whole, cwd=self.work, check=True, capture_output=True, text=True)
+        return done.stdout
+
+    def repository(self) -> None:
+        """Make the project a git repository, with what is there as its first commit.
+
+        Git's own files hold times, packed, so they lie outside the recorded folders.
+        """
+        self.git("init", "-q", f"--separate-git-dir={self.home / 'work.git'}")
+        self.git("config", "user.name", "Person")
+        self.git("config", "user.email", "person@example.com")
+        self.git("add", ".")
+        self.git("commit", "-qm", "first")
 
     def files(self) -> dict[str, bytes]:
         """The project's files as a person sees them: without hidden ones."""

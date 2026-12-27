@@ -1,7 +1,5 @@
 """A run that was signed and left alone: nobody is there to say yes to anything."""
 
-import subprocess
-
 from wholejobs import (
     Job,
     Message,
@@ -32,12 +30,6 @@ os.execvp(inner[0], inner)
 """
 
 
-def git(j: Job, *words: str) -> str:
-    """What git says in the project's folder."""
-    whole = ("git", "-c", "init.defaultBranch=main", *words)
-    return subprocess.run(whole, cwd=j.work, check=True, capture_output=True, text=True).stdout
-
-
 def judged(request: Request) -> bool:
     """Whether the engine asks if a line of the charter is met."""
     return "definition-of-done item" in request.text
@@ -52,12 +44,7 @@ async def left_alone(j: Job, objective: str, done: str) -> Message:
     """Sign a charter and wait until the run has stopped; the card a person wakes up to."""
     j.program("podman", PODMAN)
     j.put("todo.txt", f"{objective}\n")
-    # Git's own files hold times, packed: they lie outside the recorded folder.
-    git(j, "init", "-q", f"--separate-git-dir={j.home / 'work.git'}")
-    git(j, "config", "user.name", "Person")
-    git(j, "config", "user.email", "person@example.com")
-    git(j, "add", ".")
-    git(j, "commit", "-qm", "first")
+    j.repository()
     window = await j.open_chat()
     charter = {"objective": objective, "definition_of_done": [done], "boundary": {}, "caps": {}}
     began = await window.ask(
@@ -90,7 +77,7 @@ async def run_alone_ends_when_done(j: Job) -> None:
     (ran,) = (j.home / "podman.txt").read_text().splitlines()
     for part in ("--network=none", "--pull", f"src={j.work},dst=/workspace", "test -s a.txt"):
         holds(ran, part, "how the command ran")
-    equal(git(j, "show", f"{card['branch']}:a.txt"), "a\n", "the file on that branch")
+    equal(j.git("show", f"{card['branch']}:a.txt"), "a\n", "the file on that branch")
 
 
 @job("A run left alone stops at what only a person may allow, and does not do it.")

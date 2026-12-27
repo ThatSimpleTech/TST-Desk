@@ -11,6 +11,7 @@ moment after the opening."""
 @job(
     "A task sent again in plan mode, the moment a chat opens, reaches the window whole.",
     known_fault={"what lies between never came": " ".join(LOST.split())},
+    by_chance=True,
 )
 async def plan_switch_at_opening(j: Job) -> None:
     j.model.will(say("Here is what I would do.", asked="Plan mode is on"))
