@@ -2544,6 +2544,20 @@
 		top: 8px;
 	}
 
+	/* A finger also finds what stands close together a little above and below
+	   where it is drawn. */
+	:root[data-look="retro"] :is([data-part~="header-button"], [data-part~="workspace-button"], [data-part~="context-button"], [data-part~="cost-button"], [data-part~="screen-stop"], [data-part~="reading-stop"], [data-part~="facts-approvals-off"], [data-part~="trust-accept"], [data-part~="trust-reject"], [data-part~="trust-button"]),
+	:root[data-look="retro"] [data-part~="card"][data-part~="card-box"] [data-part~="button"] {
+		position: relative;
+	}
+
+	:root[data-look="retro"] :is([data-part~="header-button"], [data-part~="workspace-button"], [data-part~="context-button"], [data-part~="cost-button"], [data-part~="screen-stop"], [data-part~="reading-stop"], [data-part~="facts-approvals-off"], [data-part~="trust-accept"], [data-part~="trust-reject"], [data-part~="trust-button"])::after,
+	:root[data-look="retro"] [data-part~="card"][data-part~="card-box"] [data-part~="button"]::after {
+		content: '';
+		position: absolute;
+		inset: -4px 0;
+	}
+
 	/* ---- Title bar ---- */
 
 	:root[data-look="retro"] [data-part~="header"] {
@@ -2800,6 +2814,26 @@
 		left: 11px;
 	}
 
+	:root[data-look="retro"] [data-part~="card"][data-part~="card-box"] [data-part~="button"] {
+		height: 36px;
+	}
+
+	/* The plan is as high as leaves the answers in the window: the yes over the
+	   whole width, the other two in one line. */
+	:root[data-look="retro"] [data-part~="plan-review-plan"] {
+		max-height: 37vh;
+	}
+
+	:root[data-look="retro"] [data-part~="plan-review-buttons"] {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+	}
+
+	:root[data-look="retro"] [data-part~="plan-review-go"] {
+		grid-row: 1;
+		grid-column: 1 / -1;
+	}
+
 	/* What a finger has to find is there to be seen. */
 	:root[data-look="retro"] :is([data-part~="message-actions"], [data-part~="message-own-actions"]) {
 		opacity: 1;
@@ -2866,6 +2900,13 @@
 
 	:root[data-look="retro"] [data-part~="activity-fold-all"] {
 		padding-block: 5px;
+	}
+}
+
+/* No Escape key on a phone, so no word for it. */
+@media (pointer: coarse) {
+	:root[data-look="retro"] [data-part~="button"] [data-part~="kbd"] {
+		display: none;
 	}
 }
 

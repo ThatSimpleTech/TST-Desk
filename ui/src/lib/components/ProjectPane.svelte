@@ -97,7 +97,7 @@
 								aria-hidden="true"
 							></span>
 							<span class="card-text" data-part="projects-card-text">
-								<span class="card-name" data-part="projects-card-name" title={rowTitleFull(row)}>{look.current === 'modern' ? rowTitleFull(row) : rowTitle(row)}</span>
+								<span class="card-name" data-part="projects-card-name" title={rowTitleFull(row)}>{look.current === 'classic' ? rowTitle(row) : rowTitleFull(row)}</span>
 								<span class="card-path" data-part="projects-card-path"
 									>{liveWord(row)} · {recencyLabel(row.updatedAt)}</span
 								>
