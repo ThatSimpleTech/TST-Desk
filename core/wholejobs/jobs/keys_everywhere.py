@@ -21,7 +21,8 @@ def _files_with(j: Job, key: str) -> list[str]:
 @job(
     "A key shows in no message, title, search or file, whoever wrote it; only the model is told.",
     known_fault={
-        "can still be read:": "A key that the model says in small pieces, as models "
+        "can still be read: the key in pieces, the key that was saved, most of the typed key, in "
+        "the chat's name.": "A key that the model says in small pieces, as models "
         "do, is not hidden: each piece is looked at alone. It can be read whole on the screen, and "
         "stands whole in the search index. Nor is the key that the person saved for the model, "
         "when its form is none of those that are known. And the chat's name is cut to 60 letters "
@@ -76,6 +77,6 @@ async def key_shows_nowhere(j: Job) -> None:
         "most of the typed key, in the chat's name": "sessions.json" in _files_with(j, TYPED[:40]),
     }
     told = ", ".join(what for what, so in open_ones.items() if so)
-    true(not told, f"can still be read: {told}")
+    true(not told, f"can still be read: {told}.")
     for key in (IN_PIECES, SAVED):
         equal(_files_with(j, key), ["conversation.json"], f"the files with {key[:12]}...")

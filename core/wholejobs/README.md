@@ -177,6 +177,8 @@ fault, and the fault with its proof:
 It is then told as `known`, beside the good ones, and the run is not red for it. Red with any other
 words it is `BAD` like every job. When the fault is mended `pytest wholejobs` asks for the mark to be
 taken away; with another engine it does not. Make the fault show in every run, or the mark says nothing.
+A job that finds several at once is marked with its whole sentence: then it is red, too, when one of
+them is mended or another is added.
 
 ## Two engines side by side
 

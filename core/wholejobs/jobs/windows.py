@@ -114,7 +114,8 @@ async def window_that_stops_reading(j: Job) -> None:
 @job(
     "What one window changes in the list of chats the other windows show without being asked.",
     known_fault={
-        "the other window is not told of": "Only the window that made the change gets the new "
+        "the other window is not told of: a new name, a star, a chat filed away, a pinned folder, "
+        "a new chat, a chat thrown away.": "Only the window that made the change gets the new "
         "list, so another one shows an old name, a chat that is gone, or none for a new one, until "
         "it asks. Seen for all six changes in every run."
     },
@@ -157,4 +158,4 @@ async def change_in_the_list_reaches_all_windows(j: Job) -> None:
     await second.write("Is anybody here?")
     refused = await second.wait("error")
     equal(refused["code"], "session_not_found", "writing in the deleted chat")
-    true(not missed, f"the other window is not told of: {', '.join(missed)}")
+    true(not missed, f"the other window is not told of: {', '.join(missed)}.")

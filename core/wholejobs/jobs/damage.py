@@ -104,11 +104,14 @@ async def damaged_files(j: Job) -> None:
 @job(
     "Whatever one of its files holds, the app starts and lists its chats.",
     known_fault={
-        "the app cannot be used with": "One file of the settings with bytes that are no text ends "
-        "the start, and the next one, too: the person has no app until somebody takes the file "
-        "away. So does a saved address for the phone that this computer does not have at the "
-        "moment, and a newer version's folder without a name for the computer. Without the list "
-        "the chats are gone from it, though their folders are there. In every run."
+        "the app cannot be used with: bytes in the list of chats, bytes in the stars, bytes in the "
+        "pinned folders, bytes in the phone's address, bytes in the settings, a phone's address "
+        "that is not there, newer data and no name, no list of chats.": "One file of the "
+        "settings with bytes that are no text ends the start, and the next one, too: the person "
+        "has no app until somebody takes the file away. So does a saved address for the phone that "
+        "this computer does not have at the moment, and a newer version's folder without a name "
+        "for the computer. Without the list the chats are gone from it, though their folders are "
+        "there. In every run."
     },
 )
 async def app_starts_with_any_file(j: Job) -> None:
@@ -158,7 +161,7 @@ async def app_starts_with_any_file(j: Job) -> None:
     shutil.rmtree(j.data)
     whole.rename(j.data)
     await j.start()
-    true(not failed, f"the app cannot be used with: {', '.join(failed)}")
+    true(not failed, f"the app cannot be used with: {', '.join(failed)}.")
 
 
 #: Three signs that end a line for some programs, and none in a chat's file.
