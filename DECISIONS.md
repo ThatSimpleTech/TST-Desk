@@ -24184,3 +24184,11 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - The key store and the programs that open a browser are stand-ins on `PATH`, as the engine finds the real ones.
   Other option: a switch in the engine. Then not the shipped way would be tested.
 - A hard stop is a kill of the engine and all it started. The disk's cache stays, so it is not quite a power cut.
+- A job says what the app should do, also where the engine has a fault. The fault is then written beside the job, by
+  the words with which the job fails. Other options: a job that expects the fault, which would hold another engine
+  to it, or a job that is left out until the fault is mended, which nobody would miss.
+- In a job with a restart the chat is woken before a window opens it. Other option: open it at once, as a quick
+  person does. A message of the waking is then lost to the window now and then, which is a fault with a job of its
+  own, and every other job with a restart would be red by chance.
+- The job about a window that stops reading waits 15 s, the engine's own beat, and the one about strangers 10 s, the
+  time they have for their first word. Other option: shorter times by a switch in the engine. It has none.
