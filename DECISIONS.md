@@ -24175,5 +24175,7 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - The union, the list of known types beside it and `KNOWN_EVENT_TYPES` in the window stay by hand. Each is a
   decision, not a copy: an event reaches the window only when somebody wrote the code that reads it. Tests hold
   them equal.
-- The schema leaves out nothing it can't say. A check that only Python code does is named under `x-engine-checks`,
-  so a part in another language knows that it is there.
+- What JSON Schema has no word for is still named in the file. A check that only Python code does stands under
+  `x-engine-checks`, so a part in another language knows that it is there.
+- `error` is the one event that also goes out without a `seq`, as a direct reply (`build_error`). The schema says so.
+  The window's type keeps `seq: number`, as it was.
