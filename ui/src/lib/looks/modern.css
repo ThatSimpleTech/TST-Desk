@@ -1978,9 +1978,19 @@
 		display: var(--modern-step, inline-flex);
 	}
 
+	/* What opens from the line stands over all of it: on a narrow phone, or
+	   with larger letters, it has two rows. */
+	:root[data-look="modern"] [data-part~="foot"] {
+		position: relative;
+	}
+
+	:root[data-look="modern"] [data-part~="foot"] :is([data-part~="context-gauge"], [data-part~="cost-meter"], [data-part~="workspace-picker"]) {
+		position: static;
+	}
+
 	:root[data-look="modern"] :is([data-part~="context-popover"], [data-part~="cost-popover"], [data-part~="workspace-menu"]) {
-		position: fixed;
-		bottom: 34px;
+		position: absolute;
+		bottom: calc(100% + 4px);
 	}
 
 	/* A list of folders takes the width of the phone, not of its button. */
