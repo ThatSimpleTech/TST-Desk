@@ -34,8 +34,9 @@ not know. The engine ignores unknown fields too, except where `additionalPropert
 false: there it refuses the message.
 
 Writing: the engine writes every field of an event, its defaults and nulls too. The
-exceptions are in `x-left-out-when-null`. A client may leave out any field that is not
-required.
+exceptions are in `x-left-out-when-null`, and an event with `x-also-a-reply`: sent straight
+to one client, outside a session's log, it has no `seq` and leaves out what is null. A
+client may leave out any field that is not required.
 
 `x-engine-checks` says what the engine checks or changes beyond this file. `x-values` are
 the only values a field holds whose type is a plain string. `x-shapes` are the forms a
@@ -123,6 +124,9 @@ def _model(entry: WireModel, shape: dict[str, Any], wire: Wire) -> dict[str, Any
         # The models give ``type`` a default; on the wire it is what tells
         # the messages apart, so it is always there.
         out["required"] = ["type", *out.get("required", [])]
+    if "reply" in entry.tags:
+        out["required"] = [name for name in out["required"] if name != "seq"]
+        out["x-also-a-reply"] = True
     if entry.shapes:
         out["x-shapes"] = {name: list(names) for name, names in entry.shapes.items()}
     if left_out := _left_out(entry, wire):

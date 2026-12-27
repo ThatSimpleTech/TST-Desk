@@ -7937,6 +7937,7 @@ class Ping(BaseModel):
 #: or window size, the budget) names itself in `in_reply_to` and, when a field is at
 #: fault, carries `fields`: `{field: reason}` in plain words, never the value typed
 #: (TD-5537).
+#: @reply
 class Error(DaemonEvent):
     """A typed error, usually in response to a bad message."""
 

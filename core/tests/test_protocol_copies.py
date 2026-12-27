@@ -61,6 +61,13 @@ def test_every_message_has_a_sample_and_the_schema_takes_it() -> None:
         assert not errors, f"{name}: {errors}"
 
 
+def test_the_schema_takes_an_error_sent_straight_to_a_client() -> None:
+    # ``build_error`` writes its own frame: no ``seq``, and no null field.
+    bare = json.loads(protocol.build_error("bad_request", "No such chat."))
+    assert "seq" not in bare
+    jsonschema.validate(bare, SCHEMA)
+
+
 def _dump(sample: Any) -> str:
     return str(sample.model_dump_json())
 
