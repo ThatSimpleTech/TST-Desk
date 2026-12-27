@@ -1790,6 +1790,16 @@
 	overflow: hidden;
 }
 
+/* While a computer is offered, that is the question; the form's own button waits. */
+:root[data-look="modern"] [data-part~="connect"]:has(> [data-part~="connect-offer"]) [data-part~="connect-actions"] > [data-part~="button-primary"] {
+	background: color-mix(in srgb, var(--color-ink) 7%, transparent);
+	color: var(--color-ink);
+}
+
+:root[data-look="modern"] [data-part~="connect"]:has(> [data-part~="connect-offer"]) [data-part~="connect-actions"] > [data-part~="button-primary"]:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--color-ink) 13%, transparent);
+}
+
 :root[data-look="modern"] [data-part~="connect-offer-actions"] {
 	margin-top: 4px;
 }
