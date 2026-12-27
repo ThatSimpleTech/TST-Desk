@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.chat_turns import GOAL, Chat, listed, named, say, shell, write
+from tests.chat_turns import GOAL, Chat, listed, met, named, say, shell, write
 from tests.test_ending_table import BUILD, project
 from tstd.check_commands import read_line
 from tstd.job_checks import JobChecks
@@ -273,7 +273,7 @@ async def test_a_line_that_cannot_be_read_does_not_pass_the_job(chat: Chat, comm
     """Nothing but this line ran. The tests in it can still pass by themselves."""
     job = [listed(("Fix the cart", "in_progress"), goal=GOAL), write(), shell(command)]
     done = [listed(("Fix the cart", "done"), goal=GOAL), say("Fixed.")]
-    ended = await chat.send("Fix the cart.", *job, *done, shell(command), *[say("Fine.")] * 4)
+    ended = await chat.send("Fix the cart.", *job, *done, shell(command), *met("Fine.", 4))
     assert (ended.outcome, named(ended)) == ("unchecked", [("unsettled", command)])
     (chat.root / "test.code").write_text("0", encoding="utf-8")
     ended = await chat.send("continue", write(), shell("npm test"), say("They pass."))

@@ -17889,3 +17889,23 @@ error. A job that ran at night stood still until somebody pressed Try again in t
       empty twice is told so once before the turn fails
 
 **Size:** 5 · **Depends on:** TD-5120, TD-5465 · **Status:** In review
+
+### TD-5561 — Finished steps don't go round in circles
+
+With `loop.goal_check: per_item` a step marked done is asked about, and a "no" or a "yes" without a check puts
+it back. In three test jobs nothing changed after that: the agent marked the step done again, it was put back
+again, and the chat never ended.
+
+- [x] A step is put back once for each change. Marked done again with nothing changed, it stays done and keeps
+      what it fell short in
+- [x] Such a step keeps the job from "Done and checked" until it is settled, and the ending names it with the
+      reason. The next message and a restart still know it
+- [x] What counts as a change is read from the files before and after a command, so a command that leaves them
+      as they were is none
+- [x] The question is about the step's own part of the goal, not about the whole goal
+- [x] A look at the changed file checks a step. How the whole job ends still needs a test, a build or a run
+- [x] After a "no" the agent can edit at once. After a "not sure" one look or check ends the wait
+- [x] An exit code that the command prints last itself (`npm test; echo "exit=$?"`) counts as the check's own
+- [x] A command that touches thousands of files doesn't hold up the app
+
+**Size:** 5 · **Depends on:** TD-5466, TD-5521 · **Status:** In review

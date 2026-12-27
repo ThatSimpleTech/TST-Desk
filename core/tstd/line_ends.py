@@ -41,6 +41,9 @@ class LineEnd:
     failed: frozenset[int]
     #: They may have failed, and the code does not say.
     hidden: frozenset[int]
+    #: Those of *failed* that may have passed: then the code is that of a later command,
+    #: which is no check.
+    unsure: frozenset[int] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -49,9 +52,11 @@ class _Way:
 
     did: Mapping[int, frozenset[str]] = field(default_factory=dict)
     codes: frozenset[int] = frozenset()
+    #: It may be the code of a command that is no check: ``grep`` found nothing.
+    other: bool = False
 
     def then(self, after: _Way) -> _Way:
-        return _Way({**self.did, **after.did}, after.codes)
+        return _Way({**self.did, **after.did}, after.codes, after.other)
 
 
 @dataclass(frozen=True)
@@ -111,6 +116,7 @@ def line_end(
         passed=frozenset(k for k, what in did.items() if what == {_PASSED}) - failed,
         failed=failed,
         hidden=frozenset(k for k, what in did.items() if _FAILED in what) - failed,
+        unsure=frozenset(k for k in failed if way.other and _PASSED in did.get(k, ())),
     )
 
 
@@ -259,6 +265,9 @@ class _Walk:
             inner = self.line("}")
             self._skip("}")
             return inner
+        if token == "!":
+            turned = self._command()
+            return replace(turned, zero=turned.fail, fail=turned.zero)
         if token == "if":
             return self._if()
         if token in ("for", "while", "until"):
@@ -323,7 +332,7 @@ class _Walk:
         if program == "false":
             return _Ends(fail=_Way())
         if k not in self._checks:
-            return _Ends(_Way(), _Way())
+            return _Ends(_Way(), _Way(other=True))
         passed = _Way({k: frozenset({_PASSED})})
         if k in self._sure:
             return _Ends(zero=passed)
@@ -335,6 +344,26 @@ def _turned(part: Part) -> bool:
     """``if ! npm test; then exit 1; fi``, wherever it stands; ``! test -e old.txt`` asks
     whether that file is gone, so there the line's code is the answer."""
     return "!" in part.led and (part.condition or plainly_a_check(bare(part.words)))
+
+
+def _turns_a_group(found: Sequence[Part], k: int) -> bool:
+    """Whether *k* is the ``!`` in front of a group, as :func:`_turned` reads one in front
+    of a command: ``if ! (cd web && npm test); then exit 1; fi``."""
+    part = found[k]
+    if "!" not in part.led or part.words or _assigns(part) or _inner(found, k):
+        return False
+    group = range(k + 1, _closed(found, k + 1))
+    return part.condition or any(plainly_a_check(bare(found[n].words)) for n in group)
+
+
+def _closed(found: Sequence[Part], k: int) -> int:
+    """The place after the group that begins with command *k*."""
+    open_now = 0
+    for n in range(k, len(found)):
+        open_now += len(found[n].opens) - len(found[n].closes)
+        if open_now <= 0:
+            return n + 1
+    return len(found)
 
 
 def _assigns(part: Part) -> bool:
@@ -358,13 +387,17 @@ def _tokens(found: Sequence[Part], span: range) -> Iterator[str | int]:
         return
     last = span[-1]
     places = [k for k in span if found[k].depth == found[last].depth]
+    turned = False
     for k in places:
         part = found[k]
-        if k != places[0]:
+        if k != places[0] and not turned:
             yield part.joint or ";"
+        turned = _turns_a_group(found, k)
         yield from part.opens
         yield from (word for word in part.led if word in _KEYWORDS)
-        if part.words[:1] == ("for",):
+        if turned:
+            yield "!"
+        elif part.words[:1] == ("for",):
             yield "for"
             if _inner(found, k):
                 yield k
@@ -386,6 +419,7 @@ def _either(*ways: _Way | None) -> _Way | None:
     return _Way(
         {k: frozenset[str]().union(*(way.did.get(k, skipped) for way in real)) for k in places},
         frozenset[int]().union(*(way.codes for way in real)),
+        any(way.other for way in real),
     )
 
 
@@ -408,7 +442,10 @@ def _follow(zero: _Way | None, fail: _Way | None, then: _Ends) -> _Ends:
     # `npm test || exit 1`: the code is the script's own, and says that the tests failed.
     told = before.codes if zero is None or fail is None else frozenset[int]()
     ways = [None if way is None else before.then(way) for way in (then.fail, then.left_fail)]
-    bad, left_bad = (way if way is None or way.codes else _Way(way.did, told) for way in ways)
+    bad, left_bad = (
+        way if way is None or way.codes else _Way(way.did, told, way.other and not told)
+        for way in ways
+    )
     good, left_good = (
         None if way is None else before.then(way) for way in (then.zero, then.left_zero)
     )
@@ -441,5 +478,5 @@ def _loop(body: _Ends) -> _Ends:
         return body
     each = _either(body.zero, body.fail)
     assert each is not None
-    zero, fail = _Way(each.did), _Way(each.did, body.fail.codes)
+    zero, fail = _Way(each.did), _Way(each.did, body.fail.codes, body.fail.other)
     return _Ends(zero, fail, body.left_zero, body.left_fail)

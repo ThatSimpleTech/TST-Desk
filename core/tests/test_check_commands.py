@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from tstd.check_commands import read_line
+from tstd.check_commands import printed_code, read_line
 from tstd.shell_edits import changes_files
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX command lines")
@@ -262,6 +262,19 @@ def _fed(command: str, code: int) -> dict[str, list[str]]:
             {"failed": ["build", "test"]},
         ),
         ("! npm test", {"hidden": ["test"]}, {"passed": ["test"]}),
+        # In front of a group it turns the code of the whole group.
+        ("! (cd web && npm test)", {"hidden": ["test"]}, {"passed": ["test"]}),
+        ("! (npm test) || exit 1", {"hidden": ["test"]}, {"passed": ["test"]}),
+        (
+            "if ! (cd web && npm test); then echo bad; exit 1; fi",
+            {"passed": ["test"]},
+            {"failed": ["test"]},
+        ),
+        (
+            "if ! ( (cd web; npm test) && npm run lint ); then exit 1; fi",
+            {"passed": ["lint", "test"]},
+            {"failed": ["lint", "test"]},
+        ),
         # It does not say what the tests did.
         ("fail=0; npm test || fail=1; fail=0; exit $fail", *[{"hidden": ["test"]}] * 2),
         ("fail=1; npm test || fail=1; exit $fail", *[{"hidden": ["test"]}] * 2),
@@ -318,6 +331,19 @@ def test_a_question_that_came_true_is_no_pass_on_a_line_that_failed(
         # Whether the file is gone, and whether the program turns a wrong value down.
         ("! test -e old.txt", "passed", "failed"),
         ("! python3 cli.py --size=-1", "passed", "failed"),
+        ("! (cd web && test -e old.txt)", "passed", "failed"),
+        ("if ! (cd web && test -e a.txt); then exit 1; fi", "passed", "failed"),
+        ("[ -f a.txt ] && echo there", "passed", "failed"),
+        ("[ -f a.txt ] || exit 1; cat a.txt", "passed", "failed"),
+        ("for p in a b; do [ -f $p ]; done", "hidden", "failed"),
+        ("cp a.txt b.txt && [ -f b.txt ]", "passed", "failed"),
+        ("grep total a.txt; [ -f a.txt ]", "passed", "failed"),
+        # The code may be that of the look behind it, and nobody knows which.
+        ("for p in a b; do [ -f $p ] && grep total $p; done", "hidden", "hidden"),
+        ("[ -f a.txt ] && grep total a.txt", "passed", "hidden"),
+        ("[ -f a.txt ] && [ -s a.txt ] && grep total a.txt", "passed", "hidden"),
+        ("if [ -f a.txt ]; then grep total a.txt; fi", "hidden", "hidden"),
+        ("if [ -f a.txt ]; then grep total a.txt; else exit 1; fi", "passed", "failed"),
     ],
 )
 def test_the_code_of_a_line_that_is_a_question(command: str, zero: str, one: str) -> None:
@@ -481,3 +507,48 @@ def test_the_same_check_however_it_is_written(first: str, again: str, same: bool
     one, two = read_line(first, root), read_line(again, root)
     assert one is not None and two is not None
     assert (one.names == two.names) is same
+
+
+# ── An exit code the line prints itself ──────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("command", "last", "read_as"),
+    [
+        ("npm test; echo $?", "1", ("npm test; exit $?", 1)),
+        ('npm test 2>&1; echo "exit=$?"', "exit=0", ("npm test 2>&1; exit $?", 0)),
+        ("npm test ; echo EXIT CODE $?  ", "EXIT CODE 2", ("npm test ; exit $?", 2)),
+        ("npm test\necho 'exit: '$?", "exit: 1", ("npm test\nexit $?", 1)),
+        ('npm test;\necho "== $? =="', "== 1 ==", ("npm test;\nexit $?", 1)),
+        (
+            'npm test | tail; echo "tests: ${PIPESTATUS[0]}"',
+            "tests: 1",
+            ("npm test | tail; exit ${PIPESTATUS[0]}", 1),
+        ),
+        # `tail`'s code, as the line itself is read: still hidden.
+        ("npm test | tail; echo $?", "0", ("npm test | tail; exit $?", 0)),
+        # Another form, or a last line that is not that text with a number.
+        ("npm test; echo $?", "all passed", None),
+        ('npm test; echo "exit=$?"', "exit=", None),
+        ('npm test; echo "exit=$?"', "lastexit=1", None),
+        ("npm test; echo 'exit=$?'", "exit=$?", None),
+        ("npm test && echo $?", "0", None),
+        ("npm test || echo $?", "1", None),
+        ("npm test & echo $?", "0", None),
+        ("npm test; echo $?; true", "1", None),
+        ("npm test; echo $? | tee log", "1", None),
+        ("npm test; echo $? > log", "1", None),
+        ("npm test; echo $(date) $?", "1", None),
+        ("npm test; echo $? $?", "1 1", None),
+        ("npm test; echo done", "done", None),
+        ("npm test; echo 0", "0", None),
+        ("npm test; printf $?", "1", None),
+        ("bash -c 'npm test; echo $?'", "1", None),
+        ("echo $?", "0", None),
+    ],
+)
+def test_an_exit_code_the_line_prints(
+    command: str, last: str, read_as: tuple[str, int] | None
+) -> None:
+    for before in ("", "1\n", "2 failed\n\n"):
+        assert printed_code(command, f"{before}{last}\n") == read_as
