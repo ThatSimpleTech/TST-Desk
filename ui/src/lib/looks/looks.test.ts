@@ -2,12 +2,14 @@
 //
 // Which look a window starts in (TD-5567): Modern when nothing, nonsense or
 // a storage that throws is all there is; the stored one otherwise. And that
-// the look is on <html> before the first paint: static/look.js is a plain
-// script ahead of every stylesheet, and it decides exactly as the app does.
+// the look is on <html> before the first paint, in Modern and Retro with the
+// stored theme: static/look.js is a plain script ahead of every stylesheet,
+// and it decides exactly as the app does.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { startSettings } from "../settings.svelte.js";
 import { DEFAULT_LOOK, LOOK_IDS, LOOK_KEY, LOOKS, isLookId, lookInfo, readLook, stampLook, writeLook } from "./looks";
 
 const file = (path: string): string => readFileSync(resolve(process.cwd(), path), "utf-8");
@@ -17,6 +19,7 @@ beforeEach(() => {
 	vi.restoreAllMocks();
 	localStorage.clear();
 	document.documentElement.removeAttribute("data-look");
+	document.documentElement.removeAttribute("data-theme");
 });
 
 function blockStorage(): void {
@@ -84,6 +87,38 @@ describe("before the first paint", () => {
 		blockStorage();
 		run();
 		expect(stamped()).toBe(DEFAULT_LOOK);
+		expect(theme()).toBeNull();
+	});
+
+	const theme = (): string | null => document.documentElement.getAttribute("data-theme");
+	/** What the app itself puts on <html> once it runs, for the same storage. */
+	const appsTheme = (): string | null => {
+		document.documentElement.removeAttribute("data-theme");
+		startSettings()();
+		return theme();
+	};
+
+	it.each(["modern", "retro", null, "nonsense"])("look.js stamps the stored theme as the app does, look %s", (stored) => {
+		for (const picked of [null, "light", "dark", "system", "Dark", "", "null"]) {
+			localStorage.clear();
+			if (stored !== null) localStorage.setItem(LOOK_KEY, stored);
+			if (picked !== null) localStorage.setItem("tst-desk:theme", picked);
+			document.documentElement.removeAttribute("data-theme");
+			run();
+			const first = theme();
+			expect(first, String(picked)).toBe(picked === "light" || picked === "dark" ? picked : null);
+			expect(appsTheme(), String(picked)).toBe(first);
+		}
+	});
+
+	it("look.js leaves the theme to the app in Classic, which starts as it always did", () => {
+		for (const picked of ["light", "dark", "system"]) {
+			localStorage.setItem(LOOK_KEY, "classic");
+			localStorage.setItem("tst-desk:theme", picked);
+			run();
+			expect(stamped()).toBe("classic");
+			expect(theme()).toBeNull();
+		}
 	});
 
 	it("app.html loads it ahead of everything SvelteKit puts in the head, and lets it block", () => {

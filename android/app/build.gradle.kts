@@ -12,6 +12,8 @@ tasks.register<Exec>("buildAndroidUi") {
     workingDir = uiDir
     commandLine("npm", "run", "build", "--", "--mode", "android")
     inputs.dir(uiDir.resolve("src"))
+    // Copied as they are: look.js, the fonts, the icons.
+    inputs.dir(uiDir.resolve("static"))
     inputs.file(uiDir.resolve("package.json"))
     inputs.file(uiDir.resolve("package-lock.json"))
     inputs.file(uiDir.resolve("vite.config.ts"))
