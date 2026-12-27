@@ -5,7 +5,8 @@ Assembles the system prompt in the stable-prefix order from spec §4.5:
     [1]  TST Desk base system prompt  ← never changes
     [1b] Workspace root (absolute)    ← constant for the session (TD-1810)
     [2]  Steering block (resolved)    ← changes only when files change
-    [2b] Scratch folder (one line)    ← constant for the chat (TD-5479)
+    [2b] Room of one reply (TD-5557)  ← changes only with the model or its setting
+         Scratch folder (one line)    ← constant for the chat (TD-5479)
     [3]  Memory block (relevant)      ← changes between sessions
     [4]  Workspace manifest           ← changes as files change
     [5]  Conversation                 ← appended by the loop, per turn
@@ -38,6 +39,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..output_cap import reply_room_words
 from ..router import TierName
 from ..scratch import prompt_line, scratch_dir
 from .assembler import AssembledSteering, newly_matched_rules
@@ -187,6 +189,17 @@ class AssembledPrompt:
     prefix_tokens: int
     steering_tokens: int
     steering: AssembledSteering
+
+    def for_replies_of(self, max_output_tokens: int) -> str:
+        """*text* with what one reply may hold (TD-5557), for the agent that runs the turn.
+
+        The words follow the prefix that chats in one workspace share, ahead of the chat's
+        own scratch line. They are put in here and not when the prompt is assembled, so
+        that a turn that moves to a model with another limit keeps every other byte.
+        """
+        return (
+            f"{self.prefix}\n\n{reply_room_words(max_output_tokens)}{self.text[len(self.prefix) :]}"
+        )
 
 
 class PromptAssembler:

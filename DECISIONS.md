@@ -22884,7 +22884,8 @@ does not earn a round.
 
 **Decision:** `blocked` needs a reason, and counts as closed: the review round runs once every
 item is done or blocked, and the final reply names what is not done. The owner chose to add it
-(2026-12-17).
+(2026-12-17). Since TD-5563 and TD-5564 the ending names what is not done, from the list and the
+line about the goal: the report comes once, before the review, and isn't asked for again.
 
 **Decision:** One setting, `loop.enforcement`, runs four ways (`enforce`, `remind`, `off`,
 `end_check`) so the same build can be compared on the same tasks (the owner asked to A/B the
@@ -23397,8 +23398,9 @@ Each entry names the choice and the other option.
   with one stray command then did.
 - No result is: an exit code that a pipe or a later command hides, a run that was stopped or ran out of
   time (also 124 under `timeout`), a program that was not found (127), and a run in the background never
-  read to its end. It counts only for a command whose words plainly say test, build, lint or type check
-  (`plain_checks.py`). Any other hidden command is left out, so a word the list misses gives the old
+  read to its end. A code that the command prints last itself (`npm test; echo "exit=$?"`) is not hidden: it
+  is the check's own. No result counts only for a command whose words plainly say test, build, lint or type
+  check (`plain_checks.py`). Any other hidden command is left out, so a word the list misses gives the old
   silence and not a false alarm. Other option: leave every hidden run out. A passing build and failing
   `npm test | tail` then ended as "Done and checked".
 - A signal that stops a program (hang-up, interrupt, kill, terminate) is no result; one from a crash is a
@@ -23473,7 +23475,14 @@ Each entry names the choice and the other option.
   the tests fail. The chat's own card shows everything and keeps its order.
 - "Used up" means that the turn ends in the last round allowed, whether or not that round changed a
   file. With `review_rounds: 0` they are never used up.
-- Handing a job that is stuck to a stronger model is not built. It is a question of its own.
+- Handing a job that is stuck to a stronger model is not built. It is a question of its own. The app
+  asks one for advice, once a turn at most: before the last round, when the agent gives up earlier while a
+  check still fails, and before a pause. The working model carries on with it. A check that only an earlier
+  job left, and that has not run since, is no reason to ask, unless the message goes on with that job:
+  "continue" does, also when no step is open and only that check is left. When the job counts the check for
+  another reason ("Try again.", "Fix the test now."), the comparison at the end names it and asks for a run,
+  so that its own exit code decides. Other option: more words that count as "continue". No list of them is
+  ever complete.
 - What an ending named and what counts in the next job are two things, and the goal has no part in
   either. A check that the last ending named counts again when the message says no job by itself ("continue"),
   when it names the check or its kind ("the lint"), when the job changes a file that the earlier job
@@ -23486,6 +23495,55 @@ Each entry names the choice and the other option.
   it counted in between or the person only said "continue". The price: a message such as "build a page"
   makes a failing build count, and so does a step with a general name ("Run the tests") that was left open. A
   step that was done says nothing: many lists end with the same one.
+- The steps are read by the same rule (`last_ending.py`). They stay on the list. "Continue" takes them up, and
+  so does a list of the agent's that works on one. After any other message the ending names them once, as from
+  before, and then no more until a "continue" or a message that names one of them. Two differences to a
+  check. A short message that is no go-ahead ("Make an icon.") does not make them count: it is more often
+  another small job than an answer. And a job that changes the same file does not take a step up: a page may
+  wait for a phone number while its colour is changed.
+- Whether a message asks for a step from before is the agent's to say, not a comparison of words. One that
+  the message seems to name, with all of its words, is pointed out when the work is compared with the request:
+  the agent does it, or says "Goal: met" and leaves it, and it is from before like the others. Without either
+  the job is not "Done and checked". The app never ticks such a step itself. Other option, built first: the
+  words decide. "Don't push yet" then ordered the push, and a step nobody had done was ticked.
+- The same holds for what a reply says is missing. The first "Goal: not met, ..." while such steps are open
+  puts nothing on the list: the agent is told which they are, to do now what the message asks for and to
+  leave the rest. Such a step named again is put to the agent once more: a message that asked for the old
+  work must not end without it because the agent said "not met" twice. After that it is not missing from this
+  job. "Goal: needs the user, ..." counts as met only when it says nothing new: it has the step's own name, and no
+  reason or the one the step had when the message came. Anything else is asked about once, as every need is, and then
+  reaches the person; a step that waits for the same takes the new reason, and gets no second copy. In doubt it is
+  news: that costs a call or shows a need the person knows, and the other way hides one. Other options:
+  take each line as it stands. A question asked beside a waiting phone number then ended as "Needs you", with
+  one more copy of that step each time. Or compare the words: "the login of the shop" was then taken for "the login
+  of the shop's supplier", and "it still says permission denied" never reached the person.
+- A need said again in the same words is news as well when the message has a word of the step ("The photo is in the
+  folder now"): the person thinks they gave it. One word is enough, small ones in English, German and Spanish aside,
+  because a miss tells the person "Done" while the work still waits for them, and a wrong guess costs a call and names
+  a need they know. When a later message has no such word ("I copied it once more, look again"), the step stays named
+  as from before each time the agent says it. The limit: a message with none of the step's words ("Try again.", "The
+  picture is there now" for a photo, a bare number) is not seen as bringing it, and the step is named as from before.
+- Each need of one line goes to the step that shares the most words with it, and a step takes one. Other option, built
+  first: the first step that begins with the same words. With "Review: prices" and "Review: contact page" on the list
+  one question then stood on the wrong step and the other was lost. A second need of the same step gets its own
+  place: two lines for one step are better than a question nobody sees.
+- A step that waited and is done is marked done by the agent before "Goal: met"; the app's question says so. The
+  app does not take "met" for it, because an agent also says that beside a step that still waits.
+- Whether an agent only announced work is read from the last words of its reply. "Moving on to the chart." says it of
+  the agent itself and always counts. Words that name nobody who does it ("The mobile app is next.") also answer a
+  question, so they count only where there is work they can mean: the turn made a call, or a step from before the
+  message is open. When the message ends with a question mark and no call was made, the reply must also have a word of
+  that step. Other option, built first: only in a turn that made a call. "ok" was then answered with "summary.md is
+  next." and nothing was done. When a reply was asked about and no call followed, it stays in the report, so that
+  a scheduled job does not send only the answer to the app.
+- After a statement of the done-check, or a goal in words, was judged as not true, the next try is judged by what
+  the agent wrote since then, and it is asked for the whole report again. Other option: the report from
+  before stays in front, as for a job that passed. A sentence that was wrong in it then failed every later try,
+  whatever the agent put right.
+- A review of the finished list that gets no answer (no credit left, the request was refused, the model sent
+  nothing) leaves the job "Done, not checked" and says why; "continue" goes on from there. Any other question
+  of the app's without an answer leaves the ending as it was. Other option: the same for the review. A job
+  with a file missing then ended as "Done and checked", because nobody had compared it with the request.
 - A check that can no longer be run is only named: its script is not in `package.json`, or its file or its
   program is gone. Its file is also one that `pytest`, `unittest` or `node --test` was given. Where the
   project can't say so, the check's last output does. What runs in a container or in a folder that an option
@@ -23509,17 +23567,24 @@ Each entry names the choice and the other option.
   check of the step, so a yes that rests on it alone is still put back. Word for word is the check as it stands
   on the list, blanks aside, before the reply that ran it. Other option: only a look at the edited files ends
   the wait. A step whose check is `git log -3` was then sent back to that same check for ever.
+- Once an edit came back for want of a check, any look ends that wait. Most checks on a list are written in
+  words ("the commit is in git log"), so nothing says which command is meant, and an agent that ran it and
+  tried again was sent back for as long as it tried. It checks no step either. Other option: only the first
+  two, and the way out is to mark the step done again.
 - A step is put back once for each change. Marked done again and short again with nothing changed since, it
   stays done with what fell short in its note, and the turn goes on. Other option: put it back each time.
   "Search for the old number" finds nothing when the work is right, and that job never ended. A change is an
   edit, a helper or a workflow, or a check that ends differently than its own last run. An edit that leaves
   its files as they were is none, so the same wrong `sed` again and again ends too, and a check that failed
   before it still stands as failed.
-- Such a job does not end as "Done and checked" until the step is settled: by a "yes" after a change, or,
-  where the model was not sure or had nothing to show for its "yes", by a test or a build that passes later.
-  After a "no" only a "yes" will do, so once something has changed that step is asked about again, together
-  with the next ones that are marked done. Other option: never again. One early "no" ("the page is not written
-  yet") then kept a finished job with passing tests from "Done and checked", and nothing said why.
+- Such a job does not end as "Done and checked" until the step is settled: by a "yes" after a change, by
+  "Goal: met" once the comparison with the goal has named the step, or, where the model was not sure or had
+  nothing to show for its "yes", by a test or a build that passes later.
+  After a "no" no test settles it: the comparison does. Other option, built first: ask about that step again,
+  together with the next ones that are marked done. One answer is for all that a question names, so a true
+  "no" about a push without a login took every finished step back, twice each, and the ending named them all
+  as fallen short; a "yes" to the next step settled a push that never worked. With `review: basic` there is
+  no comparison, so the job ends as "Done, not checked" and names the step with its reason.
 - The model is told at the start of a turn which checks count and which are from before.
 - When files changed after the last pass and nothing else says why a job is not checked, the ending names
   them: "Done, not checked: files changed after the last check passed: CHANGELOG.md". Five are named and
@@ -23531,10 +23596,13 @@ Each entry names the choice and the other option.
 - A command that changes files of the work after the last pass counts as an edit, for the review
   rounds and for the ending: `sed -i`, `cp`, a redirect, `git checkout -- file`, an unpacked archive.
   Not when it only removes files, nor when all it writes is outside the workspace, in the chat's
-  scratch folder or in a `.log` file. A new branch from the files as they are changes nothing. It is
-  read from the words of the command, so a script that writes files without saying so is not seen.
-  Other option: compare the files on disk before and after each command, which is slow in a large
-  folder and would count what a build writes.
+  scratch folder or in a `.log` file. A new branch from the files as they are changes nothing.
+- Whether it did change them is read from the files: the ones its words name and the ones this turn
+  has edited are compared before and after it. So a script that rewrites one of them without saying
+  so counts, and a command that leaves them as they were does not. Where no file is known
+  (`git checkout .`) the words decide. A script that writes a file the turn never edited is not
+  seen. Other option: compare the whole folder, which is slow in a large one and would count what a
+  build writes.
 - Removing files is no edit that wants a check, but a pass from before it no longer covers a later
   run whose exit code is hidden. The same goes for a change in the middle of a line: in
   `npm test && sed -i … && npm run lint` the lint still stands and the tests don't.
@@ -23584,10 +23652,11 @@ Each entry names the choice and the other option.
 
 ### TD-5524 — A model that never writes its goal does not leave a job that looks finished
 
-- A goal is never skipped. The first reply with a change and no goal is told to write one. When the
-  next one has none either, one request offers only `task_list`. When that brings no goal, the app
-  writes it and the work goes on. The owner decided that the app may. Other option: end the job as
-  "Needs you", which is what happens now only when no message says what to do.
+- In a chat that has had a goal, the first five replies of a turn that change something run without one, so
+  a small follow-up needs none. Everywhere else a goal is never skipped. The first reply with a change and no
+  goal is told to write one. When the next one has none either, one request offers only `task_list`. When
+  that brings no goal, the app writes it and the work goes on. The owner decided that the app may. Other
+  option: end the job as "Needs you", which is what happens now only when no message says what to do.
 - The one-tool request does not force a tool choice, since not every provider takes one. It has
   another tool list than the requests around it, so where a provider caches the start of a request,
   that one request is read in full.
@@ -23602,11 +23671,13 @@ Each entry names the choice and the other option.
   something and the message says a job of its own, the goal says so in brackets behind the person's words
   ("The job before it ended with work left: ..."), with up to 200 characters of what the last goal quoted.
   That part is shortened, or left out, before the newest message is.
-- A goal the app wrote lasts for its job. The next message is asked for its own goal, and gets one
-  of the app's again only when the model writes none. A goal the model wrote stays, as before.
+- A goal the app wrote lasts for its job. "continue" goes on with it. Another job is asked for its
+  own goal, and gets one of the app's again only when the model writes none. A goal the model wrote
+  stays, as before.
 - The goal follows the branch, as the to-do list does: after an edited message or a switch to
-  another version, the goal is the one that branch set, or none. Other option: keep the newest goal,
-  which left the goal of a message that was gone at the head of other work.
+  another version, the goal is the one that branch set, or none. What a job left without a clear
+  "Goal: met" follows it too. Other option: keep the newest goal, which left the goal of a message
+  that was gone at the head of other work.
   Both are read from the log, so clearing old tool results or a summary takes neither away.
 - When a provider refuses the request that offers only `task_list` (status 400 or 422), that is a
   request that brought no goal: the app writes it and the turn goes on. Any other error ends the
@@ -23622,16 +23693,21 @@ Each entry names the choice and the other option.
   first do. Other option: always go on, which put a goal on a plain question.
 - When words end a turn in which something came back, the ending says what never ran: "Not run: tar czf
   notes.tar.gz notes", "Nothing was changed: 1 change was sent back because no goal was written". It names
-  five commands and counts the rest. That is no outcome and sends no alert.
+  five commands and counts the rest. That alone is no outcome and sends no alert. When what came back was to
+  change the work, a command that writes a file included, and the turn changed nothing after it, the turn ends
+  as "Done, not checked" and names the file, or the command when it does not say which file. A turn that ends
+  with a question to the person has no outcome here either.
 - In the turn after that, the first call that needs a goal is not sent back again: the app writes the goal,
   as after a go-ahead, and the call runs. "Yes" after a polite question then gets the work done.
 - A question to the person is known by its question mark, one inside code (`a?.b`) aside. A list of options
   or one more sentence may stand after it ("Which style? Just reply with a number."). Reading too much as a
   question costs little, because the ending says what did not run.
-- The chat says once per text that the app wrote a goal. A model that clears its list clears the goal
-  with it, and the app then writes the same one again without a second line in the chat.
+- The chat says once per text that the app wrote a goal. A model that clears a finished list clears the
+  goal with it, and the app then writes the same one again without a second line in the chat. A list with an
+  unfinished step stays when the model clears it, and so does its goal.
 - The chat says that the app wrote the goal, in full ink, and the model may rewrite it. The to-do
-  list stays the model's: the app adds no items to it.
+  list stays the model's: the app adds only what a reply itself says is missing, or needs the person
+  for ("Goal: not met, ..."), and makes up no items.
 - Commands that only look are a list of their own (`look_only.py`), apart from the permission list
   of read-only commands (TD-5103). Other option: add them to that list. That would also let them
   run without being asked about, which is a different question.
@@ -23915,3 +23991,164 @@ Each entry names the choice and the other option.
   top and the browser moves the chat instead, the chat lets go.
 - End, Page Down and the arrow down take hold again when they come to the end. A click on a turn in the
   Activity pane does not, since the person asked for that turn.
+
+## 2026-12-27 — TD-5555: a review judges the whole before the parts (Class B)
+
+**Decision:** a `punch_list` review of visual work starts with the view a person opens on: what is
+weakest about it as a picture, and what would make it clearly better. The list of parts comes after
+that, unchanged. With the parts alone, an agent that had built a scene went through its named details
+in five rounds, and only about one in six of its pictures showed the opening view (one run).
+
+**Decision:** it is one step of the same round, and `review_rounds` counts it like the rest. A round
+of its own for the look was the other choice. It would have cost a round on work with nothing to see.
+Because a round that changed files leads to another, the step says to go on to the parts in the same
+round, or the count could run out before they are looked at.
+
+**Decision:** the surroundings count even where the request does not name them. After a small change
+to something that exists, the agent only sees whether it fits the rest, so a new colour for a button
+does not become a new page. A report or a plain text file is not visual work and is re-read as before.
+
+## 2026-12-27 — TD-5556: older images are made smaller in one step (Class B)
+
+**Decision:** a request over the learned image budget gets smaller copies of every older image at once:
+all but the newest two and those the model has not answered yet. TD-5480 made them one by one, oldest
+first, only until the request fitted. That kept each image large for as long as possible, but it left no
+room: nearly every new screenshot changed an old message, and the host, whose prompt cache matches a
+prefix, read the chat again from there on. In seven recorded long jobs with many screenshots that
+happened 131 times. The same requests with the new rule come to 53, and to about 35% of the tokens read
+again for it (a replay, so an estimate).
+
+**Decision:** images the model has not answered yet are not older ones, however many come at once: read
+in one step, or attached to one message. They are made smaller only when the older ones do not make
+enough room, oldest first. With only the newest two left out it would be 43 times, but 152 of the 1,080
+images in those jobs would have reached the model small the first time; now it is 2, as before. For
+dropping they are images like any other. A message whose new images alone are far over what the host
+takes can still fail after its two tries, as before.
+
+**Decision:** what it costs is that older images are smaller sooner. The note beside an image still names
+both sizes. The agent can read a file again at full size; an attached image has to be attached again.
+
+**Decision:** a refusal after the first takes the budget down to 75% of itself, and no longer to 75% of
+the images that were sent, unless those took more. The two used to be about the same, because a request
+was made to just fit. After a step it carries only the small copies, so one more refusal, often for the
+text and not for the images, left a budget of a few MB: in a test chat of 120 screenshots with a window
+of 131k tokens it fell to 2.0 MB, 23 screenshots reached the model small and 32 were dropped. With this
+rule it is 40.7 MB, and none was.
+
+**Decision:** the newest two and dropping stay as TD-5480 set them. Dropping still goes one image at a
+time. It begins when the small copies alone fill the budget.
+
+**Decision:** Stop during the step changes nothing, instead of keeping the copies made so far. The next
+request takes the whole step, so a chat never holds half of one.
+
+**Decision:** `context_compacted` gets `images_shrunk`, additive, so the timeline row can say "12 images
+made smaller". A step that no refusal caused stays in the log only, as before.
+
+## 2026-12-27 — TD-5557: the agent knows how long one reply may be (Class B)
+
+**Decision:** the number is the tier's own `max_output_tokens`, also after the session learned a larger
+limit (TD-5461). A learned limit is cut to the room next to each prompt, so in a long chat it is another
+number in every call: named in the system message, it would cost the prompt cache of the whole chat each
+time. Named without that cut, it would promise room that a long chat does not have, and a host can still
+refuse it. The tier's own is the room that every call has. The words say "at least", which
+stays true when a call gets more, and the note after a cut names the limit of that call.
+
+**Decision:** the words stand in block 2b, behind the prefix and ahead of the scratch line. In the prefix
+they would make a change of model look like changed steering files. Behind the scratch line, which is
+another one in each chat, two chats with the same model would not share them. The loop puts them in, not
+the assembler: a turn that moves to a backup changes the number and no other byte, and a delegated
+worker, which has the same assembler, cannot get them by accident. A helper reports to the agent that
+asked, in a summary that is cut anyway, and a research helper cannot save a file.
+
+**Decision:** whether the agent has `fs_write` is read from the whole registry, not from what one request
+offers. The request that offers only `task_list` (TD-5524) would otherwise have another system message.
+Plan mode does not change the words either: its own note at the end of each request says that writes are
+refused. The note after a cut is written once, so it leaves the file out in plan mode.
+
+**Decision:** the comparison with goal and plan and the review of the list keep their wording. Nothing in
+them asks for the work in the reply, and the agent that answers them has the standing instructions. The
+judge of a done-check has not, and sees only the report, so its question says that a file may be named
+instead of repeated. It does not say that the file counts: the judge can't see it, and a check may ask for
+the text itself.
+A goal line that names the saved file is read as met. With more beside it, such as a reason, the agent is
+asked once, as before.
+
+**Decision:** the app looks for a file that the goal line, or a sentence below it, names. It only sees
+whether the file is there and holds anything, not whether it holds the whole work. A file that is missing or
+empty is asked about once, with its name, since an agent that is only asked "is anything missing?" believes
+it has saved it. The plain "Goal: met" that follows is believed, as after the other questions: the file may
+have another name. With more on the line than the app understands it does not look: that is asked about
+anyway, and of "docs/My Report.docx" it has read only half. A name with two slashes in front is not looked
+for, since Windows would ask another computer for it.
+
+**Decision:** under "Not done", "Still open" or "Missing" a named file counts as open, whether it is there or
+not: steps are often worded as the result ("the report is saved as `report.pdf`").
+
+## 2026-12-27 — TD-5558 to TD-5564: a job goes on until it is done (Class B)
+
+What these stories changed in a rule of TD-5521 or TD-5524 stands there: what counts from before a message, whose
+say it is, when a step is settled, when a stronger model is asked, and what a small follow-up may do without a goal.
+
+### TD-5558 — An empty account doesn't stop the work when a backup is there
+
+- An empty account is read from the provider's own words when the status is 400, 403 or 429, and only when they
+  say that this account's balance, credits or quota are gone. Other option: every 400 and 403 moves on. A request
+  that is wrong would then fail once more at each backup, and the person would read the last one's error. The
+  price: a sentence nobody has met yet ends the turn with its error, as before.
+- The turn moves at once and stays there. Only the next message asks the chat's own model again. Other option:
+  remember the empty account for longer. Nothing says when it was topped up, and asking costs one refused call.
+
+### TD-5559 — An approved plan is carried out, and the planning note leaves
+
+- The note rides at the end of each request and is never stored. Other option: take it out of the stored message
+  at the approval. That changes what the model was already sent, so the provider's cache of the whole chat is lost.
+- The plan is open until a turn it belongs to ends with "Goal: met". Other option: until its steps are done on the
+  list. A plan may never reach the list, and its steps can get other words there.
+- A plan without the mark, from an older version, counts as carried out. Other option: open. Every old chat with a
+  plan would then be asked about work that was finished long ago.
+
+### TD-5560 — A turn waits for a model server that is down, and goes on by itself
+
+- The wait has no end of its own. The person ends it, or a cap does. Other option: give up after an hour. A server
+  that is down overnight is the case this is for, and a waiting turn costs nothing.
+- Any server error is waited out unless it is about the request itself, which no wait mends. Other option: a fixed
+  list of errors to wait for. Local servers word theirs in too many ways. The price: a server that always answers
+  with an error is asked every five minutes until somebody looks. The card shows the error.
+- After a wait each try is one request, and one that the server took counts as a call. Other option: count none.
+  A server that breaks off every reply would then spend money past the person's cap.
+- `tst run` doesn't wait, because a script waits for its answer. A helper that the turn waits for does so only on
+  the chat's own model and address. On another server the chat can go on without it.
+- A restart takes the wait up again from the chat's row in `sessions.json`, but not for a scheduled job, which runs
+  again by itself, nor for an unattended run, which is never taken up.
+
+### TD-5563 — Open steps stay on the list, and the work is compared with the request before the end
+
+- A list the agent sends adds to what is open and never takes away. Leaving a step takes a word, `dropped`, and a
+  reason. Other option: the list as it was sent. An agent that sent only its checks then lost the steps before them,
+  and nobody was told.
+- Only "Goal: met", "Goal: not met, ..." and "Goal: needs the user, ..." decide, on a line of their own. Other
+  option, built first: read a report's sentences for what is not done. "The dark theme is not implemented, as you
+  asked." is no open work, and no list of words settles that.
+- What the end of a turn leads to is one table (`turn_end.py`). Other option: each question decides for itself, as
+  before. A finished job could then still end in a pause.
+- A promise is known by its words, in English and Spanish. Other option: ask the model about every reply, one more
+  call for each turn. In another language a promise still ends the turn.
+- An answer that is only a line for the app is taken back with `assistant_retract`, so every window, the phone and
+  `tst attach` drop it by the same event. Other option: hide it in the window. Each reader would need the rule.
+
+### TD-5564 — Messages and scheduled jobs keep their order, and a report comes once
+
+- A message ends only a pause that the app made because the agent was stuck. A pause at a cap waits for Resume,
+  because a message says nothing about spending more.
+- Jobs still run one at a time. One that waits for its server steps out of the line, and goes on when no other
+  works. Other option: run due jobs side by side. On one local model they would slow each other down.
+- The report is the last reply before the app's first question at the end of the turn, with what came later and
+  says something new below it. Other option: only the last reply. After a review that is often one line.
+
+### Going back to an older version
+
+- The data format keeps its number. A version that is older by its number opens the folder read-only already
+  (UPGRADE-02), and there it leaves out the few entries of a chat it can't read: a list with a dropped step, the
+  comparison and the advice. The chat's text and its conversation are read whole. Someone who goes on with a
+  backup finds the last list without a dropped step. Other option: a new format number. It would change nothing for
+  them and stop two builds of one version from sharing a folder.

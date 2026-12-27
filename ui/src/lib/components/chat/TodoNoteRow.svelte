@@ -1,7 +1,8 @@
 <script lang="ts">
-	// One todo-loop step (TD-5459), or the agent's answer about a step or an
-	// item against its goal (TD-5466), on the reply it belongs to: a muted
-	// line, so the window shows why the agent kept going, undid or stopped.
+	// One todo-loop step (TD-5459), or the agent's answer about a step, an
+	// item or the whole work against its goal (TD-5466), on the reply it
+	// belongs to: a muted line, so the window shows why the agent kept going,
+	// undid or stopped.
 	import type { GoalNote, TodoNote } from '../../chat-message';
 	import { goalLabel, todoLabel } from '../../todo-loop';
 
@@ -23,10 +24,15 @@
 		font-size: var(--text-sm);
 		color: var(--color-ink-muted);
 	}
+	/* A stronger model's advice comes in lines of its own. */
+	.todo-note[data-kind='advice_given'] {
+		white-space: pre-wrap;
+	}
 	.todo-note[data-kind='paused'],
 	.todo-note[data-kind='goal_changed'],
 	.todo-note[data-kind='goal-by-app'],
-	.todo-note[data-kind='goal-not_closer'] {
+	.todo-note[data-kind='goal-not_closer'],
+	.todo-note[data-kind='goal-needs_user'] {
 		color: var(--color-ink);
 	}
 </style>

@@ -64,8 +64,9 @@ CLEARED_PREFIX = "[Earlier tool result cleared to save context"
 _TARGET_KEYS = ("path", "file_path", "url", "command", "query", "pattern", "task", "target")
 _TARGET_MAX_CHARS = 80
 #: Tools whose results are never cleared, beside ``exclude_tools``: an
-#: ``ask_user`` result is the person's answer, not tool output (TD-5121).
-ALWAYS_KEPT_TOOLS = frozenset({"ask_user"})
+#: ``ask_user`` result is the person's answer, not tool output (TD-5121), and an
+#: ``exit_plan_mode`` result is their approval, with the plan as they edited it.
+ALWAYS_KEPT_TOOLS = frozenset({"ask_user", "exit_plan_mode"})
 #: Built-in tools that only read, so running one again changes nothing.
 #: Every other tool (shell, delegate, a write, any MCP tool) may have done
 #: something, and its placeholder does not invite a second run (TD-5160):

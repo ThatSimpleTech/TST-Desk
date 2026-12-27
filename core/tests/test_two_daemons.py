@@ -85,7 +85,7 @@ class _Steps(MockProvider):
 
 
 def _writes(workspace: Path, *names: str) -> MockProvider:
-    """Each turn asks to write the next file, then says "done"."""
+    """Each turn asks to write the next file, says "done", and that the goal is met."""
     save_policy(
         workspace, PolicyConfig(rules=[PolicyRule(tool="fs_write", args="**", effect="ask")])
     )
@@ -94,6 +94,7 @@ def _writes(workspace: Path, *names: str) -> MockProvider:
         arguments = json.dumps({"path": str(workspace / name), "content": "from A\n"})
         steps.append(Script(kind="tool_call", tool_name="fs_write", tool_arguments=arguments))
         steps.append(Script(kind="stream", content="done"))
+        steps.append(Script(kind="stream", content="Goal: met"))
     return _Steps(steps)
 
 

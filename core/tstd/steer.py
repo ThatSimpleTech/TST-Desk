@@ -4,6 +4,9 @@ A message sent while a turn runs used to wait for the whole turn. The
 loop now hands it to that turn at the next tool-batch boundary: after the
 batch's results are on the conversation, just before the next model call
 (after any cap or progress-guard pause, so one sent while paused counts).
+A pause the app made because the turn was stuck ends with a message, sent to
+steer or not, and one that waits already goes in instead of the pause
+(``Session.pause_at_cap``): the turn goes on, and reads it next.
 It goes in as an ordinary user message, so the model reads it before its
 next step and the turn carries on. The daemon does this, not the window,
 so a phone or a second window steers the same way (AGENTS §2.5).
@@ -73,7 +76,7 @@ async def inject_steers(
     if not steers:
         return 0
     point = SteerPoint(turn_id=into, step=step, after_tool_call_ids=list(after_tool_call_ids))
-    joined = 0
+    joined: list[str] = []
     for queued in steers:
         # TD-5134: a steer is a message the person sent, so user_prompt
         # hooks see it as they see a turn's first message. A block keeps
@@ -81,7 +84,7 @@ async def inject_steers(
         # hook's run says why.
         prompt_hooks = await session.hooks.run("user_prompt", {"prompt": queued.display})
         if prompt_hooks.block is None:
-            joined += 1
+            joined.append(queued.typed or queued.display)
             provider = await _apply_goal(session, queued.display, queued.provider)
             if provider is None:
                 # A /skill typed mid-turn loads before the next step, as it
@@ -112,6 +115,8 @@ async def inject_steers(
         if prompt_hooks.block is not None:
             note = f"{HOOK_BLOCKED_NOTE}{prompt_hooks.block}\n\n"
             await session.event_log.add(AssistantDelta(session_id=session.id, delta=note, seq=1))
+    if joined and session.todo_loop is not None:
+        session.todo_loop.wrote(joined)
     await session.conversation_changed()
     for queued in steers:
         await session.user_turn_logged(queued)
@@ -123,9 +128,9 @@ async def inject_steers(
                 "turn_id": into,
                 "step": step,
                 "messages": len(steers),
-                "hook_blocked": len(steers) - joined,
+                "hook_blocked": len(steers) - len(joined),
                 "after_tool_calls": len(point.after_tool_call_ids),
             }
         },
     )
-    return joined
+    return len(joined)

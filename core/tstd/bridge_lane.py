@@ -30,9 +30,17 @@ from .bridge_machine import MachineState, Timings
 from .bridge_wire import bridged_id, rewrite_from_remote
 from .protocol import scrub_wire_json
 
-# Session events that can change a row (state, busy, updated_at, title).
+# Session events that can change a row (state, busy, updated_at, title,
+# waiting_for_server).
 ROW_EVENTS = frozenset(
-    {"session_state", "turn_complete", "turn_retried", "approval_request", "user_turn"}
+    {
+        "session_state",
+        "turn_complete",
+        "turn_retried",
+        "approval_request",
+        "user_turn",
+        "provider_retry",
+    }
 )
 
 

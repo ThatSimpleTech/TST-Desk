@@ -21,6 +21,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
+from ..goal_end import only_met
 from ..provider import ChatMessage, content_as_text
 from ..tools.results import ToolResult
 from ..verdict import read_verdict
@@ -29,8 +30,13 @@ if TYPE_CHECKING:
     from ..session import Session
     from ..tools.dispatch import ToolDispatcher
 
+#: The judge has none of the agent's own instructions, so what a saved file counts for is
+#: said here too (TD-5557): it sees the reply that names the file, not the file.
 DOD_INSTRUCTION = (
-    "Decide whether this definition-of-done item is already met.\nReply with exactly GREEN or RED."
+    "Decide whether this definition-of-done item is already met. The reply may name a saved "
+    "file instead of repeating its text. That alone is no reason for RED, unless the item asks "
+    "for the text in the reply.\n"
+    "Reply with exactly GREEN or RED."
 )
 
 _LAST_ASSISTANT_CHARS = 500
@@ -133,11 +139,18 @@ async def poll_definition_of_done(
 
 
 def last_assistant_text(conversation: Sequence[ChatMessage]) -> str:
-    """The newest assistant message with content, as text; empty when none."""
+    """The newest assistant message with content, as text; empty when none.
+
+    One that is only the line "Goal: met" answers the app: the one before it is meant.
+    """
+    line = ""
     for message in reversed(conversation):
         if message.role == "assistant" and message.content:
-            return content_as_text(message.content)
-    return ""
+            text = content_as_text(message.content)
+            if not only_met(text):
+                return text
+            line = line or text
+    return line
 
 
 def dod_worker_prompt(item: str, objective: str, last_assistant: str) -> str:

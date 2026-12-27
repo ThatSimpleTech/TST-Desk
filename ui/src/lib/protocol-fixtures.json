@@ -21,6 +21,7 @@
     "steer": false,
     "run_permissions": null,
     "only_if_idle": false,
+    "wait_for_server": true,
     "message_id": null,
     "timezone": null
   },
@@ -32,6 +33,7 @@
     "steer": false,
     "run_permissions": null,
     "only_if_idle": false,
+    "wait_for_server": true,
     "message_id": "3f2b8c1e-6a4d-4f7b-9c2e-1d5a7b9e0f13",
     "timezone": null
   },
@@ -119,6 +121,7 @@
     "steer": false,
     "run_permissions": null,
     "only_if_idle": false,
+    "wait_for_server": true,
     "message_id": null,
     "timezone": null
   },
@@ -130,6 +133,7 @@
     "steer": true,
     "run_permissions": null,
     "only_if_idle": false,
+    "wait_for_server": true,
     "message_id": null,
     "timezone": null
   },
@@ -968,7 +972,8 @@
     "session_id": "sess-1",
     "state": "running",
     "reason": null,
-    "engine": "native"
+    "engine": "native",
+    "stuck": false
   },
   "conversation_reset": {
     "type": "conversation_reset",
@@ -1070,7 +1075,8 @@
     "session_id": "sess-1",
     "state": "paused",
     "reason": "spend cap exceeded: $0.0205 >= $0.01",
-    "engine": null
+    "engine": null,
+    "stuck": false
   },
   "user_turn": {
     "type": "user_turn",
@@ -1207,6 +1213,13 @@
     "session_id": "sess-1",
     "response_id": "resp-1",
     "reason": "stream_stalled"
+  },
+  "assistant_retract_goal_met": {
+    "type": "assistant_retract",
+    "seq": 5,
+    "session_id": "sess-1",
+    "response_id": "resp-2",
+    "reason": "goal_met"
   },
   "tool_call": {
     "type": "tool_call",
@@ -1490,7 +1503,15 @@
     "type": "plan_pinned",
     "seq": 10,
     "session_id": "sess-1",
-    "plan": "1. Add greet()."
+    "plan": "1. Add greet().",
+    "open": null
+  },
+  "plan_pinned_open": {
+    "type": "plan_pinned",
+    "seq": 10,
+    "session_id": "sess-1",
+    "plan": "1. Add greet().",
+    "open": true
   },
   "approval_request": {
     "type": "approval_request",
@@ -1798,6 +1819,80 @@
     "not_run": null,
     "failure": null
   },
+  "turn_complete_dropped": {
+    "type": "turn_complete",
+    "seq": 14,
+    "session_id": "sess-1",
+    "tokens": 1500,
+    "cost": 0.03,
+    "tier": "brain",
+    "duration": 2.5,
+    "failed": false,
+    "error_code": null,
+    "outcome": "checked",
+    "needs": [
+      {
+        "kind": "dropped",
+        "text": "Rename the parser module",
+        "reason": "No caller uses the old name"
+      }
+    ],
+    "before": [],
+    "not_loaded": null,
+    "not_run": null,
+    "failure": null
+  },
+  "turn_complete_left_open": {
+    "type": "turn_complete",
+    "seq": 14,
+    "session_id": "sess-1",
+    "tokens": 1500,
+    "cost": 0.03,
+    "tier": "brain",
+    "duration": 2.5,
+    "failed": false,
+    "error_code": null,
+    "outcome": "unchecked",
+    "needs": [
+      {
+        "kind": "unclear",
+        "text": "The agent did not say whether the goal is met",
+        "reason": null
+      },
+      {
+        "kind": "left",
+        "text": "The approved plan",
+        "reason": "1. Write page.html."
+      }
+    ],
+    "before": [],
+    "not_loaded": null,
+    "not_run": null,
+    "failure": null
+  },
+  "turn_complete_short": {
+    "type": "turn_complete",
+    "seq": 14,
+    "session_id": "sess-1",
+    "tokens": 1500,
+    "cost": 0.03,
+    "tier": "brain",
+    "duration": 2.5,
+    "failed": false,
+    "error_code": null,
+    "outcome": "unchecked",
+    "needs": [
+      {
+        "kind": "short",
+        "text": "Write the footer",
+        "reason": "Fell short: the phone number is missing"
+      }
+    ],
+    "before": [],
+    "not_loaded": null,
+    "not_run": null,
+    "failure": null
+  },
   "turn_complete_changed": {
     "type": "turn_complete",
     "seq": 14,
@@ -1838,6 +1933,11 @@
         "kind": "unsettled",
         "text": "npm test",
         "reason": "exited with code 1"
+      },
+      {
+        "kind": "blocked",
+        "text": "Deploy the page",
+        "reason": "No login for the host"
       }
     ],
     "not_loaded": null,
@@ -1873,7 +1973,22 @@
     "session_id": "sess-1",
     "attempt": 2,
     "of": 4,
-    "code": "connection_error"
+    "code": "connection_error",
+    "waiting": null
+  },
+  "provider_retry_waiting": {
+    "type": "provider_retry",
+    "seq": 16,
+    "session_id": "sess-1",
+    "attempt": 4,
+    "of": 4,
+    "code": "connection_error",
+    "waiting": {
+      "failure": "The model server isn't answering (503: busy).",
+      "since": "2026-08-13T09:30:00Z",
+      "next_try": "2026-08-13T09:34:00Z",
+      "tries": 3
+    }
   },
   "tier_state": {
     "type": "tier_state",
@@ -2261,7 +2376,8 @@
     "tokens_after": 4000,
     "trigger": "auto",
     "guidance": null,
-    "fallback": null
+    "fallback": null,
+    "images_shrunk": 0
   },
   "context_compacted_manual": {
     "type": "context_compacted",
@@ -2273,7 +2389,8 @@
     "tokens_after": 9000,
     "trigger": "manual",
     "guidance": "keep the parser work",
-    "fallback": null
+    "fallback": null,
+    "images_shrunk": 0
   },
   "context_compacted_fallback": {
     "type": "context_compacted",
@@ -2285,7 +2402,8 @@
     "tokens_after": 17595,
     "trigger": "auto",
     "guidance": null,
-    "fallback": "no summary after 120 seconds"
+    "fallback": "no summary after 120 seconds",
+    "images_shrunk": 0
   },
   "context_compacted_inflight_trim": {
     "type": "context_compacted",
@@ -2297,7 +2415,8 @@
     "tokens_after": 29300,
     "trigger": "inflight_trim",
     "guidance": null,
-    "fallback": null
+    "fallback": null,
+    "images_shrunk": 0
   },
   "context_compacted_clear_stale": {
     "type": "context_compacted",
@@ -2309,7 +2428,8 @@
     "tokens_after": 13153,
     "trigger": "clear_stale",
     "guidance": null,
-    "fallback": null
+    "fallback": null,
+    "images_shrunk": 0
   },
   "context_compacted_size_refusal": {
     "type": "context_compacted",
@@ -2321,7 +2441,8 @@
     "tokens_after": 119012,
     "trigger": "size_refusal",
     "guidance": null,
-    "fallback": null
+    "fallback": null,
+    "images_shrunk": 0
   },
   "context_compacted_fold": {
     "type": "context_compacted",
@@ -2333,7 +2454,8 @@
     "tokens_after": 61884,
     "trigger": "fold",
     "guidance": null,
-    "fallback": null
+    "fallback": null,
+    "images_shrunk": 0
   },
   "context_usage": {
     "type": "context_usage",
@@ -2355,25 +2477,33 @@
         "content": "Read the failing test",
         "status": "done",
         "check": null,
-        "note": "Fails on dates before 1970"
+        "note": "Fails on dates before 1970",
+        "by_app": false,
+        "kept_open": false
       },
       {
         "content": "Fix the date parser",
         "status": "in_progress",
         "check": "pytest tests/test_dates.py",
-        "note": null
+        "note": null,
+        "by_app": false,
+        "kept_open": false
       },
       {
         "content": "Run the suite",
         "status": "pending",
         "check": null,
-        "note": null
+        "note": null,
+        "by_app": false,
+        "kept_open": false
       },
       {
         "content": "Update the changelog",
         "status": "blocked",
         "check": null,
-        "note": "The changelog is generated at release"
+        "note": "The changelog is generated at release",
+        "by_app": false,
+        "kept_open": false
       }
     ],
     "goal": {
@@ -2381,6 +2511,38 @@
       "quality": "Every date test passes and no other test breaks",
       "check": "pytest tests/test_dates.py, then the full suite"
     }
+  },
+  "task_list_dropped": {
+    "type": "task_list",
+    "seq": 19,
+    "session_id": "sess-1",
+    "items": [
+      {
+        "content": "Fix the date parser",
+        "status": "done",
+        "check": null,
+        "note": null,
+        "by_app": false,
+        "kept_open": false
+      },
+      {
+        "content": "Rename the parser module",
+        "status": "dropped",
+        "check": null,
+        "note": "No caller uses the old name",
+        "by_app": false,
+        "kept_open": false
+      },
+      {
+        "content": "Cover dates after 2038",
+        "status": "pending",
+        "check": null,
+        "note": null,
+        "by_app": true,
+        "kept_open": false
+      }
+    ],
+    "goal": null
   },
   "todo_loop": {
     "type": "todo_loop",
@@ -2394,7 +2556,65 @@
     "goal": null,
     "by_app": false,
     "blocked_items": [],
-    "check": null
+    "check": null,
+    "about": null,
+    "asks_goal": false,
+    "model": null,
+    "advice": null
+  },
+  "todo_loop_advice": {
+    "type": "todo_loop",
+    "seq": 19,
+    "session_id": "sess-1",
+    "kind": "advice_given",
+    "round": 2,
+    "round_limit": 0,
+    "open_items": 0,
+    "next_item": null,
+    "goal": null,
+    "by_app": false,
+    "blocked_items": [],
+    "check": null,
+    "about": null,
+    "asks_goal": false,
+    "model": "planner-large",
+    "advice": "The parser reads the year twice. Drop the second read, then run the tests."
+  },
+  "todo_loop_older_asked": {
+    "type": "todo_loop",
+    "seq": 19,
+    "session_id": "sess-1",
+    "kind": "older_asked",
+    "round": 0,
+    "round_limit": 0,
+    "open_items": 2,
+    "next_item": null,
+    "goal": null,
+    "by_app": false,
+    "blocked_items": [],
+    "check": null,
+    "about": null,
+    "asks_goal": false,
+    "model": null,
+    "advice": null
+  },
+  "todo_loop_compared": {
+    "type": "todo_loop",
+    "seq": 19,
+    "session_id": "sess-1",
+    "kind": "compared",
+    "round": 0,
+    "round_limit": 0,
+    "open_items": 0,
+    "next_item": null,
+    "goal": null,
+    "by_app": false,
+    "blocked_items": [],
+    "check": null,
+    "about": null,
+    "asks_goal": false,
+    "model": null,
+    "advice": null
   },
   "todo_loop_goal_changed": {
     "type": "todo_loop",
@@ -2412,7 +2632,11 @@
     },
     "by_app": false,
     "blocked_items": [],
-    "check": null
+    "check": null,
+    "about": null,
+    "asks_goal": false,
+    "model": null,
+    "advice": null
   },
   "todo_loop_goal_by_app": {
     "type": "todo_loop",
@@ -2430,7 +2654,11 @@
     },
     "by_app": true,
     "blocked_items": [],
-    "check": null
+    "check": null,
+    "about": null,
+    "asks_goal": false,
+    "model": null,
+    "advice": null
   },
   "goal_check": {
     "type": "goal_check",
@@ -2440,10 +2668,24 @@
     "answer": "not_closer",
     "reason": "the new regex rejects valid dates",
     "item": "Fix the date parser",
+    "left": null,
     "kept": false,
     "undone": [
       "src/dates.py"
     ],
+    "undo_note": null
+  },
+  "goal_check_goal": {
+    "type": "goal_check",
+    "seq": 19,
+    "session_id": "sess-1",
+    "scope": "goal",
+    "answer": "needs_user",
+    "reason": "the login for the release server",
+    "item": null,
+    "left": null,
+    "kept": false,
+    "undone": [],
     "undo_note": null
   },
   "shell_jobs": {
@@ -2642,7 +2884,32 @@
           "setup_note": ""
         },
         "attention": null,
-        "ended": null
+        "ended": null,
+        "waiting_for_server": false
+      }
+    ]
+  },
+  "session_list_waiting": {
+    "type": "session_list",
+    "seq": 1,
+    "sessions": [
+      {
+        "session_id": "sess-1",
+        "workspace_path": "/home/user/project",
+        "state": "running",
+        "created_at": "2026-08-13T09:00:00Z",
+        "updated_at": "2026-08-13T09:30:00Z",
+        "event_count": 5,
+        "archived": false,
+        "starred": false,
+        "machine": null,
+        "title": null,
+        "preset": "",
+        "busy": true,
+        "worktree": null,
+        "attention": null,
+        "ended": null,
+        "waiting_for_server": true
       }
     ]
   },
@@ -2685,7 +2952,8 @@
         "busy": false,
         "worktree": null,
         "attention": null,
-        "ended": null
+        "ended": null,
+        "waiting_for_server": false
       },
       {
         "session_id": "sess-2",
@@ -2702,7 +2970,8 @@
         "busy": false,
         "worktree": null,
         "attention": null,
-        "ended": null
+        "ended": null,
+        "waiting_for_server": false
       }
     ]
   },

@@ -15,6 +15,8 @@ import json
 import re
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
+from .credit import spent_status
+
 if TYPE_CHECKING:
     from .provider import ChatCompletionRequest, ChatCompletionResponse, StreamChunk
 
@@ -121,7 +123,9 @@ def error_event(error: dict[str, Any]) -> tuple[str, int]:
     elif code in _STATUS or kind in _STATUS:
         status = _STATUS.get(str(code)) or _STATUS[str(kind)]
     else:
-        status = 400 if str(code).startswith("invalid_") else 502
+        status = spent_status(code, kind, error.get("message")) or (
+            400 if str(code).startswith("invalid_") else 502
+        )
     return json.dumps({"error": error}), status
 
 

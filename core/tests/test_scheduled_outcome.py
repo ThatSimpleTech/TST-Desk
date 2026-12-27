@@ -24,6 +24,7 @@ from tstd.scheduler.email_delivery import deliver_job
 from tstd.scheduler.history import history_path, list_runs
 from tstd.scheduler.models import DeliverTo, Job
 from tstd.scheduler.runner import (
+    NO_REPORT,
     NOT_TRUSTED_NOTE,
     InFlight,
     RecordingDeliver,
@@ -67,6 +68,7 @@ async def _run(
     deliver_to: DeliverTo = "window",
     rules: str = "",
     checks: list[Script] | None = None,
+    worker: list[Script] | None = None,
     instruction: str = "Send the report",
     review_rounds: int = DEFAULT_REVIEW_ROUNDS,
 ) -> tuple[Daemon, Path]:
@@ -84,11 +86,12 @@ async def _run(
         cadence="every 1 hour",
         next_run="2026-08-21T17:45:00+00:00",
         deliver_to=deliver_to,
+        email_to="owner@example.com" if deliver_to == "email" else None,
         allow_skip_all=checks is not None,
     )
     save_job(data, job)
     # The first two answers are the brain's; the worker model takes over after.
-    said = {"test-brain": script, "test-worker": checks or []}
+    said = {"test-brain": script, "test-worker": checks or worker or []}
     daemon = Daemon(data_dir=data, provider=MockProvider(sequences=said))
     loop = LoopConfig(review_rounds=review_rounds)
     daemon.config = make_config().model_copy(update={"loop": loop})
@@ -141,7 +144,7 @@ async def test_the_ending_is_said_once_on_every_channel(
     tmp_path: Path, channel: DeliverTo, opens: str
 ) -> None:
     """The window shows it beside the receipt; a message has only its text."""
-    daemon, data = await _run(tmp_path, UNCHECKED, channel)
+    daemon, data = await _run(tmp_path, UNCHECKED, channel, worker=[_say("I sent it.")] * 6)
     try:
         job = _stored(data)
         assert (job.last_status, job.last_outcome) == ("ok", "unchecked")
@@ -171,6 +174,83 @@ async def test_a_check_that_never_passed_again_is_named_in_the_receipt(
         await daemon._shutdown()
 
 
+@pytest.mark.goal_gate
+async def test_a_step_left_as_done_is_named_in_the_receipt(tmp_path: Path) -> None:
+    """Nobody read the note about it in the chat."""
+    done, no = _list("completed"), _say("no, the total is missing")
+    rest = [done, no, done, no, *[_say("I sent it.")] * 6]
+    daemon, data = await _run(tmp_path, [_list("in_progress"), _edit(1)], worker=rest)
+    try:
+        job = _stored(data)
+        assert (job.last_status, job.last_outcome) == ("ok", "unchecked")
+        left = "left as done: Send it (Fell short: the total is missing)"
+        assert job.last_summary == f"Done, not checked: {left}\nI sent it."
+    finally:
+        await daemon._shutdown()
+
+
+NEEDS_A_LOGIN = "Needs you: blocked: a mail login (The agent said it needs you for this)"
+REPORT = "Sales are up 4 percent.\n\nThe table is in report.md."
+COMPARED = "I compared it with the request and nothing is missing."
+
+
+@pytest.mark.parametrize("channel", ["window", "slack", "email"])
+@pytest.mark.parametrize(
+    ("last", "outcome", "report"),
+    [
+        (f"{REPORT}\n\nGoal: met", "Done, not checked", REPORT),
+        ("**Goal: met.**", "Done, not checked", REPORT),
+        ("Goal: needs the user, a mail login", NEEDS_A_LOGIN, REPORT),
+        (REPORT, "Done, not checked", REPORT),
+        (f"{COMPARED}\n\nGoal: met", "Done, not checked", f"{REPORT}\n\n{COMPARED}"),
+    ],
+    ids=["with the line", "only the line", "needs the user", "never the line", "other words"],
+)
+@pytest.mark.usefixtures("either_gate")
+async def test_what_a_job_sends_is_its_report_once(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    channel: DeliverTo,
+    last: str,
+    outcome: str,
+    report: str,
+) -> None:
+    """It is asked for its final reply more than once, with a line for the app."""
+    mails: list[str] = []
+
+    async def send(self: Daemon, job: Job, body: str, when: datetime) -> None:
+        mails.append(body)
+
+    monkeypatch.setattr(Daemon, "_send_job_email", send)
+    script = [_list("completed"), _say(REPORT)]
+    daemon, data = await _run(tmp_path, script, channel, worker=[_say(last)] * 6)
+    try:
+        sent = mails or [told for _, told in daemon._scheduler_deliver.records]
+        assert len(sent) == 1
+        opened = "" if channel == "window" and outcome.startswith("Done") else outcome
+        assert sent[0].startswith(opened)
+        assert sent[0].removeprefix(opened).strip() == report
+        assert report in (_stored(data).last_summary or "")
+    finally:
+        await daemon._shutdown()
+
+
+@pytest.mark.parametrize("channel", ["window", "slack"])
+async def test_what_a_job_changed_after_its_report_is_told_below_it(
+    tmp_path: Path, channel: DeliverTo
+) -> None:
+    script = [_list("completed"), _say(REPORT)]
+    last = [_say("The table had a wrong number; it is right now.\n\nGoal: met")] * 4
+    daemon, data = await _run(tmp_path, script, channel, checks=[_edit(1), *last])
+    try:
+        ((_, told),) = daemon._scheduler_deliver.records
+        said = f"{REPORT}\n\nThe table had a wrong number; it is right now."
+        assert told.endswith(said) and told.count("Sales are up") == 1
+        assert (_stored(data).last_summary or "").endswith(said)
+    finally:
+        await daemon._shutdown()
+
+
 @pytest.mark.parametrize("left", ["check", "item"])
 async def test_a_job_whose_review_rounds_are_used_up_needs_you(tmp_path: Path, left: str) -> None:
     """Nobody will look again, so the person is told, with everything still open."""
@@ -190,6 +270,16 @@ async def test_a_job_whose_review_rounds_are_used_up_needs_you(tmp_path: Path, l
         assert told.startswith(first)
         rows = json.loads(await daemon._handle_list_sessions())["sessions"]
         assert [row["attention"] for row in rows] == ["needs_you"]
+    finally:
+        await daemon._shutdown()
+
+
+async def test_a_job_that_only_said_the_goal_is_met_did_not_fail(tmp_path: Path) -> None:
+    met = [_say("Goal: met")] * 6
+    daemon, data = await _run(tmp_path, [_list("completed"), *met], worker=met)
+    try:
+        job = _stored(data)
+        assert (job.last_status, job.last_summary) == ("ok", NO_REPORT)
     finally:
         await daemon._shutdown()
 

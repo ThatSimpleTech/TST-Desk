@@ -36,6 +36,8 @@ from websockets.frames import CloseCode
 from .cli_approvals import prompt_approval
 from .cli_questions import prompt_questions
 from .config import DEFAULT_MAX_RUN_SECONDS
+from .credit import CREDIT_CODES, QUOTA_EXHAUSTED
+from .goal_end import FOR_THE_APP
 from .logging import user_data_dir
 from .protocol import PROTOCOL_VERSION
 from .provider import RetryConfig, worst_case_retry_seconds
@@ -253,6 +255,17 @@ def _print_error(event: dict[str, Any]) -> None:
 # Streamed text cannot be taken back off a terminal, so this says why the
 # reply starts over below it.
 RETRACT_NOTICE = "(the provider went quiet; the reply above was withdrawn and is being asked again)"
+SPENT_NOTICE = "(the account ran out of credit; the reply above was withdrawn)"
+
+
+def retract_notice(event: dict[str, Any]) -> str | None:
+    """Why the reply starts over below; the next line names the backup, if one has it.
+
+    None when only a line for the app went: no server failed, and nothing is asked again.
+    """
+    if event.get("reason") in FOR_THE_APP:
+        return None
+    return SPENT_NOTICE if event.get("reason") in CREDIT_CODES else RETRACT_NOTICE
 
 
 def fallback_notice(event: dict[str, Any]) -> str:
@@ -262,7 +275,11 @@ def fallback_notice(event: dict[str, Any]) -> str:
     to_model = event.get("to_model") or "its backup"
     to_host = event.get("to_host")
     where = f"{to_model} on {to_host}" if to_host else str(to_model)
-    return f"({tier} endpoint failed: {reason}; asking backup {event.get('fallback', 1)}, {where})"
+    why = f"{tier} endpoint failed: {reason}"
+    if reason in CREDIT_CODES:
+        spent = "quota or credit" if reason == QUOTA_EXHAUSTED else "credit"
+        why = f"the account for {event.get('from_model') or tier} is out of {spent}"
+    return f"({why}; asking backup {event.get('fallback', 1)}, {where})"
 
 
 def stop_check_notice(event: dict[str, Any]) -> str:
@@ -292,7 +309,7 @@ def _visible_event_line(event: dict[str, Any]) -> str | None:
     """One-line TTY form of a user-visible event. Not a JSON dump."""
     typ = event.get("type")
     if typ == "assistant_retract":
-        return RETRACT_NOTICE
+        return retract_notice(event)
     if typ == "model_fallback":
         return fallback_notice(event)
     if typ == "stop_check":

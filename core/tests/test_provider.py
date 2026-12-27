@@ -795,7 +795,9 @@ class TestErrorHandling:
             ),
             (400, "temperature must be between 0 and 2", False),
             (413, "maximum context length", False),
-            (500, "ContextWindowExceededError", False),
+            (500, "ContextWindowExceededError", True),
+            (500, "upstream died. Error doing the fallback: ContextWindowExceededError", False),
+            (503, "ContextWindowExceededError", False),
             (400, "", False),
         ],
     )

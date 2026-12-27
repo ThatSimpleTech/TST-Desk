@@ -16408,7 +16408,7 @@ In one 9.5-hour turn the model made 1,826 calls and never called `task_list`, th
 - [x] An interactive turn with no list is asked for one once, after the first call that changes the work (a write, an edit, a delegate, or a shell command the read-only list does not cover) or the third tool call, whichever comes first. The ask names the user's items first, then the model's steps.
 - [x] The current list rides at the end of every request, after any trim, with the next open item and its check, and the review round when there is one. It is added to the request only and never stored.
 - [x] When the model ends a turn whose list it wrote or changed with items pending or in progress, it is sent back to the next open item. Ending twice in a row with no tool call in between pauses the turn; Resume sends it back again, Stop ends it.
-- [x] When every item is done or blocked, a review round asks the model to run each item's check on the work as it is now, compare it with the request item by item, and add an item for each problem. A round that changed the work (a file write or edit outside the scratch folder, a delegate or a workflow) is followed by another once the list is finished again; a round that changed nothing ends the turn, whatever it did to the list with the model's final reply (how each item was checked, and what is not done). A round that ran no tool call is asked once to run the checks. No count ends the loop.
+- [x] When every item is done or blocked, a review round asks the model to run each item's check on the work as it is now, compare it with the request item by item, and add an item for each problem. A round that changed the work (a file write or edit outside the scratch folder, a delegate or a workflow) is followed by another once the list is finished again; a round that changed nothing ends the turn, whatever it did to the list with the model's final reply (how each item was checked, and what is not done; since TD-5564 the report comes once, before the review, and the ending names what is not done). A round that ran no tool call is asked once to run the checks. No count ends the loop.
 - [x] A list from an earlier turn that this turn does not touch never sends a new question back. Plan mode, unattended runs and delegate children are left alone.
 - [x] Each step logs a `todo_loop` event, and the window shows it as one line on the reply. The Plan pane and task strip show each item's check and note, and blocked items apart.
 - [x] A note after a step joins the step's last tool result, so a steer or the next step follows the results directly and no template sees two user messages in a row.
@@ -17138,6 +17138,11 @@ whose check still failed after the last review round. Only the agent's own words
       was open or blocked, or runs the check. It then counts until it has passed, also after a restart
 - [x] In any other job it is named once more, apart ("From before: npm test has not passed"), and changes
       no outcome. So is a check that can no longer be run, and an inline script. Goals have no part in this
+- [x] A step from before the message is read by the same rule: it counts when the message says to go on, or
+      when the agent takes it up; otherwise it is named once and changes no outcome. One that the message seems
+      to name is put to the agent, which does it or leaves it, and is named again when it stays undone. Only the
+      agent ticks it
+- [x] A review of the finished list that gets no answer ends as `unchecked`, with the reason
 - [x] A check of the job itself is named and not counted when its test file or its script was removed or
       renamed since it ran. One that never was there still counts
 - [x] To read, list or search is check enough for one to-do step when it shows a file that was edited, or a
@@ -17146,9 +17151,11 @@ whose check still failed after the last review round. Only the agent's own words
       and the like, where nobody knows the files, any look is: `git log`
 - [x] A step that falls short is put back once for each change. Marked done again with nothing changed since,
       it stays done, and the job does not end as "Done and checked" until that is settled. One left so after
-      a "no" is asked about again, with the next items marked done, once something has changed
+      a "no" is settled by the comparison with the goal, which names it. It is not asked about with the items
+      marked done after it: its "no" took them back too, and a "yes" to them settled it
 - [x] After a "no" no edit waits for a check; after a "not sure" one waits until a check ran or the model looked
-- [x] The check that the app named, run word for word, ends that wait whatever it shows, and checks no step
+- [x] The check that the app named, run word for word, ends that wait whatever it shows, and checks no step.
+      So does any look once an edit came back for want of a check: most checks are written in words
 - [x] A line that ended with another code than 0 is no pass because a question in it came true, as in
       `if [ $rc -ne 0 ]; then exit 1; fi`; `if` and `!` are read wherever they stand on the line. What the
       question said is over when the same line ends with 0
@@ -17816,3 +17823,208 @@ unsent. `ChatPane.svelte` sets `chat.draft` there instead of going through `setB
 - [ ] The chat before it keeps its unsent words
 
 **Size:** 1 · **Depends on:** TD-5527 · **Status:** Ready
+
+### TD-5555 — A review looks at the whole picture first
+
+A review went through the request part by part. For something people look at, that finds what is
+wrong with each part and never asks whether the whole could look better, surroundings included.
+
+- [x] A `punch_list` review of visual work starts with the view a person opens on, then the parts
+- [x] The changes it finds go on the todo list and are worked like any other item
+- [x] A small change to something that exists gets no redesign
+- [x] Code, research and plain documents are reviewed as before
+- [x] `basic` keeps its wording
+
+**Size:** 1 · **Depends on:** TD-5482, TD-5485 · **Status:** In review
+
+### TD-5556 — Older images are made smaller in one step
+
+After a "too big" refusal, the oldest images were made smaller one after the other, only until the request
+fitted. So nearly every new screenshot changed an old message, and the host read the chat again from there on.
+
+- [x] A request over the image budget gets smaller copies of every older image in one step: all but the newest two and those the model has not answered yet; these follow only when that is not enough, and only then are images dropped, oldest first
+- [x] Several new images at once, read in one step or attached to one message, reach the model at full size when the older ones make enough room (`test_new_images_reach_the_model_at_full_size_however_many_come_at_once`)
+- [x] Between two such steps the messages already sent stay the same, byte for byte (`test_image_steps.py`: an earlier message changed in 13 of 16 requests before, in 4 now)
+- [x] A later refusal takes a quarter off the image budget, not off the few bytes the small copies take, so new screenshots still go out at full size and none is dropped (`test_later_refusals_leave_room_for_new_screenshots`)
+- [x] The first budget, the note beside a smaller image and dropping are as before
+- [x] The step runs off the event loop, and Stop ends it with the images as they were
+- [x] The timeline row names the images made smaller when none was removed
+- [x] Stop during that step sends nothing more, also when a message sent mid-turn set it off
+- [x] An upright phone photo is still upright when it was made smaller, and the note names its size as it is seen
+
+**Size:** 2 · **Depends on:** TD-5480 · **Status:** In review
+
+### TD-5557 — The agent knows how long one reply may be
+
+An agent that was asked to "return the complete file" could not know how long a reply may be. In one
+long job it spent about a fifth of the time on making the file smaller so that it would fit, though the
+file was saved in the project already, and the copy it typed into its last reply still broke off.
+
+- [x] The standing instructions of the agent that runs the turn name its model's `max_output_tokens`, thinking and tool calls included, and say that what goes beyond it is cut off
+- [x] They send longer work into a file in the project, which counts as handed in also when the request says to return the complete file; work is not made smaller only to fit into a reply
+- [x] What fits stays in the reply: answers, commands, snippets, texts to read, a whole file the person asked to see there
+- [x] The words are the same bytes in every call until the model or its setting changes, also after the session learned a larger limit (TD-5461); a backup is told its own limit from its first call
+- [x] A delegated worker, and an agent without `fs_write`, are not told
+- [x] The note after a reply cut in plain text says the same, except in plan mode, where nothing can be saved
+- [x] "Goal: met, the page is saved in `page.html`" is met when that file is there and not empty, else the agent is asked about it once; a done-check judged from the report may be met by a file that is named, unless it asks for the text
+- [x] What a reply lists as not done or still open stays that, also when it names a file ("Not done: the report is saved as `report.pdf`")
+
+**Size:** 2 · **Depends on:** TD-5124, TD-5194, TD-5461, TD-5479, TD-5502 · **Status:** In review
+
+## A job goes on until it is done (2026-12-27)
+
+From long test jobs that stopped before they were finished. Some asked for an approval they already had, some
+ended after an announcement, some at a server that was down for a minute, and a few went on forever.
+
+### TD-5558 — An empty account doesn't stop the work when a backup is there
+
+A turn ended when the account behind its model ran out of credit, although a backup stood in `fallbacks`.
+Many providers don't say so with HTTP 402: the answer is a 400, 403 or 429, and only its text names the
+balance. That read as a bad request, a missing permission or a rate limit.
+
+- [x] A 402, or a 400, 403 or 429 whose code, type or sentence says that this account's balance, credits or
+      quota are spent, moves the turn to the next backup at once, with no second try
+- [x] A quota by the minute is a rate limit and is waited out. A refusal that names credit for another reason,
+      or quotes the chat, keeps its code
+- [x] A reply that was cut off when the account ran dry is withdrawn, and the backup writes it anew
+- [x] A backup whose account is empty too gives way to the next one
+- [x] The chat has a line that names the empty account and the backup that goes on, live and when the chat is
+      opened later. The terminal says the same
+- [x] The turn stays on the backup, with its window and its prices. The next message starts at the chat's own
+      model again
+- [x] With no backup left, the turn ends with the card that says to add credit
+- [x] A larger reply that one account can't pay for goes to the backup. When none can, it is asked for once
+      more at the usual length
+
+**Size:** 3 · **Depends on:** TD-5120 · **Status:** In review
+
+### TD-5559 — An approved plan is carried out, and the planning note leaves
+
+The note that says "plan mode is on, change nothing" was stored with the person's message. After the approval
+the agent still read it with every step, asked for the approval again, or ended with a list of checks and no
+work done. After a summary of the chat it could not tell that the plan had been approved.
+
+- [x] The note stands at the end of each request while the chat plans, and in none after the approval. A chat
+      that an older version saved with the note loses it at its next message
+- [x] An approved plan stays open until a turn it belongs to ends with the goal met. The turn's end is
+      compared with the plan as well as with the request
+- [x] A summary written after the approval says that plan mode is off and carries the plan
+- [x] An agent that asks for the approval a second time reads that it still holds and that the work can start
+- [x] A plan with no step on the list is asked about once, then named under the reply as "Left open"
+- [x] An open plan is no order for another job: it is quoted only in a turn it was approved in, or one that
+      goes on with it
+- [x] Clearing old tool results keeps the approval and the plan as the person edited it
+- [x] A plan that an older version saved counts as carried out
+
+**Size:** 3 · **Depends on:** TD-5123, TD-5460 · **Status:** In review
+
+### TD-5560 — A turn waits for a model server that is down, and goes on by itself
+
+A server that restarted, loaded its model or was busy for more than a few seconds ended the turn with an
+error. A job that ran at night stood still until somebody pressed Try again in the morning.
+
+- [x] When the short tries and the backups are spent, the turn waits 30 seconds, then longer each time, up to
+      5 minutes, or for as long as the provider asks. The wait has no end of its own
+- [x] The turn goes on where it was: finished steps stay, and the list, the goal and the checks count on
+- [x] The chat shows "Waiting for the model server" with what failed, the next try, Try now and Stop. The chat
+      list says it too, and one alert goes out for each outage
+- [x] A message, Try now or another model ends the wait at once
+- [x] It lasts over a restart of TST Desk, and an update doesn't hold for it. Scheduled jobs and unattended
+      runs are not taken up after a restart, as before
+- [x] A wrong key, an unknown model, a refused request and a server error that is about the request itself still
+      end the turn. One that says the prompt is too long makes the chat smaller instead, whatever its status
+- [x] The caps a person set still hold: a try that the server took and then broke off counts as a call, one that
+      never reached it doesn't. The time cap doesn't count the wait
+- [x] A helper in the background waits like the chat. One that the turn waits for does so only on the chat's
+      own model and address, and otherwise reports the failure
+- [x] `tst run` doesn't wait: it ends with the server's error, because somebody waits for the command
+- [x] `provider_retry.max_retries: 0` turns the wait off
+- [x] A reply limit that is refused as too large makes the chat smaller and asks again. An agent whose reply is
+      empty twice is told so once before the turn fails
+
+**Size:** 5 · **Depends on:** TD-5120, TD-5465 · **Status:** In review
+
+### TD-5561 — Finished steps don't go round in circles
+
+With `loop.goal_check: per_item` a step marked done is asked about, and a "no" or a "yes" without a check puts
+it back. In three test jobs nothing changed after that: the agent marked the step done again, it was put back
+again, and the chat never ended.
+
+- [x] A step is put back once for each change. Marked done again with nothing changed, it stays done and keeps
+      what it fell short in
+- [x] Such a step keeps the job from "Done and checked" until it is settled, and the ending names it with the
+      reason. The next message and a restart still know it
+- [x] What counts as a change is read from the files before and after a command, so a command that leaves them
+      as they were is none
+- [x] The question is about the step's own part of the goal, not about the whole goal
+- [x] A look at the changed file checks a step. How the whole job ends still needs a test, a build or a run
+- [x] After a "no" the agent can edit at once. After a "not sure" one look or check ends the wait
+- [x] An exit code that the command prints last itself (`npm test; echo "exit=$?"`) counts as the check's own
+- [x] A command that touches thousands of files doesn't hold up the app
+
+**Size:** 5 · **Depends on:** TD-5466, TD-5521 · **Status:** In review
+
+### TD-5562 — A stuck job asks a stronger model once
+
+When the last review round came and a test still failed, the agent tried the same thing once more and the job
+ended as "Needs you", although a stronger model stood in the same setup.
+
+- [x] The app asks the brain once a turn what to do differently, and the agent goes on with the answer
+- [x] It asks before the last review round of a job that is still not right, when the agent gives up earlier
+      while a check fails, and before it pauses a turn that got stuck. A scheduled job asks too
+- [x] The chat shows who was asked and the answer, or that none came. Without one the job ends as before
+- [x] Nobody is asked when the agent runs on that model already, when `consult.tiers` leaves it out, or once a
+      cap is reached
+- [x] What is sent is the request, the goal, the list, the checks that fail, the changes and the last reply: no
+      more than `consult` may send, with keys taken out
+- [x] The call has its own line in the cost meter and doesn't use up `consult.max_per_turn`. Stop ends it
+
+**Size:** 3 · **Depends on:** TD-5119, TD-5482, TD-5521 · **Status:** In review
+
+### TD-5563 — Open steps stay on the list, and the work is compared with the request before the end
+
+An agent could end a job by sending a shorter list: the steps it left out were gone. Or it wrote "Not done
+yet: the footer" under its report, or "I'll build it now", and the turn ended there.
+
+- [x] A new list doesn't take an open or blocked step off. A step leaves as done, or as dropped with a reason,
+      and the ending names each dropped one. A list holds 50 steps, as before: when it is full, finished and
+      dropped steps make room first, and the agent is told which open ones didn't fit
+- [x] Before a job ends, the agent compares it with the request, the goal and the approved plan and says "Goal:
+      met", "Goal: not met" with what is missing, or "Goal: needs the user" with what it needs
+- [x] What is missing goes on the list and is worked on, for as many rounds as `loop.review_rounds` allows. What
+      only the person can give ends the job as "Needs you"
+- [x] Only that line decides. No sentence of a report is read as "met" or turned into a step. An agent that
+      leaves it out is asked for it twice in a round, then the job ends as "Done, not checked" at best
+- [x] Work without a list is compared too, once: a turn that changed something or made three calls
+- [x] An agent that only says what it is going to do is asked once to do it, in English and in Spanish
+- [x] Steps from before a message don't turn a small job into the old one. They stay on the list and are named
+      once, and "continue" or a message about one of them takes them up
+- [x] In a chat that had a goal, a small follow-up needs no new goal or list for its first five replies with
+      changes
+- [x] A finished job never pauses. A turn pauses only when the agent stops twice with steps of its own open and
+      no work in between
+- [x] A question of the app's that gets no answer costs the job nothing it has done. A review without an answer
+      ends as "Done, not checked" and says why
+- [x] An answer that is only a line for the app isn't shown in the chat
+- [x] Try again after a failure goes on with the same list, goal and checks
+
+**Size:** 8 · **Depends on:** TD-5459, TD-5466, TD-5521, TD-5524 · **Status:** In review
+
+### TD-5564 — Messages and scheduled jobs keep their order, and a report comes once
+
+A message typed into a turn that the app had paused waited behind it, unread. One scheduled job whose server
+was down held up all the jobs after it. And a job's mail had the same report two or three times: once from the
+agent, and again after each question of the app's.
+
+- [x] A message typed into a pause made because the agent was stuck goes on with the turn. One that waits already
+      goes in instead of the pause
+- [x] Messages are read in the order they were typed. One with rules of its own keeps its own turn
+- [x] A pause at a cap still waits for Resume
+- [x] While a scheduled job waits for its server, the next ones run. It goes on when none of them works, and its
+      own time limit runs on
+- [x] When several jobs are due, only the first waits for a server that is down
+- [x] Mail, chat alerts and `tst run` give the report once, whole, without the lines meant for the app. What the
+      agent did after it stands below
+- [x] A done-check in words is judged from the report. After a "no" the agent writes it again, and that one counts
+
+**Size:** 5 · **Depends on:** TD-5002, TD-5112, TD-5521, TD-5560 · **Status:** In review

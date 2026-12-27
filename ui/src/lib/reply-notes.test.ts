@@ -134,7 +134,7 @@ describe("the reply on screen", () => {
 
   it("has the notes one click away", () => {
     show(oneLineFix());
-    expect(target.textContent).not.toContain("meets the goal");
+    expect(target.textContent).not.toContain("does its part of the goal");
     expect(target.textContent).not.toContain("Review round");
     const line = [...target.querySelectorAll("button")].find((b) => b.textContent?.includes("Notes on the work"));
     expect(line?.textContent).toContain("7");

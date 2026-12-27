@@ -1,0 +1,250 @@
+"""Which calls of a batch changed files, by what the files hold (TD-5561).
+
+A finished step is reopened once for each change, and a check counts until the next
+one. A call that leaves the files as they were is none: ``rm -rf __pycache__ &&
+pytest``, the same copy made before every run, a ``sed`` that finds nothing. What a
+call writes is read before the batch and after it, and so is every file the turn has
+edited, or that a call which came back unrun was to write: a script may write to it
+without saying so on its command line. A file whose stamp is as it was is not read again.
+
+What a command says it writes is :mod:`tstd.shell_edits`'s to read. Where its words do
+not say which files (``git checkout``, ``tar``, ``cp -r``, ``> "$out"``), or nobody
+read them (a background job, a call from the chat's log), its words decide.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import os
+import stat
+import time
+from collections.abc import Collection, Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+from .shell_edits import UNREAD, FileWrite, LineWrites, ShellEdits, line_writes, shell_edits
+from .step_undo import MAX_COPY_BYTES
+
+#: The file tools that write, by ``path``.
+WRITES = frozenset({"fs_write", "fs_edit"})
+
+Call = tuple[str, Mapping[str, Any]]
+#: What a path holds; None when nothing is there.
+_State = tuple[object, ...]
+#: Two changes this close together may leave the same times: some disks count in steps of
+#: two seconds.
+_SAME_TIME_NS = 2_000_000_000
+
+
+class FileChanges:
+    """The files the turn edited, and what the latest batch did to files."""
+
+    def __init__(self) -> None:
+        #: The files the turn edited, as far as anybody knows.
+        self.edited: set[Path] = set()
+        # Those and the files looked out for in the batch.
+        self._known: set[Path] = set()
+        self._root: Path | None = None
+        self._lines: dict[str, LineWrites] = {}
+        self._before: dict[Path, _State | None] = {}
+        self._after: dict[Path, _State | None] = {}
+        # What changed and no call says that it writes it, by the call that did.
+        self._unsaid: dict[str, tuple[str, ...]] = {}
+        # What each file held when it was last read, its stamp then, and whether that
+        # stamp was old enough to tell the next change.
+        self._read: dict[Path, tuple[str, tuple[int, ...], bool]] = {}
+
+    async def before(self, calls: Sequence[Call], root: Path, also: Sequence[str] = ()) -> None:
+        """Read what *calls* are about to change; *also* are files to look out for besides."""
+        self._root, self._lines, self._before = root, {}, {}
+        self._known = self.edited | {f for f in (resolved(file, root) for file in also) if f}
+        self._after, self._unsaid = {}, {}
+        if any(name in WRITES or name.startswith("shell") for name, _ in calls):
+            await asyncio.to_thread(self._look, list(calls), root)
+
+    def _look(self, calls: Sequence[Call], root: Path) -> None:
+        for name, arguments in calls:
+            if name == "shell":
+                command = str(arguments.get("command") or "")
+                self._lines[command] = line_writes(command, root)
+        self._before = self._states(self._known.union(*(self._said(*call) for call in calls)))
+
+    async def after(self, calls: Sequence[Call]) -> None:
+        """Read the same files again, once *calls* have run: those of the batch that took
+        effect and may have changed files."""
+        if not self._before:
+            return
+        self._after = await asyncio.to_thread(self._states, self._before)
+        said = set[Path]().union(*(self._said(*call) for call in calls))
+        unsaid = sorted(str(path) for path in self._known - said if self.changed(path))
+        if calls and unsaid:
+            scripts = [call for call in calls if self._may_write_more(*call)]
+            _, arguments = scripts[-1] if scripts else calls[0]
+            self._unsaid[_key(arguments)] = tuple(unsaid)
+
+    def _states(self, paths: Collection[Path]) -> dict[Path, _State | None]:
+        return {path: self._state(path) for path in paths}
+
+    def _state(self, path: Path) -> _State | None:
+        """What *path* holds. Of a folder only that it is there; of a file too big to read
+        twice for every batch, its size and time."""
+        try:
+            link = os.readlink(path) if path.is_symlink() else ""
+            if not path.exists():
+                return (link,) if link else None
+            found = path.stat()
+            if not stat.S_ISREG(found.st_mode):
+                return link, "folder"
+            if found.st_size > MAX_COPY_BYTES:
+                return link, found.st_size, found.st_mtime_ns
+            return link, self._digest(path, found)
+        except (OSError, ValueError) as e:
+            return (type(e).__name__,)
+
+    def _digest(self, path: Path, found: os.stat_result) -> str:
+        """What the file *path* holds, in short; not read again while its stamp stands.
+
+        The stamp is which file it is, its size, when it was modified and when it changed
+        last. No program can set that last one, so a change that keeps the size and the time
+        (``cp -p``, ``touch -r``) shows. Windows has no such time: there each file is read.
+        """
+        holds, stamp, settled = self._read.get(path, ("", (), False))
+        if settled and stamp == _stamp(found):
+            return holds
+        stamp, now = _stamp(found), time.time_ns()
+        holds = hashlib.sha256(path.read_bytes()).hexdigest()
+        settled = now - max(stamp[-2:]) > _SAME_TIME_NS and os.name != "nt"
+        self._read[path] = holds, stamp, settled
+        return holds
+
+    def holds(self, path: Path) -> str:
+        """What the file *path* holds, in short, once the batch has run: thousands of them
+        are read beside the thread that serves all chats, and not on it."""
+        found = path.stat()
+        holds, stamp, _ = self._read.get(path, ("", (), False))
+        just_read = path in self._after and stamp == _stamp(found)
+        return holds if just_read else self._digest(path, found)
+
+    def _said(self, name: str, arguments: Mapping[str, Any]) -> set[Path]:
+        """The files a call says that it writes."""
+        if name in WRITES:
+            place = resolved(str(arguments.get("path") or ""), self._root)
+            return {place} if place is not None else set()
+        line = self._lines.get(_key(arguments)) if name == "shell" else None
+        places = [placed(w.file, self._root) for w in line.writes] if line is not None else []
+        return {place for place in places if place is not None}
+
+    def _may_write_more(self, name: str, arguments: Mapping[str, Any]) -> bool:
+        """Whether the call may change files that it does not name: a helper or a script,
+        and no test or build."""
+        line = self._lines.get(_key(arguments))
+        return line.script >= 0 if line is not None else name not in WRITES
+
+    def changed(self, path: Path) -> bool:
+        """Whether the latest batch is known to have changed *path*."""
+        return path in self._after and self._after[path] != self._before[path]
+
+    def by_tool(self, path: str, root: Path | None) -> bool:
+        """Whether a file tool's write to *path* changed it."""
+        place = resolved(path, root)
+        if place is None:
+            return True
+        self.edited.add(place)
+        return place not in self._after or self.changed(place)
+
+    def by_command(self, command: str, root: Path | None) -> ShellEdits:
+        """The files of the work that a command line of the batch changed, those it does not
+        name included."""
+        line = self._lines.get(command)
+        if line is None:
+            return shell_edits(command, root)
+        edits = line.edits(self._happened, self._unsaid.get(command, ()))
+        places = [placed(file, root) for file in (*edits.before, *edits.after)]
+        self.edited |= {path for path in places if path and not _is_folder(self._after.get(path))}
+        return edits
+
+    def says(self, command: str, root: Path | None) -> ShellEdits:
+        """What *command* writes by its words alone, read before it ran when it is one of the
+        batch: ``cp -r a b`` makes ``b``, and with a folder ``b`` there it makes ``b/a``."""
+        return (self._lines.get(command) or line_writes(command, root)).edits()
+
+    def _happened(self, write: FileWrite) -> bool:
+        place = placed(write.file, self._root)
+        if place is None or place not in self._after:
+            return True
+        if write.gone:  # one that a later command made again is no change
+            return self._before[place] is not None and self._after[place] is None
+        return self._after[place] != self._before[place]
+
+    def by_job(self, arguments: Mapping[str, Any], command: str, root: Path | None) -> ShellEdits:
+        """What reading the background job of *command* adds to what its start said: what it
+        writes after its last check, and what it does not name."""
+        line = line_writes(command, root)
+        last = max(line.checks, default=-1)
+        return line.edits(lambda write: write.at >= last, self.unsaid(arguments))
+
+    def unsaid(self, arguments: Mapping[str, Any]) -> tuple[str, ...]:
+        """The files of :meth:`before` that a call changed without saying so."""
+        return self._unsaid.get(_key(arguments), ())
+
+
+def files_of(name: str, arguments: Mapping[str, Any], root: Path) -> list[str]:
+    """The files that a call says it writes, as the project has them."""
+    if name in WRITES:
+        found = [resolved(str(arguments.get("path") or ""), root)]
+    elif name == "shell":
+        line = line_writes(str(arguments.get("command") or ""), root)
+        found = [placed(write.file, root) for write in line.writes]
+    else:
+        found = []
+    top = root.resolve()
+    return sorted({str(f.relative_to(top) if f.is_relative_to(top) else f) for f in found if f})
+
+
+def _key(arguments: Mapping[str, Any]) -> str:
+    """What tells one call of a batch from another: its command line, or the job it reads."""
+    return str(arguments.get("command") or arguments.get("job_id") or arguments)
+
+
+def resolved(path: str, root: Path | None) -> Path | None:
+    """*path* as the file tools take it, or None when it is no path."""
+    try:  # not Path.resolve(), which raises on a link to itself
+        return Path(os.path.realpath(root / path if root is not None else path))
+    except (OSError, ValueError):
+        return None
+
+
+def not_there(files: Sequence[str], root: Path) -> list[str]:
+    """Those of *files* that are not there or hold nothing, a folder with nothing in it too."""
+    return [file for file in files if not _holds_any(resolved(os.path.expanduser(file), root))]
+
+
+def _holds_any(place: Path | None) -> bool:
+    if place is None:
+        return False
+    try:
+        return any(place.iterdir()) if place.is_dir() else place.stat().st_size > 0
+    except OSError:
+        return False
+
+
+def placed(file: str, root: Path | None) -> Path | None:
+    """Where a file that a command line names lies, or None when its words do not say."""
+    name = os.path.expanduser(file)
+    if UNREAD.search(name) or name.endswith("/") or root is None:
+        return None
+    folder, name = os.path.split(os.path.normpath(os.path.join(root, name)))
+    try:  # the name itself stays as it is: it may be a link
+        return Path(os.path.realpath(folder), name)
+    except (OSError, ValueError):
+        return None
+
+
+def _stamp(found: os.stat_result) -> tuple[int, ...]:
+    which = found.st_dev, found.st_ino, found.st_size
+    return (*which, found.st_mtime_ns, found.st_ctime_ns)
+
+
+def _is_folder(state: _State | None) -> bool:
+    return state is not None and state[1:] == ("folder",)

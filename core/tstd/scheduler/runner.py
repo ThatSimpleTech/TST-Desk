@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
@@ -23,8 +24,9 @@ from ..local_time import sent_now
 from ..logging import get_logger
 from ..protocol import TurnComplete, TurnOutcome, UserTurn
 from ..reply_retry import shown_deltas
+from ..server_wait import FirstToWait
 from ..session import QueuedUserMessage, Session
-from ..turn_outcome import ending_of
+from ..turn_outcome import CHECKS, NAMED_ONLY, ending_of
 from .calendar import begin_tick, consider_calendar, note_unreadable, skip_for_calendar
 from .email_delivery import deliver_job, final_assistant_text
 from .history import JobRun, append_run
@@ -36,6 +38,7 @@ from .limit import (
     run_limit_seconds,
     stop_summary,
 )
+from .line import JobLine, JobTurn
 from .models import DeliverTo, Job
 from .park import (
     ParkHook,
@@ -57,9 +60,14 @@ from .store import get_job, list_jobs, save_job, transform_job
 
 log = get_logger("tstd.scheduler.runner")
 
+#: The due job's place in the line. None for Run now, which stands in none.
+_TURN: ContextVar[JobTurn | None] = ContextVar("tstd_scheduler_turn", default=None)
+
 
 #: The one line a run's result carries when the folder was not trusted.
 NOT_TRUSTED_NOTE = "project instructions not loaded: folder not trusted"
+#: What a job sends when its only words were the line about its goal.
+NO_REPORT = "the job ended without a report of its own"
 
 
 @dataclass(frozen=True)
@@ -122,15 +130,17 @@ class InFlight:
     Both callers sit on the daemon's loop, and the turn is the await that
     lets the other in. The check and the insert have to be the same
     synchronous call: a gap would let two runs of one job overlap, and
-    waiting out the overlap would stall the tick, which is inline.
+    waiting out the overlap would hold up the jobs behind it.
 
-    ``on_started`` runs before each turn, however it was started, so an
-    open window shows a run the clock began (TD-5533).
+    ``line`` is the due jobs' own, for all ticks (line.py). ``on_change``
+    runs before each turn, however it was started, and after each due job,
+    so an open window shows a run the clock began (TD-5533) and its end.
     """
 
-    def __init__(self, on_started: Callable[[], Awaitable[None]] | None = None) -> None:
+    def __init__(self, on_change: Callable[[], Awaitable[None]] | None = None) -> None:
+        self.line = JobLine()
         self._runs: dict[str, _Run] = {}
-        self._on_started = on_started
+        self._on_change = on_change
 
     def __contains__(self, job_id: object) -> bool:
         return job_id in self._runs
@@ -145,9 +155,9 @@ class InFlight:
     def release(self, job_id: str) -> None:
         self._runs.pop(job_id, None)
 
-    async def started(self) -> None:
-        if self._on_started is not None:
-            await self._on_started()
+    async def changed(self) -> None:
+        if self._on_change is not None:
+            await self._on_change()
 
     def turn_over(self, job_id: str) -> None:
         """The turn ended, and the claim goes on for what follows it."""
@@ -266,11 +276,15 @@ async def run_due_jobs(
     in_flight: InFlight | None = None,
     on_parked: ParkHook | None = None,
 ) -> list[str]:
-    """Fire each due job once, deliver once, then advance. Sequential.
+    """Fire each due job once, deliver once, then advance. One works at a time.
 
     ``in_flight`` is the guard Run now claims too. A due id already in it
     is left due: the tick must not wait, or one manual turn would hold
     every other job (and shutdown) until it returned.
+
+    A job may wait for a model server that is down. The next ones work
+    meanwhile (line.py), and of the jobs of one call only the first waits
+    for the same server (server_wait.py).
     """
     # One read of each calendar for this tick, even if the file changes
     # while the jobs run. The next tick looks at the mtime again.
@@ -282,25 +296,40 @@ async def run_due_jobs(
             continue
         await write_off_loop(save_job, data_dir, arm_cadence_job(job, now_utc))
     jobs = await asyncio.to_thread(list_jobs, data_dir)
-    ran: list[str] = []
-    for job in due_jobs(jobs, now_utc):
-        if in_flight is not None and not in_flight.claim(job.id):
-            continue
-        try:
-            await _run_one(
-                data_dir,
-                job,
-                now_utc,
-                run_turn,
-                deliver,
-                on_parked=on_parked,
-                in_flight=in_flight,
-            )
-        finally:
-            if in_flight is not None:
-                in_flight.release(job.id)
-        ran.append(job.id)
-    return ran
+    guard = in_flight or InFlight()
+    first = FirstToWait()
+
+    async def fire(job: Job) -> str | None:
+        async with JobTurn(guard.line, first) as turn:
+            _TURN.set(turn)  # this task's own
+            if not guard.claim(job.id):
+                return None
+            try:
+                # It stood in line since the list was read.
+                fresh = await asyncio.to_thread(get_job, data_dir, job.id)
+                if fresh is None or not due_jobs([fresh], now_utc):
+                    return None
+                await _run_one(
+                    data_dir,
+                    fresh,
+                    now_utc,
+                    run_turn,
+                    deliver,
+                    on_parked=on_parked,
+                    in_flight=in_flight,
+                )
+            finally:
+                guard.release(job.id)
+            await guard.changed()
+            return job.id
+
+    fired = await asyncio.gather(
+        *(fire(job) for job in due_jobs(jobs, now_utc)), return_exceptions=True
+    )
+    for end in fired:
+        if isinstance(end, BaseException):
+            raise end
+    return [job_id for job_id in fired if isinstance(job_id, str)]
 
 
 async def begin_manual_run(data_dir: Path, job_id: str, in_flight: InFlight) -> Job | str:
@@ -429,10 +458,6 @@ async def _run_one(
     # instant as late and open nothing for a different reason.
     if await skip_if_parked(data_dir, job, now, deliver):
         return
-    fresh = await asyncio.to_thread(get_job, data_dir, job.id)
-    if fresh is None:
-        return
-    job = fresh
     # Grace is the regular slot only. A retry is already that slot's
     # second chance; skipping it would drop the try the user asked for.
     # Run now never enters this function, so asking for a run cannot skip.
@@ -627,7 +652,7 @@ async def _remember_run(
 
 async def _turn_result(job: Job, run_turn: TurnFn, in_flight: InFlight | None) -> TurnResult:
     if in_flight is not None:
-        await in_flight.started()
+        await in_flight.changed()
     # The callback stays (workspace, instruction). The pin is task-local so
     # the session opens on the job's model, and the next job on this task
     # does not inherit it. Widening TurnFn would break every test fake.
@@ -707,10 +732,13 @@ async def run_turn_on_daemon(
     session.scheduled_run = True
     # TD-5263: read by the daemon's skip-all hooks for this session.
     session.ignores_skip_all = pin.ignore_skip_all
+    if (place := _TURN.get()) is not None:
+        session.job_turn, session.waits_for = place, place.first.rule(session_id)
     try:
         result = await _await_scheduled_turn(host, session_id, session, message)
     finally:
         session.scheduled_run = False
+        session.job_turn = session.waits_for = None
         if stop is not None:
             stop.cancel()
     # SECUX2-01: a run nobody watches never waits on the trust card; it ran
@@ -722,6 +750,9 @@ async def run_turn_on_daemon(
             first, rest = needs, f"{NOT_TRUSTED_NOTE}\n{reply}".rstrip()
         result = replace(result, summary=f"{first}\n{rest}")
     return result
+
+
+WAITED_FOR_SERVER = "The model server was not answering, and the run was waiting for it."
 
 
 async def _await_scheduled_turn(
@@ -741,7 +772,22 @@ async def _await_scheduled_turn(
     try:
         parked = await await_turn_or_approval(session, budget)
     except TimeoutError:
+        wait = session.server_down
+        server_code = wait.code if wait is not None else None
         await _stop_over_limit(host, session_id, session, stop_summary(budget))
+        if server_code is not None:
+            # The limit ran out on the model server, not on the work: the
+            # job's own ``retries`` read the server's code (TD-5154).
+            log.info(
+                "scheduled run ended waiting for its model server",
+                extra={"extra_fields": {"session_id": session_id, "code": server_code}},
+            )
+            return TurnResult(
+                f"{stop_summary(budget)} {WAITED_FOR_SERVER}",
+                ok=False,
+                session_id=session_id,
+                error_code=server_code,
+            )
         log.info(
             "scheduled run stopped at max run time",
             extra={"extra_fields": {"session_id": session_id, "limit_seconds": budget}},
@@ -803,15 +849,18 @@ def turn_summary(session: Session) -> str:
 def job_ending(session: Session) -> tuple[TurnOutcome | None, str | None]:
     """How the job of the turn just finished ended, and what it left (TD-5521).
 
-    What it left is one line, and None unless the job ended as "Needs you", or a
-    check that failed never passed again, its own or an earlier job's. Nobody
-    watched it, so its receipt has to open with that line. The outcome is None
+    What it left is one line, and None unless the job ended as "Needs you", a
+    check that failed never passed again, its own or an earlier job's, files changed
+    after the last check that passed, or a step stayed done though it fell short.
+    Nobody watched it, so its receipt has to open with that line. The outcome is None
     too when the turn failed or was no job.
     """
     event = _finished_turn(session)
     if event is None:
         return None, None
-    return event.outcome, ending_of(event) if event.needs or event.before else None
+    left = any(need.kind in CHECKS for need in event.before)
+    left = left or any(need.kind not in NAMED_ONLY for need in event.needs)
+    return event.outcome, ending_of(event) if left else None
 
 
 def _left_open(session: Session) -> bool:
@@ -857,9 +906,7 @@ def turn_outcome(session: Session) -> tuple[str, bool, str | None]:
             break
     if failed_code is None and chat_ended(session):
         return STOPPED_SUMMARY, True, STOPPED_ERROR_CODE
-    # A reply withdrawn after a stall and asked again (TD-5159) is not
-    # part of the summary.
-    text = "".join(shown_deltas(session.event_log.all_events)).strip()
+    text = final_assistant_text(session.event_log.all_events)
     if failed_code is None and (left := job_ending(session)[1]):
         return f"{left}\n{text}".rstrip(), False, None
     text = _with_reason(session, text)
@@ -867,6 +914,8 @@ def turn_outcome(session: Session) -> tuple[str, bool, str | None]:
         return text, failed_code is not None, failed_code
     if failed_code is not None:
         return failed_code, True, failed_code
+    if "".join(shown_deltas(session.event_log.all_events)).strip():
+        return NO_REPORT, False, None  # it said that the goal is met, and no more
     return "the scheduled turn produced no output", True, None
 
 

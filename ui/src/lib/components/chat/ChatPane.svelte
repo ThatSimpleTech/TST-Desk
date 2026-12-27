@@ -179,7 +179,10 @@
 	const status = $derived(chatStatus());
 	const tasks = $derived(taskListFor(session.sessionId));
 	const stepLine = $derived(
-		status !== null && status.live && !showTaskStrip(tasks, true) ? status.line : null,
+		// A turn that waits for its server has a card, which says it better.
+		status !== null && status.live && chat.serverWait === null && !showTaskStrip(tasks, true)
+			? status.line
+			: null,
 	);
 
 	// One sentence per turn for a screen reader: "Reply ready", or what went
@@ -191,6 +194,7 @@
 			sessionId: chat.sessionId,
 			live: showCancel(chat.turnState),
 			stalled: chat.turnStalled,
+			serverWait: chat.serverWait !== null,
 			error: chat.lastTurnError,
 			outcome: chat.lastTurnOutcome,
 			undelivered,
@@ -245,6 +249,7 @@
 			<MessageList
 				messages={chat.messages}
 				turnLive={showCancel(chat.turnState)}
+				serverWait={chat.serverWait}
 				onretry={retryLastUserMessage}
 			/>
 		{/if}

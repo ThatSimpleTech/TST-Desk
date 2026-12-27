@@ -12,12 +12,18 @@ says whether it works. Neither does asking a tool for its version, its help or
 its tests (:mod:`tstd.tool_lookups`). Every other command is one, as before.
 Inside ``$( … )`` and backticks only what is plainly a check counts:
 ``dir=$(mktemp -d)`` fetches a value.
+
+A line can print the code it hides: ``npm test; echo "exit=$?"``. When its last
+line of output is that text with a number in it, the number is the exit code
+(:func:`printed_code`). Behind a pipe that takes ``${PIPESTATUS[0]}``, which only
+bash knows. What else a command prints is never read.
 """
 
 from __future__ import annotations
 
 import os
 import re
+import shlex
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -121,22 +127,37 @@ class CheckLine:
             sure = end.failed - unended
             end = line_end(self.found, self.checks, code, sure=sure)
         passed, failed = self._names(end.passed), self._names(end.failed - unended)
-        asked = {k for k in end.passed if (bare(self.found[k].words) or [""])[0] in _QUESTIONS}
-        guessed = False
+        hidden, guessed = self._names(end.hidden), False
+        asked, own = self._questions(end.passed), self._leaves_by_itself()
         if code and asked and not end.failed:
             # `if [ $rc -ne 0 ]; then exit 1; fi`: that the question came true is no pass.
             # The code speaks for what may have failed before it, or else for the question.
-            passed, hidden = self._names(end.passed - asked), self._names(end.hidden)
-            if guessed := not hidden & self.plain:
+            # Without a code of the line's own it is that of the last command:
+            # `if [ -f x ]; then grep y x; fi`.
+            passed = self._names(end.passed - asked)
+            if not own:
+                hidden |= self._names(asked)
+            elif guessed := not hidden & self.plain:
                 failed = hidden or self._names(asked)
+        elif failed and not own and end.failed == self._questions(end.unsure):
+            # `[ -f x ] && grep y x`: the file is not there, or `grep` found nothing in it.
+            failed, hidden = frozenset(), hidden | failed
         return Reading(
             passed=passed,
             failed=failed,
-            hidden=self._names(end.hidden) - passed - failed,
+            hidden=hidden - passed - failed,
             unended=self._names(unended) & (self.plain if why == WAS_STOPPED else self.names),
             why=why,
             guessed=guessed,
         )
+
+    def _questions(self, places: Collection[int]) -> frozenset[int]:
+        """Those of *places* that only ask: ``[ -f x ]``."""
+        return frozenset(k for k in places if (bare(self.found[k].words) or [""])[0] in _QUESTIONS)
+
+    def _leaves_by_itself(self) -> bool:
+        """Whether the line can end with a code that is not one of its commands'."""
+        return any(part.words[:1] in (("exit",), ("return",), ("false",)) for part in self.found)
 
     def _unended(self, failed: frozenset[int], code: int) -> tuple[frozenset[int], str]:
         """Those of *failed* whose code says that they never ran to an end, and why."""
@@ -187,6 +208,39 @@ def _uncut(command: str) -> CheckLine:
         if names := {_name(part, "") for part in checks if _is_check(part)}:
             return CheckLine(dict(enumerate(sorted(names))), plain=frozenset(names))
     return CheckLine({0: (" ".join(command.split()),)})
+
+
+_CODE = r"\$(?:\?|\{PIPESTATUS\[0\]\})"
+#: ``; echo <text>$?<text>`` at the end of a line, with nothing in it that the shell
+#: would turn into something else.
+_PRINTS_CODE = re.compile(
+    r"(?:;|\n)\s{0,40}(?P<echo>echo[ \t]+"
+    rf"(?P<said>(?:\"(?:[^\"\\$`]|{_CODE})*\"|'[^'\\$]*'|[\w.,:=/+%@!^-]|{_CODE}|[ \t])+))\s*\Z"
+)
+
+
+def printed_code(command: str, printed: str) -> tuple[str, int] | None:
+    """The exit code that *command* printed in its last line, and the command as one that
+    ends with that code instead of printing it; None when it did not.
+
+    *printed* is its standard output. ``npm test; echo "exit=$?"`` that printed
+    ``exit=1`` last is ``npm test; exit $?`` with code 1. So whose code it is follows
+    from the line as ever: ``npm test | tail; echo $?`` prints ``tail``'s.
+    """
+    found = _PRINTS_CODE.search(command)
+    if found is None:
+        return None
+    words = shlex.split(found["said"])
+    text = " ".join(words).strip()
+    codes = re.findall(_CODE, text)
+    if len(codes) != 1 or re.fullmatch(r"-[neE]+", words[0]):
+        return None
+    before, after = text.split(codes[0])
+    last = printed.rstrip().rpartition("\n")[2].strip()
+    number = re.fullmatch(rf"{re.escape(before)}([0-9]{{1,3}}){re.escape(after)}", last)
+    if number is None:
+        return None
+    return f"{command[: found.start('echo')]}exit {codes[0]}", int(number[1])
 
 
 def folders_of(found: Sequence[Part], root: Path | None) -> list[str]:

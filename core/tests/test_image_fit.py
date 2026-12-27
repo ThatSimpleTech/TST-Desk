@@ -1,9 +1,10 @@
 """Fit a request's images to a learned size budget (TD-5480).
 
 After a "too big" refusal the session budgets image bytes; a request over
-that budget has its oldest images made smaller first (long side 1280 px,
-JPEG), and drops the oldest only if that is not enough, never the newest
-two. The images here are real PNGs, so Pillow does the shrinking.
+that budget has every image but the newest two and those the model has not
+answered yet made smaller at once (long side 1280 px, JPEG; TD-5556), then
+those if need be, and drops the oldest only if that is not enough, never the
+newest two. The images here are real PNGs, so Pillow does the shrinking.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ import functools
 import io
 from typing import Any
 
-from PIL import Image
+from PIL import ExifTags, Image
 
 from tstd.image_fit import (
     DROPPED_NOTE,
@@ -84,6 +85,24 @@ def test_a_transparent_screenshot_is_flattened() -> None:
     assert _decoded(small.url).mode == "RGB"
 
 
+def test_an_upright_photo_stays_upright() -> None:
+    """A phone stores it lying down with a mark, and the smaller copy has no mark."""
+    lying = Image.effect_noise((2000, 1500), 60).convert("RGB")
+    lying.paste((255, 0, 0), (0, 0, 2000, 300))
+    exif = Image.Exif()
+    exif[ExifTags.Base.Orientation] = 6
+    out = io.BytesIO()
+    lying.save(out, format="JPEG", quality=95, exif=exif)
+    shrunk = shrink_image_url("data:image/jpeg;base64," + base64.b64encode(out.getvalue()).decode())
+    assert shrunk is not None
+    assert (shrunk.before, shrunk.after) == ((1500, 2000), (960, 1280))
+    small = _decoded(shrunk.url).convert("RGB")
+    assert small.size == (960, 1280)
+    # The top edge of what was stored is the right edge of the photo as it is seen.
+    red, green, _ = small.resize((3, 3), Image.Resampling.BOX).getpixel((2, 1))
+    assert red > 150 > green
+
+
 def test_a_shrunk_image_is_not_shrunk_again() -> None:
     small = shrink_image_url(png_url())
     assert small is not None
@@ -108,18 +127,76 @@ async def test_images_under_the_budget_are_left_as_they_are() -> None:
     assert _urls(messages) == before
 
 
-async def test_the_oldest_images_shrink_first_and_only_until_they_fit() -> None:
-    messages = [_shot(f"s{index}", png_url()) for index in range(4)]
+async def test_over_the_budget_every_image_but_the_newest_two_shrinks_at_once() -> None:
+    messages = [_shot(f"s{index}", png_url()) for index in range(5)]
+    messages.append(ChatMessage(role="assistant", content="The pages look right."))
     before = _urls(messages)
+    # One image made smaller would be enough; the next new one would then
+    # change an old message again, and the host's prompt cache with it.
     fit = await fit_images(messages, image_bytes(messages) - 1)
-    assert (fit.shrunk, fit.dropped) == (1, 0)
+    assert (fit.shrunk, fit.dropped) == (3, 0)
     after = _urls(messages)
-    assert len(after) == 4
-    assert after[0].startswith("data:image/jpeg;base64,")
-    assert after[1:] == before[1:]
+    assert len(after) == 5
+    assert all(url.startswith("data:image/jpeg;base64,") for url in after[:3])
+    assert after[3:] == before[3:]
     assert fit.bytes_after == image_bytes(messages) <= fit.bytes_before - 1
     # The model is told the size changed, so positions in it can be mapped.
     assert "shrunk from 1400x700 to 1280x640 px" in content_as_text(messages[0].content)
+
+
+async def test_the_newest_two_shrink_only_when_the_older_ones_are_not_enough() -> None:
+    full, small = len(png_url()), shrink_image_url(png_url())
+    assert small is not None
+    # Room for three small ones and one at full size: the newest keeps its size.
+    messages = [_shot(f"s{index}", png_url()) for index in range(4)]
+    fit = await fit_images(messages, 3 * len(small.url) + full)
+    assert (fit.shrunk, fit.dropped) == (3, 0)
+    assert _urls(messages) == [small.url] * 3 + [png_url()]
+    # Room for the small ones only: the newest goes last.
+    fit = await fit_images(messages, 4 * len(small.url))
+    assert (fit.shrunk, fit.dropped) == (1, 0)
+    assert _urls(messages) == [small.url] * 4
+
+
+def _looks(*batches: int) -> list[ChatMessage]:
+    """Steps of the model that each read that many screenshots; the last is not answered yet."""
+    messages: list[ChatMessage] = []
+    for step, count in enumerate(batches):
+        messages.append(ChatMessage(role="assistant", content=f"Step {step}"))
+        messages += [_shot(f"s{step}-{index}", png_url()) for index in range(count)]
+    return messages
+
+
+async def test_images_the_model_has_not_answered_yet_keep_their_size() -> None:
+    messages = _looks(3, 5)
+    before = _urls(messages)
+    fit = await fit_images(messages, image_bytes(messages) - 1)
+    # All that the model has answered, though the newest two are not among them.
+    assert (fit.shrunk, fit.dropped) == (3, 0)
+    after = _urls(messages)
+    assert all(url.startswith("data:image/jpeg;base64,") for url in after[:3])
+    assert after[3:] == before[3:]
+    # Once it has answered them they are older images like any other.
+    messages += _looks(1)
+    fit = await fit_images(messages, image_bytes(messages) - 1)
+    assert (fit.shrunk, fit.dropped) == (4, 0)
+    assert _urls(messages)[-2:] == before[-2:]
+
+
+async def test_unanswered_images_shrink_oldest_first_when_the_answered_ones_are_not_enough() -> (
+    None
+):
+    full, small = len(png_url()), shrink_image_url(png_url())
+    assert small is not None
+    messages = _looks(2, 5)
+    # Room for the small copies of the answered two and of two more.
+    fit = await fit_images(messages, 4 * len(small.url) + 3 * full)
+    assert (fit.shrunk, fit.dropped) == (4, 0)
+    assert _urls(messages) == [small.url] * 4 + [png_url()] * 3
+    # Not one is safe from being dropped but the newest two, as for any image.
+    fit = await fit_images(messages, 1)
+    assert (fit.shrunk, fit.dropped) == (2, 5)
+    assert _urls(messages) == [small.url] * 2
 
 
 async def test_images_go_only_when_shrinking_is_not_enough_and_the_newest_two_stay() -> None:

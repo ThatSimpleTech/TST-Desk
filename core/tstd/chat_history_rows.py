@@ -107,7 +107,8 @@ def _note_prefixes() -> tuple[str, ...]:
     """How each note the daemon adds after a person's words begins.
 
     Only the opening sentence, so a note worded differently in an older
-    version still matches. Imported here: the workflow tool's module pulls
+    version still matches. The plan-mode note is only in chats saved by
+    versions that stored it with the message. Imported here: the workflow tool's module pulls
     in the session and the delegate machinery.
     """
     from .tools.workflow import ULTRACODE_NOTE

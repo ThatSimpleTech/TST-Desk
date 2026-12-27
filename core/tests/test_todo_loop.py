@@ -17,6 +17,7 @@ from pydantic import ValidationError
 from tests.test_dispatch import make_config, start_loop, wait_for_turn
 from tests.test_shell_tools import _python, make_shell_dispatcher
 from tstd.config import DEFAULT_REVIEW_ROUNDS, LoopConfig, LoopEnforcement, LoopReview
+from tstd.goal_end import review_part
 from tstd.job_checks import LeftCheck
 from tstd.mock import MockProvider, Script
 from tstd.protocol import SessionState as SessionStateEvent
@@ -562,6 +563,8 @@ async def test_two_idle_stops_with_open_items_pause_the_turn(tmp_path: Path) -> 
     assert paused, "the turn never paused"
     assert paused[0].reason is not None
     assert "stopped twice with 1 todo item still open" in paused[0].reason
+    # Both ways on, and the way out.
+    assert all(way in paused[0].reason for way in ("Write a message", "Resume", "Stop"))
     assert _kinds(session) == ["sent_back", "paused"]
 
     await session.resume()
@@ -612,8 +615,10 @@ async def test_an_old_list_does_not_send_a_new_question_back(tmp_path: Path) -> 
 
     assert _kinds(session) == []
     assert len(_brain(mock)) == 1
-    # The old list is still pinned, so the model can see it.
-    assert "Next open item: 1. Footer" in _tail(_brain(mock)[0])
+    # The old list is still in view, as work from before this message.
+    tail = _tail(_brain(mock)[0])
+    assert "1. [pending] Footer" in tail and "from before the user's message" in tail
+    assert "Next open item" not in tail
 
 
 async def test_plan_mode_is_left_alone(tmp_path: Path) -> None:
@@ -688,7 +693,7 @@ def test_checks_notes_and_blocked_items_render() -> None:
         "Next open item: 2. Footer (check: screenshot at 375 and 1280). "
         "Work it, and keep the list current with task_list."
     )
-    assert "Every item is done or blocked." in pinned_text(items[:1] + items[2:])
+    assert "No item is left to work." in pinned_text(items[:1] + items[2:])
 
 
 def test_the_sent_back_note_names_the_next_item() -> None:
@@ -705,7 +710,8 @@ def test_the_sent_back_note_names_the_next_item() -> None:
 
 def test_the_tool_offers_blocked_check_and_note() -> None:
     item = TASK_LIST_TOOL.parameters["properties"]["tasks"]["items"]
-    assert item["properties"]["status"]["enum"] == ["pending", "in_progress", "done", "blocked"]
+    statuses = ["pending", "in_progress", "done", "blocked", "dropped"]
+    assert item["properties"]["status"]["enum"] == statuses
     assert set(item["properties"]) == {"content", "status", "check", "note"}
     assert item["required"] == ["content", "status"]
     description = TASK_LIST_TOOL.description
@@ -838,12 +844,17 @@ def test_punch_list_is_the_default_review() -> None:
 async def test_punch_list_asks_for_every_concrete_thing(tmp_path: Path) -> None:
     session, _ = await _run(
         tmp_path,
-        [_call("fs_write", path="index.html", content="<h1>hi</h1>"), _say("Written.")],
+        [
+            _call("fs_write", path="index.html", content="<h1>hi</h1>"),
+            _say("Written.\n\nGoal: met"),
+        ],
         review="punch_list",
     )
     await wait_for_turn(session, 1)
 
-    assert _notes(session) == [PUNCH_LIST_ASK]
+    # The other note is the comparison with the request (TD-5563).
+    assert _kinds(session) == ["list_asked", "compared"]
+    assert _notes(session)[0] == PUNCH_LIST_ASK
     assert "every concrete thing the user's message names, each as its own item" in PUNCH_LIST_ASK
     assert "detail and placement" in PUNCH_LIST_ASK
     assert "close-ups of each named part" in PUNCH_LIST_ASK
@@ -857,7 +868,7 @@ async def test_punch_list_review_checks_each_item_by_kind(tmp_path: Path) -> Non
             _list(("Header", "done"), ("Footer", "done")),
             _say("All done."),
             _quick(0),
-            _say("Checked each item: nothing to fix."),
+            _say("Checked each item: nothing to fix.\n\nGoal: met"),
         ],
         review="punch_list",
     )
@@ -865,9 +876,9 @@ async def test_punch_list_review_checks_each_item_by_kind(tmp_path: Path) -> Non
 
     assert _kinds(session) == ["review_started", "review_clean"]
     review = _notes(session)[0]
-    assert review == PUNCH_REVIEW.format(round=1)
+    assert review == PUNCH_REVIEW.format(round=1) + review_part("")
     assert review.startswith(f"{NOTE_PREFIX} Review round 1:")
-    # Missing details are added first, then each item is checked by its kind.
+    # Missing details are added, then each item is checked by its kind.
     assert "Re-read the user's request" in review
     assert "add any that are missing" in review
     assert "close-ups of each named part from several angles" in review
@@ -875,7 +886,38 @@ async def test_punch_list_review_checks_each_item_by_kind(tmp_path: Path) -> Non
     assert "gaps and contacts between objects (bounding boxes)" in review
     assert "run the tests that cover each item" in review
     assert "launch it, use each flow and read its output" in review
-    assert "how each item was checked, and anything not done" in review
+    # The person has the reply before this note: nothing asks for it again.
+    assert "nothing that would make the whole clearly better, end the turn." in review
+    assert "final reply" not in PUNCH_REVIEW
+
+
+@pytest.mark.parametrize("note", [PUNCH_REVIEW, PUNCH_END_CHECK])
+def test_what_people_look_at_is_judged_as_a_whole_first(note: str) -> None:
+    """TD-5555: checking part after part never asked whether the whole could look better."""
+    whole, request, parts = (
+        note.index(words)
+        for words in ("judge the whole of it", "Re-read the user's request", "close-ups of each")
+    )
+    assert whole < request < parts
+    assert "the view a person opens on" in note
+    assert "composition, light and colour, depth, and everything around the main subject" in note
+    assert "Add a todo item for each change that would make it clearly better" in note
+    assert "keep the better version" in note
+    assert "The surroundings count even where the request does not spell them out" in note
+    # A round that changed files leads to another, so the parts must not wait for the next one.
+    assert "Then do steps 2 to 4 in this same round" in note
+    # Not for work with nothing to see, and no redesign after a small change.
+    assert "1. If the result is visual (" in note
+    assert "a small change to something that exists, make no such changes" in note
+
+
+def test_a_review_ends_only_when_the_whole_needs_nothing_either() -> None:
+    assert "nothing to fix and nothing that would make the whole clearly better" in PUNCH_REVIEW
+
+
+def test_the_list_plans_a_look_at_the_whole_before_close_ups() -> None:
+    ask = PUNCH_LIST_ASK
+    assert ask.index("the whole view a person opens on") < ask.index("close-ups of each named part")
 
 
 async def test_punch_list_a_read_is_not_a_check(tmp_path: Path) -> None:
@@ -883,9 +925,9 @@ async def test_punch_list_a_read_is_not_a_check(tmp_path: Path) -> None:
         _list(("Header", "done")),
         _say("All done."),
         _call("fs_list", path="."),
-        _say("Looked at the files: all good."),
+        _say("Looked at the files: all good.\n\nGoal: met"),
         _call("browser_screenshot"),
-        _say("Checked the screenshot: all good."),
+        _say("Checked the screenshot: all good.\n\nGoal: met"),
     ]
     (tmp_path / "punch").mkdir()
     (tmp_path / "basic").mkdir()
@@ -922,7 +964,7 @@ async def test_punch_list_a_failing_command_is_not_the_rounds_check(tmp_path: Pa
         fails,
         _say("Ran the check: all good."),
         fails,
-        _say("It still fails, and here is why."),
+        _say("It still fails, and here is why.\n\nGoal: met"),
     ]
     session, mock = await _run(tmp_path, script, review="punch_list")
     await wait_for_turn(session, 1)
@@ -1013,7 +1055,7 @@ async def test_punch_list_a_round_needs_a_check_that_passed(
     """TD-5502: a check that did not end, or did not pass, leaves the round without one."""
     (tmp_path / "codes").write_text(codes)
     script = [_list(("Header", "done")), _say("All done."), *checks, _say("All good."), _RERUN]
-    session, _ = await _run(tmp_path, [*script, _say("Checked.")], review="punch_list")
+    session, _ = await _run(tmp_path, [*script, _say("Checked.\n\nGoal: met")], review="punch_list")
     await wait_for_turn(session, 1)
     await session.shell_jobs.stop_all()
 
@@ -1028,7 +1070,7 @@ async def test_punch_list_a_check_that_passed_in_the_end_is_the_rounds_check(
     tmp_path: Path, checks: list[Script]
 ) -> None:
     (tmp_path / "codes").write_text("5 0")
-    script = [_list(("Header", "done")), _say("All done."), *checks, _say("All good.")]
+    script = [_list(("Header", "done")), _say("All done."), *checks, _say("All good.\n\nGoal: met")]
     session, _ = await _run(tmp_path, script, review="punch_list")
     await wait_for_turn(session, 1)
 

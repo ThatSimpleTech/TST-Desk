@@ -9,19 +9,27 @@ const STATUS_LABELS: Record<TaskStatus, string> = {
 	in_progress: "In progress",
 	done: "Done",
 	blocked: "Blocked",
+	dropped: "Dropped",
 };
 
 export function statusLabel(status: TaskStatus): string {
 	return STATUS_LABELS[status] ?? status;
 }
 
-/** "2 of 5 done", "All 3 done", or "4 of 5 done, 1 blocked" (TD-5459). */
+/** "2 of 5 done", "All 3 done", or "3 of 5 done, 1 blocked, 1 dropped"
+ *  (TD-5459). */
 export function progressLabel(items: readonly TaskListItem[]): string {
-	const done = items.filter((item) => item.status === "done").length;
-	const blocked = items.filter((item) => item.status === "blocked").length;
+	const count = (status: TaskStatus): number =>
+		items.filter((item) => item.status === status).length;
+	const done = count("done");
 	if (done === items.length) return `All ${done} done`;
-	const text = `${done} of ${items.length} done`;
-	return blocked > 0 ? `${text}, ${blocked} blocked` : text;
+	const blocked = count("blocked");
+	const dropped = count("dropped");
+	return [
+		`${done} of ${items.length} done`,
+		...(blocked > 0 ? [`${blocked} blocked`] : []),
+		...(dropped > 0 ? [`${dropped} dropped`] : []),
+	].join(", ");
 }
 
 /** The item the strip names: the one in progress, else the next pending. */

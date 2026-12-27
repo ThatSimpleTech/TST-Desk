@@ -20,6 +20,7 @@ import sys
 import tempfile
 import time
 import tracemalloc
+from datetime import UTC, datetime
 from enum import StrEnum
 from io import StringIO
 from pathlib import Path
@@ -1330,6 +1331,8 @@ def _synth(annotation: Any, *, canary: bool) -> Any:
         return 0.5
     if annotation is bool:
         return False
+    if annotation is datetime:
+        return datetime(2026, 8, 13, 9, 30, tzinfo=UTC)
     if isinstance(annotation, type):
         if issubclass(annotation, BaseModel):
             return annotation(**_canary_kwargs(annotation))
@@ -1395,7 +1398,7 @@ def test_every_event_type_scrubs_every_text_field(event_cls: type[DaemonEvent]) 
     type that skips the scrub fails here the day it is added."""
     event = event_cls(**_canary_kwargs(event_cls))
     scrubbed = _redact_event(event)
-    assert PLANTED not in json.dumps(scrubbed.model_dump())
+    assert PLANTED not in json.dumps(scrubbed.model_dump(mode="json"))
 
 
 def test_benign_event_returns_same_object() -> None:

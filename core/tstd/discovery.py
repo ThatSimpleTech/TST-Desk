@@ -70,10 +70,7 @@ _WRONG_PATH_FIX = (
     "ending in /v1 — rather than a home page, a proxy, or another service."
 )
 
-_SERVER_UNHEALTHY_FIX = (
-    "The server is running but failing. Check its logs, then send the message "
-    "again once it answers."
-)
+_SERVER_UNHEALTHY_FIX = "The server is running but failing. Check its logs."
 
 
 def _model_ids(payload: Any) -> list[str] | None:
@@ -160,6 +157,7 @@ async def discover_model(
                 f"no model server answered at {endpoint}: {e}",
                 endpoint=endpoint,
                 fix=_START_SERVER_FIX.format(endpoint=endpoint),
+                server_down=True,
             ) from e
     finally:
         if owned:
@@ -173,6 +171,7 @@ async def discover_model(
             f"{endpoint}/models returned HTTP {response.status_code}",
             endpoint=endpoint,
             fix=_SERVER_UNHEALTHY_FIX if response.status_code >= 500 else _WRONG_PATH_FIX,
+            server_down=response.status_code >= 500,
         )
 
     try:

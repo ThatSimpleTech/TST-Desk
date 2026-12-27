@@ -127,6 +127,50 @@ describe("noticeFor", () => {
 		});
 	});
 
+	it("says nothing of the steps from before the message", () => {
+		const before = [{ kind: "open", text: "Write the footer", reason: null }];
+		const dropped = { kind: "dropped", text: "Rename it", reason: "Nothing uses it" };
+		const ended = (outcome: string | null, needs: unknown[] = []) =>
+			noticeFor({ ...turn(), outcome, needs, before } as unknown as DaemonEventUnion);
+		expect(ended("checked")).toMatchObject({
+			title: "Done and checked",
+			body: "The agent finished the job",
+		});
+		expect(ended("checked", [dropped])?.body).toBe("Dropped: Rename it (Nothing uses it)");
+		expect(ended(null)).toMatchObject({ title: "Turn complete", body: "The agent finished a turn" });
+	});
+
+	it("says once per outage that a turn waits for its model server", () => {
+		const waits = (tries: number, session_id = "s1") =>
+			noticeFor(
+				{
+					type: "provider_retry",
+					session_id,
+					seq: 1,
+					attempt: tries + 1,
+					of: tries + 1,
+					code: "server_error",
+					waiting: {
+						failure: "The model server isn't answering (503: busy).",
+						since: "2026-11-04T10:00:00Z",
+						next_try: "2026-11-04T10:00:30Z",
+						tries,
+					},
+				} as DaemonEventUnion,
+				() => "Studio",
+			);
+		expect(waits(1)).toEqual({
+			title: "Waiting for the model server",
+			body: "The model server isn't answering (503: busy). The work goes on by itself when it answers.",
+			kind: "turn",
+		});
+		expect(waits(2)).toBeNull();
+		expect(waits(1, "s1:mch_0123456789ab")?.title).toBe("Waiting for the model server on Studio");
+		// A short try inside one call is no wait.
+		const short = { type: "provider_retry", session_id: "s1", seq: 1, attempt: 2, of: 6, code: "server_error" };
+		expect(noticeFor(short as DaemonEventUnion)).toBeNull();
+	});
+
 	it("names what an earlier job left, after this one's own ending (TD-5521)", () => {
 		const before = [{ kind: "unsettled", text: "npm test", reason: "exited with code 1" }];
 		const needs = [{ kind: "unsettled", text: "npm run lint", reason: null }];

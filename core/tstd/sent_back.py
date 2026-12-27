@@ -50,6 +50,18 @@ class SentBack:
             self._commands.append(shown)
         self.did_more = self.did_more or not only_checks(command, root)
 
+    def place(self) -> dict[str, Any]:
+        """All of it, for the chat's row."""
+        return {name: list(v) if isinstance(v, set) else v for name, v in vars(self).items()}
+
+    @classmethod
+    def at(cls, place: Mapping[str, Any]) -> SentBack:
+        """The calls that :meth:`place` told of."""
+        back = cls()
+        vars(back).update({name: place[name] for name in vars(back) if name in place})
+        back._changes = set(back._changes)
+        return back
+
     def commands(self) -> str:
         """The commands on one line."""
         more = len(self._commands) - _NAMED

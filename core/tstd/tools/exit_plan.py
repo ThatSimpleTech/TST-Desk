@@ -49,6 +49,11 @@ _NOT_PLANNING = (
     "Plan mode is off, so there is no plan to approve. Carry on with the task; if the "
     "user wants to see a plan first, write it in your reply."
 )
+_APPROVED = (
+    "The user has approved the plan already and plan mode is off, so there is nothing to "
+    "approve again: that approval still holds. Carry the plan out now. Where your findings ask "
+    "for other steps, change them and say so in your reply."
+)
 _UNATTENDED = (
     "No one is here to review a plan: this is an unattended run. End your turn with "
     "the plan in your reply."
@@ -75,7 +80,7 @@ async def exit_plan_mode(*, session: object, tool_call_id: str = "", plan: str) 
     if not isinstance(session, Session) or session.router is None:
         raise HandlerRefusal("exit_plan_unavailable", _UNAVAILABLE)
     if not session.router.plan_mode:
-        raise HandlerRefusal("plan_mode_off", _NOT_PLANNING)
+        raise HandlerRefusal("plan_mode_off", _APPROVED if session.plan_open else _NOT_PLANNING)
     if session.autonomy or session.delegate_depth > 0 or denies_every_ask(session):
         raise HandlerRefusal("exit_plan_unattended", _UNATTENDED)
     text = plan.strip()

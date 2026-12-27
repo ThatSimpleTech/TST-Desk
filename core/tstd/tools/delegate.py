@@ -22,6 +22,10 @@ The ``workflow`` tool (TD-5195) runs several children at once through
 children can run side by side, each child's tool call ids carry its
 parent call's id, Stop reaches its model call and its tools, and every
 child's model calls count on one iteration counter.
+
+A child whose model server stays away waits for it (server_wait.py) when it
+works in the background, or when it is the chat's own model at the same
+address. Otherwise it ends with the failure, and the chat decides what to do.
 """
 
 from __future__ import annotations
@@ -44,6 +48,7 @@ from ..config import (
 from ..context import PromptAssembler
 from ..context.tokens import make_token_counter
 from ..effort import with_effort
+from ..local_worker import effective_tier, session_is_cu_heavy
 from ..logging import get_logger
 from ..model_vision import takes_images
 from ..output_cap import (
@@ -66,7 +71,9 @@ from ..provider import (
     ToolCall,
     content_as_text,
 )
+from ..provider_refresh import host_label
 from ..reply_retry import goes_on, text_cut
+from ..server_wait import ServerWait, server_failed
 from ..session import Session
 from ..worker_jobs import STOPPED_CODE
 from ..worktree import SessionWorktree
@@ -667,7 +674,11 @@ async def _child_loop(
     counter = make_token_counter(worker_cfg.slug)
     record = TranscriptRecorder(transcript, transcript_budget)
 
+    server_wait = ServerWait(parent, helper=True)
+    server = apply_credential_host(runtime.config, worker_cfg).base_url
+
     def finish(text: str, stopped: str | None = None) -> _ChildEnd:
+        server_wait.over()  # the turn waits for no worker that has ended
         return _ChildEnd(cap_worker_summary(text, counter=counter), stopped)
 
     def stop(why: str) -> _ChildEnd:
@@ -709,7 +720,42 @@ async def _child_loop(
         )
     child_max = runtime.config.delegate.max_iterations if limits is None else limits.max_calls
     spent = 0.0
-    for _ in range(child_max):
+
+    async def wait_out(error: ProviderError) -> bool:
+        """Wait as the turn does, keeping what this worker found.
+
+        False when it ends with the error after all: a background worker at
+        its own limit, or a foreground one when the person has written or the
+        chat works with another model or server. That one can go on without it.
+        And when the turn itself waits for no server (``Session.waits_for``).
+        """
+        left = None if limits is None else limits.deadline - time.monotonic()
+        if left is not None and left <= 0:
+            return False
+        if limits is None and (
+            parent.steer_arrived.is_set() or not _chat_uses(worker_cfg, parent, runtime.config)
+        ):
+            return False
+        if not server_wait.may(server, worker_cfg.require_slug()):
+            return False
+        began = runtime.session_start
+        waited = await server_wait.pause(
+            error.message,
+            code=error.code,
+            host=host_label(server),
+            model=worker_cfg.slug or "",
+            asked=error.retry_after,
+            announce=limits is None,
+            at_most=left,
+        )
+        if limits is None and not parent.autonomy:
+            # As for the turn's own wait, and once for workers that wait together.
+            runtime.session_start = max(runtime.session_start, began + waited)
+        return True
+
+    calls = 0
+    while calls < child_max:
+        calls += 1
         if parent.cancel_requested or parent.stop_turn_requested:
             return stop(
                 "parent cancelled" if parent.cancel_requested else "parent stopped the turn"
@@ -740,6 +786,7 @@ async def _child_loop(
             max_tokens=worker_cfg.max_output_tokens,
             extra_body=extra_body,
             cache_prompt=caching(runtime.config, worker_cfg) is True,
+            one_try=server_wait.one_try,
         )
         resp = await unless_stopped(
             helper_reply(provider, request, runtime.config.provider_retry, session_id=parent.id),
@@ -750,7 +797,14 @@ async def _child_loop(
                 "parent cancelled" if parent.cancel_requested else "parent stopped the turn"
             )
         if isinstance(resp, ProviderError):
+            server_wait.note(request.model, resp)
+            if server_failed(resp, runtime.config.provider_retry) and await wait_out(resp):
+                if not server_wait.counts():
+                    calls -= 1
+                    runtime.child_calls = max(0, runtime.child_calls - 1)
+                continue
             return stop(resp.message)
+        server_wait.answered(server)
         cost = 0.0
         if resp.usage is not None:
             cost = tracker.record(
@@ -847,6 +901,21 @@ async def _child_loop(
 
     key = "delegate.max_iterations" if limits is None else "delegate.background.max_iterations"
     return stop(f"the child used all {child_max} of its model calls ({key})")
+
+
+def _chat_uses(model: TierConfig, parent: Session, config: ModelConfig) -> bool:
+    """Whether the chat works with *model* now, at the same address.
+
+    One address may serve many models, each up or down by itself.
+    """
+    acting = parent.acting_tier
+    if acting is None:
+        return False
+    now = effective_tier(config, acting, cu_heavy=session_is_cu_heavy(parent))
+    if parent.turn_backups is not None:
+        now = parent.turn_backups.peek(acting, now)
+    server = apply_credential_host(config, model).base_url
+    return now.slug == model.slug and host_label(now.base_url) == host_label(server)
 
 
 def _skip_all(dispatcher: ToolDispatcher) -> bool:

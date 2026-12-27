@@ -14,6 +14,7 @@ import hmac
 import json
 import secrets
 import string
+from datetime import datetime
 from typing import Annotated, Any, Literal, get_args
 
 from pydantic import (
@@ -271,6 +272,10 @@ class UserMessage(ClientMessage):
     queues it, so two ``tst run --continue`` started together cannot both
     get in. Additive: a client that never sends it queues as before.
 
+    ``wait_for_server`` false (``tst run``) ends the turn this message starts
+    with the server's error when its model server is down and the normal tries
+    are spent. Without it the turn waits for the server. Additive.
+
     ``message_id`` (TD-5508) is the sender's own id for the message, a new
     UUID per message. Once the message is saved the daemon answers
     ``user_message_accepted`` with it, and the ``user_turn`` it becomes has
@@ -292,6 +297,7 @@ class UserMessage(ClientMessage):
     steer: bool = False
     run_permissions: RunPermissions | None = None
     only_if_idle: bool = False
+    wait_for_server: bool = True
     message_id: str | None = Field(default=None, pattern=_UUID)
     timezone: str | None = None
 
@@ -2714,6 +2720,9 @@ class SessionState(DaemonEvent):
     # must not invent native/grok from that silence. New events always
     # stamp the loop the session actually started with.
     engine: Literal["native", "grok"] | None = None
+    # With ``paused``: the app paused the turn because it was stuck, so the
+    # next message goes on with it. False for a pause at a cap. Additive.
+    stuck: bool = False
 
 
 class ConversationReset(DaemonEvent):
@@ -2815,12 +2824,13 @@ class SteerPoint(BaseModel):
     """Where a message sent mid-turn joined the running turn (TD-5112).
 
     ``turn_id`` is the running turn's own ``user_turn`` id. ``step`` counts
-    the model calls that turn had made, and ``after_tool_call_ids`` is the
-    tool batch whose results the model read just before this message.
+    the model calls that turn had made (0: it still waited for its model
+    server, or does so again after a restart), and ``after_tool_call_ids`` is
+    the tool batch whose results the model read just before this message.
     """
 
     turn_id: str
-    step: int = Field(ge=1)
+    step: int = Field(ge=0)
     after_tool_call_ids: list[str] = Field(default_factory=list)
 
 
@@ -2928,6 +2938,9 @@ class AssistantModel(DaemonEvent):
     Sent once per model response, before its text. The window labels each
     reply with it and marks the point where a chat moves from one tier to
     another, so the person can see who is answering.
+
+    ``continues`` (additive): the response before it was cut at the output cap
+    in plain text, and this one goes on from where it stopped (TD-5502).
     """
 
     type: Literal["assistant_model"] = "assistant_model"
@@ -2935,6 +2948,7 @@ class AssistantModel(DaemonEvent):
     response_id: str
     tier: Literal["brain", "worker", "validator"]
     model: str
+    continues: bool = False
 
 
 class AssistantReasoning(DaemonEvent):
@@ -2964,7 +2978,14 @@ class AssistantRetract(DaemonEvent):
     TD-5183), one the reply guard cut (``reply_guarded``, TD-5175), and
     one that spent the whole output cap thinking and is asked again with
     a larger cap (``output_cap_thinking``, TD-5233), or stopped there
-    inside a tool call (``output_cap_tool_call``, TD-5461). Every
+    inside a tool call (``output_cap_tool_call``, TD-5461). One goes and is
+    not asked again: an answer that is only a line for the app, so the reply
+    before it stands. That is "Not asked for" to its question about older open
+    work (``not_asked_for``, after ``todo_loop`` ``older_asked``), "Goal:
+    met" to one about the goal (``goal_met``) and "Nothing to do now"
+    (``nothing_to_do``, after ``promise_asked``), and an answer that repeats the
+    reply before it or the app's own words, that is only "Goal: needs the user, ..."
+    once more, or that broke off (``nothing_new``). Every
     ``assistant_delta`` and ``assistant_reasoning`` carrying this
     ``response_id`` is no longer part of the reply: a client removes it,
     and the retry streams under a new id. Nothing else on the row goes:
@@ -3313,11 +3334,17 @@ class PlanPinned(DaemonEvent):
     The newest one is the pinned plan. The Plan pane shows it, and every
     compaction carries it into its summary. Logged again when the log
     window rotates the last one out, and on attach if it is missing.
+
+    ``open``: whether the plan still has to be carried out. Logged as False
+    once the agent has compared its work with the goal and found it met. None
+    is from an older version, which kept no such mark, and counts as closed:
+    its plan may have been finished long ago.
     """
 
     type: Literal["plan_pinned"] = "plan_pinned"
     session_id: str
     plan: str = Field(min_length=1, max_length=PLAN_MAX_CHARS)
+    open: bool | None = None
 
 
 class DecisionLogged(DaemonEvent):
@@ -3639,12 +3666,33 @@ class TurnNeed(BaseModel):
     failed and only another one passed after it, or gave no result (a pipe hid
     its exit code, or it was stopped). Once the review rounds are used up, a
     test, build, lint or type check that failed makes it ``needs_you`` by
-    itself. ``changed`` names the files that changed after the last check that
-    passed, when nothing else says why the job is ``unchecked``. ``reason`` is
-    the item's note, or how the check fell short.
+    itself. ``left`` makes it ``unchecked`` at best: a
+    step that is open only because a later list of the agent's left it out, or one from
+    before the message that the message seems to name, when the agent has neither done it
+    nor said that the goal is met, or the approved plan with no step on the list, or a
+    file that a change which came back unrun was to write, when the turn made none. So does
+    ``unclear``: the job ended without a clear answer to whether its goal is met, and
+    ``text`` is what the reply named as not done, or ``reason`` why no answer came.
+    ``short`` is a step that stayed done though by the agent's own answer it
+    fell short. ``dropped`` is a step the agent took off the job in this turn. Neither
+    changes the ending by being named. ``changed`` names the files that changed after the
+    last check that passed, when nothing else says why the job is ``unchecked``.
+    ``unclear`` and the approved plan may also come with a turn that has none.
+    ``reason`` is the item's note, or how the check or the step fell short.
     """
 
-    kind: Literal["goal", "blocked", "open", "check", "unsettled", "changed"]
+    kind: Literal[
+        "goal",
+        "blocked",
+        "open",
+        "check",
+        "unsettled",
+        "changed",
+        "short",
+        "left",
+        "unclear",
+        "dropped",
+    ]
     text: str = Field(max_length=200)
     reason: str | None = Field(default=None, max_length=500)
 
@@ -3683,9 +3731,11 @@ class TurnComplete(DaemonEvent):
 
     ``outcome`` says how a job ended (TD-5521), and ``needs`` what it leaves
     for the person: what ``needs_you`` waits for, or the failed checks that
-    make it ``unchecked``. ``before`` are checks that an earlier job left and
-    that say nothing of this one: they are named once more, apart, and do not
-    change the outcome. ``outcome`` is ``None`` for a turn that
+    make it ``unchecked``. ``before`` is what an earlier job left and what
+    says nothing of this one: checks, steps, an approved plan, an end that was
+    not clear. A check and a step are named there once. None of it changes the
+    outcome, and it may come with a turn that has none. ``outcome`` is ``None``
+    for a turn that
     was no job (a question answered), one that failed on an error or was
     stopped, plan mode, unattended steps, the grok engine and older daemons.
 
@@ -3729,12 +3779,31 @@ class TurnRetried(DaemonEvent):
     turn_id: str
 
 
+class ProviderWait(BaseModel):
+    """A turn that waits for its model server and goes on by itself.
+
+    ``failure`` is the server's last failure in a sentence. ``since`` is when
+    the wait began, ``next_try`` when the server is asked again, and ``tries``
+    how often it failed the turn, or a helper the turn waits for, since it
+    last gave a whole reply. 1 comes once per outage: that one is the alert.
+    """
+
+    failure: str
+    since: datetime
+    next_try: datetime
+    tries: int = Field(ge=1)
+
+
 class ProviderRetry(DaemonEvent):
     """A call to the model failed and is tried again after a wait (TD-5530).
 
     ``attempt`` is the try that comes next, 2 for the first repeat, and
     ``of`` how many there are in all (``provider_retry.max_retries`` plus the
     first). ``code`` is the failure's error code.
+
+    ``waiting`` is set once those tries are spent and the turn waits for the
+    server: ``attempt`` and ``of`` are then both the number of the next try.
+    Additive: None is the short wait inside one call, and an older engine.
     """
 
     type: Literal["provider_retry"] = "provider_retry"
@@ -3742,6 +3811,7 @@ class ProviderRetry(DaemonEvent):
     attempt: int = Field(ge=1)
     of: int = Field(ge=1)
     code: str
+    waiting: ProviderWait | None = None
 
 
 class ContextCompacted(DaemonEvent):
@@ -3762,9 +3832,10 @@ class ContextCompacted(DaemonEvent):
     shows it as the same quiet row, "Cleared earlier tool results".
     ``trigger: "size_refusal"`` (TD-5456): the model's host refused the
     request as too big, so the loop shrank it before sending it again.
-    ``dropped_messages`` counts the images removed (0 when only the
-    window was lowered), ``kept_messages`` is every message, and the
-    tokens are the text estimate before and after.
+    ``dropped_messages`` counts the images removed and ``images_shrunk``
+    those made smaller (TD-5556; both 0 when only the window was
+    lowered), ``kept_messages`` is every message, and the tokens are the
+    text estimate before and after.
     ``trigger: "fold"`` (TD-5460): a long turn passed its fold point, so
     its older steps became one note with the task list and the latest
     steps stayed word for word.  ``dropped_messages`` counts the messages
@@ -3791,6 +3862,8 @@ class ContextCompacted(DaemonEvent):
     #: under it, shortened. None when the summary was written, or when the
     #: person chose the plain extract.
     fallback: str | None = None
+    #: Images made smaller and still sent (TD-5556), with ``size_refusal``.
+    images_shrunk: int = Field(default=0, ge=0)
 
 
 class ContextUsage(DaemonEvent):
@@ -3815,7 +3888,7 @@ class ContextUsage(DaemonEvent):
     fallback: int = Field(default=0, ge=0)
 
 
-TaskStatus = Literal["pending", "in_progress", "done", "blocked"]
+TaskStatus = Literal["pending", "in_progress", "done", "blocked", "dropped"]
 
 
 class TaskListItem(BaseModel):
@@ -3823,14 +3896,19 @@ class TaskListItem(BaseModel):
 
     ``check`` names the real check for the item (TD-5459): the tests, the
     launch, the screenshots or the run that shows it works. ``note`` says
-    what was done or found; for a ``blocked`` item it is the reason.
-    Both are ``None`` from a model or an older daemon that sent neither.
+    what was done or found; for a ``blocked`` or ``dropped`` item it is the reason.
+    Both are ``None`` from a model or an older daemon that sent neither. ``by_app``
+    marks an item the app added from the comparison with the goal, and ``kept_open`` one
+    that the app opened again after the model had ticked it off, or kept when a later list
+    left it out; both until the model sends the item in a list of its own.
     """
 
     content: str = Field(min_length=1, max_length=200)
     status: TaskStatus = "pending"
     check: str | None = Field(default=None, max_length=300)
     note: str | None = Field(default=None, max_length=500)
+    by_app: bool = False
+    kept_open: bool = False
 
 
 class WorkGoal(BaseModel):
@@ -3870,6 +3948,12 @@ TodoLoopKind = Literal[
     "review_failed",
     "review_unchecked",
     "review_limit",
+    "older_asked",
+    "compared",
+    "promise_asked",
+    "advice_asked",
+    "advice_given",
+    "advice_failed",
     "paused",
     "goal_set",
     "goal_changed",
@@ -3881,7 +3965,8 @@ class TodoLoop(DaemonEvent):
 
     ``list_asked``: work began with no list, so the model was asked for
     one. ``sent_back``: the model ended the turn with items open and was
-    sent back to ``next_item``. ``review_started``: every item was done
+    sent back to ``next_item``, or it was asked by name about those that the app
+    keeps open, or that were blocked before the user wrote. ``review_started``: every item was done
     or blocked, so review round ``round`` began. ``review_clean``: that
     round changed nothing and its last check passed, so the turn ends.
     ``review_failed`` (TD-5520): it changed nothing and ``check`` failed, with
@@ -3892,14 +3977,32 @@ class TodoLoop(DaemonEvent):
     ends although it changed the work, or although ``open_items`` are left
     and the model stopped twice (TD-5521). ``paused``: the model ended
     twice in a row with items open and nothing done in between, so the
-    turn waits for the user. ``goal_set`` and ``goal_changed`` (TD-5466):
+    turn waits for the user. ``older_asked``: the turn only answered, and the
+    model was asked whether the message wants the ``open_items`` still open from
+    before it, or the approved plan; a client shows neither that nor the "Not asked
+    for" that answers it, which an ``assistant_retract`` withdraws.
+    ``compared``: the turn worked without a list of its own, so no review round comes, and
+    its end is compared with the request by one question; no client shows a row for it.
+    ``promise_asked``: the turn had words for work, and the model was asked about that. It
+    changed nothing and only said what comes next, or a call of it had come back unrun for
+    want of a goal; no client shows a row for that either.
+    ``advice_asked``: the last review round comes and the job is still not right (a
+    check fails, an item is blocked, something is missing for the second time), the model
+    gives up earlier while a check fails, or the turn is about to pause, so
+    the app asked the stronger ``model``, once a turn; ``advice_given`` holds its
+    ``advice``, which goes to the working model with the next round or the open item, and
+    ``advice_failed`` says it gave none.
+    ``goal_set`` and ``goal_changed`` (TD-5466):
     the model wrote its goal, or changed it, and ``goal`` is the new one,
     so a goal never drifts out of the user's sight. ``by_app`` (TD-5524,
     additive) on a ``goal_set``: the model wrote none, so the app did, from
     the user's own message.
 
     ``round_limit`` (TD-5522) is how many review rounds this turn may run, so
-    a window can say "round 1 of up to 5"; 0 when nothing counts them.
+    a window can say "round 1 of up to 5"; 0 when nothing counts them. ``about``, on
+    ``older_asked``, marks the work that question named: the same is not asked about twice.
+    ``asks_goal`` (additive): a note of this turn asked for the line that says how the goal
+    stands, so from here on that line is for the app.
     """
 
     type: Literal["todo_loop"] = "todo_loop"
@@ -3913,32 +4016,47 @@ class TodoLoop(DaemonEvent):
     by_app: bool = False
     blocked_items: list[str] = Field(default_factory=list, max_length=50)
     check: str | None = Field(default=None, max_length=200)
+    about: str | None = None
+    asks_goal: bool = False
+    model: str | None = None
+    advice: str | None = None
 
 
-GoalAnswer = Literal["closer", "not_closer", "not_sure", "unanswered"]
+GoalAnswer = Literal["closer", "not_closer", "not_sure", "needs_user", "unanswered"]
 
 
 class GoalCheck(DaemonEvent):
     """The model answered whether its work brought the project closer to its goal (TD-5466).
 
     ``scope``: ``step`` after a step that changed the work, ``item`` after
-    it marked an item done. ``answer`` is ``closer`` (for an item: it meets
-    the goal's bar), ``not_closer``, ``not_sure``, or ``unanswered`` when
+    it marked an item done, ``goal`` for the whole work before the turn ends:
+    ``closer`` says that the goal is met, ``not_closer`` that ``reason`` is missing
+    and on the list now, ``needs_user`` that ``reason`` cannot be done without the
+    user, and ``not_sure`` that the reply called the goal met and named ``reason``
+    as not done. ``answer`` is ``closer`` (for an item: it does its own
+    part of the goal), ``not_closer``, ``not_sure``, or ``unanswered`` when
     the model did not answer after being asked again. ``reason`` is the
-    model's why. A ``not_closer`` step is undone from its checkpoint, or
+    model's why. ``left``, for a goal: what the chat's jobs have left missing without a
+    clear end, "" when none said what, None when nothing is. An item that is not
+    ``closer`` is reopened, unless ``kept``:
+    no change was seen since it was last reopened, so it stays done and the
+    comparison with the goal settles it. A ``not_closer`` step is undone from its checkpoint, or
     outside git from its copies (TD-5478), unless ``kept`` (the model said
     why it stays): ``undone`` lists the files put back, and ``undo_note``
-    says why nothing was undone, or, from copies, what was not. An item that
-    falls short is reopened; ``kept``, it stays done, since nothing changed
-    after it was reopened last (TD-5521).
+    says why nothing was undone, or, from copies, what was not. A ``not_sure``
+    step waits for its check, unless ``kept``: no change was seen since the last
+    not sure, so it is left as it is. An item that falls short is reopened;
+    ``kept``, it stays done, since nothing changed after it was reopened last
+    (TD-5521).
     """
 
     type: Literal["goal_check"] = "goal_check"
     session_id: str
-    scope: Literal["step", "item"]
+    scope: Literal["step", "item", "goal"]
     answer: GoalAnswer
     reason: str | None = Field(default=None, max_length=500)
     item: str | None = Field(default=None, max_length=200)
+    left: str | None = None
     kept: bool = False
     undone: list[str] = Field(default_factory=list, max_length=200)
     undo_note: str | None = Field(default=None, max_length=300)
@@ -4207,7 +4325,9 @@ class ModelFallback(DaemonEvent):
     Sent once the retry budget for ``from_model`` on ``from_host`` is spent
     and the failure is one a backup can help with (``reason`` is its error
     code: a refused connection, a 5xx, a rate limit, a timeout or a stalled
-    stream). The same request goes to ``to_model`` on ``to_host``, which is
+    stream). An account with nothing left to pay with is not asked again:
+    the turn moves at once, and ``reason`` is ``insufficient_credits`` or
+    ``quota_exhausted``. The same request goes to ``to_model`` on ``to_host``, which is
     ``fallback`` (1-based) in the tier's ``fallbacks`` list. Hosts are
     hostname:port, as on ``TierState``. Text the failed call had shown was
     withdrawn first with an ``assistant_retract``. Every later call in the
@@ -4637,6 +4757,10 @@ class SessionSummary(BaseModel):
     # How its last turn ended when that was not well, also once the chat was
     # opened (TD-5522), until it runs again. Additive: None is no such ending.
     ended: SessionEnding | None = None
+    # Its turn waits for the model server and goes on by itself when that
+    # answers (``provider_retry.waiting``): ``busy``, with nothing for the person
+    # to do. Additive: False in an older engine's list.
+    waiting_for_server: bool = False
 
     @field_validator("ended", mode="before")
     @classmethod

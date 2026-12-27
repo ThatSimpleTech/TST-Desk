@@ -187,11 +187,13 @@ async def test_the_steps_of_a_long_turn_that_was_folded_come_back(chat: Chat) ->
     messages = chat.session.conversation
     messages[2:-1] = [ChatMessage(role="system", content=note)]
     await chat.send(PACKING, listed(("Pack the tent", "done"), goal=_goal("A tent")), say("Done."))
-    assert dict(_steps(chat)) == {"Pack the tent": "done"}
+    # The blocked step of the menu stays on the list.
+    packed = {"Pack the tent": "done", OVEN[0]: OVEN[1]}
+    assert dict(_steps(chat)) == packed
     await chat.edit(1, "Is it all in one file?", say("Yes, in notes.py."))
     assert (chat.goal(), _steps(chat)) == ("A menu", before)
     await chat.branch(1, 0)
-    assert (chat.goal(), dict(_steps(chat))) == ("A tent", {"Pack the tent": "done"})
+    assert (chat.goal(), dict(_steps(chat))) == ("A tent", packed)
 
 
 async def test_a_log_that_lost_its_start_leaves_the_summarys_goal(chat: Chat) -> None:

@@ -9,7 +9,8 @@ import { namedTurnFailureCopy } from "./error-copy";
 import type { DaemonEventUnion, JobEntry } from "./protocol";
 import { redact } from "./redact";
 import { jobNeedsYou } from "./scheduled";
-import { beforeLine, endingFromEvent, endingTitle, failedFirst, needLine } from "./turn-ending";
+import { GOES_ON, SERVER_WAIT } from "./server-wait";
+import { beforeLine, endingTitle, failedFirst, needLine } from "./turn-ending";
 
 /** The name a paired computer is shown under, by its `mch_` handle
  *  (TD-5015). Null for a handle the list doesn't name yet. */
@@ -78,13 +79,23 @@ export function noticeFor(event: DaemonEventUnion, nameOf?: MachineNamer): OsNot
 			toolCallId: event.tool_call_id,
 		};
 	}
+	if (event.type === "provider_retry") {
+		// Once per outage: the turn goes on by itself, so nobody has to act.
+		if (event.waiting?.tries !== 1) return null;
+		return {
+			title: onWhere(SERVER_WAIT, event.session_id, nameOf),
+			body: `${banner(event.waiting.failure)} ${GOES_ON}`.trim(),
+			kind: "turn",
+		};
+	}
 	if (event.type === "turn_complete") {
 		// TD-5521: a job says how it ended, and what it leaves for the person.
-		const ending = event.failed ? null : endingFromEvent(event);
-		if (ending !== null) {
-			const left = [failedFirst(ending.needs).map(needLine).join("; "), beforeLine(ending.before)];
+		const outcome = event.failed ? null : (event.outcome ?? null);
+		if (outcome !== null) {
+			const needs = event.needs ?? [];
+			const left = [failedFirst(needs).map(needLine).join("; "), beforeLine(event.before ?? [])];
 			return {
-				title: onWhere(endingTitle(ending), event.session_id, nameOf),
+				title: onWhere(endingTitle({ outcome }), event.session_id, nameOf),
 				body: banner(left.filter((text) => text !== "").join(". ")) || "The agent finished the job",
 				kind: "turn",
 			};

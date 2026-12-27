@@ -18,7 +18,10 @@ fault of the endpoint, so it has its own allowance: it is withdrawn the
 same way and asked once more, straight away, with a larger ``max_tokens``
 (output_cap.py sizes it). When the endpoint refuses the larger request
 before any output (no credit for it, a bad request), the turn keeps the
-first reply and says which setting to raise. A reply that stopped at the
+first reply and says which setting to raise. A refusal for its size is
+returned instead: the loop shrinks the conversation and asks again
+(size_recovery.py). A larger request the account cannot pay for goes to the
+tier's next backup instead, when one is left. A reply that stopped at the
 cap inside a tool call gets the same one retry (TD-5461): the call is the
 front of a JSON object and cannot run.
 
@@ -43,6 +46,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from .config import ProviderRetryConfig
+from .credit import CREDIT_CODES
 from .logging import get_logger
 from .output_cap import (
     LENGTH_FINISH,
@@ -52,6 +56,7 @@ from .output_cap import (
 )
 from .protocol import AssistantDelta, AssistantRetract, DaemonEvent
 from .provider import RetryConfig, retry_delay
+from .size_recovery import SIZE_REFUSALS
 
 if TYPE_CHECKING:
     from .session import Session
@@ -119,6 +124,13 @@ class StreamResult(NamedTuple):
     # The HTTP status of the error that ended the call, 0 when there was
     # none: the chat words a down server and a refusal apart (TD-5462).
     status_code: int = 0
+    # What an error inside the stream was, when it cut the reply off partway
+    # and ``error_code`` says only that.
+    cause: str = ""
+    # Seconds the provider asked to be left alone for (``Retry-After``).
+    retry_after: float | None = None
+    # The provider's mark on a request the server took and then failed.
+    taken: bool = False
 
 
 def new_response_id() -> str:
@@ -237,6 +249,16 @@ def refused_before_output(result: StreamResult, session: Session) -> bool:
     return result.failed and not result.began and not result.retryable and not _stopping(session)
 
 
+def credit_code(result: StreamResult) -> str | None:
+    """The code that says the account is spent, if that is why *result* failed.
+
+    Before the reply began or partway through it: a balance can run out
+    while the model writes.
+    """
+    code = result.cause or result.error_code
+    return code if result.failed and code in CREDIT_CODES else None
+
+
 def asked_again(
     code: str | None, *, began: bool, resendable: bool, retried: int, allowed: int
 ) -> bool:
@@ -289,6 +311,8 @@ async def stream_reply(
     guard_retries: int = 0,
     cap_retries: int = 0,
     raised_cap: int | None = None,
+    backup_left: bool = False,
+    one_try: bool = False,
 ) -> StreamResult:
     """Run *attempt* under a fresh response id; withdraw and redo a stall.
 
@@ -302,10 +326,16 @@ async def stream_reply(
     tool call (TD-5461), is withdrawn and run again at once, up to
     *cap_retries* times; *attempt* sends the larger cap (*raised_cap*,
     named in the log) from then on. If the larger request is refused before
-    any output, the first call's result is returned instead; a refusal of
-    a later stall or guard retry is returned as itself.
+    any output, the first call's result is returned instead, unless the
+    refusal is for its size (``SIZE_REFUSALS``): the caller can shrink the
+    conversation, so it has to see that one. The same goes for an account
+    out of credit when *backup_left* says another model can answer. A
+    refusal of a later stall or guard retry is returned as itself.
+
+    *one_try* returns a reply the endpoint broke off instead of asking again:
+    the turn waits for its server and spaces its tries itself (server_wait.py).
     """
-    allowed = stall_retries(retry)
+    allowed = 0 if one_try else stall_retries(retry)
     retried = 0
     cap_retried = 0
     at_cap: StreamResult | None = None
@@ -316,8 +346,11 @@ async def stream_reply(
         response_id = new_response_id()
         result = await attempt(response_id)
         if raise_pending and at_cap is not None and refused_before_output(result, session):
-            _log_raise_refused(session, result, at_cap)
-            return at_cap
+            if backup_left and credit_code(result) is not None:
+                return result
+            too_big = result.error_code in SIZE_REFUSALS
+            _log_raise_refused(session, result, at_cap, too_big=too_big)
+            return result if too_big else at_cap
         raise_pending = False
         reason = cap_retry_reason(result)
         if reason is not None and cap_retried < cap_retries and not _stopping(session):
@@ -370,9 +403,13 @@ async def _retract(session: Session, response_id: str, reason: str) -> None:
     )
 
 
-def _log_raise_refused(session: Session, refused: StreamResult, at_cap: StreamResult) -> None:
+def _log_raise_refused(
+    session: Session, refused: StreamResult, at_cap: StreamResult, *, too_big: bool
+) -> None:
     log.warning(
-        "the larger output cap was refused; keeping the reply that spent the cap thinking",
+        "the larger output cap did not fit; the conversation has to be shrunk"
+        if too_big
+        else "the larger output cap was refused; keeping the reply that spent the cap thinking",
         extra={
             "extra_fields": {
                 "session_id": session.id,

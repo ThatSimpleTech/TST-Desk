@@ -80,8 +80,8 @@ _JOB_CALLS = (
 class _WalkModel(MockProvider):
     """The walk's model: the reply, or a plan when a turn plans (TD-5123).
 
-    A planning turn's message carries the plan-mode note, so the model's
-    first call of that turn answers with ``exit_plan_mode``; the call after
+    A planning turn's first request ends with the plan-mode note, so the model
+    answers it with ``exit_plan_mode``; the call after
     the review's tool result answers as usual.
     """
 
@@ -92,7 +92,9 @@ class _WalkModel(MockProvider):
 
     def chat_completion_stream(self, request: ChatCompletionRequest) -> Any:
         last = request.messages[-1] if request.messages else None
-        content = last.content if last is not None and last.role == "user" else None
+        # The app's own words after a tool result are not the person's message.
+        typed = last is not None and last.role == "user" and not last.check
+        content = last.content if last is not None and typed else None
         self._plan_next = bool(request.tools) and isinstance(content, str) and PLAN_NOTE in content
         # Once per chat: the loop's own notes quote the request back.
         asked = sum(_JOB in str(m.content) for m in request.messages if m.role == "user")

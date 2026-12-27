@@ -92,7 +92,9 @@ def _tool_turn(tool: str, arguments: dict[str, Any]) -> MockProvider:
             "test-brain": [
                 Script(kind="tool_call", tool_name=tool, tool_arguments=json.dumps(arguments)),
                 Script(kind="stream", content="tool turn done"),
-            ]
+            ],
+            # The router's pick for a third call: the app asks whether the goal is met.
+            "test-worker": [Script(kind="stream", content="Goal: met")],
         }
     )
 

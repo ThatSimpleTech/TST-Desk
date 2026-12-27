@@ -127,7 +127,8 @@ FEATURE_HELP: dict[str, str | tuple[str, str]] = {
     "ShellReadOnlyConfig.enabled": "Off: every shell command asks again.",
     "ShellReadOnlyConfig.commands": "Read-only entries (program or 'program subcommand') "
     "allowed to auto-run without asking.",
-    "ProviderRetryConfig.max_retries": "Retries after the first attempt. 0 turns retrying off.",
+    "ProviderRetryConfig.max_retries": "Retries after the first attempt. After them a turn "
+    "waits for the model server and goes on when it answers. 0 turns both off.",
     "ProviderRetryConfig.initial_delay": (
         "Wait before the first retry; each later wait doubles.",
         S,

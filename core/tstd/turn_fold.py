@@ -331,9 +331,10 @@ async def fold_long_turn(
     from .plan_review import plan_carry_text
     from .task_list import fold_summary
 
-    removed = apply_fold(
-        messages, plan, state, fold_summary(session), plan_carry_text(session.pinned_plan)
-    )
+    # A plan another job left open is no order for this turn.
+    loop = session.todo_loop
+    approved = plan_carry_text(session) if loop is None or loop.owns_plan else ""
+    removed = apply_fold(messages, plan, state, fold_summary(session), approved)
     tokens_after, _ = estimate_tokens(messages, counter, tools)
     await session.conversation_changed()
     await session.event_log.add(

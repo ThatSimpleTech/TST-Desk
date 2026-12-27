@@ -329,6 +329,18 @@ async def test_a_lifecycle_reply_becomes_rows_for_that_viewer(
     await viewer.nothing()  # the hub, not the lane, sends the merged list
 
 
+async def test_a_chat_that_starts_to_wait_for_its_server_refreshes_the_rows(
+    hub: _Hub, remote: FakeRemote
+) -> None:
+    viewer = _Viewer()
+    await _connected(hub, viewer)
+    hub.forward(viewer, type="attach", session_id=S1, from_seq=1)
+    await eventually(lambda: bool(remote.got("attach")))
+    remote.rows = [row("s1", waiting_for_server=True)]
+    await remote.emit("s1", type="provider_retry")
+    await eventually(lambda: hub.bridge.cached_rows()[0].get("waiting_for_server") is True)
+
+
 async def test_a_viewer_closing_closes_its_lanes_only(hub: _Hub, remote: FakeRemote) -> None:
     one, two = _Viewer(), _Viewer()
     await _connected(hub, one)

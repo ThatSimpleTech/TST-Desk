@@ -40,6 +40,7 @@ from . import (
     keychain_mcp,
     managed_guard,
     network_trust,
+    server_wait,
     support_bundle,
 )
 from .abortable import TurnAborted, call_until_abort
@@ -221,6 +222,7 @@ from .folder_trust import bind as bind_folder_trust
 from .folder_trust import bound as folder_trust_bound
 from .folder_trust import real as real_path
 from .form_refusal import all_reasons, field_reasons, sentence
+from .goal_steps import restore_goal_steps
 from .grok_acp import GrokEngineError, find_grok_binary
 from .grok_home import (
     grok_configured_model,
@@ -442,6 +444,7 @@ from .protocol import (
     GithubConnectorState,
     GithubDisconnect,
     GithubStatus,
+    GoalCheck,
     GoogleConnect,
     GoogleConnectorState,
     GoogleDisconnect,
@@ -509,6 +512,7 @@ from .protocol import (
     PresetRoles,
     PreviewMcpImport,
     PreviewRestoreFiles,
+    ProviderRetry,
     ReadAloudAudio,
     ReadAloudInfo,
     ReadAloudRequest,
@@ -602,6 +606,7 @@ from .protocol import (
     SupportBundlePlan,
     SupportBundleSaved,
     SwitchPreset,
+    TaskList,
     TestedWindow,
     TestEmail,
     TestModel,
@@ -779,6 +784,7 @@ from .turn_attachments import turn_attachments
 from .turn_seal import (
     INTERRUPTED_BY_RESTART,
     REVIEW_CUT_BY_RESTART,
+    cut_calls,
     open_review,
     open_turn,
     repair_cut_conversation,
@@ -822,6 +828,8 @@ _INDEXED_KINDS = frozenset(
 
 # A chat in one of these cannot go on without the person (TD-5523).
 _WAITS_FOR_PERSON = frozenset({"awaiting_approval", "paused"})
+# Tools whose call lasts as long as the helpers it runs.
+_RUNS_HELPERS = frozenset({"delegate", "workflow"})
 # How long a pushed session list waits for more changes to join it.
 _LIST_PUSH_SECONDS = 0.05
 
@@ -1729,7 +1737,9 @@ class Daemon:
         # PERF-02: (state, event_count) a revive would give each waiting chat,
         # from its log tail, for the list until it is first used; and whether
         # a turn of it was cut off (TD-5523).
-        self._waiting_rows: dict[str, tuple[str, int, bool]] = {}
+        self._waiting_rows: dict[str, tuple[str, int, bool, bool]] = {}
+        # Chats whose row says that they wait for their model server.
+        self._server_waits: set[str] = set()
         # TD-5523: the session list on its way to every window, and whether a
         # row changed since it was built.
         self._list_push: asyncio.Task[None] | None = None
@@ -4352,7 +4362,11 @@ class Daemon:
         for sess in await self.session_registry.list_sessions():
             if not sess.turn_in_flight:
                 continue
-            groups.get(sess.state, groups["running"]).append(sess.id)
+            # A turn that waits for its model server may wait for hours, and a
+            # restart goes on with it: an update does not wait for it, and it
+            # is listed with the paused ones.
+            state = "paused" if sess.server_wait.waiting else sess.state
+            groups.get(state, groups["running"]).append(sess.id)
         return groups["running"], groups["paused"], groups["awaiting_approval"]
 
     async def _wait_for_open_turns(
@@ -4366,7 +4380,10 @@ class Daemon:
         deadline = time.monotonic() + seconds
         while stop is None or not stop():
             sessions = await self.session_registry.list_sessions()
-            if not any(s.turn_in_flight and s.state == "running" for s in sessions):
+            if not any(
+                s.turn_in_flight and s.state == "running" and not s.server_wait.waiting
+                for s in sessions
+            ):
                 return
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -4506,7 +4523,11 @@ class Daemon:
             try:
                 tail = await asyncio.to_thread(self._session_persist.tail, sid)
                 if sid in self._restore_pending:
-                    self._waiting_rows[sid] = await self._waiting_row(record, tail)
+                    row = await self._waiting_row(record, tail)
+                    self._waiting_rows[sid] = row
+                    if row[3]:
+                        # Nobody has to open it for its turn to go on.
+                        await self._restore_one(record)
                 if await self._index_behind(sid, tail):
                     loaded = await asyncio.to_thread(self._session_persist.load, sid)
                     # Re-checked after the read: a chat used meanwhile is
@@ -4524,7 +4545,7 @@ class Daemon:
 
     async def _waiting_row(
         self, record: SessionRecord, tail: LogTail | None
-    ) -> tuple[str, int, bool]:
+    ) -> tuple[str, int, bool, bool]:
         """The state and event count a revive would give a chat, from its tail.
 
         Revive starts the loop of a chat with a saved conversation, so it
@@ -4533,7 +4554,8 @@ class Daemon:
         the chat is first used. Until then the third value says a turn was cut
         off (TD-5523). A chat without a conversation is never sealed, so its
         cut counts only while its stored state is still from before the
-        restart: once it was opened, it was seen.
+        restart: once it was opened, it was seen. A turn that waited for its
+        model server is not cut off: the fourth value says that it goes on.
         """
         has_conversation = await asyncio.to_thread(
             self._session_persist.has_conversation, record.session_id
@@ -4547,7 +4569,8 @@ class Daemon:
         cut_off = (has_conversation or record.state not in TERMINAL_STATES) and (
             await asyncio.to_thread(self._session_persist.turn_open, record.session_id, tail)
         )
-        return state, tail.last_seq if tail is not None else 0, cut_off
+        goes_on = cut_off and has_conversation and self._keeps_waiting(record)
+        return state, tail.last_seq if tail is not None else 0, cut_off and not goes_on, goes_on
 
     async def _index_behind(self, session_id: str, tail: LogTail | None) -> bool:
         """Whether the chat's log holds text the search index has not seen.
@@ -4695,20 +4718,24 @@ class Daemon:
                     await self._push_job_list()
             except Exception:
                 log.exception("scheduler park revive failed")
-            while not self._shutdown_event.is_set():
-                try:
-                    await self.run_due_jobs()
-                except Exception:
-                    log.exception("scheduler tick failed")
-                try:
-                    await asyncio.wait_for(
-                        self._shutdown_event.wait(),
-                        timeout=self._scheduler_tick,
-                    )
-                except TimeoutError:
-                    continue
+            async with asyncio.TaskGroup() as ticks:
+                while not self._shutdown_event.is_set():
+                    # A job that waits for its model server holds up no tick.
+                    if self._in_flight.line.empty:
+                        ticks.create_task(self._scheduler_tick_once())
+                    with contextlib.suppress(TimeoutError):
+                        await asyncio.wait_for(
+                            self._shutdown_event.wait(),
+                            timeout=self._scheduler_tick,
+                        )
         finally:
             reset_email_sender(token)
+
+    async def _scheduler_tick_once(self) -> None:
+        try:
+            await self.run_due_jobs()
+        except Exception:
+            log.exception("scheduler tick failed")
 
     async def _channel_notify(self, channel: DeliverTo, summary: str) -> None:
         """Default scheduler delivery: Slack/ntfy ``send``, never a skip log."""
@@ -4745,7 +4772,7 @@ class Daemon:
         when = now if now is not None else datetime.now(UTC)
         token = bind_email_sender(self._send_job_email)
         try:
-            ran = await run_due_jobs(
+            return await run_due_jobs(
                 self.data_dir,
                 when,
                 run_turn=self._scheduled_run_turn,
@@ -4755,13 +4782,6 @@ class Daemon:
             )
         finally:
             reset_email_sender(token)
-        if ran:
-            # Both halves of the row moved: next_run advanced and the run
-            # receipt landed. Nothing asked for this, so push it — otherwise
-            # an open Scheduled pane shows a fire time that has passed and
-            # no sign the job ran (TD-3807).
-            await self._push_job_list()
-        return ran
 
     def _arm_park_watch(self, job_id: str, session_id: str, started_at: str) -> None:
         """Follow a parked approval until the turn ends. Disk already has it."""
@@ -4952,6 +4972,11 @@ class Daemon:
     async def _on_session_event(self, event: DaemonEvent, event_log: SessionEventLog) -> None:
         """Write the event to disk and refresh the registry row."""
         session_id = getattr(event, "session_id", None)
+        live = self.session_registry.get(session_id) if isinstance(session_id, str) else None
+        if live is not None and isinstance(event, ProviderRetry):
+            # Before the write below: a stop that comes during it would leave
+            # a row that knows of no wait, and the turn would end as cut off.
+            await self._keep_server_wait(live, event)
         if isinstance(session_id, str) and session_id:
             # Its own task, waited on through a shield: a loop cancelled while
             # this write is in its thread (the stop cancels every chat's loop)
@@ -5001,6 +5026,21 @@ class Daemon:
             await self._session_store.set_effort(
                 event.session_id, effort_record(event.effort, event.ultracode)
             )
+        if live is not None and not isinstance(event, ProviderRetry):
+            await self._keep_server_wait(live, event)
+        if live is not None and isinstance(event, GoalCheck | TaskList | TurnComplete):
+            await self._keep_goal_steps(live, event)
+        if (
+            live is not None
+            and isinstance(event, ProviderRetry)
+            and event.waiting is not None
+            and live.pending_preset is not None
+            and live.server_wait.waiting
+        ):
+            # Chosen while the call ran. Nothing runs now, so it need not
+            # wait for the turn's end, and the turn goes on with it at once.
+            await self._apply_pending_preset(live.id)
+            live.try_server_now()
         announce = self._cu_permissions_session(event)
         if announce is not None:
             first_run = not load_shown(self.data_dir, driver_cu_platform(self.desktop_driver))
@@ -5037,6 +5077,35 @@ class Daemon:
         # subscription, and replay reads from persist storage instead.
         if isinstance(event, CuSession) and not event.active:
             await self._maybe_broadcast_cu_focus(event.session_id)
+
+    async def _keep_server_wait(self, sess: Session, event: DaemonEvent) -> None:
+        """Keep the chat's row right about a turn that waits for its model server.
+
+        A restart goes on with the turn from the row. The stop cancels every
+        chat first, which says nothing about the wait, so the row stays as it
+        is then. A scheduled job runs again by itself, and an autonomous run
+        is not taken up after a restart, so neither is kept.
+        """
+        wait = None if isinstance(event, TurnComplete) else sess.server_down
+        if (wait is not None) != (sess.id in self._server_waits):
+            self._server_waits.symmetric_difference_update({sess.id})
+            self._announce_list()
+        over = isinstance(event, TurnComplete) or (
+            isinstance(event, SessionStateEvent) and event.reason != SHUTDOWN_REASON
+        )
+        if sess.state != "running" and not over:
+            return
+        taken_up = wait is not None and not (sess.scheduled_run or sess.autonomy)
+        kept = wait.kept() if wait is not None and taken_up else None
+        await self._session_store.set_server_wait(sess.id, kept)
+
+    async def _keep_goal_steps(self, sess: Session, event: DaemonEvent) -> None:
+        """Keep on the chat's row which finished steps fell short, for the next message."""
+        steps = sess.goal_steps
+        if steps is None and not isinstance(event, TaskList):
+            return  # the seal of a turn that an earlier run of the app left open
+        kept = steps.kept() if steps is not None else None
+        await self._session_store.set_goal_steps(sess.id, kept)
 
     async def _keep_task_list_on_disk(self, session_id: str, event_log: SessionEventLog) -> None:
         """Log the task list and pinned plan again when rotation drops them (TD-5122, TD-5123).
@@ -5444,6 +5513,7 @@ class Daemon:
                 provider=provider,
                 id=msg.message_id or str(uuid.uuid4()),
                 run_permissions=msg.run_permissions,
+                wait_for_server=msg.wait_for_server,
                 typed=msg.content if decoded else None,
                 attachments=turn_attachments(decoded),
                 sent=sent,
@@ -7069,8 +7139,10 @@ class Daemon:
         if loaded.events:
             sess.event_log.replace(loaded.events)
         cut = open_turn(loaded.events)
+        goes_on = False
         if loaded.conversation is not None:
             conversation = loaded.conversation
+            goes_on = cut and await self._goes_on_waiting(sess, record, conversation)
             sess.conversation[:] = repair_cut_conversation(conversation) if cut else conversation
         # TD-5123: plan mode is read-only, so a restart keeps it. Set before
         # the loop starts, so no turn and no tier_state sees it off.
@@ -7097,7 +7169,7 @@ class Daemon:
             self._session_persist.load_loaded_tools, session_id
         )
         await self._attach_session_runtime(sess)
-        if cut:
+        if cut and not goes_on:
             await self._seal_cut_turn(sess)
         # TD-5155: messages accepted before the stop come back held.
         rows = await asyncio.to_thread(self._session_persist.load_queue, session_id)
@@ -7111,6 +7183,10 @@ class Daemon:
         sess.accepted.restore(e.turn_id for e in loaded.events if isinstance(e, UserTurn))
         # TD-5122: the task list is the newest one the log kept.
         restore_task_list(sess, loaded.events)
+        # What its finished steps fell short in is in the chat's row.
+        restore_goal_steps(
+            sess, record.goal_steps if record is not None else None, cut=cut and not goes_on
+        )
         # TD-5124: so is the goal.
         restore_goal(sess, loaded.events)
         # TD-5123: so is the pinned plan.
@@ -7125,6 +7201,8 @@ class Daemon:
         await restore_workers(sess, loaded.events)
         await self._seal_cut_review(sess, loaded.events)
         await self._emit_working_context(sess, config_source(sess), unless_logged=True)
+        if goes_on:
+            sess.run_last_turn(resumed=True)
         log.info(
             "revived session",
             extra={
@@ -7132,9 +7210,50 @@ class Daemon:
                     "session_id": session_id,
                     "events": sess.event_log.last_seq,
                     "messages": len(sess.conversation),
+                    "goes_on_waiting": goes_on,
                 }
             },
         )
+
+    def _keeps_waiting(self, record: SessionRecord) -> bool:
+        """Whether *record*'s turn waited for its model server and may go on.
+
+        Not once ``provider_retry`` was turned off, and not in a newer
+        version's folder, where this build starts nothing.
+        """
+        return (
+            record.server_wait is not None
+            and server_wait.allowed(self.config.provider_retry)
+            and read_only() is None
+        )
+
+    async def _goes_on_waiting(
+        self, sess: Session, record: SessionRecord | None, conversation: Sequence[ChatMessage]
+    ) -> bool:
+        """Take over the wait a restart cut off (server_wait.py). False seals the turn.
+
+        The turn stood between two model calls, so nothing of it is lost. If it
+        waited for a helper, the agent reads in the call's result that the
+        helper is gone. A command that ran beside such a helper is a real cut,
+        as is a folder that is gone.
+        """
+        if record is None or record.server_wait is None or not self._keeps_waiting(record):
+            return False
+        cut = cut_calls(conversation)
+        names = {call.function.name if call.function else "" for call in cut}
+        if names - _RUNS_HELPERS:
+            return False
+        if await _missing_folder_refusal(sess, "retry_turn") is not None:
+            return False
+        try:
+            sess.server_wait.restore(record.server_wait)
+        except (KeyError, TypeError, ValueError):
+            log.warning(
+                "stored server wait is unreadable",
+                extra={"extra_fields": {"session_id": sess.id}},
+            )
+            return False
+        return True
 
     async def _seal_cut_turn(self, sess: Session) -> None:
         """End a turn the last daemon died in the middle of (TD-5018).
@@ -7981,7 +8100,7 @@ class Daemon:
             found.preset = name
             await self._session_store.set_preset(found.id, name)
             return
-        if found.turn_in_flight:
+        if found.turn_in_flight and not found.server_wait.waiting:
             # Back to its own model cancels a switch that was waiting.
             found.pending_preset = None if name == found.preset else name
             await found.event_log.add(
@@ -7995,6 +8114,8 @@ class Daemon:
         found.pending_preset = None
         if name != found.preset:
             await self._apply_session_preset(found, name)
+            # A turn that waits for its server goes on with the new model.
+            found.try_server_now()
 
     async def _apply_pending_preset(self, session_id: str) -> None:
         """A turn completed: bind the switch that was waiting for it (TD-5235).
@@ -8817,11 +8938,8 @@ class Daemon:
                 self._waiting_rows[sid] = await self._waiting_row(record, tail)
         for record in self._session_store.records():
             sess = self.session_registry.get(record.session_id)
-            waiting = (
-                self._waiting_rows.get(record.session_id)
-                if sess is None and record.session_id in self._restore_pending
-                else None
-            )
+            found = self._waiting_rows.get(record.session_id)
+            waiting = found if sess is None and record.session_id in self._restore_pending else None
             if sess is not None and record.state in _WAITS_FOR_PERSON:
                 attention: str | None = "waiting"
             elif waiting is not None and waiting[2]:
@@ -8841,6 +8959,12 @@ class Daemon:
                     title=record.title,
                     preset=record.preset,
                     busy=sess.turn_in_flight if sess is not None else False,
+                    # A chat being revived has no loop yet that could say it.
+                    waiting_for_server=(
+                        found is not None and found[3]
+                        if self._restore_waiting(record.session_id)
+                        else sess is not None and sess.server_down is not None
+                    ),
                     worktree=worktree_info(
                         sess.worktree
                         if sess is not None

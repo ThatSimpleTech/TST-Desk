@@ -6,6 +6,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { flushSync, mount, unmount } from "svelte";
 import type { DaemonEventUnion, TurnNeed, TurnOutcome } from "./protocol";
+import fixtures from "./protocol-fixtures.json";
 import MessageBubble from "./components/chat/MessageBubble.svelte";
 import { createChatState, createChatStore, type ChatDeps } from "./chat-store";
 import { createAnnouncer, endedLine } from "./reply-announce";
@@ -47,6 +48,11 @@ function chat() {
   store.applyEvent(ev({ type: "assistant_delta", delta: "All done." }));
   return { state, apply: (e: DaemonEventUnion) => store.applyEvent(e) };
 }
+
+const OLDER: TurnNeed[] = [
+  { kind: "open", text: "Write the footer", reason: null },
+  { kind: "blocked", text: "Deploy the page", reason: "No login for the host" },
+];
 
 function show(event: DaemonEventUnion): HTMLElement | null {
   const { state, apply } = chat();
@@ -106,11 +112,14 @@ describe("a job's ending in the chat", () => {
   });
 
   it("names what an earlier job left, apart from its own ending", () => {
-    const before: TurnNeed[] = [{ kind: "unsettled", text: "npm test", reason: "exited with code 1" }];
+    const before = fixtures.turn_complete_from_before.before as TurnNeed[];
     const row = show(ended("checked", [], { before }));
     expect(row?.querySelector(".title")?.textContent).toBe("Done and checked");
     const items = [...(row?.querySelectorAll("li") ?? [])].map((li) => li.textContent?.replace(/\s+/g, " ").trim());
-    expect(items).toEqual(["From before, has not passed: npm test exited with code 1"]);
+    expect(items).toEqual([
+      "From before, has not passed: npm test exited with code 1",
+      "Still open from before: Deploy the page (No login for the host)",
+    ]);
   });
 
   it("says what never ran, with no outcome of its own", () => {
@@ -124,6 +133,57 @@ describe("a job's ending in the chat", () => {
     apply(ended("unchecked", [], { not_run: "Not run: npm run deploy" }));
     const parts = state.messages[state.messages.length - 1].parts;
     expect(parts?.map((part) => part.kind)).toEqual(["text", "ending", "not_run"]);
+  });
+
+  it.each([
+    ["under a job that is done", "checked", "Done and checked"],
+    ["under a turn that was no job", null, undefined],
+  ] as const)("a dropped step is named %s", (_name, outcome, title) => {
+    const row = show(ended(outcome, [{ kind: "dropped", text: "Rename it", reason: "Nothing uses it" }]));
+    expect(row?.querySelector(".title")?.textContent).toBe(title);
+    expect(row?.querySelector("li")?.textContent?.replace(/\s+/g, " ").trim()).toBe(
+      "Dropped: Rename it Nothing uses it",
+    );
+    expect(row?.getAttribute("aria-label")).toBe(title === undefined ? "Steps on the list" : "How the job ended");
+  });
+
+  it("names what stays open and what the last reply left unclear, each in its own words", () => {
+    const row = show(ended("unchecked", fixtures.turn_complete_left_open.needs as TurnNeed[]));
+    expect(row?.querySelector(".title")?.textContent).toBe("Done, not checked");
+    const lines = [...(row?.querySelectorAll("li") ?? [])].map((li) => li.textContent?.replace(/\s+/g, " ").trim());
+    expect(lines).toEqual([
+      "Not clear: The agent did not say whether the goal is met",
+      "Left open: The approved plan 1. Write page.html.",
+    ]);
+  });
+
+  it("names a step that stayed done though it fell short, with its reason", () => {
+    const short: TurnNeed = { kind: "short", text: "Write the footer", reason: "Fell short: no phone number" };
+    const row = show(ended("unchecked", [short]));
+    expect(row?.querySelector(".title")?.textContent).toBe("Done, not checked");
+    expect(row?.querySelector("li")?.textContent?.replace(/\s+/g, " ").trim()).toBe(
+      "Left as done: Write the footer Fell short: no phone number",
+    );
+  });
+
+  it.each([
+    ["checked", "Done and checked"],
+    ["needs_you", "Needs you"],
+    [null, undefined],
+  ] as const)("names the steps from before on one line, last, under %s", (outcome, title) => {
+    const dropped: TurnNeed = { kind: "dropped", text: "Rename it", reason: "Nothing uses it" };
+    const row = show(ended(outcome, [dropped], { before: OLDER }));
+    expect(row?.querySelector(".title")?.textContent).toBe(title);
+    const lines = [...(row?.querySelectorAll("li") ?? [])].map((li) => li.textContent?.replace(/\s+/g, " ").trim());
+    expect(lines).toEqual([
+      "Dropped: Rename it Nothing uses it",
+      "Still open from before: Write the footer; Deploy the page (No login for the host)",
+    ]);
+  });
+
+  it("names them alone under a turn that was no job", () => {
+    const row = show(ended(null, [], { before: OLDER.slice(0, 1) }));
+    expect(row?.textContent?.replace(/\s+/g, " ").trim()).toBe("Still open from before: Write the footer");
   });
 
   it.each([

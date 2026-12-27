@@ -748,7 +748,7 @@ async def test_caps_and_classifier_still_apply(tmp_path: Path) -> None:
                 Script(kind="stream", content="could not write"),
             ]
         },
-        default=Script(kind="stream", content="ok"),
+        default=Script(kind="stream", content="could not write"),
     )
     daemon = Daemon(data_dir=data_dir, provider=mock)
     daemon.config = make_config()

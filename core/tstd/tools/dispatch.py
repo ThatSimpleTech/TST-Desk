@@ -1167,12 +1167,15 @@ class ToolDispatcher:
         outcomes are read from its result list; ``task.result()`` would
         re-raise and take the whole batch down with one failing call.
         """
+
+        async def one(tc_id: str, name: str, args: dict[str, Any]) -> ToolResult:
+            async with (
+                session.beside() if isinstance(session, Session) else contextlib.nullcontext()
+            ):
+                return await _reported(self.dispatch(tc_id, name, args, session), on_result)
+
         outcomes: list[ToolResult | BaseException] = await asyncio.gather(
-            *(
-                _reported(self.dispatch(tc_id, name, args, session), on_result)
-                for tc_id, name, args in calls
-            ),
-            return_exceptions=True,
+            *(one(*call) for call in calls), return_exceptions=True
         )
         results: list[ToolResult] = []
         for (tc_id, name, _), outcome in zip(calls, outcomes, strict=True):

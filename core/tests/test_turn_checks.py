@@ -19,7 +19,7 @@ from tests.test_turn_outcome import _call, _exits, _list, _say, _write
 from tstd.config import DEFAULT_REVIEW_ROUNDS, LoopConfig, LoopEnforcement
 from tstd.hooks_config import HooksConfig
 from tstd.mock import MockProvider, Script
-from tstd.protocol import TodoLoop, TurnComplete
+from tstd.protocol import TodoLoop, TurnComplete, TurnNeed
 from tstd.router import TierRouter
 from tstd.session import Session
 
@@ -96,6 +96,13 @@ def _ended(session: Session) -> tuple[list[str], TurnComplete]:
     return kinds, [e for e in events if isinstance(e, TurnComplete)][-1]
 
 
+def _left(ended: TurnComplete) -> list[TurnNeed]:
+    """What the turn's end names, without its last: these agents never say whether the
+    goal is met."""
+    assert ended.needs[-1].kind == "unclear"
+    return ended.needs[:-1]
+
+
 # ── A failed check stands ────────────────────────────────────────────────
 
 
@@ -111,7 +118,7 @@ async def test_another_command_does_not_settle_a_check_that_failed(
     kinds, ended = await _run(tmp_path, [*START, *round_calls * 3])
     assert kinds == ["review_started", "review_failed"]
     assert ended.outcome == "needs_you"
-    assert [(n.kind, n.reason) for n in ended.needs] == [("check", "exited with code 1")]
+    assert [(n.kind, n.reason) for n in _left(ended)] == [("check", "exited with code 1")]
 
 
 async def test_another_check_that_passed_leaves_it_not_checked(tmp_path: Path) -> None:
@@ -121,7 +128,7 @@ async def test_another_check_that_passed_leaves_it_not_checked(tmp_path: Path) -
     kinds, ended = await _run(tmp_path, [*START, *round_calls * 3])
     assert kinds == ["review_started", "review_unchecked"]
     assert ended.outcome == "unchecked"
-    assert [(n.kind, "unit.py" in n.text) for n in ended.needs] == [("unsettled", True)]
+    assert [(n.kind, "unit.py" in n.text) for n in _left(ended)] == [("unsettled", True)]
 
 
 @pytest.mark.parametrize(
@@ -142,7 +149,7 @@ async def test_a_failed_check_needs_its_own_pass_whatever_is_written_after_it(
     kinds, ended = await _run(tmp_path, script)
     assert kinds[-1] == "review_unchecked"
     assert ended.outcome == "unchecked"
-    assert [(n.kind, "unit.py" in n.text) for n in ended.needs] == [("unsettled", True)]
+    assert [(n.kind, "unit.py" in n.text) for n in _left(ended)] == [("unsettled", True)]
 
 
 @pytest.mark.parametrize(
@@ -170,12 +177,12 @@ async def test_the_latest_run_of_a_command_that_does_not_pass_decides(
     needs_you = last and again == "check"
     assert kinds == ["review_started", "review_failed" if needs_you else "review_unchecked"]
     assert ended.outcome == ("needs_you" if needs_you else "unchecked")
-    assert [(n.kind, n.text) for n in ended.needs] == [(again if last else "unsettled", command)]
+    assert [(n.kind, n.text) for n in _left(ended)] == [(again if last else "unsettled", command)]
 
 
 async def test_a_server_the_tool_stopped_takes_nothing_back(tmp_path: Path) -> None:
     server = _call("shell", command=f"{PYTHON} -m http.server 0", timeout_secs=1)
-    kinds, ended = await _run(tmp_path, [*START, _exits(0), server, *[_say()] * 3])
+    kinds, ended = await _run(tmp_path, [*START, _exits(0), server, *[_say("Goal: met")] * 3])
     assert kinds == ["review_started", "review_clean"]
     assert (ended.outcome, ended.needs) == ("checked", [])
 
@@ -186,7 +193,7 @@ async def test_failing_again_after_an_edit_needs_you(tmp_path: Path) -> None:
     kinds, ended = await _run(tmp_path, script)
     assert kinds[-1] == "review_failed"
     assert ended.outcome == "needs_you"
-    assert [(n.kind, n.reason) for n in ended.needs] == [("check", "exited with code 1")]
+    assert [(n.kind, n.reason) for n in _left(ended)] == [("check", "exited with code 1")]
 
 
 async def test_a_note_read_again_is_no_pass_after_a_failure(tmp_path: Path) -> None:
@@ -203,13 +210,13 @@ async def test_every_check_that_still_fails_is_listed(tmp_path: Path) -> None:
     round_calls = [_shell(unit), _shell(lint), _say("Both fail.")]
     _, ended = await _run(tmp_path, [*START, *round_calls * 3])
     assert ended.outcome == "needs_you"
-    assert [n.reason for n in ended.needs] == ["exited with code 1", "exited with code 2"]
+    assert [n.reason for n in _left(ended)] == ["exited with code 1", "exited with code 2"]
 
 
 async def test_the_same_check_passing_settles_it(tmp_path: Path) -> None:
     unit = _suite(tmp_path, "unit", 1, 0)
     kinds, ended = await _run(
-        tmp_path, [*START, _shell(unit), _shell(f"cd . && {unit} 2>&1"), *[_say()] * 3]
+        tmp_path, [*START, _shell(unit), _shell(f"cd . && {unit} 2>&1"), *[_say("Goal: met")] * 3]
     )
     assert kinds == ["review_started", "review_clean"]
     assert (ended.outcome, ended.needs) == ("checked", [])
@@ -220,7 +227,7 @@ async def test_the_same_check_passing_settles_it(tmp_path: Path) -> None:
 
 async def test_a_check_piped_into_another_command_is_not_checked(tmp_path: Path) -> None:
     unit = _suite(tmp_path, "unit", 1)
-    piped = [_shell(f"{unit} 2>&1 | tail -5"), _say("All good.")]
+    piped = [_shell(f"{unit} 2>&1 | tail -5"), _say("All good.\n\nGoal: met")]
     kinds, ended = await _run(tmp_path, [*START, *piped * 3])
     assert kinds == ["review_started", "review_unchecked"]
     assert (ended.outcome, ended.needs) == ("unchecked", [])
@@ -228,7 +235,7 @@ async def test_a_check_piped_into_another_command_is_not_checked(tmp_path: Path)
 
 async def test_a_look_through_a_pipe_leaves_the_pass_before_it(tmp_path: Path) -> None:
     look = f"{PYTHON} -c 'print(1)' | head -3"
-    kinds, ended = await _run(tmp_path, [*START, _exits(0), _shell(look), *[_say()] * 3])
+    kinds, ended = await _run(tmp_path, [*START, _exits(0), _shell(look), *[_say("Goal: met")] * 3])
     assert kinds == ["review_started", "review_clean"]
     assert (ended.outcome, ended.needs) == ("checked", [])
 
@@ -246,7 +253,7 @@ async def test_a_check_that_passed_and_ran_again_through_a_pipe(
     unit = _suite(tmp_path, "test_page", 0)
     (tmp_path / "bad.py").write_text("raise SystemExit('2 failed')", encoding="utf-8")
     start = [START[0], _write(), _shell(unit), *START[3:]]
-    piped = [_shell(change), _shell(f"{unit} 2>&1 | tail -5"), _say("All good.")]
+    piped = [_shell(change), _shell(f"{unit} 2>&1 | tail -5"), _say("All good.\n\nGoal: met")]
     begin = [_write(), _shell(unit)] if mode == "off" else start
     kinds, ended = await _run(tmp_path, [*begin, *piped * 3], mode=mode)
     assert ended.outcome == outcome
@@ -270,9 +277,9 @@ async def test_a_failed_check_run_again_through_a_pipe(tmp_path: Path, edited: b
 async def test_a_round_that_ran_no_check_is_never_followed_by_done_and_checked(
     tmp_path: Path,
 ) -> None:
-    kinds, ended = await _run(tmp_path, [*START, *[_say("Looks good.")] * 3])
+    kinds, ended = await _run(tmp_path, [*START, *[_say("Looks good.\n\nGoal: met")] * 3])
     assert kinds == ["review_started", "review_unchecked"]
-    assert ended.outcome == "unchecked"
+    assert (ended.outcome, ended.needs) == ("unchecked", [])
 
 
 @pytest.mark.parametrize("mode", ["off", "remind", "enforce", "end_check"])
@@ -282,7 +289,7 @@ async def test_making_a_folder_checks_nothing(tmp_path: Path, mode: LoopEnforcem
         _write(),
         _shell("mkdir -p dist"),
         _list(("Header", "done", None)),
-        *[_say("Yes, the folder is there.")] * 6,
+        *[_say("Yes, the folder is there.\n\nGoal: met")] * 6,
     ]
     _, ended = await _run(tmp_path, script, mode=mode)
     assert (ended.outcome, ended.needs) == ("unchecked", [])
@@ -303,7 +310,7 @@ async def test_a_goal_judged_met_does_not_hide_a_check_that_failed(tmp_path: Pat
     kinds, ended = await _run(tmp_path, [*START, *round_calls * 3], goal="The page works")
     assert kinds == ["review_started", "review_failed"]
     assert ended.outcome == "needs_you"
-    assert [(n.kind, n.reason) for n in ended.needs] == [("check", "exited with code 1")]
+    assert [(n.kind, n.reason) for n in _left(ended)] == [("check", "exited with code 1")]
 
 
 async def test_a_goal_judged_met_still_checks_the_job(tmp_path: Path) -> None:

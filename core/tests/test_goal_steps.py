@@ -79,6 +79,11 @@ def _say(text: str) -> Script:
     return Script(kind="text", content=text)
 
 
+def _met(text: str, times: int) -> list[Script]:
+    """Replies that say the goal is met, none of them a repeat of the one before."""
+    return [_say(f"{text} Look {n}.\n\nGoal: met") for n in range(1, times + 1)]
+
+
 def _write(content: str, text: str = "", path: str = "notes.txt") -> Script:
     return _call("fs_write", text, path=path, content=content)
 
@@ -344,7 +349,8 @@ async def test_reads_are_not_asked(tmp_path: Path) -> None:
             _list(("Read a.txt", "in_progress")),
             _call("fs_read", path="a.txt"),
             _call("shell", command="ls"),
-            *FINISH,
+            _list(("Read a.txt", "done"), ("Write the notes", "done")),
+            *FINISH[1:],
         ],
         message="What is in a.txt?",
     )
@@ -416,7 +422,7 @@ async def test_reads_before_an_answer_run_and_are_not_counted(tmp_path: Path) ->
     # The open question rides at the end of each request until it is answered.
     tails = [content_as_text(call.messages[-1].content) for call in mock.calls]
     # More read-only replies than the asks allow: none of them counted.
-    assert sum("did your last change bring the project closer" in tail for tail in tails) == 4
+    assert sum("Did your last change bring the project closer" in tail for tail in tails) == 4
 
 
 async def test_not_closer_undoes_the_step_and_notes_what_failed(tmp_path: Path) -> None:
@@ -470,14 +476,25 @@ async def test_not_closer_keep_leaves_the_step(tmp_path: Path) -> None:
     assert (repo / "notes.txt").read_text() == "step one\n"
 
 
-async def test_not_sure_runs_the_check_before_more_edits(tmp_path: Path) -> None:
+#: What the agent does between its edit and the next: nothing, or a look at another file.
+BETWEEN = pytest.mark.parametrize(
+    "between", [[], [_call("fs_read", path="guide.md")]], ids=["nothing", "another file"]
+)
+
+
+@BETWEEN
+async def test_not_sure_runs_the_check_before_more_edits(
+    tmp_path: Path, between: list[Script]
+) -> None:
     repo = make_repo(tmp_path)
+    (repo / "guide.md").write_text("guide\n")
     session, _ = await _run(
         repo,
         [
             _list(("Write the notes", "in_progress")),
             _write("hello\n", path="notes.py"),
             _write("hello again\n", "Not sure: I have not read it back yet.", path="notes.py"),
+            *between,
             _write("hello again\n", path="notes.py"),  # not run either
             _call("shell", command=RUN_IT),
             _write("hello, world\n", "Closer: the script prints hello.", path="notes.py"),
@@ -721,9 +738,10 @@ def test_reading_the_answer(text: str, scope: str, expected: tuple[str, str, boo
 def test_the_question_names_the_goal_and_asks_for_evidence() -> None:
     question = step_question(WorkGoal(**GOAL))
     assert "Goal: A notes file that says hello" in question
-    assert "closer, not closer, or not sure" in question
-    assert "If you have not checked yet, the answer is not sure" in question
-    assert "not closer, keep: <why>" in question
+    assert "If you have not checked yet, it is not sure" in question
+    assert question.endswith(
+        "\nCloser, <why>\nNot closer, <why>\nNot closer, keep: <why>\nNot sure, <why>"
+    )
 
 
 # ── loop.enforcement ─────────────────────────────────────────────────────
@@ -796,24 +814,28 @@ async def test_per_item_asks_once_and_takes_yes_after_a_check(tmp_path: Path) ->
     assert not any("Does the work you just did" in note for note in _notes(session))
     questions = _item_questions(session)
     assert len(questions) == 1
-    assert "then the check you ran and what it showed" in questions[0]
-    assert "where nothing can be run, a look at what you changed" in questions[0]
+    assert "\nYes, <the check that passed>\nNo, <what falls short>\n" in questions[0]
+    assert "or a look at what you edited: read, search or list it" in questions[0]
     assert [(c.scope, c.answer) for c in _checks(session)] == [("item", "closer")]
     assert session.task_list[0].status == "done"
     assert all(r.error_code != GATE_CODE for r in _results(session))
 
 
+@BETWEEN
 async def test_per_item_yes_with_no_check_after_the_edit_keeps_the_item_open(
-    tmp_path: Path,
+    tmp_path: Path, between: list[Script]
 ) -> None:
     repo = make_repo(tmp_path)
+    (repo / "guide.md").write_text("guide\n")
     session, _ = await _run(
         repo,
         [
             _list(("Write the notes", "in_progress")),
             _write("hello\n", path="notes.py"),
+            *between,
             _list(("Write the notes", "done")),
             _say("Yes: I wrote it."),
+            *between,
             _write("HELLO\n", path="notes.py"),  # nothing has looked at it: not run
             _call("shell", command=_python("print(open('notes.py').read())")),
             _list(("Write the notes", "done")),
@@ -896,7 +918,7 @@ async def test_a_look_after_the_edit_checks_a_step(tmp_path: Path, look: str) ->
         _look(look),
         _list(("Write the notes", "done")),
         _say("Yes: it shows what I wrote."),
-        *[_say("It is done.")] * 3,
+        *_met("It is done.", 3),
     ]
     session, _ = await _run(make_repo(tmp_path), script, goal_check="per_item")
     await wait_for_turn(session, 1, 6.0)
@@ -927,7 +949,7 @@ async def test_a_step_done_by_a_command_and_checked_by_a_look(
         *[_call("shell", command=command) for command in (change, check) if command],
         _list(("Write the notes", "done")),
         _say("Yes: it is there."),
-        *[_say("It is done.")] * 3,
+        *_met("It is done.", 3),
     ]
     session, _ = await _run(repo, script, goal_check="per_item")
     await wait_for_turn(session, 1, 6.0)
@@ -946,7 +968,7 @@ async def test_a_look_ends_the_wait_a_not_sure_began(tmp_path: Path, look: str) 
         _call("shell", command="cat index.html"),
         _list(("Write the notes", "done")),
         _say("Yes: it says hello."),
-        *[_say("It is done.")] * 3,
+        *_met("It is done.", 3),
     ]
     session, _ = await _run(repo, script, goal_check="per_item")
     await wait_for_turn(session, 1, 6.0)
@@ -997,7 +1019,7 @@ async def test_a_file_that_is_not_there_has_been_looked_for(tmp_path: Path) -> N
         _call("fs_read", path="index.html"),
         _list(("Write the notes", "done")),
         _say("Yes: it says hello."),
-        *[_say("It is done.")] * 3,
+        *_met("It is done.", 3),
     ]
     session, _ = await _run(repo, script, goal_check="per_item")
     await wait_for_turn(session, 1, 6.0)
@@ -1241,7 +1263,7 @@ async def test_a_step_that_git_did_ends_with_its_own_check(tmp_path: Path, first
             _call("fs_read", path="notes.txt"),
             _list((merge, "done"), (write, "done")),
             _say("Yes: it says hello."),
-            *[_say("It is done.")] * 4,
+            *_met("It is done.", 4),
         ],
         goal_check="per_item",
     )
@@ -1290,7 +1312,7 @@ async def _told_to_run(root: Path, check: str, *then: Script, goal: str = "x") -
             _reply(_changed("notes.txt")),
             _reply(_shell(RUN_IT)),
             _reply(_with_checks((page, "done", check), (more, "done", ""), goal=goal)),
-            *[_say("Yes: the script printed hello.")] * 6,
+            *_met("Yes: the script printed hello.", 6),
         ],
         goal_check="per_item",
     )
@@ -1359,6 +1381,51 @@ async def test_another_look_elsewhere_does_not_end_the_wait(tmp_path: Path, comm
     assert _held(session) == [NO_CHECK_YET.format(check=f" ({check})")]
 
 
+IN_WORDS = "the commit is in git log"
+LOG, NOTES = _shell("git log --oneline -1"), _changed("notes.txt")
+
+
+@pytest.mark.parametrize(
+    "look", [LOG, _shell("cat docs/faq.txt"), ("fs_read", json.dumps({"path": "docs/faq.txt"}))]
+)
+async def test_a_check_in_words_is_taken_as_run_when_it_looked_again(
+    tmp_path: Path, look: tuple[str, str]
+) -> None:
+    """Nothing says which command was meant: such an edit came back for as long as it was
+    tried."""
+    session = await _told_to_run(tmp_path, IN_WORDS, _reply(look), _reply(NOTES), _reply(look))
+    assert _held(session) == [NO_CHECK_YET.format(check=f" ({IN_WORDS})")]
+
+
+@pytest.mark.parametrize(
+    "then",
+    [
+        [],
+        # In the same reply it had not read yet that the edit came back.
+        [LOG],
+        # Neither the list nor a change is a look.
+        [_with_checks(("Write the page", "in_progress", IN_WORDS))],
+        [_shell("echo more >> page.py")],
+    ],
+    ids=["nothing", "same reply", "the list", "a change"],
+)
+async def test_an_edit_that_came_back_waits_until_it_looked(
+    tmp_path: Path, then: list[tuple[str, str]]
+) -> None:
+    first = [_reply(NOTES, *then)] if then == [LOG] else [_reply(NOTES), *map(_reply, then)]
+    session = await _told_to_run(tmp_path, IN_WORDS, *first, _reply(NOTES), _reply(LOG))
+    assert len(_held(session)) == 2
+
+
+async def test_a_look_after_an_edit_that_came_back_checks_no_step(tmp_path: Path) -> None:
+    """A yes that rests on it alone falls short, as ever."""
+    tick = _with_checks(("Write the page", "done", IN_WORDS), ("Write the notes", "pending", ""))
+    then = [_reply(NOTES), _reply(LOG), _reply(tick), _say("Yes: git log shows it.")]
+    session = await _told_to_run(tmp_path, IN_WORDS, *then)
+    said = [(c.answer, c.kept) for c in _checks(session)]
+    assert said[:2] == [("not_sure", False), ("not_sure", True)]
+
+
 async def test_an_item_with_no_check_waits_for_that_of_the_goal(tmp_path: Path) -> None:
     goal, edit = "git log --oneline -1", _reply(_changed("notes.txt"))
     session = await _told_to_run(tmp_path, "", edit, _reply(_shell(goal)), goal=goal)
@@ -1396,7 +1463,7 @@ async def test_the_check_of_the_item_put_back_ends_the_wait_too(tmp_path: Path) 
             _reply(_changed("notes.txt")),
             _reply(_shell(RUN_IT)),
             _reply(_with_checks((first[0], "done", RUN_IT), (page, "done", check))),
-            *[_say("Yes: the script printed hello.")] * 6,
+            *_met("Yes: the script printed hello.", 6),
         ],
         goal_check="per_item",
     )
@@ -1420,7 +1487,7 @@ async def test_not_sure_of_a_change_waits_for_the_check_it_named(tmp_path: Path)
             _reply(_shell(RUN_IT)),
             _say("Yes: the script printed hello."),
             _reply(_with_checks(("Write the page", "done", check))),
-            *[_say("Yes: the script printed hello.")] * 6,
+            *_met("Yes: the script printed hello.", 6),
         ],
     )
     await wait_for_turn(session, 1, 9.0)
@@ -1434,10 +1501,13 @@ async def _seen(root: Path, change: str, look: str) -> TurnGoalSteps:
     session = Session(str(root))
     steps, dispatcher = TurnGoalSteps(session, "turn"), make_shell_dispatcher(root)
     for command in (change, look):
+        call = ("shell", {"command": command})
         steps.before_batch()
-        result = await dispatcher.dispatch("c", "shell", {"command": command}, session)
+        await steps._checks.files.before([call], root)  # the todo loop has them read
+        result = await dispatcher.dispatch("c", *call, session)
         assert "exit code: 0\n" in result.output
-        await steps.after_batch([], [("shell", {"command": command})], [result])
+        await steps._checks.files.after([call])
+        await steps.after_batch([], [call], [result])
     return steps
 
 
@@ -1502,7 +1572,7 @@ async def test_a_link_to_itself_ends_no_chat(tmp_path: Path) -> None:
         _call("shell", command="ls -la"),
         _list(("Link the folder", "done")),
         _say("Yes: it is linked."),
-        *[_say("It is done.")] * 3,
+        *_met("It is done.", 3),
     ]
     session, _ = await _run(repo, script, goal_check="per_item")
     await wait_for_turn(session, 1, 9.0)
@@ -1553,7 +1623,7 @@ async def _number(
     (repo / "page.html").write_text(f"Call {OLD}\n")
     session, _ = await _run(
         repo,
-        [_list((NUMBER, "in_progress")), *script, *[_say("It is done.")] * 5],
+        [_list((NUMBER, "in_progress")), *script, *_met("It is done.", 5)],
         goal_check=goal_check,
     )
     await wait_for_turn(session, 1, 9.0)
@@ -1657,7 +1727,7 @@ async def test_only_the_item_that_was_put_back_before_stays(tmp_path: Path) -> N
         _call("fs_read", path="page.html"),
         _list((first, "done"), (second, "done")),
         _say("Yes: it says hello."),
-        *[_say("It is done.")] * 4,
+        *_met("It is done.", 4),
     ]
     session, _ = await _run(repo, script, goal_check="per_item")
     await wait_for_turn(session, 1, 9.0)
@@ -1675,7 +1745,9 @@ PASSES = "make check"
 FIRST, SECOND, THIRD = "Look round", "Write the page", "Write the hours"
 
 
-async def _left(root: Path, *script: Script) -> tuple[list[tuple[str, str, bool]], Session]:
+async def _left(
+    root: Path, *script: Script, review: LoopReview = "punch_list"
+) -> tuple[list[tuple[str, str, bool]], Session]:
     """The answers of a job whose first step was left done after two times no."""
     repo = make_repo(root)
     (repo / "Makefile").write_text("check:\n\t@grep -q hello page.html\n")
@@ -1693,12 +1765,13 @@ async def _left(root: Path, *script: Script) -> tuple[list[tuple[str, str, bool]
             # The review round runs the check once more.
             _say("It is done."),
             _call("shell", command=PASSES),
-            *[_say("It is done.")] * 4,
+            *_met("It is done.", 4),
         ],
         goal_check="per_item",
+        review=review,
     )
     await wait_for_turn(session, 1, 9.0)
-    asked = [(c.item or "", c.answer, c.kept) for c in _checks(session)]
+    asked = [(c.item or "", c.answer, c.kept) for c in _checks(session) if c.scope == "item"]
     assert asked[:2] == [(FIRST, "not_closer", False), (FIRST, "not_closer", True)]
     return asked[2:], session
 
@@ -1707,46 +1780,79 @@ BOTH = _list((FIRST, "done"), (SECOND, "done"))
 PAGE_WRITTEN = [_write("hello\n", path="page.html"), _call("shell", command=PASSES)]
 
 
+def _compared(session: Session) -> list[str]:
+    """What each comparison with the goal says of steps that are done and fell short."""
+    marked = "Marked done, though your last answer about it was not a yes that a check backs:\n"
+    parts = [note.split(marked)[1] for note in _notes(session) if marked in note]
+    return [part.split("\nTake each")[0] for part in parts]
+
+
+LACKS = f'- "{FIRST}": Fell short: the page is not written yet.'
+
+
 @pytest.mark.parametrize(
-    ("answer", "outcome"), [("Yes: both are done.", "checked"), ("No: no logo.", "unchecked")]
+    ("work", "outcome"),
+    # With no page the review round's check fails.
+    [(PAGE_WRITTEN, "checked"), ([], "needs_you")],
+    ids=["after a change", "nothing changed"],
 )
-async def test_an_item_left_after_a_no_is_asked_about_with_the_next_one(
-    tmp_path: Path, answer: str, outcome: str
+async def test_an_item_left_after_a_no_is_left_to_the_comparison(
+    tmp_path: Path, work: list[Script], outcome: str
 ) -> None:
-    """Its no was the last word on it, so a finished job never ended as checked."""
-    again = [BOTH, _say(answer)] if answer.startswith("No") else []
-    asked, session = await _left(tmp_path, *PAGE_WRITTEN, BOTH, _say(answer), *again)
-    said = "closer" if answer.startswith("Yes") else "not_closer"
-    # A second no with nothing changed leaves both, and nobody asks again.
-    kept = [False, True] if again else [False]
-    assert asked == [(f"{FIRST}; {SECOND}", said, k) for k in kept]
+    """The next one is asked about alone, and the comparison with the goal settles both."""
+    asked, session = await _left(tmp_path, *work, BOTH, _say("Yes: it is done."))
+    assert asked == [(SECOND, "closer", False)]
+    assert _compared(session)[0] == LACKS
     assert _outcome(session) == outcome
 
 
-async def test_an_item_left_after_a_no_is_not_asked_about_before_something_changed(
-    tmp_path: Path,
-) -> None:
-    asked, _ = await _left(tmp_path, BOTH, _say("Yes: there was nothing to write."))
-    assert [item for item, *_ in asked] == [SECOND]
+async def test_with_no_comparison_the_ending_names_the_item_left_after_a_no(tmp_path: Path) -> None:
+    yes = _say("Yes: it is done.")
+    asked, session = await _left(tmp_path, *PAGE_WRITTEN, BOTH, yes, review="basic")
+    assert asked == [(SECOND, "closer", False)]
+    ended = [e for e in session.event_log.all_events if isinstance(e, TurnComplete)][-1]
+    named = [(need.kind, need.text, need.reason) for need in ended.needs]
+    assert (ended.outcome, named) == (
+        "unchecked",
+        [("short", FIRST, "Fell short: the page is not written yet.")],
+    )
 
 
-async def test_an_item_left_after_a_no_is_asked_about_once_for_each_change(
-    tmp_path: Path,
-) -> None:
-    """A yes settles it, so a later step brings it up no more."""
+async def test_what_an_item_lacks_does_not_reopen_the_ones_after_it(tmp_path: Path) -> None:
+    """One answer is for all that a question names: with the first in each of them, its "no"
+    took every finished step back, and the ending named them all."""
     three = [(FIRST, "done"), (SECOND, "done"), (THIRD, "pending")]
     asked, session = await _left(
         tmp_path,
         *PAGE_WRITTEN,
         _list(*three),
-        _say("Yes: both are done."),
+        _say("Yes: the page is there."),
         _write("hello, 9 to 5\n", path="page.html"),
         _call("shell", command=PASSES),
         _list(*three[:2], (THIRD, "done")),
         _say("Yes: the hours are there."),
     )
-    assert [item for item, *_ in asked] == [f"{FIRST}; {SECOND}", THIRD]
+    assert asked == [(SECOND, "closer", False), (THIRD, "closer", False)]
+    assert _compared(session)[0] == LACKS
+    notes = {item.content: item.note for item in session.task_list}
+    assert (notes[SECOND], notes[THIRD]) == (None, None)
     assert _outcome(session) == "checked"
+
+
+async def test_a_yes_to_a_later_item_does_not_settle_the_one_before(tmp_path: Path) -> None:
+    """The comparison names it, and what only the person can give goes on the list."""
+    needs = "The page is up.\n\nGoal: needs the user, the address of the server"
+    asked, session = await _left(
+        tmp_path,
+        *PAGE_WRITTEN,
+        BOTH,
+        _say("Yes: the page is there."),
+        _say("It is done."),
+        _call("shell", command=PASSES),
+        *[_say(needs)] * 2,
+    )
+    assert asked == [(SECOND, "closer", False)]
+    assert _outcome(session) == "needs_you"
 
 
 async def test_after_a_no_no_edit_waits_for_a_check(tmp_path: Path) -> None:
@@ -1794,7 +1900,7 @@ async def test_an_item_that_fell_short_keeps_the_job_from_checked(
         *[_grep(OLD), *_done(answer)] * 2,
         *more,
         _call("shell", command=PASSES),
-        *[_say("It is done.")] * 5,
+        *_met("It is done.", 5),
     ]
     session, _ = await _run(repo, script, goal_check="per_item")
     await wait_for_turn(session, 1, 9.0)
@@ -1807,6 +1913,42 @@ def _again() -> list[Script]:
         _call("shell", command=PASSES),
         *_done("Yes: the logo is there."),
     ]
+
+
+@pytest.mark.parametrize(
+    ("edits", "read", "accepted"),
+    [
+        (["README.md"], "README.md", True),
+        (["app.py", "README.md"], "README.md", True),  # one of the files edited is enough
+        (["README.md"], "GUIDE.md", False),  # a different file
+        (["app.py"], "GUIDE.md", False),
+        (["page.html"], "page.html", True),  # a page as well
+    ],
+)
+async def test_per_item_a_re_read_checks_what_was_edited(
+    tmp_path: Path, edits: list[str], read: str, accepted: bool
+) -> None:
+    repo = make_repo(tmp_path)
+    (repo / "GUIDE.md").write_text("guide\n")
+    brain = [
+        _list(("Write the notes", "in_progress")),
+        *[_write("hello\n", path=path) for path in edits],
+        _call("fs_read", path=read),
+        _list(("Write the notes", "done")),
+        _say("Yes: I re-read it against the request."),
+    ]
+    if not accepted:
+        brain += [
+            _call("shell", command=_python(f"print(open('{edits[0]}').read())")),
+            _list(("Write the notes", "done")),
+            _say("Yes: the script ran."),
+        ]
+    brain += [_call("fs_read", path=read), _say("Checked.")]
+    session, _ = await _run(repo, brain, goal_check="per_item")
+    await wait_for_turn(session, 1, 6.0)
+
+    answers = [c.answer for c in _checks(session)]
+    assert answers == (["closer"] if accepted else ["not_sure", "closer"])
 
 
 @pytest.mark.parametrize("check_first", [True, False])

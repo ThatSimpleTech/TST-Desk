@@ -24,6 +24,7 @@ import type {
   PlanReview,
   PlanReviewed,
   PlanPinned,
+  ProviderRetry,
   ReviewPlan,
   QuestionAnswered,
   ListPolicyRules,
@@ -1074,6 +1075,34 @@ describe("Daemon event fixtures match TypeScript types", () => {
     expect(m.needs?.map((need) => need.kind)).toEqual(["unsettled"]);
   });
 
+  it("turn_complete_dropped names the step and leaves the ending alone", () => {
+    const m = fixtures.turn_complete_dropped as TurnComplete;
+    expect(m.outcome).toBe("checked");
+    expect(m.needs).toEqual([
+      { kind: "dropped", text: "Rename the parser module", reason: "No caller uses the old name" },
+    ]);
+  });
+
+  it("turn_complete_left_open names what stays open and what is not clear", () => {
+    const m = fixtures.turn_complete_left_open as TurnComplete;
+    expect(m.outcome).toBe("unchecked");
+    expect(m.needs?.map((need) => need.kind)).toEqual(["unclear", "left"]);
+  });
+
+  it("todo_loop_compared and assistant_retract_goal_met", () => {
+    const compared = fixtures.todo_loop_compared as TodoLoop;
+    expect([compared.kind, compared.round]).toEqual(["compared", 0]);
+    expect((fixtures.assistant_retract_goal_met as AssistantRetract).reason).toBe("goal_met");
+  });
+
+  it("turn_complete_short names a step that stayed done though it fell short", () => {
+    const m = fixtures.turn_complete_short as TurnComplete;
+    expect(m.outcome).toBe("unchecked");
+    expect(m.needs).toEqual([
+      { kind: "short", text: "Write the footer", reason: "Fell short: the phone number is missing" },
+    ]);
+  });
+
   it("turn_complete_changed", () => {
     const m = fixtures.turn_complete_changed as TurnComplete;
     expect(m.needs?.map((need) => [need.kind, need.text])).toEqual([["changed", "CHANGELOG.md"]]);
@@ -1082,7 +1111,7 @@ describe("Daemon event fixtures match TypeScript types", () => {
   it("turn_complete_from_before", () => {
     const m = fixtures.turn_complete_from_before as TurnComplete;
     expect(m.outcome).toBe("checked");
-    expect(m.before?.map((need) => need.text)).toEqual(["npm test"]);
+    expect(m.before?.map((need) => need.text)).toEqual(["npm test", "Deploy the page"]);
   });
 
   it("turn_complete_not_run", () => {
@@ -1171,6 +1200,13 @@ describe("Daemon event fixtures match TypeScript types", () => {
     expect(m.goal?.request).toBe("Dates before 1970 parse correctly");
   });
 
+  it("task_list_dropped says why a step went, and whose an item is", () => {
+    const m = fixtures.task_list_dropped as TaskList;
+    expect(m.items.map((i) => i.status)).toEqual(["done", "dropped", "pending"]);
+    expect(m.items[1].note).toBe("No caller uses the old name");
+    expect(m.items.map((i) => i.by_app)).toEqual([false, false, true]);
+  });
+
   it("goal_check (TD-5466)", () => {
     const m = fixtures.goal_check as GoalCheck;
     expect(m.type).toBe("goal_check");
@@ -1183,6 +1219,26 @@ describe("Daemon event fixtures match TypeScript types", () => {
     expect(changed.by_app).toBe(false);
     const byApp = fixtures.todo_loop_goal_by_app as TodoLoop;
     expect([byApp.kind, byApp.by_app]).toEqual(["goal_set", true]);
+  });
+
+  it("goal_check_goal is the comparison before the turn ends", () => {
+    const m = fixtures.goal_check_goal as GoalCheck;
+    expect(m.scope).toBe("goal");
+    expect(m.answer).toBe("needs_user");
+    expect(m.reason).toBe("the login for the release server");
+  });
+
+  it("plan_pinned says whether the job still has the plan to carry out", () => {
+    expect((fixtures.plan_pinned as PlanPinned).open).toBeNull();
+    expect((fixtures.plan_pinned_open as PlanPinned).open).toBe(true);
+  });
+
+  it("todo_loop_advice names the stronger model and holds its answer", () => {
+    const m = fixtures.todo_loop_advice as TodoLoop;
+    expect(m.kind).toBe("advice_given");
+    expect(m.model).toBe("planner-large");
+    expect(m.advice).toContain("Drop the second read");
+    expect((fixtures.todo_loop as TodoLoop).advice).toBeNull();
   });
 
   it("todo_loop (TD-5459)", () => {
@@ -1680,11 +1736,11 @@ describe("All fixtures have required shape", () => {
 
   it("every daemon event has a type and seq field", () => {
     const eventTypes = [
-      "ready", "session_state", "conversation_reset", "files_restore_preview", "files_restored", "user_turn", "user_turn_steer", "user_turn_run_permissions", "assistant_delta", "assistant_reasoning", "assistant_delta_response", "assistant_retract", "tool_call", "tool_result",
+      "ready", "session_state", "conversation_reset", "files_restore_preview", "files_restored", "user_turn", "user_turn_steer", "user_turn_run_permissions", "assistant_delta", "assistant_reasoning", "assistant_delta_response", "assistant_retract", "assistant_retract_goal_met", "tool_call", "tool_result",
       "tool_result_truncated", "tool_result_diff", "tool_result_read_only", "tool_result_denied",
-      "shell_output", "tool_progress", "approval_request", "approval_request_always_allow", "question_request", "question_answered", "plan_review", "plan_reviewed", "plan_reviewed_rejected", "plan_pinned", "decision_logged",
-      "checkpoint_notice", "verify_result", "cost_update", "boundary_update", "boundary_update_config_trust", "turn_complete", "turn_retried", "provider_retry",
-      "tier_state", "tier_state_plan", "tier_state_ultracode", "context_compacted", "context_compacted_manual", "context_compacted_inflight_trim", "context_compacted_clear_stale", "context_compacted_size_refusal", "context_compacted_fold", "context_usage", "task_list", "todo_loop", "todo_loop_goal_changed", "todo_loop_goal_by_app", "goal_check", "shell_jobs", "stop_check", "session_goal", "worktree_state", "worktree_state_closed", "session_list_worktree", "steering_reloaded", "rule_activated", "tier_switched",
+      "shell_output", "tool_progress", "approval_request", "approval_request_always_allow", "question_request", "question_answered", "plan_review", "plan_reviewed", "plan_reviewed_rejected", "plan_pinned", "plan_pinned_open", "decision_logged",
+      "checkpoint_notice", "verify_result", "cost_update", "boundary_update", "boundary_update_config_trust", "turn_complete", "turn_complete_dropped", "turn_complete_left_open", "turn_retried", "provider_retry", "provider_retry_waiting",
+      "tier_state", "tier_state_plan", "tier_state_ultracode", "context_compacted", "context_compacted_manual", "context_compacted_inflight_trim", "context_compacted_clear_stale", "context_compacted_size_refusal", "context_compacted_fold", "context_usage", "task_list", "task_list_dropped", "todo_loop", "todo_loop_advice", "todo_loop_older_asked", "todo_loop_compared", "todo_loop_goal_changed", "todo_loop_goal_by_app", "goal_check", "goal_check_goal", "shell_jobs", "stop_check", "session_goal", "worktree_state", "worktree_state_closed", "session_list_worktree", "session_list_waiting", "steering_reloaded", "rule_activated", "tier_switched",
       "model_fallback", "context_usage_fallback", "tier_state_fallback",
       "instruction_stack", "instruction_files", "command_list", "context_pins", "session_search_results", "memory_files", "charter", "autonomy_start", "autonomy_summary", "memory_proposal", "steering_proposal", "steering_decision", "session_list", "policy_rules", "error",
       "error_with_session", "setup_state", "api_key_validated", "endpoint_models", "local_servers", "model_tested",
@@ -2263,6 +2319,20 @@ describe("Artifact messages match TypeScript types (TD-3201)", () => {
     const list = fixtures.session_list as SessionList;
     expect(list.sessions[0]?.title).toBe("hello world");
     expect(list.sessions[1]?.title ?? null).toBeNull();
+  });
+
+  it("a turn that waits for its server says so on the retry and on its row", () => {
+    const m = fixtures.provider_retry_waiting as ProviderRetry;
+    expect(m.type).toBe("provider_retry");
+    expect(m.waiting).toEqual({
+      failure: "The model server isn't answering (503: busy).",
+      since: "2026-08-13T09:30:00Z",
+      next_try: "2026-08-13T09:34:00Z",
+      tries: 3,
+    });
+    expect((fixtures.provider_retry as ProviderRetry).waiting).toBeNull();
+    expect((fixtures.session_list_waiting as SessionList).sessions[0].waiting_for_server).toBe(true);
+    expect((fixtures.session_list as SessionList).sessions[0].waiting_for_server).toBe(false);
   });
 
   it("session_list carries busy, distinct from running (TD-1720)", () => {

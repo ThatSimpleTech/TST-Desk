@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 # Add core to path
@@ -226,6 +227,7 @@ from tstd.protocol import (
     PreviewMcpImport,
     PreviewRestoreFiles,
     ProviderRetry,
+    ProviderWait,
     Question,
     QuestionAnswer,
     QuestionAnswered,
@@ -278,6 +280,7 @@ from tstd.protocol import (
     SessionSearchHit,
     SessionSearchResults,
     SessionState,
+    SessionSummary,
     SessionWorktreeInfo,
     SetApiKey,
     SetBranch,
@@ -887,6 +890,10 @@ FIXTURES = {
     "assistant_retract": AssistantRetract(
         session_id="sess-1", response_id="resp-1", reason="stream_stalled", seq=4
     ),
+    # An answer that is only a line for the app goes, and the reply before it stands.
+    "assistant_retract_goal_met": AssistantRetract(
+        session_id="sess-1", response_id="resp-2", reason="goal_met", seq=5
+    ),
     "tool_call": ToolCall(
         session_id="sess-1",
         tool_call_id="tc-1",
@@ -1026,6 +1033,7 @@ FIXTURES = {
         seq=11,
     ),
     "plan_pinned": PlanPinned(session_id="sess-1", plan="1. Add greet().", seq=10),
+    "plan_pinned_open": PlanPinned(session_id="sess-1", plan="1. Add greet().", open=True, seq=10),
     "approval_request": ApprovalRequest(
         session_id="sess-1",
         tool_call_id="tc-1",
@@ -1192,6 +1200,51 @@ FIXTURES = {
         needs=[TurnNeed(kind="unsettled", text="npm test", reason="exited with code 1")],
         seq=14,
     ),
+    "turn_complete_dropped": TurnComplete(
+        session_id="sess-1",
+        tokens=1500,
+        cost=0.03,
+        tier="brain",
+        duration=2.5,
+        outcome="checked",
+        needs=[
+            TurnNeed(
+                kind="dropped",
+                text="Rename the parser module",
+                reason="No caller uses the old name",
+            )
+        ],
+        seq=14,
+    ),
+    "turn_complete_left_open": TurnComplete(
+        session_id="sess-1",
+        tokens=1500,
+        cost=0.03,
+        tier="brain",
+        duration=2.5,
+        outcome="unchecked",
+        needs=[
+            TurnNeed(kind="unclear", text="The agent did not say whether the goal is met"),
+            TurnNeed(kind="left", text="The approved plan", reason="1. Write page.html."),
+        ],
+        seq=14,
+    ),
+    "turn_complete_short": TurnComplete(
+        session_id="sess-1",
+        tokens=1500,
+        cost=0.03,
+        tier="brain",
+        duration=2.5,
+        outcome="unchecked",
+        needs=[
+            TurnNeed(
+                kind="short",
+                text="Write the footer",
+                reason="Fell short: the phone number is missing",
+            )
+        ],
+        seq=14,
+    ),
     "turn_complete_changed": TurnComplete(
         session_id="sess-1",
         tokens=1500,
@@ -1209,7 +1262,10 @@ FIXTURES = {
         tier="brain",
         duration=2.5,
         outcome="checked",
-        before=[TurnNeed(kind="unsettled", text="npm test", reason="exited with code 1")],
+        before=[
+            TurnNeed(kind="unsettled", text="npm test", reason="exited with code 1"),
+            TurnNeed(kind="blocked", text="Deploy the page", reason="No login for the host"),
+        ],
         seq=14,
     ),
     "turn_complete_not_run": TurnComplete(
@@ -1224,6 +1280,19 @@ FIXTURES = {
     "turn_retried": TurnRetried(session_id="sess-1", turn_id="turn-1", seq=14),
     "provider_retry": ProviderRetry(
         session_id="sess-1", attempt=2, of=4, code="connection_error", seq=15
+    ),
+    "provider_retry_waiting": ProviderRetry(
+        session_id="sess-1",
+        attempt=4,
+        of=4,
+        code="connection_error",
+        waiting=ProviderWait(
+            failure="The model server isn't answering (503: busy).",
+            since=datetime(2026, 8, 13, 9, 30, tzinfo=UTC),
+            next_try=datetime(2026, 8, 13, 9, 34, tzinfo=UTC),
+            tries=3,
+        ),
+        seq=16,
     ),
     "tier_state": TierState(
         session_id="sess-1",
@@ -1574,6 +1643,20 @@ FIXTURES = {
         ),
         seq=19,
     ),
+    # A dropped step says why, and an item the app added is marked as its own.
+    "task_list_dropped": TaskList(
+        session_id="sess-1",
+        items=[
+            TaskListItem(content="Fix the date parser", status="done"),
+            TaskListItem(
+                content="Rename the parser module",
+                status="dropped",
+                note="No caller uses the old name",
+            ),
+            TaskListItem(content="Cover dates after 2038", status="pending", by_app=True),
+        ],
+        seq=19,
+    ),
     "todo_loop": TodoLoop(
         session_id="sess-1",
         kind="sent_back",
@@ -1582,6 +1665,18 @@ FIXTURES = {
         next_item="Fix the date parser",
         seq=19,
     ),
+    "todo_loop_advice": TodoLoop(
+        session_id="sess-1",
+        kind="advice_given",
+        round=2,
+        model="planner-large",
+        advice="The parser reads the year twice. Drop the second read, then run the tests.",
+        seq=19,
+    ),
+    "todo_loop_older_asked": TodoLoop(
+        session_id="sess-1", kind="older_asked", open_items=2, seq=19
+    ),
+    "todo_loop_compared": TodoLoop(session_id="sess-1", kind="compared", seq=19),
     "todo_loop_goal_changed": TodoLoop(
         session_id="sess-1",
         kind="goal_changed",
@@ -1610,6 +1705,13 @@ FIXTURES = {
         reason="the new regex rejects valid dates",
         item="Fix the date parser",
         undone=["src/dates.py"],
+        seq=19,
+    ),
+    "goal_check_goal": GoalCheck(
+        session_id="sess-1",
+        scope="goal",
+        answer="needs_user",
+        reason="the login for the release server",
         seq=19,
     ),
     "shell_jobs": ShellJobs(
@@ -1767,6 +1869,20 @@ FIXTURES = {
                     setup="running",
                 ),
             },
+        ]
+    ),
+    "session_list_waiting": SessionList(
+        sessions=[
+            SessionSummary(
+                session_id="sess-1",
+                workspace_path="/home/user/project",
+                state="running",
+                created_at="2026-08-13T09:00:00Z",
+                updated_at="2026-08-13T09:30:00Z",
+                event_count=5,
+                busy=True,
+                waiting_for_server=True,
+            ),
         ]
     ),
     "worktree_state": WorktreeState(

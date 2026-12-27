@@ -150,12 +150,14 @@ refusing new ones for `--hold` seconds (default 120) so the restart lands
 on a quiet daemon. It exits 0 when no turn is still running, 2 when one is,
 and 1 when no daemon is running; it never starts one. It prints only
 session ids, each with how it waits: `running`, `paused, waiting on the
-user` (the progress guard or a cap paused it) or `waiting for approval`.
+user` (the progress guard or a cap paused it, or it waits for its model
+server) or `waiting for approval`.
 
 A paused turn or one parked on an approval never finishes by itself, so by
 default it does not hold the deploy up (TD-5155): `tst drain` lists it
 under "Waiting on the user" and still exits 0. The restart seals it as
-"Cut off by a restart" with a Continue chip (TD-5018), and any message the
+"Cut off by a restart" with a Continue chip (TD-5018), except a turn that
+waits for its model server, which goes on waiting. Any message the
 daemon had accepted for that session comes back held above the composer,
 with Send and Remove; nothing is sent by itself. Attached images do not
 survive the restart: a held message keeps its text and says how many

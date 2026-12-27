@@ -289,6 +289,8 @@ async def test_a_long_turn_sends_them_on_every_call(tmp_path: Path) -> None:
         for i in range(_LONG_RUN)
     ]
     calls.append(Script(kind="stream", content="DONE: all read"))
+    # The app's question at the end of three or more calls without a list.
+    calls.append(Script(kind="stream", content="Goal: met"))
     mock = MockProvider(sequences={"test-brain": calls})
     runner = await start_dispatch_loop(
         session, TierRouter(lead_turns=80), mock, _config(), None, dispatcher
@@ -306,7 +308,7 @@ async def test_a_long_turn_sends_them_on_every_call(tmp_path: Path) -> None:
         if call.messages
     )
     turn_calls = [call for call in mock.calls if call.model == "test-brain"]
-    assert len(turn_calls) == _LONG_RUN + 1
+    assert len(turn_calls) == _LONG_RUN + 2
     for call in turn_calls:
         body = call.to_dict()
         _assert_tier_extras(body, _BRAIN_MAX, _THINK_LOW)

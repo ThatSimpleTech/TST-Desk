@@ -300,6 +300,8 @@ async def test_parent_loop_delegate_returns_capped_summary(tmp_path: Path) -> No
                     tool_arguments='{"path": "notes.md"}',
                 ),
                 Script(kind="text", content="notes.md says hello from notes."),
+                # The session's own third call: is what it delegated all that was asked?
+                Script(kind="text", content="Goal: met"),
             ],
         }
     )
@@ -329,7 +331,8 @@ async def test_parent_loop_delegate_returns_capped_summary(tmp_path: Path) -> No
     tracker = session.cost_tracker
     assert tracker is not None
     assert any(c.source == "worker" and c.tier == "worker" for c in tracker.calls)
-    worker_calls = [c for c in mock.calls if c.model == "test-worker"]
+    worker_calls = [c for c in mock.calls if "Read notes.md" in str(c.messages[1].content)]
+    assert [c.model for c in worker_calls] == ["test-worker"] * 2
     for call in worker_calls:
         names = [t.function.name for t in (call.tools or []) if t.function is not None]
         assert "delegate" not in names

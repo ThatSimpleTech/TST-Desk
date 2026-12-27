@@ -15,7 +15,7 @@ import pytest
 from tests.test_context_fit import _failure_detail, _forge_config, _run
 from tests.test_loop import wait_for_turn
 from tstd.context_fit import SHRUNK_NOTE, transcript_failure_text
-from tstd.failure_wording import provider_sentence, worded_failure
+from tstd.failure_wording import provider_sentence, why_no_answer, worded_failure
 from tstd.mock import MockProvider, Script
 from tstd.provider import content_as_text
 from tstd.session import Session
@@ -149,6 +149,15 @@ def test_a_long_provider_sentence_is_cut_to_one_line() -> None:
 
 def test_prose_is_left_to_the_caller() -> None:
     assert worded_failure("auth_failed", "Authentication failed.") is None
+
+
+def test_no_credit_is_said_where_no_card_says_it() -> None:
+    """Beside the end of a turn that did not fail, the provider's own words stand alone."""
+    said = "Your credit is used up."
+    spent = f"the account at the provider has no credit left: {said}"
+    assert why_no_answer("insufficient_credits", said) == spent
+    assert why_no_answer("auth_failed", "The key was rejected.") == "The key was rejected."
+    assert why_no_answer(None, said) == said
 
 
 async def test_the_chat_says_a_502_server_is_not_answering(tmp_path: Path) -> None:

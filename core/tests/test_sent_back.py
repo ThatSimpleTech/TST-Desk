@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.chat_turns import GOAL, Chat, call, listed, say, shell, write
+from tests.chat_turns import GOAL, Chat, call, listed, named, say, shell, write
 from tstd.app_goal import APP_CHECK
 from tstd.goal_steps import GATE_CODE
 from tstd.mock import Script
@@ -114,11 +114,15 @@ async def test_a_job_that_is_one_check_is_done_too(chat: Chat) -> None:
 
 async def test_words_after_a_command_are_sent_back_once(chat: Chat) -> None:
     ended = await chat.send(BACKUP, shell(TAR), say(NOW), say("The backup is made."), say("No."))
-    assert _offered(chat) == ["all", "all", "all"]
+    # Two calls of its own, then the four questions it answered with words alone.
+    assert _offered(chat) == ["all"] * 6
     told = f"[TST Desk] Not run, because no goal is written: {TAR}. If the user's message asks"
     assert chat.said().count(told) == 1
     assert "If your answer stands without it, say so in one line." in chat.said()
-    assert (ended.outcome, ended.needs, ended.not_run) == (None, [], f"Not run: {TAR}")
+    # The next words end it, once they were compared with the message.
+    assert sum("came back unrun and was not made" in note for note in chat.asked()) == 1
+    assert (ended.outcome, named(ended)) == ("unchecked", [("left", "notes.tar.gz")])
+    assert ended.not_run == f"Not run: {TAR}"
 
 
 @posix
@@ -138,6 +142,30 @@ async def test_a_question_whose_look_came_back_costs_one_more_call(chat: Chat) -
     assert len(chat.mock.calls) == 3
     assert (ended.outcome, ended.not_run) == (None, "Not run: nc -z localhost 25")
     assert chat.goals() == []
+
+
+SOON = "I'll look now."
+LOOK = "nc -z localhost 25"
+
+
+@pytest.mark.parametrize(
+    ("script", "calls"),
+    [
+        ([shell(LOOK), say(SOON), say(SOON)], 3),
+        ([say(SOON), shell(LOOK), say(SOON)], 3),
+        ([say(SOON), say(SOON)], 2),
+        ([shell(LOOK), say(SOON), shell(LOOK), say(SOON)], 4),
+    ],
+    ids=["the command first", "the words first", "words alone", "the command twice"],
+)
+async def test_words_without_work_are_asked_about_once(
+    chat: Chat, script: list[Script], calls: int
+) -> None:
+    """Words that only promise, and words after a command that came back, are one question."""
+    ended = await chat.send("Is the mail port open?", *script, *[say("It is closed.")] * 2)
+    assert (chat.kinds(), len(chat.mock.calls)) == (["promise_asked"], calls)
+    assert ended.outcome is None
+    assert ended.not_run == (f"Not run: {LOOK}" if calls > 2 else None)
 
 
 @pytest.mark.parametrize("line", ["npm test", "cd app && npm run lint 2>&1 | tail -5"])

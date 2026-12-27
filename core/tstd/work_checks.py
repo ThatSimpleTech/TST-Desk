@@ -1,7 +1,10 @@
 """Whether a check passed after the last edit (TD-5481, TD-5502, TD-5521).
 
-The goal's item question rests on it (``goal_steps.py``), and so does how a
-job ends (``turn_outcome.py``): one reading of the same calls for both.
+The goal's item question rests on it (``step_checks.py``, where a look counts
+as well), and so does how a job ends (``job_checks.py``, ``turn_outcome.py``):
+one reading of the same calls for both. An exit code that the command printed
+itself (``npm test; echo "exit=$?"``) is the check's own, in both
+(:func:`own_code`).
 
 A check is :func:`is_check`: a command off the read-only list, or
 a browser or desktop tool. When every edit since the last check was to a
@@ -18,9 +21,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from .autonomy.dod import shell_exit_code
+from .check_commands import CheckName, printed_code, read_line
+from .file_changes import WRITES, FileChanges, placed, resolved
 from .look_only import looks_only
 from .scratch import SCRATCH_PARTS
-from .shell_edits import shell_edits
+from .shell_edits import ShellEdits, changes_files, shell_edits
 from .shell_read_only import READ_ONLY_ENTRIES
 from .shell_read_only import match as read_only_match
 from .worker_jobs import STOPPED_CODE
@@ -57,6 +62,15 @@ def _off_the_list(name: str, arguments: Mapping[str, Any], root: Path | None) ->
     return not read_only_match(command, _READ_ONLY, root)
 
 
+def plainly_checks(name: str, arguments: Mapping[str, Any], root: Path | None) -> bool:
+    """True for a command that runs tests, a build or a lint, and changes no file besides."""
+    command = arguments.get("command")
+    if name != "shell" or not isinstance(command, str) or changes_files(command, root):
+        return False
+    line = read_line(command, root)
+    return line is not None and line.names <= line.plain
+
+
 def changes_the_work(name: str, arguments: Mapping[str, Any], root: Path | None) -> bool:
     """True for a call whose change a review round must check again: a file write or
     edit outside the chat's scratch folder, by a file tool or a shell command that
@@ -71,7 +85,7 @@ def changes_the_work(name: str, arguments: Mapping[str, Any], root: Path | None)
     if name not in CHANGING_TOOLS:
         return False
     path = arguments.get("path")
-    if name not in ("fs_write", "fs_edit") or root is None or not isinstance(path, str):
+    if name not in WRITES or root is None or not isinstance(path, str):
         return True
     target = os.path.normpath(os.path.join(root, path))
     scratch = os.path.normpath(os.path.join(root, *SCRATCH_PARTS))
@@ -81,13 +95,16 @@ def changes_the_work(name: str, arguments: Mapping[str, Any], root: Path | None)
         return True
 
 
-def changed_files(name: str, arguments: Mapping[str, Any], root: Path | None) -> frozenset[str]:
-    """The files of the work that the call writes or removes, as far as it names them."""
+def changed_files(
+    name: str, arguments: Mapping[str, Any], root: Path | None, batch: FileChanges | None = None
+) -> frozenset[str]:
+    """The files of the work that the call writes or removes, as far as it names them.
+    *batch* has read the calls that just ran."""
     if name == "shell":
-        edits = shell_edits(str(arguments.get("command") or ""), root)
+        edits = (batch or FileChanges()).says(str(arguments.get("command") or ""), root)
         files = [*edits.before, *edits.after, *edits.removed]
     else:
-        written = name in ("fs_write", "fs_edit") and changes_the_work(name, arguments, root)
+        written = name in WRITES and changes_the_work(name, arguments, root)
         files = [str(arguments.get("path") or "")] if written else []
     return frozenset(os.path.normpath(os.path.join(root or "", file)) for file in files if file)
 
@@ -113,6 +130,28 @@ def is_check(name: str, arguments: Mapping[str, Any], root: Path | None) -> bool
     return _off_the_list(name, arguments, root)
 
 
+_STDOUT, _STDERR = "\n\u2500\u2500 stdout \u2500\u2500\n", "\n\u2500\u2500 stderr \u2500\u2500"
+
+
+def _printed(output: str) -> str:
+    """What a shell result shows of the command's own output, without its errors.
+
+    A background job has one text for both. "" when the command printed the line
+    that parts them itself: nobody can tell where its output ends.
+    """
+    text = output.partition(_STDOUT)[2] or output
+    return "" if text.count(_STDERR) > 1 else text.partition(_STDERR)[0]
+
+
+def own_code(command: str, code: int | None, output: str) -> tuple[str, int | None]:
+    """*command* and the exit code that is its own: the one it printed last, when it did.
+
+    Else both as they are. *output* is the result of the call that ended with *code*.
+    """
+    told = printed_code(command, _printed(output)) if code == 0 else None
+    return told or (command, code)
+
+
 #: The job a shell result says it started, or moved the command to (TD-5137).
 _JOB_STARTED = re.compile(r"\bbackground job (job-\d+)\b")
 
@@ -131,6 +170,8 @@ class ShellChecks:
     def __init__(self, session: Session) -> None:
         self._session = session
         self._jobs: set[str] = set()
+        # Those of them that were read to their end.
+        self._read: set[str] = set()
 
     def forget(self) -> None:
         """Checks started so far no longer count: the work has changed since."""
@@ -161,17 +202,24 @@ class ShellChecks:
         A restart forgets the job; what the call returned still says how it ended.
         """
         job = self._session.shell_jobs.get(str(arguments["job_id"]))
-        if job is not None:
-            return job.exit_code
-        ended = _JOB_ENDED.match(result.output)
-        return int(ended.group(1)) if ended is not None else None
+        if job is None:
+            ended = _JOB_ENDED.match(result.output)
+            return int(ended.group(1)) if ended is not None else None
+        if job.exit_code is not None:
+            self._read.add(job.job_id)
+        return job.exit_code
+
+    def unread(self) -> set[str]:
+        """The checks begun as jobs that still run, or whose end nobody has read."""
+        jobs = {job: self._session.shell_jobs.get(job) for job in self._jobs - self._read}
+        return {k for k, job in jobs.items() if job and job.status in ("running", "exited")}
 
 
 #: Calls that edit the work, so a check has to run again after them.
 EDIT_TOOLS = CHANGING_TOOLS
 
-#: Writing whose check is a re-read against the request (TD-5481). Not
-#: HTML: a page is visual, so its check is a screenshot.
+#: Writing whose check is a re-read against the request (TD-5481), also for how
+#: the job ends. Not HTML: a page is visual, so its check there is a screenshot.
 DOC_SUFFIXES = frozenset({".md", ".markdown", ".txt", ".rst", ".adoc", ".tex", ".org"})
 
 #: How a check that runs as a background job fell short so far.
@@ -179,10 +227,14 @@ NOT_ENDED = "has not finished"
 
 _COMMAND_CHARS = 200
 
+
 #: How many changed files are named before the rest are counted.
 _FILES_NAMED = 5
 #: Stands for the files of a helper that named none.
 HELPERS_WORK = "the work of a helper"
+
+#: The error code of a call the goal gate sent back unrun.
+GATE_CODE = "goal_gate"
 
 
 def took_effect(result: ToolResult | ToolResultEvent) -> bool:
@@ -191,21 +243,25 @@ def took_effect(result: ToolResult | ToolResultEvent) -> bool:
     return result.status == "success" or result.error_code == STOPPED_CODE
 
 
-def _doc_path(name: str, arguments: Mapping[str, Any], root: Path | None) -> Path | None:
-    """The document file a file tool call names, resolved, or None."""
+def _file_of(arguments: Mapping[str, Any], root: Path | None) -> Path | None:
+    """The file a file tool call names, resolved, or None."""
     path = arguments.get("path")
-    if name not in ("fs_write", "fs_edit", "fs_read") or not isinstance(path, str):
-        return None
-    # Not Path.resolve(), which raises on a link to itself.
-    resolved = Path(os.path.realpath(Path(root, path) if root is not None else path))
-    return resolved if resolved.suffix.lower() in DOC_SUFFIXES else None
+    return resolved(path, root) if isinstance(path, str) else None
+
+
+def _is_document(file: Path | None) -> bool:
+    return file is not None and file.suffix.lower() in DOC_SUFFIXES
 
 
 class WorkChecks:
     """The turn's edits and checks, in the order they ran."""
 
-    def __init__(self, session: Session) -> None:
+    def __init__(self, session: Session, files: FileChanges | None = None) -> None:
+        # What the turn's calls did to files; with nothing read, their words decide.
+        self.files = files or FileChanges()
         self.edited = False
+        #: How often the work was edited.
+        self.edits = 0
         # An edit ran and no check has passed since.
         self.unchecked = False
         # How the check that ran since that edit fell short, as the notes say
@@ -216,19 +272,21 @@ class WorkChecks:
         self.last_command: str | None = None
         # How many checks have ended this turn, whatever came of them.
         self.ended = 0
-        # What was edited since a check last passed; None until one has.
-        self._since_pass: list[str] | None = None
+        # What was edited since a check last passed, in that order; None until one has.
+        self._since_pass: dict[str, None] | None = None
         # The background jobs that are checks begun since the last edit.
         self._shell = ShellChecks(session)
         self._commands: dict[str, str] = {}
         # The documents the latest edits since a check wrote, or None when
         # one was not a document: re-reading one of them is their check.
         self._docs: set[Path] | None = set()
+        # What the call being taken in printed.
+        self._output = ""
 
     @property
     def changed_since_pass(self) -> str | None:
         """The files edited after the last check that passed, or None when there are none."""
-        files = self._since_pass
+        files = list(self._since_pass or ())
         if not files:
             return None
         for shown in range(min(len(files), _FILES_NAMED), 0, -1):
@@ -246,13 +304,11 @@ class WorkChecks:
         """Take in the calls that *ran*; True when a check was among them."""
         checked = False
         for name, arguments, result in ran:  # in the order they ran (TD-5500)
+            self._output = result.output
             if not took_effect(result):
                 continue
-            if name in EDIT_TOOLS and not changes_the_work(name, arguments, root):
-                continue  # a check script in the scratch folder leaves the last check standing
             if name in EDIT_TOOLS:
-                files = self._written(name, arguments, root)
-                self._edit(_doc_path(name, arguments, root), files)
+                self._wrote_with(name, arguments, root)
             elif name == "shell":
                 checked = self._ran(arguments, result, root) or checked
             elif self._counts(name, arguments, root):
@@ -261,65 +317,109 @@ class WorkChecks:
             elif self._shell.reads(name, arguments):
                 command = self._commands.get(str(arguments["job_id"]), name)
                 code = self._shell.job_exit_code(arguments, result)
-                self._checked(code, command)
-                if code is not None:
-                    self._wrote(shell_edits(command, root).after, root)
+                checked = checked or code is not None  # read to its end
+                edits = self.files.by_job(arguments, command, root)
+                self._ended(code, command, edits, root)
+                self._wrote(edits.after if code is not None else self.files.unsaid(arguments), root)
             elif self._rereads(name, arguments, root):
                 checked = True
                 self._checked(0, name)
-            else:
-                checked = self._other(name, arguments) or checked
         return checked
 
-    def _ran(self, arguments: Mapping[str, Any], result: ToolResult, root: Path | None) -> bool:
-        """A command ran: what it edited, and True when it was a check too."""
-        command = _command("shell", arguments)
-        edits = shell_edits(command, root)
-        self._wrote(edits.before, root)
-        job = self._shell.started(result)
-        counts = self._counts("shell", arguments, root) and not edits.only
-        if counts:
-            if job is not None:
-                self._commands[job] = command
-            self._checked(self._shell.exit_code(result), command)
-        elif not edits.only:
-            self._other("shell", arguments)
-        if job is None or not counts:
-            self._wrote(edits.after, root)
-        return counts
-
-    def _wrote(self, files: Sequence[str], root: Path | None) -> None:
-        for file in files:
-            self._edit(_doc_path("fs_write", {"path": file}, root), [shown_file(file, root)])
+    def _wrote_with(self, name: str, arguments: Mapping[str, Any], root: Path | None) -> None:
+        """A file tool, a helper or a workflow ran."""
+        if not changes_the_work(name, arguments, root):
+            return  # a check script in the scratch folder leaves the last check standing
+        self._wrote(self.files.unsaid(arguments), root)
+        file = _file_of(arguments, root) if name in WRITES else None
+        if file is None or self.files.by_tool(str(file), root):
+            self._edit(file, self._written(name, arguments, root))
+        else:
+            self._written_again(file)
 
     def _written(self, name: str, arguments: Mapping[str, Any], root: Path | None) -> list[str]:
         """What a call of an edit tool changed, as a person knows it."""
         path = arguments.get("path")
         return [shown_file(path, root)] if isinstance(path, str) else [HELPERS_WORK]
 
+    def _ran(self, arguments: Mapping[str, Any], result: ToolResult, root: Path | None) -> bool:
+        """A command ran: what it edited, and True when it was a check too."""
+        command = _command("shell", arguments)
+        job = self._shell.started(result)
+        if job is None:
+            edits = self.files.by_command(command, root)
+        else:  # it goes on: the files may still be as they were
+            edits = shell_edits(command, root)
+            self._wrote(self.files.unsaid(arguments), root)
+        counts = self._counts("shell", arguments, root) and not edits.only
+        if counts:
+            if job is not None:
+                self._commands[job] = command
+            self._ended(self._shell.exit_code(result), command, edits, root)
+        elif edits.changes:
+            self._files_changed()
+        if job is None or not counts:
+            self._wrote(edits.after, root, edits.untouched)
+        return counts
+
+    def _ended(self, code: int | None, command: str, edits: ShellEdits, root: Path | None) -> None:
+        """A check ended with *code*, or goes on (None), among what its command line *edits*."""
+        self._wrote(edits.before, root)
+        if edits.changes_first:
+            self._files_changed()
+        since = self._since_pass
+        self._checked(code, command)
+        if edits.by_script:
+            self._since_pass = since  # it ran to write them, and checked nothing before that
+        if edits.changes:
+            self._files_changed(edits.untouched)
+
+    def _wrote(
+        self, files: Sequence[str], root: Path | None, untouched: frozenset[CheckName] = frozenset()
+    ) -> None:
+        for file in files:
+            place = placed(file, root)
+            where = resolved(str(place), root) if place is not None else None
+            self._edit(where, [shown_file(file, root)], untouched)
+
     def _counts(self, name: str, arguments: Mapping[str, Any], root: Path | None) -> bool:
         """Whether the call is a check."""
         return is_check(name, arguments, root)
 
-    def _other(self, name: str, arguments: Mapping[str, Any]) -> bool:
-        """A call that is neither an edit nor a check. True when it will do for one."""
-        return False
+    def _files_changed(self, untouched: frozenset[CheckName] = frozenset()) -> None:
+        """What ran before says nothing any more, *untouched* aside."""
 
-    def _edit(self, doc: Path | None, files: Sequence[str]) -> None:
+    def _edit(
+        self,
+        file: Path | None,
+        names: Sequence[str],
+        untouched: frozenset[CheckName] = frozenset(),
+    ) -> None:
+        """The work changed: *file*, or nobody knows what. A person knows it by *names*."""
         if self._since_pass is not None:
-            self._since_pass += [file for file in files if file not in self._since_pass]
+            self._since_pass.update(dict.fromkeys(names))
         if not self.unchecked:
             self._docs = set()
         self.unchecked = self.edited = True
+        self.edits += 1
         self.shortfall = self.last = self.last_command = None
         self._shell.forget()
-        self._docs = None if doc is None or self._docs is None else {*self._docs, doc}
+        if file is None or self._docs is None or not _is_document(file):
+            self._docs = None
+        else:
+            self._docs.add(file)
+        self._files_changed(untouched)
+
+    def _written_again(self, file: Path) -> None:
+        """A file tool wrote *file* as it was: what passed still says how the work is."""
+        self.edited = True
+        self.unchecked = self.last != "passed"
 
     def _rereads(self, name: str, arguments: Mapping[str, Any], root: Path | None) -> bool:
         """Whether the call re-reads a document when only documents were edited."""
         if name != "fs_read" or not self._docs:
             return False
-        return _doc_path(name, arguments, root) in self._docs
+        return _file_of(arguments, root) in self._docs
 
     def _checked(self, code: int | None, command: str) -> None:
         """A check ran and ended with *code*, or has not ended (None) (TD-5502).
@@ -338,7 +438,7 @@ class WorkChecks:
         if code == 0:
             self.unchecked = False
             self.shortfall = None
-            self._since_pass = []
+            self._since_pass = {}
         else:
             self.unchecked = self.edited
             self.shortfall = f"exited with code {code}"

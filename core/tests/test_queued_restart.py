@@ -2,6 +2,7 @@
 
 2026-10-19: a message sent while the progress guard had paused the turn sat
 in the session's in-memory queue, and the restart for a deploy dropped it.
+(That pause goes on with the message now; one at a cap still keeps it waiting.)
 Real daemons on loopback (the machine helpers' fleet) and the mock provider
 for the restart; seeded data folders for the restore rules.
 """
@@ -57,8 +58,8 @@ async def _send(ws: ClientConnection, sid: str, content: str) -> None:
     await ws.send(json.dumps({"type": "user_message", "session_id": sid, "content": content}))
 
 
-async def paused_session(ws: ClientConnection, work: Path) -> str:
-    """Open *work*, send a turn, and wait for the guard to pause it."""
+async def paused_session(ws: ClientConnection, work: Path, reason: str = "progress guard:") -> str:
+    """Open *work*, send a turn, and wait for the pause that *reason* begins."""
     opened = await ask(ws, {"type": "open_workspace", "path": str(work)}, "session_state")
     sid = str(opened["session_id"])
     await ws.send(json.dumps({"type": "attach", "session_id": sid, "from_seq": 1}))
@@ -68,7 +69,7 @@ async def paused_session(ws: ClientConnection, work: Path) -> str:
         lambda f: f.get("type") == "session_state" and f.get("state") == "paused",
         within=20,
     )
-    assert str(paused.get("reason", "")).startswith("progress guard:")
+    assert str(paused.get("reason", "")).startswith(reason)
     return sid
 
 
@@ -77,18 +78,20 @@ def _frames(kind: str, frames: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 async def test_a_message_sent_while_paused_survives_a_restart(tmp_path: Path, fleet: Fleet) -> None:
+    """Paused at a cap: the guard's pause goes on with the message instead."""
     work = tmp_path / "ws"
-    work.mkdir()
+    (work / ".tst").mkdir(parents=True)
+    (work / ".tst" / "config.yaml").write_text("caps:\n  max_iterations: 2\n", encoding="utf-8")
     data_dir = tmp_path / "d"
     first = await fleet.start(data_dir, provider=_same_read(work))
     async with window(first) as ws:
-        sid = await paused_session(ws, work)
+        sid = await paused_session(ws, work, "iteration cap exceeded")
         await _send(ws, sid, "also check b.txt")
         # Answered after the send's handler returned: the message is on disk.
         await ask(ws, {"type": "list_sessions"}, "session_list")
         rows = await asyncio.to_thread(SessionPersist(data_dir).load_queue, sid)
         assert [r["display"] for r in rows] == ["also check b.txt"]
-        # The guard pause is not a running turn: drain names it apart.
+        # The pause is not a running turn: drain names it apart.
         result = await ask(ws, {"type": "drain", "timeout_s": 1, "hold_s": 0}, "drain_result")
         assert result["running"] == []
         assert result["paused"] == [sid]

@@ -119,6 +119,12 @@ class SessionRecord:
     # The same, kept after the chat was opened, until it runs again (TD-5522):
     # "failed", "cut_off", "needs_you" or "stopped". None: it ended well.
     ended: str | None = None
+    # The turn waits for its model server (ServerWait.kept), so a restart
+    # goes on with it. None: it does not.
+    server_wait: dict[str, Any] | None = None
+    # The finished steps that fell short (TurnGoalSteps.kept), so a restart
+    # does not forget them. None: there are none.
+    goal_steps: dict[str, Any] | None = None
     # Keys this build does not know, from a newer build (UPGRADE-01): kept
     # and written back as they were, so running an older build once never
     # drops a row or the field. Not a field of the stored row itself.
@@ -218,6 +224,8 @@ class SessionStore:
             effort=existing.effort if existing else None,
             attention=existing.attention if existing else None,
             ended=existing.ended if existing else None,
+            server_wait=existing.server_wait if existing else None,
+            goal_steps=existing.goal_steps if existing else None,
         )
         self._records[session_id] = record
         await self._persist()
@@ -375,6 +383,24 @@ class SessionStore:
         if record is None or record.ended == ended:
             return False
         record.ended = ended
+        await self._persist()
+        return True
+
+    async def set_server_wait(self, session_id: str, wait: dict[str, Any] | None) -> bool:
+        """Record that the turn waits for its model server; True when it changed."""
+        record = self._records.get(session_id)
+        if record is None or record.server_wait == wait:
+            return False
+        record.server_wait = wait
+        await self._persist()
+        return True
+
+    async def set_goal_steps(self, session_id: str, steps: dict[str, Any] | None) -> bool:
+        """Record which finished steps fell short; True when it changed."""
+        record = self._records.get(session_id)
+        if record is None or record.goal_steps == steps:
+            return False
+        record.goal_steps = steps
         await self._persist()
         return True
 

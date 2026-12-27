@@ -25,9 +25,12 @@ from tests.test_turn_checks import _ended, _job, _run, _shell
 from tests.test_turn_outcome import _call, _list, _say, _write
 from tstd.config import LoopEnforcement
 from tstd.hooks_config import HookEntry, HooksConfig
+from tstd.job_checks import JobChecks
 from tstd.mock import Script
 from tstd.protocol import SessionState as SessionStateEvent
 from tstd.protocol import TodoLoop, TurnComplete
+from tstd.session import Session
+from tstd.tools.results import ToolResult
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX command lines")
 
@@ -57,7 +60,17 @@ LINT, LINT_FIX = "npm run lint", "npm run lint -- --fix"
 LOOP = "for t in lint test; do if ! npm run $t; then echo bad; exit 1; fi; done"
 SAVED = "npm test > t.log; rc=$?; if [ $rc -ne 0 ]; then tail t.log; exit $rc; fi"
 COUNTED = "bad=0; for p in a b; do if [ ! -f $p ]; then bad=$((bad+1)); fi; done; exit $bad"
+GROUP = "if ! (cd web && npm test); then echo bad; exit 1; fi"
+LOOKS = {
+    "if": "if [ -f notes.txt ]; then grep price notes.txt; fi",
+    "and": "[ -f notes.txt ] && grep price notes.txt",
+}
 PAGE = "if [ ! -s index.html ]; then echo 'no page'; exit 1; fi; echo there"
+
+
+def _line(command: str) -> str:
+    """*command* as the ending names it."""
+    return " ".join(command.split())
 
 
 def _fix(path: str) -> Script:
@@ -91,9 +104,23 @@ ROWS = [
         for name, hidden in {
             "log": "npm test > t.log 2>&1; tail t.log",
             "or-true": "npm test || true",
-            "echo": "npm test; echo $?",
+            "pipe-echo": f"{PIPED}; echo $?",
         }.items()
         for order, commands in {"last": [BUILD, hidden], "first": [hidden, BUILD]}.items()
+    ],
+    # The exit code printed as the last line is the check's own.
+    *[
+        row
+        for printed in (
+            "npm test; echo $?",
+            'npm test 2>&1; echo "exit=$?"',
+            "npm test\necho exit code: $?",
+        )
+        for row in (
+            Row(f"3 {printed!r} last", [BUILD, printed], "needs_you", [_line(printed)], FAILS),
+            Row(f"3 {printed!r} first", [printed, BUILD], "unchecked", [_line(printed)], FAILS),
+            Row(f"3 {printed!r} passes", [printed], "checked"),
+        )
     ],
     Row("4", [BUILD, TEST], "needs_you", [TEST], FAILS),
     Row("5", [API, WEB], "unchecked", [API], {"api/test": 1}),
@@ -124,6 +151,14 @@ ROWS = [
     # A question that came true is no pass on a line that ended with another code than 0.
     Row("15 loop", [BUILD, LOOP], "needs_you", [LOOP], FAILS),
     Row("15 loop, mended", [LOOP, _fix("test"), LOOP], "checked", [], FAILS, review=[LOOP]),
+    Row("15 group", [BUILD, GROUP], "needs_you", [GROUP], {"web/test": 1}),
+    Row("15 group passes", [GROUP], "checked"),
+    # A look that finds nothing is no check that failed.
+    *[
+        Row(f"15 look, {name}", [notes, TEST, look], "checked", review=[TEST, look])
+        for notes in [_write("Hello", path="notes.txt")]
+        for name, look in LOOKS.items()
+    ],
     Row("15 saved code", [BUILD, SAVED], "unchecked", [SAVED], FAILS),
     Row("15 counted", [BUILD, COUNTED], "needs_you", [COUNTED]),
     Row("15 page", [BUILD, PAGE], "needs_you", [PAGE]),
@@ -154,6 +189,11 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return root
 
 
+def _met(text: str, times: int) -> list[Script]:
+    """Replies that say the goal is met, none of them a repeat of the one before."""
+    return [_say(f"{text} Look {n}.\n\nGoal: met") for n in range(1, times + 1)]
+
+
 def _calls(commands: list[str | Script]) -> list[Script]:
     return [_shell(c) if isinstance(c, str) else c for c in commands]
 
@@ -176,7 +216,9 @@ async def test_the_ending_of_a_row(project: Path, row: Row, review: bool) -> Non
     if review:
         script += _calls(row.commands if row.review is None else row.review)
     session = await _job(
-        project, [*script, *[_say("I ran it.")] * 6], mode="enforce" if review else "off"
+        project,
+        [*script, *_met("I ran it.", 6)],
+        mode="enforce" if review else "off",
     )
     kinds, ended = _ended(session)
     assert (ended.outcome, [need.text for need in ended.needs]) == (row.outcome, row.named)
@@ -240,7 +282,8 @@ async def _review(project: Path, row: Row, rounds: int) -> tuple[list[str], Turn
         (project / f"{check}.code").write_text(str(code), encoding="utf-8")
     left = [("Publish it", "blocked", row.blocked)] if row.blocked else []
     done = _list(("Fix the cart", "done", None), *left)
-    script = [_write(), done, _say("Fixed."), *_calls(row.commands), *[_say("I ran it.")] * 6]
+    ran = _met("I ran it.", 6)
+    script = [_write(), done, _say("Fixed."), *_calls(row.commands), *ran]
     return _ended(await _job(project, script, review_rounds=rounds))
 
 
@@ -270,7 +313,7 @@ async def test_an_edit_that_failed_in_the_last_round_is_no_check(
         _list(("Fix the cart", "done", None)),
         _say("Fixed."),
         *_calls([_write("y", path="../outside.txt"), *ran]),
-        *[_say("That is all.")] * 4,
+        *_met("That is all.", 4),
     ]
     kinds, ended = _ended(await _job(project, script, review_rounds=1))
     assert kinds == ["review_started", "review_limit"]
@@ -285,9 +328,9 @@ async def test_a_last_round_a_hook_sent_on_is_judged_by_its_own_checks(project: 
     script = [
         _write(),
         _list(("Fix the cart", "done", None)),
-        *[_say("Nothing to add.")] * 3,
+        *_met("Nothing to add.", 3),
         *_calls([_write("y"), BUILD]),
-        *[_say("It builds.")] * 3,
+        *_met("It builds.", 3),
     ]
     hooks = HooksConfig(stop=[HookEntry(command=command)])
     kinds, ended = _ended(await _job(project, script, review_rounds=1, hooks=hooks))
@@ -327,7 +370,12 @@ async def test_row_8_a_program_that_is_not_there_does_not_need_you(project: Path
     """ "Is Go installed?" The answer is no, and that is a right answer."""
     asked = _list(("Look for Go", "in_progress", None))
     done = _list(("Look for Go", "done", None))
-    script = [asked, _shell("go version"), done, *[_say("No, Go is not installed.")] * 6]
+    script = [
+        asked,
+        _shell("go version"),
+        done,
+        *_met("No, Go is not installed.", 6),
+    ]
     _, ended = await _run(project, script)
     assert ended.outcome != "needs_you"
     assert ended.needs == []
@@ -340,7 +388,7 @@ async def _ends(
     project: Path, *commands: str | Script, mode: LoopEnforcement = "off"
 ) -> tuple[str | None, list[str]]:
     """The outcome of a job that ran *commands*, and what it names."""
-    script = [_write(), *_calls(list(commands)), *[_say("I ran it.")] * 6]
+    script = [_write(), *_calls(list(commands)), *_met("I ran it.", 6)]
     _, ended = await _run(project, script, mode=mode)
     return ended.outcome, [need.text for need in ended.needs]
 
@@ -371,6 +419,31 @@ async def test_every_loop_mode_says_that_you_are_needed(
 async def test_other_ways_to_hide_how_the_tests_went(project: Path, command: str) -> None:
     (project / "test.code").write_text("1", encoding="utf-8")
     assert await _ends(project, command, BUILD) == ("unchecked", [command])
+
+
+@pytest.mark.parametrize(
+    ("command", "printed", "failing", "left"),
+    [
+        # Only bash knows PIPESTATUS, so these results are written out, not run.
+        ('npm test | tail; echo "tests ended with ${PIPESTATUS[0]}."', "with 1.", True, True),
+        ('npm test | tail; echo "tests ended with ${PIPESTATUS[0]}."', "with 0.", False, False),
+        # `tail`'s own code.
+        ('npm test | tail; echo "tests ended with $?."', "with 0.", False, True),
+        ('npm test; echo "tests ended with $?."', "with 1.", True, True),
+        # The command wrote the line that ends its output, so nobody knows the last one.
+        ('npm test; echo "tests ended with $?."', "with 1.\n── stderr ──\nx", False, True),
+    ],
+)
+def test_a_printed_exit_code_is_read_from_the_last_line(
+    command: str, printed: str, failing: bool, left: bool
+) -> None:
+    output = f"exit code: 0\n── stdout ──\n1 test\ntests ended {printed}\n\n── stderr ──\n(empty)"
+    ran = ToolResult(tool_call_id="1", name="shell", status="success", output=output)
+    work = JobChecks(Session("/work"))
+    work.track([("shell", {"command": command}, ran)], None)
+    assert (bool(work.failing), bool(work.left)) == (failing, left)
+    if failing:
+        assert work.failing[0].reason == "exited with code 1"
 
 
 @pytest.mark.parametrize(

@@ -304,6 +304,8 @@ def _two_turns(workspace: Path) -> MockProvider:
                 Script(kind="stream", content="hello"),
                 Script(kind="tool_call", tool_batch=_reads(workspace)),
                 Script(kind="stream", content="read them"),
+                # The app's question at the end of three or more calls without a list.
+                Script(kind="stream", content="Goal: met"),
             ]
         }
     )
@@ -398,7 +400,7 @@ async def test_calibrated_ratio_elides_what_the_raw_estimate_lets_through(
     session = Session(str(calibrated_dir))
     await _drive(session, await _run(session, mock, config, calibrated_dir, store))
 
-    assert len(mock.calls) == 3
+    assert len(mock.calls) == 4
     assert len(_tool_texts(mock.calls[2])) == _READS
     events = [e for e in session.event_log.all_events if isinstance(e, ContextCompacted)]
     assert len(events) == 1
@@ -421,10 +423,9 @@ async def test_turn_start_log_carries_the_ratio(
         for record in caplog.records
         if record.name == "tstd.loop" and record.getMessage() == "turn start"
     ]
-    assert len(ratios) == 3
+    assert len(ratios) == 4
     assert ratios[0] is None
-    assert ratios[1] == pytest.approx(_REPORTED_RATIO, rel=0.01)
-    assert ratios[2] == pytest.approx(_REPORTED_RATIO, rel=0.01)
+    assert ratios[1:] == pytest.approx([_REPORTED_RATIO] * 3, rel=0.01)
 
 
 async def test_a_provider_without_usage_leaves_the_estimate_raw(tmp_path: Path) -> None:

@@ -83,6 +83,15 @@ def _deltas(session: Session) -> str:
     return "".join(e.delta for e in session.event_log.all_events if isinstance(e, AssistantDelta))
 
 
+def _put_page(text: str, narration: str = "") -> Script:
+    return Script(
+        kind="tool_call",
+        tool_name="shell",
+        tool_arguments=json.dumps({"command": f"echo {text} > page.html"}),
+        narration=narration,
+    )
+
+
 async def _shell_run(
     tmp_path: Path,
     brain: list[Script],
@@ -370,6 +379,7 @@ class TestShellCheck:
                 tool_arguments=json.dumps({"command": "touch done.txt"}),
             ),
             _say("Now it is really done."),
+            _say("Goal: met"),
         ]
         session, mock, runner = await _shell_run(tmp_path, brain, _boundary("$ test -f done.txt"))
         turn = await wait_for_turn(session, 1, 15.0)
@@ -381,7 +391,7 @@ class TestShellCheck:
         assert checks[0].items[0].passed is False
         assert "exit code: 1" in checks[0].items[0].detail
         calls = _brain(mock)
-        assert len(calls) == 3
+        assert len(calls) == 4  # the last one answers whether the goal is met
         # The failure went back to the model as a user message ...
         feedback = _last_user(calls[1])
         assert "done-check failed" in feedback
@@ -515,6 +525,101 @@ class TestWorkerCheckAndGoal:
         assert "Item: The README documents every new flag" in prompt
         assert "Objective: build the feature" in prompt
         assert "Last assistant: Started." in prompt
+        await runner.cancel()
+
+    async def test_the_worker_judges_the_report(self, tmp_path: Path) -> None:
+        """Not the sentence before the last call, after which only the goal line came."""
+
+        def shell(command: str, narration: str = "") -> Script:
+            return Script(
+                kind="tool_call",
+                tool_name="shell",
+                tool_arguments=json.dumps({"command": command}),
+                narration=narration,
+            )
+
+        again = shell("test -f page.html", "Fresh check before closing.")
+        brain = [
+            shell("echo hi > page.html"),
+            _say("The page has the opening hours."),
+            again,
+            _say("Goal: met"),
+            _say("The headline has them too now."),
+            again,
+            _say("Goal: met"),
+        ]
+        session, mock, runner = await _shell_run(
+            tmp_path, brain, _boundary("The hours are in the headline"), worker=("RED", "GREEN")
+        )
+        await wait_for_turn(session, 1, 15.0)
+        assert [c.outcome for c in _checks(session)] == ["retry", "passed"]
+        first, second = [_last_user(call).split("Last assistant: ")[1] for call in _worker(mock)]
+        assert first.startswith("The page has the opening hours.\n")
+        # What came last stands first: the worker reads no more than a beginning.
+        assert second.startswith("The headline has them too now.\n")
+        await runner.cancel()
+
+    @pytest.mark.parametrize("command", [False, True], ids=["words failed", "a command failed"])
+    async def test_what_was_written_before_words_failed_is_not_judged_again(
+        self, tmp_path: Path, command: bool
+    ) -> None:
+        """The report was in the wrong language, so the agent wrote it again. When only a
+        command failed, the report was right: what is said of the repair stands beside it."""
+        first, second = "The page is there, with the hours.", "La p\u00e1gina est\u00e1 lista."
+        checks = ["The reply is written in Spanish", *(["$ grep -q done page.html"] * command)]
+        repaired = [_put_page("done")] if command else []
+        last = _say(f"{second}\n\nGoal: met")
+        session, mock, runner = await _shell_run(
+            tmp_path,
+            [_put_page("hi"), _say(first), _say("Goal: met"), *repaired, last],
+            _boundary(*checks),
+            worker=("GREEN" if command else "RED", "GREEN"),
+        )
+        await wait_for_turn(session, 1, 15.0)
+        assert [c.outcome for c in _checks(session)] == ["retry", "passed"]
+        judged = _last_user(_worker(mock)[1]).split("Last assistant: ")[1]
+        assert (second in judged, first in judged) == (True, command)
+        assert "Goal: met" not in judged  # it is for the app, in the next try as well
+        # What was only added would be judged without the report it belongs to.
+        failed = next(t for call in _brain(mock) if "done-check" in (t := _last_user(call)))
+        assert ("write the whole report again" in failed) is not command
+        await runner.cancel()
+
+    async def test_a_saved_file_counts_for_the_judge(self, tmp_path: Path) -> None:
+        """TD-5557: the judge reads the report and has none of the agent's instructions, so
+        its question says that a file in the project counts, and so does what the agent is
+        told when the judge said no."""
+        report = "The complete page is saved in page.html."
+        session, mock, runner = await _shell_run(
+            tmp_path,
+            [_put_page("hi"), _say(report), _say("Goal: met"), _say(report), _say("Goal: met")],
+            _boundary("The complete file is returned"),
+            worker=("RED", "GREEN"),
+        )
+        await wait_for_turn(session, 1, 15.0)
+        for call in _worker(mock):
+            question, shown = _last_user(call).split("Last assistant: ")
+            assert "may name a saved file instead of repeating its text" in question
+            assert shown.startswith(report)
+        failed = next(t for call in _brain(mock) if "done-check" in (t := _last_user(call)))
+        assert "A file you saved in the project may be named" in failed
+        await runner.cancel()
+
+    async def test_the_report_from_before_is_judged_when_nothing_was_written(
+        self, tmp_path: Path
+    ) -> None:
+        """The agent mended the page, and said only the line that is for the app."""
+        report, mends = "The page has the opening hours.", _put_page("8-18", "Into the headline.")
+        session, mock, runner = await _shell_run(
+            tmp_path,
+            [_put_page("hi"), _say(report), _say("Goal: met"), mends, _say("Goal: met")],
+            _boundary("The hours are in the headline"),
+            worker=("RED", "GREEN"),
+        )
+        await wait_for_turn(session, 1, 15.0)
+        judged = [_last_user(call).split("Last assistant: ")[1] for call in _worker(mock)]
+        assert len(judged) == 2
+        assert all(text.startswith(f"{report}\n") for text in judged)
         await runner.cancel()
 
     async def test_goal_sets_works_and_is_met(self, tmp_path: Path) -> None:

@@ -165,6 +165,33 @@ class TestRunAgainstMockDaemon:
         assert "assistant_delta" not in out
         assert '"type"' not in out
 
+    @pytest.mark.server_wait
+    @pytest.mark.parametrize("output", ["text", "json", "ndjson"])
+    async def test_a_server_that_is_down_ends_the_run_with_its_error(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], output: str
+    ) -> None:
+        """Somebody waits for the command: it says so after the normal tries."""
+        busy = Script(kind="text", content="hello after all", fail_times=1, status_code=503)
+        daemon, task = await _start_daemon(tmp_path / "data", busy)
+        try:
+            args = ["run", "--workspace", str(_workspace(tmp_path)), "--message", "hello"]
+            args += ["--data-dir", str(tmp_path / "data"), "--output", output]
+            code = await asyncio.to_thread(cli.main, args)
+            [session] = daemon.session_registry.all_sessions()
+            assert not session.turn_in_flight  # nothing goes on after the command
+        finally:
+            await _stop_daemon(daemon, task)
+        captured = capsys.readouterr()
+        assert code == 1
+        assert "The model server isn't answering (503" in captured.err
+        assert "assistant_delta" not in captured.out
+        if output == "text":
+            assert captured.out == ""
+        if output == "json":
+            said = json.loads(captured.out)
+            assert said["reply"] == ""
+            assert said["error"]["message"].startswith("The model server isn't answering (503")
+
     async def test_failed_turn_exits_nonzero(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:

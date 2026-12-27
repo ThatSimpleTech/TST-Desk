@@ -1,16 +1,20 @@
 """What the model is told about read-only plan mode (TD-5123).
 
 Plan mode lives on the router (TD-4603) and is judged by the classifier's
-``plan-mode`` rule. This module only holds the words: the note a turn's
-message carries while planning, and the refusal a call gets when plan
-mode stops it. Kept free of session and daemon imports so the dispatcher
+``plan-mode`` rule. This module only holds the words: the note at the
+end of every request while planning (``todo_loop.request_messages``), and the
+refusal a call gets when plan mode stops it.
+Kept free of session and daemon imports so the dispatcher
 can use it.
 """
 
 from __future__ import annotations
 
+import re
+from dataclasses import replace
+
 from .autonomy.classifier import DecisionRequest
-from .provider import MessageContent
+from .provider import ChatMessage
 
 #: ``ToolResult.error_code`` of a call plan mode refused.
 PLAN_MODE_REFUSED = "plan_mode"
@@ -30,15 +34,33 @@ _NEXT = (
 )
 
 
-def with_plan_note(content: MessageContent) -> MessageContent:
-    """*content* with the plan-mode note after it, as the model receives it.
+# The note as earlier versions stored it with the person's message.
+_STORED_NOTE = re.compile(r"(?:\A|\n\n)\[Plan mode is on\. You are planning[^\]]*\]")
 
-    The note follows the person's own words, so their message stays
-    first; the window shows the message as typed (``user_turn``).
+
+def drop_stored_notes(messages: list[ChatMessage]) -> bool:
+    """Take the note out of a chat an earlier version saved; True when one was there.
+
+    That version kept the note with the message, so the model went on reading
+    that it must not change anything after the plan was approved.
     """
-    if isinstance(content, str):
-        return f"{content}\n\n{PLAN_NOTE}"
-    return [*content, {"type": "text", "text": PLAN_NOTE}]
+    changed = False
+    for at, message in enumerate(messages):
+        content = message.content
+        if message.role != "user" or not content:
+            continue
+        if isinstance(content, str):
+            kept: str | list[dict[str, object]] = _STORED_NOTE.sub("", content)
+        else:
+            kept = [
+                part
+                for part in content
+                if part.get("type") != "text" or not _STORED_NOTE.fullmatch(str(part.get("text")))
+            ]
+        if kept and kept != content:
+            messages[at] = replace(message, content=kept)
+            changed = True
+    return changed
 
 
 def _why(request: DecisionRequest) -> str:

@@ -197,7 +197,7 @@ async def handle_workflow(
     slots = asyncio.Semaphore(limits.max_parallel)
 
     async def one(plan: _Plan) -> _Outcome:
-        async with slots:
+        async with slots, parent.beside():
             spec = ChildTask(
                 task=plan.task,
                 kind=plan.kind,

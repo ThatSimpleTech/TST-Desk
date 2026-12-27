@@ -92,10 +92,10 @@ _MODEL_HELP: dict[str, str | tuple[str, str]] = {
     ),
     "LoopConfig.review": (
         "punch_list: every concrete thing the request names (each part, detail and placement) "
-        "is its own todo item with a check, and the review checks each one by the kind of "
-        "work: close-ups and measured gaps for visual and 3D work, tests for code, a real run "
-        "for apps. Reading files does not count as a check. basic: the review from before this "
-        "setting. Used by enforce and end_check."
+        "is its own todo item with a check. The review judges the whole of visual work "
+        "first, then checks each item by the kind of work: close-ups and measured gaps for "
+        "visual and 3D work, tests for code, a real run for apps. Reading files does not count "
+        "as a check. basic: the review from before this setting. Used by enforce and end_check."
     ),
     "LoopConfig.review_rounds": (
         "The most review rounds a turn gets: after that many the turn ends, even when the "
@@ -281,8 +281,8 @@ _MODEL_HELP: dict[str, str | tuple[str, str]] = {
         "Stop a stream that sends no usable chunk for this long. Not set: off.",
         S,
     ),
-    "TierConfig.fallbacks": "Backup endpoints tried in order when this one is down. Each is "
-    "a whole tier with its own slug, key and prices.",
+    "TierConfig.fallbacks": "Backup endpoints tried in order when this one is down or its "
+    "account is out of credit. Each is a whole tier with its own slug, key and prices.",
     "ReplyGuardConfig.junk": "Cut a reply whose recent output is mostly a script nobody in "
     "the conversation writes.",
     "ReplyGuardConfig.junk_ratio": "Share of recent output in such a script that counts as "

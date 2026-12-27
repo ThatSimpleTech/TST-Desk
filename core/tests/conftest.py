@@ -106,6 +106,22 @@ def _goal_gate(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) 
         monkeypatch.setattr(TurnGoalSteps, "active", lambda self: False)
 
 
+@pytest.fixture(params=["gate off", pytest.param("gate on", marks=pytest.mark.goal_gate)])
+def either_gate(request: pytest.FixtureRequest) -> str:
+    """The test runs twice, without the goal gate and with it."""
+    return str(request.param)
+
+
+@pytest.fixture(autouse=True)
+def _server_wait(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A turn waits for its model server only in tests marked ``server_wait``.
+
+    Every other test's scripted failure ends its turn, as it did before.
+    """
+    if request.node.get_closest_marker("server_wait") is None:
+        monkeypatch.setattr("tstd.server_wait.allowed", lambda _retry: False)
+
+
 @pytest.fixture(autouse=True)
 def _core_tools(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     """The core tool set (TD-5483) is on only in tests marked ``core_tools``.

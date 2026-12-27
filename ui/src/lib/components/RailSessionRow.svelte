@@ -493,13 +493,16 @@
 	}
 
 	.row-where {
+		flex-shrink: 1000;
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
 
-	/* The word that says what the chat needs is never the part cut off (TD-5521). */
+	/* The word that says what the chat needs is the last to be cut off (TD-5521):
+	   only a narrow rail with the whole folder gone gets to it. */
 	.row-state {
-		flex: none;
+		overflow: hidden;
+		text-overflow: ellipsis;
 		color: var(--color-ink-secondary);
 	}
 

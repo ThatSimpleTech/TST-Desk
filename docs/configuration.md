@@ -456,7 +456,7 @@ Four guardrails hold whatever `browser_asks` says (TD-5471, TD-5472):
 | `accessibility` | mapping | see below | Element-level desktop tools on the accessibility tree (TD-5220). Off by default. |
 | `stop_shortcut` | string | `Ctrl+Alt+Super+Period` | System-wide shortcut that stops computer use on the whole machine, even while TST Desk is in the background (TD-5224): ⌃⌥⌘. on macOS, Ctrl+Alt+Super+. elsewhere. It creates the same stop-file as the title-bar Stop, so every computer-use client halts. It only engages: resume is a click in TST Desk, because an agent can press key combos. Modifiers `Ctrl`, `Alt`/`Option`, `Super`/`Cmd`, `Shift` joined with `+`, then one key (`Period`, `F12`, `KeyS`, …). Empty turns it off. Read at launch. Not available in a Wayland session. |
 | `local_worker_preset` | string | *empty* | After this session has used a `desktop_` or `browser_` tool, the worker *client* uses that named preset's worker tier (loopback URL + optional slug). Brain stays on the active preset. Empty never remaps. The name is a preset key, not a model slug. Lead-turns, `set_tier`, and escalation are unchanged. |
-| `max_prompt_images` | int ≥ -1 | `-1` | How many `image_url` parts a completion may keep; `-1` is unlimited. Oldest images (screenshots, and images `fs_read` returned) are dropped first. `1` matches gateway-model (`--limit-mm-per-prompt image:1`). After a host refuses a request as too big, this cap stays as set: the session instead learns how many bytes of images that host took and fits later requests to it, making the oldest images smaller (long side 1280 px, JPEG) before it drops any, and it never drops the newest two (TD-5456, TD-5480). It also caps the page images one PDF read returns (at most 5), and `0` makes `fs_read` treat every tier as text-only (TD-5130). |
+| `max_prompt_images` | int ≥ -1 | `-1` | How many `image_url` parts a completion may keep; `-1` is unlimited. Oldest images (screenshots, and images `fs_read` returned) are dropped first. `1` matches gateway-model (`--limit-mm-per-prompt image:1`). After a host refuses a request as too big, this cap stays as set: the session instead learns how many bytes of images that host took and fits later requests to it (TD-5456, TD-5480). When a request is over that, every image but the newest two and those the model has not answered yet is made smaller in one step (long side 1280 px, JPEG), so the requests after it send the earlier messages unchanged and the host's prompt cache holds until the room is used up (TD-5556). If that is not enough, those are made smaller as well, and only then are the oldest dropped, never the newest two. It also caps the page images one PDF read returns (at most 5), and `0` makes `fs_read` treat every tier as text-only (TD-5130). |
 
 #### Comparing with DeskDive
 
@@ -667,7 +667,9 @@ What each channel sends comes from one table, `tstd/alert_text.py`
 (TD-5507): a chat that pauses until you lift it (a spend cap, open list
 items, repeated calls) sends one alert that starts with `Paused:` and gives
 the reason, on every channel that is on. An approval, a question, a plan to
-review and a finished or failed turn send as before. A turn you stopped
+review and a finished or failed turn send as before. A turn that starts to
+wait for its model server sends one alert per outage (`Waiting for the model
+server:`), whose end is the turn's own alert. A turn you stopped
 yourself sends nothing. A chat whose loop crashed ends its turn with
 `loop_crashed`, so it alerts as a failed turn.
 
@@ -1193,7 +1195,7 @@ The `consult` tool (TD-5119) lets the tier doing the work ask a stronger
 one for help without handing it the turn. The model sends one short
 question (up to 2,000 characters) and the context it picks (up to 16,000
 characters: the code, the error, the plan or the options), and gets the
-answer back as the tool result, cut to 800 tokens. The adviser sees
+answer back as the tool result, cut to 4,000 tokens. The adviser sees
 nothing else: not the conversation, not the workspace, and it has no tools.
 
 - `to` is `brain` (the default) or `validator`. A brain that has the tool
@@ -1215,10 +1217,28 @@ nothing else: not the conversation, not the workspace, and it has no tools.
 - Stop ends a consult in flight, a delegate child's too: the call is
   cancelled at once and the adviser stops generating. It still counts
   toward `max_per_turn`.
+- The app makes one such call itself for a stuck job: when the last review
+  round (`loop.review_rounds`) comes and a check still fails, an item is
+  blocked, or the agent said a second time in one round that something is
+  missing; when the agent ends a job earlier while a check still fails; or
+  when the turn is about to pause with items open. A check that only an
+  earlier job left, and that has not run since, brings no such call unless
+  your message goes on with that job, as "continue" does also when that check is
+  all that is left. When the job counts such a check, the comparison at its end names
+  it, and asks the agent to run it. The app asks the brain what to
+  do differently and gives the answer to the model doing the work, which goes
+  on with the next round or the open item. When no advice comes, the turn goes
+  on, ends or pauses as it would have. The brain sees the request, the
+  goal, the todo list, the checks that have not passed with the end of what
+  they printed, the last reply and the turn's file changes: at most 16,000
+  characters, with keys taken out. It happens at most once a turn, the same turn
+  tried again after a failure included, only while
+  a tier in `tiers` does the work and the brain is another model, never past a
+  cap, and it does not count toward `max_per_turn`.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `tiers` | list of `brain`, `worker`, `validator` | `[worker]` | The tiers offered `consult`. `[]` turns it off everywhere. Repeats are dropped. |
+| `tiers` | list of `brain`, `worker`, `validator` | `[worker]` | The tiers offered `consult`. `[]` turns it off everywhere, the app's own call for a stuck job included. Repeats are dropped. |
 | `max_per_turn` | int 1..20 | `2` | Consults one turn may make, delegate children included. |
 
 <!-- verify: model -->
@@ -1278,10 +1298,126 @@ compare the ways of running a turn.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `enforcement` | `enforce`, `remind`, `off` or `end_check` | `enforce` | `enforce`: the model writes a goal (the request in its words, what top quality means, how it will be checked) before any call that changes the work (a change without one comes back unrun; ignored twice, one request offers only `task_list`, and if that brings no goal the app writes it from the user's own message and the work goes on; in a chat the model may also answer in words, and the ending then says what did not run, TD-5524), and is asked whether the work meets it, as `goal_check` sets; work that begins with no todo list is asked for one, starting with every item the user's message names; the list rides at the end of every request with the next open item; a turn that ends with items open is sent back to the next one (twice in a row with nothing done in between pauses it, or ends it as "Needs you" in the last round allowed); and when every item is done or blocked, review rounds re-run each item's check until a round changes no file outside the scratch folder, or `review_rounds` rounds have run. `remind`: nothing is blocked or pinned; the next request carries a one-line reminder when work began with no list, or the list has not changed in 10 tool calls, and the model decides when it is done. `off`: the `task_list` tool is offered, nothing more; an unquoted `off` works too (YAML reads it, like `no` or `false`, as false, which counts as `off`). `end_check`: the goal is required before any change, the list is asked for and pinned, and the first time the model ends the turn it is asked once to check the work against the request. The tool's description is worded for the mode. |
-| `goal_check` | `per_item` or `per_change` | `per_item` | Used only with `enforcement: enforce`. `per_item`: when the model marks a todo item done, it is asked once whether the item meets the goal's bar, which check it ran and what that showed (yes, no or not sure). Yes counts only when a check that passed ran after the last edit (a write, an edit, a delegate or a workflow). A command passes when it exits 0; one that exits with another code leaves the item open with that code in its note, and edits still run so the model can fix what it found (TD-5502). A check sent to the background counts once `shell_job_output` shows it ended with 0. A check is a shell command the read-only list does not cover (tests, a build, a script) or a browser or desktop tool. Reading, listing or searching is one too, with the file tools or a command such as `ls` or `grep`, when it succeeds after the last edit and is at a file that was edited or at a folder that holds one, unless a check failed since that edit. A look that finds nothing is none (the file is not there, no match). Where the edited files are not known, any look counts. How the job ends still rests on what was run (TD-5521). A yes with no such check counts as not sure. The answer is the first word of the reply with a comma, colon, dash, full stop or line end after it ("Yes, the tests pass"); "No problem" or "Yes the tests pass" is no answer, and the model is asked again, in both settings. No or not sure reopens the item with the reason in its note; nothing is undone. An item goes back once for each change: when it is marked done again and falls short again with nothing changed since, it stays done, and the job does not end as checked until that is settled. A change is an edit, a helper or a workflow, or a check that ended differently than the time before. `per_change`: after each step that changed the work, the model answers whether it brought the project closer (closer, not closer or not sure); a step that is not closer is undone from its checkpoint unless the model says why it stays (outside a git repository, the file tools' changes in that step are undone from copies kept in the chat's data folder), and marking an item done is asked as well. In both, after a not sure, edits wait until a check runs or the model has looked; after a no they never wait. In `per_change`, a step answered not sure stays open until its check, whose batch joins it: the answer after the check is for both, and not closer undoes both. |
-| `review` | `punch_list` or `basic` | `punch_list` | How the todo list is written and checked under `enforce` and `end_check` (TD-5482); `remind` and `off` read the same under either. `punch_list`: every concrete thing the request names is its own item with a check, down to a detail or a placement ("the sign hangs above the door"). Each review round (and `end_check`'s one check) first re-reads the request and adds any missing item, then checks each item on the work as it is now, by the kind of work the model sees: for visual, UI or 3D work, fresh screenshots and close-ups of each named part from several angles, compared with earlier ones, and for 3D a script that reports the gaps and contacts between objects (what should rest on something touches it, what should not intersect does not); for code, the tests that cover each item; for an app, launching it and using each flow. Only a shell command the read-only list does not cover, or a browser or desktop tool, counts as a round's check, and a command only when it exits 0 (TD-5502): a round with none is asked once to run its checks or fix what the command found. Reading files alone is no check, and neither is a command that failed, was refused, ran out of time or is still running in the background; one sent to the background counts once `shell_job_output` shows it ended with 0. `basic`: the wording from before this setting, and any tool call counts. Use it to compare the two. |
+| `enforcement` | `enforce`, `remind`, `off` or `end_check` | `enforce` | `enforce`: the model writes a goal (the request in its words, what top quality means, how it will be checked) before any call that changes the work (a change without one comes back unrun; ignored twice, one request offers only `task_list`, and if that brings no goal the app writes it from the user's own message and the work goes on; in a chat the model may also answer in words, and the ending then says what did not run, TD-5524; in a chat that has had a goal, the first five replies of a turn that change something run without one, so a small follow-up needs no goal and no list; with `review: basic`, and under `end_check`, a chat is asked for a goal only once), and is asked whether the work meets it, as `goal_check` sets; work that begins with no todo list is asked for one, starting with every item the user's message names (such a follow-up at the sixth reply with changes); the list rides at the end of every request with the next open item; a turn that ends with items open is sent back to the next one (twice in a row with nothing done in between pauses it until you write a message or press Resume, or ends it as "Needs you" in the last round allowed); and when every item is done or blocked, review rounds re-run each item's check until a round changes no file outside the scratch folder, or `review_rounds` rounds have run. `remind`: nothing is blocked or pinned; the next request carries a one-line reminder when work began with no list, or the list has not changed in 10 tool calls, and the model decides when it is done. `off`: the `task_list` tool is offered, nothing more; an unquoted `off` works too (YAML reads it, like `no` or `false`, as false, which counts as `off`). `end_check`: the goal is required before any change, the list is asked for and pinned, and the first time the model ends the turn it is asked once to check the work against the request. The tool's description is worded for the mode. |
+| `goal_check` | `per_item` or `per_change` | `per_item` | Used only with `enforcement: enforce`. `per_item`: when the model marks a todo item done, it is asked once whether the item does its own part of the goal, to the goal's quality (what other items still have to do does not count against it), and which check it ran or what falls short (yes, no or not sure). Yes counts only when a check that passed ran after the last edit (a write, an edit, a delegate or a workflow). A command passes when it exits 0; one that exits with another code leaves the item open with that code in its note, and edits still run so the model can fix what it found (TD-5502). A check sent to the background counts once `shell_job_output` shows it ended with 0. An exit code that the command prints last (`npm test; echo "exit=$?"`) is the check's own. After a pipe that is the code of its last command; the first one's, `${PIPESTATUS[0]}`, counts only with bash, since no other shell knows it, and the shell tool runs `/bin/sh`, which on many systems is not bash. A check is a shell command the read-only list does not cover (tests, a build, a script), a browser or desktop tool, or a look: reading, listing or searching with the file tools, or a command of the read-only list that exits 0. After edits to known files the look has to be at one of them or at a folder that holds one (a search that finds nothing, or whose filter leaves the file out, shows none); with no edit since the last check, or after a delegate or a workflow, any look counts. A look never makes up for a check that failed since the last edit, nor for a test or a build that still runs in the background, and it is no check for how the job ends (below). A yes with no such check counts as not sure. The answer is the first word of the reply with a comma, colon, dash, full stop or line end after it ("Yes, the tests pass"); "No problem" or "Yes the tests pass" is no answer, and the model is asked again, in both settings. No or not sure reopens the item with the reason in its note, once for each change; nothing is undone. When the model marks the same item done again (the same text, or the same words in another order) and no change was seen since it was reopened, it stays done, its note keeps what fell short, and the comparison with the goal at the end of the job names it; until that says the goal is met, this job, and a later one that goes on with the same list, ends at best as "Done, not checked". Marked done anew once something has changed, it is asked about again, and a yes settles it too; where only a check was missing, so does a test or a build that passes later. It is not asked about with the items that are marked done after it. A change is an edit after which the files are not as before, a delegate or workflow that took effect, or a check that ended differently than its own last run (the first check counts, and so does the first that fails after others passed). Files in the chat's scratch folder or in a temp folder outside the workspace are none, and a command that does not say which files it changes (`git checkout`, `tar`) counts each time. `per_change`: after each step that changed the work, the model answers whether it brought the project closer (closer, not closer or not sure); a step that is not closer is undone from its checkpoint unless the model says why it stays (outside a git repository, the file tools' changes in that step are undone from copies kept in the chat's data folder), and marking an item done is asked as well. In both, after a not sure, edits wait until a check runs or the model answers no: then it has said what is missing and may work on it. A look that finds nothing, or that a file is not there, lets edits run as well, and so does the item's own check when the app named it and it was run word for word, or, once an edit came back for want of an item's check, any look; none of these is a check for a yes. An item that stays done lets edits run too. In `per_change`, a step answered not sure stays open until its check or the next change, whose batch joins it: the answer after that is for both, and not closer undoes both. A look lets edits run and asks nothing again. Not sure once more, with no change seen since the last not sure (a change as above), leaves the step as it is, and the work goes on; the next question about a step comes with the next change. |
+| `review` | `punch_list` or `basic` | `punch_list` | How the todo list is written and checked under `enforce` and `end_check` (TD-5482); `remind` and `off` read the same under either. `punch_list`: every concrete thing the request names is its own item with a check, down to a detail or a placement ("the sign hangs above the door"). Each review round (and `end_check`'s one check) starts with the whole when the result is visual (TD-5555): a fresh screenshot of the view a person opens on, compared with the last one, and a todo item for each change that would make it clearly better, surroundings included. After a small change to something that exists it only sees whether that fits the rest. It then re-reads the request and adds any missing item, and checks each item on the work as it is now, by the kind of work the model sees: for visual, UI or 3D work, fresh screenshots and close-ups of each named part from several angles, compared with earlier ones, and for 3D a script that reports the gaps and contacts between objects (what should rest on something touches it, what should not intersect does not); for code, the tests that cover each item; for an app, launching it and using each flow. Only a shell command the read-only list does not cover, or a browser or desktop tool, counts as a round's check, and a command only when it exits 0 (TD-5502): a round with none is asked once to run its checks or fix what the command found. Reading files alone is no check, and neither is a command that failed, was refused, ran out of time or is still running in the background; one sent to the background counts once `shell_job_output` shows it ended with 0. `basic`: the wording from before this setting, and any tool call counts. Use it to compare the two. |
 | `review_rounds` | integer, 0 or more | `5` | Used by `enforcement: enforce`. The most review rounds a turn gets: after that many, the turn ends even when the last round still changed files (TD-5485), and as "Needs you" when an item is still open or blocked, or a test, build, lint or type check that failed has not passed since (TD-5521). Some models keep making small edits round after round, and a round that changes the work otherwise earns another. The same command line run again in a later round is no change. `0` means no limit. |
+
+**How a job ends** under `enforcement: enforce` with `review: punch_list`. The reply that ends a job
+says on its last line whether the goal is met, and each review round asks for that line in the reply
+it asks for anyway. The line counts only once the app has asked for it in the same turn, and only at
+the end of the reply: a report's own "Goal: not met, 40 of 50 sold" is part of the report. When nothing
+is missing the app asks for only `Goal: met`: a reply that is only that line goes out of the chat again,
+with the question, and the reply before it stands. So does a reply that says the same as the one before
+it, or nothing but the app's own words: only its line about the goal counts, when the app had asked for it.
+
+- `Goal: met`, also as "Goal met", "The goal is met", "Goal: achieved", "completed" or "done", and
+  "Objetivo: cumplido": the turn may end, an approved plan it carried out is closed, and so are the items the app
+  itself put on the list for this job. One it put there for an earlier job is for the agent to tick. The same line
+  may say that nothing is missing, that the checks passed or that the work is done ("Goal: met. Done."), and so may
+  the lines below it ("Not done: nothing"). It may also name the file the work was saved in ("Goal: met, the page is
+  saved in `site/index.html`", TD-5557), and then the reply stays in the chat. The app looks for that file, from the
+  project folder: when it is not there or is empty, the agent is told so and asked once, and when it says the same
+  again the job ends at best as "Done, not checked" with that file named. With more than that
+  on the line, or with a "Not done" part in the reply, the agent is asked once whether that was part of the request;
+  when it says the same again, the job ends at best as "Done, not checked" and the plan stays open.
+- `Goal: not met, <what>`, also "Goal: partially met, <what>": what is missing goes on the todo list and the agent carries on, within
+  `review_rounds`. While steps from before your message are open, the first such answer goes on no list: the agent is
+  told which steps those are, to do now what your message asks for, and to leave what it does not ask for. When it
+  names only such a step again, it is told so once more: your message may ask for it after all. The time after that
+  this job has all it needs, and it counts as met. Anything else goes on the list then.
+- `Goal: needs the user, <what>`: the agent is told once that the request, and a plan you approved, is
+  its go-ahead. When it says so again, the turn ends as "Needs you" with that on the list as blocked, and
+  the chat keeps the first of the two lines.
+  When it names only a step from before your message, by that step's own words, and gives no reason or the one the
+  step had, this job has all it needs: it counts as met. The step's words end at a dash, comma, colon or bracket, or at
+  an "and" that only an explanation follows ("and I can't put it right"); the rest is the reason. Other
+  words, or a reason that is new ("it still says permission denied"), are news: they reach you like any other need,
+  and a step that waits for the same takes the new reason, so that it does not stand on the list twice. While
+  steps from before are open, the question names them too, and says that what your message does not ask for does
+  not count.
+  When your message has a word of the step, small words like "the" or "your" aside, it may bring what the step waits
+  for ("The photo is in the folder now", for "Photo of the shop"; "The key is in .env", for "API key for the map"). If the agent says that it still needs you for it, that is news too,
+  and the job ends as "Needs you". After a message without such a word the step is named as from before, each time
+  the agent says so.
+  Each need on the line goes to the step it shares the most words with. A step takes one of them; a second need of the
+  same step gets a place of its own on the list, and so does one whose step is finished. What only stands before a
+  colon ("Review: prices", "Review: contact page") does not make two steps the same.
+- An item that stayed done though it fell short (see `goal_check`) is named in that question with its
+  reason. `Goal: met` settles it; without that, the job's ending names it as "Left as done".
+- No such line: the agent is asked for it twice (once in a turn without a list). Then the job ends at
+  best as "Done, not checked", or, when the reply has a "Not done" part, as "Needs you" with that part
+  on the list. "Not clear" under the ending says what was open, and the next "continue" is held to it.
+
+A turn that changed something without a list, or whose changes came back unrun, is compared with your
+message in the same way, once. The comparison names the steps the agent dropped in the turn, with its
+reasons. No other wording in a reply is read as an answer. The chat shows each comparison as one line on
+the reply.
+
+When all a turn's changes came back unrun and none was made after that, `Goal: met` is answered once:
+the change was never made. When nothing follows, the turn ends as "Done, not checked" and names under
+"Left open" the files it was to write. What the files hold decides: a script that wrote one of them
+counts, a command that left them as they were does not. "Continue" is held to it while they are missing.
+
+A turn that changed nothing, however much it read, and whose reply ends by saying what the agent will do
+next ("I'll build it now") is asked once, out of sight, to do it now if your message asks for that work.
+If you asked only for an answer, an explanation or a plan, or said not to change anything, the reply stands,
+also in the report of a scheduled job. "Moving on to the chart." and "Sigo con ..." are such a promise as well. Words
+that name nobody who does it ("The chart is next.") count when the turn made a call or a step from before your message
+is open. A question may well be answered that way: to a message that ends with a question mark, and with no call
+made, they count only when the reply has a word of such a step.
+Words after a command that came back because no goal was written get the same question, and a turn gets it
+once, whichever came first. After that the words are the end, and "Not run: ..." names the command.
+Words in quotes, in code or in a letter it wrote for you do not count, nor does a rule for the chat ("from
+now on") or another day ("on Monday").
+
+A question of the app's that gets no answer costs the turn nothing. When the replies to it are empty, the
+model's server refuses the call, or a cap you set is reached, the question goes, and the turn ends as it
+would have without it: with what is open named, and at best as "Done, not checked" when the work was not compared.
+A review of the finished list that gets no answer is such a case: "Not clear" names why no answer came (no credit
+left, the request was refused, the model sent nothing), and "continue" goes on from there.
+
+A turn that failed and is tried again is the same turn: what it did before the failure is compared, and
+counts for how the job ends.
+
+**Steps from before your message** stay on the list and do not change how the new job ends: the
+comparison tells the agent so. They are named under it once, as "Still open from before", and then no more until
+a "continue". One that a later message names, and that is left undone, is named again, and so is one the agent says
+again it needs you for. Sent again as it was, a
+blocked one still waits. A step that your message seems to name, with all of its words, is pointed out in the
+comparison. Whether you ask for it, or say to leave it, is for the agent to say: it does the step, or says
+`Goal: met` and the step is named as from before like the others. Without either the job ends at best as "Done, not checked". Their goal is not the new job's either: the agent writes
+one for your message, or the app does. "Continue", "yes, continue", "keep going",
+"finish it" and the like, as the whole message, make them this turn's work, with an approved plan that
+is still open and what a job left without a clear end. A message you type into a pause counts the same
+way: "continue" goes on with the open steps, any other is what the turn is about from there. After any
+other message that the agent only answered, in fewer than three calls, it is asked, out of sight,
+whether the message wants that work: if so, it takes the work up; if not, the turn ends there. That
+question comes once for the same work, and again when something in it changed or when a message names one of the
+steps. Between that, the list
+in view says which step waits, and that an answer to it means going on. An approved plan, and what a
+job left without a clear end, stay named under each turn's end until the plan is carried out, or until
+the agent was asked about what was missing and says `Goal: met`. "Continue" with nothing open but
+steps the last job dropped names those once, and the agent decides.
+
+**A step leaves the list** as `done`, or as `dropped` when the job goes without it. One that cannot be
+done from here is `blocked`. The last two say why. A step that is still open and left out when the
+agent sends its list again stays on it. The end of the turn names what was dropped, and an approved
+plan with no step on the list is named as "Left open" too.
+
+**What the end of a turn leads to** depends on whose the steps are that are not done
+(`core/tstd/turn_end.py` has the whole table). A finished job never pauses:
+
+- Steps the agent put on its list, or took up: it is sent back to them, and pauses for you when it
+  ends again and did nothing in between.
+- Steps that are open because of the app: it opened them again after the agent had ticked them off, or
+  kept them when a later list left them out. After `Goal: met` with work done since, those of this job are done.
+  Without work the agent is asked about them once, by name. When it says `Goal: met` again, the job ends
+  at best as "Done, not checked" with them named as "Left open". "Continue" takes them up, and may end
+  the same way. That lasts until the agent sends such a step in a list of its own.
+- Blocked steps: the job ends as "Needs you". Once you have written since, the agent is asked about
+  them once, by name: do them, mark what is done as done, or say what they still wait for. Those that
+  still wait when it says `Goal: met` are named as from before.
 
 <!-- verify: model -->
 ```yaml
@@ -1755,8 +1891,16 @@ spends four attempts in about eight seconds. That covers a
 blip. It does not cover a gateway serving a shared upstream pool, which
 answers `429` with "temporarily rate-limited upstream, please retry
 shortly" and no `Retry-After` — free and preview model slugs do this
-routinely, and the turn dies eight seconds into a wait that needed a
-minute. `max_retries: 8` is roughly three minutes of patience.
+routinely, and the attempts are spent eight seconds into a wait that needed
+a minute. `max_retries: 8` is roughly three minutes of patience. After them
+the turn waits for its server ("When the model server stays away" below).
+
+An account with nothing left to pay with is never retried: a 402, or a 400, 403 or 429 that
+says the balance, credit or quota is spent. (A 429 about a quota by the minute is a rate limit
+and is retried like one.) A tier with `fallbacks` moves to its next backup at
+once (§3.7); without one the turn ends with a card that says so. The one exception is a request
+that started at a reply limit raised earlier (TD-5461, TD-5502). It costs more than the usual
+one, so it is asked once more at the tier's own limit, which the balance may still cover.
 
 Two calls outside the turn never resend a timed-out attempt: the
 after-write review (`autonomy.verify`) and memory distillation (TD-5146).
@@ -1782,18 +1926,20 @@ treated as the HTTP error its `code` names: a 429 or 5xx is retried as above, an
 counts as a 502. The exception is a window refusal named by a string code such as
 `context_length_exceeded`, or only in its message: it counts as the 400 it is, so it becomes
 `context_overflow` and gets the one retry with a tighter window instead of being resent
-(TD-5158). Once part of the reply has streamed, it is
+(TD-5158). So does an error whose code or message says that the account's balance, credit or
+quota is spent: it counts as a 402, or a 429 for a quota, and is not resent. A quota
+by the minute counts as a 429 too, but is resent (§3.7). Once part of the reply has streamed, it is
 `stream_interrupted`. A 429 or 5xx there is the endpoint's failure, so
 the turn withdraws what that response had shown and asks again, up to
 twice, the way it does after a stall (TD-5183, below); a 400, 401 or 404
-there ends the turn, since asking again would repeat it. A stream that
+there ends the turn, since asking again would repeat it, and an account
+that ran dry there moves the turn to a backup if there is one. A stream that
 ends with neither a `finish_reason` nor `[DONE]`, or ends inside a tool
 call, is `stream_interrupted` too and is asked again the same way. When
-the last ask is cut off as well, the turn ends: the window shows
-"Response interrupted", the partial text is not kept as the model's
-answer, and Retry on the message resends it (TD-5152). The after-write
-review and memory distillation get the same errors and never resend
-them.
+the last ask is cut off as well, that partial text is withdrawn too and
+the turn waits for the server ("When the model server stays away"
+below). The after-write review and memory distillation get the same
+errors and never resend them.
 
 A connection that drops inside a `200` stream splits the same way
 (TD-5120). Before anything has streamed, it is retried like a refused
@@ -1822,8 +1968,8 @@ a fresh request, so if it stalls before its first chunk it is retried
 under `max_retries` like any request (TD-5160). Only the
 model call that stalled is redone: tool calls that already ran in the
 turn are not run again, and text from earlier calls in the turn stays.
-A second stall after output began ends the turn as `stream_stalled`, as before. Stop during
-the wait ends the turn with nothing kept. The after-write review and
+A second stall after output began (`stream_stalled`) has the turn wait for the server, as
+below. Stop during the wait ends the turn with nothing kept. The after-write review and
 memory distillation still return a stall without resending it. A
 window from before this change does not know the event and shows the
 withdrawn text above the retried reply; `tst run --output text` has
@@ -1836,8 +1982,8 @@ the silences in it, whichever is shorter, and neither caps the whole
 answer (TD-5515). It is asked again by the same rules: up to twice after
 a cut-off, once after a stall, not at all with `max_retries: 0`. None of
 it was on screen, so nothing is withdrawn; the partial text is dropped.
-When the last ask breaks as well, the worker stops and its report gives
-the error. Stop ends the worker during the wait too.
+When the last ask breaks as well, the worker waits for the server or hands
+its failure back, below. Stop ends the worker during the wait too.
 
 A reply that ends at the tier's `max_output_tokens` with only thinking
 is withdrawn the same way and asked once more with a larger cap, with no
@@ -1846,19 +1992,93 @@ reply that spends the whole cap thinking" under "A tier"). So is a reply
 that stopped there inside a tool call (TD-5461).
 `max_retries: 0` turns that retry off too.
 
+**When the model server stays away.** Once those tries are spent, and those
+of the tier's `fallbacks`, the turn does not end. It keeps its place and
+waits for the server: 30 seconds, then twice as long each time, up to 5
+minutes between tries, or longer when the provider names a time. The row of
+the chat, the chat itself and one alert per outage say so. What is waited for:
+
+- what moves a turn to a backup (§3.7): a refused or dropped connection, a
+  429, a 500, 502, 503 or 504, a timeout, a stall;
+- a reply that broke off or came back without a word;
+- a local server without a `slug` that is not up yet, or that answers with a
+  5xx while it loads its model.
+
+A wrong key, an unknown model and a request the server refuses still end
+the turn: waiting does not mend them. So does an empty balance, when every
+model of the tier is out of credit. With one account empty and another
+model's server down, the turn waits for the server.
+
+A 500 can also be about the request. One whose text names the grammar, a
+schema or the chat template keeps its short tries and then ends the turn with
+that error. One that names the context size is treated like the 400 that does:
+the request is made smaller and sent again, twice at most (TD-5456). Every
+other 500 is waited out, also when the same one keeps coming back; the card
+shows it, and Stop ends the turn.
+
+Each of these later tries is one request, without the short tries above. A
+try the server took and then failed (a cut or empty reply, a timeout, the
+same 500 again) counts as a model call of the turn, so the caps you set
+apply to it, and the pause at such a cap names the server. A refused
+connection or a 429 does not count. The time spent
+waiting is not work and does not count toward
+`caps.wall_clock_hours`; a charter's hours do go on. The wait has no end of
+its own.
+
+It ends when the server answers, and at once when you press Try now, write
+a message (it joins the turn) or pick another model. Stop ends the turn.
+Meanwhile the window shows a card in the chat, "Waiting for the model
+server", with Try now and Stop: what the server's last failure was, when it
+is asked next, how many tries there were and, after an hour, since when the
+turn waits. A message sent meanwhile goes out at once instead of waiting in
+the queue.
+
+A worker (`delegate`, `workflow`) that works beside the chat waits the same
+way, up to its own time limit. One the turn waits for only waits when it
+works with the chat's own model at the same address, and hands over what it
+has when you write. When its model or its address is another one, it hands
+its failure back after the short tries, so the chat can go on without it.
+However many of them wait for
+one server, one alert goes out per outage. A scheduled run still ends at
+`scheduler.max_run_seconds` (or the job's own limit), with the server's
+error, so a job with `retries` runs again after its `retry_delay`.
+
+Due jobs work one at a time. While one waits for its model server the next
+due jobs run, also those that come due meanwhile. The waiting one goes on when
+none of them is at work, before those that have not begun, and its own time
+limit goes on all the while. Of the jobs that are due together only the first
+waits for a server that is down: a later job on the same server makes the
+short tries above and ends with the server's error, and its own `retries`
+apply. A job on another server waits for that one. **Run now** starts a job at
+once, whatever else is running.
+
+`tst run` does not wait. Somebody waits for the command, so after the short
+tries its turn ends with the server's error, and the command with exit code 1.
+
+An update or `tst drain` does not hold for a waiting turn, and after a
+restart the turn goes on waiting by itself, its steps and review rounds
+where they were. Only a turn that was waiting does: one cut off in the
+middle of its work ends as before (TD-5018), and so do a scheduled run and
+a charter. The calls and hours counted toward the turn's caps start again
+then.
+
+`max_retries: 0` turns this off too: the first failure ends the turn.
+
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `max_retries` | int 0–20 | `3` | Retries after the initial attempt. `0` disables retrying; the first failure ends the turn, and a reply that stalls partway is not asked for again (TD-5159), nor is a reply that spent the output cap thinking (TD-5233), and one cut there in plain text is not gone on from (TD-5502). |
+| `max_retries` | int 0–20 | `3` | Retries after the initial attempt. `0` disables retrying; the first failure ends the turn, which waits for no server ("When the model server stays away"), and a reply that stalls partway is not asked for again (TD-5159), nor is a reply that spent the output cap thinking (TD-5233), and one cut there in plain text is not gone on from (TD-5502). |
 | `initial_delay` | float > 0 | `1.0` | Base delay before the first retry, in seconds. Each subsequent wait doubles. |
 | `max_delay` | float > 0 | `60.0` | Ceiling on any single wait, in seconds. Bounds the worst case when `max_retries` is high. |
 
 ### `scheduler`
 
-How long one scheduled turn may run before the daemon cancels it (TD-3819). The same number is the base wait for `tst run`. A job can set its own limit, from 1 to 60 minutes, on the Scheduled form. When the limit expires the turn is cancelled and the receipt says `stopped after N minutes (max run time)`. That reason is not retried.
+How long one scheduled turn may run before the daemon cancels it (TD-3819). The same number is the base wait for `tst run`. A job can set its own limit, from 1 to 60 minutes, on the Scheduled form. When the limit expires the turn is cancelled and the receipt says `stopped after N minutes (max run time)`. That reason is not retried, unless the run was waiting for its model server then: the receipt says so too, and the job's `retries` apply (`provider_retry`, "When the model server stays away").
 
 Stop on a running job's card ends the turn by hand (TD-5533). The receipt says `stopped before it finished`; it is not retried and starts no follow-on job. A job changed or deleted while it runs keeps the change: the run adds only its own result.
 
-`tst run --timeout SECONDS` replaces this base for one command. The provider retry allowance is still added when the config can be read, the same as before. The wait is the same when `tst run --session` or `--continue` sends into an existing session (TD-5111); see architecture.md for its output modes and exit codes.
+What a finished job sends, in the window, to Slack and by email, is its report, once: the agent's last reply before the app asks it to check or compare its work and, below it, its last later reply that says something else. A repeat is left out, and when one of the two holds the other, only the longer one is sent. What it says next to a tool call is not a reply, except next to the one that ticks off the last open step. The lines that say whether the goal is met, and the line that answers the app's question about a step (§2 `loop`), are left out; when the agent said nothing else, that answer is sent. `tst run` gives the same report as the `reply` of `--output json`; its text output shows what the agent says as it comes, up to that point, and then the rest of the report.
+
+`tst run --timeout SECONDS` replaces this base for one command. The provider retry allowance is still added when the config can be read, the same as before. When it runs out the command fails with `timeout` and the turn goes on in its chat, unless its model server is failing just then: such a turn is stopped, so that nothing is done after the command gave up. The command does not wait for a model server that is down ("When the model server stays away"). The wait is the same when `tst run --session` or `--continue` sends into an existing session (TD-5111); see architecture.md for its output modes and exit codes.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
@@ -3162,7 +3382,7 @@ for a session with the `set_tier` message.
 | `read_timeout` | float > 0 | `120` | Longest wait for any bytes from the server, the response headers included. A local model reading a long prompt sends nothing until its first token, so this is the knob for slow prefill — see §3.5. |
 | `total_timeout` | float > 0 or `null` | `null` | Wall-clock cap on one attempt, streaming included. `null` means no cap. A stream cut by it after output began is not retried. Before TD-5106 the client had a field named "total" set to 180; it was only the wait for a free pooled connection and never bounded a request. That wait stays 180 s and is not a key. |
 | `stream_idle_timeout` | float > 0 or `null` | `300` | Aborts a stream that sends no usable chunk for this long. SSE keep-alive comments (`: ping`) do not count, so a server that only pings is caught; `read_timeout` alone never catches it. A stall before any output is retried under `provider_retry`. A stall partway through a turn's reply withdraws the partial reply from the window and asks once more (TD-5159, see `provider_retry`), a fresh request whose own stalls before output are retried too; a second stall after output began ends the turn as `stream_stalled`. A delegated worker's reply is asked once more the same way (TD-5515). Reading stops at `data: [DONE]`, so a server that holds the body open after a finished reply is not a stall (TD-5152). A llama.cpp `prompt_progress` event (sent when `extra_body` asks for `return_progress: true`) counts as a sign of life and is never shown (TD-5183, §3.5). `null` turns the watchdog off. |
-| `fallbacks` | list of tiers | `[]` | Backup endpoints, tried in order when this tier's own endpoint is down: a refused connection, a 5xx, a rate limit or a stall, once `provider_retry` is spent (TD-5120). Each entry is a whole tier with its own `slug` (required), `base_url`, `credential`, prices, `context_window`, `max_output_tokens` and timeouts; nothing is inherited. Config only — see §3.7. |
+| `fallbacks` | list of tiers | `[]` | Backup endpoints, tried in order when this tier's own endpoint is down (a refused connection, a 5xx, a rate limit or a stall, once `provider_retry` is spent, TD-5120) and, at once, when its account is out of credit. Each entry is a whole tier with its own `slug` (required), `base_url`, `credential`, prices, `context_window`, `max_output_tokens` and timeouts; nothing is inherited. Config only — see §3.7. |
 
 **Prices are per million tokens, and they are yours to keep accurate.** They drive the live
 cost meter, the audit trail, and the spend cap. Nothing verifies them against your provider, so
@@ -3206,6 +3426,16 @@ fail the same way. So:
   and judgment calls that run on the worker tier keep their own 8-token cap; on a reasoning
   model, turn their thinking off with `verdict_extra_body` (§3.6).
 
+**The agent is told how long one reply may be (TD-5557).** The standing instructions of the agent
+that runs the turn name its model's `max_output_tokens` and say what to do with longer work: save
+it as a file in the project, in several calls if one would be too long, and say in the reply where
+it is. A file saved there counts as handed in, also when you asked for "the complete file", and
+work is not made smaller only to fit into a reply. What fits stays in the reply: answers,
+commands, snippets, texts to read, a whole file you asked to see there. The number is the setting of the model that is asked, a backup's own one included,
+and never a cap that a session raised (below), which shrinks as the chat grows: so the words are
+the same in every call and a provider's prompt cache holds, until you change the model or the
+setting. Delegated workers are not told, and a Grok-engine session has instructions of its own.
+
 **A reply that spends the whole cap thinking (TD-5233).** When a turn's reply ends at the cap
 with only thinking (`finish_reason: length`, no text and no tool call), the daemon withdraws it
 (`assistant_retract`, reason `output_cap_thinking`) and sends the same request once more, with
@@ -3215,16 +3445,23 @@ more than the room left in `context_window` after the prompt and a margin of 5% 
 a 262144 window with a 28k prompt is asked again at 131072. Later
 attempts of the same model call, such as a retry after a stall, keep the larger cap. If the
 larger request is refused before any output with an error that is not retried (a 402 because
-OpenRouter reserves `max_tokens` against your balance, a 400, a context overflow), the turn
-ends as if there had been no retry and the log names the refusal. Stop before the larger request
+OpenRouter reserves `max_tokens` against your balance, a 400), the turn
+ends as if there had been no retry and the log names the refusal. A larger request the account
+has no credit for goes to the tier's next backup instead, when there is one (§3.7). If it is
+refused as too large for the model (`context_overflow`), the turn shrinks the conversation and
+asks again, at most twice, as it does for any request that does not fit (TD-5456). The window
+the session works to from then on counts the reply room that was asked for along with the
+conversation, so a short chat keeps most of its window. Stop before the larger request
 has written anything keeps nothing; once it is writing, Stop keeps what it wrote, as any Stop
 does. A reply that still has no answer fails the turn as `output_cap_thinking`, and the chat
 names the entry whose `max_output_tokens` applied (for example `presets.mine.worker`, or
 `presets.mine.brain.fallbacks[0]` for a backup) and says to raise it in Settings → Configuration. New chats use the new
 limit; an open chat keeps the settings it started with. An empty reply that did not end at the
-cap is asked once more; a second one in a row fails as `empty_completion`, and resending is the
-fix. A call that goes through re-arms that retry, so a long turn's hiccups hours apart each get
-one (TD-5465). Either line suggests a new chat only
+cap is asked once more. When that one is empty too, the agent is told once that its reply was
+empty and to carry on or give its final reply; a third one in a row fails as `empty_completion`,
+and resending is the fix. When the reply was to answer a question of the app's own, the second empty one ends the
+turn without that answer (see "How a job ends"). A call that goes through re-arms both, so a long turn's hiccups hours
+apart each get their own (TD-5465). Either line suggests a new chat only
 when the conversation has reached the point where it would be compacted. There is one such
 retry per model call, apart from the stall retry, and `provider_retry.max_retries: 0` turns it
 off. A delegated worker, the after-write review and memory distillation do not retry this way.
@@ -3232,6 +3469,8 @@ off. A delegated worker, the after-write review and memory distillation do not r
 **A reply cut in plain text goes on (TD-5502).** A reply that stopped at the cap with text and no
 tool call is kept as it is, and the turn does not end there: the model gets a note that names the
 limit and asks it to go on from where it stopped, so a next step it had announced still happens.
+The note also says to save the whole as a file in the project when more is left than one reply holds
+(TD-5557), except in plan mode and to a delegated worker.
 That call asks for the larger cap above when the window has room for one, and is made at the
 usual cap when it has not or the host refuses the larger one. There is one such call per cut-off
 reply: when the reply that goes on is cut in plain text too, it ends the turn as the answer. The
@@ -3574,9 +3813,10 @@ listens elsewhere, change `base_url` in this file — never in Python.
 `slug` is omitted on purpose, same as `local` (§3.4). What "unresolved" means on this
 endpoint:
 
-- **Down.** Nothing is listening at `127.0.0.1:8000`. The turn fails as `model_unresolved`.
+- **Down.** Nothing is listening at `127.0.0.1:8000`. The turn waits for it (`provider_retry`,
+  "When the model server stays away"); with `max_retries: 0` it fails as `model_unresolved`.
   Diagnostics' `provider` row names `http://127.0.0.1:8000/v1`, not a model tag. Start the
-  server and send the next message.
+  server, and the turn goes on by itself.
 - **Zero models.** The server answered `/v1/models` with an empty list. Load a model, then
   resend.
 - **Several models.** Discovery will not guess — `/v1/models` lists embedding models beside
@@ -3614,7 +3854,8 @@ wait up to `max_retries` + 2 times (5 with the default three retries), on top of
 before the first attempt's first chunk (TD-5160). The after-write review
 and memory distillation never resend a stall (TD-5146), so they wait once. A scheduled job
 whose turn ends as `stream_stalled` failed for a transient reason, like a timeout, so a job
-with `retries` tries again after its `retry_delay` (TD-5154).
+with `retries` tries again after its `retry_delay` (TD-5154). The turn then waits for the server
+and sends one request at a time ("When the model server stays away" in §2, `provider_retry`).
 
 A llama.cpp server sends nothing while it reads the prompt, so on slow hardware a long cold
 prompt can pass `stream_idle_timeout` (one GPU reads about 70 tokens a second; a 40k-token
@@ -3769,10 +4010,11 @@ them to the model.
 
 ### 3.7 Backup endpoints (`fallbacks`)
 
-A tier can list backups to use when its own endpoint is down (TD-5120). Without them, a
-llama.cpp restart or a GPU swap fails the turn: every retry goes back to the server that just
-refused it. With them, the same request goes to the next backup once the tier's own retries are
-spent, and the turn carries on there.
+A tier can list backups to use when its own endpoint is down (TD-5120) or its account is out of
+credit. Without them, a llama.cpp restart or a GPU swap stops the work: every retry goes back to the
+server that just refused it, and then the turn waits until that server answers again. With them, the
+same request goes to the next backup once the tier's own retries are spent, or at once when the
+account is empty, and the turn carries on there.
 
 On the GPU server, the brain runs on a local llama.cpp server. A second local server is the first backup,
 and a hosted model is the last resort:
@@ -3827,13 +4069,13 @@ model on the same host with another key, such as a second account for when the f
 limited: each endpoint, key and set of timeouts gets its own connection.
 
 A tier that discovers its model (no `slug` on a local server, §3.4) asks its own server on the
-first turn after the daemon starts. If that server is down then, the turn fails as
-`model_unresolved` before any backup is asked. Once discovered, the model is kept for the life
+first turn after the daemon starts. If that server is down then, the turn waits for it before
+any backup is asked (with `max_retries: 0` it fails as `model_unresolved`). Once discovered, the model is kept for the life
 of the daemon, so a later restart of that server moves to the backups. Give the tier a `slug`
 if its server may be down when the daemon starts.
 
 **What moves a turn to a backup.** The tier's own endpoint gets the whole `provider_retry`
-budget first. Then:
+budget first, except for an empty account. Then:
 
 - Before any output, every failure `provider_retry` retries: a refused connection or one that
   drops before the reply begins (a server restarting while it reads the prompt), a 429, a 500,
@@ -3845,26 +4087,43 @@ budget first. Then:
   already shown is never resent to the endpoint that cut it off (TD-5152), so the backup is
   asked straight away. The partial text is withdrawn first (`assistant_retract`), so the window
   shows only the backup's reply.
+- An account with nothing left to pay with: a 402 (`insufficient_credits`), a 429 that says the
+  quota or balance is spent (`quota_exhausted`), and a 400 or 403 whose error code, type or
+  message says that the balance, credit or quota is spent. A 400 or 403 about anything else is
+  not one, also when it quotes such a sentence from the chat. A 429 that only advises on credit
+  ("accounts with no credits get 5 a minute") is a rate limit, and so is one about a quota by the
+  minute or second, or one that is back within minutes ("your quota resets in 12 seconds"): it is
+  waited out. The backup is asked at once, with no retry on the empty account; only a request
+  that started at a raised reply limit is first asked once more at the usual one. A balance that
+  runs out partway through a reply counts too, and the partial text is withdrawn first. Only a backup
+  on another account helps here: one that is paid from the same balance is refused as well, and
+  the next one is asked. When every account is empty, or there is no backup, the turn ends with
+  the card for it.
 
 Nothing else moves. A rejected key (401), a bad request, an unknown model (404), a template
 error or a context overflow would fail the same way anywhere, or needs you, so the turn fails as
-before, before or partway through a reply. So does a reply whose stream just ends partway, with
-no finish and no error (`stream_interrupted`), and one that runs past `total_timeout`
-(`timeout`): Retry on the message resends it (TD-5152). A reply that spends the whole output
+before, before or partway through a reply. So does one that runs past `total_timeout`
+(`timeout`): Retry on the message resends it (TD-5152). A reply whose stream just ends partway,
+with no finish and no error (`stream_interrupted`), moves to no backup either: the turn waits
+and asks the same model again (`provider_retry`, "When the model server stays away"). A reply that spends the whole output
 cap thinking is not an endpoint failure either: it is asked again on the same endpoint with a
 larger cap (TD-5233, "A tier" above). That larger request moves to a backup only by the rules
 above.
 
 Each backup gets its own `provider_retry` budget before the next one is asked. When the last
-backup fails too, the turn fails with that backup's error.
+backup fails too, the turn waits (`provider_retry`, "When the model server stays away"), for the
+model whose server is down when another's account is empty. Each
+later try starts at the tier's own model and sends one request to each in turn.
 
 **How long it stays.** Once a tier has moved, every later model call in the same turn goes
 straight to that backup, so a dead endpoint costs its retries once per turn rather than once per
-tool call. Your next message starts on the tier's own model again: a backup stands in, it never
+tool call, and an empty account costs one refused request. Your next message starts on the tier's own model again: a backup stands in, it never
 becomes the new default, and it may cost money the tier's own model does not.
 
 **What you see.** The timeline gets a **Backup** row naming the tier, both models and hosts, and
-the error that caused the move. The context gauge measures against the backup's window, adds
+the error that caused the move; for an empty account it says that the account is out of credit,
+and the same sentence stands in the chat where the backup goes on. The context gauge measures
+against the backup's window, adds
 `· backup` to its figure, and names the backup in its Tier row. The composer's tier menu shows
 the backup's model with `backup 1` (its place in the list). `tst run --output text` writes one
 line about it to stderr. All of these return to the tier's own model with the next turn.
@@ -3879,7 +4138,7 @@ started.
 **What does not move.** Only the turn's own model call moves. The tool-call classifier, DoD
 polls and judgment calls, a delegated worker (`delegate`), the after-write review, memory
 distillation and the page extract pass stay on their tier's own model and fail as before when it
-is down, so a safety verdict never comes from a model you did not pick for it.
+is down or its account is empty, so a safety verdict never comes from a model you did not pick for it.
 
 ---
 
@@ -4121,6 +4380,8 @@ sent while it writes is refused with a note to send it again (TD-5161). There is
 The first three are checked **before every model call**, in that order, and all three trigger at
 or past the value rather than strictly past it. `spend_usd: 0` is legal and pauses before the first
 call.
+A cap that is reached when the work is done, by a question the app would still ask the agent,
+does not pause: the turn ends without the question.
 
 Hitting one of those three **pauses**; it does not kill the session. The session moves to `paused` with the
 violation as its reason, the UI raises a card, and the run waits — indefinitely, on an event, not
@@ -4202,7 +4463,11 @@ clears the streak. Waiting is not a loop: a batch that reads a background job
 (`shell_job_output`) or worker (`delegate_output`) still running is never counted, however many
 polls show nothing new (TD-5504). If the model makes
 the same call four more times after the note, a turn you can resume pauses as a last resort;
-Resume, on the banner, clears the streak and continues the same turn. A turn nobody can resume,
+Resume, on the banner, clears the streak and continues the same turn. So does a message: what you
+write into a chat paused for this, or because the agent stopped twice with todo items open, is the
+next thing the agent reads, and the turn goes on. One that waited already goes in instead of the
+pause, and messages are read in the order you wrote them. (A pause at one of the three caps above waits for
+Resume; what you write meanwhile is read after it.) A turn nobody can resume,
 a `tst run --on-ask deny-and-continue` turn or a scheduled job's, is never paused for this: it
 gets the note again after every four more, and its own time and budget limits still apply.
 Nothing else pauses a long turn: there is no tool-free progress question and no ceiling on calls
@@ -4401,7 +4666,9 @@ only loads definitions; a loaded MCP tool still needs `read_only_tools`) and `de
 still run under the usual rules. The agent ends plan mode with `exit_plan_mode`: its plan
 shows on a card on the window and the phone, where you approve it, edit it and then approve your
 version, or reject it with a note. Approving turns plan mode off and pins the plan: the Plan pane
-shows it, and every compaction carries it into its summary. Rejecting keeps plan mode on. Skip
+shows it, and every compaction carries it into its summary. The plan stays open until a turn that
+carries it out ends with its goal met (§2 `loop`); until then "continue" picks it up. Rejecting
+keeps plan mode on. Skip
 all approvals never approves a plan, and the review waits like an approval (Stop and
 `approval_timeout_seconds` end it). `tst run` exits `approval_needed` on a plan in every mode; a
 refused call counts as a refusal (`plan_mode`). Plan mode outlives a daemon restart (a deploy's
@@ -4880,7 +5147,7 @@ time the model ends an interactive turn, and a failure sends the model back to w
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `checks` | list of strings (one string is one check), up to 10 | `[]` | What must hold when the model ends a turn. `$ <command>` runs the command through the shell tool, and it passes when the command exits 0. Anything else is a statement the worker model judges GREEN or RED from the request and the model's last reply. Empty means no check. Up to 4000 characters each. |
+| `checks` | list of strings (one string is one check), up to 10 | `[]` | What must hold when the model ends a turn. `$ <command>` runs the command through the shell tool, and it passes when the command exits 0. Anything else is a statement the worker model judges GREEN or RED from the request and the turn's report: the reply that a scheduled job would send, not the sentence before a call. A report may name a file it saved in the project instead of repeating it, unless the check asks for the text (TD-5557). Empty means no check. Up to 4000 characters each. |
 | `max_retries` | int, 0–20 | `3` | How many times in one turn a failure goes back to the model. `0` checks and shows the result, but never sends the model back. |
 | `timeout_secs` | int, 1–3600 | `300` | How long a `$` check may run before it is killed. The shell tool's own 30 seconds is too short for most test suites. |
 
@@ -4906,7 +5173,11 @@ What happens when the model ends a turn:
 - **One fails:** the failure (the command's output, start and end kept, up to 2000 characters, or
   the statement that is not true yet) goes back to the model as a user message, and the turn goes
   on. The chat shows "Done-check failed · try 1 of 3" on the reply; the message itself is not a
-  chat bubble. After `max_retries` tries the next failure ends the turn with the failure shown:
+  chat bubble. When the worker model judged a statement or your goal RED, what the model writes from
+  then on is what the next try is judged by, and the message asks for the whole report again, in which a file
+  saved in the project only has to be named; the report from
+  before counts only while nothing new was written. After `max_retries` tries the next failure ends the turn with
+  the failure shown:
   `turn_complete` carries `failed` and `error_code: stop_check_failed`, so `tst run` exits non-zero
   and a scheduled run records a failure. The goal stays set, so your next message picks it up
   again.

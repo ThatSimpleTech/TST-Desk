@@ -23,12 +23,15 @@ from typing import TYPE_CHECKING
 
 from .protocol import (
     DaemonEvent,
+    GoalAnswer,
+    GoalCheck,
     PlanOutcomeKind,
     PlanPinned,
     PlanReview,
     PlanReviewed,
     ReviewPlan,
     TierState,
+    TodoLoop,
     build_error,
 )
 from .task_list import carry_text as task_carry_text
@@ -163,16 +166,64 @@ async def end_plan_mode(session: Session) -> None:
 
 
 async def pin_plan(session: Session, plan: str) -> None:
-    """Make *plan* the session's pinned plan and log it."""
+    """Make *plan* the session's pinned plan, open until it is carried out, and log it."""
     session.pinned_plan = plan
-    await session.event_log.add(PlanPinned(session_id=session.id, plan=plan, seq=1))
+    session.plan_open = True
+    if session.todo_loop is not None:
+        session.todo_loop.owns_plan = True
+    await _log_plan(session)
+
+
+async def close_plan(session: Session) -> None:
+    """The pinned plan is carried out: nothing holds a later turn to it."""
+    session.plan_open = False
+    await _log_plan(session)
+
+
+async def _log_plan(session: Session) -> None:
+    await session.event_log.add(
+        PlanPinned(session_id=session.id, plan=session.pinned_plan, open=session.plan_open, seq=1)
+    )
 
 
 def restore_pinned_plan(session: Session, events: Sequence[DaemonEvent]) -> None:
-    """On revive, the pinned plan is the newest ``plan_pinned`` event's."""
-    newest = next((e for e in reversed(events) if isinstance(e, PlanPinned)), None)
-    if newest is not None:
-        session.pinned_plan = newest.plan
+    """On revive, the pinned plan is the newest ``plan_pinned`` event's, with what else the
+    chat knows of older work."""
+    for event in events:
+        if isinstance(event, PlanPinned):
+            session.pinned_plan = event.plan
+            session.plan_open = event.open is True
+    restore_older_work(session, events)
+
+
+def restore_older_work(session: Session, events: Sequence[DaemonEvent]) -> None:
+    """What the chat's branch knows of older work: what its jobs left without a clear end,
+    and what the agent was last asked about."""
+    # Imported here: it reads the chat's rows, which cycles back to the session.
+    from .branch_log import branch_events
+
+    session.left_unclear = session.asked_about = None
+    for event in branch_events(events):
+        if isinstance(event, GoalCheck) and event.scope == "goal":
+            session.left_unclear = event.left
+        elif isinstance(event, TodoLoop) and event.kind == "older_asked":
+            session.asked_about = event.about
+
+
+def left_after(answer: GoalAnswer, reason: str | None, left: str | None) -> str | None:
+    """What a goal's *answer* leaves missing of its own job, where *left* was missing."""
+    if answer == "closer":
+        return None
+    if answer in ("not_sure", "unanswered"):
+        return reason or left or ""
+    return left
+
+
+def both_left(before: str | None, now: str | None) -> str | None:
+    """What two jobs left missing, each thing once."""
+    if not before or not now or now in before.split("; "):
+        return before or now
+    return f"{before}; {now}"
 
 
 def restored_plan_mode(saved: bool | None, events: Sequence[DaemonEvent]) -> bool:
@@ -201,22 +252,32 @@ async def keep_pinned_plan_visible(session: Session) -> None:
         return
     if any(isinstance(e, PlanPinned) for e in session.event_log.all_events):
         return
-    await session.event_log.add(PlanPinned(session_id=session.id, plan=session.pinned_plan, seq=1))
+    await _log_plan(session)
 
 
-def plan_carry_text(plan: str) -> str:
-    """What a compaction carries for the pinned *plan*; empty when there is none."""
+def plan_carry_text(session: Session) -> str:
+    """What a compaction carries for the pinned plan; empty when there is none.
+
+    A summary may keep the model's own words from while it was planning, and
+    not the approval that ended it, so an open plan says that plan mode is off.
+    """
+    plan = session.pinned_plan.strip()
     if not plan:
         return ""
+    router = session.router
+    approved = session.plan_open and not (router is not None and router.plan_mode)
     return (
-        "The plan the user approved (pinned; carry it out unless they change it):\n" + plan.strip()
+        f"{'Plan mode is off. ' if approved else ''}"
+        "The plan the user approved, after the message that asked for it (pinned). What that "
+        "message still needs is this plan carried out, unless the plan is finished or the user "
+        f"has changed it:\n{plan}"
     )
 
 
 def carry_for(session: Session) -> str:
     """Everything a compaction carries for *session*: the pinned plan, then the task list."""
     parts = (
-        plan_carry_text(session.pinned_plan),
+        plan_carry_text(session),
         task_carry_text(session.task_list, session.work_goal),
     )
     return "\n\n".join(p for p in parts if p)

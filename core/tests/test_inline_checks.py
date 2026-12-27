@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.chat_turns import GOAL, Chat, listed, named, say, shell, write
+from tests.chat_turns import GOAL, Chat, listed, met, named, say, shell, write
 from tests.test_ending_table import BUILD, TEST, project
 from tstd.check_commands import inline_program, read_line
 from tstd.mock import Script
@@ -46,7 +46,7 @@ def _job(*checks: str, path: str = "notes.py") -> list[Script]:
     item = f"Write {path}"
     return [
         *[listed((item, "in_progress"), goal=GOAL), write("Chess club", path), *ran],
-        *[listed((item, "done"), goal=GOAL), say("It is written."), *ran, *[say("Fine.")] * 4],
+        *[listed((item, "done"), goal=GOAL), say("It is written."), *ran, *met("Fine.", 4)],
     ]
 
 
@@ -140,7 +140,7 @@ async def test_an_inline_script_does_not_settle_the_tests(chat: Chat, project: P
     (project / "f().code").write_text("0", encoding="utf-8")
     script = [listed(("Fix the cart", "in_progress"), goal=GOAL), write(), shell("node --test")]
     done = [listed(("Fix the cart", "done"), goal=GOAL), shell("node -e 'f()'")]
-    ended = await chat.send("Fix the cart.", *script, *done, *[say("Fixed.")] * 5)
+    ended = await chat.send("Fix the cart.", *script, *done, *met("Fixed.", 5))
     assert (ended.outcome, named(ended)) == ("unchecked", [("unsettled", "node --test")])
 
 
@@ -159,7 +159,7 @@ async def test_a_pass_with_another_text_is_no_pass_of_a_hidden_one(chat: Chat) -
     begun = [listed((item, "in_progress"), goal=GOAL), write("Chess club"), shell(RIGHT)]
     done = [listed((item, "done"), goal=GOAL), say("It is written.")]
     ended = await chat.send(
-        PAGE, *begun, *done, shell(SLIP.replace("'PY'", "'PY' | head -3")), *[say("Fine.")] * 4
+        PAGE, *begun, *done, shell(SLIP.replace("'PY'", "'PY' | head -3")), *met("Fine.", 4)
     )
     assert ended.outcome == "unchecked"
 

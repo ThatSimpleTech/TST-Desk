@@ -18,13 +18,19 @@
 						? '▸'
 						: item.status === 'blocked'
 							? '⊘'
-							: '○'}</span
+							: item.status === 'dropped'
+								? '–'
+								: '○'}</span
 			>
 			<span class="body">
 				<span class="content">{item.content}</span>
 				{#if item.check}<span class="detail check">Check: {item.check}</span>{/if}
 				{#if item.note}<span class="detail note"
-						>{item.status === 'blocked' ? 'Blocked: ' : ''}{item.note}</span
+						>{item.status === 'blocked'
+							? 'Blocked: '
+							: item.status === 'dropped'
+								? 'Dropped: '
+								: ''}{item.note}</span
 					>{/if}
 			</span>
 			<span class="status">{statusLabel(item.status)}</span>
@@ -72,7 +78,7 @@
 		color: var(--color-ink-muted);
 		overflow-wrap: anywhere;
 	}
-	.task[data-status='done'] .content {
+	.task:is([data-status='done'], [data-status='dropped']) .content {
 		color: var(--color-ink-muted);
 		text-decoration: line-through;
 	}

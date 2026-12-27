@@ -80,6 +80,9 @@ async def _end(
 
 # ── Needs you ────────────────────────────────────────────────────────────
 
+#: The agent was asked whether the goal is met, and did not say.
+UNCLEAR = TurnNeed(kind="unclear", text="The agent did not say whether the goal is met")
+
 
 async def test_a_job_with_everything_blocked_needs_you(tmp_path: Path) -> None:
     paused = "The desktop is paused"
@@ -92,6 +95,7 @@ async def test_a_job_with_everything_blocked_needs_you(tmp_path: Path) -> None:
     assert ended.needs == [
         TurnNeed(kind="blocked", text="Edit the slide", reason=paused),
         TurnNeed(kind="blocked", text="Export it", reason="No slide yet"),
+        UNCLEAR,
     ]
 
 
@@ -113,7 +117,7 @@ async def test_only_the_blocked_item_is_listed(tmp_path: Path) -> None:
     ]
     ended = await _end(tmp_path, script)
     assert ended.outcome == "needs_you"
-    assert ended.needs == [TurnNeed(kind="blocked", text="Deploy", reason="No login")]
+    assert ended.needs == [TurnNeed(kind="blocked", text="Deploy", reason="No login"), UNCLEAR]
 
 
 @pytest.mark.parametrize("rounds", [1, 5])
@@ -132,7 +136,8 @@ async def test_a_check_that_still_fails_after_the_last_round_needs_you(
     ]
     ended = await _end(tmp_path, script, review_rounds=rounds)
     assert ended.outcome == "needs_you"
-    assert [(n.kind, n.reason) for n in ended.needs] == [("check", "exited with code 4")]
+    assert [(n.kind, n.reason) for n in ended.needs[:-1]] == [("check", "exited with code 4")]
+    assert ended.needs[-1] == UNCLEAR
     assert "sys.exit(4)" in ended.needs[0].text
 
 
@@ -148,7 +153,8 @@ async def test_rereading_a_document_does_not_settle_a_check_that_failed(tmp_path
     ]
     ended = await _end(tmp_path, script)
     assert ended.outcome == "needs_you"
-    assert [(n.kind, n.reason) for n in ended.needs] == [("check", "exited with code 3")]
+    assert [(n.kind, n.reason) for n in ended.needs[:-1]] == [("check", "exited with code 3")]
+    assert ended.needs[-1] == UNCLEAR
 
 
 async def test_a_failed_check_of_code_is_not_settled_by_a_document(tmp_path: Path) -> None:
@@ -193,7 +199,7 @@ async def test_a_job_whose_last_check_passed_is_done_and_checked(tmp_path: Path)
         _list(("Header", "done", None)),
         _say("Yes, the script ran."),
         _exits(0),
-        *[_say()] * 3,
+        *[_say("Goal: met")] * 3,
     ]
     ended = await _end(tmp_path, script)
     assert (ended.outcome, ended.needs) == ("checked", [])
@@ -210,7 +216,7 @@ async def test_a_script_written_to_scratch_after_the_check_leaves_it_standing(
         _say("Yes, the script ran."),
         _exits(0),
         _call("fs_write", path=".tst/scratch/chat/notes.txt", content="passed"),
-        *[_say()] * 3,
+        *[_say("Goal: met")] * 3,
     ]
     ended = await _end(tmp_path, script)
     assert (ended.outcome, ended.needs) == ("checked", [])
@@ -228,7 +234,7 @@ async def test_a_goal_question_nobody_answered_is_not_checked(tmp_path: Path) ->
         *[_say("All done.")] * 3,
     ]
     ended = await _end(tmp_path, script)
-    assert (ended.outcome, ended.needs) == ("unchecked", [])
+    assert (ended.outcome, ended.needs) == ("unchecked", [UNCLEAR])
 
 
 async def test_a_done_check_that_passed_checks_the_job(tmp_path: Path) -> None:
@@ -262,7 +268,7 @@ async def test_the_last_round_allowed_that_still_edits_is_not_checked(tmp_path: 
         _say("Yes, the script ran."),
         _exits(0),
         _write("y"),
-        *[_say()] * 3,
+        *[_say("Done.\n\nGoal: met")] * 3,
     ]
     ended = await _end(tmp_path, script, review_rounds=1)
     assert ended.outcome == "unchecked"
@@ -299,6 +305,10 @@ def test_the_ending_in_one_line() -> None:
     assert ending_line("needs_you", left) == (
         "Needs you: check still fails: pytest -q (2 failed); "
         "blocked: Deploy (No login); not done: Footer; no goal: None was written"
+    )
+    short = [{"kind": "short", "text": "Footer", "reason": "Fell short: no phone number"}]
+    assert ending_line("unchecked", short) == (
+        "Done, not checked: left as done: Footer (Fell short: no phone number)"
     )
     assert ending_line(None, []) is None
 

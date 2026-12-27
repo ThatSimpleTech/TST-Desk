@@ -17,8 +17,10 @@ import pytest
 from tests.chat_turns import GOAL, Chat, call, listed, say, shell, write
 from tests.test_ending_table import BUILD, TEST, project
 from tests.test_last_ending import _next, _rounds, _set
+from tests.test_shell_tools import _python
 from tests.test_todo_loop import _notes
 from tstd.job_checks import JobChecks
+from tstd.mock import Script
 from tstd.protocol import ToolCall
 from tstd.scheduler.runner import job_ending
 from tstd.session import Session
@@ -32,6 +34,7 @@ pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX command l
 AFTER = "Done, not checked: files changed after the last check passed: "
 LOG = "echo '- VAT added' >> CHANGELOG.md"
 DONE, READY = listed(("Fix the cart", "done"), goal=GOAL), say("Nothing to fix.")
+MET = say("Nothing to fix.\n\nGoal: met")
 PASSED = ToolResult("1", "shell", "success", "exit code: 0")
 START = [listed(("Fix the cart", "in_progress"), goal=GOAL), write()]
 
@@ -63,35 +66,35 @@ def _files(chat: Chat) -> list[str]:
     ],
 )
 async def test_the_same_command_again_starts_no_further_round(chat: Chat, command: str) -> None:
-    again = [shell(command), READY] * 6
+    again = [shell(command), MET] * 6
     ended = await chat.send("Fix it.", *START, shell(command), DONE, READY, *again)
     assert (_rounds(chat), ending_of(ended)) == (1, "Done and checked")
 
 
 async def test_a_command_first_run_in_a_round_is_new_work_there(chat: Chat) -> None:
-    again = [shell("cp .env.example .env && npm test"), READY] * 6
+    again = [shell("cp .env.example .env && npm test"), MET] * 6
     ended = await chat.send("Fix it.", *START, shell(TEST), DONE, READY, *again)
     assert (_rounds(chat), ending_of(ended)) == (2, "Done and checked")
 
 
 async def test_an_edit_beside_it_still_starts_a_round(chat: Chat) -> None:
     command = "cp .env.example .env && npm test"
-    script = [*START, shell(command), DONE, READY, write("two"), shell(command), READY]
-    ended = await chat.send("Fix it.", *script, *[shell(command), READY] * 3)
+    script = [*START, shell(command), DONE, READY, write("two"), shell(command), MET]
+    ended = await chat.send("Fix it.", *script, *[shell(command), MET] * 3)
     assert (_rounds(chat), ending_of(ended)) == (2, "Done and checked")
 
 
 async def test_a_command_with_other_words_is_new_work(chat: Chat) -> None:
-    rounds = [s for n in range(2) for s in (shell(f"echo {n} > n.txt && npm test"), READY)]
+    rounds = [s for n in range(2) for s in (shell(f"echo {n} > n.txt && npm test"), MET)]
     ended = await chat.send(
-        "Fix it.", *START, shell(TEST), DONE, READY, *rounds, *[shell(TEST), READY] * 3
+        "Fix it.", *START, shell(TEST), DONE, READY, *rounds, *[shell(TEST), MET] * 3
     )
     assert (_rounds(chat), ending_of(ended)) == (3, "Done and checked")
 
 
 async def test_what_it_changes_after_the_check_is_still_unchecked(chat: Chat) -> None:
     command = f"npm test && {LOG}"
-    again = [shell(command), READY] * 6
+    again = [shell(command), MET] * 6
     ended = await chat.send("Fix it.", *START, shell(command), DONE, READY, *again)
     assert (_rounds(chat), ending_of(ended)) == (1, f"{AFTER}CHANGELOG.md")
 
@@ -100,42 +103,71 @@ async def test_what_it_changes_after_the_check_is_still_unchecked(chat: Chat) ->
 
 
 async def test_the_round_and_the_ending_name_the_files(chat: Chat) -> None:
-    rounds = [s for n in range(6) for s in (shell(TEST), write(str(n), path="CHANGELOG.md"), READY)]
+    rounds = [s for n in range(6) for s in (shell(TEST), write(str(n), path="CHANGELOG.md"), MET)]
     ended = await chat.send("Fix it.", *START, shell(TEST), DONE, READY, *rounds)
     assert (_rounds(chat), ending_of(ended)) == (5, f"{AFTER}CHANGELOG.md")
     assert _files(chat) == ["CHANGELOG.md"] * 4  # round one began right after a pass
     assert job_ending(chat.session) == ("unchecked", f"{AFTER}CHANGELOG.md")
 
 
+async def test_the_note_says_what_to_do_before_the_end(chat: Chat) -> None:
+    """The line about the files stands between "end the turn" and what comes before that."""
+    await chat.send("Fix it.", *START, shell(TEST), shell(LOG), DONE, READY, shell(TEST), MET)
+    note = next(note for note in _notes(chat.session) if "Files changed after" in note)
+    end, then = note.split("\nFiles changed after the last check passed: CHANGELOG.md\n")
+    assert end.endswith("nothing that would make the whole clearly better, end the turn.")
+    assert then.startswith("Before you end the turn, compare the work as it is now with ")
+
+
 async def test_a_check_that_passes_settles_them(chat: Chat) -> None:
-    script = [*START, shell(TEST), shell(LOG), DONE, READY, shell(TEST), READY]
+    script = [*START, shell(TEST), shell(LOG), DONE, READY, shell(TEST), MET]
     ended = await chat.send("Fix it.", *script)
     assert (_files(chat), ending_of(ended)) == (["CHANGELOG.md"], "Done and checked")
 
 
 async def test_a_document_read_again_settles_it(chat: Chat) -> None:
     note, reread = write("- VAT", path="CHANGELOG.md"), call("fs_read", path="CHANGELOG.md")
-    script = [*START, shell(TEST), DONE, READY, shell(TEST), note, READY, reread, READY]
+    script = [*START, shell(TEST), DONE, READY, shell(TEST), note, MET, reread, MET]
     ended = await chat.send("Fix it.", *script)
     assert (_files(chat), ending_of(ended)) == (["CHANGELOG.md"], "Done and checked")
 
 
 async def test_with_no_pass_there_is_nothing_to_say_after(chat: Chat) -> None:
-    ended = await chat.send("Fix it.", *START, DONE, *[READY] * 5)
+    ended = await chat.send("Fix it.", *START, DONE, READY, *[MET] * 4)
     assert (_files(chat), ended.needs, ending_of(ended)) == ([], [], "Done, not checked")
+
+
+@pytest.mark.parametrize(
+    ("before", "said"), [((), "Done, not checked"), ((shell(TEST),), f"{AFTER}report.md")]
+)
+async def test_the_script_that_writes_a_file_is_no_check_before_it(
+    chat: Chat, before: tuple[Script, ...], said: str
+) -> None:
+    """Where no other check ran, nothing had passed before the file changed."""
+    makes = shell(_python("open('report.md', 'w').write('x')"))
+    ended = await chat.send("Fix it.", *START, *before, makes, DONE, *[MET] * 4)
+    assert ending_of(ended) == said
+
+
+async def test_a_script_that_proves_what_it_wrote_checks_it_when_run_again(chat: Chat) -> None:
+    """The first run changes the file, so it is no check of it. The second leaves it as it was."""
+    proves = "open('report.md', 'w').write('x'); assert open('report.md').read() == 'x'"
+    makes = shell(_python(proves))
+    ended = await chat.send("Fix it.", *START, makes, DONE, READY, *[makes, MET] * 3)
+    assert (_rounds(chat), ending_of(ended)) == (1, "Done and checked")
 
 
 async def test_a_check_that_failed_is_the_reason_before_them(chat: Chat, project: Path) -> None:
     _set(project, "test", 1)
     script = [*START, shell(BUILD), shell(TEST), shell(LOG), DONE, READY, shell(BUILD), shell(LOG)]
-    ended = await chat.send("Fix it.", *script, *[READY] * 6)
+    ended = await chat.send("Fix it.", *script, *[MET] * 6)
     assert ending_of(ended) == "Done, not checked: has not passed: npm test (exited with code 1)"
 
 
 @pytest.mark.parametrize(
     ("command", "names"),
     [
-        ("cp build.code public/", "public/"),
+        ("cp build.code public/", "public/build.code"),
         ("git pull -q", "the project folder"),
         ("cd api && echo x > a.txt", "api/a.txt"),
         ("echo x > a; echo x > b; echo x > a", "a, b"),
@@ -144,7 +176,7 @@ async def test_a_check_that_failed_is_the_reason_before_them(chat: Chat, project
 )
 async def test_how_the_files_are_named(chat: Chat, project: Path, command: str, names: str) -> None:
     (project / "public").mkdir()
-    ended = await chat.send("Fix it.", *START, shell(TEST), DONE, shell(command), *[READY] * 4)
+    ended = await chat.send("Fix it.", *START, shell(TEST), DONE, shell(command), *[MET] * 4)
     assert ending_of(ended) == f"{AFTER}{names}"
 
 
@@ -173,7 +205,7 @@ async def test_long_names_fit(chat: Chat, project: Path, part: int, start: str) 
     folder = "/".join(["a" * part] * 3)
     (project / folder).mkdir(parents=True)
     more = [write("x", path=f"{folder}/{n}.txt") for n in ("one", "two")]
-    ended = await chat.send("Fix it.", *START, shell(TEST), DONE, *more, *[READY] * 4)
+    ended = await chat.send("Fix it.", *START, shell(TEST), DONE, *more, *[MET] * 4)
     (need,) = ended.needs
     assert need.text.startswith(f"{start}{'a' * 30}")
     assert need.text.endswith("/one.txt and 1 more")
@@ -202,7 +234,7 @@ async def test_a_helper_s_files_are_named_when_its_calls_name_them(tmp_path: Pat
 
 
 async def test_they_are_no_work_left_for_the_next_job(chat: Chat) -> None:
-    ended = await chat.send("Fix it.", *START, shell(TEST), DONE, shell(LOG), *[READY] * 4)
+    ended = await chat.send("Fix it.", *START, shell(TEST), DONE, shell(LOG), *[MET] * 4)
     assert ending_of(ended) == f"{AFTER}CHANGELOG.md"
     ended = await chat.send("Now write the delivery page.", *_next(goal=GOAL))
     assert ending_of(ended) == "Done and checked"

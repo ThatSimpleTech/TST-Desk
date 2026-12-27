@@ -1,20 +1,22 @@
 """The files of the work that a shell command changes, as its words say (TD-5521).
 
 ``sed -i`` after the tests passed changes the work as ``fs_write`` does: nothing
-has checked it since. What a command writes is read from its redirects and from
-the programs that are known to write a file. A command that writes outside the
-workspace, to the chat's scratch folder or to a ``.log`` changes nothing a check
-looked at. One that only removes files wrote nothing that wants a check, but
-what passed before it may not pass now. A script that writes files without saying
-so is not seen.
+has checked it since. What a command writes is read from its redirects, from the
+programs that are known to write a file, and from inline Python or JavaScript
+that opens one. A command that writes outside the workspace or to the chat's
+scratch folder, or prints into a ``.log``, changes nothing a check looked at. One
+that only removes files wrote nothing that wants a check, but what passed before
+it may not pass now. Whether the files are others afterwards, and which ones a
+script wrote without saying so, is for :mod:`tstd.file_changes` to tell.
 """
 
 from __future__ import annotations
 
+import glob
 import os
 import re
-from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .check_commands import CheckName, folders_of, read_line
@@ -23,10 +25,20 @@ from .look_only import answers_by_code, part_shows, places_shown
 from .scratch import SCRATCH_PARTS
 from .shell_parts import Part, parts
 from .shell_scripts import with_scripts
-from .tools.shell_write_forms import gawk_in_place, perl_files, sed_files
+from .tools.shell_write_forms import (
+    INTERPRETER,
+    code_writes,
+    gawk_in_place,
+    interpreter_source,
+    perl_files,
+    sed_files,
+)
 from .tools.shell_writes import WriteScope
 
-_HERE = "."
+#: Files of the folder a command runs in, and the command does not say which.
+_HERE = "./"
+#: What only the shell can spell out: ``$F``, ``{a,b}.js``.
+UNREAD = re.compile(r"[$`]|\{[^}]*,")
 _TEMP_NAME = re.compile(r"^([A-Za-z_]\w*)=.*\bmktemp\b", re.S)
 #: git's own options that take a value; ``-C`` is the folder it works in.
 _GIT_VALUED = frozenset({"-C", "-c", "--git-dir", "--work-tree"})
@@ -52,7 +64,7 @@ class ShellEdits:
     #: It writes or removes files, and it does so before its last check.
     changes: bool = False
     changes_first: bool = False
-    #: The checks of the line with no such change after them.
+    #: The checks of the line after which no later command of it changes anything.
     untouched: frozenset[CheckName] = frozenset()
     #: What it reads, lists or searches with no such change after that, and whether its
     #: exit code says what was found: `grep -q x a.md`, not with ` || true` behind it.
@@ -62,59 +74,134 @@ class ShellEdits:
     looked: bool = False
     #: git changed files that its words do not name: `git pull`.
     unnamed: bool = False
+    #: It runs scripts and nothing that plainly checks, and one of them writes files itself.
+    by_script: bool = False
+
+
+@dataclass(frozen=True)
+class FileWrite:
+    """A file that one command of a line writes or takes away."""
+
+    #: The command's place in the line.
+    at: int
+    #: From the workspace. ``src/`` is files of that folder, nobody says which.
+    file: str
+    gone: bool = False
+    #: A later command of the line takes it away again.
+    undone: bool = False
+    #: git writes it, whose words do not say which files.
+    by_git: bool = False
+
+
+@dataclass(frozen=True)
+class Look:
+    """What one command of a line reads, lists or searches."""
+
+    at: int
+    places: tuple[str, ...] = ()
+    #: Its exit code says what it found.
+    quiet: bool = False
+
+
+@dataclass(frozen=True)
+class LineWrites:
+    """What the words of a command line say that it writes, and the checks it runs."""
+
+    writes: tuple[FileWrite, ...] = ()
+    checks: Mapping[int, CheckName] = field(default_factory=dict)
+    #: The place of its last command that may write without saying so: a script, and no
+    #: test or build.
+    script: int = -1
+    #: One of its checks plainly is one: a test, a build.
+    plainly: bool = False
+    looks: tuple[Look, ...] = ()
+    #: How many commands it has.
+    length: int = 0
+
+    def edits(
+        self, happened: Callable[[FileWrite], bool] = lambda _: True, unsaid: Iterable[str] = ()
+    ) -> ShellEdits:
+        """The writes that *happened*, and the files it wrote *unsaid*."""
+        done = [write for write in self.writes if happened(write)]
+        done += [FileWrite(self.script, file) for file in unsaid]
+        last, places = max(self.checks, default=-1), [write.at for write in done]
+        wrote = [write for write in done if not (write.gone or write.undone)]
+        then = max(places, default=-1)
+        looks = [look for look in self.looks if look.at > then]
+        return ShellEdits(
+            tuple(write.file for write in wrote if write.at < last),
+            tuple(write.file for write in wrote if write.at >= last),
+            only=not self.checks and not all(w.gone or w.undone for w in self.writes),
+            removed=tuple(write.file for write in done if write.gone),
+            changes=bool(done),
+            changes_first=any(at < last for at in places),
+            untouched=frozenset(name for k, name in self.checks.items() if k >= then),
+            looks=tuple(place for look in looks for place in look.places),
+            quiet=any(look.quiet and look.at == self.length - 1 for look in looks),
+            looked=bool(looks),
+            unnamed=any(write.by_git for write in done),
+            by_script=bool(self.checks) and not self.plainly and self.script in places,
+        )
 
 
 def shell_edits(command: str, root: Path | None) -> ShellEdits:
-    """The files of the work in *root* that *command* writes; a folder where its
-    words name no file."""
-    cut = parts(command) or []
-    found = with_scripts(cut) or cut
-    line = read_line(command, root)
-    checks = line.checks if line is not None else {}
-    work = _Work(root, found)
-    before: list[str] = []
-    after: list[str] = []
-    removed: list[str] = []
-    last, changed, unnamed = max(checks, default=-1), [], False
-    folders = folders_of(found, root)
-    for k, (part, folder) in enumerate(zip(found, folders, strict=True)):
-        if any(place in checks for place in _pipe_to(found, k)):
-            continue  # `npm test | tee out.txt` keeps what the check printed
-        files = [file for f in _written(part) if work.has(file := _from(folder, f))]
-        gone = [file for f in _removed(part) if work.has(file := _from(folder, f))]
-        removed.extend(gone)
-        program = (bare(part.words) or [""])[0]
-        unnamed = unnamed or (program == "git" and bool(files or gone))
-        by_name = program in ("mv", "rm")
-        if by_name and part.joint != "||" and not _BRANCH.intersection(part.led):
-            # `echo $! > server.pid; …; rm server.pid` leaves nothing behind.
-            before, after = ([f for f in fs if f not in gone] for fs in (before, after))
-        (before if k < last else after).extend(files)
-        if files or gone:
-            changed.append(k)
-    then = max(changed, default=-1)
-    return ShellEdits(
-        tuple(before),
-        tuple(after),
-        removed=tuple(removed),
-        only=bool(after) and not checks,
-        changes=bool(changed),
-        changes_first=any(k < last for k in changed),
-        untouched=frozenset(name for k, name in checks.items() if k > then),
-        looks=tuple(
-            _from(folder, place)
-            for part, folder in list(zip(found, folders, strict=True))[then + 1 :]
-            for place in places_shown(part)
-        ),
-        quiet=any(map(answers_by_code, found[then + 1 :][-1:])),
-        looked=any(map(part_shows, found[then + 1 :])),
-        unnamed=unnamed,
-    )
+    """The files of the work in *root* that *command* writes, by its words alone."""
+    return line_writes(command, root).edits()
 
 
 def changes_files(command: str, root: Path | None = None) -> bool:
     """Whether *command* writes or removes files of the work: ``cp``, ``git rm``."""
     return shell_edits(command, root).changes
+
+
+def line_writes(command: str, root: Path | None) -> LineWrites:
+    """The files that *command*, started in *root*, says it writes or takes away."""
+    cut = parts(command) or []
+    found = with_scripts(cut) or cut
+    line = read_line(command, root)
+    checks = line.checks if line is not None else {}
+    plain = line.plain if line is not None else frozenset()
+    work = _Work(root, found)
+    writes: list[FileWrite] = []
+    looks: list[Look] = []
+
+    def note(at: int, folder: str, words: Iterable[str], *, gone: bool = False) -> None:
+        by_git = (bare(found[at].words) or [""])[0] == "git"
+        for word in words:
+            for file in _spelled_out(word, os.path.join(root or "", folder)):
+                name = _from(folder, file)
+                if work.has(name, printed=not gone):
+                    writes.append(FileWrite(at, name, gone=gone, by_git=by_git))
+
+    for k, (part, folder) in enumerate(zip(found, folders_of(found, root), strict=True)):
+        if part_shows(part):
+            places = tuple(_from(folder, place) for place in places_shown(part))
+            looks.append(Look(k, places, answers_by_code(part)))
+        note(k, folder, _by_code(part))
+        if any(place in checks for place in _pipe_to(found, k)):
+            continue  # `npm test | tee out.txt` keeps what the check printed
+        at = len(writes)
+        note(k, folder, _removed(part), gone=True)
+        if _surely_removes(part):
+            # `echo $! > server.pid; …; rm server.pid` leaves nothing behind.
+            taken = {write.file for write in writes[at:]}
+            writes[:at] = [
+                replace(w, undone=w.undone or (not w.gone and w.file in taken)) for w in writes[:at]
+            ]
+        note(k, folder, _written(part, os.path.join(root or "", folder)))
+    scripts = [k for k, name in checks.items() if name not in plain]
+    script = max(scripts, default=-1 if checks else len(found))
+    return LineWrites(tuple(writes), checks, script, bool(plain), tuple(looks), len(found))
+
+
+def _surely_removes(part: Part) -> bool:
+    """Whether *part* takes away what it names, if what stands before it went well."""
+    program = (bare(part.words) or [""])[0]
+    return program in ("mv", "rm") and part.joint != "||" and not _BRANCH.intersection(part.led)
+
+
+def _from(folder: str, place: str) -> str:
+    return place if place.startswith(("$", "~")) else os.path.join(folder, place)
 
 
 class _Work:
@@ -126,8 +213,9 @@ class _Work:
             words = (word for part in found for word in (*part.led, *part.words))
             self._scope.temp_names |= {m.group(1) for m in map(_TEMP_NAME.match, words) if m}
 
-    def has(self, file: str) -> bool:
-        if file.lower().endswith(".log"):
+    def has(self, file: str, *, printed: bool = True) -> bool:
+        """*printed*: something was written to it, and into a ``.log`` that is no work."""
+        if printed and file.lower().endswith(".log"):
             return False
         if self._scope is None:
             return True
@@ -135,12 +223,18 @@ class _Work:
             path = os.path.normpath(os.path.join(top, file))
             if path.startswith(os.path.join(top, *SCRATCH_PARTS) + os.sep):
                 return False
-        # `cp x.js .` names the workspace itself.
+        # `git checkout .` names the workspace itself.
         return any(self._scope.inside(f, self._scope.roots[0]) for f in (file, f"{file}/*"))
 
 
-def _from(folder: str, file: str) -> str:
-    return file if file.startswith(("$", "~")) else os.path.join(folder, file)
+def _spelled_out(word: str, here: str) -> list[str]:
+    """The files that *word* stands for in the folder *here*: ``src/*.js``."""
+    if UNREAD.search(word) or not glob.has_magic(word):
+        return [word]
+    name = os.path.expanduser(word)
+    if os.path.lexists(os.path.join(here, name)):
+        return [word]
+    return sorted(glob.glob(name, root_dir=here)) or [word]
 
 
 def _pipe_to(found: Sequence[Part], k: int) -> list[int]:
@@ -154,19 +248,36 @@ def _pipe_to(found: Sequence[Part], k: int) -> list[int]:
     return places
 
 
-def _written(part: Part) -> list[str]:
-    """What *part* writes, as its words name it."""
+def _by_code(part: Part) -> list[str]:
+    """The files that the code on the line opens for writing, as far as it spells them out."""
+    program, *args = bare(part.words) or [""]
+    if not INTERPRETER.match(program):
+        return []
+    source, code = interpreter_source(program, args)
+    files: list[str] = []
+
+    def note(path: str) -> bool:
+        files.append(path)
+        return False
+
+    for text in [code] if source == "arg" and code else part.fed if source == "stdin" else ():
+        code_writes(text, note)
+    return files
+
+
+def _written(part: Part, here: str) -> list[str]:
+    """What *part*, run in the folder *here*, writes, as its words name it."""
     program, *args = bare(part.words) or [""]
     files = list(part.targets)
     if program == "find":
         for k, word in enumerate(args):
             if word in ("-exec", "-execdir"):
-                files += _written(replace(part, words=tuple(args[k + 1 :]), targets=()))
+                files += _written(replace(part, words=tuple(args[k + 1 :]), targets=()), here)
         return files
     if program == "tee":
         return files + _operands(args)
     if program in ("cp", "ln", "mv"):
-        return files + _destination(args)
+        return files + _put(program, args, here)
     if program in ("perl", "sed"):
         edited = sed_files(args) if program == "sed" else perl_files(args)
         return files if edited is None else files + (edited or [_HERE])
@@ -177,7 +288,7 @@ def _written(part: Part) -> list[str]:
     if program == "git":
         return files + _by_git(args)
     if program == "patch":
-        return files if "--dry-run" in args else [*files, _value(args, "-d", "--directory")]
+        return files if "--dry-run" in args else [*files, _in(_value(args, "-d", "--directory"))]
     if program in ("gunzip", "tar", "unzip"):
         return files + _unpacked(program, args)
     return files
@@ -188,14 +299,19 @@ def _removed(part: Part) -> list[str]:
     program, *args = bare(part.words) or [""]
     if program == "git":
         folder, command, _ = _git_command(args)
-        return [folder] if command in ("clean", "rm") else []
+        return [_in(folder)] if command in ("clean", "rm") else []
     if program == "mv":
-        return _operands(args)[:-1]
+        return _moved(args)[0]
     return _operands(args) if program == "rm" else []
 
 
 def _operands(args: Sequence[str]) -> list[str]:
     return [arg for arg in args if not arg.startswith("-")]
+
+
+def _in(folder: str) -> str:
+    """Files of *folder*, whichever they are."""
+    return os.path.join(folder, "")
 
 
 def _value(args: Sequence[str], short: str, long: str) -> str:
@@ -208,12 +324,33 @@ def _value(args: Sequence[str], short: str, long: str) -> str:
     return _HERE
 
 
-def _destination(args: Sequence[str]) -> list[str]:
-    named = _value(args, "-t", "--target-directory")
-    files = _operands(args)
-    if named != _HERE or len(files) == 1:  # `ln -s ../x.js` links it here
-        return [named]
-    return files[-1:]
+def _moved(args: Sequence[str]) -> tuple[list[str], str]:
+    """What ``cp``, ``mv`` and ``ln`` take, and where they put it."""
+    folder, files = _value(args, "-t", "--target-directory"), _operands(args)
+    if folder != _HERE:
+        return [file for file in files if file != folder], _in(folder)
+    if len(files) == 1:  # `ln -s ../x.js` links it here
+        return files, _HERE
+    return files[:-1], "".join(files[-1:])
+
+
+def _put(program: str, args: Sequence[str], here: str) -> list[str]:
+    """The files that ``cp``, ``mv`` and ``ln`` make."""
+    named, to = _moved(args)
+    if not to:
+        return []
+    into = to.endswith("/") or os.path.isdir(os.path.join(here, os.path.expanduser(to)))
+    made: list[str] = []
+    for source in (file for word in named for file in _spelled_out(word, here)):
+        name = os.path.basename(source.rstrip("/"))
+        if into and (name in ("", ".", "..") or UNREAD.search(name)):
+            made.append(_in(to))
+            continue
+        file = os.path.join(to, name) if into else to
+        # Nobody looks through the files of a folder.
+        whole = program != "ln" and os.path.isdir(os.path.join(here, os.path.expanduser(source)))
+        made.append(_in(file) if whole else file)
+    return made
 
 
 def _unpacked(program: str, args: Sequence[str]) -> list[str]:
@@ -221,10 +358,10 @@ def _unpacked(program: str, args: Sequence[str]) -> list[str]:
     if program == "gunzip":
         return [] if set(short) & set("clt") else _operands(args)
     if program == "unzip":
-        return [] if set(short) & set("lptvZ") else [_value(args, "-d", "-d")]
+        return [] if set(short) & set("lptvZ") else [_in(_value(args, "-d", "-d"))]
     short += args[0] if args and not args[0].startswith("-") else ""
     if "x" in short or "--extract" in args:
-        return [_value(args, "-C", "--directory")]
+        return [_in(_value(args, "-C", "--directory"))]
     if not set(short) & set("cru") and "--create" not in args:
         return []
     # The archive itself: `tar -czf site.tgz dist`.
@@ -258,4 +395,4 @@ def _by_git(args: Sequence[str]) -> list[str]:
         writes = not flags & _APPLY_KEEPS
     else:
         writes = command in _GIT_WRITES
-    return [folder] if writes else []
+    return [_in(folder)] if writes else []

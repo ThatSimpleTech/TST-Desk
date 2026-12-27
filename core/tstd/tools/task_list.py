@@ -1,7 +1,8 @@
 """The ``task_list`` tool: the model keeps a task list for the user (TD-5122).
 
-Each call sends the whole list and replaces the last one, so creating,
-adding, reordering and ticking an item are all the same call. The list
+Each call sends the whole list, so creating, adding, reordering and ticking an
+item are all the same call. A step the call leaves out before it is finished
+stays on the list (``merge_left_out``). The list
 lives on the session, not in the workspace: the classifier's
 ``task-list`` rule puts the call in Class A, so no approval card appears
 in any mode.
@@ -30,17 +31,23 @@ _GOAL_FIRST = (
     "to keep it; a change to it is shown to the user. "
 )
 
+_LEFT_OUT = (
+    "An unfinished item you leave out stays on the list, so close it: done, dropped if it is no "
+    "longer wanted or another item covers it, or blocked if it cannot be done from here. "
+    "Waiting for a go-ahead you already have is not a reason. "
+)
+
 _PLAN_FIRST = (
     "Keep a todo list for work with three or more steps; TST Desk keeps it at the end of every "
     "request. Write it before you start: first every item the user's message names, then your "
     "own steps. Send the whole list each time; keep one item in_progress and mark it done when "
-    "finished. "
+    "finished. " + _LEFT_OUT
 )
 
 _CHECKS = (
     "Give each item a check: the real check that shows it works (tests or a build for code, "
     "using it for an app, screenshots for anything visual, a run on real data for R&D, a "
-    "re-read for writing). Note what you did or found; a blocked item needs its reason. "
+    "re-read for writing). Note what you did or found; a blocked or dropped item needs its reason. "
 )
 
 #: ``loop.review: punch_list`` (TD-5482): each concrete thing the request
@@ -50,14 +57,14 @@ _PUNCH_PLAN_FIRST = (
     "request. Write it before you start: first every concrete thing the user's message names, "
     'each its own item (each deliverable, detail and placement, such as "the sign hangs above '
     'the door"), then your own steps. Send the whole list each time; keep one item in_progress '
-    "and mark it done when finished. "
+    "and mark it done when finished. " + _LEFT_OUT
 )
 
 _PUNCH_CHECKS = (
     "Give each item a check: the real check that shows it works (tests or a build for code, "
     "using it for an app, screenshots and close-ups of each named part for anything visual, "
     "measured gaps and contacts for 3D, a run on real data for R&D, a re-read for writing). "
-    "Note what you did or found; a blocked item needs its reason. "
+    "Note what you did or found; a blocked or dropped item needs its reason. "
 )
 
 _STEP_ANSWER = (
@@ -91,8 +98,8 @@ PUNCH_LIST_DESCRIPTIONS: dict[str, str] = {
     + _PUNCH_PLAN_FIRST
     + _PUNCH_CHECKS
     + _STEP_ANSWER
-    + "You cannot end the turn with items open; when all are done, review rounds check every "
-    "item against the request until one finds nothing.",
+    + "You cannot end the turn with items open; when all are done, review rounds judge the "
+    "whole of visual work, then check every item against the request, until one finds nothing.",
     "end_check": _GOAL_FIRST
     + _PUNCH_PLAN_FIRST
     + _PUNCH_CHECKS
@@ -158,7 +165,7 @@ TASK_LIST_TOOL = Tool(
                         },
                         "status": {
                             "type": "string",
-                            "enum": ["pending", "in_progress", "done", "blocked"],
+                            "enum": ["pending", "in_progress", "done", "blocked", "dropped"],
                         },
                         "check": {
                             "type": "string",
@@ -166,8 +173,8 @@ TASK_LIST_TOOL = Tool(
                         },
                         "note": {
                             "type": "string",
-                            "description": "What was done or found; for a blocked item, "
-                            "why. Up to 500 characters.",
+                            "description": "What was done or found; for a blocked or dropped "
+                            "item, why. Up to 500 characters.",
                         },
                     },
                     "required": ["content", "status"],
@@ -198,17 +205,23 @@ async def task_list(
     tasks: list[dict[str, object]],
     goal: dict[str, object] | None = None,
 ) -> str:
-    """Replace the session's task list with *tasks* and log it.
+    """Save *tasks* as the session's task list and log it.
 
-    *goal* replaces the goal (TD-5466); left out, the current one stays.
-    An empty list clears both. An item's text that is too long is saved cut,
-    and the reply says which.
+    A step it leaves out before it is finished stays on the list, and the reply
+    names it. *goal* replaces the goal (TD-5466); left out, the current one stays,
+    unless this list starts a job of its own: the goal of the one before it is not its
+    goal. A list that ends up empty clears both. An item's text that is too long is
+    saved cut, and the reply says which.
     """
     # Imported here: session -> tools would cycle.
     from ..session import Session
     from ..task_list import (
+        UNFINISHED,
         ListRefused,
         cut_text,
+        marked,
+        merge_left_out,
+        merged_text,
         note_goal_change,
         read_call,
         saved_text,
@@ -218,12 +231,21 @@ async def task_list(
     if not isinstance(session, Session):
         raise HandlerRefusal("task_list_unavailable", _UNAVAILABLE)
     try:
-        items, new_goal = read_call(tasks, goal, session.work_goal)
+        items, sent_goal = read_call(tasks, goal)
     except ListRefused as refused:
         raise HandlerRefusal("task_list_invalid", str(refused)) from None
+    loop = session.todo_loop
+    keeps = loop.keeps if loop is not None else (lambda item: item.status in UNFINISHED)
+    merged = merge_left_out(session.task_list, items, keeps)
+    goes_on = loop.sent(items, merged) if loop is not None else True
+    older = loop.older if loop is not None else frozenset()
+    items = marked(merged, older)
     previous = session.work_goal
+    new_goal = sent_goal or (previous if goes_on else None)
+    if not items:
+        new_goal = None
     await set_task_list(session, items, new_goal)
     await note_goal_change(session, previous, new_goal)
-    saved = saved_text(items, new_goal, changed=new_goal is not None and new_goal != previous)
-    cut = cut_text(tasks)
-    return f"{saved}\n{cut}" if cut else saved
+    changed = new_goal is not None and new_goal != previous
+    saved = saved_text(items, new_goal, changed=changed, older=older)
+    return "\n".join(text for text in (saved, merged_text(merged, older), cut_text(tasks)) if text)

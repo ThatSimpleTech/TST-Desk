@@ -2,7 +2,8 @@
 // reader.
 //
 // Pure helpers: the daemon decides the ending and sends it on
-// `turn_complete`; this only words it. A turn that was no job has none.
+// `turn_complete`; this only words it. A turn that was no job has none, but
+// can still name steps of the list.
 
 import type { TurnEnding } from "./chat-message";
 import type { TurnComplete, TurnNeed, TurnOutcome } from "./protocol";
@@ -14,11 +15,13 @@ const TITLES: Record<TurnOutcome, string> = {
 };
 
 export function endingFromEvent(event: TurnComplete): TurnEnding | null {
-  if (event.outcome == null) return null;
-  return { outcome: event.outcome, needs: event.needs ?? [], before: event.before ?? [] };
+  const needs = event.needs ?? [];
+  const before = event.before ?? [];
+  if (event.outcome == null && needs.length === 0 && before.length === 0) return null;
+  return { outcome: event.outcome ?? null, needs, before };
 }
 
-export function endingTitle(ending: Pick<TurnEnding, "outcome">): string {
+export function endingTitle(ending: { outcome: TurnOutcome }): string {
   // An outcome a newer daemon added reads as its own name, not as nothing.
   return TITLES[ending.outcome] ?? String(ending.outcome);
 }
@@ -30,10 +33,24 @@ const NEEDS: Record<TurnNeed["kind"], string> = {
   check: "Check still fails",
   unsettled: "Has not passed",
   changed: "Files changed after the last check passed",
+  short: "Left as done",
+  dropped: "Dropped",
+  left: "Left open",
+  unclear: "Not clear",
 };
 
 export function needLabel(need: TurnNeed): string {
   return NEEDS[need.kind] ?? "Left";
+}
+
+/** A check's report can run over many lines; the last says how it ended. */
+function inBrackets(need: TurnNeed): string {
+  const reason = (need.reason ?? "").trim().split("\n").pop() ?? "";
+  return reason === "" ? "" : ` (${reason})`;
+}
+
+function withReason(need: TurnNeed): string {
+  return `${need.text}${inBrackets(need)}`;
 }
 
 /** `needs` with the checks that failed first, for a text that is cut short. */
@@ -45,17 +62,25 @@ export function failedFirst(needs: readonly TurnNeed[]): TurnNeed[] {
 
 /** One need on one line, for a notice. */
 export function needLine(need: TurnNeed): string {
-  return `${needLabel(need)}: ${need.text}${inBrackets(need)}`;
+  return `${needLabel(need)}: ${withReason(need)}`;
 }
 
-/** What an earlier job left, for a notice. */
+/** Whether a need is a command, which the chat shows as code. */
+export function isCheck(need: TurnNeed): boolean {
+  return need.kind === "check" || need.kind === "unsettled";
+}
+
+/** What an earlier job left as the chat lists it: each check on its own, and the
+ *  work that is still open on one line together. */
+export function listedBefore(before: readonly TurnNeed[]): { checks: TurnNeed[]; open: string } {
+  const open = before.filter((need) => !isCheck(need));
+  return { checks: before.filter(isCheck), open: open.map(withReason).join("; ") };
+}
+
+/** The checks an earlier job left, for a notice. The work it left open is no news
+ *  of this job. */
 export function beforeLine(before: readonly TurnNeed[]): string {
-  const left = failedFirst(before).map((need) => `${need.text} has not passed${inBrackets(need)}`);
+  const checks = failedFirst(before.filter(isCheck));
+  const left = checks.map((need) => `${need.text} has not passed${inBrackets(need)}`);
   return left.length === 0 ? "" : `From before: ${left.join("; ")}`;
-}
-
-/** A check's report can run over many lines; the last says how it ended. */
-function inBrackets(need: TurnNeed): string {
-  const reason = (need.reason ?? "").trim().split("\n").pop() ?? "";
-  return reason === "" ? "" : ` (${reason})`;
 }

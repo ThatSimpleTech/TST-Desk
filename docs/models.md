@@ -328,6 +328,11 @@ different models. It is worth it when a strong, costly model should plan
 while a cheaper or local one does the bulk of the work. For most people,
 one good model is simpler and works as well.
 
+In a team, the brain also helps a stuck worker: when a job is still not
+right before its last review round, TST Desk asks the brain once what to do
+differently and gives the answer to the worker. With one model for every
+role there is nobody to ask, and the job ends with what is not right listed.
+
 Mark a team with `picker: team` so it shows under **Teams** in the picker:
 
 <!-- verify: model -->
