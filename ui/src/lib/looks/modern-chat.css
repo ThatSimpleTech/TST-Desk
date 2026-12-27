@@ -1274,7 +1274,7 @@
 		padding-block: 3px;
 	}
 
-	:root[data-look="modern"] [data-part~="chat-row"]:last-child {
+	:root[data-look="modern"] [data-part~="chat-turns"] > :last-child {
 		padding-bottom: 2px;
 	}
 

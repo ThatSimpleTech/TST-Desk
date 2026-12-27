@@ -279,9 +279,11 @@
 			     above re-counts the virtualizer, so for one render it can still
 			     hand back rows past the end, and a bubble with no message threw. -->
 			{#each $virtualizer.getVirtualItems().filter((row) => row.index < messages.length) as row (row.key)}
+				<!-- No `data-part` here: with one, each row that scrolls in would
+				     make the browser weigh every part of the chat anew
+				     (looks/modern.css, at the top). -->
 				<div
 					class="row"
-					data-part="chat-row"
 					class:row--target={row.key === targetId}
 					data-state={row.key === targetId ? 'target' : undefined}
 					role="article"

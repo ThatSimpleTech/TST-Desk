@@ -85,7 +85,7 @@
 {#if remoteAttach.needed}
 	<!-- Modal with no close: it stands until this device connects (TD-5405). -->
 	<div class="attach-overlay" data-part="connect-overlay overlay" role="dialog" aria-modal="true" aria-label="Connect to your computer" use:modal>
-		<div class="attach" data-part="connect dialog">
+		<div class="attach" data-part="connect dialog" data-state={offer !== null ? 'offer' : undefined}>
 			<h1 class="title" data-part="connect-title dialog-title title">{title}</h1>
 			{#if offer !== null}
 				<div class="offer" data-part="connect-offer" role="group" aria-label="Pair with this computer?">

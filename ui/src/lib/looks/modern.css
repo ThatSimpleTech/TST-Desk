@@ -35,6 +35,12 @@
  *   - a word in the markup:    `row[data-state~="second"] name`
  *   - a value the part reads:  `row:has(switch) { --room: 0 }`, and in the
  *                              rule of the name `padding: var(--room, 8px)`
+ *
+ * `+` and `~` have a price too. The browser files them under the attribute, not
+ * under the name in it: a node with any `data-part` that is put among others
+ * makes it weigh all parts in there anew. So what comes and goes in numbers,
+ * the rows of the chat, has no name of its own, and no rule ends in `~ *`,
+ * which would add every element that has none.
  */
 
 /* Light, and what both themes share. This block is stronger than Classic's
@@ -1780,7 +1786,7 @@
 		display: contents;
 	}
 
-	:root[data-look="modern"] [data-part~="chat-empty"] ~ * {
+	:root[data-look="modern"] [data-part~="chat-empty"] ~ :where([data-part]) {
 		order: 2;
 	}
 

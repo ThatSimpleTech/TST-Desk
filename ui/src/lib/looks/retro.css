@@ -11,7 +11,7 @@
  * tokens.test.ts and look-sheets.test.ts hold both files to the same rules as
  * tokens.css: known names, the two dark blocks in step, 4.5:1 for text.
  * `:has()` stands only on the last part of a selector; modern.css says why, at
- * the top, and what to write instead.
+ * the top, what to write instead, and what `~` costs.
  *
  * How it is made
  *  - Every surface is the same grey plate, --color-lifted. What can be pressed
@@ -806,7 +806,7 @@
 	padding: 3px 3px 12px;
 }
 
-:root[data-look="retro"] :is([data-part~="doctor"], [data-part~="decisions"]) > [data-part~="dialog-head"] ~ * {
+:root[data-look="retro"] :is([data-part~="doctor"], [data-part~="decisions"]) > [data-part~="dialog-head"] ~ :where([data-part]) {
 	margin-inline: 10px;
 }
 
@@ -1016,7 +1016,7 @@
 	min-height: 0;
 }
 
-:root[data-look="retro"] [data-part~="shell-body"] ~ [data-part~="bar"] > [data-part~="card"] {
+:root[data-look="retro"] main > [data-part~="bar"] > [data-part~="card"] {
 	flex-shrink: 0;
 }
 

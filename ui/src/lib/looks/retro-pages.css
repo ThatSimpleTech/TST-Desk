@@ -2526,7 +2526,7 @@
 	}
 
 	/* The name stands over what it names, and the field has the whole width. */
-	:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-field"] > :is([data-part~="settings-field-name"], [data-part~="settings-label"]):not([data-part~="checkbox"] ~ *):not(:has(~ [data-part~="checkbox"])),
+	:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-field"] > :is([data-part~="settings-field-name"], [data-part~="settings-label"]):not([data-part~="checkbox"] ~ :where([data-part])):not(:has(~ [data-part~="checkbox"])),
 	:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-row"]:not([data-part~="settings-tick"]) > [data-part~="title"]:not([data-part~="group-title"]) {
 		flex: 1 0 100%;
 	}
