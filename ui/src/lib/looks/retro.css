@@ -1,8 +1,9 @@
 /* Retro (TD-5567): a late-nineties desktop, an amber terminal in the dark.
  *
  * This file has the values, the parts that every screen shares, and the main
- * window: title bar, status bar, list of chats, chat, message box, requests,
- * right pane. retro-pages.css comes after it and has the pages and dialogs.
+ * window: title bar, status bar, list of chats, chat, message box, requests, the
+ * right pane and the search palette. retro-pages.css comes after it and has the
+ * other pages.
  *
  * A rule reaches a part through its `data-part` name (parts.ts says how the
  * names are built), never through a component's class name, and always starts
@@ -81,7 +82,8 @@
 
 	/* ---- Type ----
 	   The screen faces of the time run wide and tall: 15px of them reads like
-	   Classic's 16. */
+	   Classic's 16. The page is set in --text-base, so that is what a rem is on
+	   the desktop. The four big sizes are the pixel face's, in whole dots. */
 	--font-display:         'TST Pixel', Tahoma, Verdana, 'DejaVu Sans', sans-serif;
 	--font-sans:            Tahoma, Verdana, Geneva, 'DejaVu Sans', sans-serif;
 	--font-mono:            'Lucida Console', Monaco, 'DejaVu Sans Mono', ui-monospace, monospace;
@@ -89,10 +91,10 @@
 	--text-xs:              0.75rem;
 	--text-sm:              0.8125rem;
 	--text-base:            0.9375rem;
-	--text-lg:              1rem;
-	--text-xl:              1rem;
-	--text-2xl:             2rem;
-	--text-3xl:             2rem;
+	--text-lg:              16px;
+	--text-xl:              16px;
+	--text-2xl:             32px;
+	--text-3xl:             32px;
 	--leading-relaxed:      1.6;
 	--weight-medium:        400;
 	--weight-semibold:      700;
@@ -651,6 +653,12 @@
 
 :root[data-look="retro"] :is([data-part~="header-title"], [data-part~="header-open"], [data-part~="dialog-head"] [data-part~="dialog-title"], [data-part~="approval-chat"]) {
 	font: 700 16px/24px var(--font-display);
+}
+
+/* Names people gave: a letter that is not in the pixel face is no taller than
+   those that are. message.css says the same for headings in the chat. */
+:root[data-look="retro"] :is([data-part~="header-open"], [data-part~="approval-chat"], [data-part~="projects-title"], [data-part~="artifacts-preview-title"]) {
+	font-size-adjust: from-font;
 }
 
 :root[data-look="retro"] :is([data-part~="header-title"], [data-part~="dialog-head"] [data-part~="dialog-title"]) {

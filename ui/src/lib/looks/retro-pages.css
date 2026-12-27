@@ -1,7 +1,7 @@
 /* Retro's pages (TD-5567), laid over retro.css, which has the values and the
  * parts that every screen shares and says how the look is made.
  *
- * Here: Settings, first run, Scheduled, Projects, Artifacts, Code, and the
+ * Its place: Settings, first run, Scheduled, Projects, Artifacts, Code, and the
  * pages for a browser and for a remote computer.
  */
 
@@ -115,7 +115,6 @@
 	}
 
 	:root[data-look="retro"] [data-part~="settings-head"] [data-part~="settings-close"] {
-		width: 44px;
 		height: 44px;
 	}
 
