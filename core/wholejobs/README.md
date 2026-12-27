@@ -85,8 +85,9 @@ model's last answer, or a function that gets the `Request` (`new`, `text`, `syst
 then red at that place and not somewhere later.
 
 - `j.model.when(lambda r: "helper" in r.system, say("..."))` answers requests that come beside
-  the others (a helper, a side question). The try of a new model and the question for
-  the project's memory when the app is quit come in every job; they have answers already.
+  the others (a helper, a side question). The try of a new model and the question what to
+  remember of a chat come in every job; they have answers already. Asked while the app is quit,
+  the second gets no answer: the engine hangs up long before a real model would have one.
 - `j.model.calls` has the requests, without those two; `j.model.requests` has all.
 - `await j.model.stop()` takes the server away, `await j.model.start()` brings it back.
 - `j.model.models[0]["vision"] = True` before `open_chat()` gives the model eyes, for a job

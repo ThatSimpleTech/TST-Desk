@@ -75,7 +75,7 @@ class Job:
 
     def __init__(self, recording: Recording, engine: Sequence[str], watch: bool) -> None:
         self.recording = recording
-        self.engine = Engine(engine, recording, watch)
+        self.engine = Engine(engine, recording, watch, self._quits)
         self.windows: list[Window] = []
         self.work = box.WORK
         self.data = box.DATA
@@ -163,6 +163,10 @@ class Job:
             if path.is_file()
             and not any(p.startswith(".") for p in path.relative_to(self.work).parts)
         }
+
+    def _quits(self, quits: bool) -> None:
+        for model in self.models:
+            model.engine_quits(quits)
 
     async def saved(self, text: str, seconds: float = 60) -> None:
         """Until *text* stands in a chat's file and the engine has stopped writing.

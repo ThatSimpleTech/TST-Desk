@@ -14,7 +14,7 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -50,7 +50,13 @@ class EngineError(Exception):
 class Engine:
     """One engine on the job's data folder; it can be started again after its end."""
 
-    def __init__(self, command: Sequence[str], recording: Recording, watch: bool) -> None:
+    def __init__(
+        self,
+        command: Sequence[str],
+        recording: Recording,
+        watch: bool,
+        quits: Callable[[bool], None],
+    ) -> None:
         self.command = list(command)
         self.port = 0
         self.token = ""
@@ -58,6 +64,8 @@ class Engine:
         self.runs: list[dict[str, Any]] = []
         self._recording = recording
         self._watch = watch
+        #: Told True when the engine is asked to end, False when it starts.
+        self._quits = quits
         self._process: asyncio.subprocess.Process | None = None
 
     @property
@@ -79,6 +87,7 @@ class Engine:
             *("--data-dir", str(box.DATA), "--parent-pid", str(os.getpid())),
             *("--log-level", "INFO"),
         ]
+        self._quits(False)
         began = time.monotonic()
         with self._recording.engine_output(number) as errors:
             self._process = await asyncio.create_subprocess_exec(
@@ -117,6 +126,7 @@ class Engine:
         if self._process is None or not self.running:
             return
         self._count()
+        self._quits(True)
         began = time.monotonic()
         async with connect(f"ws://127.0.0.1:{self.port}", max_size=None) as ws:
             await ws.send(json.dumps({"type": "hello", "token": self.token, "version": 1}))

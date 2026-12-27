@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from . import wire
-from .answers import Answer, Cut, Pause, Piece, Raw, Tool, Wait, say
+from .answers import Answer, Cut, Pause, Piece, Raw, Tool, Wait, say, wait
 from .record import Recording
 from .request import Request
 from .steady import steady_text
@@ -25,6 +25,9 @@ MODEL: dict[str, Any] = {"id": "stand-in-1", "object": "model", "context_length"
 #: Where the first server listens; the box has a network of its own, so it is always free.
 #: Not one of the ports at which the engine looks for a model server by itself.
 FIRST_PORT = 4141
+
+#: What the usual answer about the memory waits for.
+_WHILE_IT_RUNS = "while the engine runs"
 Match = Callable[[Request], bool]
 
 
@@ -74,9 +77,10 @@ class StandIn:
         self._trouble = trouble
         self._main = _Lane("", lambda _r: True)
         self._sides: list[_Lane] = []
+        memory = say(wait(_WHILE_IT_RUNS), '{"changes": []}')
         self._usual = [
             _Lane("try", _tries_the_model, deque([say("I am working.")]), always=True),
-            _Lane("memory", _keeps_memory, deque([say('{"changes": []}')]), always=True),
+            _Lane("memory", _keeps_memory, deque([memory]), always=True),
         ]
         self._gates: dict[str, asyncio.Event] = {}
         self._reached: dict[str, asyncio.Event] = {}
@@ -84,6 +88,7 @@ class StandIn:
         self._last = ""
         self._server: asyncio.Server | None = None
         self._open: set[asyncio.Task[Any]] = set()
+        self.engine_quits(False)
 
     # -- what a job says ------------------------------------------------
 
@@ -99,6 +104,19 @@ class StandIn:
     def go_on(self, name: str) -> None:
         """Let the answer that waits at ``wait(name)`` go on."""
         self._gate(self._gates, name).set()
+
+    def engine_quits(self, quits: bool) -> None:
+        """While the engine is quit, the question what to remember is not answered.
+
+        The engine asks it beside the rest of its end and hangs up when that is done, long
+        before a real model has answered. An answer at once would leave it to the clock
+        whether the engine still books the call.
+        """
+        running = self._gate(self._gates, _WHILE_IT_RUNS)
+        if quits:
+            running.clear()
+        else:
+            running.set()
 
     async def waits(self, name: str, seconds: float = 60) -> None:
         """Until an answer stands at ``wait(name)``: all before it has been sent."""
