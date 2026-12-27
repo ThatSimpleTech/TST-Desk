@@ -36,7 +36,7 @@
 {#if banners.length > 0}
 	<div class="banner-strip" data-part="banners" role="alert">
 		{#each banners as banner (banner.id)}
-			<div class="nb" data-part="banner card">
+			<div class="nb" data-part="banner card" data-state={banner.key.startsWith('paused:') ? 'paused' : undefined}>
 				<span class="dot" data-part="banner-dot dot" aria-hidden="true"></span>
 				<div class="nb-text" data-part="banner-text">
 					<span class="nb-title" data-part="banner-title">{banner.title}</span>
@@ -46,7 +46,7 @@
 					{#if session.state === 'paused' && session.sessionId}
 						<button
 							class="nb-action"
-							data-part="banner-action button"
+							data-part="banner-action banner-resume button"
 							type="button"
 							onclick={() => resumePausedSession(session.sessionId, session.state, sendToDaemon)}
 							>Resume</button

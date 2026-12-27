@@ -952,6 +952,17 @@
 	color: var(--color-ink);
 }
 
+/* A pause waits for one thing: to go on. */
+:root[data-look="modern"] [data-part~="banner"][data-state~="paused"] [data-part~="banner-resume"] {
+	background: var(--color-primary);
+	color: var(--color-on-primary);
+}
+
+:root[data-look="modern"] [data-part~="banner"][data-state~="paused"] [data-part~="banner-resume"]:hover {
+	background: var(--color-primary-hover);
+	color: var(--color-on-primary);
+}
+
 :root[data-look="modern"] [data-part~="banner-close"] {
 	font-size: 1.125rem;
 	width: 28px;
@@ -1104,6 +1115,28 @@
 	:root[data-look="modern"] [data-part~="banners"] {
 		gap: var(--space-2);
 		margin: 0 8px 8px 0;
+		container: notice / inline-size;
+	}
+
+	/* Beside the right pane or in a small window the buttons go under the
+	   text, as on a phone, before the text is a narrow column. */
+	@container notice (max-width: 559px) {
+		:root[data-look="modern"] [data-part~="banner"] {
+			flex-wrap: wrap;
+		}
+
+		:root[data-look="modern"] [data-part~="banner-text"] {
+			flex-basis: calc(100% - 32px);
+		}
+
+		:root[data-look="modern"] [data-part~="banner-actions"] {
+			width: 100%;
+			padding-left: 18px;
+		}
+
+		:root[data-look="modern"] [data-part~="banner-close"] {
+			margin-left: auto;
+		}
 	}
 
 	/* ── The chat ── */
