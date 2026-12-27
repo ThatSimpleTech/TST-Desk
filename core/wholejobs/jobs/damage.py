@@ -1,6 +1,9 @@
 """Files of the data folder that are damaged when the engine starts."""
 
+import shutil
+
 from wholejobs import Job, equal, holds, job, say, true
+from wholejobs.engine import EngineError
 
 NO_TEXT = b"\xff\xfe\x00bad\x80"
 
@@ -53,9 +56,7 @@ async def damaged_files(j: Job) -> None:
     for name in ("accepted_ids.txt", "artifacts.json", "mcp_tools.json", "meta.json"):
         (chats / gate / name).write_bytes(NO_TEXT)
 
-    await j.start()
-    await window.connect()
-    await window.greet()
+    await j.start_again(window)
     (told,) = window.all("store_recovered")
     equal(told["store"], "sessions", "what was damaged")
     kept = (j.data / told["kept_as"]).read_bytes()
@@ -95,3 +96,93 @@ async def damaged_files(j: Job) -> None:
     last = await j.window()
     await last.ask("list_sessions", "session_list")
     true(not last.all("store_recovered"), "a damage that was mended is told again")
+
+
+@job(
+    "Whatever one of its files holds, the app starts and lists its chats.",
+    known_fault={
+        "the app cannot be used with": "One file of the settings with bytes that are no text ends "
+        "the start, and the next one, too: the person has no app until somebody takes the file "
+        "away. So does a saved address for the phone that this computer does not have at the "
+        "moment, and a newer version's folder without a name for the computer. Without the list "
+        "the chats are gone from it, though their folders are there. In every run."
+    },
+)
+async def app_starts_with_any_file(j: Job) -> None:
+    j.model.will(say("They are."))
+    window = await j.open_chat()
+    chat = window.chat
+    await window.say("Are the beds ready?")
+    await window.ask("set_session_star", "session_list", session_id=chat)
+    await window.ask("set_workspace_pin", "setup_state", path=str(j.work), pinned=True)
+    await j.engine.end()
+    await window.closed()
+    away = (
+        b"enabled: true\nlast_bind: 100.64.1.2\nlast_port: 0\n"  # of this network, not of this box
+    )
+    newer = b'{"format": 99, "written_by": "99.0.0"}'
+    cases: dict[str, dict[str, bytes | None]] = {
+        "bytes in the list of chats": {"sessions.json": NO_TEXT},
+        "bytes in the stars": {"session_stars.yaml": NO_TEXT},
+        "bytes in the pinned folders": {"workspace_pins.yaml": NO_TEXT},
+        "bytes in the phone's address": {"remote-attach.yaml": NO_TEXT},
+        "bytes in the settings": {"config.yaml": NO_TEXT},
+        "a phone's address that is not there": {"remote-attach.yaml": away},
+        "newer data and no name": {"data_version.json": newer, "machine-id": None},
+        "no list of chats": {"sessions.json": None},
+    }
+    whole = j.data.rename(j.data.parent / "whole")
+    failed = []
+    for what, change in cases.items():
+        shutil.rmtree(j.data, ignore_errors=True)
+        shutil.copytree(whole, j.data)
+        for name, holds_now in change.items():
+            if holds_now is None:
+                (j.data / name).unlink()
+            else:
+                (j.data / name).write_bytes(holds_now)
+        try:
+            await j.start()
+        except EngineError:
+            failed.append(what)
+            continue
+        fresh = await j.window()
+        rows = (await fresh.ask("list_sessions", "session_list"))["sessions"]
+        if [row["session_id"] for row in rows] != [chat]:
+            failed.append(what)
+        await j.engine.end()
+        await fresh.closed()
+    shutil.rmtree(j.data)
+    whole.rename(j.data)
+    await j.start()
+    true(not failed, f"the app cannot be used with: {', '.join(failed)}")
+
+
+#: Three signs that end a line for some programs, and none in a chat's file.
+LINES = "one\u2028two\u2029three\u0085four"
+
+
+@job(
+    "What was said comes back letter for letter after a restart, with every sign for a new line.",
+    known_fault={
+        "messages that cannot be read after a restart: 2": "The engine cuts the chat's file into "
+        "lines at three signs that stand in the text (U+2028, U+2029, U+0085). Each message with "
+        "one of them is lost at the next start, the person's and the model's. In every run."
+    },
+)
+async def every_letter_comes_back(j: Job) -> None:
+    j.model.will(say('Tabs\tand\r\nquotes "\\" and a bell \x07 and \U0001f331. '), say(LINES))
+    window = await j.open_chat()
+    await window.say("Mind\tevery \u00f1 and \u5b57.")
+    await window.say(f"Keep my lines: {LINES}")
+    equal(window.answer(), LINES, "the answer")
+    await j.engine.end()
+    await window.closed()
+    await j.start_again(window)
+    new = await j.window()
+    await new.show(window.chat)
+    lost = new.all("event_unreadable")
+    equal(len(lost), 0, "messages that cannot be read after a restart")
+    for kind, field in (("user_turn", "content"), ("assistant_delta", "delta")):
+        before, now = ([m[field] for m in each.all(kind)] for each in (window, new))
+        equal(now, before, f"every {kind} after a restart")
