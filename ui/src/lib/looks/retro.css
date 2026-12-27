@@ -2140,8 +2140,10 @@
 	padding: 6px 6px 6px 0;
 }
 
+/* Where the pane is too narrow for all of them the tabs stand in two rows. */
 :root[data-look="retro"] [data-part~="side-tabs"] {
 	position: relative;
+	flex-wrap: wrap;
 	z-index: 1;
 	gap: 0;
 	padding: 0 2px;
