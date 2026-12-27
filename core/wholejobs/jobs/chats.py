@@ -1,5 +1,6 @@
 """The list of chats and the search in them."""
 
+import sqlite3
 from typing import Any
 
 from wholejobs import WOKEN, Job, Message, Window, equal, holds, job, say, true, wait
@@ -95,6 +96,35 @@ async def list_of_chats(j: Job) -> None:
     await window.say("Are you there?")
     equal(window.answer(), "Here.", "the answer in a chat of before")
     holds(j.model.calls[-1].text, long, "what the model still knows")
+
+
+@job(
+    "Nothing that was said in a deleted chat is left in the data folder.",
+    known_fault={
+        "with words of the deleted chat: ['session_index.db'] instead of []": "The search forgets "
+        "the chat, but its words stay in the free places of the search's file until something else "
+        "is written there. In every run."
+    },
+)
+async def deleted_chat_leaves_nothing(j: Job) -> None:
+    j.model.will(say("Under the third pot."), say("Yes."))
+    window = await j.open_chat()
+    gone = window.chat
+    await window.say("A question.\nWhere does the key to the shed lie?")
+    await window.new_chat()
+    await window.say("Is the gate shut?")
+    await window.ask("delete_session", "session_list", session_id=gone)
+    await j.engine.end()
+    await window.closed()
+    rows = [
+        row
+        for path in sorted(j.data.glob("*.db"))
+        for row in sqlite3.connect(f"file:{path}?mode=ro", uri=True).iterdump()
+    ]
+    true(any("Is the gate shut?" in row for row in rows), "the other chat is in no database")
+    for words in ("key to the shed", "Under the third pot."):
+        equal([row for row in rows if words in row], [], "the rows with words of the deleted chat")
+        equal(j.files_with(words), [], "the files with words of the deleted chat")
 
 
 @job(

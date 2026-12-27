@@ -12,12 +12,6 @@ SAVED = "Zq7Rt2Lm9Xw4.Bv6Nc3Hk8Pd5"
 LINK = "https://ann:open-sesame-77@example.org/plan"
 
 
-def _files_with(j: Job, key: str) -> list[str]:
-    """The files of the data folder in which the key can be read."""
-    paths = [path for path in sorted(j.data.rglob("*")) if path.is_file()]
-    return [path.name for path in paths if key.encode() in path.read_bytes()]
-
-
 @job(
     "A key shows in no message, title, search or file, whoever wrote it; only the model is told.",
     known_fault={
@@ -45,7 +39,7 @@ async def key_shows_nowhere(j: Job) -> None:
     window = await j.open_chat(SAVED)
     holds(str(j.keys()), SAVED, "what is in the key store")
     lacks(str(window.messages), SAVED, "what the window was sent after the key was saved")
-    equal(_files_with(j, SAVED), [], "the files with the key that was saved")
+    equal(j.files_with(SAVED), [], "the files with the key that was saved")
     await window.say(f"My key is {TYPED} and nobody else's.")
     holds(j.model.calls[-1].text, TYPED, "what the model was told")
     await window.say("What is yours?")
@@ -66,7 +60,7 @@ async def key_shows_nowhere(j: Job) -> None:
         for each in (window, again):
             lacks(str(each.messages), key, f"what window {each.number} was sent")
         # What the model is told stands in one file, as the person, the tool or the model said it.
-        equal(_files_with(j, key), ["conversation.json"], f"the files with {key[:12]}...")
+        equal(j.files_with(key), ["conversation.json"], f"the files with {key[:12]}...")
 
     await window.say("Say it again, slowly.")
     slowly = window.answer()
@@ -74,9 +68,9 @@ async def key_shows_nowhere(j: Job) -> None:
     open_ones = {
         "the key in pieces": IN_PIECES in slowly,
         "the key that was saved": SAVED in window.answer(),
-        "most of the typed key, in the chat's name": "sessions.json" in _files_with(j, TYPED[:40]),
+        "most of the typed key, in the chat's name": "sessions.json" in j.files_with(TYPED[:40]),
     }
     told = ", ".join(what for what, so in open_ones.items() if so)
     true(not told, f"can still be read: {told}.")
     for key in (IN_PIECES, SAVED):
-        equal(_files_with(j, key), ["conversation.json"], f"the files with {key[:12]}...")
+        equal(j.files_with(key), ["conversation.json"], f"the files with {key[:12]}...")

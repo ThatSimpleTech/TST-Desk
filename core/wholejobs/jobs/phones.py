@@ -125,6 +125,13 @@ async def _shows(window: Window, *devices: tuple[str, bool]) -> Message:
     return await window.wait("setup_state", fits=fits)
 
 
+def _no_more_than_a_phone_gets(phone: Window) -> None:
+    """Of the computer's settings: who else is let in, and at which address, is not for a phone."""
+    for state in phone.all("setup_state"):
+        for private in ("remote_devices", "remote_bind", box.PHONE_ADDRESS):
+            lacks(str(state), private, "the settings a phone was sent")
+
+
 @job(
     "A phone gets in only with the code on the computer's screen, and stays in until removed.",
     may_swap=WOKEN,
@@ -163,9 +170,7 @@ async def phone_is_paired_and_removed(j: Job) -> None:
     await phone.say("Hello from the phone.")
     equal(phone.answer(), "Hello, phone.", "the answer on the phone")
     await window.sees("Hello, phone.")
-    state = str(phone.all("setup_state")[-1])
-    for private in ("remote_devices", "remote_bind", code["host"]):
-        lacks(state, private, "the settings a phone is shown")
+    _no_more_than_a_phone_gets(phone)
     key = str(phone.way.token)
     for path in j.data.rglob("*"):
         true(not path.is_file() or key.encode() not in path.read_bytes(), f"{path} has the key")
@@ -370,6 +375,8 @@ async def phone_may_do_what_it_was_allowed(j: Job) -> None:
     await second.wait("setup_state", skip_all_approvals=True)
     await far.ask("list_sessions", "session_list")
     equal(far.all("setup_state"), [], "the settings another computer was sent")
+    for each in (phone, second):
+        _no_more_than_a_phone_gets(each)
     # Only an address of the person's own networks is taken for the phones.
     for bind in ("8.8.8.8", "0.0.0.0"):
         path = {"path": ["remote", "bind"]}

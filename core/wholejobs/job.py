@@ -223,6 +223,11 @@ class Job:
             and not any(p.startswith(".") for p in path.relative_to(self.work).parts)
         }
 
+    def files_with(self, text: str) -> list[str]:
+        """The names of the engine's files in which this text can be read."""
+        paths = [path for path in sorted(self.data.rglob("*")) if path.is_file()]
+        return [path.name for path in paths if text.encode() in path.read_bytes()]
+
     def _quits(self, quits: bool) -> None:
         for model in self.models:
             model.engine_quits(quits)

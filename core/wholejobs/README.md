@@ -132,7 +132,8 @@ tells an error (`wait("error")` for a job that expects one).
 ### Files and the engine
 
 - `j.put("notes.txt", "hello\n")` before the start, `j.read("notes.txt")` and `j.files()` after.
-  `j.work` is the project, `j.data` the engine's data folder, `j.home` the home. A job about old
+  `j.work` is the project, `j.data` the engine's data folder, `j.home` the home, and
+  `j.files_with("a text")` names the engine's files in which a text can be read. A job about old
   or broken data writes it to `j.data` before the first window.
 - `j.repository()` makes the project a git repository with one commit; `j.git("log")` is what git says.
 - `j.program("podman", "#!/bin/sh\n...")` gives the person's computer a program: a stand-in for one
