@@ -611,7 +611,6 @@
 								? 'Code'
 								: 'Chat pane'}
 			>
-				{#if openName !== null}<div class="shell-open" data-part="main-title" data-name={openName}></div>{/if}
 				<!-- Chat stays mounted when another surface is showing so the
 				     store subscription is not torn down (TD-2801). -->
 				<div

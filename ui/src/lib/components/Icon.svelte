@@ -28,7 +28,6 @@
 {#if dots !== undefined}
 <svg
 	class="icon"
-	data-part="pixel-icon"
 	viewBox="0 0 {dots.width} {dots.height}"
 	width={dots.width}
 	height={dots.height}

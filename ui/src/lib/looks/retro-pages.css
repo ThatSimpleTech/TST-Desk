@@ -1,0 +1,131 @@
+/* Retro's pages (TD-5567), laid over retro.css, which has the values and the
+ * parts that every screen shares and says how the look is made.
+ *
+ * Here: Settings, first run, Scheduled, Projects, Artifacts, Code, and the
+ * pages for a browser and for a remote computer.
+ */
+
+/* ==== Settings =========================================================== */
+
+/* The title bar goes over the whole window, the list of pages beside the page. */
+:root[data-look="retro"] [data-part~="settings"] {
+	display: grid;
+	grid-template: auto minmax(0, 1fr) / 11.25rem minmax(0, 1fr);
+}
+
+:root[data-look="retro"] [data-part~="settings-main"] {
+	display: contents;
+}
+
+:root[data-look="retro"] [data-part~="settings-main"] > [data-part~="settings-head"] {
+	grid-area: 1 / 1 / 2 / -1;
+}
+
+:root[data-look="retro"] [data-part~="settings-page-title"]::before {
+	content: 'Settings \2013  ' / '';
+}
+
+/* ---- The list of pages ---- */
+
+:root[data-look="retro"] [data-part~="settings-nav"] {
+	grid-area: 2 / 1;
+	gap: 0;
+	margin: 8px 0 8px 8px;
+	padding: 0;
+	background: var(--color-ground);
+	border: var(--retro-frame-line);
+	border-image: var(--retro-frame);
+}
+
+:root[data-look="retro"] [data-part~="settings-nav-item"] {
+	padding: 4px 8px;
+	color: var(--color-ink);
+}
+
+:root[data-look="retro"] [data-part~="settings-nav-item"]:hover {
+	background: var(--color-sunken);
+}
+
+:root[data-look="retro"] [data-part~="settings-nav-item"][data-state~="active"] {
+	color: var(--retro-title-ink);
+	background: var(--retro-title);
+}
+
+:root[data-look="retro"] [data-part~="settings-nav-item"]:focus-visible {
+	outline-offset: -2px;
+	outline-color: currentColor;
+}
+
+/* ---- A page: its blocks are parted by a line cut into the plate ---- */
+
+:root[data-look="retro"] [data-part~="settings-content"] {
+	grid-area: 2 / 2;
+	margin: 8px;
+	padding: 6px 10px 12px;
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-block"], [data-part~="settings-group"]):not(:first-child) {
+	border-top-color: transparent;
+	background: linear-gradient(var(--retro-edge) 1px, var(--retro-shine) 0) no-repeat 0 0 / 100% 2px;
+}
+
+/* ---- Appearance: a tile is an icon on the desk, its name is what gets picked ---- */
+
+:root[data-look="retro"] [data-part~="tile"] {
+	align-items: center;
+	gap: 5px;
+	padding: 2px;
+	border: 0;
+}
+
+:root[data-look="retro"] [data-part~="tile"]:is(:hover, [data-state~="active"]) {
+	box-shadow: none;
+}
+
+:root[data-look="retro"] [data-part~="tile"] > :is([data-part~="settings-picture"], [data-part~="settings-preview"]) {
+	width: 100%;
+	border: var(--retro-frame-line);
+	border-image: var(--retro-frame);
+}
+
+:root[data-look="retro"] [data-part~="tile"] > [data-part~="settings-name"] {
+	padding: 1px 6px 2px;
+	font-size: var(--text-xs);
+	color: var(--color-ink);
+}
+
+:root[data-look="retro"] [data-part~="tile"][data-state~="active"] > [data-part~="settings-name"] {
+	color: var(--retro-title-ink);
+	background: var(--retro-title);
+}
+
+/* ==== On a phone ========================================================= */
+
+@media (max-width: 639px), (pointer: coarse) and (max-device-height: 499px) {
+	/* The page picker is the dialog's title here. */
+	:root[data-look="retro"] [data-part~="settings"] {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	:root[data-look="retro"] [data-part~="settings-main"] > [data-part~="settings-head"] {
+		grid-area: 1 / 1;
+		gap: 4px;
+		height: 52px;
+		padding: 0 4px;
+	}
+
+	:root[data-look="retro"] [data-part~="settings-head"] [data-part~="settings-close"] {
+		width: 44px;
+		height: 44px;
+	}
+
+	:root[data-look="retro"] [data-part~="settings-content"] {
+		grid-area: 2 / 1;
+		margin: 0;
+		padding: 8px 12px 12px;
+	}
+
+	:root[data-look="retro"] [data-part~="tile"] {
+		padding-block: 4px;
+	}
+}

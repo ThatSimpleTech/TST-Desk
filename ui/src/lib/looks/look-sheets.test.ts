@@ -8,7 +8,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
-import { BASE, LOOK_SHEETS, OWN_LOOKS, palette, valueOf, type Tokens } from "./sheets.test-util";
+import { BASE, LOOK_SHEETS, OWN_LOOKS, filesOf, palette, valueOf, type Tokens } from "./sheets.test-util";
 
 const read = (path: string): string => readFileSync(resolve(process.cwd(), path), "utf-8");
 const bare = (css: string): string => css.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -80,8 +80,16 @@ describe("Classic", () => {
 	});
 });
 
-describe.each(OWN_LOOKS)("%s.css", (id) => {
+describe.each(OWN_LOOKS)("the files of %s", (id) => {
 	const { css, light, forced } = LOOK_SHEETS[id];
+
+	it("are all in the window, the one with the values first", () => {
+		const imported = [...read("src/app.css").matchAll(/@import '\.\/lib\/looks\/([^']+)'/g)].map((m) => m[1]);
+		const own = filesOf(id);
+		expect(own[0]).toBe(`${id}.css`);
+		expect(imported.filter((file) => own.includes(file)).sort()).toEqual([...own].sort());
+		expect(imported.find((file) => own.includes(file))).toBe(own[0]);
+	});
 
 	it("sets only tokens that tokens.css has, or its own", () => {
 		const unknown = Object.keys({ ...light, ...forced }).filter(
