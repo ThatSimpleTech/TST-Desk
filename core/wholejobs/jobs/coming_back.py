@@ -30,6 +30,7 @@ async def hard_stop_and_restart(j: Job) -> None:
     await window.say("First question.")
     await window.write("Count to three.")
     await window.sees("Two. ")
+    await j.saved("Two. ")
     await j.engine.kill()
     await j.start()
     await window.come_back()

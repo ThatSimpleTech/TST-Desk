@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import inspect
 import json
@@ -161,6 +162,13 @@ class Job:
             if path.is_file()
             and not any(p.startswith(".") for p in path.relative_to(self.work).parts)
         }
+
+    async def saved(self, text: str, seconds: float = 60) -> None:
+        """Until *text* stands in a chat's file: the window can have it a moment earlier."""
+        chats, wanted = self.data / "sessions", text.encode()
+        async with asyncio.timeout(seconds):
+            while not any(wanted in p.read_bytes() for p in chats.rglob("*") if p.is_file()):
+                await asyncio.sleep(0.01)
 
     def keys(self) -> dict[str, str]:
         """What is in the key store."""
