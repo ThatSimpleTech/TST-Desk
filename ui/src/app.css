@@ -1,12 +1,14 @@
 @import './lib/tokens.css';
 /* The looks lay their values and rules over the tokens (TD-5567); Classic is
-   the tokens alone. */
-@import './lib/looks/modern.css';
-@import './lib/looks/modern-chat.css';
-@import './lib/looks/modern-pane.css';
-@import './lib/looks/modern-pages.css';
-@import './lib/looks/retro.css';
-@import './lib/looks/retro-pages.css';
+   the tokens alone. The condition always holds, and is another one for each
+   look: looks/active-sheets.ts turns off the sheets of the looks that are not
+   on. Alike, the build would lay both looks in one block. */
+@import './lib/looks/modern.css' (min-width: 0);
+@import './lib/looks/modern-chat.css' (min-width: 0);
+@import './lib/looks/modern-pane.css' (min-width: 0);
+@import './lib/looks/modern-pages.css' (min-width: 0);
+@import './lib/looks/retro.css' (min-height: 0);
+@import './lib/looks/retro-pages.css' (min-height: 0);
 
 /* Vendored Source Serif 4 (TD-1602) — latin, 400/500 only, SIL OFL 1.1
    (license: /fonts/OFL.txt). font-display: swap so UI text never blocks

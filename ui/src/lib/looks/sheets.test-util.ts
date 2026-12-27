@@ -61,7 +61,7 @@ export const OWN_LOOKS = LOOK_IDS.filter((id) => id !== "classic");
 /** A look's own files, as app.css imports them: retro.css, then
  *  retro-pages.css. */
 export function sheetFiles(id: LookId): string[] {
-	const imports = [...sheet("src/app.css").matchAll(/^@import '\.\/(lib\/looks\/([a-z]+)(?:-[a-z]+)*\.css)';/gm)];
+	const imports = [...sheet("src/app.css").matchAll(/^@import '\.\/(lib\/looks\/([a-z]+)(?:-[a-z]+)*\.css)' [^;]+;/gm)];
 	return imports.filter((m) => m[2] === id).map((m) => `src/${m[1]}`);
 }
 

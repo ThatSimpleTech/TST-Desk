@@ -6,6 +6,7 @@
 // before this file runs; stamping again here covers a page that loaded
 // without it.
 
+import { useSheetsOf } from "./active-sheets";
 import { LOOK_KEY, readLook, stampLook, writeLook, type LookId } from "./looks";
 
 export const look: { current: LookId } = $state({ current: readLook() });
@@ -21,6 +22,7 @@ export function onLookChange(run: () => void): () => void {
 }
 
 function wear(id: LookId): void {
+	useSheetsOf(id);
 	stampLook(id);
 	if (look.current === id) return;
 	look.current = id;
@@ -37,9 +39,11 @@ export function setLook(id: LookId): void {
 	wear(id);
 }
 
-/** Follow a look picked in another window of this app. */
+/** The page's styles are there now: leave only this look's. And follow a look
+ *  picked in another window of this app. */
 export function startLook(win: Window | undefined = globalThis.window): () => void {
 	if (win === undefined) return () => {};
+	useSheetsOf(look.current, win.document);
 	const onStorage = (event: StorageEvent): void => {
 		if (event.key === null || event.key === LOOK_KEY) loadLook();
 	};
