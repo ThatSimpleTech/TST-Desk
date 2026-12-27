@@ -45,8 +45,15 @@ test.afterAll(async () => {
 	await page.close();
 });
 
+// The Engine page offers these two only where the Grok CLI is not installed
+// (TD-5536), which is CI. Left out, the census is the same on a developer's
+// machine that has it; settings-engine.test.ts presses them.
+const GROK_MISSING = ["Check again", "Install Grok Build"];
+
 async function snap(region: string, root: Locator): Promise<void> {
-	census[region] = await controlNames(root);
+	const names = await controlNames(root);
+	census[region] =
+		region === "settings:Engine" ? names.filter((name) => !GROK_MISSING.includes(name)) : names;
 }
 
 test("opens a workspace and gets a mock reply", async () => {
