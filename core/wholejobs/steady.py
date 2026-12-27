@@ -120,8 +120,14 @@ class Steady:
     values: tuple[str, ...]
 
 
+#: The same letter many times over, as a job writes it for a long message. It is written shorter,
+#: with nothing left out: to look for made-up ids in it took a minute.
+_LONG = re.compile(r"(.)\1{199,}")
+
+
 def steady(text: str) -> Steady:
     """The fixed form of *text*."""
+    text = _LONG.sub(lambda run: f"<{run[1]}, {len(run[0])} times>", text)
     values: list[str] = []
 
     def word(match: re.Match[str]) -> str:
