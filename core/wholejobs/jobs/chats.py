@@ -5,14 +5,6 @@ from typing import Any
 from wholejobs import Job, Message, Window, equal, holds, job, say, true, wait
 
 
-async def _new_chat(window: Window, first: str) -> str:
-    """One more chat in the same folder, with its first message answered; its id."""
-    chat = await window.ask("new_session", "session_state", session_id=window.chat)
-    await window.show(chat["session_id"])
-    await window.say(first)
-    return window.chat
-
-
 async def _rows(window: Window) -> list[dict[str, Any]]:
     """The list as the window gets it when it asks, without how many messages a chat has.
 
@@ -36,8 +28,10 @@ async def list_of_chats(j: Job) -> None:
     window = await j.open_chat()
     first = window.chat
     await window.say(f"{long}\nand nothing else")
-    second = await _new_chat(window, "  Water   the roses\nat noon")
-    third = await _new_chat(window, "Cut the hedge")
+    second = await window.new_chat()
+    await window.say("  Water   the roses\nat noon")
+    third = await window.new_chat()
+    await window.say("Cut the hedge")
     rows = await _rows(window)
     equal([row["session_id"] for row in rows], [third, second, first], "last used comes first")
     names = ["Cut the hedge", "Water the roses", long[:60]]
@@ -114,7 +108,8 @@ async def search_in_chats(j: Job) -> None:
     window = await j.open_chat()
     garden = window.chat
     await window.say("Who helps in the garden?")
-    kitchen = await _new_chat(window, "What is in the marmalade?")
+    kitchen = await window.new_chat()
+    await window.say("What is in the marmalade?")
 
     async def search(query: str) -> list[tuple[str, str, str]]:
         found = await window.ask("search_sessions", "session_search_results", query=query)

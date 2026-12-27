@@ -9,15 +9,10 @@ from typing import Any
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed
 
-from wholejobs import Job, JobFailed, Message, Way, Window, call, equal, job, say, true, wait
+from wholejobs import Job, JobFailed, Message, Way, call, equal, job, say, true, wait
 
 QUESTION = {"question": "Which name?", "options": [{"label": "red"}, {"label": "blue"}]}
 Fits = Callable[[Message], bool]
-
-
-def _of_chat(window: Window, chat: str) -> list[dict[str, object]]:
-    """The numbered messages of the chat as this window has them."""
-    return [dict(m) for m in window.messages if m.get("session_id") == chat and "ts" in m]
 
 
 @job("Two windows on one chat show the same, and either may answer a question or press Stop.")
@@ -38,14 +33,14 @@ async def two_windows_on_one_chat(j: Job) -> None:
     # A window that shows another chat, or none, is told by the list that somebody has to come.
     await third.wait("session_list", fits=lambda m: m["sessions"][0]["attention"] == "waiting")
     await second.choose("blue")
-    # The first answer counts. The one who answers later is told so.
     await first.wait("question_answered", tool_call_id=card["tool_call_id"])
-    late = {"tool_call_id": card["tool_call_id"], "answers": [{"selected": ["red"], "text": ""}]}
-    await first.send("answer_question", session_id=first.chat, **late)
-    equal((await first.wait("error"))["code"], "no_pending_question", "the answer to the late one")
     await first.end()
     await second.end()
     equal((first.answer(), second.answer()), ("It is blue.", "It is blue."), "both answers")
+    # The first answer counts. The one who answers later is told so.
+    late = {"tool_call_id": card["tool_call_id"], "answers": [{"selected": ["red"], "text": ""}]}
+    await first.send("answer_question", session_id=first.chat, **late)
+    equal((await first.wait("error"))["code"], "no_pending_question", "the answer to the late one")
 
     await first.write("Count to two.")
     await first.sees("One. ")
@@ -56,25 +51,25 @@ async def two_windows_on_one_chat(j: Job) -> None:
     # A window that lets go of the chat hears no more of it; the chat goes on.
     await second.send("detach", session_id=first.chat)
     await second.ask("list_sessions", "session_list")
-    before = len(_of_chat(second, first.chat))
+    before = len(second.of_chat(first.chat))
     await first.say("Go on without it.")
     await second.ask("list_sessions", "session_list")
-    equal(len(_of_chat(second, first.chat)), before, "what came after the window let go")
+    equal(len(second.of_chat(first.chat)), before, "what came after the window let go")
     await second.show(first.chat, second.last_seq() + 1)
     # Opened twice, the chat still comes once.
     await second.show(first.chat, second.last_seq() + 1)
     await first.say("Is anybody here?")
     await second.end()
-    rows = _of_chat(first, first.chat)
-    numbers = [row["seq"] for row in _of_chat(second, first.chat)]
+    rows = first.of_chat(first.chat)
+    numbers = [row["seq"] for row in second.of_chat(first.chat)]
     equal(numbers, list(range(1, len(numbers) + 1)), "the numbers of the second window's messages")
-    equal(rows[1:], _of_chat(second, first.chat), "the messages of both windows")
+    equal(rows[1:], second.of_chat(first.chat), "the messages of both windows")
 
     # A switch turned in one window is turned in the others.
     await first.ask("set_skip_all_approvals", "setup_state", enabled=True)
     for window in (second, third):
         await window.wait("setup_state", skip_all_approvals=True)
-    true(not _of_chat(third, first.chat), "a window that shows no chat was sent one")
+    true(not third.of_chat(first.chat), "a window that shows no chat was sent one")
 
 
 @job("A window that stops reading holds up nobody; when it reads again it has every message.")

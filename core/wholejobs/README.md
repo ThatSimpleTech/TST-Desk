@@ -112,6 +112,7 @@ the whole way, and write `approving=True` where the leave is not the point.
 | `await window.say("text", approving=True)` | says yes to every card until the turn is over |
 | `await window.choose("red")` | answers the model's question |
 | `await window.stop()` | presses Stop |
+| `await window.new_chat()` | starts one more chat in the same folder and shows it |
 | `await window.leave()`, `await window.come_back()` | closes the window; comes back for what it missed |
 | `await window.vanish()` | the window is gone without a word |
 | `window.hold()`, `window.read_on()` | reads nothing more; reads again |

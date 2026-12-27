@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from . import box
 from .job import KEY, Job
-from .window import Window
+from .window import Window, in_log
 
 
 def look(job: Job) -> str:
@@ -22,7 +22,7 @@ def _gap(window: Window) -> str:
         chat = message.get("session_id")
         if message.get("type") == "log_trimmed" and chat:
             last[chat] = int(message["earliest_seq"]) - 1
-        if not chat or "ts" not in message or "seq" not in message:
+        if not chat or not in_log(message, chat):
             continue
         before, now = last.get(chat), int(message["seq"])
         if before is not None and now > before + 1:

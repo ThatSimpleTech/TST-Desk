@@ -295,6 +295,12 @@ class Window:
         self.chat = str((await self.wait("session_state"))["session_id"])
         return self.chat
 
+    async def new_chat(self) -> str:
+        """Press New chat: one more in the same folder, which this window then shows."""
+        chat = await self.ask("new_session", "session_state", session_id=self.chat)
+        await self.show(chat["session_id"])
+        return self.chat
+
     async def show(self, chat: str, from_seq: int = 1) -> None:
         """Show this chat: everything in it from *from_seq* on, then what happens."""
         self.chat = chat
@@ -302,9 +308,13 @@ class Window:
         await self.send("attach", session_id=chat, from_seq=from_seq)
         await self.wait("replay_done", session_id=chat)
 
+    def of_chat(self, chat: str = "") -> list[Message]:
+        """The numbered messages this window has of its chat, or of another."""
+        return [m for m in self.messages if in_log(m, chat or self.chat)]
+
     def last_seq(self) -> int:
         """The number of the last message this window has of its chat."""
-        return max((m["seq"] for m in self.messages if _in_log(m, self.chat)), default=0)
+        return max((m["seq"] for m in self.of_chat()), default=0)
 
     async def write(self, text: str, files: Mapping[str, bytes] | None = None, **more: Any) -> str:
         """Type a message and send it; its id."""
@@ -399,6 +409,10 @@ class Window:
         return "".join(p[1] for p in parts)
 
 
-def _in_log(message: Message, chat: str) -> bool:
-    """Whether the message is one of the chat's own numbered ones."""
-    return message.get("session_id") == chat and "ts" in message
+def in_log(message: Message, chat: str) -> bool:
+    """Whether the message is one of the chat's own numbered ones.
+
+    They have a time, but for the one that stands for a message the engine cannot read.
+    """
+    own = "ts" in message or message.get("type") == "event_unreadable"
+    return own and message.get("session_id") == chat
