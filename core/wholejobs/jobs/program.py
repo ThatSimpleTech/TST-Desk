@@ -2,12 +2,15 @@
 
 import asyncio
 import fcntl
+import json
 import os
+import shutil
 import signal
 from collections.abc import Callable, Sequence
 from subprocess import DEVNULL
 
 from wholejobs import WOKEN, Job, Way, Window, equal, holds, job, say, true, wait
+from wholejobs.engine import EngineError
 
 
 async def _until(so: Callable[[], bool]) -> None:
@@ -43,9 +46,22 @@ async def engine_comes_and_goes(j: Job) -> None:
         say("One. ", wait("never"), "Two.", asked="Count to two."),
         say("Here.", asked="Go on."),
     )
-    # Somebody else still has the folder, as an engine that is just ending has: it waits for it.
+    # The app is quit while its engine still starts: it ends, and its port is never opened.
     sign = j.data / "starting.json"
-    j.data.mkdir(parents=True, exist_ok=True)
+    start = asyncio.create_task(j.start())
+    await _until(sign.exists)
+    os.kill(json.loads(sign.read_text())["pid"], signal.SIGTERM)
+    try:
+        await start
+    except EngineError as ended:
+        holds(str(ended), "ended at once", "how a start that was called off ended")
+    else:
+        true(False, "the engine did not hear that it should end")
+    true(not (j.data / "port.json").exists(), "the port of a start that was called off")
+
+    # Somebody else still has the folder, as an engine that is just ending has: it waits for it.
+    shutil.rmtree(j.data)
+    j.data.mkdir()
     lock = os.open(j.data / "tstd.lock", os.O_RDWR | os.O_CREAT, 0o600)
     fcntl.flock(lock, fcntl.LOCK_EX)
     start = asyncio.create_task(j.start())
@@ -64,6 +80,7 @@ async def engine_comes_and_goes(j: Job) -> None:
 
     # Another one on the same folder gives up after ten seconds; a wrong word ends it at once.
     equal(await _exit(j.engine.words(), str(j.home), 60), 1, "the exit code of a second engine")
+    true((j.data / "port.json").exists(), "the second engine took the first one's port file away")
     equal(await _exit([*j.engine.words(), "--what"], str(j.home), 60), 2, "after a wrong word")
 
     # Quit from the window in the middle of an answer. The closed line is the answer.

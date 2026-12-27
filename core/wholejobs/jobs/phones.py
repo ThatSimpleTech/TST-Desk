@@ -23,6 +23,7 @@ from wholejobs import (
 
 PHONE = "the phone"
 HERE = "127.0.0.1"
+LEAVE = "approval_switches"
 #: Shaped like a key, and none; in two parts, so that nobody's search for lost keys finds it.
 KEY = "sk-or-" + "v1-" + "31ce42df53e064f1" * 4
 
@@ -105,6 +106,11 @@ async def _refused(phone: Window) -> str:
     code, why = await phone.closed()
     equal((code, phone.messages[-1]["code"]), (1008, why), "how the line was cut")
     return why
+
+
+async def _hears(window: Window, states: int) -> None:
+    """Until this window was sent the settings so many times."""
+    await window.until(lambda: len(window.all("setup_state")) >= states or None, "the settings")
 
 
 async def _shows(window: Window, *devices: tuple[str, bool]) -> Message:
@@ -260,10 +266,26 @@ async def phone_may_do_what_it_was_allowed(j: Job) -> None:
     holds(str(phone.messages), "The door code is [REDACTED].", "the project's own words")
     lacks(str(phone.messages), KEY, "what the phone was sent")
 
+    grant: dict[str, Any] = {"capability": LEAVE, "enabled": True}
+    (device,) = (await window.ask("get_setup_state", "setup_state"))["remote_devices"]
+
     async def refused(kind: str, code: str, /, by: Window = phone, **fields: Any) -> None:
         await by.send(kind, **fields)
         told = await by.wait("error")
         equal(told["code"], code, f"the answer to {kind} from a phone")
+
+    async def allow(on: bool) -> None:
+        """The computer gives the phone its leave, or takes it back, and the phone hears it."""
+        await window.ask("set_phone_permission", "setup_state", **{**grant, "enabled": on})
+        await phone.wait(
+            "setup_state", fits=lambda m: m["phone_permissions"][LEAVE]["enabled"] is on
+        )
+
+    async def trust(on: bool) -> None:
+        """The same with full trust."""
+        fields = {"device_id": device["id"], "full_trust": on}
+        await window.ask("set_device_trust", "setup_state", **fields)
+        await phone.wait("setup_state", this_device_full_trust=on)
 
     async def skip_all(on: bool) -> None:
         await phone.ask("set_skip_all_approvals", "setup_state", enabled=on)
@@ -278,20 +300,18 @@ async def phone_may_do_what_it_was_allowed(j: Job) -> None:
     rules = {"allow": [{"tool": "shell"}]}
     await refused("user_message", "loopback_only", run_permissions=rules, **turn)
     await skip_all(False)
-    grant: dict[str, Any] = {"capability": "approval_switches", "enabled": True}
-    state = await window.ask("set_phone_permission", "setup_state", **grant)
-    true(state["phone_permissions"]["approval_switches"]["enabled"], "the switch is not on")
+    await allow(True)
     await skip_all(True)
     for each in (window, other):
         told = await each.wait("phone_change")
         equal(
             (told["device_name"], told["capability"]),
-            ("Phone", "approval_switches"),
+            ("Phone", LEAVE),
             "what the computer is told of the phone's change",
         )
     await skip_all(False)
     # Taken back it counts from the next message on.
-    await window.ask("set_phone_permission", "setup_state", **{**grant, "enabled": False})
+    await allow(False)
     await refused("set_skip_all_approvals", "phone_permission_off", enabled=True)
 
     # A turn from the phone: the card is on both screens, and one answer closes it on both.
@@ -303,9 +323,17 @@ async def phone_may_do_what_it_was_allowed(j: Job) -> None:
     await window.end()
     equal(j.read("copy.txt"), "a plan\n", "the copy")
 
+    # A program on this computer that comes with the phone's key is the phone, and not the window.
+    before = {each: len(each.all("setup_state")) for each in (window, other)}
+    inside = await j.line(Way(token=phone.way.token))
+    await inside.greet()
+    await refused("get_config_editor", "loopback_only", by=inside)
+    await inside.leave()
+    for each, had in before.items():
+        await _hears(each, had + 2)  # that it came, and that it went
+
     # Full trust makes it the window's equal, but for giving rights to others.
-    (device,) = (await window.ask("get_setup_state", "setup_state"))["remote_devices"]
-    await window.ask("set_device_trust", "setup_state", device_id=device["id"], full_trust=True)
+    await trust(True)
     await phone.ask("get_config_editor", "config_editor")
     true(
         (await phone.ask("get_setup_state", "setup_state"))["this_device_full_trust"],
@@ -315,7 +343,7 @@ async def phone_may_do_what_it_was_allowed(j: Job) -> None:
     card = await phone.wait("folder_trust_local")
     holds(card["files"][0]["text"], KEY, "the project's own words on its screen")
     await refused("set_phone_permission", "loopback_only", **grant)
-    await window.ask("set_device_trust", "setup_state", device_id=device["id"], full_trust=False)
+    await trust(False)
     await refused("get_config_editor", "loopback_only")
 
     # It may forget itself, and nobody else.
