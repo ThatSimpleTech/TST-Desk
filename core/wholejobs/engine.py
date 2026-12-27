@@ -142,9 +142,10 @@ class Engine:
             code = await asyncio.wait_for(self._process.wait(), END_S)
         except TimeoutError as e:
             raise EngineError(f"the engine did not end within {END_S:.0f} s of being asked") from e
-        self.runs[-1] |= {"exit": code, "ended_after": round(time.monotonic() - began, 3)}
+        took = round(time.monotonic() - began, 3)
+        self.runs[-1] |= {"exit": code, "ended_after": took}
         if code != 0:
-            raise EngineError(f"the engine ended with {code}")
+            raise EngineError(f"the engine ended with {code}, {took:.1f} s after it was asked")
 
     def will_end(self) -> None:
         """Say this before the job ends it in a way of its own.

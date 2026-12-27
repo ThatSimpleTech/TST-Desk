@@ -1,6 +1,6 @@
 """The person chooses another model for a chat."""
 
-from wholejobs import KEY, Job, equal, holds, job, say
+from wholejobs import KEY, Job, call, equal, holds, job, say
 
 
 @job("A chat answers with the model that was chosen for it, and other chats keep theirs.")
@@ -35,3 +35,34 @@ async def chat_changes_its_model(j: Job) -> None:
     await window.show(first)
     await window.say("And here?")
     equal(window.answer(), "The second.", "the answer after a restart")
+
+
+@job("Once the list of harmless commands is off, they ask: in a new chat, and in one that moves.")
+async def list_that_is_off_asks(j: Job) -> None:
+    j.put("plan.txt", "a plan\n")
+    second = await j.another_model()
+    second.models[0]["id"] = "second-1"
+    look = call("shell", command="cat plan.txt")
+    j.model.will(look, say("A plan."), look, say("Still a plan."))
+    second.will(look, say("The same plan."))
+    window = await j.window()
+    await window.add_model(KEY, second, "Second")
+    await window.add_model(KEY)
+    await window.open_project()
+    await window.show(window.chat)
+    first = window.chat
+    await window.say("What does the plan say?")
+    equal(window.all("approval_request"), [], "what was asked while the list was on")
+    path = ["shell", "read_only", "enabled"]
+    await window.ask("set_config_value", "config_editor", path=path, value=False)
+    await window.new_chat()
+    await window.write("And now?")
+    await window.approve(await window.wait("approval_request"))
+    await window.end(approving=True)
+    equal(window.answer(), "Still a plan.", "the answer in a new chat")
+    await window.show(first)
+    await window.ask("switch_preset", "tier_state", name="second", session_id=first)
+    await window.write("What does it say now?")
+    await window.approve(await window.wait("approval_request"))
+    await window.end(approving=True)
+    equal(window.answer(), "The same plan.", "the answer after the change of the model")
