@@ -2762,6 +2762,12 @@
 		padding-block: 7px;
 	}
 
+	/* Its name and its kind stand under each other, not side by side. */
+	:root[data-look="retro"] [data-part~="artifacts-card"] {
+		align-items: stretch;
+		justify-content: center;
+	}
+
 	:root[data-look="retro"] :is([data-part~="instructions-head"], [data-part~="project-context-head"], [data-part~="projects-recents-head"], [data-part~="memory-column"] > [data-part~="memory-section"]) {
 		height: 40px;
 	}
