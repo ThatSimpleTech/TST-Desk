@@ -17962,3 +17962,22 @@ yet: the footer" under its report, or "I'll build it now", and the turn ended th
 - [x] Try again after a failure goes on with the same list, goal and checks
 
 **Size:** 8 · **Depends on:** TD-5459, TD-5466, TD-5521, TD-5524 · **Status:** In review
+
+### TD-5564 — Messages and scheduled jobs keep their order, and a report comes once
+
+A message typed into a turn that the app had paused waited behind it, unread. One scheduled job whose server
+was down held up all the jobs after it. And a job's mail had the same report two or three times: once from the
+agent, and again after each question of the app's.
+
+- [x] A message typed into a pause made because the agent was stuck goes on with the turn. One that waits already
+      goes in instead of the pause
+- [x] Messages are read in the order they were typed. One with rules of its own keeps its own turn
+- [x] A pause at a cap still waits for Resume
+- [x] While a scheduled job waits for its server, the next ones run. It goes on when none of them works, and its
+      own time limit runs on
+- [x] When several jobs are due, only the first waits for a server that is down
+- [x] Mail, chat alerts and `tst run` give the report once, whole, without the lines meant for the app. What the
+      agent did after it stands below
+- [x] A done-check in words is judged from the report. After a "no" the agent writes it again, and that one counts
+
+**Size:** 5 · **Depends on:** TD-5002, TD-5112, TD-5521, TD-5560 · **Status:** In review

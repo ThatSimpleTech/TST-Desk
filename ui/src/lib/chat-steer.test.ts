@@ -149,6 +149,113 @@ describe("Send now while a turn runs", () => {
   });
 });
 
+describe("typed into a turn the app paused because it was stuck", () => {
+  const pausedNow = (reason: string): DaemonEventUnion => ({
+    type: "session_state", session_id: "s1", state: "paused", reason, seq: 23,
+  });
+  const goesOn: DaemonEventUnion = {
+    type: "session_state", session_id: "s1", state: "running", reason: "resumed by a message", seq: 24,
+  };
+
+  it.each(["composer", "a queued row"])("is never shown as waiting once it went in (%s)", (from) => {
+    const { store, state, sent, userSends } = running();
+    if (from === "a queued row") store.sendUserMessage("go on with the footer");
+    store.applyEvent(pausedNow("progress guard: the same tool call repeated 8 times"));
+    expect(state.turnState).toBe("paused");
+
+    if (from === "composer") store.sendUserMessage("go on with the footer");
+    else store.sendQueuedNow(state.queued[0].id);
+    expect(userSends()).toEqual(["build it", "go on with the footer"]);
+    expect(state.queued).toEqual([]);
+
+    const wire = sent[sent.length - 1] as { message_id: string };
+    store.applyEvent(goesOn);
+    store.applyEvent({
+      type: "user_turn", session_id: "s1", turn_id: wire.message_id,
+      content: "go on with the footer", steer: steerPoint(), seq: 25,
+    } as DaemonEventUnion);
+
+    // One turn, going on, with the message where the agent read it.
+    expect(state.turnState).toBe("running");
+    expect(state.queued).toEqual([]);
+    expect(state.messages.map((m) => [m.role, m.text, m.turnId === undefined])).toEqual([
+      ["user", "build it", false],
+      ["assistant", "Building.", true],
+      ["user", "go on with the footer", false],
+    ]);
+  });
+});
+
+describe("rows that wait in the window when the app pauses the turn", () => {
+  const state_ = (state: "paused" | "running", seq: number, stuck = false): DaemonEventUnion => ({
+    type: "session_state", session_id: "s1", state, reason: null, stuck, seq,
+  });
+
+  it("the first goes in instead of a pause because the turn was stuck, the rest can still be edited", () => {
+    const { store, state, userSends } = running();
+    store.sendUserMessage("one");
+    store.sendUserMessage("two");
+    store.applyEvent(state_("paused", 23, true));
+    expect(userSends()).toEqual(["build it", "one"]);
+    expect(state.queued.map((q) => q.text)).toEqual(["two"]);
+
+    // The turn went on with it and got stuck again.
+    store.applyEvent(state_("running", 24));
+    store.applyEvent(state_("paused", 25, true));
+    expect(userSends()).toEqual(["build it", "one", "two"]);
+    expect(state.queued).toEqual([]);
+  });
+
+  it("wait on at a cap, which only Resume ends", () => {
+    const { store, state, userSends } = running();
+    store.sendUserMessage("one");
+    store.applyEvent(state_("paused", 23));
+    expect(userSends()).toEqual(["build it"]);
+    expect(state.queued.map((q) => q.text)).toEqual(["one"]);
+  });
+
+  it("go before what is typed into the pause", () => {
+    const { store, state, userSends } = running();
+    store.sendUserMessage("one");
+    store.applyEvent(state_("paused", 23));
+    store.sendUserMessage("two");
+    expect(userSends()).toEqual(["build it", "one"]);
+    expect(state.queued.map((q) => q.text)).toEqual(["two"]);
+    store.applyEvent(state_("running", 24));
+    store.applyEvent(turnComplete());
+    expect(userSends()).toEqual(["build it", "one", "two"]);
+  });
+
+  it.each([true, false])("one replay says only how the turn stands now (still paused: %s)", (still) => {
+    const { store, userSends } = running();
+    store.sendUserMessage("one");
+    store.heldReplay("s1", "start");
+    store.applyEvent(state_("paused", 23, true));
+    if (!still) store.applyEvent(state_("running", 24));
+    store.heldReplay("s1", "end");
+    expect(userSends()).toEqual(still ? ["build it", "one"] : ["build it"]);
+  });
+});
+
+describe("what is typed while rows are left from a turn a restart cut off", () => {
+  it("goes behind them, and Continue goes before them", () => {
+    const cut = { ...turnComplete(), error_code: "interrupted_by_restart" } as DaemonEventUnion;
+    const typed = running();
+    typed.store.sendUserMessage("one");
+    typed.store.applyEvent(cut);
+    typed.store.sendUserMessage("two");
+    expect(typed.userSends()).toEqual(["build it", "one"]);
+    expect(typed.state.queued.map((q) => q.text)).toEqual(["two"]);
+
+    const goOn = running();
+    goOn.store.sendUserMessage("one");
+    goOn.store.applyEvent(cut);
+    goOn.store.continueTurn();
+    expect(goOn.userSends()).toEqual(["build it", "Continue"]);
+    expect(goOn.state.queued.map((q) => q.text)).toEqual(["one"]);
+  });
+});
+
 describe("the daemon hands it to the turn", () => {
   it("lands after what the model already said, and the reply after it is a new row", () => {
     const { store, state } = running();
@@ -309,10 +416,11 @@ describe("a waiting message the daemon refuses", () => {
     expect(state.turnState).toBeNull();
     expect(state.awaitingFirstToken).toBe(false);
     expect(state.draft).toBe("see pic");
-    // The row behind it is an ordinary row again, and a new message goes out.
+    // The row behind it is an ordinary row again, and goes out with the next message.
     expect(state.queued.map((q) => q.text)).toEqual(["next"]);
     expect(store.sendUserMessage("typed later")).toBe(true);
-    expect(userSends()).toEqual(["build it", "see pic", "typed later"]);
+    expect(userSends()).toEqual(["build it", "see pic", "next"]);
+    expect(state.queued.map((q) => q.text)).toEqual(["typed later"]);
   });
 
   it("names a refused send by its code when an older computer leaves in_reply_to out", () => {

@@ -8,10 +8,13 @@ daemon was still in backoff.
 
 from __future__ import annotations
 
+import asyncio
+import json
 from typing import Any
 
 import pytest
 
+from tstd import cli_turn
 from tstd.cli import _turn_timeout_secs
 from tstd.config import DEFAULT_MAX_RUN_SECONDS, ProviderRetryConfig, SchedulerConfig
 from tstd.provider import RetryConfig, worst_case_retry_seconds
@@ -102,3 +105,37 @@ class TestTurnTimeoutTracksRetryBudget:
 
         monkeypatch.setattr("tstd.config.load_config", _boom)
         assert _turn_timeout_secs(budget=30) == 30
+
+
+class _Socket:
+    """A daemon that sends *events* and then nothing."""
+
+    def __init__(self, events: list[dict[str, Any]]) -> None:
+        self.events = [json.dumps({"session_id": "s", **event}) for event in events]
+        self.sent: list[dict[str, Any]] = []
+
+    async def recv(self) -> str:
+        if not self.events:
+            await asyncio.Event().wait()
+        return self.events.pop(0)
+
+    async def send(self, frame: str) -> None:
+        self.sent.append(json.loads(frame))
+
+
+RETRY = {"type": "provider_retry", "attempt": 1}
+WORDS = {"type": "assistant_delta", "delta": "On it.", "response_id": "r1"}
+
+
+@pytest.mark.parametrize(
+    ("events", "stopped"), [([RETRY], True), ([WORDS, RETRY], True), ([RETRY, WORDS], False)]
+)
+async def test_a_run_that_gives_up_on_a_server_that_is_down_stops_its_turn(
+    monkeypatch: pytest.MonkeyPatch, events: list[dict[str, Any]], stopped: bool
+) -> None:
+    """Else the turn does the work once the server is back, after the command failed."""
+    monkeypatch.setattr(cli_turn, "_turn_timeout_secs", lambda *_: 0.2)
+    socket = _Socket(events)
+    outcome = await cli_turn.stream_turn(socket, "s", output="json")
+    assert (outcome.status, outcome.error_code) == ("error", "timeout")
+    assert socket.sent == ([{"type": "stop_turn", "session_id": "s"}] if stopped else [])

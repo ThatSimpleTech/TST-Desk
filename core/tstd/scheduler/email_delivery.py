@@ -6,15 +6,15 @@ When that sender is unset, email falls through to ``deliver`` and the
 fake records the channel. A send that fails is stamped on the job and
 on the history line. It does not change ``last_status``.
 
-The body of a finished turn is the assistant text after the last tool
-call. Notices (late, parked, a missed follow-on) have no transcript,
-so they email the same line the other channels already get.
+What a finished turn sends, on every channel, is its report. Notices
+(late, parked, a missed follow-on) have no transcript, so they email the
+same line the other channels already get.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from contextvars import ContextVar, Token
 from datetime import datetime
 from pathlib import Path
@@ -23,9 +23,9 @@ from typing import Protocol
 from ..data_writes import write_off_loop
 from ..logging import get_logger
 from ..notify.email import EmailNotifyError
-from ..protocol import DaemonEvent, ToolCall, TurnOutcome
-from ..reply_retry import shown_deltas
+from ..protocol import DaemonEvent, TurnOutcome
 from ..turn_outcome import FROM_BEFORE, ending_line
+from ..turn_report import TurnReport
 from .history import set_run_delivery
 from .models import DeliverTo, DeliveryStatus, Job, normalize_summary
 from .store import transform_job
@@ -56,27 +56,12 @@ def reset_email_sender(token: Token[JobEmailSender | None]) -> None:
     _EMAIL_SENDER.reset(token)
 
 
-def final_assistant_text(events: list[DaemonEvent]) -> str:
-    """Assistant text after the last tool call, or the whole turn if there is none.
-
-    An empty suffix (the model called a tool and then said nothing) falls
-    back to the full assistant text so the mail is not blank.
-    """
-    last_tool = -1
-    for index, event in enumerate(events):
-        # A child's relayed call (TD-5423) is not one of the reply's.
-        if isinstance(event, ToolCall) and event.worker_id is None:
-            last_tool = index
-    full = _assistant_text(events, 0)
-    if last_tool < 0:
-        return full
-    suffix = _assistant_text(events, last_tool + 1)
-    return suffix or full
-
-
-def _assistant_text(events: list[DaemonEvent], start: int) -> str:
-    # Text withdrawn after a stall (TD-5159) is not the reply.
-    return "".join(shown_deltas(events, start)).strip()
+def final_assistant_text(events: Iterable[DaemonEvent]) -> str:
+    """What a job sends: its report, once (``turn_report.py``), "" when it said nothing."""
+    report = TurnReport()
+    for event in events:
+        report.take(event)
+    return report.text()
 
 
 async def deliver_job(

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.chat_turns import GOAL, Chat, listed, named, say, shell, write
+from tests.chat_turns import GOAL, Chat, listed, met, named, say, shell, write
 from tests.test_ending_table import BUILD, TEST, project
 from tests.test_last_round import EMPTIED, STEP
 from tests.test_pause_alert import Sent, _close, _open, _settle, sent
@@ -95,7 +95,7 @@ async def test_a_blocked_step_after_a_round_without_a_check_is_mailed(
     ("script", "outcome"),
     [
         pytest.param([DONE, say("Ok."), *STOPS], "unchecked", id="nothing-needed"),
-        pytest.param([DONE, say("Ok."), shell(TEST), *STOPS], "checked", id="passed"),
+        pytest.param([DONE, say("Ok."), shell(TEST), *met("a", 3)], "checked", id="passed"),
         # The round's check passed: this ending is not the one that was asked for.
         pytest.param([BLOCKED, say("Ok."), shell(TEST), *STOPS], "needs_you", id="blocked-passed"),
     ],

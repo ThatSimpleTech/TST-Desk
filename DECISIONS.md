@@ -24044,6 +24044,15 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - An answer that is only a line for the app is taken back with `assistant_retract`, so every window, the phone and
   `tst attach` drop it by the same event. Other option: hide it in the window. Each reader would need the rule.
 
+### TD-5564 — Messages and scheduled jobs keep their order, and a report comes once
+
+- A message ends only a pause that the app made because the agent was stuck. A pause at a cap waits for Resume,
+  because a message says nothing about spending more.
+- Jobs still run one at a time. One that waits for its server steps out of the line, and goes on when no other
+  works. Other option: run due jobs side by side. On one local model they would slow each other down.
+- The report is the last reply before the app's first question at the end of the turn, with what came later and
+  says something new below it. Other option: only the last reply. After a review that is often one line.
+
 ### Going back to an older version
 
 - The data format keeps its number. A version that is older by its number opens the folder read-only already

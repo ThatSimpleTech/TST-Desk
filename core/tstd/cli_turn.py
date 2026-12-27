@@ -5,13 +5,18 @@ and returns a :class:`TurnOutcome`: the reply, the turn's cost, and how
 it ended. The output mode decides what reaches stdout on the way:
 
 - ``text`` writes assistant text as it arrives and asks for approvals on
-  a TTY, as ``tst run`` always has.
-- ``json`` writes nothing during the turn; the caller prints the outcome.
+  a TTY, as ``tst run`` always has. The agent's answers to the app are held
+  back; what the report holds of them follows when the turn ends.
+- ``json`` writes nothing during the turn; the caller prints the outcome,
+  with the turn's report as its reply.
 - ``ndjson`` writes each of the session's protocol events, one per line,
   as the daemon sent it.
 
 Errors, refusals and notices go to stderr in every mode, so stdout holds
 only what the mode promises.
+
+The report is the one a scheduled job sends (``turn_report.py``). The lines
+that are only for the app are in neither.
 
 The machine modes never prompt: an approval request ends the run with
 ``approval_needed`` and the turn waits for the window, the same as a
@@ -40,7 +45,6 @@ from typing import Any, Literal
 
 from .cli import (
     PLAN_WAITING,
-    RETRACT_NOTICE,
     _print_error,
     _recv_event,
     _send,
@@ -48,6 +52,7 @@ from .cli import (
     config_trust_notice,
     fallback_notice,
     folder_trust_notice,
+    retract_notice,
     stop_check_notice,
 )
 from .cli_approvals import prompt_approval
@@ -55,6 +60,7 @@ from .cli_questions import prompt_questions
 from .cli_questions import summary as question_summary
 from .logging import REDACTED
 from .turn_outcome import ending_line
+from .turn_report import LiveText, TurnReport, go_on, holds
 
 Status = Literal["success", "refused", "approval_needed", "error"]
 Output = Literal["text", "json", "ndjson"]
@@ -197,9 +203,18 @@ class _TurnReader:
     # TD-5118: this run sent ``run_permissions``; its user_turn must echo them.
     permissions_sent: bool = False
     turn_checked: bool = False
-    # ``(response_id, text)`` per delta, so a withdrawn response can be
-    # taken back out of the reply (TD-5159).
-    reply: list[tuple[str | None, str]] = field(default_factory=list)
+    report: TurnReport = field(default_factory=TurnReport)
+    # Text mode: what is shown as it arrives, and the response it belongs to.
+    live: LiveText = field(default_factory=LiveText)
+    live_response: Any = None
+    shown: str = ""
+    # What the agent said since the app asked whether the message wants the
+    # older work, or to do now what it only promised: "Not asked for" and
+    # "Nothing to do now" are withdrawn, anything else is a reply.
+    held: list[dict[str, Any]] | None = None
+    finished: bool = False
+    # A model call failed and is tried again; nothing has come from it since.
+    trying: bool = False
     cost: float = 0.0
     ending: str | None = None
     needs: list[dict[str, Any]] = field(default_factory=list)
@@ -217,10 +232,11 @@ class _TurnReader:
     def outcome(
         self, status: Status, code: str | None = None, message: str | None = None
     ) -> TurnOutcome:
+        self.finish_text()
         return TurnOutcome(
             status=status,
             session_id=self.session_id,
-            reply="".join(text for _, text in self.reply),
+            reply=self.report.text(),
             cost=self.cost,
             error_code=code,
             error_message=message,
@@ -230,8 +246,49 @@ class _TurnReader:
             not_run=self.not_run,
         )
 
+    def write(self, text: str) -> None:
+        """Reply text for a person or a pipe (text mode)."""
+        if text:
+            sys.stdout.write(text)
+            sys.stdout.flush()
+            self.line_open = True
+            self.shown += text
+
+    def write_below(self, text: str) -> None:
+        """Reply text set apart from what stands on the open line."""
+        if text:
+            self.write(f"\n\n{text}" if self.line_open else text)
+
+    def show(self, event: dict[str, Any]) -> None:
+        """Text mode: a delta that came before the agent took the turn for over."""
+        response = event.get("response_id")
+        if response != self.live_response:
+            # The app asks about a step only after a call.
+            self.write(self.live.close(asked=bool(self.tool_names)))
+            self.live_response = response
+        self.write(self.live.feed(str(event.get("delta") or "")))
+
+    def release(self) -> None:
+        """Show what was held: the agent took the older work up."""
+        held, self.held = self.held or [], None
+        for event in held:
+            self.show(event)
+
+    def finish_text(self) -> None:
+        """Text mode: the rest of the report, once the turn is over."""
+        if self.finished or self.output != "text":
+            return
+        self.finished = True
+        self.release()
+        self.write(self.live.let_go())
+        for part in self.report.parts():
+            if not holds(self.shown, part):
+                self.write_below(go_on(self.shown, part))
+        self.end_line()
+
     def end_line(self) -> None:
         """Close an open line of assistant text before anything else prints."""
+        self.write(self.live.let_go())
         if self.line_open:
             sys.stdout.write("\n")
             sys.stdout.flush()
@@ -260,6 +317,11 @@ class _TurnReader:
                 return None
             self.ours = True
         self.emit(event)
+        self.report.take(event)
+        if typ == "provider_retry":
+            self.trying = True
+        elif typ in ("assistant_delta", "assistant_reasoning", "tool_call"):
+            self.trying = False
         if typ == "user_turn" and not self.turn_checked:
             self.turn_checked = True
             if self.permissions_sent and event.get("run_permissions") is None:
@@ -295,7 +357,17 @@ class _TurnReader:
             # A child's call relayed onto the log (TD-5423): the delegate
             # call's own result says how the child did.
             return None
+        if typ in ("tool_call", "cost_update"):
+            self.write(self.live.let_go(answers=False))
+        elif typ in ("tool_result", "todo_loop"):
+            self.write(self.live.let_go())
+        elif typ == "goal_check" and event.get("scope") != "goal":
+            self.release()
+            if event.get("answer") != "unanswered":
+                self.write_below(self.live.answered().lstrip())
+            return None
         if typ == "tool_call":
+            self.release()
             self.tool_names[str(event.get("tool_call_id"))] = str(event.get("name") or "tool")
             return None
         if typ == "tool_result":
@@ -320,14 +392,16 @@ class _TurnReader:
                 self.end_line()
                 print(stop_check_notice(event), file=sys.stderr)
             return None
+        if typ == "todo_loop":
+            if event.get("kind") in ("older_asked", "promise_asked"):
+                self.held = self.held or []
+            return None
         if typ == "assistant_delta":
-            delta = str(event.get("delta") or "")
-            rid = event.get("response_id")
-            self.reply.append((rid if isinstance(rid, str) else None, delta))
-            if self.output == "text":
-                sys.stdout.write(delta)
-                sys.stdout.flush()
-                self.line_open = True
+            if self.output == "text" and not self.report.below:
+                if self.held is None:
+                    self.show(event)
+                else:
+                    self.held.append(event)
             return None
         if typ == "turn_complete":
             return self._complete(event)
@@ -360,16 +434,22 @@ class _TurnReader:
             print(line, file=sys.stderr)
 
     def _withdraw(self, event: dict[str, Any]) -> None:
-        """The provider stalled partway through a response; the daemon asks again.
+        """The provider stalled partway through a response, or its account ran dry.
 
         The response leaves the reply. Text mode already wrote it, and a
-        pipe cannot take it back, so stderr says the retry follows.
+        pipe cannot take it back, so stderr says why another follows. Text
+        that was held back leaves without a word, and so does a line that was
+        only for the app.
         """
-        rid = event.get("response_id")
-        self.reply = [(r, text) for r, text in self.reply if r is None or r != rid]
-        if self.output == "text":
-            self.end_line()
-            print(RETRACT_NOTICE, file=sys.stderr)
+        if self.held is not None:
+            rid = event.get("response_id")
+            self.held = [e for e in self.held if e.get("response_id") != rid]
+        elif self.output == "text" and not self.report.below:
+            self.live = LiveText()
+            notice = retract_notice(event)
+            if notice is not None:
+                self.end_line()
+                print(notice, file=sys.stderr)
 
     async def _approval(self, ws: Any, event: dict[str, Any]) -> TurnOutcome | None:
         self.end_line()
@@ -412,7 +492,7 @@ class _TurnReader:
         print(f"refused: {tool} ({code})", file=sys.stderr)
 
     def _complete(self, event: dict[str, Any]) -> TurnOutcome:
-        self.end_line()
+        self.finish_text()
         self.cost = float(event.get("cost") or 0.0)
         self.ending = event.get("outcome")
         self.needs = [need for need in event.get("needs") or [] if isinstance(need, dict)]
@@ -485,7 +565,11 @@ async def stream_turn(
         outcome = await reader.feed(ws, event)
         if outcome is not None:
             return outcome
-    reader.end_line()
+    reader.finish_text()
+    if reader.trying:
+        # The command gives up while the model server does not answer: nothing is
+        # done once it is back.
+        await _send(ws, {"type": "stop_turn", "session_id": session_id})
     message = "timed out waiting for turn_complete"
     print(message, file=sys.stderr)
     return reader.outcome("error", "timeout", message)

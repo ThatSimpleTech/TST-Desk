@@ -11,7 +11,9 @@ the worker judges GREEN/RED. No charter is involved.
 - All green: the turn ends. A goal that was checked is met and cleared.
 - Some red: the failure goes back to the model as a user message and the
   turn goes on, up to ``max_retries`` times; after that the turn ends with
-  ``stop_check_failed`` and the failure shown. A red item wins over one
+  ``stop_check_failed`` and the failure shown. After a red statement the model
+  is asked for its whole report again, and what it writes from then on is
+  what the next check judges. A red item wins over one
   that could not be judged: the red one goes back, the other is left out.
 - No red, but an item that could not be judged (a declined command, no
   verdict): the turn ends and nothing goes back, since the model could
@@ -47,6 +49,7 @@ from .protocol import ToolResult as ToolResultEvent
 from .provider import ChatMessage, content_as_text
 from .session_goal import set_goal
 from .tools.dispatch import build_decision_request
+from .turn_retry import DONE_CHECK_ID
 
 if TYPE_CHECKING:
     from .session import Session
@@ -102,6 +105,13 @@ def outcome_for(poll: DodPoll, attempt: int, max_retries: int) -> StopCheckOutco
     return "unchecked"
 
 
+#: After an item in words failed: only what comes now is judged (:meth:`TurnStopCheck._report`).
+WRITE_AGAIN = (
+    "An item in words is judged from your report alone, and what you wrote so far counts no more: "
+    "when this is fixed, write the whole report again as it should be read, not only what changed."
+)
+
+
 def feedback_text(
     results: Sequence[tuple[DodItemResult, Source]], attempt: int, max_retries: int
 ) -> str:
@@ -127,6 +137,8 @@ def feedback_text(
             lines.append(f"- Goal not met yet: {result.item}")
         else:
             lines.append(f"- Not true yet: {result.item}")
+    if any(result.via == "worker" and result.decided and not result.green for result, _ in results):
+        lines.append(WRITE_AGAIN)
     return "\n".join(lines)
 
 
@@ -289,7 +301,7 @@ class TurnStopCheck:
         session = self.session
         if dispatcher is None:
             return None, "This session has no tools, so the command could not run."
-        call_id = f"check-{uuid.uuid4().hex[:12]}"
+        call_id = f"{DONE_CHECK_ID}{uuid.uuid4().hex[:12]}"
         arguments: dict[str, object] = {
             "command": command,
             "timeout_secs": session.boundary_config.stop_check.timeout_secs,
@@ -344,6 +356,23 @@ class TurnStopCheck:
             )
         )
 
+    def _report(self) -> str:
+        """What the turn told the person, its latest part first: the worker reads a beginning.
+
+        The sentence before a call is no part of it, nor is the goal line. Once an item in
+        words has failed, it is what the agent wrote since, or else what failed.
+        """
+        from .turn_report import TurnReport  # its imports lead back here
+
+        report = TurnReport()
+        for event in self.session.event_log.all_events:
+            report.take(event)
+            if not isinstance(event, StopCheck) or event.outcome != "retry":
+                continue
+            if any(i.via == "worker" and i.decided and not i.passed for i in event.items):
+                report.begin_again()
+        return "\n\n".join(reversed(report.parts()))
+
     async def _ask_worker(self, item: str) -> tuple[bool | None, str]:
         if self.ask_worker is None:
             return None, "No worker model is set up to judge this."
@@ -351,7 +380,7 @@ class TurnStopCheck:
         prompt = dod_worker_prompt(
             item,
             _turn_request(conversation)[:_OBJECTIVE_CHARS],
-            last_assistant_text(conversation),
+            self._report() or last_assistant_text(conversation),
         )
         try:
             reply = await self.ask_worker(prompt)
