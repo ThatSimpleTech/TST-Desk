@@ -48,8 +48,10 @@ IN_TEXT = (
         # A person's messages have ids the job gives; those are the same in every run.
         r"(?!0{8}-)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"
         r"|\b(?:resp-|mid_)[0-9a-f]{16}\b|\bdev_[0-9a-f]{12}\b"
-        r'|(?<="turn_key":)\s*"[0-9a-f]{32}"',
-        "The engine makes them up: chats, answers, devices, the computer's name for itself.",
+        r'|(?<="turn_key":)\s*"[0-9a-f]{32}"'
+        r'|(?:(?<=artifacts/)|(?<="artifact_id":")|(?<="artifact_id": ")|(?<="id": "))'
+        r"(?!0{32})[0-9a-f]{32}\b",
+        "The engine makes them up: chats, answers, devices, files it gives out, its computer.",
         paired=True,
     ),
     MayDiffer(

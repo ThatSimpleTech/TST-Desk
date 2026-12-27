@@ -51,6 +51,8 @@ def test_nothing_here_imports_the_engine() -> None:
         ('{"duration":0.029}', '{"duration":1.5}'),
         ('{"size_bytes":10,"target":"/a"}', '{"size_bytes":11,"target":"/a"}'),
         (f"sessions/{CHAT_A}/meta.json", f"sessions/{CHAT_B}/meta.json"),
+        ('"artifact_id": "' + "a" * 32 + '"', '"artifact_id": "' + "b" * 32 + '"'),
+        ("artifacts/" + "a" * 32 + "/plan.txt", "artifacts/" + "b" * 32 + "/plan.txt"),
         ('{"row_hash": "' + "a" * 64 + '"}', '{"row_hash": "' + "b" * 64 + '"}'),
     ],
 )
@@ -61,6 +63,7 @@ def test_what_may_differ_has_one_form(one: str, other: str) -> None:
 @pytest.mark.parametrize(
     ("one", "other"),
     [
+        ('{"digest_of": "' + "a" * 32 + '"}', '{"digest_of": "' + "b" * 32 + '"}'),
         ('{"result_hash": "' + "a" * 64 + '"}', '{"result_hash": "' + "b" * 64 + '"}'),
         ("00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"),
         ('{"tokens": 5242}', '{"tokens": 5243}'),
