@@ -18028,3 +18028,21 @@ agent, and again after each question of the app's.
 - [x] A done-check in words is judged from the report. After a "no" the agent writes it again, and that one counts
 
 **Size:** 5 · **Depends on:** TD-5002, TD-5112, TD-5521, TD-5560 · **Status:** In review
+
+### TD-5566 — A message is described once, and everything else is written from it
+
+A message was written by hand in four places: the model in Python, the window's type, a sample and a row in the
+guide. The copies had drifted. Fourteen comments in the window's file stood above the wrong type, one field was
+missing there, and 26 messages had no sample.
+
+- [x] `core/tstd/protocol.py` is the one place. `core/scripts/generate_protocol.py` writes from it the window's
+      `protocol.ts`, the samples, the two tables of `docs/architecture.md` and `docs/protocol.schema.json`
+- [x] `docs/protocol.schema.json` is a JSON Schema of every message, so that a part in another language can read
+      and write the same ones. It takes every sample
+- [x] No message changes. The window's code and its tests stay as they are, and so do the samples there were
+- [x] The comments and the narrower types of `protocol.ts` are kept. They are said in Python now, once
+- [x] Every message has a sample. One without a hand-written one gets it from its types
+- [x] CI and the suite fail when a copy is not what the script writes, and name the copy and the first difference
+- [x] The guide says step by step how a message is added
+
+**Size:** 5 · **Depends on:** TD-204 · **Status:** In review
