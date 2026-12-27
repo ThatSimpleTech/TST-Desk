@@ -3,7 +3,6 @@
 	// Schedule proposal card (TD-5263): a job the agent proposed. Save, or
 	// Edit then Save, is the only thing that creates it, and the daemon does
 	// the write; Dismiss schedules nothing.
-	import AskMark from './AskMark.svelte';
 	import AlertChannelNote from './AlertChannelNote.svelte';
 	import { dismissProposal, forget, save } from '../schedule-proposal-store.svelte.js';
 	import {
@@ -12,7 +11,7 @@
 		type PendingScheduleProposal,
 		type ScheduleEdit,
 	} from '../schedule-proposal';
-	import RetroSign from './RetroSign.svelte';
+	import CardSign from './CardSign.svelte';
 
 	interface Props {
 		proposal: PendingScheduleProposal;
@@ -37,11 +36,10 @@
 	}
 </script>
 
-<article class="card" data-part="schedule-card card" tabindex="-1" aria-label="Scheduled job proposal">
+<article class="card" data-part="schedule-card card card-box" tabindex="-1" aria-label="Scheduled job proposal">
 	<p class="announce" data-part="schedule-card-announce" role="status">{#if announced}The agent proposes a scheduled job{/if}</p>
-	<RetroSign name="ask" />
 	<header class="card-head" data-part="schedule-card-head card-head">
-		<AskMark icon="clock" />
+		<CardSign name="ask" icon="clock" />
 		<span class="card-title" data-part="schedule-card-title card-title title">The agent proposes a scheduled job</span>
 		<span class="badge" data-part="schedule-card-badge badge">Proposed by the agent in this chat</span>
 	</header>

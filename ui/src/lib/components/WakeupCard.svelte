@@ -6,7 +6,7 @@
 	import { openBranchAndLedger } from "../wakeup";
 	import { pending as steeringPending } from "../steering-proposal-store.svelte.js";
 	import { runProposalsLine } from "../steering-proposal";
-	import RetroSign from './RetroSign.svelte';
+	import CardSign from './CardSign.svelte';
 
 	let copied = $state(false);
 	// TD-5140: a restart closes open proposals, so "waiting" needs a card.
@@ -22,8 +22,8 @@
 </script>
 
 {#if wakeup.summary}
-	<section class="wakeup" data-part="wakeup-card card" aria-label="Autonomy summary">
-		<RetroSign name="note" />
+	<section class="wakeup" data-part="wakeup-card card card-box" aria-label="Autonomy summary">
+		<CardSign name="note" />
 		<header class="head" data-part="wakeup-head card-head">
 			<h2 class="title" data-part="wakeup-title card-title title">Autonomy stopped</h2>
 			<p class="reason" data-part="wakeup-reason">{wakeup.summary.reason}</p>

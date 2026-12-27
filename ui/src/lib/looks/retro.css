@@ -921,10 +921,10 @@
 }
 
 /* ---- Message boxes: what the agent asks, and what went wrong ----
-   A title bar, a sign, the matter, the buttons. The sign is only in this look
-   (RetroSign.svelte), and it is what makes a card one of these. */
+   A title bar, a sign (CardSign.svelte), the matter, the buttons. A card that
+   is one of these is a `card-box`. */
 
-:root[data-look="retro"] [data-part~="card"]:has(> [data-part~="card-sign"]) {
+:root[data-look="retro"] [data-part~="card"][data-part~="card-box"] {
 	--retro-box-left: 60px;
 	--retro-box-right: 16px;
 
@@ -937,7 +937,7 @@
 	animation: none;
 }
 
-:root[data-look="retro"] [data-part~="card"]:has(> [data-part~="card-sign"]):focus {
+:root[data-look="retro"] [data-part~="card"][data-part~="card-box"]:focus {
 	outline-offset: -5px;
 }
 
@@ -1054,11 +1054,11 @@
 	padding-inline: 0;
 }
 
-:root[data-look="retro"] [data-part~="card"]:has(> [data-part~="card-sign"]) [data-part~="card-actions"] {
+:root[data-look="retro"] [data-part~="card"][data-part~="card-box"] [data-part~="card-actions"] {
 	justify-content: flex-end;
 }
 
-:root[data-look="retro"] [data-part~="card"]:has(> [data-part~="card-sign"]) [data-part~="button"] {
+:root[data-look="retro"] [data-part~="card"][data-part~="card-box"] [data-part~="button"] {
 	justify-content: center;
 	min-width: 84px;
 	height: 28px;
@@ -2795,7 +2795,7 @@
 		padding: 0 4px 4px;
 	}
 
-	:root[data-look="retro"] [data-part~="card"]:has(> [data-part~="card-sign"]) {
+	:root[data-look="retro"] [data-part~="card"][data-part~="card-box"] {
 		--retro-box-left: 52px;
 		--retro-box-right: 12px;
 	}
@@ -2884,7 +2884,7 @@
 		padding-bottom: 2px;
 	}
 
-	:root[data-look="retro"] [data-part~="schedule-card"] > [data-part~="card-sign"] {
+	:root[data-look="retro"] [data-part~="schedule-card"] [data-part~="card-sign"] {
 		top: 58px;
 	}
 }

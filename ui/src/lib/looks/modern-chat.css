@@ -44,7 +44,7 @@
 	gap: 2px var(--space-3);
 }
 
-:root[data-look="modern"] :is([data-part~="question-head-icon"], [data-part~="plan-review-head-icon"], [data-part~="ask-mark"]) {
+:root[data-look="modern"] :is([data-part~="question-head-icon"], [data-part~="plan-review-head-icon"], [data-part~="card-sign"]) {
 	display: inline-flex;
 	flex: none;
 	align-items: center;

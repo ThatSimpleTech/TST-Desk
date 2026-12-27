@@ -8,9 +8,8 @@
 		followingRemoteSession,
 		session,
 	} from '../session-status.svelte.js';
-	import AskMark from './AskMark.svelte';
 	import { trustCardMode } from '../workspace-trust';
-	import RetroSign from './RetroSign.svelte';
+	import CardSign from './CardSign.svelte';
 
 	const mode = $derived(trustCardMode(session.configTrust));
 	const remote = $derived(followingRemoteSession());
@@ -26,10 +25,9 @@
 {#if mode !== 'hidden' && session.configTrust !== null}
 	<footer class="trust-bar" data-part="trust-bar bar" aria-label="Workspace config trust">
 		{#if mode === 'ask' || reviewing}
-			<article class="card" data-part="trust-card card" aria-label="Trust this workspace's config?">
-				<RetroSign name="warn" />
+			<article class="card" data-part="trust-card card card-box" aria-label="Trust this workspace's config?">
 				<header class="card-head" data-part="trust-card-head card-head">
-					<AskMark icon="folder" />
+					<CardSign name="warn" icon="folder" />
 					<span class="card-title" data-part="trust-card-title card-title title">Trust this workspace's config?</span>
 					<span class="badge" data-part="trust-badge badge">
 						{session.configTrust.loosened.length} setting{session.configTrust.loosened

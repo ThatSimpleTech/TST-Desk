@@ -816,7 +816,7 @@ export const RETRO_ICONS = Object.fromEntries(
 
 export type RetroSignName = "ask" | "note" | "warn" | "error" | "wait";
 
-/** The sign at the left of a message box, 32 dots square (RetroSign.svelte). */
+/** The sign at the left of a message box, 32 dots square (CardSign.svelte). */
 const SIGNS: Record<RetroSignName, string> = {
 	ask: `
 ...........#######..............

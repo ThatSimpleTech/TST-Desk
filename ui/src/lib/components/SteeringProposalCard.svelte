@@ -3,11 +3,10 @@
 	// Steering proposal card (TD-5140): the agent's proposed edit to a
 	// steering file as a diff. Accept, or Edit then Save, is the only thing
 	// that writes it, and the daemon does the write; Reject writes nothing.
-	import AskMark from './AskMark.svelte';
 	import { classifyDiffLine, diffLines } from '../entry-view';
 	import { accept, dismiss, reject, saveEdit } from '../steering-proposal-store.svelte.js';
 	import { actionTitle, type PendingSteeringProposal } from '../steering-proposal';
-	import RetroSign from './RetroSign.svelte';
+	import CardSign from './CardSign.svelte';
 
 	interface Props {
 		proposal: PendingSteeringProposal;
@@ -42,11 +41,10 @@
 	}
 </script>
 
-<article class="card" data-part="steering-card card" tabindex="-1" aria-label="Steering edit proposal">
+<article class="card" data-part="steering-card card card-box" tabindex="-1" aria-label="Steering edit proposal">
 	<p class="announce" data-part="steering-announce" role="status">{#if announced}The agent proposes an edit to an instructions file{/if}</p>
-	<RetroSign name="ask" />
 	<header class="card-head" data-part="steering-card-head card-head">
-		<AskMark icon="pencil" />
+		<CardSign name="ask" icon="pencil" />
 		<span class="card-title" data-part="steering-card-title card-title title">The agent proposes a steering edit</span>
 		{#if proposal.autonomy}
 			<span class="badge" data-part="steering-badge badge">From an unattended run</span>

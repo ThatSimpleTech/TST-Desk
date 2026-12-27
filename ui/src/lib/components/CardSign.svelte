@@ -1,12 +1,16 @@
 <script lang="ts">
-	// The sign at the left of a message box: a question, a word of information,
-	// a warning, a failure, a wait (TD-5567). Only the Retro look has one, so in
-	// every other look this is nothing at all. It repeats what the box's title
-	// says, so it is hidden from a screen reader.
+	// The sign of a card that wants a person (TD-5567). Retro draws one at the
+	// left of its message box, large: a question, a word of information, a
+	// warning, a failure, a wait. In Modern every such card is a plain sheet, so
+	// a small mark before the title (`icon`, where the card has none of its own)
+	// says that it waits. Classic says it with the card's edge and draws nothing.
+	// It repeats the title, so it is hidden from a screen reader.
+	import Icon from './Icon.svelte';
+	import type { IconName } from '../icons';
 	import { look } from '../looks/store.svelte.js';
 	import { RETRO_SIGNS, type RetroSignName } from '../looks/retro-icons';
 
-	let { name }: { name: RetroSignName } = $props();
+	let { name, icon }: { name: RetroSignName; icon?: IconName } = $props();
 
 	const sign = $derived(RETRO_SIGNS[name]);
 </script>
@@ -17,6 +21,8 @@
 		{#each sign.inks as { ink, d } (ink)}<path class={ink} {d} />{/each}
 	</svg>
 </span>
+{:else if look.current === 'modern' && icon !== undefined}
+<span data-part="card-sign" aria-hidden="true"><Icon name={icon} size={16} /></span>
 {/if}
 
 <style>
