@@ -480,6 +480,9 @@ test("walks every settings section and its enabled controls", async () => {
 		// Before `exercise`: its "Add a model" click reopens Settings elsewhere.
 		if (section === "Model") await walkModelCatalog(dialog);
 		await exercise(page, content);
+		// It has pressed every look, and the last one would stay (TD-5567). The
+		// census has the names as Classic writes them.
+		if (section === "Appearance") await dialog.getByRole("radio", { name: "Classic" }).click();
 		if (section === "MCP servers") await removeWalkServer(dialog);
 		await expect(dialog).toBeVisible();
 	}
