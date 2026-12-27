@@ -61,6 +61,8 @@ class GoalSaid:
 
     state: GoalState
     what: str = ""
+    #: The files that a "met" names and that are not there, or are empty (TD-5557).
+    gone: str = ""
 
 
 # ── What the model is asked ──────────────────────────────────────────────
@@ -155,6 +157,12 @@ _DO_OR_SAY_MET = (
 )
 MET_BUT_NOT_DONE = (
     f'{NOTE_PREFIX} Your reply says the goal is met and also says: "{{what}}". {_DO_OR_SAY_MET}'
+)
+#: What the app says of a file that the reply names and that does not hold the work.
+NOT_FOUND = "Not found from the project folder, or empty"
+MET_BUT_NOT_FOUND = (
+    f'{NOTE_PREFIX} Your reply says the goal is met and also says: "{{what}}". {NOT_FOUND}: '
+    f"{{gone}}. {_DO_OR_SAY_MET}"
 )
 MET_BUT_SHORT = (
     f"{NOTE_PREFIX} Your reply says the goal is met, and these steps are marked done though your "
@@ -487,6 +495,18 @@ _CLAUSE = re.compile(
 )
 #: Between two of them.
 _BETWEEN = re.compile(r"[^\w\s'\u2019/-]+|\n|\s-\s|\band\b", re.IGNORECASE)
+#: The name of a file or folder, without the full stop after it: "in progress." has none. Nor
+#: is one what begins with two slashes: Windows asks another computer for it.
+_PATH = r"[`'\"]?(?![/\\]{2})(?=\S*\w)(?=[\w~-]*(?:[/\\]|\.+[\w~/\\-]))(?:\.*[\w~/\\-])+[`'\"]?"
+#: Where a file was saved. Longer work goes there and the reply names it (TD-5557), so on
+#: the line about the goal it is not a part that is still to do.
+_SAVED_AT = re.compile(
+    r"\b(?:(?P<is>(?:it|everything|files?|pages?|documents?|reports?)\s+(?:is|are))"
+    r"|saved|written|stored)\s+(?:in|into|to|as|at|under)\s+"
+    r"(?:the\s+(?:project|workspace)"
+    rf"(?:\s+(?:in|as|at|under)\s+(?P<below>{_PATH}))?|(?P<file>{_PATH}))",
+    re.IGNORECASE,
+)
 #: Marks before what is missing. One that begins a name is part of it: ``.env``,
 #: ``--dry-run``, ``*.css``, ``_index.html``.
 _LEAD = re.compile(r"^(?:[\s:,;\u2013\u2014]|[.-]+(?=\s|$)|\*+(?!\.\w|[/*])|_(?=[^_]*_(?:\W|$)))+")
@@ -503,13 +523,18 @@ def _clean(text: str) -> str:
 
 
 def _adds_nothing(text: str) -> bool:
-    """Whether *text* says no more than "met": that nothing is missing, that it is done."""
-    parts = (part.strip() for part in _BETWEEN.split(text))
+    """Whether *text* says no more than "met": that nothing is missing, that it is done, and
+    in which file."""
+    said = _SAVED_AT.sub(lambda at: f"{at['is']} there" if at["is"] else "saved", text)
+    parts = (part.strip() for part in _BETWEEN.split(said))
     return all(_CLAUSE.fullmatch(part) for part in parts if re.search(r"\w", part))
 
 
 def _is_empty(text: str) -> bool:
-    """Whether *text* names nothing as not done: "none", "nothing is missing"."""
+    """Whether *text*, said of what is not done, names nothing: "none", "nothing is missing".
+    An item that names a file is something: "The report is saved as report.pdf" (TD-5557)."""
+    if _SAVED_AT.search(text):
+        return False
     return _NONE.fullmatch(text) is not None or _adds_nothing(text)
 
 
@@ -517,6 +542,13 @@ def _names_nothing(line: str) -> bool:
     """Whether *line* is an empty "Not done" part, or a line of one: "Not done: none"."""
     part = _EMPTY_PART.match(line)
     return _is_empty(part["rest"] if part else _BULLET.sub("", line))
+
+
+def _leaves_nothing(below: Sequence[str]) -> bool:
+    """Whether the lines below "Goal: met" name nothing as not done. A sentence there may say
+    in which file the work is, but not under a heading, "Still open:"."""
+    headed = any(map(_EMPTY_PART.match, below))
+    return all(_names_nothing(line) or (not headed and _adds_nothing(line)) for line in below)
 
 
 def _goal_line(reply: str) -> re.Match[str] | None:
@@ -529,7 +561,7 @@ def _goal_line(reply: str) -> re.Match[str] | None:
     below = [text for text in reply[line.end() :].split("\n") if text.strip()]
     if not any(re.search(r"\w", text) for text in below):
         return line
-    if (line["met"] or line["same"]) and all(map(_names_nothing, below)):
+    if (line["met"] or line["same"]) and _leaves_nothing(below):
         return line
     bare = (line["not_met"] or line["needs_user"]) and not re.search(r"\w", line["rest"])
     whole = _entries(reply[line.end() :].split("\n"), begun=False) == below
@@ -556,6 +588,25 @@ def read_goal(reply: str) -> GoalSaid | None:
     return GoalSaid("met", "" if _adds_nothing(rest) else _clean(rest))
 
 
+def saved_files(reply: str) -> list[str]:
+    """The files that *reply* says the work is in, from its line about the goal on."""
+    found = (at["file"] or at["below"] or "" for at in _SAVED_AT.finditer(goal_line(reply)))
+    return list(dict.fromkeys(name for at in found if (name := at.strip("`'\""))))
+
+
+def met_without(reply: str, gone: Sequence[str]) -> GoalSaid:
+    """The "met" of *reply* when the files *gone* that it names are not there: then what it
+    says of them counts."""
+    line = _goal_line(reply)
+    words = _clean(reply[line.start("rest") :]) if line is not None else ""
+    return GoalSaid("met", words, ", ".join(gone[:_NAMED])[:_WHAT_CHARS])
+
+
+def not_found(said: GoalSaid) -> str:
+    """Why such a job is not called checked, as the record of an answer takes it."""
+    return f'{NOT_FOUND}: {said.gone} ("{said.what}")'[:_WHAT_CHARS]
+
+
 def clean_met(said: GoalSaid, reply: str) -> bool:
     """Whether *said*, read from *reply*, is "Goal: met" with nothing named as not done."""
     return said.state == "met" and not said.what and not_done_part(reply) is None
@@ -568,7 +619,9 @@ def _only(reply: str, line: str) -> bool:
 
 def only_met(reply: str) -> bool:
     """Whether *reply* says that the goal is met, and beside that at most that nothing is
-    not done: it is for the app."""
+    not done: it is for the app. Where a file was saved is for the person."""
+    if _SAVED_AT.search(reply):
+        return False
     line = _goal_line(reply)
     above = reply[: line.start()].split("\n") if line is not None else []
     if any(re.search(r"\w", text) and not _EMPTY_PART.match(text) for text in above):

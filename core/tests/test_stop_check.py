@@ -585,6 +585,26 @@ class TestWorkerCheckAndGoal:
         assert ("write the whole report again" in failed) is not command
         await runner.cancel()
 
+    async def test_a_saved_file_counts_for_the_judge(self, tmp_path: Path) -> None:
+        """TD-5557: the judge reads the report and has none of the agent's instructions, so
+        its question says that a file in the project counts, and so does what the agent is
+        told when the judge said no."""
+        report = "The complete page is saved in page.html."
+        session, mock, runner = await _shell_run(
+            tmp_path,
+            [_put_page("hi"), _say(report), _say("Goal: met"), _say(report), _say("Goal: met")],
+            _boundary("The complete file is returned"),
+            worker=("RED", "GREEN"),
+        )
+        await wait_for_turn(session, 1, 15.0)
+        for call in _worker(mock):
+            question, shown = _last_user(call).split("Last assistant: ")
+            assert "may name a saved file instead of repeating its text" in question
+            assert shown.startswith(report)
+        failed = next(t for call in _brain(mock) if "done-check" in (t := _last_user(call)))
+        assert "A file you saved in the project may be named" in failed
+        await runner.cancel()
+
     async def test_the_report_from_before_is_judged_when_nothing_was_written(
         self, tmp_path: Path
     ) -> None:

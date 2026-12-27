@@ -76,7 +76,7 @@ from .config import (
     resolve_base_url,
     resolve_credential_id,
 )
-from .context import PromptAssembler, TurnPrompts
+from .context import AssembledPrompt, PromptAssembler, TurnPrompts
 from .context.calibration import (
     CalibratedTokenCounter,
     CalibrationStore,
@@ -1359,6 +1359,7 @@ async def _reply_with_backups(
     overflow_retried: bool,
     raise_cap: bool,
     on_switch: Callable[[TierConfig], Awaitable[None]],
+    set_system: Callable[[TierConfig], None],
 ) -> _BackupReply:
     """Send the turn's request down the tier's backups until one answers.
 
@@ -1370,7 +1371,8 @@ async def _reply_with_backups(
     fails too, its failure is the turn's. *raise_cap* goes to each backup's
     call: the request goes on from a reply that was cut (TD-5502).
     *tool_definitions* gives each backup the tool list for its own window
-    (MCP deferral, TD-5161).
+    (MCP deferral, TD-5161), *set_system* the system message with its own
+    reply limit (TD-5557).
     """
     tier_cfg = chain.current
     while backup_wanted(reply) and not (session.cancel_requested or session.stop_turn_requested):
@@ -1381,6 +1383,7 @@ async def _reply_with_backups(
         tier_cfg = backup
         await announce_switch(session, chain, previous, reply)
         await on_switch(tier_cfg)
+        set_system(tier_cfg)
         counter = counter_for(tier_cfg)
         tools = tool_definitions(tier_cfg, counter)
         session.context_meter = ContextMeter(
@@ -2490,6 +2493,28 @@ async def agent_loop(
 
     _read_tool_definitions()
 
+    def writes_files() -> bool:
+        """The agent has the tool that the words about longer work send it to (TD-5557).
+
+        Asked of the whole registry: a request that offers only ``task_list`` must
+        have the same system message as the one before it.
+        """
+        return any(
+            d.function is not None and d.function.name == "fs_write"
+            for d in all_tool_definitions or ()
+        )
+
+    def set_system(prompt: AssembledPrompt, tier_cfg: TierConfig) -> None:
+        """Put *prompt* first in the conversation, as *tier_cfg*'s model is sent it."""
+        text = prompt.text
+        if writes_files():
+            text = prompt.for_replies_of(tier_cfg.max_output_tokens)
+        system = ChatMessage(role="system", content=text)
+        if messages and messages[0].role == "system":
+            messages[0] = system
+        else:
+            messages.insert(0, system)
+
     # Tracks the last steering prefix hash for change detection (TD-509).
     _last_prefix_hash: str | None = None
 
@@ -3246,10 +3271,7 @@ async def agent_loop(
                     )
             _last_active_rules = active_rules
 
-            if messages and messages[0].role == "system":
-                messages[0] = ChatMessage(role="system", content=assembled.text)
-            else:
-                messages.insert(0, ChatMessage(role="system", content=assembled.text))
+            set_system(assembled, tier_cfg)
 
             # 2b.1 Steering hot reload (TD-509): when the steering
             #     prefix hash differs from the last turn's, steering
@@ -3501,11 +3523,7 @@ async def agent_loop(
                         project_context=project_context,
                         loaded_skills=session.loaded_skills,
                     )
-                    system = ChatMessage(role="system", content=assembled.text)
-                    if messages and messages[0].role == "system":
-                        messages[0] = system
-                    else:
-                        messages.insert(0, system)
+                    set_system(assembled, tier_cfg)
                 if steered:
                     await _fit_prompt(
                         session,
@@ -3561,6 +3579,7 @@ async def agent_loop(
                     on_switch=functools.partial(
                         report_tier_state, tier, cu_heavy=cu_heavy, backups=backups
                     ),
+                    set_system=functools.partial(set_system, assembled),
                 )
                 reply, tier_cfg, counter, provider = (
                     moved.reply,
@@ -3994,7 +4013,10 @@ async def agent_loop(
                 ):
                     went_on = True
                     await steps.at_cut(messages)
-                    await add_note(session, messages, cut_text_note(reply_cap))
+                    # Plan mode refuses a write, so its note would send the model in vain.
+                    files = writes_files() and not router.plan_mode
+                    note = cut_text_note(reply_cap, files=files)
+                    await add_note(session, messages, note)
                     continue
 
             # 2h. No tool calls (or no dispatcher): the model ended the

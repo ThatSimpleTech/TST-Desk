@@ -215,6 +215,20 @@ def resolved(path: str, root: Path | None) -> Path | None:
         return None
 
 
+def not_there(files: Sequence[str], root: Path) -> list[str]:
+    """Those of *files* that are not there or hold nothing, a folder with nothing in it too."""
+    return [file for file in files if not _holds_any(resolved(os.path.expanduser(file), root))]
+
+
+def _holds_any(place: Path | None) -> bool:
+    if place is None:
+        return False
+    try:
+        return any(place.iterdir()) if place.is_dir() else place.stat().st_size > 0
+    except OSError:
+        return False
+
+
 def placed(file: str, root: Path | None) -> Path | None:
     """Where a file that a command line names lies, or None when its words do not say."""
     name = os.path.expanduser(file)

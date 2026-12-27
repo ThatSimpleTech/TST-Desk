@@ -24008,6 +24008,46 @@ round, or the count could run out before they are looked at.
 to something that exists, the agent only sees whether it fits the rest, so a new colour for a button
 does not become a new page. A report or a plain text file is not visual work and is re-read as before.
 
+## 2026-12-27 — TD-5557: the agent knows how long one reply may be (Class B)
+
+**Decision:** the number is the tier's own `max_output_tokens`, also after the session learned a larger
+limit (TD-5461). A learned limit is cut to the room next to each prompt, so in a long chat it is another
+number in every call: named in the system message, it would cost the prompt cache of the whole chat each
+time. Named without that cut, it would promise room that a long chat does not have, and a host can still
+refuse it. The tier's own is the room that every call has. The words say "at least", which
+stays true when a call gets more, and the note after a cut names the limit of that call.
+
+**Decision:** the words stand in block 2b, behind the prefix and ahead of the scratch line. In the prefix
+they would make a change of model look like changed steering files. Behind the scratch line, which is
+another one in each chat, two chats with the same model would not share them. The loop puts them in, not
+the assembler: a turn that moves to a backup changes the number and no other byte, and a delegated
+worker, which has the same assembler, cannot get them by accident. A helper reports to the agent that
+asked, in a summary that is cut anyway, and a research helper cannot save a file.
+
+**Decision:** whether the agent has `fs_write` is read from the whole registry, not from what one request
+offers. The request that offers only `task_list` (TD-5524) would otherwise have another system message.
+Plan mode does not change the words either: its own note at the end of each request says that writes are
+refused. The note after a cut is written once, so it leaves the file out in plan mode.
+
+**Decision:** the comparison with goal and plan and the review of the list keep their wording. Nothing in
+them asks for the work in the reply, and the agent that answers them has the standing instructions. The
+judge of a done-check has not, and sees only the report, so its question says that a file may be named
+instead of repeated. It does not say that the file counts: the judge can't see it, and a check may ask for
+the text itself.
+A goal line that names the saved file is read as met. With more beside it, such as a reason, the agent is
+asked once, as before.
+
+**Decision:** the app looks for a file that the goal line, or a sentence below it, names. It only sees
+whether the file is there and holds anything, not whether it holds the whole work. A file that is missing or
+empty is asked about once, with its name, since an agent that is only asked "is anything missing?" believes
+it has saved it. The plain "Goal: met" that follows is believed, as after the other questions: the file may
+have another name. With more on the line than the app understands it does not look: that is asked about
+anyway, and of "docs/My Report.docx" it has read only half. A name with two slashes in front is not looked
+for, since Windows would ask another computer for it.
+
+**Decision:** under "Not done", "Still open" or "Missing" a named file counts as open, whether it is there or
+not: steps are often worded as the result ("the report is saved as `report.pdf`").
+
 ## 2026-12-27 — TD-5558 to TD-5564: a job goes on until it is done (Class B)
 
 What these stories changed in a rule of TD-5521 or TD-5524 stands there: what counts from before a message, whose

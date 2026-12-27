@@ -532,6 +532,20 @@ async def test_met_with_more_on_its_line_is_asked_about(tmp_path: Path, line: st
     assert len(_brain(mock)) == len(script)
 
 
+async def test_met_that_names_the_saved_file_is_not_asked_about(tmp_path: Path) -> None:
+    """TD-5557: longer work is saved and named, so the line may say where it is. The person
+    keeps that reply: what it says is not only for the app."""
+    named = "Goal: met, the complete page is saved in `page.html`."
+    script = [_write(), _list(("Page", "done")), _say("Done."), _quick(0), _say(named)]
+    session, mock = await _run(tmp_path, script, "Build the page. Return the complete file only.")
+    ended = await _done(session)
+
+    assert _told(mock, "also says") == 0
+    assert (ended.outcome, ended.needs) == ("checked", [])
+    assert len(_brain(mock)) == len(script)
+    assert not [e for e in session.event_log.all_events if isinstance(e, AssistantRetract)]
+
+
 async def test_met_that_the_second_reply_clears_up_is_met(tmp_path: Path) -> None:
     script = [
         _write(),
@@ -1426,6 +1440,24 @@ async def test_a_plan_an_older_version_saved_is_in_no_note(tmp_path: Path) -> No
         ("Goal: met. The page is written and tested.", "met", ""),
         ("Goal: met. Everything you asked for is there, and it works.", "met", ""),
         ("Goal: met\n\nDone.", "met", ""),
+        ("Goal: met, the page is saved in site/index.html", "met", ""),
+        ("Goal: met (saved to `docs/report.md`)", "met", ""),
+        ("Goal: met. All files are written to the project under out/.", "met", ""),
+        ("Goal: met\n\nThe page is saved as page.html.", "met", ""),
+        ("Goal: met, the file is in the project at site/index.html", "met", ""),
+        ("Goal: met. It is in `out/page.html`.", "met", ""),
+        ("Goal: met. The page is saved in a.html. All tests pass.", "met", ""),
+        ("Goal: met, saved in a.html, but no footer", "met", "saved in a.html, but no footer"),
+        ("Goal: met, the errors are in out/log.txt", "met", "the errors are in out/log.txt"),
+        ("Goal: met, the file is still in the project", "met", "the file is still in the project"),
+        ("Goal: met, saved in part", "met", "saved in part"),
+        # ... but not what stands under a heading for what is open (TD-5557).
+        ("Goal: met\n\nStill open:\n- The report is saved as `report.pdf`", None, ""),
+        ("Goal: met\n\nStill open:\nThe report is saved as report.pdf", None, ""),
+        ("Goal: met\nMissing: the report is saved in out/report.pdf", None, ""),
+        # ... nor a word that is no name of a file.
+        ("Goal: met. The page is in progress.", "met", "The page is in progress"),
+        ("Goal: met, saved in //host/share/a.html", "met", "saved in //host/share/a.html"),
         ("Goal: met\nNot done: nothing", "met", ""),
         ("**Goal: met**\n\n**Not done:**\n- None.", "met", ""),
         ("Goal: met\nStill open: none", "met", ""),
@@ -1480,6 +1512,8 @@ def test_reading_the_line(reply: str, state: str | None, what: str) -> None:
         ("Not done yet: nothing, all is there.", None),
         ("**Not done:**\n- nothing is missing", None),
         ("Not done: no tests pass", "no tests pass"),
+        ("Not done:\n- The page is saved as `a.html`", "The page is saved as `a.html`"),
+        ("Not done: the report is in out/report.pdf", "the report is in out/report.pdf"),
         ("Not done: nothing on the footer yet", "nothing on the footer yet"),
         ("Sending mail is not done, as you asked.", None),
         ("That is not done yet. More later.", None),
@@ -1513,6 +1547,9 @@ def test_reading_that_the_older_work_is_not_wanted(reply: str, said: bool) -> No
         ("The page is there.\n\nGoal: met", False),
         ("Not done: the footer\n\nGoal: met", False),
         ("Goal: met, except the footer", False),
+        ("Goal: met, the page is saved in site/index.html", False),
+        ("Goal: met\n\nThe page is saved as page.html.", False),
+        ("Goal: met. It is in `out/page.html`.", False),
         ("", False),
     ],
 )

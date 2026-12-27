@@ -17837,6 +17837,23 @@ wrong with each part and never asks whether the whole could look better, surroun
 
 **Size:** 1 · **Depends on:** TD-5482, TD-5485 · **Status:** In review
 
+### TD-5557 — The agent knows how long one reply may be
+
+An agent that was asked to "return the complete file" could not know how long a reply may be. In one
+long job it spent about a fifth of the time on making the file smaller so that it would fit, though the
+file was saved in the project already, and the copy it typed into its last reply still broke off.
+
+- [x] The standing instructions of the agent that runs the turn name its model's `max_output_tokens`, thinking and tool calls included, and say that what goes beyond it is cut off
+- [x] They send longer work into a file in the project, which counts as handed in also when the request says to return the complete file; work is not made smaller only to fit into a reply
+- [x] What fits stays in the reply: answers, commands, snippets, texts to read, a whole file the person asked to see there
+- [x] The words are the same bytes in every call until the model or its setting changes, also after the session learned a larger limit (TD-5461); a backup is told its own limit from its first call
+- [x] A delegated worker, and an agent without `fs_write`, are not told
+- [x] The note after a reply cut in plain text says the same, except in plan mode, where nothing can be saved
+- [x] "Goal: met, the page is saved in `page.html`" is met when that file is there and not empty, else the agent is asked about it once; a done-check judged from the report may be met by a file that is named, unless it asks for the text
+- [x] What a reply lists as not done or still open stays that, also when it names a file ("Not done: the report is saved as `report.pdf`")
+
+**Size:** 2 · **Depends on:** TD-5124, TD-5194, TD-5461, TD-5479, TD-5502 · **Status:** In review
+
 ## A job goes on until it is done (2026-12-27)
 
 From long test jobs that stopped before they were finished. Some asked for an approval they already had, some

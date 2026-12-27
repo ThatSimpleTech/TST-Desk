@@ -1315,7 +1315,10 @@ it, or nothing but the app's own words: only its line about the goal counts, whe
   "Objetivo: cumplido": the turn may end, an approved plan it carried out is closed, and so are the items the app
   itself put on the list for this job. One it put there for an earlier job is for the agent to tick. The same line
   may say that nothing is missing, that the checks passed or that the work is done ("Goal: met. Done."), and so may
-  the lines below it ("Not done: nothing"). With more than that
+  the lines below it ("Not done: nothing"). It may also name the file the work was saved in ("Goal: met, the page is
+  saved in `site/index.html`", TD-5557), and then the reply stays in the chat. The app looks for that file, from the
+  project folder: when it is not there or is empty, the agent is told so and asked once, and when it says the same
+  again the job ends at best as "Done, not checked" with that file named. With more than that
   on the line, or with a "Not done" part in the reply, the agent is asked once whether that was part of the request;
   when it says the same again, the job ends at best as "Done, not checked" and the plan stays open.
 - `Goal: not met, <what>`, also "Goal: partially met, <what>": what is missing goes on the todo list and the agent carries on, within
@@ -3423,6 +3426,16 @@ fail the same way. So:
   and judgment calls that run on the worker tier keep their own 8-token cap; on a reasoning
   model, turn their thinking off with `verdict_extra_body` (§3.6).
 
+**The agent is told how long one reply may be (TD-5557).** The standing instructions of the agent
+that runs the turn name its model's `max_output_tokens` and say what to do with longer work: save
+it as a file in the project, in several calls if one would be too long, and say in the reply where
+it is. A file saved there counts as handed in, also when you asked for "the complete file", and
+work is not made smaller only to fit into a reply. What fits stays in the reply: answers,
+commands, snippets, texts to read, a whole file you asked to see there. The number is the setting of the model that is asked, a backup's own one included,
+and never a cap that a session raised (below), which shrinks as the chat grows: so the words are
+the same in every call and a provider's prompt cache holds, until you change the model or the
+setting. Delegated workers are not told, and a Grok-engine session has instructions of its own.
+
 **A reply that spends the whole cap thinking (TD-5233).** When a turn's reply ends at the cap
 with only thinking (`finish_reason: length`, no text and no tool call), the daemon withdraws it
 (`assistant_retract`, reason `output_cap_thinking`) and sends the same request once more, with
@@ -3456,6 +3469,8 @@ off. A delegated worker, the after-write review and memory distillation do not r
 **A reply cut in plain text goes on (TD-5502).** A reply that stopped at the cap with text and no
 tool call is kept as it is, and the turn does not end there: the model gets a note that names the
 limit and asks it to go on from where it stopped, so a next step it had announced still happens.
+The note also says to save the whole as a file in the project when more is left than one reply holds
+(TD-5557), except in plan mode and to a delegated worker.
 That call asks for the larger cap above when the window has room for one, and is made at the
 usual cap when it has not or the host refuses the larger one. There is one such call per cut-off
 reply: when the reply that goes on is cut in plain text too, it ends the turn as the answer. The
@@ -5132,7 +5147,7 @@ time the model ends an interactive turn, and a failure sends the model back to w
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `checks` | list of strings (one string is one check), up to 10 | `[]` | What must hold when the model ends a turn. `$ <command>` runs the command through the shell tool, and it passes when the command exits 0. Anything else is a statement the worker model judges GREEN or RED from the request and the turn's report: the reply that a scheduled job would send, not the sentence before a call. Empty means no check. Up to 4000 characters each. |
+| `checks` | list of strings (one string is one check), up to 10 | `[]` | What must hold when the model ends a turn. `$ <command>` runs the command through the shell tool, and it passes when the command exits 0. Anything else is a statement the worker model judges GREEN or RED from the request and the turn's report: the reply that a scheduled job would send, not the sentence before a call. A report may name a file it saved in the project instead of repeating it, unless the check asks for the text (TD-5557). Empty means no check. Up to 4000 characters each. |
 | `max_retries` | int, 0–20 | `3` | How many times in one turn a failure goes back to the model. `0` checks and shows the result, but never sends the model back. |
 | `timeout_secs` | int, 1–3600 | `300` | How long a `$` check may run before it is killed. The shell tool's own 30 seconds is too short for most test suites. |
 
@@ -5159,7 +5174,8 @@ What happens when the model ends a turn:
   the statement that is not true yet) goes back to the model as a user message, and the turn goes
   on. The chat shows "Done-check failed · try 1 of 3" on the reply; the message itself is not a
   chat bubble. When the worker model judged a statement or your goal RED, what the model writes from
-  then on is what the next try is judged by, and the message asks for the whole report again; the report from
+  then on is what the next try is judged by, and the message asks for the whole report again, in which a file
+  saved in the project only has to be named; the report from
   before counts only while nothing new was written. After `max_retries` tries the next failure ends the turn with
   the failure shown:
   `turn_complete` carries `failed` and `error_code: stop_check_failed`, so `tst run` exits non-zero

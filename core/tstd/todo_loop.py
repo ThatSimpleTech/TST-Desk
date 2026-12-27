@@ -92,11 +92,12 @@ in a row.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from bisect import bisect
 from collections.abc import Callable, Container, Mapping, Sequence
 from copy import copy
-from dataclasses import replace
+from dataclasses import astuple, replace
 from hashlib import sha256
 from itertools import groupby
 from pathlib import Path
@@ -104,12 +105,13 @@ from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 from .branch_log import branch_events
 from .config import DEFAULT_REVIEW_ROUNDS, LoopEnforcement, LoopReview
-from .file_changes import files_of
+from .file_changes import files_of, not_there
 from .goal_end import (
     AN_ANSWER,
     IF_DONE_ALREADY,
     MET_BUT_NEVER_MADE,
     MET_BUT_NOT_DONE,
+    MET_BUT_NOT_FOUND,
     MET_BUT_SHORT,
     NAMED_NOT_DONE,
     NEEDS_USER_NOTE,
@@ -126,9 +128,11 @@ from .goal_end import (
     clean_met,
     goal_line,
     left_out_question,
+    met_without,
     needs_user_again,
     not_asked_for,
     not_done_part,
+    not_found,
     not_met_beside,
     nothing_to_do,
     older_question,
@@ -139,6 +143,7 @@ from .goal_end import (
     question,
     read_goal,
     review_part,
+    saved_files,
     says_go_on,
     says_nothing_new,
     short_reason,
@@ -482,7 +487,7 @@ class _Question(NamedTuple):
 
     def place(self) -> dict[str, Any]:
         """It as the chat's row holds it."""
-        said = [self.said.state, self.said.what] if self.said is not None else None
+        said = list(astuple(self.said)) if self.said is not None else None
         before = {
             name: sorted(value) if isinstance(value, set) else value
             for name, value in self.before.items()
@@ -1285,13 +1290,24 @@ class TurnTodoLoop:
                 await self._drop_question(messages)
         elif reply.strip():
             self.reply_before, self.line_read = reply, asked
-        said = read_goal(reply) if self.compares and asked else None
+        said = await self._read(reply) if self.compares and asked else None
         before = {name: copy(getattr(self, name)) for name in _ASKED}
         self._question = _Question(reply, said, alone, before)
         end = await self._decide(messages, self._question)
         if end != "retry":
             self._question = None
         return end
+
+    async def _read(self, reply: str) -> GoalSaid | None:
+        """What *reply* says of the goal. It may say in which file the work is, so the app
+        looks: one that is not there, or is empty, makes "met" a thing to ask about. With more
+        on the line that is asked about anyway, and half a name may have been read."""
+        said, root = read_goal(reply), self._root()
+        files = saved_files(reply) if said == GoalSaid("met") else []
+        if not files or root is None:
+            return said
+        gone = await asyncio.to_thread(not_there, files, root)
+        return met_without(reply, gone) if gone else said
 
     async def _decide(self, messages: list[ChatMessage], ended: _Question) -> TodoEnd:
         if self.mode == "end_check":
@@ -1820,7 +1836,8 @@ class TurnTodoLoop:
             return await self._needs_user(messages, said.what)
         also = said.what or also
         if also and self._once("not_done_told"):
-            await self._note(messages, MET_BUT_NOT_DONE.format(what=also))
+            note = MET_BUT_NOT_FOUND if said.gone else MET_BUT_NOT_DONE
+            await self._note(messages, note.format(what=also, gone=said.gone))
             return True
         if self.never_made and not also and self._once("never_made_told"):
             await self._note(messages, MET_BUT_NEVER_MADE.format(what=", ".join(self.never_made)))
@@ -1828,7 +1845,7 @@ class TurnTodoLoop:
         if await self._helped(messages):
             return True
         if also:
-            await self._record("not_sure", also)
+            await self._record("not_sure", not_found(said) if said.gone else also)
             return False
         if self.never_made:
             await self._name_never_made()

@@ -416,6 +416,14 @@ and an earlier turn is never rewritten, so a provider's prompt cache still match
 run's message is dated in the job's zone, and each continue step of an autonomous run is dated
 too. `user_turn`, the saved chat's rows and search have the person's words without it.
 
+**The system message says how long one reply may be (TD-5557).** `reply_room_words` in
+`output_cap.py` has the words, and the loop puts them behind the part of the system message that
+chats in one workspace share, ahead of the chat's scratch folder. They name the
+`max_output_tokens` of the model that is asked and nothing that changes from call to call, so the
+message keeps its bytes. A turn that moves to a backup sends it the same message with the backup's
+number. Only the loop adds them, and only for an agent that has `fs_write`: a delegated worker, the
+after-write review and the Grok engine never get them.
+
 **A message sent mid-turn steers that turn, on the daemon (TD-5112).** A `user_message` with
 `steer: true` (the window's Send now while a turn runs) that arrives while a native-engine turn
 runs is marked with that turn's id when it is queued. After the turn's next tool batch, just

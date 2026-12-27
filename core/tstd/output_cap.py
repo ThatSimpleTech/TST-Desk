@@ -84,12 +84,39 @@ def cut_call_note(max_output_tokens: int) -> str:
     )
 
 
-def cut_text_note(max_output_tokens: int) -> str:
-    """What a reply cut off in plain text is told (TD-5502)."""
+def cut_text_note(max_output_tokens: int, *, files: bool = False) -> str:
+    """What a reply cut off in plain text is told (TD-5502).
+
+    *files*: the agent was told :func:`reply_room_words`, so the note says the same.
+    """
+    longer = (
+        "If more is left than one reply holds, save the whole of it as a file in the project "
+        "instead and say where it is. "
+    )
     return (
         f"[TST Desk] Your reply was cut off at the max_output_tokens limit ({max_output_tokens}). "
-        "What you wrote is kept: go on from where it stopped, without repeating it. If you were "
-        "about to call a tool, call it now."
+        "What you wrote is kept: go on from where it stopped, without repeating it. "
+        f"{longer if files else ''}If you were about to call a tool, call it now."
+    )
+
+
+def reply_room_words(max_output_tokens: int) -> str:
+    """What the agent that runs the turn is told of its replies, in every request (TD-5557).
+
+    *max_output_tokens* is the tier's own setting, also when the session learned a larger
+    limit (reply_limit.py). That one shrinks as the prompt grows: named here, it would change
+    the start of request after request, and the prompt cache would be lost. The tier's is the
+    room that every call has.
+    """
+    return (
+        f"One reply of yours has room for at least {max_output_tokens:,} tokens, your thinking "
+        "and its tool calls included; a reply that runs past its limit is cut off. What fits "
+        "belongs in the reply itself: an answer, a command, a snippet, a text to read in the chat, "
+        "a whole file the user asked to see there. A question needs no file. Work that is longer "
+        "than one reply goes into a file in the project, written in several calls if one would be "
+        "too long, and your reply says where it is; if the user asked to be given the file, send "
+        "it too when you have a tool for that. Then it counts as handed in, also when the request "
+        "says to return the complete file. Never make work smaller only to fit it into a reply."
     )
 
 

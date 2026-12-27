@@ -30,8 +30,13 @@ if TYPE_CHECKING:
     from ..session import Session
     from ..tools.dispatch import ToolDispatcher
 
+#: The judge has none of the agent's own instructions, so what a saved file counts for is
+#: said here too (TD-5557): it sees the reply that names the file, not the file.
 DOD_INSTRUCTION = (
-    "Decide whether this definition-of-done item is already met.\nReply with exactly GREEN or RED."
+    "Decide whether this definition-of-done item is already met. The reply may name a saved "
+    "file instead of repeating its text. That alone is no reason for RED, unless the item asks "
+    "for the text in the reply.\n"
+    "Reply with exactly GREEN or RED."
 )
 
 _LAST_ASSISTANT_CHARS = 500

@@ -108,7 +108,9 @@ def outcome_for(poll: DodPoll, attempt: int, max_retries: int) -> StopCheckOutco
 #: After an item in words failed: only what comes now is judged (:meth:`TurnStopCheck._report`).
 WRITE_AGAIN = (
     "An item in words is judged from your report alone, and what you wrote so far counts no more: "
-    "when this is fixed, write the whole report again as it should be read, not only what changed."
+    "when this is fixed, write the whole report again as it should be read, not only what changed. "
+    "A file you saved in the project may be named instead of repeating its text, unless the check "
+    "asks for the text in the reply."
 )
 
 

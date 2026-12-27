@@ -17,6 +17,7 @@ from tstd.autonomy.dod import last_assistant_text
 from tstd.goal_end import (
     ASK_USER_ONCE,
     MET_BUT_NOT_DONE,
+    MET_BUT_NOT_FOUND,
     MET_BUT_SHORT,
     NAMED_NOT_DONE,
     NOT_MET,
@@ -340,6 +341,7 @@ ASKING = {
     "round": (review_part(PLANNED, [BLOCKED], blocked=True), FORMS),
     "again": (ask_again(PLANNED), FORMS),
     "met, not done": (MET_BUT_NOT_DONE.format(what="the footer"), "\nGoal: met"),
+    "met, no file": (MET_BUT_NOT_FOUND.format(what="saved in a.md", gone="a.md"), "\nGoal: met"),
     "not done": (NAMED_NOT_DONE.format(what="the footer"), "\nGoal: met"),
     "short": (MET_BUT_SHORT.format(short='- "Page": no check'), "\nGoal: met"),
     "not met": (NOT_MET.format(n=2, item="the footer") + WHEN_DONE, "\nGoal: met"),
