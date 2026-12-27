@@ -105,3 +105,23 @@
 :root[data-look="modern"] [data-part~="settings-tile"][data-state~="active"] [data-part~="settings-name"] {
 	font-weight: var(--weight-medium);
 }
+
+/* What a choice means, under its name: on the lifted ground it needs the
+   darker grey. */
+:root[data-look="modern"] [data-part~="settings-choice"][data-state~="active"] [data-part~="settings-choice-blurb"] {
+	color: var(--color-ink-secondary);
+}
+
+/* ══ First run ══════════════════════════════════════════════════════════ */
+
+/* ══ Connecting to a computer ═══════════════════════════════════════════ */
+
+/* ══ Projects ═══════════════════════════════════════════════════════════ */
+
+/* ══ Artifacts ══════════════════════════════════════════════════════════ */
+
+/* ══ Scheduled ══════════════════════════════════════════════════════════ */
+
+/* ══ Code ═══════════════════════════════════════════════════════════════ */
+
+/* ══ Browser ════════════════════════════════════════════════════════════ */

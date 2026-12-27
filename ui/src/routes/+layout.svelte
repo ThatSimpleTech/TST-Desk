@@ -4,7 +4,8 @@
 	import '../app.css';
 	import favicon from '#lib/assets/favicon.svg';
 	import BackgroundHost from '#lib/components/backgrounds/BackgroundHost.svelte';
-	import { startBackground } from '#lib/backgrounds/store.svelte.js';
+	import { shows } from '#lib/backgrounds/prefs.js';
+	import { background, startBackground } from '#lib/backgrounds/store.svelte.js';
 	import { startLook } from '#lib/looks/store.svelte.js';
 	import { connect, disconnect } from '#lib/connection-status.svelte.js';
 	import { startMachines } from '#lib/machines.svelte.js';
@@ -48,7 +49,9 @@
 	<!-- The quick-entry card paints its own ground over the whole window,
 	     so it gets no background layer to hide. -->
 	<BackgroundHost layer="window" />
-	<main class="app-frame">
+	<!-- A look with sheets of its own (TD-5567) has to clear one for the
+	     background, so the frame says when there is one to see. -->
+	<main class="app-frame" data-state={background.id !== 'off' && shows(background) ? 'backdrop' : undefined}>
 		{@render children()}
 	</main>
 {/if}

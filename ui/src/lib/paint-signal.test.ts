@@ -22,7 +22,7 @@ vi.mock("./open-file", () => ({ isTauri: () => mocks.tauri }));
 vi.mock("#lib/connection-status.svelte.js", () => ({ connect: () => {}, disconnect: () => {} }));
 vi.mock("#lib/machines.svelte.js", () => ({ startMachines: () => () => {} }));
 vi.mock("#lib/safe-start.svelte.js", () => ({ beginSafeStart: () => {} }));
-vi.mock("#lib/backgrounds/store.svelte.js", () => ({ startBackground: () => () => {} }));
+vi.mock("#lib/backgrounds/store.svelte.js", () => ({ background: { id: "off" }, startBackground: () => () => {} }));
 vi.mock("#lib/components/backgrounds/BackgroundHost.svelte", () => ({ default: () => {} }));
 
 import Layout from "../routes/+layout.svelte";

@@ -11,18 +11,23 @@
 <svg class="pic pic--{look}" viewBox="0 0 160 100" aria-hidden="true">
 	<rect class="ground" width="160" height="100" />
 	{#if look === 'modern'}
-		<rect class="panel" width="46" height="100" />
-		<rect class="soft" x="5" y="21" width="36" height="12" rx="4" />
-		<path class="strong" d="M9 10h16" />
-		<path class="text" d="M10 27h22M10 42h18M10 55h24M10 68h15" />
-		<circle class="mark" cx="37" cy="42" r="2" />
-		<path class="strong" d="M56 10h24" />
-		<path class="text" d="M134 10h16" />
-		<rect class="soft" x="100" y="22" width="50" height="14" rx="5" />
-		<path class="text" d="M106 29h34M56 46h70M56 54h84M56 62h46" />
-		<rect class="card" x="55.5" y="76.5" width="95" height="16" rx="6" />
-		<path class="text" d="M62 84.5h28" />
-		<circle class="button" cx="142" cy="84.5" r="4.5" />
+		<path class="strong" d="M7 6.5h13" />
+		<rect class="soft" x="4" y="13" width="32" height="7" rx="2.5" />
+		<path class="text" d="M9 27h12M9 34h15" />
+		<rect class="card" x="3.5" y="42.5" width="33" height="9" rx="2.5" />
+		<path class="strong" d="M8.5 47h17" />
+		<path class="text" d="M9 59h14M9 67h18M9 75h11" />
+		<circle class="mark" cx="33" cy="59" r="1.8" />
+		<path class="strong" d="M45 6.5h22" />
+		<path class="text" d="M138.5 6.5h1M145.5 6.5h1M152.5 6.5h1" />
+		<rect class="card" x="40.5" y="12.5" width="77" height="77" rx="4.5" />
+		<rect class="card" x="121.5" y="12.5" width="35" height="77" rx="4.5" />
+		<rect class="field-soft" x="77" y="18" width="35" height="10" rx="3.5" />
+		<path class="text" d="M82 23h24M47 38h46M47 45h58M47 52h32M127 20h9M127 30h21M127 37h16M127 44h23" />
+		<rect class="field-soft" x="46" y="72" width="66" height="12" rx="4" />
+		<path class="text" d="M51 78h20" />
+		<circle class="button" cx="106" cy="78" r="3.6" />
+		<path class="text" d="M46 95h11M129 95h7M143 95h9" />
 	{:else if look === 'classic'}
 		<rect class="card" x="-1" y="-1" width="162" height="17" />
 		<path class="strong" d="M7 8h20" />
@@ -81,7 +86,6 @@
 
 	.pic--modern {
 		--pic-ground: var(--pic-modern-ground);
-		--pic-panel: var(--pic-modern-panel);
 		--pic-card: var(--pic-modern-card);
 		--pic-soft: var(--pic-modern-soft);
 		--pic-edge: var(--pic-modern-edge);
@@ -118,6 +122,11 @@
 
 	.soft {
 		fill: var(--pic-soft);
+	}
+
+	/* Modern's message box, lighter than the search field on the desk. */
+	.field-soft {
+		fill: var(--pic-modern-field);
 	}
 
 	.lifted {
@@ -168,6 +177,14 @@
 	.pic--classic .text,
 	.pic--classic .strong {
 		stroke-linecap: round;
+	}
+
+	.pic--modern .text {
+		stroke-width: 2;
+	}
+
+	.pic--modern .strong {
+		stroke-width: 2.5;
 	}
 
 	.title {

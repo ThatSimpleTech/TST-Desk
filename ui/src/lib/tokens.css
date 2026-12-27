@@ -151,13 +151,13 @@
 	   Settings → Appearance draws the window once in each look. A picture
 	   keeps its own look's colours whatever the window wears, so they are
 	   named here and not taken from the look. */
-	--pic-modern-ground:       #ffffff;
-	--pic-modern-panel:        #f4f4f5;
+	--pic-modern-ground:       #efefef;
 	--pic-modern-card:         #ffffff;
-	--pic-modern-soft:         #e6e6e8;
-	--pic-modern-edge:         #d4d4d8;
-	--pic-modern-text:         #a1a1aa;
-	--pic-modern-strong:       #18181b;
+	--pic-modern-soft:         #e4e4e4;
+	--pic-modern-field:        #f3f3f3;
+	--pic-modern-edge:         #dedede;
+	--pic-modern-text:         #a3a3a3;
+	--pic-modern-strong:       #171717;
 	--pic-modern-mark:         #ffe501;
 	--pic-classic-ground:      #f8f6f1;
 	--pic-classic-panel:       #f1eee6;
@@ -410,13 +410,13 @@
 		--bg-firefly-opacity:       0.85;
 
 		/* The looks' pictures — dark (TD-5567). */
-		--pic-modern-ground:       #181819;
-		--pic-modern-panel:        #202022;
-		--pic-modern-card:         #232325;
-		--pic-modern-soft:         #323235;
-		--pic-modern-edge:         #3d3d41;
-		--pic-modern-text:         #77777e;
-		--pic-modern-strong:       #f4f4f5;
+		--pic-modern-ground:       #111111;
+		--pic-modern-card:         #1b1b1b;
+		--pic-modern-soft:         #2b2b2b;
+		--pic-modern-field:        #282828;
+		--pic-modern-edge:         #2b2b2b;
+		--pic-modern-text:         #777777;
+		--pic-modern-strong:       #ededed;
 		--pic-classic-ground:      #131210;
 		--pic-classic-panel:       #181715;
 		--pic-classic-card:        #1f1e1b;
@@ -519,13 +519,13 @@
 	--bg-firefly-opacity:       0.85;
 
 	/* The looks' pictures — dark (TD-5567). */
-	--pic-modern-ground:       #181819;
-	--pic-modern-panel:        #202022;
-	--pic-modern-card:         #232325;
-	--pic-modern-soft:         #323235;
-	--pic-modern-edge:         #3d3d41;
-	--pic-modern-text:         #77777e;
-	--pic-modern-strong:       #f4f4f5;
+	--pic-modern-ground:       #111111;
+	--pic-modern-card:         #1b1b1b;
+	--pic-modern-soft:         #2b2b2b;
+	--pic-modern-field:        #282828;
+	--pic-modern-edge:         #2b2b2b;
+	--pic-modern-text:         #777777;
+	--pic-modern-strong:       #ededed;
 	--pic-classic-ground:      #131210;
 	--pic-classic-panel:       #181715;
 	--pic-classic-card:        #1f1e1b;

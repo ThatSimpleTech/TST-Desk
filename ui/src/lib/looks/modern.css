@@ -500,6 +500,22 @@
 	color: var(--color-ink-secondary);
 }
 
+:root[data-look="modern"] [data-part~="facts-status"] > [data-part~="facts-dot"] {
+	flex: none;
+}
+
+/* In a tight place the step is cut first, then the word before it. The step
+   takes all of it: a word that lacks a hair already shows its dots. */
+:root[data-look="modern"] [data-part~="facts-status"] > span:not([data-part]) {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+:root[data-look="modern"] [data-part~="facts-status-step"] {
+	flex-shrink: 9999;
+}
+
 :root[data-look="modern"] [data-part~="facts-status"]:is([data-state~="working"], [data-state~="checking"], [data-state~="waiting"], [data-state~="failed"], [data-state~="cut_off"]) {
 	font-weight: var(--weight-medium);
 	color: var(--color-ink);
@@ -628,6 +644,10 @@
 
 :root[data-look="modern"] main:has([data-part~="main-layer"][data-state~="hidden"]) [data-part~="rail-fn"][data-state~="active"]:disabled {
 	background: var(--modern-soft);
+}
+
+:root[data-look="modern"] main:has([data-part~="main-layer"][data-state~="hidden"]) [data-part~="rail-row"][data-state~="active"] {
+	box-shadow: none;
 }
 
 :root[data-look="modern"] main:has([data-part~="main-layer"][data-state~="hidden"]) [data-part~="rail-row"][data-state~="active"]:not(:hover) {
@@ -1270,6 +1290,35 @@
 	:root[data-look="modern"] main > [data-part~="approval-bar"] { max-height: 46vh; }
 	:root[data-look="modern"] main > :is([data-part~="question-bar"], [data-part~="plan-review-bar"]) { max-height: 60vh; }
 
+	/* ── A background picked in Settings: the sheet of the chat is clear and
+	   the desk around it is not. What paints the desk lies in the sheet's own
+	   place, so the round corners fit ── */
+
+	:root[data-look="modern"] main[data-state~="backdrop"] {
+		isolation: isolate;
+		background: transparent;
+	}
+
+	:root[data-look="modern"] main[data-state~="backdrop"] [data-part~="split"] {
+		position: relative;
+		overflow: visible;
+	}
+
+	:root[data-look="modern"] main[data-state~="backdrop"] [data-part~="split"]::before {
+		content: "";
+		grid-area: 1 / 1;
+		position: absolute;
+		inset: 0;
+		z-index: -1;
+		border-radius: 12px;
+		box-shadow: 0 0 0 200vmax var(--modern-desk);
+		pointer-events: none;
+	}
+
+	:root[data-look="modern"] main[data-state~="backdrop"] [data-part~="split-pane"]:first-child {
+		background: transparent;
+	}
+
 	/* ── Header ── */
 
 	:root[data-look="modern"] [data-part~="header"] {
@@ -1277,8 +1326,13 @@
 		padding-right: 6px;
 	}
 
+	/* A long name gives way, the tools do not. */
+	:root[data-look="modern"] :is([data-part~="header-button"], [data-part~="connection"], [data-part~="connection-pair-again"], [data-part~="safe-start"]) {
+		flex: none;
+	}
+
 	/* What the connection says stands with the tools, not before the name. */
-	:root[data-look="modern"] [data-part~="header-spacer"] { order: 1; }
+	:root[data-look="modern"] [data-part~="header-spacer"] { order: 1; min-width: var(--space-3); }
 	:root[data-look="modern"] :is([data-part~="connection"], [data-part~="connection-pair-again"], [data-part~="safe-start"]) { order: 2; }
 	:root[data-look="modern"] [data-part~="header-button"] { order: 3; }
 
@@ -1292,9 +1346,14 @@
 		pointer-events: none;
 	}
 
+	/* With the list folded away it stands before the chat's name, and quieter
+	   than it: one bold name in the row. */
 	:root[data-look="modern"] main:has([data-part~="rail"][data-state~="collapsed"]) [data-part~="header-title"] {
 		position: static;
+		flex: none;
 		margin-right: var(--space-3);
+		font-weight: var(--weight-normal);
+		color: var(--color-ink-muted);
 	}
 
 	/* ── Foot line ── */
@@ -1303,12 +1362,19 @@
 		padding: 0 var(--space-2);
 	}
 
+	/* The folder's name gives way first, then the words of the status. */
 	:root[data-look="modern"] [data-part~="foot"] > [data-part~="workspace-picker"] {
+		flex: 0 99 auto;
+		min-width: 84px;
 		max-width: 36%;
 	}
 
 	:root[data-look="modern"] [data-part~="foot"] > [data-part~="facts"] {
-		max-width: 62%;
+		flex: 0 1 auto;
+	}
+
+	:root[data-look="modern"] [data-part~="foot"] > [data-part~="facts"] > :not([data-part~="facts-status"]) {
+		flex: none;
 	}
 
 	/* ── List of chats ── */
@@ -1327,16 +1393,23 @@
 		margin-top: var(--space-2);
 	}
 
-	/* ── Message box: write, choose, send. The text grows upward ── */
+	/* ── Message box: write, choose, send. The text grows upward. In a
+	   narrow chat the choices go to a line of their own ── */
 
 	:root[data-look="modern"] [data-part~="composer-entry"] {
-		flex-direction: row;
+		flex-flow: row wrap;
 		align-items: flex-end;
-		gap: var(--space-2);
+		gap: 0 var(--space-2);
 	}
 
 	:root[data-look="modern"] [data-part~="composer-draft"] {
-		flex: 1;
+		flex: 1 1 200px;
+		min-width: 0;
+	}
+
+	:root[data-look="modern"] [data-part~="composer-bar"] {
+		max-width: 100%;
+		margin-left: auto;
 	}
 
 	:root[data-look="modern"] [data-part~="composer-draft"] [data-part~="field-bare"] {
@@ -1344,61 +1417,65 @@
 	}
 
 	/* ── A request for a yes: what it is on the left, the answer on the
-	   right, both in view at once ── */
+	   right, both in view at once. A narrow sheet has them one under the
+	   other, as a phone has ── */
 
 	:root[data-look="modern"] main > [data-part~="approval-bar"] {
+		container: request / inline-size;
 		padding: 0;
 	}
 
-	:root[data-look="modern"] [data-part~="approval-card"] {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr) 256px;
-		grid-template-rows: auto 1fr;
-		gap: var(--space-3) var(--space-6);
-	}
+	@container request (min-width: 600px) {
+		:root[data-look="modern"] [data-part~="approval-card"] {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) 256px;
+			grid-template-rows: auto 1fr;
+			gap: var(--space-3) var(--space-6);
+		}
 
-	:root[data-look="modern"] :is([data-part~="approval-head"], [data-part~="approval-body"]) {
-		grid-column: 1;
-	}
+		:root[data-look="modern"] :is([data-part~="approval-head"], [data-part~="approval-body"]) {
+			grid-column: 1;
+		}
 
-	:root[data-look="modern"] [data-part~="approval-body"] {
-		padding-left: 40px;
-	}
+		:root[data-look="modern"] [data-part~="approval-body"] {
+			padding-left: 40px;
+		}
 
-	:root[data-look="modern"] [data-part~="approval-card"] [data-part~="approval-actions"] {
-		position: static;
-		grid-column: 2;
-		grid-row: 1 / -1;
-		display: flex;
-		flex-direction: column;
-		align-items: stretch;
-		justify-content: flex-start;
-		gap: var(--space-2);
-		margin: 0;
-		padding: 0;
-		border: 0;
-		background: transparent;
-	}
+		:root[data-look="modern"] [data-part~="approval-card"] [data-part~="approval-actions"] {
+			position: static;
+			grid-column: 2;
+			grid-row: 1 / -1;
+			display: flex;
+			flex-direction: column;
+			align-items: stretch;
+			justify-content: flex-start;
+			gap: var(--space-2);
+			margin: 0;
+			padding: 0;
+			border: 0;
+			background: transparent;
+		}
 
-	:root[data-look="modern"] [data-part~="approval-decide"] {
-		flex-direction: column;
-		align-items: stretch;
-		gap: var(--space-2);
-	}
+		:root[data-look="modern"] [data-part~="approval-decide"] {
+			flex-direction: column;
+			align-items: stretch;
+			gap: var(--space-2);
+		}
 
-	:root[data-look="modern"] [data-part~="approval-note"] {
-		flex: none;
-		min-width: 0;
-	}
+		:root[data-look="modern"] [data-part~="approval-note"] {
+			flex: none;
+			min-width: 0;
+		}
 
-	:root[data-look="modern"] [data-part~="approval-buttons"] {
-		width: 100%;
-		margin: 0;
-	}
+		:root[data-look="modern"] [data-part~="approval-buttons"] {
+			width: 100%;
+			margin: 0;
+		}
 
-	:root[data-look="modern"] :is([data-part~="approval-deny"], [data-part~="approval-approve"]) {
-		flex: 1;
-		justify-content: center;
+		:root[data-look="modern"] :is([data-part~="approval-deny"], [data-part~="approval-approve"]) {
+			flex: 1;
+			justify-content: center;
+		}
 	}
 
 	/* ── Start screen: the message box in the middle, ready ── */
@@ -1452,6 +1529,26 @@
 		border-radius: 14px;
 		overflow: hidden;
 		background: var(--color-ground);
+	}
+
+	/* A background picked in Settings shows in the sheet, as on a computer. */
+	:root[data-look="modern"] main[data-state~="backdrop"] {
+		background: transparent;
+	}
+
+	:root[data-look="modern"] main[data-state~="backdrop"] > [data-part~="shell-body"] {
+		background: transparent;
+		box-shadow: 0 0 0 14px var(--modern-desk);
+	}
+
+	/* Over the ring that fills the sheet's corners. */
+	:root[data-look="modern"] main[data-state~="backdrop"] > :is([data-part~="header"], [data-part~="bar"], [data-part~="foot"]) {
+		position: relative;
+		z-index: 1;
+	}
+
+	:root[data-look="modern"] main[data-state~="backdrop"] > [data-part~="foot"] {
+		background: var(--modern-desk);
 	}
 
 	/* ── Header: one row. Word of the connection, or of a safe start, on a
@@ -1537,7 +1634,7 @@
 	}
 
 	/* While the line over the message box says the state, once is enough. */
-	:root[data-look="modern"] main:has([data-part~="chat-status-step"]) [data-part~="facts-status"] {
+	:root[data-look="modern"] main:has([data-part~="chat-status-step"]):not(:has([data-part~="main-layer"][data-state~="hidden"])) [data-part~="facts-status"] {
 		display: none;
 	}
 
@@ -1612,6 +1709,21 @@
 
 	:root[data-look="modern"] [data-part~="switch"]:is([aria-checked="true"], [aria-pressed="true"])::after {
 		transform: translateX(20px);
+	}
+}
+
+/* A phone on its side is low: the two strips give their height to the chat. */
+@media (pointer: coarse) and (max-device-height: 499px) {
+	:root[data-look="modern"] {
+		--header-height: 36px;
+	}
+
+	:root[data-look="modern"] [data-part~="header-button"] {
+		height: 36px;
+	}
+
+	:root[data-look="modern"] [data-part~="foot"] {
+		min-height: 28px;
 	}
 }
 
