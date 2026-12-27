@@ -16,7 +16,7 @@ def look(job: Job) -> str:
 
 
 def _gap(window: Window) -> str:
-    """The messages of a chat are numbered one by one; a window drops what is out of turn."""
+    """The messages of a chat are numbered one by one, and a window gets each of them."""
     last: dict[str, int] = {}
     for message in window.messages:
         chat = message.get("session_id")
@@ -28,7 +28,7 @@ def _gap(window: Window) -> str:
         if before is not None and now > before + 1:
             return (
                 f"window {window.number} got message {now} ({message['type']}) of its chat "
-                f"after {before}: it drops it and everything after"
+                f"after {before}: what lies between never came"
             )
         last[chat] = now
     return ""

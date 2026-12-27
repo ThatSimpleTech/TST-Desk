@@ -18,12 +18,17 @@ _AROUND = 60
 
 
 def compare_all(one: Path, other: Path, kinds: Mapping[str, Kind]) -> int:
-    """Compare the jobs both folders hold and print what differs; 1 when anything does."""
+    """Compare the jobs the two folders hold and print what differs; 1 when anything does.
+
+    *kinds* are the jobs asked for; one that is asked for and not there is told, too.
+    """
     differ = 0
     for name, kind in kinds.items():
         first, second = one / name, other / name
         there = [folder for folder in (first, second) if (folder / "job.json").is_file()]
         if not there:
+            print(f"DIFFERENT  {name}: in neither")
+            differ += 1
             continue
         if len(there) == 1:
             print(f"DIFFERENT  {name}: only in {there[0].parent}")
@@ -38,6 +43,11 @@ def compare_all(one: Path, other: Path, kinds: Mapping[str, Kind]) -> int:
             print(f"    (the place of {swapped} is not compared: {why})")
         differ += bool(found)
     return 1 if differ else 0
+
+
+def recorded(*folders: Path) -> list[str]:
+    """The names of the jobs that any of the folders holds."""
+    return sorted({path.parent.name for f in folders for path in f.glob("*/job.json")})
 
 
 def _together(found: Iterable[Difference]) -> dict[str, list[str]]:

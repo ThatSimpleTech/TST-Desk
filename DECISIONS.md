@@ -24175,6 +24175,9 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - While the engine is quit, the stand-in leaves the question what to remember of the chat open. Other option: an
   answer at once. The clock then decides whether the engine still books the call: its audit log is closed at the
   same time.
+- In the jobs a window that has come back asks for the list of chats before the model goes on. Other option: let
+  the model go on at once. The engine can then leave out a message for that window, in 12 of 60 tries, and the job
+  would be red by chance. That fault is the engine's and has to be mended there.
 - The pushed list of chats is not compared, only the answer when a window asks for it. The engine waits 50 ms for
   more changes before it sends one, so the clock decides how many come.
 - The engine's log is recorded and not compared. It is for its makers, and another engine words it in its own way.

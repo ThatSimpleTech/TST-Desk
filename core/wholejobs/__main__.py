@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from concurrent.futures import as_completed
 from pathlib import Path
 
-from .compare import compare_all
+from .compare import compare_all, recorded
 from .job import Kind, every
 from .run import PARTS, How, running
 
@@ -54,8 +54,16 @@ def _run(args: argparse.Namespace) -> int:
 
 
 def _compare(args: argparse.Namespace) -> int:
-    kinds = {k.name: k for k in _chosen(args.jobs)}
-    return compare_all(Path(args.one), Path(args.other), kinds)
+    one, other = Path(args.one), Path(args.other)
+    if not (names := recorded(one, other)):
+        raise SystemExit(f"no recordings in {one} or {other}")
+    kinds = {k.name: k for k in _chosen(args.jobs) if args.jobs or k.name in names}
+    differ = compare_all(one, other, kinds)
+    for name in names:
+        if not args.jobs and name not in kinds:
+            print(f"NOT COMPARED  {name}: there is no such job any more")
+            differ = 1
+    return differ
 
 
 def main(argv: Sequence[str] | None = None) -> int:

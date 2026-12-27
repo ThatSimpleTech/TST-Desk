@@ -16,7 +16,8 @@ does, and `compare` lists every difference between two of them.
 
 `--parts 2` says how many run side by side. `--show DIR` lets the engine read a folder it
 needs beside its own. Whole jobs need Linux with `unshare` (util-linux) and `ip` (iproute2),
-no root.
+no root. Where a box cannot be made pytest skips them, and is red with `WHOLE_JOBS_REQUIRED=1`,
+as on GitHub. `WHOLE_JOBS_ENGINE`, `_PARTS` and `_KEEP` are for pytest what the options are here.
 
 ## A job
 
@@ -137,9 +138,9 @@ tells an error (`wait("error")` for a job that expects one).
 
 ### What every job checks by itself
 
-The model was asked for all its answers and for no more. No window got a message that
-is out of turn. The key the person typed stands in the key store and nowhere else: in no message, no
-file of the engine's and no request's text. The engine ends with 0 when it is quit.
+The model was asked for all its answers and for no more. No window missed a message of its chat.
+The key the person typed stands in the key store and nowhere else: in no message, no file of the
+engine's and no request's text. The engine ends with 0 when it is quit.
 
 ## When a job is red
 
@@ -177,11 +178,20 @@ then compared apart from the others:
 @job("...", may_swap={"cost_update": "The helper's cost is told beside the answer."})
 ```
 
-`requests` stands for the calls to the model; they are then compared by the answer they got. Run a new
-job ten times and compare before you say it is steady:
+`requests` stands for the calls to the model; they are then compared by the answer they got.
 
-    for i in 1 2 3 4 5 6 7 8 9 10; do uv run python -m wholejobs my-job --keep /tmp/r$i; done
-    for i in 2 3 4 5 6 7 8 9 10; do uv run python -m wholejobs compare /tmp/r1 /tmp/r$i; done
+First look whether the job itself leaves something to the clock. A window that comes back while
+an answer flows gets a part of it as a replay and the rest as it is said, each time another part:
+give the answer two `wait`s, one for what is said while the window is away and one for the rest.
+Ask for something (`await window.ask("list_sessions", "session_list")`) before the second goes on:
+the engine can leave out what is said in the moment in which a window opens a chat.
+A stop needs a `wait` too, and a kill `j.saved(...)`.
+
+Run a new job thirty times and compare before you say it is steady. What two runs differ in can be
+rare: the first six jobs had such places, seen in one run of ten, of thirty, of seventy.
+
+    for i in $(seq 30); do uv run python -m wholejobs my-job --keep /tmp/r/$i; done
+    for i in $(seq 2 30); do uv run python -m wholejobs compare /tmp/r/1 /tmp/r/$i; done
 
 ## The box
 

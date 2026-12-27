@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 
 from . import Request, box, call, cut, model, pause, refuse, say, think, together, wait
+from .__main__ import main
 from .compare import compare
 from .job import every
 from .model import StandIn
@@ -168,6 +169,22 @@ def test_only_the_place_of_a_kind_that_may_swap_is_let_go(two: tuple[Path, Path]
     assert list(compare(*two, may_swap)) == []
     _rewrite("windows/1.jsonl", "Two.", "Three.")(two[1])
     assert list(compare(*two, may_swap))
+
+
+def test_compare_never_says_nothing(
+    two: tuple[Path, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A wrong folder, a job that is gone and one that is missing are not taken for equal."""
+    with pytest.raises(SystemExit, match="no recordings"):
+        main(["compare", str(tmp_path / "typo"), str(tmp_path / "typos")])
+    for folder, name in ((two[0], "one"), (two[1], "other")):
+        (tmp_path / "runs" / name).mkdir(parents=True)
+        folder.rename(tmp_path / "runs" / name / "a-job-that-is-gone")
+    runs = [str(tmp_path / "runs/one"), str(tmp_path / "runs/other")]
+    assert main(["compare", *runs]) == 1
+    assert "a-job-that-is-gone: there is no such job" in capsys.readouterr().out
+    assert main(["compare", *runs, "stop-in-an-answer"]) == 1
+    assert "stop-in-an-answer: in neither" in capsys.readouterr().out
 
 
 def test_a_receipt_may_lie_elsewhere_but_not_be_missing(two: tuple[Path, Path]) -> None:
