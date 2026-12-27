@@ -12,6 +12,8 @@
 	import { openSettings, settings } from '../settings.svelte.js';
 	import { grok } from '../grok.svelte.js';
 	import { formatUsd } from '../cost-format.js';
+	import { look } from '../looks/store.svelte.js';
+	import { rowTitleFull, sessions } from '../sessions.svelte.js';
 	import ContextGauge from './ContextGauge.svelte';
 	import CostMeter from './CostMeter.svelte';
 	import CuKillSwitch from './CuKillSwitch.svelte';
@@ -42,6 +44,12 @@
 	let capRatio = $derived(capUsd > 0 ? Math.min(1, session.cost.session / capUsd) : 0);
 	let capTone = $derived(capRatio >= 1 ? 'danger' : capRatio >= 0.8 ? 'warning' : 'ok');
 
+	// The open chat's name, for the look whose header says it.
+	let chatTitle = $derived.by(() => {
+		const row = sessions.rows.find((r) => r.sessionId === session.sessionId);
+		return row === undefined ? null : rowTitleFull(row);
+	});
+
 	let boundaryTip = $derived(
 		session.boundary === null
 			? null
@@ -57,8 +65,7 @@
 	);
 </script>
 
-<div class="titlebar" data-part="facts">
-	<WorkspacePicker {pickDirectory} />
+{#snippet facts()}
 	<CuKillSwitch />
 	<ReadAloudStop />
 	{#if settings.skipAllApprovals}
@@ -102,9 +109,39 @@
 			</span>
 		{/if}
 	{/if}
-</div>
+{/snippet}
+
+{#if look.current === 'modern'}
+	<!-- Modern (TD-5567) says where you are first, folder and chat, and keeps
+	     the facts a line of their own that can go elsewhere. -->
+	<div class="where" data-part="facts-where">
+		<WorkspacePicker {pickDirectory} />
+		{#if chatTitle !== null}<span class="chat-title" data-part="facts-chat" title={chatTitle}>{chatTitle}</span>{/if}
+	</div>
+	<div class="titlebar" data-part="facts">
+		{@render facts()}
+	</div>
+{:else}
+	<div class="titlebar" data-part="facts">
+		<WorkspacePicker {pickDirectory} />
+		{@render facts()}
+	</div>
+{/if}
 
 <style>
+	.where {
+		display: flex;
+		align-items: center;
+		min-width: 0;
+	}
+
+	.chat-title {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
 	.approvals-off {
 		font-size: var(--text-xs);
 		font-weight: var(--weight-medium);

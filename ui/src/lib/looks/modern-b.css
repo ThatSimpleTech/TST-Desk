@@ -1,0 +1,525 @@
+/* Modern, second design (TD-5567): the desk and the sheet.
+ *
+ * modern.css with a different plan of the window. The list, the name of the
+ * chat, the tools and the facts lie on a grey desk; the chat, the right pane
+ * and a card that asks something are white sheets on it. The strip over the
+ * chat holds its name and the tools. The folder and the numbers are a status
+ * line at the foot of the window: there when looked for, never in the way.
+ * The message box is one soft line. Chosen with data-look-variant="b".
+ */
+
+:root[data-look="modern"][data-look-variant="b"] {
+	--modern-desk:          #efefef;
+	--modern-panel:         #f4f4f4;
+	--modern-soft:          #e4e4e4;
+	--modern-soft-hover:    #e7e7e7;
+	--modern-sheet-edge:    #dedede;
+	--color-ink-muted:      #636363;
+	--header-line:          none;
+	--row-active-bg:        #ffffff;
+	--row-hover-bg:         #e7e7e7;
+	--composer-radius:      12px;
+	--modern-field:         #f3f3f3;
+}
+
+@media (prefers-color-scheme: dark) {
+	:root[data-look="modern"][data-look-variant="b"]:not([data-theme="light"]) {
+		--modern-desk:          #111111;
+		--modern-panel:         #171717;
+		--modern-soft:          #2b2b2b;
+		--modern-soft-hover:    #1f1f1f;
+		--modern-sheet-edge:    #2b2b2b;
+		--color-ink-muted:      #989898;
+		--row-active-bg:        #292929;
+		--row-hover-bg:         #1f1f1f;
+		--modern-field:         #282828;
+	}
+}
+
+:root[data-look="modern"][data-look-variant="b"][data-theme="dark"] {
+	--modern-desk:          #111111;
+	--modern-panel:         #171717;
+	--modern-soft:          #2b2b2b;
+	--modern-soft-hover:    #1f1f1f;
+	--modern-sheet-edge:    #2b2b2b;
+	--color-ink-muted:      #989898;
+	--row-active-bg:        #292929;
+	--row-hover-bg:         #1f1f1f;
+	--modern-field:         #282828;
+}
+
+/* ── Desk and sheets ── */
+
+:root[data-look="modern"][data-look-variant="b"] main {
+	position: relative;
+	display: grid;
+	background: var(--modern-desk);
+}
+
+:root[data-look="modern"][data-look-variant="b"] main > [data-part~="header"],
+:root[data-look="modern"][data-look-variant="b"] [data-part~="facts-where"] {
+	display: contents;
+}
+
+:root[data-look="modern"][data-look-variant="b"] [data-part~="header-spacer"] {
+	display: none;
+}
+
+:root[data-look="modern"][data-look-variant="b"] [data-part~="rail"] {
+	background: transparent;
+}
+
+/* The chat's name leads the strip. */
+:root[data-look="modern"][data-look-variant="b"] [data-part~="facts-chat"] {
+	align-self: center;
+	font-size: 0.875rem;
+	font-weight: var(--weight-semibold);
+	letter-spacing: var(--tracking-display);
+}
+
+:root[data-look="modern"][data-look-variant="b"] [data-part~="header-button"]:hover {
+	background: var(--modern-soft-hover);
+}
+
+:root[data-look="modern"][data-look-variant="b"] [data-part~="header-button"][aria-pressed="true"] {
+	background: var(--modern-soft);
+}
+
+/* ── The status line ── */
+
+:root[data-look="modern"][data-look-variant="b"] [data-part~="workspace-picker"] {
+	grid-row: -2;
+	align-self: center;
+	justify-self: start;
+	min-width: 0;
+}
+
+:root[data-look="modern"][data-look-variant="b"] main > [data-part~="header"] > [data-part~="facts"] {
+	grid-row: -2;
+	align-self: center;
+	justify-self: end;
+	flex: none;
+}
+
+:root[data-look="modern"][data-look-variant="b"] [data-part~="workspace-button"] {
+	position: relative;
+	top: 1px;
+	padding: 5px var(--space-2);
+	font-size: var(--text-xs);
+	color: var(--color-ink-muted);
+}
+
+:root[data-look="modern"][data-look-variant="b"] :is([data-part~="context-button"], [data-part~="cost-button"], [data-part~="screen-stop"]) {
+	padding: 4px var(--space-2);
+}
+
+:root[data-look="modern"][data-look-variant="b"] [data-part~="facts-status"] {
+	order: -1;
+	padding: 0 var(--space-2);
+}
+
+:root[data-look="modern"][data-look-variant="b"] [data-part~="screen-stop"] {
+	order: 9;
+}
+
+/* What opens from the foot of the window opens upward. */
+:root[data-look="modern"][data-look-variant="b"] :is([data-part~="context-popover"], [data-part~="cost-popover"], [data-part~="workspace-menu"]) {
+	top: auto !important;
+	bottom: 100%;
+}
+
+/* ── The list: names flush left, the state at the right edge ── */
+
+:root[data-look="modern"][data-look-variant="b"] [data-part~="rail-row"] [data-part~="rail-row-open"] {
+	position: relative;
+	padding: 6px 10px;
+}
+
+:root[data-look="modern"][data-look-variant="b"] [data-part~="rail-row-text"] {
+	flex: 1;
+}
+
+:root[data-look="modern"][data-look-variant="b"] [data-part~="rail-row-dot"] {
+	position: absolute;
+	top: 11px;
+	right: 4px;
+	margin: 0;
+}
+
+:root[data-look="modern"][data-look-variant="b"] [data-part~="rail-row-dot"]:is([data-state~="finished"]) {
+	display: none;
+}
+
+:root[data-look="modern"][data-look-variant="b"] [data-part~="rail-row-open"]:has([data-part~="rail-row-dot"]:not([data-state~="finished"])) [data-part~="rail-row-title"] {
+	margin-right: 10px;
+}
+
+:root[data-look="modern"][data-look-variant="b"] [data-part~="rail-row"][data-state~="active"] {
+	box-shadow: 0 0 0 1px var(--modern-sheet-edge);
+}
+
+:root[data-look="modern"][data-look-variant="b"] [data-part~="rail-section-head"],
+:root[data-look="modern"][data-look-variant="b"] [data-part~="rail-group-label"],
+:root[data-look="modern"][data-look-variant="b"] [data-part~="rail-show-all"] {
+	padding-left: 10px;
+}
+
+:root[data-look="modern"][data-look-variant="b"] [data-part~="rail-show-all"] {
+	margin-inline: 0;
+}
+
+:root[data-look="modern"][data-look-variant="b"] [data-part~="rail-fn"] {
+	padding-inline: 10px;
+}
+
+/* ── The message box: one soft line ── */
+
+:root[data-look="modern"][data-look-variant="b"] [data-part~="composer-card"] {
+	padding: 6px 6px 6px 14px;
+	border-color: transparent;
+	background: var(--modern-field);
+}
+
+:root[data-look="modern"][data-look-variant="b"] [data-part~="composer-card"]:focus-within {
+	border-color: var(--modern-edge);
+}
+
+:root[data-look="modern"][data-look-variant="b"] :is([data-part~="model-chip"], [data-part~="model-mode"]):hover:not([aria-pressed="true"]) {
+	background: var(--modern-soft);
+}
+
+@media (min-width: 640px) and (pointer: fine), (min-width: 640px) and (pointer: none), (min-width: 640px) and (min-device-height: 500px) {
+	:root[data-look="modern"][data-look-variant="b"] main {
+		grid-template-columns: auto minmax(0, 1fr) repeat(6, auto);
+		grid-template-rows: 44px auto auto minmax(0, 1fr) repeat(7, auto) minmax(30px, auto);
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] main > * {
+		grid-column: 2 / -1;
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] main > [data-part~="header"] > *,
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="facts-chat"] {
+		grid-row: 1;
+		align-self: center;
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="rail"] {
+		grid-column: 1;
+		grid-row: 1 / -1;
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="header-title"] {
+		line-height: 44px;
+		left: 18px;
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="rail-head"] {
+		padding-top: 6px;
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="facts-chat"] {
+		grid-column: 2;
+		padding-left: var(--space-4);
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="header-side"] {
+		margin-right: 6px;
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="workspace-picker"] {
+		grid-row: -2;
+		grid-column: 2;
+		max-width: 36%;
+		margin-left: var(--space-2);
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] main > [data-part~="header"] > [data-part~="facts"] {
+		grid-row: -2;
+		grid-column: 2 / -1;
+		max-width: 62%;
+		margin-right: var(--space-2);
+	}
+
+	/* The sheets. The gap between two of them is where the width is dragged. */
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="shell-body"] > [data-part~="split"] {
+		--space-1: 8px;
+		grid-column: 2 / -1;
+		width: auto;
+		margin: 0 8px 0 0;
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="split"] > * {
+		--space-1: 0.25rem;
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="split"] > :not([data-part~="split-divider"]) {
+		overflow: hidden;
+		border: 1px solid var(--modern-sheet-edge);
+		border-radius: 12px;
+		background: var(--color-ground);
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="split"] [data-part~="split-divider"] {
+		border: 0;
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="split-divider"]:is(:hover, :focus-visible),
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="split"][data-state~="dragging"] [data-part~="split-divider"] {
+		border: 0;
+		background: linear-gradient(var(--color-ink), var(--color-ink)) center / 2px 32px no-repeat;
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] main > [data-part~="bar"] {
+		margin: 8px 8px 0 0;
+		border: 1px solid var(--modern-sheet-edge);
+		border-radius: 12px;
+		background: var(--color-ground);
+	}
+
+	/* One line: write, choose, send. The text grows upward. */
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="composer-entry"] {
+		flex-direction: row;
+		align-items: flex-end;
+		gap: var(--space-2);
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="composer-draft"] {
+		flex: 1;
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="composer-draft"] [data-part~="field-bare"] {
+		padding: 5px 0;
+	}
+
+	/* A question as a sheet of its own: what it is on the left, the answer
+	   on the right, both in view at once. */
+	:root[data-look="modern"][data-look-variant="b"] main > [data-part~="approval-bar"] {
+		padding: 0;
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] main > [data-part~="approval-bar"] > [data-part~="approval-card"] {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 256px;
+		grid-template-rows: auto 1fr;
+		gap: var(--space-3) var(--space-6);
+		max-width: none;
+		padding: var(--space-4);
+		border: 0;
+		background: transparent;
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="approval-bar"] [data-part~="approval-head"],
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="approval-bar"] [data-part~="approval-body"] {
+		grid-column: 1;
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="approval-bar"] [data-part~="approval-body"] {
+		padding-left: 40px;
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="approval-bar"] [data-part~="approval-actions"] {
+		position: static;
+		grid-column: 2;
+		grid-row: 1 / -1;
+		display: flex;
+		flex-direction: column;
+		align-items: stretch;
+		justify-content: flex-start;
+		gap: var(--space-2);
+		margin: 0;
+		padding: 0;
+		border: 0;
+		background: transparent;
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="approval-bar"] [data-part~="approval-decide"] {
+		flex-direction: column;
+		align-items: stretch;
+		gap: var(--space-2);
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="approval-bar"] [data-part~="approval-note"] {
+		flex: none;
+		min-width: 0;
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="approval-bar"] [data-part~="approval-buttons"] {
+		width: 100%;
+		margin: 0;
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="approval-bar"] :is([data-part~="approval-deny"], [data-part~="approval-approve"]) {
+		flex: 1;
+		justify-content: center;
+	}
+
+	/* ── Start screen: the message box in the middle, ready ── */
+
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="chat-column"]:has([data-part~="chat-empty"]) {
+		justify-content: center;
+		padding-bottom: 8vh;
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="chat-column"] > [data-part~="chat-empty"] {
+		display: contents;
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="chat-column"]:has([data-part~="chat-empty"]) > :not([data-part~="chat-empty"]) {
+		order: 2;
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="chat-empty"] > * {
+		order: 1;
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="chat-empty"] > [data-part~="chat-hello"] {
+		width: 100%;
+		margin-bottom: var(--space-3);
+		padding-inline: var(--space-4);
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="chat-empty"] > [data-part~="chat-suggestions"] {
+		order: 3;
+		align-self: stretch;
+		justify-content: flex-start;
+		padding-inline: calc(var(--space-4) + 2px);
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="chat-suggestion"] {
+		border-color: transparent;
+	}
+}
+
+@media (max-width: 639px), (pointer: coarse) and (max-device-height: 499px) {
+	:root[data-look="modern"][data-look-variant="b"] main {
+		grid-template-columns: 44px minmax(0, 1fr) repeat(4, 40px);
+		grid-template-rows: 48px auto auto auto minmax(0, 1fr) repeat(7, auto) minmax(30px, auto);
+		padding-inline: 0;
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] main > * {
+		grid-column: 1 / -1;
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] main > [data-part~="header"] > *,
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="facts-chat"] {
+		grid-row: 1;
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="header-title"] {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="header-button"] {
+		width: auto;
+		height: 44px;
+		align-self: center;
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="header-button"][aria-pressed="true"] {
+		background: transparent;
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="header-sessions"] { grid-column: 1; }
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="facts-chat"] { grid-column: 2; font-size: 1rem; }
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="header-search"] { grid-column: 3; }
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="header-decisions"] { grid-column: 4; }
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="header-doctor"] { grid-column: 5; }
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="header-side"] { grid-column: 6; }
+
+	:root[data-look="modern"][data-look-variant="b"] main > [data-part~="shell-body"] {
+		grid-row: 5;
+		border-radius: 14px;
+		overflow: hidden;
+		background: var(--color-ground);
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="rail"] {
+		background: var(--color-ground);
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="rail-row"][data-state~="active"] {
+		background: var(--modern-field);
+		box-shadow: none;
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] main > :is([data-part~="approval-bar"], [data-part~="approval-strip"]) { grid-row: 6; }
+	:root[data-look="modern"][data-look-variant="b"] main > [data-part~="question-bar"] { grid-row: 7; }
+	:root[data-look="modern"][data-look-variant="b"] main > [data-part~="plan-review-bar"] { grid-row: 8; }
+	:root[data-look="modern"][data-look-variant="b"] main > [data-part~="steering-bar"] { grid-row: 9; }
+	:root[data-look="modern"][data-look-variant="b"] main > [data-part~="schedule-card-bar"] { grid-row: 10; }
+	:root[data-look="modern"][data-look-variant="b"] main > [data-part~="trust-bar"] { grid-row: 11; }
+	:root[data-look="modern"][data-look-variant="b"] main > [data-part~="memory-card-bar"] { grid-row: 12; }
+	:root[data-look="modern"][data-look-variant="b"] main > [data-part~="banners"] { grid-row: 3; }
+	:root[data-look="modern"][data-look-variant="b"] main > [data-part~="update"] { grid-row: 4; }
+
+	/* Word of the connection, or of a safe start, on a line of its own. */
+	:root[data-look="modern"][data-look-variant="b"] main > [data-part~="header"] > :is([data-part~="connection"], [data-part~="safe-start"]) {
+		grid-row: 2;
+		grid-column: 1 / -1;
+		justify-self: start;
+		margin: 0 var(--space-3) var(--space-2);
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] main > [data-part~="header"] > [data-part~="safe-start"] {
+		justify-self: end;
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] :is([data-part~="context-popover"], [data-part~="cost-popover"], [data-part~="workspace-menu"]) {
+		position: fixed;
+		bottom: 34px;
+	}
+
+	/* Folder left, numbers right; more facts than fit go to a second line. */
+	:root[data-look="modern"][data-look-variant="b"] main > [data-part~="header"] > [data-part~="facts"] {
+		grid-row: -2;
+		grid-column: 1 / -1;
+		max-width: calc(100vw - 116px);
+		margin-right: 6px;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+		gap: 0;
+	}
+
+	/* While the line over the message box says the state, once is enough. */
+	:root[data-look="modern"][data-look-variant="b"] main:has([data-part~="chat-status-step"]) [data-part~="facts-status"] {
+		display: none;
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="workspace-picker"] {
+		grid-row: -2;
+		grid-column: 1 / 3;
+		align-self: start;
+		max-width: 108px;
+		margin: 1px 0 0 6px;
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="workspace-folder"] {
+		display: none;
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] main > [data-part~="approval-bar"] {
+		margin-top: 8px;
+		padding-top: var(--space-3);
+		border-radius: 14px;
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] main > [data-part~="approval-bar"] > [data-part~="approval-card"] {
+		border: 0;
+		padding: 0 var(--space-1);
+		background: transparent;
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="approval-bar"] [data-part~="approval-actions"] {
+		background: var(--color-ground);
+	}
+
+	:root[data-look="modern"][data-look-variant="b"] [data-part~="composer-bar"] {
+		margin-left: -8px;
+	}
+}

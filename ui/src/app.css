@@ -2,6 +2,8 @@
 /* The looks lay their values and rules over the tokens (TD-5567); Classic is
    the tokens alone. */
 @import './lib/looks/modern.css';
+/* Modern's second design, worn only under data-look-variant="b" (TD-5567). */
+@import './lib/looks/modern-b.css';
 @import './lib/looks/retro.css';
 
 /* Vendored Source Serif 4 (TD-1602) — latin, 400/500 only, SIL OFL 1.1

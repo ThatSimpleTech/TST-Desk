@@ -68,6 +68,8 @@
 		writePersistedRailPx
 	} from '../rail-width';
 	import { states } from '../looks/parts';
+	// Modern lays the window out as a grid, where only a width counts (TD-5567).
+	import { look } from '../looks/store.svelte.js';
 
 	onMount(() => startSessions());
 
@@ -232,7 +234,7 @@
 	data-state={states({ collapsed: sessions.collapsed, dragging })}
 	aria-label="Sessions"
 	bind:this={railRoot}
-	style={!sessions.collapsed ? `flex-basis: ${effectivePx}px` : undefined}
+	style={!sessions.collapsed ? `flex-basis: ${effectivePx}px${look.current === 'modern' ? `; width: ${effectivePx}px` : ''}` : undefined}
 >
 	{#if sessions.collapsed}
 		<!-- Icon strip: expand, New, then one dot per session. -->
