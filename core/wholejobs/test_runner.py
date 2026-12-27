@@ -324,6 +324,12 @@ def test_the_box_shows_nothing_of_this_computer(tmp_path: Path) -> None:
     assert seen == ["core"]
 
 
+def test_a_program_of_the_job_comes_first(tmp_path: Path) -> None:
+    ours = "mkdir ~/bin; printf '#!/bin/sh\\necho ours' > ~/bin/git; chmod +x ~/bin/git; git"
+    said, told = _in_box(tmp_path / "1", ours)
+    assert said == ["ours"], told
+
+
 def test_the_box_reaches_no_server_of_this_computer(tmp_path: Path) -> None:
     with closing(socket.create_server(("127.0.0.1", 0))) as outside:
         port = outside.getsockname()[1]

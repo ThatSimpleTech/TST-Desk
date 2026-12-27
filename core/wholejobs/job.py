@@ -168,6 +168,13 @@ class Job:
             raise JobFailed(f"there is no {name} in the project folder: {sorted(self.files())}")
         return path.read_text(encoding="utf-8")
 
+    def program(self, name: str, text: str) -> None:
+        """Give the person's computer a program: *text* is a script, whole, with its ``#!``."""
+        path = self.home / "bin" / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(text)
+        path.chmod(0o755)
+
     def files(self) -> dict[str, bytes]:
         """The project's files as a person sees them: without hidden ones."""
         return {

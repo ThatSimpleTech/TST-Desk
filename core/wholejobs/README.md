@@ -129,6 +129,8 @@ tells an error (`wait("error")` for a job that expects one).
 - `j.put("notes.txt", "hello\n")` before the start, `j.read("notes.txt")` and `j.files()` after.
   `j.work` is the project, `j.data` the engine's data folder, `j.home` the home. A job about old
   or broken data writes it to `j.data` before the first window.
+- `j.program("podman", "#!/bin/sh\n...")` gives the person's computer a program: a stand-in for one
+  that cannot be in the box. See `jobs/alone.py`.
 - `j.keys()` is what stands in the key store.
 - `await j.engine.end()` quits the engine as the app does, `await j.engine.kill()` stops it and
   all it started at once, `await j.start()` starts it again. Then `await window.come_back()`.

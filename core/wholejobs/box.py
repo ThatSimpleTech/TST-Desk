@@ -66,7 +66,7 @@ def environment() -> dict[str, str]:
         "SHELL": "/bin/bash",
         "LANG": "C.UTF-8",
         "TZ": "UTC",
-        "PATH": f"{STAND_INS}:/usr/local/bin:/usr/bin:/bin",
+        "PATH": f"{HOME}/bin:{STAND_INS}:/usr/local/bin:/usr/bin:/bin",
         "XDG_DATA_HOME": str(HOME / ".local/share"),
         "XDG_CONFIG_HOME": str(HOME / ".config"),
         "XDG_CACHE_HOME": str(HOME / ".cache"),
