@@ -4,6 +4,7 @@ import asyncio
 from typing import Any
 
 from wholejobs import (
+    WOKEN,
     Job,
     Message,
     Way,
@@ -55,7 +56,8 @@ async def _shows(window: Window, *devices: tuple[str, bool]) -> Message:
 
 
 @job(
-    "A phone gets in only with the code on the computer's screen, and stays in until it is removed."
+    "A phone gets in only with the code on the computer's screen, and stays in until removed.",
+    may_swap=WOKEN,
 )
 async def phone_is_paired_and_removed(j: Job) -> None:
     j.model.will(say("Hello, phone."), say("Hello again."))
@@ -101,9 +103,9 @@ async def phone_is_paired_and_removed(j: Job) -> None:
     # The computer is started anew: same address, same key. Then the phone is paired once more.
     await j.engine.end()
     await phone.closed()
-    await j.start()
+    await j.start_again(window)
     equal(j.engine.port, code["port"], "the port after a restart")
-    await window.come_back()
+    await window.show(window.chat, window.last_seq() + 1)
     await phone.come_back()
     await _shows(window, (PHONE, True))
     await phone.say("And after a restart?")

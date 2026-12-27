@@ -7,7 +7,7 @@ import signal
 from collections.abc import Callable, Sequence
 from subprocess import DEVNULL
 
-from wholejobs import Job, Way, Window, equal, holds, job, say, true, wait
+from wholejobs import WOKEN, Job, Way, Window, equal, holds, job, say, true, wait
 
 
 async def _until(so: Callable[[], bool]) -> None:
@@ -34,7 +34,10 @@ async def _ends(j: Job, window: Window) -> None:
     true(not (j.data / "starting.json").exists(), "the sign that it starts was left behind")
 
 
-@job("The engine has a folder for itself, and ends in order when it is told to or the app is gone.")
+@job(
+    "The engine has a folder for itself, and ends in order when it is told to or the app is gone.",
+    may_swap=WOKEN,
+)
 async def engine_comes_and_goes(j: Job) -> None:
     j.model.will(
         say("One. ", wait("never"), "Two.", asked="Count to two."),
@@ -71,12 +74,11 @@ async def engine_comes_and_goes(j: Job) -> None:
     await _ends(j, window)
 
     # The next start has another token, and the chat goes on.
-    await j.start()
+    await j.start_again(window)
     stranger = await j.line(Way(token=old))
     await stranger.send("hello", token=old, version=1)
     equal((await stranger.wait("error"))["code"], "auth_failed", "the token of the last start")
-    await j.saved("")
-    await window.come_back()
+    await window.show(window.chat, window.last_seq() + 1)
     end = window.all("turn_complete")[-1]
     equal(end["error_code"], "interrupted_by_restart", "how the turn that was cut off ended")
     await window.say("Go on.")
@@ -88,9 +90,8 @@ async def engine_comes_and_goes(j: Job) -> None:
 
     # The app is gone without a word: the engine does not stay behind.
     app = await asyncio.create_subprocess_exec("sleep", "600")
-    await j.engine.start(parent=app.pid)
-    await j.saved("")
-    await window.come_back()
+    await j.start_again(window, parent=app.pid)
+    await window.show(window.chat, window.last_seq() + 1)
     app.kill()
     await app.wait()
     await _ends(j, window)

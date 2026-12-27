@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from wholejobs import Job, Message, Window, equal, holds, job, say, true, wait
+from wholejobs import WOKEN, Job, Message, Window, equal, holds, job, say, true, wait
 
 
 async def _rows(window: Window) -> list[dict[str, Any]]:
@@ -19,7 +19,10 @@ def _titles(answer: Message | list[dict[str, Any]]) -> list[str]:
     return [row["title"] for row in rows]
 
 
-@job("The list shows each chat under its name, in its order and its folder, also after a restart.")
+@job(
+    "The list shows each chat under its name, in its order and its folder, also after a restart.",
+    may_swap=WOKEN,
+)
 async def list_of_chats(j: Job) -> None:
     other = j.work.parent / "other"
     other.mkdir()
@@ -95,7 +98,8 @@ async def list_of_chats(j: Job) -> None:
 
 
 @job(
-    "The search finds what was said in any chat, by the beginning of a word, also after a restart."
+    "The search finds what was said in any chat, by the beginning of a word, also after a restart.",
+    may_swap=WOKEN,
 )
 async def search_in_chats(j: Job) -> None:
     j.model.will(
@@ -147,8 +151,8 @@ async def search_in_chats(j: Job) -> None:
     for part in j.data.glob("session_index.db*"):
         part.unlink()
     (j.data / "session_index.db").write_text("no database at all, just text\n" * 40)
-    await j.start_again(window)
     window.chat = ""
+    await j.start_again(window)
     found = await window.ask("search_sessions", "session_search_results", query="marmalade")
     equal((found["hits"], found["available"]), ([], False), "a search in a broken index")
     equal([row["session_id"] for row in await _rows(window)], [kitchen], "the list of chats")

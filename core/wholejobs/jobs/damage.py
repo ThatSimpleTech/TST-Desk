@@ -2,13 +2,16 @@
 
 import shutil
 
-from wholejobs import Job, equal, holds, job, say, true
+from wholejobs import WOKEN, Job, equal, holds, job, say, true
 from wholejobs.engine import EngineError
 
 NO_TEXT = b"\xff\xfe\x00bad\x80"
 
 
-@job("A damaged file costs what stood in it and no more: the app starts, and the rest goes on.")
+@job(
+    "A damaged file costs what stood in it and no more: the app starts, and the rest goes on.",
+    may_swap=WOKEN,
+)
 async def damaged_files(j: Job) -> None:
     j.model.will(
         say("Red, ", "green, ", "blue, ", "white."),
@@ -56,7 +59,7 @@ async def damaged_files(j: Job) -> None:
     for name in ("accepted_ids.txt", "artifacts.json", "mcp_tools.json", "meta.json"):
         (chats / gate / name).write_bytes(NO_TEXT)
 
-    await j.start_again(window)
+    await j.start_again(window, colours, beds, gate)
     (told,) = window.all("store_recovered")
     equal(told["store"], "sessions", "what was damaged")
     kept = (j.data / told["kept_as"]).read_bytes()
@@ -164,6 +167,7 @@ LINES = "one\u2028two\u2029three\u0085four"
 
 @job(
     "What was said comes back letter for letter after a restart, with every sign for a new line.",
+    may_swap=WOKEN,
     known_fault={
         "messages that cannot be read after a restart: 2": "The engine cuts the chat's file into "
         "lines at three signs that stand in the text (U+2028, U+2029, U+0085). Each message with "

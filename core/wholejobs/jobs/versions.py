@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from wholejobs import Job, equal, holds, job, say, true
+from wholejobs import WOKEN, Job, equal, holds, job, say, true
 
 #: What each start writes anew, and the engine's log.
 _OF_THE_START = ("logs", "port.json", "starting.json", "tstd.lock")
@@ -22,7 +22,10 @@ def _kept(folder: Path) -> dict[str, bytes]:
     }
 
 
-@job("Older data opens as it is; a newer version's is only read until a backup of it is made.")
+@job(
+    "Older data opens as it is; a newer version's is only read until a backup of it is made.",
+    may_swap=WOKEN,
+)
 async def data_of_another_version(j: Job) -> None:
     j.model.will(say("They are."), say("It is."), say("Done."))
     window = await j.open_chat()

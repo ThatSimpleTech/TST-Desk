@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from wholejobs import Job, Window, equal, job, lacks, say, true, wait
+from wholejobs import WOKEN, Job, Window, equal, job, lacks, say, true, wait
 
 
 async def _again(j: Job, window: Window) -> list[dict[str, Any]]:
@@ -26,10 +26,7 @@ def _turns(window: Window) -> list[str]:
 
 @job(
     "What was sent while the model worked is there after a hard stop, and waits for the person.",
-    may_swap={
-        "cost_update": "A chat that is loaded again tells what it has cost so far, while the "
-        "engine ends the turn that was cut off. Either can come first."
-    },
+    may_swap=WOKEN,
 )
 async def waiting_messages_after_a_hard_stop(j: Job) -> None:
     j.model.will(

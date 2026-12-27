@@ -1,6 +1,6 @@
 """A chat with a past: what a window gets that opens it late, or in the middle of an answer."""
 
-from wholejobs import Job, Way, Window, equal, holds, job, say, true, wait
+from wholejobs import WOKEN, Job, Way, Window, equal, holds, job, say, true, wait
 
 #: More than the 10,000 messages a chat keeps as shipped.
 NUMBERS = [f"{number} " for number in range(11_000)]
@@ -12,7 +12,10 @@ TOLD = [
 ]
 
 
-@job("A chat too long to keep whole opens with its rest, and with its beginning as plain text.")
+@job(
+    "A chat too long to keep whole opens with its rest, and with its beginning as plain text.",
+    may_swap=WOKEN,
+)
 async def long_chat_opens(j: Job) -> None:
     j.model.will(
         say("Tulips, near the gate."),

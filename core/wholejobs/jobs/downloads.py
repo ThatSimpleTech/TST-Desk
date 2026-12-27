@@ -3,7 +3,7 @@
 import base64
 import hashlib
 
-from wholejobs import Job, Message, Window, call, equal, job, lacks, say, together
+from wholejobs import WOKEN, Job, Message, Window, call, equal, job, lacks, say, together
 
 #: Shaped like a key, and none; in two parts, so that nobody's search for lost keys finds it.
 KEY = "sk-or-" + "v1-" + "77aa66bb55cc44dd" * 4
@@ -29,7 +29,10 @@ async def _download(window: Window, chat: str, file: str) -> bytes:
     return data
 
 
-@job("A file the model sends can be fetched whole, by a phone and after a restart, and none else.")
+@job(
+    "A file the model sends can be fetched whole, by a phone and after a restart, and none else.",
+    may_swap=WOKEN,
+)
 async def files_can_be_fetched(j: Job) -> None:
     j.put("report.bin", REPORT)
     j.put("plan.txt", "a plan\n")
