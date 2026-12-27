@@ -12,7 +12,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-from .steady import FILES_LEFT_OUT, MESSAGES_APART, MESSAGES_LEFT_OUT, Steady, steady
+from .steady import FILES_LEFT_OUT, MESSAGES_APART, MESSAGES_LEFT_OUT, Steady, steady, steady_text
 
 Page = list[Steady]
 _SQLITE = b"SQLite format 3\0"
@@ -112,11 +112,15 @@ def _folder(
     """The files of a folder by their bytes, and the list of them with their rights."""
     found: dict[str, Page] = {}
     listed: Page = []
+    seen: set[str] = set()
     for path in sorted(root.rglob("*")):
         inside = str(path.relative_to(root))
         if root.name == "data" and inside.startswith(tuple(FILES_LEFT_OUT)):
             continue
         name = _named(inside, names)
+        while name in seen:  # named by the time and nothing else: still a file of its own
+            name += "+"
+        seen.add(name)
         what = f" -> {path.readlink()}" if path.is_symlink() else "/" * path.is_dir()
         rights = stat.S_IMODE(path.lstat().st_mode)
         if not name.endswith(("-wal", "-shm")):  # read together with their database
@@ -130,7 +134,8 @@ def _named(inside: str, names: Mapping[str, int]) -> str:
     fixed = steady(inside)
     for value in fixed.values:
         inside = inside.replace(value, f"<{names.get(value, 'unknown')}>")
-    return inside
+    # A damaged file that was put aside has the time in its name.
+    return steady_text(inside)
 
 
 def _file(name: str, path: Path, may_swap: Mapping[str, str]) -> dict[str, Page]:
