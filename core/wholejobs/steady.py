@@ -29,7 +29,7 @@ IN_TEXT = (
         "time",
         rf"\d{{4}}-\d\d-\d\d[T ]{_CLOCK}(?:Z|[+-]\d\d:\d\d)?"
         r"|(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, \d{4}-\d\d-\d\d \d\d:\d\d"
-        r"|\b\d{8}T\d{6}Z"
+        r"|\b\d{8}T\d{6}Z|\b\d{8}-\d{6}\b"
         r"|\b1[6-9]\d{8}(?:\.\d+)?\b",
         "The two runs are not at the same moment.",
     ),
@@ -37,6 +37,11 @@ IN_TEXT = (
         "took",
         r'(?<="duration":)\s*[\d.e-]+|(?<="duration_ms":)\s*[\d.e-]+|(?<="latency_ms":)\s*[\d.e-]+',
         "How long a turn or a command took is measured with a clock.",
+    ),
+    MayDiffer(
+        "room",
+        r'(?<="free_bytes":)\s*\d+|(?<="size_bytes":)\s*\d+(?=,\s*"target":)',
+        "How much is free on the disk, and how long a backup is that has the engine's log in it.",
     ),
     MayDiffer(
         "id",
