@@ -2776,7 +2776,15 @@
 
 /* ── Where only one of the two fits: the list, or what was opened from it ── */
 
-@container columns (max-width: 719px) {
+/* Side by side but tight: the buttons take a line of their own, so the runs come after them. */
+@container columns (min-width: 660px) and (max-width: 719px) {
+	:root[data-look="modern"] [data-part~="scheduled-card"] > [data-part~="scheduled-history"] > [data-part~="scheduled-history-disclosure"] {
+		order: 1;
+		margin: 6px 0 0 -4px;
+	}
+}
+
+@container columns (max-width: 659px) {
 	:root[data-look="modern"] [data-page="list"] > :is([data-part~="artifacts-preview-col"], [data-part~="scheduled-form-col"]),
 	:root[data-look="modern"] [data-page="preview"] > [data-part~="artifacts-list-col"],
 	:root[data-look="modern"] [data-page="form"] > [data-part~="scheduled-list-col"] {
