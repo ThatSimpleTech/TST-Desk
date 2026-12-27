@@ -51,6 +51,8 @@ class Way:
     token: str | None = None
     features: Sequence[str] = FEATURES
     headers: Mapping[str, str] = field(default_factory=dict)
+    #: Whether it offers to have the messages compressed, as browsers do.
+    compressed: bool = True
 
 
 class Window:
@@ -92,7 +94,11 @@ class Window:
         address = f"ws://{way.host}:{way.port or self._job.engine.port}"
         try:
             self._line = await connect(
-                address, additional_headers=way.headers, max_size=None, open_timeout=30
+                address,
+                additional_headers=way.headers,
+                compression="deflate" if way.compressed else None,
+                max_size=None,
+                open_timeout=30,
             )
         except InvalidStatus as e:
             self._closed = f"refused with {e.response.status_code}"
@@ -150,6 +156,14 @@ class Window:
         """Lose the connection without a goodbye, as when a laptop is shut."""
         self._line.transport.abort()
         await self._reader
+
+    def hold(self) -> None:
+        """Read nothing more, as a window whose computer has no time for it; see ``read_on``."""
+        self._line.transport.pause_reading()
+
+    def read_on(self) -> None:
+        """Read again, with everything that came meanwhile."""
+        self._line.transport.resume_reading()
 
     async def closed(self, seconds: float = WAIT_S) -> tuple[int, str]:
         """Until the engine closes the line; its code and its reason."""

@@ -114,6 +114,7 @@ the whole way, and write `approving=True` where the leave is not the point.
 | `await window.stop()` | presses Stop |
 | `await window.leave()`, `await window.come_back()` | closes the window; comes back for what it missed |
 | `await window.vanish()` | the window is gone without a word |
+| `window.hold()`, `window.read_on()` | reads nothing more; reads again |
 | `await j.window()` and `await second.show(window.chat)` | a second window on the same chat |
 | `await j.phone(window)` | a phone, paired with the code the window shows |
 | `await window.ask("rename_session", "session_list", ...)` | any other message, and the kind that answers it |
@@ -135,6 +136,8 @@ tells an error (`wait("error")` for a job that expects one).
   Before a kill, `await j.saved("Two. ")` waits until a chat's file has the text and the engine
   has written nothing for a second. Without it the clock decides what is there after the restart,
   and two runs differ.
+- `await j.engine.ended()` waits until it has ended by itself and gives its exit code. A job that
+  is about that starts it with `await j.engine.start(parent=...)` or with `j.engine.words()`.
 
 ### What every job checks by itself
 
