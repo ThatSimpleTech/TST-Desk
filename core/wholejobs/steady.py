@@ -49,11 +49,11 @@ IN_TEXT = (
         # A person's messages have ids the job gives; those are the same in every run.
         r"(?!0{8}-)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"
         r"|\b(?:resp-|mid_)[0-9a-f]{16}\b|\b(?:dev_|run-)[0-9a-f]{12}\b"
-        r'|(?<="turn_key":)\s*"[0-9a-f]{32}"'
+        r'|(?<="turn_key":)\s*"[0-9a-f]{32}"|(?<="plan_id":)\s*"[0-9a-f]{16,20}"'
         r'|(?:(?<=artifacts/)|(?<="artifact_id":")|(?<="artifact_id": ")|(?<="id": "))'
         r"(?!0{32})[0-9a-f]{32}\b",
         "The engine makes them up: chats, answers, devices, helpers, files it gives out, "
-        "the computer's own name.",
+        "what an undo is about to do, the computer's own name.",
         paired=True,
     ),
     MayDiffer(

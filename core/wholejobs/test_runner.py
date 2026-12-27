@@ -57,6 +57,7 @@ def test_nothing_here_imports_the_engine() -> None:
         ('{"row_hash": "' + "a" * 64 + '"}', '{"row_hash": "' + "b" * 64 + '"}'),
         ("run-" + "a" * 12 + "/call_1_0", "run-" + "b" * 12 + "/call_1_0"),
         ("git revert " + "a" * 40, "git revert " + "b" * 40),
+        ('{"plan_id":"' + "a" * 20 + '"}', '{"plan_id":"' + "b" * 20 + '"}'),
     ],
 )
 def test_what_may_differ_has_one_form(one: str, other: str) -> None:
