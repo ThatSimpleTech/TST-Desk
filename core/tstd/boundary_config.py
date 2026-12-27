@@ -58,6 +58,7 @@ class BoundarySection(BaseModel):
     @field_validator("writable_paths")
     @classmethod
     def _writable_paths_non_empty(cls, v: list[str]) -> list[str]:
+        """No blank entries."""
         if any(not isinstance(p, str) or not p.strip() for p in v):
             raise ValueError("writable_paths entries must be non-empty glob strings")
         return v
@@ -65,6 +66,7 @@ class BoundarySection(BaseModel):
     @field_validator("network")
     @classmethod
     def _network_shape(cls, v: str | list[str]) -> str | list[str]:
+        """The word ``deny``, or a list of hosts that are not empty."""
         if isinstance(v, str):
             if v != "deny":
                 raise ValueError("network must be 'deny' or a list of allowed hosts")

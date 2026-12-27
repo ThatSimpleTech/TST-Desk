@@ -101,6 +101,7 @@ class Charter(BaseModel):
     @field_validator("caps", mode="before")
     @classmethod
     def _charter_cap_defaults(cls, v: Any) -> Any:
+        """A cap key left out gets the default for an unattended run."""
         # Unattended autonomy charters keep explicit defaults for any cap key
         # omitted from CHARTER.md (interactive sessions default to unlimited).
         if isinstance(v, dict):
@@ -114,6 +115,7 @@ class Charter(BaseModel):
     @field_validator("objective")
     @classmethod
     def _objective_non_empty(cls, v: str) -> str:
+        """Not blank; spaces around it are dropped."""
         if not v.strip():
             raise ValueError("objective must be a non-empty string")
         return v.strip()
@@ -121,6 +123,7 @@ class Charter(BaseModel):
     @field_validator("definition_of_done")
     @classmethod
     def _dod_non_empty(cls, v: list[str]) -> list[str]:
+        """At least one entry, none of them blank."""
         if not v:
             raise ValueError(
                 "definition_of_done must list at least one done condition "
@@ -133,6 +136,7 @@ class Charter(BaseModel):
     @field_validator("source_of_truth", "stop_conditions")
     @classmethod
     def _entries_non_empty(cls, v: list[str]) -> list[str]:
+        """No blank entries."""
         if any(not isinstance(entry, str) or not entry.strip() for entry in v):
             raise ValueError("entries must be non-empty strings")
         return v

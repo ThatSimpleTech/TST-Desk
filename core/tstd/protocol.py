@@ -121,6 +121,7 @@ class ClientMessage(BaseModel):
     type: str
 
 
+#: @omits ts
 class DaemonEvent(BaseModel):
     """Base class for daemon→client events. Carries a session-scoped seq.
 
@@ -303,6 +304,7 @@ class UserMessage(ClientMessage):
 
     @model_validator(mode="after")
     def _own_turn(self) -> UserMessage:
+        """``run_permissions`` start a turn of their own, so they cannot come with ``steer``."""
         if self.steer and self.run_permissions is not None:
             raise ValueError("run_permissions start a turn of their own; they cannot steer")
         return self
@@ -380,6 +382,7 @@ class LineCommentAnchor(BaseModel):
 
     @model_validator(mode="after")
     def _ordered(self) -> LineCommentAnchor:
+        """The range runs forward over at most 200 lines, and ``body`` is not blank."""
         if self.end_line < self.start_line:
             raise ValueError("end_line comes before start_line")
         if self.end_line - self.start_line + 1 > LINE_COMMENT_MAX_LINES:
@@ -402,6 +405,7 @@ class LineComment(LineCommentAnchor):
 
     @model_validator(mode="after")
     def _one_per_line(self) -> LineComment:
+        """``lines`` holds one entry per line of the range, each at most 4000 characters."""
         if len(self.lines) != self.end_line - self.start_line + 1:
             raise ValueError("lines must hold one entry per line of the range")
         if any(len(line) > 4000 for line in self.lines):
@@ -999,6 +1003,7 @@ class SetEffort(ClientMessage):
     @model_validator(mode="before")
     @classmethod
     def _legacy_ultracode(cls, data: Any) -> Any:
+        """An older peer's effort ``ultracode`` is ``max`` with ``ultracode`` on."""
         if isinstance(data, dict) and data.get("effort") == LEGACY_ULTRACODE:
             data = {**data, "effort": "max"}
             if data.get("ultracode") is None:
@@ -1678,6 +1683,7 @@ class SetSpendCap(ClientMessage):
     @field_validator("spend_usd")
     @classmethod
     def _spend_non_negative(cls, value: float | None) -> float | None:
+        """Not below 0."""
         if value is not None and value < 0:
             raise ValueError("spend_usd must be >= 0")
         return value
@@ -1864,11 +1870,13 @@ class SetMcpServer(ClientMessage):
     @model_validator(mode="before")
     @classmethod
     def _refuse_env(cls, value: Any) -> Any:
+        """An ``env``, ``environment`` or ``headers`` key is refused: its values are secrets."""
         return _refuse_mcp_values(value)
 
     @field_validator("command", mode="before")
     @classmethod
     def _command_is_argv(cls, value: Any) -> list[str]:
+        """A list of argv tokens, never one string; null is an empty list."""
         if value is None:
             return []
         if isinstance(value, str):
@@ -1889,6 +1897,7 @@ class DeleteMcpServer(ClientMessage):
     @model_validator(mode="before")
     @classmethod
     def _refuse_env(cls, value: Any) -> Any:
+        """An ``env``, ``environment`` or ``headers`` key is refused: its values are secrets."""
         return _refuse_mcp_values(value)
 
 
@@ -2604,11 +2613,13 @@ class SetConfigValue(ClientMessage):
     @field_validator("path", mode="before")
     @classmethod
     def _path_parts(cls, value: Any) -> Any:
+        """Key names of 1 to 200 characters, and list positions up to 10,000."""
         return _check_config_path(value)
 
     @field_validator("value")
     @classmethod
     def _value_size(cls, value: JsonValue) -> JsonValue:
+        """At most 64 KiB as JSON."""
         if len(json.dumps(value, ensure_ascii=False)) > CONFIG_VALUE_MAX_CHARS:
             raise ValueError(f"a value holds at most {CONFIG_VALUE_MAX_CHARS // 1024} KiB as JSON")
         return value
@@ -2633,6 +2644,7 @@ class ResetConfigValue(ClientMessage):
     @field_validator("path", mode="before")
     @classmethod
     def _path_parts(cls, value: Any) -> Any:
+        """Key names of 1 to 200 characters, and list positions up to 10,000."""
         return _check_config_path(value)
 
 
@@ -2688,6 +2700,45 @@ class GoogleDisconnect(ClientMessage):
 
 
 # ── Daemon → Client ────────────────────────────────────────────────────
+
+
+#: @omits machine_id, desktop_name
+class HelloAck(BaseModel):
+    """Out-of-band handshake reply to ``hello``. Not a sequenced daemon event.
+
+    :func:`build_hello_ack` writes it. It is in neither union.
+    """
+
+    type: Literal["hello_ack"] = "hello_ack"
+    version: int
+    #: TD-5015: this daemon's identity (``mid_<16hex>``, not a secret) and its
+    #: computer's name, sent only after auth. Absent from an older daemon.
+    machine_id: str | None = None
+    desktop_name: str | None = None
+    #: TD-5508: this daemon confirms a ``user_message`` that carries an id and
+    #: drops a second copy. Absent from an older daemon.
+    message_ids: bool = False
+    #: TD-5530: this daemon takes ``retry_turn``. Absent from an older daemon.
+    retry_turn: bool = False
+
+
+#: @omits machine_id
+class PairOk(BaseModel):
+    """Out-of-band reply to ``pair`` (TD-5014), like ``hello_ack``.
+
+    Not a sequenced event and in neither union. ``token`` is this device's own
+    key; it goes straight to the attach store and is never shown or logged.
+    :func:`build_pair_ok` writes it.
+    """
+
+    type: Literal["pair_ok"] = "pair_ok"
+    version: int
+    device_id: str
+    device_name: str
+    token: str = Field(repr=False)
+    desktop_name: str
+    #: TD-5015: the paired daemon's identity. Absent from an older daemon.
+    machine_id: str | None = None
 
 
 class Ready(DaemonEvent):
@@ -3240,6 +3291,7 @@ class ApprovalRequest(DaemonEvent):
     @field_validator("summary")
     @classmethod
     def _summary_shows_what_runs(cls, value: str) -> str:
+        """Hidden and direction-changing characters are written out, so a reader sees what runs."""
         # RENDERSEC-02: every reader of an approval sees the logical order.
         return reveal(value)
 
@@ -3530,6 +3582,7 @@ class TierState(DaemonEvent):
     @model_validator(mode="before")
     @classmethod
     def _legacy_ultracode(cls, data: Any) -> Any:
+        """An older peer's effort ``ultracode`` is ``max`` with ``ultracode`` on."""
         # An older log line or peer says effort "ultracode": Max, switch on.
         if isinstance(data, dict) and data.get("effort") == LEGACY_ULTRACODE:
             data = {**data, "effort": "max", "ultracode": True}
@@ -4765,13 +4818,13 @@ class SessionSummary(BaseModel):
     @field_validator("ended", mode="before")
     @classmethod
     def _unknown_ending_is_none(cls, value: Any) -> Any:
-        """As for ``attention``: a newer build's word costs the word, not the row."""
+        """An unknown word is read as null: a newer build's word costs the word, not the row."""
         return value if value in get_args(SessionEnding) else None
 
     @field_validator("attention", mode="before")
     @classmethod
     def _unknown_attention_is_none(cls, value: Any) -> Any:
-        """A newer build's reason reads as none here instead of costing the whole row."""
+        """An unknown word is read as null: a newer build's reason costs the word, not the row."""
         return value if value in get_args(SessionAttention) else None
 
 
