@@ -3832,9 +3832,10 @@ class ContextCompacted(DaemonEvent):
     shows it as the same quiet row, "Cleared earlier tool results".
     ``trigger: "size_refusal"`` (TD-5456): the model's host refused the
     request as too big, so the loop shrank it before sending it again.
-    ``dropped_messages`` counts the images removed (0 when only the
-    window was lowered), ``kept_messages`` is every message, and the
-    tokens are the text estimate before and after.
+    ``dropped_messages`` counts the images removed and ``images_shrunk``
+    those made smaller (TD-5556; both 0 when only the window was
+    lowered), ``kept_messages`` is every message, and the tokens are the
+    text estimate before and after.
     ``trigger: "fold"`` (TD-5460): a long turn passed its fold point, so
     its older steps became one note with the task list and the latest
     steps stayed word for word.  ``dropped_messages`` counts the messages
@@ -3861,6 +3862,8 @@ class ContextCompacted(DaemonEvent):
     #: under it, shortened. None when the summary was written, or when the
     #: person chose the plain extract.
     fallback: str | None = None
+    #: Images made smaller and still sent (TD-5556), with ``size_refusal``.
+    images_shrunk: int = Field(default=0, ge=0)
 
 
 class ContextUsage(DaemonEvent):

@@ -3,11 +3,20 @@
 After a host refuses a request as too big (TD-5456), the session budgets
 the images a request carries at a share of what the refused one carried
 (:class:`tstd.size_recovery.SizeLimits`). Here a request over that budget
-is brought under it. Oldest first, an image is scaled so its long side is
-at most ``SHRINK_LONG_SIDE`` and saved as a JPEG at ``SHRINK_QUALITY``.
-Only when that is not enough do the oldest images leave the request, and
-the newest ``KEEP_NEWEST`` never do: the model can still set an after
-beside a before.
+is brought under it. Every older image is made smaller in that one step:
+scaled so its long side is at most ``SHRINK_LONG_SIDE`` and saved as a JPEG
+at ``SHRINK_QUALITY``. Older is what is neither among the newest
+``KEEP_NEWEST`` nor new to the model: several can come at once, read in one
+step or attached to one message, and each is to be seen as it is once. If
+that is not enough those are made smaller too, oldest first, and only then
+do the oldest images leave the request. The newest ``KEEP_NEWEST`` never do:
+the model can still set an after beside a before.
+
+One step for all of them (TD-5556), because a changed image makes the host
+read the chat again from there on: its prompt cache matches a prefix. Made
+smaller one by one, only until the request fitted, nearly every new
+screenshot changed an old one. The room a whole step makes holds many new
+images, and until it is used up nothing sent before changes.
 
 Sizes are data URL lengths: base64 text, as the request body carries it.
 Images are changed in place, so the smaller copy is the one the session
@@ -20,7 +29,7 @@ import asyncio
 import base64
 import binascii
 import io
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -30,7 +39,8 @@ from .provider import ChatMessage
 SHRINK_LONG_SIDE: Final = 1280
 #: JPEG quality of a shrunk image.
 SHRINK_QUALITY: Final = 75
-#: The newest images a size budget never drops: a before and an after.
+#: The newest images a size budget makes smaller last and never drops: a
+#: before and an after.
 KEEP_NEWEST: Final = 2
 
 #: What stands where an image was dropped to fit the budget.
@@ -109,13 +119,16 @@ def shrink_image_url(url: str) -> Shrunk | None:
     except (binascii.Error, ValueError):
         return None
     # Imported here: only a session a host refused ever needs it.
-    from PIL import Image
+    from PIL import Image, ImageOps
 
     try:
         with Image.open(io.BytesIO(raw)) as image:
-            before = image.size
-            if image.format == "JPEG" and max(before) <= SHRINK_LONG_SIDE:
+            if image.format == "JPEG" and max(image.size) <= SHRINK_LONG_SIDE:
                 return None
+            # A phone stores an upright photo lying down, with a mark that says how to turn
+            # it. The copy has no such mark, so it is turned here.
+            ImageOps.exif_transpose(image, in_place=True)
+            before = image.size
             if image.has_transparency_data:
                 rgba = image.convert("RGBA")
                 flat = Image.new("RGB", rgba.size, (255, 255, 255))
@@ -136,12 +149,31 @@ def shrink_image_url(url: str) -> Shrunk | None:
     return Shrunk(smaller, before, flat.size)
 
 
-def _shrink_oldest(urls: Sequence[str], over: int) -> dict[int, Shrunk]:
-    """Smaller copies of the oldest images, until *over* bytes are saved or none are left."""
+def _older_count(messages: Sequence[ChatMessage], slots: Sequence[tuple[int, int, str]]) -> int:
+    """How many images, from the oldest on, a step makes smaller together.
+
+    All but the newest ``KEEP_NEWEST``, and but those no assistant message
+    follows: the model has not answered them, so it has not seen them yet.
+    """
+    answer = max((i for i, m in enumerate(messages) if m.role == "assistant"), default=-1)
+    seen = sum(message_index < answer for message_index, _, _ in slots)
+    return min(seen, len(slots) - KEEP_NEWEST)
+
+
+def _smaller_copies(
+    urls: Sequence[str], older: int, over: int, stopping: Callable[[], bool]
+) -> dict[int, Shrunk] | None:
+    """Smaller copies of the first *older* images.
+
+    Then of the rest too, oldest first, until *over* bytes are saved. None once
+    *stopping* says the turn is over: it is asked before each image.
+    """
     done: dict[int, Shrunk] = {}
     for index, url in enumerate(urls):
-        if over <= 0:
+        if index >= older and over <= 0:
             break
+        if stopping():
+            return None
         smaller = shrink_image_url(url)
         if smaller is not None:
             done[index] = smaller
@@ -169,19 +201,30 @@ def _rebuilt(
     return parts
 
 
-async def fit_images(messages: list[ChatMessage], budget: int) -> ImageFit:
+async def fit_images(
+    messages: list[ChatMessage], budget: int, stopping: Callable[[], bool] = lambda: False
+) -> ImageFit:
     """Bring the images in *messages* within *budget* bytes, in place.
 
-    Shrinks oldest first; then, if that is not enough, drops oldest first,
-    never the newest ``KEEP_NEWEST``. With those left it may still be over:
-    the newest images are what the model is working from.
+    Over it, every image the model has answered is made smaller but the newest
+    ``KEEP_NEWEST``; if that is not enough, the others are too, oldest first,
+    and then images are dropped, oldest first, never the newest
+    ``KEEP_NEWEST``. With those left it may still be over: they are what the
+    model is working from.
+
+    A step over many screenshots takes seconds, so it runs in a thread, and
+    *stopping* (called there) ends it: nothing is changed then, and the next
+    request takes the whole step.
     """
     slots = _image_slots(messages)
     urls = [url for _, _, url in slots]
     before = sum(map(len, urls))
     if before <= budget:
         return ImageFit(0, 0, before, before)
-    shrunk = await asyncio.to_thread(_shrink_oldest, urls, before - budget)
+    older = _older_count(messages, slots)
+    shrunk = await asyncio.to_thread(_smaller_copies, urls, older, before - budget, stopping)
+    if shrunk is None:
+        return ImageFit(0, 0, before, before)
     sizes = [len(shrunk[i].url) if i in shrunk else len(url) for i, url in enumerate(urls)]
     total = sum(sizes)
     dropped: set[int] = set()

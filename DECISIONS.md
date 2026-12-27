@@ -24008,6 +24008,42 @@ round, or the count could run out before they are looked at.
 to something that exists, the agent only sees whether it fits the rest, so a new colour for a button
 does not become a new page. A report or a plain text file is not visual work and is re-read as before.
 
+## 2026-12-27 — TD-5556: older images are made smaller in one step (Class B)
+
+**Decision:** a request over the learned image budget gets smaller copies of every older image at once:
+all but the newest two and those the model has not answered yet. TD-5480 made them one by one, oldest
+first, only until the request fitted. That kept each image large for as long as possible, but it left no
+room: nearly every new screenshot changed an old message, and the host, whose prompt cache matches a
+prefix, read the chat again from there on. In seven recorded long jobs with many screenshots that
+happened 131 times. The same requests with the new rule come to 53, and to about 35% of the tokens read
+again for it (a replay, so an estimate).
+
+**Decision:** images the model has not answered yet are not older ones, however many come at once: read
+in one step, or attached to one message. They are made smaller only when the older ones do not make
+enough room, oldest first. With only the newest two left out it would be 43 times, but 152 of the 1,080
+images in those jobs would have reached the model small the first time; now it is 2, as before. For
+dropping they are images like any other. A message whose new images alone are far over what the host
+takes can still fail after its two tries, as before.
+
+**Decision:** what it costs is that older images are smaller sooner. The note beside an image still names
+both sizes. The agent can read a file again at full size; an attached image has to be attached again.
+
+**Decision:** a refusal after the first takes the budget down to 75% of itself, and no longer to 75% of
+the images that were sent, unless those took more. The two used to be about the same, because a request
+was made to just fit. After a step it carries only the small copies, so one more refusal, often for the
+text and not for the images, left a budget of a few MB: in a test chat of 120 screenshots with a window
+of 131k tokens it fell to 2.0 MB, 23 screenshots reached the model small and 32 were dropped. With this
+rule it is 40.7 MB, and none was.
+
+**Decision:** the newest two and dropping stay as TD-5480 set them. Dropping still goes one image at a
+time. It begins when the small copies alone fill the budget.
+
+**Decision:** Stop during the step changes nothing, instead of keeping the copies made so far. The next
+request takes the whole step, so a chat never holds half of one.
+
+**Decision:** `context_compacted` gets `images_shrunk`, additive, so the timeline row can say "12 images
+made smaller". A step that no refusal caused stays in the log only, as before.
+
 ## 2026-12-27 — TD-5557: the agent knows how long one reply may be (Class B)
 
 **Decision:** the number is the tier's own `max_output_tokens`, also after the session learned a larger

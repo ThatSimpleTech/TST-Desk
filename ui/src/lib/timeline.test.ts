@@ -762,6 +762,16 @@ describe("in-turn trim vs compaction (TD-5150)", () => {
     expect(windowOnly.title).toBe("Shortened to fit · sent again");
   });
 
+  it("a too-big refusal that only made images smaller says how many (TD-5556)", () => {
+    const shrunk = (images_shrunk: number, dropped_messages = 0) =>
+      eventToEntry(trim({ trigger: "size_refusal", dropped_messages, images_shrunk }))!;
+    expect(shrunk(12).title).toBe("12 images made smaller · sent again");
+    expect(shrunk(12).details).toMatchObject({ images_shrunk: 12, images_removed: 0 });
+    expect(shrunk(1).title).toBe("1 image made smaller · sent again");
+    // Images that left the prompt are what the agent can no longer see.
+    expect(shrunk(2, 4).title).toBe("4 older images removed · sent again");
+  });
+
   it("a dozen trims in a turn add no compaction rows", () => {
     const t = bound();
     t.push(trim({ trigger: "auto", dropped_messages: 8, kept_messages: 4, seq: 1 }));

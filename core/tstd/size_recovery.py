@@ -13,9 +13,10 @@ times at most, and the session keeps what each refusal taught it:
 
 1. A refused request that carried images teaches an image budget per
    model: ``LEARNED_SHARE`` of the bytes its images took (TD-5480). The
-   images are fitted to it (:func:`tstd.image_fit.fit_images`): made
-   smaller oldest first, and only if that is not enough the oldest
-   dropped, never the newest two, so the model can still compare a
+   images are fitted to it (:func:`tstd.image_fit.fit_images`): the older
+   ones made smaller in one step (TD-5556), then the newest two and those
+   the model has not answered yet, and only if that is not enough the
+   oldest dropped, never the newest two, so the model can still compare a
    before and an after.
 2. A refusal with no images, one where fitting changed nothing, and the
    second refusal in any case budget for ``LEARNED_SHARE`` of the refused
@@ -23,20 +24,20 @@ times at most, and the session keeps what each refusal taught it:
    in-turn trim fit the prompt under it. A request refused for the larger
    reply limit it asked for (TD-5233) teaches ``LEARNED_SHARE`` of both
    together, so a short chat does not end up with a window as small as
-   itself. The second refusal also tightens the image budget to a share of
-   what was sent that time.
+   itself. A later refusal also takes the image budget down to that share of
+   itself, or of the images sent if they took more.
 
 Both are applied before each call, through :meth:`SizeLimits.tier` and
 :meth:`SizeLimits.image_budget`, so every later request shrinks before it
-is sent instead of after the next refusal: a new full-size screenshot is
-made smaller, not dropped. The messages are changed in place: the shrunk
-conversation is the one the session saves.
+is sent instead of after the next refusal: a new full-size screenshot
+makes older ones smaller, it does not go over again. The messages are
+changed in place: the shrunk conversation is the one the session saves.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Final
 
@@ -102,11 +103,16 @@ class SizeLimits:
     def learn_image_budget(self, tier: TierConfig, refused_bytes: int) -> int:
         """Budget images at ``LEARNED_SHARE`` of a refused request's. Returns the budget.
 
-        It only ever goes down.
+        A later refusal takes that share of the budget itself when the request
+        carried less: after a step that made the older images smaller at once
+        (TD-5556) it carries far less, and a share of that would leave no room
+        for one new screenshot. It only ever goes down.
         """
         key = model_key(tier)
-        budget = int(refused_bytes * LEARNED_SHARE)
-        learned = min(self.image_budgets.get(key, budget), budget)
+        known = self.image_budgets.get(key)
+        learned = int(max(refused_bytes, known or 0) * LEARNED_SHARE)
+        if known is not None:
+            learned = min(known, learned)
         self.image_budgets[key] = learned
         return learned
 
@@ -149,6 +155,7 @@ async def shrink_after_refusal(
     limits: SizeLimits,
     attempt: int,
     reply_room: int = 0,
+    stopping: Callable[[], bool] = lambda: False,
 ) -> SizeStep:
     """Shrink *messages* in place after the host refused them as too big.
 
@@ -157,7 +164,8 @@ async def shrink_after_refusal(
     from the bytes they took and is fitted to it. A first attempt that
     could not change the images, and every second attempt, also learn a
     window from the refused size and the *reply_room* asked for next to it;
-    the next ``_fit_prompt`` then compacts and trims to it.
+    the next ``_fit_prompt`` then compacts and trims to it. A first attempt
+    that *stopping* ended says nothing about the window.
     """
     tokens_before, _ = estimate_tokens(messages, counter, tools)
     sent = image_bytes(messages)
@@ -165,9 +173,9 @@ async def shrink_after_refusal(
     shrunk = removed = 0
     if sent:
         budget = limits.learn_image_budget(tier, sent)
-        fit = await fit_images(messages, budget)
+        fit = await fit_images(messages, budget, stopping)
         shrunk, removed = fit.shrunk, fit.dropped
     learned = None
-    if attempt >= 2 or not (shrunk or removed):
+    if attempt >= 2 or not (shrunk or removed or stopping()):
         learned = limits.learn_window(tier, tokens_before, reply_room)
     return SizeStep(attempt, shrunk, removed, budget, learned, tokens_before)

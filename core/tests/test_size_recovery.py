@@ -253,6 +253,17 @@ def test_learned_image_budget_is_a_share_of_the_refused_images_and_only_goes_dow
     assert limits.image_budget(_tier(slug="another-model")) is None
 
 
+def test_a_further_refusal_takes_its_share_of_the_image_budget_not_of_the_small_copies() -> None:
+    tier = _tier()
+    limits = SizeLimits()
+    first = limits.learn_image_budget(tier, 32_000_000)
+    # The step after it left 2 MB of images, and the text is still too long. A
+    # share of those 2 MB would have no room for a single new screenshot.
+    second = limits.learn_image_budget(tier, 2_000_000)
+    assert second == int(first * LEARNED_SHARE)
+    assert limits.learn_image_budget(tier, 2_000_000) == int(second * LEARNED_SHARE)
+
+
 # ── Shrink steps ────────────────────────────────────────────────────────
 
 
@@ -265,7 +276,7 @@ async def test_a_refusal_with_many_screenshots_keeps_them_all_and_shrinks_the_ol
     step = await shrink_after_refusal(messages, _tier(), _COUNTER, None, limits, attempt=1)
     after = _urls(messages)
     assert step.images_removed == 0
-    assert step.images_shrunk > 0
+    assert step.images_shrunk == 14 - KEEP_NEWEST
     assert step.learned_window is None
     assert limits.windows == {}
     assert len(after) == 14
@@ -349,7 +360,8 @@ async def test_a_413_with_screenshots_recovers_and_the_next_message_fits(tmp_pat
     assert mock.sent_bytes[2] <= budget
     rows = _size_rows(session)
     assert len(rows) == 1
-    assert rows[0].dropped_messages == 0
+    # The row says what happened to the images: two made smaller, none removed.
+    assert (rows[0].images_shrunk, rows[0].dropped_messages) == (2, 0)
     assert count_images(session.conversation) == 4
     assert image_bytes(session.conversation) <= budget
 

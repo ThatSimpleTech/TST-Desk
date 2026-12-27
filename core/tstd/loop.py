@@ -1938,8 +1938,18 @@ async def _shrink_after_refusal(
     that fits.
     """
     step = await shrink_after_refusal(
-        messages, tier_cfg, counter, tool_definitions, session.size_limits, attempt, reply_room
+        messages,
+        tier_cfg,
+        counter,
+        tool_definitions,
+        session.size_limits,
+        attempt,
+        reply_room,
+        stopping=lambda: session.cancel_requested or session.stop_turn_requested,
     )
+    stopped = session.cancel_requested or session.stop_turn_requested
+    if stopped and not (step.images_shrunk or step.images_removed):
+        return  # Nothing was made smaller, and nothing is sent again.
     tokens_after, _ = estimate_tokens(messages, counter, tool_definitions)
     await session.conversation_changed()
     await session.event_log.add(
@@ -1950,6 +1960,7 @@ async def _shrink_after_refusal(
             tokens_before=step.tokens_before,
             tokens_after=tokens_after,
             trigger="size_refusal",
+            images_shrunk=step.images_shrunk,
             seq=1,  # overwritten by the event log
         )
     )
@@ -2128,12 +2139,18 @@ async def _fit_prompt(
                 }
             },
         )
-    # TD-5480: the images also fit the size the host's refusal taught:
-    # made smaller first, so a new screenshot does not push the request
-    # over again and the newest two always stay.
+    # TD-5480: the images also fit the size the host's refusal taught, so a
+    # new screenshot does not push the request over again. The older ones are
+    # made smaller in one step (TD-5556): the requests until the next step
+    # leave what was sent as it was. Images the model has not answered yet are
+    # not among the older ones, and the newest two always stay.
     image_budget = session.size_limits.image_budget(tier_cfg)
     if image_budget is not None:
-        shrunk = await fit_images(messages, image_budget)
+        shrunk = await fit_images(
+            messages,
+            image_budget,
+            lambda: session.cancel_requested or session.stop_turn_requested,
+        )
         if shrunk.changed:
             log.info(
                 "prompt images fitted to the learned size",
@@ -3537,6 +3554,13 @@ async def agent_loop(
                         clear_policy=config.clear_tool_results,
                         fold_at_tokens=config.compaction.fold_at_tokens,
                     )
+                    # That can take seconds, and a Stop ends it before the images are
+                    # within the budget (TD-5556): then nothing more is sent.
+                    if session.cancel_requested:
+                        break
+                    if session.stop_turn_requested:
+                        await _finish_stopped_turn(session, tier, turn_start, tracker)
+                        break
 
             # 2d. Call provider (streaming). Only this call teaches the
             #     token ratio (TD-5007). A

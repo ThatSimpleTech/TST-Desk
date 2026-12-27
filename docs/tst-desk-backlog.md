@@ -17837,6 +17837,23 @@ wrong with each part and never asks whether the whole could look better, surroun
 
 **Size:** 1 · **Depends on:** TD-5482, TD-5485 · **Status:** In review
 
+### TD-5556 — Older images are made smaller in one step
+
+After a "too big" refusal, the oldest images were made smaller one after the other, only until the request
+fitted. So nearly every new screenshot changed an old message, and the host read the chat again from there on.
+
+- [x] A request over the image budget gets smaller copies of every older image in one step: all but the newest two and those the model has not answered yet; these follow only when that is not enough, and only then are images dropped, oldest first
+- [x] Several new images at once, read in one step or attached to one message, reach the model at full size when the older ones make enough room (`test_new_images_reach_the_model_at_full_size_however_many_come_at_once`)
+- [x] Between two such steps the messages already sent stay the same, byte for byte (`test_image_steps.py`: an earlier message changed in 13 of 16 requests before, in 4 now)
+- [x] A later refusal takes a quarter off the image budget, not off the few bytes the small copies take, so new screenshots still go out at full size and none is dropped (`test_later_refusals_leave_room_for_new_screenshots`)
+- [x] The first budget, the note beside a smaller image and dropping are as before
+- [x] The step runs off the event loop, and Stop ends it with the images as they were
+- [x] The timeline row names the images made smaller when none was removed
+- [x] Stop during that step sends nothing more, also when a message sent mid-turn set it off
+- [x] An upright phone photo is still upright when it was made smaller, and the note names its size as it is seen
+
+**Size:** 2 · **Depends on:** TD-5480 · **Status:** In review
+
 ### TD-5557 — The agent knows how long one reply may be
 
 An agent that was asked to "return the complete file" could not know how long a reply may be. In one

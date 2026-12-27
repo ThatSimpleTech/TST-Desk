@@ -2376,7 +2376,8 @@
     "tokens_after": 4000,
     "trigger": "auto",
     "guidance": null,
-    "fallback": null
+    "fallback": null,
+    "images_shrunk": 0
   },
   "context_compacted_manual": {
     "type": "context_compacted",
@@ -2388,7 +2389,8 @@
     "tokens_after": 9000,
     "trigger": "manual",
     "guidance": "keep the parser work",
-    "fallback": null
+    "fallback": null,
+    "images_shrunk": 0
   },
   "context_compacted_fallback": {
     "type": "context_compacted",
@@ -2400,7 +2402,8 @@
     "tokens_after": 17595,
     "trigger": "auto",
     "guidance": null,
-    "fallback": "no summary after 120 seconds"
+    "fallback": "no summary after 120 seconds",
+    "images_shrunk": 0
   },
   "context_compacted_inflight_trim": {
     "type": "context_compacted",
@@ -2412,7 +2415,8 @@
     "tokens_after": 29300,
     "trigger": "inflight_trim",
     "guidance": null,
-    "fallback": null
+    "fallback": null,
+    "images_shrunk": 0
   },
   "context_compacted_clear_stale": {
     "type": "context_compacted",
@@ -2424,7 +2428,8 @@
     "tokens_after": 13153,
     "trigger": "clear_stale",
     "guidance": null,
-    "fallback": null
+    "fallback": null,
+    "images_shrunk": 0
   },
   "context_compacted_size_refusal": {
     "type": "context_compacted",
@@ -2436,7 +2441,8 @@
     "tokens_after": 119012,
     "trigger": "size_refusal",
     "guidance": null,
-    "fallback": null
+    "fallback": null,
+    "images_shrunk": 0
   },
   "context_compacted_fold": {
     "type": "context_compacted",
@@ -2448,7 +2454,8 @@
     "tokens_after": 61884,
     "trigger": "fold",
     "guidance": null,
-    "fallback": null
+    "fallback": null,
+    "images_shrunk": 0
   },
   "context_usage": {
     "type": "context_usage",

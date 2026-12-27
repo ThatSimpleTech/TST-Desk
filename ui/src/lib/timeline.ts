@@ -213,9 +213,15 @@ const TRIM_PREVIEWS: Record<"inflight_trim" | "clear_stale", string> = {
  *  so it is the same row; only the preview says which it was. */
 /** The host refused the request as too big and the loop shrank it before
  *  sending it again (TD-5456). The same quiet row as a trim: the title says
- *  what went (images, or only the window it budgets for), the preview why. */
+ *  what went (images, their size, or only the window it budgets for), the
+ *  preview why. */
 function sizeRefusalEntry(event: ContextCompacted): TimelineEntry {
   const images = event.dropped_messages;
+  const shrunk = event.images_shrunk ?? 0;
+  const smaller =
+    shrunk > 0
+      ? `${shrunk} ${shrunk === 1 ? "image" : "images"} made smaller · sent again`
+      : "Shortened to fit · sent again";
   return {
     id: `trim:${event.seq}`,
     kind: "trim",
@@ -223,10 +229,11 @@ function sizeRefusalEntry(event: ContextCompacted): TimelineEntry {
     title:
       images > 0
         ? `${images} older ${images === 1 ? "image" : "images"} removed · sent again`
-        : "Shortened to fit · sent again",
+        : smaller,
     preview: "The model refused the request as too big",
     details: {
       images_removed: images,
+      images_shrunk: shrunk,
       tokens_before: event.tokens_before,
       tokens_after: event.tokens_after,
       kept_messages: event.kept_messages,

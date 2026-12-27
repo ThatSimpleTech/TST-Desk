@@ -3917,7 +3917,8 @@ export interface ContextCompacted extends DaemonEvent {
    *  left, and `dropped_messages` counts the results cleared (TD-5115).
    *  `size_refusal`: the model's host refused the request as too big, so
    *  the loop shrank it and sent it again; `dropped_messages` counts the
-   *  images removed, 0 when only the window was lowered (TD-5456).
+   *  images removed and `images_shrunk` those made smaller, both 0 when
+   *  only the window was lowered (TD-5456, TD-5556).
    *  `fold`: a long turn passed its fold point, so its older steps became
    *  one note with the task list; `dropped_messages` counts the messages
    *  folded away (TD-5460). */
@@ -3934,6 +3935,9 @@ export interface ContextCompacted extends DaemonEvent {
    *  the last good summary stayed whole, with the newest messages under it,
    *  shortened. Null, or left out by an older daemon, when it was written. */
   fallback?: string | null;
+  /** Images made smaller and still sent, with `size_refusal` (TD-5556).
+   *  An older daemon leaves it out. */
+  images_shrunk?: number;
 }
 
 /**
