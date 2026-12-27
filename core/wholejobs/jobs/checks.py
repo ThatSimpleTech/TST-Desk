@@ -52,6 +52,23 @@ async def unreadable_line_is_no_check(j: Job) -> None:
     equal(end["outcome"], "unchecked", "how the turn ended")
 
 
+@job("A check the model wrote with a slip in it counts no more once the mended one passes.")
+async def mended_check_counts(j: Job) -> None:
+    wrong, right = (
+        f"python3 -c \"assert open('a.txt').read().strip() == '{text}'\"" for text in ("A", "a")
+    )
+    end = await ends(
+        j,
+        call("shell", command=wrong),
+        call("shell", command=right, asked="AssertionError"),
+        todo((STEP, "done", "it says a"), asked="exit code: 0"),
+        say("Yes, the script passed.\n\na.txt is there.", asked="You marked"),
+        call("shell", command=right, asked="Review round 1"),
+        say("Goal: met", asked="exit code: 0"),
+    )
+    equal((end["outcome"], end["needs"]), ("checked", []), "how the turn ended")
+
+
 @job("When the model never says whether the goal is met, the end says so and not that it is done.")
 async def unanswered_comparison_is_named(j: Job) -> None:
     check = "test -s a.txt"
