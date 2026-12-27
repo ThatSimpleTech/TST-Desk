@@ -734,6 +734,12 @@
 	opacity: 1;
 }
 
+/* Where the installation decides, nothing can be pressed, and one still sees
+   which one it is. */
+:root[data-look="modern"] [data-page="engine"] > [data-part~="choices"] > [data-part~="settings-choice"][data-state~="active"]:disabled {
+	box-shadow: 0 0 0 2px var(--modern-edge-strong);
+}
+
 :root[data-look="modern"] [data-page="engine"] [data-part~="settings-choice"]:disabled > [data-part~="settings-choice-label"] {
 	color: var(--color-ink-muted);
 }
