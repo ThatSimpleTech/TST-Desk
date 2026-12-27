@@ -70,6 +70,11 @@
 	--modern-raised:        #ffffff;   /* the chosen one of a few, on the soft ground */
 	--modern-ink-hover:     #3a3a3a;
 	--modern-ring:          rgb(0 0 0 / 0.45);   /* holds the yellow dot together on white */
+	/* The ground of a bar that asks. Chromium leaves the round corners of a part
+	   that scrolls unpainted (black in a window) when its ground is wholly
+	   opaque and a text field with round corners lies in it. This hair of
+	   clearness ends that, and paints the same colour. */
+	--modern-bar-ground:    color-mix(in srgb, var(--color-ground) 99.7%, transparent);
 	--modern-signal:        #ffe501;   /* the one signal; the same in both themes */
 	--modern-on-signal:     #171717;
 
@@ -1561,7 +1566,7 @@
 		margin: 8px 8px 0 0;
 		border: 1px solid var(--modern-sheet-edge);
 		border-radius: 12px;
-		background: var(--color-ground);
+		background: var(--modern-bar-ground);
 	}
 
 	:root[data-look="modern"] main > [data-part~="approval-bar"] { max-height: 46vh; }
