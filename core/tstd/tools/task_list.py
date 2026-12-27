@@ -98,8 +98,8 @@ PUNCH_LIST_DESCRIPTIONS: dict[str, str] = {
     + _PUNCH_PLAN_FIRST
     + _PUNCH_CHECKS
     + _STEP_ANSWER
-    + "You cannot end the turn with items open; when all are done, review rounds check every "
-    "item against the request until one finds nothing.",
+    + "You cannot end the turn with items open; when all are done, review rounds judge the "
+    "whole of visual work, then check every item against the request, until one finds nothing.",
     "end_check": _GOAL_FIRST
     + _PUNCH_PLAN_FIRST
     + _PUNCH_CHECKS

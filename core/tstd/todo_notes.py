@@ -3,7 +3,8 @@
 Kept apart from the loop itself (``todo_loop.py``) so the wording reads
 in one place. ``loop.review`` picks a set: ``basic`` is the wording from
 before TD-5482; ``punch_list`` puts every concrete thing the
-request names on the list and checks each one by the kind of work.
+request names on the list and checks each one by the kind of work. Visual
+work is judged as a whole before its parts (TD-5555).
 """
 
 from __future__ import annotations
@@ -36,10 +37,11 @@ _GUIDE_TAIL = (
 #: How to check each kind of work, sent once rather than on every request.
 CHECK_GUIDE = _GUIDE_HEAD + "and look at each item. " + _GUIDE_TAIL
 
-#: ``loop.review: punch_list`` (TD-5482): a close-up of each named part,
-#: and a measured scene for 3D.
+#: ``loop.review: punch_list`` (TD-5482): the whole view first (TD-5555), then
+#: a close-up of each named part, and a measured scene for 3D.
 PUNCH_CHECK_GUIDE = (
-    _GUIDE_HEAD + "and close-ups of each named part from more than one angle; for 3D, also "
+    _GUIDE_HEAD + "first of the whole view a person opens on, judged as a picture, then "
+    "close-ups of each named part from more than one angle; for 3D, also "
     "script the scene to measure the gaps and contacts between objects. " + _GUIDE_TAIL
 )
 
@@ -75,12 +77,23 @@ REVIEW = (
     "and anything not done."
 )
 
-#: The punch list (TD-5482), shared by its review round and its end check.
+#: The punch list (TD-5482), shared by its review round and its end check. It
+#: starts with the whole (TD-5555): a list of parts alone finds what is wrong
+#: with each, and never that the picture they make could be better.
 _PUNCH_STEPS = (
-    "1. Re-read the user's request. Every concrete thing it names (a part, a detail, a "
+    "1. If the result is visual (a picture, an app or web screen, a 3D scene, slides or a "
+    "laid-out page), judge the whole of it before any part. Take a fresh screenshot of the view "
+    "a person opens on and compare it with your last one of that view, if there is one. Ask what "
+    "is weakest about it as a picture: composition, light and colour, depth, and everything "
+    "around the main subject. The surroundings count even where the request does not spell them "
+    "out. Add a todo item for each change that would make it clearly better and work those "
+    "first; after each one, take the same view again and keep the better version. Then do steps "
+    "2 to 4 in this same round. If the request was only a small change to something that exists, "
+    "make no such changes: only see whether it fits the rest.\n"
+    "2. Re-read the user's request. Every concrete thing it names (a part, a detail, a "
     "placement, what rests on what) needs its own item with a check; add any that are missing, "
     "and reopen any you dropped that it still needs."
-    "\n2. Check each item on the work as it is now, with fresh results. Use the checks that fit "
+    "\n3. Check each item on the work as it is now, with fresh results. Use the checks that fit "
     "the work:\n"
     "- Visual, UI or 3D: fresh screenshots, then close-ups of each named part from several "
     "angles, compared with your earlier screenshots. For 3D, also script the scene to report "
@@ -90,13 +103,15 @@ _PUNCH_STEPS = (
     "- Code: run the tests that cover each item.\n"
     "- App: launch it, use each flow and read its output.\n"
     "- Anything else: run the item's own check.\n"
-    "3. Add a todo item for each problem you find, then work them.\n"
+    "4. Add a todo item for each problem you find, then work them.\n"
 )
 
 PUNCH_REVIEW = (
     f"{NOTE_PREFIX} Review round {{round}}: no todo item of this job is left to work. Before you "
-    "finish, go through the request as a punch list:\n" + _PUNCH_STEPS + "If this round finds "
-    "nothing to fix, end the turn."
+    "finish, look at the whole, then go through the request as a punch list:\n"
+    + _PUNCH_STEPS
+    + "If this round finds nothing to fix and nothing that would make the whole clearly better, "
+    "end the turn."
 )
 
 #: Ends a review's note when files changed after the last check that passed.
@@ -221,8 +236,10 @@ END_CHECK = (
 )
 
 PUNCH_END_CHECK = (
-    f"{NOTE_PREFIX} Before you finish, check the work once against the user's request as a "
-    "punch list:\n" + _PUNCH_STEPS + "Then give your final reply: how each item was checked, "
+    f"{NOTE_PREFIX} Before you finish, check the work once: look at the whole, then go through "
+    "the user's request as a punch list:\n"
+    + _PUNCH_STEPS
+    + "Then give your final reply: how each item was checked, "
     "and anything not done."
 )
 

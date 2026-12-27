@@ -878,7 +878,7 @@ async def test_punch_list_review_checks_each_item_by_kind(tmp_path: Path) -> Non
     review = _notes(session)[0]
     assert review == PUNCH_REVIEW.format(round=1) + review_part("")
     assert review.startswith(f"{NOTE_PREFIX} Review round 1:")
-    # Missing details are added first, then each item is checked by its kind.
+    # Missing details are added, then each item is checked by its kind.
     assert "Re-read the user's request" in review
     assert "add any that are missing" in review
     assert "close-ups of each named part from several angles" in review
@@ -887,7 +887,37 @@ async def test_punch_list_review_checks_each_item_by_kind(tmp_path: Path) -> Non
     assert "run the tests that cover each item" in review
     assert "launch it, use each flow and read its output" in review
     # The person has the reply before this note: nothing asks for it again.
-    assert "If this round finds nothing to fix, end the turn." in review
+    assert "nothing that would make the whole clearly better, end the turn." in review
+    assert "final reply" not in PUNCH_REVIEW
+
+
+@pytest.mark.parametrize("note", [PUNCH_REVIEW, PUNCH_END_CHECK])
+def test_what_people_look_at_is_judged_as_a_whole_first(note: str) -> None:
+    """TD-5555: checking part after part never asked whether the whole could look better."""
+    whole, request, parts = (
+        note.index(words)
+        for words in ("judge the whole of it", "Re-read the user's request", "close-ups of each")
+    )
+    assert whole < request < parts
+    assert "the view a person opens on" in note
+    assert "composition, light and colour, depth, and everything around the main subject" in note
+    assert "Add a todo item for each change that would make it clearly better" in note
+    assert "keep the better version" in note
+    assert "The surroundings count even where the request does not spell them out" in note
+    # A round that changed files leads to another, so the parts must not wait for the next one.
+    assert "Then do steps 2 to 4 in this same round" in note
+    # Not for work with nothing to see, and no redesign after a small change.
+    assert "1. If the result is visual (" in note
+    assert "a small change to something that exists, make no such changes" in note
+
+
+def test_a_review_ends_only_when_the_whole_needs_nothing_either() -> None:
+    assert "nothing to fix and nothing that would make the whole clearly better" in PUNCH_REVIEW
+
+
+def test_the_list_plans_a_look_at_the_whole_before_close_ups() -> None:
+    ask = PUNCH_LIST_ASK
+    assert ask.index("the whole view a person opens on") < ask.index("close-ups of each named part")
 
 
 async def test_punch_list_a_read_is_not_a_check(tmp_path: Path) -> None:

@@ -2070,8 +2070,9 @@ class LoopConfig(BaseModel):
     ``review`` (TD-5482) picks how the list is written and checked in the
     modes that ask for one (``enforce``, ``end_check``). ``punch_list``:
     every concrete thing the request names is its own item with a check,
-    and the review checks each one by the kind of work; a round counts as
-    checked only when it ran something or looked at the work. ``basic``:
+    and the review judges the whole of visual work (TD-5555), then checks
+    each item by the kind of work; a round counts as checked only when it
+    ran something or looked at the work. ``basic``:
     the wording and counting from before, so the two can be compared.
     ``goal_check`` (TD-5481, ``enforce`` only): ``per_item`` asks once per
     todo item, when the model marks it done, and takes "yes" only when a

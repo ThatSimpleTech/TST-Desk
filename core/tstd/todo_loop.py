@@ -75,8 +75,9 @@ description is worded for the mode, so none promises what it does not do.
 ``loop.review`` (TD-5482) picks how the list is written and checked where
 a mode asks for one. ``punch_list`` (the default): every concrete thing
 the request names, down to a detail or a placement, is its own item with
-a check, and the review re-reads the request, then checks each item by
-the kind of work (close-ups and a measured scene for visual and 3D work,
+a check, and the review judges the whole of visual work (TD-5555),
+re-reads the request, then checks each item by the kind of work
+(close-ups and a measured scene for visual and 3D work,
 tests for code, a real run for an app). Only a call that runs the work or
 looks at it (:func:`is_check`) counts as a review round's check. A command
 that exits non-zero does not (TD-5502), nor does one whose exit code says

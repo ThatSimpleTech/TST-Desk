@@ -23992,6 +23992,22 @@ Each entry names the choice and the other option.
 - End, Page Down and the arrow down take hold again when they come to the end. A click on a turn in the
   Activity pane does not, since the person asked for that turn.
 
+## 2026-12-27 — TD-5555: a review judges the whole before the parts (Class B)
+
+**Decision:** a `punch_list` review of visual work starts with the view a person opens on: what is
+weakest about it as a picture, and what would make it clearly better. The list of parts comes after
+that, unchanged. With the parts alone, an agent that had built a scene went through its named details
+in five rounds, and only about one in six of its pictures showed the opening view (one run).
+
+**Decision:** it is one step of the same round, and `review_rounds` counts it like the rest. A round
+of its own for the look was the other choice. It would have cost a round on work with nothing to see.
+Because a round that changed files leads to another, the step says to go on to the parts in the same
+round, or the count could run out before they are looked at.
+
+**Decision:** the surroundings count even where the request does not name them. After a small change
+to something that exists, the agent only sees whether it fits the rest, so a new colour for a button
+does not become a new page. A report or a plain text file is not visual work and is re-read as before.
+
 ## 2026-12-27 — TD-5558 to TD-5564: a job goes on until it is done (Class B)
 
 What these stories changed in a rule of TD-5521 or TD-5524 stands there: what counts from before a message, whose

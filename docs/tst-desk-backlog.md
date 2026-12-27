@@ -17824,6 +17824,19 @@ unsent. `ChatPane.svelte` sets `chat.draft` there instead of going through `setB
 
 **Size:** 1 · **Depends on:** TD-5527 · **Status:** Ready
 
+### TD-5555 — A review looks at the whole picture first
+
+A review went through the request part by part. For something people look at, that finds what is
+wrong with each part and never asks whether the whole could look better, surroundings included.
+
+- [x] A `punch_list` review of visual work starts with the view a person opens on, then the parts
+- [x] The changes it finds go on the todo list and are worked like any other item
+- [x] A small change to something that exists gets no redesign
+- [x] Code, research and plain documents are reviewed as before
+- [x] `basic` keeps its wording
+
+**Size:** 1 · **Depends on:** TD-5482, TD-5485 · **Status:** In review
+
 ## A job goes on until it is done (2026-12-27)
 
 From long test jobs that stopped before they were finished. Some asked for an approval they already had, some
