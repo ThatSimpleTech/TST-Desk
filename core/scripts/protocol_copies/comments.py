@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass, field
 
 CLASS_TAGS = {"guide", "always", "omits", "name", "window", "shapes"}
-FIELD_TAGS = {"name", "values"}
+FIELD_TAGS = {"name", "values", "notnull"}
 _TAG = re.compile(r"^@([a-z]+)\b ?(.*)$")
 _ROLE = re.compile(r":[a-z:]+:`~?([^`]+)`")
 _BULLET = re.compile(r"^\s*(?:[-*]|\d+\.) ")
@@ -73,4 +73,4 @@ def paragraphs(text: str) -> list[str]:
             fresh = False
         else:
             out[-1] += " " + line.strip()
-    return out
+    return [re.sub(r"\s+", " ", paragraph) for paragraph in out]

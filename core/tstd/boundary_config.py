@@ -32,6 +32,8 @@ DEFAULT_MAX_ITERATIONS = 200
 DEFAULT_MEMORY_MAX_LINES = 200
 
 
+#: @name CharterBoundary
+#: @always writable_paths, allowed_commands, network
 class BoundarySection(BaseModel):
     """The workspace wall (spec §12.4 ``boundary``).
 
@@ -50,6 +52,8 @@ class BoundarySection(BaseModel):
         default_factory=list,
         description="Command allowlist for the shell tool (TD-605)",
     )
+    #: @name CharterNetwork
+    #: @values "deny"
     network: str | list[str] = Field(
         default="deny",
         description="'deny' or an explicit allowlist of hosts",
@@ -94,6 +98,8 @@ class BoundarySection(BaseModel):
         return tuple(self.allowed_commands) or None
 
 
+#: @name CharterCaps
+#: @always spend_usd, wall_clock_hours, max_iterations
 class CapsSection(BaseModel):
     """Declared caps (spec §12.4 ``caps``); enforced by TD-707.
 
@@ -108,9 +114,14 @@ class CapsSection(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    #: @notnull
     spend_usd: float | None = Field(default=None, ge=0)
+    #: @notnull
     wall_clock_hours: float | None = Field(default=None, ge=0)
+    #: @notnull
     max_iterations: int | None = Field(default=None, ge=1)
+    #: MiB one shell command may use (TD-5116). Unset or null: the workspace's
+    #: ``caps.shell_memory_mb``, else half of the machine's RAM.
     shell_memory_mb: int | None = Field(default=None, ge=MIN_SHELL_MEMORY_MB)
 
     def shell_memory_cap(self) -> int | None:

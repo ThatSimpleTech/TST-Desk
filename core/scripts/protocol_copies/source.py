@@ -37,9 +37,10 @@ class WireField:
     #: Has a default, and the window may still count on it.
     always: bool
     comment: str
-    #: The window's name for the field's type, and its narrower values.
+    #: The window's name for the field's type, and what it leaves out of it.
     type_name: str | None
     values: tuple[str, ...]
+    not_null: bool
 
     @property
     def optional(self) -> bool:
@@ -192,7 +193,7 @@ class _Reader:
         """The fields ``@always`` names; each has to be there, with a default."""
         said = comment.tags.get("always", "")
         defaulted = {name for name, info in cls.model_fields.items() if not info.is_required()}
-        named = defaulted if said == "*" else set(re.findall(r"\w+", said))
+        named = set(re.findall(r"\w+", said))
         if stale := named - defaulted:
             raise ValueError(f"{cls.__name__}: @always names {sorted(stale)}: no default there")
         return named
@@ -219,6 +220,7 @@ class _Reader:
             comment=plain(text),
             type_name=comment.tags.get("name"),
             values=tuple(re.findall(r'"([^"]*)"', values)),
+            not_null="notnull" in comment.tags,
         )
 
     def read(self, node: ast.expr, module: _Module, section: str) -> WireType:

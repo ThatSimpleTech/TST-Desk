@@ -66,6 +66,8 @@ class CharterError(ConfigError):
     """Raised when the charter is absent, unparseable, or invalid."""
 
 
+#: @name CharterFields
+#: @always source_of_truth, stop_conditions
 class Charter(BaseModel):
     """Spec §12.4 charter shape (TD-4001).
 
