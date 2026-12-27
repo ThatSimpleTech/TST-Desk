@@ -16408,7 +16408,7 @@ In one 9.5-hour turn the model made 1,826 calls and never called `task_list`, th
 - [x] An interactive turn with no list is asked for one once, after the first call that changes the work (a write, an edit, a delegate, or a shell command the read-only list does not cover) or the third tool call, whichever comes first. The ask names the user's items first, then the model's steps.
 - [x] The current list rides at the end of every request, after any trim, with the next open item and its check, and the review round when there is one. It is added to the request only and never stored.
 - [x] When the model ends a turn whose list it wrote or changed with items pending or in progress, it is sent back to the next open item. Ending twice in a row with no tool call in between pauses the turn; Resume sends it back again, Stop ends it.
-- [x] When every item is done or blocked, a review round asks the model to run each item's check on the work as it is now, compare it with the request item by item, and add an item for each problem. A round that changed the work (a file write or edit outside the scratch folder, a delegate or a workflow) is followed by another once the list is finished again; a round that changed nothing ends the turn, whatever it did to the list with the model's final reply (how each item was checked, and what is not done). A round that ran no tool call is asked once to run the checks. No count ends the loop.
+- [x] When every item is done or blocked, a review round asks the model to run each item's check on the work as it is now, compare it with the request item by item, and add an item for each problem. A round that changed the work (a file write or edit outside the scratch folder, a delegate or a workflow) is followed by another once the list is finished again; a round that changed nothing ends the turn, whatever it did to the list with the model's final reply (how each item was checked, and what is not done; since TD-5564 the report comes once, before the review, and the ending names what is not done). A round that ran no tool call is asked once to run the checks. No count ends the loop.
 - [x] A list from an earlier turn that this turn does not touch never sends a new question back. Plan mode, unattended runs and delegate children are left alone.
 - [x] Each step logs a `todo_loop` event, and the window shows it as one line on the reply. The Plan pane and task strip show each item's check and note, and blocked items apart.
 - [x] A note after a step joins the step's last tool result, so a steer or the next step follows the results directly and no template sees two user messages in a row.
@@ -17138,6 +17138,11 @@ whose check still failed after the last review round. Only the agent's own words
       was open or blocked, or runs the check. It then counts until it has passed, also after a restart
 - [x] In any other job it is named once more, apart ("From before: npm test has not passed"), and changes
       no outcome. So is a check that can no longer be run, and an inline script. Goals have no part in this
+- [x] A step from before the message is read by the same rule: it counts when the message says to go on, or
+      when the agent takes it up; otherwise it is named once and changes no outcome. One that the message seems
+      to name is put to the agent, which does it or leaves it, and is named again when it stays undone. Only the
+      agent ticks it
+- [x] A review of the finished list that gets no answer ends as `unchecked`, with the reason
 - [x] A check of the job itself is named and not counted when its test file or its script was removed or
       renamed since it ran. One that never was there still counts
 - [x] To read, list or search is check enough for one to-do step when it shows a file that was edited, or a
@@ -17146,9 +17151,11 @@ whose check still failed after the last review round. Only the agent's own words
       and the like, where nobody knows the files, any look is: `git log`
 - [x] A step that falls short is put back once for each change. Marked done again with nothing changed since,
       it stays done, and the job does not end as "Done and checked" until that is settled. One left so after
-      a "no" is asked about again, with the next items marked done, once something has changed
+      a "no" is settled by the comparison with the goal, which names it. It is not asked about with the items
+      marked done after it: its "no" took them back too, and a "yes" to them settled it
 - [x] After a "no" no edit waits for a check; after a "not sure" one waits until a check ran or the model looked
-- [x] The check that the app named, run word for word, ends that wait whatever it shows, and checks no step
+- [x] The check that the app named, run word for word, ends that wait whatever it shows, and checks no step.
+      So does any look once an edit came back for want of a check: most checks are written in words
 - [x] A line that ended with another code than 0 is no pass because a question in it came true, as in
       `if [ $rc -ne 0 ]; then exit 1; fi`; `if` and `!` are read wherever they stand on the line. What the
       question said is over when the same line ends with 0
@@ -17926,3 +17933,32 @@ ended as "Needs you", although a stronger model stood in the same setup.
 - [x] The call has its own line in the cost meter and doesn't use up `consult.max_per_turn`. Stop ends it
 
 **Size:** 3 · **Depends on:** TD-5119, TD-5482, TD-5521 · **Status:** In review
+
+### TD-5563 — Open steps stay on the list, and the work is compared with the request before the end
+
+An agent could end a job by sending a shorter list: the steps it left out were gone. Or it wrote "Not done
+yet: the footer" under its report, or "I'll build it now", and the turn ended there.
+
+- [x] A new list doesn't take an open or blocked step off. A step leaves as done, or as dropped with a reason,
+      and the ending names each dropped one. A list holds 50 steps, as before: when it is full, finished and
+      dropped steps make room first, and the agent is told which open ones didn't fit
+- [x] Before a job ends, the agent compares it with the request, the goal and the approved plan and says "Goal:
+      met", "Goal: not met" with what is missing, or "Goal: needs the user" with what it needs
+- [x] What is missing goes on the list and is worked on, for as many rounds as `loop.review_rounds` allows. What
+      only the person can give ends the job as "Needs you"
+- [x] Only that line decides. No sentence of a report is read as "met" or turned into a step. An agent that
+      leaves it out is asked for it twice in a round, then the job ends as "Done, not checked" at best
+- [x] Work without a list is compared too, once: a turn that changed something or made three calls
+- [x] An agent that only says what it is going to do is asked once to do it, in English and in Spanish
+- [x] Steps from before a message don't turn a small job into the old one. They stay on the list and are named
+      once, and "continue" or a message about one of them takes them up
+- [x] In a chat that had a goal, a small follow-up needs no new goal or list for its first five replies with
+      changes
+- [x] A finished job never pauses. A turn pauses only when the agent stops twice with steps of its own open and
+      no work in between
+- [x] A question of the app's that gets no answer costs the job nothing it has done. A review without an answer
+      ends as "Done, not checked" and says why
+- [x] An answer that is only a line for the app isn't shown in the chat
+- [x] Try again after a failure goes on with the same list, goal and checks
+
+**Size:** 8 · **Depends on:** TD-5459, TD-5466, TD-5521, TD-5524 · **Status:** In review

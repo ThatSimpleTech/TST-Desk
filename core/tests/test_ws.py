@@ -460,7 +460,11 @@ class TestWebSocketServer:
             d = Daemon(data_dir=Path(tmp))
 
             async def stop() -> None:
-                await asyncio.sleep(0.3)
+                # Not after a fixed time: a busy computer needs longer for the start.
+                for _ in range(3000):
+                    if d.health()["ws_port"]:
+                        break
+                    await asyncio.sleep(0.01)
                 d._shutdown_event.set()
 
             await asyncio.gather(d.run(), stop())

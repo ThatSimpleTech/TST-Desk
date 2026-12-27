@@ -216,6 +216,8 @@ class _TouchEachTurn(MockProvider):
     ) -> AsyncIterator[StreamChunk | ProviderError]:
         if request.messages[-1].role == "tool":
             self._default = Script(kind="stream", content="done")
+        elif str(request.messages[-1].content).startswith("[TST Desk]"):
+            self._default = Script(kind="stream", content="Goal: met")
         else:
             self._default = Script(
                 kind="tool_call", tool_name="shell", tool_arguments='{"command": "touch a"}'

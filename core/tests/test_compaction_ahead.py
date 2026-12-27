@@ -1399,7 +1399,9 @@ async def test_the_loop_has_a_summary_ready_after_every_long_turn(tmp_path: Path
         (workspace / f"notes{i}.txt").write_text(pad(f"notes {i}", 300), encoding="utf-8")
         args = json.dumps({"path": f"notes{i}.txt"})
         steps.append(Script(kind="tool_call", tool_name="fs_read", tool_arguments=args))
-    turn = [*steps, Script(kind="stream", content="read them all")]
+    # Eleven reads without a list: the app asks whether the goal is met.
+    met = Script(kind="stream", content="Goal: met")
+    turn = [*steps, Script(kind="stream", content="read them all"), met]
     mock = OneModel(turn * 5)
     dispatcher = make_dispatcher(workspace)
     session, runner = await _start(
@@ -1420,7 +1422,7 @@ async def test_the_loop_has_a_summary_ready_after_every_long_turn(tmp_path: Path
     assert mock.beside == []
     # Every summary came after a turn's last answer, never in front of one that waited.
     text = "".join({"sent": ">", "answer": "a", "summary": "S"}[kind] for kind in mock.order)
-    assert re.fullmatch(r"(>a{12}S{1,2}){5}", text), text
+    assert re.fullmatch(r"(>a{13}S{1,2}){5}", text), text
     await runner.cancel()
 
 
@@ -1430,7 +1432,9 @@ async def test_the_loop_writes_no_summary_between_the_steps_of_a_turn(tmp_path: 
     (workspace / "notes.txt").write_text(pad("notes", 400), encoding="utf-8")
     read = Script(kind="tool_call", tool_name="fs_read", tool_arguments='{"path": "notes.txt"}')
     reply = Script(kind="stream", content=pad("reply", 200))
-    mock = OneModel([reply, read, read, read, reply])
+    # Three reads without a list: the app asks whether the goal is met.
+    met = Script(kind="stream", content="Goal: met")
+    mock = OneModel([reply, read, read, read, reply, met])
     dispatcher = make_dispatcher(workspace)
     session, runner = await _start(
         tmp_path,
@@ -1443,7 +1447,7 @@ async def test_the_loop_writes_no_summary_between_the_steps_of_a_turn(tmp_path: 
         await session.add_user_message(f"turn{i}")
         await wait_for_turn(session, i)
     await _until(lambda: "summary" in mock.order and not mock.running, "a summary")
-    assert mock.order == ["answer"] * 5 + ["summary"]
+    assert mock.order == ["answer"] * 6 + ["summary"]
     assert mock.beside == []
     await runner.cancel()
 

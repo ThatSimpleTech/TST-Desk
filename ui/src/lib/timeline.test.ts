@@ -1,8 +1,15 @@
 // Activity-timeline store tests (TD-1005).
 
 import { describe, it, expect } from "vitest";
-import { Timeline, eventToEntry, formatProgress, summarizeArguments, type TimelineEntry } from "./timeline";
-import type { ContextCompacted, DaemonEventUnion } from "./protocol";
+import {
+  Timeline,
+  eventToEntry,
+  fallbackPreview,
+  formatProgress,
+  summarizeArguments,
+  type TimelineEntry,
+} from "./timeline";
+import type { ContextCompacted, DaemonEventUnion, ModelFallback } from "./protocol";
 import fixtures from "./protocol-fixtures.json";
 import { KIND_LABELS, entryIcon, entryTone } from "./entry-view";
 
@@ -202,7 +209,7 @@ describe("eventToEntry", () => {
     expect(entry!.title).toBe("brain → test-backup-slug");
     expect(entry!.preview).toBe(
       "test-brain-slug on 127.0.0.1:8080 failed (connection_error); " +
-        "backup 1, test-backup-slug on backup.local, answers for the rest of this turn.",
+        "backup 1, test-backup-slug on backup.local, takes over.",
     );
     expect(entry!.details).toMatchObject({ fallback: 1, reason: "connection_error", from_host: "127.0.0.1:8080" });
     expect(KIND_LABELS.fallback).toBe("Backup");
@@ -212,6 +219,31 @@ describe("eventToEntry", () => {
     const t = bound("sess-1");
     t.push(evt(fixtures.model_fallback as DaemonEventUnion));
     expect(t.entries.map((e) => e.kind)).toContain("fallback");
+  });
+
+  // An empty account moves a turn to a backup as a down server does. The same
+  // event tells this window, the phone and a chat replayed later.
+  it.each([
+    ["insufficient_credits", "out of credit"],
+    ["quota_exhausted", "out of quota or credit"],
+  ])("says the account is spent when that is why a backup answers (%s)", (reason, spent) => {
+    const moved = { ...(fixtures.model_fallback as ModelFallback), reason };
+    const entry = eventToEntry(evt(moved));
+    expect(entry!.title).toBe("brain → test-backup-slug");
+    expect(entry!.preview).toBe(
+      `The account for test-brain-slug on 127.0.0.1:8080 is ${spent}; ` +
+        "backup 1, test-backup-slug on backup.local, takes over.",
+    );
+    expect(entry!.details).toMatchObject({ reason, from_model: "test-brain-slug" });
+    expect(entryTone(entry!)).toBe("warning");
+  });
+
+  it("names both models to a paired computer, which gets no hosts", () => {
+    const moved = { ...(fixtures.model_fallback as ModelFallback), from_host: "", to_host: "" };
+    expect(fallbackPreview({ ...moved, reason: "insufficient_credits" })).toBe(
+      "The account for test-brain-slug is out of credit; " +
+        "backup 1, test-backup-slug, takes over.",
+    );
   });
 
   it("maps tier_switched, context_compacted, steering_reloaded, and error", () => {

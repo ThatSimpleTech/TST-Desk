@@ -349,6 +349,8 @@ async def test_parallel_reads_fit_a_32k_tier(tmp_path: Path) -> None:
             "gateway-model": [
                 Script(kind="tool_call", tool_batch=batch),
                 Script(kind="stream", content="Here is the page."),
+                # The app's question at the end of three or more calls without a list.
+                Script(kind="stream", content="Goal: met"),
             ]
         }
     )
@@ -361,7 +363,7 @@ async def test_parallel_reads_fit_a_32k_tier(tmp_path: Path) -> None:
         await runner.cancel()
 
     assert turn.failed is False
-    assert len(mock.calls) == 2
+    assert len(mock.calls) == 3
     sent = list(mock.calls[1].messages)
     roles = [message.role for message in sent]
     assistant_at = roles.index("assistant")

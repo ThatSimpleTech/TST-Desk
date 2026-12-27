@@ -1,31 +1,41 @@
 <script lang="ts">
 	// How the job on this reply ended (TD-5521): one line, and under it what is
 	// left for the person or has not passed, each with its reason. What an
-	// earlier job left comes last: it did not decide how this one ended.
+	// earlier job left comes last: it did not decide how this one ended. A turn
+	// that was no job has no such line and only names steps of the list.
 	import type { TurnEnding } from '../../chat-message';
-	import { endingTitle, needLabel } from '../../turn-ending';
+	import { endingTitle, isCheck, listedBefore, needLabel } from '../../turn-ending';
 
 	let { ending }: { ending: TurnEnding } = $props();
+	const before = $derived(listedBefore(ending.before));
 </script>
 
-<div class="ending" data-outcome={ending.outcome} role="note" aria-label="How the job ended">
-	<p class="title">{endingTitle(ending)}</p>
+<div
+	class="ending"
+	data-outcome={ending.outcome}
+	role="note"
+	aria-label={ending.outcome === null ? 'Steps on the list' : 'How the job ended'}
+>
+	{#if ending.outcome !== null}<p class="title">{endingTitle({ outcome: ending.outcome })}</p>{/if}
 	{#if ending.needs.length > 0 || ending.before.length > 0}
 		<ul>
 			{#each ending.needs as need, i (i)}
 				<li>
 					<span class="kind">{needLabel(need)}:</span>
-					{#if need.kind === 'check' || need.kind === 'unsettled'}<code>{need.text}</code>{:else}{need.text}{/if}
+					{#if isCheck(need)}<code>{need.text}</code>{:else}{need.text}{/if}
 					{#if need.reason}<span class="reason">{need.reason}</span>{/if}
 				</li>
 			{/each}
-			{#each ending.before as need, i (i)}
+			{#each before.checks as need, i (i)}
 				<li>
 					<span class="kind">From before, has not passed:</span>
 					<code>{need.text}</code>
 					{#if need.reason}<span class="reason">{need.reason}</span>{/if}
 				</li>
 			{/each}
+			{#if before.open}
+				<li><span class="kind">Still open from before:</span> {before.open}</li>
+			{/if}
 		</ul>
 	{/if}
 </div>

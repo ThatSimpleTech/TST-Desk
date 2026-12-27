@@ -16,15 +16,15 @@ from typing import Any
 
 import pytest
 
-from tests.chat_turns import GOAL, Chat, listed, named, say, shell, write
+from tests.chat_turns import GOAL, Chat, listed, met, named, say, shell, write
 from tests.test_ending_table import BUILD, LINT, PIPED, TEST, project
 from tstd.mock import Script
 from tstd.protocol import DaemonEvent, TodoLoop, ToolCall, ToolResult, TurnComplete, UserTurn
+from tstd.todo_loop import FREE_CHANGES
 from tstd.turn_outcome import ending_of
 
 __all__ = ["project"]
 PAGE = "Build the shop page with the prices of all our cakes."
-GO_AHEADS = ["continue", "Sí, sigue", "fix the tests"]
 NEXT_JOB = "Now write the delivery page, with a map and the hours."
 
 
@@ -32,12 +32,13 @@ def _items(first: str, *left: tuple[str, str] | tuple[str, str, str]) -> Script:
     return listed(("Fix the cart", first), *left, goal=GOAL)
 
 
-#: A job of one edit that ends in round one, its last word given to *checks*.
+#: A job of one edit that ends in round one, its last word given to *checks*. Then the
+#: model has no more to say than that the goal is met.
 def _job(*checks: str, left: tuple[tuple[str, str], ...] = ()) -> list[Script]:
     ran = [shell(check) for check in checks]
     return [
         *[_items("in_progress", *left), write(), *ran, _items("done", *left)],
-        *[say("I ran it."), *ran, *[say("I ran it.")] * 5],
+        *[say("I ran it."), *ran],
     ]
 
 
@@ -57,6 +58,16 @@ def _set(project: Path, check: str, code: int) -> None:
 BLOCKED = ("Send the invoice", "blocked", "No login")
 OPEN = ("Update the prices", "pending")
 ALL_THREE = [("blocked", BLOCKED[0]), ("open", OPEN[0]), ("unsettled", TEST)]
+#: "continue" takes up the open step. Sent back to it, the model says why it cannot do it.
+#: Asked about the blocked one, it says that nothing is missing without it.
+STUCK = [
+    *[say("Continued, all done."), _items("done", BLOCKED, (OPEN[0], "blocked", "No price list"))],
+    *[say("I could not finish."), shell(BUILD)],
+]
+STILL = [("blocked", OPEN[0]), ("unsettled", TEST)]
+#: What "continue" did not take up of them, and what no other job does.
+WAITS = [("blocked", BLOCKED[0])]
+OLDER = [("blocked", BLOCKED[0]), ("open", OPEN[0])]
 
 
 async def _used_up(chat: Chat) -> None:
@@ -73,25 +84,36 @@ async def _used_up(chat: Chat) -> None:
     assert sorted(named(ended)) == sorted(ALL_THREE)
 
 
-@pytest.mark.parametrize("message", GO_AHEADS)
-async def test_one_edit_and_a_build_settle_nothing(chat: Chat, project: Path, message: str) -> None:
+async def test_one_edit_and_a_build_settle_nothing(chat: Chat, project: Path) -> None:
+    _set(project, "test", 1)
+    await _used_up(chat)
+    ended = await chat.send("continue", write("6"), shell(BUILD), *STUCK)
+    assert ended.outcome == "needs_you"
+    assert sorted(named(ended)) == sorted(STILL)
+
+
+@pytest.mark.parametrize("message", ["Sí, sigue", "fix the tests"])
+async def test_a_message_that_takes_up_no_step_leaves_them_named(
+    chat: Chat, project: Path, message: str
+) -> None:
+    """Whether it goes on with the list is not clear, so its steps are named and not its own."""
     _set(project, "test", 1)
     await _used_up(chat)
     ended = await chat.send(message, write("6"), shell(BUILD), say("Continued, all done."))
-    assert ended.outcome == "needs_you"
-    assert sorted(named(ended)) == sorted(ALL_THREE)
+    assert ended.outcome == "unchecked"
+    assert (named(ended), _before(ended)) == ([("unsettled", TEST)], OLDER)
 
 
 async def test_what_was_settled_is_no_longer_named(chat: Chat, project: Path) -> None:
     _set(project, "test", 1)
     await _used_up(chat)
-    ended = await chat.send("continue", write("0", "test.code"), shell(TEST), say("Fixed."))
+    ended = await chat.send("continue", write("0", "test.code"), shell(TEST), *STUCK)
     # The tests pass now; the steps are where they were.
-    assert named(ended) == [("blocked", BLOCKED[0]), ("open", OPEN[0])]
-    done = _items("done", ("Send the invoice", "done"))
-    ended = await chat.send("continue", write("7"), done, say("Done."), *[shell(BUILD), say("Ok.")])
+    assert (named(ended), _before(ended)) == ([("blocked", OPEN[0])], WAITS)
+    done = _items("done", ("Send the invoice", "done"), (OPEN[0], "dropped", "Not wanted"))
+    ended = await chat.send("continue", write("7"), done, say("Done."), shell(BUILD))
     # One step is done and the other was dropped.
-    assert (ended.outcome, named(ended)) == ("checked", [])
+    assert (ended.outcome, named(ended)) == ("checked", [("dropped", OPEN[0])])
 
 
 async def test_a_done_list_does_not_settle_the_tests(chat: Chat, project: Path) -> None:
@@ -161,11 +183,11 @@ async def test_a_job_that_was_checked_leaves_nothing(chat: Chat) -> None:
 async def test_a_turn_that_only_answers_has_no_ending(chat: Chat, project: Path) -> None:
     _set(project, "test", 1)
     await _used_up(chat)
-    ended = await chat.send("continue", say("The tests still fail; I need the tax rate."))
-    assert (ended.outcome, ended.needs) == (None, [])
+    ended = await chat.send("How is it going?", say("The tests still fail."))
+    assert (ended.outcome, named(ended), _before(ended)) == (None, [], OLDER)
     # And it settles nothing.
-    ended = await chat.send("continue", write("6"), shell(BUILD), say("Done."))
-    assert sorted(named(ended)) == sorted(ALL_THREE)
+    ended = await chat.send("continue", write("6"), shell(BUILD), *STUCK)
+    assert sorted(named(ended)) == sorted(STILL)
 
 
 async def test_a_check_that_passed_in_a_turn_without_an_ending_is_settled(
@@ -217,7 +239,7 @@ def _before(ended: TurnComplete) -> list[tuple[str, str]]:
 def _next(*between: Script, goal: Any = None, path: str = "delivery.py") -> list[Script]:
     """A job of its own: a list and a file that the one before it did not have."""
     script = [listed(("Write it", "in_progress"), goal=goal), write(path=path), *between]
-    done = [listed(("Write it", "done")), say("Done."), shell(BUILD), *[say("Done.")] * 4]
+    done = [listed(("Write it", "done")), say("Done."), shell(BUILD), *met("Done.", 4)]
     return [*script, shell(BUILD), *done]
 
 
@@ -252,7 +274,10 @@ async def test_the_steps_end_with_a_new_goal(chat: Chat, project: Path) -> None:
     _set(project, "test", 1)
     await _used_up(chat)
     ended = await chat.send(NEXT_JOB, *_next(goal=DELIVERY))
-    assert (ended.outcome, named(ended), _before(ended)) == ("checked", [], LAST)
+    # The steps are still on the list, and no part of this job.
+    assert (ended.outcome, named(ended), _before(ended)) == ("checked", [], [*LAST, *OLDER])
+    ended = await chat.send("continue", write(), shell(BUILD), *STUCK)
+    assert sorted(named(ended)) == sorted(STILL)
 
 
 async def test_a_go_ahead_takes_up_what_was_named_from_before(chat: Chat, project: Path) -> None:
@@ -411,7 +436,59 @@ async def test_a_job_that_works_on_the_same_step(
     await _used_up(chat)
     lists = [listed(("Write it", "in_progress"), (step, status)) for status in now]
     ended = await chat.send(NEXT_JOB, *_next(*lists, goal=DELIVERY))
-    assert (named(ended), _before(ended)) == ((LAST, []) if counts else ([], LAST))
+    # The steps of that job that nobody took up are named besides.
+    older = [need for need in OLDER if need[1] != step or now == ["pending"]]
+    left = (LAST, sorted(older)) if counts else ([], sorted([*LAST, *older]))
+    assert (named(ended), sorted(_before(ended))) == left
+
+
+@pytest.mark.parametrize("status", ["pending", "in_progress"])
+async def test_a_step_that_was_being_worked_is_not_taken_up_by_another_job(
+    project: Path, status: str
+) -> None:
+    """The next list does not name it, and the app sets it to pending beside the new one's."""
+    chat = Chat(project, review_rounds=1)
+    _set(project, "test", 1)
+    left = (OPEN[0], status)
+    first = [_items("in_progress"), write(), shell(TEST), _items("done"), say("Done.")]
+    last = [shell(TEST), _items("done", left), write("2"), *met("Done.", 3)]
+    ended = await chat.send(PAGE, *first, *last)
+    assert named(ended) == [("open", OPEN[0]), ("check", TEST)]
+    ended = await chat.send(NEXT_JOB, *_next(goal=DELIVERY))
+    await chat.close()
+    assert chat.steps() == [("Write it", "done"), (OPEN[0], "pending")]
+    assert (ended.outcome, named(ended)) == ("checked", [])
+    assert _before(ended) == [*LAST, ("open", OPEN[0])]
+
+
+async def _does(chat: Chat, step: str) -> TurnComplete:
+    """A job of its own that works on *step*, which the list has from before."""
+    begun, done = listed((step, "in_progress"), goal=DELIVERY), listed((step, "done"))
+    script = [begun, write(path="other.py"), shell(BUILD), done, say("Done."), shell(BUILD)]
+    return await chat.send("Here is what was missing for it, please do that now.", *script)
+
+
+async def test_a_step_of_the_job_before_that_one(chat: Chat, project: Path) -> None:
+    """The second job left the check, and had nothing to do with the step of the first."""
+    left = [_items("in_progress", BLOCKED), write(), shell(BUILD), _items("done", BLOCKED)]
+    ended = await chat.send(PAGE, *left, say("Built."), shell(BUILD))
+    assert named(ended) == [("blocked", BLOCKED[0])]
+    _set(project, "test", 1)
+    ended = await chat.send(NEXT_JOB, *_next(shell(TEST), goal=DELIVERY))
+    assert (named(ended), _before(ended)) == (LAST, WAITS)
+    ended = await _does(chat, BLOCKED[0])
+    assert (ended.outcome, named(ended), _before(ended)) == ("checked", [], LAST)
+
+
+async def test_a_step_that_was_dropped_and_is_asked_for_after_all(
+    chat: Chat, project: Path
+) -> None:
+    _set(project, "test", 1)
+    gone = (OPEN[0], "dropped", "Nobody asked for it")
+    ended = await chat.send(PAGE, *_job(TEST, BUILD, left=(gone,)))
+    assert named(ended) == [*LAST, ("dropped", OPEN[0])]
+    ended = await _does(chat, OPEN[0])
+    assert (ended.outcome, named(ended), _before(ended)) == ("checked", [], LAST)
 
 
 async def test_a_step_that_every_list_has(chat: Chat, project: Path) -> None:
@@ -427,7 +504,7 @@ async def test_a_step_that_every_list_has(chat: Chat, project: Path) -> None:
         done = listed(*[(step, "done") for step in steps], goal=goal)
         script = [first, write(path=f"{page}.py"), then, *checks, done, say("Done."), *checks]
         message = f"Please write a page about the {page} of our shop, with a picture."
-        ended = await chat.send(message, *script, *[say("Done.")] * 4)
+        ended = await chat.send(message, *script, *met("Done.", 4))
         outcomes.append((ended.outcome, named(ended), _before(ended)))
     lint = [("unsettled", LINT)]
     assert outcomes == [("unchecked", lint, []), ("checked", [], lint), ("checked", [], [])]
@@ -527,11 +604,26 @@ async def test_a_test_file_that_the_job_took_away(
     began = [_items("in_progress"), write(), shell(command)]
     took = shell(change.format(file, Path(file).name))
     done = [shell(BUILD), _items("done"), say("It is gone.")]
-    ended = await chat.send(PAGE, *began, took, *done, shell(BUILD), *[say("Fine.")] * 4)
+    ended = await chat.send(PAGE, *began, took, *done, shell(BUILD), *met("Fine.", 4))
     left = [("unsettled", command)]
     assert (ended.outcome, named(ended), _before(ended)) == ("checked", [], left)
     ended = await chat.send(NEXT_JOB, *_next(write("y"), goal=DELIVERY))
     assert (ended.outcome, named(ended), _before(ended)) == ("checked", [], [])
+
+
+@pytest.mark.parametrize(
+    ("message", "again"), [("Make it blue.", False), ("continue", True)], ids=["order", "go-ahead"]
+)
+async def test_a_check_that_is_gone_is_named_again_after_a_go_ahead_only(
+    chat: Chat, project: Path, message: str, again: bool
+) -> None:
+    """As a step is (test_left_steps.py): not at every short order."""
+    command, file = _old_test(project, "pytest")
+    began = [_items("in_progress"), write(), shell(command), shell(f"rm {file}")]
+    await chat.send(PAGE, *began, shell(BUILD), _items("done"), say("It is gone."), shell(BUILD))
+    ended = await chat.send(message, write("x"), shell(BUILD), say("Done."), *met("Yes.", 2))
+    left = [("unsettled", command)] if again else []
+    assert (ended.outcome, named(ended), _before(ended)) == ("checked", [], left)
 
 
 @pytest.mark.parametrize("kind", OLD_TESTS)
@@ -555,7 +647,7 @@ async def test_a_test_file_that_came_back_counts_again(chat: Chat, project: Path
     command, file = _old_test(project, "pytest")
     began = [_items("in_progress"), write(), shell(command), shell(f"mv {file} old.txt")]
     first = [shell(BUILD), _items("done"), say("Done.")]
-    back = [shell(f"mv old.txt {file}"), shell(BUILD), *[say("It is back.")] * 4]
+    back = [shell(f"mv old.txt {file}"), shell(BUILD), *met("It is back.", 4)]
     ended = await chat.send(PAGE, *began, *first, *back)
     assert (ended.outcome, named(ended)) == ("unchecked", [("unsettled", command)])
     assert _before(ended) == []
@@ -587,7 +679,7 @@ async def test_a_test_file_that_is_there_still_counts(chat: Chat, project: Path)
 async def test_nothing_passed_after_the_test_was_taken_away(chat: Chat, project: Path) -> None:
     command, file = _old_test(project, "pytest")
     began = [_items("in_progress"), write(), shell(command), shell(f"rm {file}")]
-    ended = await chat.send(PAGE, *began, _items("done"), *[say("It is gone.")] * 5)
+    ended = await chat.send(PAGE, *began, _items("done"), *met("It is gone.", 5))
     assert ended.outcome == "unchecked"
     assert _before(ended) == [("check", command)]
 
@@ -605,6 +697,26 @@ async def test_the_model_is_told_which_count(chat: Chat, project: Path) -> None:
 
 
 @pytest.mark.goal_gate
+@pytest.mark.parametrize(
+    ("message", "stays"), [("continue", True), (NEXT_JOB, False)], ids=["go-ahead", "next job"]
+)
+async def test_a_goal_the_app_wrote_counts_by_what_the_person_asked(
+    chat: Chat, project: Path, message: str, stays: bool
+) -> None:
+    """The app's goal lasts for one job: "continue" goes on with it, and the next
+    job gets a new one."""
+    _set(project, "test", 1)
+    page = [write("a"), write("b"), write("c")]  # no goal: two come back, the app writes it
+    ended = await chat.send(PAGE, *page, shell(TEST), shell(BUILD), say("Done."))
+    assert named(ended) == [("unsettled", TEST)]
+    file = "notes.py" if stays else "delivery.py"
+    more = [write(str(n), path=file) for n in range(FREE_CHANGES + len(page))]
+    ended = await chat.send(message, *more, shell(BUILD), say("Done."))
+    assert [by_app for _, by_app in chat.goals()] == ([True] if stays else [True, True])
+    assert (named(ended), _before(ended)) == ((LAST, []) if stays else ([], LAST))
+
+
+@pytest.mark.goal_gate
 async def test_the_goal_of_the_app_names_the_job_before(chat: Chat, project: Path) -> None:
     """A go-ahead with the words of a job of its own keeps its meaning."""
     _set(project, "test", 1)
@@ -612,19 +724,23 @@ async def test_the_goal_of_the_app_names_the_job_before(chat: Chat, project: Pat
     ended = await chat.send(PAGE, *page, shell(TEST), shell(BUILD), say("Done."))
     assert named(ended) == LAST
     longer = "Yes please, keep at it until it works"
-    ended = await chat.send(longer, *page, shell(BUILD), say("Done."))
+    # In a chat that has had a goal the first changes need none.
+    more = [write(str(n)) for n in range(FREE_CHANGES)]
+    ended = await chat.send(longer, *more, *page, shell(BUILD), say("Done."))
     assert (ended.outcome, named(ended)) == ("unchecked", LAST)
     left = f"(The job before it ended with work left: {PAGE})"
     assert chat.goals() == [(PAGE, True), (f"{longer} {left}", True)]
-    ended = await chat.send("continue", *page, shell(BUILD), say("Done."))
-    assert chat.goals()[-1][0].endswith("continue")
+    # That goal stands for the one that goes on with it.
+    ended = await chat.send("continue", *more, *page, shell(BUILD), say("Done."))
+    assert (ended.outcome, named(ended), len(chat.goals())) == ("unchecked", LAST, 2)
 
 
 @pytest.mark.goal_gate
 async def test_a_job_after_one_that_was_checked_has_its_own_words(chat: Chat) -> None:
     page = [write("a"), write("b"), write("c")]
     await chat.send(PAGE, *page, shell(BUILD), say("Done."))
-    await chat.send(NEXT_JOB, *page, shell(BUILD), say("Done."))
+    more = [write(str(n)) for n in range(FREE_CHANGES)]  # these need no goal
+    await chat.send(NEXT_JOB, *more, *page, shell(BUILD), say("Done."))
     assert chat.goals() == [(PAGE, True), (NEXT_JOB, True)]
 
 
@@ -660,8 +776,8 @@ async def test_it_survives_a_restart(chat: Chat, project: Path) -> None:
     _set(project, "test", 1)
     await _used_up(chat)
     await chat.restart()
-    ended = await chat.send("continue", write("6"), shell(BUILD), say("Done."))
-    assert sorted(named(ended)) == sorted(ALL_THREE)
+    ended = await chat.send("continue", write("6"), shell(BUILD), *STUCK)
+    assert sorted(named(ended)) == sorted(STILL)
 
 
 async def test_a_run_the_log_has_lost_is_known_by_its_name(chat: Chat, project: Path) -> None:
@@ -718,11 +834,22 @@ async def test_each_branch_has_its_own_last_ending(chat: Chat, project: Path) ->
     assert ("unsettled", TEST) in named(ended)
 
 
+async def test_each_branch_has_its_own_unclear_end(chat: Chat) -> None:
+    """What a reply named as not done is asked about again on that branch only."""
+    missing = [say("Not done: the footer\n\nGoal: met")] * 2
+    ended = await chat.send(PAGE, write(), shell(BUILD), say("Written."), *missing)
+    assert (named(ended), chat.session.left_unclear) == ([("unclear", "the footer")], "the footer")
+    await chat.edit(0, "Write the opening hours into a file, please.", *_job(BUILD))
+    assert chat.session.left_unclear is None
+    await chat.branch(0, 0)
+    assert chat.session.left_unclear == "the footer"
+
+
 async def test_the_review_round_is_told_what_is_left(chat: Chat, project: Path) -> None:
     """The round would call it clean: the model is told which command has to pass."""
     _set(project, "test", 1)
     await chat.send(PAGE, *_job(TEST, BUILD))
-    page = [write(), _items("done"), say("Done."), shell(BUILD), *[say("Done.")] * 4]
+    page = [write(), _items("done"), say("Done."), shell(BUILD)]
     ended = await chat.send("continue", *page)
     kinds = [e.kind for e in chat.session.event_log.all_events if isinstance(e, TodoLoop)]
     assert kinds[-1] == "review_unchecked"

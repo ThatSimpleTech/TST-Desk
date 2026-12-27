@@ -269,9 +269,13 @@ async def test_the_turn_waits_for_its_worker_and_hears_the_note(tmp_path: Path) 
                     ),
                 ),
                 Script(kind="stream", content="Started it; waiting."),
-                Script(kind="stream", content="The worker says hello."),
             ],
-            "test-worker": [Script(kind="text", content="notes.md says hello from notes.")],
+            # The router gives the parent's later calls to this tier too.
+            "test-worker": [
+                Script(kind="text", content="notes.md says hello from notes."),
+                Script(kind="stream", content="The worker says hello."),
+                Script(kind="stream", content="Goal: met"),
+            ],
         }
     )
     runner = await start_loop(
@@ -288,13 +292,15 @@ async def test_the_turn_waits_for_its_worker_and_hears_the_note(tmp_path: Path) 
     finally:
         await runner.cancel()
     # The parent was called again after its "waiting" reply, with the note
-    # last. The router picks that call's tier, as for any message.
+    # last. The router picks that call's tier, as for any message. The fourth call
+    # is the app's question whether the goal is met.
     parent_calls = [c for c in mock.calls if "Read notes.md" not in str(c.messages[1].content)]
-    assert len(parent_calls) == 3
-    last = parent_calls[-1].messages[-1]
+    assert len(parent_calls) == 4
+    noted = parent_calls[2]
+    last = noted.messages[-1]
     assert last.role == "user" and "[Worker w-1" in str(last.content)
     assert "hello from notes" in str(last.content)
-    replies = [m.content for m in parent_calls[-1].messages if m.role == "assistant"]
+    replies = [m.content for m in noted.messages if m.role == "assistant"]
     assert "Started it; waiting." in replies
     results = [e for e in session.event_log.all_events if isinstance(e, ToolResultEvent)]
     assert "Started worker w-1" in results[0].output

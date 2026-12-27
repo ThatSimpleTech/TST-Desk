@@ -218,6 +218,10 @@ class TestGuardRules:
         assert _gates(guard, IDENTICAL_ROUNDS)[-1] == "warn"
 
 
+#: The answer to the app's question at the end of three or more calls without a list.
+GOAL_MET = Script(kind="stream", content="Goal: met")
+
+
 def _echoes(n: int, *tail: Script) -> dict[str, list[Script]]:
     calls = [
         Script(
@@ -321,13 +325,13 @@ class TestLoop:
         # Distinct tool calls past the old windows run on with no question and no pause.
         session, mock, runner = await _run(
             tmp_path,
-            _echoes(LONG_RUN, Script(kind="stream", content="All done.")),
+            _echoes(LONG_RUN, Script(kind="stream", content="All done."), GOAL_MET),
             skip_all=False,
         )
         turn = await wait_for_turn(session, 1, 8.0)
         assert isinstance(turn, TurnComplete)
         assert turn.failed is False
-        assert _deltas(session) == "All done."
+        assert _deltas(session) == "All done.Goal: met"
         assert all("Progress check" not in _request_text(call) for call in _brain_calls(mock))
         assert _pause_reason(session) == ""
         assert not [e for e in session.event_log.all_events if isinstance(e, ApprovalRequest)]
@@ -355,14 +359,14 @@ class TestLoop:
         # No "Next: ..." line and no "Progress check" prompt mid-turn.
         session, mock, runner = await _run(
             tmp_path,
-            _echoes(LONG_RUN + 5, Script(kind="stream", content="Done")),
+            _echoes(LONG_RUN + 5, Script(kind="stream", content="Done"), GOAL_MET),
         )
         turn = await wait_for_turn(session, 1, 8.0)
         assert isinstance(turn, TurnComplete)
         assert "Next:" not in _deltas(session)
         assert "Done" in _deltas(session)
         brain = _brain_calls(mock)
-        assert len(brain) == LONG_RUN + 6
+        assert len(brain) == LONG_RUN + 7
         assert all("Progress check" not in _request_text(call) for call in brain)
         await runner.cancel()
 
@@ -489,7 +493,7 @@ class TestLoop:
         repeats = 5 * IDENTICAL_ROUNDS
         session, mock, runner = await _run(
             tmp_path,
-            _same(repeats, Script(kind="stream", content="Moved on.")),
+            _same(repeats, Script(kind="stream", content="Moved on."), GOAL_MET),
             deny_and_continue=True,
         )
         turn = await wait_for_turn(session, 1, 8.0)
@@ -497,7 +501,7 @@ class TestLoop:
         assert turn.failed is False
         assert _pause_reason(session) == ""
         assert "Moved on." in _deltas(session)
-        assert len(_brain_calls(mock)) == repeats + 1
+        assert len(_brain_calls(mock)) == repeats + 2
         assert _warnings(mock) == [5, 9, 13, 17, 21]
         await runner.cancel()
 

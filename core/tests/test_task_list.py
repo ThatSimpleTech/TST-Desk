@@ -100,7 +100,7 @@ def test_the_native_loop_offers_task_list() -> None:
     tool = registry.require("task_list")
     assert tool is TASK_LIST_TOOL
     status = tool.parameters["properties"]["tasks"]["items"]["properties"]["status"]
-    assert status["enum"] == ["pending", "in_progress", "done", "blocked"]
+    assert status["enum"] == ["pending", "in_progress", "done", "blocked", "dropped"]
     assert "task_list" in {d.function.name for d in registry.to_provider_definitions()}
     # A delegated child has its own short list; the plan is the parent's.
     assert "task_list" not in WORKER_CHILD_TOOLS
@@ -474,7 +474,6 @@ async def test_a_list_rotated_out_by_a_long_step_survives_a_restart(tmp_path: Pa
 
 async def test_an_overlong_field_is_saved_short_and_named(tmp_path: Path) -> None:
     env = _env(tmp_path)
-    await env.call({"tasks": PLAN})
     sent = [
         {"content": "c" * 201, "status": "done", "check": "k" * 300},
         {"content": "Fix it", "status": "in_progress", "check": "k" * 301, "note": "n" * 812},

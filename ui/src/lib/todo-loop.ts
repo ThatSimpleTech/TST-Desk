@@ -2,7 +2,8 @@
 // sends a `todo_loop` event each time it asks for a list, sends the model
 // back to an open item, starts or ends a review round, or pauses the turn,
 // and when the agent writes or changes its goal (TD-5466). A `goal_check`
-// event is the agent's answer about a step or an item against that goal.
+// event is the agent's answer about a step, an item or the whole work against
+// that goal.
 
 import type { GoalNote, TodoNote } from "./chat-message";
 import type { GoalCheck, TodoLoop } from "./protocol";
@@ -17,6 +18,8 @@ export function todoFromEvent(event: TodoLoop): TodoNote {
     ...(event.by_app ? { byApp: true } : {}),
     ...(event.blocked_items?.length ? { blocked: event.blocked_items } : {}),
     ...(event.check ? { check: event.check } : {}),
+    ...(event.model ? { model: event.model } : {}),
+    ...(event.advice ? { advice: event.advice } : {}),
   };
 }
 
@@ -36,8 +39,25 @@ function why(note: GoalNote): string {
   return note.reason ? `: ${note.reason}` : "";
 }
 
+/** The comparison of the whole work with the goal, before the turn ends. */
+function comparedLabel(note: GoalNote): string {
+  switch (note.answer) {
+    case "closer":
+      return "Compared with the goal: met";
+    case "not_closer":
+      return `Compared with the goal: not met, now on the list${why(note)}`;
+    case "needs_user":
+      return `Compared with the goal: needs you${why(note)}`;
+    case "not_sure":
+      return `Compared with the goal: not sure${why(note)}`;
+    case "unanswered":
+      return "Not compared with the goal: the agent did not answer";
+  }
+}
+
 /** The answer's one line. */
 export function goalLabel(note: GoalNote): string {
+  if (note.scope === "goal") return comparedLabel(note);
   if (note.answer === "unanswered") {
     return note.scope === "step"
       ? "Step not compared with the goal: the agent did not answer"
@@ -45,17 +65,21 @@ export function goalLabel(note: GoalNote): string {
   }
   if (note.scope === "item") {
     const name = note.item ? `“${note.item}”` : "Item";
-    if (note.answer === "closer") return `${name} meets the goal${why(note)}`;
-    // Reopened once already with nothing changed since, so it stays done.
+    if (note.answer === "closer") return `${name} does its part of the goal${why(note)}`;
+    const short = note.answer === "not_closer";
     if (note.kept) {
-      const short = note.answer === "not_closer" ? "falls short" : "not sure";
-      return `${name} ${short}, but stays done, as nothing changed since it was reopened${why(note)}`;
+      const left = "left as done (no change seen since it was reopened)";
+      return `${name} ${short ? "falls short" : "not sure"}, ${left}${why(note)}`;
     }
-    if (note.answer === "not_closer") return `${name} falls short, reopened${why(note)}`;
-    return `${name} not sure, reopened to check${why(note)}`;
+    return `${name} ${short ? "falls short, reopened" : "not sure, reopened to check"}${why(note)}`;
   }
   if (note.answer === "closer") return `Step brought it closer to the goal${why(note)}`;
-  if (note.answer === "not_sure") return `Step not checked yet; the check runs next${why(note)}`;
+  if (note.answer === "not_sure") {
+    const next = note.kept
+      ? "still not sure, left as it is (nothing changed since)"
+      : "not checked yet; the check runs next";
+    return `Step ${next}${why(note)}`;
+  }
   if (note.kept) return `Step not closer, kept${why(note)}`;
   if (note.undone.length > 0) {
     return `Step not closer, undone: ${note.undone.join(", ")}${why(note)}`;
@@ -88,6 +112,7 @@ function goalSet(note: TodoNote): string {
 
 /** The note's one line. */
 export function todoLabel(note: TodoNote): string {
+  const adviser = note.model ?? "the stronger model";
   switch (note.kind) {
     case "list_asked":
       return "Asked the agent to write its todo list before going on";
@@ -107,6 +132,16 @@ export function todoLabel(note: TodoNote): string {
         : `Review round ${note.round} not checked: no check gave a clear result${blocked(note)}`;
     case "review_limit":
       return atLimit(note);
+    case "advice_asked":
+      return `Still not right, so the app asked ${adviser} for advice`;
+    case "advice_given":
+      return `Advice from ${adviser}${note.advice ? `: ${note.advice}` : ""}`;
+    case "advice_failed":
+      return `No advice came from ${adviser}`;
+    case "older_asked":
+    case "compared":
+    case "promise_asked":
+      return ""; // Never on the reply (chat-events.ts).
     case "paused":
       return `Paused: the agent stopped twice with ${items(note.openItems)} open`;
     case "goal_set":

@@ -22,6 +22,7 @@
 import type { ContextCompacted, DaemonEventUnion, AfterWriteRun, ModelFallback, SessionState, TurnComplete, UserTurn } from "./protocol";
 import { HELD_BACK } from "./chat-message";
 import { formatTokens } from "./context-gauge";
+import { wasForApp } from "./app-ask";
 
 /** Presentation category driving visually distinct treatment (AC #6).
  *  `turn` is the group header the other kinds sit under: one per user
@@ -149,14 +150,30 @@ export function hookSummary(hooks: readonly AfterWriteRun[]): string {
   return `after write${bad ? " failed ·" : ""} ${hookSeconds(total)}`;
 }
 
+/** What an account with nothing left is out of, by the error code. */
+const SPENT: Partial<Record<string, string>> = {
+  insufficient_credits: "credit",
+  quota_exhausted: "quota or credit",
+};
+
 /** "qwen on 127.0.0.1:8080 failed (connection_error); backup 1, gpt on
- *  api.example.com, answers for the rest of this turn." (TD-5120) */
+ *  api.example.com, takes over." (TD-5120) A model whose account is spent
+ *  did not fail: the line says what to top up. For how long is not said: the
+ *  next backup or the other tier can take over in the same turn. */
 export function fallbackPreview(event: ModelFallback): string {
   const on = (model: string, host: string) => (host ? `${model} on ${host}` : model);
+  const from = on(event.from_model, event.from_host);
+  const spent = SPENT[event.reason];
   return (
-    `${on(event.from_model, event.from_host)} failed (${event.reason}); ` +
-    `backup ${event.fallback}, ${on(event.to_model, event.to_host)}, answers for the rest of this turn.`
+    `${spent ? `The account for ${from} is out of ${spent}` : `${from} failed (${event.reason})`}; ` +
+    `backup ${event.fallback}, ${on(event.to_model, event.to_host)}, takes over.`
   );
+}
+
+/** The same words for the chat itself when an empty account moved the turn:
+ *  that is for the person to top up. Null for any other reason. */
+export function accountEmptyLine(event: ModelFallback): string | null {
+  return SPENT[event.reason] ? fallbackPreview(event) : null;
 }
 
 /** Collapse an arguments object into a scannable one-liner. */
@@ -268,16 +285,19 @@ function retractTitle(reason: string): string {
   if (reason === "reply_guarded") return "Reply guard cut the reply";
   if (reason === "output_cap_thinking") return "Thinking used the output limit";
   if (reason === "output_cap_tool_call") return "Tool call ran past the output limit";
+  if (SPENT[reason]) return "Account ran out of credit";
   return "Provider went quiet";
 }
 
 /** What the daemon does next. A reply that spent the output limit thinking
  *  wrote no answer to withdraw; its retry gets a larger limit (TD-5233), as
- *  does one cut inside a tool call (TD-5461). */
+ *  does one cut inside a tool call (TD-5461). An empty account is not asked
+ *  again: its reply is withdrawn for the backup's. */
 function retractPreview(reason: string): string {
   if (reason === "output_cap_thinking" || reason === "output_cap_tool_call") {
     return "Asking again with a larger output limit.";
   }
+  if (SPENT[reason]) return "The partial reply was withdrawn; asking the backup.";
   return "The partial reply was withdrawn; asking again.";
 }
 
@@ -495,6 +515,8 @@ export function eventToEntry(event: DaemonEventUnion): TimelineEntry | null {
         },
       };
     case "assistant_retract":
+      // An answer that was only a line for the app: nobody saw it.
+      if (wasForApp(event.reason)) return null;
       // TD-5159: the window took a half-written reply back; this says why.
       return {
         id: `retract:${event.seq}`,

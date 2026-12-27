@@ -231,6 +231,8 @@ def _three_rounds(workspace: Path) -> MockProvider:
                     tool_arguments=json.dumps({"path": "small.md"}),
                 ),
                 Script(kind="stream", content="Here is the page."),
+                # The app's question at the end of three or more calls without a list.
+                Script(kind="stream", content="Goal: met"),
             ]
         }
     )
@@ -261,7 +263,7 @@ async def test_the_next_round_keeps_the_sent_prefix(tmp_path: Path) -> None:
     session = Session(str(tmp_path))
     await _drive(session, mock, tmp_path)
 
-    assert len(mock.calls) == 3
+    assert len(mock.calls) == 4
     budget = budget_threshold(_forge_config().tier("brain"))
     elided = _messages(mock.calls[1])
     tools = mock.calls[1].tools
@@ -284,10 +286,11 @@ async def test_without_the_margin_the_loop_rewrites_the_prefix(
     session = Session(str(tmp_path))
     await _drive(session, mock, tmp_path)
 
-    assert len(mock.calls) == 3
+    assert len(mock.calls) == 4
     elided = _messages(mock.calls[1])
     assert _messages(mock.calls[2])[: len(elided)] != elided
-    assert len(_elisions(session)) == 2
+    # Every request after the first cuts again, the app's question at the end too.
+    assert len(_elisions(session)) == 3
 
 
 #: The overflow retry halves the budget. The system prompt and the tool
@@ -303,6 +306,8 @@ async def test_overflow_retry_still_recovers(tmp_path: Path) -> None:
                 Script(kind="tool_call", tool_batch=_write_reads(tmp_path)),
                 _overflow_script(),
                 Script(kind="stream", content="Recovered."),
+                # The app's question at the end of three or more calls without a list.
+                Script(kind="stream", content="Goal: met"),
             ]
         }
     )
@@ -310,7 +315,7 @@ async def test_overflow_retry_still_recovers(tmp_path: Path) -> None:
     config = _forge_config(context_window=_OVERFLOW_WINDOW)
     await _drive(session, mock, tmp_path, config)
 
-    assert len(mock.calls) == 3
+    assert len(mock.calls) == 4
     half = max(1, budget_threshold(config.tier("brain")) // 2)
     first, _ = estimate_tokens(_messages(mock.calls[1]), _COUNTER, mock.calls[1].tools)
     retry_messages = _messages(mock.calls[2])

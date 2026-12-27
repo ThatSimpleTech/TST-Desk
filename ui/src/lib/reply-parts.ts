@@ -8,7 +8,8 @@
 // stood between the agent's sentences, about seven of them for a one-line
 // fix. They gather in one line under the reply that opens to all of them.
 // What the person must know stays where it happened: a pause, a changed goal,
-// an item reopened, a step undone. The agent's one-line answer to a question
+// an item reopened, a step undone, a stronger model asked for advice (its
+// answer stands with the notes). The agent's one-line answer to a question
 // only the loop asked goes with the note that repeats it.
 //
 // The parts themselves are untouched; this only groups what is drawn. `index`
@@ -46,8 +47,16 @@ function folds(block: ToolBlock, rowComplete: boolean): boolean {
 	return !OWN_ROW.has(block.name) && (rowComplete || block.status !== undefined);
 }
 
+/** The loop's notes that stay on the reply. */
+const LOUD_TODO: ReadonlySet<TodoNote["kind"]> = new Set([
+	"paused",
+	"goal_changed",
+	"advice_asked",
+	"advice_failed",
+]);
+
 function quietTodo(note: TodoNote): boolean {
-	return note.kind !== "paused" && note.kind !== "goal_changed" && !note.byApp;
+	return !LOUD_TODO.has(note.kind) && !note.byApp;
 }
 
 function quietGoal(note: GoalNote): boolean {
@@ -85,7 +94,9 @@ function repeatedAnswers(parts: readonly ChatPart[]): Map<number, string> {
 	for (let i = parts.length - 1; i >= 0; i -= 1) {
 		const part = parts[i];
 		if (part.kind === "goal") {
-			note = part.goal;
+			// The comparison before the end is read off the agent's own reply, so
+			// no line of that reply was only an answer.
+			note = part.goal.scope === "goal" ? null : part.goal;
 		} else if (part.kind === "text") {
 			// Only once the agent has said something after it: the last thing a
 			// reply says is never taken away.

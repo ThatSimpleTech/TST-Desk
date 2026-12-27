@@ -12,6 +12,7 @@ import fixtures from "./protocol-fixtures.json";
 import TaskListView from "./components/TaskListView.svelte";
 import TodoNoteRow from "./components/chat/TodoNoteRow.svelte";
 import { createChatState, createChatStore, type ChatDeps } from "./chat-store";
+import { replyRows } from "./reply-parts";
 import { progressLabel, showTaskStrip, statusLabel } from "./task-list";
 import { goalFromEvent, goalLabel, todoFromEvent, todoLabel } from "./todo-loop";
 
@@ -126,6 +127,13 @@ describe("wording", () => {
     expect(label("paused", { open_items: 1 })).toBe("Paused: the agent stopped twice with 1 item open");
   });
 
+  it("says how much is open when the review stops at its limit", () => {
+    const label = (open: number) =>
+      todoLabel(todoFromEvent(todo("review_limit", { round: 5, open_items: open }) as TodoLoop));
+    expect(label(2)).toBe("Review stopped at the limit of 5 rounds; 2 items still open");
+    expect(label(1)).toBe("Review stopped at the limit of 5 rounds; 1 item still open");
+  });
+
   it("never calls a failed or missing check clean, and names what is blocked (TD-5520)", () => {
     const label = (kind: TodoLoop["kind"], extra: Partial<TodoLoop> = {}) =>
       todoLabel(todoFromEvent(todo(kind, { round: 1, ...extra }) as TodoLoop));
@@ -144,6 +152,38 @@ describe("wording", () => {
     for (const kind of ["review_failed", "review_unchecked"] as const) {
       expect(label(kind)).not.toContain("nothing to fix");
     }
+  });
+
+  it("names the stronger model the app asked for advice", () => {
+    const label = (kind: TodoLoop["kind"], extra: Partial<TodoLoop> = {}) =>
+      todoLabel(todoFromEvent(todo(kind, extra) as TodoLoop));
+    expect(label("advice_asked", { model: "planner-large" })).toBe(
+      "Still not right, so the app asked planner-large for advice",
+    );
+    expect(todoLabel(todoFromEvent(fixtures.todo_loop_advice as TodoLoop))).toBe(
+      "Advice from planner-large: The parser reads the year twice. Drop the second read, then run the tests.",
+    );
+    expect(label("advice_failed", { model: "planner-large" })).toBe("No advice came from planner-large");
+    expect(label("advice_failed")).toBe("No advice came from the stronger model");
+  });
+
+  it("keeps the ask on the reply and the answer behind the notes line", () => {
+    const { state, apply } = bound();
+    apply(
+      delta("One test still fails."),
+      todo("advice_asked", { round: 4, model: "planner-large" }),
+      todo("advice_given", { round: 4, model: "planner-large", advice: "Read the year once.\nRun the tests." }),
+      delta("Fixed."),
+      todo("advice_failed", { round: 5, model: "planner-large" }),
+    );
+    const layout = replyRows(state.messages[1].parts ?? [], true);
+    const shown = layout.rows.map((row) =>
+      row.kind !== "part" ? row.name : row.part.kind === "todo" ? row.part.todo.kind : row.part.kind,
+    );
+    expect(shown).toEqual(["text", "advice_asked", "text", "advice_failed"]);
+    expect(layout.notes.map((note) => note.kind === "todo" && note.todo.advice)).toEqual([
+      "Read the year once.\nRun the tests.",
+    ]);
   });
 
   it("renders as one line", () => {
@@ -235,20 +275,76 @@ describe("the goal (TD-5466)", () => {
     expect(label({ answer: "unanswered" })).toBe(
       "Step not compared with the goal: the agent did not answer",
     );
-    expect(label({ scope: "item", item: "Footer", answer: "closer" })).toBe("“Footer” meets the goal");
+    expect(label({ scope: "item", item: "Footer", answer: "closer" })).toBe(
+      "“Footer” does its part of the goal",
+    );
     expect(label({ scope: "item", item: "Footer", answer: "not_closer", reason: "misaligned" })).toBe(
       "“Footer” falls short, reopened: misaligned",
     );
+    expect(label({ scope: "item", item: "Footer", answer: "not_sure", reason: "only read" })).toBe(
+      "“Footer” not sure, reopened to check: only read",
+    );
+  });
+
+  it("tells a change that is left from one that waits for its check", () => {
+    const label = (extra: Partial<GoalCheck>) =>
+      goalLabel(goalFromEvent(check({ answer: "not_sure", reason: "only read", ...extra })));
+    expect(label({})).toBe("Step not checked yet; the check runs next: only read");
+    expect(label({ kept: true })).toBe("Step still not sure, left as it is (nothing changed since): only read");
+  });
+
+  it("tells an item that stayed done from one that was reopened", () => {
+    const label = (extra: Partial<GoalCheck>) =>
+      goalLabel(goalFromEvent(check({ scope: "item", item: "Footer", kept: true, ...extra })));
+    expect(label({ answer: "not_closer", reason: "misaligned" })).toBe(
+      "“Footer” falls short, left as done (no change seen since it was reopened): misaligned",
+    );
+    expect(label({ answer: "not_sure", reason: "only read" })).toBe(
+      "“Footer” not sure, left as done (no change seen since it was reopened): only read",
+    );
+  });
+
+  it("words the comparison of the work with the goal before the turn ends", () => {
+    const label = (extra: Partial<GoalCheck>) => goalLabel(goalFromEvent(check({ scope: "goal", ...extra })));
+    expect(label({ answer: "closer" })).toBe("Compared with the goal: met");
+    expect(label({ answer: "not_closer", reason: "the footer" })).toBe(
+      "Compared with the goal: not met, now on the list: the footer",
+    );
+    expect(label({ answer: "needs_user", reason: "the login for the server" })).toBe(
+      "Compared with the goal: needs you: the login for the server",
+    );
+    expect(label({ answer: "unanswered" })).toBe("Not compared with the goal: the agent did not answer");
+  });
+
+  it("keeps what is missing on the reply, and the other answers behind the notes line", () => {
+    const { state, apply } = bound();
+    apply(
+      delta("Not done: the footer\nGoal: not met, the footer"),
+      check({ scope: "goal", answer: "not_closer", reason: "the footer" }),
+      delta("The footer needs a login."),
+      check({ scope: "goal", answer: "needs_user", reason: "the login" }),
+      delta("All there."),
+      check({ scope: "goal", answer: "closer" }),
+    );
+    const layout = replyRows(state.messages[1].parts ?? [], true);
+    const shown = layout.rows.map((row) =>
+      row.kind !== "part" ? row.name : row.part.kind === "goal" ? row.part.goal.answer : row.part.kind,
+    );
+    expect(shown).toEqual(["text", "not_closer", "text", "needs_user", "text"]);
+    expect(layout.notes.map((note) => note.kind === "goal" && note.goal.answer)).toEqual(["closer"]);
+    // The comparison is read off the reply itself: none of its words go.
+    const first = layout.rows[0];
+    expect(first.kind === "part" && first.part.kind === "text" && first.part.text).toContain("Not done: the footer");
   });
 
   it("does not call an item reopened that stays done", () => {
     const label = (extra: Partial<GoalCheck>) =>
       goalLabel(goalFromEvent(check({ scope: "item", item: "Footer", kept: true, ...extra })));
     expect(label({ answer: "not_closer", reason: "misaligned" })).toBe(
-      "“Footer” falls short, but stays done, as nothing changed since it was reopened: misaligned",
+      "“Footer” falls short, left as done (no change seen since it was reopened): misaligned",
     );
     expect(label({ answer: "not_sure" })).toBe(
-      "“Footer” not sure, but stays done, as nothing changed since it was reopened",
+      "“Footer” not sure, left as done (no change seen since it was reopened)",
     );
   });
 

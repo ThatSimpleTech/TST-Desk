@@ -98,7 +98,7 @@ _EDIT_ITEM = {_key(real): real for real in EDIT_ITEM_KEYS} | {
 }
 
 #: A to-do item's ``status`` by the word other harnesses use.
-_STATUSES = {"completed": "done"}
+_STATUSES = {"completed": "done", "cancelled": "dropped", "canceled": "dropped"}
 
 #: Lines before and lines after a match: ``context`` is both, so the larger
 #: one shows every line that was asked for.

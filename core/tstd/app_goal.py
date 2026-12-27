@@ -25,7 +25,16 @@ from .attachments import IMAGE_NOTE_OPENING
 from .autonomy.runner import CONTINUE_PREFIX
 from .branch_log import branch_events, jobs
 from .chat_history_rows import typed_text
-from .protocol import DaemonEvent, LineCommentAnchor, TodoLoop, TurnComplete, UserTurn, WorkGoal
+from .goal_end import NO_ANSWER
+from .protocol import (
+    DaemonEvent,
+    LineCommentAnchor,
+    TodoLoop,
+    TurnComplete,
+    TurnNeed,
+    UserTurn,
+    WorkGoal,
+)
 from .provider import ChatMessage
 from .session_goal import goal_directive, parse_goal_command
 from .todo_notes import NOTE_PREFIX
@@ -149,7 +158,7 @@ def _left_by(earlier: Sequence[Sequence[DaemonEvent]], room: int) -> str:
     too little to say anything.
     """
     last = earlier[-1][-1] if earlier else None
-    if not isinstance(last, TurnComplete) or all(need.kind == "changed" for need in last.needs):
+    if not isinstance(last, TurnComplete) or not any(map(_is_work, last.needs)):
         return ""
     goals = [e.goal for job in earlier for e in job if isinstance(e, TodoLoop) and e.goal]
     asked = goals[-1].request if goals else _joined(words_of(earlier[-1]))
@@ -159,19 +168,10 @@ def _left_by(earlier: Sequence[Sequence[DaemonEvent]], room: int) -> str:
     return " " + _LEFT.format(asked[:chars].rstrip())
 
 
-def app_goal_is_over(goal: WorkGoal | None, events: Sequence[DaemonEvent]) -> bool:
-    """Whether the app wrote *goal*, and the person has sent a message since."""
-    if goal is None:
-        return False
-    since = 0
-    by_app = (goal.quality, goal.check) == (APP_QUALITY, APP_CHECK)
-    for at, event in enumerate(events):
-        if isinstance(event, TodoLoop) and event.goal == goal:
-            since, by_app = at, event.by_app
-    return by_app and any(
-        isinstance(event, UserTurn) and event.steer is None and not _by_app(event.content)
-        for event in events[since:]
-    )
+def _is_work(need: TurnNeed) -> bool:
+    """Whether what an ending names is work that its job left. What the agent took off the
+    job, and that no reply said how the goal stands, are not."""
+    return need.kind not in ("changed", "dropped") and need.text != NO_ANSWER
 
 
 def words_of(events: Iterable[DaemonEvent]) -> list[str]:

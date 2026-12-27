@@ -84,6 +84,15 @@ describe("helpers", () => {
 		expect(progressLabel(PLAN.map((t) => ({ ...t, status: "done" as const })))).toBe("All 3 done");
 	});
 
+	it("count what is blocked and what was dropped apart", () => {
+		const step = (status: TaskListItem["status"]): TaskListItem => ({ content: status, status });
+		const three = [step("done"), step("done"), step("done")];
+		expect(progressLabel([...three, step("blocked"), step("dropped")])).toBe(
+			"3 of 5 done, 1 blocked, 1 dropped",
+		);
+		expect(progressLabel([...three, step("dropped")])).toBe("3 of 4 done, 1 dropped");
+	});
+
 	it("name the item in progress, else the next pending one", () => {
 		expect(currentTask(PLAN)?.content).toBe("Fix the date parser");
 		expect(currentTask([PLAN[0], PLAN[2]])?.content).toBe("Run the suite");
@@ -92,6 +101,11 @@ describe("helpers", () => {
 
 	it("label each status in words", () => {
 		expect(PLAN.map((t) => statusLabel(t.status))).toEqual(["Done", "In progress", "Pending"]);
+	});
+
+	it("has no strip for a list of done and dropped steps", () => {
+		expect(statusLabel("dropped")).toBe("Dropped");
+		expect(showTaskStrip([PLAN[0], { content: "Rename it", status: "dropped" }])).toBe(false);
 	});
 
 	it("hide the strip once nothing is left", () => {
@@ -186,6 +200,21 @@ describe("Plan pane", () => {
 		emit(taskList("s1", PLAN, 7));
 		flushSync();
 		expect(target.querySelector('dl[aria-label="Goal"]')).toBeNull();
+	});
+
+	it("shows a dropped step as dropped, with the reason", () => {
+		focus("s1");
+		emit(
+			taskList("s1", [
+				{ content: "Fix the date parser", status: "done" },
+				{ content: "Rename the module", status: "dropped", note: "No caller uses the old name" },
+			]),
+		);
+		component = mount(PlanPane, { target });
+		flushSync();
+		expect(target.textContent).toContain("1 of 2 done, 1 dropped");
+		const rows = [...target.querySelectorAll("li")].map((li) => li.textContent?.replace(/\s+/g, " ").trim());
+		expect(rows[1]).toBe("– Rename the module Dropped: No caller uses the old name Dropped");
 	});
 
 	it("follows each update and keeps another chat's list out", () => {

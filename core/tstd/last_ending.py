@@ -3,24 +3,29 @@
 A job that ended with "Needs you" or "Done, not checked" named what was left: a
 check that had not passed, a step that was blocked or still open.
 
-Such a check counts in the next job, as one that has not passed since, when the
-job has to do with it: the person's message says no job by itself ("continue"),
-or names the check; or the job works on a step that was open or blocked then,
-changes a file that job changed, or runs the check itself
-(:class:`~tstd.job_checks.JobChecks`). Otherwise it says nothing of the job. The
-ending names it once more, as from before, so that a wrong guess can be seen, and
-the one after that no more. A check that can no longer be run
+One rule says what such a thing has to do with the next job (:class:`Asked`, and what
+the job works on). It **counts** when the person's message is a go-ahead ("continue"), or
+when the job works on it. For a check that is a step that was open or blocked then, a file
+that job changed, or a run of the check itself (:class:`~tstd.job_checks.JobChecks`); for
+a step, that the agent takes it up in its list (``todo_loop.py``). A check counts too when
+the message names it, or says no job by itself. Otherwise it says nothing of the job, and a
+blocked step does not make it wait for the person. The ending **names** it once more, as
+from before, so that a wrong guess can be seen, and the ones after that no more, until a
+plain go-ahead or, for a step, a message that names it. A step that the agent says again it
+needs the user for is named each time.
+
+A check that counts is one that has not passed since. A check that can no longer be run
 (:mod:`tstd.checks_gone`) is only named, and so is an inline script
-(``python3 - <<'PY'``): once mended, it is another one.
+(``python3 - <<'PY'``): once mended, it is another one. A step that counts is the job's
+own once the agent works on it, and all of them are after a plain go-ahead. After a
+message of its own a step that it seems to name is put to the agent with the comparison:
+the words of a step are also in "not yet", so whether the message asks for it is not read
+out of them. "Goal: met" is the answer that it does not, and the step is from before like
+any other. Without that answer it leaves the job "Done, not checked" while it is still
+open. A short message that is no go-ahead ("Make an icon.") may well be another job, so the
+open steps stay from before.
 Whether a goal was written has no part in it: a model words its goal anew for the
 same work, and writes none for other work.
-
-The steps are the list's own. They are named until they are done or dropped, or a
-goal is written for another job. Two kinds of goal are the same job going on. A
-model may write its goal anew after a bare "continue". And the app's goal lasts
-for one job (TD-5524), so the turn after it always gets a new one; when the
-person wrote too little to say what to do, that goal is the last one with their
-words after it.
 
 All of it is read from the log, so it survives a restart and follows the branch.
 """
@@ -33,23 +38,24 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .app_goal import says_a_job, says_what_to_do, words_of
+from .app_goal import says_a_job, words_of
 from .branch_log import branch_events, jobs
 from .check_commands import CheckLine, CheckName, inline_program, read_line
 from .checks_gone import checks_gone
+from .goal_end import NEVER_MADE, says_go_on
 from .job_checks import HIDDEN, JobChecks, LeftCheck, helpers_files
 from .plain_checks import INTERPRETERS, kinds_of
 from .protocol import (
     DaemonEvent,
     StopCheck,
-    TaskList,
-    TodoLoop,
+    TaskListItem,
     ToolCall,
     TurnComplete,
     TurnNeed,
     UserTurn,
 )
 from .protocol import ToolResult as ToolResultEvent
+from .task_list import explained, names_step, shares_word
 from .tools.results import ToolResult
 from .turn_outcome import NEED_TEXT_CHARS
 from .work_checks import changed_files, shown_command, took_effect
@@ -58,10 +64,29 @@ if TYPE_CHECKING:
     from .session import Session
 
 _Run = tuple[str, Mapping[str, Any], ToolResult]
+#: The kinds of what an ending names that are open or blocked steps of its own job.
+_STEPS = frozenset({"blocked", "open", "left"})
 #: `exited with code 1`, `ran out of time (exit code 124)`.
 _CODE = re.compile(r"\bcode (-?\d+)\b")
 #: The words of a message or a command, without the signs around them.
 _SAID = re.compile(r"[\w./:@=-]*\w")
+
+
+class Asked:
+    """What the person's *message* says of the checks and the steps an earlier job left."""
+
+    def __init__(self, message: str) -> None:
+        self._message = message
+        #: It says no job by itself: a go-ahead, or a few words that may be an answer.
+        self.no_job = not says_a_job([message])
+        #: It is a plain go-ahead: what an ending has named may be named again.
+        self.goes_on = says_go_on(message)
+
+    def names(self, left: LeftCheck | TaskListItem) -> bool:
+        """Whether the message names that check, or that step."""
+        if isinstance(left, LeftCheck):
+            return _names_it(self._message, left)
+        return names_step(self._message, left.content)
 
 
 class LastEnding:
@@ -77,35 +102,48 @@ class LastEnding:
         #: What it named as left by an earlier job.
         self.before = last.before if isinstance(last, TurnComplete) else []
 
-    @property
-    def named_steps(self) -> bool:
-        """Whether it named steps of the list, blocked or open."""
-        return any(need.kind in ("blocked", "open") for need in self.needs)
-
-    def over(self) -> bool:
-        """Whether a goal written since then began another job, whose steps are its own."""
-        goals = [e for e in self._before if isinstance(e, TodoLoop) and e.goal is not None]
-        by_app = goals[-1].by_app if goals else False
-        for at, event in enumerate(self._since):
-            if not isinstance(event, TodoLoop) or event.goal is None:
-                continue
-            words = words_of(self._since[:at])
-            changed = event.kind == "goal_changed" and not by_app
-            if any(map(says_what_to_do, words)) if changed else says_a_job(words):
-                return True
-            by_app = event.by_app
-        return False
+    def never_made(self) -> list[str]:
+        """The files it named for a change that was never made, those that are there now aside."""
+        named = [need.text for need in self.needs if need.reason == NEVER_MADE]
+        return [file for file in named if not (self._root and (self._root / file).exists())]
 
     def carry_into(self, work: JobChecks) -> None:
         """Give the checks it named that have not passed since to the turn's *work*."""
         said = [e for e in self._since if isinstance(e, UserTurn) and e.steer is None][-1:]
-        message = " ".join(words_of(said))
-        goes_on = not says_a_job([message])
+        asked = Asked(" ".join(words_of(said)))
         work.before = self._checks()
         for check in list(work.before):
-            check.told = check.told and (not goes_on or _inline(check) == check.left)
-            if not check.gone and (goes_on or _names_it(message, check)):
+            check.told = check.told and (not asked.goes_on or _inline(check) == check.left)
+            if not check.gone and (asked.no_job or asked.names(check)):
                 work.count(check)
+
+    def told_steps(self) -> dict[str, TurnNeed]:
+        """The steps that an ending has named as from before, as it named them: once is
+        enough, until a plain go-ahead, a message that names the step or a job that has it
+        as its own."""
+        told: dict[str, TurnNeed] = {}
+        for event in (*self._before, *self._since):
+            if isinstance(event, TurnComplete):
+                told.update({need.text: need for need in event.before if need.kind in _STEPS})
+                for need in event.needs:
+                    told.pop(need.text, None)
+            elif isinstance(event, UserTurn) and event.steer is None:
+                if Asked(" ".join(words_of([event]))).goes_on:
+                    told.clear()
+        now = words_of(self._since)
+        return {n: need for n, need in told.items() if not any(names_step(w, n) for w in now)}
+
+    def may_bring(self, step: TaskListItem) -> bool:
+        """Whether a message since then may bring what *step* waits for: it has a word of it.
+        "The photo is in the folder now." has one of "Photo of the shop"."""
+        name = explained(step.content)[0] if step.by_app else step.content
+        return any(shares_word(words, name) for words in words_of(self._since))
+
+    def is_asked(self) -> bool:
+        """Whether the last message since then is a question."""
+        return any(
+            words.rstrip(" *_)\"'\u201d").endswith("?") for words in words_of(self._since)[-1:]
+        )
 
     def _checks(self) -> list[LeftCheck]:
         named = self._named_checks()
@@ -145,25 +183,26 @@ class LastEnding:
         parts = [replace(check, left=gone, gone=True), replace(check, left=check.left - gone)]
         return [part for part in parts if part.left]
 
-    def _job_of(self, need: TurnNeed) -> tuple[frozenset[str], dict[str, str]]:
-        """The files changed by the job that left *need*, and its list at the end.
+    def _job_of(self, need: TurnNeed) -> tuple[frozenset[str], frozenset[str]]:
+        """The files changed by the job that left *need*, and its own steps that were open
+        or blocked at its end. What was done says nothing: "Run the tests" is on every list.
 
         A job that only named it as from before had nothing to do with it. When
         several in a row left it, they were one piece of work.
         """
         files: frozenset[str] = frozenset()
-        steps: dict[str, str] | None = None
-        for at in reversed(range(len(self._jobs))):
-            job = self._jobs[at]
+        steps: frozenset[str] | None = None
+        for job in reversed(self._jobs):
             end = job[-1]
             if not isinstance(end, TurnComplete):
                 break
             if any(left.text == need.text for left in end.needs):
                 files |= self._files_of(job)
-                steps = self._steps_at(at) if steps is None else steps
+                own = frozenset(left.text for left in end.needs if left.kind in _STEPS)
+                steps = own if steps is None else steps
             elif all(left.text != need.text for left in end.before):
                 break
-        return files, steps or {}
+        return files, steps or frozenset()
 
     def _files_of(self, job: Sequence[DaemonEvent]) -> frozenset[str]:
         ran = (run for run in _runs(job) if took_effect(run[2]))
@@ -172,13 +211,6 @@ class LastEnding:
         logged = self._session.event_log.all_events
         helped = helpers_files((e for e in logged if first <= e.seq <= last), self._root)
         return helped.union(*own)
-
-    def _steps_at(self, at: int) -> dict[str, str]:
-        """What was open or blocked on the list when job *at* ended. What was done
-        says nothing: "Run the tests" is on every list."""
-        lists = [e for job in self._jobs[: at + 1] for e in job if isinstance(e, TaskList)]
-        items = lists[-1].items if lists else []
-        return {item.content: item.status for item in items if item.status != "done"}
 
     def _named_checks(self) -> list[TurnNeed]:
         """The commands it named. The done-check's items are left out: the

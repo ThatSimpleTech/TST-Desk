@@ -484,6 +484,8 @@ async def test_loop_offers_consult_on_worker_turns_only_and_caps_each_turn(
                 consult(2),
                 consult(3),
                 Script(kind="stream", content="Done."),
+                # Asked by the app after three calls without a list.
+                Script(kind="stream", content="Goal: met"),
                 consult(4),
                 Script(kind="stream", content="Done again."),
             ],

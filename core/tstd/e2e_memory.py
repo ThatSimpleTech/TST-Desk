@@ -102,6 +102,8 @@ def _provider(workspace: Path) -> MockProvider:
             ],
             _WORKER: [
                 Script(kind="stream", content="Noted the convention."),
+                # The answer to the app's question at the end of a job that changed files.
+                Script(kind="stream", content="Goal: met"),
                 Script(kind="text", content=distill),
             ],
         },

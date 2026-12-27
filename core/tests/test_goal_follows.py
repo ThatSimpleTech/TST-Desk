@@ -27,6 +27,7 @@ from tstd.protocol import TaskListItem, TodoLoop, TurnAttachment, UserTurn, Work
 from tstd.provider import ChatMessage, content_as_text
 from tstd.session import Session
 from tstd.task_list import carry_text, follow_branch
+from tstd.todo_loop import FREE_CHANGES
 
 __all__ = ["project"]
 pytestmark = pytest.mark.goal_gate
@@ -60,6 +61,11 @@ def _stubborn() -> list[Script]:
     return [*STUBBORN, write("page"), *[say("It is written.")] * 4]
 
 
+def _next_job() -> list[Script]:
+    """The same model in a chat that has had a goal: its first changes run without one."""
+    return [*[write(f"draft {n}") for n in range(FREE_CHANGES)], *_stubborn()]
+
+
 @pytest.fixture
 async def chat(project: Path) -> AsyncIterator[Chat]:
     chat = Chat(project)
@@ -76,10 +82,10 @@ async def test_an_edited_message_is_not_held_to_the_old_goal(chat: Chat, model: 
     await chat.send(MENU, *(_work("A menu") if own else _stubborn()))
     assert chat.goal() == ("A menu" if own else MENU)
     await chat.edit(0, PACKING, write("list"), say("Which things do you own already?"))
-    # No goal of the new message was written: the change came back.
+    # No goal of the new message was written.
     assert chat.goal() is None
     assert "pizz" not in "".join(content_as_text(m.content) for m in chat.mock.calls[0].messages)
-    await chat.edit(0, PACKING, *_stubborn())
+    await chat.edit(0, PACKING, *_next_job())
     assert chat.goal() == PACKING
 
 
@@ -164,7 +170,7 @@ async def test_the_goal_of_a_branch_survives_a_restart(chat: Chat) -> None:
 async def test_the_apps_goal_lasts_for_its_job(chat: Chat) -> None:
     await chat.send(MENU, *_stubborn())
     assert chat.goal() == MENU
-    await chat.send(ANOTHER, *_stubborn())
+    await chat.send(ANOTHER, *_next_job())
     # The next job is asked for its own goal, and gets its own words.
     assert chat.goals() == [(MENU, True), (ANOTHER, True)]
     assert chat.goal() == ANOTHER
@@ -176,10 +182,17 @@ async def test_the_next_job_is_asked_for_its_own_goal(chat: Chat) -> None:
     assert chat.goals() == [(MENU, True), ("An invitation", False)]
 
 
-async def test_a_go_ahead_after_the_apps_goal_still_says_what_was_asked(chat: Chat) -> None:
+@pytest.mark.parametrize(
+    ("message", "goal"), [("continue", MENU), ("Siga", f"{MENU} Siga")], ids=["go-on", "few-words"]
+)
+async def test_a_go_ahead_after_the_apps_goal_still_says_what_was_asked(
+    chat: Chat, message: str, goal: str
+) -> None:
+    """ "continue" goes on with that goal. Other words follow it when they are too few
+    to say what to do."""
     await chat.send(MENU, *_stubborn())
-    await chat.send("continue", *_stubborn())
-    assert chat.goal() == f"{MENU} continue"
+    await chat.send(message, *_next_job())
+    assert chat.goal() == goal
 
 
 async def test_a_goal_the_model_wrote_stays_over_the_next_message(chat: Chat) -> None:
@@ -192,7 +205,7 @@ async def test_a_goal_the_model_wrote_stays_over_the_next_message(chat: Chat) ->
 async def test_the_apps_goal_is_over_after_a_restart_too(chat: Chat) -> None:
     await chat.send(MENU, *_stubborn())
     await chat.restart()
-    await chat.send(ANOTHER, *_stubborn())
+    await chat.send(ANOTHER, *_next_job())
     assert chat.goal() == ANOTHER
 
 
@@ -219,7 +232,7 @@ async def test_a_job_that_ended_is_not_quoted_again(chat: Chat) -> None:
     await chat.send(MENU, *_stubborn())
     thanks = "Thank you, that is just what I wanted."
     await chat.send(thanks, say("Good."))
-    await chat.send(ANOTHER, *_stubborn())
+    await chat.send(ANOTHER, *_next_job())
     assert chat.goal() == f"{thanks} {ANOTHER}"
 
 
@@ -257,7 +270,7 @@ async def test_what_the_app_sent_in_an_unattended_run_is_not_quoted(chat: Chat) 
     charter = Charter(objective=MENU, definition_of_done=done, boundary=wall, caps=caps)
     await chat.send(first_prompt(charter), say("Six are done."))
     await chat.send(continue_prompt(charter, 1), say("All are done."))
-    await chat.send(ANOTHER, *_stubborn())
+    await chat.send(ANOTHER, *_next_job())
     assert chat.goal() == f"{MENU} {ANOTHER}"
 
 
@@ -273,7 +286,7 @@ async def test_words_still_in_a_cut_log_are_quoted_once(chat: Chat) -> None:
     await chat.send("Six, please", *_stubborn())
     assert chat.goal() == "Pizza menu. Six, please"
     _drop_first_turn(chat)
-    await chat.send("ok", *_stubborn())
+    await chat.send("ok", *_next_job())
     assert chat.goal() == "Pizza menu. Six, please. ok"
 
 
@@ -283,7 +296,7 @@ async def test_a_word_that_only_ends_like_the_message_stays_whole(chat: Chat) ->
     _drop_first_turn(chat)
     log = chat.session.event_log
     log.replace([e for e in log.all_events if not isinstance(e, UserTurn)])
-    await chat.send("ok", *_stubborn())
+    await chat.send("ok", *_next_job())
     assert chat.goal() == "Write a. cookbook. ok"
 
 

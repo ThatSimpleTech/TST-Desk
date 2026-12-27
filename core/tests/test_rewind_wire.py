@@ -57,9 +57,11 @@ async def _two_turns(
         [
             _write("a.txt", "turn one\n"),
             Script(kind="stream", content="Done"),
+            Script(kind="stream", content="Goal: met"),
             _write("a.txt", "turn two\n"),
             _write("b.txt", "new in turn two\n"),
             Script(kind="stream", content="Done"),
+            Script(kind="stream", content="Goal: met"),
         ]
     )
     runner = await start_loop(

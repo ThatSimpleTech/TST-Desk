@@ -27,6 +27,9 @@ from tstd.provider import ChatCompletionRequest, content_as_text
 from tstd.router import TierRouter
 from tstd.session import Session, SessionRunner
 
+#: The answer when the app asks a turn that wrote something whether its goal is met.
+GOAL_MET = Script(kind="stream", content="Goal: met")
+
 
 def _workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
     ws = tmp_path / "ws"
@@ -105,6 +108,7 @@ class TestSystemMessageHoldsForTheTurn:
                     _write_call("src/icons.tsx", "export const Icon = 1;\n"),
                     _write_call("src/menu.tsx", "export const Menu = 1;\n"),
                     Script(kind="stream", content="done"),
+                    GOAL_MET,
                     Script(kind="stream", content="second turn"),
                 ]
             }
@@ -116,21 +120,23 @@ class TestSystemMessageHoldsForTheTurn:
         assert (ws / "src" / "icons.tsx").exists()
         assert (ws / "src" / "menu.tsx").exists()
         first_turn = _turn_calls(mock)
-        assert len(first_turn) == 3
+        assert len(first_turn) == 4
         # The turn's map was read before the writes, and every call of the
         # turn sends that same system message.
         assert "src/app.py" in _system(first_turn[0])
         assert "icons.tsx" not in _system(first_turn[0])
         assert _system(first_turn[1]) == _system(first_turn[0])
         assert _system(first_turn[2]) == _system(first_turn[0])
+        assert _system(first_turn[3]) == _system(first_turn[0])
         # Nothing else in the request moves either: each call is the last
         # one with the new step appended, so a prompt cache keeps all of it.
         _assert_appended(first_turn[0], first_turn[1])
         _assert_appended(first_turn[1], first_turn[2])
+        _assert_appended(first_turn[2], first_turn[3])
 
         await session.add_user_message("thanks")
         await wait_for_turn(session, 2)
-        second_turn = _turn_calls(mock)[3]
+        second_turn = _turn_calls(mock)[4]
         assert "icons.tsx" in _system(second_turn)
         assert "menu.tsx" in _system(second_turn)
         await runner.cancel()
@@ -147,6 +153,7 @@ class TestSystemMessageHoldsForTheTurn:
                 "test-brain": [
                     _write_call("src/icons.tsx", "export const Icon = 1;\n"),
                     Script(kind="stream", content="done"),
+                    GOAL_MET,
                     Script(kind="stream", content="second turn"),
                 ]
             }
@@ -159,7 +166,7 @@ class TestSystemMessageHoldsForTheTurn:
 
         calls = _turn_calls(mock)
         assert "icons.tsx" not in _system(calls[1])
-        assert "icons.tsx" in _system(calls[2])
+        assert "icons.tsx" in _system(calls[3])
         await runner.cancel()
 
     async def test_memory_is_read_once_per_turn(
@@ -185,6 +192,7 @@ class TestSystemMessageHoldsForTheTurn:
                 "test-brain": [
                     _write_call("notes.md", "one\n"),
                     Script(kind="stream", content="done"),
+                    GOAL_MET,
                     Script(kind="stream", content="again"),
                 ]
             }
@@ -200,7 +208,7 @@ class TestSystemMessageHoldsForTheTurn:
         await session.add_user_message("next")
         await wait_for_turn(session, 2)
         assert len(loads) == 2
-        assert "<memory read 2>" in _system(_turn_calls(mock)[2])
+        assert "<memory read 2>" in _system(_turn_calls(mock)[3])
         await runner.cancel()
 
     async def test_a_skill_loaded_mid_turn_reaches_the_next_call_once(
@@ -225,6 +233,7 @@ class TestSystemMessageHoldsForTheTurn:
                     ),
                     _write_call("a.txt", "a\n"),
                     Script(kind="stream", content="done"),
+                    GOAL_MET,
                 ]
             }
         )
@@ -233,11 +242,12 @@ class TestSystemMessageHoldsForTheTurn:
         await wait_for_turn(session, 1)
 
         calls = _turn_calls(mock)
-        assert len(calls) == 3
+        assert len(calls) == 4
         assert "PACK_SKILL_BODY" not in _system(calls[0])
         assert "PACK_SKILL_BODY" in _system(calls[1])
         # Rebuilt once for the skill, then held again.
         _assert_appended(calls[1], calls[2])
+        _assert_appended(calls[2], calls[3])
         await runner.cancel()
 
     async def test_each_tier_keeps_its_own_prompt(
@@ -253,6 +263,7 @@ class TestSystemMessageHoldsForTheTurn:
                     _write_call("b.txt", "b\n"),
                     _write_call("c.txt", "c\n"),
                     Script(kind="stream", content="done"),
+                    GOAL_MET,
                 ],
             }
         )
@@ -279,10 +290,12 @@ class TestSystemMessageHoldsForTheTurn:
             "test-worker",
             "test-worker",
             "test-worker",
+            "test-worker",
         ]
         assert len({_system(call) for call in calls[1:]}) == 1
         _assert_appended(calls[1], calls[2])
         _assert_appended(calls[2], calls[3])
+        _assert_appended(calls[3], calls[4])
         await runner.cancel()
 
 

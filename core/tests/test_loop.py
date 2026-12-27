@@ -8,6 +8,7 @@ multi-turn conversation.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -17,6 +18,7 @@ import pytest
 from tests.test_dispatch import attach_auto_approver, make_classifier
 from tstd.autonomy import Boundary
 from tstd.config import ModelConfig, Preset, TierConfig
+from tstd.logging import JSONFormatter
 from tstd.loop import agent_loop
 from tstd.mock import MockProvider, Script
 from tstd.protocol import AssistantDelta, AssistantReasoning, RuleActivated, TurnComplete, UserTurn
@@ -896,14 +898,17 @@ class TestTurnStartedLogging:
             runner = await start_loop(session, router, mock, config)
             await wait_for_turn(session, 2)
 
+        # As the log file has it: a field the formatter leaves out is of no use there.
         started = [
-            r for r in caplog.records if r.name == "tstd.loop" and r.getMessage() == "turn started"
+            json.loads(JSONFormatter().format(r))
+            for r in caplog.records
+            if r.name == "tstd.loop" and r.getMessage() == "turn started"
         ]
         assert len(started) == 2
-        assert started[0].session_id == session.id
-        assert started[0].queued_messages == 1  # the second send still waited
-        assert started[0].content_length == 3
-        assert started[1].queued_messages == 0
+        assert started[0]["session_id"] == session.id
+        assert started[0]["queued_messages"] == 1  # the second send still waited
+        assert started[0]["content_length"] == 3
+        assert started[1]["queued_messages"] == 0
 
         await runner.cancel()
 

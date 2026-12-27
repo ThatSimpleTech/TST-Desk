@@ -21,13 +21,15 @@ import { createMessageQueue, type QueuedMessage, type SendMode } from "./chat-qu
 import { createDraftStore, noteSent, type DraftStore } from "./draft-store";
 import type { SentFiles } from "./sent-files-held";
 import { createFirstTokenWait } from "./first-token-wait";
+import { createAppAsk } from "./app-ask";
 import { createMessageOutbox, type MessageOutbox } from "./message-outbox";
 import { resetDisclosures } from "./reasoning-disclosure.svelte.js";
-import { applyBind } from "./session-binding";
+import { applyBind, isTerminal } from "./session-binding";
 import type { SentFileRef } from "./sent-files";
 import type {
   ClientMessageUnion,
   DaemonEventUnion,
+  ProviderWait,
   SessionState,
   SessionSummary,
   SetPlan,
@@ -72,6 +74,8 @@ export interface ChatState {
   retryReason: string | null;
   /** A failed model call is tried again after a wait (TD-5530). */
   tryingAgain: { attempt: number; of: number } | null;
+  /** The turn waits for its model server and goes on by itself. */
+  serverWait: ProviderWait | null;
   /** Seconds the last turn took, as measured by the daemon on turn_complete.
    *  The UI never times turns itself (AGENTS §6). Cleared on the next send. */
   lastTurnDuration: number | null;
@@ -166,6 +170,8 @@ export interface ChatStore {
    *  refuses too and says why. */
   compactContext(guidance?: string, userIndex?: number): boolean;
   cancelTurn(): boolean;
+  /** Ask the model server again now rather than at the next try. */
+  tryServerNow(): boolean;
   /** Attach the pane to a session chosen in the rail (TD-1701): detach the
    *  current one, clear the pane, attach — the replay rebuilds history
    *  through the same reducer as live events. No-op for the attached id. */
@@ -211,6 +217,7 @@ export function createChatState(): ChatState {
     retryingReply: false,
     retryReason: null,
     tryingAgain: null,
+    serverWait: null,
     lastTurnDuration: null,
     lastTurnError: null,
     lastTurnOutcome: null,
@@ -290,8 +297,8 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
   const parked = new Map<string, { rows: QueuedMessage[]; seq: number }>();
   let lastSeq = -1;
   let drainFloor = -1;
-  // TD-5511: while a held replay is handed on, the end of a turn in it says
-  // nothing of the queue; whether the last one left the loop free does.
+  // TD-5511: while a held replay is handed on, the end or the pause of a turn
+  // in it says nothing of the queue; whether the turn is live after it does.
   let replaying = false;
   let freed = false;
 
@@ -360,8 +367,15 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
   ): boolean {
     const content = text.trim();
     if (state.sessionId === null || (content === "" && attachments.length === 0)) return false;
-    if (!showCancel(state.turnState)) return sendUserMessageToWire(content, "turn", attachments, plan);
+    const live = showCancel(state.turnState);
+    // Rows typed before it go first, unless the session is over and takes none.
+    const over = state.turnState !== null && isTerminal(state.turnState);
+    if (!live && (over || state.queued.length === 0)) return sendUserMessageToWire(content, "turn", attachments, plan);
     queue.add(content, attachments);
+    // A turn that waits for its model server may do so for hours, and what the
+    // person writes meanwhile is what ends the wait. Not sent, it stays queued.
+    if (state.serverWait !== null) for (const row of [...state.queued]) queue.sendNow(row.id);
+    else if (!live) queue.flushHead();
     return true;
   }
 
@@ -370,6 +384,7 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
   // Sent files that arrived before their call (chat-events.ts). They belong
   // to the bound session, so a bind lets them go with its rows.
   const earlyFiles = new Map<string, SentFileRef[]>();
+  const appAsk = createAppAsk();
 
   function switchSession(sessionId: string | null, turnState: SessionState["state"] | null): void {
     const moving = state.sessionId !== sessionId;
@@ -387,6 +402,7 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
       state.authors = {};
       state.lastTier = null;
       earlyFiles.clear();
+      appAsk.clear();
       sending.length = 0;
       sendingFiles.length = 0;
       state.refusedSend = null;
@@ -448,6 +464,7 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
     },
     flushDraft,
     earlyFiles,
+    appAsk,
   };
 
   return {
@@ -467,7 +484,7 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
       replaying = stage === "start";
       delivery.heldReplay(stage);
       if (replaying) freed = false;
-      else if (freed && state.turnState === null) queue.flushHead();
+      else if (freed && !showCancel(state.turnState)) queue.flushHead();
     },
 
     sendUserMessage,
@@ -490,7 +507,8 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
     },
 
     continueTurn(): boolean {
-      return sendUserMessage("Continue");
+      // It goes on with the turn that was cut off, so before what was typed behind it.
+      return showCancel(state.turnState) ? sendUserMessage("Continue") : sendUserMessageToWire("Continue");
     },
 
     keepDraft(): void {
@@ -535,6 +553,11 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
         state.reviewRunning = false;
       }
       return sent;
+    },
+
+    tryServerNow(): boolean {
+      if (state.sessionId === null || state.serverWait === null) return false;
+      return deps.send({ type: "retry_turn", session_id: state.sessionId });
     },
 
     selectSession(sessionId: string, turnState: SessionState["state"] | null): void {
@@ -586,6 +609,7 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
       state.draft = "";
       sending.length = 0;
       earlyFiles.clear();
+      appAsk.clear();
     },
   };
 }

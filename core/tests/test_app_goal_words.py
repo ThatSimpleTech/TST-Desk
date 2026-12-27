@@ -6,7 +6,12 @@ what was said earlier, and comments on lines are quoted by themselves.
 
 from __future__ import annotations
 
+from typing import Any
+
+import pytest
+
 from tstd.app_goal import REQUEST_MAX_CHARS, app_goal
+from tstd.goal_end import NO_ANSWER
 from tstd.protocol import (
     DaemonEvent,
     LineCommentAnchor,
@@ -168,3 +173,24 @@ def test_a_job_that_left_nothing_is_not_named() -> None:
     assert isinstance(ended, TurnComplete)
     done[-1] = ended.model_copy(update={"outcome": "checked", "needs": []})
     assert _asked([*done, *_said(JOB)]) == JOB
+
+
+@pytest.mark.parametrize(
+    ("need", "named"),
+    [
+        ({"kind": "open", "text": "Write the menu"}, True),
+        ({"kind": "left", "text": "Write the menu"}, True),
+        ({"kind": "unclear", "text": "the opening hours"}, True),
+        ({"kind": "unclear", "text": NO_ANSWER}, False),
+        ({"kind": "dropped", "text": "Write the menu"}, False),
+        ({"kind": "changed", "text": "menu.md"}, False),
+    ],
+    ids=["open", "left", "missing", "no answer", "dropped", "changed"],
+)
+def test_only_work_of_its_own_names_the_job_before(need: dict[str, Any], named: bool) -> None:
+    job = _job_left("Fix the cart.")
+    ended = job[-1]
+    assert isinstance(ended, TurnComplete)
+    job[-1] = ended.model_copy(update={"outcome": "unchecked", "needs": [TurnNeed(**need)]})
+    left = " (The job before it ended with work left: Fix the cart.)" if named else ""
+    assert _asked([*job, *_said(JOB)]) == JOB + left
