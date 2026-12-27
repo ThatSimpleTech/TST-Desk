@@ -15,6 +15,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
+from protocol_copies.guide import write_guide
 from protocol_copies.schema import write_schema
 from protocol_copies.source import Wire, read_wire
 from protocol_copies.typescript import write_typescript
@@ -24,6 +25,7 @@ REPO = Path(__file__).resolve().parent.parent.parent
 #: Each copy kept in git, and what writes it from the messages and its old text.
 COPIES: dict[str, Callable[[Wire, str], str]] = {
     "docs/protocol.schema.json": lambda wire, _: write_schema(wire),
+    "docs/architecture.md": write_guide,
     "ui/src/lib/protocol.ts": lambda wire, _: write_typescript(wire),
 }
 
