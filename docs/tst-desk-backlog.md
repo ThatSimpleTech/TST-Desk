@@ -18028,3 +18028,28 @@ agent, and again after each question of the app's.
 - [x] A done-check in words is judged from the report. After a "no" the agent writes it again, and that one counts
 
 **Size:** 5 · **Depends on:** TD-5002, TD-5112, TD-5521, TD-5560 · **Status:** In review
+
+### TD-5565 — Whole jobs from outside: the runner
+
+The engine's tests know it from inside. A part of it written in another language could not run them, and a fault
+between the parts, such as a message that a window drops, passes them. A whole job starts an engine as the app
+does, with the shipped settings, and checks what the person gets.
+
+- [x] The engine is a command. The jobs know it only by its socket, its files and its exit, and a test makes sure
+      that nothing in `core/wholejobs/` imports `tstd`
+- [x] Each job runs in a box of its own: an empty home, its own key store, a network with nothing but loopback.
+      Jobs run side by side, and beside a TST Desk that somebody uses
+- [x] The model is a stand-in whose answers stand in the job: pieces of a stream, tool calls, usage, errors, a cut
+      connection, slowness. An answer can check the request it answers
+- [x] The person is played: messages with files, approvals, answers to questions, Stop, a window that leaves and
+      comes back, a second window, a phone
+- [x] Everything is recorded in one folder a job: the requests as bytes, the messages both ways, the project and
+      the data folder before and after, the engine's own output, times, bytes written
+- [x] `compare` lists every difference between the recordings of two engines. What may differ is one short list with
+      a reason for each entry. The same engine twice gives none
+- [x] Six jobs: a small piece of work that ends as done; a question and an approval; Stop in the middle of an
+      answer; a window that leaves in the middle of an answer and comes back; a hard stop and a restart; a private
+      key in two pieces of a streamed answer
+- [x] A check of its own on GitHub, beside the others
+
+**Size:** 8 · **Status:** In review

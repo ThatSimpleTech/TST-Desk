@@ -1,0 +1,143 @@
+"""The recordings of the same job from two engines, side by side: every difference."""
+
+from __future__ import annotations
+
+import difflib
+import json
+from collections.abc import Iterable, Iterator, Mapping
+from pathlib import Path
+
+from .job import Kind
+from .pages import Page, pages
+from .steady import Steady
+
+#: Where, and what.
+Difference = tuple[str, str]
+#: Letters shown before and after the place where two texts part.
+_AROUND = 60
+
+
+def compare_all(one: Path, other: Path, kinds: Mapping[str, Kind]) -> int:
+    """Compare the jobs both folders hold and print what differs; 1 when anything does."""
+    differ = 0
+    for name, kind in kinds.items():
+        first, second = one / name, other / name
+        there = [folder for folder in (first, second) if (folder / "job.json").is_file()]
+        if not there:
+            continue
+        if len(there) == 1:
+            print(f"DIFFERENT  {name}: only in {there[0].parent}")
+            differ += 1
+            continue
+        found = list(compare(first, second, kind.may_swap))
+        print(f"{'DIFFERENT' if found else 'same'}  {name}")
+        for told, places in _together(found).items():
+            others = f" (also in {', '.join(places[1:])})" if places[1:] else ""
+            print(f"    {places[0]}: {told}{others}")
+        for swapped, why in kind.may_swap.items() if found else ():
+            print(f"    (the place of {swapped} is not compared: {why})")
+        differ += bool(found)
+    return 1 if differ else 0
+
+
+def _together(found: Iterable[Difference]) -> dict[str, list[str]]:
+    """The same difference told once, with every place it was found in."""
+    places: dict[str, dict[str, None]] = {}
+    for place, told in found:
+        places.setdefault(told, {})[place] = None
+    return {told: list(names) for told, names in places.items()}
+
+
+def compare(one: Path, other: Path, may_swap: Mapping[str, str]) -> Iterator[Difference]:
+    """Every difference between two recordings of one job."""
+    left, right = pages(one, may_swap), pages(other, may_swap)
+    pairs = _Pairs()
+    for name in [*left, *(n for n in right if n not in left)]:
+        if name not in right or name not in left:
+            if left.get(name) or right.get(name):
+                yield name, f"only in {'the first' if name in left else 'the second'}"
+            continue
+        yield from ((name, told) for told in _page(left[name], right[name], pairs))
+
+
+class _Pairs:
+    """Which made-up value of one run stands for which of the other."""
+
+    def __init__(self) -> None:
+        self._there: dict[str, str] = {}
+        self._back: dict[str, str] = {}
+
+    def fit(self, one: Steady, other: Steady) -> str:
+        """Why two lines of the same form do not say the same, or nothing."""
+        for a, b in zip(one.values, other.values, strict=True):
+            if self._there.setdefault(a, b) != b or self._back.setdefault(b, a) != a:
+                return f"{a} is not the one it was before ({_short(one.text)})"
+        return ""
+
+
+def _page(left: Page, right: Page, pairs: _Pairs) -> Iterator[str]:
+    texts = [line.text for line in left], [line.text for line in right]
+    steps = (
+        [("equal", 0, len(left), 0, len(right))]
+        if texts[0] == texts[1]
+        else difflib.SequenceMatcher(None, *texts, autojunk=False).get_opcodes()
+    )
+    for step, a, a_end, b, b_end in steps:
+        if step == "equal":
+            for one, other in zip(left[a:a_end], right[b:b_end], strict=True):
+                if told := pairs.fit(one, other):
+                    yield told
+            continue
+        both = min(a_end - a, b_end - b)
+        for one, other in zip(left[a : a + both], right[b : b + both], strict=True):
+            yield from _line(one.text, other.text)
+        for line in left[a + both : a_end]:
+            yield f"only in the first: {_short(line.text)}"
+        for line in right[b + both : b_end]:
+            yield f"only in the second: {_short(line.text)}"
+
+
+def _line(one: str, other: str) -> Iterator[str]:
+    """Where two lines part: by their fields when both are JSON, else by their letters."""
+    try:
+        found = list(_values(json.loads(one), json.loads(other), ""))
+    except ValueError:
+        yield _texts(one, other)
+        return
+    if found:
+        yield from found
+    else:
+        yield f"the same content in other letters: {_texts(one, other)}"
+
+
+def _values(one: object, other: object, where: str) -> Iterator[str]:
+    if isinstance(one, dict) and isinstance(other, dict):
+        for name in [*one, *(n for n in other if n not in one)]:
+            place = f"{where}.{name}" if where else str(name)
+            if name not in other:
+                yield f"{place}: only in the first: {_short(json.dumps(one[name]))}"
+            elif name not in one:
+                yield f"{place}: only in the second: {_short(json.dumps(other[name]))}"
+            else:
+                yield from _values(one[name], other[name], place)
+    elif isinstance(one, list) and isinstance(other, list) and len(one) == len(other):
+        for i, (a, b) in enumerate(zip(one, other, strict=True)):
+            yield from _values(a, b, f"{where}[{i}]")
+    elif isinstance(one, str) and isinstance(other, str):
+        if one != other:
+            yield f"{where}: {_texts(one, other)}"
+    elif one != other or type(one) is not type(other):
+        yield f"{where}: {_short(json.dumps(one))} / {_short(json.dumps(other))}"
+
+
+def _texts(one: str, other: str) -> str:
+    """The place where two texts part, from both."""
+    pairs = enumerate(zip(one, other, strict=False))
+    at = next((i for i, (a, b) in pairs if a != b), min(len(one), len(other)))
+    shown = [repr(text[max(0, at - _AROUND) : at + _AROUND]) for text in (one, other)]
+    return f"at letter {at + 1}: {shown[0]} / {shown[1]}"
+
+
+def _short(text: str, most: int = 4 * _AROUND) -> str:
+    text = text.rstrip("\n")
+    return text if len(text) <= most else f"{text[:most]}... ({len(text)} letters)"

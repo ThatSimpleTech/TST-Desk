@@ -24152,3 +24152,25 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
   comparison and the advice. The chat's text and its conversation are read whole. Someone who goes on with a
   backup finds the last list without a dropped step. Other option: a new format number. It would change nothing for
   them and stop two builds of one version from sharing a folder.
+
+---
+
+## 2026-12-27 — TD-5565: whole jobs from outside (Class B)
+
+- The jobs live in `core/wholejobs/`, apart from `core/tests/`, whose `conftest.py` switches parts of the engine
+  off. Other option: a mark on ordinary tests. One of those switches would then hold for a job sooner or later.
+- Each job runs in Linux namespaces made with `unshare`. Other options: only a `HOME` of its own, or a container.
+  With only a `HOME` the engine still looks for model servers at the computer's usual ports, and two jobs would
+  share them. A container needs a service and an image. The price: whole jobs run on Linux only.
+- Paths, the model's port and the ids of a person's messages are the same in every run. Other option: put them into
+  a fixed form afterwards. What does not differ needs no entry in the list of what may.
+- The engine's made-up ids may differ between two runs, but one has to stand where the other stood. Other option:
+  write the same word for each. A message under the wrong chat's id would then pass.
+- The window's messages and the engine's are compared each in their own order. How they lie between each other is
+  chance: both travel at once.
+- The pushed list of chats is not compared, only the answer when a window asks for it. The engine waits 50 ms for
+  more changes before it sends one, so the clock decides how many come.
+- The engine's log is recorded and not compared. It is for its makers, and another engine words it in its own way.
+- The key store and the programs that open a browser are stand-ins on `PATH`, as the engine finds the real ones.
+  Other option: a switch in the engine. Then not the shipped way would be tested.
+- A hard stop is a kill of the engine and all it started. The disk's cache stays, so it is not quite a power cut.

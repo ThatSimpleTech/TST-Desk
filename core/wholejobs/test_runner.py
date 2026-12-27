@@ -1,0 +1,312 @@
+"""The runner's own tests: a runner that sees no difference would prove nothing."""
+
+from __future__ import annotations
+
+import ast
+import asyncio
+import json
+import socket
+import sqlite3
+import subprocess
+from collections.abc import AsyncIterator, Callable
+from contextlib import closing
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from . import Request, box, call, cut, model, pause, refuse, say, think, together, wait
+from .compare import compare
+from .job import every
+from .model import StandIn
+from .record import Recording
+from .run import How, running
+from .steady import IN_TEXT, steady
+
+HERE = Path(__file__).parent
+CHAT_A = "11111111-aaaa-4bbb-8ccc-000000000001"
+CHAT_B = "22222222-aaaa-4bbb-8ccc-000000000002"
+
+
+def test_nothing_here_imports_the_engine() -> None:
+    """The jobs hold for an engine in any language only while they know none from inside."""
+    for path in HERE.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            names = [a.name for a in node.names] if isinstance(node, ast.Import) else []
+            names += [node.module or ""] if isinstance(node, ast.ImportFrom) else []
+            assert not [n for n in names if n.split(".")[0] in ("tstd", "tests")], path
+
+
+# -- the fixed form ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("one", "other"),
+    [
+        ('{"ts": 1798383551.159457}', '{"ts": 1798383999.1}'),
+        ("Sunday, 2026-12-27 15:04, UTC", "Monday, 2026-12-28 09:00, UTC"),
+        ("2026-12-27T15:04:02.084969+00:00", "2026-12-27T15:04:03+00:00"),
+        ('{"duration":0.029}', '{"duration":1.5}'),
+        (f"sessions/{CHAT_A}/meta.json", f"sessions/{CHAT_B}/meta.json"),
+        ('{"row_hash": "' + "a" * 64 + '"}', '{"row_hash": "' + "b" * 64 + '"}'),
+    ],
+)
+def test_what_may_differ_has_one_form(one: str, other: str) -> None:
+    assert steady(one).text == steady(other).text
+
+
+@pytest.mark.parametrize(
+    ("one", "other"),
+    [
+        ('{"result_hash": "' + "a" * 64 + '"}', '{"result_hash": "' + "b" * 64 + '"}'),
+        ("00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"),
+        ('{"tokens": 5242}', '{"tokens": 5243}'),
+        ("http://127.0.0.1:4141/v1", "http://127.0.0.1:4142/v1"),
+        ("version 0.5.20", "version 0.5.21"),
+    ],
+)
+def test_nothing_else_is_put_in_a_form(one: str, other: str) -> None:
+    assert steady(one).text != steady(other).text
+
+
+def test_each_entry_says_why() -> None:
+    assert all(entry.why.endswith(".") for entry in IN_TEXT)
+
+
+# -- compare -------------------------------------------------------------------------
+
+
+def _recording(folder: Path, chat: str, *, second: str | None = None, answer: str = "Two.") -> Path:
+    """A small recording as a job leaves it, with a chat that is called *chat*."""
+    second = second or chat
+    (folder / "model").mkdir(parents=True)
+    (folder / "windows").mkdir()
+    data = folder / "after/data"
+    data.mkdir(parents=True)
+    (folder / "job.json").write_text('{"good": true, "engine_runs": [{"exit": 0}]}')
+    (folder / "model/001-request.json").write_text(f'{{"model":"m","chat":"{chat}"}}')
+    note = {"at": 1.5, "request": 1, "answer": "1", "path": "/v1", "headers": {"host": "h"}}
+    (folder / "model/calls.jsonl").write_text(json.dumps(note) + "\n")
+    rows: list[tuple[str, dict[str, Any]]] = [
+        ("window", {"type": "attach", "session_id": chat}),
+        ("engine", {"type": "assistant_delta", "session_id": chat, "seq": 1, "delta": "One. "}),
+        ("engine", {"type": "ping"}),
+        ("engine", {"type": "cost_update", "session_id": chat, "seq": 2}),
+        ("engine", {"type": "assistant_delta", "session_id": second, "seq": 3, "delta": answer}),
+    ]
+    lines = [json.dumps({"at": i, "from": who, "message": m}) for i, (who, m) in enumerate(rows)]
+    (folder / "windows/1.jsonl").write_text("\n".join(lines) + "\n")
+    (data / "notes.txt").write_text("a line\n")
+    with closing(sqlite3.connect(data / "index.db")) as base, base:
+        base.execute("create table chats (id text, title text)")
+        base.execute("insert into chats values (?, 'Hello')", (chat,))
+    return folder
+
+
+@pytest.fixture
+def two(tmp_path: Path) -> tuple[Path, Path]:
+    return _recording(tmp_path / "one", CHAT_A), _recording(tmp_path / "other", CHAT_B)
+
+
+def test_two_good_runs_do_not_differ(two: tuple[Path, Path]) -> None:
+    assert list(compare(*two, {})) == []
+
+
+def _rewrite(name: str, old: str, new: str) -> Callable[[Path], None]:
+    def change(folder: Path) -> None:
+        path = folder / name
+        text = path.read_text()
+        assert old in text
+        path.write_text(text.replace(old, new))
+
+    return change
+
+
+def _title(folder: Path) -> None:
+    with closing(sqlite3.connect(folder / "after/data/index.db")) as base, base:
+        base.execute("update chats set title = 'Hallo'")
+
+
+@pytest.mark.parametrize(
+    ("change", "told"),
+    [
+        (_rewrite("model/001-request.json", '"model":"m"', '"model": "m"'), "in other letters"),
+        (_rewrite("model/001-request.json", '"m"', '"n"'), "model: at letter 1: 'm' / 'n'"),
+        (_rewrite("model/calls.jsonl", '"host": "h"', '"host": "i"'), "headers.host"),
+        (_rewrite("windows/1.jsonl", "One. ", "One."), "delta: at letter 5"),
+        (_rewrite("windows/1.jsonl", '"cost_update"', '"cost"'), "cost_update"),
+        (_rewrite("after/data/notes.txt", "a line", "a  line"), "after/data/notes.txt"),
+        (_rewrite("job.json", '"exit": 0', '"exit": 1'), "exits[0]: 0 / 1"),
+        (lambda f: (f / "after/data/notes.txt").chmod(0o600), "the files of after/data"),
+        (lambda f: (f / "after/data/notes.txt").unlink(), "only in the first"),
+        (_title, "title: at letter 2: 'Hello' / 'Hallo'"),
+    ],
+)
+def test_a_difference_is_told(
+    two: tuple[Path, Path], change: Callable[[Path], object], told: str
+) -> None:
+    change(two[1])
+    found = list(compare(*two, {}))
+    assert found
+    assert told in "\n".join(map(": ".join, found))
+
+
+def test_an_id_that_stands_for_another_chat_is_told(tmp_path: Path) -> None:
+    one = _recording(tmp_path / "one", CHAT_A)
+    mixed_up = _recording(tmp_path / "other", CHAT_B, second=CHAT_A)
+    ((place, told),) = compare(one, mixed_up, {})
+    assert place == "window 1, from the engine"
+    assert "is not the one it was before" in told
+
+
+def test_only_the_place_of_a_kind_that_may_swap_is_let_go(two: tuple[Path, Path]) -> None:
+    path = two[1] / "windows/1.jsonl"
+    lines = path.read_text().splitlines()
+    path.write_text("\n".join([*lines[:1], lines[3], lines[1], lines[2], lines[4]]) + "\n")
+    may_swap = {"cost_update": "told beside the answer"}
+    assert list(compare(*two, {}))
+    assert list(compare(*two, may_swap)) == []
+    _rewrite("windows/1.jsonl", "Two.", "Three.")(two[1])
+    assert list(compare(*two, may_swap))
+
+
+# -- the stand-in model --------------------------------------------------------------
+
+
+class _Asked:
+    """A stand-in on a free port, and what a client reads from it."""
+
+    def __init__(self, server: StandIn, port: int, trouble: list[str]) -> None:
+        self.server, self.port, self.trouble = server, port, trouble
+
+    async def ask(self, content: str, *, stream: bool = True) -> bytes:
+        body = {"model": "m", "stream": stream, "tools": [{"function": {"name": "t"}}]}
+        body |= {"messages": [{"role": "user", "content": content}]}
+        raw = json.dumps(body).encode()
+        reader, writer = await asyncio.open_connection("127.0.0.1", self.port)
+        writer.write(b"POST /v1/chat/completions HTTP/1.1\r\nConnection: close\r\n")
+        writer.write(f"Content-Length: {len(raw)}\r\n\r\n".encode() + raw)
+        got = b""
+        while not got.endswith((b"0\r\n\r\n", b"}")) and (part := await reader.read(65536)):
+            got += part
+        writer.close()
+        await writer.wait_closed()
+        return got
+
+
+@pytest.fixture
+async def asked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[_Asked]:
+    with closing(socket.create_server(("127.0.0.1", 0))) as free:
+        port = int(free.getsockname()[1])
+    monkeypatch.setattr(model, "FIRST_PORT", port)
+    trouble: list[str] = []
+    recording = Recording(tmp_path)
+    server = StandIn(recording, trouble.append)
+    await server.start()
+    yield _Asked(server, port, trouble)
+    await server.stop()
+    recording.close()
+
+
+async def test_the_pieces_of_an_answer_stay_pieces(asked: _Asked) -> None:
+    asked.server.will(say(think("Hm."), "One. ", "Two."), together(call("a", x=1), call("b")))
+    told = await asked.ask("Hello")
+    for piece in (b'"reasoning_content": "Hm."', b'"One. "', b'"Two."'):
+        assert piece in told
+    assert b'"finish_reason": "stop"' in told
+    tools = await asked.ask("Go on")
+    assert b"call_2_0" in tools
+    assert b"call_2_1" in tools
+    assert b'"finish_reason": "tool_calls"' in tools
+    assert asked.trouble == []
+
+
+async def test_an_answer_waits_until_the_job_says_go(asked: _Asked) -> None:
+    asked.server.will(say("One. ", wait("half"), "Two."))
+    reading = asyncio.create_task(asked.ask("Hello"))
+    await asked.server.waits("half")
+    assert not reading.done()
+    asked.server.go_on("half")
+    assert b"Two." in await reading
+
+
+async def test_errors_cuts_and_slowness(asked: _Asked) -> None:
+    asked.server.will(refuse(402, "no money left"), say("One. ", cut()), say(pause(0.01), "Slow."))
+    assert (await asked.ask("a")).startswith(b"HTTP/1.1 402")
+    half = await asked.ask("b")
+    assert b"One. " in half
+    assert b'finish_reason": "' not in half
+    assert b"Slow." in await asked.ask("c")
+
+
+async def test_a_request_that_asks_for_no_stream(asked: _Asked) -> None:
+    asked.server.will(say("One. ", "Two."))
+    assert b'"content": "One. Two."' in await asked.ask("Hello", stream=False)
+
+
+async def test_a_conversation_that_drifted_is_loud(asked: _Asked) -> None:
+    def in_spanish(request: Request) -> bool:
+        return "Hola" in request.text
+
+    asked.server.will(say("a", asked="Bye"), say("b", asked=in_spanish))
+    await asked.ask("Hello")
+    await asked.ask("Hello")
+    assert "request 1 does not say 'Bye'" in asked.trouble[0]
+    assert "in_spanish" in asked.trouble[1]
+    assert b"HTTP/1.1 400" in await asked.ask("Hello")
+    assert "once more than the job has answers for" in asked.trouble[2]
+
+
+async def test_answers_beside_the_others(asked: _Asked) -> None:
+    asked.server.will(say("main"))
+    asked.server.when(lambda r: "aside" in r.text, say("beside"))
+    assert b"beside" in await asked.ask("aside")
+    assert b"main" in await asked.ask("Hello")
+    assert asked.server.left() == 0
+
+
+# -- the box -------------------------------------------------------------------------
+
+
+def _in_box(folder: Path, script: str) -> tuple[list[str], str]:
+    """What a script says in a box of its own: its lines, and its errors."""
+    if lack := box.missing():
+        pytest.skip(lack)
+    byte_code = folder / "byte-code"
+    byte_code.mkdir(parents=True)
+    words = box.command(folder / "job", box.shown([]), ["sh", "-c", script], byte_code)
+    done = subprocess.run(words, capture_output=True, text=True, check=False)
+    return done.stdout.splitlines(), done.stderr
+
+
+def test_the_box_shows_nothing_of_this_computer(tmp_path: Path) -> None:
+    (tmp_path / "mine.txt").write_text("mine")
+    who, _ = _in_box(tmp_path / "1", "echo $HOME; id -un; hostname; ls -A /home/person /tmp")
+    assert who[:3] == ["/home/person", "person", "desk"]
+    _, told = _in_box(tmp_path / "2", f"cat {tmp_path}/mine.txt")
+    assert "No such file" in told
+    _, told = _in_box(tmp_path / "3", f"touch /usr/x /etc/x /x {box.CORE}/x")
+    assert told.count("Read-only file system") == 4
+    # Of the folders above the runner's own only the way to it is there.
+    seen, _ = _in_box(tmp_path / "4", f"ls -A {box.CORE.parent}")
+    assert seen == ["core"]
+
+
+def test_the_box_reaches_no_server_of_this_computer(tmp_path: Path) -> None:
+    with closing(socket.create_server(("127.0.0.1", 0))) as outside:
+        port = outside.getsockname()[1]
+        _, told = _in_box(tmp_path / "1", f"bash -c 'echo hello > /dev/tcp/127.0.0.1/{port}'")
+        assert "Connection refused" in told
+    # And the addresses it has are its own: loopback and the phone's.
+    lines, _ = _in_box(tmp_path / "2", "ip -o addr")
+    assert {line.split()[1] for line in lines} == {"lo", box.PHONE_INTERFACE}
+
+
+def test_an_engine_that_does_not_start_is_told(tmp_path: Path) -> None:
+    if lack := box.missing():
+        pytest.skip(lack)
+    first = next(iter(every().values()))
+    with running([first], How(engine=("/bin/false",), keep=tmp_path)) as runs:
+        result = runs.results[first.name].result()
+    assert not result.good
+    assert result.facts["why"] == "the engine ended at once, with 1"

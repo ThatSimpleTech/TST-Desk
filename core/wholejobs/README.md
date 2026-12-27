@@ -1,0 +1,193 @@
+# Whole jobs
+
+A whole job starts an engine as the app does, plays the person and the model, and checks
+what the person gets. An engine is a command; the jobs know it only by its socket, its files
+and its exit. So the same jobs say whether an engine in another language does what this one
+does, and `compare` lists every difference between two of them.
+
+    cd core
+    uv run python -m wholejobs                       # all jobs, some side by side
+    uv run python -m wholejobs stopping              # one file of jobs, or one job by its name
+    uv run python -m wholejobs --list                # what there is, and what each job protects
+    uv run python -m wholejobs --keep /tmp/one       # keep the recordings
+    uv run python -m wholejobs --engine "/path/to/tstd" --keep /tmp/other
+    uv run python -m wholejobs compare /tmp/one /tmp/other
+    uv run pytest wholejobs                          # the same jobs, and the runner's own tests
+
+`--parts 2` says how many run side by side. `--show DIR` lets the engine read a folder it
+needs beside its own. Whole jobs need Linux with `unshare` (util-linux) and `ip` (iproute2),
+no root.
+
+## A job
+
+One file in `jobs/` for each subject; every file there is found by itself. A job is a
+function, its name is the job's name, and one sentence says what it protects:
+
+```python
+"""The person stops what is going on."""
+
+from wholejobs import Job, equal, job, say, wait
+
+
+@job("Stop in the middle of an answer ends the turn, keeps what came, and the chat goes on.")
+async def stop_in_an_answer(j: Job) -> None:
+    j.model.will(
+        say("One. ", "Two. ", wait("in the middle"), "Three."),
+        say("I am here.", asked="Are you there?"),
+    )
+    window = await j.open_chat()
+    await window.write("Count to three.")
+    await window.sees("Two. ")
+    await window.stop()
+    end = await window.end()
+    equal(end["error_code"], "stopped", "how the turn ended")
+    equal(window.answer(), "One. Two. ", "the answer after Stop")
+    await window.say("Are you there?")
+    equal(window.answer(), "I am here.", "the next answer")
+```
+
+Check what a person or a window can see: how the turn ended, the answer, the files, how often
+the model was asked. Not how the engine is built, and not its log.
+
+**The settings are the shipped ones.** `open_chat()` does what a person does on a new
+computer: the server's address, a key, one try of the model, a project folder. A job that needs
+another setting makes it the way the window does, and says so in a comment:
+
+```python
+# The short review: this job is about the list alone.
+await window.ask("set_config_value", "config_editor", path=["loop", "review"], value="basic")
+```
+
+### The model
+
+`j.model.will(...)` gives the answers, in the order in which they are asked for. When the engine
+asks once more than that, or an answer is left over, the job is red.
+
+| write | the model |
+| --- | --- |
+| `say("One. ", "Two.")` | answers in words; each text is one piece of the stream |
+| `say(think("Hm. "), "Yes.")` | thinks aloud first |
+| `call("fs_read", path="notes.txt")` | calls a tool |
+| `call_text("fs_read", '{"path": ', '"notes.txt"}')` | the same, with the arguments in pieces, right or wrong |
+| `together(say("I look."), call(...), call(...))` | words and calls, or several calls, in one answer |
+| `todo(("Step", "in_progress"), goal="...")` | writes its list, with a goal the first time |
+| `*ending("Step", "sh check.sh", "Done.")` | the four calls that bring a list of one step to a good end |
+| `say("One. ", wait("half"), "Two.")` | stops in the middle until the job says `j.model.go_on("half")` |
+| `say("One. ", pause(2), "Two.")` | is slow, by the clock; `wait` needs none |
+| `say("One. ", cut())` | the connection drops |
+| `refuse(402, "no money left")` | the server refuses |
+| `raw(b"data: ...")` | sends exactly these bytes |
+| `say(..., finish="length", usage=(9000, 12, 0))` | another reason for the end; tokens in, out, from the cache |
+
+`asked=` checks the request that gets the answer: a text that must be in what is new since the
+model's last answer, or a function that gets the `Request` (`new`, `text`, `system`, `tools`,
+`messages`, `body`, `model`). Put one on most answers: a job whose conversation has drifted is
+then red at that place and not somewhere later.
+
+- `j.model.when(lambda r: "helper" in r.system, say("..."))` answers requests that come beside
+  the others (a helper, a side question). The try of a new model and the question for
+  the project's memory when the app is quit come in every job; they have answers already.
+- `j.model.calls` has the requests, without those two; `j.model.requests` has all.
+- `await j.model.stop()` takes the server away, `await j.model.start()` brings it back.
+- `j.model.models[0]["vision"] = True` before `open_chat()` gives the model eyes, for a job
+  with pictures. A second row in `models` is a second model of the same server.
+- `await j.another_model()` is a second server: `await window.add_model(KEY, that, "Backup")`.
+
+With the shipped settings a command that changes something needs a goal first, asks for leave,
+and is followed by questions of the app's ("You marked ... done", "Review round 1"). A turn with
+three calls is asked how the goal stands, too: answer `say("Goal: met")`. See `jobs/work.py` for
+the whole way, and write `approving=True` where the leave is not the point.
+
+### The person
+
+| write | the person |
+| --- | --- |
+| `window = await j.open_chat()` | opens the app for the first time, up to an open chat |
+| `await window.say("text", {"a.png": data})` | writes, with files if you like, and reads until the turn is over |
+| `await window.write("text")`, then `await window.end()` | the same in two steps |
+| `await window.sees("Two. ")` | waits until this stands in the answer |
+| `await window.approve()`, `.deny()` | answers the next card that asks for leave |
+| `await window.say("text", approving=True)` | says yes to every card until the turn is over |
+| `await window.choose("red")` | answers the model's question |
+| `await window.stop()` | presses Stop |
+| `await window.leave()`, `await window.come_back()` | closes the window; comes back for what it missed |
+| `await window.vanish()` | the window is gone without a word |
+| `await j.window()` and `await second.show(window.chat)` | a second window on the same chat |
+| `await j.phone(window)` | a phone, paired with the code the window shows |
+| `await window.ask("rename_session", "session_list", ...)` | any other message, and the kind that answers it |
+| `await window.wait("todo_loop", kind="goal_set")` | the next message of a kind with these fields |
+| `await j.line(Way(headers={"Origin": "http://..."}))` | a connection that has said nothing yet; `.over` says how it ended |
+
+`window.answer()` is the answer on the screen, `window.messages` everything the window got. A
+wait ends as soon as the message is there, and fails after a minute, or at once when the engine
+tells an error (`wait("error")` for a job that expects one).
+
+### Files and the engine
+
+- `j.put("notes.txt", "hello\n")` before the start, `j.read("notes.txt")` and `j.files()` after.
+  `j.work` is the project, `j.data` the engine's data folder, `j.home` the home. A job about old
+  or broken data writes it to `j.data` before the first window.
+- `j.keys()` is what stands in the key store.
+- `await j.engine.end()` quits the engine as the app does, `await j.engine.kill()` stops it and
+  all it started at once, `await j.start()` starts it again. Then `await window.come_back()`.
+
+### What every job checks by itself
+
+The model was asked for all its answers and for no more. No window got a message that
+is out of turn. The key the person typed stands in the key store and nowhere else: in no message, no
+file of the engine's and no request's text. The engine ends with 0 when it is quit.
+
+## When a job is red
+
+The line says what was expected and what came, and where the recording is. A red job keeps its
+recording without `--keep`, too.
+
+    job.json                 how it ended, times, calls, bytes the engine wrote
+    why.txt                  where in the job it stopped
+    windows/1.jsonl          every message of window 1, both ways, as it was sent
+    model/calls.jsonl        each call: when, headers, which answer it got, how that went
+    model/001-request.json   what the engine sent, letter for letter
+    before/ after/           the project and the data folder, before the first start and at the end
+    engine/stderr-1.txt      the engine's own output; its log is after/data/logs/
+    keys.json opened.txt     the key store; what would have been opened in a browser
+    box.txt                  what the job printed: use `print` while you write one
+
+Look first at the last lines of `windows/1.jsonl` and at the end of the last request.
+
+A job that finds a fault of today's engine: tell the fault, with the recording. Don't bend the check
+until it is green.
+
+## Two engines side by side
+
+`compare` reads two `--keep` folders and lists what differs: requests letter for letter, messages
+by their content, files by their bytes (databases by their rows), names and rights of the files,
+how the engine ended. What two good runs need not share is put into a fixed form first. That
+list is `steady.py`, the only one, each entry with its reason. Ids that are made up may differ, but
+they have to be used alike: a message under the wrong chat's id is told.
+
+The same engine twice gives no difference. Where the place of a message among the others really
+changes from run to run, because two things go on at once, the job says which kind and why. It is
+then compared apart from the others:
+
+```python
+@job("...", may_swap={"cost_update": "The helper's cost is told beside the answer."})
+```
+
+`requests` stands for the calls to the model; they are then compared by the answer they got. Run a new
+job ten times and compare before you say it is steady:
+
+    for i in 1 2 3 4 5 6 7 8 9 10; do uv run python -m wholejobs my-job --keep /tmp/r$i; done
+    for i in 2 3 4 5 6 7 8 9 10; do uv run python -m wholejobs compare /tmp/r1 /tmp/r$i; done
+
+## The box
+
+Each job runs in a box of its own (`box.py`): an empty home, its own key store, its own network with
+nothing but loopback, its own processes. Of the computer it sees programs, the engine and this
+folder, all read-only. It cannot reach the real app, its data or any server, so jobs run beside
+a TST Desk somebody is using, and beside each other. The home is `/home/person` in every
+run, the model's server is `127.0.0.1:4141`, the time zone is UTC.
+
+`--watch` writes down every file the engine opens and every address it calls (`engine/files-1.txt`,
+with `strace`).
+
+Nothing in this folder imports the engine's code, the jobs neither; `test_runner.py` checks it.
