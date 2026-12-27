@@ -6,18 +6,1821 @@
  * starts with :root[data-look="retro"], so nothing here can touch
  * another look. tokens.test.ts holds this file to the same rules as
  * tokens.css: known names, the two dark blocks in step, 4.5:1 for text.
+ *
+ * How it is made
+ *  - Every surface is the same grey plate. What can be pressed stands out of
+ *    it, what can be filled or read is cut into it. The bevels are inset
+ *    shadows (--retro-raised, --retro-pressed, --retro-well); a box that
+ *    scrolls has a border picture instead (--retro-frame), because what scrolls
+ *    would be drawn over an inset shadow.
+ *  - In the dark the same shapes are single lines, and what is raised, chosen
+ *    or a title is printed the other way round.
+ *  - The pixel face is ours (static/fonts/tst-pixel-bold.woff2), 16 dots to the
+ *    em: it is set at 16px and 32px and nothing between.
+ *  - The session's facts sit in a status bar at the bottom edge of a wide
+ *    window, and in a strip under the title bar on a phone.
  */
+
+@font-face {
+	font-family: 'TST Pixel';
+	font-weight: 700;
+	font-display: swap;
+	src: url('/fonts/tst-pixel-bold.woff2') format('woff2');
+}
 
 /* Light, and what both themes share. This block is stronger than Classic's
    dark one: whatever it sets that differs in the dark is set again below. */
 :root[data-look="retro"] {
+	/* ---- Surfaces and inks ---- */
+	--color-ground:         #ffffff;  /* what is read or filled in: page, lists, fields */
+	--color-lifted:         #d4d0c7;  /* the plate: bars, dialogs, menus, buttons */
+	--color-sunken:         #ebe8e1;
+	--color-ink:            #16150f;
+	--color-ink-secondary:  #3f3c34;
+	--color-ink-muted:      #58544a;
+	--color-hairline:       #a29d91;
+	--color-user-bubble:    #fffce0;
+	--color-accent:         #1f3f6e;
+	--color-accent-hover:   #2b5490;
+	--color-on-accent:      #ffffff;
+	--color-ok:             #17602f;
+	--color-warn:           #744700;
+	--color-err:            #9e1b10;
+
+	/* ---- Roles ---- */
+	--color-focus:          #16150f;
+	--color-field-focus:    #16150f;
+	--color-control-hover:  #16150f;
+	--color-primary:        #d4d0c7;
+	--color-primary-hover:  #dfdcd5;
+	--color-on-primary:     #16150f;
+	--color-link:           #1d4a8f;
+	--color-link-hover:     #16150f;
+	--color-live:           #1f6fd0;
+	--color-live-ink:       #1f3f6e;
+	--color-ask:            #1f3f6e;
+	--color-ask-ink:        #1f3f6e;
+	--color-scrim:          rgb(22 21 15 / 0.32);
+	--color-scrim-soft:     rgb(212 208 199 / 0.7);
+
+	--syn-comment:          #6a6659;
+	--syn-keyword:          #1f3f6e;
+	--syn-string:           #17602f;
+	--syn-number:           #9e1b10;
+	--syn-title:            #6a2a78;
+
+	--bg-galaxy-veil:           rgb(255 255 255 / 0.8);
+	--bg-space-veil:            rgb(255 255 255 / 0.45);
+	--bg-aurora-veil:           rgb(255 255 255 / 0.88);
+	--bg-constellation-veil:    rgb(255 255 255 / 0.25);
+	--bg-firefly-veil:          rgb(255 255 255 / 0.2);
+
+	/* ---- Type ----
+	   The screen faces of the time run wide and tall: 15px of them reads like
+	   Classic's 16. */
+	--font-display:         'TST Pixel', Tahoma, Verdana, 'DejaVu Sans', sans-serif;
+	--font-sans:            Tahoma, Verdana, Geneva, 'DejaVu Sans', sans-serif;
+	--font-mono:            'Lucida Console', Monaco, 'DejaVu Sans Mono', ui-monospace, monospace;
+	--tracking-display:     0;
+	--text-xs:              0.75rem;
+	--text-sm:              0.8125rem;
+	--text-base:            0.9375rem;
+	--text-lg:              1rem;
+	--text-xl:              1rem;
+	--text-2xl:             2rem;
+	--text-3xl:             2rem;
+	--leading-relaxed:      1.6;
+	--weight-medium:        400;
+	--weight-semibold:      700;
+	--weight-display:       700;
+	--weight-title:         700;
+	--label-case:           none;
+	--label-tracking:       0;
+
+	/* ---- Corners: none ---- */
+	--radius-sm:            0;
+	--radius-md:            0;
+	--radius-lg:            0;
+	--radius-xl:            0;
+	--radius-full:          0;
+
+	/* ---- Shapes ---- */
+	--focus-ring:           1px dotted var(--color-focus);
+	--header-height:        30px;
+	--header-pad:           8px;
+	--header-line:          none;
+	--row-pad:              3px 6px;
+	--row-mark:             0px;
+	--row-hover-bg:         #ebe8e1;
+	--row-active-bg:        #ffffff;
+	--turn-gap:             var(--space-4);
+	--turn-line:            none;
+	--turn-pad:             var(--space-4);
+	--bubble-line:          1px solid #16150f;
+	--composer-shadow:      none;
+	--shadow-sm:            none;
+	--shadow-md:            2px 2px 0 rgb(22 21 15 / 0.35);
+	--shadow-lg:            3px 3px 0 rgb(22 21 15 / 0.35);
+
+	--md-code-bg:           #ebe8e1;
+	--md-block-bg:          #ffffff;
+	--md-block-line:        1px solid transparent;
+	--md-block-pad:         10px 12px;
+	--md-block-shadow:      var(--retro-well);
+	--md-quote-line:        2px dotted #827d73;
+	--md-cell-pad:          4px 10px;
+	--md-head-bg:           #d4d0c7;
+	--md-head-shadow:       var(--retro-raised-thin);
+
+	--transition-fast:      0ms linear;
+	--transition-base:      0ms linear;
+	--transition-slow:      0ms linear;
+	--dur-enter:            1ms;
+	--dur-exit:             1ms;
+
+	/* ---- Retro's own ---- */
+	--retro-plate:          #d4d0c7;
+	--retro-plate-soft:     #dfdcd5;
+	--retro-edge:           #827d73;  /* a line on the plate */
+	--retro-grip:           #d4d0c7;
+	--retro-title:          #1f3f6e;
+	--retro-title-ink:      #ffffff;
+	--retro-pick:           #1f3f6e;  /* the chosen row */
+	--retro-pick-ink:       #ffffff;
+	--retro-raised:         inset 1px 1px 0 #ffffff, inset -1px -1px 0 #3f3c34, inset 2px 2px 0 #ebe8e1, inset -2px -2px 0 #948e82;
+	--retro-raised-thin:    inset 1px 1px 0 #ffffff, inset -1px -1px 0 #827d73;
+	--retro-pressed:        inset 1px 1px 0 #3f3c34, inset -1px -1px 0 #ffffff, inset 2px 2px 0 #948e82, inset -2px -2px 0 #ebe8e1;
+	--retro-pressed-thin:   inset 1px 1px 0 #827d73, inset -1px -1px 0 #ffffff;
+	--retro-well:           inset 1px 1px 0 #948e82, inset -1px -1px 0 #ffffff, inset 2px 2px 0 #3f3c34, inset -2px -2px 0 #d4d0c7;
+	--retro-frame-line:     2px solid #827d73;
+	--retro-frame:          url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='6' shape-rendering='crispEdges'%3E%3Cpath fill='%23fff' d='M0 0h6v6H0z'/%3E%3Cpath fill='%23948e82' d='M0 0h5v1H1v4H0z'/%3E%3Cpath fill='%23d4d0c7' d='M1 1h4v4H1z'/%3E%3Cpath fill='%233f3c34' d='M1 1h3v1H2v2H1z'/%3E%3Cpath fill='%23fff' d='M2 2h2v2H2z'/%3E%3C/svg%3E") 2;
+	--retro-groove:         inset 0 1px 0 #827d73, inset 0 2px 0 #ffffff;
+	--retro-default:        #16150f;  /* the ring of the button Enter presses */
+	--retro-weave:          repeating-conic-gradient(#ffffff 0 25%, #d4d0c7 0 50%) 0 0 / 2px 2px;
+	--retro-tick:           url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13' shape-rendering='crispEdges'%3E%3Cpath fill='%2316150f' d='M9 3h1v3H9zM8 4h1v3H8zM7 5h1v3H7zM6 6h1v3H6zM5 7h1v3H5zM4 6h1v3H4zM3 5h1v3H3z'/%3E%3C/svg%3E");
+	--retro-icon-paper:     #ffffff;
+	--retro-icon-bright:    #f5c944;
+	--retro-alarm:          #ff7a5c;
+	--retro-icon-shade:     #9db4d6;
+	--retro-up:             url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='4' shape-rendering='crispEdges'%3E%3Cpath fill='%2316150f' d='M3 0h1v1H3zM2 1h3v1H2zM1 2h5v1H1zM0 3h7v1H0z'/%3E%3C/svg%3E");
+	--retro-down:           url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='4' shape-rendering='crispEdges'%3E%3Cpath fill='%2316150f' d='M0 0h7v1H0zM1 1h5v1H1zM2 2h3v1H2zM3 3h1v1H3z'/%3E%3C/svg%3E");
+	--retro-left:           url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='7' shape-rendering='crispEdges'%3E%3Cpath fill='%2316150f' d='M3 0h1v1H3zM2 1h2v1H2zM1 2h3v1H1zM0 3h4v1H0zM1 4h3v1H1zM2 5h2v1H2zM3 6h1v1H3z'/%3E%3C/svg%3E");
+	--retro-right:          url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='7' shape-rendering='crispEdges'%3E%3Cpath fill='%2316150f' d='M0 0h1v1H0zM0 1h2v1H0zM0 2h3v1H0zM0 3h4v1H0zM0 4h3v1H0zM0 5h2v1H0zM0 6h1v1H0z'/%3E%3C/svg%3E");
+	--retro-radio:          url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' shape-rendering='crispEdges'%3E%3Cpath fill='%23948e82' d='M4 0h4v1H4zM2 1h2v1H2zM8 1h2v1H8zM1 2h1v1H1zM1 3h1v1H1zM0 4h1v1H0zM0 5h1v1H0zM0 6h1v1H0zM0 7h1v1H0zM1 8h1v1H1zM1 9h1v1H1z'/%3E%3Cpath fill='%233f3c34' d='M4 1h4v1H4zM2 2h2v1H2zM8 2h2v1H8zM2 3h1v1H2zM1 4h1v1H1zM1 5h1v1H1zM1 6h1v1H1zM1 7h1v1H1zM2 8h1v1H2zM2 9h2v1H2z'/%3E%3Cpath fill='%23ffffff' d='M4 2h4v1H4zM3 3h6v1H3zM2 4h8v1H2zM2 5h8v1H2zM2 6h8v1H2zM2 7h8v1H2zM3 8h6v1H3zM4 9h4v1H4z'/%3E%3Cpath fill='%23d4d0c7' d='M9 3h1v1H9zM10 4h1v1H10zM10 5h1v1H10zM10 6h1v1H10zM10 7h1v1H10zM9 8h1v1H9zM8 9h2v1H8zM4 10h4v1H4z'/%3E%3Cpath fill='%23ffffff' d='M10 2h1v1H10zM10 3h1v1H10zM11 4h1v1H11zM11 5h1v1H11zM11 6h1v1H11zM11 7h1v1H11zM10 8h1v1H10zM10 9h1v1H10zM2 10h2v1H2zM8 10h2v1H8zM4 11h4v1H4z'/%3E%3C/svg%3E");
+	--retro-radio-on:       url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' shape-rendering='crispEdges'%3E%3Cpath fill='%23948e82' d='M4 0h4v1H4zM2 1h2v1H2zM8 1h2v1H8zM1 2h1v1H1zM1 3h1v1H1zM0 4h1v1H0zM0 5h1v1H0zM0 6h1v1H0zM0 7h1v1H0zM1 8h1v1H1zM1 9h1v1H1z'/%3E%3Cpath fill='%233f3c34' d='M4 1h4v1H4zM2 2h2v1H2zM8 2h2v1H8zM2 3h1v1H2zM1 4h1v1H1zM1 5h1v1H1zM1 6h1v1H1zM1 7h1v1H1zM2 8h1v1H2zM2 9h2v1H2z'/%3E%3Cpath fill='%23ffffff' d='M4 2h4v1H4zM3 3h6v1H3zM2 4h2v1H2zM8 4h2v1H8zM2 5h2v1H2zM8 5h2v1H8zM2 6h2v1H2zM8 6h2v1H8zM2 7h2v1H2zM8 7h2v1H8zM3 8h6v1H3zM4 9h4v1H4z'/%3E%3Cpath fill='%23d4d0c7' d='M9 3h1v1H9zM10 4h1v1H10zM10 5h1v1H10zM10 6h1v1H10zM10 7h1v1H10zM9 8h1v1H9zM8 9h2v1H8zM4 10h4v1H4z'/%3E%3Cpath fill='%23ffffff' d='M10 2h1v1H10zM10 3h1v1H10zM11 4h1v1H11zM11 5h1v1H11zM11 6h1v1H11zM11 7h1v1H11zM10 8h1v1H10zM10 9h1v1H10zM2 10h2v1H2zM8 10h2v1H8zM4 11h4v1H4z'/%3E%3Cpath fill='%2316150f' d='M4 4h4v1H4zM4 5h4v1H4zM4 6h4v1H4zM4 7h4v1H4z'/%3E%3C/svg%3E");
+	--retro-field:          #ffffff;
+	--retro-prompt:         10px;
+	--retro-indent:         0;
+	--retro-caret:          auto;
+	--retro-caret-color:    auto;
+	--retro-sign:           none;
+	--retro-block:          none;
+	--retro-block-on:       none;
+	--retro-shine:          #ffffff;
+	--retro-off:            #827d73;
+	--retro-off-shine:      1px 1px 0 #ffffff;
+	--retro-lamp-edge:      #3f3c34;
+	--retro-tab:            inset 1px 1px 0 #ffffff, inset -1px 0 0 #3f3c34, inset -2px 0 0 #948e82;
+	--retro-note:           #fffce0;
+	--retro-cast:           rgb(22 21 15 / 0.25);
 }
 
 /* Dark: the system's choice, then the person's. Keep the two alike. */
 @media (prefers-color-scheme: dark) {
 	:root[data-look="retro"]:not([data-theme="light"]) {
+		--color-ground:         #0f0b05;
+		--color-lifted:         #0f0b05;
+		--color-sunken:         #21180a;
+		--color-ink:            #f6b34a;
+		--color-ink-secondary:  #d99a3a;
+		--color-ink-muted:      #bd842f;
+		--color-hairline:       #6b4a18;
+		--color-user-bubble:    #0f0b05;
+		--color-accent:         #f6b34a;
+		--color-accent-hover:   #ffd48a;
+		--color-on-accent:      #0f0b05;
+		--color-ok:             #c3cb5c;
+		--color-warn:           #ffe08c;
+		--color-err:            #ff8d66;
+
+		--color-focus:          #ffe08c;
+		--color-field-focus:    #ffe08c;
+		--color-control-hover:  #ffe08c;
+		--color-primary:        #f6b34a;
+		--color-primary-hover:  #ffd48a;
+		--color-on-primary:     #0f0b05;
+		--color-link:           #ffe08c;
+		--color-link-hover:     #f6b34a;
+		--color-live:           #ffe08c;
+		--color-live-ink:       #ffe08c;
+		--color-ask:            #ffe08c;
+		--color-ask-ink:        #ffe08c;
+		--color-scrim:          rgb(8 6 2 / 0.72);
+		--color-scrim-soft:     rgb(8 6 2 / 0.82);
+
+		--syn-comment:          #bd842f;
+		--syn-keyword:          #ffe08c;
+		--syn-string:           #c3cb5c;
+		--syn-number:           #ff9f7d;
+		--syn-title:            #ffd48a;
+
+		--bg-galaxy-veil:           rgb(15 11 5 / 0.8);
+		--bg-space-veil:            rgb(15 11 5 / 0.25);
+		--bg-aurora-veil:           rgb(15 11 5 / 0.8);
+		--bg-constellation-veil:    rgb(15 11 5 / 0.2);
+		--bg-firefly-veil:          rgb(15 11 5 / 0.15);
+
+		--font-sans:            ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+		--font-display:         'TST Pixel', ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+		--font-mono:            ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+
+		--row-hover-bg:         #21180a;
+		--row-active-bg:        #0f0b05;
+		--bubble-line:          1px solid #f6b34a;
+		--shadow-sm:            none;
+		--shadow-md:            none;
+		--shadow-lg:            0 0 0 4px #0f0b05;
+		--md-code-bg:           #21180a;
+		--md-block-bg:          #0f0b05;
+		--md-block-line:        1px solid #6b4a18;
+		--md-block-shadow:      none;
+		--md-quote-line:        1px solid #bd842f;
+		--md-head-bg:           #21180a;
+		--md-head-shadow:       none;
+
+		--retro-plate:          #0f0b05;
+		--retro-plate-soft:     #21180a;
+		--retro-edge:           #6b4a18;
+		--retro-grip:           #8a6124;
+		--retro-title:          #cf8f35;
+		--retro-title-ink:      #0f0b05;
+		--retro-pick:           #cf8f35;
+		--retro-pick-ink:       #0f0b05;
+		--retro-raised:         inset 0 0 0 1px #a06f26;
+		--retro-raised-thin:    inset 0 0 0 1px #6b4a18;
+		--retro-pressed:        inset 0 0 0 1px #f6b34a;
+		--retro-pressed-thin:   inset 0 0 0 1px #6b4a18;
+		--retro-well:           inset 0 0 0 1px #6b4a18;
+		--retro-frame-line:     1px solid #6b4a18;
+		--retro-frame:          none;
+		--retro-groove:         inset 0 1px 0 #6b4a18;
+		--retro-default:        #f6b34a;
+		--retro-weave:          repeating-conic-gradient(#3a2a0f 0 25%, #0f0b05 0 50%) 0 0 / 2px 2px;
+		--retro-tick:           url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13' shape-rendering='crispEdges'%3E%3Cpath fill='%23ffe08c' d='M9 3h1v3H9zM8 4h1v3H8zM7 5h1v3H7zM6 6h1v3H6zM5 7h1v3H5zM4 6h1v3H4zM3 5h1v3H3z'/%3E%3C/svg%3E");
+		--retro-icon-paper:     none;
+		--retro-icon-bright:    none;
+		--retro-alarm:          #7a2a14;
+		--retro-icon-shade:     none;
+		--retro-up:             url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='4' shape-rendering='crispEdges'%3E%3Cpath fill='%23d99a3a' d='M3 0h1v1H3zM2 1h3v1H2zM1 2h5v1H1zM0 3h7v1H0z'/%3E%3C/svg%3E");
+		--retro-down:           url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='4' shape-rendering='crispEdges'%3E%3Cpath fill='%23d99a3a' d='M0 0h7v1H0zM1 1h5v1H1zM2 2h3v1H2zM3 3h1v1H3z'/%3E%3C/svg%3E");
+		--retro-left:           url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='7' shape-rendering='crispEdges'%3E%3Cpath fill='%23d99a3a' d='M3 0h1v1H3zM2 1h2v1H2zM1 2h3v1H1zM0 3h4v1H0zM1 4h3v1H1zM2 5h2v1H2zM3 6h1v1H3z'/%3E%3C/svg%3E");
+		--retro-right:          url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='7' shape-rendering='crispEdges'%3E%3Cpath fill='%23d99a3a' d='M0 0h1v1H0zM0 1h2v1H0zM0 2h3v1H0zM0 3h4v1H0zM0 4h3v1H0zM0 5h2v1H0zM0 6h1v1H0z'/%3E%3C/svg%3E");
+		--retro-radio:          url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' shape-rendering='crispEdges'%3E%3Cpath fill='%23a06f26' d='M4 0h4v1H4zM2 1h2v1H2zM8 1h2v1H8zM1 2h1v1H1zM10 2h1v1H10zM1 3h1v1H1zM10 3h1v1H10zM0 4h1v1H0zM11 4h1v1H11zM0 5h1v1H0zM11 5h1v1H11zM0 6h1v1H0zM11 6h1v1H11zM0 7h1v1H0zM11 7h1v1H11zM1 8h1v1H1zM10 8h1v1H10zM1 9h1v1H1zM10 9h1v1H10zM2 10h2v1H2zM8 10h2v1H8zM4 11h4v1H4z'/%3E%3C/svg%3E");
+		--retro-radio-on:       url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' shape-rendering='crispEdges'%3E%3Cpath fill='%23a06f26' d='M4 0h4v1H4zM2 1h2v1H2zM8 1h2v1H8zM1 2h1v1H1zM10 2h1v1H10zM1 3h1v1H1zM10 3h1v1H10zM0 4h1v1H0zM11 4h1v1H11zM0 5h1v1H0zM11 5h1v1H11zM0 6h1v1H0zM11 6h1v1H11zM0 7h1v1H0zM11 7h1v1H11zM1 8h1v1H1zM10 8h1v1H10zM1 9h1v1H1zM10 9h1v1H10zM2 10h2v1H2zM8 10h2v1H8zM4 11h4v1H4z'/%3E%3Cpath fill='%23f6b34a' d='M4 3h4v1H4zM3 4h6v1H3zM3 5h6v1H3zM3 6h6v1H3zM3 7h6v1H3zM4 8h4v1H4z'/%3E%3C/svg%3E");
+		--retro-field:          #0f0b05;
+		--retro-shine:          #6b4a18;
+		--retro-off:            #8a6124;
+		--retro-off-shine:      none;
+		--retro-lamp-edge:      transparent;
+		--retro-tab:            inset 1px 1px 0 #6b4a18, inset -1px 0 0 #6b4a18;
+		--retro-note:           #3a2a0f;
+		--retro-cast:           transparent;
+		--retro-prompt:         26px;
+		--retro-indent:         14px;
+		--retro-caret:          block;
+		--retro-caret-color:    transparent;
+		--retro-sign:           url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='11' shape-rendering='crispEdges'%3E%3Cpath fill='%23bd842f' d='M0 0h2v1H0zM1 1h2v1H1zM2 2h2v1H2zM3 3h2v1H3zM4 4h2v1H4zM5 5h2v1H5zM4 6h2v1H4zM3 7h2v1H3zM2 8h2v1H2zM1 9h2v1H1zM0 10h2v1H0z'/%3E%3C/svg%3E");
+		--retro-block:          url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='18' shape-rendering='crispEdges'%3E%3Cpath fill='none' stroke='%23f6b34a' d='M.5 .5h8v17h-8z'/%3E%3C/svg%3E");
+		--retro-block-on:       url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='18' shape-rendering='crispEdges'%3E%3Cpath fill='%23f6b34a' d='M0 0h9v18H0z'/%3E%3C/svg%3E");
 	}
 }
 
 :root[data-look="retro"][data-theme="dark"] {
+	--color-ground:         #0f0b05;
+	--color-lifted:         #0f0b05;
+	--color-sunken:         #21180a;
+	--color-ink:            #f6b34a;
+	--color-ink-secondary:  #d99a3a;
+	--color-ink-muted:      #bd842f;
+	--color-hairline:       #6b4a18;
+	--color-user-bubble:    #0f0b05;
+	--color-accent:         #f6b34a;
+	--color-accent-hover:   #ffd48a;
+	--color-on-accent:      #0f0b05;
+	--color-ok:             #c3cb5c;
+	--color-warn:           #ffe08c;
+	--color-err:            #ff8d66;
+
+	--color-focus:          #ffe08c;
+	--color-field-focus:    #ffe08c;
+	--color-control-hover:  #ffe08c;
+	--color-primary:        #f6b34a;
+	--color-primary-hover:  #ffd48a;
+	--color-on-primary:     #0f0b05;
+	--color-link:           #ffe08c;
+	--color-link-hover:     #f6b34a;
+	--color-live:           #ffe08c;
+	--color-live-ink:       #ffe08c;
+	--color-ask:            #ffe08c;
+	--color-ask-ink:        #ffe08c;
+	--color-scrim:          rgb(8 6 2 / 0.72);
+	--color-scrim-soft:     rgb(8 6 2 / 0.82);
+
+	--syn-comment:          #bd842f;
+	--syn-keyword:          #ffe08c;
+	--syn-string:           #c3cb5c;
+	--syn-number:           #ff9f7d;
+	--syn-title:            #ffd48a;
+
+	--bg-galaxy-veil:           rgb(15 11 5 / 0.8);
+	--bg-space-veil:            rgb(15 11 5 / 0.25);
+	--bg-aurora-veil:           rgb(15 11 5 / 0.8);
+	--bg-constellation-veil:    rgb(15 11 5 / 0.2);
+	--bg-firefly-veil:          rgb(15 11 5 / 0.15);
+
+	--font-sans:            ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+	--font-display:         'TST Pixel', ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+	--font-mono:            ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+
+	--row-hover-bg:         #21180a;
+	--row-active-bg:        #0f0b05;
+	--bubble-line:          1px solid #f6b34a;
+	--shadow-sm:            none;
+	--shadow-md:            none;
+	--shadow-lg:            0 0 0 4px #0f0b05;
+	--md-code-bg:           #21180a;
+	--md-block-bg:          #0f0b05;
+	--md-block-line:        1px solid #6b4a18;
+	--md-block-shadow:      none;
+	--md-quote-line:        1px solid #bd842f;
+	--md-head-bg:           #21180a;
+	--md-head-shadow:       none;
+
+	--retro-plate:          #0f0b05;
+	--retro-plate-soft:     #21180a;
+	--retro-edge:           #6b4a18;
+	--retro-grip:           #8a6124;
+	--retro-title:          #cf8f35;
+	--retro-title-ink:      #0f0b05;
+	--retro-pick:           #cf8f35;
+	--retro-pick-ink:       #0f0b05;
+	--retro-raised:         inset 0 0 0 1px #a06f26;
+	--retro-raised-thin:    inset 0 0 0 1px #6b4a18;
+	--retro-pressed:        inset 0 0 0 1px #f6b34a;
+	--retro-pressed-thin:   inset 0 0 0 1px #6b4a18;
+	--retro-well:           inset 0 0 0 1px #6b4a18;
+	--retro-frame-line:     1px solid #6b4a18;
+	--retro-frame:          none;
+	--retro-groove:         inset 0 1px 0 #6b4a18;
+	--retro-default:        #f6b34a;
+	--retro-weave:          repeating-conic-gradient(#3a2a0f 0 25%, #0f0b05 0 50%) 0 0 / 2px 2px;
+	--retro-tick:           url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13' shape-rendering='crispEdges'%3E%3Cpath fill='%23ffe08c' d='M9 3h1v3H9zM8 4h1v3H8zM7 5h1v3H7zM6 6h1v3H6zM5 7h1v3H5zM4 6h1v3H4zM3 5h1v3H3z'/%3E%3C/svg%3E");
+	--retro-icon-paper:     none;
+	--retro-icon-bright:    none;
+	--retro-alarm:          #7a2a14;
+	--retro-icon-shade:     none;
+	--retro-up:             url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='4' shape-rendering='crispEdges'%3E%3Cpath fill='%23d99a3a' d='M3 0h1v1H3zM2 1h3v1H2zM1 2h5v1H1zM0 3h7v1H0z'/%3E%3C/svg%3E");
+	--retro-down:           url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='4' shape-rendering='crispEdges'%3E%3Cpath fill='%23d99a3a' d='M0 0h7v1H0zM1 1h5v1H1zM2 2h3v1H2zM3 3h1v1H3z'/%3E%3C/svg%3E");
+	--retro-left:           url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='7' shape-rendering='crispEdges'%3E%3Cpath fill='%23d99a3a' d='M3 0h1v1H3zM2 1h2v1H2zM1 2h3v1H1zM0 3h4v1H0zM1 4h3v1H1zM2 5h2v1H2zM3 6h1v1H3z'/%3E%3C/svg%3E");
+	--retro-right:          url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='7' shape-rendering='crispEdges'%3E%3Cpath fill='%23d99a3a' d='M0 0h1v1H0zM0 1h2v1H0zM0 2h3v1H0zM0 3h4v1H0zM0 4h3v1H0zM0 5h2v1H0zM0 6h1v1H0z'/%3E%3C/svg%3E");
+	--retro-radio:          url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' shape-rendering='crispEdges'%3E%3Cpath fill='%23a06f26' d='M4 0h4v1H4zM2 1h2v1H2zM8 1h2v1H8zM1 2h1v1H1zM10 2h1v1H10zM1 3h1v1H1zM10 3h1v1H10zM0 4h1v1H0zM11 4h1v1H11zM0 5h1v1H0zM11 5h1v1H11zM0 6h1v1H0zM11 6h1v1H11zM0 7h1v1H0zM11 7h1v1H11zM1 8h1v1H1zM10 8h1v1H10zM1 9h1v1H1zM10 9h1v1H10zM2 10h2v1H2zM8 10h2v1H8zM4 11h4v1H4z'/%3E%3C/svg%3E");
+	--retro-radio-on:       url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' shape-rendering='crispEdges'%3E%3Cpath fill='%23a06f26' d='M4 0h4v1H4zM2 1h2v1H2zM8 1h2v1H8zM1 2h1v1H1zM10 2h1v1H10zM1 3h1v1H1zM10 3h1v1H10zM0 4h1v1H0zM11 4h1v1H11zM0 5h1v1H0zM11 5h1v1H11zM0 6h1v1H0zM11 6h1v1H11zM0 7h1v1H0zM11 7h1v1H11zM1 8h1v1H1zM10 8h1v1H10zM1 9h1v1H1zM10 9h1v1H10zM2 10h2v1H2zM8 10h2v1H8zM4 11h4v1H4z'/%3E%3Cpath fill='%23f6b34a' d='M4 3h4v1H4zM3 4h6v1H3zM3 5h6v1H3zM3 6h6v1H3zM3 7h6v1H3zM4 8h4v1H4z'/%3E%3C/svg%3E");
+	--retro-field:          #0f0b05;
+	--retro-shine:          #6b4a18;
+	--retro-off:            #8a6124;
+	--retro-off-shine:      none;
+	--retro-lamp-edge:      transparent;
+	--retro-tab:            inset 1px 1px 0 #6b4a18, inset -1px 0 0 #6b4a18;
+	--retro-note:           #3a2a0f;
+	--retro-cast:           transparent;
+	--retro-prompt:         26px;
+	--retro-indent:         14px;
+	--retro-caret:          block;
+	--retro-caret-color:    transparent;
+	--retro-sign:           url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='11' shape-rendering='crispEdges'%3E%3Cpath fill='%23bd842f' d='M0 0h2v1H0zM1 1h2v1H1zM2 2h2v1H2zM3 3h2v1H3zM4 4h2v1H4zM5 5h2v1H5zM4 6h2v1H4zM3 7h2v1H3zM2 8h2v1H2zM1 9h2v1H1zM0 10h2v1H0z'/%3E%3C/svg%3E");
+	--retro-block:          url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='18' shape-rendering='crispEdges'%3E%3Cpath fill='none' stroke='%23f6b34a' d='M.5 .5h8v17h-8z'/%3E%3C/svg%3E");
+	--retro-block-on:       url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='18' shape-rendering='crispEdges'%3E%3Cpath fill='%23f6b34a' d='M0 0h9v18H0z'/%3E%3C/svg%3E");
+}
+
+/* ---- The page ---- */
+
+/* The plate lies under everything; the pages cut into it are white. */
+:root[data-look="retro"]:where(:not([data-look-variant])) {
+	background: var(--retro-plate);
+}
+
+/* A picked background lies on the page, so the plates come off it and the
+   sheet of the chat lets it through. The layout puts it before <main>. */
+:root[data-look="retro"]:where(:not([data-look-variant])):has(body :not(script) + main) {
+	background: var(--color-ground);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) body:has(:not(script) + main) :is([data-part~="chat-list"], [data-part~="chat-empty"], [data-part~="chat-opening"]) {
+	background: none;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) :is([data-part~="rail"], [data-part~="side"], [data-part~="split-divider"], [data-part~="chat-status"], [data-part~="composer"]) {
+	background: var(--retro-plate);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) ::selection {
+	background: var(--retro-pick);
+	color: var(--retro-pick-ink);
+}
+
+/* Scroll bars with a woven track, a raised grip and an arrow at each end. */
+:root[data-look="retro"]:where(:not([data-look-variant])) ::-webkit-scrollbar {
+	width: 16px;
+	height: 16px;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) ::-webkit-scrollbar-track,
+:root[data-look="retro"]:where(:not([data-look-variant])) ::-webkit-scrollbar-corner {
+	background: var(--retro-weave);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) ::-webkit-scrollbar-thumb {
+	background: var(--retro-grip);
+	box-shadow: var(--retro-raised);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) ::-webkit-scrollbar-button {
+	display: none;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) ::-webkit-scrollbar-button:is(:vertical, :horizontal):is(:start:decrement, :end:increment) {
+	display: block;
+	width: 16px;
+	height: 16px;
+	background: var(--retro-plate) no-repeat center;
+	box-shadow: var(--retro-raised);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) ::-webkit-scrollbar-button:vertical:decrement { background-image: var(--retro-up); }
+:root[data-look="retro"]:where(:not([data-look-variant])) ::-webkit-scrollbar-button:vertical:increment { background-image: var(--retro-down); }
+:root[data-look="retro"]:where(:not([data-look-variant])) ::-webkit-scrollbar-button:horizontal:decrement { background-image: var(--retro-left); }
+:root[data-look="retro"]:where(:not([data-look-variant])) ::-webkit-scrollbar-button:horizontal:increment { background-image: var(--retro-right); }
+
+/* ---- Things to press ---- */
+
+:root[data-look="retro"]:where(:not([data-look-variant])) :is(button, summary, input, select) {
+	font-family: var(--font-sans);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) :is([data-part~="button"], button[data-part~="chip"], [data-part~="file-card-more"]) {
+	color: var(--color-ink);
+	background: var(--retro-plate);
+	border: 0;
+	box-shadow: var(--retro-raised);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="button"]:is(:hover, :focus-visible):not(:disabled) {
+	color: var(--color-ink);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) :is([data-part~="button"], button[data-part~="chip"], [data-part~="icon-button"]):active:not(:disabled) {
+	box-shadow: var(--retro-pressed);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) :is([data-part~="button"], button[data-part~="chip"], [data-part~="choice"]):focus-visible {
+	outline-offset: -5px;
+}
+
+/* The button that Enter presses has a black line around it. */
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="button-primary"] {
+	color: var(--color-on-primary);
+	background: var(--color-primary);
+	font-weight: var(--weight-semibold);
+	border: 0;
+	outline: 1px solid var(--retro-default);
+	outline-offset: 0;
+	box-shadow: var(--retro-raised);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="button-primary"]:hover:not(:disabled) {
+	background: var(--color-primary-hover);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) :is([data-part~="button"], [data-part~="choice"], [data-part~="icon-button"]):disabled {
+	opacity: 1;
+	color: var(--retro-off);
+	text-shadow: var(--retro-off-shine);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="kbd"] {
+	border: 0;
+	padding: 0;
+	font: inherit;
+	font-size: 11px;
+	font-weight: 400;
+	opacity: 1;
+	color: var(--color-ink-muted);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="link-button"] {
+	border-radius: 0;
+}
+
+/* One of a few: round holes with a dot in the chosen one. */
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="choices"]:has(> [data-part~="choice"]) {
+	gap: var(--space-4);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="choice"] {
+	position: relative;
+	padding: 4px 4px 4px 20px;
+	color: var(--color-ink);
+	background: none;
+	border: 0;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="choice"]::before {
+	content: '';
+	position: absolute;
+	left: 2px;
+	top: calc(50% - 6px);
+	width: 12px;
+	height: 12px;
+	background: var(--retro-radio) no-repeat;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="choice"]:is([aria-checked="true"], [aria-pressed="true"], [data-state~="active"])::before {
+	background-image: var(--retro-radio-on);
+}
+
+/* On or off: a box with a tick in front of its name. The word On stays for
+   whoever listens. */
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="switch"] {
+	position: relative;
+	width: 24px;
+	height: 24px;
+	padding: 0;
+	flex: none;
+	font-size: 0;
+	color: transparent;
+	background: none;
+	border: 0;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="switch"]::before,
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="checkbox"] {
+	appearance: none;
+	content: '';
+	display: block;
+	flex: none;
+	width: 15px;
+	height: 15px;
+	background: var(--retro-field) no-repeat center;
+	box-shadow: var(--retro-well);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="switch"]::before {
+	position: absolute;
+	left: 1px;
+	top: 4px;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="switch"]:is([aria-checked="true"], [aria-pressed="true"])::before,
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="checkbox"]:checked {
+	background-image: var(--retro-tick);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="switch"]:disabled::before {
+	background-color: var(--retro-plate);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) :has(> [data-part~="switch"]) {
+	justify-content: flex-start;
+	gap: 4px;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) :has(> [data-part~="switch"]) > [data-part~="switch"] {
+	order: -1;
+}
+
+/* ---- Things to fill in ---- */
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="field"] {
+	color: var(--color-ink);
+	background-color: var(--retro-field);
+	border-color: transparent;
+	box-shadow: var(--retro-well);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) :is([data-part~="field"], [data-part~="composer-draft"]):is(:focus, :focus-within) {
+	border-color: transparent;
+	outline: 1px solid var(--color-field-focus);
+	outline-offset: 0;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) ::placeholder {
+	color: var(--color-ink-muted);
+	opacity: 1;
+}
+
+/* ---- The title bar ---- */
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="header"] {
+	gap: 2px;
+	color: var(--retro-title-ink);
+	background: var(--retro-title);
+	padding-right: 3px;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="header-title"] {
+	font-size: 16px;
+	line-height: 24px;
+	color: inherit;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="header-open"] {
+	display: block;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-family: var(--font-display);
+	font-weight: 700;
+	font-size: 16px;
+	line-height: 24px;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="header-open"]::before {
+	content: '\2013';
+	margin: 0 7px 0 5px;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="header-open"]::after {
+	content: attr(data-name) / '';
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="header-button"] {
+	justify-content: center;
+	width: 28px;
+	height: 24px;
+	padding: 0;
+	color: var(--color-ink);
+	background: var(--retro-plate);
+	box-shadow: var(--retro-raised);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="header-button"]:is(:hover, [aria-pressed="true"]) {
+	color: var(--color-ink);
+	background: var(--retro-plate-soft);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="header-button"][aria-pressed="true"] {
+	background: var(--retro-weave);
+	box-shadow: var(--retro-pressed);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="header-button"]:focus-visible {
+	outline-offset: -4px;
+}
+
+/* ---- The status bar: the session's facts ---- */
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="facts"] {
+	color: var(--color-ink);
+	align-items: center;
+	gap: 2px;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="facts"] > [data-part~="workspace-picker"] {
+	display: flex;
+	align-items: center;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="facts"] > :is([data-part~="facts-status"], [data-part~="facts-cap"], [data-part~="facts-chip"], [data-part~="context-gauge"], [data-part~="cost-meter"]) {
+	display: flex;
+	align-items: center;
+	height: 22px;
+	padding: 0 8px;
+	border: 0;
+	background: none;
+	box-shadow: var(--retro-pressed-thin);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="facts"] :is([data-part~="context-button"], [data-part~="cost-button"]) {
+	height: 100%;
+	padding: 0;
+	background: none;
+	box-shadow: none;
+	font-family: var(--font-sans);
+	font-weight: 400;
+	color: var(--color-ink);
+}
+
+/* The status field has the whole bar to itself. */
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="facts"] > [data-part~="facts-status"] > [data-part~="facts-status-step"] {
+	max-width: none;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="context-gauge"][data-state~="backup"] [data-part~="context-button"],
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="cost-button"][data-state~="unpriced"] {
+	color: var(--color-warn);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="facts"] :is([data-part~="workspace-button"], [data-part~="screen-stop"], [data-part~="facts-approvals-off"], [data-part~="reading-stop"]) {
+	height: 22px;
+	padding: 0 7px;
+	border: 0;
+	font-weight: 400;
+	color: var(--color-ink);
+	background: var(--retro-plate);
+	box-shadow: var(--retro-raised-thin);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="facts"] [data-part~="screen-stop"]:is(:hover:not(:disabled), [data-state~="engaged"]) {
+	color: var(--color-err);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="facts"] :is([data-part~="workspace-button"], [data-part~="screen-stop"]):is(:active, [aria-expanded="true"], [aria-pressed="true"]) {
+	box-shadow: var(--retro-pressed-thin);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="facts"] [data-part~="facts-approvals-off"] {
+	color: var(--color-err);
+	font-weight: 700;
+}
+
+/* A bar that fills up in blocks. */
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="meter"] {
+	height: 12px;
+	padding: 2px;
+	background: var(--retro-field);
+	box-shadow: var(--retro-pressed-thin);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="context-button"] [data-part~="meter"] {
+	width: 58px;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="meter-fill"] {
+	-webkit-mask: repeating-linear-gradient(90deg, #000 0 5px, transparent 5px 7px);
+	mask: repeating-linear-gradient(90deg, #000 0 5px, transparent 5px 7px);
+}
+
+/* ---- Lights ---- */
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="dot"] {
+	flex: none;
+	box-shadow: 0 0 0 1px var(--retro-lamp-edge);
+}
+
+/* A quiet chat has no lamp, only its place. */
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="rail-row-dot"]:is([data-state~="finished"]) {
+	width: 4px;
+	height: 4px;
+	margin: 0 2px;
+	background: var(--retro-edge);
+	box-shadow: none;
+}
+
+/* ---- The list of chats ---- */
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="rail"] {
+	border: 0;
+	padding: 6px 0 0 6px;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="rail"][data-state~="collapsed"] {
+	padding: 6px 0 0;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="rail-head"] {
+	gap: 2px;
+	padding: 0 0 6px;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="rail-filter"] {
+	height: 24px;
+	padding: 0 6px;
+	border: 0;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="rail-icon-button"] {
+	width: 24px;
+	height: 24px;
+	padding: 0;
+	color: var(--color-ink);
+	background: var(--retro-plate);
+	box-shadow: var(--retro-raised);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="rail-fns"] {
+	gap: 0;
+	padding: 0 0 8px;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="rail-fn"] {
+	height: 24px;
+	padding: 0 6px;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="rail-fn"]:hover:not(:disabled) {
+	background: none;
+	box-shadow: var(--retro-raised-thin);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="rail-fn"][data-state~="active"] {
+	background: var(--retro-weave);
+	box-shadow: var(--retro-pressed-thin);
+	font-weight: 700;
+}
+
+/* The head of the list is the head of a column. */
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="rail-section-head"] {
+	margin: 0;
+	padding: 0 4px 0 8px;
+	height: 24px;
+	align-items: center;
+	border: 0;
+	background: var(--retro-plate);
+	box-shadow: var(--retro-raised);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="rail-section-head"] > * {
+	display: flex;
+	align-items: center;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="rail-section-label"] {
+	color: var(--color-ink);
+	font-weight: 400;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="rail-section-head"] [data-part~="rail-badge"] {
+	border: 0;
+	padding: 0 4px;
+	background: none;
+	color: var(--color-ink-muted);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="rail-section-head"] [data-part~="rail-badge"]:is(button) {
+	padding: 0 6px;
+	line-height: 16px;
+	color: var(--color-ink);
+	background: var(--retro-note);
+	box-shadow: inset 0 0 0 1px var(--color-ink);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="rail-shelf"] {
+	height: 20px;
+	padding: 0 2px;
+	color: var(--color-ink);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="rail-shelf"]:is(:hover, [aria-pressed="true"]) {
+	background: none;
+	box-shadow: var(--retro-pressed-thin);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="rail-list"] {
+	padding: 0 0 8px;
+	background: var(--color-ground);
+	border: var(--retro-frame-line);
+	border-image: var(--retro-frame);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="rail-group-label"] {
+	padding: 8px 6px 2px;
+	color: var(--color-ink-muted);
+	font-weight: 400;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="rail-row"][data-state~="active"] {
+	color: var(--retro-pick-ink);
+	background: var(--retro-pick);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="rail-row"][data-state~="active"] :is([data-part~="rail-row-open"], [data-part~="rail-row-sub"], [data-part~="rail-row-state"], [data-part~="rail-row-branch"], [data-part~="rail-row-hit"], [data-part~="rail-row-more"]) {
+	color: inherit;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="rail-row"][data-state~="active"] [data-part~="rail-row-dot"][data-state~="finished"] {
+	background: var(--retro-pick-ink);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="rail-row"][data-state~="active"] [data-part~="rail-row-dot"]:not([data-state~="finished"]) {
+	box-shadow: 0 0 0 1px var(--retro-pick-ink);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="rail-row-open"]:focus-visible {
+	outline-offset: -2px;
+	outline-color: currentColor;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="rail-item"][data-state~="open"] {
+	background: var(--color-sunken);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="rail-show-all"] {
+	margin: 6px 6px 0;
+	padding: 2px 0;
+	color: var(--color-link);
+	text-decoration: underline;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="rail-account"]:not([data-state~="compact"]) {
+	height: 34px;
+	margin: 6px 0;
+	padding: 0 8px 0 5px;
+	border: 0;
+	box-shadow: var(--retro-raised);
+	background: var(--retro-plate);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="rail-account"]:active {
+	box-shadow: var(--retro-pressed);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="rail-account-avatar"] {
+	font-family: var(--font-display);
+	font-size: 16px;
+	border-radius: 0;
+}
+
+/* ---- The page of the chat ---- */
+
+/* The sheet goes from edge to edge, so its scroll bar is where a scroll bar
+   is; what is written on it keeps to a column. */
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="chat"] {
+	--retro-column: max(var(--space-4), calc((100% - 744px) / 2));
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="chat-column"] {
+	width: 100%;
+	padding: 0;
+	border: solid var(--retro-plate);
+	border-width: 6px 6px 0;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) :is([data-part~="chat-list"], [data-part~="chat-empty"], [data-part~="chat-opening"]) {
+	background: var(--color-ground);
+	border: var(--retro-frame-line);
+	border-image: var(--retro-frame);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="chat-scroll"] {
+	padding: var(--space-4) var(--retro-column);
+	scrollbar-gutter: auto;
+	overflow-y: scroll;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="chat-empty"] {
+	padding: 0 var(--retro-column);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="chat-status"] {
+	height: 22px;
+	padding: 0 4px;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="tasks"] {
+	margin: 0 0 6px;
+	border: 0;
+	background: var(--retro-plate);
+	box-shadow: var(--retro-raised-thin);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="composer"] {
+	padding: 0 0 calc(var(--kb-inset) + 6px);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="composer-card"] {
+	gap: 4px;
+	padding: 0;
+	background: none;
+	border: 0;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="composer-draft"] {
+	padding: 4px 10px;
+	padding-left: var(--retro-prompt);
+	background: var(--retro-field);
+	box-shadow: var(--retro-well);
+}
+
+/* The terminal has a prompt, and a block where the first letter will stand:
+   an outline until somebody is typing there. */
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="composer-draft"] {
+	background: var(--retro-sign) no-repeat 10px 18px, var(--retro-field);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="composer-draft"] > [data-part~="field-bare"] {
+	caret-shape: var(--retro-caret);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="composer-draft"] > [data-part~="field-bare"]:placeholder-shown {
+	background: var(--retro-block) no-repeat 0 10px;
+	text-indent: var(--retro-indent);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="composer-draft"] > [data-part~="field-bare"]:placeholder-shown:focus {
+	background-image: var(--retro-block-on);
+	caret-color: var(--retro-caret-color);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="composer-card"][data-state~="dragging"] [data-part~="composer-draft"] {
+	background: var(--color-sunken);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="composer-entry"] {
+	gap: 6px;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="composer-actions"] {
+	gap: 4px;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) :is([data-part~="model-mode"], [data-part~="model-chip"]) {
+	height: 26px;
+	padding: 0 10px;
+	font-size: var(--text-xs);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) :is([data-part~="model-mode"], [data-part~="choices"] > [data-part~="chip"], [data-part~="activity-chip"]):is([aria-pressed="true"], [data-state~="active"]) {
+	color: var(--color-ink);
+	background: var(--retro-weave);
+	box-shadow: var(--retro-pressed);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="model-caret"] {
+	width: 7px;
+	height: 4px;
+	margin-left: 4px;
+	border: 0;
+	background: currentColor;
+	clip-path: polygon(0 0, 100% 0, 50% 100%);
+	transform: none;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) :is([data-part~="composer-attach"], [data-part~="dictation-button"], [data-part~="composer-send"]) {
+	width: 34px;
+	height: 26px;
+	color: var(--color-ink);
+	background: var(--retro-plate);
+	box-shadow: var(--retro-raised);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="composer-send"] {
+	width: 58px;
+	margin: 0 1px;
+}
+
+/* ---- What is said ---- */
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="message-bubble"] {
+	padding: 7px 12px;
+	box-shadow: 2px 2px 0 var(--retro-cast);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="message-own-bar"] {
+	margin-top: 4px;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="chat-suggestion"] {
+	padding: 6px 14px;
+	color: var(--color-ink);
+}
+
+/* A step opens like a branch of a tree. */
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="chat-fold"] {
+	margin-bottom: 4px;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="chat-fold-summary"] {
+	text-align: left;
+	color: var(--color-ink-secondary);
+	font-size: var(--text-sm);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="chat-fold-chevron"] {
+	position: relative;
+	width: 11px;
+	height: 11px;
+	flex: none;
+	transform: none;
+	background: var(--retro-field);
+	border: 1px solid var(--retro-edge);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="chat-fold-chevron"] > * {
+	display: none;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="chat-fold-chevron"]::before,
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="chat-fold-chevron"]:not([data-state~="open"])::after {
+	content: '';
+	position: absolute;
+	inset: 4px 2px;
+	background: var(--color-ink);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="chat-fold-chevron"]:not([data-state~="open"])::after {
+	inset: 2px 4px;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="chat-fold-body"] {
+	margin: 2px 0 6px 5px;
+	padding-left: 15px;
+	border-left: 1px dotted var(--retro-edge);
+	color: var(--color-ink-secondary);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="chat-jump"] {
+	padding: 5px 14px;
+	font-weight: 400;
+}
+
+/* ---- The right pane: a card index ---- */
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="side"] {
+	padding: 6px 6px 6px 0;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="side-tabs"] {
+	position: relative;
+	z-index: 1;
+	gap: 0;
+	padding: 0 2px;
+	border: 0;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="side-tabs"] [data-part~="tab"] {
+	height: 22px;
+	gap: 4px;
+	padding: 0 8px;
+	border: 0;
+	font-size: var(--text-xs);
+	font-weight: 400;
+	color: var(--color-ink);
+	background: var(--retro-plate);
+	box-shadow: var(--retro-tab);
+	clip-path: polygon(0 2px, 2px 0, calc(100% - 2px) 0, 100% 2px, 100% 100%, 0 100%);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="side-tabs"] [data-part~="tab"][data-state~="active"] {
+	z-index: 1;
+	height: 26px;
+	margin: 0 -2px -2px;
+	padding: 0 10px 3px;
+	font-weight: 400;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="side-tab-count"] {
+	min-width: 0;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--color-ink-muted);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="side"] > :not([data-part~="side-tabs"]) {
+	background: var(--retro-plate);
+	box-shadow: var(--retro-raised);
+	flex: 1;
+	min-height: 0;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="activity-pane"] {
+	padding: 6px;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="activity-filters"] {
+	align-items: flex-start;
+	gap: 0;
+	padding: 0 0 6px;
+	border: 0;
+	background: none;
+}
+
+/* Two rows rather than a scroll bar when the pane is too narrow for one. */
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="activity-chips"] {
+	flex-wrap: wrap;
+	gap: 2px;
+	overflow: visible;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="activity-chip"] {
+	padding: 3px 4px;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="activity-fold-all"] {
+	padding-block: 3px;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="activity-list"] {
+	background: var(--color-ground);
+	border: var(--retro-frame-line);
+	border-image: var(--retro-frame);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="activity-turn"] {
+	background: var(--retro-plate);
+	border: 0;
+	box-shadow: var(--retro-raised-thin);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="activity-entry"] {
+	border-bottom-color: var(--color-sunken);
+}
+
+/* Done is said by the tick and the word; the line through it only made it
+   hard to read. */
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="task"][data-state~="done"] [data-part~="task-content"] {
+	text-decoration: none;
+}
+
+/* ---- What floats: menus, cards, dialogs ---- */
+
+:root[data-look="retro"]:where(:not([data-look-variant])) :is([data-part~="menu"], [data-part~="popover"]) {
+	padding: 3px;
+	color: var(--color-ink);
+	border: 0;
+	background: var(--retro-plate);
+	box-shadow: var(--retro-raised), var(--shadow-lg);
+	animation: none;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="popover"] {
+	padding: 10px 12px;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="menu-item"]:is(:hover, :focus-visible):not(:disabled),
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="option"][data-state~="active"] {
+	color: var(--retro-pick-ink);
+	background: var(--retro-pick);
+	outline-offset: -1px;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="menu-item"]:is(:hover, :focus-visible):not(:disabled) * {
+	color: inherit;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="dialog"] {
+	padding: 3px;
+	border: 0;
+	background: var(--retro-plate);
+	box-shadow: var(--retro-raised), var(--shadow-lg);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="dialog-head"] {
+	height: 26px;
+	margin: 0;
+	padding: 0 2px 0 6px;
+	color: var(--retro-title-ink);
+	background: var(--retro-title);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="dialog-head"] [data-part~="dialog-title"] {
+	font-family: var(--font-display);
+	font-weight: 700;
+	font-size: 16px;
+	line-height: 24px;
+	color: inherit;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="dialog-head"] [data-part~="icon-button"] {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 24px;
+	width: 24px;
+	min-height: 0;
+	height: 20px;
+	padding: 0;
+	color: var(--color-ink);
+	background: var(--retro-plate);
+	box-shadow: var(--retro-raised);
+}
+
+/* ---- Settings: a title bar over the whole window ---- */
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="settings"] {
+	display: grid;
+	grid-template: auto minmax(0, 1fr) / 11.25rem minmax(0, 1fr);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="settings-main"] {
+	display: contents;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="settings"] [data-part~="settings-main"] > [data-part~="settings-head"] {
+	grid-area: 1 / 1 / 2 / -1;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="settings-page-title"]::before {
+	content: 'Settings \2013  ' / '';
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="settings-nav"] {
+	grid-area: 2 / 1;
+	gap: 0;
+	margin: 8px 0 8px 8px;
+	padding: 0;
+	background: var(--color-ground);
+	border: var(--retro-frame-line);
+	border-image: var(--retro-frame);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="settings-nav-item"] {
+	padding: 4px 8px;
+	color: var(--color-ink);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="settings-nav-item"]:hover {
+	background: var(--color-sunken);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="settings-nav-item"][data-state~="active"] {
+	color: var(--retro-pick-ink);
+	background: var(--retro-pick);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="settings-nav-item"]:focus-visible {
+	outline-offset: -2px;
+	outline-color: currentColor;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="settings-content"] {
+	grid-area: 2 / 2;
+	margin: 8px;
+	padding: 6px 10px 12px;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="settings-content"] :is([data-part~="settings-block"], [data-part~="settings-group"]) {
+	border-top-color: transparent;
+	background: linear-gradient(var(--retro-edge), var(--retro-edge)) 0 0 / 100% 1px no-repeat, linear-gradient(var(--retro-shine), var(--retro-shine)) 0 1px / 100% 1px no-repeat;
+}
+
+/* A tile is an icon on the desk: its name is what gets picked. */
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="tile"] {
+	align-items: center;
+	gap: 5px;
+	padding: 2px;
+	border: 0;
+	box-shadow: none;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="tile"]:is(:hover, [data-state~="active"], [data-state~="active"]:hover) {
+	box-shadow: none;
+	color: var(--color-ink);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="tile"] > :is([data-part~="settings-picture"], [data-part~="settings-preview"]) {
+	width: 100%;
+	border: var(--retro-frame-line);
+	border-image: var(--retro-frame);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="tile"] > [data-part~="settings-name"] {
+	padding: 1px 6px 2px;
+	font-size: var(--text-xs);
+	color: var(--color-ink);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="tile"][data-state~="active"] > [data-part~="settings-name"] {
+	color: var(--retro-pick-ink);
+	background: var(--retro-pick);
+}
+
+/* ---- Requests: a message box ---- */
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="bar"] {
+	border: 0;
+	background: var(--retro-plate);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="approval-bar"] {
+	padding: 0 6px 6px;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="approval-card"] {
+	gap: 8px;
+	padding: 3px;
+	border: 0;
+	background: var(--retro-plate);
+	box-shadow: var(--retro-raised);
+	animation: none;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="approval-card"]:focus {
+	outline-offset: 1px;
+}
+
+/* The bar says which chat asks; the sign and the question stand below it. */
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="approval-head"] {
+	display: grid;
+	grid-template: 26px auto / 60px minmax(0, 1fr) auto;
+	row-gap: 0;
+	column-gap: 0;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="approval-head"]::before {
+	content: '';
+	grid-area: 1 / 1 / 2 / -1;
+	align-self: stretch;
+	background: var(--retro-title);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="approval-head-text"] {
+	display: contents;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="approval-chat"] {
+	grid-area: 1 / 1 / 2 / -1;
+	padding: 0 8px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-family: var(--font-display);
+	font-weight: 700;
+	font-size: 16px;
+	line-height: 26px;
+	color: var(--retro-title-ink);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="approval-head-icon"] {
+	grid-area: 2 / 1 / 5 / 2;
+	justify-self: center;
+	margin-top: 12px;
+	color: var(--color-ink);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="approval-head-icon"] > * {
+	width: 32px;
+	height: 32px;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="approval-title"] {
+	grid-column: 2;
+	margin-top: 12px;
+	font-weight: 700;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="approval-who"] {
+	grid-area: 3 / 2 / auto / -1;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="approval-meta"] {
+	grid-area: 2 / 3;
+	margin: 12px 16px 0 12px;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="approval-card"][data-state~="danger"] {
+	--retro-icon-bright: var(--retro-alarm);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="approval-body"] {
+	padding: 0 16px 0 60px;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="approval-code"] {
+	padding: 6px 8px;
+	max-height: 88px;
+	background: var(--color-ground);
+	border: var(--retro-frame-line);
+	border-image: var(--retro-frame);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="approval-actions"] {
+	bottom: -3px;
+	margin: 0;
+	padding: 4px 16px 10px 60px;
+	background: var(--retro-plate);
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) :is([data-part~="approval-deny"], [data-part~="approval-approve"]) {
+	min-width: 116px;
+	height: 28px;
+	justify-content: center;
+	padding: 0 14px;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="approval-note"] {
+	height: 28px;
+	padding: 0 8px;
+}
+
+:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="badge"] {
+	border-radius: 0;
+}
+
+/* ---- A wide window ---- */
+
+@media (min-width: 640px) {
+	/* The facts lie along the bottom edge; the window ends above them. */
+	:root[data-look="retro"]:where(:not([data-look-variant])) body main {
+		height: calc(100vh - 28px);
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="facts"] {
+		position: fixed;
+		inset: auto 0 0;
+		z-index: 2;
+		height: 28px;
+		padding: 0 4px;
+		background: var(--retro-plate);
+		border-top: 1px solid var(--retro-shine);
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="facts"] > [data-part~="facts-status"] {
+		order: -1;
+		flex: 1 1 0;
+		min-width: 0;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="facts"]:not(:has(> [data-part~="facts-status"]))::before {
+		content: '';
+		flex: 1;
+		height: 22px;
+		box-shadow: var(--retro-pressed-thin);
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="facts-status-step"] {
+		max-width: none;
+	}
+
+	/* What opens from them opens upwards. */
+	:root[data-look="retro"]:where(:not([data-look-variant])) :is([data-part~="workspace-menu"], [data-part~="context-popover"], [data-part~="cost-popover"]) {
+		top: auto !important;
+		bottom: calc(100% + 1px);
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="workspace-menu"] {
+		left: auto;
+		right: 0;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="context-popover"],
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="cost-popover"] {
+		right: 0;
+	}
+}
+
+/* ---- A phone ---- */
+
+@media (max-width: 639px), (pointer: coarse) and (max-device-height: 499px) {
+	/* None of the desktop's faces is on a phone; its own runs smaller. */
+	:root[data-look="retro"] {
+		--font-sans:            Verdana, Roboto, 'Noto Sans', sans-serif;
+		--text-xs:              0.75rem;
+		--text-sm:              0.875rem;
+		--text-base:            1rem;
+		--row-pad:              5px 8px;
+	}
+
+	/* A finger scrolls the page itself; the bar only shows where you are. */
+	:root[data-look="retro"]:where(:not([data-look-variant])) ::-webkit-scrollbar {
+		width: 6px;
+		height: 6px;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) ::-webkit-scrollbar-button:is(:vertical, :horizontal):is(:start:decrement, :end:increment) {
+		display: none;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) ::-webkit-scrollbar-thumb {
+		background: var(--retro-edge);
+		box-shadow: none;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="header"] {
+		min-height: 40px;
+		padding: 4px 4px 0 10px;
+		row-gap: 4px;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="header-open"] {
+		display: none;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="header-button"] {
+		width: 38px;
+		height: 32px;
+	}
+
+	/* Two lines of the strip: what can be pressed and read, then the state. */
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="header"] > [data-part~="facts"] {
+		gap: 2px;
+		row-gap: 2px;
+		margin: 0 -4px 0 -10px;
+		padding: 4px;
+		flex-basis: calc(100% + 14px);
+		background: var(--retro-plate);
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="facts"] > :is([data-part~="context-gauge"], [data-part~="cost-meter"]),
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="facts"] :is([data-part~="workspace-button"], [data-part~="screen-stop"], [data-part~="facts-approvals-off"], [data-part~="reading-stop"]) {
+		height: 28px;
+		padding: 0 6px;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="facts"] > [data-part~="cost-meter"] {
+		padding: 0;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="facts"] [data-part~="cost-button"] {
+		min-width: 53px;
+		padding: 0 6px;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="facts"] > [data-part~="workspace-picker"] {
+		flex: 1 1 0;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="facts"] [data-part~="workspace-button"] {
+		width: 100%;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="context-button"] [data-part~="meter"] {
+		width: 32px;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="facts"] > [data-part~="facts-status"] {
+		flex: 1 1 60%;
+		align-self: stretch;
+		height: auto;
+		min-width: 0;
+		min-height: 22px;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="chat-column"] {
+		border-width: 0 4px;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="chat-scroll"] {
+		padding-inline: 12px 8px;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="composer"] {
+		padding-bottom: calc(var(--kb-inset) + 4px);
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) :is([data-part~="model-mode"], [data-part~="model-chip"]) {
+		height: 32px;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) :is([data-part~="composer-attach"], [data-part~="dictation-button"]) {
+		width: 40px;
+		height: 34px;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="composer-send"] {
+		width: 60px;
+		height: 34px;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="rail"]:not([data-state~="collapsed"]) {
+		padding: 4px 4px 0;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) :is([data-part~="rail-filter"], [data-part~="rail-icon-button"]) {
+		height: 34px;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="rail-icon-button"] {
+		width: 38px;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="rail-fn"] {
+		height: 32px;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="rail-section-head"] {
+		height: 32px;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="rail-shelf"] {
+		width: 32px;
+		height: 28px;
+		justify-content: center;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="rail-section-head"] [data-part~="rail-badge"]:is(button) {
+		height: 24px;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="rail-show-all"] {
+		padding: 4px 0;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="rail-account"]:not([data-state~="compact"]) {
+		height: 42px;
+		margin: 4px 0;
+		padding: 0 10px 0 9px;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="chat-suggestion"] {
+		padding-block: 8px;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="chat-jump"] {
+		padding-block: 7px;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="side"] {
+		padding: 4px;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="side-tabs"] [data-part~="tab"] {
+		height: 32px;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="side-tabs"] [data-part~="tab"][data-state~="active"] {
+		height: 36px;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="activity-fold-all"] {
+		padding-block: 5px;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="activity-chip"] {
+		min-width: 38px;
+		padding-block: 5px;
+		justify-content: center;
+	}
+
+	/* The message box: the sign smaller, the facts under the question, and
+	   room enough to read what is asked. */
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="approval-bar"] {
+		max-height: 52%;
+		padding: 0 4px 4px;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="approval-head"] {
+		grid-template-columns: 48px minmax(0, 1fr);
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="approval-title"] {
+		margin-right: 12px;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="approval-meta"] {
+		grid-area: 4 / 2;
+		margin: 4px 0 0;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="approval-body"] {
+		padding: 0 12px 0 48px;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="approval-actions"] {
+		padding: 4px 12px 10px;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) :is([data-part~="approval-deny"], [data-part~="approval-approve"], [data-part~="approval-note"]) {
+		height: 36px;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="approval-buttons"] {
+		flex: 1;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) :is([data-part~="approval-deny"], [data-part~="approval-approve"]) {
+		flex: 1;
+	}
+
+	/* The page picker is the dialog's title here. */
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="settings"] {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="settings"] [data-part~="settings-head"] {
+		grid-area: 1 / 1;
+		height: 52px;
+		gap: 4px;
+		padding: 0 4px;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="settings-head"] [data-part~="settings-close"] {
+		width: 44px;
+		height: 44px;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="settings-content"] {
+		grid-area: 2 / 1;
+		margin: 0;
+		padding: 8px 12px 12px;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="choice"] {
+		padding-block: 8px;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="switch"] {
+		width: 44px;
+		height: 32px;
+		margin-right: -16px;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="switch"]::before {
+		top: 8px;
+	}
+
+	:root[data-look="retro"]:where(:not([data-look-variant])) [data-part~="tile"] {
+		padding-block: 4px;
+	}
 }

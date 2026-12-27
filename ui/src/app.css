@@ -3,6 +3,7 @@
    the tokens alone. */
 @import './lib/looks/modern.css';
 @import './lib/looks/retro.css';
+@import './lib/looks/retro-b.css';
 
 /* Vendored Source Serif 4 (TD-1602) — latin, 400/500 only, SIL OFL 1.1
    (license: /fonts/OFL.txt). font-display: swap so UI text never blocks

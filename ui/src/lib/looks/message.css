@@ -10,3 +10,15 @@
  * The markup inside is markdown-body.css's: .markdown with p, ul, h1 to h4,
  * a, code, .code-block pre, .copy-btn, blockquote, table, th, td, hr, img.
  */
+
+/* Retro sets headings in its pixel face, which is sharp at 16px and not
+   beside it. A line tells the two big ones from the small ones. */
+:host([data-look="retro"]) .markdown :is(h1, h2, h3, h4) {
+	font-size: 16px;
+	line-height: 24px;
+}
+
+:host([data-look="retro"]) .markdown :is(h1, h2) {
+	padding-bottom: 2px;
+	border-bottom: 1px solid var(--color-hairline);
+}
