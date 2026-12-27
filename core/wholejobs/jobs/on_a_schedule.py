@@ -46,6 +46,7 @@ async def scheduled_job_runs(j: Job) -> None:
     listed = await window.wait("job_list", fits=lambda m: m["jobs"][0]["last_status"] == "ok")
     (entry,) = listed["jobs"]
     equal(entry["last_outcome"], "needs_you", "the receipt")
+    equal((entry["paused"], entry["next_run"]), (True, None), "when a job for one hour runs again")
     holds(entry["last_summary"], f"Needs you: blocked: {SEND} ({why})", "what the receipt says")
     listed = await window.ask("list_job_runs", "job_runs", job_id=saved["saved"])
     told = [(run["trigger"], run["outcome"]) for run in listed["runs"]]

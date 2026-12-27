@@ -33,6 +33,31 @@ async def open_step_is_finished(j: Job) -> None:
     holds(window.answer(), "Both pages are there.", "the answer")
 
 
+@job("A step the model leaves out of its next list stays on it, and is done before the end.")
+async def step_left_out_is_done(j: Job) -> None:
+    j.put("check.sh", "test -s tours.md && test -s gear.md && echo both\n")
+    j.model.will(
+        todo((TOURS, "in_progress"), (GEAR, "pending"), goal="Two pages"),
+        call("fs_write", path="tours.md", content="Five tours\n"),
+        call("fs_read", path="tours.md"),
+        # The second page has gone from the list, and the model ends as if there never was one.
+        todo((TOURS, "done", "read it")),
+        say("Yes, I read it.\n\ntours.md is there.", asked=[f"[pending] {GEAR}", "You marked"]),
+        call("fs_write", path="gear.md", content="Boots\n", asked=GEAR),
+        call("shell", command=CHECK),
+        todo((TOURS, "done", "read it"), (GEAR, "done", "check.sh passed"), asked="both"),
+        say("Yes, check.sh passed.\n\nBoth pages are there.", asked="You marked"),
+        call("shell", command=CHECK, asked="Review round 1"),
+        say("Goal: met", asked="exit code: 0"),
+    )
+    window = await j.open_chat()
+    end = await window.say("Write tours.md and gear.md for our hiking club.", approving=True)
+    equal((end["outcome"], end["needs"]), ("checked", []), "how the turn ended")
+    equal(j.read("gear.md"), "Boots\n", "the second page")
+    shown = [(row["content"], row["status"]) for row in window.all("task_list")[-1]["items"]]
+    equal(shown, [(TOURS, "done"), (GEAR, "done")], "the list the person sees")
+
+
 @job(
     "What only the person can give is named at the end, and the next question gets its own answer."
 )

@@ -6,6 +6,7 @@ code (``test_runner.py`` makes sure of it). How to write a job: ``README.md``.
 """
 
 from .answers import (
+    Answer,
     call,
     call_text,
     cut,
@@ -27,6 +28,7 @@ from .window import Message, Way, Window
 __all__ = [
     "KEY",
     "WOKEN",
+    "Answer",
     "Job",
     "JobFailed",
     "Message",
