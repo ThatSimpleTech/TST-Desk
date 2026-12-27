@@ -210,6 +210,15 @@ def test_only_the_place_of_a_kind_that_may_swap_is_let_go(two: tuple[Path, Path]
     assert list(compare(*two, may_swap))
 
 
+def test_a_line_that_was_cut_off_is_compared_as_text(two: tuple[Path, Path]) -> None:
+    for folder in two:
+        (folder / "after/data/events.jsonl").write_text('{"type": "ping"}\n{"type": "assist')
+    may_swap = {"cost_update": "told beside the answer"}
+    assert list(compare(*two, may_swap)) == []
+    (two[1] / "after/data/events.jsonl").write_text('{"type": "ping"}\n{"type": "use')
+    assert list(compare(*two, may_swap))
+
+
 def test_compare_never_says_nothing(
     two: tuple[Path, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

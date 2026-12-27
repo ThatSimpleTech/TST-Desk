@@ -151,7 +151,12 @@ def _file(name: str, path: Path, may_swap: Mapping[str, str]) -> dict[str, Page]
     if may_swap and path.suffix == ".jsonl":
         found: dict[str, Page] = {}
         for line in _lines(text):
-            _add(found, name, json.loads(line), may_swap)
+            try:
+                row = json.loads(line)
+            except ValueError:  # cut off by a hard stop, or damaged by the job
+                found.setdefault(name, []).append(steady(line))
+            else:
+                _add(found, name, row, may_swap)
         return found
     return {name: _text(text)}
 
