@@ -49,7 +49,10 @@ def test_nothing_here_imports_the_engine() -> None:
         ("Sunday, 2026-12-27 15:04, UTC", "Monday, 2026-12-28 09:00, UTC"),
         ("2026-12-27T15:04:02.084969+00:00", "2026-12-27T15:04:03+00:00"),
         ('{"duration":0.029}', '{"duration":1.5}'),
+        ('{"size_bytes":10,"target":"/a"}', '{"size_bytes":11,"target":"/a"}'),
         (f"sessions/{CHAT_A}/meta.json", f"sessions/{CHAT_B}/meta.json"),
+        ('"artifact_id": "' + "a" * 32 + '"', '"artifact_id": "' + "b" * 32 + '"'),
+        ("artifacts/" + "a" * 32 + "/plan.txt", "artifacts/" + "b" * 32 + "/plan.txt"),
         ('{"row_hash": "' + "a" * 64 + '"}', '{"row_hash": "' + "b" * 64 + '"}'),
         ("run-" + "a" * 12 + "/call_1_0", "run-" + "b" * 12 + "/call_1_0"),
         ("git revert " + "a" * 40, "git revert " + "b" * 40),
@@ -62,9 +65,11 @@ def test_what_may_differ_has_one_form(one: str, other: str) -> None:
 @pytest.mark.parametrize(
     ("one", "other"),
     [
+        ('{"digest_of": "' + "a" * 32 + '"}', '{"digest_of": "' + "b" * 32 + '"}'),
         ('{"result_hash": "' + "a" * 64 + '"}', '{"result_hash": "' + "b" * 64 + '"}'),
         ("00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"),
         ('{"tokens": 5242}', '{"tokens": 5243}'),
+        ('{"size_bytes":10,"title":"a"}', '{"size_bytes":11,"title":"a"}'),
         ("http://127.0.0.1:4141/v1", "http://127.0.0.1:4142/v1"),
         ("version 0.5.20", "version 0.5.21"),
     ],
@@ -116,6 +121,18 @@ def test_two_good_runs_do_not_differ(two: tuple[Path, Path]) -> None:
     assert list(compare(*two, {})) == []
 
 
+def test_a_broken_message_is_recorded_as_it_was(tmp_path: Path) -> None:
+    """A job may send what is no message at all; the recording must stay readable."""
+    frames = ('{"type": "ping"}', "{oops", '{"a": 1}\n{"b": 2}', "")
+    recording = Recording(tmp_path)
+    log = recording.window(1)
+    for frame in frames:
+        log.note("window", frame)
+    recording.close()
+    rows = [json.loads(line) for line in (tmp_path / "windows/1.jsonl").read_text().splitlines()]
+    assert [row["message"] for row in rows] == [{"type": "ping"}, *frames[1:]]
+
+
 def _rewrite(name: str, old: str, new: str) -> Callable[[Path], None]:
     def change(folder: Path) -> None:
         path = folder / name
@@ -155,6 +172,27 @@ def test_a_difference_is_told(
     assert told in "\n".join(map(": ".join, found))
 
 
+def test_a_message_with_other_line_ends_stays_one(tmp_path: Path) -> None:
+    text = "One\u2028two\u2029three\u0085four"
+    one = _recording(tmp_path / "one", CHAT_A, answer=text)
+    path = one / "windows/1.jsonl"
+    path.write_text(path.read_text().encode().decode("unicode_escape", "surrogatepass"))
+    other = _recording(tmp_path / "other", CHAT_B, answer=text)
+    assert list(compare(one, other, {})) == []
+
+
+def test_a_file_named_by_the_time_is_compared(two: tuple[Path, Path]) -> None:
+    """The engine puts a damaged file aside under the time; two of them stay two."""
+    for folder, day in zip(two, ("27", "28"), strict=True):
+        for hour, text in (("10", "a"), ("11", "b")):
+            kept = folder / f"after/data/list.json.damaged-202612{day}T{hour}0000Z"
+            kept.write_text(text)
+    assert list(compare(*two, {})) == []
+    kept.write_text("c")
+    ((place, told),) = compare(*two, {})
+    assert (place, "'b' / 'c'" in told) == ("after/data/list.json.damaged-<time>+", True)
+
+
 def test_an_id_that_stands_for_another_chat_is_told(tmp_path: Path) -> None:
     one = _recording(tmp_path / "one", CHAT_A)
     mixed_up = _recording(tmp_path / "other", CHAT_B, second=CHAT_A)
@@ -171,6 +209,22 @@ def test_only_the_place_of_a_kind_that_may_swap_is_let_go(two: tuple[Path, Path]
     assert list(compare(*two, {}))
     assert list(compare(*two, may_swap)) == []
     _rewrite("windows/1.jsonl", "Two.", "Three.")(two[1])
+    assert list(compare(*two, may_swap))
+
+
+def test_a_long_run_of_one_letter_still_counts(tmp_path: Path) -> None:
+    one = _recording(tmp_path / "one", CHAT_A, answer="z" * 100_000)
+    other = _recording(tmp_path / "other", CHAT_B, answer="z" * 100_001)
+    assert list(compare(one, one, {})) == []
+    assert list(compare(one, other, {}))
+
+
+def test_a_line_that_was_cut_off_is_compared_as_text(two: tuple[Path, Path]) -> None:
+    for folder in two:
+        (folder / "after/data/events.jsonl").write_text('{"type": "ping"}\n{"type": "assist')
+    may_swap = {"cost_update": "told beside the answer"}
+    assert list(compare(*two, may_swap)) == []
+    (two[1] / "after/data/events.jsonl").write_text('{"type": "ping"}\n{"type": "use')
     assert list(compare(*two, may_swap))
 
 

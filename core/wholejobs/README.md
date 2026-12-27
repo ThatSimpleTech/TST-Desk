@@ -112,8 +112,10 @@ the whole way, and write `approving=True` where the leave is not the point.
 | `await window.say("text", approving=True)` | says yes to every card until the turn is over |
 | `await window.choose("red")` | answers the model's question |
 | `await window.stop()` | presses Stop |
+| `await window.new_chat()` | starts one more chat in the same folder and shows it |
 | `await window.leave()`, `await window.come_back()` | closes the window; comes back for what it missed |
 | `await window.vanish()` | the window is gone without a word |
+| `window.hold()`, `window.read_on()` | reads nothing more; reads again |
 | `await j.window()` and `await second.show(window.chat)` | a second window on the same chat |
 | `await j.phone(window)` | a phone, paired with the code the window shows |
 | `await window.ask("rename_session", "session_list", ...)` | any other message, and the kind that answers it |
@@ -136,7 +138,14 @@ tells an error (`wait("error")` for a job that expects one).
   all it started at once, `await j.start()` starts it again. Then `await window.come_back()`.
   Before a kill, `await j.saved("Two. ")` waits until a chat's file has the text and the engine
   has written nothing for a second. Without it the clock decides what is there after the restart,
-  and two runs differ.
+  and two runs differ. `await j.start_again(window)` starts the engine and
+  connects the window, which shows no chat yet, but the engine has woken it: a chat is woken by the
+  first message that names it, and what is written then comes as the past or as news by chance.
+  Two of these messages change places, too, so such a job says `may_swap=WOKEN`.
+- A job that ends the engine in another way, by a signal or a message of the window, says
+  `j.engine.will_end()` before and gets the exit code from `await j.engine.ended()`.
+- `await j.engine.ended()` waits until it has ended by itself and gives its exit code. A job that
+  is about that starts it with `await j.engine.start(parent=...)` or with `j.engine.words()`.
 
 ### What every job checks by itself
 
@@ -172,6 +181,8 @@ fault, and the fault with its proof:
 It is then told as `known`, beside the good ones, and the run is not red for it. Red with any other
 words it is `BAD` like every job. When the fault is mended `pytest wholejobs` asks for the mark to be
 taken away; with another engine it does not. Make the fault show in every run, or the mark says nothing.
+A job that finds several at once is marked with its whole sentence: then it is red, too, when one of
+them is mended or another is added.
 
 ## Two engines side by side
 

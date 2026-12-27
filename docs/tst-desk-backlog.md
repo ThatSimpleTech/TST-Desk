@@ -18050,6 +18050,12 @@ does, with the shipped settings, and checks what the person gets.
 - [x] Six jobs: a small piece of work that ends as done; a question and an approval; Stop in the middle of an
       answer; a window that leaves in the middle of an answer and comes back; a hard stop and a restart; a private
       key in two pieces of a streamed answer
+- [x] Twenty jobs about the front, what stands between a window or a phone and the work: who is let in, a phone and
+      what it may do, the list and the search, two windows on one chat, a window that stops reading, a very long
+      chat, an answer that already runs, messages that are refused, files to fetch, keys, damaged files, data of
+      another version, a hard stop, the engine as a program. Each was red once with one wrong line in the engine
+- [x] A job that shows a fault of the engine is marked with it and does not fail the run: it is red, says which
+      fault it is, and turns the run red when it says anything else. Five jobs of the front have such a mark
 - [x] A check of its own on GitHub, beside the others
 - [x] Twenty jobs about the work: how a turn ends and what it names as left, a plan, a refusal, Stop and "continue",
       a question in Spanish, a server that goes away, an empty account with and without a backup, a stuck job with

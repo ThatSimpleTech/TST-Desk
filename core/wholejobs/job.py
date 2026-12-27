@@ -23,6 +23,12 @@ from .window import Way, Window
 #: The key the person types for the stand-in server. It opens nothing.
 KEY = "sk-stand-in-7Qm2Xv9LrT4bWc8NzK1pYd6H"
 
+#: For ``may_swap`` in a job that uses a chat after ``start_again``.
+WOKEN = {
+    "cost_update": "A chat that is woken after a start tells what it has cost so far, while the "
+    "engine tells its settings or ends the turn that was cut off. Either can come first."
+}
+
 Run = Callable[["Job"], Awaitable[None]]
 
 
@@ -204,6 +210,20 @@ class Job:
             ):
                 before = now
                 await asyncio.sleep(1)
+
+    async def start_again(self, window: Window, *chats: str, parent: int | None = None) -> None:
+        """Start the engine anew; *window* connects and shows no chat yet.
+
+        The engine wakes a chat when it is first named, and writes in it then. A window that
+        opens a chat in that moment can miss a message, which is a fault with a job of its own.
+        So the chat of the window (or *chats*) is woken by a small question first.
+        """
+        await self.engine.start(parent=parent)
+        await window.connect()
+        await window.greet()
+        for chat in chats or filter(None, [window.chat]):
+            await window.ask("get_hooks", "hooks_state", session_id=chat)
+        await self.saved("")
 
     def _written(self) -> dict[Path, tuple[int, int]]:
         """The files of the data folder without the log: when each was written, and its size."""

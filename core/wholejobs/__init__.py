@@ -20,12 +20,13 @@ from .answers import (
     wait,
 )
 from .checks import JobFailed, equal, holds, lacks, true
-from .job import KEY, Job, job
+from .job import KEY, WOKEN, Job, job
 from .request import Request
 from .window import Message, Way, Window
 
 __all__ = [
     "KEY",
+    "WOKEN",
     "Job",
     "JobFailed",
     "Message",

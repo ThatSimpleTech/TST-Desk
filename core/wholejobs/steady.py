@@ -29,7 +29,7 @@ IN_TEXT = (
         "time",
         rf"\d{{4}}-\d\d-\d\d[T ]{_CLOCK}(?:Z|[+-]\d\d:\d\d)?"
         r"|(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, \d{4}-\d\d-\d\d \d\d:\d\d"
-        r"|\b\d{8}T\d{6}Z"
+        r"|\b\d{8}T\d{6}Z|\b\d{8}-\d{6}\b"
         r"|\b1[6-9]\d{8}(?:\.\d+)?\b",
         "The two runs are not at the same moment.",
     ),
@@ -39,12 +39,20 @@ IN_TEXT = (
         "How long a turn or a command took is measured with a clock.",
     ),
     MayDiffer(
+        "room",
+        r'(?<="free_bytes":)\s*\d+|(?<="size_bytes":)\s*\d+(?=,\s*"target":)',
+        "How much is free on the disk, and how long a backup is that has the engine's log in it.",
+    ),
+    MayDiffer(
         "id",
         # A person's messages have ids the job gives; those are the same in every run.
         r"(?!0{8}-)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"
         r"|\b(?:resp-|mid_)[0-9a-f]{16}\b|\b(?:dev_|run-)[0-9a-f]{12}\b"
-        r'|(?<="turn_key":)\s*"[0-9a-f]{32}"',
-        "The engine makes them up: chats, answers, devices, helpers, the computer's own name.",
+        r'|(?<="turn_key":)\s*"[0-9a-f]{32}"'
+        r'|(?:(?<=artifacts/)|(?<="artifact_id":")|(?<="artifact_id": ")|(?<="id": "))'
+        r"(?!0{32})[0-9a-f]{32}\b",
+        "The engine makes them up: chats, answers, devices, helpers, files it gives out, "
+        "the computer's own name.",
         paired=True,
     ),
     MayDiffer(
@@ -67,7 +75,7 @@ IN_TEXT = (
     ),
     MayDiffer(
         "secret",
-        r'(?<="token":)\s*"[0-9a-f]{64}"|(?<="key_id":)\s*"[0-9a-f]{16}"'
+        r'(?<="token":)\s*"[0-9a-f]{64}"|(?<="replaces":)\s*"[0-9a-f]{64}"|(?<="key_id":)\s*"[0-9a-f]{16}"'
         r'|(?<=audit-integrity-key-[0-9a-f]{16}":)\s*"[0-9a-f]{64}"'
         r"|(?<=token_sha256: )[0-9a-f]{64}|\A[0-9a-f]{64}\Z",
         "Made up: the token of each start, a phone's key, the key that signs the audit log.",
@@ -119,8 +127,14 @@ class Steady:
     values: tuple[str, ...]
 
 
+#: The same letter many times over, as a job writes it for a long message. It is written shorter,
+#: with nothing left out: to look for made-up ids in it took a minute.
+_LONG = re.compile(r"(.)\1{199,}")
+
+
 def steady(text: str) -> Steady:
     """The fixed form of *text*."""
+    text = _LONG.sub(lambda run: f"<{run[1]}, {len(run[0])} times>", text)
     values: list[str] = []
 
     def word(match: re.Match[str]) -> str:

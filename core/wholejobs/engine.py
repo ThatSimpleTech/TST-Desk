@@ -73,7 +73,15 @@ class Engine:
         """Whether it was started and has not ended."""
         return self._process is not None and self._process.returncode is None
 
-    async def start(self) -> None:
+    def words(self, parent: int | None = None) -> list[str]:
+        """The command line the app starts it with; *parent* is the app's own process."""
+        return [
+            *self.command,
+            *("--data-dir", str(box.DATA), "--parent-pid", str(parent or os.getpid())),
+            *("--log-level", "INFO"),
+        ]
+
+    async def start(self, parent: int | None = None) -> None:
         """Start it as the app does and wait until its socket is there."""
         if self.running:
             raise EngineError("the engine runs already")
@@ -81,12 +89,7 @@ class Engine:
         port_file = box.DATA / "port.json"
         old = port_file.read_bytes() if port_file.exists() else b""
         box.DATA.mkdir(parents=True, exist_ok=True)
-        command = [
-            *self._watcher(number),
-            *self.command,
-            *("--data-dir", str(box.DATA), "--parent-pid", str(os.getpid())),
-            *("--log-level", "INFO"),
-        ]
+        command = [*self._watcher(number), *self.words(parent)]
         self._quits(False)
         began = time.monotonic()
         with self._recording.engine_output(number) as errors:
@@ -142,6 +145,24 @@ class Engine:
         self.runs[-1] |= {"exit": code, "ended_after": round(time.monotonic() - began, 3)}
         if code != 0:
             raise EngineError(f"the engine ended with {code}")
+
+    def will_end(self) -> None:
+        """Say this before the job ends it in a way of its own.
+
+        At its end the engine asks the model what to keep of the chats, and hangs up when the
+        answer is not there at once. So the model answers nothing then, as with ``end``: else
+        it would be chance whether that call counts.
+        """
+        self._quits(True)
+
+    async def ended(self, seconds: float = END_S) -> int:
+        """Until it has ended by itself, or by a signal the job sent it; its exit code."""
+        if self._process is None:
+            raise EngineError("there is no engine to wait for")
+        self._quits(True)
+        code = await asyncio.wait_for(self._process.wait(), seconds)
+        self.runs[-1]["exit"] = code
+        return code
 
     async def kill(self) -> None:
         """End it in the middle of everything, with all it started, as a power cut would."""

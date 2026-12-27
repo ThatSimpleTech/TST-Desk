@@ -113,9 +113,19 @@ class WindowLog:
 
     def note(self, who: str, frame: str) -> None:
         """A message from ``window`` or ``engine``; or what happened to the ``connection``."""
-        one_line = "\n" not in frame and frame.startswith("{")
-        told = frame if one_line else json.dumps(frame, ensure_ascii=False)
+        told = frame if _one_object(frame) else json.dumps(frame, ensure_ascii=False)
         self._file.write(f'{{"at": {self._recording.at()}, "from": "{who}", "message": {told}}}\n')
+
+
+def _one_object(frame: str) -> bool:
+    """Whether the frame can stand in a line as it is: a JSON object, as nearly all are."""
+    if "\n" in frame or not frame.startswith("{"):
+        return False
+    try:
+        json.loads(frame)
+    except ValueError:
+        return False
+    return True
 
 
 def _specials(folder: str, names: list[str]) -> set[str]:

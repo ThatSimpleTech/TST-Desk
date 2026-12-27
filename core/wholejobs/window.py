@@ -10,7 +10,10 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import fcntl
 import json
+import termios
+from array import array
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -51,6 +54,8 @@ class Way:
     token: str | None = None
     features: Sequence[str] = FEATURES
     headers: Mapping[str, str] = field(default_factory=dict)
+    #: Whether it offers to have the messages compressed, as browsers do.
+    compressed: bool = True
 
 
 class Window:
@@ -92,7 +97,11 @@ class Window:
         address = f"ws://{way.host}:{way.port or self._job.engine.port}"
         try:
             self._line = await connect(
-                address, additional_headers=way.headers, max_size=None, open_timeout=30
+                address,
+                additional_headers=way.headers,
+                compression="deflate" if way.compressed else None,
+                max_size=None,
+                open_timeout=30,
             )
         except InvalidStatus as e:
             self._closed = f"refused with {e.response.status_code}"
@@ -135,9 +144,9 @@ class Window:
         """Send one message as the window does."""
         await self.send_text(json.dumps({"type": kind, **fields}))
 
-    async def send_text(self, text: str) -> None:
-        """Send these characters, whatever they are."""
-        self._log.note("window", text)
+    async def send_text(self, text: str | bytes) -> None:
+        """Send these characters, whatever they are; bytes go as a binary message."""
+        self._log.note("window", text if isinstance(text, str) else repr(text))
         await self._line.send(text)
 
     async def leave(self) -> None:
@@ -150,6 +159,26 @@ class Window:
         """Lose the connection without a goodbye, as when a laptop is shut."""
         self._line.transport.abort()
         await self._reader
+
+    def hold(self) -> None:
+        """Read nothing more, as a window whose computer has no time for it; see ``read_on``."""
+        self._line.transport.pause_reading()
+
+    async def unread(self, letters: int) -> None:
+        """While it reads nothing: until so much has come for it and waits."""
+        line = self._line.transport.get_extra_info("socket")
+
+        async def look() -> None:
+            waits = array("i", [0])
+            while waits[0] < letters:
+                await asyncio.sleep(0.01)
+                fcntl.ioctl(line.fileno(), termios.FIONREAD, waits)
+
+        await asyncio.wait_for(look(), WAIT_S)
+
+    def read_on(self) -> None:
+        """Read again, with everything that came meanwhile."""
+        self._line.transport.resume_reading()
 
     async def closed(self, seconds: float = WAIT_S) -> tuple[int, str]:
         """Until the engine closes the line; its code and its reason."""
@@ -281,6 +310,12 @@ class Window:
         self.chat = str((await self.wait("session_state"))["session_id"])
         return self.chat
 
+    async def new_chat(self) -> str:
+        """Press New chat: one more in the same folder, which this window then shows."""
+        chat = await self.ask("new_session", "session_state", session_id=self.chat)
+        await self.show(chat["session_id"])
+        return self.chat
+
     async def show(self, chat: str, from_seq: int = 1) -> None:
         """Show this chat: everything in it from *from_seq* on, then what happens."""
         self.chat = chat
@@ -288,9 +323,13 @@ class Window:
         await self.send("attach", session_id=chat, from_seq=from_seq)
         await self.wait("replay_done", session_id=chat)
 
+    def of_chat(self, chat: str = "") -> list[Message]:
+        """The numbered messages this window has of its chat, or of another."""
+        return [m for m in self.messages if in_log(m, chat or self.chat)]
+
     def last_seq(self) -> int:
         """The number of the last message this window has of its chat."""
-        return max((m["seq"] for m in self.messages if _in_log(m, self.chat)), default=0)
+        return max((m["seq"] for m in self.of_chat()), default=0)
 
     async def write(self, text: str, files: Mapping[str, bytes] | None = None, **more: Any) -> str:
         """Type a message and send it; its id."""
@@ -385,6 +424,10 @@ class Window:
         return "".join(p[1] for p in parts)
 
 
-def _in_log(message: Message, chat: str) -> bool:
-    """Whether the message is one of the chat's own numbered ones."""
-    return message.get("session_id") == chat and "ts" in message
+def in_log(message: Message, chat: str) -> bool:
+    """Whether the message is one of the chat's own numbered ones.
+
+    They have a time, but for the one that stands for a message the engine cannot read.
+    """
+    own = "ts" in message or message.get("type") == "event_unreadable"
+    return own and message.get("session_id") == chat
