@@ -196,7 +196,9 @@ an answer flows gets a part of it as a replay and the rest as it is said, each t
 give the answer two `wait`s, one for what is said while the window is away and one for the rest.
 Ask for something (`await window.ask("list_sessions", "session_list")`) before the second goes on:
 the engine can leave out what is said in the moment in which a window opens a chat.
-A stop needs a `wait` too, and a kill `j.saved(...)`.
+A stop needs a `wait` too, and a kill `j.saved(...)`. A command that writes twice is told in one
+message or in two, as the clock has it: let it write once, or wait for a file the job makes between
+the two (`jobs/long_commands.py`).
 
 Run a new job thirty times and compare before you say it is steady. What two runs differ in can be
 rare: the first six jobs had such places, seen in one run of ten, of thirty, of seventy.

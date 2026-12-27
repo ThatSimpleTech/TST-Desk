@@ -42,9 +42,15 @@ IN_TEXT = (
         "id",
         # A person's messages have ids the job gives; those are the same in every run.
         r"(?!0{8}-)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"
-        r"|\b(?:resp-|mid_)[0-9a-f]{16}\b|\bdev_[0-9a-f]{12}\b"
+        r"|\b(?:resp-|mid_)[0-9a-f]{16}\b|\b(?:dev_|run-)[0-9a-f]{12}\b"
         r'|(?<="turn_key":)\s*"[0-9a-f]{32}"',
-        "The engine makes them up: chats, answers, devices, the computer's name for itself.",
+        "The engine makes them up: chats, answers, devices, helpers, the computer's own name.",
+        paired=True,
+    ),
+    MayDiffer(
+        "commit",
+        r"\b[0-9a-f]{40}\b",
+        "The number git gives a commit comes from what is in it, the time too.",
         paired=True,
     ),
     MayDiffer(

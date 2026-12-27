@@ -188,8 +188,8 @@ class Job:
         for model in self.models:
             model.engine_quits(quits)
 
-    async def saved(self, text: str, seconds: float = 60) -> None:
-        """Until *text* stands in a chat's file and the engine has stopped writing.
+    async def saved(self, text: str = "", seconds: float = 60) -> None:
+        """Until *text*, if any, stands in a chat's file and the engine has stopped writing.
 
         A window can have a text a moment before the disk, and the list of chats is written
         again a quarter of a second later. A kill in between would leave it to the clock what
@@ -198,8 +198,9 @@ class Job:
         wanted = text.encode()
         async with asyncio.timeout(seconds):
             before: dict[Path, tuple[int, int]] = {}
-            while (now := self._written()) != before or not any(
-                wanted in path.read_bytes() for path in now if "sessions" in path.parts
+            while (now := self._written()) != before or not (
+                not wanted
+                or any(wanted in path.read_bytes() for path in now if "sessions" in path.parts)
             ):
                 before = now
                 await asyncio.sleep(1)

@@ -45,7 +45,12 @@ async def _play(kind: Kind, job: Job) -> None:
 
 
 async def _over(job: Job) -> None:
-    """The windows ask for the list a last time and leave, and the engine is quit."""
+    """The windows ask for the list a last time and leave, and the engine is quit.
+
+    At rest first. What a turn leaves behind, its row in the audit log and its mark in the list
+    of chats, comes a moment after the window was told that it is over.
+    """
+    await job.saved()
     for window in job.windows:
         if window.open:
             await window.ask("list_sessions", "session_list")

@@ -51,6 +51,8 @@ def test_nothing_here_imports_the_engine() -> None:
         ('{"duration":0.029}', '{"duration":1.5}'),
         (f"sessions/{CHAT_A}/meta.json", f"sessions/{CHAT_B}/meta.json"),
         ('{"row_hash": "' + "a" * 64 + '"}', '{"row_hash": "' + "b" * 64 + '"}'),
+        ("run-" + "a" * 12 + "/call_1_0", "run-" + "b" * 12 + "/call_1_0"),
+        ("git revert " + "a" * 40, "git revert " + "b" * 40),
     ],
 )
 def test_what_may_differ_has_one_form(one: str, other: str) -> None:
