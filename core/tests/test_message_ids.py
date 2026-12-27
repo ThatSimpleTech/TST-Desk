@@ -164,12 +164,14 @@ async def test_a_message_the_restart_held_is_not_doubled(tmp_path: Path) -> None
 
 
 async def test_a_waiting_or_steering_message_is_queued_once(tmp_path: Path, fleet: Fleet) -> None:
+    """Paused at a cap: a chat paused as stuck would take the messages up at once."""
     work = tmp_path / "ws"
-    work.mkdir()
+    (work / ".tst").mkdir(parents=True)
+    (work / ".tst" / "config.yaml").write_text("caps:\n  max_iterations: 2\n", encoding="utf-8")
     daemon = await fleet.start(tmp_path / "d", provider=same_read(work))
     behind, steer = str(uuid.uuid4()), str(uuid.uuid4())
     async with window(daemon) as ws:
-        sid = await paused_session(ws, work)
+        sid = await paused_session(ws, work, "iteration cap exceeded")
         for _ in range(2):
             await ask(ws, json.loads(_frame(sid, "then b", behind)), "user_message_accepted")
             await ask(
@@ -177,6 +179,36 @@ async def test_a_waiting_or_steering_message_is_queued_once(tmp_path: Path, flee
             )
         rows = await asyncio.to_thread(SessionPersist(tmp_path / "d").load_queue, sid)
         assert [r["id"] for r in rows] == [behind, steer]
+
+
+async def test_a_copy_of_a_message_a_stuck_chat_took_up_is_not_read_twice(
+    tmp_path: Path, fleet: Fleet
+) -> None:
+    """A message gets a chat paused as stuck going again, so its copy finds the queue empty."""
+    work = tmp_path / "ws"
+    work.mkdir()
+    daemon = await fleet.start(tmp_path / "d", provider=same_read(work))
+    behind, steer, last = (str(uuid.uuid4()) for _ in range(3))
+
+    async def send_and_wait(content: str, mid: str, **more: Any) -> dict[str, Any]:
+        frame: dict[str, Any] = json.loads(_frame(sid, content, mid, **more))
+        await ask(ws, frame, "user_message_accepted")
+        for _ in range(2000):
+            if mid in _turns(daemon, sid):
+                return frame
+            await asyncio.sleep(0.01)
+        pytest.fail(f"{content!r} never reached the chat")
+
+    async with window(daemon) as ws:
+        sid = await paused_session(ws, work)
+        for frame in (
+            await send_and_wait("then b", behind),
+            await send_and_wait("and c", steer, steer=True),
+        ):
+            await ask(ws, frame, "user_message_accepted")
+        # Messages are read in the order they came, so a copy would be in before this one.
+        await send_and_wait("that is all", last)
+        assert _turns(daemon, sid)[1:] == [behind, steer, last]
 
 
 async def test_a_copy_that_arrives_while_the_first_is_read_waits_for_it(
