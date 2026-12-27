@@ -23,16 +23,18 @@ async def _play(kind: Kind, job: Job) -> None:
     """The job itself, then what holds for every job, then the engine's end."""
     await job.model.start()
     try:
-        async with asyncio.timeout(kind.limit):
-            await kind.run(job)
-            job.trouble()
-            if left := sum(model.left() for model in job.models):
-                raise JobFailed(f"{left} answers of the job were never asked for")
-        for window in job.windows:
-            if window.open:
-                await window.ask("list_sessions", "session_list")
-                await window.leave()
-        await job.engine.end()
+        try:
+            async with asyncio.timeout(kind.limit):
+                await kind.run(job)
+                job.trouble()
+                if left := sum(model.left() for model in job.models):
+                    raise JobFailed(f"{left} answers of the job were never asked for")
+        except (JobFailed, EngineError) as e:
+            if kind.fault(str(e)):
+                # Ended as a good job is, so that two runs with the same fault are the same.
+                await _over(job)
+            raise
+        await _over(job)
         job.trouble()
     finally:
         with contextlib.suppress(Exception):
@@ -40,6 +42,15 @@ async def _play(kind: Kind, job: Job) -> None:
                 await job.engine.kill()
         for model in job.models:
             await model.stop()
+
+
+async def _over(job: Job) -> None:
+    """The windows ask for the list a last time and leave, and the engine is quit."""
+    for window in job.windows:
+        if window.open:
+            await window.ask("list_sessions", "session_list")
+            await window.leave()
+    await job.engine.end()
 
 
 def _why(error: BaseException) -> str:
@@ -70,7 +81,13 @@ def play(name: str, engine: Sequence[str], watch: bool) -> int:
     recording.folders("after", {"project": job.work, "data": job.data})
     if not why:
         why = look(job)
-    facts |= {"good": not why, "why": why, "seconds": recording.at(), **job.note()}
+    facts |= {
+        "good": not why,
+        "why": why,
+        "known_fault": kind.fault(why),
+        "seconds": recording.at(),
+        **job.note(),
+    }
     if where:
         (recording.folder / "why.txt").write_text(where, encoding="utf-8")
     recording.finish(facts)

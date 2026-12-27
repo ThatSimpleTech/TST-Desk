@@ -10,6 +10,7 @@ import sqlite3
 import subprocess
 from collections.abc import AsyncIterator, Callable
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +22,7 @@ from .compare import compare
 from .job import every
 from .model import StandIn
 from .record import Recording
-from .run import How, running
+from .run import How, Result, running
 from .steady import IN_TEXT, steady
 
 HERE = Path(__file__).parent
@@ -331,6 +332,22 @@ def test_the_box_reaches_no_server_of_this_computer(tmp_path: Path) -> None:
     # And the addresses it has are its own: loopback and the phone's.
     lines, _ = _in_box(tmp_path / "2", "ip -o addr")
     assert {line.split()[1] for line in lines} == {"lo", box.PHONE_INTERFACE}
+
+
+def test_a_known_fault_hides_no_other(tmp_path: Path) -> None:
+    marked = replace(
+        next(iter(every().values())), known_fault={"Two. is missing": "Words get lost: seen in 5/5"}
+    )
+    fault = marked.fault("the answer: Two. is missing in 'One. '")
+    assert fault == "Words get lost: seen in 5/5"
+    assert marked.fault("the answer: One. is missing") == ""
+    facts = {"good": False, "why": "Two. is missing", "known_fault": fault}
+    red = Result(marked, facts, tmp_path)
+    assert red.known
+    assert red.told().startswith("known ")
+    assert not Result(marked, {**facts, "known_fault": ""}, tmp_path).known
+    good = Result(marked, {"good": True, "why": "", "known_fault": ""}, tmp_path)
+    assert "did not show" in good.told()
 
 
 def test_an_engine_that_does_not_start_is_told(tmp_path: Path) -> None:

@@ -38,15 +38,26 @@ class Kind:
     #: Kinds of message whose place among the others really changes from run to
     #: run, each with its reason; ``requests`` stands for the calls to the model.
     may_swap: Mapping[str, str] = field(default_factory=dict)
+    #: A fault today's engine is known to have: what the job says when it meets the
+    #: fault, and what the fault is, with its proof.
+    known_fault: Mapping[str, str] = field(default_factory=dict)
     #: Seconds after which the job is given up.
     limit: float = 180.0
+
+    def fault(self, why: str) -> str:
+        """The known fault that *why* tells of, or nothing."""
+        return next((fault for says, fault in self.known_fault.items() if says in why), "")
 
 
 _KINDS: dict[str, Kind] = {}
 
 
 def job(
-    protects: str, *, may_swap: Mapping[str, str] | None = None, limit: float = 180.0
+    protects: str,
+    *,
+    may_swap: Mapping[str, str] | None = None,
+    known_fault: Mapping[str, str] | None = None,
+    limit: float = 180.0,
 ) -> Callable[[Run], Run]:
     """Make a job of this function; *protects* says in one sentence what it keeps."""
 
@@ -55,7 +66,9 @@ def job(
         subject = Path(inspect.getfile(run)).stem
         if name in _KINDS:
             raise ValueError(f"two jobs are called {name}: {_KINDS[name].subject} and {subject}")
-        _KINDS[name] = Kind(name, protects, run, subject, dict(may_swap or {}), limit)
+        _KINDS[name] = Kind(
+            name, protects, run, subject, dict(may_swap or {}), dict(known_fault or {}), limit
+        )
         return run
 
     return register

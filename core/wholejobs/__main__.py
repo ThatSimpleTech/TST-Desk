@@ -40,16 +40,20 @@ def _run(args: argparse.Namespace) -> int:
     if args.list:
         for kind in kinds:
             print(f"{kind.subject}  {kind.name}\n    {kind.protects}")
+            for fault in kind.known_fault.values():
+                print(f"    a known fault: {fault}")
         return 0
     keep = Path(args.keep).absolute() if args.keep else None
     how = How(_engine(args.engine), args.parts, keep, args.watch, tuple(Path(s) for s in args.show))
-    bad = 0
+    bad = known = 0
     with running(kinds, how) as runs:
         for done in as_completed(runs.results.values()):
             result = done.result()
-            bad += not result.good
+            known += result.known
+            bad += not result.good and not result.known
             print(result.told(), flush=True)
-    print(f"{len(kinds) - bad} of {len(kinds)} jobs good")
+    faults = f", {known} red with a known fault" if known else ""
+    print(f"{len(kinds) - bad - known} of {len(kinds)} jobs good{faults}")
     return 1 if bad else 0
 
 
