@@ -12,8 +12,8 @@ from __future__ import annotations
 
 import hmac
 import json
-import re
 import secrets
+import string
 from typing import Annotated, Any, Literal, get_args
 
 from pydantic import (
@@ -7458,7 +7458,13 @@ def build_error(
 # Fields that carry file bytes as base64, by message type (TD-5143). The rest of
 # the frame is still scrubbed; a value that is not pure base64 is scrubbed as usual.
 _WIRE_SCRUB_EXEMPT: dict[str, str] = {"artifact_chunk": "data_b64"}
-_BASE64 = re.compile(r"[A-Za-z0-9+/]*={0,2}")
+_BASE64_LETTERS = string.ascii_letters + string.digits + "+/"
+
+
+def _is_base64(text: str) -> bool:
+    """Whether *text* is base64 letters, then at most two ``=``."""
+    letters = text.rstrip("=")
+    return len(text) - len(letters) <= 2 and not letters.strip(_BASE64_LETTERS)
 
 
 def scrub_wire_json(payload: str) -> str:
@@ -7481,7 +7487,7 @@ def scrub_wire_json(payload: str) -> str:
     if isinstance(obj, dict):
         field = _WIRE_SCRUB_EXEMPT.get(str(obj.get("type")))
         value = obj.get(field) if field else None
-        if field and isinstance(value, str) and _BASE64.fullmatch(value):
+        if field and isinstance(value, str) and _is_base64(value):
             held = (field, obj.pop(field))
     out = redact_structure(obj)
     if held is not None and isinstance(out, dict):
