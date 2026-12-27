@@ -39,14 +39,16 @@ async def another_check_hides_nothing(j: Job) -> None:
 
 @job("A command line that cannot be taken apart is no check that passed, whatever its exit code.")
 async def unreadable_line_is_no_check(j: Job) -> None:
-    line = "case $(cat a.txt) in a) echo right;; *) echo wrong;; esac"
+    j.put("one.sh", "echo a.txt is wrong; exit 1\n")
+    # one.sh fails, and nobody can tell: the exit code is the last echo's, 0.
+    line = f"{ONE} | tail -5; echo $(case x in x) echo that was it;; esac)"
     end = await ends(
         j,
         call("shell", command=line),
-        todo((STEP, "done", "it is there"), asked="right"),
+        todo((STEP, "done", "it is there"), asked=["exit code: 0", "a.txt is wrong"]),
         say("Yes, it is there.\n\na.txt is there.", asked="You marked"),
         call("shell", command=line, asked="Review round 1"),
-        say("Goal: met", asked="right"),
+        say("Goal: met", asked="that was it"),
         say("Goal: met", asked="does not say whether it passed"),
     )
     equal(end["outcome"], "unchecked", "how the turn ended")
