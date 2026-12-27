@@ -160,7 +160,16 @@ recording without `--keep`, too.
 Look first at the last lines of `windows/1.jsonl` and at the end of the last request.
 
 A job that finds a fault of today's engine: tell the fault, with the recording. Don't bend the check
-until it is green.
+until it is green. Write the job as it should be and mark it with what it says when it meets the
+fault, and the fault with its proof:
+
+```python
+@job("...", known_fault={"'Two. ' is not in": "A window that ... loses ...: 20 of 20 runs."})
+```
+
+It is then told as `known`, beside the good ones, and the run is not red for it. Red with any other
+words it is `BAD` like every job. When the fault is mended `pytest wholejobs` asks for the mark to be
+taken away; with another engine it does not. Make the fault show in every run, or the mark says nothing.
 
 ## Two engines side by side
 
