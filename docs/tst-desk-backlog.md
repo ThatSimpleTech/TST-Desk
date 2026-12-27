@@ -18043,8 +18043,15 @@ Retro. Classic is the window as it was. Light, System and Dark work in each of t
 - [x] Classic is the same as before, pixel for pixel, in both themes, on the desktop and on the phone
 - [x] Every look and theme is held to the same rules by the tests: known names only, the two dark blocks alike,
       readable text on every surface
-- [ ] Modern is designed: one slim header, neutral greys, one signal colour, real switches
-- [ ] Retro is designed: bevels, title bars and index-card tabs by day, an amber terminal by night
+- [x] Modern is a grey desk with white sheets on it: the chat, the right pane, a card that asks something. One slim
+      header has the chat's name and the tools, a thin line at the foot has the folder and the numbers. What a person
+      presses is black, or white in the dark. The one signal colour, yellow, says that something is alive or waits for
+      the person. On and off are real switches
+- [x] Retro is a late-nineties desktop by day: grey plates with raised and sunken edges, title bars, index-card tabs,
+      message boxes with a sign, headings in a pixel face drawn for the app. By night the same shapes are single lines
+      in amber on black
+- [x] The two looks that are not on do not slow the one that is: menus, Settings and a long chat are as fast in
+      Classic as without them
 - [ ] Nothing that can be clicked, read or reached by keyboard in Classic is missing in the other two
 
 **Size:** 13 · **Depends on:** TD-5202, TD-5531 · **Status:** In progress

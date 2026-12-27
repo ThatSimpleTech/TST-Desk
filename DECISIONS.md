@@ -24174,10 +24174,17 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
   each look. Every fix would then be made three times.
 - The accent did many jobs at once: main button, active row, link, focus and more. Each job now has a token of its
   own that starts as the accent. Without that a look could not have black buttons and a yellow mark.
+- Modern has one signal colour, yellow, with one meaning: something is alive or waits for the person. What a person
+  presses is ink. Other option: an accent on buttons, links and the active row, as Classic has. What waits would
+  then be one coloured thing among many.
 - Retro's headings are set in a pixel font of our own, TST Pixel (`ui/static/fonts/tst-pixel-bold.woff2`, 5,876
-  bytes), drawn for this app. Other option: one of the free pixel fonts, and one more licence to carry.
-- Retro is two sheets, `looks/retro.css` and `looks/retro-pages.css`: the values, the shared parts and the main
-  window, then Settings and the other pages. The tests find a look's sheets by name, so another one is held to the
-  same.
+  bytes), drawn for this app. Its drawings and the script that builds it are in `ui/scripts/retro-font/`. Other
+  option: one of the free pixel fonts, and one more licence to carry.
 - In Retro's dark theme an empty message box shows a block cursor: solid while the box has the keyboard, an outline
   while it has not. It never blinks, with or without reduced motion.
+- Each look has sheets of its own, `looks/modern*.css` and `looks/retro*.css`. `app.css` names them all, and the
+  tests hold each one it names to the same rules.
+- All looks are loaded, and the window turns off the sheets of the two that are not on (`looks/active-sheets.ts`).
+  Their rules never match, but the browser tries them on every element, and Settings opened ten times slower in
+  Classic. Other option: load a look when it is picked. The first frame would then wait for a second file, and a
+  pick would show the plain page until its file is there.
