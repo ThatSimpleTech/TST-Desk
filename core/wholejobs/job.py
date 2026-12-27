@@ -167,7 +167,9 @@ class Job:
         """Until *text* stands in a chat's file: the window can have it a moment earlier."""
         chats, wanted = self.data / "sessions", text.encode()
         async with asyncio.timeout(seconds):
-            while not any(wanted in p.read_bytes() for p in chats.rglob("*") if p.is_file()):
+            while not any(  # noqa: ASYNC110 - another process writes it
+                wanted in p.read_bytes() for p in chats.rglob("*") if p.is_file()
+            ):
                 await asyncio.sleep(0.01)
 
     def keys(self) -> dict[str, str]:
