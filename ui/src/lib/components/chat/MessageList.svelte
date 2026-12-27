@@ -24,6 +24,7 @@
 	import { openFailure } from "../../chat-failure";
 	import Icon from "../Icon.svelte";
 	import { chatJump } from "../../chat-jump.svelte.js";
+	import { look } from "../../looks/store.svelte.js";
 	import { registerTranscript, scrollBy, transcriptKey } from "../../transcript-keys";
 
 	/** Beyond the height of any chat, in px. */
@@ -310,7 +311,14 @@
 		</div>
 	</div>
 	{#if auto !== null && !auto.pinned}
-		<button class="jump" data-part="chat-jump button button-primary" type="button" onclick={() => auto?.jumpToLatest()}>
+		<!-- TD-5567: Modern keeps notices off it too (see chat-status in ChatPane). -->
+		<button
+			class="jump"
+			data-part="chat-jump button button-primary"
+			data-toasts-above={look.current === "modern" ? "" : undefined}
+			type="button"
+			onclick={() => auto?.jumpToLatest()}
+		>
 			<Icon name="chevron-down" size={14} /> Jump to latest
 		</button>
 	{/if}

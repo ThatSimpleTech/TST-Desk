@@ -61,6 +61,7 @@
 	import WakeupCard from "../WakeupCard.svelte";
 	import Mascot from "../Mascot.svelte";
 	import { bindWakeup, startWakeup } from "../../wakeup.svelte.js";
+	import { look } from "../../looks/store.svelte.js";
 
 	onMount(() => {
 		initChat();
@@ -259,7 +260,13 @@
 		<!-- Not a live region: the working verb rotates. The status below says
 		     what a reader needs, once per turn (TD-5411). -->
 		<p class="sr-only" data-part="chat-sr-only" role="status">{announcement}</p>
-		<div class="turn-status" data-part="chat-status">
+		<!-- TD-5567: Modern keeps notices off this line and all below it, the
+		     message box among it. On the start screen the box is in the middle. -->
+		<div
+			class="turn-status"
+			data-part="chat-status"
+			data-toasts-above={look.current === "modern" && chat.messages.length > 0 ? "" : undefined}
+		>
 			{#if undelivered !== null}
 				<!-- TD-5508: the engine does not have the message, so nothing is
 				     working on it. It goes out again on the reconnect. -->

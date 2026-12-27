@@ -82,7 +82,12 @@ describe("Classic", () => {
 
 describe("the files", () => {
 	it("are all read, in the order the window lays them: the values and the window first, the pages after", () => {
-		expect(sheetFiles("modern")).toEqual(["src/lib/looks/modern.css", "src/lib/looks/modern-pages.css"]);
+		expect(sheetFiles("modern")).toEqual([
+			"src/lib/looks/modern.css",
+			"src/lib/looks/modern-chat.css",
+			"src/lib/looks/modern-pane.css",
+			"src/lib/looks/modern-pages.css",
+		]);
 		const imported = [...OWN_LOOKS.flatMap(sheetFiles), "src/lib/looks/message.css"].map((path) => path.split("/").pop());
 		const present = readdirSync(resolve(process.cwd(), "src/lib/looks"), { withFileTypes: true })
 			.map((entry) => entry.name)

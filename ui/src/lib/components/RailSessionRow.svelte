@@ -52,6 +52,7 @@
 		toggleRowMenu
 	} from '../session-actions.svelte.js';
 	import { states } from '../looks/parts';
+	import { look } from '../looks/store.svelte.js';
 
 	// TD-5015: `remote` marks a session another computer runs (no Move or
 	// Schedule here); `offline` greys it while that computer is unreachable,
@@ -75,6 +76,14 @@
 	let moving = $derived(sessions.moveFor === row.sessionId);
 	let renaming = $derived(sessions.renameFor === row.sessionId);
 	let closingTree = $derived(sessions.closeWorktreeFor === row.sessionId);
+	let open = $derived(menuOpen || confirming || moving || renaming || closingTree);
+	let wrap: HTMLDivElement | undefined = $state();
+
+	// What a row opens stands under it. On the last row in view that is below
+	// the edge, and the press seems to do nothing: Modern brings it into view.
+	$effect(() => {
+		if (open && look.current === 'modern') wrap?.scrollIntoView?.({ block: 'nearest' });
+	});
 	let activity = $derived(liveActivity(row));
 	// TD-5129: the message the search box found in this session, if any.
 	let hit = $derived(rowHit(row));
@@ -144,7 +153,7 @@
 	}
 </script>
 
-<div class="wrap" data-part="rail-item" class:wrap-open={menuOpen || confirming || moving || renaming || closingTree} data-state={(menuOpen || confirming || moving || renaming || closingTree) ? 'open' : undefined}>
+<div class="wrap" data-part="rail-item" class:wrap-open={open} data-state={open ? 'open' : undefined} bind:this={wrap}>
 	<div class="row" data-part="rail-row" class:row-active={active} data-state={states({ [activity]: true, active })}>
 		<button
 			class="open"

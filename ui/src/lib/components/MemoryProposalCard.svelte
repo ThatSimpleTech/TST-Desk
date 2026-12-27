@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	// Memory proposal card (TD-2402 / TD-2403): unified diff per file,
 	// editable markdown, Accept writes via the store, Reject writes nothing.
+	import AskMark from './AskMark.svelte';
 	import { classifyDiffLine, diffLines } from '../entry-view';
 	import { accept, reject } from '../memory-proposal-store.svelte.js';
 	import type { PendingMemoryProposal } from '../memory-proposal';
@@ -64,6 +65,7 @@
 >
 	<p class="announce" data-part="memory-card-announce" role="status">{#if announced}The agent proposes a change to memory{/if}</p>
 	<header class="card-head" data-part="memory-card-head card-head">
+		<AskMark icon="file" />
 		<span class="card-title" data-part="memory-card-title card-title title">Remember this?</span>
 		<span class="badge" data-part="memory-card-badge badge">{proposal.files.length} file{proposal.files.length === 1 ? '' : 's'}</span>
 	</header>

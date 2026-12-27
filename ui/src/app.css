@@ -2,6 +2,8 @@
 /* The looks lay their values and rules over the tokens (TD-5567); Classic is
    the tokens alone. */
 @import './lib/looks/modern.css';
+@import './lib/looks/modern-chat.css';
+@import './lib/looks/modern-pane.css';
 @import './lib/looks/modern-pages.css';
 @import './lib/looks/retro.css';
 

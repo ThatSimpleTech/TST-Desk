@@ -8,10 +8,13 @@
  * air does it. Ink is for what a person presses. The yellow is for one thing
  * only: something is alive or waits for the person.
  *
- * Two files, read in this order:
+ * Four files, read in this order:
  *   modern.css        values, shared parts, the window itself: header, foot
- *                     line, list, chat, message box, the cards that ask,
- *                     right pane, palette
+ *                     line, list, chat, message box, the request for a yes,
+ *                     the right pane with Activity and Files
+ *   modern-chat.css   what stands on the sheet of the chat: the other cards
+ *                     that ask, strips, menus, notices
+ *   modern-pane.css   the other tabs of the right pane
  *   modern-pages.css  what opens instead of the chat or over it: Settings,
  *                     first run, Scheduled, Projects, Artifacts, Code,
  *                     Browser, connecting to a computer
@@ -20,7 +23,7 @@
  * express. A rule reaches a part through its `data-part` name (parts.ts says
  * how the names are built), never through a component's class name, and always
  * starts with :root[data-look="modern"], so nothing here can touch another
- * look. tokens.test.ts and look-sheets.test.ts hold both files to the same
+ * look. tokens.test.ts and look-sheets.test.ts hold all four to the same
  * rules as tokens.css: known names, the two dark blocks in step, 4.5:1 for
  * text.
  */
@@ -40,9 +43,9 @@
 	--color-accent:         #171717;
 	--color-accent-hover:   #404040;
 	--color-on-accent:      #ffffff;
-	--color-ok:             #26734a;
+	--color-ok:             #1e6840;
 	--color-warn:           #855400;
-	--color-err:            #bd3227;
+	--color-err:            #ad2a20;
 
 	--modern-desk:          #efefef;   /* what everything lies on */
 	--modern-sheet-edge:    #dedede;   /* round a sheet, and round the open chat's row */
@@ -269,7 +272,8 @@
 :root[data-look="modern"] [data-part~="dot"][data-state~="working"],
 :root[data-look="modern"] [data-part~="dot"][data-state~="needs_you"],
 :root[data-look="modern"] [data-part~="dot"][data-state~="waiting"],
-:root[data-look="modern"] [data-part~="facts-status"]:is([data-state~="working"], [data-state~="checking"], [data-state~="waiting"]) [data-part~="facts-dot"] {
+:root[data-look="modern"] [data-part~="dot"][data-state~="waiting_server"],
+:root[data-look="modern"] [data-part~="facts-status"]:is([data-state~="working"], [data-state~="checking"], [data-state~="waiting"], [data-state~="waiting_server"]) [data-part~="facts-dot"] {
 	background: var(--modern-signal);
 	box-shadow: 0 0 0 1px var(--modern-ring);
 }
@@ -450,9 +454,44 @@
 	color: var(--color-ink);
 }
 
-/* Off the chat, the page has a name of its own. */
-:root[data-look="modern"] main:has([data-part~="main-layer"][data-state~="hidden"]) [data-part~="header-chat"] {
-	display: none;
+:root[data-look="modern"] [data-part~="connection-pill"] {
+	min-height: 26px;
+	padding: 0 10px;
+	border: 0;
+	border-radius: 6px;
+	background: var(--modern-press);
+	font-weight: var(--weight-normal);
+}
+
+:root[data-look="modern"] [data-part~="connection-pill"][data-state~="info"] [data-part~="connection-dot"] {
+	background: var(--modern-signal);
+	box-shadow: 0 0 0 1px var(--modern-ring);
+}
+
+/* ── What a part takes from the state of another ──
+   Said as a value on the element that holds both, which the part then reads.
+   A rule that reaches from there down to the part, `main:has(…) [part]`, says
+   the same, but the browser then styles everything in `main` anew after every
+   change in it, whatever the look: some 25 ms each time, measured on a busy
+   machine with one chat open, against less than one. */
+
+:root[data-look="modern"] main:has([data-part~="main-layer"][data-state~="hidden"]) {
+	/* Off the chat, the page has a name of its own. */
+	--modern-chat-name: none;
+	/* And the place you are at is the page: Home or the row above it. */
+	--modern-place-fill: var(--modern-soft);
+	--modern-chat-fill: transparent;
+	--modern-chat-edge: none;
+}
+
+/* The line over the message box, or the list of tasks there, says the step
+   while the chat is in view. */
+:root[data-look="modern"] main:has(:is([data-part~="chat-status-step"], [data-part~="tasks-now"])):not(:has([data-part~="main-layer"][data-state~="hidden"])) {
+	--modern-step: none;
+}
+
+:root[data-look="modern"] [data-part~="header-chat"] {
+	display: var(--modern-chat-name, block);
 }
 
 /* ══ The line at the foot: the folder and the facts ═════════════════════ */
@@ -500,8 +539,41 @@
 	color: var(--color-ink-secondary);
 }
 
+/* The words of the status and Stop CU sit on the line of the numbers. */
+:root[data-look="modern"] [data-part~="foot"] :is([data-part~="facts-status"], [data-part~="screen-stop"], [data-part~="reading-stop"], [data-part~="facts-approvals-off"], [data-part~="facts-chip"]) {
+	position: relative;
+	top: 1px;
+}
+
 :root[data-look="modern"] [data-part~="facts-status"] > [data-part~="facts-dot"] {
 	flex: none;
+}
+
+/* Said in the line, each on a soft tone of what it means: it reads aloud,
+   nothing asks first. */
+:root[data-look="modern"] :is([data-part~="reading-stop"], [data-part~="facts-approvals-off"], [data-part~="facts-chip"]) {
+	gap: 6px;
+	min-height: 22px;
+	padding: 0 var(--space-2);
+	border: 0;
+	border-radius: 6px;
+	background: var(--modern-press);
+	color: var(--color-ink);
+	font-size: var(--text-xs);
+	font-weight: var(--weight-medium);
+}
+
+:root[data-look="modern"] [data-part~="reading-stop"]:hover {
+	background: color-mix(in srgb, var(--color-ink) 9%, var(--modern-press));
+}
+
+:root[data-look="modern"] [data-part~="facts-approvals-off"] {
+	background: color-mix(in srgb, var(--color-err) 13%, transparent);
+	color: var(--color-err);
+}
+
+:root[data-look="modern"] [data-part~="facts-approvals-off"]:hover {
+	background: color-mix(in srgb, var(--color-err) 16%, transparent);
 }
 
 /* In a tight place the step is cut first, then the word before it. The step
@@ -513,6 +585,7 @@
 }
 
 :root[data-look="modern"] [data-part~="facts-status-step"] {
+	display: var(--modern-step, block);
 	flex-shrink: 9999;
 }
 
@@ -527,11 +600,6 @@
 }
 
 :root[data-look="modern"] [data-part~="facts-status"]:is([data-state~="done"], [data-state~="stopped"]) [data-part~="facts-dot"] {
-	display: none;
-}
-
-/* The line over the message box says the step while the chat is in view. */
-:root[data-look="modern"] main:has([data-part~="chat-status-step"]):not(:has([data-part~="main-layer"][data-state~="hidden"])) [data-part~="facts-status-step"] {
 	display: none;
 }
 
@@ -578,6 +646,12 @@
 	border-color: transparent;
 	font-weight: var(--weight-medium);
 	color: var(--color-err);
+}
+
+/* The numbers in these cards are read, not compared letter by letter. */
+:root[data-look="modern"] :is([data-part~="context-rows"], [data-part~="cost-rows"]) :is(dt, dd, span) {
+	font-family: var(--font-sans);
+	font-variant-numeric: tabular-nums;
 }
 
 /* What opens from the foot of the window opens upward. */
@@ -636,22 +710,10 @@
 /* One filled row in the whole list: the place you are at. In a chat that is
    the chat; Home above it is only darker. */
 :root[data-look="modern"] [data-part~="rail-fn"][data-state~="active"]:disabled {
-	background: transparent;
+	background: var(--modern-place-fill, transparent);
 	box-shadow: none;
 	color: var(--color-ink);
 	font-weight: var(--weight-medium);
-}
-
-:root[data-look="modern"] main:has([data-part~="main-layer"][data-state~="hidden"]) [data-part~="rail-fn"][data-state~="active"]:disabled {
-	background: var(--modern-soft);
-}
-
-:root[data-look="modern"] main:has([data-part~="main-layer"][data-state~="hidden"]) [data-part~="rail-row"][data-state~="active"] {
-	box-shadow: none;
-}
-
-:root[data-look="modern"] main:has([data-part~="main-layer"][data-state~="hidden"]) [data-part~="rail-row"][data-state~="active"]:not(:hover) {
-	background: transparent;
 }
 
 /* ── Headings: History, Starred, Recent ── */
@@ -662,6 +724,10 @@
 	padding: 0 0 0 10px;
 	min-height: 28px;
 	border-top: 0;
+}
+
+:root[data-look="modern"] [data-part~="rail-fns"] {
+	border-bottom: 0;
 }
 
 :root[data-look="modern"] [data-part~="rail-section-label"] {
@@ -683,6 +749,11 @@
 	color: var(--modern-on-signal);
 	font-weight: var(--weight-medium);
 	line-height: 20px;
+}
+
+/* In the strip of a closed list it opens the row of chats. */
+:root[data-look="modern"] [data-part~="rail"][data-state~="collapsed"] button[data-part~="rail-badge"] {
+	margin: 8px 0 4px;
 }
 
 :root[data-look="modern"] button[data-part~="rail-badge"]:hover {
@@ -713,7 +784,11 @@
 	padding-top: var(--space-1);
 }
 
+/* Names that slide under the heading or the account fade there. The strip
+   that fades is empty while the list stands at its start or its end. */
 :root[data-look="modern"] [data-part~="rail-list"] {
+	padding-block: 6px var(--space-4);
+	mask-image: linear-gradient(transparent, #000000 6px, #000000 calc(100% - 16px), transparent);
 	scrollbar-width: thin;
 }
 
@@ -734,12 +809,17 @@
 /* ── A chat: its name flush left, its state at the right edge ── */
 
 :root[data-look="modern"] [data-part~="rail-row"][data-state~="active"] {
-	box-shadow: 0 0 0 1px var(--modern-sheet-edge);
+	box-shadow: var(--modern-chat-edge, 0 0 0 1px var(--modern-sheet-edge));
+}
+
+:root[data-look="modern"] [data-part~="rail-row"][data-state~="active"]:not(:hover) {
+	background: var(--modern-chat-fill, var(--row-active-bg));
 }
 
 :root[data-look="modern"] [data-part~="rail-row-open"] {
 	position: relative;
 	gap: var(--space-2);
+	padding-right: 2px;
 }
 
 :root[data-look="modern"] [data-part~="rail-row-text"] {
@@ -768,7 +848,7 @@
 :root[data-look="modern"] [data-part~="rail-row-dot"] {
 	position: absolute;
 	top: 11px;
-	right: 4px;
+	right: 0;
 }
 
 /* A quiet chat has nothing to say. */
@@ -776,8 +856,184 @@
 	display: none;
 }
 
-:root[data-look="modern"] [data-part~="rail-row-open"]:has([data-part~="rail-row-dot"]:not([data-state~="finished"])) [data-part~="rail-row-title"] {
-	margin-right: 10px;
+/* With a mouse the mark stands where the menu's dots come up, in one column
+   with the icons over the list, and makes room for them. The word under the
+   name says the same thing all the time. */
+@media (hover: hover) and (pointer: fine) {
+	:root[data-look="modern"] [data-part~="rail-row-dot"] {
+		right: -16px;
+		visibility: var(--modern-mark, visible);
+	}
+
+	:root[data-look="modern"] [data-part~="rail-row"]:hover,
+	:root[data-look="modern"] [data-part~="rail-row"]:has([data-part~="rail-row-more"]:focus-visible),
+	:root[data-look="modern"] [data-part~="rail-row"]:has([data-part~="rail-row-more"][data-state~="open"]) {
+		--modern-mark: hidden;
+	}
+}
+
+@media not all and (hover: hover) and (pointer: fine) {
+	:root[data-look="modern"] [data-part~="rail-row-open"]:has([data-part~="rail-row-dot"]:not([data-state~="finished"])) {
+		--modern-mark-room: 10px;
+	}
+
+	:root[data-look="modern"] [data-part~="rail-row-title"] {
+		margin-right: var(--modern-mark-room, 0);
+	}
+}
+
+/* ── What a row opens under itself: one piece with it ── */
+
+:root[data-look="modern"] [data-part~="rail-item"][data-state~="open"] {
+	--modern-chat-fill: transparent;
+	margin-block: 2px;
+	border-radius: 8px;
+	background: var(--row-active-bg);
+	box-shadow: 0 0 0 1px var(--modern-sheet-edge);
+}
+
+:root[data-look="modern"] [data-part~="rail-item"][data-state~="open"] > [data-part~="rail-row"] {
+	background: transparent;
+	box-shadow: none;
+}
+
+/* Clear of the edges, where the list fades out. */
+:root[data-look="modern"] [data-part~="rail-item"] {
+	scroll-margin-block: var(--space-4);
+}
+
+:root[data-look="modern"] [data-part~="rail-row-menu"] {
+	padding: 0 var(--space-1) var(--space-1);
+	border: 0;
+}
+
+:root[data-look="modern"] :is([data-part~="rail-row-action"], [data-part~="rail-row-target"]) {
+	min-height: 28px;
+	padding: 4px 6px;
+	border-radius: 6px;
+}
+
+:root[data-look="modern"] :is([data-part~="rail-row-action"], [data-part~="rail-row-target"]):hover {
+	background: var(--modern-soft-hover);
+}
+
+:root[data-look="modern"] [data-part~="rail-row-commit"] {
+	gap: var(--space-2);
+	padding: 2px 10px 10px;
+}
+
+:root[data-look="modern"] [data-part~="rail-row-commit"]:has([data-part~="rail-row-target"]) {
+	gap: 1px;
+	padding-inline: 4px;
+}
+
+:root[data-look="modern"] [data-part~="rail-row-target"] ~ [data-part~="rail-row-btns"] {
+	padding: 6px 6px 0;
+}
+
+:root[data-look="modern"] [data-part~="rail-row-rename"] {
+	padding: 5px 8px;
+	border-color: var(--modern-edge);
+	background: var(--color-lifted);
+}
+
+:root[data-look="modern"] [data-part~="rail-row-btns"] {
+	flex-wrap: wrap;
+	gap: 6px;
+}
+
+:root[data-look="modern"] [data-part~="rail-row-button"] {
+	min-height: 28px;
+	padding: 0 11px;
+	border: 0;
+	border-radius: 6px;
+	background: var(--modern-press);
+	font-weight: var(--weight-medium);
+}
+
+:root[data-look="modern"] [data-part~="rail-row-button"]:hover {
+	background: color-mix(in srgb, var(--color-ink) 9%, var(--modern-press));
+}
+
+:root[data-look="modern"] [data-part~="rail-row-button"][data-part~="button-danger"] {
+	background: color-mix(in srgb, var(--color-err) 12%, transparent);
+	color: var(--color-err);
+}
+
+:root[data-look="modern"] [data-part~="rail-row-button"][data-part~="button-danger"]:hover {
+	background: color-mix(in srgb, var(--color-err) 20%, transparent);
+}
+
+/* ── Another computer ── */
+
+:root[data-look="modern"] [data-part~="rail-computer"] + [data-part~="rail-computer"] {
+	margin-top: var(--space-3);
+	padding-top: var(--space-2);
+}
+
+:root[data-look="modern"] [data-part~="rail-computer-head"] {
+	min-height: 28px;
+	padding: 0 4px 0 10px;
+}
+
+:root[data-look="modern"] :is([data-part~="rail-computer-group-label"], [data-part~="rail-computer-note"]) {
+	padding-left: 10px;
+	line-height: 16px;
+}
+
+:root[data-look="modern"] [data-part~="rail-computer-icon-button"] {
+	min-height: 24px;
+	padding: 0 6px;
+}
+
+:root[data-look="modern"] [data-part~="rail-computer-icon-button"]:hover:not(:disabled) {
+	background: var(--modern-soft-hover);
+}
+
+:root[data-look="modern"] [data-part~="rail-computer-show-all"] {
+	margin-inline: 0;
+	padding-left: 10px;
+	color: var(--color-ink-muted);
+}
+
+:root[data-look="modern"] [data-part~="rail-computer-show-all"]:hover {
+	background: var(--modern-soft-hover);
+}
+
+/* ── Folded away to a strip of marks ── */
+
+:root[data-look="modern"] [data-part~="rail-mini-attention"] {
+	min-width: 22px;
+	height: 20px;
+	border: 0;
+	border-radius: 5px;
+	background: var(--modern-signal);
+	color: var(--modern-on-signal);
+	font-weight: var(--weight-medium);
+}
+
+:root[data-look="modern"] [data-part~="rail-mini-attention"]:hover {
+	background: color-mix(in srgb, var(--modern-signal) 82%, #000000);
+}
+
+:root[data-look="modern"] [data-part~="rail-mini"] {
+	border: 0;
+	border-radius: var(--radius-md);
+}
+
+:root[data-look="modern"] [data-part~="rail-mini"]:hover {
+	background: var(--modern-soft-hover);
+}
+
+:root[data-look="modern"] [data-part~="rail-mini"][data-state~="active"] {
+	background: var(--row-active-bg);
+	box-shadow: 0 0 0 1px var(--modern-sheet-edge);
+}
+
+/* A quiet chat is a small mark: there to be pressed, with nothing to say. */
+:root[data-look="modern"] [data-part~="rail-dot"][data-state~="finished"] {
+	width: 5px;
+	height: 5px;
 }
 
 /* ── The account, under the list ── */
@@ -842,8 +1098,8 @@
 	opacity: 0.8;
 }
 
-:root[data-look="modern"] [data-part~="message-body"] + [data-part~="chat-fold"],
-:root[data-look="modern"] [data-part~="chat-fold"] + [data-part~="message-body"] {
+:root[data-look="modern"] [data-part~="message-body"] + :is([data-part~="chat-fold"], [data-part~="chat-check"], [data-part~="todo-note"]),
+:root[data-look="modern"] :is([data-part~="chat-fold"], [data-part~="chat-check"], [data-part~="todo-note"]) + [data-part~="message-body"] {
 	margin-top: 6px;
 }
 
@@ -871,19 +1127,6 @@
 :root[data-look="modern"] [data-part~="chat-status"],
 :root[data-look="modern"] [data-part~="chat-status-step"] {
 	color: var(--color-ink-muted);
-}
-
-:root[data-look="modern"] [data-part~="chat-jump"] {
-	padding: 6px 12px 6px 10px;
-	border: 1px solid var(--modern-edge);
-	border-radius: 16px;
-	background: var(--color-lifted);
-	color: var(--color-ink);
-}
-
-:root[data-look="modern"] [data-part~="chat-jump"]:hover {
-	background: var(--color-lifted);
-	border-color: var(--modern-edge-strong);
 }
 
 /* ── Start screen ── */
@@ -914,7 +1157,8 @@
 }
 
 :root[data-look="modern"] [data-part~="composer-card"]:focus-within {
-	border-color: var(--modern-edge);
+	/* It is here most of the time: to be seen, not to shout. */
+	border-color: color-mix(in srgb, var(--modern-edge-strong) 70%, var(--modern-edge));
 }
 
 :root[data-look="modern"] [data-part~="composer-draft"] [data-part~="field-bare"] {
@@ -923,6 +1167,11 @@
 
 :root[data-look="modern"] [data-part~="composer-card"] [data-part~="field-bare"]::placeholder {
 	color: var(--color-ink-muted);
+	opacity: 1;
+}
+
+/* While the box is off its words say what it waits for: at full strength. */
+:root[data-look="modern"] [data-part~="composer-card"] [data-part~="field-bare"]:disabled {
 	opacity: 1;
 }
 
@@ -1030,6 +1279,7 @@
 }
 
 :root[data-look="modern"] [data-part~="approval-actions"] {
+	bottom: 0;
 	padding-top: 2px;
 	background: var(--color-ground);
 }
@@ -1158,7 +1408,7 @@
 :root[data-look="modern"] [data-part~="files-totals"] {
 	padding: 10px 15px;
 	border-top-color: var(--color-hairline);
-	background: transparent;
+	background: var(--color-ground);
 	font-size: var(--text-xs);
 }
 
@@ -1344,9 +1594,13 @@
 
 	/* The name of the app stands over the list, level with the header. */
 	:root[data-look="modern"] [data-part~="header-title"] {
-		position: absolute;
+		position: var(--modern-app-place, absolute);
 		top: 0;
 		left: 18px;
+		flex: none;
+		margin-right: var(--modern-app-room, 0);
+		font-weight: var(--modern-app-weight, var(--weight-display));
+		color: var(--modern-app-ink, var(--color-ink));
 		z-index: 2;
 		line-height: var(--header-height);
 		pointer-events: none;
@@ -1354,12 +1608,11 @@
 
 	/* With the list folded away it stands before the chat's name, and quieter
 	   than it: one bold name in the row. */
-	:root[data-look="modern"] main:has([data-part~="rail"][data-state~="collapsed"]) [data-part~="header-title"] {
-		position: static;
-		flex: none;
-		margin-right: var(--space-3);
-		font-weight: var(--weight-normal);
-		color: var(--color-ink-muted);
+	:root[data-look="modern"] main:has([data-part~="rail"][data-state~="collapsed"]) {
+		--modern-app-place: static;
+		--modern-app-room: var(--space-3);
+		--modern-app-weight: var(--weight-normal);
+		--modern-app-ink: var(--color-ink-muted);
 	}
 
 	/* ── Foot line ── */
@@ -1370,7 +1623,7 @@
 
 	/* The folder's name gives way first, then the words of the status. */
 	:root[data-look="modern"] [data-part~="foot"] > [data-part~="workspace-picker"] {
-		flex: 0 99 auto;
+		flex: 0 9999 auto;
 		min-width: 84px;
 		max-width: 36%;
 	}
@@ -1381,6 +1634,21 @@
 
 	:root[data-look="modern"] [data-part~="foot"] > [data-part~="facts"] > :not([data-part~="facts-status"]) {
 		flex: none;
+	}
+
+	/* A small window: the facts move together before a word of them is cut. */
+	@media (max-width: 860px) {
+		:root[data-look="modern"] [data-part~="foot"] > [data-part~="workspace-picker"] {
+			min-width: 48px;
+		}
+
+		:root[data-look="modern"] [data-part~="foot"] > [data-part~="facts"] {
+			gap: 1px;
+		}
+
+		:root[data-look="modern"] [data-part~="foot"] :is([data-part~="facts-status"], [data-part~="reading-stop"], [data-part~="facts-approvals-off"], [data-part~="facts-chip"], [data-part~="context-button"], [data-part~="cost-button"], [data-part~="screen-stop"]) {
+			padding-inline: 6px;
+		}
 	}
 
 	/* ── List of chats ── */
@@ -1495,7 +1763,7 @@
 		display: contents;
 	}
 
-	:root[data-look="modern"] [data-part~="chat-column"]:has([data-part~="chat-empty"]) > :not([data-part~="chat-empty"]) {
+	:root[data-look="modern"] [data-part~="chat-empty"] ~ * {
 		order: 2;
 	}
 
@@ -1624,8 +1892,12 @@
 
 	:root[data-look="modern"] [data-part~="foot"] > [data-part~="workspace-picker"] {
 		align-self: flex-start;
-		max-width: 108px;
+		max-width: var(--modern-folder-room, 108px);
 		margin-top: 1px;
+	}
+
+	:root[data-look="modern"] [data-part~="foot"]:not(:has([data-part~="cost-button"])) {
+		--modern-folder-room: 50vw;
 	}
 
 	:root[data-look="modern"] [data-part~="workspace-folder"] {
@@ -1637,6 +1909,10 @@
 		justify-content: flex-end;
 		gap: 0;
 		max-width: calc(100vw - 116px);
+	}
+
+	:root[data-look="modern"] [data-part~="foot"] > [data-part~="facts"] :is([data-part~="facts-status"], [data-part~="context-button"], [data-part~="cost-button"], [data-part~="screen-stop"]) {
+		padding-inline: 6px;
 	}
 
 	/* A finger gets the whole height of the line. The words stay in place:
@@ -1651,9 +1927,23 @@
 		margin-block: -3px;
 	}
 
+	/* Two that show a colour: the thumb has the height, the colour stays
+	   inside the line. */
+	:root[data-look="modern"] [data-part~="foot"] :is([data-part~="reading-stop"], [data-part~="facts-approvals-off"], [data-part~="screen-stop"]) {
+		border: solid transparent;
+		border-width: 3px 0;
+		border-radius: 8px;
+		background-clip: padding-box;
+	}
+
+	:root[data-look="modern"] [data-part~="foot"] [data-part~="reading-stop"] {
+		min-height: 30px;
+		margin-block: -3px;
+	}
+
 	/* While the line over the message box says the state, once is enough. */
-	:root[data-look="modern"] main:has([data-part~="chat-status-step"]):not(:has([data-part~="main-layer"][data-state~="hidden"])) [data-part~="facts-status"] {
-		display: none;
+	:root[data-look="modern"] [data-part~="facts-status"] {
+		display: var(--modern-step, inline-flex);
 	}
 
 	:root[data-look="modern"] :is([data-part~="context-popover"], [data-part~="cost-popover"], [data-part~="workspace-menu"]) {
@@ -1681,6 +1971,10 @@
 		box-shadow: none;
 	}
 
+	:root[data-look="modern"] [data-part~="rail-row"][data-state~="active"]:not(:hover) {
+		background: var(--modern-chat-fill, var(--modern-field));
+	}
+
 	/* ── The chat and the message box ── */
 
 	:root[data-look="modern"] [data-part~="message-body"] {
@@ -1695,12 +1989,7 @@
 	:root[data-look="modern"] main > [data-part~="approval-bar"] {
 		max-height: 60vh;
 		margin-top: 8px;
-		padding: var(--space-3) var(--space-4);
 		border-radius: 14px;
-	}
-
-	:root[data-look="modern"] [data-part~="approval-card"] {
-		padding: 0 var(--space-1);
 	}
 
 	/* ── What a thumb presses is no smaller than before ── */

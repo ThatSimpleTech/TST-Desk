@@ -11,6 +11,7 @@
 	// The hljs theme (TD-1609) and the message styles are adopted by the
 	// shadow root (message-root.ts), not the document.
 	import { attachMessageRoot } from "../../message-root";
+	import { markShortCells } from "../../message-tables";
 	import { tick } from "svelte";
 	import LinkMenu from "./LinkMenu.svelte";
 	import { look } from "../../looks/store.svelte.js";
@@ -36,6 +37,13 @@
 		if (root === undefined) return;
 		if (live) drawing?.write(text);
 		else drawing?.finish(text);
+	});
+
+	// Only Modern's rules use the marks, and only a finished message gets them:
+	// a redraw compares the markup and would find them in it.
+	$effect(() => {
+		void text;
+		if (!live && root !== undefined && look.current === "modern") markShortCells(root);
 	});
 
 	$effect(() => () => drawing?.stop());

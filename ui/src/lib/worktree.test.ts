@@ -46,6 +46,7 @@ import { CLOSE_WORKTREE_ACTION, rowActions } from "./rail";
 import { closeRowMenus, resetSessions, sessions, startSessions } from "./sessions.svelte.js";
 import { claimedInline } from "./inline-errors";
 import { worktreeNotice } from "./worktree-notice";
+import { setLook } from "./looks/store.svelte.js";
 
 const WT: SessionWorktreeInfo = {
 	branch: "tst/wt/1a2b3c4d",
@@ -160,6 +161,23 @@ describe("the rail row", () => {
 		});
 		await tick();
 	}
+
+	it.each([["modern", 1], ["classic", 0]] as const)("in %s, brings what it opens into view %i times", async (id, times) => {
+		const seen = vi.fn();
+		const before = Element.prototype.scrollIntoView;
+		Element.prototype.scrollIntoView = seen;
+		setLook(id);
+		try {
+			await mountRow();
+			expect(seen).not.toHaveBeenCalled();
+			sessions.menuFor = sessions.rows[0].sessionId;
+			await tick();
+			expect(seen).toHaveBeenCalledTimes(times);
+		} finally {
+			Element.prototype.scrollIntoView = before;
+			setLook("modern");
+		}
+	});
 
 	it("shows the branch", async () => {
 		await mountRow();

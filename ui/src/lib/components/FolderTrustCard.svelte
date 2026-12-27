@@ -6,6 +6,7 @@
 	// another editor, the agent's own writes) asks again (audit of 0.5.10).
 	// TD-5529: it asks in one line above the message box; Review opens the
 	// files. A file with characters that show as nothing opens them itself.
+	import AskMark from './AskMark.svelte';
 	import { decideFolderTrust, followingRemoteSession, session } from '../session-status.svelte.js';
 	import { hasInvisible, markedParts, previewOf } from '../trust-preview';
 
@@ -49,6 +50,7 @@
 		{#if reviewing || hidden}
 			<article class="card" data-part="trust-card card" aria-label="Load this project's instructions?">
 				<header class="card-head" data-part="trust-card-head card-head">
+					<AskMark icon="folder" />
 					<span class="card-title" data-part="trust-card-title card-title title"
 						>{added ? 'New instructions in this project' : "Load this project's instructions?"}</span
 					>
