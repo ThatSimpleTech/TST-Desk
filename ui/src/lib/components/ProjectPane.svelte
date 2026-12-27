@@ -42,6 +42,7 @@
 	import MemoryColumn from './MemoryColumn.svelte';
 	import ContextColumn from './ContextColumn.svelte';
 	import CharterColumn from './CharterColumn.svelte';
+	import { look } from '../looks/store.svelte.js';
 
 	let known = $derived(workspaces.entries);
 	let pinned = $derived(pinnedProjects(workspaces.entries, workspaces.pinned));
@@ -70,7 +71,8 @@
 			<h1 class="title" data-part="projects-title title">Projects</h1>
 			<p class="lede" data-part="projects-lede hint">Workspaces you've opened.</p>
 			{#if known.length === 0 && pinned.length === 0}
-				<EmptyState align="start" body={projectListEmptyCopy()} />
+				<!-- Retro (TD-5567) has the folder's button at the foot of the window, on the phone under the title bar. -->
+				<EmptyState align="start" body={look.current === 'retro' ? 'Press “Open workspace…” to start a project.' : projectListEmptyCopy()} />
 			{:else}
 				{#if pinned.length > 0}
 					<h2 class="section" data-part="projects-section section-label">Pinned</h2>

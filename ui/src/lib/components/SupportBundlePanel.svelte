@@ -23,8 +23,8 @@
 	}
 </script>
 
-<section class="bundle" data-part="settings-bundle" aria-label="Support bundle">
-	<p class="title" data-part="settings-title title">Support bundle</p>
+<section class="bundle" data-part="settings-bundle group-rows" aria-label="Support bundle">
+	<p class="title" data-part="settings-title title group-title">Support bundle</p>
 	<p class="hint" data-part="settings-hint hint">
 		Exports diagnostics, redacted settings, and recent logs (no chats, keys, or memory). Previewed
 		before saving.

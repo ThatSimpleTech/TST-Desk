@@ -119,6 +119,15 @@ export function selectArtifact(artifactId: string): boolean {
 	return artifacts.loading;
 }
 
+/** Back to the list, where the list and the preview do not fit beside each other (TD-5567). */
+export function closeArtifact(): void {
+	previewToken += 1;
+	artifacts.selectedId = null;
+	artifacts.preview = null;
+	artifacts.error = null;
+	artifacts.loading = false;
+}
+
 function reduce(event: DaemonEventUnion): void {
 	if ("session_id" in event && isBridged(event.session_id)) return;
 	if (event.type === "artifact_list") {

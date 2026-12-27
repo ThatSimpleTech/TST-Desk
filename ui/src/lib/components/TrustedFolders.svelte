@@ -14,8 +14,8 @@
 	};
 </script>
 
-<section class="folders" data-part="settings-folders" aria-label="Trusted project folders">
-	<p class="title" data-part="settings-title title">Trusted project folders</p>
+<section class="folders" data-part="settings-folders group-rows" aria-label="Trusted project folders">
+	<p class="title" data-part="settings-title title group-title">Trusted project folders</p>
 	<p class="hint" data-part="settings-hint hint">
 		Project instructions, rules, skills, and settings load in these folders until revoked.
 	</p>

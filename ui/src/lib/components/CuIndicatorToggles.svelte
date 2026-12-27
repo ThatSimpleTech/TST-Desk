@@ -5,7 +5,7 @@
 	const uid = $props.id();
 </script>
 
-<div class="group" data-part="settings-group">
+<div class="group" data-part="settings-group group-rows">
 	<div class="row" data-part="settings-row">
 		<p class="title" data-part="settings-title title" id="{uid}-switch-1">Computer-use glow</p>
 		<button

@@ -7,6 +7,7 @@
 	import GrokOnPicker from "./GrokOnPicker.svelte";
 	import ManagedNote from "./ManagedNote.svelte";
 	import { isManaged, managedNote } from "../managed";
+	import SheetGroup from "./SheetGroup.svelte";
 
 	let managed = $derived(isManaged(settings.managed, "engine.kind"));
 
@@ -50,6 +51,7 @@
 
 <p class="hint" data-part="settings-hint hint">Applies to new sessions.</p>
 
+<SheetGroup title="Agent engine">
 <div class="choices" data-part="settings-choices choices" role="radiogroup" aria-label="Agent engine">
 	{#each ENGINES as option (option.kind)}
 		<button
@@ -71,7 +73,7 @@
 {#if managed}<ManagedNote text={managedNote(settings.managed)} />{/if}
 
 {#if !settings.grokAvailable}
-	<div class="missing" data-part="settings-missing">
+	<div class="missing" data-part="settings-missing group-rows">
 		<p class="hint" data-part="settings-hint hint" class:warn={!held} data-state={!held ? 'warn' : undefined}>
 			Grok Build is not on this computer.
 			<a href={INSTALL_PAGE} onclick={openInstallPage}>Install Grok Build</a>, run
@@ -83,11 +85,15 @@
 {:else if settings.engine === "grok"}
 	<p class="hint" data-part="settings-hint hint">Grok CLI is ready for new sessions.</p>
 {/if}
+</SheetGroup>
 
+<SheetGroup>
 <GrokOnPicker />
+</SheetGroup>
 
 {#if grok.extensions.length > 0}
-	<h2 class="sub" data-part="settings-sub title">Grok CLI extensions</h2>
+	<SheetGroup>
+	<h2 class="sub" data-part="settings-sub title group-title">Grok CLI extensions</h2>
 	<ul class="ext" data-part="settings-ext list">
 		{#each grok.extensions as item (item.kind + item.name)}
 			<li>
@@ -99,10 +105,12 @@
 			</li>
 		{/each}
 	</ul>
+	</SheetGroup>
 {/if}
 
 {#if grok.sessions.length > 0}
-	<h2 class="sub" data-part="settings-sub title">Grok TUI sessions</h2>
+	<SheetGroup>
+	<h2 class="sub" data-part="settings-sub title group-title">Grok TUI sessions</h2>
 	<ul class="ext" data-part="settings-ext list">
 		{#each grok.sessions as row (row.id)}
 			<li>
@@ -111,6 +119,7 @@
 			</li>
 		{/each}
 	</ul>
+	</SheetGroup>
 {/if}
 
 <style>

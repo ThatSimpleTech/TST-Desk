@@ -18,6 +18,7 @@
 	import { permissionCopy } from '../phone-permissions';
 	import { isManaged, managedNote } from '../managed';
 	import ManagedNote from './ManagedNote.svelte';
+	import SheetGroup from './SheetGroup.svelte';
 	// Each switch is named by its title, not its On/Off text (TD-5412, A11Y-06).
 	const uid = $props.id();
 
@@ -131,6 +132,7 @@
 	>
 </div>
 
+<SheetGroup title="Saved rules">
 {#if sessionId === null}
 	<EmptyState align="start" body="Open a workspace to see the rules saved for it." />
 {:else if remoteName !== null}
@@ -157,6 +159,7 @@
 		{/each}
 	</ul>
 {/if}
+</SheetGroup>
 
 <style>
 	.skip-confirm {

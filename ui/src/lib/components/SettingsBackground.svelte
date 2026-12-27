@@ -77,8 +77,8 @@
 	}
 </script>
 
-<div class="group" data-part="settings-group">
-	<p class="title" data-part="settings-title title" id="background-title">Background</p>
+<div class="group" data-part="settings-group group-rows">
+	<p class="title" data-part="settings-title title group-title" id="background-title">Background</p>
 	<div class="tiles" data-part="settings-tiles choices" role="radiogroup" aria-labelledby="background-title">
 		{#each BACKGROUNDS as option, index (option.id)}
 			{@const Layer = WINDOW_LAYERS[option.id]}

@@ -35,8 +35,8 @@
 	}
 </script>
 
-<div class="block" data-part="settings-block">
-	<p class="heading" data-part="settings-title title">Paired phone permissions</p>
+<div class="block" data-part="settings-block group-rows">
+	<p class="heading" data-part="settings-title title group-title">Paired phone permissions</p>
 	<p class="note" data-part="settings-note notice">Phones cannot enable these themselves.</p>
 	{#if settings.remoteDevices.some((d) => d.full_trust === true)}
 		<p class="note" data-part="settings-note notice">Full-trust devices already have all of these.</p>

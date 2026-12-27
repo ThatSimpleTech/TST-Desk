@@ -28,7 +28,9 @@
 	import { refusedAttrs } from '../field-error';
 	import LocalServerScan from './LocalServerScan.svelte';
 	import ModelWindow from './ModelWindow.svelte';
+	import WizardSide from './WizardSide.svelte';
 	import { states } from "../looks/parts";
+	import { look } from '../looks/store.svelte.js';
 
 	let urlInput = $state('');
 	let filter = $state('');
@@ -54,6 +56,8 @@
 		void tick().then(() => document.querySelector<HTMLElement>(".wizard-overlay .step-title")?.focus());
 	});
 	const form = $derived(onboarding.model);
+	// Retro keeps a step's buttons at the foot of its window, below everything else.
+	const manualFirst = $derived(look.current === 'retro');
 
 	// A failed check says why aloud and puts the person back on the field to
 	// correct (TD-5537); it used to be a line of text nothing announced.
@@ -88,6 +92,29 @@
 	}
 </script>
 
+{#snippet manualId()}
+	<label class="field" data-part="wizard-field form-field">
+		<span class="field-label" data-part="wizard-field-label field-label">Or enter model ID manually</span>
+		<input
+			class="field-input"
+			data-part="wizard-field-input field"
+			type="text"
+			autocomplete="off"
+			placeholder="provider/model-name"
+			bind:value={manualSlug}
+		/>
+	</label>
+	<div class="actions actions--inline" data-part="wizard-actions wizard-inline actions dialog-actions">
+		<button
+			class="btn btn--ghost"
+			data-part="wizard-button button button-quiet"
+			type="button"
+			disabled={manualSlug.trim().length === 0}
+			onclick={() => pickManualModel(manualSlug)}>Use model ID</button
+		>
+	</div>
+{/snippet}
+
 {#if onboarding.open}
 	<!-- svelte-ignore a11y_click_events_have_key_events -->
 	<div
@@ -102,7 +129,8 @@
 			if (e.target === e.currentTarget) closeWizard();
 		}}
 	>
-		<div class="wizard" data-part="wizard dialog">
+		<div class="wizard" data-part="wizard dialog" data-page={onboarding.step}>
+			<WizardSide />
 			<div class="dots" data-part="wizard-dots" aria-hidden="true">
 				{#each WIZARD_STEPS as _s, i}
 					<span class="dot" data-part="wizard-dot dot" class:dot--done={i <= stepIndex} data-state={i <= stepIndex ? 'done' : undefined}></span>
@@ -145,6 +173,7 @@
 						<p class="verdict verdict--bad" data-part="wizard-verdict" data-state="bad" id={whyId} role="alert">{form.listError}</p>
 					{/if}
 					<LocalServerScan />
+					{#if manualFirst && form.listError && form.baseUrl}{@render manualId()}{/if}
 					<div class="actions" data-part="wizard-actions actions dialog-actions">
 						<button class="btn btn--ghost" data-part="wizard-button button button-quiet" type="button" onclick={backModelStep}>Back</button>
 						<button
@@ -165,28 +194,7 @@
 						{/if}
 						<button class="btn btn--ghost" data-part="wizard-button button button-quiet" type="button" onclick={nextStep}>Skip for now</button>
 					</div>
-					{#if form.listError && form.baseUrl}
-						<label class="field" data-part="wizard-field form-field">
-							<span class="field-label" data-part="wizard-field-label field-label">Or enter model ID manually</span>
-							<input
-								class="field-input"
-								data-part="wizard-field-input field"
-								type="text"
-								autocomplete="off"
-								placeholder="provider/model-name"
-								bind:value={manualSlug}
-							/>
-						</label>
-						<div class="actions actions--inline" data-part="wizard-actions actions dialog-actions">
-							<button
-								class="btn btn--ghost"
-								data-part="wizard-button button button-quiet"
-								type="button"
-								disabled={manualSlug.trim().length === 0}
-								onclick={() => pickManualModel(manualSlug)}>Use model ID</button
-							>
-						</div>
-					{/if}
+					{#if !manualFirst && form.listError && form.baseUrl}{@render manualId()}{/if}
 				{:else if form.sub === 'key'}
 					<p class="step-body" data-part="wizard-step-body">
 						Enter your API key. Stored in your OS keychain and sent only to <span class="mono" data-part="wizard-mono">{form.baseUrl}</span>.
@@ -208,6 +216,7 @@
 					{:else if form.listError}
 						<p class="verdict verdict--bad" data-part="wizard-verdict" data-state="bad" id={whyId} role="alert">{form.listError}</p>
 					{/if}
+					{#if manualFirst && form.listError}{@render manualId()}{/if}
 					<div class="actions" data-part="wizard-actions actions dialog-actions">
 						<button class="btn btn--ghost" data-part="wizard-button button button-quiet" type="button" onclick={backModelStep}>Back</button>
 						<button
@@ -218,28 +227,7 @@
 							onclick={() => listModels(form.apiKey)}>List models</button
 						>
 					</div>
-					{#if form.listError}
-						<label class="field" data-part="wizard-field form-field">
-							<span class="field-label" data-part="wizard-field-label field-label">Or enter model ID manually</span>
-							<input
-								class="field-input"
-								data-part="wizard-field-input field"
-								type="text"
-								autocomplete="off"
-								placeholder="provider/model-name"
-								bind:value={manualSlug}
-							/>
-						</label>
-						<div class="actions actions--inline" data-part="wizard-actions actions dialog-actions">
-							<button
-								class="btn btn--ghost"
-								data-part="wizard-button button button-quiet"
-								type="button"
-								disabled={manualSlug.trim().length === 0}
-								onclick={() => pickManualModel(manualSlug)}>Use model ID</button
-							>
-						</div>
-					{/if}
+					{#if !manualFirst && form.listError}{@render manualId()}{/if}
 				{:else if form.sub === 'pick'}
 					<p class="step-body" data-part="wizard-step-body">
 						{form.models.length} model{form.models.length === 1 ? '' : 's'} at

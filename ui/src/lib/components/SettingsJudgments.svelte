@@ -6,6 +6,7 @@
 	import { isManaged, managedNote } from '../managed';
 	import ManagedNote from './ManagedNote.svelte';
 	import ManagedScope from './ManagedScope.svelte';
+	import SheetGroup from './SheetGroup.svelte';
 	// Each switch is named by its title, not its On/Off text (TD-5412, A11Y-06).
 	const uid = $props.id();
 
@@ -16,8 +17,9 @@
 	let managed = $derived(isManaged(settings.managed, 'judgments'));
 </script>
 
-<div class="block" data-part="settings-block">
-	<div class="head" data-part="settings-head">
+<SheetGroup>
+<div class="block" data-part="settings-block group-rows">
+	<div class="head" data-part="settings-head group-title">
 		<p class="title" data-part="settings-title title">Judgments</p>
 		<span class="badge" data-part="settings-badge badge">Dev</span>
 	</div>
@@ -164,6 +166,7 @@
 	/>
 </div>
 </ManagedScope>
+</SheetGroup>
 
 <style>
 	.block {

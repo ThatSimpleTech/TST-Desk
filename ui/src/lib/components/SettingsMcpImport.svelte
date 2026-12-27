@@ -27,7 +27,7 @@
 	let managed = $derived(isManaged(settings.managed, 'mcp.servers'));
 </script>
 
-<div class="import" data-part="settings-import">
+<div class="import" data-part="settings-import group-rows">
 	<button class="btn" data-part="settings-button button" type="button" aria-expanded={open} onclick={() => (open = !open)}
 		>Paste JSON</button
 	>

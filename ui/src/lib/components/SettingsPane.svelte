@@ -50,6 +50,8 @@
 	import Icon from './Icon.svelte';
 	import ManagedNote from './ManagedNote.svelte';
 	import { managedNote } from '../managed';
+	import { look } from '../looks/store.svelte.js';
+	import SheetGroup from './SheetGroup.svelte';
 	// Each switch is named by its title, not its On/Off text (TD-5412, A11Y-06).
 	const uid = $props.id();
 
@@ -150,8 +152,9 @@
 				<div class="content" data-part="settings-content" data-page={settings.section}>
 				{#if settings.section === 'appearance'}
 					<SettingsLook />
-					<div class="keep-running" data-part="settings-block">
-						<p class="keep-title" data-part="settings-title title">Theme</p>
+					<SheetGroup>
+					<div class="keep-running" data-part="settings-block group-rows">
+						<p class="keep-title" data-part="settings-title title group-title">Theme</p>
 						<div class="group" data-part="settings-choices choices" role="radiogroup" aria-label="Theme">
 							{#each THEMES as option (option)}
 								<button
@@ -167,7 +170,11 @@
 							{/each}
 						</div>
 					</div>
+					</SheetGroup>
+					<SheetGroup>
 					<SettingsBackground />
+					</SheetGroup>
+					<SheetGroup title="Options">
 					<div class="keep-running" data-part="settings-block">
 						<p class="keep-title" data-part="settings-title title" id="{uid}-switch-1">Keep running in background</p>
 						<button
@@ -186,7 +193,10 @@
 					</div>
 					<p class="hint" data-part="settings-hint hint" id="{uid}-switch-1-help">Stay running when the window closes. Quit always exits.</p>
 					<DictationSwitch />
+					</SheetGroup>
+					<SheetGroup title="Computer use">
 					<CuIndicatorToggles />
+					</SheetGroup>
 				{:else if settings.section === 'devices'}
 					<div class="keep-running keep-running--first" data-part="settings-block">
 						<p class="keep-title" data-part="settings-title title" id="{uid}-switch-3">Allow remote attach</p>
@@ -216,20 +226,29 @@
 					<!-- TD-5015: a phone no longer gets the hub's device list, which
 					     now names its computers' links too. -->
 					{#if onComputer}
-						<div class="keep-running" data-part="settings-block">
-							<p class="keep-title" data-part="settings-title title">Paired phones</p>
+						{#snippet pairButton()}
 							<button class="choice" data-part="settings-button button" type="button" onclick={openPairDialog}>Pair a phone</button>
+						{/snippet}
+						<SheetGroup>
+						<div class="keep-running" data-part="settings-block group-rows">
+							<p class="keep-title" data-part="settings-title title group-title">Paired phones</p>
+							{#if look.current !== 'retro'}{@render pairButton()}{/if}
 						</div>
 						<PairedDevices canManage={onComputer} />
+						{#if look.current === 'retro'}<div data-part="settings-actions actions">{@render pairButton()}</div>{/if}
+						</SheetGroup>
+						<SheetGroup>
 						<PhonePermissions />
+						</SheetGroup>
 					{/if}
 					{#if !onComputer}
 						<p class="hint" data-part="settings-hint hint">Manage paired devices from Settings on the computer.</p>
 						{#if settings.thisDeviceFullTrust}
 							<p class="hint" data-part="settings-hint hint">This device has full trust on the paired computer.</p>
 						{/if}
-						<div class="keep-running" data-part="settings-block">
-							<p class="keep-title" data-part="settings-title title">This device</p>
+						<SheetGroup>
+						<div class="keep-running" data-part="settings-block group-rows">
+							<p class="keep-title" data-part="settings-title title group-title">This device</p>
 							<button class="choice" data-part="settings-button button" type="button" onclick={() => forgetRemoteTarget()}
 								>Forget this computer</button
 							>
@@ -242,6 +261,7 @@
 						{#if remoteAttach.storeNote !== null}
 							<p class="hint" data-part="settings-hint hint" role="status">{remoteAttach.storeNote}</p>
 						{/if}
+						</SheetGroup>
 					{/if}
 					<button
 						class="disclosure"
@@ -262,8 +282,9 @@
 							{/if}
 						</p>
 						{#if settings.remoteBind}
-							<div class="keep-running" data-part="settings-block">
-								<p class="keep-title" data-part="settings-title title">Phone token</p>
+							<SheetGroup>
+							<div class="keep-running" data-part="settings-block group-rows">
+								<p class="keep-title" data-part="settings-title title group-title">Phone token</p>
 								<button class="choice" data-part="settings-button button" type="button" onclick={() => rotateRemoteToken()}
 									>New token</button
 								>
@@ -272,6 +293,7 @@
 								A new token disconnects every phone that uses it. Paste the new remote-token
 								file into each of those phones again. Paired phones keep their own keys.
 							</p>
+							</SheetGroup>
 						{/if}
 					{/if}
 					{#if onComputer}
@@ -297,7 +319,7 @@
 						sessionId={session.sessionId}
 						canSkipAll={onComputer || phoneMay('approval_switches')}
 					/>
-					{#if onComputer || settings.thisDeviceFullTrust}<TrustedFolders />{/if}
+					{#if onComputer || settings.thisDeviceFullTrust}<SheetGroup><TrustedFolders /></SheetGroup>{/if}
 				{:else if settings.section === 'mcp'}
 					<SettingsMcp canManage={onComputer || phoneMayManageMcp} />
 				{:else if settings.section === 'email'}

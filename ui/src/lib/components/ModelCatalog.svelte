@@ -10,6 +10,7 @@
 	import { settings } from "../settings.svelte.js";
 	import { isManaged, managedNote } from "../managed";
 	import ManagedNote from "./ManagedNote.svelte";
+	import SheetGroup from "./SheetGroup.svelte";
 
 	let busy = $state<string | null>(null);
 	let problem = $state<string | null>(null);
@@ -87,7 +88,8 @@
 </script>
 
 {#if settings.presets.length > 0}
-	<h3 class="heading" data-part="settings-heading title">Your models</h3>
+	<SheetGroup>
+	<h3 class="heading" data-part="settings-heading title group-title">Your models</h3>
 	<ul class="list" data-part="settings-list list" aria-label="Your models">
 		{#each settings.presets as name (name)}
 			<li class="row" data-part="settings-row row">
@@ -190,6 +192,7 @@
 	{#if problem}
 		<p class="hint problem" data-part="settings-hint hint" role="alert">{problem}</p>
 	{/if}
+	</SheetGroup>
 {/if}
 
 <style>

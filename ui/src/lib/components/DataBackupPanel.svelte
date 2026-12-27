@@ -3,14 +3,16 @@
 	// newer TST Desk. The size and free space come from the daemon before the
 	// person confirms; nothing changes until the copy is verified.
 	import { confirmBackup, dataBackup, formatBytes, planBackup } from '../data-backup.svelte';
+	import SheetGroup from './SheetGroup.svelte';
 
 	let plan = $derived(dataBackup.plan);
 	let result = $derived(dataBackup.result);
 </script>
 
 {#if dataBackup.writtenBy}
-	<section class="backup" data-part="settings-backup" aria-label="Continue with a backup">
-		<p class="title" data-part="settings-title title">Continue with this version</p>
+	<SheetGroup>
+	<section class="backup" data-part="settings-backup group-rows" aria-label="Continue with a backup">
+		<p class="title" data-part="settings-title title group-title">Continue with this version</p>
 		<p class="hint" data-part="settings-hint hint">
 			Your data was written by TST Desk {dataBackup.writtenBy}, so this version only reads it. To keep
 			working here instead of updating, TST Desk first copies the whole data folder (chats, logs and
@@ -46,6 +48,7 @@
 			{/if}
 		{/if}
 	</section>
+	</SheetGroup>
 {/if}
 
 <style>

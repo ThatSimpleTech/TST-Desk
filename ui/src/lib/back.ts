@@ -40,6 +40,18 @@ export function goBack(steps: readonly BackStep[], root: Document = document): b
 	return step !== undefined;
 }
 
+/** The way back from a form or a preview that has taken its list's place
+ *  (TD-5567): it is only on the screen where one of the two fits. */
+export const pageStep: BackStep = {
+	open: () => pageBack() !== null,
+	close: () => pageBack()?.click(),
+};
+
+function pageBack(): HTMLElement | null {
+	const button = document.querySelector<HTMLElement>('[data-part~="page-back"]');
+	return button !== null && button.getClientRects().length > 0 ? button : null;
+}
+
 interface BackGlobals {
 	__tstDeskOnBack?: () => boolean;
 }

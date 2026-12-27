@@ -23,6 +23,7 @@
 	import ManagedNote from "./ManagedNote.svelte";
 	import ManagedScope from "./ManagedScope.svelte";
 	import { isManaged, managedNote, mcpRefusal } from "../managed";
+	import SheetGroup from "./SheetGroup.svelte";
 
 	// A server is a command the computer runs, so off the computer the page
 	// is the list and nothing else, and the daemon refuses the rest, unless
@@ -149,8 +150,8 @@
 
 {#each settings.mcpServers as server (server.id)}
 	{@const refused = refusalOf(`mcp:${server.id}`)}
-	<div class="row" data-part="settings-row">
-		<p class="name" data-part="settings-name" id="{uid}-server-{server.id}">{server.id}</p>
+	<div class="row" data-part="settings-row group-frame">
+		<p class="name" data-part="settings-name group-title" id="{uid}-server-{server.id}">{server.id}</p>
 		<p class="meta" data-part="settings-meta">
 			{server.transport}
 			{#if server.transport === "stdio"}
@@ -257,6 +258,7 @@
 {/each}
 
 {#if canManage}
+<SheetGroup title="Add a server">
 <p class="hint" data-part="settings-hint hint">Add a server — id is a lowercase slug.</p>
 <label class="field" data-part="settings-field form-field">
 	<span class="field-name" data-part="settings-field-name field-label">Id</span>
@@ -336,6 +338,7 @@
 <div class="actions" data-part="settings-actions actions">
 	<button class="btn" data-part="settings-button button" type="button" disabled={!canAdd()} onclick={addServer}>Add server</button>
 </div>
+</SheetGroup>
 <SettingsMcpImport />
 {:else}
 	<p class="hint" data-part="settings-hint hint">{offNote}</p>

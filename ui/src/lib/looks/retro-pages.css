@@ -1,16 +1,153 @@
 /* Retro's pages (TD-5567), laid over retro.css, which has the values and the
  * parts that every screen shares and says how the look is made.
  *
- * Its place: Settings, first run, Scheduled, Projects, Artifacts, Code, and the
- * pages for a browser and for a remote computer.
+ * Its place: Settings, first run, Scheduled, Projects, Artifacts, Code, the
+ * logs, and the pages for a browser and for a remote computer.
+ *
+ * How a page is made
+ *  - It is a property sheet: what belongs together has a frame around it with
+ *    its heading in the line (SheetGroup.svelte, `group-frame`). Inside, names
+ *    stand in one column and everything to fill in starts at the next.
+ *  - A list is a white box cut into the plate, one line to a row, its buttons
+ *    at the end of the row.
+ *  - Phones come last, as in retro.css.
  */
+
+/* ==== Values ============================================================= */
+
+:root[data-look="retro"] {
+	--retro-group:          1px 1px 0 #ffffff, inset 1px 1px 0 #ffffff;  /* the light line beside a frame's */
+	--retro-legend:         #16150f;
+	--retro-rule:           #dcd8cf;  /* between the rows of a list */
+	--retro-etch:           #ffffff;  /* the light line below a dark one */
+	--retro-side:           #1f3f6e;  /* the picture at the left of the set-up assistant, */
+	--retro-side-ink:       #ffffff;  /* its lock and names, */
+	--retro-side-on:        #ffffff;  /* and the step that is on */
+	--retro-side-on-ink:    #1f3f6e;
+	--retro-names:          7.5rem;   /* the column of names in a form */
+	--retro-sheet-pad:      12px;
+	--retro-log:            8.75rem 5rem 3.9rem minmax(0, 1fr) 8.1rem;  /* the columns of the audit log */
+}
+
+/* Dark: the system's choice, then the person's. Keep the two alike. */
+@media (prefers-color-scheme: dark) {
+	:root[data-look="retro"]:not([data-theme="light"]) {
+		--retro-group:          none;
+		--retro-legend:         #ffe08c;
+		--retro-names:          8.25rem;  /* its letters are wider */
+		--retro-log:            9.75rem 5.5rem 4.25rem minmax(0, 1fr) 7.25rem;
+		--retro-rule:           #2e210d;
+		--retro-etch:           transparent;
+		--retro-side:           #0f0b05;
+		--retro-side-ink:       #f6b34a;
+		--retro-side-on:        #cf8f35;
+		--retro-side-on-ink:    #0f0b05;
+	}
+}
+
+:root[data-look="retro"][data-theme="dark"] {
+	--retro-group:          none;
+	--retro-legend:         #ffe08c;
+	--retro-names:          8.25rem;  /* its letters are wider */
+	--retro-log:            9.75rem 5.5rem 4.25rem minmax(0, 1fr) 7.25rem;
+	--retro-rule:           #2e210d;
+	--retro-etch:           transparent;
+	--retro-side:           #0f0b05;
+	--retro-side-ink:       #f6b34a;
+	--retro-side-on:        #cf8f35;
+	--retro-side-on-ink:    #0f0b05;
+}
+
+/* ==== What the pages share =============================================== */
+
+/* ---- A group: a frame with its heading in the line (SheetGroup.svelte) ---- */
+
+:root[data-look="retro"] [data-part][data-part~="group-frame"] {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 8px;
+	min-width: 0;
+	margin: 9px 1px 1px 0;
+	padding: 12px var(--retro-sheet-pad);
+	border: 1px solid var(--retro-edge);
+	box-shadow: var(--retro-group);
+}
+
+/* The frame keeps the distances, not what stands in it. */
+:root[data-look="retro"] [data-part~="group-rows"] {
+	display: contents;
+}
+
+:root[data-look="retro"] :is([data-part~="group-frame"], [data-part~="group-rows"]) > :where(:not([data-part~="group-frame"]):not([data-part~="group-title"])) {
+	margin-block: 0;
+}
+
+:root[data-look="retro"] [data-part~="group-title"] {
+	justify-self: start;
+	align-self: start;
+	width: fit-content;
+	margin: -21px 0 -5px -4px;
+	padding: 0 5px;
+	font: 400 var(--text-sm)/16px var(--font-sans);
+	color: var(--retro-legend);
+	background: var(--color-lifted);
+}
+
+:root[data-look="retro"] [data-part~="group-title"] > [data-part~="title"] {
+	margin: 0;
+	font: inherit;
+	color: inherit;
+}
+
+:root[data-look="retro"] [data-part~="group-frame"] > button,
+:root[data-look="retro"] [data-part~="group-rows"] > button {
+	justify-self: start;
+}
+
+/* ---- What opens and closes: the plus and the minus of a tree ---- */
+
+:root[data-look="retro"] :is([data-part~="settings"], [data-part~="connect"]) [data-part~="fold-summary"],
+:root[data-look="retro"] :is([data-part~="settings-disclosure"], [data-part~="connect-disclosure"]) {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	width: fit-content;
+	min-height: 20px;
+	padding: 0 4px 0 1px;
+	font-size: var(--text-sm);
+	color: var(--color-ink);
+	list-style: none;
+}
+
+:root[data-look="retro"] :is([data-part~="settings"], [data-part~="connect"]) [data-part~="fold-summary"]::before,
+:root[data-look="retro"] :is([data-part~="settings-disclosure"], [data-part~="connect-disclosure"])::before {
+	content: '';
+	flex: none;
+	width: 9px;
+	height: 9px;
+	border: 1px solid var(--retro-edge);
+	background:
+		linear-gradient(var(--color-ink), var(--color-ink)) center / 5px 1px no-repeat,
+		linear-gradient(var(--color-ink), var(--color-ink)) center / 1px 5px no-repeat,
+		var(--color-ground);
+}
+
+:root[data-look="retro"] [open] > [data-part~="fold-summary"]::before,
+:root[data-look="retro"] :is([data-part~="settings-disclosure"], [data-part~="connect-disclosure"])[aria-expanded="true"]::before {
+	background:
+		linear-gradient(var(--color-ink), var(--color-ink)) center / 5px 1px no-repeat,
+		var(--color-ground);
+}
 
 /* ==== Settings =========================================================== */
 
-/* The title bar goes over the whole window, the list of pages beside the page. */
+/* The title bar goes over the whole window, the list of pages beside the page.
+   The window keeps its size from page to page. */
 :root[data-look="retro"] [data-part~="settings"] {
 	display: grid;
 	grid-template: auto minmax(0, 1fr) / 11.25rem minmax(0, 1fr);
+	width: min(51rem, 94vw);
+	height: min(80vh, 42rem);
 }
 
 :root[data-look="retro"] [data-part~="settings-main"] {
@@ -56,21 +193,395 @@
 	outline-color: currentColor;
 }
 
-/* ---- A page: its blocks are parted by a line cut into the plate ---- */
+/* ---- A page: groups and rows, one distance between them ---- */
 
 :root[data-look="retro"] [data-part~="settings-content"] {
 	grid-area: 2 / 2;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	grid-auto-rows: max-content;
+	align-content: start;
+	gap: 8px;
 	margin: 8px;
-	padding: 6px 10px 12px;
+	padding: 2px 8px 8px 4px;
 }
 
-:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-block"], [data-part~="settings-group"]):not(:first-child) {
-	border-top-color: transparent;
-	background: linear-gradient(var(--retro-edge) 1px, var(--retro-shine) 0) no-repeat 0 0 / 100% 2px;
+:root[data-look="retro"] [data-part~="settings-content"] > :where(:not([data-part~="group-frame"]):not([data-part~="group-title"])) {
+	margin-block: 0;
 }
 
-/* ---- Appearance: a tile is an icon on the desk, its name is what gets picked ---- */
+:root[data-look="retro"] [data-part~="settings-content"] > button {
+	justify-self: start;
+}
 
+:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-block"], [data-part~="settings-row"], [data-part~="settings-group"], [data-part~="settings-grant"], [data-part~="settings-roles-fold"], [data-part~="settings-exports"]):not([data-part~="group-frame"], [data-part~="row"]) {
+	padding: 0;
+	border: 0;
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="hint"] {
+	font-size: var(--text-sm);
+	line-height: 1.45;
+	color: var(--color-ink-secondary);
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="button"] {
+	min-height: 24px;
+	padding: 3px 12px;
+	font-size: var(--text-sm);
+	line-height: 18px;
+	text-transform: none;
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="button"] {
+	white-space: nowrap;
+}
+
+/* A sheet has no button that Enter presses: each group has its own. */
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="button-primary"] {
+	font-weight: 400;
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="button-primary"]:not(:focus-visible) {
+	outline: none;
+}
+
+/* These are drawn as text elsewhere. */
+:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-button"], [data-part~="confirm-button"])[data-part~="link-button"] {
+	min-height: 22px;
+	padding: 1px 10px;
+	font-size: var(--text-sm);
+	color: var(--color-ink);
+	text-decoration: none;
+	background: var(--color-lifted);
+	border: 0;
+	box-shadow: var(--retro-raised);
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-button"], [data-part~="confirm-button"])[data-part~="link-button"]:active {
+	box-shadow: var(--retro-pressed);
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="actions"] {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="actions"] > [data-part~="button"] {
+	min-width: 5rem;
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-managed-note"] {
+	padding: 4px 8px;
+	font-size: var(--text-sm);
+	color: var(--color-ink);
+	background: var(--retro-note);
+	border: 1px solid var(--retro-edge);
+}
+
+/* ---- A box to tick, its name beside it, what it does under the name ---- */
+
+:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-row"], [data-part~="settings-block"]):has(> [data-part~="switch"]) {
+	position: relative;
+	align-items: flex-start;
+	justify-content: flex-start;
+	gap: 4px;
+	min-height: 24px;
+}
+
+/* The name can be pressed too. */
+:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-row"], [data-part~="settings-block"]) > [data-part~="switch"] {
+	position: static;
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-row"], [data-part~="settings-block"]) > [data-part~="switch"]::after {
+	content: '';
+	position: absolute;
+	inset: 0;
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-row"], [data-part~="settings-block"]):has(> [data-part~="switch"]) [data-part~="title"] {
+	margin: 0;
+	line-height: 24px;
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-row"], [data-part~="settings-block"]):has(> [data-part~="switch"]) + [data-part~="hint"] {
+	margin: -8px 0 0 28px;
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-row"], [data-part~="settings-block"]):has(> [data-part~="switch"]) [data-part~="hint"] {
+	margin: -2px 0 0;
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] :has(> [data-part~="switch"]) ~ [data-part~="settings-link"] {
+	justify-self: start;
+	margin: -4px 0 0 28px;
+}
+
+/* Greyed with its box. */
+:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-row"], [data-part~="settings-block"]):has(> [data-part~="switch"]:disabled) [data-part~="title"] {
+	color: var(--retro-off);
+	text-shadow: var(--retro-off-shine);
+}
+
+/* ---- Names in one column, what is filled in in the next ---- */
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-field"] {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 4px 8px;
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-field-name"], [data-part~="settings-label"]),
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-row"]:not(:has(> [data-part~="switch"])) > [data-part~="title"]:not([data-part~="group-title"]) {
+	flex: 0 0 var(--retro-names);
+	font-size: var(--text-sm);
+	color: var(--color-ink);
+	overflow-wrap: anywhere;
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-field-name"], [data-part~="settings-label"])::after,
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-row"]:not(:has(> [data-part~="switch"])) > [data-part~="title"]:not([data-part~="group-title"])::after {
+	content: ':' / '';
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-row"]:not([data-part~="row"], [data-part~="group-frame"]):not(:has(> [data-part~="switch"])) {
+	justify-content: flex-start;
+	gap: 4px 8px;
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-input"] {
+	flex: 1 1 8rem;
+	min-width: 0;
+	min-height: 24px;
+	padding: 2px 6px;
+	font-size: var(--text-sm);
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-field"] ~ :is([data-part~="hint"], [data-part~="error"], [data-part~="success"], [data-part~="actions"], [data-part~="settings-managed-note"], [data-part~="settings-status"], [data-part~="settings-uses"]) {
+	margin-left: calc(var(--retro-names) + 8px);
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-field"] + :is([data-part~="hint"], [data-part~="error"]) {
+	margin-top: -4px;
+}
+
+/* What stands under a field, in its label. */
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-field"] > [data-part~="settings-note"] {
+	flex: 1 0 100%;
+	padding-left: calc(var(--retro-names) + 8px);
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-add"]:not([data-part~="group-rows"]):has(> [data-part~="settings-field"]) {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 8px;
+	margin: 0;
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-field"] ~ [data-part~="actions"] {
+	justify-content: flex-start;
+}
+
+/* A name with a line of words under it, and what is set beside the two. */
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-row"]:not(:has(> [data-part~="switch"])):has(> :is([data-part~="settings-input"], [data-part~="settings-seg"]):not(:first-child)):has(> :first-child > [data-part~="title"]) {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) 16.5rem;
+	gap: 4px 12px;
+}
+
+/* A line that says how things are: its name in the same column. */
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-grant"] {
+	justify-content: flex-start;
+	gap: 8px;
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-grant"] > [data-part~="title"] {
+	flex: 0 0 var(--retro-names);
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-grant"] > [data-part~="settings-status"] {
+	padding: 0;
+	border: 0;
+	font-size: var(--text-sm);
+}
+
+/* A box to tick among the fields stands where they start. */
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-field"]:has(> [data-part~="checkbox"]) {
+	margin-left: calc(var(--retro-names) + 8px);
+	gap: 7px;
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-field"]:has(> [data-part~="checkbox"]) > [data-part~="checkbox"] {
+	order: -1;
+	margin: 0;
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-field"]:has(> [data-part~="checkbox"]) > [data-part~="settings-field-name"] {
+	flex: 0 1 auto;
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-field"]:has(> [data-part~="checkbox"]) > [data-part~="settings-field-name"]::after {
+	content: none;
+}
+
+/* ---- A list: a white box, one line to a row ---- */
+
+:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-devices"], [data-part~="settings-machines"], [data-part~="settings-list"], [data-part~="settings-rules"], [data-part~="settings-rows"], [data-part~="settings-entries"], [data-part~="settings-ext"]) {
+	display: block;
+	min-width: 0;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	background: var(--color-ground);
+	border: var(--retro-frame-line);
+	border-image: var(--retro-frame);
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-devices"], [data-part~="settings-machines"], [data-part~="settings-list"], [data-part~="settings-rules"], [data-part~="settings-entries"], [data-part~="settings-ext"]) > li {
+	margin: 0;
+	padding: 5px 6px 5px 8px;
+	border: 0;
+	border-bottom: 1px solid var(--retro-rule);
+	background: none;
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="list"] > li:last-child {
+	border-bottom: 0;
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-empty"], [data-part~="empty"]) {
+	align-items: center;
+	max-width: none;
+	margin: 0;
+	padding: 14px 10px;
+	font-size: var(--text-sm);
+	text-align: center;
+	color: var(--color-ink-secondary);
+	background: var(--color-ground);
+	border: var(--retro-frame-line);
+	border-image: var(--retro-frame);
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="empty-body"] {
+	text-align: center;
+}
+
+/* The question that a row asks takes a line of its own under the row. */
+:root[data-look="retro"] [data-part~="settings-content"] li:has(> [data-part~="confirm-ask"]) {
+	flex-wrap: wrap;
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] li > [data-part~="confirm-ask"] {
+	flex: 1 0 100%;
+	justify-content: flex-end;
+	gap: 6px;
+	margin-top: 4px;
+	padding: 4px;
+	background: var(--retro-note);
+	border: 1px solid var(--retro-edge);
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] li > [data-part~="confirm-ask"] > [data-part~="confirm-question"] {
+	flex: 1 1 12rem;
+	padding-left: 4px;
+}
+
+/* The buttons of a row stay beside its name, which takes a second line first. */
+:root[data-look="retro"] [data-part~="settings-content"] li:has(> [data-part~="settings-text"] + [data-part~="actions"]):not(:has([data-part~="settings-ask"])) {
+	flex-wrap: nowrap;
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] li > [data-part~="settings-text"] {
+	min-width: 0;
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] li > [data-part~="settings-text"] + [data-part~="actions"]:not(:has([data-part~="settings-ask"])) {
+	flex: none;
+	flex-wrap: nowrap;
+}
+
+/* What a row is called, then what it is set to, in two columns. */
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-what"]:not(:has(> [data-part~="badge"])) {
+	flex: 1 1 auto;
+	flex-direction: row;
+	align-items: baseline;
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-row"] > [data-part~="settings-what"] > [data-part~="settings-name"] {
+	flex: 0 1 50%;
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-site"], [data-part~="settings-user"]) {
+	flex: 1 1 0;
+	text-align: left;
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-rule-effect"] {
+	min-width: 3rem;
+	font-size: var(--text-sm);
+	color: var(--color-ink);
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-text"]:not([data-part~="field"]) {
+	display: block;
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-text"] > [data-part~="settings-sub"] {
+	display: block;
+}
+
+/* A word on what kind of thing it is: in brackets, not in a box of its own,
+   which would look like a button. */
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="badge"] {
+	padding: 0;
+	font-size: var(--text-xs);
+	color: var(--color-ink-muted);
+	background: none;
+	border: 0;
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="badge"]::before {
+	content: '(' / '';
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="badge"]::after {
+	content: ')' / '';
+}
+
+/* ---- Appearance ---- */
+
+/* The look's three parts are the page's own, not a group's: a frame made
+   around them would take the focus from the tile that was just pressed. */
+:root[data-look="retro"] [data-part~="settings-content"][data-page="appearance"]::before {
+	content: '';
+	grid-area: 1 / 1 / 4 / 2;
+	margin: 9px 1px 1px 0;
+	border: 1px solid var(--retro-edge);
+	box-shadow: var(--retro-group);
+}
+
+:root[data-look="retro"] [data-part~="settings-content"][data-page="appearance"] > [data-part~="group-title"] {
+	z-index: 1;
+	grid-area: 1 / 1;
+	margin: 1px 0 -3px 9px;
+}
+
+:root[data-look="retro"] [data-part~="settings-content"][data-page="appearance"] > [data-part~="settings-tiles"] {
+	grid-area: 2 / 1;
+	padding: 0 var(--retro-sheet-pad);
+}
+
+:root[data-look="retro"] [data-part~="settings-content"][data-page="appearance"] > [data-part~="settings-tiles"] + [data-part~="hint"] {
+	grid-area: 3 / 1;
+	padding: 0 var(--retro-sheet-pad) 13px;
+}
+
+/* A tile is an icon on the desk, its name is what gets picked. */
 :root[data-look="retro"] [data-part~="tile"] {
 	align-items: center;
 	gap: 5px;
@@ -99,12 +610,1780 @@
 	background: var(--retro-title);
 }
 
+/* ---- Engine: a radio button with a line on what it does ---- */
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-choices"]:has([data-part~="settings-choice-blurb"]) {
+	gap: 6px;
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-choice"]:has(> [data-part~="settings-choice-blurb"])::before {
+	top: 6px;
+}
+
+:root[data-look="retro"] [data-part~="settings-choice-label"] {
+	font-size: var(--text-sm);
+	font-weight: 400;
+}
+
+/* ---- Models ---- */
+
+:root[data-look="retro"] [data-part~="settings-roles-summary"] {
+	font-weight: 400;
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-roles-fold"] > [data-part][data-part~="button"],
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-roles-fold"] > [data-part][data-part~="actions"] {
+	margin-left: 0;
+}
+
+:root[data-look="retro"] [data-part~="settings-roles-fold"] > :not(summary) {
+	margin-top: 8px;
+}
+
+:root[data-look="retro"] [data-part~="settings-roles-fold"] > [data-part~="group-frame"] {
+	margin-top: 17px;
+}
+
+/* ---- MCP servers ---- */
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="actions"] > [data-part~="switch"] {
+	width: auto;
+	margin-right: 10px;
+	padding-left: 24px;
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="actions"] > [data-part~="switch"]::after {
+	content: 'Enabled' / '';
+	font-size: var(--text-sm);
+	line-height: 24px;
+	color: var(--color-ink);
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-secret-fold"], [data-part~="settings-setup-fold"])[open] > :not(summary) {
+	margin-top: 8px;
+}
+
+/* ---- Keys ---- */
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-uses"] {
+	margin-top: -6px;
+}
+
+/* What a test found: a line under the buttons. */
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="key-test"]:has(> *) {
+	flex: 1 0 100%;
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="key-test-verdict"] {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0 8px;
+	margin: 2px 0 0;
+	padding: 3px 8px;
+	font-size: var(--text-sm);
+	background: var(--color-lifted);
+	box-shadow: var(--retro-pressed-thin);
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="key-test-pill"] {
+	font-size: var(--text-sm);
+	font-weight: var(--weight-semibold);
+	color: var(--color-ok);
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="key-test-verdict"][data-state~="failed"] > [data-part~="key-test-pill"] {
+	color: var(--color-err);
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="key-test-verdict"][data-state~="no_answer"] > [data-part~="key-test-pill"] {
+	color: var(--color-warn);
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="key-test-pill"]::before,
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="key-test-pill"]::after {
+	content: none;
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="key-test-verdict"] > [data-part~="key-test-detail"] {
+	font-size: var(--text-sm);
+}
+
+/* ---- GitHub: the code to type over there ---- */
+
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-code"] {
+	justify-self: start;
+	padding: 2px 12px;
+	font: 700 32px/36px var(--font-display);
+	letter-spacing: .06em;
+	color: var(--color-ink);
+	background: var(--color-ground);
+	border: var(--retro-frame-line);
+	border-image: var(--retro-frame);
+}
+
+/* ---- Audit: how the log stands, then the log in columns ---- */
+
+:root[data-look="retro"] [data-part~="settings-chain"] {
+	flex-direction: row;
+	flex-wrap: wrap;
+	gap: 0 8px;
+	padding: 3px 8px;
+	font-size: var(--text-sm);
+	border: 0;
+	background: var(--color-lifted);
+	box-shadow: var(--retro-pressed-thin);
+}
+
+:root[data-look="retro"] [data-part~="settings-filters"] {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 8px 12px;
+	margin-top: 6px;
+}
+
+:root[data-look="retro"] [data-part~="settings-filters"] > label {
+	gap: 2px;
+	font-size: var(--text-sm);
+	color: var(--color-ink);
+}
+
+:root[data-look="retro"] [data-part~="settings-filters"] [data-part~="field"] {
+	min-width: 0;
+	min-height: 24px;
+	padding: 2px 6px;
+	font-size: var(--text-sm);
+}
+
+:root[data-look="retro"] [data-part~="settings-filters"] > [data-part~="button"] {
+	justify-self: start;
+	min-width: 5rem;
+}
+
+:root[data-look="retro"] :is([data-part~="settings-rows-head"], [data-part~="audit-entry-line"]) {
+	display: grid;
+	grid-template-columns: var(--retro-log);
+	gap: 0;
+	font-size: var(--text-xs);
+}
+
+:root[data-look="retro"] [data-part~="settings-rows-head"] {
+	margin-bottom: -8px;
+	padding: 0;
+	border: var(--retro-frame-line);
+	border-bottom: 0;
+	border-image: var(--retro-frame);
+}
+
+:root[data-look="retro"] [data-part~="settings-rows-head"] > span {
+	padding: 2px 6px 3px;
+	color: var(--color-ink);
+	background: var(--color-lifted);
+	box-shadow: var(--retro-raised-thin);
+}
+
+:root[data-look="retro"] [data-part~="audit-entry"] {
+	border-bottom-color: var(--retro-rule);
+}
+
+:root[data-look="retro"] [data-part~="audit-entry-line"] {
+	padding: 3px 0;
+}
+
+:root[data-look="retro"] [data-part~="audit-entry-line"] > span {
+	padding: 0 6px;
+	font-family: inherit;
+	white-space: normal;
+	overflow-wrap: anywhere;
+	color: var(--color-ink);
+}
+
+:root[data-look="retro"] [data-part~="audit-entry-line"] > :is([data-part~="audit-entry-time"], [data-part~="audit-entry-class"]) {
+	white-space: nowrap;
+}
+
+:root[data-look="retro"] [data-part~="audit-entry-class"] {
+	grid-column: 3;
+}
+
+:root[data-look="retro"] [data-part~="audit-entry-summary"] {
+	grid-column: 4;
+}
+
+:root[data-look="retro"] [data-part~="audit-entry-approval"] {
+	grid-column: 5;
+}
+
+/* What came of it, in the same size as what was said before it. */
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-done"] {
+	font-size: var(--text-sm);
+	line-height: 1.5;
+}
+
+/* The files of a bundle in columns: name, size, what it is. */
+:root[data-look="retro"] [data-part~="settings-entries"] > li {
+	display: grid;
+	grid-template-columns: minmax(0, 11rem) 5rem minmax(0, 1fr);
+	gap: 0 8px;
+	align-items: baseline;
+}
+
+:root[data-look="retro"] [data-part~="settings-size"] {
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+}
+
+/* Where a file landed is a link, not a key as long as its path. */
+:root[data-look="retro"] :is([data-part~="settings-export-result"], [data-part~="settings-path"][data-part~="button"]) {
+	min-width: 0;
+	min-height: 0;
+	height: auto;
+	padding: 0;
+	border: 0;
+	background: none;
+	box-shadow: none;
+	color: inherit;
+	text-align: left;
+	white-space: normal;
+	overflow-wrap: anywhere;
+	translate: none;
+}
+
+:root[data-look="retro"] :is([data-part~="settings-export-result"] [data-part~="settings-path"], [data-part~="settings-path"][data-part~="button"]) {
+	color: var(--color-link);
+	text-decoration: underline;
+	word-break: normal;
+	overflow-wrap: anywhere;
+}
+
+:root[data-look="retro"] [data-part~="settings-exports"] {
+	display: flex;
+	flex-flow: row wrap;
+	align-items: center;
+	gap: 6px 10px;
+}
+
+/* In a narrow window the day stands over the hour, and there is room for what
+   was done. */
+@media (max-width: 859px) {
+	:root[data-look="retro"] :is([data-part~="settings-rows-head"], [data-part~="audit-entry-line"]) {
+		grid-template-columns: 5.6rem 5rem 4.1rem minmax(0, 1fr) 5.6rem;
+	}
+
+	:root[data-look="retro"] [data-part~="audit-entry-line"] > [data-part~="audit-entry-time"] {
+		white-space: normal;
+	}
+}
+
+/* ---- Configuration: one tree on a white sheet ---- */
+
+:root[data-look="retro"] [data-part~="config-root"] {
+	display: contents;
+}
+
+:root[data-look="retro"] [data-part~="config-searchbar"] {
+	top: -2px;
+	padding: 0;
+}
+
+:root[data-look="retro"] [data-part~="config-search"] {
+	min-height: 24px;
+	padding: 3px 6px;
+}
+
+:root[data-look="retro"] [data-part][data-part~="config-root"] > [data-part~="group-frame"] {
+	gap: 0;
+	margin: 0;
+	padding: 4px 0;
+	background: var(--color-ground);
+	border: var(--retro-frame-line);
+	border-image: var(--retro-frame);
+	box-shadow: none;
+}
+
+:root[data-look="retro"] [data-part~="config-section"] {
+	background: none;
+	border: 0;
+}
+
+:root[data-look="retro"] [data-part~="config-section-head"] {
+	gap: 7px;
+	padding: 2px 8px;
+	font-size: var(--text-sm);
+	line-height: 18px;
+}
+
+:root[data-look="retro"] :is([data-part~="config-section-head"], [data-part~="config-group-head"]):focus-visible {
+	outline-offset: -1px;
+}
+
+:root[data-look="retro"] [data-part~="config-chevron"] {
+	flex: none;
+	width: 9px;
+	height: 9px;
+	border: 1px solid var(--retro-edge);
+	transform: none;
+	background:
+		linear-gradient(var(--color-ink), var(--color-ink)) center / 5px 1px no-repeat,
+		linear-gradient(var(--color-ink), var(--color-ink)) center / 1px 5px no-repeat,
+		var(--color-ground);
+}
+
+:root[data-look="retro"] [data-part~="config-chevron"][data-state~="open"] {
+	background:
+		linear-gradient(var(--color-ink), var(--color-ink)) center / 5px 1px no-repeat,
+		var(--color-ground);
+}
+
+:root[data-look="retro"] [data-part~="config-chevron"] > * {
+	display: none;
+}
+
+:root[data-look="retro"] [data-part~="config-section-body"] {
+	margin: 0 8px 6px 13px;
+	padding: 2px 0 4px 14px;
+	border-left: 1px dotted var(--retro-edge);
+}
+
+:root[data-look="retro"] [data-part~="config-group"] {
+	margin-top: 6px;
+	padding-left: 0;
+	border: 0;
+}
+
+:root[data-look="retro"] [data-part~="config-group"]:has(> [data-part~="config-field-head"] > [data-part~="config-group-head"]) {
+	padding-left: 0;
+}
+
+:root[data-look="retro"] [data-part~="config-field"] {
+	padding: 7px 0;
+	border-top-color: var(--retro-rule);
+}
+
+:root[data-look="retro"] [data-part~="config-control"] {
+	margin-top: 4px;
+}
+
+:root[data-look="retro"] :is([data-part~="config-input"], [data-part~="config-restore"]) {
+	min-height: 24px;
+	padding: 2px 6px;
+}
+
+:root[data-look="retro"] [data-part~="config-entry"] {
+	margin-top: 4px;
+	background: none;
+	border: 0;
+}
+
+:root[data-look="retro"] [data-part~="config-entry-head"] {
+	padding: 0;
+	font-size: var(--text-sm);
+}
+
+:root[data-look="retro"] [data-part~="config-entry-body"] {
+	margin-left: 5px;
+	padding: 0 0 4px 14px;
+	border-left: 1px dotted var(--retro-edge);
+}
+
+:root[data-look="retro"] [data-part~="config-form"] {
+	padding: 8px 10px;
+	background: var(--color-lifted);
+	border: 0;
+	box-shadow: var(--retro-raised-thin);
+}
+
+/* ---- About ---- */
+
+:root[data-look="retro"] [data-part~="settings-version"] {
+	margin: 4px 0 0;
+	font: 700 16px/24px var(--font-display);
+	color: var(--color-ink);
+}
+
+/* Nothing found: a line on the sheet, not at its very edge. */
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="group-frame"] > [data-part~="config-muted"] {
+	padding: 6px 8px;
+}
+
+/* ==== First run: a set-up assistant ======================================
+   Title bar, the lock and the steps at the left, the step beside it, and an
+   etched line with the buttons at the foot. One size for every step. */
+
+:root[data-look="retro"] [data-part~="wizard"] {
+	--retro-wizard-left: 178px;
+
+	position: relative;
+	gap: 0;
+	width: min(40rem, calc(100vw - 32px));
+	min-height: min(27rem, calc(100dvh - 32px));
+	padding: 3px 19px 3px var(--retro-wizard-left);
+}
+
+:root[data-look="retro"] [data-part~="wizard"]::before {
+	content: 'TST Desk Setup' / '';
+	position: sticky;
+	top: 0;
+	z-index: 2;
+	flex: none;
+	height: 26px;
+	margin: 0 -16px 0 calc(3px - var(--retro-wizard-left));
+	padding: 0 8px;
+	font: 700 16px/26px var(--font-display);
+	color: var(--retro-title-ink);
+	background: var(--retro-title);
+}
+
+:root[data-look="retro"] [data-part~="wizard-dots"] {
+	display: none;
+}
+
+:root[data-look="retro"] [data-part~="wizard-side"] {
+	position: absolute;
+	inset: 37px auto 62px 11px;
+	display: flex;
+	flex-direction: column;
+	gap: 18px;
+	width: 150px;
+	padding: 20px 0 12px;
+	overflow: hidden;
+	color: var(--retro-side-ink);
+	background: var(--retro-side);
+	border: var(--retro-frame-line);
+	border-image: var(--retro-frame);
+}
+
+:root[data-look="retro"] [data-part~="wizard-lock"] {
+	flex: none;
+	align-self: center;
+}
+
+:root[data-look="retro"] [data-part~="wizard-steps"] {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+:root[data-look="retro"] [data-part~="wizard-step"] {
+	position: relative;
+	padding: 3px 8px 3px 26px;
+	font-size: var(--text-sm);
+	line-height: 16px;
+}
+
+:root[data-look="retro"] [data-part~="wizard-substep"] {
+	padding: 1px 8px 1px 42px;
+	font-size: var(--text-xs);
+}
+
+:root[data-look="retro"] [data-part~="wizard-step"][data-state~="active"] {
+	color: var(--retro-side-on-ink);
+	background: var(--retro-side-on);
+}
+
+:root[data-look="retro"] [data-part~="wizard-step"][data-state~="active"]:not([data-part~="wizard-substep"]):has(+ [data-part~="wizard-substep"]) {
+	color: inherit;
+	background: none;
+}
+
+:root[data-look="retro"] [data-part~="wizard-step"][data-state~="done"]::before {
+	content: '';
+	position: absolute;
+	left: 8px;
+	top: 4px;
+	width: 13px;
+	height: 13px;
+	background: currentColor;
+	mask: var(--retro-tick) no-repeat;
+}
+
+:root[data-look="retro"] [data-part~="wizard-substep"][data-state~="done"]::before {
+	left: 24px;
+	top: 2px;
+}
+
+/* ---- The step ---- */
+
+:root[data-look="retro"] [data-part~="wizard-step-title"] {
+	margin: 18px 0 12px;
+	font: 700 16px/24px var(--font-display);
+	outline: none;
+}
+
+:root[data-look="retro"] [data-part~="wizard"]:is([data-page="welcome"], [data-page="done"]) [data-part~="wizard-step-title"] {
+	margin-top: 22px;
+	font-size: 32px;
+	line-height: 40px;
+}
+
+:root[data-look="retro"] [data-part~="wizard"] :is([data-part~="wizard-step-body"], [data-part~="wizard-hint"], [data-part~="wizard-verdict"], [data-part~="server-scan-verdict"]) {
+	font-size: var(--text-sm);
+	line-height: 1.5;
+	overflow-wrap: anywhere;
+}
+
+:root[data-look="retro"] [data-part~="wizard"] > :is([data-part~="wizard-field"], [data-part~="wizard-field-input"], [data-part~="wizard-verdict"], [data-part~="wizard-hint"], [data-part~="wizard-preset-list"], [data-part~="server-scan"], [data-part~="settings-note"], [data-part~="settings-warning"]) {
+	margin-top: 12px;
+}
+
+:root[data-look="retro"] [data-part~="wizard"] > :has(+ [data-part~="wizard-actions"]:not([data-part~="wizard-inline"])) {
+	margin-bottom: 14px;
+}
+
+:root[data-look="retro"] :is([data-part~="wizard"], [data-part~="settings-content"]) [data-part~="settings-warning"] {
+	padding: 8px 12px 10px;
+	font-size: var(--text-sm);
+	background: var(--retro-note);
+	border: 1px solid var(--retro-edge);
+}
+
+/* What did not work, in a sunken strip with a mark at its side. */
+:root[data-look="retro"] [data-part~="wizard-verdict"]:is([data-state~="ok"], [data-state~="bad"]) {
+	padding: 5px 10px 6px;
+	color: var(--color-ink);
+	border-left: 4px solid var(--color-ok);
+	box-shadow: var(--retro-pressed-thin);
+}
+
+:root[data-look="retro"] [data-part~="wizard-verdict"][data-state~="bad"] {
+	border-left-color: var(--color-err);
+}
+
+:root[data-look="retro"] [data-part~="wizard-field"] {
+	gap: 3px;
+}
+
+:root[data-look="retro"] [data-part~="wizard-field-label"] {
+	font-size: var(--text-sm);
+	color: var(--color-ink);
+}
+
+:root[data-look="retro"] [data-part~="wizard-field-input"] {
+	min-height: 24px;
+	padding: 3px 7px;
+	font-size: var(--text-sm);
+}
+
+:root[data-look="retro"] [data-part~="server-scan"] {
+	gap: 8px;
+}
+
+:root[data-look="retro"] :is([data-part~="wizard-button"], [data-part~="server-scan-button"]) {
+	min-width: 5.25rem;
+	min-height: 26px;
+	padding: 3px 12px;
+	font-size: var(--text-sm);
+}
+
+/* What can be chosen: a white list, one line each. */
+:root[data-look="retro"] :is([data-part~="wizard-preset-list"], [data-part~="server-scan-preset-list"]) {
+	gap: 0;
+	padding: 0;
+	background: var(--color-ground);
+	border: var(--retro-frame-line);
+	border-image: var(--retro-frame);
+}
+
+:root[data-look="retro"] [data-part~="wizard-preset-list"] {
+	flex: 1 1 8rem;
+	max-height: 14rem;
+}
+
+:root[data-look="retro"] :is([data-part~="wizard-preset"], [data-part~="server-scan-preset"]) {
+	flex: none;
+	gap: 10px;
+	padding: 3px 7px;
+	background: none;
+	border: 0;
+}
+
+:root[data-look="retro"] :is([data-part~="wizard-preset-name"], [data-part~="server-scan-preset-name"]) {
+	min-width: 0;
+	font-size: var(--text-sm);
+	line-height: 18px;
+	overflow-wrap: anywhere;
+}
+
+:root[data-look="retro"] :is([data-part~="wizard-preset"], [data-part~="server-scan-preset"]):is(:hover, :focus-visible, [aria-selected="true"]) {
+	background: var(--retro-title);
+	outline-offset: -2px;
+	outline-color: var(--retro-title-ink);
+}
+
+:root[data-look="retro"] :is([data-part~="wizard-preset"], [data-part~="server-scan-preset"]):is(:hover, :focus-visible, [aria-selected="true"]) * {
+	color: var(--retro-title-ink);
+}
+
+/* ---- The foot ---- */
+
+:root[data-look="retro"] [data-part~="wizard-actions"] {
+	gap: 6px;
+}
+
+:root[data-look="retro"] [data-part~="wizard-actions"]:not([data-part~="wizard-inline"]) {
+	z-index: 1;
+	bottom: -3px;
+	margin: auto -8px 0 calc(11px - var(--retro-wizard-left));
+	padding: 12px 0 11px;
+	border-top: 1px solid var(--retro-edge);
+	box-shadow: inset 0 1px 0 var(--retro-etch);
+}
+
+:root[data-look="retro"] [data-part~="wizard-inline"] {
+	margin: 6px 0 0;
+	padding: 0;
+	justify-content: flex-start;
+}
+
+/* The help stands at the left, away from what goes on. */
+:root[data-look="retro"] [data-part~="wizard"][data-page="welcome"] [data-part~="wizard-actions"] > :first-child {
+	margin-right: auto;
+}
+
+:root[data-look="retro"] [data-part~="wizard-actions"] > [data-part~="wizard-field-input"] {
+	flex: 0 1 14rem;
+	min-width: 0;
+}
+
+/* ==== The dialogs of these pages: pair, connect, permissions ============= */
+
+/* Their title is a line of text; here it is the bar. */
+:root[data-look="retro"] :is([data-part~="pair"], [data-part~="connect"], [data-part~="phone-permissions"]) {
+	gap: 10px;
+	padding: 3px 19px 16px;
+}
+
+:root[data-look="retro"] :is([data-part~="pair-title"], [data-part~="connect-title"], [data-part~="phone-permissions-title"]) {
+	flex: none;
+	align-self: stretch;
+	min-height: 26px;
+	margin: 0 -16px 4px;
+	padding: 0 8px;
+	font: 700 16px/26px var(--font-display);
+	text-align: left;
+	color: var(--retro-title-ink);
+	background: var(--retro-title);
+}
+
+:root[data-look="retro"] :is([data-part~="pair"], [data-part~="connect"], [data-part~="phone-permissions"], [data-part~="screen-permissions"]) :is([data-part~="pair-body"], [data-part~="pair-countdown"], [data-part~="connect-body"], [data-part~="connect-hint"], [data-part~="settings-body"], [data-part~="settings-points"], [data-part~="settings-perms"], [data-part~="settings-hint"]) {
+	font-size: var(--text-sm);
+	line-height: 1.5;
+	color: var(--color-ink);
+}
+
+:root[data-look="retro"] :is([data-part~="pair-button"], [data-part~="connect-button"], [data-part~="phone-permissions"] [data-part~="button"], [data-part~="screen-permissions"] [data-part~="button"]) {
+	min-width: 5.25rem;
+	min-height: 26px;
+	padding: 3px 12px;
+	font-size: var(--text-sm);
+}
+
+:root[data-look="retro"] :is([data-part~="pair-actions"], [data-part~="phone-permissions"] [data-part~="actions"], [data-part~="screen-permissions"] [data-part~="actions"]) {
+	align-self: stretch;
+	justify-content: flex-end;
+	gap: 6px;
+	margin-top: 4px;
+}
+
+/* The code: a white card with the picture and the digits, big enough to read
+   from the phone in the other hand. */
+:root[data-look="retro"] [data-part~="pair"] {
+	width: min(27rem, 92vw);
+	align-items: stretch;
+	text-align: left;
+}
+
+:root[data-look="retro"] [data-part~="pair-qr"] {
+	align-self: center;
+	padding: 6px;
+	background: #ffffff;
+	border: var(--retro-frame-line);
+	border-image: var(--retro-frame);
+}
+
+:root[data-look="retro"] [data-part~="pair-code"] {
+	align-self: center;
+	margin-top: -4px;
+	font: 700 32px/40px var(--font-display);
+	letter-spacing: 0.06em;
+}
+
+:root[data-look="retro"] [data-part~="screen-permissions"] {
+	gap: 10px;
+}
+
+:root[data-look="retro"] [data-part~="screen-permissions"] > :not([data-part~="dialog-head"]) {
+	margin-inline: 14px;
+}
+
+:root[data-look="retro"] [data-part~="screen-permissions"] > :last-child {
+	margin-bottom: 14px;
+}
+
+/* All that full trust allows is long: it scrolls in a box, and the question
+   and its two answers stay where they are. */
+:root[data-look="retro"] [data-part~="device-trust-acts-fold"] > [data-part~="device-trust-points"] {
+	max-height: 10rem;
+	margin: 6px 0 0;
+	padding: 6px 8px 8px 24px;
+	overflow-y: auto;
+	background: var(--color-ground);
+	border: var(--retro-frame-line);
+	border-image: var(--retro-frame);
+}
+
+/* ---- A phone looks for its computer ---- */
+
+:root[data-look="retro"] [data-part~="connect-field-label"] {
+	font-size: var(--text-sm);
+	color: var(--color-ink);
+}
+
+:root[data-look="retro"] [data-part~="connect-offer"] {
+	padding: 10px 12px 12px;
+	background: var(--retro-note);
+	border: 1px solid var(--retro-edge);
+}
+
+:root[data-look="retro"] :is([data-part~="connect-note"], [data-part~="connect-error"]) {
+	padding: 6px 10px;
+	color: var(--color-ink);
+	border-left: 4px solid var(--color-warn);
+	box-shadow: var(--retro-pressed-thin);
+}
+
+:root[data-look="retro"] [data-part~="connect-error"] {
+	border-left-color: var(--color-err);
+}
+
+/* ---- The diagnosis ---- */
+
+/* No list yet, no box for it. */
+:root[data-look="retro"] [data-part~="doctor-rows"]:not(:has(> li)) {
+	display: none;
+}
+
+/* The lines of the ledger reach the edge of their box: the mark stays inside them. */
+:root[data-look="retro"] [data-part~="decisions-row-line"]:focus-visible {
+	outline-offset: -2px;
+}
+
+/* ==== Projects, Artifacts, Scheduled, Code ===============================
+   The page is the plate, with its name in big dots. What it lists is a white
+   box, what it asks for a form as in Settings. */
+
+:root[data-look="retro"] :is([data-part~="projects-pane"], [data-part~="artifacts-pane"], [data-part~="scheduled-pane"], [data-part~="code-page"]) {
+	background: var(--color-lifted);
+}
+
+:root[data-look="retro"] :is([data-part~="projects-pane"] > [data-part~="projects-column"], [data-part~="artifacts-list-col"], [data-part~="artifacts-preview-col"], [data-part~="scheduled-list-col"], [data-part~="scheduled-form-col"], [data-part~="code-page-column"]) {
+	padding: 14px 16px 16px;
+}
+
+:root[data-look="retro"] :is([data-part~="projects-lede"], [data-part~="artifacts-lede"], [data-part~="scheduled-lede"], [data-part~="code-page-lede"]) {
+	margin: 4px 0 0;
+	font-size: var(--text-sm);
+	line-height: 1.45;
+	color: var(--color-ink-secondary);
+}
+
+:root[data-look="retro"] :is([data-part~="projects-pane"], [data-part~="artifacts-pane"], [data-part~="scheduled-pane"], [data-part~="code-page"]) [data-part~="button"] {
+	min-height: 24px;
+	padding: 3px 12px;
+	font-size: var(--text-sm);
+	line-height: 18px;
+}
+
+:root[data-look="retro"] :is([data-part~="projects-list"], [data-part~="instructions-list"], [data-part~="memory-list"], [data-part~="project-context-list"], [data-part~="artifacts-list"], [data-part~="scheduled-list"], [data-part~="code-page-events"], [data-part~="scheduled-history-runs"]) {
+	gap: 0;
+	margin: 0;
+	padding: 0;
+	background: var(--color-ground);
+	border: var(--retro-frame-line);
+	border-image: var(--retro-frame);
+}
+
+:root[data-look="retro"] :is([data-part~="projects-list"], [data-part~="instructions-list"], [data-part~="memory-list"], [data-part~="project-context-list"], [data-part~="artifacts-list"], [data-part~="scheduled-list"], [data-part~="code-page-events"], [data-part~="scheduled-history-runs"]) > li:not(:last-child) {
+	border-bottom: 1px solid var(--retro-rule);
+}
+
+/* An empty list is an empty box. */
+:root[data-look="retro"] :is([data-part~="projects-pane"], [data-part~="scheduled-pane"], [data-part~="artifacts-pane"], [data-part~="code-page"]) [data-part~="empty"] {
+	max-width: none;
+	margin: 0;
+	padding: 12px 10px;
+	font-size: var(--text-sm);
+	color: var(--color-ink-secondary);
+	background: var(--color-ground);
+	border: var(--retro-frame-line);
+	border-image: var(--retro-frame);
+}
+
+:root[data-look="retro"] :is([data-part~="projects-lede"], [data-part~="code-page-lede"]) + [data-part~="empty"] {
+	margin-top: 12px;
+}
+
+/* A line that can be pressed: the whole line, no plate of its own. */
+:root[data-look="retro"] :is([data-part~="projects-card"], [data-part~="artifacts-card"], [data-part~="instructions-file"], [data-part~="memory-file"]) {
+	padding: 4px 8px 5px;
+	color: var(--color-ink);
+	background: none;
+	border: 0;
+}
+
+:root[data-look="retro"] :is([data-part~="projects-card"], [data-part~="artifacts-card"], [data-part~="instructions-file"], [data-part~="memory-file"]):hover {
+	background: var(--color-sunken);
+}
+
+:root[data-look="retro"] :is([data-part~="projects-card"], [data-part~="artifacts-card"], [data-part~="instructions-file"], [data-part~="memory-file"]):focus-visible {
+	outline-offset: -2px;
+	outline-color: currentColor;
+}
+
+:root[data-look="retro"] :is([data-part~="artifacts-card"][data-state~="active"], [data-part~="memory-file"][data-state~="open"]) {
+	color: var(--retro-title-ink);
+	background: var(--retro-title);
+}
+
+:root[data-look="retro"] [data-part~="artifacts-card"][data-state~="active"] > [data-part~="artifacts-card-meta"] {
+	color: inherit;
+}
+
+:root[data-look="retro"] :is([data-part~="projects-card-path"], [data-part~="artifacts-card-meta"], [data-part~="scheduled-card-meta"], [data-part~="scheduled-card-path"], [data-part~="scheduled-card-run"], [data-part~="scheduled-history-when"], [data-part~="project-context-meta"], [data-part~="instructions-kind"]) {
+	font-family: var(--font-sans);
+	font-size: var(--text-xs);
+}
+
+/* ---- Projects ---- */
+
+:root[data-look="retro"] [data-part~="projects-pane"] > [data-part~="projects-column"] {
+	width: 100%;
+	max-width: 64rem;
+	margin-inline: 0;
+}
+
+:root[data-look="retro"] [data-part~="projects-pane"] > [data-part~="projects-column"] > [data-part~="projects-section"] {
+	margin: 14px 0 3px;
+	font-size: var(--text-sm);
+	font-weight: 400;
+	color: var(--color-ink);
+}
+
+:root[data-look="retro"] [data-part~="projects-row"] {
+	gap: 0;
+	padding-right: 6px;
+}
+
+:root[data-look="retro"] :is([data-part~="projects-pin"], [data-part~="project-context-link"], [data-part~="projects-back"], [data-part~="projects-shelf"], [data-part~="project-context-add"], [data-part~="instructions-add"]) {
+	min-width: 3.75rem;
+	min-height: 20px;
+	padding: 0 8px;
+	font-size: var(--text-xs);
+	line-height: 18px;
+	color: var(--color-ink);
+	text-decoration: none;
+	background: var(--color-lifted);
+	box-shadow: var(--retro-raised);
+}
+
+:root[data-look="retro"] :is([data-part~="projects-pin"], [data-part~="project-context-link"], [data-part~="projects-back"], [data-part~="projects-shelf"], [data-part~="project-context-add"], [data-part~="instructions-add"]):active {
+	box-shadow: var(--retro-pressed);
+}
+
+:root[data-look="retro"] :is([data-part~="projects-pin"], [data-part~="project-context-link"], [data-part~="projects-back"], [data-part~="projects-shelf"], [data-part~="project-context-add"], [data-part~="instructions-add"]):focus-visible {
+	outline-offset: -4px;
+}
+
+:root[data-look="retro"] [data-part~="projects-back"] {
+	min-height: 24px;
+	margin-bottom: 12px;
+	padding: 0 12px 0 6px;
+	font-size: var(--text-sm);
+}
+
+:root[data-look="retro"] [data-part~="projects-home-head"] {
+	align-items: center;
+}
+
+:root[data-look="retro"] [data-part~="projects-path"] {
+	margin-top: 4px;
+	font-family: var(--font-sans);
+	color: var(--color-ink);
+}
+
+/* What is a word to press elsewhere is a small button here. */
+:root[data-look="retro"] :is([data-part~="instructions-link"], [data-part~="memory-link"], [data-part~="charter-link"], [data-part~="code-page-more"]) {
+	justify-self: start;
+	min-height: 22px;
+	padding: 1px 10px;
+	font-size: var(--text-sm);
+	color: var(--color-ink);
+	background: var(--color-lifted);
+	box-shadow: var(--retro-raised);
+}
+
+:root[data-look="retro"] :is([data-part~="instructions-link"], [data-part~="memory-link"], [data-part~="charter-link"], [data-part~="code-page-more"]):active {
+	box-shadow: var(--retro-pressed);
+}
+
+:root[data-look="retro"] :is([data-part~="instructions-link"], [data-part~="memory-link"], [data-part~="charter-link"], [data-part~="code-page-more"]):focus-visible {
+	outline-offset: -4px;
+}
+
+:root[data-look="retro"] :is([data-part~="instructions-link"], [data-part~="memory-link"]):disabled {
+	opacity: 1;
+	color: var(--retro-off);
+	text-shadow: var(--retro-off-shine);
+}
+
+/* A project: each part a list with its head on top, as the list of chats has
+   one; the head has the buttons for its list. */
+:root[data-look="retro"] [data-part~="projects-home-cols"] {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(max(min(13.5rem, 100%), 30%), 1fr));
+	gap: 12px;
+	margin-top: 14px;
+}
+
+:root[data-look="retro"] [data-part~="projects-home-cols"] > :is([data-part~="charter-column"], [data-part~="projects-column"]) {
+	grid-column: 1 / -1;
+}
+
+:root[data-look="retro"] :is([data-part~="instructions-column"], [data-part~="memory-column"], [data-part~="project-context-column"], [data-part~="projects-home-cols"] > [data-part~="projects-column"]) {
+	padding: 0 0 6px;
+	background: var(--color-ground);
+	border: var(--retro-frame-line);
+	border-image: var(--retro-frame);
+}
+
+:root[data-look="retro"] :is([data-part~="instructions-column"], [data-part~="memory-column"], [data-part~="project-context-column"], [data-part~="projects-home-cols"] > [data-part~="projects-column"]) :is([data-part~="list"], [data-part~="empty"]) {
+	margin: 0;
+	border: 0;
+}
+
+:root[data-look="retro"] :is([data-part~="instructions-head"], [data-part~="project-context-head"], [data-part~="projects-recents-head"], [data-part~="memory-column"] > [data-part~="memory-section"]) {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 4px;
+	height: 24px;
+	margin: 0;
+	padding: 0 3px 0 8px;
+	color: var(--color-ink);
+	background: var(--color-lifted);
+	box-shadow: var(--retro-raised-thin);
+}
+
+:root[data-look="retro"] :is([data-part~="instructions-section"], [data-part~="project-context-section"], [data-part~="memory-section"], [data-part~="projects-recents-head"] > [data-part~="projects-section"]) {
+	font: 400 var(--text-sm)/16px var(--font-sans);
+	color: var(--color-ink);
+}
+
+:root[data-look="retro"] [data-part~="project-context-plus"] {
+	display: flex;
+	align-items: center;
+	gap: 3px;
+}
+
+:root[data-look="retro"] :is([data-part~="projects-recents-head"], [data-part~="project-context-head"], [data-part~="instructions-head"]) :is([data-part~="link-button"], [data-part~="icon-button"]) {
+	min-width: 20px;
+	min-height: 18px;
+	height: 18px;
+	padding: 0 6px;
+	line-height: 16px;
+}
+
+:root[data-look="retro"] :is([data-part~="project-context-head"], [data-part~="instructions-head"]) [data-part~="icon-button"] {
+	width: 20px;
+	padding: 0;
+}
+
+:root[data-look="retro"] :is([data-part~="memory-lede"], [data-part~="project-context-meter"], [data-part~="project-context-error"], [data-part~="instructions-error"]) {
+	margin: 0;
+	padding: 6px 8px 2px;
+	font-size: var(--text-xs);
+}
+
+:root[data-look="retro"] [data-part~="project-context-search"] {
+	width: calc(100% - 12px);
+	min-height: 24px;
+	margin: 6px 6px 4px;
+	padding: 2px 6px;
+	font-size: var(--text-sm);
+}
+
+:root[data-look="retro"] [data-part~="project-context-card"] {
+	padding: 4px 6px 5px 8px;
+	background: none;
+	border: 0;
+}
+
+:root[data-look="retro"] [data-part~="instructions-plus-wrap"] {
+	display: flex;
+}
+
+:root[data-look="retro"] [data-part~="instructions-name-row"] {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin: 0;
+	padding: 6px 6px 4px;
+}
+
+:root[data-look="retro"] [data-part~="instructions-name-row"] > [data-part~="field"] {
+	flex: 1 0 100%;
+	min-width: 0;
+	min-height: 24px;
+	padding: 2px 6px;
+}
+
+:root[data-look="retro"] [data-part~="memory-preview"] {
+	margin: 0;
+	padding: 6px 8px;
+	border: 0;
+	border-top: 1px solid var(--retro-rule);
+	background: none;
+}
+
+/* The charter: a form, so a frame with its name in the line. */
+:root[data-look="retro"] [data-part~="charter-column"] {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 8px;
+	margin: 9px 1px 1px 0;
+	padding: 12px var(--retro-sheet-pad);
+	border: 1px solid var(--retro-edge);
+	box-shadow: var(--retro-group);
+}
+
+:root[data-look="retro"] [data-part~="charter-section"] {
+	justify-self: start;
+	margin: -21px 0 -5px -4px;
+	padding: 0 5px;
+	font: 400 var(--text-sm)/16px var(--font-sans);
+	color: var(--retro-legend);
+	background: var(--color-lifted);
+}
+
+:root[data-look="retro"] [data-part~="charter-column"] > :where(:not([data-part~="charter-section"])) {
+	margin-block: 0;
+}
+
+:root[data-look="retro"] [data-part~="charter-column"] > [data-part~="empty"] {
+	padding: 0;
+	background: none;
+	border: 0;
+}
+
+:root[data-look="retro"] [data-part~="charter-column"] > [data-part~="button"] {
+	justify-self: start;
+}
+
+:root[data-look="retro"] :is([data-part~="charter-lede"], [data-part~="alert-note"]) {
+	font-size: var(--text-sm);
+	line-height: 1.45;
+	color: var(--color-ink-secondary);
+}
+
+:root[data-look="retro"] [data-part~="charter-form"] {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 8px;
+	margin: 0;
+}
+
+:root[data-look="retro"] [data-part~="charter-field"] {
+	display: grid;
+	grid-template-columns: 9.5rem minmax(0, 1fr);
+	gap: 4px 8px;
+	align-items: start;
+	min-width: 0;
+}
+
+:root[data-look="retro"] [data-part~="charter-field"] > * {
+	grid-column: 2;
+}
+
+/* The name of a group of fields stands beside them too: a legend does that
+   only when it floats. */
+:root[data-look="retro"] [data-part~="charter-field"] > [data-part~="charter-label"] {
+	float: left;
+	grid-area: 1 / 1;
+	padding: 3px 0;
+	font-size: var(--text-sm);
+	font-weight: 400;
+	line-height: 18px;
+	color: var(--color-ink);
+}
+
+:root[data-look="retro"] [data-part~="charter-field"] > [data-part~="charter-label"]::after {
+	content: ':' / '';
+}
+
+:root[data-look="retro"] [data-part~="charter-form"] [data-part~="field"] {
+	min-height: 24px;
+	padding: 2px 6px;
+}
+
+:root[data-look="retro"] [data-part~="charter-form"] textarea[data-part~="field"] {
+	min-height: calc(3lh + 6px);
+}
+
+:root[data-look="retro"] [data-part~="charter-row"] {
+	gap: 6px;
+	min-height: 24px;
+}
+
+:root[data-look="retro"] [data-part~="charter-row"]:has([data-part~="radio"]) {
+	gap: 16px;
+}
+
+:root[data-look="retro"] [data-part~="charter-choice"] {
+	gap: 7px;
+}
+
+:root[data-look="retro"] [data-part~="radio"] {
+	appearance: none;
+	flex: none;
+	width: 12px;
+	height: 12px;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background: var(--retro-radio);
+}
+
+:root[data-look="retro"] [data-part~="radio"]:checked {
+	background: radial-gradient(circle, var(--color-ink) var(--retro-radio-dot), transparent 0), var(--retro-radio);
+}
+
+:root[data-look="retro"] [data-part~="charter-cap"] {
+	display: grid;
+	grid-template-columns: minmax(0, 9rem) minmax(0, 7rem);
+	gap: 8px;
+	align-items: center;
+}
+
+:root[data-look="retro"] [data-part~="charter-cap"] > [data-part~="charter-label"] {
+	font-size: var(--text-sm);
+	font-weight: 400;
+	color: var(--color-ink);
+}
+
+:root[data-look="retro"] [data-part~="charter-preview"] pre {
+	padding: 6px 8px;
+	font-size: var(--text-xs);
+	background: var(--color-ground);
+	border: var(--retro-frame-line);
+	border-image: var(--retro-frame);
+}
+
+:root[data-look="retro"] [data-part~="charter-actions"] {
+	justify-content: flex-end;
+	gap: 6px;
+}
+
+:root[data-look="retro"] [data-part~="charter-actions"] > [data-part~="button"] {
+	min-width: 5.25rem;
+	color: var(--color-ink);
+	background: var(--color-lifted);
+}
+
+:root[data-look="retro"] [data-part~="charter-form"] > [data-part~="charter-actions"] > [data-part~="charter-start"]:not(:focus-visible) {
+	font-weight: 400;
+	outline: none;
+}
+
+/* Sign and start: a message box in the sheet. */
+:root[data-look="retro"] [data-part~="charter-confirm"] {
+	gap: 8px;
+	padding: 8px 12px 10px;
+	font-size: var(--text-sm);
+	background: var(--retro-note);
+	border: 1px solid var(--retro-edge);
+}
+
+:root[data-look="retro"] [data-part~="charter-wall"] {
+	grid-template-columns: 8.5rem minmax(0, 1fr);
+	gap: 2px 8px;
+	font-size: var(--text-sm);
+}
+
+/* In a narrow window the names stand over what they name. */
+@media (max-width: 859px) {
+	:root[data-look="retro"] [data-part~="charter-field"] {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	:root[data-look="retro"] [data-part~="charter-field"] > *,
+	:root[data-look="retro"] [data-part~="charter-field"] > [data-part~="charter-label"] {
+		grid-area: auto;
+	}
+}
+
+/* ---- Artifacts: the list, and what is picked on a sheet ---- */
+
+:root[data-look="retro"] [data-part~="artifacts-list-col"] {
+	display: flex;
+	flex-direction: column;
+	flex-basis: 17rem;
+	padding-right: 0;
+	border: 0;
+	overflow: hidden;
+}
+
+:root[data-look="retro"] [data-part~="artifacts-list-col"] > :is([data-part~="artifacts-list"], [data-part~="empty"]) {
+	flex: 1;
+	justify-content: flex-start;
+	min-height: 0;
+	margin-top: 12px;
+	overflow: auto;
+}
+
+:root[data-look="retro"] [data-part~="artifacts-preview-col"] {
+	gap: 8px;
+	padding-left: 10px;
+	overflow: hidden;
+}
+
+:root[data-look="retro"] [data-part~="artifacts-preview-head"] {
+	align-items: center;
+}
+
+:root[data-look="retro"] [data-part~="artifacts-preview-title"] {
+	min-width: 0;
+	font: 700 16px/24px var(--font-display);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+:root[data-look="retro"] [data-part~="artifacts-actions"] {
+	gap: 6px;
+}
+
+:root[data-look="retro"] :is([data-part~="artifacts-md"], [data-part~="artifacts-html-frame"], [data-part~="artifacts-preview-col"] > [data-part~="empty"]) {
+	flex: 1;
+	min-height: 0;
+	margin: 0;
+	background: var(--color-ground);
+	border: var(--retro-frame-line);
+	border-image: var(--retro-frame);
+}
+
+:root[data-look="retro"] [data-part~="artifacts-md"] {
+	padding: 10px 16px 16px;
+	overflow: auto;
+}
+
+:root[data-look="retro"] :is([data-part~="artifacts-caption"], [data-part~="artifacts-static-note"], [data-part~="artifacts-error"]) {
+	margin: 0;
+	padding: 0;
+	font-size: var(--text-sm);
+}
+
+/* ---- Scheduled: the jobs, and the form for one ---- */
+
+:root[data-look="retro"] [data-part~="scheduled-list-col"] {
+	border: 0;
+}
+
+:root[data-look="retro"] [data-part~="scheduled-list-col"] > :is([data-part~="scheduled-list"], [data-part~="empty"]) {
+	margin-top: 12px;
+}
+
+:root[data-look="retro"] [data-part~="scheduled-card"] {
+	gap: 0;
+	padding: 7px 10px 9px 28px;
+	background: none;
+	border: 0;
+}
+
+:root[data-look="retro"] [data-part~="scheduled-card-name"] {
+	position: relative;
+	font-weight: var(--weight-semibold);
+}
+
+/* What went wrong or waits has a lamp before its name; the others a dot, as in
+   the list of chats. */
+:root[data-look="retro"] [data-part~="scheduled-card-name"]::before {
+	content: '';
+	position: absolute;
+	left: -15px;
+	top: calc(.5lh - 2px);
+	width: 4px;
+	height: 4px;
+	background: var(--color-ink-muted);
+}
+
+:root[data-look="retro"] [data-part~="scheduled-card"]:is([data-state~="failed"], [data-state~="missed"], [data-state~="needs-you"], [data-state~="waiting"]) > [data-part~="scheduled-card-name"]::before {
+	left: -17px;
+	top: calc(.5lh - 4px);
+	width: 8px;
+	height: 8px;
+	background: var(--color-warn);
+	box-shadow: 0 0 0 1px var(--retro-lamp-edge);
+}
+
+:root[data-look="retro"] [data-part~="scheduled-card"][data-state~="failed"] > [data-part~="scheduled-card-name"]::before {
+	background: var(--color-err);
+}
+
+:root[data-look="retro"] :is([data-part~="scheduled-card-run"], [data-part~="scheduled-card-summary"]) {
+	margin-top: 3px;
+}
+
+:root[data-look="retro"] [data-part~="scheduled-card-summary"] {
+	font-size: var(--text-sm);
+	color: var(--color-ink);
+}
+
+:root[data-look="retro"] [data-part~="scheduled-actions"] {
+	gap: 6px;
+	margin-top: 7px;
+}
+
+:root[data-look="retro"] [data-part~="scheduled-card"] > [data-part~="scheduled-action"] {
+	align-self: flex-start;
+	margin-top: 6px;
+}
+
+/* Its runs: a branch of the tree. */
+:root[data-look="retro"] [data-part~="scheduled-history"] {
+	align-items: stretch;
+	gap: 4px;
+	margin-top: 4px;
+}
+
+:root[data-look="retro"] [data-part~="scheduled-history-disclosure"] {
+	align-self: flex-start;
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	min-height: 20px;
+	padding: 0 4px 0 1px;
+	font-size: var(--text-sm);
+	color: var(--color-ink);
+	background: none;
+	border: 0;
+}
+
+:root[data-look="retro"] [data-part~="scheduled-history-disclosure"]::before,
+:root[data-look="retro"] :is([data-part~="scheduled-pane"], [data-part~="charter-column"]) [data-part~="fold-summary"]::before {
+	content: '';
+	flex: none;
+	width: 9px;
+	height: 9px;
+	border: 1px solid var(--retro-edge);
+	background:
+		linear-gradient(var(--color-ink), var(--color-ink)) center / 5px 1px no-repeat,
+		linear-gradient(var(--color-ink), var(--color-ink)) center / 1px 5px no-repeat,
+		var(--color-ground);
+}
+
+:root[data-look="retro"] [data-part~="scheduled-history-disclosure"][aria-expanded="true"]::before,
+:root[data-look="retro"] :is([data-part~="scheduled-pane"], [data-part~="charter-column"]) [open] > [data-part~="fold-summary"]::before {
+	background:
+		linear-gradient(var(--color-ink), var(--color-ink)) center / 5px 1px no-repeat,
+		var(--color-ground);
+}
+
+:root[data-look="retro"] :is([data-part~="scheduled-pane"], [data-part~="charter-column"]) [data-part~="fold-summary"] {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	width: fit-content;
+	min-height: 20px;
+	padding: 0 4px 0 1px;
+	font-size: var(--text-sm);
+	font-weight: 400;
+	color: var(--color-ink);
+	list-style: none;
+}
+
+:root[data-look="retro"] [data-part~="scheduled-history-runs"] {
+	width: auto;
+	margin-left: 5px;
+	background: none;
+	border: 0;
+	border-left: 1px dotted var(--retro-edge);
+}
+
+:root[data-look="retro"] [data-part~="scheduled-history-run"] {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	gap: 1px 8px;
+	padding: 4px 0 5px 14px;
+}
+
+:root[data-look="retro"] [data-part~="scheduled-history-run"] > :is([data-part~="scheduled-history-action"], [data-part~="scheduled-history-gone"]) {
+	grid-area: 1 / 2 / 3 / 3;
+	align-self: center;
+}
+
+:root[data-look="retro"] [data-part~="scheduled-history-hint"] {
+	margin: 0 0 0 20px;
+	font-family: var(--font-sans);
+}
+
+:root[data-look="retro"] [data-part~="scheduled-finished"] {
+	margin-top: 12px;
+}
+
+:root[data-look="retro"] [data-part~="scheduled-finished"] > [data-part~="scheduled-list"] {
+	margin-top: 6px;
+}
+
+:root[data-look="retro"] :is([data-part~="scheduled-unreadable"], [data-part~="scheduled-undo-line"], [data-part~="code-page-notice"]) {
+	margin: 10px 0 0;
+	padding: 4px 8px;
+	font-size: var(--text-sm);
+	color: var(--color-ink);
+	background: var(--retro-note);
+	border: 1px solid var(--retro-edge);
+}
+
+:root[data-look="retro"] [data-part~="scheduled-undo"] {
+	top: -14px;
+	background: none;
+}
+
+/* The form: a line cut into the plate, then two groups of a sheet. */
+:root[data-look="retro"] [data-part~="scheduled-form-col"] {
+	flex-basis: 27rem;
+	gap: 8px;
+	border-left: 1px solid var(--retro-edge);
+	box-shadow: inset 1px 0 0 var(--retro-etch);
+}
+
+:root[data-look="retro"] [data-part~="scheduled-form-title"] {
+	font: 700 16px/24px var(--font-display);
+}
+
+:root[data-look="retro"] [data-part~="scheduled-form-title"] + [data-part~="scheduled-lede"] {
+	margin: -4px 0 0;
+}
+
+:root[data-look="retro"] [data-part~="scheduled-field"] {
+	display: grid;
+	grid-template-columns: var(--retro-names) minmax(0, 1fr);
+	gap: 3px 8px;
+	align-items: baseline;
+	color: var(--color-ink);
+}
+
+:root[data-look="retro"] [data-part~="scheduled-field"] > [data-part~="field-label"]::after {
+	content: ':' / '';
+}
+
+:root[data-look="retro"] [data-part~="scheduled-field"] :is(input, select, textarea) {
+	min-width: 0;
+	min-height: 24px;
+	padding: 2px 6px;
+}
+
+:root[data-look="retro"] [data-part~="scheduled-field"] textarea {
+	min-height: calc(3lh + 6px);
+}
+
+:root[data-look="retro"] [data-part~="scheduled-field"] [data-part~="scheduled-row"] {
+	gap: 4px;
+}
+
+:root[data-look="retro"] [data-part~="scheduled-field"] > [data-part~="hint"] {
+	grid-column: 2;
+	font-size: var(--text-xs);
+	color: var(--color-ink-secondary);
+}
+
+:root[data-look="retro"] :is([data-part~="scheduled-form-col"], [data-part~="scheduled-advanced-body"], [data-part~="scheduled-calendar"], [data-part~="scheduled-form-col"] [data-part~="group-frame"]) > [data-part~="field-error"],
+:root[data-look="retro"] :is([data-part~="scheduled-form-col"], [data-part~="scheduled-advanced-body"], [data-part~="scheduled-calendar"], [data-part~="scheduled-form-col"] [data-part~="group-frame"]) > [data-part~="scheduled-action"]:not([data-part~="page-back"]) {
+	justify-self: start;
+	align-self: flex-start;
+	margin: 0 0 0 calc(var(--retro-names) + 8px);
+}
+
+:root[data-look="retro"] [data-part~="scheduled-form-col"] [data-part~="field-error"] {
+	margin-top: -4px;
+}
+
+:root[data-look="retro"] [data-part~="scheduled-advanced-fold"] {
+	padding: 0;
+	border: 0;
+}
+
+:root[data-look="retro"] :is([data-part~="scheduled-advanced-body"], [data-part~="scheduled-calendar"]) {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	margin-top: 0;
+}
+
+:root[data-look="retro"] [data-part~="scheduled-advanced-body"] {
+	margin-top: 8px;
+}
+
+:root[data-look="retro"] [data-part~="scheduled-form-col"] > [data-part~="scheduled-row"] {
+	justify-content: flex-end;
+	gap: 6px;
+}
+
+:root[data-look="retro"] [data-part~="scheduled-form-col"] > [data-part~="scheduled-row"] > [data-part~="button"] {
+	min-width: 5.25rem;
+}
+
+/* Where the form is narrow the names stand over what they name. */
+@container columns (max-width: 799px) {
+	:root[data-look="retro"] [data-part~="scheduled-form-col"] {
+		flex-basis: 19rem;
+	}
+
+	:root[data-look="retro"] [data-part~="scheduled-field"] {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	:root[data-look="retro"] [data-part~="scheduled-field"] > [data-part~="hint"] {
+		grid-column: 1;
+	}
+
+	:root[data-look="retro"] :is([data-part~="scheduled-form-col"], [data-part~="scheduled-advanced-body"], [data-part~="scheduled-calendar"], [data-part~="scheduled-form-col"] [data-part~="group-frame"]) > [data-part~="field-error"],
+	:root[data-look="retro"] :is([data-part~="scheduled-form-col"], [data-part~="scheduled-advanced-body"], [data-part~="scheduled-calendar"], [data-part~="scheduled-form-col"] [data-part~="group-frame"]) > [data-part~="scheduled-action"]:not([data-part~="page-back"]) {
+		margin-left: 0;
+	}
+
+	/* The name of what is open has a line of its own. */
+	:root[data-look="retro"] [data-part~="artifacts-preview-head"] {
+		flex-wrap: wrap;
+	}
+
+	:root[data-look="retro"] [data-part~="artifacts-preview-title"] {
+		flex: 1 0 100%;
+		white-space: normal;
+	}
+}
+
+/* One column: the button to the form has a line of its own. */
+@container columns (max-width: 559px) {
+	:root[data-look="retro"] [data-part~="page-turn"] {
+		align-self: flex-start;
+		margin: 10px 0 0;
+	}
+
+	:root[data-look="retro"] [data-part~="page-back"] {
+		margin: 0 0 6px;
+		padding-left: 6px;
+	}
+}
+
+/* ---- Code: a group for each project, its log in a box ---- */
+
+:root[data-look="retro"] [data-part~="code-page-group"] {
+	margin-top: 12px;
+}
+
+:root[data-look="retro"] [data-part~="code-page-group-name"] {
+	margin-bottom: 6px;
+	font-size: var(--text-sm);
+	font-weight: 400;
+	color: var(--color-ink);
+}
+
+:root[data-look="retro"] [data-part~="code-page-problems"] {
+	margin-top: 10px;
+	padding: 5px 8px 6px;
+	font-size: var(--text-sm);
+	color: var(--color-ink);
+	background: var(--retro-note);
+	border: 1px solid var(--retro-edge);
+}
+
+:root[data-look="retro"] [data-part~="code-page-cards"] {
+	gap: 8px;
+}
+
+:root[data-look="retro"] [data-part~="code-page-card"] {
+	margin: 9px 1px 1px 0;
+	padding: 12px var(--retro-sheet-pad);
+	background: none;
+	border: 1px solid var(--retro-edge);
+	box-shadow: var(--retro-group);
+}
+
+:root[data-look="retro"] [data-part~="code-page-card-head"] {
+	width: fit-content;
+	max-width: 100%;
+	margin: -21px 0 0 -4px;
+	padding: 0 5px;
+	background: var(--color-lifted);
+}
+
+:root[data-look="retro"] [data-part~="code-page-card-title"] {
+	font: 700 16px/18px var(--font-display);
+	color: var(--retro-legend);
+}
+
+:root[data-look="retro"] [data-part~="code-page-card"] > [data-part~="code-page-card-title"] {
+	width: fit-content;
+	margin: -21px 0 0 -4px;
+	padding: 0 5px;
+	background: var(--color-lifted);
+}
+
+/* How it stands: a lamp and a word. */
+:root[data-look="retro"] [data-part~="code-page-chip"] {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	padding: 0;
+	font-size: var(--text-sm);
+	line-height: 18px;
+	color: var(--color-ink);
+	background: none;
+	border: 0;
+}
+
+:root[data-look="retro"] [data-part~="code-page-card-head"] > [data-part~="code-page-chip"]::before {
+	content: '';
+	width: 8px;
+	height: 8px;
+	background: var(--retro-off);
+	box-shadow: 0 0 0 1px var(--retro-lamp-edge);
+}
+
+:root[data-look="retro"] [data-part~="code-page-chip"][data-state~="ok"]::before {
+	background: var(--color-ok);
+}
+
+:root[data-look="retro"] [data-part~="code-page-chip"][data-state~="warn"]::before {
+	background: var(--color-warn);
+}
+
+:root[data-look="retro"] [data-part~="code-page-chip"][data-state~="err"]::before {
+	background: var(--color-err);
+}
+
+:root[data-look="retro"] [data-part~="code-page-chip"][data-state~="info"]::before {
+	background: var(--color-live);
+}
+
+:root[data-look="retro"] [data-part~="code-page-meta"] {
+	margin: 2px 0 0;
+	color: var(--color-ink-secondary);
+}
+
+:root[data-look="retro"] [data-part~="code-page-needs"] {
+	margin-top: 8px;
+	padding: 5px 8px 6px;
+	background: var(--retro-note);
+	border: 1px solid var(--retro-edge);
+}
+
+:root[data-look="retro"] [data-part~="code-page-value"] {
+	margin: 0;
+}
+
+:root[data-look="retro"] [data-part~="code-page-fields"] {
+	grid-template-columns: 8.5rem minmax(0, 1fr);
+	gap: 3px 8px;
+	margin-top: 8px;
+}
+
+:root[data-look="retro"] [data-part~="code-page-fields"] > dt {
+	color: var(--color-ink-secondary);
+}
+
+:root[data-look="retro"] [data-part~="code-page-fields"] > dt::after {
+	content: ':' / '';
+}
+
+:root[data-look="retro"] [data-part~="code-page-events"] {
+	margin-top: 10px;
+}
+
+:root[data-look="retro"] [data-part~="code-page-event"] {
+	grid-template-columns: 7.5rem 5rem minmax(0, 1fr);
+	gap: 0;
+	padding: 3px 8px;
+}
+
+:root[data-look="retro"] :is([data-part~="code-page-event-time"], [data-part~="code-page-event"] > [data-part~="code-page-chip"]) {
+	font-size: var(--text-xs);
+	color: var(--color-ink-secondary);
+}
+
+:root[data-look="retro"] [data-part~="code-page-event"] > [data-part~="code-page-chip"][data-kind="needs_you"] {
+	color: var(--color-warn);
+}
+
 /* ==== On a phone ========================================================= */
 
 @media (max-width: 639px), (pointer: coarse) and (max-device-height: 499px) {
-	/* The page picker is the dialog's title here. */
+	/* ---- What a finger presses: 36 pixels high, and 44 to hit ---- */
+
+	:root[data-look="retro"] :is([data-part~="settings-content"], [data-part~="wizard"], [data-part~="pair"], [data-part~="connect"], [data-part~="phone-permissions"], [data-part~="screen-permissions"], [data-part~="doctor-actions"], [data-part~="projects-pane"], [data-part~="artifacts-pane"], [data-part~="scheduled-pane"], [data-part~="code-page"]) [data-part][data-part~="button"],
+	:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-button"], [data-part~="confirm-button"])[data-part~="link-button"],
+	:root[data-look="retro"] :is([data-part~="instructions-link"], [data-part~="memory-link"], [data-part~="charter-link"], [data-part~="code-page-more"], [data-part~="projects-pin"], [data-part~="project-context-link"], [data-part~="projects-back"]) {
+		position: relative;
+		height: auto;
+		min-height: 36px;
+		padding: 5px 14px;
+	}
+
+	:root[data-look="retro"] :is([data-part~="settings-content"], [data-part~="wizard"], [data-part~="pair"], [data-part~="connect"], [data-part~="phone-permissions"], [data-part~="screen-permissions"], [data-part~="doctor-actions"], [data-part~="projects-pane"], [data-part~="artifacts-pane"], [data-part~="scheduled-pane"], [data-part~="code-page"]) [data-part][data-part~="button"]::after,
+	:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-button"], [data-part~="confirm-button"])[data-part~="link-button"]::after,
+	:root[data-look="retro"] :is([data-part~="instructions-link"], [data-part~="memory-link"], [data-part~="charter-link"], [data-part~="code-page-more"], [data-part~="projects-pin"], [data-part~="project-context-link"], [data-part~="projects-back"])::after {
+		content: '';
+		position: absolute;
+		inset: -4px 0;
+	}
+
+	/* A path that opens is read as text, over as many lines as it needs. */
+	:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-exports"] > [data-part~="settings-export-result"][data-part~="button"] {
+		padding: 6px 0;
+	}
+
+	:root[data-look="retro"] [data-part~="scheduled-pane"] [data-part~="scheduled-undo-close"] {
+		position: relative;
+		width: 36px;
+		height: 36px;
+	}
+
+	:root[data-look="retro"] [data-part~="scheduled-pane"] [data-part~="scheduled-undo-close"]::after {
+		content: '';
+		position: absolute;
+		inset: -4px;
+	}
+
+	:root[data-look="retro"] :is([data-part~="settings-content"] [data-part~="actions"], [data-part~="wizard-actions"], [data-part~="pair-actions"], [data-part~="phone-permissions"] [data-part~="actions"], [data-part~="screen-permissions"] [data-part~="actions"], [data-part~="scheduled-actions"], [data-part~="charter-actions"], [data-part~="artifacts-actions"], [data-part~="scheduled-form-col"] > [data-part~="scheduled-row"]) {
+		gap: 8px;
+	}
+
+	:root[data-look="retro"] :is([data-part~="settings-content"] [data-part~="settings-input"], [data-part~="settings-filters"] [data-part~="field"], [data-part~="wizard-field-input"], [data-part~="config-input"], [data-part~="config-search"], [data-part~="project-context-search"], [data-part~="instructions-name-row"] > [data-part~="field"], [data-part~="charter-form"] [data-part~="field"], [data-part~="scheduled-field"] [data-part~="field"]) {
+		min-height: 40px;
+		padding: 5px 9px;
+	}
+
+	:root[data-look="retro"] :is([data-part~="charter-form"], [data-part~="scheduled-field"]) textarea[data-part~="field"] {
+		min-height: calc(3lh + 12px);
+	}
+
+	:root[data-look="retro"] :is([data-part~="settings"], [data-part~="connect"]) [data-part~="fold-summary"],
+	:root[data-look="retro"] :is([data-part~="settings-disclosure"], [data-part~="connect-disclosure"], [data-part~="scheduled-history-disclosure"]),
+	:root[data-look="retro"] :is([data-part~="scheduled-pane"], [data-part~="charter-column"]) [data-part~="fold-summary"] {
+		width: 100%;
+		min-height: 40px;
+	}
+
+	:root[data-look="retro"] :is([data-part~="group-frame"], [data-part~="charter-column"], [data-part~="code-page-card"]) {
+		--retro-sheet-pad: 11px;
+	}
+
+	/* ---- Settings: the page picker is the title ---- */
+
 	:root[data-look="retro"] [data-part~="settings"] {
 		grid-template-columns: minmax(0, 1fr);
+		width: 100%;
+		height: auto;
 	}
 
 	:root[data-look="retro"] [data-part~="settings-main"] > [data-part~="settings-head"] {
@@ -121,10 +2400,376 @@
 	:root[data-look="retro"] [data-part~="settings-content"] {
 		grid-area: 2 / 1;
 		margin: 0;
-		padding: 8px 12px 12px;
+		padding: 8px 8px calc(16px + var(--kb-inset, 0px));
+	}
+
+	:root[data-look="retro"] [data-part~="settings-content"][data-page="appearance"]::before {
+		margin-right: 0;
 	}
 
 	:root[data-look="retro"] [data-part~="tile"] {
 		padding-block: 4px;
+	}
+
+	/* A box to tick: the whole line is it. */
+	:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-row"], [data-part~="settings-block"]):has(> [data-part~="switch"]) {
+		flex-wrap: nowrap;
+		min-height: 40px;
+	}
+
+	:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-row"], [data-part~="settings-block"]) > [data-part~="switch"] {
+		flex: none;
+		width: 24px;
+		height: 40px;
+		margin-right: 0;
+	}
+
+	:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-row"], [data-part~="settings-block"]) > [data-part~="switch"]::before {
+		top: 12px;
+	}
+
+	:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-row"], [data-part~="settings-block"]):has(> [data-part~="switch"]) > :not([data-part~="switch"]) {
+		flex: 1 1 0;
+		min-width: 0;
+	}
+
+	:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-row"], [data-part~="settings-block"]):has(> [data-part~="switch"]) [data-part~="title"] {
+		padding: 8px 0;
+	}
+
+	:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-row"], [data-part~="settings-block"]):has(> [data-part~="switch"]) [data-part~="hint"] {
+		margin-top: -8px;
+	}
+
+	:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-row"], [data-part~="settings-block"]):has(> [data-part~="switch"]) + [data-part~="hint"] {
+		margin-top: -14px;
+	}
+
+	:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-row"], [data-part~="settings-block"]):has(> [data-part~="switch"]):has([data-part~="hint"]) + [data-part~="hint"] {
+		margin-top: -4px;
+	}
+
+	:root[data-look="retro"] [data-part~="settings-content"] [data-part~="actions"] > [data-part~="switch"] {
+		height: 40px;
+	}
+
+	:root[data-look="retro"] [data-part~="settings-content"] [data-part~="actions"] > [data-part~="switch"]::before {
+		top: 12px;
+	}
+
+	:root[data-look="retro"] [data-part~="settings-content"] [data-part~="actions"] > [data-part~="switch"]::after {
+		line-height: 40px;
+	}
+
+	:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-choice"]:has(> [data-part~="settings-choice-blurb"])::before {
+		top: 11px;
+	}
+
+	:root[data-look="retro"] [data-part~="settings-content"] li:has(> [data-part~="settings-text"] + [data-part~="actions"]):not(:has([data-part~="settings-ask"])) {
+		flex-wrap: wrap;
+	}
+
+	/* The name stands over what it names, and the field has the whole width. */
+	:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-field"]:not(:has(> [data-part~="checkbox"])) > :is([data-part~="settings-field-name"], [data-part~="settings-label"]),
+	:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-row"]:not(:has(> [data-part~="switch"])) > [data-part~="title"]:not([data-part~="group-title"]) {
+		flex: 1 0 100%;
+	}
+
+	:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-field"] ~ :is([data-part~="hint"], [data-part~="error"], [data-part~="success"], [data-part~="actions"], [data-part~="settings-managed-note"], [data-part~="settings-status"], [data-part~="settings-uses"]),
+	:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-field"]:has(> [data-part~="checkbox"]) {
+		margin-left: 0;
+	}
+
+	:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-field"]:has(> [data-part~="checkbox"]) {
+		min-height: 40px;
+	}
+
+	:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-field"] > [data-part~="settings-note"] {
+		padding-left: 0;
+	}
+
+	:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-row"]:not(:has(> [data-part~="switch"])):has(> :is([data-part~="settings-input"], [data-part~="settings-seg"]):not(:first-child)):has(> :first-child > [data-part~="title"]) {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	:root[data-look="retro"] [data-part~="settings-content"] [data-part~="list"] > li {
+		padding-block: 8px;
+	}
+
+	:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-rows"] > li {
+		padding-block: 0;
+	}
+
+	:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-choice"] {
+		min-height: 40px;
+	}
+
+	:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-link"] {
+		min-height: 40px;
+	}
+
+	/* The log: when and what kind, then what, then who said yes. */
+	:root[data-look="retro"] [data-part~="settings-rows-head"] {
+		display: none;
+	}
+
+	:root[data-look="retro"] [data-part~="audit-entry-line"] {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 1px 10px;
+		padding: 8px;
+	}
+
+	:root[data-look="retro"] [data-part~="audit-entry-line"] > [data-part~="audit-entry-time"] {
+		white-space: nowrap;
+	}
+
+	:root[data-look="retro"] [data-part~="audit-entry-line"] > span {
+		padding: 0;
+		color: var(--color-ink-secondary);
+	}
+
+	:root[data-look="retro"] [data-part~="audit-entry-line"] > [data-part~="audit-entry-summary"] {
+		flex: 1 0 100%;
+		order: 1;
+		font-size: var(--text-sm);
+		color: var(--color-ink);
+	}
+
+	:root[data-look="retro"] [data-part~="audit-entry-line"] > [data-part~="audit-entry-approval"] {
+		order: 2;
+	}
+
+	:root[data-look="retro"] [data-part~="settings-filters"] {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+
+	:root[data-look="retro"] :is([data-part~="config-section-head"], [data-part~="config-group-head"], [data-part~="config-entry-head"]) {
+		min-height: 40px;
+	}
+
+	:root[data-look="retro"] [data-part~="config-searchbar"] {
+		top: -8px;
+		margin-top: -4px;
+		padding: 8px 0 4px;
+		background: var(--color-lifted);
+	}
+
+	:root[data-look="retro"] [data-part~="config-restore"] {
+		min-height: 36px;
+	}
+
+	/* ---- First run: the steps are a band on top, with where you are ---- */
+
+	:root[data-look="retro"] [data-part~="wizard"] {
+		--retro-wizard-left: 15px;
+
+		width: calc(100vw - 16px);
+		min-height: min(30rem, calc(100dvh - 32px));
+		padding-right: 15px;
+	}
+
+	:root[data-look="retro"] [data-part~="wizard"]::before {
+		height: 32px;
+		margin-right: -12px;
+		line-height: 32px;
+	}
+
+	:root[data-look="retro"] [data-part~="wizard-side"] {
+		position: static;
+		flex: none;
+		flex-direction: row;
+		align-items: center;
+		gap: 14px;
+		width: auto;
+		margin: 7px -5px 0;
+		padding: 8px 12px;
+	}
+
+	:root[data-look="retro"] [data-part~="wizard-lock"] {
+		width: auto;
+		height: 40px;
+	}
+
+	:root[data-look="retro"] [data-part~="wizard-steps"] {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0 10px;
+	}
+
+	:root[data-look="retro"] [data-part~="wizard-step"] {
+		display: none;
+		padding: 0;
+		font-size: var(--text-base);
+		line-height: 20px;
+	}
+
+	:root[data-look="retro"] [data-part~="wizard-step"][data-state~="active"] {
+		display: block;
+		color: inherit;
+		background: none;
+	}
+
+	:root[data-look="retro"] [data-part~="wizard-substep"][data-state~="active"]::before {
+		content: '\203A';
+		margin-right: 10px;
+	}
+
+	/* How far it has come: the blocks of a progress bar. */
+	:root[data-look="retro"] [data-part~="wizard-dots"] {
+		order: 0;
+		display: flex;
+		gap: 2px;
+		margin: 6px -5px 0;
+		padding: 2px;
+		box-shadow: var(--retro-pressed-thin);
+	}
+
+	:root[data-look="retro"] [data-part~="wizard-dot"] {
+		flex: 1;
+		width: auto;
+		height: 8px;
+		border-radius: 0;
+		background: none;
+	}
+
+	:root[data-look="retro"] [data-part~="wizard-dot"][data-state~="done"] {
+		background: var(--retro-title);
+	}
+
+	:root[data-look="retro"] [data-part~="wizard"] [data-part~="wizard-step-title"] {
+		margin-top: 16px;
+	}
+
+	:root[data-look="retro"] :is([data-part~="wizard-preset"], [data-part~="server-scan-preset"]) {
+		min-height: 44px;
+	}
+
+	:root[data-look="retro"] [data-part~="wizard-actions"]:not([data-part~="wizard-inline"]) {
+		margin-inline: -5px;
+	}
+
+	:root[data-look="retro"] [data-part~="wizard"] [data-part][data-part~="wizard-button"] {
+		min-width: 4.25rem;
+		padding-inline: 10px;
+	}
+
+	:root[data-look="retro"] [data-part~="wizard-actions"] > [data-part~="wizard-field-input"] {
+		flex: 1 1 100%;
+		order: -1;
+	}
+
+	/* ---- Its dialogs ---- */
+
+	:root[data-look="retro"] :is([data-part~="pair-title"], [data-part~="connect-title"], [data-part~="phone-permissions-title"]) {
+		min-height: 32px;
+		line-height: 32px;
+	}
+
+	:root[data-look="retro"] [data-part~="doctor-actions"] [data-part~="button"] {
+		min-height: 36px;
+	}
+
+	:root[data-look="retro"] [data-part~="decisions-chip"] {
+		min-width: 36px;
+		height: 32px;
+	}
+
+	:root[data-look="retro"] :is([data-part~="doctor-head"], [data-part~="decisions-head"]) {
+		height: 40px;
+	}
+
+	:root[data-look="retro"] [data-part~="dialog-head"] > :is([data-part~="doctor-close"], [data-part~="decisions-close"]) {
+		position: relative;
+		width: 40px;
+		height: 32px;
+	}
+
+	:root[data-look="retro"] [data-part~="dialog-head"] > :is([data-part~="doctor-close"], [data-part~="decisions-close"])::after {
+		content: '';
+		position: absolute;
+		inset: -6px 0;
+	}
+
+	:root[data-look="retro"] [data-part~="decisions-row-line"] {
+		min-height: 40px;
+	}
+
+	:root[data-look="retro"] [data-part~="decisions-link"] {
+		min-height: 40px;
+	}
+
+	/* ---- Projects, Artifacts, Scheduled, Code ---- */
+
+	:root[data-look="retro"] :is([data-part~="projects-pane"] > [data-part~="projects-column"], [data-part~="artifacts-list-col"], [data-part~="artifacts-preview-col"], [data-part~="scheduled-list-col"], [data-part~="scheduled-form-col"], [data-part~="code-page-column"]) {
+		padding: 14px 12px 20px;
+	}
+
+	:root[data-look="retro"] :is([data-part~="projects-card"], [data-part~="artifacts-card"], [data-part~="instructions-file"], [data-part~="memory-file"], [data-part~="project-context-card"]) {
+		align-items: center;
+		min-height: 44px;
+		padding-block: 7px;
+	}
+
+	:root[data-look="retro"] :is([data-part~="instructions-head"], [data-part~="project-context-head"], [data-part~="projects-recents-head"], [data-part~="memory-column"] > [data-part~="memory-section"]) {
+		height: 40px;
+	}
+
+	:root[data-look="retro"] :is([data-part~="projects-recents-head"], [data-part~="project-context-head"], [data-part~="instructions-head"]) :is([data-part~="link-button"], [data-part~="icon-button"]) {
+		position: relative;
+		min-width: 40px;
+		min-height: 32px;
+		height: 32px;
+		padding: 0 12px;
+	}
+
+	:root[data-look="retro"] :is([data-part~="project-context-head"], [data-part~="instructions-head"]) [data-part~="icon-button"] {
+		width: 40px;
+		padding: 0;
+	}
+
+	:root[data-look="retro"] :is([data-part~="projects-recents-head"], [data-part~="project-context-head"], [data-part~="instructions-head"]) :is([data-part~="link-button"], [data-part~="icon-button"])::after {
+		content: '';
+		position: absolute;
+		inset: -4px 0;
+	}
+
+	:root[data-look="retro"] [data-part~="code-page-event-text"][data-part~="row-button"] {
+		min-height: 40px;
+	}
+
+	:root[data-look="retro"] [data-part~="charter-field"] {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	:root[data-look="retro"] [data-part~="charter-field"] > *,
+	:root[data-look="retro"] [data-part~="charter-field"] > [data-part~="charter-label"] {
+		grid-area: auto;
+	}
+
+	:root[data-look="retro"] [data-part~="charter-row"] {
+		min-height: 40px;
+		gap: 8px;
+	}
+
+	:root[data-look="retro"] [data-part~="charter-choice"] {
+		min-height: 40px;
+	}
+
+	:root[data-look="retro"] [data-part~="charter-cap"] {
+		grid-template-columns: minmax(0, 1fr) 8rem;
+	}
+
+	:root[data-look="retro"] [data-part~="scheduled-card"] {
+		padding-block: 10px 12px;
+	}
+
+	:root[data-look="retro"] [data-part~="scheduled-card-tick"] {
+		min-height: 40px;
+	}
+
+	:root[data-look="retro"] [data-part~="code-page-event"] {
+		grid-template-columns: 7.5rem minmax(0, 1fr);
+		padding-block: 5px;
 	}
 }

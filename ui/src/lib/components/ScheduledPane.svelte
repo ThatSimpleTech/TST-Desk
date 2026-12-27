@@ -40,7 +40,7 @@
 		sessionMissingCopy,
 		workspaceSuggestions,
 	} from '../scheduled';
-	import { tick, untrack } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import type { JobEntry } from '../protocol';
 	import { showHome } from '../projects.svelte.js';
 	import { findOrFetchSession, selectRow } from '../sessions.svelte.js';
@@ -53,12 +53,14 @@
 	import ScheduledFieldError from './ScheduledFieldError.svelte';
 	import ScheduledGraceField from './ScheduledGraceField.svelte';
 	import ScheduledMaxRunField from './ScheduledMaxRunField.svelte';
+	import SheetGroup from './SheetGroup.svelte';
 	import ScheduledHistory from './ScheduledHistory.svelte';
 	import ScheduledRetriesField from './ScheduledRetriesField.svelte';
 	import ScheduledThenField from './ScheduledThenField.svelte';
 	import ScheduledPinFields from './ScheduledPinFields.svelte';
 	import ScheduledTemplateFields from './ScheduledTemplateFields.svelte';
 	import { states } from '../looks/parts';
+	import { look } from '../looks/store.svelte.js';
 
 	let empty = $derived(jobsEmptyCopy());
 	let editing = $derived(scheduled.editingId !== null);
@@ -130,6 +132,26 @@
 		showHome();
 	}
 	let formCopy = $derived(jobFormCopy(editing));
+
+	// The jobs and the form need room to stand beside each other. Where there is
+	// none, every look but Classic shows one of them at a time (TD-5567): the jobs
+	// first, the form with a way back. The size decides, in the styles below.
+	let paged = $derived(look.current !== 'classic');
+	let pane = $state<HTMLElement | null>(null);
+	let turned = false;
+	$effect(() => {
+		const page = scheduled.page;
+		if (!turned) {
+			turned = true;
+			return;
+		}
+		void tick().then(() => {
+			const turn = pane?.querySelector<HTMLElement>(`[data-page-turn="${page}"]`);
+			if (turn != null && turn.getClientRects().length > 0) turn.focus();
+		});
+	});
+	onDestroy(() => (scheduled.page = 'list'));
+
 	let known = $derived(
 		workspaceSuggestions(
 			workspaces.pinned,
@@ -237,10 +259,15 @@
 	</div>
 {/snippet}
 
-<div class="pane" data-part="scheduled-pane">
+<div class="pane" data-part="scheduled-pane" data-page={paged ? scheduled.page : undefined} bind:this={pane}>
 	<section class="list-col" data-part="scheduled-list-col" aria-label="Scheduled">
 		<h1 class="title" data-part="scheduled-title title">Scheduled</h1>
 		<p class="lede" data-part="scheduled-lede hint">Jobs run on a schedule.</p>
+		{#if paged}
+			<button class="action turn" data-part="scheduled-action page-turn button button-primary" data-page-turn="list" type="button" onclick={() => (scheduled.page = 'form')}>
+				{formCopy.title}
+			</button>
+		{/if}
 		{#if scheduled.unreadable > 0}
 			<p class="unreadable" data-part="scheduled-unreadable notice" role="status">
 				{scheduled.unreadable === 1 ? '1 scheduled job' : `${scheduled.unreadable} scheduled jobs`}
@@ -288,117 +315,127 @@
 		{/if}
 	</section>
 	<section class="form-col" data-part="scheduled-form-col" bind:this={form} aria-label={editing ? 'Edit scheduled job' : 'New scheduled job'}>
+		{#if paged}
+			<button class="action turn" data-part="scheduled-action page-back button" data-page-turn="form" type="button" onclick={() => (scheduled.page = 'list')}>
+				<Icon name="chevron-left" size={14} />
+				All jobs
+			</button>
+		{/if}
 		<h2 class="form-title" data-part="scheduled-form-title">{formCopy.title}</h2>
 		<p class="lede" data-part="scheduled-lede hint">{formCopy.lede}</p>
-		<label class="field" data-part="scheduled-field form-field">
-			<span data-part="field-label">Describe the job</span>
-			<textarea
-				data-part="field"
-				rows="2"
-				value={scheduled.parseText}
-				oninput={(e) => setParseText(e.currentTarget.value)}
-				placeholder="every 2 hours in /home/me/proj summarize the inbox deliver to slack"
-			></textarea>
-		</label>
-		<button class="action" data-part="scheduled-action button" type="button" onclick={() => parseJobRequest()}>Parse</button>
-		<label class="field" data-part="scheduled-field form-field">
-			<span data-part="field-label">Workspace</span>
-			<span class="row" data-part="scheduled-row">
-				<input
-					data-part="field"
-					{...refusedJobField('workspace')}
-					type="text"
-					list="scheduled-workspaces"
-					value={scheduled.draft.workspace}
-					oninput={(e) => setDraftField('workspace', e.currentTarget.value)}
-					placeholder="~/Documents/project"
-				/>
-				<button class="action" data-part="scheduled-action button" type="button" onclick={browse}>Browse…</button>
-			</span>
-			<datalist id="scheduled-workspaces">
-				{#each known as path (path)}
-					<option value={path} label={workspaceName(path)}></option>
-				{/each}
-			</datalist>
-		</label>
-		<ScheduledFieldError name="workspace" />
-		<label class="field" data-part="scheduled-field form-field">
-			<span data-part="field-label">Instruction</span>
-			<textarea
-				data-part="field"
-				{...refusedJobField('instruction')}
-				rows="3"
-				value={scheduled.draft.instruction}
-				oninput={(e) => setDraftField('instruction', e.currentTarget.value)}
-			></textarea>
-		</label>
-		<ScheduledFieldError name="instruction" />
-		<label class="field" data-part="scheduled-field form-field">
-			<span data-part="field-label">Cadence</span>
-			<input
-				data-part="field"
-				{...refusedJobField('cadence')}
-				type="text"
-				value={scheduled.draft.cadence}
-				oninput={(e) => setDraftField('cadence', e.currentTarget.value)}
-				placeholder="weekdays at 7:45"
-			/>
-			<span class="hint" data-part="scheduled-hint hint">e.g. weekdays at 7:45 · every 2 hours · 45 7 * * 1-5</span>
-		</label>
-		<ScheduledFieldError name="cadence" />
-		<label class="field" data-part="scheduled-field form-field">
-			<span data-part="field-label">Deliver to</span>
-			<select
-				data-part="field"
-				{...refusedJobField('deliver_to')}
-				value={scheduled.draft.deliver_to}
-				onchange={(e) =>
-					setDraftField('deliver_to', e.currentTarget.value as typeof scheduled.draft.deliver_to)}
-			>
-				<option value="window">window</option>
-				<option value="slack">slack</option>
-				<option value="ntfy">ntfy</option>
-				<option value="email">email</option>
-			</select>
-		</label>
-		<ScheduledFieldError name="deliver_to" />
-		{#if scheduled.draft.deliver_to === 'email'}
+		<SheetGroup>
 			<label class="field" data-part="scheduled-field form-field">
-				<span data-part="field-label">Email address</span>
-				<input
+				<span data-part="field-label">Describe the job</span>
+				<textarea
 					data-part="field"
-					{...refusedJobField('email_to')}
-					type="email"
-					value={scheduled.draft.email_to}
-					oninput={(e) => setDraftField('email_to', e.currentTarget.value)}
-					placeholder="owner@example.com"
-				/>
+					rows="2"
+					value={scheduled.parseText}
+					oninput={(e) => setParseText(e.currentTarget.value)}
+					placeholder="every 2 hours in /home/me/proj summarize the inbox deliver to slack"
+				></textarea>
 			</label>
-			<ScheduledFieldError name="email_to" />
-		{/if}
-		<details class="advanced-fold" data-part="scheduled-advanced-fold fold" bind:open={advancedOpen}>
-			<summary data-part="fold-summary">Advanced options</summary>
-			<div class="advanced-body" data-part="scheduled-advanced-body">
-				<ScheduledTemplateFields />
-				<label class="field" data-part="scheduled-field form-field">
-					<span data-part="field-label">Next run</span>
+			<button class="action" data-part="scheduled-action button" type="button" onclick={() => parseJobRequest()}>Parse</button>
+		</SheetGroup>
+		<SheetGroup>
+			<label class="field" data-part="scheduled-field form-field">
+				<span data-part="field-label">Workspace</span>
+				<span class="row" data-part="scheduled-row">
 					<input
 						data-part="field"
-						{...refusedJobField('next_run')}
+						{...refusedJobField('workspace')}
 						type="text"
-						value={scheduled.draft.next_run}
-						oninput={(e) => setDraftField('next_run', e.currentTarget.value)}
+						list="scheduled-workspaces"
+						value={scheduled.draft.workspace}
+						oninput={(e) => setDraftField('workspace', e.currentTarget.value)}
+						placeholder="~/Documents/project"
+					/>
+					<button class="action" data-part="scheduled-action button" type="button" onclick={browse}>Browse…</button>
+				</span>
+				<datalist id="scheduled-workspaces">
+					{#each known as path (path)}
+						<option value={path} label={workspaceName(path)}></option>
+					{/each}
+				</datalist>
+			</label>
+			<ScheduledFieldError name="workspace" />
+			<label class="field" data-part="scheduled-field form-field">
+				<span data-part="field-label">Instruction</span>
+				<textarea
+					data-part="field"
+					{...refusedJobField('instruction')}
+					rows="3"
+					value={scheduled.draft.instruction}
+					oninput={(e) => setDraftField('instruction', e.currentTarget.value)}
+				></textarea>
+			</label>
+			<ScheduledFieldError name="instruction" />
+			<label class="field" data-part="scheduled-field form-field">
+				<span data-part="field-label">Cadence</span>
+				<input
+					data-part="field"
+					{...refusedJobField('cadence')}
+					type="text"
+					value={scheduled.draft.cadence}
+					oninput={(e) => setDraftField('cadence', e.currentTarget.value)}
+					placeholder="weekdays at 7:45"
+				/>
+				<span class="hint" data-part="scheduled-hint hint">e.g. weekdays at 7:45 · every 2 hours · 45 7 * * 1-5</span>
+			</label>
+			<ScheduledFieldError name="cadence" />
+			<label class="field" data-part="scheduled-field form-field">
+				<span data-part="field-label">Deliver to</span>
+				<select
+					data-part="field"
+					{...refusedJobField('deliver_to')}
+					value={scheduled.draft.deliver_to}
+					onchange={(e) =>
+						setDraftField('deliver_to', e.currentTarget.value as typeof scheduled.draft.deliver_to)}
+				>
+					<option value="window">window</option>
+					<option value="slack">slack</option>
+					<option value="ntfy">ntfy</option>
+					<option value="email">email</option>
+				</select>
+			</label>
+			<ScheduledFieldError name="deliver_to" />
+			{#if scheduled.draft.deliver_to === 'email'}
+				<label class="field" data-part="scheduled-field form-field">
+					<span data-part="field-label">Email address</span>
+					<input
+						data-part="field"
+						{...refusedJobField('email_to')}
+						type="email"
+						value={scheduled.draft.email_to}
+						oninput={(e) => setDraftField('email_to', e.currentTarget.value)}
+						placeholder="owner@example.com"
 					/>
 				</label>
-				<ScheduledFieldError name="next_run" />
-				<ScheduledGraceField />
-				<ScheduledRetriesField />
-				<ScheduledMaxRunField />
-				<ScheduledThenField />
-				<ScheduledCalendarField />
-				<ScheduledPinFields />
-			</div>
-		</details>
+				<ScheduledFieldError name="email_to" />
+			{/if}
+			<details class="advanced-fold" data-part="scheduled-advanced-fold fold" bind:open={advancedOpen}>
+				<summary data-part="fold-summary">Advanced options</summary>
+				<div class="advanced-body" data-part="scheduled-advanced-body">
+					<ScheduledTemplateFields />
+					<label class="field" data-part="scheduled-field form-field">
+						<span data-part="field-label">Next run</span>
+						<input
+							data-part="field"
+							{...refusedJobField('next_run')}
+							type="text"
+							value={scheduled.draft.next_run}
+							oninput={(e) => setDraftField('next_run', e.currentTarget.value)}
+						/>
+					</label>
+					<ScheduledFieldError name="next_run" />
+					<ScheduledGraceField />
+					<ScheduledRetriesField />
+					<ScheduledMaxRunField />
+					<ScheduledThenField />
+					<ScheduledCalendarField />
+					<ScheduledPinFields />
+				</div>
+			</details>
+		</SheetGroup>
 		{#if scheduled.error !== null}
 			<p class="error" data-part="scheduled-error error" role="alert">{scheduled.error}</p>
 		{/if}
@@ -443,6 +480,35 @@
 		min-width: 0;
 		min-height: 0;
 		overflow: auto;
+	}
+
+	.turn {
+		display: none;
+	}
+
+	/* One column at a time where two do not fit. Only a pane with pages turns. */
+	.pane[data-page] {
+		container: columns / inline-size;
+	}
+
+	@container columns (max-width: 559px) {
+		.turn {
+			display: inline-flex;
+			align-items: center;
+			align-self: flex-start;
+			gap: var(--space-1);
+		}
+
+		[data-page='list'] > .form-col,
+		[data-page='form'] > .list-col {
+			display: none;
+		}
+
+		[data-page] > .list-col,
+		[data-page] > .form-col {
+			flex: 1 1 auto;
+			border: 0;
+		}
 	}
 
 	.list-col {

@@ -26,6 +26,7 @@
 	import { isManaged, managedNote } from '../managed';
 	import FieldError from './FieldError.svelte';
 	import ManagedNote from './ManagedNote.svelte';
+	import SheetGroup from './SheetGroup.svelte';
 	// Each switch is named by its title, not its On/Off text (TD-5412, A11Y-06).
 	const uid = $props.id();
 
@@ -150,8 +151,9 @@
 	>
 </div>
 
-<div class="keep" data-part="settings-block">
-	<p class="keep-title" data-part="settings-title title">Method</p>
+<SheetGroup>
+<div class="keep" data-part="settings-block group-rows">
+	<p class="keep-title" data-part="settings-title title group-title">Method</p>
 	<div class="choices" data-part="settings-choices choices">
 		<button
 			class="choice"
@@ -317,7 +319,9 @@
 <div class="actions" data-part="settings-actions actions">
 	<button class="btn" data-part="settings-button button button-primary" type="button" disabled={managed} onclick={save}>Save</button>
 </div>
+</SheetGroup>
 
+<SheetGroup title="Test message">
 <label class="field" data-part="settings-field form-field">
 	<span class="field-name" data-part="settings-field-name field-label">Test to</span>
 	<input class="input" data-part="settings-input field" type="email" bind:value={testTo} placeholder="owner@example.com" />
@@ -330,6 +334,7 @@
 {:else if settings.emailTestOk === false}
 	<p class="error" data-part="settings-error error" role="alert">{settings.emailTestErrorClass}: {settings.emailTestMessage}</p>
 {/if}
+</SheetGroup>
 
 <style>
 	.hint {

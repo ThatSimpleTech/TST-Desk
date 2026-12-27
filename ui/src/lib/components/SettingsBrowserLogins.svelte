@@ -13,6 +13,7 @@
 		loadBrowserLogins,
 		removeBrowserLogin,
 	} from '../browser-logins.svelte.js';
+	import SheetGroup from './SheetGroup.svelte';
 
 	let { canManage }: { canManage: boolean } = $props();
 
@@ -29,7 +30,7 @@
 	}
 </script>
 
-<section class="logins" data-part="settings-logins" aria-label="Browser logins">
+<section class="logins" data-part="settings-logins group-rows" aria-label="Browser logins">
 	{#if !canManage}
 		<p class="hint" data-part="settings-hint hint">Manage browser logins from Settings on the computer.</p>
 	{:else}
@@ -37,8 +38,9 @@
 			The model can sign in with these in TST Desk's browser without ever seeing a password.
 			Each one is kept in the system keychain.
 		</p>
-		<div class="row" data-part="settings-row">
-			<p class="label" data-part="settings-title">Import a password export</p>
+		<SheetGroup>
+		<div class="row" data-part="settings-row group-rows">
+			<p class="label" data-part="settings-title group-title">Import a password export</p>
 			<button class="action" data-part="settings-action button" type="button" disabled={browserLogins.importing} onclick={chooseExportFile}
 				>{browserLogins.importing ? 'Importing…' : 'Import…'}</button
 			>
@@ -75,7 +77,9 @@
 					: `The export file wasn't deleted: ${browserLogins.deleted.error ?? 'no reason given'}.`}
 			</p>
 		{/if}
+		</SheetGroup>
 
+		<SheetGroup title="Saved logins">
 		{#if browserLogins.loaded && browserLogins.logins.length === 0}
 			<p class="empty" data-part="settings-empty">No saved logins yet.</p>
 		{:else if browserLogins.logins.length > 0}
@@ -95,6 +99,7 @@
 				{/each}
 			</ul>
 		{/if}
+		</SheetGroup>
 	{/if}
 </section>
 
