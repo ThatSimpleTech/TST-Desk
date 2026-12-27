@@ -59,6 +59,8 @@ A message sent just before the connection is lost, or to a daemon that has stopp
 
 Back closes what is open in the window first (a menu, a dialog, the side pane, the list of chats) and leaves the app when nothing is, in an APK built with TD-5535. The window is part of the APK, so any computer works.
 
+The phone's own bars follow the look picked in Settings → Appearance (TD-5567): the strip above the page has the colour of the window's header, the one below it that of the window's foot, each with dark or light signs, whichever read on it. They change together with the look or the theme. The app keeps the last colours, so the next start has them from its first frame; the very first start is dark until the page has answered. In Classic the bars are dark as before. The page answers with colours it has drawn (`ui/src/lib/looks/phone-bars.ts`), so a look needs nothing of its own here. The screen Android shows before the app runs is light or dark to match from Android 12 on, and always dark on older ones.
+
 The speaker under a reply (TD-5509) needs an APK built with TD-5509 and a computer from TD-5509 on; with either one older there is no speaker. The computer makes the sound and the phone plays it, so the voice is downloaded once, on the computer, and a tap on the phone can start that download.
 
 Questions the agent asks with `ask_user` (TD-5121) show as a card of buttons to tap, in an APK built from a UI that has it. An older APK drops the question: the session still shows as waiting and a notification channel still says a question is waiting, so answer it on the computer or build a new APK.

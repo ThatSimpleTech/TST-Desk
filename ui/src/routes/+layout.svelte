@@ -7,6 +7,7 @@
 	import { shows } from '#lib/backgrounds/prefs.js';
 	import { background, startBackground } from '#lib/backgrounds/store.svelte.js';
 	import { startLook } from '#lib/looks/store.svelte.js';
+	import { startPhoneBars } from '#lib/looks/phone-bars.js';
 	import { connect, disconnect } from '#lib/connection-status.svelte.js';
 	import { startMachines } from '#lib/machines.svelte.js';
 	import { beginSafeStart } from '#lib/safe-start.svelte.js';
@@ -22,6 +23,8 @@
 		const offMachines = isQuickEntry ? () => {} : startMachines();
 		// A look (TD-5567) picked in another window of the app shows here too.
 		const offLook = startLook();
+		// In the Android app the phone's bars take the look's colours.
+		const offPhoneBars = startPhoneBars();
 		// The picked background (TD-5202) follows the OS reduced-motion
 		// setting and choices made in the app's other windows.
 		const offBackground = startBackground();
@@ -33,6 +36,7 @@
 		return () => {
 			offMachines();
 			offBackground();
+			offPhoneBars();
 			offLook();
 			disconnect();
 		};
