@@ -24184,3 +24184,11 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - The key store and the programs that open a browser are stand-ins on `PATH`, as the engine finds the real ones.
   Other option: a switch in the engine. Then not the shipped way would be tested.
 - A hard stop is a kill of the engine and all it started. The disk's cache stays, so it is not quite a power cut.
+- The container of an unattended run is a stand-in in the job: a script called `podman` that writes down how it was
+  called and runs the command in the project's folder. Other option: the real one. It needs an image from the
+  internet and a service, and the box has neither. What the real one keeps out is therefore not tested here, only
+  that the engine asks for it: no network, no download, nothing but the project.
+- The scheduled job's hour lies in the past. Other option: an hour some seconds ahead. The engine looks every so
+  many seconds, so the clock would decide in which look it is found.
+- The job about a server that goes away waits as long as a person would, some 70 s: the usual tries, then half a
+  minute. Other option: shorter waits by a setting. The job would then not be about the engine as shipped.
