@@ -1258,6 +1258,12 @@
 		bottom: var(--modern-jump-foot, 2px);
 	}
 
+	/* The list of tasks stands close under the chat here, and has its arrow
+	   where the way down would be. */
+	:root[data-look="modern"] [data-part~="chat-column"]:has([data-part~="tasks-now"]) {
+		--modern-jump-foot: 2px;
+	}
+
 	/* A notice above and two lines over the message box still leave the end of
 	   the answer to read, so each of them is as low as its button. */
 	:root[data-look="modern"] [data-part~="banner"] {
@@ -1280,11 +1286,22 @@
 		align-items: baseline;
 	}
 
-	/* The messages that wait scroll by themselves: the message box stays. */
-	:root[data-look="modern"] [data-part~="queue"] {
+	/* The messages that wait scroll by themselves: the chat and the message box
+	   stay. With messages kept through a restart above them, the two share. */
+	:root[data-look="modern"] :is([data-part~="queue"], [data-part~="held"]) {
+		flex: none;
 		max-height: 104px;
 		margin-bottom: var(--space-2);
 		overflow-y: auto;
+	}
+
+	:root[data-look="modern"] [data-part~="held"] + [data-part~="queue"] {
+		max-height: 58px;
+	}
+
+	/* Its name, one message and the edge of the next. */
+	:root[data-look="modern"] [data-part~="held"]:has(+ [data-part~="queue"]) {
+		max-height: 72px;
 	}
 
 	/* The menu of the models is higher than the chat. */
