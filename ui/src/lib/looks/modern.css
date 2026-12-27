@@ -2129,3 +2129,72 @@
 		background-clip: padding-box;
 	}
 }
+
+/* ══ The system paints with its own few colours ═════════════════════════ */
+
+/* A contrast theme takes every ground away, and with it what a switch, a chosen
+   part and a button without a frame are made of. They get lines, and nothing
+   else in the look changes. */
+@media (forced-colors: active) {
+	:root[data-look="modern"] [data-part~="switch"] {
+		border: 1px solid ButtonText;
+		background: ButtonFace;
+		forced-color-adjust: none;
+	}
+
+	:root[data-look="modern"] [data-part~="switch"]::after {
+		top: 50%;
+		left: 1px;
+		translate: 0 -50%;
+		background: ButtonText;
+	}
+
+	:root[data-look="modern"] [data-part~="switch"]:is([aria-checked="true"], [aria-pressed="true"]) {
+		background: Highlight;
+	}
+
+	:root[data-look="modern"] [data-part~="switch"]:is([aria-checked="true"], [aria-pressed="true"])::after {
+		background: HighlightText;
+	}
+
+	/* The chosen one of a few. The ring of the keyboard goes before it. */
+	:root[data-look="modern"] :is([data-part~="choices"], [data-part~="config-segments"]) > :is([data-state~="active"], [aria-checked="true"], [aria-pressed="true"]):not(:only-child, :focus-visible) {
+		outline: 2px solid Highlight;
+	}
+
+	/* The other sheets take the frame of a button away in many places; here it
+	   is back in all of them. The two numbers in the foot line never had one. */
+	:root[data-look="modern"] :is([data-part~="button"]:not([data-part~="context-button"], [data-part~="cost-button"]), [data-part~="trust-button"]) {
+		border: 1px solid ButtonText !important;
+	}
+
+	/* Such a theme paints a clear edge too. These two are room, not a line. */
+	:root[data-look="modern"] [data-part~="queue-text"] {
+		border-color: Canvas !important;
+	}
+
+	:root[data-look="modern"] [data-part~="model-chip"] {
+		border-color: transparent;
+		background: none !important;
+		color: ButtonText;
+		forced-color-adjust: none;
+	}
+
+	:root[data-look="modern"] [data-part~="model-chip"] :is([data-part~="badge"], [data-part~="model-caret"]) {
+		forced-color-adjust: auto;
+	}
+
+	:root[data-look="modern"] [data-part~="model-chip"]:focus-visible {
+		outline-color: Highlight;
+	}
+
+	/* The marks: what waits for the person, and what went wrong. */
+	:root[data-look="modern"] [data-part~="dot"]:is([data-state~="needs_you"], [data-state~="waiting"], [data-state~="paused"], [data-state~="failed"], [data-state~="cut_off"]),
+	:root[data-look="modern"] [data-part~="facts-status"]:is([data-state~="waiting"], [data-state~="failed"], [data-state~="cut_off"]) [data-part~="facts-dot"],
+	:root[data-look="modern"] [data-part~="banner-dot"],
+	:root[data-look="modern"] :is([data-part~="turn-ending"][data-state~="needs_you"], [data-part~="code-page-needs"], [data-part~="charter-confirm"], [data-part~="connect-offer"], [data-part~="scheduled-card-run"][data-state~="needs-you"], [data-part~="scheduled-history-when"][data-state~="needs-you"])::before {
+		background: CanvasText !important;
+		box-shadow: none;
+		forced-color-adjust: none;
+	}
+}
