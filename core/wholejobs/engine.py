@@ -146,6 +146,15 @@ class Engine:
         if code != 0:
             raise EngineError(f"the engine ended with {code}")
 
+    def will_end(self) -> None:
+        """Say this before the job ends it in a way of its own.
+
+        At its end the engine asks the model what to keep of the chats, and hangs up when the
+        answer is not there at once. So the model answers nothing then, as with ``end``: else
+        it would be chance whether that call counts.
+        """
+        self._quits(True)
+
     async def ended(self, seconds: float = END_S) -> int:
         """Until it has ended by itself, or by a signal the job sent it; its exit code."""
         if self._process is None:

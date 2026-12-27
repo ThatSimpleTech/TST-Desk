@@ -140,6 +140,8 @@ tells an error (`wait("error")` for a job that expects one).
   connects the window, which shows no chat yet, but the engine has woken it: a chat is woken by the
   first message that names it, and what is written then comes as the past or as news by chance.
   Two of these messages change places, too, so such a job says `may_swap=WOKEN`.
+- A job that ends the engine in another way, by a signal or a message of the window, says
+  `j.engine.will_end()` before and gets the exit code from `await j.engine.ended()`.
 - `await j.engine.ended()` waits until it has ended by itself and gives its exit code. A job that
   is about that starts it with `await j.engine.start(parent=...)` or with `j.engine.words()`.
 
