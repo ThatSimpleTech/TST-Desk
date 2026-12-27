@@ -35,6 +35,9 @@ class MainActivity : Activity(), PairingHost {
     private val scanning = AtomicBoolean(false)
     private val filesKey = FilesKey()
     private var fileWork: ExecutorService? = null
+    /** The colours of the phone's bars, and the frame that shows them (TD-5567). */
+    private var bars: BarsState? = null
+    private var frame: BarsFrame? = null
     /** The page's file input waiting for a picker result (TD-5026). One at a time. */
     private var pendingChooser: ValueCallback<Array<Uri>>? = null
     /** The getUserMedia request waiting on an OS runtime-permission answer. One at a time. */
@@ -85,6 +88,7 @@ class MainActivity : Activity(), PairingHost {
             FileBridge(filesKey, files, actions) { runOnUiThread { pushFilesKey() } },
             "TstDeskFiles",
         )
+        view.addJavascriptInterface(BarsBridge { runOnUiThread { askForBars() } }, "TstDeskBars")
         val port = started.port
         shellPort = port
         view.webViewClient = object : WebViewClient() {
@@ -147,12 +151,10 @@ class MainActivity : Activity(), PairingHost {
                 requestPermissions(missing.toTypedArray(), WEB_PERMISSION_REQUEST)
             }
         }
-        val ink = getColor(R.color.ink)
-        view.setBackgroundColor(ink)
         // WebView draws through its own padding, so the inset has to be a
         // parent. Target 35 lays the window out under the status bar.
-        val root = FrameLayout(this)
-        root.setBackgroundColor(ink)
+        val root = BarsFrame(this)
+        frame = root
         root.addView(
             view,
             FrameLayout.LayoutParams(
@@ -162,6 +164,10 @@ class MainActivity : Activity(), PairingHost {
         )
         applySystemBarInsets(root)
         setContentView(root)
+        // TD-5567: the last look's colours, until this start's page has answered.
+        val ink = getColor(R.color.ink)
+        bars = BarsState(PrefsBarsMemory(this), BarColors(ink, ink, ink))
+        showBars()
         root.requestApplyInsets()
         // `/` is the app route. `/index.html` is only the file, and the
         // client router turns that pathname into its 404 page.
@@ -261,6 +267,7 @@ class MainActivity : Activity(), PairingHost {
     override fun onDestroy() {
         webView?.destroy()
         webView = null
+        frame = null
         fileWork?.shutdown()
         fileWork = null
         server?.stop()
@@ -341,6 +348,23 @@ class MainActivity : Activity(), PairingHost {
             return
         }
         view.evaluateJavascript(script) { result -> done(result == "true") }
+    }
+
+    /** The page said its look or theme changed (TD-5567). */
+    private fun askForBars() {
+        val view = webView ?: return
+        if (!isShellPage(view.url ?: "", shellPort)) return
+        view.evaluateJavascript(pageBarsScript()) { result ->
+            if (bars?.take(barsAnswer(result)) == true) showBars()
+        }
+    }
+
+    private fun showBars() {
+        val colors = bars?.colors ?: return
+        frame?.paint(colors)
+        webView?.setBackgroundColor(colors.page)
+        colorSystemBars(this, colors)
+        chooseStartScreen(this, colors)
     }
 
     /** Back closes what is open in the page, one layer per press, and leaves the app only from the bare chat (TD-5535). */
