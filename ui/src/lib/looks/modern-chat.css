@@ -1235,6 +1235,28 @@
 		grid-template-columns: 1fr 1fr;
 	}
 
+	/* Its name, the note and the answers stay; what is between them moves. A
+	   note one cannot see is a note one does not know of. */
+	:root[data-look="modern"] main > [data-part~="plan-review-bar"] {
+		display: flex;
+		flex-direction: column;
+	}
+
+	:root[data-look="modern"] [data-part~="plan-review-card"] {
+		flex: 0 1 auto;
+		min-height: 0;
+	}
+
+	:root[data-look="modern"] :is([data-part~="plan-review-plan"], [data-part~="plan-review-editor"]) {
+		flex: 0 1 auto;
+		min-height: 6rem;
+		max-height: none;
+	}
+
+	:root[data-look="modern"] [data-part~="plan-review-editor"] {
+		height: 12rem;
+	}
+
 	:root[data-look="modern"] [data-part~="plan-review-go"] {
 		grid-row: 1;
 		grid-column: 1 / -1;
