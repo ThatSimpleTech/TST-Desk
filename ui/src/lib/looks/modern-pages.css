@@ -1779,13 +1779,12 @@
 
 /* A computer asks to be paired with: the one thing on this sheet that waits. */
 :root[data-look="modern"] [data-part~="connect-offer"] {
+	--modern-mark-top: 23px;
 	gap: 10px;
-	padding: 16px 18px;
+	padding: 16px 18px 16px 34px;
 	border: 0;
 	border-radius: var(--radius-lg);
 	background: var(--modern-field);
-	box-shadow: inset 3px 0 0 var(--modern-signal);
-	overflow: hidden;
 }
 
 /* While a computer is offered, that is the question; the form's own button waits. */
@@ -2382,13 +2381,12 @@
 
 /* What is signed: the one thing here that needs a person's name under it. */
 :root[data-look="modern"] [data-part~="charter-confirm"] {
+	--modern-mark-top: 20px;
 	gap: 12px;
-	padding: 14px 16px;
+	padding: 14px 16px 14px 34px;
 	border: 0;
 	border-radius: 10px;
 	background: var(--modern-field);
-	box-shadow: inset 3px 0 0 var(--modern-signal);
-	overflow: hidden;
 }
 
 :root[data-look="modern"] [data-part~="charter-wall"] {
@@ -2907,12 +2905,29 @@
 
 /* It waits for a person: the same field and yellow as wherever one is asked. */
 :root[data-look="modern"] [data-part~="code-page-needs"] {
+	--modern-mark-top: 15px;
 	margin-top: 12px;
-	padding: 10px 16px 11px;
+	padding: 10px 16px 11px 34px;
 	border-radius: 10px;
 	background: var(--modern-field);
-	box-shadow: inset 3px 0 0 var(--modern-signal);
-	overflow: hidden;
+}
+
+/* Where a field waits for a person, the yellow dot stands before its first
+   words, as at the end of a turn in the chat. */
+:root[data-look="modern"] :is([data-part~="code-page-needs"], [data-part~="charter-confirm"], [data-part~="connect-offer"]) {
+	position: relative;
+}
+
+:root[data-look="modern"] :is([data-part~="code-page-needs"], [data-part~="charter-confirm"], [data-part~="connect-offer"])::before {
+	content: "";
+	position: absolute;
+	top: var(--modern-mark-top);
+	left: 14px;
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--modern-signal);
+	box-shadow: 0 0 0 1px var(--modern-ring);
 }
 
 :root[data-look="modern"] [data-part~="code-page-label"] {
