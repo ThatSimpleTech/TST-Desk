@@ -85,6 +85,8 @@ async def files_can_be_fetched(j: Job) -> None:
     await j.start()
     late = await j.window()
     equal(await _download(late, chat, report), REPORT, "the report after a restart")
+    # The question for the file woke the chat; what it writes in it then comes before the end.
+    await j.saved("")
     (copy,) = [p for p in (j.data / "sessions" / chat).rglob("report.bin") if p.is_file()]
     # Of another length: that is all the engine looks at. The window adds up the hash.
     copy.write_bytes(REPORT + b"?")
