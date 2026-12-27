@@ -1702,6 +1702,12 @@
 		min-width: 0;
 	}
 
+	/* From the second line on the text has the whole width, and the choices
+	   stand under it. */
+	:root[data-look="modern"] [data-part~="composer-entry"][data-state~="tall"] > [data-part~="composer-draft"] {
+		flex: 1 0 100%;
+	}
+
 	:root[data-look="modern"] [data-part~="composer-bar"] {
 		max-width: 100%;
 		margin-left: auto;
