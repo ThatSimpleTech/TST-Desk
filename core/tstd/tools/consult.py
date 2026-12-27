@@ -28,7 +28,7 @@ import base64
 import contextlib
 from collections.abc import Awaitable, Callable, Coroutine
 from pathlib import Path
-from typing import Any, Literal, TypeVar
+from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 from ..attachments import DEFAULT_MAX_FILE_BYTES, detect_image_mime, format_bytes
 from ..config import (
@@ -53,6 +53,9 @@ from ..provider import (
 from .delegate_child import cap_tokens
 from .registry import Tool, ToolRegistry
 from .results import HandlerRefusal
+
+if TYPE_CHECKING:
+    from ..session import Session
 
 log = get_logger("tstd.consult")
 
@@ -195,8 +198,6 @@ async def handle_consult(
     checked against its boundary by dispatch (``path_fields``). They go to
     the adviser as vision parts, only when its tier takes images.
     """
-    from ..local_worker import effective_tier
-    from ..loop import _cap_violation
     from ..session import Session
 
     if not isinstance(session, Session):
@@ -223,21 +224,7 @@ async def handle_consult(
             f"this turn has used its {limit} consult(s). Decide with what you "
             "have, or finish the turn and say what you need.",
         )
-    tracker = session.cost_tracker
-    if tracker is not None:
-        dispatcher = getattr(runtime, "dispatcher", None)
-        skip_fn = getattr(dispatcher, "skip_all_fn", None)
-        skip_all = bool(skip_fn is not None and skip_fn())
-        violation = _cap_violation(
-            session, tracker, runtime.session_start, runtime.iterations, skip_all=skip_all
-        )
-        if violation is not None:
-            raise _refuse("consult_over_cap", f"no consult past a cap ({violation}).")
-    target_cfg = effective_tier(config, target, cu_heavy=False)
-    try:
-        model = target_cfg.require_slug()
-    except ModelDiscoveryError:
-        raise _refuse("consult_unavailable", f"the {target} tier has no model resolved.") from None
+    target_cfg, model = adviser_config(session, target)
     # Checked before the count: a refused image list spends no consult.
     parts = await asyncio.to_thread(_image_parts, images or [])
     if parts and not takes_images(config, apply_credential_host(config, target_cfg)):
@@ -249,11 +236,61 @@ async def handle_consult(
         )
 
     request = _request(model, target_cfg, target, acting, question, context, parts)
-    provider = await _client_for(factory, target_cfg)
+    capped = await ask_adviser(session, target, target_cfg, request, config.tier(acting).slug)
+    # Count only completed consults; transient provider errors do not burn a slot.
+    tally.used += 1
+    if not capped:
+        return f"The {target} model returned no answer. Carry on without it."
+    left = max(0, limit - tally.used)
+    return (
+        f"Answer from the {target} model, which saw only your question and context:\n"
+        f"<consult_answer>\n{capped}\n</consult_answer>\n"
+        f"Consults left this turn: {left}."
+    )
+
+
+def adviser_config(session: Session, target: ConsultTarget) -> tuple[TierConfig, str]:
+    """*target*'s config and model, or a refusal: past a cap, or no model resolved."""
+    from ..local_worker import effective_tier
+    from ..loop import _cap_violation
+
+    runtime = session.delegate_runtime
+    tracker = session.cost_tracker
+    if tracker is not None:
+        dispatcher = getattr(runtime, "dispatcher", None)
+        skip_fn = getattr(dispatcher, "skip_all_fn", None)
+        skip_all = bool(skip_fn is not None and skip_fn())
+        violation = _cap_violation(
+            session, tracker, runtime.session_start, runtime.iterations, skip_all=skip_all
+        )
+        if violation is not None:
+            raise _refuse("consult_over_cap", f"no consult past a cap ({violation}).")
+    cfg = effective_tier(runtime.config, target, cu_heavy=False)
+    try:
+        return cfg, cfg.require_slug()
+    except ModelDiscoveryError:
+        raise _refuse("consult_unavailable", f"the {target} tier has no model resolved.") from None
+
+
+async def ask_adviser(
+    session: Session,
+    target: ConsultTarget,
+    target_cfg: TierConfig,
+    request: ChatCompletionRequest,
+    counted_as: str | None,
+) -> str:
+    """The adviser's answer, metered, redacted and capped; "" when it gave none.
+
+    Stop ends the call. A stopped or failed call is a :class:`HandlerRefusal`.
+    """
+    from ..session import Session as _Session
+
+    runtime = session.delegate_runtime
+    provider = await _client_for(runtime.provider_factory, target_cfg)
     # A delegate child's runtime meters on the parent session. Stop
     # reaches the parent, not the child, so watch both.
     meter = getattr(runtime, "meter", None)
-    watched = [session] if not isinstance(meter, Session) else [session, meter]
+    watched = [session] if not isinstance(meter, _Session) else [session, meter]
     response = await _unless_stopped(complete_streamed(provider, request), watched)
     if response is None:
         raise HandlerRefusal(
@@ -270,8 +307,7 @@ async def handle_consult(
             f"Error: the {target} call failed ({redact_secrets(response.message)}). "
             "Carry on without it.",
         )
-    # Count only completed consults; transient provider errors do not burn a slot.
-    tally.used += 1
+    tracker = session.cost_tracker
     if response.usage is not None and tracker is not None:
         # A worker's consult is its run's spend, not the session's (review round 5).
         tag = getattr(session, "worker_tag", None)
@@ -283,23 +319,14 @@ async def handle_consult(
             worker_id=getattr(tag, "worker_id", None),
             parent_call_id=getattr(tag, "parent_call_id", None),
         )
-        shown = meter if isinstance(meter, Session) else session
+        shown = meter if isinstance(meter, _Session) else session
         await shown.event_log.add(tracker.emit_cost_update(shown.id))
     answer = redact_secrets(content_as_text(response.message.content)).strip()
-    if not answer:
-        return f"The {target} model returned no answer. Carry on without it."
-    acting_cfg = config.tier(acting)
-    capped = cap_tokens(
+    return cap_tokens(
         answer,
         ANSWER_TOKEN_CAP,
         f"\n… [truncated: the {target} answer was capped at {ANSWER_TOKEN_CAP} tokens]",
-        make_token_counter(acting_cfg.slug),
-    )
-    left = max(0, limit - tally.used)
-    return (
-        f"Answer from the {target} model, which saw only your question and context:\n"
-        f"<consult_answer>\n{capped}\n</consult_answer>\n"
-        f"Consults left this turn: {left}."
+        make_token_counter(counted_as),
     )
 
 
@@ -311,6 +338,7 @@ def _request(
     question: str,
     context: str,
     image_parts: list[dict[str, Any]] | None = None,
+    prompt: str = _SYSTEM_PROMPT,
 ) -> ChatCompletionRequest:
     text = f"Question:\n{question.strip()}"
     if context.strip():
@@ -319,7 +347,7 @@ def _request(
     if image_parts:
         text += f"\n\n{len(image_parts)} image(s) follow."
         user = [{"type": "text", "text": text}, *image_parts]
-    system = _SYSTEM_PROMPT.format(target=target, acting=acting, cap=ANSWER_TOKEN_CAP)
+    system = prompt.format(target=target, acting=acting, cap=ANSWER_TOKEN_CAP)
     return ChatCompletionRequest(
         model=model,
         messages=[

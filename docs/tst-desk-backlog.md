@@ -17909,3 +17909,20 @@ again, and the chat never ended.
 - [x] A command that touches thousands of files doesn't hold up the app
 
 **Size:** 5 · **Depends on:** TD-5466, TD-5521 · **Status:** In review
+
+### TD-5562 — A stuck job asks a stronger model once
+
+When the last review round came and a test still failed, the agent tried the same thing once more and the job
+ended as "Needs you", although a stronger model stood in the same setup.
+
+- [x] The app asks the brain once a turn what to do differently, and the agent goes on with the answer
+- [x] It asks before the last review round of a job that is still not right, when the agent gives up earlier
+      while a check fails, and before it pauses a turn that got stuck. A scheduled job asks too
+- [x] The chat shows who was asked and the answer, or that none came. Without one the job ends as before
+- [x] Nobody is asked when the agent runs on that model already, when `consult.tiers` leaves it out, or once a
+      cap is reached
+- [x] What is sent is the request, the goal, the list, the checks that fail, the changes and the last reply: no
+      more than `consult` may send, with keys taken out
+- [x] The call has its own line in the cost meter and doesn't use up `consult.max_per_turn`. Stop ends it
+
+**Size:** 3 · **Depends on:** TD-5119, TD-5482, TD-5521 · **Status:** In review
