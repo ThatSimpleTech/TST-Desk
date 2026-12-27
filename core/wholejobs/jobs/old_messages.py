@@ -1,13 +1,31 @@
 """A chat with a past: what a window gets that opens it late, or in the middle of an answer."""
 
-from wholejobs import WOKEN, Job, Way, Window, equal, holds, job, say, true, wait
+from wholejobs import (
+    WOKEN,
+    Job,
+    Way,
+    Window,
+    call,
+    ending,
+    equal,
+    holds,
+    job,
+    say,
+    todo,
+    true,
+    wait,
+)
 
+#: Shaped like a key, and none; in two parts, so that nobody's search for lost keys finds it.
+KEY = "sk-or-" + "v1-" + "62ad73be84cf95d0" * 4
 #: More than the 10,000 messages a chat keeps as shipped.
 NUMBERS = [f"{number} " for number in range(11_000)]
-#: What has no message any more. The long answer has: it goes on into what is left.
+CHECK = "diff plan.txt beds.txt"
+#: What has no message any more, without the steps of the work. The long answer still has some.
 TOLD = [
-    ("user", "What did I plant?"),
-    ("assistant", "Tulips, near the gate."),
+    ("user", "What did I plant? My key is [REDACTED]."),
+    ("assistant", f"Yes, {CHECK} passed.\n\nTulips, near the gate."),
+    ("assistant", "Goal: met"),
     ("user", "Count very far."),
 ]
 
@@ -17,14 +35,19 @@ TOLD = [
     may_swap=WOKEN,
 )
 async def long_chat_opens(j: Job) -> None:
+    j.put("plan.txt", "tulips\n")
+    j.put("beds.txt", "tulips\n")
     j.model.will(
-        say("Tulips, near the gate."),
+        todo(("Look at the beds", "in_progress"), goal="What grows where"),
+        call("shell", command=CHECK),
+        *ending("Look at the beds", CHECK, "Tulips, near the gate."),
         say(*NUMBERS),
         say("Here.", asked="Are you there?"),
     )
     window = await j.open_chat()
     chat = window.chat
-    await window.say("What did I plant?")
+    await window.write(f"What did I plant? My key is {KEY}.")
+    await window.end(approving=True)
     await window.say("Count very far.")
     equal(window.answer(), "".join(NUMBERS), "the long answer")
     last = window.last_seq()
@@ -39,8 +62,11 @@ async def long_chat_opens(j: Job) -> None:
         equal((cut["requested_from_seq"], cut["earliest_seq"]), (1, first), "what is told")
         true(first > 1_000, "nothing has left the messages: the chat was too short")
         (past,) = late.all("conversation_history")
-        texts = [(message["role"], message["text"]) for message in past["messages"]]
+        texts = [(m["role"], m["text"]) for m in past["messages"] if m["text"]]
         equal(texts, TOLD, "the beginning as plain text")
+        # The list was said so long ago that it is gone; but it still counts, so it is told anew.
+        (row,) = late.all("task_list")[-1]["items"]
+        equal(row["content"], "Look at the beds", "the list beside the chat")
         equal((past["user_turns"], past["truncated"]), (2, False), "the questions before it")
         equal(late.all("replay_done")[0]["seq"], late.last_seq(), "the end of what was")
 

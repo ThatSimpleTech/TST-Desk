@@ -22,6 +22,70 @@ from wholejobs import (
 )
 
 PHONE = "the phone"
+HERE = "127.0.0.1"
+#: Shaped like a key, and none; in two parts, so that nobody's search for lost keys finds it.
+KEY = "sk-or-" + "v1-" + "31ce42df53e064f1" * 4
+
+_CHAT = {"session_id": "a chat"}
+_SECRET = {"server_id": "a", "target": "env", "name": "A"}
+#: What only the computer itself may send: each kind with the least a message of it needs. A phone
+#: that sends it is told so before anything else about it is looked at.
+ONLY_HERE: dict[str, dict[str, Any]] = {
+    # What gives rights, and what lets others in.
+    "set_phone_permission": {"capability": "approval_switches", "enabled": True},
+    "set_device_trust": {"device_id": "a", "full_trust": True},
+    "start_pairing": {},
+    "add_machine": {"host": "100.64.1.2", "port": 1, "code": "ABCD2345"},
+    "remove_machine": {"machine": "mch_a"},
+    "reconnect_machine": {"machine": "mch_a"},
+    # What a project's own files may do here.
+    "trust_workspace_config": {**_CHAT, "sha256": "0" * 64, "trust": True},
+    "decide_folder_trust": {**_CHAT, "trust": True},
+    "revoke_folder_trust": {"folder": "/a"},
+    "steering_accept": {**_CHAT, "proposal_id": "a"},
+    "steering_edit": {**_CHAT, "proposal_id": "a", "content": "a"},
+    # Every setting there is, and what the computer keeps for itself.
+    "get_config_editor": {},
+    "set_config_value": {"path": ["session"], "value": 1},
+    "reset_config_value": {"path": ["session"]},
+    "restore_last_good_config": {},
+    "delete_preset": {"name": "stand-in"},
+    "scan_local_servers": {},
+    "get_audit_rows": {},
+    "export_audit": {},
+    "plan_support_bundle": {},
+    "save_support_bundle": {"plan_id": "a"},
+    "browser_logins_list": {},
+    "browser_logins_import": {"path": "/a"},
+    "browser_login_remove": {"site": "a", "username": "a"},
+    "browser_import_file_delete": {"path": "/a"},
+    "plan_data_backup": {},
+    "continue_with_backup": {},
+    # Nothing on a phone could start the engine again, or see who stands at the computer.
+    "drain": {},
+    "shutdown": {},
+    "set_cu_kill": {"killed": False},
+}
+#: What a phone may send with the person's leave only.
+WITH_LEAVE: dict[str, dict[str, Any]] = {
+    "set_mcp_server": {"id": "a", "transport": "stdio", "command": ["a"]},
+    "delete_mcp_server": {"id": "a"},
+    "set_mcp_secret": {**_SECRET, "value": "a"},
+    "delete_mcp_secret": _SECRET,
+    "preview_mcp_import": {"text": "{}"},
+    "import_mcp_servers": {"text": "{}", "servers": [{"source_name": "a", "id": "a"}]},
+    "set_skip_all_approvals": {"enabled": True},
+    "add_model": {"label": "a", "base_url": "http://127.0.0.1:4141/v1", "slug": "a"},
+    "set_api_key": {"api_key": "a"},
+    "set_credential": {"name": "a", "credential": "a"},
+    "set_tier_credential": {"preset": "stand-in", "tier": "brain"},
+    "set_cu_policy": {"enabled": True, "mode": "background", "unhide_on_finish": True},
+    "set_cu_indicators": {"glow": False, "agent_cursor": True, "show_on_real_display": True},
+    "start_autonomy": {"workspace_path": "/a"},
+    "run_job": {"job_id": "a"},
+    "restore_job": {"job_id": "a"},
+    "save_job": {"instruction": "a"},
+}
 
 
 async def _pair(j: Job, code: Message, **more: str) -> Window:
@@ -100,11 +164,25 @@ async def phone_is_paired_and_removed(j: Job) -> None:
     for path in j.data.rglob("*"):
         true(not path.is_file() or key.encode() not in path.read_bytes(), f"{path} has the key")
 
-    # The computer is started anew: same address, same key. Then the phone is paired once more.
+    # The computer is started anew. Its port is taken by another program, and the list of phones
+    # cannot be read: the phone is told to try again, and not that its key is worth nothing.
     await j.engine.end()
     await phone.closed()
+    devices = j.data / "remote-devices.yaml"
+    devices.chmod(0)
+    async with await asyncio.start_server(lambda _, writer: writer.close(), HERE, code["port"]):
+        await j.start_again(window)
+    phone.way.port = port = j.engine.port
+    true(port != code["port"], "the engine is on a port that was taken")
+    equal(await _refused(phone), "devices_unavailable", "the key while the list cannot be read")
+    devices.chmod(0o600)
+    await phone.come_back()
+    await phone.leave()
+    # And once more: from now on this is the port. Then the phone is paired a second time.
+    await j.engine.end()
+    await window.closed()
     await j.start_again(window)
-    equal(j.engine.port, code["port"], "the port after a restart")
+    equal(j.engine.port, port, "the port after a restart")
     await window.show(window.chat, window.last_seq() + 1)
     await phone.come_back()
     await _shows(window, (PHONE, True))
@@ -132,6 +210,20 @@ async def phone_is_paired_and_removed(j: Job) -> None:
     equal(ends[0], "pair_failed", "the answer to a wrong code")
     equal(ends[-1], "pair_locked", "the answer to the right code after five wrong ones")
 
+    # From the time before each phone had a key: one for all, in a file. It gives no phone's leave,
+    # and a new one can be made for it.
+    shared = j.data / "remote-token"
+    old = await j.line(Way(host=code["host"], port=code["port"], token=shared.read_text().strip()))
+    await old.greet()
+    await old.send("set_skip_all_approvals", enabled=True)
+    equal((await old.wait("error"))["code"], "phone_permission_off", "the leave of a shared key")
+    await window.ask("rotate_remote_token", "setup_state")
+    equal((await old.closed())[0], 1001, "how the line with the shared key ended")
+    equal(await _refused(old), "auth_failed", "the shared key that was replaced")
+    old.way.token = shared.read_text().strip()
+    await old.connect()
+    await old.greet()
+
     # Switched off, the address is closed and the phones' keys stay as they are.
     await window.ask("set_remote_attach", "setup_state", enabled=False)
     try:
@@ -140,11 +232,14 @@ async def phone_is_paired_and_removed(j: Job) -> None:
         pass
     else:
         true(False, "the port is still open on the Tailscale address after it was switched off")
+    equal((await old.closed())[0], 1001, "how the phones' lines ended")
+    true(not shared.exists(), "the shared key is still there after it was switched off")
 
 
 @job("A phone may do what it was allowed to and no more, and the computer is told what it changed.")
 async def phone_may_do_what_it_was_allowed(j: Job) -> None:
     j.put("plan.txt", "a plan\n")
+    j.put("AGENTS.md", f"The door code is {KEY}.\n")
     check = "diff plan.txt copy.txt"
     j.model.will(
         todo(("Copy it", "in_progress"), goal="A copy of the plan"),
@@ -158,8 +253,14 @@ async def phone_may_do_what_it_was_allowed(j: Job) -> None:
     await phone.show(window.chat)
     for each in (window, other):
         await _shows(each, ("Phone", True))
+    # Whether the project's own words may be read to the model is decided here, so the text
+    # stands here as it is. A phone gets it without the key, unless it is as good as the window.
+    (card,) = window.all("folder_trust_local")
+    holds(card["files"][0]["text"], KEY, "the project's own words on the computer")
+    holds(str(phone.messages), "The door code is [REDACTED].", "the project's own words")
+    lacks(str(phone.messages), KEY, "what the phone was sent")
 
-    async def refused(kind: str, code: str, by: Window = phone, **fields: Any) -> None:
+    async def refused(kind: str, code: str, /, by: Window = phone, **fields: Any) -> None:
         await by.send(kind, **fields)
         told = await by.wait("error")
         equal(told["code"], code, f"the answer to {kind} from a phone")
@@ -167,19 +268,15 @@ async def phone_may_do_what_it_was_allowed(j: Job) -> None:
     async def skip_all(on: bool) -> None:
         await phone.ask("set_skip_all_approvals", "setup_state", enabled=on)
 
-    # What gives rights, and what belongs to this computer alone.
-    acts: tuple[tuple[str, dict[str, Any]], ...] = (
-        ("set_phone_permission", {"capability": "approval_switches", "enabled": True}),
-        ("get_config_editor", {}),
-        ("get_audit_rows", {}),
-        ("start_pairing", {}),
-        ("set_cu_kill", {"killed": False}),
-        ("shutdown", {}),
-    )
-    for kind, fields in acts:
+    # What belongs to this computer alone; and what needs leave, but for what makes things stricter.
+    for kind, fields in ONLY_HERE.items():
         await refused(kind, "loopback_only", **fields)
-    # With leave only, but for what makes things stricter.
-    await refused("set_skip_all_approvals", "phone_permission_off", enabled=True)
+    for kind, fields in WITH_LEAVE.items():
+        await refused(kind, "phone_permission_off", **fields)
+    # Nor may it say beforehand what a turn needs no approval for.
+    turn: dict[str, Any] = {"session_id": window.chat, "content": "Copy it"}
+    rules = {"allow": [{"tool": "shell"}]}
+    await refused("user_message", "loopback_only", run_permissions=rules, **turn)
     await skip_all(False)
     grant: dict[str, Any] = {"capability": "approval_switches", "enabled": True}
     state = await window.ask("set_phone_permission", "setup_state", **grant)
@@ -214,6 +311,9 @@ async def phone_may_do_what_it_was_allowed(j: Job) -> None:
         (await phone.ask("get_setup_state", "setup_state"))["this_device_full_trust"],
         "the phone is not told that it has full trust",
     )
+    await phone.show(window.chat)
+    card = await phone.wait("folder_trust_local")
+    holds(card["files"][0]["text"], KEY, "the project's own words on its screen")
     await refused("set_phone_permission", "loopback_only", **grant)
     await window.ask("set_device_trust", "setup_state", device_id=device["id"], full_trust=False)
     await refused("get_config_editor", "loopback_only")
@@ -225,3 +325,25 @@ async def phone_may_do_what_it_was_allowed(j: Job) -> None:
     await phone.ask("remove_remote_device", "setup_state", device_id=device["id"])
     equal(await phone.closed(), (1008, "device removed"), "how its line ended")
     await _shows(window, ("Tablet", True))
+
+    # Another computer sees the chats and may work in them. It gets no settings, asked for or not.
+    far = await _pair(j, await window.ask("start_pairing", "pairing_code"), kind="machine")
+    await far.connect()
+    await far.send("hello", token=far.way.token, version=1, features=["bridge", "replay_done"])
+    await far.wait("hello_ack")
+    (row,) = (await far.ask("list_sessions", "session_list"))["sessions"]
+    equal(row["session_id"], window.chat, "the chats another computer sees")
+    await far.show(window.chat)
+    holds(far.answer(), "It is copy.txt.", "the answer on another computer")
+    await refused("get_setup_state", "not_allowed", by=far)
+    await refused("set_skip_all_approvals", "not_allowed", by=far, enabled=True)
+    await refused("get_config_editor", "loopback_only", by=far)
+    await window.ask("set_skip_all_approvals", "setup_state", enabled=True)
+    await second.wait("setup_state", skip_all_approvals=True)
+    await far.ask("list_sessions", "session_list")
+    equal(far.all("setup_state"), [], "the settings another computer was sent")
+    # Only an address of the person's own networks is taken for the phones.
+    for bind in ("8.8.8.8", "0.0.0.0"):
+        path = {"path": ["remote", "bind"]}
+        told = await window.ask("set_config_value", "config_value_rejected", value=bind, **path)
+        holds(told["message"], bind, "why the address is refused")

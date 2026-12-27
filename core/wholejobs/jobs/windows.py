@@ -124,6 +124,7 @@ async def change_in_the_list_reaches_all_windows(j: Job) -> None:
     first = await j.open_chat()
     await first.say("Hello.")
     second = await j.window()
+    await second.show(first.chat)
     here: dict[str, Any] = {"session_id": first.chat}
     pin: dict[str, Any] = {"path": str(j.work), "pinned": True}
     changes: tuple[tuple[str, str, dict[str, Any], str, Fits], ...] = (
@@ -147,4 +148,9 @@ async def change_in_the_list_reaches_all_windows(j: Job) -> None:
             await second.wait(answer, fits=told, seconds=1)
         except JobFailed:
             missed.append(what)
+    # The one that shows the deleted chat hears that it has ended, and can write nothing in it.
+    await second.wait("session_state", state="cancelled")
+    await second.write("Is anybody here?")
+    refused = await second.wait("error")
+    equal(refused["code"], "session_not_found", "writing in the deleted chat")
     true(not missed, f"the other window is not told of: {', '.join(missed)}")

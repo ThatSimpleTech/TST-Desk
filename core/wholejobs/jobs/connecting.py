@@ -120,11 +120,20 @@ async def odd_messages_are_answered(j: Job) -> None:
     await window.send("make_tea")
     await window.send("search_sessions", query="tea")
     await window.send("get_setup_state")
+    await window.send("get_instruction_stack", session_id=window.chat)
     await window.wait("error", code="unknown_message")
-    await window.wait("setup_state")
+    stack = await window.wait("instruction_stack")
     answers = [m["type"] for m in window.messages[mark:] if m["type"] != "ping"]
-    want = ["session_list", "error", "session_search_results", "setup_state"]
+    want = ["session_list", "error", "session_search_results", "setup_state", "instruction_stack"]
     equal(answers, want, "the answers in their order")
+    equal(stack["seq"], 1, "the number of an answer, which is none of the chat's")
+
+    # Brackets in brackets, too deep to be read. What is said to it is not looked at here: today
+    # its line is cut without a word. The others go on.
+    deep = await j.line()
+    await deep.greet()
+    await deep.send_text("[" * 100_000)
+    await deep.until(lambda: deep.over or deep.all("error") or None, "its end", errors=False)
 
     await window.say("Are you still there?")
     equal(window.answer(), "Still here.", "the answer in the chat")
