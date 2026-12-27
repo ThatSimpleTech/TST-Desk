@@ -33,6 +33,7 @@ from urllib.parse import urlsplit
 import httpx
 from httpx_sse import aconnect_sse
 
+from .credit import QUOTA_EXHAUSTED, names_quota, spent_code, spent_status
 from .keychain import invalid_key_message, unsendable_key_position
 from .logging import get_logger
 from .net import direct_transport
@@ -65,6 +66,8 @@ _STATUS_CODE_MAP: dict[int, str] = {
 # Cloudflare's own pages for an origin that failed, refused, could not be
 # reached or timed out (TD-5476); 408 is a server that gave up waiting.
 _RETRYABLE_STATUS = frozenset({408, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 529})
+# The gateway passed the request on and got no reply in time.
+_TAKEN_STATUS = frozenset({504, 524})
 
 # TD-5476: a provider that answers this 400 now and then, and takes the same
 # request unchanged on the next send. Matched narrowly: any other 400 is the
@@ -84,13 +87,11 @@ def asks_for_reasoning(status_code: int, *texts: str) -> bool:
 # (TD-5507). Not ``auth_failed``: no server has seen it.
 INVALID_API_KEY = "invalid_api_key"
 
-_NOT_RETRIED = frozenset({"template_error", "quota_exhausted"})
+_NOT_RETRIED = frozenset({"template_error", "context_overflow", QUOTA_EXHAUSTED})
 
 # How the message starts when a web page answered instead of the provider
 # (ERR2A-02). The chat keeps that sentence whole (TD-5462).
 PROXY_PAGE_LEAD = "Something between TST Desk and "
-
-_QUOTA_WORDS = ("quota", "billing", "credit balance")
 
 
 def _status_code(status: int) -> str:
@@ -109,10 +110,19 @@ def _looks_like_html(response: httpx.Response, body: str) -> bool:
     return head.startswith(("<!doctype html", "<html"))
 
 
-def _says_quota(code: str, kind: str, message: str) -> bool:
-    """True when a 429 is an exhausted quota or balance, not a rate limit."""
-    text = f"{code} {kind} {message}".lower()
-    return any(word in text for word in _QUOTA_WORDS)
+def _code_and_type(body: Any) -> tuple[str, str]:
+    """The ``code`` and ``type`` of an error body that has no ``error`` object.
+
+    Such a provider writes them at the top level or under ``detail``.
+    """
+    if not isinstance(body, dict):
+        return "", ""
+    detail = body.get("detail")
+    said = [body, detail] if isinstance(detail, dict) else [body]
+    code, kind = (
+        next((str(each[name]) for each in said if each.get(name)), "") for name in ("code", "type")
+    )
+    return code, kind
 
 
 def _coerce_reasoning_details(raw: Any) -> list[dict[str, Any]] | None:
@@ -505,6 +515,10 @@ class ChatCompletionRequest:
     # (TD-5146): an off-turn call that already waited a full read timeout
     # holds the session busy for another one on every retry.
     retry_on_timeout: bool = True
+    # Not sent. True returns the first failure instead of trying again under
+    # ``provider_retry``: a turn that waits for its server spaces its tries
+    # itself (server_wait.py).
+    one_try: bool = False
     # Not sent. Told of each error the provider retries, so a refusal a
     # retry got past can still teach the session (TD-5476).
     on_retry: Callable[[ProviderError], None] | None = field(
@@ -758,6 +772,14 @@ class ProviderError:
     A llama.cpp server that restarts mid-reply lands here. The turn
     withdraws what was shown and asks again (reply_retry.py). An in-band
     4xx is the request's fault and never set."""
+    taken: bool = False
+    """The server took the request and then failed it: a reply that broke
+    off, came back empty or did not come in time. A turn that waits for its
+    server counts such a try as a model call (server_wait.py)."""
+    cause: str = ""
+    """The code an error inside the stream had, on the ``stream_interrupted``
+    it became. An account that ran dry partway is told from it: another
+    model can answer, though the same one cannot (fallback.py)."""
 
 
 # ── Retry configuration ────────────────────────────────────────────────
@@ -904,6 +926,8 @@ def _should_retry(
 
 def _retry_filter(request: ChatCompletionRequest) -> Callable[[ProviderError], bool] | None:
     """The request's narrower retry test, or ``None`` for the full policy."""
+    if request.one_try:
+        return lambda _error: False
     if request.retry_on_timeout:
         return None
     return _not_a_timeout
@@ -1195,10 +1219,10 @@ def auth_failure_message() -> str:
     )
 
 
-# HTTP 400 bodies that mean "the prompt does not fit". Matched
+# HTTP 400 and 500 bodies that mean "the prompt does not fit". Matched
 # case-insensitively. 413 stays context_length_exceeded — that path
-# already has its own copy, and a 5xx that quotes the same phrase is
-# an outage, not a window problem.
+# already has its own copy, and any other 5xx that quotes the same phrase
+# is an outage, not a window problem.
 _OVERFLOW_PHRASES: tuple[str, ...] = (
     "maximum context length",
     "context_length_exceeded",
@@ -1243,15 +1267,16 @@ def _shows_nothing(chunk: StreamChunk) -> bool:
 
 
 def is_context_overflow(status: int, body: str) -> bool:
-    """True when an HTTP 400 body is a context-window refusal.
+    """True when an HTTP 400 or 500 body is a context-window refusal.
 
     OpenAI, vLLM, and LiteLLM do not share a code. They do share one of
     these phrases. Status is part of the match so a 413 keeps its own
-    code and a 500 that echoes the phrase stays a server error.
+    code. Some local servers answer 500 for it; there only the server's own
+    words count, not those of a backup a gateway tried after it.
     """
-    if status != 400 or not body:
+    if status not in (400, 500) or not body:
         return False
-    folded = body.casefold()
+    folded = (body if status == 400 else body.split(_FALLBACK_TAIL, 1)[0]).casefold()
     return any(phrase in folded for phrase in _OVERFLOW_PHRASES)
 
 
@@ -1290,6 +1315,23 @@ def template_error_reason(text: str) -> str | None:
     if match is None:
         return None
     return match.group(1).strip()
+
+
+# What a 500 names when it is about the request, not about the server: the
+# same request fails the same way for as long as it is asked.
+_ABOUT_THE_REQUEST = re.compile(r"grammar|schema|chat[ _-]?template|jinja", re.IGNORECASE)
+
+
+def about_the_request(status: int, message: str) -> bool:
+    """True for a 500 whose *message* names the grammar, a schema or the chat template.
+
+    It keeps its short tries, since a server can also stumble over one, but
+    nobody waits for that server (server_wait.py). A web page in place of the
+    server's answer is not its own words.
+    """
+    if status != 500 or message.startswith(PROXY_PAGE_LEAD):
+        return False
+    return _ABOUT_THE_REQUEST.search(message.split(_FALLBACK_TAIL, 1)[0]) is not None
 
 
 def template_error_message(reason: str) -> str:
@@ -1798,6 +1840,7 @@ class ProviderClient:
                             "completed; the partial tool call was discarded.",
                             retryable=False,
                             resendable=True,
+                            taken=True,
                         )
                     elif not yielded_any:
                         # A 200 event-stream that carries no events at all.
@@ -1813,6 +1856,7 @@ class ProviderClient:
                             "closed the stream without sending anything. Nothing "
                             "was generated. Resend to retry.",
                             retryable=True,
+                            taken=True,
                         )
                     elif not saw_finish and not saw_done:
                         # TD-5152: the body ended with neither a finish
@@ -1825,6 +1869,7 @@ class ProviderClient:
                             "finished; the partial reply was discarded. Resend to retry.",
                             retryable=False,
                             resendable=True,
+                            taken=True,
                         )
 
             except httpx.TimeoutException as e:
@@ -1836,6 +1881,8 @@ class ProviderClient:
                     code="timeout",
                     message=f"Stream timed out: {e}",
                     retryable=True,
+                    # A connection that never opened gave the server nothing.
+                    taken=isinstance(e, httpx.ReadTimeout),
                 )
             except httpx.ConnectError as e:
                 log.warning(
@@ -1856,6 +1903,8 @@ class ProviderClient:
                     code="request_error",
                     message=str(e),
                     retryable=True,
+                    # The server had the request and hung up without a reply.
+                    taken=isinstance(e, httpx.ReadError | httpx.RemoteProtocolError),
                 )
             except RuntimeError as e:
                 if not _client_closed(e):
@@ -1905,6 +1954,7 @@ class ProviderClient:
                 message=f"The connection to {self.base_url} dropped before the reply "
                 f"began: {error}",
                 retryable=True,
+                taken=True,
             )
         word = "tool call" if in_tool_call else "response"
         return ProviderError(
@@ -1913,6 +1963,7 @@ class ProviderClient:
             retryable=False,
             endpoint_failed=True,
             resendable=True,
+            taken=True,
         )
 
     def _stall_error(
@@ -1945,11 +1996,13 @@ class ProviderClient:
                 code=code,
                 message=f"{what} The partial reply was discarded. Resend to retry.",
                 retryable=False,
+                taken=True,
             )
         return ProviderError(
             code=code,
             message=f"{what} Raise it for a slow local model, or resend.",
             retryable=True,
+            taken=True,
         )
 
     @classmethod
@@ -2019,8 +2072,11 @@ class ProviderClient:
         if not yielded_any:
             return error
         # A 4xx partway through is the request's fault, even the one 400 that
-        # is resent before output (TD-5476). A 429 is the endpoint's.
-        endpoint = error.retryable and error.status_code != 400
+        # is resent before output (TD-5476). A 429 is the endpoint's, and so
+        # is a 500 here: the prompt fitted when the reply began.
+        endpoint = (error.retryable and error.status_code != 400) or (
+            error.status_code == 500 and error.code == "context_overflow"
+        )
         reason = error.message.strip()
         # An event with no message of its own leaves the raw JSON here; the
         # chat would then show a generic rejection instead of this sentence.
@@ -2036,6 +2092,8 @@ class ProviderClient:
             detail=error.detail,
             endpoint_failed=endpoint,
             resendable=endpoint,
+            taken=True,
+            cause=error.code,
         )
 
     @contextlib.asynccontextmanager
@@ -2121,8 +2179,9 @@ class ProviderClient:
         named = f"{code if isinstance(code, str) else ''} {err.get('message') or ''}"
         if is_context_overflow(400, named):
             return 400
-        # An error envelope with no usable status is still an error.
-        return 502
+        # An error envelope with no usable status is still an error, and an
+        # empty account is not one to ask again.
+        return spent_status(code, err.get("type"), err.get("message")) or 502
 
     def _parse_error(
         self,
@@ -2148,8 +2207,11 @@ class ProviderClient:
         provider_code = ""
         provider_type = ""
         provider_hint = ""
+        outside: tuple[str, str] = ("", "")
         try:
             data = response.json() if body is None else __import__("json").loads(body)
+            if not (isinstance(data, dict) and isinstance(data.get("error"), dict)):
+                outside = _code_and_type(data)
             if isinstance(data, dict) and "error" in data:
                 err = data["error"]
                 if isinstance(err, dict):
@@ -2187,12 +2249,19 @@ class ProviderClient:
         # word (rate_limit_exceeded, model_not_found, …) is a detail. Taking
         # it as the code sent the most common failures to the unknown-code
         # copy. A 429 that says the account is out of quota is its own code:
-        # waiting does not fix it, so it is not retried.
+        # waiting does not fix it, so it is not retried. A quota by the minute
+        # is a rate limit like any other. A 400 or 403 that says the account
+        # is spent is a 402 by another number (credit.py).
         code = _status_code(status)
-        if status == 429 and _says_quota(provider_code, provider_type, provider_msg):
-            code = "quota_exhausted"
+        said = (provider_code or outside[0], provider_type or outside[1], provider_msg)
+        spent = spent_code(status, *said)
+        if status == 429:
+            if spent or names_quota(*said):
+                code = QUOTA_EXHAUSTED
+        elif spent:
+            code = spent
 
-        # A 400 whose body is a window refusal is its own code, checked
+        # A 400 or 500 whose body is a window refusal is its own code, checked
         # before the 413 override. Gateways label the same refusal
         # context_length_exceeded on HTTP 400; that must not pick up the
         # 413 copy, which appends the raw provider text.
@@ -2240,6 +2309,7 @@ class ProviderClient:
             retry_after=retry_after,
             detail=body_text,
             provider_code=provider_code,
+            taken=status in _TAKEN_STATUS,
         )
 
     @staticmethod

@@ -174,6 +174,8 @@
 						<TodoNoteRow note={part.todo} />
 					{:else if part.kind === "goal"}
 						<TodoNoteRow goal={part.goal} />
+					{:else if part.kind === "moved"}
+						<p class="moved" role="note">{part.line}</p>
 					{:else if part.kind === "text" && part.text !== ""}
 						<Markdown text={part.text} live={!message.complete && i === lastTextIndex} />
 						<!-- The caret marks the answer being written. Over an
@@ -366,11 +368,15 @@
 </div>
 
 <style>
-	.closing-note {
+	.closing-note,
+	.moved {
 		overflow-wrap: anywhere;
 		margin: var(--space-1) 0;
 		font-size: var(--text-sm);
 		color: var(--color-ink-muted);
+	}
+	.moved {
+		color: var(--color-ink);
 	}
 
 	.row {

@@ -17816,3 +17816,30 @@ unsent. `ChatPane.svelte` sets `chat.draft` there instead of going through `setB
 - [ ] The chat before it keeps its unsent words
 
 **Size:** 1 · **Depends on:** TD-5527 · **Status:** Ready
+
+## A job goes on until it is done (2026-12-27)
+
+From long test jobs that stopped before they were finished. Some asked for an approval they already had, some
+ended after an announcement, some at a server that was down for a minute, and a few went on forever.
+
+### TD-5558 — An empty account doesn't stop the work when a backup is there
+
+A turn ended when the account behind its model ran out of credit, although a backup stood in `fallbacks`.
+Many providers don't say so with HTTP 402: the answer is a 400, 403 or 429, and only its text names the
+balance. That read as a bad request, a missing permission or a rate limit.
+
+- [x] A 402, or a 400, 403 or 429 whose code, type or sentence says that this account's balance, credits or
+      quota are spent, moves the turn to the next backup at once, with no second try
+- [x] A quota by the minute is a rate limit and is waited out. A refusal that names credit for another reason,
+      or quotes the chat, keeps its code
+- [x] A reply that was cut off when the account ran dry is withdrawn, and the backup writes it anew
+- [x] A backup whose account is empty too gives way to the next one
+- [x] The chat has a line that names the empty account and the backup that goes on, live and when the chat is
+      opened later. The terminal says the same
+- [x] The turn stays on the backup, with its window and its prices. The next message starts at the chat's own
+      model again
+- [x] With no backup left, the turn ends with the card that says to add credit
+- [x] A larger reply that one account can't pay for goes to the backup. When none can, it is asked for once
+      more at the usual length
+
+**Size:** 3 · **Depends on:** TD-5120 · **Status:** In review

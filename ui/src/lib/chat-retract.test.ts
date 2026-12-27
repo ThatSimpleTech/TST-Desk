@@ -158,6 +158,20 @@ describe("a reply withdrawn after a stall", () => {
     expect(entry?.kind).toBe("retry");
   });
 
+  it.each(["insufficient_credits", "quota_exhausted"])(
+    "names an account that ran out partway, and who is asked (%s)",
+    (reason) => {
+      const { state, apply, reply } = bound();
+      apply(delta("The fix is to dele", "r1"), retract("r1", reason));
+      expect(reply().text).toBe("");
+      expect(state.retryReason).toBe(reason);
+      expect(retryLine(state.retryReason)).toBe("The account is out of credit. Asking the backup");
+      const entry = eventToEntry(retract("r1", reason));
+      expect(entry?.title).toBe("Account ran out of credit");
+      expect(entry?.preview).toBe("The partial reply was withdrawn; asking the backup.");
+    },
+  );
+
   it("is taken off both rows when a Send now split it (TD-5160)", () => {
     // Send now of files with no text, mid-stream, is echoed at once (the
     // `behind` mode), so the stalled response's later deltas open a second

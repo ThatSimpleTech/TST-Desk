@@ -124,7 +124,7 @@ const TURN_ERROR_COPY: Record<string, NoticeSpec> = {
 	insufficient_credits: {
 		severity: "banner",
 		title: "Out of provider credits",
-		body: "The provider refused the request for lack of credit (402). Top up your account and resend.",
+		body: "The provider refused the request for lack of credit. Top up your account and resend.",
 	},
 	forbidden: {
 		severity: "banner",
@@ -179,7 +179,7 @@ const TURN_ERROR_COPY: Record<string, NoticeSpec> = {
 	quota_exhausted: {
 		severity: "banner",
 		title: "Out of quota",
-		body: "Account quota or balance exhausted (429). Add credit with your provider or switch models.",
+		body: "Account quota or balance exhausted. Add credit with your provider or switch models.",
 	},
 	overloaded: {
 		severity: "toast",
@@ -493,7 +493,7 @@ export function sessionStateCopy(state: string, reason: string | null): NoticeSp
 			return {
 				severity: "banner",
 				title: "Turn paused",
-				body: `${why} Resume to give it another stretch, or cancel the session.`,
+				body: `${why} Resume to give it another stretch, write what it should do next, or cancel the session.`,
 			};
 		}
 		return { severity: "banner", title: "Session paused", body: why };

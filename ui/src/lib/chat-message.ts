@@ -115,7 +115,8 @@ export interface FailedTurn extends TurnFailure {
  *  before the tool, the next everything after — so markdown within a
  *  segment renders intact. Thinking splits the same way, so each step's
  *  thinking sits right before what that step did, and the live step's is
- *  the last thing on the row. */
+ *  the last thing on the row. `moved` says that the account behind the model
+ *  is empty and which backup answers from there. */
 export type ChatPart =
   | { kind: "text"; text: string }
   | { kind: "reasoning"; thinking: ThinkingPart }
@@ -123,6 +124,7 @@ export type ChatPart =
   | { kind: "check"; check: CheckBlock }
   | { kind: "todo"; todo: TodoNote }
   | { kind: "goal"; goal: GoalNote }
+  | { kind: "moved"; line: string }
   | { kind: "ending"; ending: TurnEnding }
   | { kind: "not_run"; text: string }
   | { kind: "not_loaded"; files: string };
@@ -152,12 +154,17 @@ export interface TodoNote {
   blocked?: string[];
   /** The check that still fails on `review_failed` (TD-5520). */
   check?: string;
+  /** The stronger model the app asked about a stuck job. */
+  model?: string;
+  /** What it answered, on `advice_given`. */
+  advice?: string;
 }
 
 /** How the job on this reply ended (TD-5521), from its `turn_complete`,
- *  which replays on attach. */
+ *  which replays on attach. No outcome: the turn was no job, and only names
+ *  steps of the list. */
 export interface TurnEnding {
-  outcome: TurnOutcome;
+  outcome: TurnOutcome | null;
   needs: TurnNeed[];
   /** Checks an earlier job left, which did not decide the outcome. */
   before: TurnNeed[];

@@ -281,8 +281,8 @@ _MODEL_HELP: dict[str, str | tuple[str, str]] = {
         "Stop a stream that sends no usable chunk for this long. Not set: off.",
         S,
     ),
-    "TierConfig.fallbacks": "Backup endpoints tried in order when this one is down. Each is "
-    "a whole tier with its own slug, key and prices.",
+    "TierConfig.fallbacks": "Backup endpoints tried in order when this one is down or its "
+    "account is out of credit. Each is a whole tier with its own slug, key and prices.",
     "ReplyGuardConfig.junk": "Cut a reply whose recent output is mostly a script nobody in "
     "the conversation writes.",
     "ReplyGuardConfig.junk_ratio": "Share of recent output in such a script that counts as "

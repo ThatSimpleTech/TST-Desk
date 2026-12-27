@@ -23915,3 +23915,17 @@ Each entry names the choice and the other option.
   top and the browser moves the chat instead, the chat lets go.
 - End, Page Down and the arrow down take hold again when they come to the end. A click on a turn in the
   Activity pane does not, since the person asked for that turn.
+
+## 2026-12-27 — TD-5558 to TD-5564: a job goes on until it is done (Class B)
+
+What these stories changed in a rule of TD-5521 or TD-5524 stands there: what counts from before a message, whose
+say it is, when a step is settled, when a stronger model is asked, and what a small follow-up may do without a goal.
+
+### TD-5558 — An empty account doesn't stop the work when a backup is there
+
+- An empty account is read from the provider's own words when the status is 400, 403 or 429, and only when they
+  say that this account's balance, credits or quota are gone. Other option: every 400 and 403 moves on. A request
+  that is wrong would then fail once more at each backup, and the person would read the last one's error. The
+  price: a sentence nobody has met yet ends the turn with its error, as before.
+- The turn moves at once and stays there. Only the next message asks the chat's own model again. Other option:
+  remember the empty account for longer. Nothing says when it was topped up, and asking costs one refused call.

@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from .credit import QUOTA_EXHAUSTED
 from .provider import PROXY_PAGE_LEAD
 
 SERVER_DOWN = "The model server isn't answering."
@@ -34,6 +35,13 @@ _LEADS: dict[str, str] = {
     "not_found": REFUSED,
     "request_refused": REFUSED,
     "rate_limited": BUSY,
+}
+
+# The message of these is the provider's own sentence, and a card in the window says what
+# it means. Where no card is shown, this stands before it.
+_SPENT: dict[str, str] = {
+    "insufficient_credits": "the account at the provider has no credit left",
+    QUOTA_EXHAUSTED: "the quota at the provider is used up",
 }
 
 # Where a provider's sentence sits in its error body, most specific first.
@@ -125,3 +133,10 @@ def worded_failure(code: str | None, message: str, status: int = 0) -> str | Non
     reason = ": ".join(part for part in (str(status) if status else "", sentence) if part)
     head = lead if lead is not None else UNKNOWN
     return f"{head[:-1]} ({reason})." if reason else head
+
+
+def why_no_answer(code: str | None, sentence: str) -> str:
+    """Why a question of the app's got no answer, where the turn did not fail for it:
+    *sentence* is what the chat says of such a failed call."""
+    spent = _SPENT.get(code or "")
+    return f"{spent}: {sentence}" if spent else sentence
