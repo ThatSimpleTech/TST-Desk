@@ -175,18 +175,23 @@ LINES = "one\u2028two\u2029three\u0085four"
     },
 )
 async def every_letter_comes_back(j: Job) -> None:
-    j.model.will(say('Tabs\tand\r\nquotes "\\" and a bell \x07 and \U0001f331. '), say(LINES))
+    asked = ["Mind\tevery \u00f1 and \u5b57.", f"Keep my lines: {LINES}"]
+    told = ['Tabs\tand\r\nquotes "\\" and a bell \x07 and \U0001f331. ', LINES]
+    j.model.will(*map(say, told))
     window = await j.open_chat()
-    await window.say("Mind\tevery \u00f1 and \u5b57.")
-    await window.say(f"Keep my lines: {LINES}")
-    equal(window.answer(), LINES, "the answer")
+    for question, answer in zip(asked, told, strict=True):
+        await window.say(question)
+        equal(window.answer(), answer, "the answer")
     await j.engine.end()
     await window.closed()
     await j.start_again(window)
     new = await j.window()
     await new.show(window.chat)
+    came = (
+        [m["content"] for m in new.all("user_turn")],
+        [m["delta"] for m in new.all("assistant_delta")],
+    )
+    equal((came[0][0], came[1][0]), (asked[0], told[0]), "the first turn after a restart")
     lost = new.all("event_unreadable")
     equal(len(lost), 0, "messages that cannot be read after a restart")
-    for kind, field in (("user_turn", "content"), ("assistant_delta", "delta")):
-        before, now = ([m[field] for m in each.all(kind)] for each in (window, new))
-        equal(now, before, f"every {kind} after a restart")
+    equal(came, (asked, told), "every turn after a restart")
