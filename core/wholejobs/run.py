@@ -36,11 +36,23 @@ class Result:
         """Whether everything was as a person should get it."""
         return bool(self.facts["good"])
 
+    @property
+    def known(self) -> bool:
+        """Whether it is red with the fault the job is marked with, and with nothing else."""
+        return bool(self.facts.get("known_fault"))
+
     def told(self) -> str:
         """The result in a line, or a few for one that failed."""
         numbers = f"{self.facts.get('seconds', 0):.1f} s, {self.facts.get('model_calls', 0)} calls"
         if self.good:
-            return f"good  {self.kind.name}  ({numbers})"
+            gone = "\n      the fault it is marked with did not show" * bool(self.kind.known_fault)
+            return f"good  {self.kind.name}  ({numbers}){gone}"
+        if self.known:
+            return (
+                f"known {self.kind.name}  ({numbers})\n"
+                f"      {self.facts['why']}\n"
+                f"      a known fault: {self.facts['known_fault']}"
+            )
         return (
             f"BAD   {self.kind.name}  ({numbers})\n"
             f"      protects: {self.kind.protects}\n"
@@ -147,5 +159,5 @@ def running(kinds: Sequence[Kind], how: How) -> Iterator[Runs]:
     finally:
         runs.stop()
         done = [f.result() for f in runs.results.values() if f.done() and not f.cancelled()]
-        if how.keep is not None or all(r.good for r in done):
+        if how.keep is not None or all(r.good or r.known for r in done):
             shutil.rmtree(folder, ignore_errors=True)

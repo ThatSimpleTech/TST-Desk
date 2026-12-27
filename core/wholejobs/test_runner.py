@@ -10,6 +10,7 @@ import sqlite3
 import subprocess
 from collections.abc import AsyncIterator, Callable
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +22,7 @@ from .compare import compare
 from .job import every
 from .model import StandIn
 from .record import Recording
-from .run import How, running
+from .run import How, Result, running
 from .steady import IN_TEXT, steady
 
 HERE = Path(__file__).parent
@@ -50,6 +51,8 @@ def test_nothing_here_imports_the_engine() -> None:
         ('{"duration":0.029}', '{"duration":1.5}'),
         (f"sessions/{CHAT_A}/meta.json", f"sessions/{CHAT_B}/meta.json"),
         ('{"row_hash": "' + "a" * 64 + '"}', '{"row_hash": "' + "b" * 64 + '"}'),
+        ("run-" + "a" * 12 + "/call_1_0", "run-" + "b" * 12 + "/call_1_0"),
+        ("git revert " + "a" * 40, "git revert " + "b" * 40),
     ],
 )
 def test_what_may_differ_has_one_form(one: str, other: str) -> None:
@@ -323,6 +326,12 @@ def test_the_box_shows_nothing_of_this_computer(tmp_path: Path) -> None:
     assert seen == ["core"]
 
 
+def test_a_program_of_the_job_comes_first(tmp_path: Path) -> None:
+    ours = "mkdir ~/bin; printf '#!/bin/sh\\necho ours' > ~/bin/git; chmod +x ~/bin/git; git"
+    said, told = _in_box(tmp_path / "1", ours)
+    assert said == ["ours"], told
+
+
 def test_the_box_reaches_no_server_of_this_computer(tmp_path: Path) -> None:
     with closing(socket.create_server(("127.0.0.1", 0))) as outside:
         port = outside.getsockname()[1]
@@ -331,6 +340,22 @@ def test_the_box_reaches_no_server_of_this_computer(tmp_path: Path) -> None:
     # And the addresses it has are its own: loopback and the phone's.
     lines, _ = _in_box(tmp_path / "2", "ip -o addr")
     assert {line.split()[1] for line in lines} == {"lo", box.PHONE_INTERFACE}
+
+
+def test_a_known_fault_hides_no_other(tmp_path: Path) -> None:
+    marked = replace(
+        next(iter(every().values())), known_fault={"Two. is missing": "Words get lost: seen in 5/5"}
+    )
+    fault = marked.fault("the answer: Two. is missing in 'One. '")
+    assert fault == "Words get lost: seen in 5/5"
+    assert marked.fault("the answer: One. is missing") == ""
+    facts = {"good": False, "why": "Two. is missing", "known_fault": fault}
+    red = Result(marked, facts, tmp_path)
+    assert red.known
+    assert red.told().startswith("known ")
+    assert not Result(marked, {**facts, "known_fault": ""}, tmp_path).known
+    good = Result(marked, {"good": True, "why": "", "known_fault": ""}, tmp_path)
+    assert "did not show" in good.told()
 
 
 def test_an_engine_that_does_not_start_is_told(tmp_path: Path) -> None:

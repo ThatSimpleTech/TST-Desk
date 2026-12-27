@@ -18051,5 +18051,10 @@ does, with the shipped settings, and checks what the person gets.
       answer; a window that leaves in the middle of an answer and comes back; a hard stop and a restart; a private
       key in two pieces of a streamed answer
 - [x] A check of its own on GitHub, beside the others
+- [x] Twenty jobs about the work: how a turn ends and what it names as left, a plan, a refusal, Stop and "continue",
+      a question in Spanish, a server that goes away, an empty account with and without a backup, a stuck job with
+      a stronger model, a helper, a scheduled and an unattended run, a chat that is shortened, a picture, a long
+      command. Each was red once with one wrong line in the engine; the one with a known fault was good with the
+      line at fault mended
 
 **Size:** 8 · **Status:** In review

@@ -45,5 +45,9 @@ def runs(request: pytest.FixtureRequest) -> Iterator[Runs]:
 @pytest.mark.parametrize("name", list(KINDS))
 def test_job(runs: Runs, name: str) -> None:
     result = runs.results[name].result()
+    if result.known:
+        pytest.xfail(result.told())
+    if result.good and KINDS[name].known_fault and not os.environ.get("WHOLE_JOBS_ENGINE"):
+        pytest.fail(f"{result.told()}: take the mark away", pytrace=False)
     if not result.good:
         pytest.fail(result.told(), pytrace=False)

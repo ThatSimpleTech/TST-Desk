@@ -129,6 +129,8 @@ tells an error (`wait("error")` for a job that expects one).
 - `j.put("notes.txt", "hello\n")` before the start, `j.read("notes.txt")` and `j.files()` after.
   `j.work` is the project, `j.data` the engine's data folder, `j.home` the home. A job about old
   or broken data writes it to `j.data` before the first window.
+- `j.program("podman", "#!/bin/sh\n...")` gives the person's computer a program: a stand-in for one
+  that cannot be in the box. See `jobs/alone.py`.
 - `j.keys()` is what stands in the key store.
 - `await j.engine.end()` quits the engine as the app does, `await j.engine.kill()` stops it and
   all it started at once, `await j.start()` starts it again. Then `await window.come_back()`.
@@ -160,7 +162,16 @@ recording without `--keep`, too.
 Look first at the last lines of `windows/1.jsonl` and at the end of the last request.
 
 A job that finds a fault of today's engine: tell the fault, with the recording. Don't bend the check
-until it is green.
+until it is green. Write the job as it should be and mark it with what it says when it meets the
+fault, and the fault with its proof:
+
+```python
+@job("...", known_fault={"'Two. ' is not in": "A window that ... loses ...: 20 of 20 runs."})
+```
+
+It is then told as `known`, beside the good ones, and the run is not red for it. Red with any other
+words it is `BAD` like every job. When the fault is mended `pytest wholejobs` asks for the mark to be
+taken away; with another engine it does not. Make the fault show in every run, or the mark says nothing.
 
 ## Two engines side by side
 
@@ -185,7 +196,9 @@ an answer flows gets a part of it as a replay and the rest as it is said, each t
 give the answer two `wait`s, one for what is said while the window is away and one for the rest.
 Ask for something (`await window.ask("list_sessions", "session_list")`) before the second goes on:
 the engine can leave out what is said in the moment in which a window opens a chat.
-A stop needs a `wait` too, and a kill `j.saved(...)`.
+A stop needs a `wait` too, and a kill `j.saved(...)`. A command that writes twice is told in one
+message or in two, as the clock has it: let it write once, or wait for a file the job makes between
+the two (`jobs/long_commands.py`).
 
 Run a new job thirty times and compare before you say it is steady. What two runs differ in can be
 rare: the first six jobs had such places, seen in one run of ten, of thirty, of seventy.

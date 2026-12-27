@@ -38,15 +38,26 @@ class Kind:
     #: Kinds of message whose place among the others really changes from run to
     #: run, each with its reason; ``requests`` stands for the calls to the model.
     may_swap: Mapping[str, str] = field(default_factory=dict)
+    #: A fault today's engine is known to have: what the job says when it meets the
+    #: fault, and what the fault is, with its proof.
+    known_fault: Mapping[str, str] = field(default_factory=dict)
     #: Seconds after which the job is given up.
     limit: float = 180.0
+
+    def fault(self, why: str) -> str:
+        """The known fault that *why* tells of, or nothing."""
+        return next((fault for says, fault in self.known_fault.items() if says in why), "")
 
 
 _KINDS: dict[str, Kind] = {}
 
 
 def job(
-    protects: str, *, may_swap: Mapping[str, str] | None = None, limit: float = 180.0
+    protects: str,
+    *,
+    may_swap: Mapping[str, str] | None = None,
+    known_fault: Mapping[str, str] | None = None,
+    limit: float = 180.0,
 ) -> Callable[[Run], Run]:
     """Make a job of this function; *protects* says in one sentence what it keeps."""
 
@@ -55,7 +66,9 @@ def job(
         subject = Path(inspect.getfile(run)).stem
         if name in _KINDS:
             raise ValueError(f"two jobs are called {name}: {_KINDS[name].subject} and {subject}")
-        _KINDS[name] = Kind(name, protects, run, subject, dict(may_swap or {}), limit)
+        _KINDS[name] = Kind(
+            name, protects, run, subject, dict(may_swap or {}), dict(known_fault or {}), limit
+        )
         return run
 
     return register
@@ -155,6 +168,13 @@ class Job:
             raise JobFailed(f"there is no {name} in the project folder: {sorted(self.files())}")
         return path.read_text(encoding="utf-8")
 
+    def program(self, name: str, text: str) -> None:
+        """Give the person's computer a program: *text* is a script, whole, with its ``#!``."""
+        path = self.home / "bin" / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(text)
+        path.chmod(0o755)
+
     def files(self) -> dict[str, bytes]:
         """The project's files as a person sees them: without hidden ones."""
         return {
@@ -168,8 +188,8 @@ class Job:
         for model in self.models:
             model.engine_quits(quits)
 
-    async def saved(self, text: str, seconds: float = 60) -> None:
-        """Until *text* stands in a chat's file and the engine has stopped writing.
+    async def saved(self, text: str = "", seconds: float = 60) -> None:
+        """Until *text*, if any, stands in a chat's file and the engine has stopped writing.
 
         A window can have a text a moment before the disk, and the list of chats is written
         again a quarter of a second later. A kill in between would leave it to the clock what
@@ -178,8 +198,9 @@ class Job:
         wanted = text.encode()
         async with asyncio.timeout(seconds):
             before: dict[Path, tuple[int, int]] = {}
-            while (now := self._written()) != before or not any(
-                wanted in path.read_bytes() for path in now if "sessions" in path.parts
+            while (now := self._written()) != before or not (
+                not wanted
+                or any(wanted in path.read_bytes() for path in now if "sessions" in path.parts)
             ):
                 before = now
                 await asyncio.sleep(1)
