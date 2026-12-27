@@ -2045,6 +2045,26 @@
 		line-height: 24px;
 	}
 
+	:root[data-look="modern"] [data-part~="fold-summary"] {
+		min-height: 21px;
+	}
+
+	:root[data-look="modern"] [data-part~="trust-button"] {
+		min-height: 26px;
+	}
+
+	:root[data-look="modern"] [data-part~="chat-jump"] {
+		min-height: 32px;
+	}
+
+	:root[data-look="modern"] [data-part~="chat-suggestion"] {
+		min-height: 34px;
+	}
+
+	:root[data-look="modern"] [data-part~="rail-account"] {
+		min-height: 41px;
+	}
+
 	:root[data-look="modern"] [data-part~="switch"] {
 		width: 48px;
 		height: 28px;
@@ -2083,5 +2103,29 @@
 @media (hover: none) {
 	:root[data-look="modern"] [data-part~="message-actions"] {
 		opacity: 1;
+	}
+}
+
+/* A thumb gets 44 px of height round the small things of the message box and of
+   an answer, and as much width as the neighbours leave. What is drawn stays. */
+@media (pointer: coarse) {
+	:root[data-look="modern"] :is([data-part~="model-mode"], [data-part~="composer-attach"], [data-part~="composer-send"], [data-part~="message-action"], [data-part~="read-aloud-button"]) {
+		position: relative;
+	}
+
+	:root[data-look="modern"] :is([data-part~="model-mode"], [data-part~="composer-attach"], [data-part~="composer-send"], [data-part~="message-action"], [data-part~="read-aloud-button"])::after {
+		content: "";
+		position: absolute;
+		inset: calc((100% - 44px) / 2) -2px;
+	}
+
+	/* This one cuts off what stands out of it, so it is taller itself, with a
+	   colour that stays inside the lines. */
+	:root[data-look="modern"] [data-part~="model-chip"] {
+		margin-block: -11px;
+		border: solid transparent;
+		border-width: 11px 0;
+		border-radius: 6px / 17px;
+		background-clip: padding-box;
 	}
 }

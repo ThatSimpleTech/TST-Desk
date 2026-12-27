@@ -1224,6 +1224,18 @@
 		height: 44px;
 	}
 
+	:root[data-look="modern"] [data-part~="failure-fix"][data-part~="button"] {
+		min-height: 34px;
+	}
+
+	/* The room over and under its words is its own, not the row's. */
+	:root[data-look="modern"] [data-part~="queue-text"] {
+		max-height: 90px;
+		margin-block: 0;
+		border: solid transparent;
+		border-width: 5px 0;
+	}
+
 	:root[data-look="modern"] [data-part~="question-options"] {
 		grid-template-columns: minmax(0, 1fr);
 	}
