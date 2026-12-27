@@ -8,24 +8,25 @@
 </script>
 
 {#if count > 0 || waiting > 0 || review.notice}
-	<div class="review-bar" role="region" aria-label="Line comments to send">
-		<span class="summary" aria-live="polite">
+	<div class="review-bar" data-part="review-bar bar" role="region" aria-label="Line comments to send">
+		<span class="summary" data-part="review-summary" aria-live="polite">
 			{#if count > 0}{count} {count === 1 ? 'comment' : 'comments'} ready{/if}
 			{#if waiting > 0}
-				<span class="waiting"
+				<span class="waiting" data-part="review-waiting"
 					>{waiting} {waiting === 1 ? 'comment' : 'comments'} sent, waiting for the agent to read
 					{waiting === 1 ? 'it' : 'them'}</span
 				>
 			{/if}
 		</span>
-		{#if review.notice}<p class="notice" role="alert">{review.notice}</p>{/if}
-		<div class="actions">
-			<button type="button" class="btn" disabled={count === 0} onclick={discardDrafts}
+		{#if review.notice}<p class="notice" data-part="review-notice notice" role="alert">{review.notice}</p>{/if}
+		<div class="actions" data-part="review-actions actions">
+			<button type="button" class="btn" data-part="review-button button" disabled={count === 0} onclick={discardDrafts}
 				>Discard comments</button
 			>
 			<button
 				type="button"
 				class="btn btn--primary"
+				data-part="review-button button button-primary"
 				disabled={count === 0}
 				onclick={submitDrafts}>Send comments to agent</button
 			>
@@ -81,9 +82,9 @@
 	}
 
 	.btn--primary {
-		border-color: var(--color-accent);
-		background: var(--color-accent);
-		color: var(--color-on-accent);
+		border-color: var(--color-primary);
+		background: var(--color-primary);
+		color: var(--color-on-primary);
 	}
 
 	.btn:disabled {

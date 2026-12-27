@@ -77,50 +77,54 @@
 </script>
 
 {#if !supported}
-	<p class="hint">
+	<p class="hint" data-part="settings-hint hint">
 		{onComputer
 			? 'This version of TST Desk cannot pair other computers yet.'
 			: `${hubName} needs a newer TST Desk to show other computers.`}
 	</p>
 {:else}
-	<p class="hint">Pair another computer over Tailscale or LAN to view its sessions here.</p>
+	<p class="hint" data-part="settings-hint hint">Pair another computer over Tailscale or LAN to view its sessions here.</p>
 
 	{#if machines.list.length === 0}
-		<p class="empty">{machines.loaded ? 'No other computers yet.' : 'Loading…'}</p>
+		<p class="empty" data-part="settings-empty">{machines.loaded ? 'No other computers yet.' : 'Loading…'}</p>
 	{:else}
-		<ul class="machines" aria-label="Computers">
+		<ul class="machines" data-part="settings-machines list" aria-label="Computers">
 			{#each machines.list as machine (machine.id)}
-				<li class="machine">
+				<li class="machine" data-part="settings-machine row">
 					<span
 						class="dot dot-{statusTone(machine.status)}"
+						data-part="settings-dot dot"
+						data-state={statusTone(machine.status)}
 						role="img"
 						aria-label={STATUS_WORDS[machine.status]}
 					></span>
-					<span class="who">
-						<span class="name">{machineLabel(machine, machines.list)}</span>
-						<span class="seen">{seen(machine)}</span>
-						<span class="seen">{pairedWords(machine.paired_at, now)}</span>
+					<span class="who" data-part="settings-who">
+						<span class="name" data-part="settings-name">{machineLabel(machine, machines.list)}</span>
+						<span class="seen" data-part="settings-seen">{seen(machine)}</span>
+						<span class="seen" data-part="settings-seen">{pairedWords(machine.paired_at, now)}</span>
 						{#if machine.detail}
-							<span class="seen">{machine.detail}</span>
+							<span class="seen" data-part="settings-seen">{machine.detail}</span>
 						{/if}
 					</span>
 					{#if canManage}
 						{#if machines.confirmRemoveFor === machine.id}
-							<span class="confirm" role="alertdialog" aria-label={`Remove ${machine.name}`}>
-								<span class="confirm-text">{removeConfirmCopy(machine)}</span>
-								<span class="confirm-btns">
+							<span class="confirm" data-part="settings-confirm" role="alertdialog" aria-label={`Remove ${machine.name}`}>
+								<span class="confirm-text" data-part="settings-confirm-text">{removeConfirmCopy(machine)}</span>
+								<span class="confirm-btns" data-part="settings-confirm-btns actions">
 									<button
 										class="choice choice--danger"
+										data-part="settings-button button button-danger"
 										type="button"
 										onclick={() => removeMachine(machine.id)}>Remove</button
 									>
-									<button class="choice" type="button" onclick={cancelRemoveMachine}>Keep</button>
+									<button class="choice" data-part="settings-button button" type="button" onclick={cancelRemoveMachine}>Keep</button>
 								</span>
 							</span>
 						{:else}
 							{#if machine.status !== 'connected'}
 								<button
 									class="choice"
+									data-part="settings-button button"
 									type="button"
 									aria-label={`Try reaching ${machine.name} now`}
 									onclick={() => reconnectMachine(machine.id)}>Try now</button
@@ -128,6 +132,7 @@
 							{/if}
 							<button
 								class="choice"
+								data-part="settings-button button"
 								type="button"
 								aria-label={`Remove ${machine.name}`}
 								onclick={() => askRemoveMachine(machine.id)}>Remove</button
@@ -140,12 +145,14 @@
 	{/if}
 
 	{#if onComputer}
-		<h2 class="sub">Add a computer</h2>
-		<p class="hint">Copy a pairing link from Settings → Phones and devices on the other computer, or enter its address and code.</p>
-		<div class="modes" role="radiogroup" aria-label="How to add">
+		<h2 class="sub" data-part="settings-sub title">Add a computer</h2>
+		<p class="hint" data-part="settings-hint hint">Copy a pairing link from Settings → Phones and devices on the other computer, or enter its address and code.</p>
+		<div class="modes" data-part="settings-modes choices" role="radiogroup" aria-label="How to add">
 			<button
 				class="choice"
+				data-part="settings-choice choice"
 				class:choice--active={mode === 'link'}
+				data-state={mode === 'link' ? 'active' : undefined}
 				type="button"
 				role="radio"
 				aria-checked={mode === 'link'}
@@ -153,19 +160,22 @@
 			>
 			<button
 				class="choice"
+				data-part="settings-choice choice"
 				class:choice--active={mode === 'typed'}
+				data-state={mode === 'typed' ? 'active' : undefined}
 				type="button"
 				role="radio"
 				aria-checked={mode === 'typed'}
 				onclick={() => pickMode('typed')}>Address and code</button
 			>
 		</div>
-		<form class="add" onsubmit={submit}>
+		<form class="add" data-part="settings-add" onsubmit={submit}>
 			{#if mode === 'link'}
-				<label class="field">
-					<span class="label">Pairing link</span>
+				<label class="field" data-part="settings-field form-field">
+					<span class="label" data-part="settings-label">Pairing link</span>
 					<input
 						class="input"
+						data-part="settings-input field"
 						type="text"
 						autocomplete="off"
 						spellcheck="false"
@@ -175,10 +185,11 @@
 					/>
 				</label>
 			{:else}
-				<label class="field">
-					<span class="label">Address</span>
+				<label class="field" data-part="settings-field form-field">
+					<span class="label" data-part="settings-label">Address</span>
 					<input
 						class="input"
+						data-part="settings-input field"
 						type="text"
 						autocomplete="off"
 						spellcheck="false"
@@ -187,10 +198,11 @@
 						disabled={machines.adding}
 					/>
 				</label>
-				<label class="field">
-					<span class="label">Code</span>
+				<label class="field" data-part="settings-field form-field">
+					<span class="label" data-part="settings-label">Code</span>
 					<input
 						class="input"
+						data-part="settings-input field"
 						type="text"
 						inputmode="numeric"
 						autocomplete="one-time-code"
@@ -200,19 +212,19 @@
 					/>
 				</label>
 			{/if}
-			<div class="actions">
-				<button class="choice choice--primary" type="submit" disabled={machines.adding}>
+			<div class="actions" data-part="settings-actions actions">
+				<button class="choice choice--primary" data-part="settings-button button button-primary" type="submit" disabled={machines.adding}>
 					{machines.adding ? 'Adding…' : 'Add'}
 				</button>
 			</div>
 		</form>
 		{#if machines.addError !== null}
-			<p class="error" role="alert">{machines.addError}</p>
+			<p class="error" data-part="settings-error error" role="alert">{machines.addError}</p>
 		{:else if machines.added !== null}
-			<p class="ok" role="status">Added {machines.added}. Its sessions show up in the list.</p>
+			<p class="ok" data-part="settings-ok success" role="status">Added {machines.added}. Its sessions show up in the list.</p>
 		{/if}
 	{:else}
-		<p class="hint">{readOnlyCopy(hubName)}</p>
+		<p class="hint" data-part="settings-hint hint">{readOnlyCopy(hubName)}</p>
 	{/if}
 {/if}
 
@@ -257,15 +269,15 @@
 
 	.dot {
 		flex: 0 0 auto;
-		width: var(--space-2);
-		height: var(--space-2);
-		border-radius: var(--radius-full);
+		width: var(--dot-size);
+		height: var(--dot-size);
+		border-radius: var(--radius-dot);
 	}
 	.dot-ok {
 		background: var(--color-ok);
 	}
 	.dot-info {
-		background: var(--color-accent);
+		background: var(--color-live);
 	}
 	.dot-warn {
 		background: var(--color-warn);
@@ -356,7 +368,7 @@
 		color: var(--color-ink-secondary);
 		background: transparent;
 		border: 1px solid var(--color-hairline);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		padding: var(--space-1) var(--space-3);
 		cursor: pointer;
 	}
@@ -368,12 +380,12 @@
 
 	.choice--active {
 		color: var(--color-ink);
-		border-color: var(--color-accent);
+		border-color: var(--color-selected);
 	}
 
 	.choice--primary {
 		color: var(--color-ink);
-		border-color: var(--color-accent);
+		border-color: var(--color-primary);
 	}
 
 	.choice--danger {

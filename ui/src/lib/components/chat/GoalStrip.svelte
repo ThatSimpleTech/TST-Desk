@@ -6,9 +6,9 @@
 </script>
 
 {#if goal !== null}
-	<section class="strip" aria-label="Session goal" title={goal}>
-		<span class="tag">Goal</span>
-		<span class="text">{goal}</span>
+	<section class="strip" data-part="goal" aria-label="Session goal" title={goal}>
+		<span class="tag" data-part="goal-tag badge">Goal</span>
+		<span class="text" data-part="goal-text">{goal}</span>
 	</section>
 {/if}
 

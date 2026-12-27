@@ -58,14 +58,14 @@
 	}
 </script>
 
-<div class="pane">
-	<section class="list-col" aria-label="Artifacts">
-		<h1 class="title">Artifacts</h1>
-		<p class="lede">Files and outputs produced in this chat.</p>
+<div class="pane" data-part="artifacts-pane">
+	<section class="list-col" data-part="artifacts-list-col" aria-label="Artifacts">
+		<h1 class="title" data-part="artifacts-title title">Artifacts</h1>
+		<p class="lede" data-part="artifacts-lede hint">Files and outputs produced in this chat.</p>
 		{#if artifacts.items.length === 0}
 			<EmptyState align="start" body={empty} />
 		{:else}
-			<ul class="list">
+			<ul class="list" data-part="artifacts-list list">
 				{#each artifacts.items as row (row.artifact_id)}
 					{@const file = sentFile(row)}
 					<li>
@@ -74,12 +74,14 @@
 						{:else}
 							<button
 								class="card"
+								data-part="artifacts-card row-button"
 								class:card-current={artifacts.selectedId === row.artifact_id}
+								data-state={artifacts.selectedId === row.artifact_id ? 'active' : undefined}
 								type="button"
 								onclick={() => selectArtifact(row.artifact_id)}
 							>
-								<span class="card-name">{row.title}</span>
-								<span class="card-meta">{row.mime}</span>
+								<span class="card-name" data-part="artifacts-card-name">{row.title}</span>
+								<span class="card-meta" data-part="artifacts-card-meta">{row.mime}</span>
 							</button>
 						{/if}
 					</li>
@@ -87,7 +89,7 @@
 			</ul>
 		{/if}
 	</section>
-	<section class="preview-col" aria-label="Artifact preview">
+	<section class="preview-col" data-part="artifacts-preview-col" aria-label="Artifact preview">
 		{#if preview === null}
 			<EmptyState
 				compact
@@ -95,11 +97,12 @@
 				body={artifacts.loading ? 'Opening…' : 'Select an artifact to preview.'}
 			/>
 		{:else}
-			<header class="preview-head">
-				<h2 class="preview-title">{preview.title}</h2>
-				<div class="actions">
+			<header class="preview-head" data-part="artifacts-preview-head">
+				<h2 class="preview-title" data-part="artifacts-preview-title">{preview.title}</h2>
+				<div class="actions" data-part="artifacts-actions actions">
 					<button
 						class="action"
+						data-part="artifacts-action button"
 						type="button"
 						disabled={preview.source === null}
 						onclick={() => void copySource()}
@@ -107,32 +110,33 @@
 						Copy source
 					</button>
 					{#if canOpen}
-						<button class="action" type="button" onclick={() => void openInOs()}>
+						<button class="action" data-part="artifacts-action button" type="button" onclick={() => void openInOs()}>
 							Open in editor
 						</button>
 					{/if}
 				</div>
 			</header>
 			{#if preview.caption}
-				<p class="caption">{preview.caption}</p>
+				<p class="caption" data-part="artifacts-caption hint">{preview.caption}</p>
 			{/if}
 			{#if artifacts.error !== null}
-				<p class="error">{artifacts.error}</p>
+				<p class="error" data-part="artifacts-error error">{artifacts.error}</p>
 			{:else if preview.source === null}
 				<EmptyState compact align="start" body="Opening…" />
 			{:else if preview.kind === 'html'}
-				<p class="static-note">{STATIC_PREVIEW_NOTE}</p>
+				<p class="static-note" data-part="artifacts-static-note">{STATIC_PREVIEW_NOTE}</p>
 				<iframe
 					class="html-frame"
+					data-part="artifacts-html-frame"
 					title={preview.title}
 					sandbox={HTML_PREVIEW_SANDBOX}
 					srcdoc={artifactPreviewSrcdoc(preview.source)}
 					use:sandboxFrame
 				></iframe>
 			{:else if preview.kind === 'markdown'}
-				<div class="md"><Markdown text={preview.source} /></div>
+				<div class="md" data-part="artifacts-md"><Markdown text={preview.source} /></div>
 			{:else}
-				<div class="md"><Markdown text={asFencedMarkdown(preview.source, preview.name ?? preview.path)} /></div>
+				<div class="md" data-part="artifacts-md"><Markdown text={asFencedMarkdown(preview.source, preview.name ?? preview.path)} /></div>
 			{/if}
 		{/if}
 	</section>
@@ -170,7 +174,7 @@
 		margin: 0;
 		font-family: var(--font-display);
 		font-size: var(--text-3xl);
-		font-weight: var(--weight-normal);
+		font-weight: var(--weight-title);
 		letter-spacing: var(--tracking-display);
 		line-height: var(--leading-tight);
 		color: var(--color-ink);
@@ -244,7 +248,7 @@
 		margin: 0;
 		font-family: var(--font-display);
 		font-size: var(--text-xl);
-		font-weight: var(--weight-medium);
+		font-weight: var(--weight-display);
 		letter-spacing: var(--tracking-display);
 		color: var(--color-ink);
 	}

@@ -1,0 +1,12 @@
+/* What a look changes inside a chat message (TD-5567).
+ *
+ * A message renders in its own shadow root (CHAT-01), where modern.css and
+ * retro.css do not reach. Most of it follows the --md-* tokens, which do.
+ * A rule that needs more goes here, always from the host, so Classic stays
+ * as it is:
+ *
+ *   :host([data-look="retro"]) .code-block pre { … }
+ *
+ * The markup inside is markdown-body.css's: .markdown with p, ul, h1 to h4,
+ * a, code, .code-block pre, .copy-btn, blockquote, table, th, td, hr, img.
+ */

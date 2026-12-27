@@ -13,6 +13,7 @@
 </script>
 
 <Disclosure
+	part="chat-notes"
 	{expanded}
 	label={`Notes on the work · ${notes.length}`}
 	plain

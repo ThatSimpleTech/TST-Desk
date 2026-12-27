@@ -1,0 +1,160 @@
+// What the looks' own files keep to (TD-5567). tokens.test.ts asks every look
+// for the same contrast and the same two dark lists; this file is about how a
+// look is written: known names, every rule inside its own look, parts instead
+// of a component's classes, and nothing that leaks a light value into the
+// dark theme. And Classic is frozen: classic-tokens.json is tokens.css as it
+// was on 2026-12-27 (commit 2284b40c), before there were looks.
+
+import { describe, expect, it } from "vitest";
+import { readFileSync, readdirSync } from "node:fs";
+import { resolve } from "node:path";
+import { BASE, LOOK_SHEETS, OWN_LOOKS, palette, valueOf, type Tokens } from "./sheets.test-util";
+
+const read = (path: string): string => readFileSync(resolve(process.cwd(), path), "utf-8");
+const bare = (css: string): string => css.replace(/\/\*[\s\S]*?\*\//g, "");
+
+function svelteSources(dir = resolve(process.cwd(), "src")): string[] {
+	return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+		const path = `${dir}/${entry.name}`;
+		if (entry.isDirectory()) return svelteSources(path);
+		return entry.name.endsWith(".svelte") ? [readFileSync(path, "utf-8")] : [];
+	});
+}
+
+/** Every word any component puts in a `data-part`. */
+const PARTS = new Set(
+	svelteSources().flatMap((source) =>
+		[...source.matchAll(/\bdata-part=(?:"([^"]*)"|\{([^\n]*?)\}(?=[\s>]))|(?:part=")([^"]+)"|const part = \$derived\(([\s\S]*?)\);/g)].flatMap(
+			(m) => (m[1] ?? m[2] ?? m[3] ?? m[4] ?? "").match(/[a-z][a-z0-9]*(?:-[a-z0-9]+)*/g) ?? [],
+		),
+	),
+);
+
+describe("Classic", () => {
+	const frozen = JSON.parse(read("src/lib/looks/classic-tokens.json")) as { light: Tokens; dark: Tokens };
+
+	it("has every token it had, with the value it had, in both themes", () => {
+		const today = (from: Tokens, names: Tokens): Tokens =>
+			Object.fromEntries(Object.keys(names).map((name) => [name, from[name]]));
+		expect(Object.keys(frozen.light).length).toBeGreaterThan(100);
+		expect(today(BASE.light, frozen.light)).toEqual(frozen.light);
+		expect(today(BASE.forced, frozen.dark)).toEqual(frozen.dark);
+		expect(today(BASE.media, frozen.dark)).toEqual(frozen.dark);
+	});
+
+	it.each(["light", "dark"] as const)("paints every role with what it was painted with before, %s", (theme) => {
+		const tokens = palette("classic", theme);
+		const value = (name: string): string => valueOf(tokens, name);
+		const accent = [
+			"focus", "field-focus", "control-hover", "primary", "selected", "active-mark", "active-ink",
+			"link", "live", "live-ink", "ask", "ask-ink", "meter", "avatar",
+		];
+		for (const role of accent) expect(value(`--color-${role}`), role).toBe(value("--color-accent"));
+		for (const role of ["primary-hover", "selected-hover", "link-hover"]) {
+			expect(value(`--color-${role}`), role).toBe(value("--color-accent-hover"));
+		}
+		for (const role of ["on-primary", "on-selected", "on-avatar"]) {
+			expect(value(`--color-${role}`), role).toBe(value("--color-on-accent"));
+		}
+		for (const fill of ["--header-bg", "--row-hover-bg", "--row-active-bg"]) {
+			expect(value(fill), fill).toBe(value("--color-lifted"));
+		}
+		for (const fill of ["--md-code-bg", "--md-block-bg", "--md-head-bg"]) {
+			expect(value(fill), fill).toBe(value("--color-sunken"));
+		}
+		expect(value("--focus-ring")).toBe(`2px solid ${value("--color-accent")}`);
+	});
+
+	it("keeps the sizes and shapes it had", () => {
+		const tokens = palette("classic", "light");
+		const shapes = {
+			"--header-height": "48px", "--header-pad": "24px", "--tab-mark": "2px", "--row-pad": "4px 8px",
+			"--row-mark": "2px", "--dot-size": "8px", "--chat-width": "760px", "--turn-gap": "8px", "--turn-pad": "20px",
+			"--bubble-line": "none", "--md-block-pad": "16px", "--md-cell-pad": "4px 12px", "--label-case": "uppercase",
+			"--label-tracking": "0.05em", "--weight-display": "500", "--weight-title": "400",
+		};
+		for (const [name, value] of Object.entries(shapes)) expect(valueOf(tokens, name), name).toBe(value);
+		for (const name of ["--radius-pill", "--radius-round", "--radius-dot", "--radius-bar"]) {
+			expect(valueOf(tokens, name), name).toBe(tokens["--radius-full"]);
+		}
+	});
+});
+
+describe.each(OWN_LOOKS)("%s.css", (id) => {
+	const { css, light, forced } = LOOK_SHEETS[id];
+
+	it("sets only tokens that tokens.css has, or its own", () => {
+		const unknown = Object.keys({ ...light, ...forced }).filter(
+			(name) => !(name in BASE.light) && !name.startsWith(`--${id}-`),
+		);
+		expect(unknown).toEqual([]);
+	});
+
+	it("leaves the pictures of the looks alone", () => {
+		expect(Object.keys({ ...light, ...forced }).filter((name) => name.startsWith("--pic-"))).toEqual([]);
+	});
+
+	it("answers in the dark for every light value that has a dark one", () => {
+		// The look's first block outranks tokens.css's dark ones, so a colour set
+		// only there would be the light colour in both themes.
+		const leaks = Object.keys(light).filter((name) => name in BASE.forced && !(name in forced));
+		expect(leaks).toEqual([]);
+	});
+
+	it("keeps every rule inside its own look", () => {
+		const strays = selectorsOf(css).filter((selector) => !selector.startsWith(`:root[data-look="${id}"]`));
+		expect(strays).toEqual([]);
+	});
+
+	it("reaches elements by their part, never by a component's class", () => {
+		expect(selectorsOf(css).filter((selector) => /\.[a-z]/i.test(selector.replace(/"[^"]*"/g, "")))).toEqual([]);
+	});
+
+	it("names only parts some component has", () => {
+		const named = [...bare(css).matchAll(/\[data-part~?="([^"]+)"\]/g)].map((m) => m[1]);
+		expect(named.filter((part) => !PARTS.has(part))).toEqual([]);
+	});
+});
+
+/** Every selector of *css*, one per comma, at-rules and keyframe steps left out. */
+function selectorsOf(css: string): string[] {
+	const plain = bare(css).replace(/@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, "");
+	return [...plain.matchAll(/([^{};]+)\{/g)]
+		.map((m) => m[1].trim())
+		.filter((selector) => !selector.startsWith("@"))
+		.flatMap((selector) => selector.split(/,(?![^(]*\))/).map((one) => one.trim()));
+}
+
+describe("message.css", () => {
+	it("starts every rule from the host's look, so Classic's messages stay as they are", () => {
+		const strays = selectorsOf(read("src/lib/looks/message.css")).filter(
+			(selector) => !/^:host\(\[data-look="(modern|retro)"\]\)/.test(selector),
+		);
+		expect(strays).toEqual([]);
+	});
+});
+
+describe("the parts", () => {
+	it("cover every screen a look has to draw", () => {
+		const needed = [
+			"header", "header-title", "header-search", "header-decisions", "header-doctor", "header-sessions", "header-side",
+			"facts", "facts-status", "facts-dot", "context-gauge", "cost-meter",
+			"rail", "rail-row", "rail-row-dot", "rail-row-title", "rail-row-sub", "rail-section-label", "rail-group-label",
+			"rail-computer", "rail-fn", "rail-account", "rail-mini", "workspace-button",
+			"chat", "chat-column", "chat-status", "chat-jump", "chat-suggestion", "message", "message-bubble", "message-body",
+			"message-actions", "chat-fold", "chat-tool", "chat-thinking", "file-card", "tasks", "queue-row",
+			"composer", "composer-card", "composer-attach", "composer-send", "dictation-button", "model-chip", "model-menu",
+			"side", "side-tabs", "side-tab", "side-menu", "activity-entry", "activity-turn", "files", "work", "stack", "usage",
+			"approval-card", "question-card", "plan-review-card", "trust-card", "memory-card", "schedule-card",
+			"palette", "palette-entry", "settings", "settings-nav", "settings-nav-item", "settings-page-picker", "settings-row",
+			"settings-tile", "config-section", "wizard", "connect", "toast", "banner", "update", "doctor", "decisions",
+			"projects-pane", "artifacts-pane", "scheduled-pane", "code-page", "quick",
+			"button", "button-primary", "button-danger", "button-quiet", "link-button", "icon-button", "row-button", "switch",
+			"choice", "choices", "tile", "tab", "tabs", "menu", "menu-item", "option", "field", "field-bare", "field-label",
+			"form-field", "checkbox", "chip", "badge", "dot", "card", "card-head", "card-title", "card-actions", "overlay",
+			"dialog", "dialog-head", "dialog-title", "dialog-actions", "popover", "list", "row", "title", "section-label", "hint",
+			"error", "success", "notice", "code", "fold", "fold-summary", "meter", "meter-fill", "actions", "bar", "kbd", "pairs",
+		];
+		expect(needed.filter((part) => !PARTS.has(part))).toEqual([]);
+	});
+});

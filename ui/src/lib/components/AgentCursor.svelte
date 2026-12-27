@@ -33,7 +33,9 @@
 {#if show}
 	<div
 		class="cursor"
+		data-part="agent-cursor"
 		class:cursor--trail={trail}
+		data-state={trail ? 'trail' : undefined}
 		style="left: {pos.left}%; top: {pos.top}%"
 		aria-hidden="true"
 	>
@@ -49,7 +51,7 @@
 		/* Tip of the pointer sits on the last move/click, not the glyph's center. */
 		margin-left: -2px;
 		margin-top: -2px;
-		color: var(--color-accent);
+		color: var(--color-live-ink);
 		pointer-events: none;
 	}
 

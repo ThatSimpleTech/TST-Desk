@@ -19,9 +19,10 @@
 	});
 </script>
 
-<label class="field">
-	<span>Retries</span>
+<label class="field" data-part="scheduled-field form-field">
+	<span data-part="field-label">Retries</span>
 	<select
+		data-part="field"
 		{...refusedJobField('retries')}
 		value={scheduled.draft.retries}
 		onchange={(e) => setDraftField('retries', e.currentTarget.value)}
@@ -30,7 +31,7 @@
 			<option value={choice.value}>{choice.label}</option>
 		{/each}
 	</select>
-	<span class="hint">Retries transient failures after 10 min.</span>
+	<span class="hint" data-part="scheduled-hint hint">Retries transient failures after 10 min.</span>
 </label>
 <ScheduledFieldError name="retries" />
 

@@ -107,11 +107,12 @@
 	}
 </script>
 
-<div class="cfg-rows" role="group" aria-labelledby={labelId}>
+<div class="cfg-rows" data-part="config-rows" role="group" aria-labelledby={labelId}>
 	{#each items as item, i (i)}
-		<div class="cfg-row">
+		<div class="cfg-row" data-part="config-row">
 			<input
 				class="cfg-input"
+				data-part="config-input field"
 				type="text"
 				spellcheck="false"
 				autocomplete="off"
@@ -134,6 +135,7 @@
 			/>
 			<button
 				class="cfg-button cfg-button--quiet"
+				data-part="config-button button button-quiet"
 				type="button"
 				aria-label={`Remove ${String(item)}`}
 				{disabled}
@@ -142,12 +144,13 @@
 		</div>
 	{/each}
 	{#if items.length === 0}
-		<p class="cfg-muted">None.</p>
+		<p class="cfg-muted" data-part="config-muted">None.</p>
 	{/if}
-	<div class="cfg-row">
+	<div class="cfg-row" data-part="config-row">
 		<input
 			{id}
 			class="cfg-input"
+			data-part="config-input field"
 			type="text"
 			spellcheck="false"
 			autocomplete="off"
@@ -163,11 +166,11 @@
 				}
 			}}
 		/>
-		<button class="cfg-button" type="button" aria-label={`Add to ${name}`} {disabled} onclick={add}
+		<button class="cfg-button" data-part="config-button button" type="button" aria-label={`Add to ${name}`} {disabled} onclick={add}
 			>Add</button
 		>
 	</div>
 	{#if error}
-		<p class="cfg-error" role="alert">{error}</p>
+		<p class="cfg-error" data-part="config-error error" role="alert">{error}</p>
 	{/if}
 </div>

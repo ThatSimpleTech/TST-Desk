@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 //
 // Settings → Appearance → Background (TD-5202): one radio per background
-// with a preview, Classic chosen on a fresh device, a click or the arrow
+// with a preview, Halo (stored as "classic") chosen on a fresh device in the
+// Classic look, a click or the arrow
 // keys switch and save the choice for this device, and the Motion and
 // Click ripples switches save theirs — standing down under Off, and
 // explaining themselves when the OS asks for less motion. A preview moves
@@ -9,7 +10,7 @@
 // a second copy of the background running. That rule is the tile's whole
 // rule: it does not also rest when the window loses focus. Strength is a
 // second radio group, Subtle or Vivid, saved per device, that stands down
-// for Off and Classic, which have no veil.
+// for Off and Halo, which have no veil.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync, mount, unmount } from "svelte";
@@ -17,6 +18,7 @@ import SettingsBackground from "./components/SettingsBackground.svelte";
 import { BACKGROUNDS } from "./backgrounds/catalog";
 import { BACKGROUND_KEY, BEHIND_CHATS_KEY, MOTION_KEY, RIPPLES_KEY, STRENGTH_KEY } from "./backgrounds/prefs";
 import { background, loadBackground, setBackground } from "./backgrounds/store.svelte.js";
+import { setLook } from "./looks/store.svelte.js";
 
 let target: HTMLElement;
 let component: ReturnType<typeof mount> | null = null;
@@ -51,11 +53,11 @@ function radio(name: string): HTMLButtonElement {
 	return found;
 }
 
-/** The Classic preview's orbit shows its resting pose (no turn written)
+/** The Halo preview's orbit shows its resting pose (no turn written)
  *  unless its tile is live. */
 function classicStill(): boolean {
-	const field = radio("Classic").querySelector<HTMLElement>(".orbit .field");
-	if (!field) throw new Error("no Classic preview");
+	const field = radio("Halo").querySelector<HTMLElement>(".orbit .field");
+	if (!field) throw new Error("no Halo preview");
 	return field.style.transform === "";
 }
 
@@ -79,6 +81,8 @@ beforeEach(() => {
 	// jsdom has no 2D canvas; the previews just stay blank.
 	vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
 	localStorage.clear();
+	// Classic, whose background is the halo; Modern and Retro start without one.
+	setLook("classic");
 	loadBackground();
 	background.reducedMotion = false;
 	target = document.createElement("div");
@@ -104,9 +108,9 @@ describe("the tiles", () => {
 		for (const r of radios()) expect(r.querySelector(".preview")).not.toBeNull();
 	});
 
-	it("start on Classic, the only tile in the tab order", () => {
-		expect(radio("Classic").getAttribute("aria-checked")).toBe("true");
-		expect(radios().filter((r) => r.tabIndex === 0)).toEqual([radio("Classic")]);
+	it("start on Halo, the only tile in the tab order", () => {
+		expect(radio("Halo").getAttribute("aria-checked")).toBe("true");
+		expect(radios().filter((r) => r.tabIndex === 0)).toEqual([radio("Halo")]);
 		expect(target.querySelector(".hint")?.textContent).toContain("orbit halo");
 	});
 
@@ -116,7 +120,7 @@ describe("the tiles", () => {
 		expect(background.id).toBe("galaxy");
 		expect(localStorage.getItem(BACKGROUND_KEY)).toBe("galaxy");
 		expect(radio("Galaxy").getAttribute("aria-checked")).toBe("true");
-		expect(radio("Classic").getAttribute("aria-checked")).toBe("false");
+		expect(radio("Halo").getAttribute("aria-checked")).toBe("false");
 		expect(target.querySelector(".hint")?.textContent).toContain("spiral galaxy");
 	});
 
@@ -143,16 +147,16 @@ describe("the tiles", () => {
 describe("the previews", () => {
 	it("come alive under the pointer and hold still when it leaves", () => {
 		expect(classicStill()).toBe(true);
-		radio("Classic").dispatchEvent(new Event("pointerenter"));
+		radio("Halo").dispatchEvent(new Event("pointerenter"));
 		flushSync();
 		expect(classicStill()).toBe(false);
-		radio("Classic").dispatchEvent(new Event("pointerleave"));
+		radio("Halo").dispatchEvent(new Event("pointerleave"));
 		flushSync();
 		expect(classicStill()).toBe(true);
 	});
 
 	it("come alive under keyboard focus, until it moves on", () => {
-		const tile = radio("Classic");
+		const tile = radio("Halo");
 		focusVisible(tile, true);
 		tile.focus();
 		flushSync();
@@ -163,7 +167,7 @@ describe("the previews", () => {
 	});
 
 	it("hold still after a click once the pointer leaves, though the tile keeps focus", () => {
-		const tile = radio("Classic");
+		const tile = radio("Halo");
 		focusVisible(tile, false);
 		tile.dispatchEvent(new Event("pointerenter"));
 		tile.focus();
@@ -185,14 +189,14 @@ describe("the previews", () => {
 			queue.delete(id);
 		});
 		const focused = vi.spyOn(document, "hasFocus").mockReturnValue(true);
-		radio("Classic").dispatchEvent(new Event("pointerenter"));
+		radio("Halo").dispatchEvent(new Event("pointerenter"));
 		flushSync();
 		expect(queue.size).toBe(1);
 		focused.mockReturnValue(false);
 		window.dispatchEvent(new Event("blur"));
 		flushSync();
 		expect(queue.size).toBe(1);
-		const field = radio("Classic").querySelector<HTMLElement>(".orbit .field");
+		const field = radio("Halo").querySelector<HTMLElement>(".orbit .field");
 		const before = field?.style.transform;
 		let now = 0;
 		for (let i = 0; i < 12; i++) {
@@ -275,7 +279,7 @@ describe("Strength", () => {
 		expect(options.filter((o) => o.tabIndex === 0)).toEqual([strength("Subtle")]);
 	});
 
-	it("stands down for Classic, which has no veil", () => {
+	it("stands down for Halo, which has no veil", () => {
 		expect(background.id).toBe("classic");
 		expect(strength("Subtle").disabled).toBe(true);
 		expect(strength("Vivid").disabled).toBe(true);

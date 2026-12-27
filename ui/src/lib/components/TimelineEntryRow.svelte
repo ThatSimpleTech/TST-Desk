@@ -11,6 +11,7 @@
 	import { formatWorkerTranscript } from '../worker-transcript';
 	import { KIND_LABELS, entryIcon, entryTone, isQuietEntry, isScalarDetail } from '../entry-view';
 	import { workerLabel, type WorkerFold } from '../timeline-view';
+	import { states } from '../looks/parts';
 
 	interface Props {
 		entry: TimelineEntry;
@@ -56,29 +57,30 @@
 	}
 </script>
 
-<div class="row row--{tone}" class:row--quiet={quiet} class:row--nested={nested} class:expanded>
-	<div class="row-line">
-		<button class="row-main" type="button" onclick={ontoggle} aria-expanded={expanded}>
-			<span class="glyph" aria-hidden="true"><Icon name={icon} size={14} /></span>
-			<span class="kind">{kindLabel}</span>
+<div class="row row--{tone}" data-part="activity-entry" class:row--quiet={quiet} class:row--nested={nested} class:expanded data-state={states({ [tone]: true, quiet, nested, open: expanded })}>
+	<div class="row-line" data-part="activity-entry-line">
+		<button class="row-main" data-part="activity-entry-open row-button" type="button" onclick={ontoggle} aria-expanded={expanded}>
+			<span class="glyph" data-part="activity-entry-glyph" aria-hidden="true"><Icon name={icon} size={14} /></span>
+			<span class="kind" data-part="activity-entry-kind">{kindLabel}</span>
 			{#if entry.title.trim().toLowerCase() !== (kindLabel ?? '').trim().toLowerCase()}
-				<span class="title">{reveal(entry.title)}</span>
+				<span class="title" data-part="activity-entry-title title">{reveal(entry.title)}</span>
 			{/if}
-			<span class="preview">{reveal(entry.preview)}</span>
-			{#if entry.progress}<span class="progress" aria-live="polite">{entry.progress}</span>{/if}
-			<span class="chevron" class:chevron--open={expanded} aria-hidden="true">
+			<span class="preview" data-part="activity-entry-preview">{reveal(entry.preview)}</span>
+			{#if entry.progress}<span class="progress" data-part="activity-entry-progress" aria-live="polite">{entry.progress}</span>{/if}
+			<span class="chevron" data-part="activity-entry-chevron" class:chevron--open={expanded} data-state={expanded ? 'open' : undefined} aria-hidden="true">
 				<Icon name="chevron-right" size={14} />
 			</span>
 		</button>
 		{#if workers && workers.rows > 0}
 			<button
 				class="workers"
+				data-part="activity-entry-workers button"
 				type="button"
 				aria-expanded={workers.open}
 				title={workers.open ? 'Hide what the workers did' : 'Show what the workers did'}
 				onclick={onworkers}
 			>
-				<span class="chevron" class:chevron--open={workers.open} aria-hidden="true">
+				<span class="chevron" data-part="activity-entry-chevron" class:chevron--open={workers.open} data-state={workers.open ? 'open' : undefined} aria-hidden="true">
 					<Icon name="chevron-right" size={12} />
 				</span>
 				{workerLabel(workers)}
@@ -87,44 +89,44 @@
 	</div>
 
 	{#if expanded}
-		<div class="details">
+		<div class="details" data-part="activity-entry-details">
 			{#if entry.stdout || entry.stderr}
-				<section class="section">
-					<h4 class="section-title">Streaming output</h4>
-					{#if entry.stdout}<pre class="code">{entry.stdout}</pre>{/if}
-					{#if entry.stderr}<pre class="code code--stderr">{entry.stderr}</pre>{/if}
+				<section class="section" data-part="activity-entry-section">
+					<h4 class="section-title" data-part="activity-entry-section-title title">Streaming output</h4>
+					{#if entry.stdout}<pre class="code" data-part="activity-entry-code code">{entry.stdout}</pre>{/if}
+					{#if entry.stderr}<pre class="code code--stderr" data-part="activity-entry-code code" data-state="stderr">{entry.stderr}</pre>{/if}
 				</section>
 			{/if}
 
 			{#if entry.details.output}
-				<section class="section">
-					<h4 class="section-title">Output</h4>
-					<pre class="code">{entry.details.output as string}</pre>
+				<section class="section" data-part="activity-entry-section">
+					<h4 class="section-title" data-part="activity-entry-section-title title">Output</h4>
+					<pre class="code" data-part="activity-entry-code code">{entry.details.output as string}</pre>
 				</section>
 			{/if}
 
 			{#if diff}
-				<section class="section">
-					<h4 class="section-title">Diff</h4>
+				<section class="section" data-part="activity-entry-section">
+					<h4 class="section-title" data-part="activity-entry-section-title title">Diff</h4>
 					<DiffPreview {diff} />
 				</section>
 			{/if}
 
 			{#if transcript}
-				<section class="section">
-					<h4 class="section-title">Worker transcript</h4>
-					<pre class="code">{transcript}</pre>
+				<section class="section" data-part="activity-entry-section">
+					<h4 class="section-title" data-part="activity-entry-section-title title">Worker transcript</h4>
+					<pre class="code" data-part="activity-entry-code code">{transcript}</pre>
 				</section>
 			{/if}
 
 			{#if fields.length > 0}
-				<dl class="fields">
+				<dl class="fields" data-part="activity-entry-fields pairs">
 					{#each fields as [key, value] (key)}
-						<dt class="field-key">{key}</dt>
+						<dt class="field-key" data-part="activity-entry-field-key">{key}</dt>
 						{#if isScalarDetail(value)}
-							<dd class="field-value field-value--inline">{inline(value)}</dd>
+							<dd class="field-value field-value--inline" data-part="activity-entry-field-value">{inline(value)}</dd>
 						{:else}
-							<dd class="field-value"><pre class="code">{pretty(value)}</pre></dd>
+							<dd class="field-value" data-part="activity-entry-field-value"><pre class="code" data-part="activity-entry-code code">{pretty(value)}</pre></dd>
 						{/if}
 					{/each}
 				</dl>
@@ -227,7 +229,7 @@
 		color: var(--color-ink-muted);
 	}
 
-	.row--info .glyph { color: var(--color-accent); }
+	.row--info .glyph { color: var(--color-live-ink); }
 	.row--success .glyph { color: var(--color-ok); }
 	.row--warning .glyph { color: var(--color-warn); }
 	.row--danger .glyph { color: var(--color-err); }
@@ -235,8 +237,8 @@
 	.kind {
 		color: var(--color-ink-secondary);
 		font-weight: var(--weight-semibold);
-		text-transform: uppercase;
-		letter-spacing: 0.05em;
+		text-transform: var(--label-case);
+		letter-spacing: var(--label-tracking);
 		flex-shrink: 0;
 	}
 

@@ -5,6 +5,7 @@
 	// daemon's own events: the turn that carried the comment, and the diffs
 	// of the writes after it.
 	import { spanLabel, type SentComment } from '../review-comments';
+	import { states } from '../looks/parts';
 
 	let { comments }: { comments: SentComment[] } = $props();
 
@@ -15,21 +16,24 @@
 	};
 </script>
 
-<ul class="sent" aria-label="Sent comments">
+<ul class="sent" data-part="sent-comments list" aria-label="Sent comments">
 	{#each comments as c (c.id)}
 		<li
 			class="comment"
+			data-part="sent-comment row"
 			class:comment--resolved={c.status === 'resolved'}
 			class:comment--outdated={c.status === 'outdated'}
+			data-state={states({ resolved: c.status === 'resolved', outdated: c.status === 'outdated' })}
 		>
 			<span
 				class="status"
+				data-part="sent-comments-status"
 				title={c.status === 'outdated'
 					? 'The agent changed these lines before it read the comment'
 					: undefined}>{STATUS[c.status]}</span
 			>
-			<span class="span">{spanLabel(c.start_line, c.end_line)}</span>
-			<span class="body">{c.body}</span>
+			<span class="span" data-part="sent-comments-span">{spanLabel(c.start_line, c.end_line)}</span>
+			<span class="body" data-part="sent-comments-body">{c.body}</span>
 		</li>
 	{/each}
 </ul>

@@ -14,6 +14,7 @@
 	import Icon from './Icon.svelte';
 	import type { TimelineEntry } from '../timeline';
 	import { entryIcon, entryTone, turnMetrics } from '../entry-view';
+	import { states } from '../looks/parts';
 
 	let {
 		entry,
@@ -44,28 +45,28 @@
 	let foldLabel = $derived(`${collapsed ? 'Expand' : 'Collapse'} ${entry.title.toLowerCase()}`);
 </script>
 
-<div class="turn turn--{tone}" class:turn--collapsed={collapsed} role="heading" aria-level={3} title={hint}>
-	<button class="fold" type="button" aria-expanded={!collapsed} aria-label={foldLabel} onclick={ontoggle}>
-		<span class="fold-icon" class:fold-icon--open={!collapsed} aria-hidden="true">
+<div class="turn turn--{tone}" data-part="activity-turn" class:turn--collapsed={collapsed} data-state={states({ [tone]: true, collapsed })} role="heading" aria-level={3} title={hint}>
+	<button class="fold" data-part="activity-turn-fold icon-button" type="button" aria-expanded={!collapsed} aria-label={foldLabel} onclick={ontoggle}>
+		<span class="fold-icon" data-part="activity-turn-fold-icon" class:fold-icon--open={!collapsed} data-state={!collapsed ? 'open' : undefined} aria-hidden="true">
 			<Icon name="chevron-right" size={12} />
 		</span>
 	</button>
-	<span class="glyph" aria-hidden="true"><Icon name={icon} size={14} /></span>
+	<span class="glyph" data-part="activity-turn-glyph" aria-hidden="true"><Icon name={icon} size={14} /></span>
 	{#if onjump}
-		<button class="jump" type="button" title={`${hint} · click to show in the chat`} onclick={onjump}>
-			<span class="turn-label">{entry.title}</span>
-			<span class="turn-prompt">{entry.preview}</span>
+		<button class="jump" data-part="activity-turn-jump row-button" type="button" title={`${hint} · click to show in the chat`} onclick={onjump}>
+			<span class="turn-label" data-part="activity-turn-label section-label">{entry.title}</span>
+			<span class="turn-prompt" data-part="activity-turn-prompt">{entry.preview}</span>
 		</button>
 	{:else}
-		<span class="jump jump--static">
-			<span class="turn-label">{entry.title}</span>
-			<span class="turn-prompt">{entry.preview}</span>
+		<span class="jump jump--static" data-part="activity-turn-jump">
+			<span class="turn-label" data-part="activity-turn-label section-label">{entry.title}</span>
+			<span class="turn-prompt" data-part="activity-turn-prompt">{entry.preview}</span>
 		</span>
 	{/if}
 	{#if collapsed && hidden > 0}
-		<span class="turn-hidden">{hidden} {hidden === 1 ? 'row' : 'rows'}</span>
+		<span class="turn-hidden" data-part="activity-turn-hidden">{hidden} {hidden === 1 ? 'row' : 'rows'}</span>
 	{/if}
-	<span class="turn-metrics" class:turn-metrics--live={live}>{metrics}</span>
+	<span class="turn-metrics" data-part="activity-turn-metrics" class:turn-metrics--live={live} data-state={live ? 'live' : undefined}>{metrics}</span>
 </div>
 
 <style>
@@ -144,7 +145,7 @@
 	}
 
 	.jump:not(.jump--static):hover .turn-label {
-		color: var(--color-accent);
+		color: var(--color-link);
 	}
 
 	/* Same treatment as the kind label on the rows below, one step darker,
@@ -152,8 +153,8 @@
 	.turn-label {
 		flex-shrink: 0;
 		font-weight: var(--weight-semibold);
-		text-transform: uppercase;
-		letter-spacing: 0.05em;
+		text-transform: var(--label-case);
+		letter-spacing: var(--label-tracking);
 	}
 
 	.turn-prompt {
@@ -169,7 +170,7 @@
 	.turn-hidden {
 		flex-shrink: 0;
 		padding: 0 var(--space-2);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		background: color-mix(in srgb, var(--color-ink) 8%, transparent);
 		color: var(--color-ink-muted);
 		font-family: var(--font-mono);

@@ -132,7 +132,7 @@
 </script>
 
 {#if !settings.keyRequired}
-	<p class="hint">
+	<p class="hint" data-part="settings-hint hint">
 		The active preset runs on a local endpoint, so no key is sent unless a tier is bound to one
 		below.
 	</p>
@@ -140,11 +140,12 @@
 
 {#each settings.credentials as cred (cred.id)}
 	{@const refused = refusalOf(`keys:${cred.id}`)}
-	<div class="row">
-		<label class="field">
-			<span class="field-name">Name</span>
+	<div class="row" data-part="settings-row">
+		<label class="field" data-part="settings-field form-field">
+			<span class="field-name" data-part="settings-field-name field-label">Name</span>
 			<input
 				class="input"
+				data-part="settings-input field"
 				type="text"
 				{...refusedAttrs(`${uid}-${cred.id}-name`, refused.fields.name)}
 				value={drafts[cred.id] ?? cred.name}
@@ -154,10 +155,11 @@
 			/>
 		</label>
 		<FieldError id="{uid}-{cred.id}-name" words={refused.fields.name} />
-		<label class="field">
-			<span class="field-name">Host</span>
+		<label class="field" data-part="settings-field form-field">
+			<span class="field-name" data-part="settings-field-name field-label">Host</span>
 			<input
 				class="input"
+				data-part="settings-input field"
 				type="text"
 				{...refusedAttrs(`${uid}-${cred.id}-host`, refused.fields.base_url)}
 				value={hostValue(cred.id, cred.base_url)}
@@ -169,10 +171,11 @@
 		</label>
 		<FieldError id="{uid}-{cred.id}-host" words={refused.fields.base_url} />
 		{#if !cred.stored}
-			<label class="field">
-				<span class="field-name">Key</span>
+			<label class="field" data-part="settings-field form-field">
+				<span class="field-name" data-part="settings-field-name field-label">Key</span>
 				<input
 					class="input"
+					data-part="settings-input field"
 					type="password"
 					autocomplete="off"
 					{...refusedAttrs(`${uid}-${cred.id}-key`, refused.fields.api_key)}
@@ -185,13 +188,14 @@
 			<FieldError id="{uid}-{cred.id}-key" words={refused.fields.api_key} />
 		{/if}
 		<FieldError id="{uid}-{cred.id}-refused" words={refused.message || undefined} />
-		<p class="status">{cred.stored ? "Stored in the OS keychain." : "No key stored."}</p>
-		<p class="uses">{usesFor(cred.id)}</p>
+		<p class="status" data-part="settings-status">{cred.stored ? "Stored in the OS keychain." : "No key stored."}</p>
+		<p class="uses" data-part="settings-uses">{usesFor(cred.id)}</p>
 		{#if managed(cred.id)}<ManagedNote text={managedNote(settings.managed)} />{/if}
-		<div class="actions">
+		<div class="actions" data-part="settings-actions actions">
 			{#if !cred.stored}
 				<button
 					class="btn"
+					data-part="settings-button button"
 					type="button"
 					disabled={managed(cred.id) || (keyDrafts[cred.id] ?? "").trim() === ""}
 					onclick={() => saveRowKey(cred.id, drafts[cred.id] ?? cred.name)}>Save key</button
@@ -199,6 +203,7 @@
 			{/if}
 			<button
 				class="btn"
+				data-part="settings-button button"
 				type="button"
 				disabled={!cred.stored || testing(cred.id)}
 				onclick={() => testKey(cred.id)}>{testing(cred.id) ? "Testing…" : "Test"}</button
@@ -217,12 +222,13 @@
 	</div>
 {/each}
 
-<div class="add">
-<p class="hint">Add a provider source and optional <code>/v1</code> host URL.</p>
-<label class="field">
-	<span class="field-name">Name</span>
+<div class="add" data-part="settings-add">
+<p class="hint" data-part="settings-hint hint">Add a provider source and optional <code>/v1</code> host URL.</p>
+<label class="field" data-part="settings-field form-field">
+	<span class="field-name" data-part="settings-field-name field-label">Name</span>
 	<input
 		class="input"
+		data-part="settings-input field"
 		type="text"
 		{...refusedAttrs(`${uid}-name`, adding.fields.name)}
 		bind:value={newName}
@@ -230,10 +236,11 @@
 	/>
 </label>
 <FieldError id="{uid}-name" words={adding.fields.name} />
-<label class="field">
-	<span class="field-name">Key</span>
+<label class="field" data-part="settings-field form-field">
+	<span class="field-name" data-part="settings-field-name field-label">Key</span>
 	<input
 		class="input"
+		data-part="settings-input field"
 		type="password"
 		autocomplete="off"
 		{...refusedAttrs(`${uid}-key`, adding.fields.api_key)}
@@ -242,10 +249,11 @@
 	/>
 </label>
 <FieldError id="{uid}-key" words={adding.fields.api_key} />
-<label class="field">
-	<span class="field-name">Host</span>
+<label class="field" data-part="settings-field form-field">
+	<span class="field-name" data-part="settings-field-name field-label">Host</span>
 	<input
 		class="input"
+		data-part="settings-input field"
 		type="text"
 		{...refusedAttrs(`${uid}-host`, adding.fields.base_url)}
 		bind:value={newHost}
@@ -255,9 +263,10 @@
 <FieldError id="{uid}-host" words={adding.fields.base_url} />
 <FieldError id="{uid}-refused" words={adding.message || undefined} />
 {#if addManaged}<ManagedNote text={managedNote(settings.managed)} />{/if}
-<div class="actions">
+<div class="actions" data-part="settings-actions actions">
 	<button
 		class="btn"
+		data-part="settings-button button"
 		type="button"
 		disabled={addManaged || newName.trim() === ""}
 		onclick={addSource}>Add source</button
@@ -344,7 +353,7 @@
 	}
 
 	.btn:hover:not(:disabled) {
-		border-color: var(--color-accent);
+		border-color: var(--color-control-hover);
 	}
 
 	.btn:disabled {

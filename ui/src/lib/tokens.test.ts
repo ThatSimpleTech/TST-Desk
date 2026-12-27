@@ -7,45 +7,33 @@
 //
 // It also pins the override direction, which is the part that is easy to get
 // backwards — an explicit light choice has to beat a dark OS.
+//
+// Modern and Retro lay their own values over these (TD-5567), so every rule
+// here is asked of every look in both themes. What only a look's own file has
+// to keep is in looks/look-sheets.test.ts.
 
 import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
+import { BASE, LOOK_SHEETS, OWN_LOOKS, PALETTES, contrast, palette, valueOf } from "./looks/sheets.test-util";
 
-// Same shape as timeline-bench.test.ts: the app tree is browser-typed and
-// @types/node is deliberately not a dependency, so tests that touch the
-// filesystem use the ambient shims in node-test-shims.d.ts.
-const CSS = readFileSync(resolve(process.cwd(), "src/lib/tokens.css"), "utf-8");
-
-/** The declarations of the rule opened by `selector`, as token → value. */
-function tokensOf(selector: string): Record<string, string> {
-	const at = CSS.indexOf(selector);
-	if (at < 0) throw new Error(`no rule for ${selector}`);
-	const open = CSS.indexOf("{", at);
-	const body = CSS.slice(open + 1, CSS.indexOf("\n}", open));
-	const out: Record<string, string> = {};
-	for (const line of body.split("\n")) {
-		const m = /^\s*(--[\w-]+)\s*:\s*(.+?);\s*$/.exec(line);
-		if (m) out[m[1]] = m[2].trim();
-	}
-	return out;
-}
+const CSS = BASE.css;
 
 describe("dark palette", () => {
-	const media = tokensOf(':root:not([data-theme="light"])');
-	const forced = tokensOf(':root[data-theme="dark"]');
-
 	it("is not empty, so a broken parse cannot pass this file", () => {
-		expect(Object.keys(media).length).toBeGreaterThan(15);
+		expect(Object.keys(BASE.media).length).toBeGreaterThan(15);
 	});
 
-	it("declares the same tokens in both rules", () => {
-		expect(Object.keys(forced).sort()).toEqual(Object.keys(media).sort());
-	});
+	const sheets = [["tokens.css", BASE] as const, ...OWN_LOOKS.map((id) => [`${id}.css`, LOOK_SHEETS[id]] as const)];
+	for (const [file, { media, forced }] of sheets) {
+		it(`${file} declares the same tokens in both rules`, () => {
+			expect(Object.keys(forced).sort()).toEqual(Object.keys(media).sort());
+		});
 
-	it("declares the same values in both rules", () => {
-		expect(forced).toEqual(media);
-	});
+		it(`${file} declares the same values in both rules`, () => {
+			expect(forced).toEqual(media);
+		});
+	}
 });
 
 // ── Text contrast ─────────────────────────────────────────────────────────
@@ -56,72 +44,67 @@ describe("dark palette", () => {
 // the rail's section labels, placeholders and hints are set in it on the
 // sunken wash — the surface with the least headroom.
 
-/** Relative luminance of a #rrggbb colour (WCAG 2.x). */
-function luminance(hex: string): number {
-	const n = parseInt(hex.slice(1), 16);
-	const [r, g, b] = [16, 8, 0].map((shift) => {
-		const c = ((n >> shift) & 255) / 255;
-		return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-	});
-	return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
+const SURFACES = ["--color-ground", "--color-lifted", "--color-sunken"];
 
-function contrast(a: string, b: string): number {
-	const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
-	return (hi + 0.05) / (lo + 0.05);
-}
+/** Classic is frozen as it was, and three of its light pairs fall short of
+ *  4.5:1 on the sunken wash: the accent as text (4.30), and the number (4.07)
+ *  and string (4.42) colours in code. They stay allowed as those very colours,
+ *  so a look with a palette of its own has to do better. */
+const KNOWN_SHORT = new Set(["#b4532a on #f1eee6", "#9a6a1b on #f1eee6", "#3e7a4e on #f1eee6"]);
 
-describe("text contrast", () => {
-	const palettes = {
-		light: tokensOf(":root {"),
-		dark: tokensOf(':root[data-theme="dark"]'),
-	};
+describe.each(PALETTES)("text contrast, $name", ({ tokens }) => {
+	/** Both tokens resolved to colours, and at least 4.5:1 apart. */
+	function reachesAA(ink: string, surface: string): void {
+		const [a, b] = [valueOf(tokens, ink), valueOf(tokens, surface)];
+		if (KNOWN_SHORT.has(`${a} on ${b}`)) return;
+		expect(contrast(a, b), `${ink} ${a} on ${surface} ${b}`).toBeGreaterThanOrEqual(4.5);
+	}
+
 	const inks = ["--color-ink", "--color-ink-secondary", "--color-ink-muted"];
-	const surfaces = ["--color-ground", "--color-lifted", "--color-sunken"];
-
-	for (const [theme, palette] of Object.entries(palettes)) {
-		for (const ink of inks) {
-			for (const surface of surfaces) {
-				it(`${theme}: ${ink} reaches AA on ${surface}`, () => {
-					expect(palette[ink]).toMatch(/^#[0-9a-f]{6}$/i);
-					expect(palette[surface]).toMatch(/^#[0-9a-f]{6}$/i);
-					expect(contrast(palette[ink], palette[surface])).toBeGreaterThanOrEqual(4.5);
-				});
-			}
+	for (const ink of inks) {
+		for (const surface of SURFACES) {
+			it(`${ink} reaches AA on ${surface}`, () => reachesAA(ink, surface));
 		}
 	}
-});
 
-// ── Accent and status pairs (TD-5413, A11Y-07) ─────────────────────────────
-//
-// The dark theme lifted the accent but kept white on it: 2.42:1, and 2.02:1
-// on hover, on every primary button, "On" switch and selected row. These
-// pairs were never in the test above, which is how that shipped.
-
-describe("accent and status contrast", () => {
-	const palettes = {
-		light: tokensOf(":root {"),
-		dark: tokensOf(':root[data-theme="dark"]'),
-	};
-	const surfaces = ["--color-ground", "--color-lifted", "--color-sunken"];
-
-	for (const [theme, palette] of Object.entries(palettes)) {
-		for (const fill of ["--color-accent", "--color-accent-hover", "--color-err"]) {
-			it(`${theme}: --color-on-accent reaches AA on ${fill}`, () => {
-				expect(contrast(palette["--color-on-accent"], palette[fill])).toBeGreaterThanOrEqual(4.5);
-			});
+	it("ink reaches AA where a look may choose the surface", () => {
+		for (const surface of ["--color-user-bubble", "--header-bg", "--row-hover-bg", "--row-active-bg"]) {
+			for (const ink of inks) reachesAA(ink, surface);
 		}
-		for (const hue of ["--color-ok", "--color-warn", "--color-err"]) {
-			for (const surface of surfaces) {
-				it(`${theme}: ${hue} reaches AA on ${surface}`, () => {
-					expect(contrast(palette[hue], palette[surface])).toBeGreaterThanOrEqual(4.5);
-				});
-			}
-		}
-		it(`${theme}: --color-ink-muted reaches AA on --color-user-bubble`, () => {
-			expect(contrast(palette["--color-ink-muted"], palette["--color-user-bubble"])).toBeGreaterThanOrEqual(4.5);
-		});
-	}
+		for (const surface of ["--md-code-bg", "--md-block-bg", "--md-head-bg"]) reachesAA("--color-ink", surface);
+	});
+
+	// ── Accent and status pairs (TD-5413, A11Y-07) ─────────────────────────
+	//
+	// The dark theme lifted the accent but kept white on it: 2.42:1, and
+	// 2.02:1 on hover, on every primary button, "On" switch and selected row.
+	// These pairs were never in the test above, which is how that shipped.
+
+	it.each([
+		["--color-on-accent", "--color-accent"],
+		["--color-on-accent", "--color-accent-hover"],
+		["--color-on-accent", "--color-err"],
+		["--color-on-primary", "--color-primary"],
+		["--color-on-primary", "--color-primary-hover"],
+		["--color-on-selected", "--color-selected"],
+		["--color-on-selected", "--color-selected-hover"],
+		["--color-on-avatar", "--color-avatar"],
+	])("%s reaches AA on %s", (ink, fill) => reachesAA(ink, fill));
+
+	it.each(["--color-ok", "--color-warn", "--color-err"])("%s reaches AA on every surface", (hue) => {
+		for (const surface of SURFACES) reachesAA(hue, surface);
+	});
+
+	it.each(["--color-link", "--color-link-hover", "--color-active-ink", "--color-live-ink", "--color-ask-ink"])(
+		"%s, which colours words, reaches AA on every surface",
+		(ink) => {
+			for (const surface of SURFACES) reachesAA(ink, surface);
+		},
+	);
+
+	it("code keeps every colour readable on its block", () => {
+		for (const ink of Object.keys(tokens).filter((name) => name.startsWith("--syn-"))) reachesAA(ink, "--md-block-bg");
+	});
 });
 
 // ── Background veils (TD-5202) ────────────────────────────────────────────
@@ -145,24 +128,19 @@ function hex(rgb: number[]): string {
 }
 
 describe("background veils", () => {
-	const palettes = { light: tokensOf(":root {"), dark: tokensOf(':root[data-theme="dark"]') };
+	it.each(PALETTES)("$name: every veil is the ground colour, partly clear", ({ tokens }) => {
+		for (const name of VEILS) {
+			const veil = rgba(tokens[name] ?? "");
+			expect(hex(veil.rgb), name).toBe(valueOf(tokens, "--color-ground"));
+			expect(veil.alpha, name).toBeGreaterThan(0);
+			expect(veil.alpha, name).toBeLessThan(1);
+		}
+	});
 
-	for (const [theme, palette] of Object.entries(palettes)) {
-		it(`${theme}: every veil is the ground colour, partly clear`, () => {
-			for (const name of VEILS) {
-				const veil = rgba(palette[name] ?? "");
-				expect(hex(veil.rgb), name).toBe(palette["--color-ground"]);
-				expect(veil.alpha, name).toBeGreaterThan(0);
-				expect(veil.alpha, name).toBeLessThan(1);
-			}
-		});
-	}
-
-	it("dark: the galaxy's veil keeps body text at AA over its core, where stars add up to white", () => {
-		const dark = palettes.dark;
+	it.each(PALETTES.filter((p) => p.theme === "dark"))("$name: the galaxy's veil keeps body text at AA over its core, where stars add up to white", ({ tokens: dark }) => {
 		const veil = rgba(dark["--bg-galaxy-veil"]);
 		const core = veil.rgb.map((ground) => 255 * (1 - veil.alpha) + ground * veil.alpha);
-		expect(contrast(dark["--color-ink"], hex(core))).toBeGreaterThanOrEqual(4.5);
+		expect(contrast(valueOf(dark, "--color-ink"), hex(core))).toBeGreaterThanOrEqual(4.5);
 	});
 });
 
@@ -172,8 +150,7 @@ describe("background veils", () => {
 // share only ever raises a veil above the default, never thins it further.
 
 describe("Vivid veils", () => {
-	const light = tokensOf(":root {");
-	const dark = tokensOf(':root[data-theme="dark"]');
+	const light = palette("classic", "light");
 	const share = (value: string | undefined): number => {
 		const m = /^(\d+)%$/.exec(value ?? "");
 		if (!m) throw new Error(`not a share: ${value}`);
@@ -181,15 +158,15 @@ describe("Vivid veils", () => {
 	};
 	const fallback = share(light["--bg-veil-vivid"]);
 
-	it("thins every veil to well under its strength by default, in both themes", () => {
+	it("thins every veil to well under its strength by default, in every look and theme", () => {
 		expect(fallback).toBeGreaterThanOrEqual(0.3);
 		expect(fallback).toBeLessThanOrEqual(0.5);
-		expect(dark["--bg-veil-vivid"]).toBeUndefined();
+		for (const { name, tokens } of PALETTES) expect(share(tokens["--bg-veil-vivid"]), name).toBe(fallback);
 	});
 
 	it("raises the share only for a veil that exists, and never above the full veil", () => {
-		const own = [light, dark].flatMap((palette) =>
-			Object.entries(palette).filter(([name]) => name.endsWith("-veil-vivid") && name !== "--bg-veil-vivid"),
+		const own = PALETTES.flatMap(({ tokens }) =>
+			Object.entries(tokens).filter(([name]) => name.endsWith("-veil-vivid") && name !== "--bg-veil-vivid"),
 		);
 		expect(own.map(([name]) => name)).toContain("--bg-aurora-veil-vivid");
 		for (const [name, value] of own) {

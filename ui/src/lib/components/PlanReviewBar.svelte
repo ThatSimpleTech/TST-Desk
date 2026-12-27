@@ -6,7 +6,7 @@
 </script>
 
 {#if pending.length > 0}
-	<footer class="plan-bar" aria-label="Plan from the agent">
+	<footer class="plan-bar" data-part="plan-review-bar bar" aria-label="Plan from the agent">
 		{#each pending as card (card.toolCallId)}
 			<PlanReviewCard {card} />
 		{/each}

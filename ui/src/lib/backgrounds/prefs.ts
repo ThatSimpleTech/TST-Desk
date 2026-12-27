@@ -2,11 +2,16 @@
 // in this window's localStorage, not in the daemon's config, so a phone and
 // a laptop attached to one daemon can each keep their own.
 //
+// Each look keeps its own (TD-5567). What a device stored before there were
+// looks is Classic's, under the same keys as ever; the other looks add their
+// name to the key, and start with no background and no ripples.
+//
 // Storage is allowed to fail. A private window, blocked site data or a
 // webview with storage switched off can make the getter itself throw, so
 // every touch goes through these helpers and a failure reads as "nothing
 // stored" and falls back to the defaults below.
 
+import type { LookId } from "../looks/looks";
 import { DEFAULT_BACKGROUND, isBackgroundId, type BackgroundId } from "./catalog";
 
 export const BACKGROUND_KEY = "tst-desk:background";
@@ -16,6 +21,12 @@ export const BEHIND_CHATS_KEY = "tst-desk:background-behind-chats";
 export const STRENGTH_KEY = "tst-desk:background-strength";
 /** The last background other than Off, so the palette's toggle can bring it back. */
 export const LAST_ON_KEY = "tst-desk:background-last";
+
+/** Where *look* keeps the value of *key*. Classic's keys are the plain ones,
+ *  so nobody's stored background moves. */
+export function keyFor(key: string, look: LookId): string {
+	return look === "classic" ? key : `${key}:${look}`;
+}
 
 /** How much the veil behind the panes quiets a background. Subtle is the
  *  veil as its token has it, strong enough that all text keeps AA; Vivid
@@ -38,6 +49,7 @@ export interface BackgroundPrefs {
 	strength: BackgroundStrength;
 }
 
+/** Classic's, and what every device had before there were looks. */
 export const DEFAULT_PREFS: Readonly<BackgroundPrefs> = {
 	id: DEFAULT_BACKGROUND,
 	motion: true,
@@ -45,6 +57,12 @@ export const DEFAULT_PREFS: Readonly<BackgroundPrefs> = {
 	behindChats: false,
 	strength: "subtle",
 };
+
+/** What a look starts with. Classic is the window as it always was; Modern
+ *  and Retro start plain, and a person can pick any background there too. */
+export function defaultPrefs(look: LookId): Readonly<BackgroundPrefs> {
+	return look === "classic" ? DEFAULT_PREFS : { ...DEFAULT_PREFS, id: "off", ripples: false };
+}
 
 export type ReadStore = Pick<Storage, "getItem">;
 export type WriteStore = Pick<Storage, "setItem">;
@@ -75,23 +93,24 @@ function readFlag(store: ReadStore | null, key: string, fallback: boolean): bool
 	return fallback;
 }
 
-export function readPrefs(store: ReadStore | null): BackgroundPrefs {
-	const id = readItem(store, BACKGROUND_KEY);
-	const strength = readItem(store, STRENGTH_KEY);
+export function readPrefs(store: ReadStore | null, look: LookId): BackgroundPrefs {
+	const start = defaultPrefs(look);
+	const id = readItem(store, keyFor(BACKGROUND_KEY, look));
+	const strength = readItem(store, keyFor(STRENGTH_KEY, look));
 	return {
-		id: isBackgroundId(id) ? id : DEFAULT_PREFS.id,
-		motion: readFlag(store, MOTION_KEY, DEFAULT_PREFS.motion),
-		ripples: readFlag(store, RIPPLES_KEY, DEFAULT_PREFS.ripples),
-		behindChats: readFlag(store, BEHIND_CHATS_KEY, DEFAULT_PREFS.behindChats),
-		strength: isStrength(strength) ? strength : DEFAULT_PREFS.strength,
+		id: isBackgroundId(id) ? id : start.id,
+		motion: readFlag(store, keyFor(MOTION_KEY, look), start.motion),
+		ripples: readFlag(store, keyFor(RIPPLES_KEY, look), start.ripples),
+		behindChats: readFlag(store, keyFor(BEHIND_CHATS_KEY, look), start.behindChats),
+		strength: isStrength(strength) ? strength : start.strength,
 	};
 }
 
 /** The background to come back to from Off: the last one this device had
- *  on, or the default. */
-export function readLastOn(store: ReadStore | null): BackgroundId {
-	const id = readItem(store, LAST_ON_KEY);
-	return isBackgroundId(id) && id !== "off" ? id : DEFAULT_PREFS.id;
+ *  on in this look, or the first one the app ever had. */
+export function readLastOn(store: ReadStore | null, look: LookId): BackgroundId {
+	const id = readItem(store, keyFor(LAST_ON_KEY, look));
+	return isBackgroundId(id) && id !== "off" ? id : DEFAULT_BACKGROUND;
 }
 
 /** Store one value. False when it could not be kept (no storage, quota,

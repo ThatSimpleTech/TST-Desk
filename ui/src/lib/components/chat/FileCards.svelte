@@ -31,23 +31,23 @@
 
 {#if block.status !== "error"}
 	{#if files.length > 0}
-		<div class="file-cards">
+		<div class="file-cards" data-part="file-cards">
 			{#each files as file (file.artifactId)}
 				<FileCard {file} />
 			{/each}
 			{#if caption !== null}
-				<p class="caption">{caption}</p>
+				<p class="caption" data-part="file-cards-caption hint">{caption}</p>
 			{/if}
 		</div>
 	{:else if sending !== null}
-		<div class="file-cards">
-			<div class="skeleton" role="status">
-				<span class="kind" aria-hidden="true"></span>
-				<span class="line">{sending}</span>
+		<div class="file-cards" data-part="file-cards">
+			<div class="skeleton" data-part="file-cards-skeleton" role="status">
+				<span class="kind" data-part="file-cards-kind" aria-hidden="true"></span>
+				<span class="line" data-part="file-cards-line">{sending}</span>
 			</div>
 		</div>
 	{:else if cut}
-		<p class="not-sent">Not sent: the turn was cut off.</p>
+		<p class="not-sent" data-part="file-cards-not-sent">Not sent: the turn was cut off.</p>
 	{/if}
 {/if}
 

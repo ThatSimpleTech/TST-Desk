@@ -75,19 +75,19 @@
 	}
 </script>
 
-<form class="cfg-form" aria-label={label} onsubmit={submit}>
+<form class="cfg-form" data-part="config-form" aria-label={label} onsubmit={submit}>
 	{#each fields as field (field.name)}
 		{@const fid = `${idPrefix}-${field.name}`}
-		<div class="cfg-form-row">
-			<label class="cfg-label" for={fid}>
+		<div class="cfg-form-row" data-part="config-form-row">
+			<label class="cfg-label" data-part="config-label field-label" for={fid}>
 				<span>{field.name}</span>
-				{#if field.node.unit}<span class="cfg-unit">{field.node.unit}</span>{/if}
-				{#if field.required}<span class="cfg-unit">needed</span>{/if}
+				{#if field.node.unit}<span class="cfg-unit" data-part="config-unit">{field.node.unit}</span>{/if}
+				{#if field.required}<span class="cfg-unit" data-part="config-unit">needed</span>{/if}
 			</label>
 			{#if field.node.kind === 'bool'}
-				<input id={fid} type="checkbox" bind:checked={checks[field.name]} />
+				<input data-part="checkbox" id={fid} type="checkbox" bind:checked={checks[field.name]} />
 			{:else if field.node.kind === 'enum' || field.node.choices_from.length > 0}
-				<select id={fid} class="cfg-input" bind:value={drafts[field.name]}>
+				<select id={fid} class="cfg-input" data-part="config-input field" bind:value={drafts[field.name]}>
 					<option value="">{field.required ? 'choose' : 'none'}</option>
 					{#each field.node.kind === 'enum' ? field.node.choices : choicesFor(field.node, configEditor.values) as choice (String(choice))}
 						<option value={String(choice)}>{String(choice)}</option>
@@ -97,6 +97,7 @@
 				<textarea
 					id={fid}
 					class="cfg-input"
+					data-part="config-input field"
 					spellcheck="false"
 					placeholder={'{}'}
 					bind:value={drafts[field.name]}
@@ -105,6 +106,7 @@
 				<input
 					id={fid}
 					class="cfg-input"
+					data-part="config-input field"
 					type="text"
 					spellcheck="false"
 					autocomplete="off"
@@ -112,14 +114,14 @@
 					bind:value={drafts[field.name]}
 				/>
 			{/if}
-			<p class="cfg-hint">{field.node.description}</p>
+			<p class="cfg-hint" data-part="config-hint hint">{field.node.description}</p>
 		</div>
 	{/each}
 	{#if error}
-		<p class="cfg-error" role="alert">{error}</p>
+		<p class="cfg-error" data-part="config-error error" role="alert">{error}</p>
 	{/if}
-	<div class="cfg-row">
-		<button class="cfg-button cfg-button--on" type="submit">Add</button>
-		<button class="cfg-button" type="button" onclick={oncancel}>Cancel</button>
+	<div class="cfg-row" data-part="config-row">
+		<button class="cfg-button cfg-button--on" data-part="config-button button button-primary" type="submit">Add</button>
+		<button class="cfg-button" data-part="config-button button" type="button" onclick={oncancel}>Cancel</button>
 	</div>
 </form>

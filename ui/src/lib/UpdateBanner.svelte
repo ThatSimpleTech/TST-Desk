@@ -32,18 +32,18 @@
 </script>
 
 {#if visible && status}
-	<div class="update" role="status">
-		<div class="text">
-			<span class="title">{bannerTitle(status)}</span>
+	<div class="update" data-part="update card" role="status">
+		<div class="text" data-part="update-text">
+			<span class="title" data-part="update-title title">{bannerTitle(status)}</span>
 			{#if status.detail}
-				<span class="body">{status.detail}</span>
+				<span class="body" data-part="update-body">{status.detail}</span>
 			{/if}
 		</div>
-		<div class="actions">
+		<div class="actions" data-part="update-actions actions">
 			{#if action}
-				<button class="go" type="button" onclick={runAction}>{actionLabel(action)}</button>
+				<button class="go" data-part="update-go button button-primary" type="button" onclick={runAction}>{actionLabel(action)}</button>
 			{/if}
-			<button class="later" type="button" onclick={dismissUpdate}>Later</button>
+			<button class="later" data-part="update-later button" type="button" onclick={dismissUpdate}>Later</button>
 		</div>
 	</div>
 {/if}
@@ -58,7 +58,7 @@
 		padding: var(--space-3) var(--space-6);
 		background: var(--color-sunken);
 		border-bottom: var(--border-width) solid var(--color-hairline);
-		border-left: 3px solid var(--color-accent);
+		border-left: 3px solid var(--color-ask);
 	}
 
 	.text {
@@ -89,15 +89,15 @@
 	.go,
 	.later {
 		font-size: var(--text-sm);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		padding: var(--space-1) var(--space-3);
 		cursor: pointer;
 	}
 
 	.go {
-		color: var(--color-on-accent);
-		background: var(--color-accent);
-		border: 1px solid var(--color-accent);
+		color: var(--color-on-primary);
+		background: var(--color-primary);
+		border: 1px solid var(--color-primary);
 	}
 
 	.later {

@@ -48,51 +48,53 @@
 	];
 </script>
 
-<p class="hint">Applies to new sessions.</p>
+<p class="hint" data-part="settings-hint hint">Applies to new sessions.</p>
 
-<div class="choices" role="radiogroup" aria-label="Agent engine">
+<div class="choices" data-part="settings-choices choices" role="radiogroup" aria-label="Agent engine">
 	{#each ENGINES as option (option.kind)}
 		<button
 			class="choice"
+			data-part="settings-choice choice"
 			class:choice--active={settings.engine === option.kind}
+			data-state={settings.engine === option.kind ? 'active' : undefined}
 			type="button"
 			role="radio"
 			aria-checked={settings.engine === option.kind}
 			disabled={settings.savingEngine || managed || (option.kind === "grok" && held)}
 			onclick={() => setEngine(option.kind)}
 		>
-			<span class="choice-label">{option.label}</span>
-			<span class="choice-blurb">{option.blurb}</span>
+			<span class="choice-label" data-part="settings-choice-label">{option.label}</span>
+			<span class="choice-blurb" data-part="settings-choice-blurb">{option.blurb}</span>
 		</button>
 	{/each}
 </div>
 {#if managed}<ManagedNote text={managedNote(settings.managed)} />{/if}
 
 {#if !settings.grokAvailable}
-	<div class="missing">
-		<p class="hint" class:warn={!held}>
+	<div class="missing" data-part="settings-missing">
+		<p class="hint" data-part="settings-hint hint" class:warn={!held} data-state={!held ? 'warn' : undefined}>
 			Grok Build is not on this computer.
 			<a href={INSTALL_PAGE} onclick={openInstallPage}>Install Grok Build</a>, run
 			<code>grok login</code>, then check again.
 		</p>
-		<button class="btn" type="button" disabled={check === "asked"} onclick={checkAgain}>Check again</button>
-		{#if check === "missing"}<span class="hint" role="status">Still not found.</span>{/if}
+		<button class="btn" data-part="settings-button button" type="button" disabled={check === "asked"} onclick={checkAgain}>Check again</button>
+		{#if check === "missing"}<span class="hint" data-part="settings-hint hint" role="status">Still not found.</span>{/if}
 	</div>
 {:else if settings.engine === "grok"}
-	<p class="hint">Grok CLI is ready for new sessions.</p>
+	<p class="hint" data-part="settings-hint hint">Grok CLI is ready for new sessions.</p>
 {/if}
 
 <GrokOnPicker />
 
 {#if grok.extensions.length > 0}
-	<h2 class="sub">Grok CLI extensions</h2>
-	<ul class="ext">
+	<h2 class="sub" data-part="settings-sub title">Grok CLI extensions</h2>
+	<ul class="ext" data-part="settings-ext list">
 		{#each grok.extensions as item (item.kind + item.name)}
 			<li>
-				<span class="kind">{item.kind}</span>
+				<span class="kind" data-part="settings-kind">{item.kind}</span>
 				<strong>{item.name}</strong>
 				{#if item.detail}
-					<span class="detail">{item.detail}</span>
+					<span class="detail" data-part="settings-detail">{item.detail}</span>
 				{/if}
 			</li>
 		{/each}
@@ -100,12 +102,12 @@
 {/if}
 
 {#if grok.sessions.length > 0}
-	<h2 class="sub">Grok TUI sessions</h2>
-	<ul class="ext">
+	<h2 class="sub" data-part="settings-sub title">Grok TUI sessions</h2>
+	<ul class="ext" data-part="settings-ext list">
 		{#each grok.sessions as row (row.id)}
 			<li>
 				<strong>{row.title}</strong>
-				<span class="detail">{row.id.slice(0, 8)} {row.cwd}</span>
+				<span class="detail" data-part="settings-detail">{row.id.slice(0, 8)} {row.cwd}</span>
 			</li>
 		{/each}
 	</ul>
@@ -136,7 +138,7 @@
 		cursor: pointer;
 	}
 	.choice--active {
-		border-color: var(--color-accent);
+		border-color: var(--color-selected);
 	}
 	.choice:disabled {
 		opacity: 0.6;
@@ -156,7 +158,7 @@
 		flex-basis: 100%;
 	}
 	.missing a {
-		color: var(--color-accent);
+		color: var(--color-link);
 	}
 	.btn {
 		font-size: var(--text-sm);
@@ -168,7 +170,7 @@
 		cursor: pointer;
 	}
 	.btn:hover:not(:disabled) {
-		border-color: var(--color-accent);
+		border-color: var(--color-control-hover);
 	}
 	.btn:disabled {
 		opacity: 0.6;
@@ -205,7 +207,7 @@
 		flex-wrap: wrap;
 	}
 	.kind {
-		text-transform: uppercase;
+		text-transform: var(--label-case);
 		color: var(--color-ink-muted);
 		font-size: var(--text-xs);
 		min-width: 3.5rem;

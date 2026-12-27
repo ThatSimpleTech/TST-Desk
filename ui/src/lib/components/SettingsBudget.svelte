@@ -63,13 +63,14 @@
 </script>
 
 {#if session.sessionId === null}
-	<p class="hint">Open a workspace to set its budget.</p>
+	<p class="hint" data-part="settings-hint hint">Open a workspace to set its budget.</p>
 {:else}
-	<p class="hint">Optional session spend limit. Leave blank for unlimited.</p>
-	<label class="field">
-		<span class="field-name">Spend</span>
+	<p class="hint" data-part="settings-hint hint">Optional session spend limit. Leave blank for unlimited.</p>
+	<label class="field" data-part="settings-field form-field">
+		<span class="field-name" data-part="settings-field-name field-label">Spend</span>
 		<input
 			class="input"
+			data-part="settings-input field"
 			type="text"
 			inputmode="decimal"
 			placeholder="Unlimited"
@@ -81,10 +82,10 @@
 		/>
 	</label>
 	<FieldError id="{uid}-refused" {words} />
-	<div class="actions">
-		<button class="save" type="button" onclick={commit}>Save</button>
+	<div class="actions" data-part="settings-actions actions">
+		<button class="save" data-part="settings-save button button-primary" type="button" onclick={commit}>Save</button>
 		{#if session.spendConfigured || (session.boundary !== null && session.boundary.spend_usd !== null)}
-			<button class="clear" type="button" onclick={() => save(null)}>Clear</button>
+			<button class="clear" data-part="settings-clear button" type="button" onclick={() => save(null)}>Clear</button>
 		{/if}
 	</div>
 {/if}
@@ -134,8 +135,8 @@
 	}
 
 	.save {
-		color: var(--color-on-accent);
-		background: var(--color-accent);
+		color: var(--color-on-primary);
+		background: var(--color-primary);
 		border: none;
 	}
 

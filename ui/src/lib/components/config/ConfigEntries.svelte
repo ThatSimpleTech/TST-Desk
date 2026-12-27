@@ -20,6 +20,7 @@
 	import Icon from '../Icon.svelte';
 	import ConfigAddForm from './ConfigAddForm.svelte';
 	import ConfigGroup from './ConfigGroup.svelte';
+	import { states } from '../../looks/parts';
 
 	let {
 		node,
@@ -88,19 +89,20 @@
 
 <div
 	class:cfg-group={!flat}
+	data-part="config-group"
 	role="group"
 	aria-labelledby={flat ? undefined : `${idBase}-label`}
 	aria-label={flat ? name : undefined}
 >
 	{#if !flat}
-		<span id="{idBase}-label" class="cfg-label">{name}</span>
-		{#if node.description}<p class="cfg-hint">{node.description}</p>{/if}
+		<span id="{idBase}-label" class="cfg-label" data-part="config-label field-label">{name}</span>
+		{#if node.description}<p class="cfg-hint" data-part="config-hint hint">{node.description}</p>{/if}
 	{/if}
 	{#if !node.editable && node.note}
-		<p class="cfg-note">{node.note}</p>
+		<p class="cfg-note" data-part="config-note hint">{node.note}</p>
 	{/if}
 	{#if configEditor.locked[pathKey(path)]}
-		<p class="cfg-note">{LOCKED_NOTE}</p>
+		<p class="cfg-note" data-part="config-note hint">{LOCKED_NOTE}</p>
 	{/if}
 	{#if configEditor.managed[pathKey(path)]}
 		<ManagedNote text={configEditor.managedNote} />
@@ -110,28 +112,30 @@
 		{@const open = visible !== null || isOpen(entryPath)}
 		{@const entryEditable = editable && !isManagedPath(entryPath)}
 		{#if visible === null || visible.has(pathKey(entryPath))}
-			<div class="cfg-entry">
-				<div class="cfg-entry-head">
+			<div class="cfg-entry" data-part="config-entry">
+				<div class="cfg-entry-head" data-part="config-entry-head">
 					<button
 						class="cfg-group-head"
+						data-part="config-group-head row-button"
 						type="button"
 						aria-expanded={open}
 						onclick={() => setOpen(entryPath, !open)}
 					>
-						<span class="cfg-chevron" class:cfg-chevron--open={open}><Icon name="chevron-right" size={12} /></span>
+						<span class="cfg-chevron" data-part="config-chevron" class:cfg-chevron--open={open} data-state={open ? 'open' : undefined}><Icon name="chevron-right" size={12} /></span>
 						<span>{title(entry)}</span>
 					</button>
 					{#if entryEditable && node.removable}
 						{#if confirming === String(entry.key)}
-							<span class="cfg-row">
-								<button class="cfg-button cfg-button--danger" type="button" onclick={() => remove(entry.key)}
+							<span class="cfg-row" data-part="config-row">
+								<button class="cfg-button cfg-button--danger" data-part="config-button button button-danger" type="button" onclick={() => remove(entry.key)}
 									>Remove</button
 								>
-								<button class="cfg-button" type="button" onclick={() => (confirming = null)}>Keep</button>
+								<button class="cfg-button" data-part="config-button button" type="button" onclick={() => (confirming = null)}>Keep</button>
 							</span>
 						{:else}
 							<button
 								class="cfg-button cfg-button--quiet"
+								data-part="config-button button button-quiet"
 								type="button"
 								aria-label={`Remove ${title(entry)}`}
 								onclick={() => (confirming = String(entry.key))}><Icon name="trash" size={12} /></button
@@ -140,14 +144,14 @@
 					{/if}
 				</div>
 				{#if open && entryNode}
-					<div class="cfg-entry-body">
+					<div class="cfg-entry-body" data-part="config-entry-body">
 						<ConfigGroup node={entryNode} path={entryPath} name={title(entry)} readonly={!entryEditable} {visible} flat />
 					</div>
 				{/if}
 			</div>
 		{/if}
 	{:else}
-		<p class="cfg-muted">None yet.</p>
+		<p class="cfg-muted" data-part="config-muted">None yet.</p>
 	{/each}
 	{#if editable && node.addable && Array.isArray(held) && def}
 		{#if adding}
@@ -162,9 +166,10 @@
 				}}
 			/>
 		{:else}
-			<div class="cfg-control">
+			<div class="cfg-control" data-part="config-control">
 				<button
 					class="cfg-button"
+					data-part="config-button button"
 					type="button"
 					aria-label={`Add to ${name}`}
 					onclick={() => (adding = true)}
@@ -174,13 +179,15 @@
 			</div>
 		{/if}
 	{/if}
-	{#if node.add_note}<p class="cfg-muted">{node.add_note}</p>{/if}
-	{#if node.remove_note}<p class="cfg-muted">{node.remove_note}</p>{/if}
+	{#if node.add_note}<p class="cfg-muted" data-part="config-muted">{node.add_note}</p>{/if}
+	{#if node.remove_note}<p class="cfg-muted" data-part="config-muted">{node.remove_note}</p>{/if}
 	{#if lastSave}
 		<p
 			class="cfg-status"
+			data-part="config-status"
 			class:cfg-status--saved={lastSave.state === 'saved'}
 			class:cfg-status--error={lastSave.state === 'error'}
+			data-state={states({ saved: lastSave.state === 'saved', error: lastSave.state === 'error' })}
 			aria-live="polite"
 		>
 			{#if lastSave.state === 'saving'}Saving…{:else if lastSave.state === 'saved'}Saved{:else}{lastSave.message}{/if}

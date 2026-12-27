@@ -6,7 +6,7 @@
 </script>
 
 {#if text}
-	<p class="managed-note" data-managed-note>{text}</p>
+	<p class="managed-note" data-part="settings-managed-note" data-managed-note>{text}</p>
 {/if}
 
 <style>

@@ -4,9 +4,13 @@
 // reduced-motion answer, and whether a chat is on screen.
 //
 // It is read at import time, not on mount, so the first frame already
-// paints the stored choice: someone who picked Off never sees Classic
+// paints the stored choice: someone who picked Off never sees the halo
 // flash in while the app boots.
+//
+// Every look has its own choice (TD-5567): what is set here is kept for the
+// look the window wears, and changing the look brings back that look's.
 
+import { look, onLookChange } from "../looks/store.svelte.js";
 import { type BackgroundId } from "./catalog";
 import {
 	BACKGROUND_KEY,
@@ -17,6 +21,7 @@ import {
 	STRENGTH_KEY,
 	deviceStorage,
 	flagValue,
+	keyFor,
 	readLastOn,
 	readPrefs,
 	writeItem,
@@ -39,34 +44,40 @@ function hostWindow(): Window | undefined {
 }
 
 export const background: BackgroundLive = $state({
-	...readPrefs(deviceStorage()),
+	...readPrefs(deviceStorage(), look.current),
 	reducedMotion: reduceQuery(hostWindow())?.matches ?? false,
 	chatShown: false,
 });
 
 /** What the palette's toggle turns back on from Off. Kept here as well as
  *  stored, so the toggle works even where storage does not. */
-let lastOn: BackgroundId = background.id !== "off" ? background.id : readLastOn(deviceStorage());
+let lastOn: BackgroundId = background.id !== "off" ? background.id : readLastOn(deviceStorage(), look.current);
 
-/** Re-read the stored choice (another window changed it, or a test reset it). */
+/** Keep *value* for the look the window wears. */
+function keep(key: string, value: string): void {
+	writeItem(deviceStorage(), keyFor(key, look.current), value);
+}
+
+/** Re-read the stored choice (the look changed, another window changed it, or
+ *  a test reset it). */
 export function loadBackground(): void {
 	const store = deviceStorage();
-	const prefs = readPrefs(store);
+	const prefs = readPrefs(store, look.current);
 	background.id = prefs.id;
 	background.motion = prefs.motion;
 	background.ripples = prefs.ripples;
 	background.behindChats = prefs.behindChats;
 	background.strength = prefs.strength;
-	lastOn = prefs.id !== "off" ? prefs.id : readLastOn(store);
+	lastOn = prefs.id !== "off" ? prefs.id : readLastOn(store, look.current);
 }
+onLookChange(loadBackground);
 
 export function setBackground(id: BackgroundId): void {
 	background.id = id;
-	const store = deviceStorage();
-	writeItem(store, BACKGROUND_KEY, id);
+	keep(BACKGROUND_KEY, id);
 	if (id !== "off") {
 		lastOn = id;
-		writeItem(store, LAST_ON_KEY, id);
+		keep(LAST_ON_KEY, id);
 	}
 }
 
@@ -78,17 +89,17 @@ export function toggleBackground(): void {
 
 export function setBackgroundMotion(on: boolean): void {
 	background.motion = on;
-	writeItem(deviceStorage(), MOTION_KEY, flagValue(on));
+	keep(MOTION_KEY, flagValue(on));
 }
 
 export function setBackgroundRipples(on: boolean): void {
 	background.ripples = on;
-	writeItem(deviceStorage(), RIPPLES_KEY, flagValue(on));
+	keep(RIPPLES_KEY, flagValue(on));
 }
 
 export function setBackgroundBehindChats(on: boolean): void {
 	background.behindChats = on;
-	writeItem(deviceStorage(), BEHIND_CHATS_KEY, flagValue(on));
+	keep(BEHIND_CHATS_KEY, flagValue(on));
 }
 
 /** The chat pane says whether it has messages on screen. */
@@ -96,10 +107,10 @@ export function setChatShown(shown: boolean): void {
 	background.chatShown = shown;
 }
 
-/** Subtle or Vivid veil behind the panes; Off and Classic have none to change. */
+/** Subtle or Vivid veil behind the panes; Off and Halo have none to change. */
 export function setBackgroundStrength(strength: BackgroundStrength): void {
 	background.strength = strength;
-	writeItem(deviceStorage(), STRENGTH_KEY, strength);
+	keep(STRENGTH_KEY, strength);
 }
 
 let starts = 0;
@@ -117,7 +128,8 @@ export function startBackground(win: Window | undefined = hostWindow()): () => v
 		};
 		const onStorage = (event: StorageEvent): void => {
 			// Every background key starts with this one: the choice, Motion,
-			// Click ripples, Also behind chats, Strength and the last one on.
+			// Click ripples, Also behind chats, Strength and the last one on,
+			// for every look.
 			if (event.key === null || event.key.startsWith(BACKGROUND_KEY)) loadBackground();
 		};
 		onReduce();

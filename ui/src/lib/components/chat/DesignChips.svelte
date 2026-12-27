@@ -25,20 +25,21 @@
 </script>
 
 {#if picks.length > 0}
-	<ul class="chips" aria-label="Design picks">
+	<ul class="chips" data-part="design-chips list" aria-label="Design picks">
 		{#each picks as pick (pick.id)}
-			<li class="chip">
+			<li class="chip" data-part="design-chip chip">
 				{#if pick.cropDataUrl !== ''}
-					<img class="thumb" src={pick.cropDataUrl} alt="" />
+					<img class="thumb" data-part="design-chip-thumb" src={pick.cropDataUrl} alt="" />
 				{:else}
 					<Icon name="box" size={12} />
 				{/if}
-				<span class="name" title={detail(pick)}>{pickLabel(pick)}</span>
-				<span class="meta">{Math.round(pick.box.width)}×{Math.round(pick.box.height)}</span>
+				<span class="name" data-part="design-chip-name" title={detail(pick)}>{pickLabel(pick)}</span>
+				<span class="meta" data-part="design-chip-meta">{Math.round(pick.box.width)}×{Math.round(pick.box.height)}</span>
 				{#if onremove}
 					<button
 						type="button"
 						class="remove"
+						data-part="design-chip-remove icon-button"
 						title="Remove design pick"
 						aria-label="Remove design pick {pickLabel(pick)}"
 						onclick={() => onremove(pick.id)}
@@ -71,7 +72,7 @@
 		color: var(--color-ink-secondary);
 		background: var(--color-sunken);
 		border: var(--border-width) solid var(--color-hairline);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 	}
 
 	.thumb {
@@ -112,7 +113,7 @@
 	}
 
 	.remove:focus-visible {
-		outline: 2px solid var(--color-accent);
+		outline: var(--focus-ring);
 		outline-offset: 1px;
 		border-radius: var(--radius-sm);
 	}

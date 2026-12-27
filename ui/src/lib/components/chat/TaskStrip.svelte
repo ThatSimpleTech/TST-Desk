@@ -22,32 +22,33 @@
 </script>
 
 {#if showTaskStrip(items, live)}
-	<section class="strip" aria-label="Task progress">
+	<section class="strip" data-part="tasks" aria-label="Task progress">
 		<button
 			class="head"
+			data-part="tasks-head row-button"
 			type="button"
 			aria-label="Task list"
 			aria-describedby={summaryId}
 			aria-expanded={open}
 			onclick={() => (open = !open)}
 		>
-			<span class="summary" id={summaryId}>
+			<span class="summary" data-part="tasks-summary" id={summaryId}>
 				{#if live && status !== null}
-					<span class="now" data-state={status.state} title={status.line}>{status.line}</span>
+					<span class="now" data-part="tasks-now" data-state={status.state} title={status.line}>{status.line}</span>
 				{/if}
-				<span class="list">
-					<span class="progress">Tasks · {progressLabel(items)}</span>
+				<span class="list" data-part="tasks-list">
+					<span class="progress" data-part="tasks-progress">Tasks · {progressLabel(items)}</span>
 					{#if current !== null && !open}
-						<span class="current">{current.content}</span>
+						<span class="current" data-part="tasks-current">{current.content}</span>
 					{/if}
 				</span>
 			</span>
-			<span class="caret" class:caret-open={open} aria-hidden="true">
+			<span class="caret" data-part="tasks-caret" class:caret-open={open} data-state={open ? 'open' : undefined} aria-hidden="true">
 				<Icon name="chevron-down" size={14} />
 			</span>
 		</button>
 		{#if open}
-			<div class="body">
+			<div class="body" data-part="tasks-body">
 				<TaskListView {items} />
 			</div>
 		{/if}
@@ -79,7 +80,7 @@
 	}
 
 	.head:focus-visible {
-		outline: 2px solid var(--color-accent);
+		outline: var(--focus-ring);
 		outline-offset: 1px;
 	}
 

@@ -28,24 +28,25 @@
 	const details = $derived(Object.entries(row.detail).filter(([, v]) => v !== null && v !== ''));
 </script>
 
-<li class="row" data-kind={row.kind}>
-	<button class="line" type="button" aria-expanded={open} onclick={() => (open = !open)}>
-		<span class="time">{formatAuditTime(row.ts)}</span>
-		<span class="kind">{AUDIT_KIND_LABEL[row.kind]}</span>
-		{#if row.decision_class !== null}<span class="class">Class {row.decision_class}</span>{/if}
-		<span class="summary">{row.summary}</span>
-		{#if approval !== ''}<span class="approval">{approval}</span>{/if}
+<li class="row" data-part="audit-entry row" data-kind={row.kind}>
+	<button class="line" data-part="audit-entry-line row-button" type="button" aria-expanded={open} onclick={() => (open = !open)}>
+		<span class="time" data-part="audit-entry-time">{formatAuditTime(row.ts)}</span>
+		<span class="kind" data-part="audit-entry-kind">{AUDIT_KIND_LABEL[row.kind]}</span>
+		{#if row.decision_class !== null}<span class="class" data-part="audit-entry-class">Class {row.decision_class}</span>{/if}
+		<span class="summary" data-part="audit-entry-summary">{row.summary}</span>
+		{#if approval !== ''}<span class="approval" data-part="audit-entry-approval">{approval}</span>{/if}
 	</button>
 	{#if workers.length > 0}
 		<button
 			class="workers-toggle"
+			data-part="audit-entry-workers-toggle button"
 			type="button"
 			aria-expanded={showWorkers}
 			onclick={() => (showWorkers = !showWorkers)}>{showWorkers ? 'Hide' : 'Show'} {workerCount}</button
 		>
 	{/if}
 	{#if open}
-		<dl class="detail">
+		<dl class="detail" data-part="audit-entry-detail pairs">
 			<dt>Session</dt>
 			<dd>{row.session_id}</dd>
 			{#if row.decision !== null}<dt>Outcome</dt><dd>{row.decision}</dd>{/if}
@@ -69,7 +70,7 @@
 		</dl>
 	{/if}
 	{#if showWorkers && workers.length > 0}
-		<ul class="workers" aria-label="Worker rows">
+		<ul class="workers" data-part="audit-entry-workers list" aria-label="Worker rows">
 			{#each workers as worker (`${worker.row.source}:${worker.row.kind}:${worker.row.id}`)}
 				<AuditRowItem row={worker.row} workers={worker.workers} />
 			{/each}

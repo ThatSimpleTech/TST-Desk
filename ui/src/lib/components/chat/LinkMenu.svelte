@@ -61,13 +61,14 @@
 
 <div
 	class="link-menu"
+	data-part="link-menu"
 	role="menu"
 	aria-label="Link"
 	bind:this={menu}
 	style="left: {place.left}px; top: {place.top}px;"
 >
-	<button type="button" role="menuitem" onclick={() => (onopen(url), onclose())}>Open in browser</button>
-	<button type="button" role="menuitem" onclick={() => (oncopy(url), onclose())}>Copy link</button>
+	<button data-part="menu-item" type="button" role="menuitem" onclick={() => (onopen(url), onclose())}>Open in browser</button>
+	<button data-part="menu-item" type="button" role="menuitem" onclick={() => (oncopy(url), onclose())}>Copy link</button>
 </div>
 
 <style>

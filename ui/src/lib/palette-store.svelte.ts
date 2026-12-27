@@ -27,6 +27,7 @@ import { openDecisions } from "./decisions.svelte.js";
 import { runDoctor } from "./doctor.svelte.js";
 import { openSettings, setTheme, settings } from "./settings.svelte.js";
 import { toggleBackground } from "./backgrounds/store.svelte.js";
+import { setLook } from "./looks/store.svelte.js";
 import { showRightPane } from "./right-pane.svelte.js";
 import { toggleDesign } from "./design.svelte.js";
 import {
@@ -133,6 +134,9 @@ function dispatch(command: PaletteCommand): void {
 			// "system" is a third state, not a third stop on the toggle: from
 			// there the deliberate choice is dark, and the next press is light.
 			setTheme(settings.theme === "dark" ? "light" : "dark");
+			return;
+		case "set-look":
+			setLook(command.look);
 			return;
 		case "toggle-background":
 			toggleBackground();

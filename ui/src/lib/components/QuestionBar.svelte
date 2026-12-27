@@ -6,7 +6,7 @@
 </script>
 
 {#if pending.length > 0}
-	<footer class="question-bar" aria-label="Questions from the agent">
+	<footer class="question-bar" data-part="question-bar bar" aria-label="Questions from the agent">
 		{#each pending as card (card.toolCallId)}
 			<QuestionCard {card} />
 		{/each}

@@ -30,19 +30,20 @@
 </script>
 
 {#if showQueue(queued)}
-	<div class="queue" role="list" aria-label="Queued messages">
+	<div class="queue" data-part="queue" role="list" aria-label="Queued messages">
 		{#each queued as row (row.id)}
 			{#if row.waiting}
-				<div class="row waiting" role="listitem" aria-label="Sent message">
-					<p class="text sent">{row.text}</p>
-					<span class="state" role="status">{waitingLabel(engine)}</span>
+				<div class="row waiting" data-part="queue-row row" data-state="waiting" role="listitem" aria-label="Sent message">
+					<p class="text sent" data-part="queue-text">{row.text}</p>
+					<span class="state" data-part="queue-state" role="status">{waitingLabel(engine)}</span>
 				</div>
 			{:else}
-				<div class="row" role="listitem">
+				<div class="row" data-part="queue-row row" role="listitem">
 					<!-- A textarea, not an input: an input silently drops the newlines
 					     of a multi-line message the moment it round-trips. -->
 					<textarea
 						class="text"
+						data-part="queue-text field"
 						rows="1"
 						aria-label="Queued message"
 						value={row.text}
@@ -50,6 +51,7 @@
 					></textarea>
 					<button
 						class="act"
+						data-part="queue-act button"
 						type="button"
 						title="Send now — the agent reads it at its next step"
 						aria-label="Send now"
@@ -59,6 +61,7 @@
 					</button>
 					<button
 						class="act"
+						data-part="queue-act button"
 						type="button"
 						title="Remove from queue"
 						aria-label="Remove from queue"
@@ -92,7 +95,7 @@
 	}
 
 	.row:focus-within {
-		border-color: var(--color-accent);
+		border-color: var(--color-field-focus);
 	}
 
 	.text {
@@ -138,7 +141,7 @@
 		color: var(--color-ink-muted);
 		background: transparent;
 		border: none;
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-round);
 		cursor: pointer;
 		transition:
 			color var(--transition-fast),
@@ -151,7 +154,7 @@
 	}
 
 	.act:focus-visible {
-		outline: 2px solid var(--color-accent);
+		outline: var(--focus-ring);
 		outline-offset: 1px;
 	}
 </style>

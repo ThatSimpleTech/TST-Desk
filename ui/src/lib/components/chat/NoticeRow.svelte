@@ -14,8 +14,8 @@
 	const copy = $derived(noticeCopy(message));
 </script>
 
-<div class="notice" role="note" aria-label={copy}>
-	<p class="line">{copy}</p>
+<div class="notice" data-part="chat-notice notice" role="note" aria-label={copy}>
+	<p class="line" data-part="chat-notice-line">{copy}</p>
 	{#if message.notice === 'summarized' && message.text !== ''}
 		<Disclosure {expanded} label="Summary" ontoggle={() => (expanded = !expanded)}>
 			{message.text}

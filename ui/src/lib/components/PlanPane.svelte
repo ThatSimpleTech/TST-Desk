@@ -38,19 +38,19 @@
 	let workerCount = $derived(workersFor(session.sessionId).length);
 </script>
 
-<div class="plan">
+<div class="plan" data-part="plan-pane">
 	{#if session.sessionId !== null}
 		<WorkersList sessionId={session.sessionId} />
 	{/if}
 	{#if jobs.length > 0}
-		<section class="native" aria-label="Background jobs">
-			<p class="progress">Background jobs · {runningJobs} running</p>
-			<ul class="jobs">
+		<section class="native" data-part="plan-native" aria-label="Background jobs">
+			<p class="progress" data-part="plan-progress">Background jobs · {runningJobs} running</p>
+			<ul class="jobs" data-part="plan-jobs list">
 				{#each jobs as job (job.job_id)}
-					<li class="job">
-						<span class="status">{jobStateLabel(job)}</span>
-						<code class="command" title={job.command}>{job.command}</code>
-						<span class="id">{job.job_id}</span>
+					<li class="job" data-part="plan-job row">
+						<span class="status" data-part="plan-status">{jobStateLabel(job)}</span>
+						<code class="command" data-part="plan-command code" title={job.command}>{job.command}</code>
+						<span class="id" data-part="plan-id">{job.job_id}</span>
 					</li>
 				{/each}
 			</ul>
@@ -58,15 +58,15 @@
 	{/if}
 	{#if pinned !== '' || tasks.length > 0}
 		{#if pinned !== ''}
-			<section class="native" aria-label="Approved plan">
-				<p class="progress">Approved plan · pinned</p>
-				<div class="pinned"><Markdown text={pinned} /></div>
+			<section class="native" data-part="plan-native" aria-label="Approved plan">
+				<p class="progress" data-part="plan-progress">Approved plan · pinned</p>
+				<div class="pinned" data-part="plan-pinned"><Markdown text={pinned} /></div>
 			</section>
 		{/if}
 		{#if tasks.length > 0}
-			<section class="native" aria-label="Task list">
+			<section class="native" data-part="plan-native" aria-label="Task list">
 				{#if goal !== null}
-					<dl class="goal" aria-label="Goal">
+					<dl class="goal" data-part="plan-goal pairs" aria-label="Goal">
 						<dt>Goal</dt>
 						<dd>{goal.request}</dd>
 						<dt>Top quality</dt>
@@ -75,7 +75,7 @@
 						<dd>{goal.check}</dd>
 					</dl>
 				{/if}
-				<p class="progress">Tasks · {progressLabel(tasks)}</p>
+				<p class="progress" data-part="plan-progress">Tasks · {progressLabel(tasks)}</p>
 				<TaskListView items={tasks} />
 			</section>
 		{/if}
@@ -87,26 +87,27 @@
 		{/if}
 	{:else}
 		{#if grok.planEntries.length > 0}
-			<ol class="entries">
+			<ol class="entries" data-part="plan-entries list">
 				{#each grok.planEntries as entry, i (i)}
 					<li>
-						<span class="status">{entry.status ?? 'pending'}</span>
+						<span class="status" data-part="plan-status">{entry.status ?? 'pending'}</span>
 						{entry.content}
 					</li>
 				{/each}
 			</ol>
 		{/if}
 		{#if grok.planMarkdown}
-			<pre class="md">{grok.planMarkdown}</pre>
+			<pre class="md" data-part="plan-md code">{grok.planMarkdown}</pre>
 		{/if}
-		<div class="actions">
+		<div class="actions" data-part="plan-actions actions">
 			<input
 				class="note"
+				data-part="plan-note field"
 				type="text"
 				placeholder="Optional revision note"
 				bind:value={comment}
 			/>
-			<button type="button" class="go" onclick={approve}>Approve plan</button>
+			<button type="button" class="go" data-part="plan-go button button-primary" onclick={approve}>Approve plan</button>
 		</div>
 	{/if}
 </div>
@@ -184,7 +185,7 @@
 		color: var(--color-ink-muted);
 		margin-right: 0.4rem;
 		font-size: 0.75rem;
-		text-transform: uppercase;
+		text-transform: var(--label-case);
 	}
 	.md {
 		white-space: pre-wrap;
@@ -205,8 +206,8 @@
 		border-radius: var(--radius-md);
 	}
 	.go {
-		background: var(--color-accent);
-		color: var(--color-on-accent);
+		background: var(--color-primary);
+		color: var(--color-on-primary);
 		border: 0;
 		border-radius: var(--radius-md);
 		padding: 6px 10px;

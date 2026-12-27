@@ -159,13 +159,14 @@
 	}
 </script>
 
-<div class="browser-pane">
+<div class="browser-pane" data-part="browser">
 	{#if !inApp}
 		<EmptyState icon="globe" title="Browser" body="The browser works in the TST Desk app." />
 	{:else}
-		<div class="toolbar" role="toolbar" aria-label="Browser">
+		<div class="toolbar" data-part="browser-toolbar" role="toolbar" aria-label="Browser">
 			<button
 				class="nav"
+				data-part="browser-nav icon-button"
 				type="button"
 				aria-label="Back"
 				title="Back"
@@ -174,6 +175,7 @@
 			>
 			<button
 				class="nav"
+				data-part="browser-nav icon-button"
 				type="button"
 				aria-label="Forward"
 				title="Forward"
@@ -182,6 +184,7 @@
 			>
 			<button
 				class="nav"
+				data-part="browser-nav icon-button"
 				type="button"
 				aria-label="Reload"
 				title="Reload"
@@ -191,6 +194,7 @@
 			<input
 				bind:this={field}
 				class="address"
+				data-part="browser-address field"
 				type="text"
 				aria-label="Address"
 				placeholder="Type an address or search"
@@ -206,7 +210,9 @@
 			     never cover it. The host holds it, not the daemon. -->
 			<button
 				class="stop"
+				data-part="browser-stop button"
 				class:stop--stopped={tab?.stopped === true}
+				data-state={(tab?.stopped === true) ? 'stopped' : undefined}
 				type="button"
 				disabled={tab === undefined}
 				onclick={toggleStop}
@@ -214,25 +220,25 @@
 			>
 		</div>
 		{#if tab?.stopped}
-			<p class="stopped" role="status">
+			<p class="stopped" data-part="browser-stopped" role="status">
 				Stopped. The model can't use the browser in this chat until you press Resume.
 			</p>
 		{/if}
 		{#if tab !== undefined}
-			<p class="title" title={tab.title}>
-				{#if tab.loading}<span class="loading">Loading…</span>{/if}
+			<p class="title" data-part="browser-title title" title={tab.title}>
+				{#if tab.loading}<span class="loading" data-part="browser-loading">Loading…</span>{/if}
 				{tab.title || tab.url}
 			</p>
 			{#if tab.downloads.length > 0}
-				<p class="downloads" title={tab.downloads.join('\n')}>
+				<p class="downloads" data-part="browser-downloads" title={tab.downloads.join('\n')}>
 					Downloaded: {tab.downloads.map(fileName).join(', ')}
 				</p>
 			{/if}
 		{/if}
 		{#if notice !== null}
-			<p class="notice" role="alert">{notice}</p>
+			<p class="notice" data-part="browser-notice notice" role="alert">{notice}</p>
 		{/if}
-		<div class="page" bind:this={page} aria-busy={tab?.loading ?? false}>
+		<div class="page" data-part="browser-page" bind:this={page} aria-busy={tab?.loading ?? false}>
 			{#if tab === undefined}
 				<EmptyState icon="globe" title={empty.title} body={empty.body} />
 			{/if}

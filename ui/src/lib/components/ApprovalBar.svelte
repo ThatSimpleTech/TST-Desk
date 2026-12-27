@@ -18,17 +18,17 @@
 
 {#if pending.length > 0}
 	{#if inView}
-		<footer class="approval-bar" aria-label="Pending approvals">
+		<footer class="approval-bar" data-part="approval-bar bar" aria-label="Pending approvals">
 			{#each pending as approval (approval.toolCallId)}
 				<ApprovalCard {approval} chat={chatLabel(approval.sessionId, sessions.rows)} />
 			{/each}
 		</footer>
 	{:else}
-		<footer class="approval-chip" aria-label="Pending approvals">
-			<p class="chip-text" role="status">
+		<footer class="approval-chip" data-part="approval-strip bar" aria-label="Pending approvals">
+			<p class="chip-text" data-part="approval-strip-text" role="status">
 				{waitingIn} is waiting for approval{pending.length > 1 ? ` (${pending.length})` : ''}
 			</p>
-			<button class="chip-review" type="button" onclick={showHome}>Review</button>
+			<button class="chip-review" data-part="approval-strip-review button" type="button" onclick={showHome}>Review</button>
 		</footer>
 	{/if}
 {/if}
@@ -62,7 +62,7 @@
 	}
 
 	.chip-review:hover {
-		border-color: var(--color-accent);
+		border-color: var(--color-control-hover);
 	}
 
 	.approval-bar {

@@ -27,26 +27,27 @@
 	const headId = $derived(`cfg-section-${field.name}`);
 </script>
 
-<section class="cfg-section" aria-labelledby={headId}>
+<section class="cfg-section" data-part="config-section" aria-labelledby={headId}>
 	<button
 		id={headId}
 		class="cfg-section-head"
+		data-part="config-section-head row-button"
 		type="button"
 		aria-expanded={open}
 		onclick={() => setOpen(path, !open)}
 	>
-		<span class="cfg-chevron" class:cfg-chevron--open={open}><Icon name="chevron-right" size={12} /></span>
-		<span class="cfg-section-title">{field.node.title || field.name}</span>
-		<span class="cfg-key">{field.name}</span>
-		{#if changed > 0}<span class="cfg-badge">{changed} changed</span>{/if}
+		<span class="cfg-chevron" data-part="config-chevron" class:cfg-chevron--open={open} data-state={open ? 'open' : undefined}><Icon name="chevron-right" size={12} /></span>
+		<span class="cfg-section-title" data-part="config-section-title">{field.node.title || field.name}</span>
+		<span class="cfg-key" data-part="config-key">{field.name}</span>
+		{#if changed > 0}<span class="cfg-badge" data-part="config-badge badge">{changed} changed</span>{/if}
 	</button>
 	{#if open}
-		<div class="cfg-section-body">
-			<p class="cfg-hint">{field.node.description}</p>
+		<div class="cfg-section-body" data-part="config-section-body">
+			<p class="cfg-hint" data-part="config-hint hint">{field.node.description}</p>
 			{#if pages.length > 0}
-				<div class="cfg-links">
+				<div class="cfg-links" data-part="config-links">
 					{#each pages as page (page)}
-						<button class="cfg-link" type="button" onclick={() => setSection(page)}
+						<button class="cfg-link" data-part="config-link link-button" type="button" onclick={() => setSection(page)}
 							>Also in {PAGE_LABEL[page] ?? page} <Icon name="chevron-right" size={12} /></button
 						>
 					{/each}

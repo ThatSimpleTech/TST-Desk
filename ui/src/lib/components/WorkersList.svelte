@@ -22,34 +22,35 @@
 </script>
 
 {#if list.length > 0}
-	<section class="workers" aria-label="Background workers">
-		<p class="progress">Background workers · {live} running</p>
-		<ul class="rows">
+	<section class="workers" data-part="workers" aria-label="Background workers">
+		<p class="progress" data-part="workers-progress">Background workers · {live} running</p>
+		<ul class="rows" data-part="workers-rows list">
 			{#each list as worker (worker.worker_id)}
 				{@const result = resultFor(sessionId, worker.worker_id)}
-				<li class="row">
-					<div class="line">
-						<span class="state">{workerStateLabel(worker)}</span>
-						<span class="label" title={worker.task}>{worker.label}</span>
-						<span class="meta">{worker.calls} calls · ${worker.cost_usd.toFixed(2)}</span>
+				<li class="row" data-part="workers-row row">
+					<div class="line" data-part="workers-line">
+						<span class="state" data-part="workers-state" data-state={worker.state}>{workerStateLabel(worker)}</span>
+						<span class="label" data-part="workers-label" title={worker.task}>{worker.label}</span>
+						<span class="meta" data-part="workers-meta">{worker.calls} calls · ${worker.cost_usd.toFixed(2)}</span>
 						{#if isLive(worker)}
 							<button
 								class="stop"
+								data-part="workers-stop button"
 								type="button"
 								onclick={() => stopWorker(sessionId, worker.worker_id)}>Stop</button
 							>
 						{/if}
 					</div>
 					{#if isLive(worker) && worker.last_step}
-						<p class="step">{worker.last_step}</p>
+						<p class="step" data-part="workers-step">{worker.last_step}</p>
 					{/if}
 					{#if worker.branch}
-						<p class="step">Branch {worker.branch}</p>
+						<p class="step" data-part="workers-step">Branch {worker.branch}</p>
 					{/if}
 					{#if result !== undefined && result.transcript.length > 0}
-						<details>
-							<summary>Steps</summary>
-							<pre class="transcript">{formatWorkerTranscript(result.transcript)}</pre>
+						<details data-part="fold">
+							<summary data-part="fold-summary">Steps</summary>
+							<pre class="transcript" data-part="workers-transcript code">{formatWorkerTranscript(result.transcript)}</pre>
 						</details>
 					{/if}
 				</li>

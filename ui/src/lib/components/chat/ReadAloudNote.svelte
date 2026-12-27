@@ -15,31 +15,31 @@
 </script>
 
 {#if problem !== null}
-	<div class="note" role="alert">
+	<div class="note" data-part="read-aloud-note notice" role="alert">
 		<p>{problem}</p>
-		<button type="button" onclick={dismissReadAloud}>OK</button>
+		<button data-part="button" type="button" onclick={dismissReadAloud}>OK</button>
 	</div>
 {:else if voice?.status === "absent"}
-	<div class="note" role="group" aria-label="Read aloud">
-		{#if voice.detail}<p class="warn" role="alert">{voice.detail}</p>{/if}
+	<div class="note" data-part="read-aloud-note notice" role="group" aria-label="Read aloud">
+		{#if voice.detail}<p class="warn" data-part="read-aloud-warn notice" role="alert">{voice.detail}</p>{/if}
 		<p>
 			To read replies aloud, your computer downloads an English voice once ({size}). After that it
 			works offline, and your messages are never sent anywhere to be read.
 		</p>
-		<button class="primary" type="button" onclick={downloadVoice}>
+		<button class="primary" data-part="read-aloud-primary button button-primary" type="button" onclick={downloadVoice}>
 			{voice.detail ? "Try again" : `Download ${size}`}
 		</button>
-		<button type="button" onclick={dismissReadAloud}>Not now</button>
+		<button data-part="button" type="button" onclick={dismissReadAloud}>Not now</button>
 	</div>
 {:else if voice?.status === "downloading"}
-	<div class="note" role="group" aria-label="Read aloud">
+	<div class="note" data-part="read-aloud-note notice" role="group" aria-label="Read aloud">
 		<p>Downloading the voice: {percent}% of {size}. This reply is read when it is done.</p>
 		<progress max="100" value={percent} aria-label="Voice download"></progress>
 	</div>
 {:else if voice?.status === "unavailable"}
-	<div class="note" role="alert">
+	<div class="note" data-part="read-aloud-note notice" role="alert">
 		<p>Replies cannot be read aloud here. {voice.detail}</p>
-		<button type="button" onclick={dismissReadAloud}>OK</button>
+		<button data-part="button" type="button" onclick={dismissReadAloud}>OK</button>
 	</div>
 {/if}
 
@@ -78,7 +78,7 @@
 		color: var(--color-ink-secondary);
 		background: transparent;
 		border: var(--border-width) solid var(--color-hairline);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		cursor: pointer;
 	}
 
@@ -88,12 +88,12 @@
 	}
 
 	button:focus-visible {
-		outline: 2px solid var(--color-accent);
+		outline: var(--focus-ring);
 		outline-offset: 1px;
 	}
 
 	.primary {
 		color: var(--color-ink);
-		border-color: var(--color-accent);
+		border-color: var(--color-primary);
 	}
 </style>

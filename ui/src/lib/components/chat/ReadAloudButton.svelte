@@ -14,7 +14,9 @@
 
 <button
 	class="speaker"
+	data-part="read-aloud-button icon-button"
 	class:waiting={active && !readAloud.speaking}
+	data-state={(active && !readAloud.speaking) ? 'waiting' : undefined}
 	type="button"
 	title={label}
 	aria-label={label}
@@ -38,7 +40,7 @@
 	}
 
 	.speaker[aria-pressed="true"] {
-		color: var(--color-accent);
+		color: var(--color-active-ink);
 	}
 
 	.speaker:hover {
@@ -47,7 +49,7 @@
 	}
 
 	.speaker:focus-visible {
-		outline: 2px solid var(--color-accent);
+		outline: var(--focus-ring);
 		outline-offset: 1px;
 	}
 

@@ -57,9 +57,10 @@
 
 <!-- The name opens the recents menu (TD-1103 quick switch + per-entry remove);
      the folder entry in the menu is the picker. -->
-<div class="ws-wrap">
+<div class="ws-wrap" data-part="workspace-picker">
 	<button
 		class="workspace"
+		data-part="workspace-button row-button"
 		type="button"
 		aria-haspopup="menu"
 		aria-expanded={workspaces.menuOpen}
@@ -67,35 +68,38 @@
 		disabled={remoteName !== null}
 		title={buttonTitle}
 	>
-		<span class="folder"><Icon name="folder" size={12} /></span>
+		<span class="folder" data-part="workspace-folder"><Icon name="folder" size={12} /></span>
 		<span>{displayName ?? 'Open workspace…'}</span>
-		<span class="chevron" aria-hidden="true"><Icon name="chevron-down" size={10} /></span>
+		<span class="chevron" data-part="workspace-chevron" aria-hidden="true"><Icon name="chevron-down" size={10} /></span>
 	</button>
 
 	{#if workspaces.menuOpen && remoteName === null}
 		<button
 			class="ws-backdrop"
+			data-part="workspace-backdrop"
 			type="button"
 			tabindex="-1"
 			aria-hidden="true"
 			onclick={closeWorkspaceMenu}
 			onkeydown={onBackdropKeydown}
 		></button>
-		<div class="ws-menu" role="menu" aria-label="Recent workspaces">
+		<div class="ws-menu" data-part="workspace-menu menu" role="menu" aria-label="Recent workspaces">
 			{#each visibleRecents() as recent (recent.path)}
-				<div class="ws-row" role="none">
+				<div class="ws-row" data-part="workspace-row" role="none">
 					<button
 						class="ws-switch"
+						data-part="workspace-switch menu-item"
 						type="button"
 						role="menuitem"
 						title={recent.path}
 						onclick={() => openRecent(recent.path)}
 					>
-						<span class="ws-name">{workspaceName(recent.path)}</span>
-						<span class="ws-path">{recent.path}</span>
+						<span class="ws-name" data-part="workspace-name">{workspaceName(recent.path)}</span>
+						<span class="ws-path" data-part="workspace-path">{recent.path}</span>
 					</button>
 					<button
 						class="ws-remove"
+						data-part="workspace-remove menu-item"
 						type="button"
 						role="menuitem"
 						aria-label="Remove {workspaceName(recent.path)} from recents"
@@ -105,9 +109,9 @@
 				</div>
 			{/each}
 			{#if visibleRecents().length > 0}
-				<div class="ws-sep" aria-hidden="true"></div>
+				<div class="ws-sep" data-part="workspace-sep" aria-hidden="true"></div>
 			{/if}
-			<button class="ws-open" type="button" role="menuitem" onclick={pick}>
+			<button class="ws-open" data-part="workspace-open menu-item" type="button" role="menuitem" onclick={pick}>
 				<Icon name="folder" size={12} /> Open folder…
 			</button>
 		</div>

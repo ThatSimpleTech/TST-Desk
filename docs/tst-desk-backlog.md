@@ -18028,3 +18028,23 @@ agent, and again after each question of the app's.
 - [x] A done-check in words is judged from the report. After a "no" the agent writes it again, and that one counts
 
 **Size:** 5 · **Depends on:** TD-5002, TD-5112, TD-5521, TD-5560 · **Status:** In review
+
+### TD-5567 — Three looks: Modern, Classic and Retro
+
+The window had one look, and it had grown busy. Settings → Appearance now starts with Look: Modern, Classic or
+Retro. Classic is the window as it was. Light, System and Dark work in each of them.
+
+- [x] A window without a choice shows Modern. The choice is kept per device and is stamped on the page before the
+      first frame, by the same small file in the desktop app, in a browser and on the phone
+- [x] Three tiles with a small drawing of the window, and a line under them that says what the picked look is. The
+      arrow keys move between them, and the command palette has the three looks too
+- [x] Each look keeps its own background. Modern and Retro start with none and without click ripples. What was
+      picked before belongs to Classic, and the background called Classic is now called Halo
+- [x] Classic is the same as before, pixel for pixel, in both themes, on the desktop and on the phone
+- [x] Every look and theme is held to the same rules by the tests: known names only, the two dark blocks alike,
+      readable text on every surface
+- [ ] Modern is designed: one slim header, neutral greys, one signal colour, real switches
+- [ ] Retro is designed: bevels, title bars and index-card tabs by day, an amber terminal by night
+- [ ] Nothing that can be clicked, read or reached by keyboard in Classic is missing in the other two
+
+**Size:** 13 · **Depends on:** TD-5202, TD-5531 · **Status:** In progress

@@ -38,7 +38,9 @@
 {#if !off}
 	<button
 		class="kill"
+		data-part="screen-stop button"
 		class:kill--engaged={cuKill.killed}
+		data-state={cuKill.killed ? 'engaged' : undefined}
 		type="button"
 		aria-pressed={cuKill.killed}
 		aria-label={label}
@@ -50,7 +52,7 @@
 		{cuKill.killed ? 'CU stopped' : 'Stop CU'}
 	</button>
 	{#if reasonText}
-		<span class="kill-reason" role="status" title={reasonText}>{reasonText}</span>
+		<span class="kill-reason" data-part="screen-stop-reason" role="status" title={reasonText}>{reasonText}</span>
 	{/if}
 {/if}
 
@@ -64,7 +66,7 @@
 		color: var(--color-ink-secondary);
 		background: transparent;
 		border: 1px solid var(--color-hairline);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		padding: var(--space-1) var(--space-2);
 		cursor: pointer;
 		white-space: nowrap;

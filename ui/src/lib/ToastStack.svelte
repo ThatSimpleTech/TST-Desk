@@ -27,7 +27,9 @@
 	     A toast is no reason to park the Browser pane's page (TD-5471). -->
 	<div
 		class="toast-stack"
+		data-part="toasts"
 		class:over-stop={overStop}
+		data-state={overStop ? 'raised' : undefined}
 		style:--clear="{clear}px"
 		role="status"
 		aria-live="polite"
@@ -35,14 +37,15 @@
 		data-browser-ignore
 	>
 		{#each toasts as toast (toast.id)}
-			<div class="toast">
-				<span class="dot" aria-hidden="true"></span>
-				<div class="toast-text">
-					<span class="toast-title">{toast.title}</span>
-					<span class="toast-body">{toast.body}</span>
+			<div class="toast" data-part="toast card">
+				<span class="dot" data-part="toast-dot dot" aria-hidden="true"></span>
+				<div class="toast-text" data-part="toast-text">
+					<span class="toast-title" data-part="toast-title">{toast.title}</span>
+					<span class="toast-body" data-part="toast-body">{toast.body}</span>
 				</div>
 				<button
 					class="toast-close"
+					data-part="toast-close icon-button"
 					type="button"
 					aria-label="Dismiss {toast.title}"
 					onclick={() => dismiss(toast.id)}><Icon name="x" size={14} /></button
@@ -83,9 +86,9 @@
 	}
 
 	.dot {
-		width: var(--space-2);
-		height: var(--space-2);
-		border-radius: var(--radius-full);
+		width: var(--dot-size);
+		height: var(--dot-size);
+		border-radius: var(--radius-dot);
 		background: var(--color-warn);
 		margin-top: var(--space-1);
 		flex-shrink: 0;

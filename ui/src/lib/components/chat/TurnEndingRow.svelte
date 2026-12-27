@@ -12,29 +12,31 @@
 
 <div
 	class="ending"
+	data-part="turn-ending"
 	data-outcome={ending.outcome}
+	data-state={ending.outcome ?? undefined}
 	role="note"
 	aria-label={ending.outcome === null ? 'Steps on the list' : 'How the job ended'}
 >
-	{#if ending.outcome !== null}<p class="title">{endingTitle({ outcome: ending.outcome })}</p>{/if}
+	{#if ending.outcome !== null}<p class="title" data-part="turn-ending-title title">{endingTitle({ outcome: ending.outcome })}</p>{/if}
 	{#if ending.needs.length > 0 || ending.before.length > 0}
 		<ul>
 			{#each ending.needs as need, i (i)}
 				<li>
-					<span class="kind">{needLabel(need)}:</span>
+					<span class="kind" data-part="turn-ending-kind">{needLabel(need)}:</span>
 					{#if isCheck(need)}<code>{need.text}</code>{:else}{need.text}{/if}
-					{#if need.reason}<span class="reason">{need.reason}</span>{/if}
+					{#if need.reason}<span class="reason" data-part="turn-ending-reason">{need.reason}</span>{/if}
 				</li>
 			{/each}
 			{#each before.checks as need, i (i)}
 				<li>
-					<span class="kind">From before, has not passed:</span>
+					<span class="kind" data-part="turn-ending-kind">From before, has not passed:</span>
 					<code>{need.text}</code>
-					{#if need.reason}<span class="reason">{need.reason}</span>{/if}
+					{#if need.reason}<span class="reason" data-part="turn-ending-reason">{need.reason}</span>{/if}
 				</li>
 			{/each}
 			{#if before.open}
-				<li><span class="kind">Still open from before:</span> {before.open}</li>
+				<li><span class="kind" data-part="turn-ending-kind">Still open from before:</span> {before.open}</li>
 			{/if}
 		</ul>
 	{/if}
@@ -52,7 +54,7 @@
 	.ending[data-outcome='needs_you'] {
 		padding: var(--space-2) var(--space-3);
 		border: 1px solid var(--color-hairline);
-		border-left: 3px solid var(--color-accent);
+		border-left: 3px solid var(--color-ask);
 		border-radius: var(--radius-sm);
 		background: var(--color-lifted);
 		color: var(--color-ink);

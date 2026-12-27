@@ -38,10 +38,12 @@
 	});
 </script>
 
-<div class="cfg-segments" role="radiogroup" aria-labelledby={labelId}>
+<div class="cfg-segments" data-part="config-segments choices" role="radiogroup" aria-labelledby={labelId}>
 	<button
 		class="cfg-button"
+		data-part="config-choice choice"
 		class:cfg-button--on={!listMode}
+		data-state={!listMode ? 'active' : undefined}
 		type="button"
 		role="radio"
 		aria-checked={!listMode}
@@ -50,7 +52,9 @@
 	>
 	<button
 		class="cfg-button"
+		data-part="config-choice choice"
 		class:cfg-button--on={listMode}
+		data-state={listMode ? 'active' : undefined}
 		type="button"
 		role="radio"
 		aria-checked={listMode}

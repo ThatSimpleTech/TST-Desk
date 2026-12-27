@@ -43,17 +43,19 @@
 	}
 </script>
 
-<div class="screen-pane">
+<div class="screen-pane" data-part="screen">
 	{#if visible && !empty}
-		<div class="toolbar">
+		<div class="toolbar" data-part="screen-toolbar">
 			{#if design.enabled}
-				<p class="mode" aria-live="polite">Design — click to select · shift-click adds · shift-drag a region</p>
+				<p class="mode" data-part="screen-mode" aria-live="polite">Design — click to select · shift-click adds · shift-drag a region</p>
 			{:else}
-				<p class="mode mode--watch">Watch surface</p>
+				<p class="mode mode--watch" data-part="screen-mode">Watch surface</p>
 			{/if}
 			<button
 				class="design"
+				data-part="screen-design button"
 				class:design--on={design.enabled}
+				data-state={design.enabled ? 'active' : undefined}
 				type="button"
 				aria-pressed={design.enabled}
 				disabled={!canDesign && !design.enabled}
@@ -64,26 +66,28 @@
 			</button>
 		</div>
 	{/if}
-	<div class="stage">
+	<div class="stage" data-part="screen-stage">
 		{#if !visible || empty || frameSrc === null}
 			<EmptyState body={SCREEN_EMPTY_COPY} />
 			{#if screen.error !== null}
-				<p class="error">{screen.error}</p>
+				<p class="error" data-part="screen-error error">{screen.error}</p>
 			{/if}
 		{:else}
 			<div
 				class="frame-wrap"
+				data-part="screen-frame-wrap"
 				style:--frame-ratio="{natural.width} / {natural.height}"
 				style:--frame-width="{natural.width}px"
 			>
 				<img
 					bind:this={frameEl}
 					class="frame"
+					data-part="screen-frame"
 					src={frameSrc}
 					alt="Computer-use screen"
 					onload={onFrameLoad}
 				/>
-				<div class="overlay">
+				<div class="overlay" data-part="screen-overlay">
 					<DesignLayer image={frameEl} />
 					<GlowLayer />
 					<AgentCursor />
@@ -130,20 +134,20 @@
 		color: var(--color-ink-secondary);
 		background: transparent;
 		border: var(--border-width) solid var(--color-hairline);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		padding: var(--space-1) var(--space-2);
 		cursor: pointer;
 	}
 
 	.design:hover:not(:disabled) {
-		border-color: var(--color-accent);
+		border-color: var(--color-control-hover);
 		color: var(--color-accent);
 	}
 
 	.design--on {
-		color: var(--color-on-accent);
-		background: var(--color-accent);
-		border-color: var(--color-accent);
+		color: var(--color-on-selected);
+		background: var(--color-selected);
+		border-color: var(--color-selected);
 	}
 
 	.design:disabled {

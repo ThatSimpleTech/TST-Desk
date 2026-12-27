@@ -31,11 +31,13 @@
 	}
 </script>
 
-<div class="row">
-	<p class="title" id="{uid}-title">Hold-to-talk dictation</p>
+<div class="row" data-part="settings-row">
+	<p class="title" data-part="settings-title title" id="{uid}-title">Hold-to-talk dictation</p>
 	<button
 		class="choice"
+		data-part="settings-switch switch"
 		class:choice--active={settings.voiceEnabled}
+		data-state={settings.voiceEnabled ? 'on' : 'off'}
 		type="button"
 		role="switch"
 		aria-labelledby="{uid}-title"
@@ -45,7 +47,7 @@
 	>
 </div>
 <FieldError id="{uid}-refused" words={refused} />
-<p class="hint" id="{uid}-help">
+<p class="hint" data-part="settings-hint hint" id="{uid}-help">
 	{#if settings.voiceHasEndpoint}
 		Hold the mic button in the composer to dictate text.
 	{:else}
@@ -54,7 +56,7 @@
 	{/if}
 </p>
 {#if !settings.voiceHasEndpoint}
-	<button class="link" type="button" onclick={openServerSetting}>Set the server</button>
+	<button class="link" data-part="settings-link link-button" type="button" onclick={openServerSetting}>Set the server</button>
 {/if}
 
 <style>
@@ -80,15 +82,15 @@
 		color: var(--color-ink-secondary);
 		background: transparent;
 		border: 1px solid var(--color-hairline);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		padding: var(--space-1) var(--space-3);
 		cursor: pointer;
 	}
 
 	.choice--active {
-		color: var(--color-on-accent);
-		background: var(--color-accent);
-		border-color: var(--color-accent);
+		color: var(--color-on-selected);
+		background: var(--color-selected);
+		border-color: var(--color-selected);
 	}
 
 	.hint {
@@ -101,7 +103,7 @@
 		margin-top: var(--space-2);
 		padding: 0;
 		font-size: var(--text-sm);
-		color: var(--color-accent);
+		color: var(--color-link);
 		background: transparent;
 		border: 0;
 		text-decoration: underline;

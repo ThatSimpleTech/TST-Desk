@@ -53,16 +53,18 @@
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 	<div
 		class="overlay"
+		data-part="palette-overlay overlay"
 		onclick={(e) => {
 			if (e.target === e.currentTarget) closePalette();
 		}}
 	>
-		<div class="palette" role="dialog" aria-modal="true" aria-label="Command palette" use:modal={{ initial: "input", onclose: closePalette }}>
-			<div class="field">
-				<span class="field-icon" aria-hidden="true"><Icon name="search" size={15} /></span>
+		<div class="palette" data-part="palette dialog" role="dialog" aria-modal="true" aria-label="Command palette" use:modal={{ initial: "input", onclose: closePalette }}>
+			<div class="field" data-part="palette-field field">
+				<span class="field-icon" data-part="palette-field-icon" aria-hidden="true"><Icon name="search" size={15} /></span>
 				<input
 					bind:this={field}
 					class="input"
+					data-part="palette-input field-bare"
 					type="text"
 					role="combobox"
 					aria-expanded="true"
@@ -78,21 +80,23 @@
 				/>
 			</div>
 
-			<div class="list" id="palette-list" role="listbox" aria-label="Results" tabindex="-1">
+			<div class="list" data-part="palette-list" id="palette-list" role="listbox" aria-label="Results" tabindex="-1">
 				{#each entries as entry, i (entry.id)}
 					<button
 						class="entry"
+						data-part="palette-entry option"
 						class:entry--active={i === palette.index}
+						data-state={i === palette.index ? 'active' : undefined}
 						id={optionId(i)}
 						type="button"
 						role="option"
 						aria-selected={i === palette.index}
 						onclick={() => runPaletteEntry(entry)}
 					>
-						<span class="entry-icon" aria-hidden="true"><Icon name={entry.icon} size={15} /></span>
-						<span class="entry-text">
-							<span class="entry-title">{entry.title}</span>
-							<span class="entry-sub">{entry.subtitle}</span>
+						<span class="entry-icon" data-part="palette-entry-icon" aria-hidden="true"><Icon name={entry.icon} size={15} /></span>
+						<span class="entry-text" data-part="palette-entry-text">
+							<span class="entry-title" data-part="palette-entry-title">{entry.title}</span>
+							<span class="entry-sub" data-part="palette-entry-sub">{entry.subtitle}</span>
 						</span>
 					</button>
 				{:else}
@@ -112,7 +116,7 @@
 		justify-content: center;
 		/* Sits high, the way a palette is expected to — not centered. */
 		padding-top: 12vh;
-		background: rgb(0 0 0 / 0.28);
+		background: var(--color-scrim);
 	}
 
 	.palette {
@@ -189,8 +193,8 @@
 	   Enter acts on, and the pointer may be sitting anywhere. */
 	.entry--active,
 	.entry--active:hover {
-		background: var(--color-accent);
-		color: var(--color-on-accent);
+		background: var(--color-selected);
+		color: var(--color-on-selected);
 	}
 
 	.entry-icon {
@@ -201,7 +205,7 @@
 
 	.entry--active .entry-icon,
 	.entry--active .entry-sub {
-		color: var(--color-on-accent);
+		color: var(--color-on-selected);
 	}
 
 	.entry-text {

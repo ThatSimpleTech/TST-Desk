@@ -21,14 +21,16 @@
 </script>
 
 {#if session.sessionId !== null}
-	<div class="controls" role="group" aria-label="Model">
+	<div class="controls" data-part="model-controls" role="group" aria-label="Model">
 		{#if grokEngine}
 			{#if grok.modes.length > 0 && grok.sessionId === session.sessionId}
-				<div class="modes" role="group" aria-label="Grok mode">
+				<div class="modes" data-part="model-modes choices" role="group" aria-label="Grok mode">
 					{#each grok.modes as mode (mode)}
 						<button
 							class="chip"
+							data-part="model-mode chip"
 							class:chip--active={grok.mode === mode}
+							data-state={grok.mode === mode ? 'active' : undefined}
 							type="button"
 							onclick={() => session.sessionId && setGrokMode(session.sessionId, mode)}
 						>
@@ -40,7 +42,9 @@
 		{:else}
 			<button
 				class="chip"
+				data-part="model-mode chip"
 				class:chip--active={session.planMode}
+				data-state={session.planMode ? 'active' : undefined}
 				type="button"
 				aria-pressed={session.planMode}
 				title={session.planMode
@@ -83,7 +87,7 @@
 		color: var(--color-ink-secondary);
 		background: transparent;
 		border: none;
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		padding: var(--space-1) var(--space-2);
 		cursor: pointer;
 		transition:
@@ -102,14 +106,14 @@
 	}
 
 	.chip--active {
-		color: var(--color-on-accent);
-		background: var(--color-accent);
-		border-color: var(--color-accent);
+		color: var(--color-on-selected);
+		background: var(--color-selected);
+		border-color: var(--color-selected);
 	}
 
 	.chip--active:hover {
-		background: var(--color-accent-hover);
-		border-color: var(--color-accent-hover);
-		color: var(--color-on-accent);
+		background: var(--color-selected-hover);
+		border-color: var(--color-selected-hover);
+		color: var(--color-on-selected);
 	}
 </style>

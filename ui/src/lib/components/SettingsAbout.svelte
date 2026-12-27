@@ -16,6 +16,7 @@
 		setAutomaticUpdates,
 		update,
 	} from '../update.svelte';
+	import { states } from '../looks/parts';
 	// Each switch is named by its title, not its On/Off text (TD-5412, A11Y-06).
 	const uid = $props.id();
 
@@ -42,12 +43,12 @@
 	}
 </script>
 
-<p class="version">TST Desk {version}</p>
+<p class="version" data-part="settings-version">TST Desk {version}</p>
 
-<div class="row">
+<div class="row" data-part="settings-row">
 	<div>
-		<p class="title" id="{uid}-switch-1">Automatic updates</p>
-		<p class="hint" id="{uid}-switch-1-help">
+		<p class="title" data-part="settings-title title" id="{uid}-switch-1">Automatic updates</p>
+		<p class="hint" data-part="settings-hint hint" id="{uid}-switch-1-help">
 			{automatic
 				? 'Checks GitHub releases and refreshes model metadata in the background.'
 				: 'Manual only — nothing checks online until you click below.'}
@@ -55,7 +56,9 @@
 	</div>
 	<button
 		class="choice"
+		data-part="settings-switch switch"
 		class:choice--active={automatic}
+		data-state={automatic ? 'on' : 'off'}
 		type="button"
 		role="switch"
 		aria-labelledby="{uid}-switch-1"
@@ -67,30 +70,30 @@
 </div>
 {#if managed}<ManagedNote text={managedNote(settings.managed)} />{/if}
 {#if channelPin}
-	<p class="hint">Your organisation keeps this computer on {channelPin}.x</p>
+	<p class="hint" data-part="settings-hint hint">Your organisation keeps this computer on {channelPin}.x</p>
 {/if}
 
-<button class="choice" type="button" disabled={busy} onclick={checkForUpdates}>
+<button class="choice" data-part="settings-button button" type="button" disabled={busy} onclick={checkForUpdates}>
 	{checkLabel()}
 </button>
 
 {#if status?.detail}
-	<p class="status" class:status--ok={status.phase === 'up_to_date'} class:status--error={status.phase === 'error'}>
+	<p class="status" data-part="settings-status" class:status--ok={status.phase === 'up_to_date'} class:status--error={status.phase === 'error'} data-state={states({ ok: status.phase === 'up_to_date', error: status.phase === 'error' })}>
 		{status.detail}
 		{#if status.latest}
-			<span class="latest">Latest published: {status.latest}</span>
+			<span class="latest" data-part="settings-latest">Latest published: {status.latest}</span>
 		{/if}
 	</p>
 {/if}
 
 {#if status?.phase === 'ready' && status.can_apply}
-	<button class="choice choice--active" type="button" onclick={restartToUpdate}>Restart to update</button>
+	<button class="choice choice--active" data-part="settings-button button button-primary" type="button" onclick={restartToUpdate}>Restart to update</button>
 {/if}
 {#if status?.phase === 'ready' && status.can_open_installer}
-	<button class="choice choice--active" type="button" onclick={openUpdateInstaller}>Open installer</button>
+	<button class="choice choice--active" data-part="settings-button button button-primary" type="button" onclick={openUpdateInstaller}>Open installer</button>
 {/if}
 {#if status?.release_url && status.phase !== 'up_to_date' && status.phase !== 'idle'}
-	<button class="choice" type="button" onclick={openReleasePage}>Open releases page</button>
+	<button class="choice" data-part="settings-button button" type="button" onclick={openReleasePage}>Open releases page</button>
 {/if}
 
 <SupportBundlePanel />
@@ -127,15 +130,15 @@
 		color: var(--color-ink-secondary);
 		background: transparent;
 		border: 1px solid var(--color-hairline);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		padding: var(--space-1) var(--space-3);
 		cursor: pointer;
 		flex-shrink: 0;
 	}
 	.choice--active {
-		color: var(--color-on-accent);
-		background: var(--color-accent);
-		border-color: var(--color-accent);
+		color: var(--color-on-selected);
+		background: var(--color-selected);
+		border-color: var(--color-selected);
 	}
 	.choice:disabled {
 		opacity: 0.5;

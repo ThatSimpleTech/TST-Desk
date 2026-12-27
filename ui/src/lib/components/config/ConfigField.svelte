@@ -34,6 +34,7 @@
 	import ConfigSecrets from './ConfigSecrets.svelte';
 	import ConfigToggle from './ConfigToggle.svelte';
 	import ConfigUnion from './ConfigUnion.svelte';
+	import { states } from '../../looks/parts';
 
 	let {
 		node,
@@ -85,19 +86,20 @@
 	}
 </script>
 
-<div class="cfg-field" data-config-key={key}>
-	<div class="cfg-field-head">
-		<span class="cfg-label">
+<div class="cfg-field" data-part="config-field" data-config-key={key}>
+	<div class="cfg-field-head" data-part="config-field-head">
+		<span class="cfg-label" data-part="config-label field-label">
 			<!-- The badge sits outside the label, so the control's name stays the key's. -->
-			<label id={labelId} for={id} class="cfg-label-text">
+			<label id={labelId} for={id} class="cfg-label-text" data-part="config-label-text field-label">
 				<span>{name}</span>
-				{#if node.unit}<span class="cfg-unit">{node.unit}</span>{/if}
+				{#if node.unit}<span class="cfg-unit" data-part="config-unit">{node.unit}</span>{/if}
 			</label>
-			{#if modified}<span class="cfg-badge">Modified</span>{/if}
+			{#if modified}<span class="cfg-badge" data-part="config-badge badge">Modified</span>{/if}
 		</span>
 		{#if canReset && clearable}
 			<button
 				class="cfg-button cfg-button--quiet"
+				data-part="config-button button button-quiet"
 				type="button"
 				aria-label={`Clear ${name}`}
 				title="Remove this key from config.yaml"
@@ -106,6 +108,7 @@
 		{:else if canReset}
 			<button
 				class="cfg-button cfg-button--quiet"
+				data-part="config-button button button-quiet"
 				type="button"
 				aria-label={`Reset ${name} to default`}
 				title={`Reset to ${formatValue(fallback.value, node.unit)}`}
@@ -113,7 +116,7 @@
 			>
 		{/if}
 	</div>
-	<div class="cfg-control">
+	<div class="cfg-control" data-part="config-control">
 		{#if control === 'toggle'}
 			<ConfigToggle {id} {value} {disabled} nullable={node.nullable} {onsave} />
 		{:else if control === 'choice' || control === 'select'}
@@ -142,24 +145,26 @@
 			<ConfigJson {id} {node} {value} {pending} {disabled} {onsave} />
 		{/if}
 	</div>
-	<p class="cfg-hint">
+	<p class="cfg-hint" data-part="config-hint hint">
 		{node.description}
-		{#if fallback.has}<span class="cfg-muted">Default: {formatValue(fallback.value, node.unit)}.</span>{/if}
-		{#if bounds}<span class="cfg-muted">Range: {bounds}.</span>{/if}
+		{#if fallback.has}<span class="cfg-muted" data-part="config-muted">Default: {formatValue(fallback.value, node.unit)}.</span>{/if}
+		{#if bounds}<span class="cfg-muted" data-part="config-muted">Range: {bounds}.</span>{/if}
 	</p>
 	{#if node.note}
-		<p class="cfg-note">{node.note}</p>
+		<p class="cfg-note" data-part="config-note hint">{node.note}</p>
 	{/if}
 	{#if configEditor.locked[key]}
-		<p class="cfg-note">{LOCKED_NOTE}</p>
+		<p class="cfg-note" data-part="config-note hint">{LOCKED_NOTE}</p>
 	{/if}
 	{#if managed}
 		<ManagedNote text={configEditor.managedNote} />
 	{/if}
 	<p
 		class="cfg-status"
+		data-part="config-status"
 		class:cfg-status--saved={save?.state === 'saved'}
 		class:cfg-status--error={save?.state === 'error'}
+		data-state={states({ saved: save?.state === 'saved', error: save?.state === 'error' })}
 		aria-live="polite"
 	>
 		{#if save?.state === 'saving'}Saving…{:else if save?.state === 'saved'}Saved{:else if save?.state === 'error'}{save.message}{/if}

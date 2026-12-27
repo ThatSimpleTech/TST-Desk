@@ -65,6 +65,7 @@
 	<!-- svelte-ignore a11y_click_events_have_key_events -->
 	<div
 		class="decisions-overlay"
+		data-part="decisions-overlay overlay"
 		role="dialog"
 		tabindex="-1"
 		aria-modal="true"
@@ -74,20 +75,22 @@
 			if (e.target === e.currentTarget) closeDecisions();
 		}}
 	>
-		<div class="decisions">
-			<div class="head">
-				<h1 class="title">Decisions</h1>
-				<div class="filters" role="group" aria-label="Filter by class">
+		<div class="decisions" data-part="decisions dialog">
+			<div class="head" data-part="decisions-head dialog-head">
+				<h1 class="title" data-part="decisions-title dialog-title title">Decisions</h1>
+				<div class="filters" data-part="decisions-filters" role="group" aria-label="Filter by class">
 					{#each CLASS_FILTERS as f}
 						<button
 							class="chip"
+							data-part="decisions-chip chip"
 							class:chip--on={decisions.classFilter === f.key}
+							data-state={decisions.classFilter === f.key ? 'active' : undefined}
 							type="button"
 							onclick={() => setClassFilter(f.key)}>{f.label}</button
 						>
 					{/each}
 				</div>
-				<button class="close" type="button" aria-label="Close" onclick={closeDecisions}>
+				<button class="close" data-part="decisions-close icon-button" type="button" aria-label="Close" onclick={closeDecisions}>
 					<Icon name="x" size={14} />
 				</button>
 			</div>
@@ -95,31 +98,32 @@
 			{#if rows.length === 0}
 				<EmptyState align="start" body="No decisions logged yet." />
 			{:else}
-				<ul class="rows" role="list">
+				<ul class="rows" data-part="decisions-rows list" role="list">
 					{#each rows as row (row.id)}
-						<li class="row">
-							<button class="row-line" type="button" onclick={() => toggle(row)}>
-								<span class="class-chip class-{row.decisionClass.toLowerCase()}"
+						<li class="row" data-part="decisions-row row">
+							<button class="row-line" data-part="decisions-row-line row-button" type="button" onclick={() => toggle(row)}>
+								<span class="class-chip class-{row.decisionClass.toLowerCase()}" data-part="decisions-class-chip badge" data-state={row.decisionClass.toLowerCase()}
 									>{row.decisionClass}</span
 								>
-								<span class="what">{row.what}</span>
+								<span class="what" data-part="decisions-what">{row.what}</span>
 								{#if row.commit}
-									<span class="sha">{shortSha(row.commit)}</span>
+									<span class="sha" data-part="decisions-sha">{shortSha(row.commit)}</span>
 								{/if}
 							</button>
 							{#if expandedId === row.id}
-								<div class="row-detail">
-									<p class="why">{row.why}</p>
+								<div class="row-detail" data-part="decisions-row-detail">
+									<p class="why" data-part="decisions-why">{row.why}</p>
 									{#if row.undoCommand}
 										<button
 											class="btn btn--ghost"
+											data-part="decisions-button button button-quiet"
 											type="button"
 											title={row.undoCommand}
 											onclick={() => copyText(row.undoCommand!, row.id)}
 											>{copiedId === row.id ? 'Copied' : 'Copy revert'}</button
 										>
 									{:else}
-										<span class="no-undo">No commit to revert.</span>
+										<span class="no-undo" data-part="decisions-no-undo">No commit to revert.</span>
 									{/if}
 								</div>
 							{/if}
@@ -129,11 +133,11 @@
 			{/if}
 
 			{#if ledger !== null}
-				<div class="foot">
-					<button class="link" type="button" onclick={openLedger}>
+				<div class="foot" data-part="decisions-foot">
+					<button class="link" data-part="decisions-link link-button" type="button" onclick={openLedger}>
 						{copiedId === 'ledger' ? 'Path copied' : 'Open ledger'}
 					</button>
-					<span class="path" title={ledger}>{ledger}</span>
+					<span class="path" data-part="decisions-path" title={ledger}>{ledger}</span>
 				</div>
 			{/if}
 		</div>
@@ -144,7 +148,7 @@
 	.decisions-overlay {
 		position: fixed;
 		inset: var(--notice-clear) 0 var(--stop-clear);
-		background: color-mix(in srgb, var(--color-ground) 78%, transparent);
+		background: var(--color-scrim-soft);
 		display: flex;
 		align-items: center;
 		justify-content: center;
@@ -174,7 +178,7 @@
 		margin: 0;
 		font-family: var(--font-display);
 		font-size: var(--text-xl);
-		font-weight: var(--weight-medium);
+		font-weight: var(--weight-display);
 		letter-spacing: var(--tracking-display);
 		color: var(--color-ink);
 	}
@@ -187,7 +191,7 @@
 
 	.chip {
 		border: var(--border-width) solid var(--color-hairline);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		background: transparent;
 		color: var(--color-ink-secondary);
 		font-size: var(--text-xs);
@@ -196,9 +200,9 @@
 	}
 
 	.chip--on {
-		background: var(--color-accent);
-		border-color: var(--color-accent);
-		color: var(--color-on-accent);
+		background: var(--color-selected);
+		border-color: var(--color-selected);
+		color: var(--color-on-selected);
 	}
 
 	.close {
@@ -320,7 +324,7 @@
 	.link {
 		border: none;
 		background: none;
-		color: var(--color-accent);
+		color: var(--color-link);
 		font-size: var(--text-sm);
 		cursor: pointer;
 		padding: 0;

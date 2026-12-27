@@ -37,7 +37,7 @@
 	}
 </script>
 
-<Disclosure {expanded} {live} {label} ontoggle={() => toggleTool(messageId, block, complete)}>
+<Disclosure part="chat-tool" {expanded} {live} {label} ontoggle={() => toggleTool(messageId, block, complete)}>
 	{argsText()}{#if block.output}
 		{'\n\n'}{block.output}{/if}{#if transcript}
 		{'\n\n── Worker transcript ──\n\n'}{transcript}{/if}

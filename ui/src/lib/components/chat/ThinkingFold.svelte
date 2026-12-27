@@ -23,6 +23,6 @@
 	const label = $derived(thinkingPartLabel(part));
 </script>
 
-<Disclosure {expanded} {live} {label} ontoggle={() => toggleThinkingPart(messageId, index, part, complete)}>
+<Disclosure part="chat-thinking" {expanded} {live} {label} ontoggle={() => toggleThinkingPart(messageId, index, part, complete)}>
 	{part.text}
 </Disclosure>

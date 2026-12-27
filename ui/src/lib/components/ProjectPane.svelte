@@ -64,32 +64,34 @@
 	}
 </script>
 
-<div class="pane">
-	<div class="column">
+<div class="pane" data-part="projects-pane">
+	<div class="column" data-part="projects-column">
 		{#if selected === null}
-			<h1 class="title">Projects</h1>
-			<p class="lede">Workspaces you've opened.</p>
+			<h1 class="title" data-part="projects-title title">Projects</h1>
+			<p class="lede" data-part="projects-lede hint">Workspaces you've opened.</p>
 			{#if known.length === 0 && pinned.length === 0}
 				<EmptyState align="start" body={projectListEmptyCopy()} />
 			{:else}
 				{#if pinned.length > 0}
-					<h2 class="section">Pinned</h2>
-					<ul class="list">
+					<h2 class="section" data-part="projects-section section-label">Pinned</h2>
+					<ul class="list" data-part="projects-list list">
 						{#each pinned as entry (entry.path)}
-							<li class="row">
+							<li class="row" data-part="projects-row row">
 								<button
 									class="card"
+									data-part="projects-card row-button"
 									type="button"
 									onclick={() => selectProject(entry.path)}
 								>
-									<span class="card-icon" aria-hidden="true"><Icon name="folder" size={16} /></span>
-									<span class="card-text">
-										<span class="card-name">{workspaceName(entry.path)}</span>
-										<span class="card-path">{entry.path}</span>
+									<span class="card-icon" data-part="projects-card-icon" aria-hidden="true"><Icon name="folder" size={16} /></span>
+									<span class="card-text" data-part="projects-card-text">
+										<span class="card-name" data-part="projects-card-name">{workspaceName(entry.path)}</span>
+										<span class="card-path" data-part="projects-card-path">{entry.path}</span>
 									</span>
 								</button>
 								<button
 									class="pin pin--on"
+									data-part="projects-pin icon-button"
 									type="button"
 									aria-label="Unpin project"
 									onclick={() => setWorkspacePin(entry.path, false)}
@@ -98,24 +100,26 @@
 						{/each}
 					</ul>
 				{/if}
-				<h2 class="section recents-label">Recents</h2>
+				<h2 class="section recents-label" data-part="projects-section section-label">Recents</h2>
 				{#if recentsList.length > 0}
-					<ul class="list">
+					<ul class="list" data-part="projects-list list">
 						{#each recentsList as entry (entry.path)}
-							<li class="row">
+							<li class="row" data-part="projects-row row">
 								<button
 									class="card"
+									data-part="projects-card row-button"
 									type="button"
 									onclick={() => selectProject(entry.path)}
 								>
-									<span class="card-icon" aria-hidden="true"><Icon name="folder" size={16} /></span>
-									<span class="card-text">
-										<span class="card-name">{workspaceName(entry.path)}</span>
-										<span class="card-path">{entry.path}</span>
+									<span class="card-icon" data-part="projects-card-icon" aria-hidden="true"><Icon name="folder" size={16} /></span>
+									<span class="card-text" data-part="projects-card-text">
+										<span class="card-name" data-part="projects-card-name">{workspaceName(entry.path)}</span>
+										<span class="card-path" data-part="projects-card-path">{entry.path}</span>
 									</span>
 								</button>
 								<button
 									class="pin"
+									data-part="projects-pin icon-button"
 									type="button"
 									aria-label="Pin project"
 									onclick={() => setWorkspacePin(entry.path, true)}
@@ -126,17 +130,18 @@
 				{/if}
 			{/if}
 		{:else}
-			<button class="back" type="button" onclick={() => showProjects()}>
+			<button class="back" data-part="projects-back link-button" type="button" onclick={() => showProjects()}>
 				<Icon name="chevron-left" size={14} />
 				All projects
 			</button>
-			<div class="home-head">
-				<div class="home-id">
-					<h1 class="title">{workspaceName(selected)}</h1>
-					<p class="path">{selected}</p>
+			<div class="home-head" data-part="projects-home-head">
+				<div class="home-id" data-part="projects-home-id">
+					<h1 class="title" data-part="projects-title title">{workspaceName(selected)}</h1>
+					<p class="path" data-part="projects-path">{selected}</p>
 				</div>
 				<button
 					class="new-chat"
+					data-part="projects-new-chat button button-primary"
 					type="button"
 					onclick={() => {
 						if (selected !== null) newSessionInWorkspace(selected);
@@ -146,16 +151,17 @@
 					New chat
 				</button>
 			</div>
-			<div class="home-cols">
+			<div class="home-cols" data-part="projects-home-cols">
 				<InstructionsColumn workspacePath={selected} />
 				<MemoryColumn workspacePath={selected} />
 				<ContextColumn workspacePath={selected} />
 				<CharterColumn workspacePath={selected} />
-				<section class="col" aria-label="Recents">
-					<div class="recents-head">
-						<h2 class="section">{sessions.showArchived ? 'Archived' : 'Recents'}</h2>
+				<section class="col" data-part="projects-column" aria-label="Recents">
+					<div class="recents-head" data-part="projects-recents-head">
+						<h2 class="section" data-part="projects-section section-label">{sessions.showArchived ? 'Archived' : 'Recents'}</h2>
 						<button
 							class="shelf"
+							data-part="projects-shelf link-button"
 							type="button"
 							aria-pressed={sessions.showArchived}
 							aria-label={shelf.hint}
@@ -168,18 +174,20 @@
 					{#if recents.length === 0}
 						<EmptyState align="start" body={projectRecentsEmptyCopy(sessions.showArchived)} />
 					{:else}
-						<ul class="list">
+						<ul class="list" data-part="projects-list list">
 							{#each recents as row (row.sessionId)}
 								<li>
-									<button class="card" type="button" onclick={() => openRecent(row.sessionId)}>
+									<button class="card" data-part="projects-card row-button" type="button" onclick={() => openRecent(row.sessionId)}>
 										<span
 											class="dot dot-{activityTone(liveActivity(row))}"
+											data-part="projects-dot dot"
 											class:dot-live={liveActivity(row) === 'working'}
+											data-state={liveActivity(row)}
 											aria-hidden="true"
 										></span>
-										<span class="card-text">
-											<span class="card-name" title={rowTitleFull(row)}>{rowTitle(row)}</span>
-											<span class="card-path"
+										<span class="card-text" data-part="projects-card-text">
+											<span class="card-name" data-part="projects-card-name" title={rowTitleFull(row)}>{rowTitle(row)}</span>
+											<span class="card-path" data-part="projects-card-path"
 												>{liveWord(row)} · {recencyLabel(row.updatedAt)}</span
 											>
 										</span>
@@ -216,7 +224,7 @@
 		margin: 0;
 		font-family: var(--font-display);
 		font-size: var(--text-3xl);
-		font-weight: var(--weight-normal);
+		font-weight: var(--weight-title);
 		letter-spacing: var(--tracking-display);
 		line-height: var(--leading-tight);
 		color: var(--color-ink);
@@ -247,7 +255,7 @@
 		flex-shrink: 0;
 		border: none;
 		background: transparent;
-		color: var(--color-accent);
+		color: var(--color-link);
 		font-family: var(--font-sans);
 		font-size: var(--text-xs);
 		cursor: pointer;
@@ -349,8 +357,8 @@
 		gap: var(--space-1);
 		flex-shrink: 0;
 		border: none;
-		background: var(--color-accent);
-		color: var(--color-on-accent);
+		background: var(--color-primary);
+		color: var(--color-on-primary);
 		border-radius: var(--radius-md);
 		padding: var(--space-2) var(--space-3);
 		font-family: var(--font-sans);
@@ -359,7 +367,7 @@
 	}
 
 	.new-chat:hover {
-		background: var(--color-accent-hover);
+		background: var(--color-primary-hover);
 	}
 
 	.home-cols {
@@ -386,15 +394,15 @@
 		font-family: var(--font-sans);
 		font-size: var(--text-xs);
 		font-weight: var(--weight-semibold);
-		letter-spacing: 0.05em;
-		text-transform: uppercase;
+		letter-spacing: var(--label-tracking);
+		text-transform: var(--label-case);
 		color: var(--color-ink-muted);
 	}
 
 	.shelf {
 		border: none;
 		background: transparent;
-		color: var(--color-accent);
+		color: var(--color-link);
 		font-family: var(--font-sans);
 		font-size: var(--text-xs);
 		cursor: pointer;
@@ -402,14 +410,14 @@
 	}
 
 	.dot {
-		width: var(--space-2);
-		height: var(--space-2);
-		border-radius: var(--radius-full);
+		width: var(--dot-size);
+		height: var(--dot-size);
+		border-radius: var(--radius-dot);
 		flex-shrink: 0;
 	}
 
 	.dot-info {
-		background: var(--color-accent);
+		background: var(--color-live);
 	}
 	.dot-warning {
 		background: var(--color-warn);

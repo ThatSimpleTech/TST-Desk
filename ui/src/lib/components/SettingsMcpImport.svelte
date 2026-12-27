@@ -27,60 +27,63 @@
 	let managed = $derived(isManaged(settings.managed, 'mcp.servers'));
 </script>
 
-<div class="import">
-	<button class="btn" type="button" aria-expanded={open} onclick={() => (open = !open)}
+<div class="import" data-part="settings-import">
+	<button class="btn" data-part="settings-button button" type="button" aria-expanded={open} onclick={() => (open = !open)}
 		>Paste JSON</button
 	>
 	{#if mcpImport.done}
-		<p class="hint" role="status">{mcpImport.done}</p>
+		<p class="hint" data-part="settings-hint hint" role="status">{mcpImport.done}</p>
 	{/if}
 	{#if open}
-		<p class="hint">
+		<p class="hint" data-part="settings-hint hint">
 			Paste the block from a server's README (an mcpServers list). You will see what each
 			server would run before anything is saved. Tokens go to the keychain, not to config.yaml.
 		</p>
 		<textarea
 			class="text"
+			data-part="settings-text field"
 			rows="6"
 			spellcheck="false"
 			autocomplete="off"
 			aria-label="MCP server JSON"
 			bind:value={mcpImport.text}
 		></textarea>
-		<div class="actions">
+		<div class="actions" data-part="settings-actions actions">
 			<button
 				class="btn"
+				data-part="settings-button button"
 				type="button"
 				disabled={mcpImport.busy || mcpImport.text.trim() === ''}
 				onclick={previewImport}>Preview</button
 			>
 		</div>
 		{#if mcpImport.error}
-			<p class="error" role="alert">{mcpImport.error}</p>
+			<p class="error" data-part="settings-error error" role="alert">{mcpImport.error}</p>
 		{/if}
 		{#if stale}
-			<p class="hint">The text changed. Preview it again before importing.</p>
+			<p class="hint" data-part="settings-hint hint">The text changed. Preview it again before importing.</p>
 		{/if}
 		{#each mcpImport.rows as row (row.server.source_name)}
 			{@const problem = rowProblem(row, takenIds(row, mcpImport.rows, listed))}
-			<div class="server" class:server--off={!row.chosen}>
-				<label class="pick">
+			<div class="server" data-part="settings-server" class:server--off={!row.chosen} data-state={!row.chosen ? 'off' : undefined}>
+				<label class="pick" data-part="settings-pick check-label">
 					<input
+						data-part="checkbox"
 						type="checkbox"
 						bind:checked={row.chosen}
 						disabled={row.server.refused !== ''}
 						aria-label={`Import ${row.server.source_name}`}
 					/>
-					<span class="name">{row.server.source_name}</span>
+					<span class="name" data-part="settings-name">{row.server.source_name}</span>
 				</label>
 				{#if row.server.refused}
-					<p class="error">Cannot be imported: {row.server.refused}.</p>
+					<p class="error" data-part="settings-error error">Cannot be imported: {row.server.refused}.</p>
 				{:else}
-					<label class="field">
-						<span class="field-name">Id</span>
-						<input class="input" type="text" bind:value={row.id} aria-label={`Id for ${row.server.source_name}`} />
+					<label class="field" data-part="settings-field form-field">
+						<span class="field-name" data-part="settings-field-name field-label">Id</span>
+						<input class="input" data-part="settings-input field" type="text" bind:value={row.id} aria-label={`Id for ${row.server.source_name}`} />
 					</label>
-					<p class="runs">
+					<p class="runs" data-part="settings-runs">
 						{#if row.server.transport === 'stdio'}
 							Runs: <code>{row.server.command.join(' ')}</code>
 						{:else}
@@ -88,11 +91,12 @@
 						{/if}
 					</p>
 					{#each row.server.notes as note (note)}
-						<p class="note">{note}</p>
+						<p class="note" data-part="settings-note notice">{note}</p>
 					{/each}
 					{#if row.server.off_box}
-						<label class="pick">
+						<label class="pick" data-part="settings-pick check-label">
 							<input
+								data-part="checkbox"
 								type="checkbox"
 								bind:checked={row.allowRemote}
 								aria-label={`Allow connecting to ${row.server.url}`}
@@ -102,38 +106,40 @@
 					{/if}
 					{#each row.server.values as value (value.name)}
 						{#if value.disposition === 'needs_input'}
-							<label class="field">
-								<span class="field-name">{value.name}</span>
+							<label class="field" data-part="settings-field form-field">
+								<span class="field-name" data-part="settings-field-name field-label">{value.name}</span>
 								<input
 									class="input"
+									data-part="settings-input field"
 									type="password"
 									autocomplete="off"
 									aria-label={`Value for ${value.name}`}
 									bind:value={row.inputs[value.name]}
 								/>
-								<span class="note">{value.reason} It goes to the keychain.</span>
+								<span class="note" data-part="settings-note">{value.reason} It goes to the keychain.</span>
 							</label>
 						{:else}
-							<p class="value">
+							<p class="value" data-part="settings-value">
 								{value.name} ·
 								{value.disposition === 'keychain' ? 'goes to the keychain' : 'written to config.yaml'}
 							</p>
 						{/if}
 					{/each}
 					{#if row.server.not_imported.length > 0}
-						<p class="note">Not imported: {row.server.not_imported.join(', ')}.</p>
+						<p class="note" data-part="settings-note notice">Not imported: {row.server.not_imported.join(', ')}.</p>
 					{/if}
 					{#if row.chosen && problem}
-						<p class="error">{problem}</p>
+						<p class="error" data-part="settings-error error">{problem}</p>
 					{/if}
 				{/if}
 			</div>
 		{/each}
 		{#if mcpImport.rows.length > 0}
 			{#if managed}<ManagedNote text={managedNote(settings.managed)} />{/if}
-			<div class="actions">
+			<div class="actions" data-part="settings-actions actions">
 				<button
 					class="btn btn--on"
+					data-part="settings-button button button-primary"
 					type="button"
 					disabled={managed || mcpImport.busy || !canImport(mcpImport.rows, listed, stale)}
 					onclick={() => runImport(listed)}>Import</button
@@ -258,8 +264,8 @@
 	}
 
 	.btn--on {
-		background: var(--color-accent);
-		border-color: var(--color-accent);
-		color: var(--color-on-accent);
+		background: var(--color-primary);
+		border-color: var(--color-primary);
+		color: var(--color-on-primary);
 	}
 </style>

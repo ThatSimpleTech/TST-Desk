@@ -84,53 +84,55 @@
 
 {#if remoteAttach.needed}
 	<!-- Modal with no close: it stands until this device connects (TD-5405). -->
-	<div class="attach-overlay" role="dialog" aria-modal="true" aria-label="Connect to your computer" use:modal>
-		<div class="attach">
-			<h1 class="title">{title}</h1>
+	<div class="attach-overlay" data-part="connect-overlay overlay" role="dialog" aria-modal="true" aria-label="Connect to your computer" use:modal>
+		<div class="attach" data-part="connect dialog">
+			<h1 class="title" data-part="connect-title dialog-title title">{title}</h1>
 			{#if offer !== null}
-				<div class="offer" role="group" aria-label="Pair with this computer?">
-					<p class="offer-question">{offer.question}</p>
+				<div class="offer" data-part="connect-offer" role="group" aria-label="Pair with this computer?">
+					<p class="offer-question" data-part="connect-offer-question">{offer.question}</p>
 					{#if offer.replaces !== null}
-						<p class="body">{offer.replaces}</p>
+						<p class="body" data-part="connect-body">{offer.replaces}</p>
 					{/if}
 					{#if alsoSees !== null}
-						<p class="body">{alsoSees}</p>
+						<p class="body" data-part="connect-body">{alsoSees}</p>
 					{/if}
-					<div class="offer-actions">
+					<div class="offer-actions" data-part="connect-offer-actions actions">
 						<button
 							class="btn btn--primary"
+							data-part="connect-button button button-primary"
 							type="button"
 							disabled={remoteAttach.pairing}
 							onclick={() => void acceptPairOffer()}
 							>{remoteAttach.pairing ? 'Pairing…' : 'Pair'}</button
 						>
-						<button class="btn" type="button" disabled={remoteAttach.pairing} onclick={declinePairOffer}
+						<button class="btn" data-part="connect-button button" type="button" disabled={remoteAttach.pairing} onclick={declinePairOffer}
 							>{offer.decline}</button
 						>
 					</div>
 				</div>
 			{/if}
 			{#if remoteAttach.opening}
-				<p class="note" role="status">Opening the saved connection on this phone…</p>
+				<p class="note" data-part="connect-note notice" role="status">Opening the saved connection on this phone…</p>
 			{:else}
-				<p class="body">
+				<p class="body" data-part="connect-body">
 					On the computer, open Settings, then Phones and devices, then Pair a phone.
 				</p>
 				{#if remoteAttach.storeNote !== null}
-					<div class="note-row">
-						<p class="note" role="status">{remoteAttach.storeNote}</p>
+					<div class="note-row" data-part="connect-note-row">
+						<p class="note" data-part="connect-note notice" role="status">{remoteAttach.storeNote}</p>
 						{#if remoteAttach.canRetryStore}
-							<button class="btn" type="button" onclick={retrySavedConnection}>Try again</button>
+							<button class="btn" data-part="connect-button button" type="button" onclick={retrySavedConnection}>Try again</button>
 						{/if}
 					</div>
 				{/if}
 				{#if remoteAttach.error !== null}
-					<p class="error" role="alert">{remoteAttach.error}</p>
+					<p class="error" data-part="connect-error error" role="alert">{remoteAttach.error}</p>
 				{/if}
 
 				{#if remoteAttach.canScan}
 					<button
 						class="btn btn--primary btn--wide"
+						data-part="connect-button button button-primary"
 						type="button"
 						disabled={remoteAttach.pairing}
 						onclick={scanToPair}
@@ -138,7 +140,7 @@
 					>
 				{/if}
 				{#if remoteAttach.fallback !== null && !remoteAttach.pairing}
-					<button class="btn btn--wide" type="button" onclick={useSavedTarget}
+					<button class="btn btn--wide" data-part="connect-button button" type="button" onclick={useSavedTarget}
 						>Back to {remoteAttach.fallback}</button
 					>
 				{/if}
@@ -146,17 +148,19 @@
 				{#if remoteAttach.canScan}
 					<button
 						class="disclosure"
+						data-part="connect-disclosure link-button"
 						type="button"
 						aria-expanded={typing}
 						onclick={() => (typing = !typing)}>Type the code instead</button
 					>
 				{/if}
 				{#if showTyped}
-					<form class="fields" onsubmit={onPair}>
-						<label class="field">
-							<span class="field-label">Address</span>
+					<form class="fields" data-part="connect-fields" onsubmit={onPair}>
+						<label class="field" data-part="connect-field form-field">
+							<span class="field-label" data-part="connect-field-label field-label">Address</span>
 							<input
 								class="field-input"
+								data-part="connect-field-input field"
 								type="text"
 								name="address"
 								inputmode="url"
@@ -166,10 +170,11 @@
 								bind:value={address}
 							/>
 						</label>
-						<label class="field">
-							<span class="field-label">Code</span>
+						<label class="field" data-part="connect-field form-field">
+							<span class="field-label" data-part="connect-field-label field-label">Code</span>
 							<input
 								class="field-input field-input--code"
+								data-part="connect-field-input field"
 								type="text"
 								name="code"
 								placeholder="ABCD-2345"
@@ -179,8 +184,8 @@
 								bind:value={code}
 							/>
 						</label>
-						<div class="actions">
-							<button class="btn btn--primary" type="submit" disabled={remoteAttach.pairing}
+						<div class="actions" data-part="connect-actions actions dialog-actions">
+							<button class="btn btn--primary" data-part="connect-button button button-primary" type="submit" disabled={remoteAttach.pairing}
 								>{remoteAttach.pairing ? 'Pairing…' : 'Pair'}</button
 							>
 						</div>
@@ -188,7 +193,7 @@
 				{/if}
 
 				{#if durable}
-					<p class="hint">
+					<p class="hint" data-part="connect-hint hint">
 						This phone remembers the computer, encrypted, and reconnects on launch. Forget it in
 						Settings.
 					</p>
@@ -196,20 +201,22 @@
 
 				<button
 					class="disclosure disclosure--small"
+					data-part="connect-disclosure link-button"
 					type="button"
 					aria-expanded={useToken}
 					onclick={() => (useToken = !useToken)}>Use a token instead</button
 				>
 				{#if useToken}
-					<form class="fields" onsubmit={onToken}>
-						<p class="hint">
-							Paste the Tailscale <code class="mono">ws://</code> address from Settings and the
-							token in <code class="mono">remote-token</code> (not <code class="mono">port.json</code>).
+					<form class="fields" data-part="connect-fields" onsubmit={onToken}>
+						<p class="hint" data-part="connect-hint hint">
+							Paste the Tailscale <code class="mono" data-part="connect-mono code">ws://</code> address from Settings and the
+							token in <code class="mono" data-part="connect-mono code">remote-token</code> (not <code class="mono" data-part="connect-mono code">port.json</code>).
 						</p>
-						<label class="field">
-							<span class="field-label">WebSocket URL</span>
+						<label class="field" data-part="connect-field form-field">
+							<span class="field-label" data-part="connect-field-label field-label">WebSocket URL</span>
 							<input
 								class="field-input"
+								data-part="connect-field-input field"
 								type="text"
 								name="ws"
 								inputmode="url"
@@ -219,10 +226,11 @@
 								bind:value={wsUrl}
 							/>
 						</label>
-						<label class="field">
-							<span class="field-label">Remote token</span>
+						<label class="field" data-part="connect-field form-field">
+							<span class="field-label" data-part="connect-field-label field-label">Remote token</span>
 							<input
 								class="field-input"
+								data-part="connect-field-input field"
 								type="password"
 								name="token"
 								placeholder="contents of remote-token"
@@ -230,8 +238,8 @@
 								bind:value={token}
 							/>
 						</label>
-						<div class="actions">
-							<button class="btn" type="submit">Connect</button>
+						<div class="actions" data-part="connect-actions actions dialog-actions">
+							<button class="btn" data-part="connect-button button" type="submit">Connect</button>
 						</div>
 					</form>
 				{/if}
@@ -244,7 +252,7 @@
 	.attach-overlay {
 		position: fixed;
 		inset: var(--notice-clear) 0 var(--stop-clear);
-		background: color-mix(in srgb, var(--color-ground) 78%, transparent);
+		background: var(--color-scrim-soft);
 		display: flex;
 		align-items: center;
 		justify-content: center;
@@ -270,7 +278,7 @@
 		margin: 0;
 		font-family: var(--font-display);
 		font-size: var(--text-xl);
-		font-weight: var(--weight-medium);
+		font-weight: var(--weight-display);
 		letter-spacing: var(--tracking-display);
 		color: var(--color-ink);
 	}
@@ -351,7 +359,7 @@
 		flex-direction: column;
 		gap: var(--space-2);
 		padding: var(--space-4);
-		border: var(--border-width) solid var(--color-accent);
+		border: var(--border-width) solid var(--color-ask);
 		border-radius: var(--radius-lg);
 		background: var(--color-ground);
 	}
@@ -403,13 +411,13 @@
 	}
 
 	.btn--primary {
-		background: var(--color-accent);
-		border-color: var(--color-accent);
-		color: var(--color-on-accent);
+		background: var(--color-primary);
+		border-color: var(--color-primary);
+		color: var(--color-on-primary);
 	}
 
 	.btn--primary:hover:not(:disabled) {
-		background: var(--color-accent-hover);
+		background: var(--color-primary-hover);
 	}
 
 	.disclosure {
@@ -418,7 +426,7 @@
 		border: 0;
 		padding: 0;
 		font-size: var(--text-sm);
-		color: var(--color-accent);
+		color: var(--color-link);
 		cursor: pointer;
 	}
 

@@ -32,15 +32,17 @@
 	}
 </script>
 
-<div class="usage-panel">
-	<div class="toolbar">
-		<div class="buckets" role="tablist" aria-label="Rollup period">
+<div class="usage-panel" data-part="usage">
+	<div class="toolbar" data-part="usage-toolbar">
+		<div class="buckets" data-part="usage-buckets tabs" role="tablist" aria-label="Rollup period">
 			{#each USAGE_BUCKETS as bucket (bucket)}
 				<button
 					role="tab"
 					type="button"
 					class="bucket"
+					data-part="usage-bucket tab"
 					class:bucket-active={usage.bucket === bucket}
+					data-state={usage.bucket === bucket ? 'active' : undefined}
 					aria-selected={usage.bucket === bucket}
 					onclick={() => selectBucket(bucket)}
 				>
@@ -50,6 +52,7 @@
 		</div>
 		<button
 			class="action"
+			data-part="usage-action button"
 			type="button"
 			title="Reload from the audit store"
 			aria-label="Refresh usage"
@@ -59,7 +62,7 @@
 	</div>
 
 	{#if usage.error !== null}
-		<p class="error" role="alert">{usage.error}</p>
+		<p class="error" data-part="usage-error error" role="alert">{usage.error}</p>
 	{/if}
 
 	{#if usage.loading && !usage.loaded}
@@ -67,33 +70,35 @@
 	{:else if groups.length === 0}
 		<EmptyState title="No spend recorded yet" />
 	{:else}
-		<div class="totals">
-			<span class="totals-label">{groups.length}
+		<div class="totals" data-part="usage-totals">
+			<span class="totals-label" data-part="usage-totals-label">{groups.length}
 				{groups.length === 1 ? BUCKET_LABELS[usage.bucket].toLowerCase() : `${BUCKET_LABELS[usage.bucket].toLowerCase()}s`}</span>
-			<span class="totals-figures">
-				<span class="tokens">{formatTokens(totals.tokens)} tok</span>
-				<span class="cost">{formatUsd(totals.cost)}</span>
+			<span class="totals-figures" data-part="usage-totals-figures">
+				<span class="tokens" data-part="usage-tokens">{formatTokens(totals.tokens)} tok</span>
+				<span class="cost" data-part="usage-cost">{formatUsd(totals.cost)}</span>
 			</span>
 		</div>
 
-		<ul class="groups">
+		<ul class="groups" data-part="usage-groups list">
 			{#each groups as group (group.key)}
 				<UsageGroupRow bucket={usage.bucket} {group} />
 			{/each}
 		</ul>
 	{/if}
 
-	<div class="exports">
-		<span class="exports-label">Export</span>
-		<div class="exports-buttons">
+	<div class="exports" data-part="usage-exports">
+		<span class="exports-label" data-part="usage-exports-label">Export</span>
+		<div class="exports-buttons" data-part="usage-exports-buttons actions">
 			<button
 				class="export"
+				data-part="usage-export button"
 				type="button"
 				onclick={() => exportUsage('jsonl')}
 				disabled={usage.exporting}>JSONL</button
 			>
 			<button
 				class="export"
+				data-part="usage-export button"
 				type="button"
 				onclick={() => exportUsage('csv')}
 				disabled={usage.exporting}>CSV</button
@@ -102,13 +107,14 @@
 		{#if usage.lastExport !== null}
 			<button
 				class="export-result"
+				data-part="usage-export-result button"
 				type="button"
 				title={usage.lastExport.path}
 				onclick={() => usage.lastExport && reveal(usage.lastExport.path)}
 			>
 				{usage.lastExport.rows}
 				{usage.lastExport.rows === 1 ? 'call' : 'calls'} written to
-				<span class="export-path">{usage.lastExport.path}</span>
+				<span class="export-path" data-part="usage-export-path">{usage.lastExport.path}</span>
 			</button>
 		{/if}
 	</div>
@@ -143,20 +149,20 @@
 		color: var(--color-ink-secondary);
 		background: transparent;
 		border: var(--border-width) solid var(--color-hairline);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		padding: var(--space-1) var(--space-3);
 		cursor: pointer;
 		transition: border-color var(--transition-fast);
 	}
 
 	.bucket:hover {
-		border-color: var(--color-accent);
+		border-color: var(--color-control-hover);
 	}
 
 	.bucket-active {
-		color: var(--color-on-accent);
-		background: var(--color-accent);
-		border-color: var(--color-accent);
+		color: var(--color-on-selected);
+		background: var(--color-selected);
+		border-color: var(--color-selected);
 	}
 
 	.action {
@@ -256,7 +262,7 @@
 	}
 
 	.export:hover:not(:disabled) {
-		border-color: var(--color-accent);
+		border-color: var(--color-control-hover);
 	}
 
 	.export:disabled {

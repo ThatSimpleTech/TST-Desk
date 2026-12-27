@@ -14,19 +14,19 @@
 	};
 </script>
 
-<section class="folders" aria-label="Trusted project folders">
-	<p class="title">Trusted project folders</p>
-	<p class="hint">
+<section class="folders" data-part="settings-folders" aria-label="Trusted project folders">
+	<p class="title" data-part="settings-title title">Trusted project folders</p>
+	<p class="hint" data-part="settings-hint hint">
 		Project instructions, rules, skills, and settings load in these folders until revoked.
 	</p>
 	{#if settings.trustedFolders.length === 0}
-		<p class="empty">No folders trusted yet.</p>
+		<p class="empty" data-part="settings-empty">No folders trusted yet.</p>
 	{:else}
-		<ul class="list">
+		<ul class="list" data-part="settings-list list">
 			{#each settings.trustedFolders as row (row.folder)}
-				<li class="row">
-					<span class="path">{row.folder}</span>
-					<span class="kinds">{row.kinds.map((k) => LABELS[k] ?? k).join(', ')}</span>
+				<li class="row" data-part="settings-row row">
+					<span class="path" data-part="settings-path">{row.folder}</span>
+					<span class="kinds" data-part="settings-kinds">{row.kinds.map((k) => LABELS[k] ?? k).join(', ')}</span>
 					<ConfirmButton
 						label="Revoke"
 						buttonClass="revoke"

@@ -97,6 +97,7 @@
 		bind:this={box}
 		{id}
 		class="cfg-input"
+		data-part="config-input field"
 		{disabled}
 		value={shown}
 		placeholder={node.nullable ? 'not set' : ''}
@@ -111,6 +112,7 @@
 		bind:this={box}
 		{id}
 		class="cfg-input"
+		data-part="config-input field"
 		class:cfg-input--number={numeric}
 		type={numeric ? 'number' : 'text'}
 		inputmode={numeric ? 'decimal' : undefined}
@@ -135,5 +137,5 @@
 	/>
 {/if}
 {#if error}
-	<p id="{id}-error" class="cfg-error" role="alert">{error}</p>
+	<p id="{id}-error" class="cfg-error" data-part="config-error error" role="alert">{error}</p>
 {/if}

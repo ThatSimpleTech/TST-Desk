@@ -42,57 +42,59 @@
 	}
 </script>
 
-<div class="files-panel">
+<div class="files-panel" data-part="files">
 	{#if summary.files.length === 0}
 		<EmptyState icon="file" title="No files changed yet" />
 	{:else}
-		<ul class="files">
+		<ul class="files" data-part="files-list list">
 			{#each summary.files as file (file.path)}
 				{@const isOpen = expanded === file.path}
 				{@const fileSent = sent.filter((c) => c.path === file.path)}
-				<li class="file">
-					<div class="row">
+				<li class="file" data-part="files-item row">
+					<div class="row" data-part="files-row">
 						<button
 							class="name"
+							data-part="files-name row-button"
 							type="button"
 							onclick={() => open(file.path)}
 							title={`Open ${file.path}`}
 						>
 							{baseName(file.path)}
 						</button>
-						<span class="counts">
-							<span class="added">+{file.added}</span>
-							<span class="removed">-{file.removed}</span>
+						<span class="counts" data-part="files-counts">
+							<span class="added" data-part="files-added">+{file.added}</span>
+							<span class="removed" data-part="files-removed">-{file.removed}</span>
 						</span>
 						<button
 							class="chevron"
+							data-part="files-chevron icon-button"
 							type="button"
 							aria-expanded={isOpen}
 							aria-label={`Diff for ${file.path}`}
 							onclick={() => toggle(file.path)}
 						>
-							<span class="chevron-icon" class:chevron-icon--open={isOpen} aria-hidden="true">
+							<span class="chevron-icon" data-part="files-chevron-icon" class:chevron-icon--open={isOpen} data-state={isOpen ? 'open' : undefined} aria-hidden="true">
 								<Icon name="chevron-right" size={14} />
 							</span>
 						</button>
 					</div>
-					<div class="meta">
+					<div class="meta" data-part="files-meta">
 						{#if dirName(file.path)}
-							<span class="dir" title={file.path}>{dirName(file.path)}</span>
+							<span class="dir" data-part="files-dir" title={file.path}>{dirName(file.path)}</span>
 						{/if}
-						<span class="writes"
+						<span class="writes" data-part="files-writes"
 							>{file.writes.length}
 							{file.writes.length === 1 ? 'write' : 'writes'}</span
 						>
 					</div>
 					{#if isOpen}
-						<div class="diffs">
+						<div class="diffs" data-part="files-diffs">
 							<!-- Unkeyed: the list only ever appends, and one result can
 							     name the same path twice (a move onto itself), so seq is
 							     not unique within a file. -->
 							{#each file.writes as write, i}
-								<section class="write">
-									<h4 class="write-title">{write.tool ?? 'write'} · +{write.added} -{write.removed}</h4>
+								<section class="write" data-part="files-write card">
+									<h4 class="write-title" data-part="files-write-title title">{write.tool ?? 'write'} · +{write.added} -{write.removed}</h4>
 									<!-- TD-5132: only the latest write takes comments: its line
 									     numbers are the file as it is now. -->
 									{#if i === file.writes.length - 1 && commentable}
@@ -110,17 +112,17 @@
 				</li>
 			{/each}
 		</ul>
-		<div class="bottom">
+		<div class="bottom" data-part="files-bottom">
 		<ReviewBar />
-		<footer class="totals">
+		<footer class="totals" data-part="files-totals">
 			<span>
 				{summary.fileCount}
 				{summary.fileCount === 1 ? 'file' : 'files'} · {summary.writeCount}
 				{summary.writeCount === 1 ? 'write' : 'writes'}
 			</span>
-			<span class="counts">
-				<span class="added">+{summary.added}</span>
-				<span class="removed">-{summary.removed}</span>
+			<span class="counts" data-part="files-counts">
+				<span class="added" data-part="files-added">+{summary.added}</span>
+				<span class="removed" data-part="files-removed">-{summary.removed}</span>
 			</span>
 		</footer>
 		</div>

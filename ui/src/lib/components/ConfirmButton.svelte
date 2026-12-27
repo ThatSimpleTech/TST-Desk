@@ -29,6 +29,13 @@
 		onconfirm,
 	}: Props = $props();
 
+	// The page that asks says how the button looks; a look needs it in words.
+	const part = $derived(
+		buttonClass === 'link'
+			? 'confirm-button link-button'
+			: 'confirm-button button button-danger',
+	);
+
 	let asking = $state(false);
 	let arming = $state(newArming());
 	let timer: ReturnType<typeof setTimeout> | null = null;
@@ -73,20 +80,22 @@
 </script>
 
 {#if asking}
-	<span class="ask" role="group" aria-label={question} onkeydowncapture={onKeydown}>
-		<span class="question">{question}</span>
+	<span class="ask" data-part="confirm-ask" role="group" aria-label={question} onkeydowncapture={onKeydown}>
+		<span class="question" data-part="confirm-question">{question}</span>
 		<button
 			class={buttonClass}
 			class:arming={!arming.armed}
+			data-part={part}
+			data-state={!arming.armed ? 'arming' : undefined}
 			type="button"
 			aria-disabled={!arming.armed}
 			onpointerdown={press}
 			onclick={confirm}>{confirmLabel}</button
 		>
-		<button class="btn" type="button" onclick={cancel}>Cancel</button>
+		<button class="btn" data-part="confirm-cancel button" type="button" onclick={cancel}>Cancel</button>
 	</span>
 {:else}
-	<button class={buttonClass} type="button" aria-label={ariaLabel} {disabled} onclick={ask}
+	<button class={buttonClass} data-part={part} type="button" aria-label={ariaLabel} {disabled} onclick={ask}
 		>{label}</button
 	>
 {/if}
@@ -125,7 +134,7 @@
 
 	.btn:hover:not(:disabled),
 	.revoke:hover {
-		border-color: var(--color-accent);
+		border-color: var(--color-control-hover);
 	}
 
 	.btn--danger:hover:not(:disabled) {

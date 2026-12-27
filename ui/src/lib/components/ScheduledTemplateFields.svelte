@@ -16,9 +16,10 @@
 	}
 </script>
 
-<label class="field">
-	<span>Start from template</span>
+<label class="field" data-part="scheduled-field form-field">
+	<span data-part="field-label">Start from template</span>
 	<select
+		data-part="field"
 		aria-label="Start from template"
 		value={scheduled.templateId}
 		onchange={(e) => onPick(e.currentTarget.value)}
@@ -29,12 +30,13 @@
 		{/each}
 	</select>
 	{#if scheduled.templatesNotice}
-		<span class="hint" role="status">{scheduled.templatesNotice}</span>
+		<span class="hint" data-part="scheduled-hint hint" role="status">{scheduled.templatesNotice}</span>
 	{/if}
 </label>
-<label class="field">
-	<span>Template name</span>
+<label class="field" data-part="scheduled-field form-field">
+	<span data-part="field-label">Template name</span>
 	<input
+		data-part="field"
 		{...refusedJobField('name')}
 		type="text"
 		value={scheduled.templateName}
@@ -42,7 +44,7 @@
 	/>
 </label>
 <ScheduledFieldError name="name" />
-<button class="action" type="button" onclick={() => saveAsTemplate()}>Save as template</button>
+<button class="action" data-part="scheduled-action button" type="button" onclick={() => saveAsTemplate()}>Save as template</button>
 
 <style>
 	.field {

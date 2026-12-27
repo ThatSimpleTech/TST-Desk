@@ -58,32 +58,35 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <article
 	class="card"
+	data-part="plan-review-card card"
 	tabindex="-1"
 	data-plan-card={card.toolCallId}
 	aria-label="The agent's plan"
 	onkeydown={onKeydown}
 >
-	<p class="announce" role="status">{#if announced}The agent has a plan for you to review{/if}</p>
-	<header class="head">
-		<span class="head-icon" aria-hidden="true"><Icon name="layers" size={16} /></span>
-		<span class="title">The agent's plan</span>
-		<span class="hint">Plan mode: nothing has changed yet</span>
+	<p class="announce" data-part="plan-review-announce" role="status">{#if announced}The agent has a plan for you to review{/if}</p>
+	<header class="head" data-part="plan-review-head card-head">
+		<span class="head-icon" data-part="plan-review-head-icon" aria-hidden="true"><Icon name="layers" size={16} /></span>
+		<span class="title" data-part="plan-review-title card-title title">The agent's plan</span>
+		<span class="hint" data-part="plan-review-hint hint">Plan mode: nothing has changed yet</span>
 	</header>
 
 	{#if editing}
 		<textarea
 			class="editor"
+			data-part="plan-review-editor field"
 			aria-label="Edit the plan"
 			maxlength={PLAN_MAX_CHARS}
 			disabled={locked}
 			bind:value={draft}
 		></textarea>
 	{:else}
-		<div class="plan"><Markdown text={draft} /></div>
+		<div class="plan" data-part="plan-review-plan"><Markdown text={draft} /></div>
 	{/if}
 
 	<input
 		class="note"
+		data-part="plan-review-note field"
 		type="text"
 		placeholder="Note for the agent (optional)"
 		aria-label="Note for the agent"
@@ -92,14 +95,15 @@
 		bind:value={feedback}
 	/>
 
-	<footer class="actions">
-		{#if card.notice !== null}<p class="notice" role="alert">{card.notice}</p>{/if}
-		{#if waiting !== null}<p class="waiting" role="status">{waiting}</p>{/if}
-		{#if card.sent}<p class="waiting" role="status">Sending your review…</p>{/if}
-		<div class="buttons">
-			<button class="btn btn--quiet" type="button" disabled={locked} onclick={reject}>Reject plan</button>
+	<footer class="actions" data-part="plan-review-actions card-actions actions">
+		{#if card.notice !== null}<p class="notice" data-part="plan-review-notice notice" role="alert">{card.notice}</p>{/if}
+		{#if waiting !== null}<p class="waiting" data-part="plan-review-waiting" role="status">{waiting}</p>{/if}
+		{#if card.sent}<p class="waiting" data-part="plan-review-waiting" role="status">Sending your review…</p>{/if}
+		<div class="buttons" data-part="plan-review-buttons actions">
+			<button class="btn btn--quiet" data-part="plan-review-button button button-quiet" type="button" disabled={locked} onclick={reject}>Reject plan</button>
 			<button
 				class="btn btn--quiet"
+				data-part="plan-review-button button button-quiet"
 				type="button"
 				aria-pressed={editing}
 				disabled={locked}
@@ -108,7 +112,7 @@
 				<Icon name="pencil" size={14} />
 				{editing ? 'Show plan' : 'Edit plan'}
 			</button>
-			<button class="btn btn--go" type="button" disabled={locked || empty} onclick={approve}>
+			<button class="btn btn--go" data-part="plan-review-go button button-primary" type="button" disabled={locked || empty} onclick={approve}>
 				{edited ? 'Approve edited plan' : 'Approve plan'}
 			</button>
 		</div>
@@ -123,14 +127,14 @@
 		padding: var(--space-4);
 		background: var(--color-lifted);
 		border: var(--border-width) solid var(--color-hairline);
-		border-left: var(--space-1) solid var(--color-accent);
+		border-left: var(--space-1) solid var(--color-ask);
 		border-radius: var(--radius-lg);
 		box-shadow: var(--shadow-md);
 		animation: rise var(--dur-enter) var(--ease-out);
 	}
 
 	.card:focus {
-		outline: 2px solid var(--color-accent);
+		outline: var(--focus-ring);
 		outline-offset: 2px;
 	}
 
@@ -143,7 +147,7 @@
 
 	.head-icon {
 		display: inline-flex;
-		color: var(--color-accent);
+		color: var(--color-ask-ink);
 		flex-shrink: 0;
 	}
 
@@ -230,12 +234,12 @@
 	}
 
 	.btn--go {
-		background: var(--color-accent);
-		color: var(--color-on-accent);
+		background: var(--color-primary);
+		color: var(--color-on-primary);
 	}
 
 	.btn--go:hover:not(:disabled) {
-		background: var(--color-accent-hover);
+		background: var(--color-primary-hover);
 	}
 
 	.btn--quiet {

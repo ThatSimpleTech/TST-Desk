@@ -5,6 +5,7 @@
 	import favicon from '#lib/assets/favicon.svg';
 	import BackgroundHost from '#lib/components/backgrounds/BackgroundHost.svelte';
 	import { startBackground } from '#lib/backgrounds/store.svelte.js';
+	import { startLook } from '#lib/looks/store.svelte.js';
 	import { connect, disconnect } from '#lib/connection-status.svelte.js';
 	import { startMachines } from '#lib/machines.svelte.js';
 	import { beginSafeStart } from '#lib/safe-start.svelte.js';
@@ -18,6 +19,8 @@
 		// The paired-computer list (TD-5015) follows the connection for the
 		// window's whole life: the rail, the composer and Settings all read it.
 		const offMachines = isQuickEntry ? () => {} : startMachines();
+		// A look (TD-5567) picked in another window of the app shows here too.
+		const offLook = startLook();
 		// The picked background (TD-5202) follows the OS reduced-motion
 		// setting and choices made in the app's other windows.
 		const offBackground = startBackground();
@@ -29,6 +32,7 @@
 		return () => {
 			offMachines();
 			offBackground();
+			offLook();
 			disconnect();
 		};
 	});

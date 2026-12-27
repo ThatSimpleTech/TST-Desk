@@ -29,6 +29,7 @@
 	import { openSessionPath } from '../open-file';
 	import { session } from '../session-status.svelte.js';
 	import Icon from './Icon.svelte';
+	import { states } from '../looks/parts';
 
 	const badge = $derived(cacheBadge(stack.lastCachedTokens, stack.cacheObserved));
 
@@ -42,21 +43,21 @@
 	}
 </script>
 
-<div class="stack-panel">
+<div class="stack-panel" data-part="stack">
 	{#if !stack.loaded}
 		<EmptyState icon="layers" body="No instruction stack yet." />
 	{:else}
-		<ul class="sources">
+		<ul class="sources" data-part="stack-sources list">
 			{#each stack.sources as entry (entry.path)}
-				<li class="source" class:inactive={!entry.active}>
-					<button class="file" onclick={() => open(entry.path)} title={entry.path}>
-						<span class="name">{baseName(entry.path)}</span>
-						<span class="tokens">{formatTokens(entry.tokens)} tok</span>
+				<li class="source" data-part="stack-source card" class:inactive={!entry.active} data-state={!entry.active ? 'inactive' : undefined}>
+					<button class="file" data-part="stack-file row-button" onclick={() => open(entry.path)} title={entry.path}>
+						<span class="name" data-part="stack-name">{baseName(entry.path)}</span>
+						<span class="tokens" data-part="stack-tokens">{formatTokens(entry.tokens)} tok</span>
 					</button>
-					<div class="meta">
-						<span class="precedence">{entry.precedence}</span>
+					<div class="meta" data-part="stack-meta">
+						<span class="precedence" data-part="stack-precedence">{entry.precedence}</span>
 						{#if !entry.active}
-							<span class="chip chip-off">not in prompt</span>
+							<span class="chip chip-off" data-part="stack-chip chip" data-state="off">not in prompt</span>
 						{/if}
 						{#if entry.applies_to}
 							<!-- TD-503's touch-tracking is not plumbed yet (no caller
@@ -64,36 +65,36 @@
 							     loaded. Show prompt membership, not a match verdict;
 							     'matched/unmatched' lands with the tracking. -->
 							{#if entry.active}
-								<span class="chip chip-on">in prompt</span>
+								<span class="chip chip-on" data-part="stack-chip chip" data-state="on">in prompt</span>
 							{/if}
-							<span class="globs" title="appliesTo — path-scoped rule">{entry.applies_to.join(', ')}</span>
+							<span class="globs" data-part="stack-globs" title="appliesTo — path-scoped rule">{entry.applies_to.join(', ')}</span>
 						{/if}
 						{#if entry.subtree}
-							<span class="scope">subtree {entry.subtree}</span>
+							<span class="scope" data-part="stack-scope">subtree {entry.subtree}</span>
 						{/if}
 						{#if entry.is_fallback}
-							<span class="chip chip-note">CLAUDE.md fallback</span>
+							<span class="chip chip-note" data-part="stack-chip chip" data-state="note">CLAUDE.md fallback</span>
 						{/if}
 						{#if entry.shadowed_path}
-							<span class="chip chip-note" title={entry.shadowed_path}>
+							<span class="chip chip-note" data-part="stack-chip chip" data-state="note" title={entry.shadowed_path}>
 								shadows {baseName(entry.shadowed_path)}
 							</span>
 						{/if}
 						{#each entry.warnings as warning}
-							<span class="chip chip-warn" title={warning}
+							<span class="chip chip-warn" data-part="stack-chip chip" data-state="warn" title={warning}
 								><Icon name="alert" size={11} /> {warningBadge(warning)}</span
 							>
 						{/each}
 					</div>
 					{#if entry.imports && entry.imports.length > 0}
-						<ul class="imports">
+						<ul class="imports" data-part="stack-imports list">
 							{#each entry.imports as imp (imp.path)}
 								<li style={`--depth: ${imp.depth}`}>
-									<button class="file import" onclick={() => open(imp.path)} title={imp.path}>
-										<span class="name">{baseName(imp.path)}</span>
+									<button class="file import" data-part="stack-file row-button" onclick={() => open(imp.path)} title={imp.path}>
+										<span class="name" data-part="stack-name">{baseName(imp.path)}</span>
 									</button>
 									{#if imp.issue}
-										<span class="chip chip-warn" title={imp.issue}
+										<span class="chip chip-warn" data-part="stack-chip chip" data-state="warn" title={imp.issue}
 											><Icon name="alert" size={11} /> import issue</span
 										>
 									{/if}
@@ -105,33 +106,33 @@
 			{/each}
 		</ul>
 		{#if stack.skills.length > 0}
-			<section class="memory" aria-label="Skills">
-				<h2 class="memory-head">Skills</h2>
-				<ul class="sources">
+			<section class="memory" data-part="stack-memory" aria-label="Skills">
+				<h2 class="memory-head" data-part="stack-memory-head section-label">Skills</h2>
+				<ul class="sources" data-part="stack-sources list">
 					{#each stack.skills as skill (skill.name)}
-						<li class="source" class:inactive={!skill.loaded}>
-							<div class="file">
-								<span class="name">{skill.name}</span>
-								<span class="tokens">{formatTokens(skill.tokens)} tok</span>
+						<li class="source" data-part="stack-source card" class:inactive={!skill.loaded} data-state={!skill.loaded ? 'inactive' : undefined}>
+							<div class="file" data-part="stack-file">
+								<span class="name" data-part="stack-name">{skill.name}</span>
+								<span class="tokens" data-part="stack-tokens">{formatTokens(skill.tokens)} tok</span>
 							</div>
-							<div class="meta">
-								<span class="precedence">{skill.source}</span>
+							<div class="meta" data-part="stack-meta">
+								<span class="precedence" data-part="stack-precedence">{skill.source}</span>
 								{#if skill.loaded}
-									<span class="chip chip-on">loaded</span>
+									<span class="chip chip-on" data-part="stack-chip chip" data-state="on">loaded</span>
 								{:else if skill.user_only}
-									<span class="chip chip-off" title="disable-model-invocation: only /{skill.name} loads it"
+									<span class="chip chip-off" data-part="stack-chip chip" data-state="off" title="disable-model-invocation: only /{skill.name} loads it"
 										>slash only</span
 									>
 								{:else}
-									<span class="chip chip-off">catalog</span>
+									<span class="chip chip-off" data-part="stack-chip chip" data-state="off">catalog</span>
 								{/if}
 								{#if skillIgnoredBadge(skill.ignored_keys)}
-									<span class="chip chip-warn" title={skillIgnoredTitle(skill.ignored_keys ?? [])}
+									<span class="chip chip-warn" data-part="stack-chip chip" data-state="warn" title={skillIgnoredTitle(skill.ignored_keys ?? [])}
 										><Icon name="alert" size={11} /> {skillIgnoredBadge(skill.ignored_keys)}</span
 									>
 								{/if}
 								{#if skill.description}
-									<span class="globs">{skill.description}</span>
+									<span class="globs" data-part="stack-globs">{skill.description}</span>
 								{/if}
 							</div>
 						</li>
@@ -139,49 +140,51 @@
 				</ul>
 			</section>
 		{/if}
-		<section class="memory" aria-label="Memory">
-			<h2 class="memory-head">Memory</h2>
+		<section class="memory" data-part="stack-memory" aria-label="Memory">
+			<h2 class="memory-head" data-part="stack-memory-head section-label">Memory</h2>
 			{#if stack.memoryPlaceholder && stack.memory.length === 0}
-				<p class="memory-empty">{memoryPlaceholderCopy()}</p>
+				<p class="memory-empty" data-part="stack-memory-empty">{memoryPlaceholderCopy()}</p>
 			{:else}
-				<ul class="sources">
+				<ul class="sources" data-part="stack-sources list">
 					{#each stack.memory as entry (entry.path)}
-						<li class="source">
-							<button class="file" onclick={() => open(entry.path)} title={entry.path}>
-								<span class="name">{baseName(entry.path)}</span>
-								<span class="tokens">{formatTokens(entry.tokens)} tok</span>
+						<li class="source" data-part="stack-source card">
+							<button class="file" data-part="stack-file row-button" onclick={() => open(entry.path)} title={entry.path}>
+								<span class="name" data-part="stack-name">{baseName(entry.path)}</span>
+								<span class="tokens" data-part="stack-tokens">{formatTokens(entry.tokens)} tok</span>
 							</button>
-							<div class="meta">
-								<span class="chip chip-note">{memoryReasonLabel(entry.reason)}</span>
+							<div class="meta" data-part="stack-meta">
+								<span class="chip chip-note" data-part="stack-chip chip" data-state="note">{memoryReasonLabel(entry.reason)}</span>
 							</div>
 						</li>
 					{/each}
 				</ul>
 			{/if}
 			{#if stack.memoryDropped.length > 0}
-				<h3 class="memory-head">Dropped</h3>
-				<ul class="sources">
+				<h3 class="memory-head" data-part="stack-memory-head section-label">Dropped</h3>
+				<ul class="sources" data-part="stack-sources list">
 					{#each stack.memoryDropped as entry (entry.path)}
-						<li class="source inactive">
-							<button class="file" onclick={() => open(entry.path)} title={entry.path}>
-								<span class="name">{baseName(entry.path)}</span>
-								<span class="tokens">{formatTokens(entry.tokens)} tok</span>
+						<li class="source inactive" data-part="stack-source card" data-state="inactive">
+							<button class="file" data-part="stack-file row-button" onclick={() => open(entry.path)} title={entry.path}>
+								<span class="name" data-part="stack-name">{baseName(entry.path)}</span>
+								<span class="tokens" data-part="stack-tokens">{formatTokens(entry.tokens)} tok</span>
 							</button>
-							<div class="meta">
-								<span class="chip chip-off">{memoryReasonLabel(entry.reason)}</span>
-								<span class="chip chip-off">budget</span>
+							<div class="meta" data-part="stack-meta">
+								<span class="chip chip-off" data-part="stack-chip chip" data-state="off">{memoryReasonLabel(entry.reason)}</span>
+								<span class="chip chip-off" data-part="stack-chip chip" data-state="off">budget</span>
 							</div>
 						</li>
 					{/each}
 				</ul>
 			{/if}
 		</section>
-		<footer class="totals">
-			<span class="total">{formatTokens(stack.totalTokens)} tokens ({stack.tokenMethod})</span>
+		<footer class="totals" data-part="stack-totals">
+			<span class="total" data-part="stack-total">{formatTokens(stack.totalTokens)} tokens ({stack.tokenMethod})</span>
 			<span
 				class="cache"
+				data-part="stack-cache"
 				class:cache-hit={badge === 'hit'}
 				class:cache-miss={badge === 'miss'}
+				data-state={states({ hit: badge === 'hit', miss: badge === 'miss' })}
 			>
 				{cacheLabel(stack.lastCachedTokens, stack.cacheObserved)}
 			</span>
@@ -309,8 +312,8 @@
 		font-family: var(--font-sans);
 		font-size: var(--text-xs);
 		font-weight: var(--weight-semibold);
-		letter-spacing: 0.05em;
-		text-transform: uppercase;
+		letter-spacing: var(--label-tracking);
+		text-transform: var(--label-case);
 		color: var(--color-ink-muted);
 	}
 

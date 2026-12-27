@@ -16,11 +16,11 @@
 	const result = $derived(test === undefined || test.state === 'testing' ? null : test);
 </script>
 
-<div class="key-test" role="status" aria-live="polite" aria-atomic="true">
+<div class="key-test" data-part="key-test" role="status" aria-live="polite" aria-atomic="true">
 	{#if result}
-		<p class="verdict verdict--{result.state}">
-			<span class="pill"><Icon name={LOOK[result.state].icon} />{LOOK[result.state].label}</span>
-			{#if result.detail}<span class="detail">{result.detail}</span>{/if}
+		<p class="verdict verdict--{result.state}" data-part="key-test-verdict" data-state={result.state}>
+			<span class="pill" data-part="key-test-pill badge"><Icon name={LOOK[result.state].icon} />{LOOK[result.state].label}</span>
+			{#if result.detail}<span class="detail" data-part="key-test-detail">{result.detail}</span>{/if}
 		</p>
 	{/if}
 </div>
@@ -54,7 +54,7 @@
 		font-weight: var(--weight-medium);
 		line-height: var(--leading-relaxed);
 		border: var(--border-width) solid currentColor;
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 	}
 
 	.detail {

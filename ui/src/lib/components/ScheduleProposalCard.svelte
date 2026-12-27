@@ -35,16 +35,16 @@
 	}
 </script>
 
-<article class="card" tabindex="-1" aria-label="Scheduled job proposal">
-	<p class="announce" role="status">{#if announced}The agent proposes a scheduled job{/if}</p>
-	<header class="card-head">
-		<span class="card-title">The agent proposes a scheduled job</span>
-		<span class="badge">Proposed by the agent in this chat</span>
+<article class="card" data-part="schedule-card card" tabindex="-1" aria-label="Scheduled job proposal">
+	<p class="announce" data-part="schedule-card-announce" role="status">{#if announced}The agent proposes a scheduled job{/if}</p>
+	<header class="card-head" data-part="schedule-card-head card-head">
+		<span class="card-title" data-part="schedule-card-title card-title title">The agent proposes a scheduled job</span>
+		<span class="badge" data-part="schedule-card-badge badge">Proposed by the agent in this chat</span>
 	</header>
 
 	{#if draft === null}
-		<p class="instruction">{proposal.instruction}</p>
-		<dl class="facts">
+		<p class="instruction" data-part="schedule-card-instruction">{proposal.instruction}</p>
+		<dl class="facts" data-part="schedule-card-facts pairs">
 			<dt>When</dt>
 			<dd>{whenCopy(proposal)}</dd>
 			{#if !oneOff && proposal.nextRuns.length > 0}
@@ -52,21 +52,23 @@
 				<dd>{nextRunsCopy(proposal).join(' · ')}</dd>
 			{/if}
 			<dt>Workspace</dt>
-			<dd class="path">{proposal.workspace}</dd>
+			<dd class="path" data-part="schedule-card-path">{proposal.workspace}</dd>
 		</dl>
 	{:else}
-		<label class="field">
-			<span>What it should do</span>
+		<label class="field" data-part="schedule-card-field form-field">
+			<span data-part="field-label">What it should do</span>
 			<textarea
+				data-part="field"
 				rows="4"
 				value={draft.instruction}
 				oninput={(e) => (editing = { ...draft, instruction: e.currentTarget.value })}
 			></textarea>
 		</label>
 		{#if !oneOff}
-			<label class="field">
-				<span>Cadence</span>
+			<label class="field" data-part="schedule-card-field form-field">
+				<span data-part="field-label">Cadence</span>
 				<input
+					data-part="field"
 					type="text"
 					value={draft.cadence}
 					oninput={(e) => (editing = { ...draft, cadence: e.currentTarget.value })}
@@ -76,21 +78,21 @@
 	{/if}
 
 	{#if proposal.notice}
-		<p class="notice" role="status">{proposal.notice}</p>
+		<p class="notice" data-part="schedule-card-notice notice" role="status">{proposal.notice}</p>
 	{/if}
 
-	<footer class="card-actions">
+	<footer class="card-actions" data-part="schedule-card-actions card-actions actions">
 		{#if !proposal.open}
-			<button class="btn btn--quiet" type="button" onclick={() => forget(proposal)}>Dismiss</button>
+			<button class="btn btn--quiet" data-part="schedule-card-button button button-quiet" type="button" onclick={() => forget(proposal)}>Dismiss</button>
 		{:else if draft === null}
-			<button class="btn btn--accept" type="button" onclick={() => save(proposal)}>Save</button>
-			<button class="btn btn--quiet" type="button" onclick={startEdit}>Edit</button>
-			<button class="btn btn--reject" type="button" onclick={() => dismissProposal(proposal)}>
+			<button class="btn btn--accept" data-part="schedule-card-accept button button-primary" type="button" onclick={() => save(proposal)}>Save</button>
+			<button class="btn btn--quiet" data-part="schedule-card-button button button-quiet" type="button" onclick={startEdit}>Edit</button>
+			<button class="btn btn--reject" data-part="schedule-card-reject button" type="button" onclick={() => dismissProposal(proposal)}>
 				Dismiss
 			</button>
 		{:else}
-			<button class="btn btn--accept" type="button" onclick={() => save(proposal, draft)}>Save</button>
-			<button class="btn btn--quiet" type="button" onclick={() => (editing = null)}>Cancel</button>
+			<button class="btn btn--accept" data-part="schedule-card-accept button button-primary" type="button" onclick={() => save(proposal, draft)}>Save</button>
+			<button class="btn btn--quiet" data-part="schedule-card-button button button-quiet" type="button" onclick={() => (editing = null)}>Cancel</button>
 		{/if}
 	</footer>
 	{#if proposal.open}
@@ -106,13 +108,13 @@
 		padding: var(--space-4);
 		background: var(--color-ground);
 		border: var(--border-width) solid var(--color-hairline);
-		border-left: var(--space-1) solid var(--color-accent);
+		border-left: var(--space-1) solid var(--color-ask);
 		border-radius: var(--radius-md);
 		box-shadow: var(--shadow-sm);
 	}
 
 	.card:focus {
-		outline: 2px solid var(--color-accent);
+		outline: var(--focus-ring);
 		outline-offset: 2px;
 	}
 
@@ -135,7 +137,7 @@
 		font-weight: var(--weight-semibold);
 		padding: var(--space-1) var(--space-2);
 		border: var(--border-width) solid var(--color-hairline);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		color: var(--color-ink-secondary);
 	}
 
@@ -209,9 +211,9 @@
 	}
 
 	.btn--accept {
-		background: var(--color-accent);
-		border-color: var(--color-accent);
-		color: var(--color-on-accent);
+		background: var(--color-primary);
+		border-color: var(--color-primary);
+		color: var(--color-on-primary);
 	}
 
 	.btn--quiet:hover,

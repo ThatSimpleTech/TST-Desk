@@ -3,12 +3,14 @@
 	// Presentational: the caller owns expanded/live/label and the body.
 	import type { Snippet } from 'svelte';
 	import Icon from '../Icon.svelte';
+	import { states } from '../../looks/parts';
 
 	let {
 		expanded,
 		live = false,
 		label,
 		plain = false,
+		part,
 		ontoggle,
 		children,
 	}: {
@@ -17,20 +19,22 @@
 		label: string;
 		/** The body holds rows of its own, not one block of text. */
 		plain?: boolean;
+		/** What the row is, for a look: `chat-tool`, `chat-thinking` (TD-5567). */
+		part?: string;
 		ontoggle: () => void;
 		children: Snippet;
 	} = $props();
 </script>
 
-<div class="fold" class:live>
-	<button class="summary" type="button" aria-expanded={expanded} onclick={ontoggle}>
-		<span class="chevron" class:open={expanded} aria-hidden="true">
+<div class="fold" data-part={part === undefined ? 'chat-fold' : `${part} chat-fold`} class:live data-state={states({ live, open: expanded })}>
+	<button class="summary" data-part="chat-fold-summary row-button" type="button" aria-expanded={expanded} onclick={ontoggle}>
+		<span class="chevron" data-part="chat-fold-chevron" class:open={expanded} data-state={expanded ? 'open' : undefined} aria-hidden="true">
 			<Icon name="chevron-down" size={11} />
 		</span>
-		<span class="label" class:shimmer={live}>{label}</span>
+		<span class="label" data-part="chat-fold-label" class:shimmer={live} data-state={live ? 'working' : undefined}>{label}</span>
 	</button>
 	{#if expanded}
-		<div class="body" class:plain>{@render children()}</div>
+		<div class="body" data-part="chat-fold-body" class:plain data-state={plain ? 'plain' : undefined}>{@render children()}</div>
 	{/if}
 </div>
 

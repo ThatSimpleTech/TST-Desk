@@ -7,7 +7,7 @@
 </script>
 
 {#if pending.length > 0}
-	<footer class="steering-bar" aria-label="Steering edit proposals">
+	<footer class="steering-bar" data-part="steering-bar bar" aria-label="Steering edit proposals">
 		{#each pending as proposal (proposal.proposalId)}
 			<SteeringProposalCard {proposal} />
 		{/each}

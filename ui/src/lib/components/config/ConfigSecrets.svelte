@@ -13,13 +13,13 @@
 	);
 </script>
 
-<ul {id} class="cfg-rows">
+<ul {id} class="cfg-rows" data-part="config-rows list">
 	{#each names as row (row.name)}
-		<li class="cfg-secret">
-			<span class="cfg-key">{row.name}</span>
-			<span class="cfg-muted">{row.source === 'keychain' ? 'in the keychain' : 'set in config.yaml'}</span>
+		<li class="cfg-secret" data-part="config-secret row">
+			<span class="cfg-key" data-part="config-key">{row.name}</span>
+			<span class="cfg-muted" data-part="config-muted">{row.source === 'keychain' ? 'in the keychain' : 'set in config.yaml'}</span>
 		</li>
 	{:else}
-		<li class="cfg-muted">None.</li>
+		<li class="cfg-muted" data-part="config-muted row">None.</li>
 	{/each}
 </ul>

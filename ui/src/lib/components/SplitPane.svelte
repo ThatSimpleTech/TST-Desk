@@ -98,18 +98,21 @@
 	bind:this={container}
 	bind:clientWidth={containerWidth}
 	class="splitpane"
+	data-part="split"
 	class:dragging
+	data-state={dragging ? 'dragging' : undefined}
 	data-dragging={dragging ? "true" : "false"}
 	data-right-px={rightPx}
 	style={`grid-template-columns: minmax(0, 1fr) var(--space-1) ${rightPx}px; --divider-hit: ${DIVIDER_HIT_MIN_PX}px;`}
 >
-	<div class="pane left">{@render left()}</div>
+	<div class="pane left" data-part="split-pane">{@render left()}</div>
 	<!-- ARIA window-splitter pattern: a focusable, keyboard-operable
 	     separator is the canonical role for a movable pane divider, so the
 	     generic noninteractive-element a11y rules do not apply here. -->
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 	<div
 		class="divider"
+		data-part="split-divider"
 		role="separator"
 		tabindex="0"
 		aria-orientation="vertical"
@@ -120,7 +123,7 @@
 		onpointerdown={onDividerDown}
 		onkeydown={onDividerKeydown}
 	></div>
-	<div class="pane right">{@render right()}</div>
+	<div class="pane right" data-part="split-pane">{@render right()}</div>
 </div>
 
 <style>
@@ -164,6 +167,6 @@
 	.divider:hover,
 	.divider:focus-visible,
 	.splitpane.dragging .divider {
-		background: var(--color-accent);
+		background: var(--color-active-mark);
 	}
 </style>

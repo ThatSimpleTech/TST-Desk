@@ -8,10 +8,10 @@
 	let { items }: { items: readonly TaskListItem[] } = $props();
 </script>
 
-<ol class="tasks" aria-label="Tasks">
+<ol class="tasks" data-part="task-list list" aria-label="Tasks">
 	{#each items as item, i (i)}
-		<li class="task" data-status={item.status}>
-			<span class="mark" aria-hidden="true"
+		<li class="task" data-part="task row" data-status={item.status} data-state={item.status}>
+			<span class="mark" data-part="task-mark" aria-hidden="true"
 				>{item.status === 'done'
 					? '✓'
 					: item.status === 'in_progress'
@@ -22,10 +22,10 @@
 								? '–'
 								: '○'}</span
 			>
-			<span class="body">
-				<span class="content">{item.content}</span>
-				{#if item.check}<span class="detail check">Check: {item.check}</span>{/if}
-				{#if item.note}<span class="detail note"
+			<span class="body" data-part="task-body">
+				<span class="content" data-part="task-content">{item.content}</span>
+				{#if item.check}<span class="detail check" data-part="task-detail">Check: {item.check}</span>{/if}
+				{#if item.note}<span class="detail note" data-part="task-detail"
 						>{item.status === 'blocked'
 							? 'Blocked: '
 							: item.status === 'dropped'
@@ -33,7 +33,7 @@
 								: ''}{item.note}</span
 					>{/if}
 			</span>
-			<span class="status">{statusLabel(item.status)}</span>
+			<span class="status" data-part="task-status">{statusLabel(item.status)}</span>
 		</li>
 	{/each}
 </ol>
@@ -61,7 +61,7 @@
 		color: var(--color-ink-muted);
 	}
 	.task[data-status='in_progress'] .mark {
-		color: var(--color-accent);
+		color: var(--color-live-ink);
 	}
 	.body {
 		flex: 1;
@@ -89,6 +89,6 @@
 		flex: none;
 		color: var(--color-ink-muted);
 		font-size: 0.75rem;
-		text-transform: uppercase;
+		text-transform: var(--label-case);
 	}
 </style>

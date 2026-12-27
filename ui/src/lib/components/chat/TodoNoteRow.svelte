@@ -15,7 +15,7 @@
 </script>
 
 {#if text !== ''}
-	<p class="todo-note" data-kind={kind} role="note">{text}</p>
+	<p class="todo-note" data-part="todo-note" data-kind={kind} role="note">{text}</p>
 {/if}
 
 <style>

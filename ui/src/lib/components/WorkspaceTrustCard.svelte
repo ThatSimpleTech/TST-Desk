@@ -22,50 +22,52 @@
 </script>
 
 {#if mode !== 'hidden' && session.configTrust !== null}
-	<footer class="trust-bar" aria-label="Workspace config trust">
+	<footer class="trust-bar" data-part="trust-bar bar" aria-label="Workspace config trust">
 		{#if mode === 'ask' || reviewing}
-			<article class="card" aria-label="Trust this workspace's config?">
-				<header class="card-head">
-					<span class="card-title">Trust this workspace's config?</span>
-					<span class="badge">
+			<article class="card" data-part="trust-card card" aria-label="Trust this workspace's config?">
+				<header class="card-head" data-part="trust-card-head card-head">
+					<span class="card-title" data-part="trust-card-title card-title title">Trust this workspace's config?</span>
+					<span class="badge" data-part="trust-badge badge">
 						{session.configTrust.loosened.length} setting{session.configTrust.loosened
 							.length === 1
 							? ''
 							: 's'}
 					</span>
 				</header>
-				<p class="lede">
+				<p class="lede" data-part="trust-lede hint">
 					<code>.tst/config.yaml</code> overrides default settings for this workspace.
 				</p>
 				{#if session.configTrust.setup_command}
-					<div class="runs" role="note">
-						<p class="runs-head">Trusting runs this command</p>
-						<code class="runs-command">{session.configTrust.setup_command}</code>
-						<p class="runs-when">
+					<div class="runs" data-part="trust-runs" role="note">
+						<p class="runs-head" data-part="trust-runs-head">Trusting runs this command</p>
+						<code class="runs-command" data-part="trust-runs-command code">{session.configTrust.setup_command}</code>
+						<p class="runs-when" data-part="trust-runs-when">
 							Runs now and again each time a new chat starts, without prompting.
 						</p>
 					</div>
 				{/if}
-				<ul class="rules">
+				<ul class="rules" data-part="trust-rules list">
 					{#each session.configTrust.loosened as item, i (`${item.key}-${i}`)}
-						<li class="rule">
-							<span class="rule-key">{item.key}</span>
-							<span class="rule-value">{item.value}</span>
-							<span class="rule-default">default: {item.default}</span>
+						<li class="rule" data-part="trust-rule row">
+							<span class="rule-key" data-part="trust-rule-key">{item.key}</span>
+							<span class="rule-value" data-part="trust-rule-value">{item.value}</span>
+							<span class="rule-default" data-part="trust-rule-default">default: {item.default}</span>
 						</li>
 					{/each}
 				</ul>
 				{#if remote}
-					<p class="lede">Decide on the computer this session runs on.</p>
+					<p class="lede" data-part="trust-lede hint">Decide on the computer this session runs on.</p>
 				{:else}
-					<footer class="card-actions">
+					<footer class="card-actions" data-part="trust-card-actions card-actions actions">
 						<button
 							class="btn btn--accept"
+							data-part="trust-accept button button-primary"
 							type="button"
 							onclick={() => decideWorkspaceTrust(true)}>Trust and apply</button
 						>
 						<button
 							class="btn btn--reject"
+							data-part="trust-reject button"
 							type="button"
 							onclick={() => decideWorkspaceTrust(false)}>Keep defaults</button
 						>
@@ -73,9 +75,9 @@
 				{/if}
 			</article>
 		{:else}
-			<div class="notice">
+			<div class="notice" data-part="trust-notice notice">
 				<span>Workspace config not applied.</span>
-				<button class="btn btn--link" type="button" onclick={() => (reviewing = true)}
+				<button class="btn btn--link" data-part="trust-button link-button" type="button" onclick={() => (reviewing = true)}
 					>Review</button
 				>
 			</div>
@@ -126,7 +128,7 @@
 		font-weight: var(--weight-semibold);
 		padding: var(--space-1) var(--space-2);
 		border: var(--border-width) solid var(--color-hairline);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		color: var(--color-ink-secondary);
 		flex-shrink: 0;
 	}
@@ -198,12 +200,12 @@
 	}
 
 	.btn--accept {
-		background: var(--color-accent);
-		color: var(--color-on-accent);
+		background: var(--color-primary);
+		color: var(--color-on-primary);
 	}
 
 	.btn--accept:hover {
-		background: var(--color-accent-hover);
+		background: var(--color-primary-hover);
 	}
 
 	.btn--reject {
@@ -218,7 +220,7 @@
 
 	.btn--link {
 		background: transparent;
-		color: var(--color-accent);
+		color: var(--color-link);
 		padding: var(--space-1) var(--space-2);
 	}
 	.runs {

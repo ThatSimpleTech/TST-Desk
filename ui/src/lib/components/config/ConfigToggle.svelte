@@ -25,7 +25,9 @@
 <button
 	{id}
 	class="cfg-button"
+	data-part="config-switch switch"
 	class:cfg-button--on={on}
+	data-state={on ? 'on' : 'off'}
 	type="button"
 	role="switch"
 	aria-labelledby={`${id}-label`}

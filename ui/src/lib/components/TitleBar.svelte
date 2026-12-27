@@ -57,7 +57,7 @@
 	);
 </script>
 
-<div class="titlebar">
+<div class="titlebar" data-part="facts">
 	<WorkspacePicker {pickDirectory} />
 	<CuKillSwitch />
 	<ReadAloudStop />
@@ -65,6 +65,7 @@
 		<!-- APPROVE-05: while approvals are off it says so, everywhere. -->
 		<button
 			class="approvals-off"
+			data-part="facts-approvals-off button"
 			type="button"
 			title="Every command and file change runs without asking. Open the setting."
 			onclick={() => openSettings('policy')}>Approvals are off</button
@@ -73,9 +74,9 @@
 
 	{#if session.sessionId !== null}
 		{#if (session.engine ?? settings.engine) === 'grok'}
-			<span class="chip chip--active" title={settings.grokBinary ?? 'Grok Build CLI'}>grok</span>
+			<span class="chip chip--active" data-part="facts-chip chip" title={settings.grokBinary ?? 'Grok Build CLI'}>grok</span>
 			{#if grok.model && grok.sessionId === session.sessionId}
-				<span class="chip" title="Grok model">{grok.model}</span>
+				<span class="chip" data-part="facts-chip chip" title="Grok model">{grok.model}</span>
 			{/if}
 		{/if}
 
@@ -84,20 +85,20 @@
 
 		<!-- Spend against the boundary's cap (the "wall") -->
 		{#if session.boundary !== null && session.spendConfigured && session.boundary.spend_usd !== null}
-			<span class="cap cap--{capTone}" title={boundaryTip ?? undefined}>
-				<span class="cap-bar" aria-hidden="true">
-					<span class="cap-fill" style={`width: ${Math.round(capRatio * 100)}%`}></span>
+			<span class="cap cap--{capTone}" data-part="facts-cap" data-state={capTone} title={boundaryTip ?? undefined}>
+				<span class="cap-bar" data-part="facts-cap-bar meter" aria-hidden="true">
+					<span class="cap-fill" data-part="facts-cap-fill meter-fill" style={`width: ${Math.round(capRatio * 100)}%`}></span>
 				</span>
-				<span class="cap-text">of {formatUsd(session.boundary.spend_usd)}</span>
+				<span class="cap-text" data-part="facts-cap-text">of {formatUsd(session.boundary.spend_usd)}</span>
 			</span>
 		{/if}
 
 		<!-- One status (TD-5522): nothing at all in a chat where nothing ran. -->
 		{#if status !== null}
-			<span class="indicator indicator--{status.tone}" data-state={status.state} title={statusTip}>
-				<span class="dot" aria-hidden="true"></span>
+			<span class="indicator indicator--{status.tone}" data-part="facts-status" data-state={status.state} title={statusTip}>
+				<span class="dot" data-part="facts-dot dot" aria-hidden="true"></span>
 				<span>{status.label}</span>
-				{#if status.step !== ''}<span class="step">{status.step}</span>{/if}
+				{#if status.step !== ''}<span class="step" data-part="facts-status-step">{status.step}</span>{/if}
 			</span>
 		{/if}
 	{/if}
@@ -110,7 +111,7 @@
 		color: var(--color-err);
 		background: transparent;
 		border: 1px solid var(--color-err);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		padding: var(--space-1) var(--space-3);
 		cursor: pointer;
 	}
@@ -131,14 +132,14 @@
 		color: var(--color-ink-secondary);
 		background: transparent;
 		border: var(--border-width) solid var(--color-hairline);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		padding: var(--space-1) var(--space-2);
 	}
 
 	.chip--active {
-		color: var(--color-on-accent);
-		background: var(--color-accent);
-		border-color: var(--color-accent);
+		color: var(--color-on-selected);
+		background: var(--color-selected);
+		border-color: var(--color-selected);
 	}
 
 	.indicator {
@@ -152,9 +153,9 @@
 	}
 
 	.indicator .dot {
-		width: var(--space-2);
-		height: var(--space-2);
-		border-radius: var(--radius-full);
+		width: var(--dot-size);
+		height: var(--dot-size);
+		border-radius: var(--radius-dot);
 		background: var(--color-ink-muted);
 	}
 
@@ -167,7 +168,7 @@
 		color: var(--color-ink-secondary);
 	}
 
-	.indicator--info .dot { background: var(--color-accent); }
+	.indicator--info .dot { background: var(--color-live); }
 	.indicator--warning .dot { background: var(--color-warn); }
 	.indicator--danger .dot { background: var(--color-err); }
 	.indicator--success .dot { background: var(--color-ok); }
@@ -185,7 +186,7 @@
 		display: block;
 		width: 64px;
 		height: 4px;
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-bar);
 		background: var(--color-hairline);
 		overflow: hidden;
 	}
@@ -193,8 +194,8 @@
 	.cap-fill {
 		display: block;
 		height: 100%;
-		border-radius: var(--radius-full);
-		background: var(--color-accent);
+		border-radius: var(--radius-bar);
+		background: var(--color-meter);
 		transition: width var(--transition-base);
 	}
 

@@ -32,6 +32,7 @@
 {#if rewind.phase !== 'closed'}
 	<div
 		class="overlay"
+		data-part="restore-overlay overlay"
 		role="dialog"
 		tabindex="-1"
 		aria-modal="true"
@@ -39,102 +40,104 @@
 		use:modal={{ onclose: closeRestore }}
 		onkeydown={onKeydown}
 	>
-		<div class="card">
-			<h2 class="title">Restore files to here</h2>
-			<p class="body">
+		<div class="card" data-part="restore dialog">
+			<h2 class="title" data-part="restore-title dialog-title title">Restore files to here</h2>
+			<p class="body" data-part="restore-body">
 				Puts back the files the agent changed after this message{resending
 					? ', then resends your edited message'
 					: '. The conversation stays as it is'}.
 			</p>
-			<p class="note">
+			<p class="note" data-part="restore-note notice">
 				Only the agent's file edits are tracked. Anything a shell command changed stays as it is.
 			</p>
 
 			{#if rewind.phase === 'loading'}
-				<p class="body" role="status">Looking at what the agent changed…</p>
-				<div class="actions">
-					<button class="btn" type="button" onclick={closeRestore}>Cancel</button>
+				<p class="body" data-part="restore-body" role="status">Looking at what the agent changed…</p>
+				<div class="actions" data-part="restore-actions actions dialog-actions">
+					<button class="btn" data-part="restore-button button" type="button" onclick={closeRestore}>Cancel</button>
 				</div>
 			{:else if rewind.phase === 'error'}
-				<p class="error" role="alert">{rewind.error}</p>
+				<p class="error" data-part="restore-error error" role="alert">{rewind.error}</p>
 				{#if resending}
-					<p class="body">
+					<p class="body" data-part="restore-body">
 						Your edited message is kept. Close goes back to it; you can also send it without
 						restoring.
 					</p>
 				{/if}
-				<div class="actions">
-					<button class="btn" type="button" onclick={closeRestore}>Close</button>
+				<div class="actions" data-part="restore-actions actions dialog-actions">
+					<button class="btn" data-part="restore-button button" type="button" onclick={closeRestore}>Close</button>
 					{#if resending}
-						<button class="btn btn--primary" type="button" onclick={resendWithoutRestoring}
+						<button class="btn btn--primary" data-part="restore-button button button-primary" type="button" onclick={resendWithoutRestoring}
 							>Resend without restoring</button
 						>
 					{/if}
 				</div>
 			{:else if rewind.phase === 'done' && rewind.result !== null}
-				<p class="done" role="status">
+				<p class="done" data-part="restore-done success" role="status">
 					{restoredSummary(rewind.result)}{rewind.resent
 						? ' Your edited message was resent.'
 						: resending
 							? " Your edited message wasn't sent; it goes back to its edit box when you close this."
 							: ''}
 				</p>
-				<div class="actions">
-					<button class="btn btn--primary" type="button" onclick={closeRestore}>Done</button>
+				<div class="actions" data-part="restore-actions actions dialog-actions">
+					<button class="btn btn--primary" data-part="restore-button button button-primary" type="button" onclick={closeRestore}>Done</button>
 				</div>
 			{:else if files.length === 0}
-				<p class="body" role="status">The agent hasn't changed any files since this message.</p>
-				<div class="actions">
-					<button class="btn" type="button" onclick={closeRestore}>Close</button>
+				<p class="body" data-part="restore-body" role="status">The agent hasn't changed any files since this message.</p>
+				<div class="actions" data-part="restore-actions actions dialog-actions">
+					<button class="btn" data-part="restore-button button" type="button" onclick={closeRestore}>Close</button>
 					{#if resending}
-						<button class="btn btn--primary" type="button" onclick={resendWithoutRestoring}
+						<button class="btn btn--primary" data-part="restore-button button button-primary" type="button" onclick={resendWithoutRestoring}
 							>Resend</button
 						>
 					{/if}
 				</div>
 			{:else}
-				<ul class="files" aria-label="Files to restore">
+				<ul class="files" data-part="restore-files list" aria-label="Files to restore">
 					{#each files as file (file.path)}
-						<li class="file" class:file--hand={file.hand_edited}>
+						<li class="file" data-part="restore-file row" class:file--hand={file.hand_edited} data-state={file.hand_edited ? 'by-hand' : undefined}>
 							{#if file.hand_edited}
-								<label class="tick">
+								<label class="tick" data-part="restore-tick check-label">
 									<input
+										data-part="checkbox"
 										type="checkbox"
 										checked={rewind.ticked.includes(file.path)}
 										onchange={() => toggleHandEdited(file.path)}
 									/>
-									<span class="path">{file.path}</span>
+									<span class="path" data-part="restore-path">{file.path}</span>
 								</label>
-								<span class="note">Changed by hand since. Left as it is unless ticked.</span>
+								<span class="note" data-part="restore-note">Changed by hand since. Left as it is unless ticked.</span>
 							{:else}
-								<span class="path">{file.path}</span>
-								<span class="note">{changeLabel(file.change)}</span>
+								<span class="path" data-part="restore-path">{file.path}</span>
+								<span class="note" data-part="restore-note">{changeLabel(file.change)}</span>
 							{/if}
 						</li>
 					{/each}
 				</ul>
 				{#if byHand.length > 0}
-					<p class="warn" role="note">
+					<p class="warn" data-part="restore-warn notice" role="note">
 						{byHand.length === 1 ? '1 file was' : `${byHand.length} files were`} changed by hand
 						after the agent's edits. Ticking one throws those changes away too.
 					</p>
 				{/if}
-				<h3 class="sub">Changes to undo</h3>
+				<h3 class="sub" data-part="restore-sub title">Changes to undo</h3>
 				{#if preview !== null && preview.diff !== ''}
-					<div class="diff"><DiffPreview diff={preview.diff} /></div>
+					<div class="diff" data-part="restore-diff"><DiffPreview diff={preview.diff} /></div>
 				{/if}
 				{#if preview?.diff_truncated}
-					<p class="body">The diff is cut short here; every file above is still restored.</p>
+					<p class="body" data-part="restore-body">The diff is cut short here; every file above is still restored.</p>
 				{/if}
-				<div class="actions">
-					<button class="btn" type="button" onclick={closeRestore}>Cancel</button>
+				<div class="actions" data-part="restore-actions actions dialog-actions">
+					<button class="btn" data-part="restore-button button" type="button" onclick={closeRestore}>Cancel</button>
 					{#if resending}
-						<button class="btn" type="button" onclick={resendWithoutRestoring}
+						<button class="btn" data-part="restore-button button" type="button" onclick={resendWithoutRestoring}
 							>Resend without restoring</button
 						>
 					{/if}
 					<button
 						class="btn btn--primary"
+						data-part="restore-button button button-primary"
 						type="button"
 						disabled={rewind.phase === 'restoring' || count === 0}
 						onclick={confirmRestore}
@@ -158,7 +161,7 @@
 		display: grid;
 		place-items: center;
 		padding: var(--space-4);
-		background: rgb(0 0 0 / 0.28);
+		background: var(--color-scrim);
 	}
 
 	.card {
@@ -280,12 +283,12 @@
 	}
 
 	.btn--primary {
-		background: var(--color-accent);
-		border-color: var(--color-accent);
-		color: var(--color-on-accent);
+		background: var(--color-primary);
+		border-color: var(--color-primary);
+		color: var(--color-on-primary);
 	}
 
 	.btn--primary:hover:not(:disabled) {
-		background: var(--color-accent-hover);
+		background: var(--color-primary-hover);
 	}
 </style>

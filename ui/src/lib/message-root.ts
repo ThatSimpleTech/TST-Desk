@@ -7,8 +7,9 @@
 
 import bodyCss from "./components/chat/markdown-body.css?inline";
 import hljsCss from "./hljs-theme.css?inline";
+import looksCss from "./looks/message.css?inline";
 
-const MESSAGE_CSS = [bodyCss, hljsCss].join("\n");
+const MESSAGE_CSS = [bodyCss, hljsCss, looksCss].join("\n");
 
 const sheets = new Map<string, CSSStyleSheet | null>();
 

@@ -40,26 +40,27 @@
 	}
 </script>
 
-<article class="card" tabindex="-1" aria-label="Steering edit proposal">
-	<p class="announce" role="status">{#if announced}The agent proposes an edit to an instructions file{/if}</p>
-	<header class="card-head">
-		<span class="card-title">The agent proposes a steering edit</span>
+<article class="card" data-part="steering-card card" tabindex="-1" aria-label="Steering edit proposal">
+	<p class="announce" data-part="steering-announce" role="status">{#if announced}The agent proposes an edit to an instructions file{/if}</p>
+	<header class="card-head" data-part="steering-card-head card-head">
+		<span class="card-title" data-part="steering-card-title card-title title">The agent proposes a steering edit</span>
 		{#if proposal.autonomy}
-			<span class="badge">From an unattended run</span>
+			<span class="badge" data-part="steering-badge badge">From an unattended run</span>
 		{/if}
 	</header>
 
-	<p class="file-head">
-		<span class="file-action file-action--{proposal.file.action}">{actionTitle(proposal.file)}</span>
+	<p class="file-head" data-part="steering-file-head">
+		<span class="file-action file-action--{proposal.file.action}" data-part="steering-file-action badge" data-state={proposal.file.action}>{actionTitle(proposal.file)}</span>
 	</p>
 
 	{#if draft === null}
-		<pre class="code diff" aria-label={`Diff for ${proposal.file.path}`}>{#each diffLines(proposal.file.diff) as line}<span class="diff-line diff-line--{classifyDiffLine(line)}">{line}</span>{'\n'}{/each}</pre>
+		<pre class="code diff" data-part="steering-code code" aria-label={`Diff for ${proposal.file.path}`}>{#each diffLines(proposal.file.diff) as line}<span class="diff-line diff-line--{classifyDiffLine(line)}" data-part="steering-diff-line" data-state={classifyDiffLine(line)}>{line}</span>{'\n'}{/each}</pre>
 	{:else}
-		<label class="editor-label" for="steering-edit-{proposal.proposalId}">Edit {proposal.file.path}</label>
+		<label class="editor-label" data-part="steering-editor-label title field-label" for="steering-edit-{proposal.proposalId}">Edit {proposal.file.path}</label>
 		<textarea
 			id="steering-edit-{proposal.proposalId}"
 			class="editor"
+			data-part="steering-editor field"
 			aria-label={`Edit ${proposal.file.path}`}
 			value={draft.text}
 			oninput={(e) => (editing = { id: proposal.proposalId, text: e.currentTarget.value })}
@@ -67,19 +68,19 @@
 	{/if}
 
 	{#if proposal.notice}
-		<p class="notice" role="status">{proposal.notice}</p>
+		<p class="notice" data-part="steering-notice notice" role="status">{proposal.notice}</p>
 	{/if}
 
-	<footer class="card-actions">
+	<footer class="card-actions" data-part="steering-card-actions card-actions actions">
 		{#if !proposal.open}
-			<button class="btn btn--quiet" type="button" onclick={() => dismiss(proposal)}>Dismiss</button>
+			<button class="btn btn--quiet" data-part="steering-button button button-quiet" type="button" onclick={() => dismiss(proposal)}>Dismiss</button>
 		{:else if draft === null}
-			<button class="btn btn--accept" type="button" onclick={() => accept(proposal)}>Accept</button>
-			<button class="btn btn--quiet" type="button" onclick={startEdit}>Edit</button>
-			<button class="btn btn--reject" type="button" onclick={() => reject(proposal)}>Reject</button>
+			<button class="btn btn--accept" data-part="steering-accept button button-primary" type="button" onclick={() => accept(proposal)}>Accept</button>
+			<button class="btn btn--quiet" data-part="steering-button button button-quiet" type="button" onclick={startEdit}>Edit</button>
+			<button class="btn btn--reject" data-part="steering-reject button" type="button" onclick={() => reject(proposal)}>Reject</button>
 		{:else}
-			<button class="btn btn--accept" type="button" onclick={save}>Save</button>
-			<button class="btn btn--quiet" type="button" onclick={() => (editing = null)}>Cancel</button>
+			<button class="btn btn--accept" data-part="steering-accept button button-primary" type="button" onclick={save}>Save</button>
+			<button class="btn btn--quiet" data-part="steering-button button button-quiet" type="button" onclick={() => (editing = null)}>Cancel</button>
 		{/if}
 	</footer>
 </article>
@@ -98,7 +99,7 @@
 	}
 
 	.card:focus {
-		outline: 2px solid var(--color-accent);
+		outline: var(--focus-ring);
 		outline-offset: 2px;
 	}
 
@@ -120,7 +121,7 @@
 		font-weight: var(--weight-semibold);
 		padding: var(--space-1) var(--space-2);
 		border: var(--border-width) solid var(--color-hairline);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		color: var(--color-ink-secondary);
 		flex-shrink: 0;
 	}
@@ -179,7 +180,7 @@
 	}
 
 	.editor:focus {
-		outline: 2px solid var(--color-accent);
+		outline: var(--focus-ring);
 		outline-offset: 1px;
 	}
 
@@ -205,12 +206,12 @@
 	}
 
 	.btn--accept {
-		background: var(--color-accent);
-		color: var(--color-on-accent);
+		background: var(--color-primary);
+		color: var(--color-on-primary);
 	}
 
 	.btn--accept:hover {
-		background: var(--color-accent-hover);
+		background: var(--color-primary-hover);
 	}
 
 	.btn--quiet {

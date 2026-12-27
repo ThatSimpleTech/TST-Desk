@@ -108,9 +108,10 @@
 	});
 </script>
 
-<span class="picker">
+<span class="picker" data-part="model-picker">
 	<button
 		class="chip"
+		data-part="model-chip chip"
 		type="button"
 		bind:this={chip}
 		aria-label="Model and effort"
@@ -118,92 +119,96 @@
 		aria-expanded={open}
 		onclick={toggle}
 	>
-		{settings.hasModel ? chipLabel(current, session.effort, settings.presetLabels) : "Add a model"}{#if settings.hasModel && session.fast}<span class="fast-tag">{" · Fast"}</span>{/if}{#if settings.hasModel && session.ultracode}<span class="ultracode-tag">{" · Ultracode"}</span>{/if}{#if settings.hasModel && session.pendingPreset}<span class="pending-tag">{` → ${modelLabel(session.pendingPreset, settings.presetLabels)} after this turn`}</span>{/if}
-		<span class="caret" aria-hidden="true"></span>
+		{settings.hasModel ? chipLabel(current, session.effort, settings.presetLabels) : "Add a model"}{#if settings.hasModel && session.fast}<span class="fast-tag" data-part="model-fast-tag badge">{" · Fast"}</span>{/if}{#if settings.hasModel && session.ultracode}<span class="ultracode-tag" data-part="model-ultracode-tag badge">{" · Ultracode"}</span>{/if}{#if settings.hasModel && session.pendingPreset}<span class="pending-tag" data-part="model-pending-tag badge">{` → ${modelLabel(session.pendingPreset, settings.presetLabels)} after this turn`}</span>{/if}
+		<span class="caret" data-part="model-caret" aria-hidden="true"></span>
 	</button>
 
 	{#if open}
-		<div class="menu" role="menu" aria-label="Model and effort">
+		<div class="menu" data-part="model-menu menu" role="menu" aria-label="Model and effort">
 			{#if view === "main"}
 				{#each sections as section (section.title)}
 					{#if section.title}
-						<div class="section" role="presentation">{section.title}</div>
+						<div class="section" data-part="model-section" role="presentation">{section.title}</div>
 					{/if}
 					{#each section.names as name (name)}
 						<ModelRow {name} onpicked={() => close(true)} />
 					{/each}
 				{/each}
-				<div class="rule" role="separator"></div>
-				<button class="item" type="button" role="menuitem" onclick={() => (view = "effort")}>
-					<span class="label">Effort</span>
-					<span class="value">{effortLabel(session.effort)}</span>
-					<span class="more" aria-hidden="true">›</span>
+				<div class="rule" data-part="model-rule" role="separator"></div>
+				<button class="item" data-part="model-item menu-item" type="button" role="menuitem" onclick={() => (view = "effort")}>
+					<span class="label" data-part="model-label">Effort</span>
+					<span class="value" data-part="model-value">{effortLabel(session.effort)}</span>
+					<span class="more" data-part="model-more" aria-hidden="true">›</span>
 				</button>
 				{#if session.fastAvailable}
 					<button
 						class="item"
+						data-part="model-item menu-item"
 						type="button"
 						role="menuitemcheckbox"
 						aria-checked={session.fast}
 						onclick={() => setFast(!session.fast)}
 					>
-						<span class="text">
-							<span class="label">Fast</span>
+						<span class="text" data-part="model-text">
+							<span class="label" data-part="model-label">Fast</span>
 							{#if session.fastNote}
-								<span class="sub">{session.fastNote}</span>
+								<span class="sub" data-part="model-sub">{session.fastNote}</span>
 							{/if}
 						</span>
-						<span class="value">{session.fast ? "On" : "Off"}</span>
+						<span class="value" data-part="model-value">{session.fast ? "On" : "Off"}</span>
 					</button>
 				{/if}
 				{#if session.ultracodeAvailable}
 					<button
 						class="item item--accent"
+						data-part="model-item menu-item"
 						type="button"
 						role="menuitemcheckbox"
 						aria-checked={session.ultracode}
 						title="Splits big jobs across several workers at once, then checks each result. Works with any effort."
 						onclick={() => setUltracode(!session.ultracode)}
 					>
-						<span class="text">
-							<span class="label">Ultracode</span>
+						<span class="text" data-part="model-text">
+							<span class="label" data-part="model-label">Ultracode</span>
 							<!-- Short, so the menu stays as narrow as before on a phone. -->
-							<span class="sub">Splits big jobs across workers</span>
+							<span class="sub" data-part="model-sub">Splits big jobs across workers</span>
 						</span>
-						<span class="value">{session.ultracode ? "On" : "Off"}</span>
+						<span class="value" data-part="model-value">{session.ultracode ? "On" : "Off"}</span>
 					</button>
 				{/if}
 				{#if groups.more.length > 0}
-					<button class="item" type="button" role="menuitem" onclick={() => (view = "more")}>
-						<span class="label">More models</span>
-						<span class="more" aria-hidden="true">›</span>
+					<button class="item" data-part="model-item menu-item" type="button" role="menuitem" onclick={() => (view = "more")}>
+						<span class="label" data-part="model-label">More models</span>
+						<span class="more" data-part="model-more" aria-hidden="true">›</span>
 					</button>
 				{/if}
 				{#if groups.teams.length > 0}
 					<button
 						class="item"
+						data-part="model-item menu-item"
 						type="button"
 						role="menuitem"
 						title="A team gives the planning, doing and checking roles their own models."
 						onclick={() => (view = "teams")}
 					>
-						<span class="label">Teams</span>
-						<span class="more" aria-hidden="true">›</span>
+						<span class="label" data-part="model-label">Teams</span>
+						<span class="more" data-part="model-more" aria-hidden="true">›</span>
 					</button>
 				{/if}
-				<div class="rule" role="separator"></div>
-				<button class="item" type="button" role="menuitem" onclick={addModel}>
-					<span class="label">Add a model</span>
+				<div class="rule" data-part="model-rule" role="separator"></div>
+				<button class="item" data-part="model-item menu-item" type="button" role="menuitem" onclick={addModel}>
+					<span class="label" data-part="model-label">Add a model</span>
 				</button>
-				<button class="item item--link" type="button" role="menuitem" onclick={howModelsWork}>
-					<span class="label">How models work</span>
+				<button class="item item--link" data-part="model-item menu-item" type="button" role="menuitem" onclick={howModelsWork}>
+					<span class="label" data-part="model-label">How models work</span>
 				</button>
 			{:else if view === "effort"}
-				<button class="back" type="button" onclick={() => (view = "main")}>‹ Effort</button>
-				<p class="hint">{EFFORT_HINT}</p>
+				<button class="back" data-part="model-back link-button" type="button" onclick={() => (view = "main")}>‹ Effort</button>
+				<p class="hint" data-part="model-hint hint">{EFFORT_HINT}</p>
 				{#each EFFORT_OPTIONS as option (option.id)}
 					<button
 						class="item"
+						data-part="model-item menu-item"
 						type="button"
 						role="menuitemradio"
 						aria-checked={option.id === session.effort}
@@ -212,18 +217,18 @@
 							close();
 						}}
 					>
-						<span class="label">{option.label}</span>
-						{#if option.badge}<span class="badge">{option.badge}</span>{/if}
-						{#if option.warning}<span class="badge badge--warn">{option.warning}</span>{/if}
-						<span class="check" aria-hidden="true">{option.id === session.effort ? "✓" : ""}</span>
+						<span class="label" data-part="model-label">{option.label}</span>
+						{#if option.badge}<span class="badge" data-part="model-badge badge">{option.badge}</span>{/if}
+						{#if option.warning}<span class="badge badge--warn" data-part="model-badge badge" data-state="warn">{option.warning}</span>{/if}
+						<span class="check" data-part="model-check" aria-hidden="true">{option.id === session.effort ? "✓" : ""}</span>
 					</button>
 				{/each}
 			{:else}
-				<button class="back" type="button" onclick={() => (view = "main")}>
+				<button class="back" data-part="model-back link-button" type="button" onclick={() => (view = "main")}>
 					‹ {view === "teams" ? "Teams" : "More models"}
 				</button>
 				{#if view === "teams"}
-					<p class="hint">Each team gives planning, doing and checking their own models.</p>
+					<p class="hint" data-part="model-hint hint">Each team gives planning, doing and checking their own models.</p>
 				{/if}
 				{#each view === "teams" ? groups.teams : groups.more as name (name)}
 					<ModelRow {name} onpicked={() => close(true)} />
@@ -252,7 +257,7 @@
 		color: var(--color-ink-secondary);
 		background: transparent;
 		border: none;
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		padding: var(--space-1) var(--space-2);
 		cursor: pointer;
 		white-space: nowrap;
@@ -320,7 +325,7 @@
 
 	.item:focus-visible,
 	.back:focus-visible {
-		outline: 2px solid var(--color-accent);
+		outline: var(--focus-ring);
 		outline-offset: -1px;
 	}
 
@@ -396,7 +401,7 @@
 		font-size: var(--text-xs);
 		color: var(--color-ink-muted);
 		background: var(--color-sunken);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		padding: 0 var(--space-2);
 		white-space: nowrap;
 	}

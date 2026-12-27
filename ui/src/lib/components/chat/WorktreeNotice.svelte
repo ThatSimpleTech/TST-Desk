@@ -12,13 +12,14 @@
 	const notice = $derived(worktreeNotice(worktree));
 </script>
 
-<div class="worktree" role="note" aria-label="Worktree">
-	<p class="where"><Icon name="branch" size={13} /><span>{notice.where}</span></p>
+<div class="worktree" data-part="worktree-notice notice" role="note" aria-label="Worktree">
+	<p class="where" data-part="worktree-where"><Icon name="branch" size={13} /><span>{notice.where}</span></p>
 	{#if notice.dirty !== null}
-		<p class="dirty">{notice.dirty}</p>
+		<p class="dirty" data-part="worktree-dirty">{notice.dirty}</p>
 		<!-- The daemon refuses to close a worktree while its setup runs. -->
 		<button
 			class="chip"
+			data-part="worktree-chip button"
 			type="button"
 			disabled={worktree.setup === "running"}
 			title={worktree.setup === "running"
@@ -30,7 +31,7 @@
 		</button>
 	{/if}
 	{#if notice.setup !== null}
-		<p class="setup" class:setup--warn={notice.setupWarn}>{notice.setup}</p>
+		<p class="setup" data-part="worktree-setup" class:setup--warn={notice.setupWarn} data-state={notice.setupWarn ? 'warn' : undefined}>{notice.setup}</p>
 	{/if}
 </div>
 
@@ -69,7 +70,7 @@
 		color: var(--color-ink-secondary);
 		background: transparent;
 		border: var(--border-width) solid var(--color-hairline);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		cursor: pointer;
 	}
 

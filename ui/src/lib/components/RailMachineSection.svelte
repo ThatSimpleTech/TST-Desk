@@ -91,22 +91,25 @@
 	}
 </script>
 
-<section class="computer" aria-label={section.title}>
-	<div class="computer-head">
+<section class="computer" data-part="rail-computer" aria-label={section.title}>
+	<div class="computer-head" data-part="rail-computer-head">
 		{#if machine !== null}
 			<span
 				class="status-dot status-{statusTone(machine.status)}"
+				data-part="rail-computer-status-dot dot"
+				data-state={statusTone(machine.status)}
 				role="img"
 				aria-label={STATUS_WORDS[machine.status]}
 				title={STATUS_WORDS[machine.status]}
 			></span>
 		{/if}
-		<span class="computer-name" title={section.title}>{section.title}</span>
+		<span class="computer-name" data-part="rail-computer-name" title={section.title}>{section.title}</span>
 		{#if remote && machine !== null}
-			<div class="computer-actions">
+			<div class="computer-actions" data-part="rail-computer-actions">
 				{#if canTry && machine !== null}
 					<button
 						class="head-btn"
+						data-part="rail-computer-icon-button icon-button"
 						type="button"
 						title={`Try reaching ${section.title} now`}
 						onclick={() => machine !== null && reconnectMachine(machine.id)}>Try now</button
@@ -114,6 +117,7 @@
 				{/if}
 				<button
 					class="head-btn"
+					data-part="rail-computer-icon-button icon-button"
 					type="button"
 					title={newHint}
 					aria-label={newHint}
@@ -128,22 +132,22 @@
 		{/if}
 	</div>
 	{#if note !== null}
-		<p class="computer-note" role="status">{note}</p>
+		<p class="computer-note" data-part="rail-computer-note" role="status">{note}</p>
 	{/if}
 	{#if picking && workspaces.length > 1 && !offline}
-		<div class="picker" role="group" aria-label={`Start a session on ${section.title} in`}>
+		<div class="picker" data-part="rail-computer-picker" role="group" aria-label={`Start a session on ${section.title} in`}>
 			{#each workspaces as ws (ws.path)}
-				<button class="pick" type="button" title={ws.path} onclick={() => startIn(ws.anchor)}>
+				<button class="pick" data-part="rail-computer-pick row-button" type="button" title={ws.path} onclick={() => startIn(ws.anchor)}>
 					<Icon name="folder" size={13} />
-					<span class="pick-name">{workspaceName(ws.path)}</span>
+					<span class="pick-name" data-part="rail-computer-pick-name">{workspaceName(ws.path)}</span>
 				</button>
 			{/each}
 		</div>
 	{/if}
 
 	{#each groups as group (group.id)}
-		<div class="group" role="group" aria-label={group.label}>
-			<span class="group-label">{group.label}</span>
+		<div class="group" data-part="rail-computer-group" role="group" aria-label={group.label}>
+			<span class="group-label" data-part="rail-computer-group-label section-label">{group.label}</span>
 			{#each group.rows as row (row.sessionId)}
 				<RailSessionRow
 					{row}
@@ -161,11 +165,11 @@
 		/>
 	{/each}
 	{#if display.hiddenCount > 0}
-		<button class="show-all" type="button" onclick={() => (showAll = true)}>
+		<button class="show-all" data-part="rail-computer-show-all link-button" type="button" onclick={() => (showAll = true)}>
 			Show all ({display.hiddenCount} more)
 		</button>
 	{:else if showAll && display.canCollapse}
-		<button class="show-all" type="button" onclick={() => (showAll = false)}>
+		<button class="show-all" data-part="rail-computer-show-all link-button" type="button" onclick={() => (showAll = false)}>
 			Show recent
 		</button>
 	{/if}
@@ -203,16 +207,16 @@
 	}
 
 	.status-dot {
-		width: var(--space-2);
-		height: var(--space-2);
-		border-radius: var(--radius-full);
+		width: var(--dot-size);
+		height: var(--dot-size);
+		border-radius: var(--radius-dot);
 		flex-shrink: 0;
 	}
 	.status-ok {
 		background: var(--color-ok);
 	}
 	.status-info {
-		background: var(--color-accent);
+		background: var(--color-live);
 	}
 	.status-warn {
 		background: var(--color-warn);

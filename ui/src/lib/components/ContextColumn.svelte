@@ -38,18 +38,19 @@
 	}
 </script>
 
-<section class="col" aria-label="Context">
-	<div class="head">
-		<h2 class="section">Context</h2>
-		<div class="plus">
-			<button class="icon-btn" type="button" aria-label="Pin a file" title="Pin a file" onclick={() => void pick(false)}>
+<section class="col" data-part="project-context-column" aria-label="Context">
+	<div class="head" data-part="project-context-head">
+		<h2 class="section" data-part="project-context-section section-label">Context</h2>
+		<div class="plus" data-part="project-context-plus">
+			<button class="icon-btn" data-part="project-context-add icon-button" type="button" aria-label="Pin a file" title="Pin a file" onclick={() => void pick(false)}>
 				<Icon name="plus" size={14} />
 			</button>
-			<button class="text-btn" type="button" onclick={() => void pick(true)}>Folder</button>
+			<button class="text-btn" data-part="project-context-link link-button" type="button" onclick={() => void pick(true)}>Folder</button>
 		</div>
 	</div>
 	<input
 		class="search"
+		data-part="project-context-search field"
 		type="search"
 		placeholder="Search pins"
 		aria-label="Search pins"
@@ -61,20 +62,20 @@
 	{:else if visible.length === 0}
 		<EmptyState compact align="start" body="No pins match." />
 	{:else}
-		<ul class="list">
+		<ul class="list" data-part="project-context-list list">
 			{#each visible as pin (pin.path)}
-				<li class="card">
-					<div class="card-text">
-						<span class="name">{pin.name}</span>
-						<span class="meta">{pinKindLabel(pin.kind)} · {pin.lines} lines</span>
+				<li class="card" data-part="project-context-card card">
+					<div class="card-text" data-part="project-context-card-text">
+						<span class="name" data-part="project-context-name">{pin.name}</span>
+						<span class="meta" data-part="project-context-meta">{pinKindLabel(pin.kind)} · {pin.lines} lines</span>
 					</div>
-					<button class="text-btn" type="button" onclick={() => removeContextPin(pin.path)}>Unpin</button>
+					<button class="text-btn" data-part="project-context-link link-button" type="button" onclick={() => removeContextPin(pin.path)}>Unpin</button>
 				</li>
 			{/each}
 		</ul>
 	{/if}
 	{#if contextPins.capacityCap > 0}
-		<p class="meter" aria-label="Project capacity">
+		<p class="meter" data-part="project-context-meter" aria-label="Project capacity">
 			{contextPins.instructionTokens + contextPins.memoryTokens + contextPins.pinTokens}
 			/ {contextPins.capacityCap} tokens
 			{#if contextPins.dropped.length > 0}
@@ -83,7 +84,7 @@
 		</p>
 	{/if}
 	{#if contextPins.error !== null}
-		<p class="err">{contextPins.error}</p>
+		<p class="err" data-part="project-context-error error">{contextPins.error}</p>
 	{/if}
 </section>
 
@@ -104,8 +105,8 @@
 		font-family: var(--font-sans);
 		font-size: var(--text-xs);
 		font-weight: var(--weight-semibold);
-		letter-spacing: 0.05em;
-		text-transform: uppercase;
+		letter-spacing: var(--label-tracking);
+		text-transform: var(--label-case);
 		color: var(--color-ink-muted);
 	}
 
@@ -118,7 +119,7 @@
 	.icon-btn {
 		border: none;
 		background: transparent;
-		color: var(--color-accent);
+		color: var(--color-link);
 		cursor: pointer;
 		padding: var(--space-1);
 	}
@@ -175,7 +176,7 @@
 	.text-btn {
 		border: none;
 		background: transparent;
-		color: var(--color-accent);
+		color: var(--color-link);
 		font-family: var(--font-sans);
 		font-size: var(--text-xs);
 		cursor: pointer;

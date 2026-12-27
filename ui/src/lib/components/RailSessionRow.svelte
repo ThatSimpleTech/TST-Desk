@@ -51,6 +51,7 @@
 		setStarred,
 		toggleRowMenu
 	} from '../session-actions.svelte.js';
+	import { states } from '../looks/parts';
 
 	// TD-5015: `remote` marks a session another computer runs (no Move or
 	// Schedule here); `offline` greys it while that computer is unreachable,
@@ -143,11 +144,13 @@
 	}
 </script>
 
-<div class="wrap" class:wrap-open={menuOpen || confirming || moving || renaming || closingTree}>
-	<div class="row" class:row-active={active}>
+<div class="wrap" data-part="rail-item" class:wrap-open={menuOpen || confirming || moving || renaming || closingTree} data-state={(menuOpen || confirming || moving || renaming || closingTree) ? 'open' : undefined}>
+	<div class="row" data-part="rail-row" class:row-active={active} data-state={states({ [activity]: true, active })}>
 		<button
 			class="open"
+			data-part="rail-row-open row-button"
 			class:open-offline={offline}
+			data-state={offline ? 'offline' : undefined}
 			type="button"
 			data-rail-row={row.sessionId}
 			aria-current={active ? 'true' : undefined}
@@ -156,33 +159,37 @@
 		>
 			<span
 				class="dot dot-{activityTone(activity)}"
+				data-part="rail-row-dot dot"
 				class:dot-live={activity === 'working'}
+				data-state={activity}
 				aria-hidden="true"
 			></span>
-			<span class="row-text">
-				<span class="row-title" title={rowTitleFull(row)}>{rowTitleFull(row)}</span>
-				<span class="row-sub">
-					<span class="row-where">{rowSubtitle(row)}</span>
-					{#if statusWord !== null}· <span class="row-state">{statusWord}</span>{/if}
+			<span class="row-text" data-part="rail-row-text">
+				<span class="row-title" data-part="rail-row-title" title={rowTitleFull(row)}>{rowTitleFull(row)}</span>
+				<span class="row-sub" data-part="rail-row-sub">
+					<span class="row-where" data-part="rail-row-where">{rowSubtitle(row)}</span>
+					{#if statusWord !== null}· <span class="row-state" data-part="rail-row-state">{statusWord}</span>{/if}
 				</span>
 				{#if hit !== null}
-					<span class="row-hit" title={`Turn ${hit.turn}, ${hit.role === 'user' ? 'you' : 'the assistant'}: ${hit.snippet}`}>
-						<span class="row-hit-who">{hit.role === 'user' ? 'You' : 'Reply'}:</span>
+					<span class="row-hit" data-part="rail-row-hit" title={`Turn ${hit.turn}, ${hit.role === 'user' ? 'you' : 'the assistant'}: ${hit.snippet}`}>
+						<span class="row-hit-who" data-part="rail-row-hit-who">{hit.role === 'user' ? 'You' : 'Reply'}:</span>
 						{hit.snippet}
 					</span>
 				{/if}
 				{#if row.worktree !== null}
 					<!-- TD-5126: the branch this session's worktree is on. -->
-					<span class="row-branch" title={`Works in a git worktree on ${row.worktree.branch}`}>
+					<span class="row-branch" data-part="rail-row-branch" title={`Works in a git worktree on ${row.worktree.branch}`}>
 						<Icon name="branch" size={11} />
-						<span class="row-branch-name">{row.worktree.branch}</span>
+						<span class="row-branch-name" data-part="rail-row-branch-name">{row.worktree.branch}</span>
 					</span>
 				{/if}
 			</span>
 		</button>
 		<button
 			class="more"
+			data-part="rail-row-more icon-button"
 			class:more-open={menuOpen}
+			data-state={menuOpen ? 'open' : undefined}
 			type="button"
 			title="Session actions"
 			aria-label={`Actions for session ${rowTitleFull(row)}`}
@@ -192,11 +199,13 @@
 	</div>
 
 	{#if menuOpen}
-		<div class="menu" role="group" aria-label={`Actions for session ${rowTitleFull(row)}`}>
+		<div class="menu" data-part="rail-row-menu menu" role="group" aria-label={`Actions for session ${rowTitleFull(row)}`}>
 			{#each rowActions(row.archived, row.starred, remote, row.worktree !== null) as action (action.id)}
 				<button
 					class="action"
+					data-part="rail-row-action menu-item"
 					class:action-danger={action.danger}
+					data-state={action.danger ? 'danger' : undefined}
 					type="button"
 					title={action.hint}
 					onclick={() => run(action.id)}
@@ -209,23 +218,24 @@
 	{/if}
 
 	{#if confirming}
-		<div class="commit" role="alertdialog" aria-label="Confirm delete">
-			<p class="commit-copy">
+		<div class="commit" data-part="rail-row-commit" role="alertdialog" aria-label="Confirm delete">
+			<p class="commit-copy" data-part="rail-row-copy">
 				{DELETE_CONFIRM}{#if row.worktree !== null}{' '}{DELETE_WORKTREE_NOTE}{/if}
 			</p>
-			<div class="commit-btns">
-				<button class="btn btn-danger" type="button" onclick={() => confirmDelete()}>
+			<div class="commit-btns" data-part="rail-row-btns actions">
+				<button class="btn btn-danger" data-part="rail-row-button button button-danger" type="button" onclick={() => confirmDelete()}>
 					Delete
 				</button>
-				<button class="btn" type="button" use:autofocus onclick={closeRowMenus}>Cancel</button>
+				<button class="btn" data-part="rail-row-button button" type="button" use:autofocus onclick={closeRowMenus}>Cancel</button>
 			</div>
 		</div>
 	{/if}
 
 	{#if renaming}
-		<div class="commit" role="group" aria-label="Rename session">
+		<div class="commit" data-part="rail-row-commit" role="group" aria-label="Rename session">
 			<input
 				class="rename"
+				data-part="rail-row-rename field"
 				bind:this={inputEl}
 				bind:value={draft}
 				placeholder={UNTITLED_CHAT}
@@ -237,42 +247,44 @@
 	{/if}
 
 	{#if moving}
-		<div class="commit" role="group" aria-label="Move to project">
+		<div class="commit" data-part="rail-row-commit" role="group" aria-label="Move to project">
 			{#each targets as target (target)}
 				<button
 					class="target"
+					data-part="rail-row-target menu-item"
 					type="button"
 					title={target}
 					onclick={() => moveRow(row.sessionId, target)}
 				>
 					<Icon name="folder" size={13} />
-					<span class="target-name">{workspaceName(target)}</span>
+					<span class="target-name" data-part="rail-row-target-name">{workspaceName(target)}</span>
 				</button>
 			{:else}
-				<p class="commit-copy">No other project is open yet. Open one first, then move.</p>
+				<p class="commit-copy" data-part="rail-row-copy">No other project is open yet. Open one first, then move.</p>
 			{/each}
-			<div class="commit-btns">
-				<button class="btn" type="button" onclick={closeRowMenus}>Cancel</button>
+			<div class="commit-btns" data-part="rail-row-btns actions">
+				<button class="btn" data-part="rail-row-button button" type="button" onclick={closeRowMenus}>Cancel</button>
 			</div>
 		</div>
 	{/if}
 
 	{#if closingTree}
-		<div class="commit" role="alertdialog" aria-label="Close worktree">
+		<div class="commit" data-part="rail-row-commit" role="alertdialog" aria-label="Close worktree">
 			{#if sessions.worktreeAsk === null}
-				<p class="commit-copy">Checking the worktree…</p>
+				<p class="commit-copy" data-part="rail-row-copy">Checking the worktree…</p>
 			{:else}
-				<p class="commit-copy holds">{sessions.worktreeAsk}</p>
-				<div class="commit-btns">
+				<p class="commit-copy holds" data-part="rail-row-copy">{sessions.worktreeAsk}</p>
+				<div class="commit-btns" data-part="rail-row-btns actions">
 					<!-- The safe choice takes focus (TD-5405). -->
-					<button class="btn" type="button" use:autofocus title={CLOSE_WORKTREE_HINTS.keep} onclick={() => closeWorktree('keep')}>
+					<button class="btn" data-part="rail-row-button button" type="button" use:autofocus title={CLOSE_WORKTREE_HINTS.keep} onclick={() => closeWorktree('keep')}>
 						Keep
 					</button>
-					<button class="btn" type="button" title={CLOSE_WORKTREE_HINTS.merge} onclick={() => closeWorktree('merge')}>
+					<button class="btn" data-part="rail-row-button button" type="button" title={CLOSE_WORKTREE_HINTS.merge} onclick={() => closeWorktree('merge')}>
 						Merge back
 					</button>
 					<button
 						class="btn btn-danger"
+						data-part="rail-row-button button button-danger"
 						type="button"
 						title={CLOSE_WORKTREE_HINTS.remove}
 						onclick={() => closeWorktree('remove')}
@@ -281,14 +293,14 @@
 					</button>
 				</div>
 			{/if}
-			<div class="commit-btns">
-				<button class="btn" type="button" onclick={closeRowMenus}>Cancel</button>
+			<div class="commit-btns" data-part="rail-row-btns actions">
+				<button class="btn" data-part="rail-row-button button" type="button" onclick={closeRowMenus}>Cancel</button>
 			</div>
 		</div>
 	{/if}
 
 	{#if sessions.refusal !== null && (confirming || moving || menuOpen || closingTree)}
-		<p class="refusal" role="status">{sessions.refusal}</p>
+		<p class="refusal" data-part="rail-row-refusal error" role="status">{sessions.refusal}</p>
 	{/if}
 </div>
 
@@ -339,18 +351,18 @@
 	.row {
 		display: flex;
 		align-items: center;
-		border-left: 2px solid transparent;
-		border-radius: var(--radius-sm);
+		border-left: var(--row-mark) solid transparent;
+		border-radius: var(--row-radius);
 	}
 
 	.row:hover {
-		background: var(--color-lifted);
+		background: var(--row-hover-bg);
 	}
 
 	.row-active,
 	.row-active:hover {
-		background: var(--color-lifted);
-		border-left-color: var(--color-accent);
+		background: var(--row-active-bg);
+		border-left-color: var(--color-active-mark);
 	}
 
 	.open {
@@ -362,10 +374,10 @@
 		text-align: left;
 		border: none;
 		background: transparent;
-		padding: var(--space-1) var(--space-2);
+		padding: var(--row-pad);
 		cursor: pointer;
 		color: var(--color-ink);
-		border-radius: var(--radius-sm);
+		border-radius: var(--row-radius);
 	}
 
 	/* The ring sits inside the row: the list clips, and a ring drawn outside
@@ -384,14 +396,14 @@
 	   (TD-1715) — the expanded rail drew no dots at all. Same sizes and
 	   tones as the collapsed strip's. */
 	.dot {
-		width: var(--space-2);
-		height: var(--space-2);
-		border-radius: var(--radius-full);
+		width: var(--dot-size);
+		height: var(--dot-size);
+		border-radius: var(--radius-dot);
 		flex-shrink: 0;
 	}
 
 	.dot-info {
-		background: var(--color-accent);
+		background: var(--color-live);
 	}
 	.dot-warning {
 		background: var(--color-warn);
@@ -432,14 +444,14 @@
 	}
 
 	.dot {
-		width: var(--space-2);
-		height: var(--space-2);
-		border-radius: var(--radius-full);
+		width: var(--dot-size);
+		height: var(--dot-size);
+		border-radius: var(--radius-dot);
 		flex-shrink: 0;
 	}
 
 	.dot-info {
-		background: var(--color-accent);
+		background: var(--color-live);
 	}
 	.dot-warning {
 		background: var(--color-warn);
@@ -586,7 +598,7 @@
 
 	.rename:focus {
 		outline: none;
-		border-color: var(--color-accent);
+		border-color: var(--color-field-focus);
 	}
 
 	.commit-copy {

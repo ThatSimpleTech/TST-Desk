@@ -34,7 +34,9 @@
 {#if shown}
 	<button
 		class="reading"
+		data-part="reading-stop button"
 		class:over={overDialog}
+		data-state={overDialog ? 'over' : undefined}
 		type="button"
 		bind:this={strip}
 		title={readAloud.speaking ? 'Stop reading the reply aloud' : 'Getting the voice ready. Click to stop'}
@@ -58,7 +60,7 @@
 		color: var(--color-accent);
 		background: transparent;
 		border: var(--border-width) solid var(--color-accent);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		padding: var(--space-1) var(--space-2);
 		cursor: pointer;
 		white-space: nowrap;
@@ -69,7 +71,7 @@
 	}
 
 	.reading:focus-visible {
-		outline: 2px solid var(--color-accent);
+		outline: var(--focus-ring);
 		outline-offset: 2px;
 	}
 

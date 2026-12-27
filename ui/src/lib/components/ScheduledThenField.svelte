@@ -21,9 +21,10 @@
 	});
 </script>
 
-<label class="field">
-	<span>Then run</span>
+<label class="field" data-part="scheduled-field form-field">
+	<span data-part="field-label">Then run</span>
 	<select
+		data-part="field"
 		{...refusedJobField('then')}
 		value={scheduled.draft.then}
 		onchange={(e) => setDraftField('then', e.currentTarget.value)}
@@ -33,7 +34,7 @@
 			<option value={choice.value}>{choice.label}</option>
 		{/each}
 	</select>
-	<span class="hint">Runs once after this job succeeds.</span>
+	<span class="hint" data-part="scheduled-hint hint">Runs once after this job succeeds.</span>
 </label>
 <ScheduledFieldError name="then" />
 

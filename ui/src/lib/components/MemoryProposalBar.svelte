@@ -6,7 +6,7 @@
 </script>
 
 {#if pending.length > 0}
-	<footer class="memory-bar" aria-label="Memory proposal">
+	<footer class="memory-bar" data-part="memory-card-bar bar" aria-label="Memory proposal">
 		{#each pending as proposal (proposal.proposalId)}
 			<MemoryProposalCard {proposal} />
 		{/each}

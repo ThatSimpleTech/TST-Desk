@@ -95,7 +95,9 @@
 <div
 	bind:this={layerEl}
 	class="layer"
+	data-part="design-layer"
 	class:active={selecting}
+	data-state={selecting ? 'active' : undefined}
 	role={selecting ? 'group' : undefined}
 	aria-label={selecting ? 'Design mode. Click to select an element.' : undefined}
 	onpointerdown={onPointerDown}
@@ -107,6 +109,7 @@
 			{@const overlay = frameToOverlay(pick.box, overlaySize, image.naturalWidth, image.naturalHeight)}
 			<div
 				class="box"
+				data-part="design-layer-box"
 				style:left={`${overlay.x}px`}
 				style:top={`${overlay.y}px`}
 				style:width={`${overlay.width}px`}
@@ -118,6 +121,7 @@
 			{@const overlay = frameToOverlay(live, overlaySize, image.naturalWidth, image.naturalHeight)}
 			<div
 				class="box live"
+				data-part="design-layer-box"
 				style:left={`${overlay.x}px`}
 				style:top={`${overlay.y}px`}
 				style:width={`${overlay.width}px`}

@@ -87,11 +87,11 @@ describe("catalog", () => {
 
 describe("readPrefs", () => {
 	it("gives the defaults on a fresh device", () => {
-		expect(readPrefs(memoryStore())).toEqual(DEFAULT_PREFS);
+		expect(readPrefs(memoryStore(), "classic")).toEqual(DEFAULT_PREFS);
 	});
 
 	it("gives the defaults when there is no storage at all", () => {
-		expect(readPrefs(null)).toEqual(DEFAULT_PREFS);
+		expect(readPrefs(null, "classic")).toEqual(DEFAULT_PREFS);
 	});
 
 	it("reads back what was stored", () => {
@@ -102,7 +102,7 @@ describe("readPrefs", () => {
 			[BEHIND_CHATS_KEY]: "on",
 			[STRENGTH_KEY]: "vivid",
 		});
-		expect(readPrefs(store)).toEqual({
+		expect(readPrefs(store, "classic")).toEqual({
 			id: "galaxy",
 			motion: false,
 			ripples: false,
@@ -113,13 +113,13 @@ describe("readPrefs", () => {
 
 	it("falls back field by field: a bad background keeps good flags", () => {
 		const store = memoryStore({ [BACKGROUND_KEY]: "nebula-9000", [MOTION_KEY]: "off" });
-		expect(readPrefs(store)).toEqual({ ...DEFAULT_PREFS, motion: false });
+		expect(readPrefs(store, "classic")).toEqual({ ...DEFAULT_PREFS, motion: false });
 	});
 
 	it("reads a strength other than subtle or vivid as Subtle, keeping the rest", () => {
 		for (const junk of ["Vivid", "VIVID", "strong", "", "0.4", '"vivid"']) {
 			const store = memoryStore({ [STRENGTH_KEY]: junk, [BACKGROUND_KEY]: "aurora" });
-			expect(readPrefs(store), junk).toEqual({ ...DEFAULT_PREFS, id: "aurora" });
+			expect(readPrefs(store, "classic"), junk).toEqual({ ...DEFAULT_PREFS, id: "aurora" });
 		}
 		expect(STRENGTHS).toEqual(["subtle", "vivid"]);
 		expect(isStrength("vivid")).toBe(true);
@@ -135,22 +135,22 @@ describe("readPrefs", () => {
 				[BACKGROUND_KEY]: junk,
 				[STRENGTH_KEY]: junk,
 			});
-			expect(readPrefs(store)).toEqual(DEFAULT_PREFS);
+			expect(readPrefs(store, "classic")).toEqual(DEFAULT_PREFS);
 		}
 	});
 
 	it("reads storage that throws as empty, without throwing", () => {
-		expect(readPrefs(throwing)).toEqual(DEFAULT_PREFS);
+		expect(readPrefs(throwing, "classic")).toEqual(DEFAULT_PREFS);
 	});
 });
 
 describe("readLastOn", () => {
 	it("reads the last background that was on, never Off, Classic by default", () => {
-		expect(readLastOn(memoryStore({ [LAST_ON_KEY]: "fireflies" }))).toBe("fireflies");
-		expect(readLastOn(memoryStore({ [LAST_ON_KEY]: "off" }))).toBe("classic");
-		expect(readLastOn(memoryStore({ [LAST_ON_KEY]: "junk" }))).toBe("classic");
-		expect(readLastOn(throwing)).toBe("classic");
-		expect(readLastOn(null)).toBe("classic");
+		expect(readLastOn(memoryStore({ [LAST_ON_KEY]: "fireflies" }), "classic")).toBe("fireflies");
+		expect(readLastOn(memoryStore({ [LAST_ON_KEY]: "off" }), "classic")).toBe("classic");
+		expect(readLastOn(memoryStore({ [LAST_ON_KEY]: "junk" }), "classic")).toBe("classic");
+		expect(readLastOn(throwing, "classic")).toBe("classic");
+		expect(readLastOn(null, "classic")).toBe("classic");
 	});
 });
 
@@ -170,15 +170,15 @@ describe("writeItem", () => {
 		const store = memoryStore();
 		writeItem(store, MOTION_KEY, flagValue(false));
 		writeItem(store, RIPPLES_KEY, flagValue(true));
-		expect(readPrefs(store)).toMatchObject({ motion: false, ripples: true });
+		expect(readPrefs(store, "classic")).toMatchObject({ motion: false, ripples: true });
 	});
 
 	it("round-trips a strength, and a refused write keeps Subtle on the next read", () => {
 		const store = memoryStore();
 		expect(writeItem(store, STRENGTH_KEY, "vivid")).toBe(true);
-		expect(readPrefs(store).strength).toBe("vivid");
+		expect(readPrefs(store, "classic").strength).toBe("vivid");
 		expect(writeItem(throwing, STRENGTH_KEY, "vivid")).toBe(false);
-		expect(readPrefs(throwing).strength).toBe("subtle");
+		expect(readPrefs(throwing, "classic").strength).toBe("subtle");
 	});
 });
 

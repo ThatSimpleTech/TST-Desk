@@ -51,7 +51,9 @@
 	<button
 		type="button"
 		class="mic"
+		data-part="dictation-button icon-button"
 		class:holding={dictation.holding}
+		data-state={dictation.holding ? 'holding' : undefined}
 		class:busy={dictation.transcribing}
 		disabled={disabled || dictation.transcribing}
 		title={label()}
@@ -64,7 +66,7 @@
 		<Icon name="mic" size={16} />
 	</button>
 	{#if dictation.error}
-		<span class="live" role="status">{dictation.error}</span>
+		<span class="live" data-part="dictation-live" role="status">{dictation.error}</span>
 	{/if}
 {/if}
 
@@ -79,7 +81,7 @@
 		color: var(--color-ink-muted);
 		background: transparent;
 		border: none;
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-round);
 		cursor: pointer;
 		transition:
 			color var(--transition-fast),
@@ -92,7 +94,7 @@
 	}
 
 	.mic:focus-visible {
-		outline: 2px solid var(--color-accent);
+		outline: var(--focus-ring);
 		outline-offset: 1px;
 	}
 
@@ -102,8 +104,8 @@
 	}
 
 	.mic.holding {
-		color: var(--color-on-accent);
-		background: var(--color-accent);
+		color: var(--color-on-selected);
+		background: var(--color-selected);
 		opacity: 1;
 		cursor: pointer;
 	}

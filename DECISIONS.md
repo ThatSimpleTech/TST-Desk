@@ -24152,3 +24152,25 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
   comparison and the advice. The chat's text and its conversation are read whole. Someone who goes on with a
   backup finds the last list without a dropped step. Other option: a new format number. It would change nothing for
   them and stop two builds of one version from sharing a folder.
+
+## 2026-12-27 — TD-5567: three looks (Class B)
+
+- A window without a choice shows Modern, new or updated. Other option: an update keeps Classic until somebody
+  switches. Most people would then never see the new look, and going back is one click.
+- Look and theme are two choices, so there are six combinations. Other option: one list of six. System could then
+  not follow the system within a look.
+- The look is kept per device in the window's local storage, as the theme is. Other option: a key in
+  `config.yaml`. A phone and a computer on one daemon would then share it.
+- `look.js`, a small file of the app's own, stamps the look before anything is painted. Other option: a script in
+  the page. The page's security policy runs no inline script that the build has not hashed, and the build hashes
+  only its own.
+- Each look keeps its own background. What was stored before belongs to Classic, under its old key. Other option:
+  one background for all. The halo is part of Classic, and Modern is meant to be quiet.
+- The background Classic is called Halo in the window. Its stored id stays `classic`, so nobody loses a choice.
+- Classic is frozen. A test holds its token values to those of 0.5.20 (`looks/classic-tokens.json`), so a change
+  to it is made on purpose or not at all.
+- A look sets token values first. Where that is not enough it reaches a part through `data-part`, never through a
+  component's class name, because class names change with the component. Other option: a copy of each component for
+  each look. Every fix would then be made three times.
+- The accent did many jobs at once: main button, active row, link, focus and more. Each job now has a token of its
+  own that starts as the accent. Without that a look could not have black buttons and a yellow mark.

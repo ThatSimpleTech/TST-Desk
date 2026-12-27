@@ -6,7 +6,7 @@
 </script>
 
 {#if words !== undefined}
-	<p class="field-error" {id} role="alert">{words}</p>
+	<p class="field-error" data-part="field-error error" {id} role="alert">{words}</p>
 {/if}
 
 <style>

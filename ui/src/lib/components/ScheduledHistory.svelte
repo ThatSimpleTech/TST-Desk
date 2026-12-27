@@ -9,6 +9,7 @@
 	import { jobRunLabel, sessionMissingCopy } from '../scheduled';
 	import { scheduled, toggleJobHistory } from '../scheduled.svelte.js';
 	import { findOrFetchSession, selectRow } from '../sessions.svelte.js';
+	import { states } from '../looks/parts';
 
 	let { jobId }: { jobId: string } = $props();
 
@@ -29,9 +30,10 @@
 	}
 </script>
 
-<div class="history">
+<div class="history" data-part="scheduled-history">
 	<button
 		class="disclosure"
+		data-part="scheduled-history-disclosure link-button"
 		type="button"
 		aria-expanded={open ? 'true' : 'false'}
 		onclick={() => toggleJobHistory(jobId)}
@@ -40,29 +42,31 @@
 	</button>
 	{#if open}
 		{#if runs === undefined}
-			<p class="hint">Loading…</p>
+			<p class="hint" data-part="scheduled-history-hint hint">Loading…</p>
 		{:else if runs.length === 0}
-			<p class="hint">No runs yet.</p>
+			<p class="hint" data-part="scheduled-history-hint hint">No runs yet.</p>
 		{:else}
-			<ul class="runs">
+			<ul class="runs" data-part="scheduled-history-runs list">
 				{#each runs as run, index (`${run.started_at}:${index}`)}
-					<li class="run">
+					<li class="run" data-part="scheduled-history-run row">
 						<span
 							class="when"
+							data-part="scheduled-history-when"
 							class:failed={run.status === 'failed'}
 							class:missed={run.status === 'missed'}
 							class:skipped={run.status === 'skipped'}
 							class:waiting={run.status === 'waiting'}
-							class:needs-you={run.outcome === 'needs_you'}>{jobRunLabel(run)}</span
+							class:needs-you={run.outcome === 'needs_you'}
+							data-state={states({ failed: run.status === 'failed', missed: run.status === 'missed', skipped: run.status === 'skipped', waiting: run.status === 'waiting', 'needs-you': run.outcome === 'needs_you' })}>{jobRunLabel(run)}</span
 						>
 						{#if run.summary}
-							<p class="summary">{run.summary}</p>
+							<p class="summary" data-part="scheduled-history-summary">{run.summary}</p>
 						{/if}
 						{#if run.session_id}
 							{#if missing[run.session_id]}
-								<p class="gone">{sessionMissingCopy()}</p>
+								<p class="gone" data-part="scheduled-history-gone">{sessionMissingCopy()}</p>
 							{:else}
-								<button class="action" type="button" onclick={() => openSession(run.session_id)}>
+								<button class="action" data-part="scheduled-history-action button" type="button" onclick={() => openSession(run.session_id)}>
 									Open session
 								</button>
 							{/if}
@@ -142,7 +146,7 @@
 
 	/* An approval card is not a failed turn either. */
 	.waiting {
-		color: var(--color-accent);
+		color: var(--color-live-ink);
 	}
 
 	.needs-you {

@@ -16,12 +16,15 @@ import {
 	startBackground,
 	toggleBackground,
 } from "./store.svelte.js";
+import { setLook } from "../looks/store.svelte.js";
 import { BACKGROUND_KEY, LAST_ON_KEY, MOTION_KEY, RIPPLES_KEY, STRENGTH_KEY } from "./prefs";
 
 let stops: (() => void)[] = [];
 
 beforeEach(() => {
 	localStorage.clear();
+	// Classic, whose background is the halo; Modern and Retro start without one.
+	setLook("classic");
 	loadBackground();
 	background.reducedMotion = false;
 });

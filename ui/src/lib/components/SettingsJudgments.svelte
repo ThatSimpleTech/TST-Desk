@@ -16,24 +16,26 @@
 	let managed = $derived(isManaged(settings.managed, 'judgments'));
 </script>
 
-<div class="block">
-	<div class="head">
-		<p class="title">Judgments</p>
-		<span class="badge">Dev</span>
+<div class="block" data-part="settings-block">
+	<div class="head" data-part="settings-head">
+		<p class="title" data-part="settings-title title">Judgments</p>
+		<span class="badge" data-part="settings-badge badge">Dev</span>
 	</div>
-	<p class="hint">Typed checks using your worker model. Applies to new sessions.</p>
+	<p class="hint" data-part="settings-hint hint">Typed checks using your worker model. Applies to new sessions.</p>
 	{#if managed}<ManagedNote text={managedNote(settings.managed)} />{/if}
 </div>
 
 <ManagedScope held={managed}>
-<div class="row">
+<div class="row" data-part="settings-row">
 	<div>
-		<p class="title" id="{uid}-switch-1">Verify actions</p>
-		<p class="hint" id="{uid}-switch-1-help">Check computer-use actions against before/after state.</p>
+		<p class="title" data-part="settings-title title" id="{uid}-switch-1">Verify actions</p>
+		<p class="hint" data-part="settings-hint hint" id="{uid}-switch-1-help">Check computer-use actions against before/after state.</p>
 	</div>
 	<button
 		class="choice"
+		data-part="settings-switch switch"
 		class:choice--active={settings.judgmentsVerification}
+		data-state={settings.judgmentsVerification ? 'on' : 'off'}
 		type="button"
 		role="switch"
 		aria-labelledby="{uid}-switch-1"
@@ -44,14 +46,16 @@
 	>
 </div>
 
-<div class="row">
+<div class="row" data-part="settings-row">
 	<div>
-		<p class="title" id="{uid}-switch-2">Stop spinning runs</p>
-		<p class="hint" id="{uid}-switch-2-help">Pause unattended runs making no progress.</p>
+		<p class="title" data-part="settings-title title" id="{uid}-switch-2">Stop spinning runs</p>
+		<p class="hint" data-part="settings-hint hint" id="{uid}-switch-2-help">Pause unattended runs making no progress.</p>
 	</div>
 	<button
 		class="choice"
+		data-part="settings-switch switch"
 		class:choice--active={settings.judgmentsSemanticBreaker}
+		data-state={settings.judgmentsSemanticBreaker ? 'on' : 'off'}
 		type="button"
 		role="switch"
 		aria-labelledby="{uid}-switch-2"
@@ -62,14 +66,16 @@
 	>
 </div>
 
-<div class="row">
+<div class="row" data-part="settings-row">
 	<div>
-		<p class="title" id="{uid}-switch-3">Browser element picker</p>
-		<p class="hint" id="{uid}-switch-3-help">Use structured element selection before coordinate clicking.</p>
+		<p class="title" data-part="settings-title title" id="{uid}-switch-3">Browser element picker</p>
+		<p class="hint" data-part="settings-hint hint" id="{uid}-switch-3-help">Use structured element selection before coordinate clicking.</p>
 	</div>
 	<button
 		class="choice"
+		data-part="settings-switch switch"
 		class:choice--active={settings.judgmentsCandidateSelection}
+		data-state={settings.judgmentsCandidateSelection ? 'on' : 'off'}
 		type="button"
 		role="switch"
 		aria-labelledby="{uid}-switch-3"
@@ -80,17 +86,19 @@
 	>
 </div>
 
-<div class="row">
+<div class="row" data-part="settings-row">
 	<div>
-		<p class="title">Judgment backend</p>
-		<p class="hint">
+		<p class="title" data-part="settings-title title">Judgment backend</p>
+		<p class="hint" data-part="settings-hint hint">
 			Worker model or TypeSafe Jev API.{#if storedCredentials.length === 0} Add an API key first for TypeSafe Jev.{/if}
 		</p>
 	</div>
-	<div class="seg" role="radiogroup" aria-label="Judgment backend">
+	<div class="seg" data-part="settings-seg choices" role="radiogroup" aria-label="Judgment backend">
 		<button
 			class="choice"
+			data-part="settings-choice choice"
 			class:choice--active={settings.judgmentsBackend === 'worker'}
+			data-state={settings.judgmentsBackend === 'worker' ? 'active' : undefined}
 			type="button"
 			role="radio"
 			aria-checked={settings.judgmentsBackend === 'worker'}
@@ -98,7 +106,9 @@
 		>
 		<button
 			class="choice"
+			data-part="settings-choice choice"
 			class:choice--active={settings.judgmentsBackend === 'typesafe'}
+			data-state={settings.judgmentsBackend === 'typesafe' ? 'active' : undefined}
 			type="button"
 			role="radio"
 			aria-checked={settings.judgmentsBackend === 'typesafe'}
@@ -112,13 +122,14 @@
 </div>
 
 {#if settings.judgmentsBackend === 'typesafe'}
-	<div class="row">
+	<div class="row" data-part="settings-row">
 		<div>
-			<p class="title">TypeSafe key</p>
-			<p class="hint">Stored key used for TypeSafe Jev.</p>
+			<p class="title" data-part="settings-title title">TypeSafe key</p>
+			<p class="hint" data-part="settings-hint hint">Stored key used for TypeSafe Jev.</p>
 		</div>
 		<select
 			class="field"
+			data-part="settings-input field"
 			aria-label="TypeSafe key"
 			value={settings.judgmentsTypesafeCredential}
 			onchange={(event) => setJudgments({ typesafeCredential: event.currentTarget.value })}
@@ -130,13 +141,14 @@
 	</div>
 {/if}
 
-<div class="row">
+<div class="row" data-part="settings-row">
 	<div>
-		<p class="title">Confidence threshold</p>
-		<p class="hint">Minimum confidence to accept a judgment (default 0.6).</p>
+		<p class="title" data-part="settings-title title">Confidence threshold</p>
+		<p class="hint" data-part="settings-hint hint">Minimum confidence to accept a judgment (default 0.6).</p>
 	</div>
 	<input
 		class="field number"
+		data-part="settings-input field"
 		type="number"
 		min="0"
 		max="1"
@@ -168,7 +180,7 @@
 		font-size: var(--text-xs);
 		color: var(--color-ink-muted);
 		border: 1px solid var(--color-hairline);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		padding: 0 var(--space-2);
 	}
 
@@ -200,16 +212,16 @@
 		color: var(--color-ink-secondary);
 		background: transparent;
 		border: 1px solid var(--color-hairline);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		padding: var(--space-1) var(--space-3);
 		cursor: pointer;
 		flex-shrink: 0;
 	}
 
 	.choice--active {
-		color: var(--color-on-accent);
-		background: var(--color-accent);
-		border-color: var(--color-accent);
+		color: var(--color-on-selected);
+		background: var(--color-selected);
+		border-color: var(--color-selected);
 	}
 
 	.choice:disabled {

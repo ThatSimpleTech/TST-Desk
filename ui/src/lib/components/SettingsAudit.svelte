@@ -87,36 +87,36 @@
 	}
 </script>
 
-<div class="audit">
+<div class="audit" data-part="settings-audit">
 	{#if audit.status === 'computer_only'}
-		<p class="note" role="status">
+		<p class="note" data-part="settings-note notice" role="status">
 			The audit log can be read only on the computer itself. Open Settings → Audit there.
 		</p>
 	{:else}
 		{#if audit.chain !== null}
-			<div class="chain chain--{audit.chain.status}" role="status" aria-label="Chain check">
+			<div class="chain chain--{audit.chain.status}" data-part="settings-chain" data-state={audit.chain.status} role="status" aria-label="Chain check">
 				<strong>{CHAIN_LABEL[audit.chain.status]}</strong>
 				<span>{audit.chain.detail}</span>
 			</div>
 		{/if}
 
-		<details class="filters-fold">
-			<summary class="filters-summary">Filters</summary>
-			<form class="filters" aria-label="Audit filters" onsubmit={(e) => e.preventDefault()}>
+		<details class="filters-fold" data-part="settings-filters-fold fold">
+			<summary class="filters-summary" data-part="settings-filters-summary fold-summary">Filters</summary>
+			<form class="filters" data-part="settings-filters" aria-label="Audit filters" onsubmit={(e) => e.preventDefault()}>
 				<label>Kind
-					<select value={audit.filters.kinds?.[0] ?? ''} onchange={kind}>
+					<select data-part="field" value={audit.filters.kinds?.[0] ?? ''} onchange={kind}>
 						<option value="">All</option>
 						{#each AUDIT_KINDS as k (k)}<option value={k}>{AUDIT_KIND_LABEL[k]}</option>{/each}
 					</select>
 				</label>
 				<label>Session
-					<input value={audit.filters.session_id ?? ''} onchange={(e) => text('session_id', e)} />
+					<input data-part="field" value={audit.filters.session_id ?? ''} onchange={(e) => text('session_id', e)} />
 				</label>
 				<label>Tool
-					<input value={audit.filters.tool ?? ''} onchange={(e) => text('tool', e)} />
+					<input data-part="field" value={audit.filters.tool ?? ''} onchange={(e) => text('tool', e)} />
 				</label>
 				<label>Class
-					<select value={audit.filters.decision_class ?? ''} onchange={decisionClass}>
+					<select data-part="field" value={audit.filters.decision_class ?? ''} onchange={decisionClass}>
 						<option value="">Any</option>
 						<option value="A">A</option>
 						<option value="B">B</option>
@@ -125,6 +125,7 @@
 				</label>
 				<label>Decision
 					<input
+						data-part="field"
 						value={audit.filters.decision ?? ''}
 						placeholder="success, refused, deny…"
 						onchange={(e) => text('decision', e)}
@@ -132,22 +133,23 @@
 				</label>
 				<label>Approver
 					<input
+						data-part="field"
 						value={audit.filters.approver ?? ''}
 						placeholder="phone, window, a device name…"
 						onchange={(e) => text('approver', e)}
 					/>
 				</label>
 				<label>Allowed by
-					<input value={audit.filters.allowed_by ?? ''} onchange={(e) => text('allowed_by', e)} />
+					<input data-part="field" value={audit.filters.allowed_by ?? ''} onchange={(e) => text('allowed_by', e)} />
 				</label>
-				<label>From <input type="date" value={fromDay} onchange={from} /></label>
-				<label>To <input type="date" value={toDay} onchange={to} /></label>
-				<button class="button" type="button" onclick={clear}>Clear</button>
+				<label>From <input data-part="field" type="date" value={fromDay} onchange={from} /></label>
+				<label>To <input data-part="field" type="date" value={toDay} onchange={to} /></label>
+				<button class="button" data-part="settings-button button" type="button" onclick={clear}>Clear</button>
 			</form>
 		</details>
 
 		{#if audit.error !== null}
-			<p class="error" role="alert">{audit.error}</p>
+			<p class="error" data-part="settings-error error" role="alert">{audit.error}</p>
 		{/if}
 
 		{#if audit.status === 'loading' && audit.rows.length === 0}
@@ -155,7 +157,7 @@
 		{:else if audit.status === 'ready' && audit.rows.length === 0}
 			<EmptyState compact body="No audit rows match these filters." />
 		{:else}
-			<ul class="rows" aria-label="Audit rows">
+			<ul class="rows" data-part="settings-rows list" aria-label="Audit rows">
 				{#each nestAuditRows(audit.rows) as group (auditRowKey(group.row))}
 					<AuditRowItem row={group.row} workers={group.workers} />
 				{/each}
@@ -163,6 +165,7 @@
 			{#if audit.nextCursor !== null}
 				<button
 					class="button"
+					data-part="settings-button button"
 					type="button"
 					onclick={loadMoreAudit}
 					disabled={audit.pending !== undefined}>Load more</button
@@ -171,29 +174,30 @@
 		{/if}
 
 		{#if audit.sources.length > 1}
-			<p class="hint">Read from {audit.sources.join(', ')}.</p>
+			<p class="hint" data-part="settings-hint hint">Read from {audit.sources.join(', ')}.</p>
 		{/if}
 
-		<div class="exports">
-			<span class="hint">Export matching rows</span>
-			<div class="export-buttons">
-				<button class="button" type="button" onclick={() => exportAudit('csv')} disabled={audit.exporting}
+		<div class="exports" data-part="settings-exports">
+			<span class="hint" data-part="settings-hint hint">Export matching rows</span>
+			<div class="export-buttons" data-part="settings-export-buttons actions">
+				<button class="button" data-part="settings-button button" type="button" onclick={() => exportAudit('csv')} disabled={audit.exporting}
 					>CSV</button
 				>
-				<button class="button" type="button" onclick={() => exportAudit('jsonl')} disabled={audit.exporting}
+				<button class="button" data-part="settings-button button" type="button" onclick={() => exportAudit('jsonl')} disabled={audit.exporting}
 					>JSONL</button
 				>
 			</div>
 			{#if audit.lastExport !== null}
 				<button
 					class="export-result"
+					data-part="settings-export-result button"
 					type="button"
 					title={audit.lastExport.path}
 					onclick={() => audit.lastExport && reveal(audit.lastExport.path)}
 				>
 					{audit.lastExport.rows}
 					{audit.lastExport.rows === 1 ? 'row' : 'rows'} written ({CHAIN_LABEL[audit.lastExport.chain.status].toLowerCase()})
-					to <span class="path">{audit.lastExport.path}</span>
+					to <span class="path" data-part="settings-path">{audit.lastExport.path}</span>
 				</button>
 			{/if}
 		</div>
@@ -277,7 +281,7 @@
 	}
 
 	.button:hover:not(:disabled) {
-		border-color: var(--color-accent);
+		border-color: var(--color-control-hover);
 	}
 
 	.button:disabled {

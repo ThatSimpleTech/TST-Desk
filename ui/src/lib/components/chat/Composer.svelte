@@ -471,14 +471,14 @@
 	}
 </script>
 
-<div class="composer" bind:this={composerElement}>
+<div class="composer" data-part="composer" bind:this={composerElement}>
 	{#if slashHits.length > 0 && grok.commands.length > 0}
-		<ul class="slash" role="listbox" aria-label="Grok commands">
+		<ul class="slash" data-part="composer-slash menu list" role="listbox" aria-label="Grok commands">
 			{#each slashHits as cmd (cmd.name)}
 				<li>
-					<button type="button" onclick={() => pickSlash(cmd.name)}>
-						<span class="slash-name">/{cmd.name}</span>
-						<span class="slash-desc">{cmd.description}</span>
+					<button data-part="composer-slash-item menu-item" type="button" onclick={() => pickSlash(cmd.name)}>
+						<span class="slash-name" data-part="composer-slash-name">/{cmd.name}</span>
+						<span class="slash-desc" data-part="composer-slash-desc">{cmd.description}</span>
 					</button>
 				</li>
 			{/each}
@@ -489,9 +489,11 @@
 	     dropped. -->
 	<div
 		class="card"
+		data-part="composer-card card"
 		role="group"
 		aria-label="Message composer — drop text files here to attach them"
 		class:dragging
+		data-state={dragging ? 'dragging' : undefined}
 		ondragover={(e) => {
 			e.preventDefault();
 			dragging = true;
@@ -518,9 +520,10 @@
 				onhover={(index) => (slashIndex = index)}
 			/>
 		{/if}
-		<div class="entry" data-model-placement="footer">
-			<div class="draft">
+		<div class="entry" data-part="composer-entry" data-model-placement="footer">
+			<div class="draft" data-part="composer-draft">
 				<textarea
+					data-part="field-bare"
 					bind:this={textarea}
 					data-undo-scope={session.sessionId ?? ""}
 					bind:value
@@ -537,18 +540,19 @@
 					onfocus={handleFocus}
 				></textarea>
 			</div>
-			<div class="bar">
-				<div class="model-slot">
+			<div class="bar" data-part="composer-bar">
+				<div class="model-slot" data-part="composer-model-slot">
 					<ModelControls />
 				</div>
-				<div class="actions">
+				<div class="actions" data-part="composer-actions actions">
 					<DictationButton disabled={disabled || held !== null} ontranscript={appendDictation} />
-					<div class="attach-wrap">
+					<div class="attach-wrap" data-part="composer-attach-slot">
 						<input
 							bind:this={picker}
 							type="file"
 							multiple
 							class="picker"
+							data-part="composer-picker"
 							tabindex="-1"
 							aria-hidden="true"
 							onchange={handlePick}
@@ -562,6 +566,7 @@
 							accept="image/png,image/jpeg"
 							capture="environment"
 							class="picker"
+							data-part="composer-picker"
 							tabindex="-1"
 							aria-hidden="true"
 							onchange={handlePick}
@@ -569,6 +574,7 @@
 						<button
 							type="button"
 							class="attach"
+							data-part="composer-attach icon-button"
 							{disabled}
 							title="Attach a file or take a photo"
 							aria-label="Attach a file or take a photo"
@@ -579,10 +585,11 @@
 							<Icon name="paperclip" size={16} />
 						</button>
 						{#if attachMenuOpen}
-							<div class="attach-menu" role="menu" aria-label="Add attachment">
+							<div class="attach-menu" data-part="composer-attach-menu menu" role="menu" aria-label="Add attachment">
 								<button
 									type="button"
 									class="attach-item"
+									data-part="composer-attach-item menu-item"
 									role="menuitem"
 									onclick={() => {
 										attachMenuOpen = false;
@@ -595,6 +602,7 @@
 								<button
 									type="button"
 									class="attach-item"
+									data-part="composer-attach-item menu-item"
 									role="menuitem"
 									disabled={cameraBusy}
 									onclick={() => void takePhoto()}
@@ -609,6 +617,7 @@
 						<button
 							type="button"
 							class="send"
+							data-part="composer-send icon-button button-primary"
 							title="Stop this turn (Esc in the message box)"
 							onclick={() => oncancel?.()}
 							aria-label="Stop this turn"
@@ -619,6 +628,7 @@
 						<button
 							type="button"
 							class="send"
+							data-part="composer-send icon-button button-primary"
 							disabled={disabled || held !== null}
 							title={held ?? "Send message"}
 							onclick={submit}
@@ -632,7 +642,7 @@
 		</div>
 	</div>
 	{#if refusal !== null}
-		<p class="refusal" role="alert">{refusal.message}</p>
+		<p class="refusal" data-part="composer-refusal error" role="alert">{refusal.message}</p>
 	{/if}
 </div>
 
@@ -687,20 +697,20 @@
 		padding: var(--space-3) var(--space-3) var(--space-2);
 		background: var(--color-lifted);
 		border: var(--border-width) solid var(--color-hairline);
-		border-radius: var(--radius-xl);
-		box-shadow: var(--shadow-sm);
+		border-radius: var(--composer-radius);
+		box-shadow: var(--composer-shadow);
 		transition:
 			border-color var(--transition-fast),
 			background var(--transition-fast);
 	}
 
 	.card:focus-within {
-		border-color: var(--color-accent);
+		border-color: var(--color-field-focus);
 	}
 
 	/* A file is over the card: say so before it lands. */
 	.card.dragging {
-		border-color: var(--color-accent);
+		border-color: var(--color-field-focus);
 		background: var(--color-sunken);
 	}
 
@@ -826,7 +836,7 @@
 	}
 
 	.attach-item:focus-visible {
-		outline: 2px solid var(--color-accent);
+		outline: var(--focus-ring);
 		outline-offset: -1px;
 	}
 
@@ -845,7 +855,7 @@
 		color: var(--color-ink-muted);
 		background: transparent;
 		border: none;
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-round);
 		cursor: pointer;
 		transition:
 			color var(--transition-fast),
@@ -858,7 +868,7 @@
 	}
 
 	.attach:focus-visible {
-		outline: 2px solid var(--color-accent);
+		outline: var(--focus-ring);
 		outline-offset: 1px;
 	}
 
@@ -874,16 +884,16 @@
 		flex-shrink: 0;
 		width: var(--space-8);
 		height: var(--space-8);
-		color: var(--color-on-accent);
-		background: var(--color-accent);
+		color: var(--color-on-primary);
+		background: var(--color-primary);
 		border: none;
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-round);
 		cursor: pointer;
 		transition: background var(--transition-fast);
 	}
 
 	.send:hover:not(:disabled) {
-		background: var(--color-accent-hover);
+		background: var(--color-primary-hover);
 	}
 
 	.send:disabled {

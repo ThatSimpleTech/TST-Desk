@@ -67,50 +67,52 @@
 
 {#if def}
 	{#if off}
-		<div class="cfg-field">
-			<div class="cfg-field-head">
-				<span class="cfg-label"><span>{name}</span><span class="cfg-unit">off</span></span>
+		<div class="cfg-field" data-part="config-field">
+			<div class="cfg-field-head" data-part="config-field-head">
+				<span class="cfg-label" data-part="config-label field-label"><span>{name}</span><span class="cfg-unit" data-part="config-unit">off</span></span>
 				{#if !locked && !adding}
-					<button class="cfg-button" type="button" aria-label={`Turn on ${name}`} onclick={turnOn}
+					<button class="cfg-button" data-part="config-button button" type="button" aria-label={`Turn on ${name}`} onclick={turnOn}
 						>Turn on</button
 					>
 				{/if}
 			</div>
-			<p class="cfg-hint">{node.description}</p>
+			<p class="cfg-hint" data-part="config-hint hint">{node.description}</p>
 			{#if managed}<ManagedNote text={configEditor.managedNote} />{/if}
 			{#if adding}
 				<ConfigAddForm {def} idPrefix={headId} label={`Turn on ${name}`} onsubmit={add} oncancel={() => (adding = false)} />
 			{/if}
-			{#if save?.state === 'error'}<p class="cfg-error" role="alert">{save.message}</p>{/if}
+			{#if save?.state === 'error'}<p class="cfg-error" data-part="config-error error" role="alert">{save.message}</p>{/if}
 		</div>
 	{:else}
-		<div class:cfg-group={!flat} role="group" aria-labelledby={flat ? undefined : headId}>
+		<div class:cfg-group={!flat} data-part="config-group" role="group" aria-labelledby={flat ? undefined : headId}>
 			{#if !flat}
-				<div class="cfg-field-head">
+				<div class="cfg-field-head" data-part="config-field-head">
 					<button
 						id={headId}
 						class="cfg-group-head"
+						data-part="config-group-head row-button"
 						type="button"
 						aria-expanded={open}
 						onclick={() => setOpen(path, !open)}
 					>
-						<span class="cfg-chevron" class:cfg-chevron--open={open}><Icon name="chevron-right" size={12} /></span>
-						<span class="cfg-label">{name}</span>
+						<span class="cfg-chevron" data-part="config-chevron" class:cfg-chevron--open={open} data-state={open ? 'open' : undefined}><Icon name="chevron-right" size={12} /></span>
+						<span class="cfg-label" data-part="config-label field-label">{name}</span>
 					</button>
 					{#if node.nullable && !locked}
 						<button
 							class="cfg-button cfg-button--quiet"
+							data-part="config-button button button-quiet"
 							type="button"
 							aria-label={`Turn off ${name}`}
 							onclick={() => resetConfigValue(path)}>Turn off</button
 						>
 					{/if}
 				</div>
-				{#if node.description}<p class="cfg-hint">{node.description}</p>{/if}
-				{#if save?.state === 'error'}<p class="cfg-error" role="alert">{save.message}</p>{/if}
+				{#if node.description}<p class="cfg-hint" data-part="config-hint hint">{node.description}</p>{/if}
+				{#if save?.state === 'error'}<p class="cfg-error" data-part="config-error error" role="alert">{save.message}</p>{/if}
 			{/if}
 			{#if configEditor.locked[pathKey(path)]}
-				<p class="cfg-note">{LOCKED_NOTE}</p>
+				<p class="cfg-note" data-part="config-note hint">{LOCKED_NOTE}</p>
 			{/if}
 			{#if configEditor.managed[pathKey(path)]}
 				<ManagedNote text={configEditor.managedNote} />

@@ -248,12 +248,13 @@
 	}
 </script>
 
-<div class="list-wrap">
+<div class="list-wrap" data-part="chat-list">
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions
 	     -- a scroll region is focusable, and scrolls on its keys, so the
 	     keyboard can read it (WCAG 2.1.1, TD-5410). -->
 	<div
 		class="scroll"
+		data-part="chat-scroll"
 		bind:this={scrollEl}
 		role="region"
 		aria-label="Conversation"
@@ -265,6 +266,7 @@
 		     DOM, so the count comes from here (TD-5411, A11Y-05). -->
 		<div
 			class="sizer"
+			data-part="chat-turns"
 			class:sizer--placing={!placed}
 			bind:this={sizerEl}
 			role="feed"
@@ -278,7 +280,9 @@
 			{#each $virtualizer.getVirtualItems().filter((row) => row.index < messages.length) as row (row.key)}
 				<div
 					class="row"
+					data-part="chat-row"
 					class:row--target={row.key === targetId}
+					data-state={row.key === targetId ? 'target' : undefined}
 					role="article"
 					aria-label={speaker(messages[row.index].role)}
 					aria-posinset={row.index + 1}
@@ -306,7 +310,7 @@
 		</div>
 	</div>
 	{#if auto !== null && !auto.pinned}
-		<button class="jump" type="button" onclick={() => auto?.jumpToLatest()}>
+		<button class="jump" data-part="chat-jump button button-primary" type="button" onclick={() => auto?.jumpToLatest()}>
 			<Icon name="chevron-down" size={14} /> Jump to latest
 		</button>
 	{/if}
@@ -355,7 +359,7 @@
 		content: "";
 		position: absolute;
 		inset: 0 0 var(--space-3) 0;
-		border: 2px solid var(--color-accent);
+		border: 2px solid var(--color-active-mark);
 		border-radius: var(--radius-lg);
 		pointer-events: none;
 		animation: settle var(--dur-enter) var(--ease-out);
@@ -383,17 +387,17 @@
 		padding: var(--space-2) var(--space-4);
 		font-size: var(--text-sm);
 		font-weight: var(--weight-medium);
-		color: var(--color-on-accent);
-		background: var(--color-accent);
+		color: var(--color-on-primary);
+		background: var(--color-primary);
 		border: none;
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		box-shadow: var(--shadow-md);
 		cursor: pointer;
 		transition: background var(--transition-fast);
 	}
 
 	.jump:hover {
-		background: var(--color-accent-hover);
+		background: var(--color-primary-hover);
 	}
 
 	/* A phone on its side: every line counts. */

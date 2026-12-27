@@ -7,7 +7,7 @@
 	let { held, children }: { held: boolean; children: Snippet } = $props();
 </script>
 
-<fieldset class="managed-scope" disabled={held}>{@render children()}</fieldset>
+<fieldset class="managed-scope" data-part="settings-managed-scope" disabled={held}>{@render children()}</fieldset>
 
 <style>
 	.managed-scope {

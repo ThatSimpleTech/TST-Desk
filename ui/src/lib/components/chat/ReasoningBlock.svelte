@@ -18,7 +18,7 @@
 	const label = $derived(thoughtLabel(message));
 </script>
 
-<Disclosure {expanded} {live} {label} ontoggle={() => toggle(message)}>
+<Disclosure part="chat-thinking" {expanded} {live} {label} ontoggle={() => toggle(message)}>
 	{message.reasoning}
 </Disclosure>
 

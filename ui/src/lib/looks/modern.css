@@ -1,0 +1,23 @@
+/* Modern (TD-5567): clean and quiet.
+ *
+ * Three blocks of token values, then the rules that values cannot express.
+ * A rule reaches a part through its `data-part` name (parts.ts says how the
+ * names are built), never through a component's class name, and always
+ * starts with :root[data-look="modern"], so nothing here can touch
+ * another look. tokens.test.ts holds this file to the same rules as
+ * tokens.css: known names, the two dark blocks in step, 4.5:1 for text.
+ */
+
+/* Light, and what both themes share. This block is stronger than Classic's
+   dark one: whatever it sets that differs in the dark is set again below. */
+:root[data-look="modern"] {
+}
+
+/* Dark: the system's choice, then the person's. Keep the two alike. */
+@media (prefers-color-scheme: dark) {
+	:root[data-look="modern"]:not([data-theme="light"]) {
+	}
+}
+
+:root[data-look="modern"][data-theme="dark"] {
+}

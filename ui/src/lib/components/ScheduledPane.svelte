@@ -58,6 +58,7 @@
 	import ScheduledThenField from './ScheduledThenField.svelte';
 	import ScheduledPinFields from './ScheduledPinFields.svelte';
 	import ScheduledTemplateFields from './ScheduledTemplateFields.svelte';
+	import { states } from '../looks/parts';
 
 	let empty = $derived(jobsEmptyCopy());
 	let editing = $derived(scheduled.editingId !== null);
@@ -147,17 +148,20 @@
 {#snippet card(row: JobEntry)}
 	<div
 		class="card"
+		data-part="scheduled-card card"
 		class:card-failed={jobFailed(row)}
 		class:card-missed={jobMissed(row)}
 		class:card-skipped={jobSkipped(row)}
 		class:card-waiting={jobWaiting(row)}
 		class:card-needs-you={jobNeedsYou(row)}
+		data-state={states({ failed: jobFailed(row), missed: jobMissed(row), skipped: jobSkipped(row), waiting: jobWaiting(row), 'needs-you': jobNeedsYou(row) })}
 	>
-		<span class="card-name">{row.instruction}</span>
+		<span class="card-name" data-part="scheduled-card-name">{row.instruction}</span>
 		{#if row.origin === 'agent'}
-			<span class="card-origin">Proposed by the agent</span>
-			<label class="card-tick">
+			<span class="card-origin" data-part="scheduled-card-origin">Proposed by the agent</span>
+			<label class="card-tick" data-part="scheduled-card-tick check-label">
 				<input
+					data-part="checkbox"
 					type="checkbox"
 					checked={row.allow_skip_all ?? false}
 					onchange={(e) => setAllowSkipAll(row.id, e.currentTarget.checked)}
@@ -165,26 +169,29 @@
 				Run without approval prompts
 			</label>
 		{/if}
-		<span class="card-meta">{jobMeta(row, undefined, scheduled.items)}</span>
-		<span class="card-path">{row.workspace}</span>
+		<span class="card-meta" data-part="scheduled-card-meta">{jobMeta(row, undefined, scheduled.items)}</span>
+		<span class="card-path" data-part="scheduled-card-path">{row.workspace}</span>
 		<span
 			class="card-run"
+			data-part="scheduled-card-run"
 			class:run-failed={jobFailed(row) && !row.running}
 			class:run-missed={jobMissed(row) && !row.running}
 			class:run-skipped={jobSkipped(row) && !row.running}
 			class:run-waiting={jobWaiting(row) && !row.running}
-			class:run-needs-you={jobNeedsYou(row) && !row.running}>{jobActivity(row)}</span
+			class:run-needs-you={jobNeedsYou(row) && !row.running}
+			data-state={states({ failed: jobFailed(row) && !row.running, missed: jobMissed(row) && !row.running, skipped: jobSkipped(row) && !row.running, waiting: jobWaiting(row) && !row.running, 'needs-you': jobNeedsYou(row) && !row.running })}>{jobActivity(row)}</span
 		>
 		{#if row.last_summary}
-			<p class="card-summary">{row.last_summary}</p>
+			<p class="card-summary" data-part="scheduled-card-summary">{row.last_summary}</p>
 		{/if}
 		<ScheduledHistory jobId={row.id} />
 		{#if (jobWaiting(row) || jobNeedsYou(row)) && row.last_session_id}
 			{#if missing[row.last_session_id]}
-				<p class="gone">{sessionMissingCopy()}</p>
+				<p class="gone" data-part="scheduled-gone">{sessionMissingCopy()}</p>
 			{:else}
 				<button
 					class="action"
+					data-part="scheduled-action button"
 					type="button"
 					onclick={() => openSession(row.last_session_id)}
 				>
@@ -192,10 +199,11 @@
 				</button>
 			{/if}
 		{/if}
-		<div class="actions">
-			<button class="action" type="button" onclick={() => editJob(row.id)}>Edit</button>
+		<div class="actions" data-part="scheduled-actions actions">
+			<button class="action" data-part="scheduled-action button" type="button" onclick={() => editJob(row.id)}>Edit</button>
 			<button
 				class="action"
+				data-part="scheduled-action button"
 				type="button"
 				disabled={row.running}
 				onclick={() => runJob(row.id)}
@@ -203,17 +211,18 @@
 				{jobSpent(row) ? 'Run again' : 'Run now'}
 			</button>
 			{#if !jobSpent(row)}
-				<button class="action" type="button" onclick={() => pauseJob(row.id)}>
+				<button class="action" data-part="scheduled-action button" type="button" onclick={() => pauseJob(row.id)}>
 					{row.paused ? 'Resume' : 'Pause'}
 				</button>
 			{/if}
-			<button class="action action-danger" type="button" onclick={() => deleteScheduledJob(row.id)}>
+			<button class="action action-danger" data-part="scheduled-action button button-danger" type="button" onclick={() => deleteScheduledJob(row.id)}>
 				Delete
 			</button>
 			{#if row.running}
 				<!-- Not in Run now's place: a double click there would start and stop. -->
 				<button
 					class="action"
+					data-part="scheduled-action button"
 					type="button"
 					disabled={row.stopping}
 					onclick={() => stopJob(row.id)}
@@ -228,24 +237,25 @@
 	</div>
 {/snippet}
 
-<div class="pane">
-	<section class="list-col" aria-label="Scheduled">
-		<h1 class="title">Scheduled</h1>
-		<p class="lede">Jobs run on a schedule.</p>
+<div class="pane" data-part="scheduled-pane">
+	<section class="list-col" data-part="scheduled-list-col" aria-label="Scheduled">
+		<h1 class="title" data-part="scheduled-title title">Scheduled</h1>
+		<p class="lede" data-part="scheduled-lede hint">Jobs run on a schedule.</p>
 		{#if scheduled.unreadable > 0}
-			<p class="unreadable" role="status">
+			<p class="unreadable" data-part="scheduled-unreadable notice" role="status">
 				{scheduled.unreadable === 1 ? '1 scheduled job' : `${scheduled.unreadable} scheduled jobs`}
 				in scheduler/jobs.json could not be read by this version and
 				{scheduled.unreadable === 1 ? 'was' : 'were'} skipped. Nothing was deleted.
 			</p>
 		{/if}
-		<div class="undo" role="status">
+		<div class="undo" data-part="scheduled-undo notice" role="status">
 			{#each undoable as row (row.id)}
-				<div class="undo-line">
-					<span class="undo-name">Deleted “{row.name}”</span>
-					<button class="action" type="button" onclick={() => restoreJob(row.id)}>Undo</button>
+				<div class="undo-line" data-part="scheduled-undo-line">
+					<span class="undo-name" data-part="scheduled-undo-name">Deleted “{row.name}”</span>
+					<button class="action" data-part="scheduled-action button" type="button" onclick={() => restoreJob(row.id)}>Undo</button>
 					<button
 						class="undo-close"
+						data-part="scheduled-undo-close icon-button"
 						type="button"
 						aria-label="Dismiss"
 						onclick={() => dismissDeleted(row.id)}
@@ -259,16 +269,16 @@
 			<EmptyState align="start" body={empty} />
 		{:else}
 			{#if current.length > 0}
-				<ul class="list">
+				<ul class="list" data-part="scheduled-list list">
 					{#each current as row (row.id)}
 						<li>{@render card(row)}</li>
 					{/each}
 				</ul>
 			{/if}
 			{#if finished.length > 0}
-				<details class="finished" bind:open={finishedOpen}>
-					<summary>Finished ({finished.length})</summary>
-					<ul class="list">
+				<details class="finished" data-part="scheduled-finished fold" bind:open={finishedOpen}>
+					<summary data-part="fold-summary">Finished ({finished.length})</summary>
+					<ul class="list" data-part="scheduled-list list">
 						{#each finished as row (row.id)}
 							<li>{@render card(row)}</li>
 						{/each}
@@ -277,23 +287,25 @@
 			{/if}
 		{/if}
 	</section>
-	<section class="form-col" bind:this={form} aria-label={editing ? 'Edit scheduled job' : 'New scheduled job'}>
-		<h2 class="form-title">{formCopy.title}</h2>
-		<p class="lede">{formCopy.lede}</p>
-		<label class="field">
-			<span>Describe the job</span>
+	<section class="form-col" data-part="scheduled-form-col" bind:this={form} aria-label={editing ? 'Edit scheduled job' : 'New scheduled job'}>
+		<h2 class="form-title" data-part="scheduled-form-title">{formCopy.title}</h2>
+		<p class="lede" data-part="scheduled-lede hint">{formCopy.lede}</p>
+		<label class="field" data-part="scheduled-field form-field">
+			<span data-part="field-label">Describe the job</span>
 			<textarea
+				data-part="field"
 				rows="2"
 				value={scheduled.parseText}
 				oninput={(e) => setParseText(e.currentTarget.value)}
 				placeholder="every 2 hours in /home/me/proj summarize the inbox deliver to slack"
 			></textarea>
 		</label>
-		<button class="action" type="button" onclick={() => parseJobRequest()}>Parse</button>
-		<label class="field">
-			<span>Workspace</span>
-			<span class="row">
+		<button class="action" data-part="scheduled-action button" type="button" onclick={() => parseJobRequest()}>Parse</button>
+		<label class="field" data-part="scheduled-field form-field">
+			<span data-part="field-label">Workspace</span>
+			<span class="row" data-part="scheduled-row">
 				<input
+					data-part="field"
 					{...refusedJobField('workspace')}
 					type="text"
 					list="scheduled-workspaces"
@@ -301,7 +313,7 @@
 					oninput={(e) => setDraftField('workspace', e.currentTarget.value)}
 					placeholder="~/Documents/project"
 				/>
-				<button class="action" type="button" onclick={browse}>Browse…</button>
+				<button class="action" data-part="scheduled-action button" type="button" onclick={browse}>Browse…</button>
 			</span>
 			<datalist id="scheduled-workspaces">
 				{#each known as path (path)}
@@ -310,9 +322,10 @@
 			</datalist>
 		</label>
 		<ScheduledFieldError name="workspace" />
-		<label class="field">
-			<span>Instruction</span>
+		<label class="field" data-part="scheduled-field form-field">
+			<span data-part="field-label">Instruction</span>
 			<textarea
+				data-part="field"
 				{...refusedJobField('instruction')}
 				rows="3"
 				value={scheduled.draft.instruction}
@@ -320,21 +333,23 @@
 			></textarea>
 		</label>
 		<ScheduledFieldError name="instruction" />
-		<label class="field">
-			<span>Cadence</span>
+		<label class="field" data-part="scheduled-field form-field">
+			<span data-part="field-label">Cadence</span>
 			<input
+				data-part="field"
 				{...refusedJobField('cadence')}
 				type="text"
 				value={scheduled.draft.cadence}
 				oninput={(e) => setDraftField('cadence', e.currentTarget.value)}
 				placeholder="weekdays at 7:45"
 			/>
-			<span class="hint">e.g. weekdays at 7:45 · every 2 hours · 45 7 * * 1-5</span>
+			<span class="hint" data-part="scheduled-hint hint">e.g. weekdays at 7:45 · every 2 hours · 45 7 * * 1-5</span>
 		</label>
 		<ScheduledFieldError name="cadence" />
-		<label class="field">
-			<span>Deliver to</span>
+		<label class="field" data-part="scheduled-field form-field">
+			<span data-part="field-label">Deliver to</span>
 			<select
+				data-part="field"
 				{...refusedJobField('deliver_to')}
 				value={scheduled.draft.deliver_to}
 				onchange={(e) =>
@@ -348,9 +363,10 @@
 		</label>
 		<ScheduledFieldError name="deliver_to" />
 		{#if scheduled.draft.deliver_to === 'email'}
-			<label class="field">
-				<span>Email address</span>
+			<label class="field" data-part="scheduled-field form-field">
+				<span data-part="field-label">Email address</span>
 				<input
+					data-part="field"
 					{...refusedJobField('email_to')}
 					type="email"
 					value={scheduled.draft.email_to}
@@ -360,13 +376,14 @@
 			</label>
 			<ScheduledFieldError name="email_to" />
 		{/if}
-		<details class="advanced-fold" bind:open={advancedOpen}>
-			<summary>Advanced options</summary>
-			<div class="advanced-body">
+		<details class="advanced-fold" data-part="scheduled-advanced-fold fold" bind:open={advancedOpen}>
+			<summary data-part="fold-summary">Advanced options</summary>
+			<div class="advanced-body" data-part="scheduled-advanced-body">
 				<ScheduledTemplateFields />
-				<label class="field">
-					<span>Next run</span>
+				<label class="field" data-part="scheduled-field form-field">
+					<span data-part="field-label">Next run</span>
 					<input
+						data-part="field"
 						{...refusedJobField('next_run')}
 						type="text"
 						value={scheduled.draft.next_run}
@@ -383,14 +400,14 @@
 			</div>
 		</details>
 		{#if scheduled.error !== null}
-			<p class="error" role="alert">{scheduled.error}</p>
+			<p class="error" data-part="scheduled-error error" role="alert">{scheduled.error}</p>
 		{/if}
-		<div class="row">
-			<button class="action create" type="button" onclick={submit}>
+		<div class="row" data-part="scheduled-row">
+			<button class="action create" data-part="scheduled-action button" type="button" onclick={submit}>
 				{formCopy.submit}
 			</button>
 			{#if editing}
-				<button class="action" type="button" onclick={() => cancelEdit()}>Cancel</button>
+				<button class="action" data-part="scheduled-action button" type="button" onclick={() => cancelEdit()}>Cancel</button>
 			{/if}
 		</div>
 		{#if !editing}
@@ -448,7 +465,7 @@
 	.form-title {
 		margin: 0;
 		font-family: var(--font-display);
-		font-weight: var(--weight-normal);
+		font-weight: var(--weight-title);
 		letter-spacing: var(--tracking-display);
 		line-height: var(--leading-tight);
 		color: var(--color-ink);
@@ -597,11 +614,11 @@
 
 	/* Waiting is an approval card, not a failed or skipped turn. */
 	.run-waiting {
-		color: var(--color-accent);
+		color: var(--color-live-ink);
 	}
 
 	.card-waiting {
-		border-color: var(--color-accent);
+		border-color: var(--color-ask);
 	}
 
 	/* A calendar block is expected. It is not a late slot and not a failure. */

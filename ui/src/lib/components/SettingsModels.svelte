@@ -154,15 +154,15 @@
 </script>
 
 {#if !settings.hasModel || !settings.activePreset}
-	<p class="hint">Add a model to start chatting.</p>
+	<p class="hint" data-part="settings-hint hint">Add a model to start chatting.</p>
 {:else}
-	<p class="hint">
+	<p class="hint" data-part="settings-hint hint">
 		Default: <strong>{modelLabel(settings.activePreset, settings.presetLabels)}</strong>
 	</p>
 {/if}
-<div class="actions">
-	<button class="btn" type="button" onclick={addModel} disabled={addManaged}>Add a model</button>
-	<button class="btn btn--ghost" type="button" onclick={() => openDoc(MODELS_DOC_URL)}>
+<div class="actions" data-part="settings-actions actions">
+	<button class="btn" data-part="settings-button button" type="button" onclick={addModel} disabled={addManaged}>Add a model</button>
+	<button class="btn btn--ghost" data-part="settings-button button button-quiet" type="button" onclick={() => openDoc(MODELS_DOC_URL)}>
 		How models work
 	</button>
 	{#if addManaged}<ManagedNote text={managedNote(settings.managed)} />{/if}
@@ -171,17 +171,18 @@
 <ModelCatalog />
 
 {#if noRoles}
-	<p class="hint">
+	<p class="hint" data-part="settings-hint hint">
 		{modelLabel(target ?? "", settings.presetLabels)} uses the Grok CLI's own model.
 	</p>
 {:else if settings.hasModel && target !== null}
-	<details class="roles-fold" open={hasDistinctRoles}>
-		<summary class="roles-summary">Team roles &amp; model details</summary>
+	<details class="roles-fold" data-part="settings-roles-fold fold" open={hasDistinctRoles}>
+		<summary class="roles-summary" data-part="settings-roles-summary fold-summary">Team roles &amp; model details</summary>
 		{#if settings.presets.length > 1}
-			<label class="field">
-				<span class="field-name">Editing</span>
+			<label class="field" data-part="settings-field form-field">
+				<span class="field-name" data-part="settings-field-name field-label">Editing</span>
 				<select
 					class="input"
+					data-part="settings-input field"
 					aria-label="Model to edit"
 					value={target}
 					onchange={(e) => pickEdit(e.currentTarget.value)}
@@ -196,10 +197,11 @@
 		{#each TIERS as tier (tier)}
 			{@const slugRefused = refusalOf(`model:${tier}:slug`)}
 			{@const windowRefused = refusalOf(`model:${tier}:window`)}
-			<label class="field">
-				<span class="field-name">{ROLE[tier].name}</span>
+			<label class="field" data-part="settings-field form-field">
+				<span class="field-name" data-part="settings-field-name field-label">{ROLE[tier].name}</span>
 				<input
 					class="input"
+					data-part="settings-input field"
 					type="text"
 					aria-label={`${ROLE[tier].name} model`}
 					{...refusedAttrs(`${uid}-${tier}-slug`, slugRefused.fields.slug)}
@@ -214,11 +216,12 @@
 				id="{uid}-{tier}-slug"
 				words={slugRefused.fields.slug ?? (slugRefused.message || undefined)}
 			/>
-			<p class="hint role">{ROLE[tier].job}</p>
+			<p class="hint role" data-part="settings-hint hint">{ROLE[tier].job}</p>
 			{#if tier === "brain"}
-				<label class="field">
-					<span class="field-name">Brain opens every message</span>
+				<label class="field" data-part="settings-field form-field">
+					<span class="field-name" data-part="settings-field-name field-label">Brain opens every message</span>
 					<input
+						data-part="checkbox"
 						type="checkbox"
 						role="switch"
 						aria-label="Brain opens every message"
@@ -234,10 +237,11 @@
 					/>
 				</label>
 			{/if}
-			<label class="field">
-				<span class="field-name">Key</span>
+			<label class="field" data-part="settings-field form-field">
+				<span class="field-name" data-part="settings-field-name field-label">Key</span>
 				<select
 					class="input"
+					data-part="settings-input field"
 					value={selectedCredential(tier)}
 					disabled={settings.savingCredentialTier === tier || managed(tier)}
 					onchange={(e) => saveTierCredential(tier, e.currentTarget.value)}
@@ -256,13 +260,14 @@
 				</select>
 			</label>
 			{#if credentialHost(selectedCredential(tier))}
-				<p class="hint host">{credentialHost(selectedCredential(tier))}</p>
+				<p class="hint host" data-part="settings-hint hint">{credentialHost(selectedCredential(tier))}</p>
 			{/if}
 			{#if roles.cards[tier]}
-				<label class="field">
-					<span class="field-name">Context</span>
+				<label class="field" data-part="settings-field form-field">
+					<span class="field-name" data-part="settings-field-name field-label">Context</span>
 					<input
 						class="input"
+						data-part="settings-input field"
 						type="text"
 						inputmode="numeric"
 						aria-label={`${ROLE[tier].name} context window`}
@@ -281,9 +286,10 @@
 					words={windowRefused.fields.context_window ?? (windowRefused.message || undefined)}
 				/>
 				{#if typeof roles.cards[tier].prompt_cache === "boolean"}
-					<label class="field">
-						<span class="field-name">Prompt caching</span>
+					<label class="field" data-part="settings-field form-field">
+						<span class="field-name" data-part="settings-field-name field-label">Prompt caching</span>
 						<input
+							data-part="checkbox"
 							type="checkbox"
 							role="switch"
 							aria-label={`${ROLE[tier].name} prompt caching`}
@@ -297,34 +303,36 @@
 							}}
 						/>
 					</label>
-					<p class="hint role" id={`${uid}-${tier}-cache`}>
+					<p class="hint role" data-part="settings-hint hint" id={`${uid}-${tier}-cache`}>
 						The provider keeps the chat so far and charges less to read it again. A change applies
 						to new chats.
 					</p>
 				{/if}
 				{#if (roles.cards[tier].shared_with ?? []).length > 0}
-					<p class="hint role shared">
+					<p class="hint role shared" data-part="settings-hint hint">
 						Shared with {(roles.cards[tier].shared_with ?? []).join(", ")}.
 						<button
 							class="btn btn--link"
+							data-part="settings-button link-button"
 							type="button"
 							disabled={managed(tier)}
 							onclick={() => splitSharedRole(tier)}>Split entry</button
 						>
 					</p>
 				{/if}
-				<p class="hint role card">{cardLine(roles.cards[tier])}</p>
+				<p class="hint role card" data-part="settings-hint hint">{cardLine(roles.cards[tier])}</p>
 				{#if cardNote(roles.cards[tier])}
-					<p class="hint role">{cardNote(roles.cards[tier])}</p>
+					<p class="hint role" data-part="settings-hint hint">{cardNote(roles.cards[tier])}</p>
 				{/if}
 				{#if imagesLine(roles.cards[tier])}
-					<p class="hint role">{imagesLine(roles.cards[tier])}</p>
+					<p class="hint role" data-part="settings-hint hint">{imagesLine(roles.cards[tier])}</p>
 				{/if}
 			{/if}
 		{/each}
-		<div class="actions">
+		<div class="actions" data-part="settings-actions actions">
 			<button
 				class="btn"
+				data-part="settings-button button"
 				type="button"
 				disabled={settings.refreshingCards || presetManaged}
 				onclick={refreshModelCards}

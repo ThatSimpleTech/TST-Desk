@@ -35,15 +35,16 @@
 	}
 </script>
 
-<h2 class="sub">Grok in model picker</h2>
+<h2 class="sub" data-part="settings-sub title">Grok in model picker</h2>
 {#if onList !== null}
-	<p class="hint">
+	<p class="hint" data-part="settings-hint hint">
 		{modelLabel(onList, settings.presetLabels)} is listed in the model picker.
 	</p>
 {:else}
-	<p class="hint">Show Grok alongside your other models in the picker.</p>
+	<p class="hint" data-part="settings-hint hint">Show Grok alongside your other models in the picker.</p>
 	<button
 		class="btn"
+		data-part="settings-button button"
 		type="button"
 		disabled={busy || !settings.grokAvailable}
 		title={settings.grokAvailable ? "" : "Grok CLI not found"}
@@ -51,10 +52,10 @@
 	>
 	{#if !settings.grokAvailable}
 		<!-- How to is above, beside the engine's choice (TD-5536). -->
-		<p class="hint">Install Grok Build to add it.</p>
+		<p class="hint" data-part="settings-hint hint">Install Grok Build to add it.</p>
 	{/if}
 	{#if problem}
-		<p class="hint warn" role="alert">{problem}</p>
+		<p class="hint warn" data-part="settings-hint hint" role="alert">{problem}</p>
 	{/if}
 {/if}
 
@@ -88,7 +89,7 @@
 	}
 
 	.btn:hover:not(:disabled) {
-		border-color: var(--color-accent);
+		border-color: var(--color-control-hover);
 	}
 
 	.btn:disabled {

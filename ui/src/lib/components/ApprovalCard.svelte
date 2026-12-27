@@ -147,58 +147,62 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <article
 	class="card"
+	data-part="approval-card card"
 	class:card--danger={dangerous}
+	data-state={dangerous ? 'danger' : undefined}
 	tabindex="-1"
 	bind:this={cardEl}
 	data-approval-card={approval.toolCallId}
 	aria-label={`Approval required${chat ? ` in ${chat}` : ''}: ${summary}`}
 	onkeydowncapture={onKeydown}
 >
-	<p class="announce" role="status">{#if announced}Approval needed{chat ? ` in ${chat}` : ''}: {summary}{/if}</p>
-	<header class="head">
-		<span class="head-icon" aria-hidden="true"><Icon name="alert" size={16} /></span>
-		<div class="head-text">
-			{#if chat}<span class="chat">{chat}</span>{/if}
-			<span class="title">{summary}</span>
+	<p class="announce" data-part="approval-announce" role="status">{#if announced}Approval needed{chat ? ` in ${chat}` : ''}: {summary}{/if}</p>
+	<header class="head" data-part="approval-head card-head">
+		<span class="head-icon" data-part="approval-head-icon" aria-hidden="true"><Icon name="alert" size={16} /></span>
+		<div class="head-text" data-part="approval-head-text">
+			{#if chat}<span class="chat" data-part="approval-chat">{chat}</span>{/if}
+			<span class="title" data-part="approval-title card-title title">{summary}</span>
 			{#if workerLine(approval)}
-				<span class="who" title={approval.worker?.task ?? ''}>{workerLine(approval)}</span>
+				<span class="who" data-part="approval-who" title={approval.worker?.task ?? ''}>{workerLine(approval)}</span>
 			{/if}
-			<span class="meta">
-				<code class="tool">{approval.toolName}</code>
-				<span class="badge badge--{approval.decisionClass}">
+			<span class="meta" data-part="approval-meta">
+				<code class="tool" data-part="approval-tool code">{approval.toolName}</code>
+				<span class="badge badge--{approval.decisionClass}" data-part="approval-badge badge" data-state={approval.decisionClass}>
 					Class {approval.decisionClass}{dangerous ? ' · dangerous' : ''}
 				</span>
 			</span>
 		</div>
 	</header>
 
-	<div class="body">
+	<div class="body" data-part="approval-body">
 		{#if diff !== null}
-			<p class="diff-head">{diffHeadline(diff)}</p>
-			<pre class="code diff" aria-label="Proposed change">{#each diffLines(diff) as line}<span class="diff-line diff-line--{classifyDiffLine(line)}">{reveal(line)}</span>{'\n'}{/each}</pre>
+			<p class="diff-head" data-part="approval-diff-head">{diffHeadline(diff)}</p>
+			<pre class="code diff" data-part="approval-code code" aria-label="Proposed change">{#each diffLines(diff) as line}<span class="diff-line diff-line--{classifyDiffLine(line)}" data-part="approval-diff-line" data-state={classifyDiffLine(line)}>{reveal(line)}</span>{'\n'}{/each}</pre>
 		{/if}
 		{#if lead !== null}
-			<div class="lead">
-				<span class="key">{lead.key}</span>
-				<pre class="code">{reveal(lead.value)}</pre>
+			<div class="lead" data-part="approval-lead">
+				<span class="key" data-part="approval-key">{lead.key}</span>
+				<pre class="code" data-part="approval-code code">{reveal(lead.value)}</pre>
 			</div>
 		{/if}
 		{#if rest !== null}
-			<details class="rest">
-				<summary>{lead === null && diff === null ? 'Arguments' : 'All arguments'}</summary>
-				<pre class="code">{reveal(rest)}</pre>
+			<details class="rest" data-part="approval-rest fold">
+				<summary data-part="fold-summary">{lead === null && diff === null ? 'Arguments' : 'All arguments'}</summary>
+				<pre class="code" data-part="approval-code code">{reveal(rest)}</pre>
 			</details>
 		{/if}
 		{#if hidden}
-			<p class="hidden-warn">
+			<p class="hidden-warn" data-part="approval-hidden-warn">
 				This call contains hidden or reordering characters. They are shown as ⟨…⟩ markers.
 			</p>
 		{/if}
-		<p class="reason">{approval.reason}</p>
+		<p class="reason" data-part="approval-reason">{approval.reason}</p>
 		{#if approval.sandbox}
 			<p
 				class="sandbox"
+				data-part="approval-sandbox"
 				class:sandbox--weak={approval.sandbox.level !== 'full'}
+				data-state={approval.sandbox.level !== 'full' ? 'weak' : undefined}
 				title={(approval.sandbox.gaps ?? []).join('\n')}
 			>
 				{approval.sandbox.line}
@@ -206,10 +210,11 @@
 		{/if}
 	</div>
 
-	<footer class="actions">
+	<footer class="actions" data-part="approval-actions card-actions actions">
 		{#if alwaysAllowable}
-			<label class="remember" title={ruleLabel}>
+			<label class="remember" data-part="approval-remember check-label" title={ruleLabel}>
 				<input
+					data-part="checkbox"
 					type="checkbox"
 					bind:checked={remember}
 					aria-label={approval.alwaysAllowText ?? `Always allow in this workspace: ${ruleLabel}`}
@@ -219,37 +224,42 @@
 				<span>{offer}</span>
 			</label>
 		{/if}
-		<div class="decide">
+		<div class="decide" data-part="approval-decide">
 			<input
 				class="note"
+				data-part="approval-note field"
 				type="text"
 				placeholder="Note for the model (optional)"
 				bind:value={note}
 				aria-label="Optional denial note"
 			/>
-			{#if waiting !== null}<p class="waiting" role="status">{waiting}</p>{/if}
-			<div class="buttons">
+			{#if waiting !== null}<p class="waiting" data-part="approval-waiting" role="status">{waiting}</p>{/if}
+			<div class="buttons" data-part="approval-buttons actions">
 				<button
 					class="btn btn--deny"
+					data-part="approval-deny button button-danger"
 					class:btn--arming={!arming.armed}
+					data-state={!arming.armed ? 'arming' : undefined}
 					type="button"
 					disabled={waiting !== null}
 					aria-disabled={!arming.armed}
 					onpointerdown={press}
 					onclick={(e) => clicked(e, () => deny(approval, note))}
 				>
-					Deny <kbd aria-hidden="true">Esc</kbd>
+					Deny <kbd data-part="kbd" aria-hidden="true">Esc</kbd>
 				</button>
 				<button
 					class="btn btn--approve"
+					data-part="approval-approve button button-primary"
 					class:btn--arming={!arming.armed}
+					data-state={!arming.armed ? 'arming' : undefined}
 					type="button"
 					disabled={waiting !== null}
 					aria-disabled={!arming.armed}
 					onpointerdown={press}
 					onclick={(e) => clicked(e, decide)}
 				>
-					{remember && alwaysAllowable ? 'Always allow' : 'Approve'} <kbd aria-hidden="true">{chord}</kbd>
+					{remember && alwaysAllowable ? 'Always allow' : 'Approve'} <kbd data-part="kbd" aria-hidden="true">{chord}</kbd>
 				</button>
 			</div>
 		</div>
@@ -296,7 +306,7 @@
 	/* Drawn for plain :focus too: the reveal from the tray still moves
 	   focus here, and a keyboard user must see where it landed. */
 	.card:focus {
-		outline: 2px solid var(--color-accent);
+		outline: var(--focus-ring);
 		outline-offset: 2px;
 	}
 
@@ -371,7 +381,7 @@
 		font-weight: var(--weight-medium);
 		padding: 0 var(--space-2);
 		border: var(--border-width) solid transparent;
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		line-height: var(--leading-relaxed);
 		flex-shrink: 0;
 	}
@@ -554,12 +564,12 @@
 	/* Approve is the one filled control on the card: the action you take
 	   nine times in ten should be the one that looks like a button. */
 	.btn--approve {
-		background: var(--color-accent);
-		color: var(--color-on-accent);
+		background: var(--color-primary);
+		color: var(--color-on-primary);
 	}
 
 	.btn--approve:hover {
-		background: var(--color-accent-hover);
+		background: var(--color-primary-hover);
 	}
 
 	/* Deny stays quiet until pointed at; a red outline next to every

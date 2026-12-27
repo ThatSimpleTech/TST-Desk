@@ -86,42 +86,47 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <article
 	class="card"
+	data-part="question-card card"
 	tabindex="-1"
 	data-question-card={card.toolCallId}
 	aria-label={title}
 	onkeydown={onKeydown}
 >
-	<p class="announce" role="status">{#if announced}{title}{/if}</p>
-	<header class="head">
-		<span class="head-icon" aria-hidden="true"><Icon name="message-square" size={16} /></span>
-		<span class="title">{title}</span>
+	<p class="announce" data-part="question-announce" role="status">{#if announced}{title}{/if}</p>
+	<header class="head" data-part="question-head card-head">
+		<span class="head-icon" data-part="question-head-icon" aria-hidden="true"><Icon name="message-square" size={16} /></span>
+		<span class="title" data-part="question-title card-title title">{title}</span>
 	</header>
 
 	{#each card.questions as question, index (index)}
-		<fieldset class="question" disabled={locked}>
-			<legend class="ask">
-				{#if question.header}<span class="chip">{question.header}</span>{/if}
-				<span class="text">{question.question}</span>
-				{#if question.multi_select}<span class="hint">Pick any that apply</span>{/if}
+		<fieldset class="question" data-part="question" disabled={locked}>
+			<legend class="ask" data-part="question-ask">
+				{#if question.header}<span class="chip" data-part="question-chip chip">{question.header}</span>{/if}
+				<span class="text" data-part="question-text">{question.question}</span>
+				{#if question.multi_select}<span class="hint" data-part="question-hint hint">Pick any that apply</span>{/if}
 			</legend>
-			<div class="options">
+			<div class="options" data-part="question-options">
 				{#each question.options as option (option.label)}
 					{@const chosen = drafts[index]?.selected.includes(option.label) ?? false}
 					<button
 						type="button"
 						class="option"
+						data-part="question-option option"
 						class:option--chosen={chosen}
+						data-state={chosen ? 'active' : undefined}
 						aria-pressed={chosen}
 						onclick={() => pick(index, option.label)}
 					>
-						<span class="label">{option.label}</span>
-						{#if option.description}<span class="detail">{option.description}</span>{/if}
+						<span class="label" data-part="question-label">{option.label}</span>
+						{#if option.description}<span class="detail" data-part="question-detail">{option.description}</span>{/if}
 					</button>
 				{/each}
 			</div>
 			<input
 				class="own"
+				data-part="question-own field"
 				class:own--used={ownWords(index).trim() !== ''}
+				data-state={ownWords(index).trim() !== '' ? 'active' : undefined}
 				type="text"
 				placeholder="Or type your own answer"
 				maxlength={ANSWER_TEXT_MAX}
@@ -133,15 +138,15 @@
 		</fieldset>
 	{/each}
 
-	<footer class="actions">
-		{#if card.notice !== null}<p class="notice" role="alert">{card.notice}</p>{/if}
-		{#if waiting !== null}<p class="waiting" role="status">{waiting}</p>{/if}
-		{#if card.sent}<p class="waiting" role="status">Sending your answer…</p>{/if}
-		<div class="buttons">
-			<button class="btn btn--skip" type="button" disabled={locked} onclick={() => decline(card)}>
-				Skip <kbd aria-hidden="true">Esc</kbd>
+	<footer class="actions" data-part="question-actions card-actions actions">
+		{#if card.notice !== null}<p class="notice" data-part="question-notice notice" role="alert">{card.notice}</p>{/if}
+		{#if waiting !== null}<p class="waiting" data-part="question-waiting" role="status">{waiting}</p>{/if}
+		{#if card.sent}<p class="waiting" data-part="question-waiting" role="status">Sending your answer…</p>{/if}
+		<div class="buttons" data-part="question-buttons actions">
+			<button class="btn btn--skip" data-part="question-skip button button-quiet" type="button" disabled={locked} onclick={() => decline(card)}>
+				Skip <kbd data-part="kbd" aria-hidden="true">Esc</kbd>
 			</button>
-			<button class="btn btn--send" type="button" disabled={locked || !ready} onclick={submit}>
+			<button class="btn btn--send" data-part="question-send button button-primary" type="button" disabled={locked || !ready} onclick={submit}>
 				Send answer
 			</button>
 		</div>
@@ -156,14 +161,14 @@
 		padding: var(--space-4);
 		background: var(--color-lifted);
 		border: var(--border-width) solid var(--color-hairline);
-		border-left: var(--space-1) solid var(--color-accent);
+		border-left: var(--space-1) solid var(--color-ask);
 		border-radius: var(--radius-lg);
 		box-shadow: var(--shadow-md);
 		animation: rise var(--dur-enter) var(--ease-out);
 	}
 
 	.card:focus {
-		outline: 2px solid var(--color-accent);
+		outline: var(--focus-ring);
 		outline-offset: 2px;
 	}
 
@@ -175,7 +180,7 @@
 
 	.head-icon {
 		display: inline-flex;
-		color: var(--color-accent);
+		color: var(--color-ask-ink);
 		flex-shrink: 0;
 	}
 
@@ -207,9 +212,9 @@
 	.chip {
 		font-size: var(--text-xs);
 		font-weight: var(--weight-medium);
-		color: var(--color-accent);
-		border: var(--border-width) solid var(--color-accent);
-		border-radius: var(--radius-full);
+		color: var(--color-ask-ink);
+		border: var(--border-width) solid var(--color-ask-ink);
+		border-radius: var(--radius-pill);
 		padding: 0 var(--space-2);
 		line-height: var(--leading-relaxed);
 	}
@@ -251,13 +256,13 @@
 	}
 
 	.option:hover:not(:disabled) {
-		border-color: var(--color-accent);
+		border-color: var(--color-control-hover);
 	}
 
 	.option--chosen {
-		border-color: var(--color-accent);
-		background: var(--color-accent);
-		color: var(--color-on-accent);
+		border-color: var(--color-selected);
+		background: var(--color-selected);
+		color: var(--color-on-selected);
 	}
 
 	.option:disabled {
@@ -285,7 +290,7 @@
 	}
 
 	.own--used {
-		border-color: var(--color-accent);
+		border-color: var(--color-selected);
 	}
 
 	.own::placeholder {
@@ -344,12 +349,12 @@
 	}
 
 	.btn--send {
-		background: var(--color-accent);
-		color: var(--color-on-accent);
+		background: var(--color-primary);
+		color: var(--color-on-primary);
 	}
 
 	.btn--send:hover:not(:disabled) {
-		background: var(--color-accent-hover);
+		background: var(--color-primary-hover);
 	}
 
 	.btn--skip {

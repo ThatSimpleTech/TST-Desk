@@ -14,6 +14,7 @@
 	} from '../cu-permissions.svelte.js';
 	import CuPermissionsMacos from './CuPermissionsMacos.svelte';
 	import Icon from './Icon.svelte';
+	import { states } from '../looks/parts';
 
 	interface Props {
 		variant?: 'dialog' | 'settings';
@@ -36,17 +37,18 @@
 </script>
 
 {#if variant === 'settings'}
-	<div class="keep-running">
-		<p class="keep-title">Computer use permissions</p>
-		<button class="btn" type="button" onclick={() => openCuPermissions()}
+	<div class="keep-running" data-part="settings-block">
+		<p class="keep-title" data-part="settings-title title">Computer use permissions</p>
+		<button class="btn" data-part="settings-button button" type="button" onclick={() => openCuPermissions()}
 			>Show explanation</button
 		>
 	</div>
-	<p class="hint">{settingsHint}</p>
+	<p class="hint" data-part="settings-hint hint">{settingsHint}</p>
 {:else if cuPermissions.open}
 	<!-- svelte-ignore a11y_click_events_have_key_events -->
 	<div
 		class="overlay"
+		data-part="screen-permissions-overlay overlay"
 		role="dialog"
 		tabindex="-1"
 		aria-modal="true"
@@ -56,19 +58,19 @@
 			if (e.target === e.currentTarget) closeCuPermissions();
 		}}
 	>
-		<div class="pane">
-			<div class="head">
-				<h1 class="title">Computer use permissions</h1>
-				<button class="close" type="button" aria-label="Close" onclick={closeCuPermissions}>
+		<div class="pane" data-part="screen-permissions dialog">
+			<div class="head" data-part="screen-permissions-head dialog-head">
+				<h1 class="title" data-part="screen-permissions-title dialog-title title">Computer use permissions</h1>
+				<button class="close" data-part="screen-permissions-close icon-button" type="button" aria-label="Close" onclick={closeCuPermissions}>
 					<Icon name="x" size={14} />
 				</button>
 			</div>
 			{#if isLinux}
-				<p class="body">
+				<p class="body" data-part="settings-body">
 					Linux will not prompt for a computer-use permission — there is nothing to click and
 					nothing to grant. Native X11 can capture and inject input. A Wayland session cannot.
 				</p>
-				<ul class="perms">
+				<ul class="perms" data-part="settings-perms list">
 					<li>
 						<strong>No grant dialog</strong>
 						— {cuPermissions.noGate ||
@@ -79,8 +81,10 @@
 						— {cuPermissions.sessionType || 'unknown'}
 						<span
 							class="status"
+							data-part="settings-status"
 							class:status--ok={cuPermissions.sessionType === 'x11' && cuPermissions.granted}
 							class:status--bad={cuPermissions.sessionType !== 'x11' || !cuPermissions.granted}
+							data-state={states({ ok: cuPermissions.sessionType === 'x11' && cuPermissions.granted, bad: cuPermissions.sessionType !== 'x11' || !cuPermissions.granted })}
 						>
 							{cuPermissions.granted ? 'usable' : 'not usable'}
 						</span>
@@ -90,7 +94,7 @@
 							<strong>Wayland</strong>
 							— {cuPermissions.wayland ||
 								'This session cannot be captured or driven. Use X11.'}
-							<span class="status status--bad">unsupported</span>
+							<span class="status status--bad" data-part="settings-status" data-state="bad">unsupported</span>
 						</li>
 					{/if}
 					{#if cuPermissions.xtestApplies || cuPermissions.xtest}
@@ -98,7 +102,7 @@
 							<strong>XTEST</strong>
 							— {cuPermissions.xtest ||
 								'The XTEST extension is missing; mouse and keyboard synthesis will not work.'}
-							<span class="status status--bad">missing</span>
+							<span class="status status--bad" data-part="settings-status" data-state="bad">missing</span>
 						</li>
 					{/if}
 					{#if cuPermissions.noDisplayApplies || cuPermissions.noDisplay}
@@ -106,36 +110,37 @@
 							<strong>Display</strong>
 							— {cuPermissions.noDisplay ||
 								'No X11 display is open. Capture and input are unavailable.'}
-							<span class="status status--bad">unavailable</span>
+							<span class="status status--bad" data-part="settings-status" data-state="bad">unavailable</span>
 						</li>
 					{/if}
 				</ul>
-				<div class="actions">
+				<div class="actions" data-part="settings-actions actions dialog-actions">
 					<button
 						class="btn btn--primary"
+						data-part="settings-button button button-primary"
 						type="button"
 						disabled={cuPermissions.probing}
 						onclick={() => retryCuPermissions()}>Retry</button
 					>
 				</div>
 				{#if cuPermissions.probing}
-					<p class="hint" aria-live="polite">Checking session…</p>
+					<p class="hint" data-part="settings-hint hint" aria-live="polite">Checking session…</p>
 				{:else if cuPermissions.granted}
-					<p class="hint" aria-live="polite">
+					<p class="hint" data-part="settings-hint hint" aria-live="polite">
 						There is no permission to grant. This X11 session can capture and inject input.
 					</p>
 				{:else}
-					<p class="hint" aria-live="polite">
+					<p class="hint" data-part="settings-hint hint" aria-live="polite">
 						Switch to a native X11 session. An XWayland DISPLAY on Wayland is not enough.
 					</p>
 				{/if}
 			{:else if isWindows}
-				<p class="body">
+				<p class="body" data-part="settings-body">
 					Windows will not prompt for a computer-use permission — there is nothing to click and
 					nothing to grant. Capture and input are allowed. Two conditions still fail silently if
 					you refuse the boundary they enforce.
 				</p>
-				<ul class="perms">
+				<ul class="perms" data-part="settings-perms list">
 					<li>
 						<strong>No grant dialog</strong>
 						— {cuPermissions.noGate ||
@@ -147,8 +152,10 @@
 							'Clicks and keys aimed at a Run as administrator window are discarded.'}
 						<span
 							class="status"
+							data-part="settings-status"
 							class:status--ok={!cuPermissions.uipiApplies}
 							class:status--bad={cuPermissions.uipiApplies}
+							data-state={states({ ok: !cuPermissions.uipiApplies, bad: cuPermissions.uipiApplies })}
 						>
 							{cuPermissions.uipiApplies ? 'live for this process' : 'not live (elevated)'}
 						</span>
@@ -157,21 +164,22 @@
 						<strong>Secure desktop</strong>
 						— {cuPermissions.secureDesktop ||
 							'UAC, the lock screen, and Ctrl+Alt+Del cannot be captured or driven. No workaround.'}
-						<span class="status status--bad">always a boundary</span>
+						<span class="status status--bad" data-part="settings-status" data-state="bad">always a boundary</span>
 					</li>
 				</ul>
-				<div class="actions">
+				<div class="actions" data-part="settings-actions actions dialog-actions">
 					<button
 						class="btn btn--primary"
+						data-part="settings-button button button-primary"
 						type="button"
 						disabled={cuPermissions.probing}
 						onclick={() => retryCuPermissions()}>Retry</button
 					>
 				</div>
 				{#if cuPermissions.probing}
-					<p class="hint" aria-live="polite">Checking integrity…</p>
+					<p class="hint" data-part="settings-hint hint" aria-live="polite">Checking integrity…</p>
 				{:else}
-					<p class="hint" aria-live="polite">
+					<p class="hint" data-part="settings-hint hint" aria-live="polite">
 						There is no permission to grant. Drive unelevated windows, and never the UAC prompt.
 					</p>
 				{/if}
@@ -189,7 +197,7 @@
 		z-index: var(--z-modal);
 		display: grid;
 		place-items: center;
-		background: rgb(0 0 0 / 0.28);
+		background: var(--color-scrim);
 	}
 
 	.pane {
@@ -281,7 +289,7 @@
 	}
 
 	.btn:hover:not(:disabled) {
-		border-color: var(--color-accent);
+		border-color: var(--color-control-hover);
 	}
 
 	.btn:disabled {
@@ -290,9 +298,9 @@
 	}
 
 	.btn--primary {
-		color: var(--color-on-accent);
-		background: var(--color-accent);
-		border-color: var(--color-accent);
+		color: var(--color-on-primary);
+		background: var(--color-primary);
+		border-color: var(--color-primary);
 	}
 
 	.hint {

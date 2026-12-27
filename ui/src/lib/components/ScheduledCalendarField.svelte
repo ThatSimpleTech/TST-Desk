@@ -20,31 +20,33 @@
 	}
 </script>
 
-<div class="calendar">
-	<label class="field">
-		<span>Skip days in calendar</span>
-		<span class="row">
+<div class="calendar" data-part="scheduled-calendar">
+	<label class="field" data-part="scheduled-field form-field">
+		<span data-part="field-label">Skip days in calendar</span>
+		<span class="row" data-part="scheduled-row">
 			<input
+				data-part="field"
 				{...refusedJobField('skip_calendar')}
 				type="text"
 				value={scheduled.draft.skip_calendar}
 				oninput={(e) => setDraftField('skip_calendar', e.currentTarget.value)}
 				placeholder="/Users/me/holidays.ics"
 			/>
-			<button class="action" type="button" onclick={browse}>Browse…</button>
+			<button class="action" data-part="scheduled-action button" type="button" onclick={browse}>Browse…</button>
 		</span>
 	</label>
 	<ScheduledFieldError name="skip_calendar" />
-	<label class="field">
-		<span>Only events matching</span>
+	<label class="field" data-part="scheduled-field form-field">
+		<span data-part="field-label">Only events matching</span>
 		<input
+			data-part="field"
 			{...refusedJobField('skip_match')}
 			type="text"
 			value={scheduled.draft.skip_match}
 			oninput={(e) => setDraftField('skip_match', e.currentTarget.value)}
 			placeholder="holiday|PTO|OOO"
 		/>
-		<span class="hint">Blank skips any event.</span>
+		<span class="hint" data-part="scheduled-hint hint">Blank skips any event.</span>
 	</label>
 	<ScheduledFieldError name="skip_match" />
 </div>

@@ -23,6 +23,10 @@
  *              --color-on-accent     text on the accent
  *   Status     --color-ok / --color-warn / --color-err
  *              earthy, legible on both grounds
+ *   Roles      what the accent does where (TD-5567): the main button, the
+ *              chosen pill, the mark on an active row, links, what is alive.
+ *              Here they are all the accent; a look may tell them apart.
+ *   Shapes     sizes, lines and corners a look may change (TD-5567)
  *
  * These are the only colour names in the tree. The TD-1001–TD-1404 alias
  * names were retired in the September 2026 design rounds, and the
@@ -46,6 +50,33 @@
 	--color-ok:             #3c774c;
 	--color-warn:           #8f6319;
 	--color-err:            #a0432e;
+
+	/* ---- Roles of the accent (TD-5567) ----
+	   In Classic every one of these is the accent, so the dark theme needs no
+	   second list: a role follows whatever the accent is. Another look sets
+	   the ones it wants different. */
+	--color-focus:           var(--color-accent);        /* the keyboard focus ring */
+	--color-field-focus:     var(--color-accent);        /* the edge of a field being typed in */
+	--color-control-hover:   var(--color-accent);        /* the edge of a plain button under the pointer */
+	--color-primary:         var(--color-accent);        /* the main button: fill */
+	--color-primary-hover:   var(--color-accent-hover);
+	--color-on-primary:      var(--color-on-accent);     /* the main button: words */
+	--color-selected:        var(--color-accent);        /* a chosen pill, a switch that is on: fill */
+	--color-selected-hover:  var(--color-accent-hover);
+	--color-on-selected:     var(--color-on-accent);     /* a chosen pill: words */
+	--color-active-mark:     var(--color-accent);        /* the edge of the active row, the line under a tab */
+	--color-active-ink:      var(--color-accent);        /* a tool button that is pressed: words and icon */
+	--color-link:            var(--color-accent);        /* links and buttons that look like links */
+	--color-link-hover:      var(--color-accent-hover);
+	--color-live:            var(--color-accent);        /* working or running: dots and marks */
+	--color-live-ink:        var(--color-accent);        /* working or running: words and icons */
+	--color-ask:             var(--color-accent);        /* the edge of a card that waits for an answer */
+	--color-ask-ink:         var(--color-accent);        /* its icon and label */
+	--color-meter:           var(--color-accent);        /* the fill of a bar: context, cost, download */
+	--color-avatar:          var(--color-accent);        /* the account circle: fill */
+	--color-on-avatar:       var(--color-on-accent);     /* the account circle: icon */
+	--color-scrim:           rgb(0 0 0 / 0.28);          /* behind Settings, the palette and dialogs */
+	--color-scrim-soft:      color-mix(in srgb, var(--color-ground) 78%, transparent); /* behind setup, doctor, decisions, connect */
 
 	/* ---- Ambient background — "Orbit Halo" (light) ----
 	   The orbit field layers over --color-ground; the base is not painted
@@ -116,6 +147,35 @@
 	--bg-firefly-dusk:          rgb(220 155 44 / 0.06);
 	--bg-firefly-opacity:       0.6;
 
+	/* ---- The looks' pictures (TD-5567) ----
+	   Settings → Appearance draws the window once in each look. A picture
+	   keeps its own look's colours whatever the window wears, so they are
+	   named here and not taken from the look. */
+	--pic-modern-ground:       #ffffff;
+	--pic-modern-panel:        #f4f4f5;
+	--pic-modern-card:         #ffffff;
+	--pic-modern-soft:         #e6e6e8;
+	--pic-modern-edge:         #d4d4d8;
+	--pic-modern-text:         #a1a1aa;
+	--pic-modern-strong:       #18181b;
+	--pic-modern-mark:         #ffe501;
+	--pic-classic-ground:      #f8f6f1;
+	--pic-classic-panel:       #f1eee6;
+	--pic-classic-card:        #ffffff;
+	--pic-classic-soft:        #e9e3d6;
+	--pic-classic-edge:        #e4e0d8;
+	--pic-classic-text:        #b8b1a2;
+	--pic-classic-strong:      #191817;
+	--pic-classic-mark:        #b4532a;
+	--pic-retro-ground:        #cfcbc2;
+	--pic-retro-field:         #ffffff;
+	--pic-retro-text:          #77736a;
+	--pic-retro-strong:        #1c1b19;
+	--pic-retro-title:         #1f3f6e;
+	--pic-retro-title-text:    #ffffff;
+	--pic-retro-light:         #f7f5f0;
+	--pic-retro-shade:         #827d73;
+
 	/* ---- Syntax highlighting (TD-1609) ----
 	   Warm code palette consumed by hljs-theme.css; dark lifts each hue. */
 	--syn-comment:          #706b5b;
@@ -178,12 +238,65 @@
 	--weight-semibold: 600;
 	--weight-bold: 700;
 
+	/* Headings and small capitals (TD-5567). */
+	--weight-display: var(--weight-medium);   /* the app's name, dialog titles, headings in a message */
+	--weight-title:   var(--weight-normal);   /* the greeting and page titles */
+	--label-case:     uppercase;              /* small section labels: HISTORY, INSTRUCTIONS */
+	--label-tracking: 0.05em;
+
 	/* ---- Radii: scale with element size ---- */
 	--radius-sm: 8px;     /* small controls, chips, inline code */
 	--radius-md: 12px;    /* inputs, buttons, small cards */
 	--radius-lg: 16px;    /* cards, bubbles */
 	--radius-xl: 24px;    /* composer card, modal panes */
 	--radius-full: 9999px;
+
+	/* What is fully round today, by what it is, so a look can square the
+	   pills and leave the dots alone (TD-5567). */
+	--radius-pill:  var(--radius-full);   /* chips, badges, pill buttons, On/Off switches */
+	--radius-round: var(--radius-full);   /* round icon buttons: send, attach, mic */
+	--radius-dot:   var(--radius-full);   /* state dots */
+	--radius-bar:   var(--radius-full);   /* thin bars: context, cost */
+
+	/* ---- Shapes (TD-5567) ----
+	   What a look may change without a rule of its own. */
+	--focus-ring:     2px solid var(--color-focus);      /* every control's keyboard ring */
+	--header-height:  var(--space-12);
+	--header-pad:     var(--space-6);                    /* left and right, on a wide window */
+	--header-bg:      var(--color-lifted);
+	--header-line:    var(--border-width) solid var(--color-hairline); /* under the header */
+	--tab-mark:       2px;                               /* the line under the right pane's active tab */
+	--row-pad:        var(--space-1) var(--space-2);     /* inside a row of the list of chats */
+	--row-radius:     var(--radius-sm);
+	--row-mark:       2px;                               /* the coloured edge of the active row */
+	--row-hover-bg:   var(--color-lifted);
+	--row-active-bg:  var(--color-lifted);
+	--dot-size:       var(--space-2);                    /* every state dot */
+	--chat-width:     760px;                             /* the chat column, composer included */
+	--turn-gap:       var(--space-2);                    /* above the line between two turns */
+	--turn-line:      var(--border-width) solid var(--color-hairline);
+	--turn-pad:       var(--space-5);                    /* below it */
+	--bubble-line:    none;                              /* the border of the person's message */
+	--bubble-radius:  var(--radius-lg);
+	--bubble-tail-radius: var(--radius-sm);              /* its bottom right corner */
+	--composer-radius: var(--radius-xl);
+	--composer-shadow: var(--shadow-sm);
+
+	/* ---- Inside a message (TD-5567) ----
+	   A message lives in a shadow root (CHAT-01): the tokens reach it, a
+	   look's rules do not. looks/message.css is where such a rule goes. */
+	--md-code-bg:      var(--color-sunken);              /* `code` in a sentence */
+	--md-code-radius:  var(--radius-sm);
+	--md-block-bg:     var(--color-sunken);              /* a block of code */
+	--md-block-line:   var(--border-width) solid var(--color-hairline);
+	--md-block-radius: var(--radius-md);
+	--md-block-pad:    var(--space-4);
+	--md-block-shadow: none;
+	--md-quote-line:   var(--space-1) solid var(--color-hairline); /* left of a quote */
+	--md-cell-line:    var(--border-width);              /* table cells: border-width, one to four values */
+	--md-cell-pad:     var(--space-1) var(--space-3);
+	--md-head-bg:      var(--color-sunken);              /* a table's head row */
+	--md-head-shadow:  none;
 
 	/* ---- Shadows: whisper only; hairlines do the separation work ---- */
 	--shadow-sm: 0 1px 2px rgb(25 24 23 / 0.04);
@@ -294,6 +407,31 @@
 		--bg-firefly-core:          #fff3c4;
 		--bg-firefly-dusk:          rgb(54 70 36 / 0.2);
 		--bg-firefly-opacity:       0.85;
+
+		/* The looks' pictures — dark (TD-5567). */
+		--pic-modern-ground:       #181819;
+		--pic-modern-panel:        #202022;
+		--pic-modern-card:         #232325;
+		--pic-modern-soft:         #323235;
+		--pic-modern-edge:         #3d3d41;
+		--pic-modern-text:         #77777e;
+		--pic-modern-strong:       #f4f4f5;
+		--pic-classic-ground:      #131210;
+		--pic-classic-panel:       #181715;
+		--pic-classic-card:        #1f1e1b;
+		--pic-classic-soft:        #2b2823;
+		--pic-classic-edge:        #3c3a34;
+		--pic-classic-text:        #736e63;
+		--pic-classic-strong:      #f3efe6;
+		--pic-classic-mark:        #e39462;
+		--pic-retro-ground:        #100d07;
+		--pic-retro-field:         #100d07;
+		--pic-retro-text:          #a8741a;
+		--pic-retro-strong:        #ffb833;
+		--pic-retro-title:         #ffb833;
+		--pic-retro-title-text:    #100d07;
+		--pic-retro-light:         #6e4d14;
+		--pic-retro-shade:         #6e4d14;
 	}
 }
 
@@ -378,4 +516,29 @@
 	--bg-firefly-core:          #fff3c4;
 	--bg-firefly-dusk:          rgb(54 70 36 / 0.2);
 	--bg-firefly-opacity:       0.85;
+
+	/* The looks' pictures — dark (TD-5567). */
+	--pic-modern-ground:       #181819;
+	--pic-modern-panel:        #202022;
+	--pic-modern-card:         #232325;
+	--pic-modern-soft:         #323235;
+	--pic-modern-edge:         #3d3d41;
+	--pic-modern-text:         #77777e;
+	--pic-modern-strong:       #f4f4f5;
+	--pic-classic-ground:      #131210;
+	--pic-classic-panel:       #181715;
+	--pic-classic-card:        #1f1e1b;
+	--pic-classic-soft:        #2b2823;
+	--pic-classic-edge:        #3c3a34;
+	--pic-classic-text:        #736e63;
+	--pic-classic-strong:      #f3efe6;
+	--pic-classic-mark:        #e39462;
+	--pic-retro-ground:        #100d07;
+	--pic-retro-field:         #100d07;
+	--pic-retro-text:          #a8741a;
+	--pic-retro-strong:        #ffb833;
+	--pic-retro-title:         #ffb833;
+	--pic-retro-title-text:    #100d07;
+	--pic-retro-light:         #6e4d14;
+	--pic-retro-shade:         #6e4d14;
 }

@@ -15,6 +15,7 @@
 	} from '../review-comments';
 	import { untrack } from 'svelte';
 	import { addDraft, removeDraft, review } from '../review-comments.svelte.js';
+	import { states } from '../looks/parts';
 
 	let { path, diff, seq = null }: { path: string; diff: string; seq?: number | null } = $props();
 
@@ -86,16 +87,17 @@
 	}
 </script>
 
-<div class="diff" role="group" aria-label={`Diff with line comments for ${path}`}>
+<div class="diff" data-part="review-diff" role="group" aria-label={`Diff with line comments for ${path}`}>
 	{#each earlier as draft (draft.id)}
-		<div class="draft">
-			<span class="draft-span"
+		<div class="draft" data-part="review-diff-draft card">
+			<span class="draft-span" data-part="review-diff-draft-span"
 				>{spanLabel(draft.start_line, draft.end_line)} · on an earlier version</span
 			>
-			<span class="draft-body">{draft.body}</span>
+			<span class="draft-body" data-part="review-diff-draft-body">{draft.body}</span>
 			<button
 				type="button"
 				class="btn btn--quiet"
+				data-part="review-diff-button button button-quiet"
 				aria-label="Remove comment"
 				onclick={() => removeDraft(draft.id)}>Remove</button
 			>
@@ -104,49 +106,54 @@
 	{#each rows as row, i (i)}
 		<div
 			class="line line--{row.kind}"
+			data-part="review-diff-line"
 			class:line--selected={selected(row.newLine)}
 			class:line--drafted={inDraft(row.newLine, drafts)}
+			data-state={states({ [row.kind]: true, active: selected(row.newLine), drafted: inDraft(row.newLine, drafts) })}
 		>
 			{#if row.newLine !== null}
 				<button
 					class="gutter"
+					data-part="review-diff-gutter"
 					type="button"
 					aria-label={`Comment on line ${row.newLine}`}
 					aria-pressed={selected(row.newLine)}
 					onclick={(e) => pick(row.newLine as number, e.shiftKey)}>{row.newLine}</button
 				>
 			{:else}
-				<span class="gutter gutter--blank" aria-hidden="true"></span>
+				<span class="gutter gutter--blank" data-part="review-diff-gutter" aria-hidden="true"></span>
 			{/if}
-			<span class="code">{row.line}</span>
+			<span class="code" data-part="review-diff-code">{row.line}</span>
 		</div>
 		{#if row.newLine !== null && selection !== null && row.newLine === selection.end}
-			<div class="editor">
-				<label class="editor-label" for={`comment-${path}`}
+			<div class="editor" data-part="review-diff-editor card">
+				<label class="editor-label" data-part="review-diff-editor-label title field-label" for={`comment-${path}`}
 					>Comment on {spanLabel(selection.start, selection.end)}
-					<span class="hint">· shift-click a number for a range</span></label
+					<span class="hint" data-part="review-diff-hint hint">· shift-click a number for a range</span></label
 				>
 				<textarea
 					id={`comment-${path}`}
 					class="editor-input"
+					data-part="review-diff-editor-input field"
 					rows="3"
 					bind:value={body}
 					placeholder="What should the agent change here?"
 				></textarea>
-				{#if problem}<p class="problem" role="alert">{problem}</p>{/if}
-				<div class="editor-actions">
-					<button type="button" class="btn" onclick={cancel}>Cancel</button>
-					<button type="button" class="btn btn--primary" onclick={save}>Add comment</button>
+				{#if problem}<p class="problem" data-part="review-diff-problem error" role="alert">{problem}</p>{/if}
+				<div class="editor-actions" data-part="review-diff-editor-actions actions">
+					<button type="button" class="btn" data-part="review-diff-button button" onclick={cancel}>Cancel</button>
+					<button type="button" class="btn btn--primary" data-part="review-diff-button button button-primary" onclick={save}>Add comment</button>
 				</div>
 			</div>
 		{/if}
 		{#each drafts.filter((d) => row.newLine !== null && d.end_line === row.newLine) as draft (draft.id)}
-			<div class="draft">
-				<span class="draft-span">{spanLabel(draft.start_line, draft.end_line)}</span>
-				<span class="draft-body">{draft.body}</span>
+			<div class="draft" data-part="review-diff-draft card">
+				<span class="draft-span" data-part="review-diff-draft-span">{spanLabel(draft.start_line, draft.end_line)}</span>
+				<span class="draft-body" data-part="review-diff-draft-body">{draft.body}</span>
 				<button
 					type="button"
 					class="btn btn--quiet"
+					data-part="review-diff-button button button-quiet"
 					aria-label="Remove comment"
 					onclick={() => removeDraft(draft.id)}>Remove</button
 				>
@@ -236,8 +243,8 @@
 	}
 
 	.line--selected {
-		box-shadow: inset 3px 0 0 var(--color-accent);
-		background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+		box-shadow: inset 3px 0 0 var(--color-active-mark);
+		background: color-mix(in srgb, var(--color-active-mark) 14%, transparent);
 	}
 
 	.editor,
@@ -324,9 +331,9 @@
 	}
 
 	.btn--primary {
-		border-color: var(--color-accent);
-		background: var(--color-accent);
-		color: var(--color-on-accent);
+		border-color: var(--color-primary);
+		background: var(--color-primary);
+		color: var(--color-on-primary);
 	}
 
 	.btn--quiet {

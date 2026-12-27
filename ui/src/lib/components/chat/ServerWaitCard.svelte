@@ -39,21 +39,22 @@
 	});
 </script>
 
-<section class="wait-card" aria-label={SERVER_WAIT} bind:this={card}>
-	<p class="title">{SERVER_WAIT}</p>
-	<p class="body">{lines.body}</p>
-	<p class="past">{lines.past}</p>
-	<div class="actions">
+<section class="wait-card" data-part="wait-card card" aria-label={SERVER_WAIT} bind:this={card}>
+	<p class="title" data-part="wait-title card-title title">{SERVER_WAIT}</p>
+	<p class="body" data-part="wait-body">{lines.body}</p>
+	<p class="past" data-part="wait-past">{lines.past}</p>
+	<div class="actions" data-part="wait-actions card-actions actions">
 		<!-- Not `disabled` while the server is asked: that would drop the focus
 		     of whoever just pressed it. -->
 		<button
 			class="action action--first"
+			data-part="wait-action button button-primary"
 			type="button"
 			disabled={away}
 			aria-disabled={trying ? "true" : undefined}
 			onclick={tryNow}>Try now</button
 		>
-		<button class="action" type="button" disabled={away} onclick={cancelTurn}>Stop</button>
+		<button class="action" data-part="wait-action button" type="button" disabled={away} onclick={cancelTurn}>Stop</button>
 	</div>
 </section>
 
@@ -107,9 +108,9 @@
 	}
 
 	.action--first {
-		color: var(--color-on-accent);
-		background: var(--color-accent);
-		border-color: var(--color-accent);
+		color: var(--color-on-primary);
+		background: var(--color-primary);
+		border-color: var(--color-primary);
 	}
 
 	.action:disabled,

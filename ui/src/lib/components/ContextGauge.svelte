@@ -10,6 +10,7 @@
 	import { showCancel } from '../chat-store';
 	import { formatTokens, gaugeLabel, gaugeLevel, gaugePercent, gaugeTierLine } from '../context-gauge';
 	import { narrowMediaQuery } from '../layout-mode';
+	import { states } from '../looks/parts';
 
 	let reading = $derived(session.context);
 	let level = $derived(reading === null ? 'ok' : gaugeLevel(reading));
@@ -79,44 +80,45 @@
 
 {#if reading !== null}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<div class="gauge gauge--{level}" class:gauge--backup={onBackup} bind:this={root} class:gauge--dismissed={dismissed} onkeydown={onKeydown} onfocusout={onFocusout} onmouseleave={() => (dismissed = false)} onpointerenter={place} onfocusin={place}>
-		<button class="label" type="button" title="Context window" aria-haspopup="true">
-			<span class="bar" aria-hidden="true">
-				<span class="fill" style={`width: ${percent}%`}></span>
+	<div class="gauge gauge--{level}" data-part="context-gauge" class:gauge--backup={onBackup} bind:this={root} class:gauge--dismissed={dismissed} data-state={states({ [level]: true, backup: onBackup, dismissed })} onkeydown={onKeydown} onfocusout={onFocusout} onmouseleave={() => (dismissed = false)} onpointerenter={place} onfocusin={place}>
+		<button class="label" data-part="context-button button" type="button" title="Context window" aria-haspopup="true">
+			<span class="bar" data-part="context-bar meter" aria-hidden="true">
+				<span class="fill" data-part="context-fill meter-fill" style={`width: ${percent}%`}></span>
 			</span>
 			{gaugeLabel(reading)}
 		</button>
-		<div class="popover" role="group" aria-label="Context window" style={popTop === null ? undefined : `top: ${popTop}px`}>
-			<p class="hero">
-				<span class="hero-num">{percent}%</span>
-				<span class="hero-sub">of the {formatTokens(reading.context_window)} window</span>
+		<div class="popover" data-part="context-popover popover" role="group" aria-label="Context window" style={popTop === null ? undefined : `top: ${popTop}px`}>
+			<p class="hero" data-part="context-hero">
+				<span class="hero-num" data-part="context-hero-num">{percent}%</span>
+				<span class="hero-sub" data-part="context-hero-sub">of the {formatTokens(reading.context_window)} window</span>
 			</p>
-			<div class="bar bar--wide" aria-hidden="true">
-				<span class="fill" style={`width: ${percent}%`}></span>
-				<span class="mark" style={`left: ${compactMark}%`}></span>
+			<div class="bar bar--wide" data-part="context-bar meter" aria-hidden="true">
+				<span class="fill" data-part="context-fill meter-fill" style={`width: ${percent}%`}></span>
+				<span class="mark" data-part="context-mark" style={`left: ${compactMark}%`}></span>
 			</div>
-			<dl class="rows">
-				<div class="row">
+			<dl class="rows" data-part="context-rows pairs">
+				<div class="row" data-part="context-row">
 					<dt>Next request</dt>
 					<dd>{reading.used_tokens.toLocaleString()} tokens</dd>
 				</div>
-				<div class="row">
+				<div class="row" data-part="context-row">
 					<dt>Compacts by itself at</dt>
 					<dd>{reading.compact_at.toLocaleString()}</dd>
 				</div>
-				<div class="row">
+				<div class="row" data-part="context-row">
 					<dt>Tier</dt>
 					<dd>{tierLine}</dd>
 				</div>
 			</dl>
 			{#if onBackup}
-				<p class="hint hint--backup">
+				<p class="hint hint--backup" data-part="context-hint hint">
 					The tier's own endpoint failed this turn, so these figures are the backup's. The next
 					turn tries the tier's own model first.
 				</p>
 			{/if}
 			<button
 				class="popover-action"
+				data-part="context-popover-action link-button"
 				type="button"
 				disabled={busy}
 				title={busy ? 'Wait for the turn to finish, or stop it' : undefined}
@@ -124,7 +126,7 @@
 			>
 				Compact now
 			</button>
-			<p class="hint">Or type <code>/compact</code> and what to keep.</p>
+			<p class="hint" data-part="context-hint hint">Or type <code>/compact</code> and what to keep.</p>
 		</div>
 	</div>
 {/if}
@@ -154,7 +156,7 @@
 		display: block;
 		width: 40px;
 		height: 4px;
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-bar);
 		background: var(--color-hairline);
 		overflow: hidden;
 	}
@@ -168,8 +170,8 @@
 	.fill {
 		display: block;
 		height: 100%;
-		border-radius: var(--radius-full);
-		background: var(--color-accent);
+		border-radius: var(--radius-bar);
+		background: var(--color-meter);
 		transition: width var(--transition-base);
 	}
 
@@ -240,7 +242,7 @@
 	.hero-num {
 		font-family: var(--font-display);
 		font-size: var(--text-xl);
-		font-weight: var(--weight-medium);
+		font-weight: var(--weight-display);
 		letter-spacing: var(--tracking-display);
 		color: var(--color-ink);
 	}
@@ -285,13 +287,13 @@
 		background: transparent;
 		font-family: var(--font-sans);
 		font-size: var(--text-xs);
-		color: var(--color-accent);
+		color: var(--color-link);
 		text-align: left;
 		cursor: pointer;
 	}
 
 	.popover-action:hover:not(:disabled) {
-		color: var(--color-accent-hover);
+		color: var(--color-link-hover);
 	}
 
 	.popover-action:disabled {

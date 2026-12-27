@@ -14,7 +14,9 @@
 {#if show}
 	<div
 		class="glow"
+		data-part="glow"
 		class:glow--static={staticGlow}
+		data-state={staticGlow ? 'static' : undefined}
 		aria-hidden="true"
 	></div>
 {/if}
@@ -24,8 +26,8 @@
 		position: absolute;
 		inset: 0;
 		pointer-events: none;
-		border: calc(var(--border-width) * 2) solid var(--color-accent);
-		box-shadow: 0 0 var(--space-3) color-mix(in srgb, var(--color-accent) 22%, transparent);
+		border: calc(var(--border-width) * 2) solid var(--color-live);
+		box-shadow: 0 0 var(--space-3) color-mix(in srgb, var(--color-live) 22%, transparent);
 		animation: glow-pulse 1.6s ease-in-out infinite alternate;
 	}
 

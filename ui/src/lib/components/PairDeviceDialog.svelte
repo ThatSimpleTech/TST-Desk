@@ -67,6 +67,7 @@
 {#if pairDialog.open}
 	<div
 		class="overlay"
+		data-part="pair-overlay overlay"
 		role="dialog"
 		tabindex="-1"
 		aria-modal="true"
@@ -74,56 +75,56 @@
 		use:modal={{ onclose: cancelPairDialog }}
 		onkeydown={onKeydown}
 	>
-		<div class="card">
-			<h2 class="title">Pair a phone</h2>
+		<div class="card" data-part="pair dialog">
+			<h2 class="title" data-part="pair-title dialog-title title">Pair a phone</h2>
 			{#if pairDialog.paired !== null}
-				<p class="done" role="status">Paired with {pairDialog.paired.name}</p>
+				<p class="done" data-part="pair-done success" role="status">Paired with {pairDialog.paired.name}</p>
 			{:else if pairDialog.error !== null}
-				<p class="error" role="alert">{pairDialog.error}</p>
-				<div class="actions">
-					<button class="btn" type="button" onclick={cancelPairDialog}>Close</button>
-					<button class="btn btn--primary" type="button" onclick={requestPairingCode}
+				<p class="error" data-part="pair-error error" role="alert">{pairDialog.error}</p>
+				<div class="actions" data-part="pair-actions actions dialog-actions">
+					<button class="btn" data-part="pair-button button" type="button" onclick={cancelPairDialog}>Close</button>
+					<button class="btn btn--primary" data-part="pair-button button button-primary" type="button" onclick={requestPairingCode}
 						>Try again</button
 					>
 				</div>
 			{:else if offer === null}
-				<p class="body" role="status">Getting a code…</p>
-				<div class="actions">
-					<button class="btn" type="button" onclick={cancelPairDialog}>Cancel</button>
+				<p class="body" data-part="pair-body" role="status">Getting a code…</p>
+				<div class="actions" data-part="pair-actions actions dialog-actions">
+					<button class="btn" data-part="pair-button button" type="button" onclick={cancelPairDialog}>Cancel</button>
 				</div>
 			{:else if expired}
-				<p class="body" role="status">This code expired</p>
-				<div class="actions">
-					<button class="btn" type="button" onclick={cancelPairDialog}>Cancel</button>
-					<button class="btn btn--primary" type="button" onclick={requestPairingCode}
+				<p class="body" data-part="pair-body" role="status">This code expired</p>
+				<div class="actions" data-part="pair-actions actions dialog-actions">
+					<button class="btn" data-part="pair-button button" type="button" onclick={cancelPairDialog}>Cancel</button>
+					<button class="btn btn--primary" data-part="pair-button button button-primary" type="button" onclick={requestPairingCode}
 						>New code</button
 					>
 				</div>
 			{:else}
-				<p class="body">
+				<p class="body" data-part="pair-body">
 					In TST Desk on the phone, tap <strong>Scan the code on your computer</strong>.
 				</p>
-				<img class="qr" src={qrSrc} alt="Pairing QR code" width="200" height="200" />
-				<p class="code" aria-label="Pairing code">{offer.display_code}</p>
-				<p class="body">
+				<img class="qr" data-part="pair-qr" src={qrSrc} alt="Pairing QR code" width="200" height="200" />
+				<p class="code" data-part="pair-code" aria-label="Pairing code">{offer.display_code}</p>
+				<p class="body" data-part="pair-body">
 					Or tap <strong>Type the code instead</strong> and enter
-					<code class="mono">{address}</code> and the code above.
+					<code class="mono" data-part="pair-mono code">{address}</code> and the code above.
 				</p>
-				<p class="countdown">Expires in {formatCountdown(remaining)}</p>
+				<p class="countdown" data-part="pair-countdown">Expires in {formatCountdown(remaining)}</p>
 				{#if alsoSees !== null}
-					<p class="body">{alsoSees}</p>
+					<p class="body" data-part="pair-body">{alsoSees}</p>
 				{/if}
-				<p class="body">
+				<p class="body" data-part="pair-body">
 					Pairing another computer? Copy the link and paste it in its Settings → Computers.
 				</p>
 				{#if copied !== null}
-					<p class="body" role="status">
+					<p class="body" data-part="pair-body" role="status">
 						{copied === 'yes' ? 'Link copied.' : "Couldn't copy. Type the address and code instead."}
 					</p>
 				{/if}
-				<div class="actions">
-					<button class="btn" type="button" onclick={cancelPairDialog}>Cancel</button>
-					<button class="btn" type="button" onclick={() => offer !== null && copyLink(offer.link)}>Copy link</button>
+				<div class="actions" data-part="pair-actions actions dialog-actions">
+					<button class="btn" data-part="pair-button button" type="button" onclick={cancelPairDialog}>Cancel</button>
+					<button class="btn" data-part="pair-button button" type="button" onclick={() => offer !== null && copyLink(offer.link)}>Copy link</button>
 				</div>
 			{/if}
 		</div>
@@ -137,7 +138,7 @@
 		z-index: var(--z-modal);
 		display: grid;
 		place-items: center;
-		background: rgb(0 0 0 / 0.28);
+		background: var(--color-scrim);
 	}
 
 	.card {
@@ -228,12 +229,12 @@
 	}
 
 	.btn--primary {
-		background: var(--color-accent);
-		border-color: var(--color-accent);
-		color: var(--color-on-accent);
+		background: var(--color-primary);
+		border-color: var(--color-primary);
+		color: var(--color-on-primary);
 	}
 
 	.btn--primary:hover {
-		background: var(--color-accent-hover);
+		background: var(--color-primary-hover);
 	}
 </style>

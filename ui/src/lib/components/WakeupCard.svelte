@@ -21,21 +21,21 @@
 </script>
 
 {#if wakeup.summary}
-	<section class="wakeup" aria-label="Autonomy summary">
-		<header class="head">
-			<h2 class="title">Autonomy stopped</h2>
-			<p class="reason">{wakeup.summary.reason}</p>
+	<section class="wakeup" data-part="wakeup-card card" aria-label="Autonomy summary">
+		<header class="head" data-part="wakeup-head card-head">
+			<h2 class="title" data-part="wakeup-title card-title title">Autonomy stopped</h2>
+			<p class="reason" data-part="wakeup-reason">{wakeup.summary.reason}</p>
 		</header>
-		<dl class="facts">
-			<div class="row">
+		<dl class="facts" data-part="wakeup-facts pairs">
+			<div class="row" data-part="wakeup-row">
 				<dt>Branch</dt>
 				<dd><code>{wakeup.summary.branch || "(none)"}</code></dd>
 			</div>
-			<div class="row">
+			<div class="row" data-part="wakeup-row">
 				<dt>Ledger</dt>
 				<dd><code>{wakeup.summary.ledger_path}</code></dd>
 			</div>
-			<div class="row">
+			<div class="row" data-part="wakeup-row">
 				<dt>Changed</dt>
 				<dd>
 					{#if wakeup.summary.changed.length === 0}
@@ -50,7 +50,7 @@
 				</dd>
 			</div>
 			{#if wakeup.summary.refusals.length > 0}
-				<div class="row">
+				<div class="row" data-part="wakeup-row">
 					<dt>Refusals</dt>
 					<dd>
 						<ul>
@@ -62,7 +62,7 @@
 				</div>
 			{/if}
 			{#if (wakeup.summary.steering_proposals ?? []).length > 0}
-				<div class="row">
+				<div class="row" data-part="wakeup-row">
 					<dt>Steering edits</dt>
 					<dd>
 						{runProposalsLine(openFromRun)}
@@ -75,13 +75,13 @@
 				</div>
 			{/if}
 			{#if wakeup.summary.ledger_excerpt}
-				<div class="row excerpt">
+				<div class="row excerpt" data-part="wakeup-row">
 					<dt>Ledger excerpt</dt>
 					<dd><pre>{wakeup.summary.ledger_excerpt}</pre></dd>
 				</div>
 			{/if}
 		</dl>
-		<button class="open" type="button" onclick={() => void openBoth()}>
+		<button class="open" data-part="wakeup-open button" type="button" onclick={() => void openBoth()}>
 			{copied ? "Opened ledger · branch copied" : "Open branch and ledger"}
 		</button>
 	</section>

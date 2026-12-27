@@ -21,6 +21,7 @@
 </script>
 
 <Disclosure
+	part="chat-tool-run"
 	{expanded}
 	label={runLabel(name, blocks)}
 	plain

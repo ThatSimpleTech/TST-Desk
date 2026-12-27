@@ -25,47 +25,49 @@
 	}
 </script>
 
-<div class="work-panel">
+<div class="work-panel" data-part="work">
 	{#if stack.writes.length === 0}
 		<EmptyState icon="pencil" body={WORK_EMPTY_COPY} />
 	{:else}
-		<ul class="writes">
+		<ul class="writes" data-part="work-writes list">
 			{#each stack.writes as write (write.id)}
 				{@const isOpen = expanded === write.id}
-				<li class="write">
-					<div class="row">
+				<li class="write" data-part="work-write card">
+					<div class="row" data-part="work-row">
 						<button
 							class="name"
+							data-part="work-name row-button"
 							type="button"
 							onclick={() => open(write.path)}
 							title={`Open ${write.path}`}
 						>
 							{baseName(write.path)}
 						</button>
-						<span class="counts">
-							<span class="added">+{write.added}</span>
-							<span class="removed">-{write.removed}</span>
+						<span class="counts" data-part="work-counts">
+							<span class="added" data-part="work-added">+{write.added}</span>
+							<span class="removed" data-part="work-removed">-{write.removed}</span>
 						</span>
 						<button
 							class="chevron"
+							data-part="work-chevron icon-button"
 							type="button"
 							aria-expanded={isOpen}
 							aria-label={`Diff for ${write.path}`}
 							onclick={() => toggle(write.id)}
 						>
-							<span class="chevron-icon" class:chevron-icon--open={isOpen} aria-hidden="true">
+							<span class="chevron-icon" data-part="work-chevron-icon" class:chevron-icon--open={isOpen} data-state={isOpen ? 'open' : undefined} aria-hidden="true">
 								<Icon name="chevron-right" size={14} />
 							</span>
 						</button>
 					</div>
-					<div class="meta">
+					<div class="meta" data-part="work-meta">
 						{#if dirName(write.path)}
-							<span class="dir" title={write.path}>{dirName(write.path)}</span>
+							<span class="dir" data-part="work-dir" title={write.path}>{dirName(write.path)}</span>
 						{/if}
-						<span class="tool">{write.tool ?? 'write'}</span>
+						<span class="tool" data-part="work-tool">{write.tool ?? 'write'}</span>
 					</div>
 					{#if isOpen}
-						<div class="diff">
+						<div class="diff" data-part="work-diff">
 							<DiffPreview diff={write.diff} />
 						</div>
 					{/if}

@@ -1,4 +1,8 @@
 @import './lib/tokens.css';
+/* The looks lay their values and rules over the tokens (TD-5567); Classic is
+   the tokens alone. */
+@import './lib/looks/modern.css';
+@import './lib/looks/retro.css';
 
 /* Vendored Source Serif 4 (TD-1602) — latin, 400/500 only, SIL OFL 1.1
    (license: /fonts/OFL.txt). font-display: swap so UI text never blocks
@@ -92,7 +96,7 @@ body {
    focus so mouse clicks stay quiet. A component may pull the offset
    inside its own box (rail rows do) but never removes the ring. */
 :focus-visible {
-  outline: 2px solid var(--color-accent);
+  outline: var(--focus-ring);
   outline-offset: 2px;
 }
 

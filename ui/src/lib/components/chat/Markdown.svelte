@@ -13,6 +13,7 @@
 	import { attachMessageRoot } from "../../message-root";
 	import { tick } from "svelte";
 	import LinkMenu from "./LinkMenu.svelte";
+	import { look } from "../../looks/store.svelte.js";
 	import { closeLinkMenu, linkMenu, openLinkMenu } from "../../link-menu.svelte";
 
 	let { text, live = false }: { text: string; live?: boolean } = $props();
@@ -109,8 +110,9 @@
 </script>
 
 <!-- The message renders in this host's shadow root (CHAT-01). Clicks on its
-     generated links and copy buttons are handled inside that root. -->
-<div class="markdown-host" bind:this={host}></div>
+     generated links and copy buttons are handled inside that root. The look is
+     repeated on the host, where looks/message.css can see it (TD-5567). -->
+<div class="markdown-host" data-part="message-body" data-look={look.current} bind:this={host}></div>
 {#if linkMenu.owner === me}
 	<LinkMenu
 		url={linkMenu.url}

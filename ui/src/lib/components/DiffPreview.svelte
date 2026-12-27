@@ -11,7 +11,7 @@
 	let { diff }: { diff: string } = $props();
 </script>
 
-<pre class="diff"><code class="lines">{#each diffLines(diff) as line}<span class="line line--{classifyDiffLine(line)}">{line}</span>{/each}</code></pre>
+<pre class="diff" data-part="diff code"><code class="lines" data-part="diff-lines code">{#each diffLines(diff) as line}<span class="line line--{classifyDiffLine(line)}" data-part="diff-line" data-state={classifyDiffLine(line)}>{line}</span>{/each}</code></pre>
 
 <style>
 	.diff {

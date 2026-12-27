@@ -82,6 +82,7 @@
 <span
 	bind:this={el}
 	class="mascot"
+	data-part="mascot"
 	class:ready={walk !== null}
 	data-testid="mascot"
 	data-state={asleep ? "asleep" : "awake"}

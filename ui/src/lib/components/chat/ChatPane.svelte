@@ -208,37 +208,37 @@
 	});
 </script>
 
-<div class="chat-pane">
+<div class="chat-pane" data-part="chat">
 	<!-- The picked background's chat-pane layer (TD-5202): Classic's header
 	     light and dust (TD-1750), click ripples. -->
 	<BackgroundHost layer="chat" />
-	<div class="column">
+	<div class="column" data-part="chat-column">
 		{#if isChatOpening(chat.sessionId)}
 			<!-- TD-5511: the chat's log is still arriving. It is drawn once, at
 			     its latest message; the words are for a wait long enough to
 			     notice. -->
-			<div class="opening" aria-busy="true"><p>Opening this chat…</p></div>
+			<div class="opening" data-part="chat-opening" aria-busy="true"><p>Opening this chat…</p></div>
 		{:else if chat.messages.length === 0}
-			<div class="empty" aria-label="Getting started">
-				<div class="hello">
+			<div class="empty" data-part="chat-empty" aria-label="Getting started">
+				<div class="hello" data-part="chat-hello">
 					<!-- TD-5190: keyed on the session so every new chat gets the
 					     entrance; asleep while nothing is live to answer. -->
 					{#key chat.sessionId}
 						<Mascot asleep={chat.sessionId === null} />
 					{/key}
-					<p class="greeting">{greeting}.</p>
+					<p class="greeting" data-part="chat-greeting title">{greeting}.</p>
 				</div>
 				{#if chat.sessionId === null}
 					<!-- TD-1711: auto-bind refuses dead sessions, so a restart can
 					     leave nothing live to bind. Point at the escape. -->
-					<p class="pointer">Start a new session to begin.</p>
+					<p class="pointer" data-part="chat-pointer">Start a new session to begin.</p>
 				{:else}
 					{#if boundWorktree !== null}
 						<WorktreeNotice sessionId={chat.sessionId} worktree={boundWorktree} />
 					{/if}
-					<div class="chips" role="group" aria-label="Suggestions">
+					<div class="chips" data-part="chat-suggestions" role="group" aria-label="Suggestions">
 						{#each SUGGESTIONS as suggestion (suggestion)}
-							<button class="chip" type="button" onclick={() => (chat.draft = suggestion)}>
+							<button class="chip" data-part="chat-suggestion chip" type="button" onclick={() => (chat.draft = suggestion)}>
 								{suggestion}
 							</button>
 						{/each}
@@ -258,24 +258,24 @@
 		     swap without ever nudging the composer. -->
 		<!-- Not a live region: the working verb rotates. The status below says
 		     what a reader needs, once per turn (TD-5411). -->
-		<p class="sr-only" role="status">{announcement}</p>
-		<div class="turn-status">
+		<p class="sr-only" data-part="chat-sr-only" role="status">{announcement}</p>
+		<div class="turn-status" data-part="chat-status">
 			{#if undelivered !== null}
 				<!-- TD-5508: the engine does not have the message, so nothing is
 				     working on it. It goes out again on the reconnect. -->
-				<span class="stalled">{undelivered}</span>
+				<span class="stalled" data-part="chat-status-stalled">{undelivered}</span>
 			{:else if ws.state !== "connected" && sendHeld !== null}
-				<span class="stalled">{sendHeld}</span>
+				<span class="stalled" data-part="chat-status-stalled">{sendHeld}</span>
 			{:else if chat.turnStalled}
 				<!-- TD-1713: 25s with no first token — stop shimmering, say what
 				     we know. Cancel stays live below; the first delta recovers this. -->
-				<span class="stalled">No response yet — the model may be slow or unreachable.</span>
+				<span class="stalled" data-part="chat-status-stalled">No response yet — the model may be slow or unreachable.</span>
 			{:else if chat.awaitingFirstToken}
 				<!-- TD-5159/TD-5183/TD-5233: the provider went quiet or cut the
 				     reply off partway, or thinking used the output limit; the
 				     daemon withdrew it and is asking again. -->
 				<!-- TD-5530: the call failed and the engine waits before the next try. -->
-				<span class="shimmer"
+				<span class="shimmer" data-part="chat-status-working"
 					>{chat.tryingAgain
 						? `Trying again (${chat.tryingAgain.attempt} of ${chat.tryingAgain.of})`
 						: chat.retryingReply
@@ -283,25 +283,25 @@
 							: workingVerb(waitElapsedMs)}…</span
 				>
 				{#if waitElapsedMs >= 2000}
-					<span class="elapsed">for {formatTurnDuration(waitElapsedMs / 1000)}</span>
+					<span class="elapsed" data-part="chat-status-time">for {formatTurnDuration(waitElapsedMs / 1000)}</span>
 				{/if}
 			{:else if chat.lastTurnError === "interrupted_by_restart"}
 				<!-- TD-5019: the daemon sealed a turn a restart cut off. Continue
 				     is an ordinary message the user sends; nothing resumes alone. -->
-				<span class="cut">Cut off by a restart</span>
-				<button class="chip continue" type="button" disabled={!sendable} onclick={continueTurn}>
+				<span class="cut" data-part="chat-status-cut">Cut off by a restart</span>
+				<button class="chip continue" data-part="chat-continue button" type="button" disabled={!sendable} onclick={continueTurn}>
 					Continue
 				</button>
 			{:else if chat.lastTurnError === "stopped"}
 				<!-- TD-5417 (A11Y-03's Fix): a stopped turn, from Stop or Escape in
 				     the message box, can be picked up again in one press. Continue
 				     is an ordinary message, as after a restart. -->
-				<span class="cut">Turn stopped</span>
-				<button class="chip continue" type="button" disabled={!sendable} onclick={continueTurn}>
+				<span class="cut" data-part="chat-status-cut">Turn stopped</span>
+				<button class="chip continue" data-part="chat-continue button" type="button" disabled={!sendable} onclick={continueTurn}>
 					Continue
 				</button>
 			{:else if stepLine !== null}
-				<span class="step" title={stepLine}>{stepLine}</span>
+				<span class="step" data-part="chat-status-step" title={stepLine}>{stepLine}</span>
 			{/if}
 		</div>
 		<!-- TD-5122: the agent's task list, the phone's view of the plan.
@@ -328,7 +328,7 @@
 			onremove={removeQueuedMessage}
 		/>
 		{#if !machineUp && machineName !== null}
-			<p class="machine-notice" role="status">{unreachableNotice(machineName)}</p>
+			<p class="machine-notice" data-part="chat-machine-notice" role="status">{unreachableNotice(machineName)}</p>
 		{/if}
 		<!-- TD-5529: one line, only while the project's own files wait. -->
 		<FolderTrustCard />
@@ -368,7 +368,7 @@
 		min-height: 0;
 		display: flex;
 		flex-direction: column;
-		width: min(760px, 100%);
+		width: min(var(--chat-width), 100%);
 		margin-inline: auto;
 	}
 
@@ -413,7 +413,7 @@
 		margin: 0;
 		font-family: var(--font-display);
 		font-size: var(--text-3xl);
-		font-weight: var(--weight-normal);
+		font-weight: var(--weight-title);
 		letter-spacing: var(--tracking-display);
 		line-height: var(--leading-tight);
 		color: var(--color-ink);
@@ -437,7 +437,7 @@
 		color: var(--color-ink-secondary);
 		background: transparent;
 		border: var(--border-width) solid var(--color-hairline);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		cursor: pointer;
 		transition:
 			color var(--transition-fast),

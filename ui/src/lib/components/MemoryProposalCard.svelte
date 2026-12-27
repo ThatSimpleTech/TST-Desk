@@ -58,30 +58,32 @@
 
 <article
 	class="card"
+	data-part="memory-card card"
 	tabindex="-1"
 	aria-label="Memory proposal"
 >
-	<p class="announce" role="status">{#if announced}The agent proposes a change to memory{/if}</p>
-	<header class="card-head">
-		<span class="card-title">Remember this?</span>
-		<span class="badge">{proposal.files.length} file{proposal.files.length === 1 ? '' : 's'}</span>
+	<p class="announce" data-part="memory-card-announce" role="status">{#if announced}The agent proposes a change to memory{/if}</p>
+	<header class="card-head" data-part="memory-card-head card-head">
+		<span class="card-title" data-part="memory-card-title card-title title">Remember this?</span>
+		<span class="badge" data-part="memory-card-badge badge">{proposal.files.length} file{proposal.files.length === 1 ? '' : 's'}</span>
 	</header>
 
-	<div class="files">
+	<div class="files" data-part="memory-card-files">
 		{#each proposal.files as file (file.path)}
-			<section class="file">
-				<header class="file-head">
-					<span class="file-action file-action--{file.action}">{actionLabel(file.action)}</span>
-					<span class="file-path">{file.path}</span>
+			<section class="file" data-part="memory-card-file">
+				<header class="file-head" data-part="memory-card-file-head">
+					<span class="file-action file-action--{file.action}" data-part="memory-card-file-action badge" data-state={file.action}>{actionLabel(file.action)}</span>
+					<span class="file-path" data-part="memory-card-file-path">{file.path}</span>
 				</header>
-				<pre class="code diff" aria-label={`Diff for ${file.path}`}>{#each diffLines(file.diff) as line}<span class="diff-line diff-line--{classifyDiffLine(line)}">{line}</span>{'\n'}{/each}</pre>
-				<label class="editor-label" for="memory-edit-{file.path}">
+				<pre class="code diff" data-part="memory-card-code code" aria-label={`Diff for ${file.path}`}>{#each diffLines(file.diff) as line}<span class="diff-line diff-line--{classifyDiffLine(line)}" data-part="memory-card-diff-line" data-state={classifyDiffLine(line)}>{line}</span>{'\n'}{/each}</pre>
+				<label class="editor-label" data-part="memory-card-editor-label title field-label" for="memory-edit-{file.path}">
 					Edit {file.path}
-					<span class="editor-hint">Empty deletes the file</span>
+					<span class="editor-hint" data-part="memory-card-editor-hint hint">Empty deletes the file</span>
 				</label>
 				<textarea
 					id="memory-edit-{file.path}"
 					class="editor"
+					data-part="memory-card-editor field"
 					aria-label={`Edit ${file.path}`}
 					value={drafts[file.path] ?? ''}
 					oninput={(e) => editDraft(file.path, e.currentTarget.value)}
@@ -90,9 +92,9 @@
 		{/each}
 	</div>
 
-	<footer class="card-actions">
-		<button class="btn btn--accept" type="button" onclick={acceptDrafts}>Accept</button>
-		<button class="btn btn--reject" type="button" onclick={() => reject(proposal)}>Reject</button>
+	<footer class="card-actions" data-part="memory-card-actions card-actions actions">
+		<button class="btn btn--accept" data-part="memory-card-accept button button-primary" type="button" onclick={acceptDrafts}>Accept</button>
+		<button class="btn btn--reject" data-part="memory-card-reject button" type="button" onclick={() => reject(proposal)}>Reject</button>
 	</footer>
 </article>
 
@@ -104,13 +106,13 @@
 		padding: var(--space-4);
 		background: var(--color-ground);
 		border: var(--border-width) solid var(--color-hairline);
-		border-left: var(--space-1) solid var(--color-accent);
+		border-left: var(--space-1) solid var(--color-ask);
 		border-radius: var(--radius-md);
 		box-shadow: var(--shadow-sm);
 	}
 
 	.card:focus {
-		outline: 2px solid var(--color-accent);
+		outline: var(--focus-ring);
 		outline-offset: 2px;
 	}
 
@@ -132,7 +134,7 @@
 		font-weight: var(--weight-semibold);
 		padding: var(--space-1) var(--space-2);
 		border: var(--border-width) solid var(--color-hairline);
-		border-radius: var(--radius-full);
+		border-radius: var(--radius-pill);
 		color: var(--color-ink-secondary);
 		flex-shrink: 0;
 	}
@@ -221,7 +223,7 @@
 	}
 
 	.editor:focus {
-		outline: 2px solid var(--color-accent);
+		outline: var(--focus-ring);
 		outline-offset: 1px;
 	}
 
@@ -241,12 +243,12 @@
 	}
 
 	.btn--accept {
-		background: var(--color-accent);
-		color: var(--color-on-accent);
+		background: var(--color-primary);
+		color: var(--color-on-primary);
 	}
 
 	.btn--accept:hover {
-		background: var(--color-accent-hover);
+		background: var(--color-primary-hover);
 	}
 
 	.btn--reject {

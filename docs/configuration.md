@@ -4920,10 +4920,17 @@ about a second, without waiting for the agent's next action. Wayland has no real
 of screenshots, and a grab also hides it, so it cannot appear in the frame. This
 is not a second hardware pointer.
 
+**Look** and **Theme** (TD-5567) are not keys in this file. Settings → Appearance keeps both per
+device, in the window's local storage: a phone and a computer on one daemon each keep their own.
+Look is Modern (what a window without a choice shows), Classic (the window as it was up to
+0.5.20) or Retro; Theme is Light, System or Dark and works in each of them. The command palette
+has **Modern look**, **Classic look** and **Retro look**.
+
 **Background**, **Strength**, **Also behind chats**, **Motion** and **Click ripples** (TD-5202, TD-5531) are not keys in this file either.
-Settings → Appearance keeps them per device, like the theme, in the window's local storage:
-a phone and a computer on one daemon each keep their own. Background is Off (the plain
-ground, nothing drawn), Classic (the default: the orbit halo, the header light and the
+Settings → Appearance keeps them per device like the look, and once for each look: what is picked
+in one leaves the others alone. A choice made before there were looks belongs to Classic.
+Background is Off (the plain ground, nothing drawn; Modern and Retro start with it, and without
+click ripples), Halo (what Classic starts with: the orbit halo, the header light and the
 dust), Galaxy, Deep space, Aurora, Constellations or Fireflies; the command palette's
 **Toggle background** switches it off and back. The background shows on the start screen and
 on the other screens without a chat; behind a chat's messages the page is plain, which also
@@ -4934,12 +4941,12 @@ own. When the system asks for reduced motion, backgrounds hold still and clicks 
 ripple, whatever the switches say. While another window has the focus (a click into a
 preview inside the app does not count), the background holds its last frame and draws nothing new, then carries on from there when you come back;
 a preview tile in Settings still moves under the pointer. Behind the panes, every background
-but Classic lies under an even veil of the page colour so the text over it stays readable;
+but Halo lies under an even veil of the page colour so the text over it stays readable;
 the preview tiles show each one at full strength. **Strength** picks that veil: Subtle (the
 default) keeps body and secondary text clear of the background, and Vivid thins it so the background shows much
 more while body text stays readable. Small grey text can dip below the usual contrast over the brightest light
 at either strength, more so at Vivid. Off and
-Classic have no veil, so Strength stands down for them.
+Halo have no veil, so Strength stands down for them.
 
 ### 4.5 `approved_external_imports`
 

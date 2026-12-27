@@ -42,11 +42,11 @@
 <!-- Always mounted: a live region that appears with its text is often not
      read. Some screen readers treat what is outside an open aria-modal
      dialog as inert; the visible notice still shows over it. -->
-<div class="notice" class:notice--shown={shown} bind:this={strip} data-modal-live>
-	<p class="words" role="status" aria-live="polite">
+<div class="notice" data-part="approval-waiting-notice notice" class:notice--shown={shown} data-state={shown ? 'shown' : undefined} bind:this={strip} data-modal-live>
+	<p class="words" data-part="approval-waiting-words" role="status" aria-live="polite">
 		{#if shown}{pending.length === 1 ? '1 approval is' : `${pending.length} approvals are`} waiting{/if}
 	</p>
-	{#if shown}<button class="review" type="button" onclick={() => void review()}>Review</button>{/if}
+	{#if shown}<button class="review" data-part="approval-waiting-review button" type="button" onclick={() => void review()}>Review</button>{/if}
 </div>
 
 <style>
@@ -100,7 +100,7 @@
 	}
 
 	.review:hover {
-		border-color: var(--color-accent);
+		border-color: var(--color-control-hover);
 	}
 
 	@media (max-width: 639px), (pointer: coarse) and (max-device-height: 499px) {
