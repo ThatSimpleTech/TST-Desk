@@ -20,6 +20,7 @@
 	import KeyTestResult from "./KeyTestResult.svelte";
 	import ManagedNote from "./ManagedNote.svelte";
 	import { isManaged, managedNote } from "../managed";
+	import SheetGroup from "./SheetGroup.svelte";
 
 	const uid = $props.id();
 	const adding = $derived(refusalOf("keys"));
@@ -140,7 +141,8 @@
 
 {#each settings.credentials as cred (cred.id)}
 	{@const refused = refusalOf(`keys:${cred.id}`)}
-	<div class="row" data-part="settings-row">
+	<SheetGroup title={cred.name}>
+	<div class="row" data-part="settings-row group-rows">
 		<label class="field" data-part="settings-field form-field">
 			<span class="field-name" data-part="settings-field-name field-label">Name</span>
 			<input
@@ -220,9 +222,11 @@
 			<KeyTestResult test={keyTests[cred.id]} />
 		</div>
 	</div>
+	</SheetGroup>
 {/each}
 
-<div class="add" data-part="settings-add">
+<SheetGroup title="Add a source">
+<div class="add" data-part="settings-add group-rows">
 <p class="hint" data-part="settings-hint hint">Add a provider source and optional <code>/v1</code> host URL.</p>
 <label class="field" data-part="settings-field form-field">
 	<span class="field-name" data-part="settings-field-name field-label">Name</span>
@@ -273,6 +277,7 @@
 	>
 </div>
 </div>
+</SheetGroup>
 
 <style>
 	.hint {

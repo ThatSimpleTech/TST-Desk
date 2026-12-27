@@ -14,6 +14,7 @@
 	import ConfigSection from './config/ConfigSection.svelte';
 	import { restoreLastGoodConfig, settings } from '../settings.svelte.js';
 	import './config/config-editor.css';
+	import SheetGroup from './SheetGroup.svelte';
 
 	onMount(() => {
 		startConfigEditor();
@@ -93,10 +94,12 @@
 		{#if configEditor.file}
 			<p class="cfg-muted" data-part="config-muted">Editing <span class="cfg-key" data-part="config-key">{configEditor.file}</span></p>
 		{/if}
+		<SheetGroup>
 		{#each shownSections as field (field.name)}
 			<ConfigSection {field} {visible} />
 		{:else}
 			<p class="cfg-muted" data-part="config-muted">No key matches “{configEditor.query}”.</p>
 		{/each}
+		</SheetGroup>
 	{/if}
 </div>

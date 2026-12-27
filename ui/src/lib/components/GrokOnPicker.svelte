@@ -35,7 +35,7 @@
 	}
 </script>
 
-<h2 class="sub" data-part="settings-sub title">Grok in model picker</h2>
+<h2 class="sub" data-part="settings-sub title group-title">Grok in model picker</h2>
 {#if onList !== null}
 	<p class="hint" data-part="settings-hint hint">
 		{modelLabel(onList, settings.presetLabels)} is listed in the model picker.

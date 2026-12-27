@@ -7,6 +7,7 @@
 	import { cuPermissions } from '../cu-permissions.svelte.js';
 	import CuPermissionsPane from './CuPermissionsPane.svelte';
 	import { states } from '../looks/parts';
+	import SheetGroup from './SheetGroup.svelte';
 	// Each switch is named by its title, not its On/Off text (TD-5412, A11Y-06).
 	const uid = $props.id();
 
@@ -34,8 +35,9 @@
 	}
 </script>
 
-<div class="block" data-part="settings-block">
-	<div class="head" data-part="settings-head">
+<SheetGroup>
+<div class="block" data-part="settings-block group-rows">
+	<div class="head" data-part="settings-head group-title">
 		<p class="title" data-part="settings-title title">Computer use</p>
 		<span class="badge" data-part="settings-badge badge">Beta</span>
 	</div>
@@ -48,7 +50,7 @@
 	{/if}
 </div>
 
-<div class="row" data-part="settings-row">
+<div class="row" data-part="settings-row settings-tick">
 	<div>
 		<p class="title" data-part="settings-title title" id="{uid}-switch-1">Enable computer use</p>
 		<p class="hint" data-part="settings-hint hint" id="{uid}-switch-1-help">Allow the agent to view and control desktop apps.</p>
@@ -68,7 +70,7 @@
 	>
 </div>
 
-<div class="row" data-part="settings-row">
+<div class="row" data-part="settings-row settings-tick">
 	<div>
 		<p class="title" data-part="settings-title title" id="{uid}-switch-2">Restore hidden apps when done</p>
 		<p class="hint" data-part="settings-hint hint" id="{uid}-switch-2-help">Unhide apps hidden during full-control tasks.</p>
@@ -87,10 +89,12 @@
 		>{settings.cuUnhideOnFinish ? 'On' : 'Off'}</button
 	>
 </div>
+</SheetGroup>
 
-<div class="mode" data-part="settings-mode">
-	<div>
-		<p class="title" data-part="settings-title title">Control mode</p>
+<SheetGroup>
+<div class="mode" data-part="settings-mode group-rows">
+	<div data-part="group-rows">
+		<p class="title" data-part="settings-title title group-title">Control mode</p>
 		<p class="hint" data-part="settings-hint hint">Background asks before taking your pointer; Full control acts directly.</p>
 	</div>
 	<div class="seg" data-part="settings-seg choices" role="radiogroup" aria-label="Computer-use mode">
@@ -116,9 +120,11 @@
 		>
 	</div>
 </div>
+</SheetGroup>
 
-<div class="denied" data-part="settings-denied">
-	<p class="title" data-part="settings-title title">Denied apps</p>
+<SheetGroup>
+<div class="denied" data-part="settings-denied group-rows">
+	<p class="title" data-part="settings-title title group-title">Denied apps</p>
 	<p class="hint" data-part="settings-hint hint">
 		Blocked from agent input and blacked out in screenshots.
 	</p>
@@ -159,7 +165,9 @@
 		<button class="btn" data-part="settings-button button" type="submit">Add app</button>
 	</form>
 </div>
+</SheetGroup>
 
+<SheetGroup title="Permissions">
 <div class="grant" data-part="settings-grant">
 	<p class="title" data-part="settings-title title">Accessibility</p>
 	<span
@@ -183,6 +191,7 @@
 	>
 </div>
 <CuPermissionsPane variant="settings" />
+</SheetGroup>
 
 <style>
 	.block {

@@ -6,6 +6,7 @@
 	import { isManaged, managedNote } from '../managed';
 	import ManagedNote from './ManagedNote.svelte';
 	import ManagedScope from './ManagedScope.svelte';
+	import SheetGroup from './SheetGroup.svelte';
 	// Each switch is named by its title, not its On/Off text (TD-5412, A11Y-06).
 	const uid = $props.id();
 
@@ -16,8 +17,9 @@
 	let managed = $derived(isManaged(settings.managed, 'judgments'));
 </script>
 
-<div class="block" data-part="settings-block">
-	<div class="head" data-part="settings-head">
+<SheetGroup>
+<div class="block" data-part="settings-block group-rows">
+	<div class="head" data-part="settings-head group-title">
 		<p class="title" data-part="settings-title title">Judgments</p>
 		<span class="badge" data-part="settings-badge badge">Dev</span>
 	</div>
@@ -26,7 +28,7 @@
 </div>
 
 <ManagedScope held={managed}>
-<div class="row" data-part="settings-row">
+<div class="row" data-part="settings-row settings-tick">
 	<div>
 		<p class="title" data-part="settings-title title" id="{uid}-switch-1">Verify actions</p>
 		<p class="hint" data-part="settings-hint hint" id="{uid}-switch-1-help">Check computer-use actions against before/after state.</p>
@@ -46,7 +48,7 @@
 	>
 </div>
 
-<div class="row" data-part="settings-row">
+<div class="row" data-part="settings-row settings-tick">
 	<div>
 		<p class="title" data-part="settings-title title" id="{uid}-switch-2">Stop spinning runs</p>
 		<p class="hint" data-part="settings-hint hint" id="{uid}-switch-2-help">Pause unattended runs making no progress.</p>
@@ -66,7 +68,7 @@
 	>
 </div>
 
-<div class="row" data-part="settings-row">
+<div class="row" data-part="settings-row settings-tick">
 	<div>
 		<p class="title" data-part="settings-title title" id="{uid}-switch-3">Browser element picker</p>
 		<p class="hint" data-part="settings-hint hint" id="{uid}-switch-3-help">Use structured element selection before coordinate clicking.</p>
@@ -164,6 +166,7 @@
 	/>
 </div>
 </ManagedScope>
+</SheetGroup>
 
 <style>
 	.block {

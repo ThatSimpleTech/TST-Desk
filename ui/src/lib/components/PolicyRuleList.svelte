@@ -19,6 +19,7 @@
 	import { isManaged, managedNote } from '../managed';
 	import ManagedNote from './ManagedNote.svelte';
 	import { look } from '../looks/store.svelte.js';
+	import SheetGroup from './SheetGroup.svelte';
 	// Each switch is named by its title, not its On/Off text (TD-5412, A11Y-06).
 	const uid = $props.id();
 
@@ -55,7 +56,7 @@
 	let remoteName = $derived(machineNameFor(sessionId));
 </script>
 
-<div class="skip-all" data-part="settings-row">
+<div class="skip-all" data-part="settings-row settings-tick">
 	<div>
 		<p class="skip-title" data-part="settings-title title" id="{uid}-switch-1">Dangerously skip permissions</p>
 		<p class="hint" data-part="settings-hint hint" id="{uid}-switch-1-help">
@@ -107,10 +108,10 @@
 	<ManagedNote text={managedNote(settings.managed)} />
 {:else if !settings.skipAllApprovals && !canSkipAll}
 	<!-- TD-5283: a phone turns this on only if the computer allowed it. -->
-	<p class="hint off-note" data-part="settings-hint hint">{skipAllOffNote}</p>
+	<p class="hint off-note" data-part="settings-hint hint settings-tick-more">{skipAllOffNote}</p>
 {/if}
 
-<div class="skip-all" data-part="settings-row">
+<div class="skip-all" data-part="settings-row settings-tick">
 	<div>
 		<p class="skip-title" data-part="settings-title title" id="{uid}-switch-2">Load global memory</p>
 		<p class="hint" data-part="settings-hint hint" id="{uid}-switch-2-help">
@@ -135,6 +136,7 @@
 {#if look.current === 'modern'}
 	<h2 data-part="settings-sub title">Saved rules</h2>
 {/if}
+<SheetGroup title="Saved rules">
 {#if sessionId === null}
 	<EmptyState align="start" body="Open a workspace to see the rules saved for it." />
 {:else if remoteName !== null}
@@ -161,6 +163,7 @@
 		{/each}
 	</ul>
 {/if}
+</SheetGroup>
 
 <style>
 	.skip-confirm {

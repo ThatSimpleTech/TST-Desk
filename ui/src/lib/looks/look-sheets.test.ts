@@ -8,6 +8,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
+import type { LookId } from "./looks";
 import { BASE, LOOK_SHEETS, OWN_LOOKS, palette, sheetFiles, valueOf, type Tokens } from "./sheets.test-util";
 
 const read = (path: string): string => readFileSync(resolve(process.cwd(), path), "utf-8");
@@ -81,18 +82,18 @@ describe("Classic", () => {
 });
 
 describe("the files", () => {
-	it("are all read, in the order the window lays them: the values and the window first, the pages after", () => {
-		expect(sheetFiles("modern")).toEqual([
-			"src/lib/looks/modern.css",
-			"src/lib/looks/modern-chat.css",
-			"src/lib/looks/modern-pane.css",
-			"src/lib/looks/modern-pages.css",
-		]);
-		const imported = [...OWN_LOOKS.flatMap(sheetFiles), "src/lib/looks/message.css"].map((path) => path.split("/").pop());
+	const inOrder = (id: LookId): string[] => sheetFiles(id).map((path) => path.replace("src/lib/looks/", ""));
+
+	it("are read in the order the window lays them: the values and the window first, the pages after", () => {
+		expect(inOrder("modern")).toEqual(["modern.css", "modern-chat.css", "modern-pane.css", "modern-pages.css"]);
+		expect(inOrder("retro")).toEqual(["retro.css", "retro-pages.css"]);
+	});
+
+	it("are all in the window", () => {
 		const present = readdirSync(resolve(process.cwd(), "src/lib/looks"), { withFileTypes: true })
 			.map((entry) => entry.name)
 			.filter((name) => name.endsWith(".css"));
-		expect(present.sort()).toEqual(imported.sort());
+		expect(present.sort()).toEqual([...OWN_LOOKS.flatMap(inOrder), "message.css"].sort());
 	});
 });
 

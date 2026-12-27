@@ -35,6 +35,8 @@
 	import ModelCatalog from "./ModelCatalog.svelte";
 	import ManagedNote from "./ManagedNote.svelte";
 	import { isManaged, managedNote } from "../managed";
+	import SheetGroup from "./SheetGroup.svelte";
+	import { look } from "../looks/store.svelte.js";
 	// The Brain switch is described by its hint (TD-5412, A11Y-06).
 	const uid = $props.id();
 
@@ -197,8 +199,9 @@
 		{#each TIERS as tier (tier)}
 			{@const slugRefused = refusalOf(`model:${tier}:slug`)}
 			{@const windowRefused = refusalOf(`model:${tier}:window`)}
+			<SheetGroup title={ROLE[tier].name}>
 			<label class="field" data-part="settings-field form-field">
-				<span class="field-name" data-part="settings-field-name field-label">{ROLE[tier].name}</span>
+				<span class="field-name" data-part="settings-field-name field-label">{look.current === "retro" ? "Model" : ROLE[tier].name}</span>
 				<input
 					class="input"
 					data-part="settings-input field"
@@ -328,6 +331,7 @@
 					<p class="hint role" data-part="settings-hint hint">{imagesLine(roles.cards[tier])}</p>
 				{/if}
 			{/if}
+			</SheetGroup>
 		{/each}
 		<div class="actions" data-part="settings-actions actions">
 			<button

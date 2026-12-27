@@ -9,6 +9,7 @@
 	import AskMark from './AskMark.svelte';
 	import { decideFolderTrust, followingRemoteSession, session } from '../session-status.svelte.js';
 	import { hasInvisible, markedParts, previewOf } from '../trust-preview';
+	import RetroSign from './RetroSign.svelte';
 
 	const KIND_LABELS: Record<string, string> = {
 		instructions: 'Instructions',
@@ -49,6 +50,7 @@
 	<section class="trust-bar" data-part="trust-bar bar" aria-label="Project instructions trust" data-toasts-above>
 		{#if reviewing || hidden}
 			<article class="card" data-part="trust-card card" aria-label="Load this project's instructions?">
+				<RetroSign name="warn" />
 				<header class="card-head" data-part="trust-card-head card-head">
 					<AskMark icon="folder" />
 					<span class="card-title" data-part="trust-card-title card-title title"

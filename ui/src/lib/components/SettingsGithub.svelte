@@ -3,6 +3,7 @@
 	// code and the tokens never arrive. The browser opens only when asked,
 	// and only for an https URL with no userinfo.
 	import { connectGithub, disconnectGithub, settings } from '../settings.svelte.js';
+	import SheetGroup from './SheetGroup.svelte';
 
 	const OFF =
 		"GitHub is off until config.yaml sets connectors.github.client_id. Create a GitHub App, turn on Device Flow (no client secret, no callback URL), and paste that App's client id. The hosts are connectors.github.api_host and connectors.github.web_host.";
@@ -37,6 +38,7 @@
 	);
 </script>
 
+<SheetGroup title="GitHub account">
 {#if !settings.githubEnabled}
 	<p class="hint" data-part="settings-hint hint">GitHub is off until configured.</p>
 	<details class="setup-fold" data-part="settings-setup-fold fold">
@@ -66,6 +68,7 @@
 		{/if}
 	</div>
 {/if}
+</SheetGroup>
 
 <style>
 	.hint {

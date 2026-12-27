@@ -31,7 +31,7 @@
 	}
 </script>
 
-<div class="row" data-part="settings-row">
+<div class="row" data-part="settings-row settings-tick">
 	<p class="title" data-part="settings-title title" id="{uid}-title">Hold-to-talk dictation</p>
 	<button
 		class="choice"

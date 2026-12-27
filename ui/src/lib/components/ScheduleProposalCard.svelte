@@ -12,6 +12,7 @@
 		type PendingScheduleProposal,
 		type ScheduleEdit,
 	} from '../schedule-proposal';
+	import RetroSign from './RetroSign.svelte';
 
 	interface Props {
 		proposal: PendingScheduleProposal;
@@ -38,6 +39,7 @@
 
 <article class="card" data-part="schedule-card card" tabindex="-1" aria-label="Scheduled job proposal">
 	<p class="announce" data-part="schedule-card-announce" role="status">{#if announced}The agent proposes a scheduled job{/if}</p>
+	<RetroSign name="ask" />
 	<header class="card-head" data-part="schedule-card-head card-head">
 		<AskMark icon="clock" />
 		<span class="card-title" data-part="schedule-card-title card-title title">The agent proposes a scheduled job</span>

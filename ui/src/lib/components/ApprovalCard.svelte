@@ -30,6 +30,7 @@
 	import { machineNameFor } from '../machines.svelte.js';
 	import { classifyDiffLine, diffLines } from '../entry-view';
 	import type { PendingApproval } from '../approval';
+	import RetroSign from './RetroSign.svelte';
 
 	interface Props {
 		approval: PendingApproval;
@@ -159,6 +160,7 @@
 	<p class="announce" data-part="approval-announce" role="status">{#if announced}Approval needed{chat ? ` in ${chat}` : ''}: {summary}{/if}</p>
 	<header class="head" data-part="approval-head card-head">
 		<span class="head-icon" data-part="approval-head-icon" aria-hidden="true"><Icon name="alert" size={16} /></span>
+		<RetroSign name="warn" />
 		<div class="head-text" data-part="approval-head-text">
 			{#if chat}<span class="chat" data-part="approval-chat">{chat}</span>{/if}
 			<span class="title" data-part="approval-title card-title title">{summary}</span>

@@ -6,6 +6,7 @@
 	import { classifyDiffLine, diffLines } from '../entry-view';
 	import { accept, reject } from '../memory-proposal-store.svelte.js';
 	import type { PendingMemoryProposal } from '../memory-proposal';
+	import RetroSign from './RetroSign.svelte';
 
 	interface Props {
 		proposal: PendingMemoryProposal;
@@ -64,6 +65,7 @@
 	aria-label="Memory proposal"
 >
 	<p class="announce" data-part="memory-card-announce" role="status">{#if announced}The agent proposes a change to memory{/if}</p>
+	<RetroSign name="ask" />
 	<header class="card-head" data-part="memory-card-head card-head">
 		<AskMark icon="file" />
 		<span class="card-title" data-part="memory-card-title card-title title">Remember this?</span>

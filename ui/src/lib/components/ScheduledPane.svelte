@@ -53,6 +53,7 @@
 	import ScheduledFieldError from './ScheduledFieldError.svelte';
 	import ScheduledGraceField from './ScheduledGraceField.svelte';
 	import ScheduledMaxRunField from './ScheduledMaxRunField.svelte';
+	import SheetGroup from './SheetGroup.svelte';
 	import ScheduledHistory from './ScheduledHistory.svelte';
 	import ScheduledRetriesField from './ScheduledRetriesField.svelte';
 	import ScheduledThenField from './ScheduledThenField.svelte';
@@ -322,115 +323,119 @@
 		{/if}
 		<h2 class="form-title" data-part="scheduled-form-title">{formCopy.title}</h2>
 		<p class="lede" data-part="scheduled-lede hint">{formCopy.lede}</p>
-		<label class="field" data-part="scheduled-field form-field">
-			<span data-part="field-label">Describe the job</span>
-			<textarea
-				data-part="field"
-				rows="2"
-				value={scheduled.parseText}
-				oninput={(e) => setParseText(e.currentTarget.value)}
-				placeholder="every 2 hours in /home/me/proj summarize the inbox deliver to slack"
-			></textarea>
-		</label>
-		<button class="action" data-part="scheduled-action button" type="button" onclick={() => parseJobRequest()}>Parse</button>
-		<label class="field" data-part="scheduled-field form-field">
-			<span data-part="field-label">Workspace</span>
-			<span class="row" data-part="scheduled-row">
-				<input
-					data-part="field"
-					{...refusedJobField('workspace')}
-					type="text"
-					list="scheduled-workspaces"
-					value={scheduled.draft.workspace}
-					oninput={(e) => setDraftField('workspace', e.currentTarget.value)}
-					placeholder="~/Documents/project"
-				/>
-				<button class="action" data-part="scheduled-action button" type="button" onclick={browse}>Browse…</button>
-			</span>
-			<datalist id="scheduled-workspaces">
-				{#each known as path (path)}
-					<option value={path} label={workspaceName(path)}></option>
-				{/each}
-			</datalist>
-		</label>
-		<ScheduledFieldError name="workspace" />
-		<label class="field" data-part="scheduled-field form-field">
-			<span data-part="field-label">Instruction</span>
-			<textarea
-				data-part="field"
-				{...refusedJobField('instruction')}
-				rows="3"
-				value={scheduled.draft.instruction}
-				oninput={(e) => setDraftField('instruction', e.currentTarget.value)}
-			></textarea>
-		</label>
-		<ScheduledFieldError name="instruction" />
-		<label class="field" data-part="scheduled-field form-field">
-			<span data-part="field-label">Cadence</span>
-			<input
-				data-part="field"
-				{...refusedJobField('cadence')}
-				type="text"
-				value={scheduled.draft.cadence}
-				oninput={(e) => setDraftField('cadence', e.currentTarget.value)}
-				placeholder="weekdays at 7:45"
-			/>
-			<span class="hint" data-part="scheduled-hint hint">e.g. weekdays at 7:45 · every 2 hours · 45 7 * * 1-5</span>
-		</label>
-		<ScheduledFieldError name="cadence" />
-		<label class="field" data-part="scheduled-field form-field">
-			<span data-part="field-label">Deliver to</span>
-			<select
-				data-part="field"
-				{...refusedJobField('deliver_to')}
-				value={scheduled.draft.deliver_to}
-				onchange={(e) =>
-					setDraftField('deliver_to', e.currentTarget.value as typeof scheduled.draft.deliver_to)}
-			>
-				<option value="window">window</option>
-				<option value="slack">slack</option>
-				<option value="ntfy">ntfy</option>
-				<option value="email">email</option>
-			</select>
-		</label>
-		<ScheduledFieldError name="deliver_to" />
-		{#if scheduled.draft.deliver_to === 'email'}
+		<SheetGroup>
 			<label class="field" data-part="scheduled-field form-field">
-				<span data-part="field-label">Email address</span>
-				<input
+				<span data-part="field-label">Describe the job</span>
+				<textarea
 					data-part="field"
-					{...refusedJobField('email_to')}
-					type="email"
-					value={scheduled.draft.email_to}
-					oninput={(e) => setDraftField('email_to', e.currentTarget.value)}
-					placeholder="owner@example.com"
-				/>
+					rows="2"
+					value={scheduled.parseText}
+					oninput={(e) => setParseText(e.currentTarget.value)}
+					placeholder="every 2 hours in /home/me/proj summarize the inbox deliver to slack"
+				></textarea>
 			</label>
-			<ScheduledFieldError name="email_to" />
-		{/if}
-		<details class="advanced-fold" data-part="scheduled-advanced-fold fold" bind:open={advancedOpen}>
-			<summary data-part="fold-summary">Advanced options</summary>
-			<div class="advanced-body" data-part="scheduled-advanced-body">
-				<ScheduledTemplateFields />
-				<label class="field" data-part="scheduled-field form-field">
-					<span data-part="field-label">Next run</span>
+			<button class="action" data-part="scheduled-action button" type="button" onclick={() => parseJobRequest()}>Parse</button>
+		</SheetGroup>
+		<SheetGroup>
+			<label class="field" data-part="scheduled-field form-field">
+				<span data-part="field-label">Workspace</span>
+				<span class="row" data-part="scheduled-row">
 					<input
 						data-part="field"
-						{...refusedJobField('next_run')}
+						{...refusedJobField('workspace')}
 						type="text"
-						value={scheduled.draft.next_run}
-						oninput={(e) => setDraftField('next_run', e.currentTarget.value)}
+						list="scheduled-workspaces"
+						value={scheduled.draft.workspace}
+						oninput={(e) => setDraftField('workspace', e.currentTarget.value)}
+						placeholder="~/Documents/project"
+					/>
+					<button class="action" data-part="scheduled-action button" type="button" onclick={browse}>Browse…</button>
+				</span>
+				<datalist id="scheduled-workspaces">
+					{#each known as path (path)}
+						<option value={path} label={workspaceName(path)}></option>
+					{/each}
+				</datalist>
+			</label>
+			<ScheduledFieldError name="workspace" />
+			<label class="field" data-part="scheduled-field form-field">
+				<span data-part="field-label">Instruction</span>
+				<textarea
+					data-part="field"
+					{...refusedJobField('instruction')}
+					rows="3"
+					value={scheduled.draft.instruction}
+					oninput={(e) => setDraftField('instruction', e.currentTarget.value)}
+				></textarea>
+			</label>
+			<ScheduledFieldError name="instruction" />
+			<label class="field" data-part="scheduled-field form-field">
+				<span data-part="field-label">Cadence</span>
+				<input
+					data-part="field"
+					{...refusedJobField('cadence')}
+					type="text"
+					value={scheduled.draft.cadence}
+					oninput={(e) => setDraftField('cadence', e.currentTarget.value)}
+					placeholder="weekdays at 7:45"
+				/>
+				<span class="hint" data-part="scheduled-hint hint">e.g. weekdays at 7:45 · every 2 hours · 45 7 * * 1-5</span>
+			</label>
+			<ScheduledFieldError name="cadence" />
+			<label class="field" data-part="scheduled-field form-field">
+				<span data-part="field-label">Deliver to</span>
+				<select
+					data-part="field"
+					{...refusedJobField('deliver_to')}
+					value={scheduled.draft.deliver_to}
+					onchange={(e) =>
+						setDraftField('deliver_to', e.currentTarget.value as typeof scheduled.draft.deliver_to)}
+				>
+					<option value="window">window</option>
+					<option value="slack">slack</option>
+					<option value="ntfy">ntfy</option>
+					<option value="email">email</option>
+				</select>
+			</label>
+			<ScheduledFieldError name="deliver_to" />
+			{#if scheduled.draft.deliver_to === 'email'}
+				<label class="field" data-part="scheduled-field form-field">
+					<span data-part="field-label">Email address</span>
+					<input
+						data-part="field"
+						{...refusedJobField('email_to')}
+						type="email"
+						value={scheduled.draft.email_to}
+						oninput={(e) => setDraftField('email_to', e.currentTarget.value)}
+						placeholder="owner@example.com"
 					/>
 				</label>
-				<ScheduledFieldError name="next_run" />
-				<ScheduledGraceField />
-				<ScheduledRetriesField />
-				<ScheduledMaxRunField />
-				<ScheduledThenField />
-				<ScheduledCalendarField />
-				<ScheduledPinFields />
-			</div>
-		</details>
+				<ScheduledFieldError name="email_to" />
+			{/if}
+			<details class="advanced-fold" data-part="scheduled-advanced-fold fold" bind:open={advancedOpen}>
+				<summary data-part="fold-summary">Advanced options</summary>
+				<div class="advanced-body" data-part="scheduled-advanced-body">
+					<ScheduledTemplateFields />
+					<label class="field" data-part="scheduled-field form-field">
+						<span data-part="field-label">Next run</span>
+						<input
+							data-part="field"
+							{...refusedJobField('next_run')}
+							type="text"
+							value={scheduled.draft.next_run}
+							oninput={(e) => setDraftField('next_run', e.currentTarget.value)}
+						/>
+					</label>
+					<ScheduledFieldError name="next_run" />
+					<ScheduledGraceField />
+					<ScheduledRetriesField />
+					<ScheduledMaxRunField />
+					<ScheduledThenField />
+					<ScheduledCalendarField />
+					<ScheduledPinFields />
+				</div>
+			</details>
+		</SheetGroup>
 		{#if scheduled.error !== null}
 			<p class="error" data-part="scheduled-error error" role="alert">{scheduled.error}</p>
 		{/if}

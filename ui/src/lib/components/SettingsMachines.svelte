@@ -31,6 +31,7 @@
 	import { remoteAttach } from '../remote-attach.svelte.js';
 	import { settings } from '../settings.svelte.js';
 	import type { MachineSummary } from '../protocol';
+	import SheetGroup from './SheetGroup.svelte';
 
 	const onComputer = isTauri();
 	let canManage = $derived(onComputer || settings.thisDeviceFullTrust);
@@ -85,6 +86,7 @@
 {:else}
 	<p class="hint" data-part="settings-hint hint">Pair another computer over Tailscale or LAN to view its sessions here.</p>
 
+	<SheetGroup title="Paired computers">
 	{#if machines.list.length === 0}
 		<p class="empty" data-part="settings-empty">{machines.loaded ? 'No other computers yet.' : 'Loading…'}</p>
 	{:else}
@@ -144,8 +146,11 @@
 		</ul>
 	{/if}
 
+	</SheetGroup>
+
 	{#if onComputer}
-		<h2 class="sub" data-part="settings-sub title">Add a computer</h2>
+		<SheetGroup>
+		<h2 class="sub" data-part="settings-sub title group-title">Add a computer</h2>
 		<p class="hint" data-part="settings-hint hint">Copy a pairing link from Settings → Phones and devices on the other computer, or enter its address and code.</p>
 		<div class="modes" data-part="settings-modes choices" role="radiogroup" aria-label="How to add">
 			<button
@@ -223,6 +228,7 @@
 		{:else if machines.added !== null}
 			<p class="ok" data-part="settings-ok success" role="status">Added {machines.added}. Its sessions show up in the list.</p>
 		{/if}
+		</SheetGroup>
 	{:else}
 		<p class="hint" data-part="settings-hint hint">{readOnlyCopy(hubName)}</p>
 	{/if}

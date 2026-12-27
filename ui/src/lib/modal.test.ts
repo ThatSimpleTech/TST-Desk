@@ -242,3 +242,35 @@ describe("an inline confirm", () => {
 		expect(document.activeElement).toBe(opener);
 	});
 });
+
+describe("what Tab goes round in", () => {
+	it("counts a fold's heading, and leaves out what a closed fold or a locked group holds", () => {
+		host.innerHTML = `
+			<button id="a">A</button>
+			<details><summary id="b">More</summary><button id="inside">Inside</button>
+				<details open><summary id="deep">Deep</summary><button id="deeper">Deeper</button></details></details>
+			<fieldset disabled><button id="locked">Locked</button></fieldset>
+			<details open><summary id="c">Open</summary><button id="d">D</button></details>
+			<details><summary id="last">Setup guide</summary><a href="#x" id="hidden">x</a></details>`;
+		expect(focusables(host).map((el) => el.id)).toEqual(["a", "b", "c", "d", "last"]);
+	});
+
+	it("reaches a fold that is the last thing in the dialog, both ways", () => {
+		host.innerHTML = '<div id="box"><button id="a">A</button><details><summary id="last">Setup guide</summary><button>x</button></details></div>';
+		const box = host.querySelector<HTMLElement>("#box")!;
+		const open = modal(box);
+		const tab = (shiftKey: boolean) => {
+			const event = new KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true });
+			document.activeElement!.dispatchEvent(event);
+			return event.defaultPrevented;
+		};
+		host.querySelector<HTMLElement>("#a")!.focus();
+		// Not taken over: the browser itself goes on to the fold.
+		expect(tab(false)).toBe(false);
+		expect(tab(true)).toBe(true);
+		expect(document.activeElement?.id).toBe("last");
+		expect(tab(false)).toBe(true);
+		expect(document.activeElement?.id).toBe("a");
+		open.destroy();
+	});
+});

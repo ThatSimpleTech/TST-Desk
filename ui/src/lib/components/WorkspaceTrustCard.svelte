@@ -10,6 +10,7 @@
 	} from '../session-status.svelte.js';
 	import AskMark from './AskMark.svelte';
 	import { trustCardMode } from '../workspace-trust';
+	import RetroSign from './RetroSign.svelte';
 
 	const mode = $derived(trustCardMode(session.configTrust));
 	const remote = $derived(followingRemoteSession());
@@ -26,6 +27,7 @@
 	<footer class="trust-bar" data-part="trust-bar bar" aria-label="Workspace config trust">
 		{#if mode === 'ask' || reviewing}
 			<article class="card" data-part="trust-card card" aria-label="Trust this workspace's config?">
+				<RetroSign name="warn" />
 				<header class="card-head" data-part="trust-card-head card-head">
 					<AskMark icon="folder" />
 					<span class="card-title" data-part="trust-card-title card-title title">Trust this workspace's config?</span>

@@ -35,31 +35,31 @@ export interface Sheet {
 	forced: Tokens;
 }
 
-/** A rule opened by exactly this selector, in every one of *sheets* that has
- *  one, a later sheet over an earlier. At least one must. */
-function layered(sheets: string[], selector: string): Tokens {
-	const has = sheets.filter((css) => css.includes(`${selector} {`));
-	if (has.length === 0) throw new Error(`no rule for ${selector}`);
-	return Object.assign({}, ...has.map((css) => tokensIn(css, `${selector} {`)));
-}
-
+/** One sheet out of the files that make it, a later file over an earlier. What
+ *  a phone changes is indented in its `@media` and not meant here, so a block
+ *  has to start its line; the dark one by the system is always in one. */
 function read(paths: string[], root: string): Sheet {
-	const sheets = paths.map(sheet);
+	const files = paths.map((path) => `\n${sheet(path)}`);
+	const block = (selector: string): Tokens => {
+		const has = files.filter((css) => css.includes(selector));
+		if (has.length === 0) throw new Error(`no rule for ${selector}`);
+		return Object.assign({}, ...has.map((css) => tokensIn(css, selector)));
+	};
 	return {
-		css: sheets.join("\n"),
-		light: layered(sheets, root),
-		media: layered(sheets, `${root}:not([data-theme="light"])`),
-		forced: layered(sheets, `${root}[data-theme="dark"]`),
+		css: files.join("\n"),
+		light: block(`\n${root} {`),
+		media: block(`${root}:not([data-theme="light"]) {`),
+		forced: block(`\n${root}[data-theme="dark"] {`),
 	};
 }
 
 export const BASE = read(["src/lib/tokens.css"], ":root");
 
-/** The looks with a file of their own. Classic is the base. */
+/** The looks with files of their own. Classic is the base. */
 export const OWN_LOOKS = LOOK_IDS.filter((id) => id !== "classic");
 
-/** A look's own files, as app.css imports them: retro.css, or modern.css and
- *  then modern-pages.css. */
+/** A look's own files, as app.css imports them: retro.css, then
+ *  retro-pages.css. */
 export function sheetFiles(id: LookId): string[] {
 	const imports = [...sheet("src/app.css").matchAll(/^@import '\.\/(lib\/looks\/([a-z]+)(?:-[a-z]+)*\.css)';/gm)];
 	return imports.filter((m) => m[2] === id).map((m) => `src/${m[1]}`);

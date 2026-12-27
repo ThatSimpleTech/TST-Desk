@@ -24174,3 +24174,10 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
   each look. Every fix would then be made three times.
 - The accent did many jobs at once: main button, active row, link, focus and more. Each job now has a token of its
   own that starts as the accent. Without that a look could not have black buttons and a yellow mark.
+- Retro's headings are set in a pixel font of our own, TST Pixel (`ui/static/fonts/tst-pixel-bold.woff2`, 5,876
+  bytes), drawn for this app. Other option: one of the free pixel fonts, and one more licence to carry.
+- Retro is two sheets, `looks/retro.css` and `looks/retro-pages.css`: the values, the shared parts and the main
+  window, then Settings and the other pages. The tests find a look's sheets by name, so another one is held to the
+  same.
+- In Retro's dark theme an empty message box shows a block cursor: solid while the box has the keyboard, an outline
+  while it has not. It never blinks, with or without reduced motion.

@@ -7,6 +7,7 @@
 	import { setDeviceTrust } from '../settings.svelte.js';
 	import { FULL_TRUST_ACTS, fullTrustCopy } from '../device-trust';
 	import type { RemoteDeviceSummary } from '../protocol';
+	import { look } from '../looks/store.svelte.js';
 
 	let { device, onclose }: { device: RemoteDeviceSummary; onclose: () => void } = $props();
 
@@ -44,7 +45,9 @@
 		</ul>
 		<details class="acts-fold" data-part="device-trust-acts-fold fold">
 			<summary class="acts-summary" data-part="device-trust-acts-summary fold-summary">All permitted actions ({FULL_TRUST_ACTS.length})</summary>
-			<ul class="points" data-part="device-trust-points list" aria-label="What full trust allows">
+			<!-- In Retro the list scrolls in a box of its own, so the keys must reach it. -->
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+			<ul class="points" data-part="device-trust-points list" aria-label="What full trust allows" tabindex={look.current === 'retro' ? 0 : undefined}>
 				{#each FULL_TRUST_ACTS as act (act.key)}
 					<li>{act.words}</li>
 				{/each}

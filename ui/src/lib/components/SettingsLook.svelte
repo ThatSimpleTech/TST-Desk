@@ -19,7 +19,7 @@
 	}
 </script>
 
-<p class="title" data-part="settings-title title" id="look-title">Look</p>
+<p class="title" data-part="settings-title title group-title" id="look-title">Look</p>
 <div class="tiles" data-part="settings-tiles choices" role="radiogroup" aria-labelledby="look-title" aria-describedby="look-hint">
 	{#each LOOKS as option, index (option.id)}
 		{@const chosen = look.current === option.id}

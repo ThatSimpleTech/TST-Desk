@@ -120,12 +120,24 @@
 	import { narrowMediaQuery } from '../layout-mode';
 	import { states } from '../looks/parts';
 	import { look } from '../looks/store.svelte.js';
+	import { rowTitleFull } from '../rail-activity';
 
 	// TD-3701: one AppShell. Below 640px the CSS hides rail + inspector;
 	// showRail / rightPane.open reveal them again. The inspector starts
 	// collapsed on desktop too so the chat pane stays uncluttered until opened.
 	let narrow = $state(false);
 	let showRail = $state(false);
+
+	// Retro (TD-5567): a window of that time has the name of what is open in its
+	// title bar. The other looks have no title bar to put it in. Drawn by the
+	// sheet from `data-name`: it repeats what the list says, so nobody has to
+	// hear it twice.
+	const openName = $derived.by(() => {
+		if (look.current !== 'retro') return null;
+		if (projects.surface !== 'home') return projects.surface[0].toUpperCase() + projects.surface.slice(1);
+		const row = sessions.rows.find((one) => one.sessionId === chat.sessionId);
+		return row === undefined ? null : rowTitleFull(row);
+	});
 
 	// TD-5171: on a phone one panel shows at a time, full width. The list
 	// opens expanded, and picking a session or a surface goes back to it.
@@ -527,6 +539,7 @@
 	<span class="shell-title" data-part="header-title">TST Desk</span>
 	<!-- Modern (TD-5567) has it at the left edge, before the chat's name. -->
 	{#if narrow && look.current === 'modern'}{@render sessionsButton()}{/if}
+	{#if openName !== null}<span class="shell-open" data-part="header-open" data-name={openName}></span>{/if}
 	<!-- Connection state (TD-1003) sits beside the wordmark: nothing at all
 	     while connected, a labelled pill for anything else. -->
 	<ConnectionBanner />
@@ -771,6 +784,11 @@
 		font-weight: var(--weight-display);
 		letter-spacing: var(--tracking-display);
 		color: var(--color-ink);
+	}
+
+	/* Only in the Retro look, which says where it shows (looks/retro.css). */
+	.shell-open {
+		display: none;
 	}
 
 	/* Push the header's tool buttons to the right edge. */

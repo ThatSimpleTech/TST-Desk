@@ -8,6 +8,7 @@
 	import { refusedAttrs } from "../field-error";
 	import { awaitAnswer, clearRefusal, forgetForms, refusalOf } from "../form-refusals.svelte.js";
 	import FieldError from "./FieldError.svelte";
+	import SheetGroup from "./SheetGroup.svelte";
 
 	const uid = $props.id();
 	const refused = $derived(refusalOf("budget"));
@@ -65,6 +66,7 @@
 {#if session.sessionId === null}
 	<p class="hint" data-part="settings-hint hint">Open a workspace to set its budget.</p>
 {:else}
+	<SheetGroup title="This chat">
 	<p class="hint" data-part="settings-hint hint">Optional session spend limit. Leave blank for unlimited.</p>
 	<label class="field" data-part="settings-field form-field">
 		<span class="field-name" data-part="settings-field-name field-label">Spend</span>
@@ -88,6 +90,7 @@
 			<button class="clear" data-part="settings-clear button" type="button" onclick={() => save(null)}>Clear</button>
 		{/if}
 	</div>
+	</SheetGroup>
 {/if}
 
 <style>

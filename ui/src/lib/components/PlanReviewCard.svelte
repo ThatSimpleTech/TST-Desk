@@ -11,6 +11,7 @@
 	import { approvePlan, canReview, rejectPlan, type PlanCard } from '../plan-review-store.svelte.js';
 	import { approvalWaitCopy } from '../machines';
 	import { machineNameFor } from '../machines.svelte.js';
+	import RetroSign from './RetroSign.svelte';
 
 	interface Props {
 		card: PlanCard;
@@ -65,6 +66,7 @@
 	onkeydown={onKeydown}
 >
 	<p class="announce" data-part="plan-review-announce" role="status">{#if announced}The agent has a plan for you to review{/if}</p>
+	<RetroSign name="ask" />
 	<header class="head" data-part="plan-review-head card-head">
 		<span class="head-icon" data-part="plan-review-head-icon" aria-hidden="true"><Icon name="layers" size={16} /></span>
 		<span class="title" data-part="plan-review-title card-title title">The agent's plan</span>

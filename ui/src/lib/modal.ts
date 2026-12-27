@@ -32,11 +32,20 @@ const FOCUSABLE = [
 	"textarea:not([disabled])",
 	"[tabindex]:not([tabindex='-1'])",
 	"[contenteditable='true']",
+	"summary",
 ].join(",");
+
+/** Out of sight in a fold that is closed. Its own heading is not. */
+function folded(el: HTMLElement): boolean {
+	for (let fold = el.closest("details:not([open])"); fold; fold = fold.parentElement?.closest("details:not([open])") ?? null) {
+		if (el.tagName !== "SUMMARY" || el.parentElement !== fold) return true;
+	}
+	return false;
+}
 
 export function focusables(root: HTMLElement): HTMLElement[] {
 	return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
-		(el) => !el.closest("[inert]") && el.getAttribute("aria-hidden") !== "true",
+		(el) => !el.closest("[inert]") && el.getAttribute("aria-hidden") !== "true" && !el.matches(":disabled") && !folded(el),
 	);
 }
 

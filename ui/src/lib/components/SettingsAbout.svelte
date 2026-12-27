@@ -17,6 +17,7 @@
 		update,
 	} from '../update.svelte';
 	import { states } from '../looks/parts';
+	import SheetGroup from './SheetGroup.svelte';
 	// Each switch is named by its title, not its On/Off text (TD-5412, A11Y-06).
 	const uid = $props.id();
 
@@ -45,7 +46,8 @@
 
 <p class="version" data-part="settings-version">TST Desk {version}</p>
 
-<div class="row" data-part="settings-row">
+<SheetGroup title="Updates">
+<div class="row" data-part="settings-row settings-tick">
 	<div>
 		<p class="title" data-part="settings-title title" id="{uid}-switch-1">Automatic updates</p>
 		<p class="hint" data-part="settings-hint hint" id="{uid}-switch-1-help">
@@ -95,8 +97,11 @@
 {#if status?.release_url && status.phase !== 'up_to_date' && status.phase !== 'idle'}
 	<button class="choice" data-part="settings-button button" type="button" onclick={openReleasePage}>Open releases page</button>
 {/if}
+</SheetGroup>
 
+<SheetGroup>
 <SupportBundlePanel />
+</SheetGroup>
 
 <DataBackupPanel />
 

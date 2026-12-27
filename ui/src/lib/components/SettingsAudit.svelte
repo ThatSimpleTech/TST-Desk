@@ -30,6 +30,7 @@
 	import { openInEditor } from '../open-file';
 	import AuditRowItem from './AuditRowItem.svelte';
 	import EmptyState from './EmptyState.svelte';
+	import { look } from '../looks/store.svelte.js';
 
 	// The dates shown are the ones the store applies: the pane can close and
 	// open again while the filters stay (review round 1).
@@ -87,7 +88,7 @@
 	}
 </script>
 
-<div class="audit" data-part="settings-audit">
+<div class="audit" data-part="settings-audit group-rows">
 	{#if audit.status === 'computer_only'}
 		<p class="note" data-part="settings-note notice" role="status">
 			The audit log can be read only on the computer itself. Open Settings → Audit there.
@@ -157,6 +158,12 @@
 		{:else if audit.status === 'ready' && audit.rows.length === 0}
 			<EmptyState compact body="No audit rows match these filters." />
 		{:else}
+			{#if look.current === 'retro'}
+				<!-- The heads of the columns; each row says the same in words. -->
+				<p data-part="settings-rows-head" aria-hidden="true">
+					<span>Time</span><span>Kind</span><span>Class</span><span>What</span><span>Approval</span>
+				</p>
+			{/if}
 			<ul class="rows" data-part="settings-rows list" aria-label="Audit rows">
 				{#each nestAuditRows(audit.rows) as group (auditRowKey(group.row))}
 					<AuditRowItem row={group.row} workers={group.workers} />
