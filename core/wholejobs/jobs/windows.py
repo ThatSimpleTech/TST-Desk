@@ -143,7 +143,11 @@ async def change_in_the_list_reaches_all_windows(j: Job) -> None:
     )  # fmt: skip
     missed = []
     for what, kind, fields, answer, told in changes:
-        await first.ask(kind, "session_state" if kind == "new_session" else answer, **fields)
+        if kind == "new_session":
+            await first.ask(kind, "session_state", **fields)
+            kind, fields = "list_sessions", {}
+        if not told(await first.ask(kind, answer, **fields)):
+            await first.wait(answer, fits=told)  # the window that did it sees it in any case
         try:
             await second.wait(answer, fits=told, seconds=1)
         except JobFailed:

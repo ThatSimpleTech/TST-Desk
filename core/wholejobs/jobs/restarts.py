@@ -34,14 +34,16 @@ async def waiting_messages_after_a_hard_stop(j: Job) -> None:
         say("One. ", wait("never"), "Two.", asked="Count to two."),
         say("Watered.", asked="Water the roses."),
         say("Yes.", asked="Is that all?"),
+        say("Really.", asked="Really?"),
     )
     window = await j.open_chat()
     await window.say("Hello.")
     first = window.all("user_message_accepted")[0]["message_id"]
     await window.write("Count to two.")
     await window.sees("One. ")
-    for text in ("Water the roses.", "Cut the hedge."):
-        message_id = await window.write(text)
+    texts = ["Water the roses.", "Cut the hedge."]
+    waiting = [await window.write(text) for text in texts]
+    for message_id in waiting:
         await window.wait("user_message_accepted", message_id=message_id)
     await j.saved("One. ")
     await j.engine.kill()
@@ -53,7 +55,6 @@ async def waiting_messages_after_a_hard_stop(j: Job) -> None:
     end = window.all("turn_complete")[-1]
     equal(end["error_code"], "interrupted_by_restart", "how the turn that was cut off ended")
     held = window.all("queued_messages")[-1]["messages"]
-    texts = ["Water the roses.", "Cut the hedge."]
     equal([message["content"] for message in held], texts, "the messages that wait")
     (row,) = (await window.ask("list_sessions", "session_list"))["sessions"]
     equal(row["attention"], None, "the mark of a chat that was opened")
@@ -73,3 +74,12 @@ async def waiting_messages_after_a_hard_stop(j: Job) -> None:
     asked = ["Hello.", "Count to two.", "Water the roses.", "Is that all?"]
     equal(_turns(window), asked, "what the person said")
     lacks(j.model.calls[-1].text, "Cut the hedge.", "what the model was told")
+
+    # The dropped one stands in no chat and no queue. After another stop it is still known.
+    await j.saved("Is that all?")
+    await j.engine.kill()
+    await _again(j, window)
+    await window.show(window.chat)
+    await _once_more(window, "Cut the hedge.", waiting[1])
+    await window.say("Really?")
+    equal(_turns(window), [*asked, "Really?"], "what the person said, after another stop")

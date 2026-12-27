@@ -101,7 +101,9 @@ async def engine_comes_and_goes(j: Job) -> None:
     await window.say("Go on.")
     equal(window.answer(), "Here.", "the next answer")
 
-    # The system tells it to end, as at a logout.
+    # The system tells it to end, as at a logout. It has asked the model by then what is worth
+    # keeping of the turn; a stop in the middle of that would leave it to the clock what it cost.
+    await j.saved("Here.")
     os.kill(j.engine.runs[-1]["pid"], signal.SIGTERM)
     await _ends(j, window)
 
