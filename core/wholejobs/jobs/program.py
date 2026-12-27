@@ -87,6 +87,7 @@ async def engine_comes_and_goes(j: Job) -> None:
     await window.write("Count to two.")
     await window.sees("One. ")
     old = j.engine.token
+    j.engine.will_end()
     await window.send("shutdown")
     await _ends(j, window)
 
@@ -101,9 +102,9 @@ async def engine_comes_and_goes(j: Job) -> None:
     await window.say("Go on.")
     equal(window.answer(), "Here.", "the next answer")
 
-    # The system tells it to end, as at a logout. It has asked the model by then what is worth
-    # keeping of the turn; a stop in the middle of that would leave it to the clock what it cost.
+    # The system tells it to end, as at a logout, when all of the turn is on the disk.
     await j.saved("Here.")
+    j.engine.will_end()
     os.kill(j.engine.runs[-1]["pid"], signal.SIGTERM)
     await _ends(j, window)
 
@@ -111,6 +112,7 @@ async def engine_comes_and_goes(j: Job) -> None:
     app = await asyncio.create_subprocess_exec("sleep", "600")
     await j.start_again(window, parent=app.pid)
     await window.show(window.chat, window.last_seq() + 1)
+    j.engine.will_end()
     app.kill()
     await app.wait()
     await _ends(j, window)
