@@ -30,7 +30,8 @@ jobs:
 
   python:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The tests take about 24 to 31 minutes, depending on the runner (TD-5521).
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: core
