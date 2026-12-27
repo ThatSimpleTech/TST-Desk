@@ -18,6 +18,7 @@ import {
 } from "./connection-status.svelte.js";
 import type { NewAttachment } from "./attachments";
 import { createChatState, createChatStore, showCancel, type ChatState } from "./chat-store";
+import { focusComposerIfFree } from "./composer-focus";
 import { compactNotSentCopy } from "./context-gauge";
 import { OUTBOX_KEY_PREFIX } from "./message-outbox";
 import { notify } from "./notifications.svelte.js";
@@ -60,7 +61,10 @@ const store = createChatStore(
     // A bind nobody clicked (TD-5201): the title bar and the task strip follow
     // the pane. Before, they kept the chat it had left, and at startup they
     // waited for its replay, then attached it a second time.
-    onAutoBind: (summary) => focusSession(summary.session_id, summary.state, summary.workspace_path),
+    onAutoBind: (summary) => {
+      focusSession(summary.session_id, summary.state, summary.workspace_path);
+      focusComposerIfFree();
+    },
   },
   chat,
 );

@@ -527,6 +527,21 @@ def withheld(workspace: str | Path) -> list[ProjectFile]:
     return list(view.files) if view.state in ("pending", "declined") else []
 
 
+def not_loaded(workspace: str | Path) -> str | None:
+    """What a turn starting in *workspace* goes without (TD-5529): "AGENTS.md and 2 more".
+
+    From the view of the last few seconds, because every turn asks. A decision
+    on the card clears that view, so it counts from the next turn on.
+    """
+    if _store is None:
+        return None
+    view = _store.recent_view(workspace)
+    if view.state not in ("pending", "declined") or not view.files:
+        return None
+    more = len(view.files) - 1
+    return view.files[0].path + (f" and {more} more" if more else "")
+
+
 def kinds_label(files: Iterable[ProjectFile]) -> str:
     names = {
         "instructions": "AGENTS.md",

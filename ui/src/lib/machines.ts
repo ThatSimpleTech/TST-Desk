@@ -9,7 +9,7 @@ import { machineOf } from "./bridged-id";
 import { relativeWords } from "./device-words";
 import { pairLinkFromTyped, parsePairLink } from "./pairing";
 import type { AddMachine, MachineStatus, MachineSummary } from "./protocol";
-import { railOrder, groupRowsByRecency } from "./rail";
+import { railOrder, groupRowsByRecency, withAttentionFirst, type AttentionRow } from "./rail";
 
 /** The local section's title on a desktop. A phone uses its hub's name. */
 export const THIS_COMPUTER = "This computer";
@@ -62,7 +62,9 @@ export function railSections<T extends { sessionId: string }>(
 
 /** Keyboard order across sections: each section's recency groups in turn,
  *  so ⌘⌥↑/↓ walks the rail top to bottom as drawn. */
-export function sessionOrderAcross<T extends { sessionId: string; updatedAt: string; starred: boolean }>(
+export function sessionOrderAcross<
+  T extends { sessionId: string; updatedAt: string; starred: boolean } & AttentionRow,
+>(
   rows: readonly T[],
   machines: readonly MachineSummary[],
 ): string[] {
@@ -70,10 +72,14 @@ export function sessionOrderAcross<T extends { sessionId: string; updatedAt: str
 }
 
 /** The rows the collapsed strip draws, in the expanded rail's section order.
- *  With no paired computers this is `rows` unchanged. */
-export function stripRows<T extends { sessionId: string }>(rows: readonly T[], machines: readonly MachineSummary[]): T[] {
-  if (machines.length === 0) return [...rows];
-  return railSections(rows, machines).flatMap((section) => section.rows);
+ *  With no paired computers this is one list. What needs attention stands on
+ *  top of each, as it does in the expanded rail (TD-5523). */
+export function stripRows<T extends { sessionId: string } & AttentionRow>(
+  rows: readonly T[],
+  machines: readonly MachineSummary[],
+): T[] {
+  if (machines.length === 0) return withAttentionFirst(rows);
+  return railSections(rows, machines).flatMap((section) => withAttentionFirst(section.rows));
 }
 
 /**

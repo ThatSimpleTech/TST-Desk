@@ -39,6 +39,7 @@ from .config import DEFAULT_MAX_RUN_SECONDS
 from .logging import user_data_dir
 from .protocol import PROTOCOL_VERSION
 from .provider import RetryConfig, worst_case_retry_seconds
+from .turn_outcome import ending_line
 from .ws import read_port_file
 
 if TYPE_CHECKING:
@@ -301,8 +302,13 @@ def _visible_event_line(event: dict[str, Any]) -> str | None:
         return PLAN_WAITING
     if typ == "turn_complete":
         if event.get("failed"):
-            return f"turn failed: {event.get('error_code') or 'turn_failed'}"
-        return "turn complete"
+            detail = (event.get("failure") or {}).get("detail")
+            code = f"turn failed: {event.get('error_code') or 'turn_failed'}"
+            return f"{code}: {detail}" if detail else code
+        # TD-5521: how the job ended, and what it leaves for the person.
+        needs, before = event.get("needs") or [], event.get("before") or []
+        not_run = event.get("not_run")
+        return ending_line(event.get("outcome"), needs, before, not_run) or "turn complete"
     return None
 
 

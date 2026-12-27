@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import time
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import partial
@@ -29,7 +30,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, TypeVar, cast
 
 from .approval_record import ApprovalDecision
-from .audit import AuditStore, DecisionClass, ModelCallRow, ToolCallStatus
+from .audit import AuditStore, DecisionClass, ToolCallStatus
 from .autonomy.worker import JudgmentAudit
 from .cost import CostTracker, billable_cached_tokens
 from .logging import get_logger
@@ -154,7 +155,8 @@ class AuditWriter:
         # TD-5121: ask_user questions waiting for their answer, by session
         # then tool call id, as JSON-able dicts.
         self._pending_questions: dict[str, dict[str, list[dict[str, Any]]]] = {}
-        self._pending_model_calls: dict[str, list[CallRecord]] = {}
+        # TD-5525: the running turn's key, by session, made at its first call.
+        self._turn_keys: dict[str, str] = {}
         self._turn_counters: dict[str, int] = {}
         # Edge-triggered "audit incomplete" reporting: the user is told
         # on the first failure after a run of successes, not per write.
@@ -186,11 +188,6 @@ class AuditWriter:
         # From here a lock is waited on briefly, so draining the queue and
         # closing stay inside the shutdown budget (TD-5420, review round 8).
         self._store.begin_closing()
-        # Model calls buffered for turns that never completed (cancelled
-        # mid-stream, daemon shutdown) must not be lost — daemon shutdown
-        # flushes state (TD-201). Linked turn_id is unknown; record unlinked.
-        for sid in list(self._pending_model_calls):
-            self._flush_pending_model_calls(sid)
         for sid in list(self._pending_calls):
             self._flush_held_approvals(sid)
         if self._drain_task is not None:
@@ -206,11 +203,10 @@ class AuditWriter:
     ) -> tuple[float, int]:
         """What the turn a restart cut off had spent: (dollars, tokens) (TD-5458).
 
-        *since* is when it began. Read like :meth:`read_spend`, after the chat's buffered calls.
+        *since* is when it began. Read like :meth:`read_spend`.
         """
         from .audit_spend import cut_turn_spend
 
-        self._flush_pending_model_calls(session_id)
         return await self._read(
             session_id, lambda store: cut_turn_spend(store, session_id, folder, since)
         )
@@ -218,8 +214,8 @@ class AuditWriter:
     async def read_spend(self, session_id: str, folder: Path | None = None) -> PriorSpend:
         """What *session_id* has spent, read from this writer's own store and the folder.
 
-        JOURNEY1-14: the read goes through the write queue, after the chat's
-        buffered calls, so it sees every call this run made, and it reads
+        JOURNEY1-14: the read goes through the write queue, so it sees every
+        call this run made, and it reads
         the store this writer keeps, so a memory-only audit counts too. Every
         audit.db of the folder set aside is read with it, and audit.db itself
         when the store is in memory (TD-5420, round 4); ``folder`` names the
@@ -228,7 +224,6 @@ class AuditWriter:
         """
         from .audit_queries import session_spend
 
-        self._flush_pending_model_calls(session_id)
         return await self._read(session_id, lambda store: session_spend(store, session_id, folder))
 
     async def read_store(self, read: Callable[[AuditStore], _R]) -> _R:
@@ -382,53 +377,26 @@ class AuditWriter:
     def record_model_call(self, session_id: str, record: CallRecord, is_classifier: bool) -> None:
         """Sink for ``CostTracker`` listeners (TD-902 feed 2).
 
-        Classifier calls are not part of any turn, so they are written
-        immediately with ``turn_id=None``. Turn calls are buffered and
-        flushed together with the turn row so their ``turn_id`` foreign
-        key can be set at insert time — the store is append-only, so a
-        backfill pass is not an option. A compaction summary written while
-        the chat is idle (TD-5512) belongs to no turn either, and the next
-        one may never come.
+        Every call is written as soon as it finishes (TD-5525): held for its
+        turn's row, the calls of a turn the process died in were spent and
+        nowhere on disk. That row comes later and this store never changes
+        one, so call and row carry the turn's key instead of the row's id.
+
+        Classifier calls are not part of any turn and carry none. A
+        compaction summary written while the chat is idle (TD-5512) belongs
+        to no turn either, and the next one may never come.
         """
         session = self._sessions.get(session_id)
         between_turns = (
             record.source == "compaction" and session is not None and not session.turn_in_flight
         )
-        if is_classifier or between_turns:
-            self._enqueue(
-                session_id,
-                lambda: _write_model_call(self._store, session_id, None, record, is_classifier),
-            )
-        else:
-            self._pending_model_calls.setdefault(session_id, []).append(record)
-
-    def _flush_pending_model_calls(self, sid: str) -> None:
-        """Write buffered model calls for a turn that ended without
-        ``TurnComplete`` (cancel mid-stream, loop failure, shutdown)."""
-        buffered = self._pending_model_calls.pop(sid, [])
-        if not buffered:
-            return
-
-        def _op() -> None:
-            # Every call is tried (review round 10): one kept on a lock must not
-            # leave the rest unwritten, unkept and uncounted. The store keeps or
-            # counts each; a lost one is reported before a kept one (round 11).
-            lost: Exception | None = None
-            kept: Exception | None = None
-            for rec in buffered:
-                try:
-                    _write_model_call(self._store, sid, None, rec, is_classifier=False)
-                except Exception as e:
-                    if self._was_kept(e):
-                        kept = e
-                    elif lost is None:
-                        lost = e
-            if lost is not None:
-                raise lost
-            if kept is not None:
-                raise kept
-
-        self._enqueue(sid, _op)
+        key: str | None = None
+        if not (is_classifier or between_turns):
+            key = self._turn_keys.setdefault(session_id, uuid.uuid4().hex)
+        self._enqueue(
+            session_id,
+            lambda: _write_model_call(self._store, session_id, key, record, is_classifier),
+        )
 
     # ── Event subscription ─────────────────────────────────────────────
 
@@ -462,9 +430,8 @@ class AuditWriter:
                 "cancelled",
             ):
                 # A turn that ends without TurnComplete (cancel mid-stream,
-                # loop failure) still spent money — flush its buffered model
-                # calls unlinked rather than lose them from the record.
-                self._flush_pending_model_calls(sid)
+                # loop failure) gets no row: the next one's calls are not its.
+                self._turn_keys.pop(sid, None)
                 self._flush_held_approvals(sid)
             # Other event types carry no audit obligation.
 
@@ -551,12 +518,10 @@ class AuditWriter:
     def _on_turn_complete(self, sid: str, event: TurnComplete) -> None:
         index = self._turn_counters.get(sid, 0) + 1
         self._turn_counters[sid] = index
-        buffered = self._pending_model_calls.pop(sid, [])
-
-        def _op() -> None:
-            # One write (TD-5420, round 4): a set-aside between the turn row
-            # and a call replays both into the new database.
-            self._store.append_turn(
+        key = self._turn_keys.pop(sid, None)
+        self._enqueue(
+            sid,
+            lambda: self._store.append_turn(
                 session_id=sid,
                 turn_index=index,
                 tier=event.tier,
@@ -564,10 +529,9 @@ class AuditWriter:
                 cost=event.cost,
                 duration=event.duration,
                 ts=time.time(),
-                model_calls=[_model_call_row(rec, is_classifier=False) for rec in buffered],
-            )
-
-        self._enqueue(sid, _op)
+                turn_key=key,
+            ),
+        )
 
     def _on_question_answered(self, sid: str, event: QuestionAnswered) -> None:
         """Record an ``ask_user`` call with its questions and answer (TD-5121).
@@ -730,8 +694,14 @@ def cast_decision_class(value: str | None) -> DecisionClass | None:
     return None
 
 
-def _model_call_row(rec: CallRecord, is_classifier: bool) -> ModelCallRow:
-    """The one shape every model-call row is written in.
+def _write_model_call(
+    store: AuditStore,
+    sid: str,
+    turn_key: str | None,
+    rec: CallRecord,
+    is_classifier: bool,
+) -> None:
+    """Single insert path for a model call.
 
     A call whose provider reported no cached figure stores ``0`` (TD-1811).
     The column is a ledger of *reported* reuse, and a silent provider
@@ -739,7 +709,9 @@ def _model_call_row(rec: CallRecord, is_classifier: bool) -> ModelCallRow:
     actually claimed.  Prompt tokens are recorded in full either way — a
     zero-price tier is still a tracked one (TD-1802).
     """
-    return ModelCallRow(
+    store.append_model_call(
+        session_id=sid,
+        turn_id=None,
         tier=rec.tier,
         model=rec.model,
         prompt_tokens=rec.prompt_tokens,
@@ -750,29 +722,5 @@ def _model_call_row(rec: CallRecord, is_classifier: bool) -> ModelCallRow:
         ts=rec.timestamp.timestamp(),
         worker_id=rec.worker_id,
         parent_call_id=rec.parent_call_id,
-    )
-
-
-def _write_model_call(
-    store: AuditStore,
-    sid: str,
-    turn_id: int | None,
-    rec: CallRecord,
-    is_classifier: bool,
-) -> None:
-    """Single insert path for a model call recorded on its own."""
-    row = _model_call_row(rec, is_classifier)
-    store.append_model_call(
-        session_id=sid,
-        turn_id=turn_id,
-        tier=row.tier,
-        model=row.model,
-        prompt_tokens=row.prompt_tokens,
-        cached_prompt_tokens=row.cached_prompt_tokens,
-        completion_tokens=row.completion_tokens,
-        cost=row.cost,
-        is_classifier=row.is_classifier,
-        ts=row.ts,
-        worker_id=row.worker_id,
-        parent_call_id=row.parent_call_id,
+        turn_key=turn_key,
     )

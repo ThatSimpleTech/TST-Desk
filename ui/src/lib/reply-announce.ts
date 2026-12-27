@@ -6,6 +6,9 @@
 // Opening another chat, its replayed log, or a turn that starts, says
 // nothing.
 
+import type { TurnOutcome } from "./protocol";
+import { endingTitle } from "./turn-ending";
+
 export interface TurnSnapshot {
 	sessionId: string | null;
 	/** A turn is running or parked (chat-store showCancel). */
@@ -16,6 +19,8 @@ export interface TurnSnapshot {
 	undelivered?: string | null;
 	/** The last turn_complete's error_code, or null. */
 	error: string | null;
+	/** How that turn's job ended (TD-5521), or null. */
+	outcome?: TurnOutcome | null;
 	/** The attach's replay is over and the socket is up: events are live. A
 	 *  replayed old turn starts and ends before this, and says nothing. */
 	caughtUp: boolean;
@@ -23,9 +28,11 @@ export interface TurnSnapshot {
 
 export const STALLED = "No response yet. The model may be slow or unreachable.";
 
-/** The sentence for a turn that ended with *error*. */
-export function endedLine(error: string | null): string {
-	if (error === null) return "Reply ready";
+/** The sentence for a turn that ended with *error*, or as *outcome*. */
+export function endedLine(error: string | null, outcome: TurnOutcome | null = null): string {
+	if (error === null) {
+		return outcome === null ? "Reply ready" : `Reply ready. ${endingTitle({ outcome })}`;
+	}
 	if (error === "interrupted_by_restart") return "Cut off by a restart";
 	// The loop's code for a Stop the person pressed (loop.py, grok_loop.py).
 	if (error === "stopped") return "Turn stopped";
@@ -50,7 +57,7 @@ export function createAnnouncer(): (now: TurnSnapshot) => string {
 		} else if (now.live && now.stalled && !before.stalled) {
 			said = STALLED;
 		} else if (before.live && !now.live) {
-			said = endedLine(now.error);
+			said = endedLine(now.error, now.outcome ?? null);
 		}
 		return said;
 	};

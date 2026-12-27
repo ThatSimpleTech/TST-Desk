@@ -10,14 +10,24 @@
 // (a parked approval settling does not move `last_run`).
 
 import { onEvent, sendToDaemon } from "./connection-status.svelte.js";
+import { refusedAttrs, type RefusedAttrs } from "./field-error";
+import { claimInline } from "./inline-errors";
+import { newMessageId } from "./message-outbox";
 import { showScheduled } from "./projects.svelte.js";
-import type { DaemonEventUnion, JobEntry, JobRunEntry, JobTemplateEntry } from "./protocol";
+import type {
+	ClientMessageUnion,
+	DaemonEventUnion,
+	JobEntry,
+	JobRunEntry,
+	JobTemplateEntry,
+} from "./protocol";
 import {
 	draftFromJob,
 	emptyDraft,
 	saveFromDraft,
 	saveFromEdit,
 	saveFromJob,
+	viewerTimeZone,
 	type JobDraftFields,
 } from "./scheduled";
 import {
@@ -27,12 +37,26 @@ import {
 	type TemplateFlags,
 } from "./scheduled-template";
 
+/** One "Deleted …" line. The name is all it shows; the engine has the job. */
+export interface DeletedJob {
+	id: string;
+	name: string;
+}
+
 export const scheduled = $state({
 	items: [] as JobEntry[],
 	/** ARTSCHED-32: jobs in the file this version cannot read (kept, not shown). */
 	unreadable: 0,
 	loading: false,
+	/** Ids of deleted jobs the engine can still bring back (TD-5533). */
+	restorable: [] as string[],
+	/** The jobs this window deleted, oldest first, until undone or dismissed. */
+	deleted: [] as DeletedJob[],
 	error: null as string | null,
+	/** Why the form was refused, by the field at fault (TD-5537). */
+	fieldErrors: {} as Record<string, string>,
+	/** Goes up when `fieldErrors` is set, so the pane moves the cursor once. */
+	refusals: 0,
 	draft: emptyDraft(null),
 	parseText: "",
 	editingId: null as string | null,
@@ -56,10 +80,19 @@ export const scheduled = $state({
 
 let started = false;
 let stopEvents: (() => void) | null = null;
-// A create or an edit-save is in flight. The daemon acks with `job_list`,
-// which is the only signal that it took the draft — clearing the form
-// before that would throw away the user's text on a validation error.
+// An edit-save is in flight. The daemon acks with `job_list`, which is the
+// only signal that it took the draft — clearing the form before that would
+// throw away the user's text on a validation error.
 let savePending = false;
+/** The form as Edit filled it, so a save knows which fields the person changed. */
+let opened = emptyDraft(null);
+// The form's own save is unanswered, so a refusal is about its fields and not
+// about a Pause or a Run now on a card.
+let formSent = false;
+// The id the new job in the form will have (TD-5533). The same form sent
+// twice is then the same job to the engine, and the list that holds this id
+// is the answer to the Create. Any other list is a run starting or ending.
+let draftId = newMessageId();
 // Separate from savePending. A template save must not arm the job-list
 // reset, or the ack for an unrelated job list would wipe the form.
 const templateFlags: TemplateFlags = {
@@ -85,13 +118,17 @@ export function startScheduled(): () => void {
 export function resetScheduled(): void {
 	started = false;
 	savePending = false;
+	formSent = false;
+	draftId = newMessageId();
+	scheduled.restorable = [];
+	scheduled.deleted = [];
 	templateFlags.templateSavePending = false;
 	templateFlags.awaitingSource = false;
 	stopEvents?.();
 	stopEvents = null;
 	scheduled.items = [];
 	scheduled.loading = false;
-	scheduled.error = null;
+	clearErrors();
 	scheduled.draft = emptyDraft(null);
 	scheduled.parseText = "";
 	scheduled.editingId = null;
@@ -103,6 +140,33 @@ export function resetScheduled(): void {
 	scheduled.templateId = "";
 	scheduled.templateName = "";
 	scheduled.templatesNotice = null;
+}
+
+function clearErrors(): void {
+	scheduled.error = null;
+	scheduled.fieldErrors = {};
+}
+
+/** The id of the words beside field *name* of the job form. */
+export function jobErrorId(name: string): string {
+	return `job-error-${name}`;
+}
+
+/** Attributes that tie field *name* to the reason it was refused, if it was. */
+export function refusedJobField(name: string): RefusedAttrs {
+	return refusedAttrs(jobErrorId(name), scheduled.fieldErrors[name]);
+}
+
+/** Fields the form shows a control for; a refusal of any other is one line. */
+const FORM_FIELDS = new Set([...Object.keys(emptyDraft(null)), "name"]);
+
+/** Put each reason beside its field, and any that has none on the line below. */
+export function refuseForm(message: string, fields: Record<string, string> = {}): void {
+	const known = Object.entries(fields).filter(([name]) => FORM_FIELDS.has(name));
+	scheduled.fieldErrors = Object.fromEntries(known);
+	const placed = known.length > 0 && known.length === Object.keys(fields).length;
+	scheduled.error = placed ? null : message;
+	if (known.length > 0) scheduled.refusals += 1;
 }
 
 function freshDraft(): JobDraftFields {
@@ -118,7 +182,7 @@ export function refreshJobs(workspaceHint?: string | null): void {
 		scheduled.draft = { ...scheduled.draft, workspace: workspaceHint };
 	}
 	scheduled.loading = true;
-	scheduled.error = null;
+	clearErrors();
 	sendToDaemon({ type: "list_jobs" });
 	sendToDaemon({ type: "list_job_templates" });
 }
@@ -128,29 +192,37 @@ export function setDraftField<K extends keyof JobDraftFields>(
 	value: JobDraftFields[K],
 ): void {
 	scheduled.draft = { ...scheduled.draft, [key]: value };
+	// Cadence and Next run are one choice, so a change to either answers both.
+	forgetError(...(key === "cadence" || key === "next_run" ? ["cadence", "next_run"] : [key]));
+}
+
+/** Drop the words beside a field once the person changes it. */
+function forgetError(...names: string[]): void {
+	if (!names.some((name) => name in scheduled.fieldErrors)) return;
+	const left = Object.entries(scheduled.fieldErrors).filter(([name]) => !names.includes(name));
+	scheduled.fieldErrors = Object.fromEntries(left);
 }
 
 export function setParseText(value: string): void {
 	scheduled.parseText = value;
 }
 
+/** Send, and show the page as busy until the answer: with the daemon away there is none. */
+function request(msg: ClientMessageUnion): boolean {
+	ensureStarted();
+	clearErrors();
+	scheduled.loading = sendToDaemon(msg);
+	return scheduled.loading;
+}
+
 /** Ask the daemon to fill the draft from NL. Does not save. */
 export function parseJobRequest(): boolean {
-	ensureStarted();
-	scheduled.loading = true;
-	scheduled.error = null;
-	return sendToDaemon({ type: "parse_job", text: scheduled.parseText });
+	return request({ type: "parse_job", text: scheduled.parseText });
 }
 
 export function createJob(): boolean {
-	ensureStarted();
-	scheduled.loading = true;
-	scheduled.error = null;
-	const sent = sendToDaemon(saveFromDraft(scheduled.draft));
-	// Only arm the reset if the frame actually went out; a create that
-	// never left must keep what the user typed.
-	if (sent) savePending = true;
-	return sent;
+	formSent = request({ ...saveFromDraft(scheduled.draft), id: draftId });
+	return formSent;
 }
 
 /** Load a row into the form. Run now, Pause and Delete keep working. */
@@ -161,10 +233,12 @@ export function editJob(jobId: string): boolean {
 	// A save already in flight belongs to the previous draft. Letting its
 	// ack land must not wipe the row just loaded.
 	savePending = false;
-	scheduled.error = null;
+	formSent = false;
+	clearErrors();
 	scheduled.editingId = job.id;
 	scheduled.templateId = "";
 	scheduled.draft = draftFromJob(job);
+	opened = draftFromJob(job);
 	return true;
 }
 
@@ -172,9 +246,10 @@ export function editJob(jobId: string): boolean {
 export function cancelEdit(): void {
 	if (scheduled.editingId === null) return;
 	savePending = false;
+	formSent = false;
 	scheduled.editingId = null;
 	scheduled.templateId = "";
-	scheduled.error = null;
+	clearErrors();
 	scheduled.draft = freshDraft();
 }
 
@@ -184,47 +259,58 @@ export function saveEdit(): boolean {
 	if (id === null) return false;
 	const job = scheduled.items.find((row) => row.id === id);
 	if (job === undefined) return false;
-	ensureStarted();
-	scheduled.loading = true;
-	scheduled.error = null;
-	const sent = sendToDaemon(saveFromEdit(scheduled.draft, job));
+	const sent = request(saveFromEdit(scheduled.draft, job, viewerTimeZone(), opened));
 	if (sent) savePending = true;
+	formSent = sent;
 	return sent;
 }
 
 export function pauseJob(jobId: string): boolean {
 	const job = scheduled.items.find((row) => row.id === jobId);
 	if (job === undefined) return false;
-	ensureStarted();
-	scheduled.loading = true;
-	scheduled.error = null;
-	return sendToDaemon(saveFromJob(job, !job.paused));
+	return request(saveFromJob(job, !job.paused));
 }
 
 /** TD-5263: let an agent-proposed job run under skip-all, or not. Keeps its pause. */
 export function setAllowSkipAll(jobId: string, allowed: boolean): boolean {
 	const job = scheduled.items.find((row) => row.id === jobId);
 	if (job === undefined) return false;
-	ensureStarted();
-	scheduled.loading = true;
-	scheduled.error = null;
-	return sendToDaemon({ ...saveFromJob(job, job.paused), allow_skip_all: allowed });
+	return request({ ...saveFromJob(job, job.paused), allow_skip_all: allowed });
 }
 
 export function deleteScheduledJob(jobId: string): boolean {
-	if (!scheduled.items.some((row) => row.id === jobId)) return false;
-	ensureStarted();
-	scheduled.loading = true;
-	scheduled.error = null;
+	const job = scheduled.items.find((row) => row.id === jobId);
+	if (job === undefined) return false;
+	if (!request({ type: "delete_job", job_id: jobId })) return false;
 	// The form was showing this row. Drop it now; a failed delete leaves
 	// the row in the list and the user can open it again.
 	if (scheduled.editingId === jobId) {
 		savePending = false;
+		formSent = false;
 		scheduled.editingId = null;
 		scheduled.templateId = "";
 		scheduled.draft = freshDraft();
 	}
-	return sendToDaemon({ type: "delete_job", job_id: jobId });
+	scheduled.deleted = [
+		...scheduled.deleted.filter((row) => row.id !== jobId),
+		{ id: jobId, name: job.instruction },
+	];
+	return true;
+}
+
+/** Undo a delete. The job comes back with its place and its history. */
+export function restoreJob(jobId: string): boolean {
+	return request({ type: "restore_job", job_id: jobId });
+}
+
+/** Take the "Deleted …" line away. The job stays deleted. */
+export function dismissDeleted(jobId: string): void {
+	scheduled.deleted = scheduled.deleted.filter((row) => row.id !== jobId);
+}
+
+/** End the turn a job is running. Its chat stays. */
+export function stopJob(jobId: string): boolean {
+	return request({ type: "stop_job", job_id: jobId });
 }
 
 /** Open or close one job's history. Opening asks for the log. */
@@ -250,10 +336,7 @@ export function toggleJobHistory(jobId: string): void {
 /** Ask the daemon to fire one job now. The schedule stays where it is. */
 export function runJob(jobId: string): boolean {
 	if (!scheduled.items.some((row) => row.id === jobId)) return false;
-	ensureStarted();
-	scheduled.loading = true;
-	scheduled.error = null;
-	return sendToDaemon({ type: "run_job", job_id: jobId });
+	return request({ type: "run_job", job_id: jobId });
 }
 
 /** Fill the draft from a template. Does not send `save_job`. */
@@ -270,25 +353,27 @@ export function applyTemplate(id: string): void {
 	ensureStarted();
 	templateFlags.awaitingSource = false;
 	savePending = false;
+	formSent = false;
 	scheduled.editingId = null;
-	scheduled.error = null;
+	clearErrors();
 	scheduled.templateId = template.id;
 	scheduled.draft = draftFromTemplate(template, scheduled.draft);
 }
 
 export function setTemplateName(value: string): void {
 	scheduled.templateName = value;
+	forgetError("name");
 }
 
 /** Store the current form under `templateName`. Does not create a job. */
 export function saveAsTemplate(): boolean {
 	const name = scheduled.templateName.trim();
 	if (name === "") {
-		scheduled.error = "name is required";
+		refuseForm("name is required", { name: "name is required" });
 		return false;
 	}
 	ensureStarted();
-	scheduled.error = null;
+	clearErrors();
 	const sent = sendToDaemon(saveTemplateFromDraft(name, scheduled.draft));
 	if (sent) templateFlags.templateSavePending = true;
 	return sent;
@@ -305,27 +390,51 @@ export function openScheduledFromSession(sessionId: string): boolean {
 	if (!sent) return false;
 	templateFlags.awaitingSource = true;
 	savePending = false;
+	formSent = false;
 	scheduled.editingId = null;
 	scheduled.templateId = "";
-	scheduled.error = null;
+	clearErrors();
 	showScheduled();
 	return true;
 }
 
 function reduce(event: DaemonEventUnion): void {
+	const templateSaved = templateFlags.templateSavePending;
 	const templateOutcome = applyTemplateEvent(event, scheduled, templateFlags);
 	if (templateOutcome.handled) {
+		if (event.type === "error" && templateSaved) {
+			claimInline(event);
+			refuseForm(event.message, event.fields ?? {});
+		}
 		if (templateOutcome.clearJobSave) savePending = false;
 		return;
 	}
 	if (event.type === "job_list") {
 		scheduled.items = event.jobs;
 		scheduled.unreadable = event.unreadable ?? 0;
+		scheduled.restorable = event.restorable ?? [];
 		scheduled.loading = false;
+		// Only the line: a run that starts elsewhere also sends the list, and
+		// must not take away the words beside a field being corrected.
 		scheduled.error = null;
 		syncOpenHistory(event.jobs);
-		if (savePending) {
+		const created = event.jobs.some((row) => row.id === draftId);
+		if (created) {
+			draftId = newMessageId();
+			// A row may have been opened, and saved, while the create was
+			// under way: that form and its answer are the row's.
+			if (scheduled.editingId === null) {
+				formSent = false;
+				scheduled.templateId = "";
+				scheduled.draft = freshDraft();
+			}
+		}
+		// A run that starts or ends sends the list too: only the one that
+		// names the row answers its save. An older engine names none, and its
+		// first list with a new job in it answers the create.
+		if (savePending && (event.saved === undefined ? !created : event.saved === scheduled.editingId)) {
 			savePending = false;
+			formSent = false;
 			scheduled.editingId = null;
 			scheduled.templateId = "";
 			scheduled.draft = freshDraft();
@@ -337,6 +446,8 @@ function reduce(event: DaemonEventUnion): void {
 			scheduled.editingId !== null &&
 			!event.jobs.some((row) => row.id === scheduled.editingId)
 		) {
+			savePending = false;
+			formSent = false;
 			scheduled.editingId = null;
 			scheduled.draft = freshDraft();
 		}
@@ -353,7 +464,7 @@ function reduce(event: DaemonEventUnion): void {
 			scheduled.error = event.detail ?? "could not parse job request";
 			return;
 		}
-		scheduled.error = null;
+		clearErrors();
 		scheduled.draft = {
 			workspace: event.workspace ?? scheduled.draft.workspace,
 			instruction: event.instruction ?? scheduled.draft.instruction,
@@ -382,7 +493,15 @@ function reduce(event: DaemonEventUnion): void {
 	) {
 		savePending = false;
 		scheduled.loading = false;
-		scheduled.error = event.message;
+		// Said in the form, so not again in a pop-up. A refused Pause or Run
+		// now is not the form's, and keeps its pop-up: the line is out of sight.
+		if (formSent && event.code === "job_invalid") {
+			formSent = false;
+			claimInline(event);
+			refuseForm(event.message, event.fields ?? {});
+		} else {
+			scheduled.error = event.message;
+		}
 	}
 }
 

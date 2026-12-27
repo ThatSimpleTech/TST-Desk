@@ -71,7 +71,7 @@ def history_before_window(
     # turns count onto neither branch.
     if any(isinstance(event, ConversationReset) for event in window):
         return unknown
-    blocked = _blocked(window)
+    blocked = blocked_turns(window)
     owners = _turn_owners(conversation)
     shown = sum(
         1 for at, event in enumerate(window) if isinstance(event, UserTurn) and at not in blocked
@@ -117,7 +117,7 @@ def _worker_event(event: DaemonEvent) -> bool:
     return isinstance(event, ToolCall | ToolResult) and event.worker_id is not None
 
 
-def _blocked(window: Sequence[DaemonEvent]) -> set[int]:
+def blocked_turns(window: Sequence[DaemonEvent]) -> set[int]:
     """Positions of the user turns a user_prompt hook blocked, and their notes (TD-5134).
 
     Each is logged as a user_turn that the daemon answers with its note,

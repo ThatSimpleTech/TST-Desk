@@ -8,6 +8,8 @@ import { machineOf } from "./bridged-id";
 import { namedTurnFailureCopy } from "./error-copy";
 import type { DaemonEventUnion, JobEntry } from "./protocol";
 import { redact } from "./redact";
+import { jobNeedsYou } from "./scheduled";
+import { beforeLine, endingFromEvent, endingTitle, failedFirst, needLine } from "./turn-ending";
 
 /** The name a paired computer is shown under, by its `mch_` handle
  *  (TD-5015). Null for a handle the list doesn't name yet. */
@@ -77,6 +79,16 @@ export function noticeFor(event: DaemonEventUnion, nameOf?: MachineNamer): OsNot
 		};
 	}
 	if (event.type === "turn_complete") {
+		// TD-5521: a job says how it ended, and what it leaves for the person.
+		const ending = event.failed ? null : endingFromEvent(event);
+		if (ending !== null) {
+			const left = [failedFirst(ending.needs).map(needLine).join("; "), beforeLine(ending.before)];
+			return {
+				title: onWhere(endingTitle(ending), event.session_id, nameOf),
+				body: banner(left.filter((text) => text !== "").join(". ")) || "The agent finished the job",
+				kind: "turn",
+			};
+		}
 		return {
 			title: onWhere(event.failed ? "Turn failed" : "Turn complete", event.session_id, nameOf),
 			body: event.failed ? failedTurnBody(event.error_code) : "The agent finished a turn",
@@ -142,7 +154,7 @@ export function scheduledNotices(
 		const seen = before.get(job.id);
 		if (seen === undefined || seen === runStamp(job)) continue;
 		notices.push({
-			title: scheduledTitle(job.last_status),
+			title: scheduledTitle(job),
 			body: banner(job.last_summary ?? job.instruction),
 			kind: "scheduled",
 		});
@@ -150,10 +162,12 @@ export function scheduledNotices(
 	return notices;
 }
 
-function scheduledTitle(status: JobEntry["last_status"]): string {
+function scheduledTitle(job: JobEntry): string {
+	const status = job.last_status;
 	if (status === "failed") return "Scheduled job failed";
 	if (status === "missed") return "Scheduled job missed";
 	if (status === "waiting") return "Scheduled job is waiting for approval";
+	if (jobNeedsYou(job)) return "Scheduled job needs you";
 	return "Scheduled job ran";
 }
 

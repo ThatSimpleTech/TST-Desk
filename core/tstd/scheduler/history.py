@@ -26,9 +26,11 @@ from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 
 from ..data_version import read_only
 from ..logging import get_logger
+from ..protocol import TurnOutcome
 from .models import (
     DeliveryStatus,
     JobValidationError,
+    KnownOutcome,
     RunStatus,
     normalize_next_run,
     normalize_summary,
@@ -50,6 +52,13 @@ _HISTORY_DIR = "history"
 # history write, release this, then save the job.
 _GUARD = threading.Lock()
 _LOCKS: dict[str, threading.Lock] = {}
+#: Logs of deleted jobs that can still be brought back (TD-5533), by path.
+#: In memory, so a deleted job's log is off the disk at once. A run or an
+#: approval that ends meanwhile is written here, not to a file nobody owns.
+_KEPT: dict[str, list[JobRun]] = {}
+#: Logs whose job came back. A run stamped while the job was gone may be
+#: written after the undo, and its line belongs in the job's log then.
+_RESTORED: set[str] = set()
 
 
 @dataclass(frozen=True)
@@ -65,6 +74,7 @@ class HistoryClose:
     flipped: bool
     status: RunStatus | None
     summary: str | None
+    outcome: TurnOutcome | None = None
 
 
 class JobRun(BaseModel):
@@ -76,6 +86,8 @@ class JobRun(BaseModel):
     scheduled_for: str | None = None
     trigger: RunTrigger
     status: RunStatus
+    # As ``Job.last_outcome`` (TD-5521).
+    outcome: KnownOutcome = None
     summary: str | None = None
     session_id: str | None = None
     # 1-based try and the budget for this slot (TD-3814). Null when the
@@ -166,12 +178,16 @@ def append_run(
     attempt: int | None = None,
     attempts: int | None = None,
     note: str | None = None,
+    deleted: bool = False,
+    outcome: TurnOutcome | None = None,
 ) -> JobRun:
     """Append one run and drop the oldest past the cap.
 
     The file is rewritten, not seek-appended: a crash mid-append would
     leave a torn line, and the cap has to drop from the front anyway.
     Corrupt lines already in the file are left out of the rewrite.
+    *deleted* is a run whose job went while it ran: its line is kept only
+    where the job itself is, and never starts a file.
     """
     path = history_path(data_dir, job_id)
     stamp = started_at if isinstance(started_at, str) else as_utc(started_at).isoformat()
@@ -180,6 +196,7 @@ def append_run(
         scheduled_for=scheduled_for,
         trigger=trigger,
         status=status,
+        outcome=outcome,
         summary=summary,
         session_id=session_id,
         attempt=attempt,
@@ -187,7 +204,9 @@ def append_run(
         note=note,
     )
     with _history_lock(path):
-        runs = _read_runs(path)
+        if deleted and str(path) not in _KEPT and str(path) not in _RESTORED:
+            return record
+        runs = _load(path)
         runs.append(record)
         _write_capped(path, runs)
     return record
@@ -211,7 +230,7 @@ def set_run_delivery(
         return
     safe = normalize_summary(error) if error else None
     with _history_lock(path):
-        runs = _read_runs(path)
+        runs = _load(path)
         index: int | None = None
         for i, run in enumerate(runs):
             if _norm_stamp(run.started_at) == want:
@@ -221,7 +240,7 @@ def set_run_delivery(
         runs[index] = runs[index].model_copy(
             update={"delivery": delivery, "delivery_error": safe},
         )
-        _write_runs(path, runs)
+        _save(path, runs)
 
 
 def close_waiting_run(
@@ -235,6 +254,7 @@ def close_waiting_run(
     trigger: RunTrigger,
     scheduled_for: str | None,
     note: str | None = None,
+    outcome: TurnOutcome | None = None,
 ) -> HistoryClose:
     """Rewrite the parked line, or append one if it was never written.
 
@@ -244,7 +264,7 @@ def close_waiting_run(
     """
     path = history_path(data_dir, job_id)
     with _history_lock(path):
-        runs = _read_runs(path)
+        runs = _load(path)
         index = _waiting_index(runs, started_at, session_id)
         if index is None:
             record = JobRun(
@@ -252,21 +272,23 @@ def close_waiting_run(
                 scheduled_for=scheduled_for,
                 trigger=trigger,
                 status=status,
+                outcome=outcome,
                 summary=summary,
                 session_id=session_id,
                 note=note,
             )
             runs.append(record)
             _write_capped(path, runs)
-            return HistoryClose(True, record.status, record.summary)
+            return HistoryClose(True, record.status, record.summary, record.outcome)
         current = runs[index]
         if current.status != "waiting":
-            return HistoryClose(False, current.status, current.summary)
+            return HistoryClose(False, current.status, current.summary, current.outcome)
         record = JobRun(
             started_at=current.started_at,
             scheduled_for=current.scheduled_for,
             trigger=current.trigger,
             status=status,
+            outcome=outcome,
             summary=summary,
             session_id=current.session_id,
             attempt=current.attempt,
@@ -276,18 +298,48 @@ def close_waiting_run(
             note=current.note,
         )
         runs[index] = record
-        _write_runs(path, runs)
-        return HistoryClose(True, record.status, record.summary)
+        _save(path, runs)
+        return HistoryClose(True, record.status, record.summary, record.outcome)
 
 
-def delete_history(data_dir: str | Path, job_id: str) -> bool:
-    """Remove the job's log. False when there was nothing to remove."""
+def delete_history(data_dir: str | Path, job_id: str) -> None:
+    """Take the job's log off the disk. ``restore_history`` can put it back."""
     path = history_path(data_dir, job_id)
     with _history_lock(path):
-        if not path.is_file():
-            return False
-        path.unlink()
-    return True
+        _KEPT[str(path)] = _read_runs(path)
+        _RESTORED.discard(str(path))
+        path.unlink(missing_ok=True)
+
+
+def restore_history(data_dir: str | Path, job_id: str) -> None:
+    """Write a deleted job's log again, with what ended since."""
+    path = history_path(data_dir, job_id)
+    with _history_lock(path):
+        runs = _KEPT.pop(str(path), [])
+        _RESTORED.add(str(path))
+        if runs:
+            _write_runs(path, runs)
+
+
+def forget_history(data_dir: str | Path, job_id: str) -> None:
+    """Drop a deleted job's log: its id is a new job's now."""
+    path = history_path(data_dir, job_id)
+    with _history_lock(path):
+        _KEPT.pop(str(path), None)
+        _RESTORED.discard(str(path))
+
+
+def _load(path: Path) -> list[JobRun]:
+    """The log to change: the kept one while its job is deleted, else the file's."""
+    kept = _KEPT.get(str(path))
+    return _read_runs(path) if kept is None else list(kept)
+
+
+def _save(path: Path, runs: list[JobRun]) -> None:
+    if str(path) in _KEPT:
+        _KEPT[str(path)] = runs
+    else:
+        _write_runs(path, runs)
 
 
 def _history_lock(path: Path) -> threading.Lock:
@@ -328,7 +380,7 @@ def _norm_stamp(value: str | None) -> str | None:
 def _write_capped(path: Path, runs: list[JobRun]) -> None:
     if len(runs) > HISTORY_CAP:
         runs = runs[-HISTORY_CAP:]
-    _write_runs(path, runs)
+    _save(path, runs)
 
 
 def _read_runs(path: Path) -> list[JobRun]:

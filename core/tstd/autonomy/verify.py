@@ -25,6 +25,7 @@ from ..provider import (
     complete_streamed,
     content_as_text,
 )
+from ..verdict import read_verdict
 from .review_fit import (
     fit_review_prompt,
     log_review_fit,
@@ -131,19 +132,38 @@ def turn_test_outputs(session: object) -> list[str]:
     return list(getattr(session, _ATTR_TESTS, []))
 
 
+#: What the review's words mean; anything else is not reviewed (TD-5520).
+_VERDICT_WORDS: dict[str, VerifyVerdict] = {
+    "pass": "pass",
+    "passes": "pass",
+    "passed": "pass",
+    "passing": "pass",
+    "fail": "fail",
+    "fails": "fail",
+    "failed": "fail",
+    "failing": "fail",
+    "failure": "fail",
+    "rejected": "fail",
+    "error": "error",
+}
+
+
 def parse_verdict(text: str) -> tuple[VerifyVerdict, str]:
-    """Read pass/fail/error from a validator reply."""
+    """Read pass, fail or error from a validator reply.
+
+    ``error`` is "not reviewed": no answer, or one that states no verdict.
+    Only a stated pass is a pass (TD-5520).
+    """
     summary = text.strip()
     if not summary:
-        return "error", "Validator returned no review."
-    lowered = summary.lower()
-    if "verdict: pass" in lowered or lowered.startswith("pass"):
-        return "pass", summary
-    if "verdict: fail" in lowered or lowered.startswith("fail"):
-        return "fail", summary
-    if "verdict: error" in lowered:
-        return "error", summary
-    return "pass", summary
+        return "error", "The reviewer gave no answer, so this change was not reviewed."
+    stated = read_verdict(summary, _VERDICT_WORDS, worst_first=("fail", "error", "pass"))
+    if stated is None:
+        return "error", (
+            "The reviewer gave no clear pass or fail, so this counts as not reviewed. "
+            f"It said:\n{summary}"
+        )
+    return stated.verdict, summary
 
 
 def bind_ask_handlers(

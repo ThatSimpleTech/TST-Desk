@@ -5,7 +5,8 @@
 	// select does not list still has to appear, or editing that job would
 	// show Default and saving would clear it.
 	import { MAX_RUN_CHOICES } from '../scheduled-max-run';
-	import { scheduled, setDraftField } from '../scheduled.svelte.js';
+	import { refusedJobField, scheduled, setDraftField } from '../scheduled.svelte.js';
+	import ScheduledFieldError from './ScheduledFieldError.svelte';
 
 	let choices = $derived.by(() => {
 		const known = MAX_RUN_CHOICES.map(({ value, label }) => ({ value, label }));
@@ -20,6 +21,7 @@
 <label class="field">
 	<span>Max run time</span>
 	<select
+		{...refusedJobField('max_run')}
 		value={scheduled.draft.max_run}
 		onchange={(e) => setDraftField('max_run', e.currentTarget.value)}
 	>
@@ -29,6 +31,7 @@
 	</select>
 	<span class="hint">Stops the turn after this limit without retrying.</span>
 </label>
+<ScheduledFieldError name="max_run" />
 
 <style>
 	.field {

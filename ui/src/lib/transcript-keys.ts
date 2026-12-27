@@ -19,11 +19,19 @@ import { BOTTOM_THRESHOLD_PX } from "./autoscroll.svelte";
 const LINE = Math.max(56, BOTTOM_THRESHOLD_PX + 8);
 
 let scroller: HTMLElement | null = null;
+let moving: ((top: number) => void) | null = null;
 
-export function registerTranscript(el: HTMLElement | null): () => void {
+/** *onMove* hears where a key is about to take the transcript. */
+export function registerTranscript(
+	el: HTMLElement | null,
+	onMove: ((top: number) => void) | null = null,
+): () => void {
 	scroller = el;
+	moving = onMove;
 	return () => {
-		if (scroller === el) scroller = null;
+		if (scroller !== el) return;
+		scroller = null;
+		moving = null;
 	};
 }
 
@@ -48,7 +56,9 @@ export function scrollTarget(
 
 export function scrollBy(action: ScrollAction, el: HTMLElement | null = scroller): boolean {
 	if (el === null) return false;
-	el.scrollTop = scrollTarget(action, el);
+	const top = scrollTarget(action, el);
+	if (el === scroller) moving?.(top);
+	el.scrollTop = top;
 	// Auto-scroll and the virtualizer follow the scroll event, as for a wheel.
 	el.dispatchEvent(new Event("scroll"));
 	return true;

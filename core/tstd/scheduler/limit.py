@@ -21,6 +21,11 @@ MAX_JOB_MAX_RUN_SECONDS = 8 * 60 * 60
 MAX_RUN_ERROR_CODE = "max_run"
 MAX_RUN_MARK = "max run time"
 
+# The person stopped the run, on its card or in its chat (TD-5533). The code is
+# the loop's own for a stopped turn. It is no blip, so the slot is not retried.
+STOPPED_ERROR_CODE = "stopped"
+STOPPED_SUMMARY = "stopped before it finished"
+
 
 class MaxRunError(ValueError):
     """The limit could not be stored. Nothing was written."""

@@ -15,7 +15,7 @@ from collections.abc import Callable
 from contextlib import suppress
 from typing import Protocol
 
-from tst_cu_mcp.takeover import Listening, RealInput, TakeoverGuard
+from tst_cu_mcp.takeover import DisplayGone, Listening, RealInput, TakeoverGuard
 
 log = logging.getLogger("tst_cu_mcp.takeover")
 
@@ -62,8 +62,10 @@ class Watcher:
         self._pipe_lock = threading.Lock()
         self._pipe_open = True
         self.thread: threading.Thread | None = None
-        #: Why the source could not run; the feature is then off for this process.
+        #: Why the source could not run; the feature is then off for this process,
+        #: unless only its display went: the next action then starts a new watcher.
         self.failure: str | None = None
+        self.display_gone = False
 
     def start(self) -> None:
         if self.thread is None:
@@ -98,13 +100,13 @@ class Watcher:
             try:
                 source = self._open()
             except Exception as exc:
-                self.failure = str(exc) or type(exc).__name__
+                self._failed(exc)
                 log.warning("takeover is off: %s", self.failure)
                 return
             try:
                 self._loop(source)
             except Exception as exc:
-                self.failure = str(exc) or type(exc).__name__
+                self._failed(exc)
                 log.warning("takeover stopped listening: %s", self.failure)
             finally:
                 try:
@@ -113,6 +115,10 @@ class Watcher:
                     log.debug("takeover source did not close cleanly", exc_info=True)
         finally:
             self._close_pipe()
+
+    def _failed(self, exc: Exception) -> None:
+        self.failure = str(exc) or type(exc).__name__
+        self.display_gone = isinstance(exc, DisplayGone)
 
     def _loop(self, source: InputSource) -> None:
         level: Listening = "off"

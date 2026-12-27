@@ -29,7 +29,7 @@ import json
 import sqlite3
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -37,7 +37,7 @@ from .approval_record import ApprovalDecision, ApprovalResult, Approver, Approve
 from .audit_chain import SCHEMA_V9
 from .audit_keep import KeepingStore
 from .audit_ops import Insert, RowsOp, SessionOp, valid_text, valid_values
-from .audit_schema import SCHEMA_V11
+from .audit_schema import SCHEMA_V11, SCHEMA_V12
 from .logging import redact_secrets, redact_structure, user_data_dir
 
 DecisionClass = Literal["A", "B", "C"]
@@ -333,6 +333,9 @@ MIGRATIONS: tuple[str, ...] = (
     # started. Rows already there keep NULLs, which the chain leaves out of
     # a row's hash.
     SCHEMA_V11,
+    # v12 adds turn_key to turns and model_calls (TD-5525): a call is written
+    # when it finishes, before its turn has a row to name.
+    SCHEMA_V12,
 )
 
 
@@ -352,27 +355,12 @@ def _result_hash(output: str | None) -> str | None:
 # ── Store ──────────────────────────────────────────────────────────────
 
 
-@dataclass(frozen=True)
-class ModelCallRow:
-    """One provider call recorded with its turn (:meth:`AuditStore.append_turn`)."""
+def _given(**ids: str | None) -> dict[str, str]:
+    """Only the ids that are set; the others are left out of the row, so read NULL.
 
-    tier: str
-    model: str
-    prompt_tokens: int
-    cached_prompt_tokens: int
-    completion_tokens: int
-    cost: float
-    is_classifier: bool = False
-    ts: float | None = None
-    #: A child's call (TD-5423): its run, and the call that started it.
-    worker_id: str | None = None
-    parent_call_id: str | None = None
-
-
-def _worker_values(worker_id: str | None, parent_call_id: str | None) -> dict[str, str]:
-    """A child's two ids (TD-5423), only those set: a session's own row leaves them NULL."""
-    given = {"worker_id": worker_id, "parent_call_id": parent_call_id}
-    return {k: v for k, v in given.items() if v is not None}
+    A child's two ids (TD-5423) and a turn's key (TD-5525).
+    """
+    return {k: v for k, v in ids.items() if v is not None}
 
 
 def _approval_values(session_id: str, d: ApprovalDecision) -> dict[str, Any]:
@@ -385,24 +373,6 @@ def _approval_values(session_id: str, d: ApprovalDecision) -> dict[str, Any]:
         "approver": redact_secrets(d.approver.name) if d.approver.name is not None else None,
         "reason": redact_secrets(d.reason) if d.reason is not None else None,
         "ts": d.ts,
-    }
-
-
-def _model_call_values(
-    session_id: str, turn_id: int | None, call: ModelCallRow
-) -> dict[str, object]:
-    return {
-        "session_id": session_id,
-        "turn_id": turn_id,
-        "tier": call.tier,
-        "model": call.model,
-        "prompt_tokens": call.prompt_tokens,
-        "cached_prompt_tokens": call.cached_prompt_tokens,
-        "completion_tokens": call.completion_tokens,
-        "cost": call.cost,
-        "is_classifier": 1 if call.is_classifier else 0,
-        "ts": call.ts or time.time(),
-        **_worker_values(call.worker_id, call.parent_call_id),
     }
 
 
@@ -549,29 +519,25 @@ class AuditStore(KeepingStore):
         cost: float,
         duration: float,
         ts: float | None = None,
-        model_calls: Sequence[ModelCallRow] = (),
+        turn_key: str | None = None,
     ) -> int:
-        """Record a completed turn and its model calls; returns the turn's row id.
+        """Record a completed turn; returns its row id.
 
-        One transaction (TD-5420, round 4): if it is run again in a new
-        database after a set-aside, the calls link to the turn row made
-        there, never to the id the old file gave.
+        ``turn_key`` is the key its model calls were written with, each as it
+        finished (TD-5525): a set-aside in between leaves calls in the kept
+        file and the turn here, and neither names a row id of the other's.
         """
-        values = {
-            "session_id": session_id,
-            "turn_index": turn_index,
-            "tier": tier,
-            "tokens": tokens,
-            "cost": cost,
-            "duration": duration,
-            "ts": ts or time.time(),
-        }
-
-        calls = (
-            Insert("model_calls", _model_call_values(session_id, None, call), {"turn_id": 0})
-            for call in model_calls
+        return self._insert(
+            "turns",
+            session_id=session_id,
+            turn_index=turn_index,
+            tier=tier,
+            tokens=tokens,
+            cost=cost,
+            duration=duration,
+            ts=ts or time.time(),
+            **_given(turn_key=turn_key),
         )
-        return self._rows(session_id, Insert("turns", values), *calls)
 
     def append_tool_call(
         self,
@@ -614,7 +580,7 @@ class AuditStore(KeepingStore):
             "status": status,
             "result_hash": _result_hash(result_output),
             "ts": ts or time.time(),
-            **_worker_values(worker_id, parent_call_id),
+            **_given(worker_id=worker_id, parent_call_id=parent_call_id),
             # NULL, not "", when it started none: left out of the row's hash.
             **({"spawned_runs": " ".join(spawned_runs)} if spawned_runs else {}),
         }
@@ -660,7 +626,7 @@ class AuditStore(KeepingStore):
             why=redact_secrets(why),
             commit_sha=commit_sha,
             ts=ts or time.time(),
-            **_worker_values(worker_id, parent_call_id),
+            **_given(worker_id=worker_id, parent_call_id=parent_call_id),
         )
 
     def append_model_call(
@@ -677,22 +643,28 @@ class AuditStore(KeepingStore):
         ts: float | None = None,
         worker_id: str | None = None,
         parent_call_id: str | None = None,
+        turn_key: str | None = None,
     ) -> int:
-        """Record one provider call with usage and computed cost; a child's names its run."""
-        call = ModelCallRow(
+        """Record one provider call with usage and computed cost; a child's names its run.
+
+        ``turn_key`` is the key of the turn it was made for (TD-5525), whose
+        row is written when it completes. ``turn_id`` is that row's id, for a
+        turn that already has one.
+        """
+        return self._insert(
+            "model_calls",
+            session_id=session_id,
+            turn_id=turn_id,
             tier=tier,
             model=model,
             prompt_tokens=prompt_tokens,
             cached_prompt_tokens=cached_prompt_tokens,
             completion_tokens=completion_tokens,
             cost=cost,
-            is_classifier=is_classifier,
-            ts=ts,
-            worker_id=worker_id,
-            parent_call_id=parent_call_id,
+            is_classifier=1 if is_classifier else 0,
+            ts=ts or time.time(),
+            **_given(worker_id=worker_id, parent_call_id=parent_call_id, turn_key=turn_key),
         )
-        values = _model_call_values(session_id, turn_id, call)
-        return self._rows(session_id, Insert("model_calls", values))
 
     def append_steer(
         self,

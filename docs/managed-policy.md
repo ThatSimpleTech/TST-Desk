@@ -92,11 +92,12 @@ unreadable.
   - `model_hosts`: the host names a model's address may use, exactly
     (no wildcards, no scheme or path). A model on this computer is allowed
     only if `localhost` or `127.0.0.1` is listed. No chat turn, key test,
-    model card or "Find models" request reaches any other host. Other
+    model card or "Find models" request reaches any other host; a chat on
+    such a model says that your organisation does not allow it. Other
     services that send to a model are covered too: embeddings, hold to talk,
     voice input's transcription and the desktop click checker on a host not
-    listed are turned off (voice input falls back to the computer's own
-    dictation), TypeSafe judgments use the worker model instead, and Doctor
+    listed are turned off (the dictation switch in Settings then says so),
+    TypeSafe judgments use the worker model instead, and Doctor
     says so. The voice that reads replies aloud is downloaded only when the
     hosts of both its addresses are listed. The Grok engine sends chats to its own service, which cannot be
     checked against the list, so it does not run while `model_hosts` is set,

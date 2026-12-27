@@ -28,6 +28,7 @@
 	} from "../../chat-store.svelte.js";
 	import { undeliveredLine } from "../../chat-delivery";
 	import { isChatOpening } from "../../chat-opening.svelte.js";
+	import { boxText, isNewChatBox, sendOnceOpen, setBoxText } from "../../new-chat-box.svelte.js";
 	import { loadCommands, startCommands } from "../../commands.svelte.js";
 	import { ws } from "../../connection-status.svelte.js";
 	import { localWorkspacePath, session, setPlan } from "../../session-status.svelte.js";
@@ -35,6 +36,7 @@
 	import { unreachableNotice } from "../../machines";
 	import { canSend, formatTurnDuration, showCancel } from "../../chat-store";
 	import { retryLine } from "../../chat-retract";
+	import { startFailureFix } from "../../failure-fix.svelte.js";
 	import type { AttachmentDraft } from "../../attachments";
 	import { parseCompactCommand } from "../../context-gauge";
 	import { parsePlanCommand, type PlanCommand } from "../../plan-review";
@@ -44,12 +46,16 @@
 	import Composer from "./Composer.svelte";
 	import MessageList from "./MessageList.svelte";
 	import BackgroundHost from "../backgrounds/BackgroundHost.svelte";
+	import { setChatShown } from "../../backgrounds/store.svelte.js";
 	import HeldMessages from "./HeldMessages.svelte";
 	import QueuedMessages from "./QueuedMessages.svelte";
+	import FolderTrustCard from "../FolderTrustCard.svelte";
 	import TaskStrip from "./TaskStrip.svelte";
 	import WorktreeNotice from "./WorktreeNotice.svelte";
 	import { sessions } from "../../sessions.svelte.js";
 	import { taskListFor } from "../../task-list-store.svelte.js";
+	import { showTaskStrip } from "../../task-list";
+	import { chatStatus } from "../../work-status.svelte.js";
 	import GoalStrip from "./GoalStrip.svelte";
 	import { goalFor } from "../../goal-store.svelte.js";
 	import WakeupCard from "../WakeupCard.svelte";
@@ -60,10 +66,12 @@
 		initChat();
 		const offWakeup = startWakeup();
 		const offCommands = startCommands();
+		const offFix = startFailureFix();
 		return () => {
 			teardownChat();
 			offWakeup();
 			offCommands();
+			offFix();
 		};
 	});
 
@@ -93,10 +101,24 @@
 		keepDraft();
 	});
 	const sendable = $derived(canSend(chat.sessionId, ws.state, machineUp));
+	/** Why a message can't go out right now, though it can be written (UI-07). */
+	const sendHeld = $derived.by(() => {
+		if (chat.sessionId === null || sendable || isNewChatBox()) return null;
+		if (ws.state !== "connected") return "Reconnecting - your message will stay here";
+		return machineName === null ? "Not reachable right now" : unreachableNotice(machineName);
+	});
 	// TD-5126: the bound chat's worktree, from the daemon's session list.
 	const boundWorktree = $derived(
 		sessions.rows.find((r) => r.sessionId === chat.sessionId)?.worktree ?? null,
 	);
+
+	// The background belongs to the start screen and goes when messages take
+	// its place (TD-5531). A chat still on its way changes nothing yet: from
+	// one chat to the next the background would flash up in between.
+	$effect(() => {
+		if (!isChatOpening(chat.sessionId)) setChatShown(chat.messages.length > 0);
+	});
+	$effect(() => () => setChatShown(false));
 
 	// Working-line clock (TD-1713): ticks only while a first-token wait is in
 	// flight, so the verb rotation and elapsed readout cost nothing at rest.
@@ -115,6 +137,10 @@
 	// (TD-5109), and `/plan` turns read-only plan mode on or off (TD-5123).
 	// Grok sessions keep their own slash commands.
 	function submitDraft(text: string, attachments: readonly AttachmentDraft[]): void {
+		if (isNewChatBox()) {
+			sendOnceOpen({ text, files: attachments, send: () => submitDraft(text, attachments) });
+			return;
+		}
 		const grokEngine = session.engine === "grok";
 		const plan = grokEngine ? null : parsePlanCommand(text);
 		if (plan !== null && (plan.kind === "send" || attachments.length === 0)) {
@@ -148,6 +174,14 @@
 		return chat.undelivered && (!up || chat.turnStalled) ? undeliveredLine(up) : null;
 	});
 
+	// TD-5522: what the chat is doing now. The strip above the message box
+	// says it with the to-do list; without a list, the line above it does.
+	const status = $derived(chatStatus());
+	const tasks = $derived(taskListFor(session.sessionId));
+	const stepLine = $derived(
+		status !== null && status.live && !showTaskStrip(tasks, true) ? status.line : null,
+	);
+
 	// One sentence per turn for a screen reader: "Reply ready", or what went
 	// wrong, when a turn ends with this chat on screen (TD-5411, A11Y-05).
 	const announce = createAnnouncer();
@@ -158,6 +192,7 @@
 			live: showCancel(chat.turnState),
 			stalled: chat.turnStalled,
 			error: chat.lastTurnError,
+			outcome: chat.lastTurnOutcome,
 			undelivered,
 			caughtUp: chat.caughtUp && ws.state === "connected",
 		});
@@ -171,7 +206,7 @@
 
 <div class="chat-pane">
 	<!-- The picked background's chat-pane layer (TD-5202): Classic's header
-	     light and dust (TD-1750), the veil behind the text, click ripples. -->
+	     light and dust (TD-1750), click ripples. -->
 	<BackgroundHost layer="chat" />
 	<div class="column">
 		{#if isChatOpening(chat.sessionId)}
@@ -224,6 +259,8 @@
 				<!-- TD-5508: the engine does not have the message, so nothing is
 				     working on it. It goes out again on the reconnect. -->
 				<span class="stalled">{undelivered}</span>
+			{:else if ws.state !== "connected" && sendHeld !== null}
+				<span class="stalled">{sendHeld}</span>
 			{:else if chat.turnStalled}
 				<!-- TD-1713: 25s with no first token — stop shimmering, say what
 				     we know. Cancel stays live below; the first delta recovers this. -->
@@ -232,8 +269,13 @@
 				<!-- TD-5159/TD-5183/TD-5233: the provider went quiet or cut the
 				     reply off partway, or thinking used the output limit; the
 				     daemon withdrew it and is asking again. -->
+				<!-- TD-5530: the call failed and the engine waits before the next try. -->
 				<span class="shimmer"
-					>{chat.retryingReply ? retryLine(chat.retryReason) : workingVerb(waitElapsedMs)}…</span
+					>{chat.tryingAgain
+						? `Trying again (${chat.tryingAgain.attempt} of ${chat.tryingAgain.of})`
+						: chat.retryingReply
+							? retryLine(chat.retryReason)
+							: workingVerb(waitElapsedMs)}…</span
 				>
 				{#if waitElapsedMs >= 2000}
 					<span class="elapsed">for {formatTurnDuration(waitElapsedMs / 1000)}</span>
@@ -253,13 +295,15 @@
 				<button class="chip continue" type="button" disabled={!sendable} onclick={continueTurn}>
 					Continue
 				</button>
+			{:else if stepLine !== null}
+				<span class="step" title={stepLine}>{stepLine}</span>
 			{/if}
 		</div>
 		<!-- TD-5122: the agent's task list, the phone's view of the plan.
 		     Renders nothing while there is no unfinished list. -->
 		<!-- TD-5124: the goal /goal set; gone once a done-check meets it. -->
 		<GoalStrip goal={goalFor(session.sessionId)} />
-		<TaskStrip items={taskListFor(session.sessionId)} />
+		<TaskStrip items={tasks} {status} />
 		<!-- TD-5155: what a restart left held, above the pane's own queue.
 		     Renders nothing while nothing is held. -->
 		<HeldMessages
@@ -281,10 +325,13 @@
 		{#if !machineUp && machineName !== null}
 			<p class="machine-notice" role="status">{unreachableNotice(machineName)}</p>
 		{/if}
+		<!-- TD-5529: one line, only while the project's own files wait. -->
+		<FolderTrustCard />
 		<Composer
-			disabled={!sendable}
+			disabled={chat.sessionId === null}
+			held={sendHeld}
 			running={showCancel(chat.turnState) || chat.awaitingFirstToken || chat.reviewRunning}
-			bind:value={chat.draft}
+			bind:value={boxText, setBoxText}
 			bind:returned={chat.refusedSend}
 			limits={session.attachmentLimits}
 			allowImages={session.vision}
@@ -436,6 +483,15 @@
 		color: var(--color-ink-muted);
 	}
 
+	/* TD-5522: the running step, where the working line was a moment ago. */
+	.step {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		color: var(--color-ink-secondary);
+	}
+
 	/* Stall honesty (TD-1713): static and secondary — a report, not an alarm. */
 	.stalled {
 		color: var(--color-ink-secondary);
@@ -471,6 +527,14 @@
 			animation: none;
 			background: none;
 			color: var(--color-ink-muted);
+		}
+	}
+
+	/* A phone on its side: the slot's line belongs to the chat until there is
+	   something to say. */
+	@media (pointer: coarse) and (max-device-height: 499px) {
+		.turn-status:not(:has(*)) {
+			height: var(--space-2);
 		}
 	}
 </style>

@@ -3,14 +3,37 @@
 	// block — rate limits, provider 5xx, context overflow. Each auto-dismisses
 	// on the store's timer; the close button is the manual path. Lives in a
 	// fixed stack so it never displaces the workspace layout.
+	import { modal } from './modal-open.svelte.js';
 	import { toasts, dismiss } from './notifications.svelte.js';
+	import { readAloud } from './read-aloud.svelte.js';
 	import Icon from './components/Icon.svelte';
+	import { session } from './session-status.svelte.js';
+	import { watchClearance } from './toast-clearance';
+
+	// TD-5529: above the line that asks about this project's files.
+	let clear = $state(0);
+	$effect(() => {
+		void session.folderTrust;
+		if (toasts.length === 0) return;
+		return watchClearance((px) => (clear = px));
+	});
+
+	// Clear of read aloud's Stop, which sits below an open dialog (TD-5538).
+	const overStop = $derived(modal.open && readAloud.messageId !== null);
 </script>
 
 {#if toasts.length > 0}
 	<!-- Stays live over a modal (TD-5405): it paints above one on purpose.
 	     A toast is no reason to park the Browser pane's page (TD-5471). -->
-	<div class="toast-stack" role="status" aria-live="polite" data-modal-live data-browser-ignore>
+	<div
+		class="toast-stack"
+		class:over-stop={overStop}
+		style:--clear="{clear}px"
+		role="status"
+		aria-live="polite"
+		data-modal-live
+		data-browser-ignore
+	>
 		{#each toasts as toast (toast.id)}
 			<div class="toast">
 				<span class="dot" aria-hidden="true"></span>
@@ -32,13 +55,17 @@
 <style>
 	.toast-stack {
 		position: fixed;
-		bottom: var(--space-4);
+		bottom: calc(var(--clear, 0px) + var(--space-4));
 		right: var(--space-4);
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-2);
 		width: min(22rem, calc(100vw - var(--space-8)));
 		z-index: 100;
+	}
+
+	.over-stop {
+		bottom: calc(var(--space-4) + var(--space-8) + var(--space-2));
 	}
 
 	.toast {

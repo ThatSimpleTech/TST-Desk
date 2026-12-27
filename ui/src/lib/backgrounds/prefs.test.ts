@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { BACKGROUND_IDS, BACKGROUNDS, DEFAULT_BACKGROUND, backgroundInfo, isBackgroundId } from "./catalog";
 import {
 	BACKGROUND_KEY,
+	BEHIND_CHATS_KEY,
 	DEFAULT_PREFS,
 	LAST_ON_KEY,
 	MOTION_KEY,
@@ -56,9 +57,15 @@ const throwing: Storage = {
 };
 
 describe("catalog", () => {
-	it("keeps Classic as the default so nobody's window changes on upgrade", () => {
+	it("keeps Classic as the default so nobody's background changes on upgrade", () => {
 		expect(DEFAULT_BACKGROUND).toBe("classic");
-		expect(DEFAULT_PREFS).toEqual({ id: "classic", motion: true, ripples: true, strength: "subtle" });
+		expect(DEFAULT_PREFS).toEqual({
+			id: "classic",
+			motion: true,
+			ripples: true,
+			behindChats: false,
+			strength: "subtle",
+		});
 	});
 
 	it("offers Off, Classic, Galaxy, Deep space and at least two more, each named once", () => {
@@ -92,14 +99,21 @@ describe("readPrefs", () => {
 			[BACKGROUND_KEY]: "galaxy",
 			[MOTION_KEY]: "off",
 			[RIPPLES_KEY]: "off",
+			[BEHIND_CHATS_KEY]: "on",
 			[STRENGTH_KEY]: "vivid",
 		});
-		expect(readPrefs(store)).toEqual({ id: "galaxy", motion: false, ripples: false, strength: "vivid" });
+		expect(readPrefs(store)).toEqual({
+			id: "galaxy",
+			motion: false,
+			ripples: false,
+			behindChats: true,
+			strength: "vivid",
+		});
 	});
 
 	it("falls back field by field: a bad background keeps good flags", () => {
 		const store = memoryStore({ [BACKGROUND_KEY]: "nebula-9000", [MOTION_KEY]: "off" });
-		expect(readPrefs(store)).toEqual({ id: "classic", motion: false, ripples: true, strength: "subtle" });
+		expect(readPrefs(store)).toEqual({ ...DEFAULT_PREFS, motion: false });
 	});
 
 	it("reads a strength other than subtle or vivid as Subtle, keeping the rest", () => {
@@ -117,6 +131,7 @@ describe("readPrefs", () => {
 			const store = memoryStore({
 				[MOTION_KEY]: junk,
 				[RIPPLES_KEY]: junk,
+				[BEHIND_CHATS_KEY]: junk,
 				[BACKGROUND_KEY]: junk,
 				[STRENGTH_KEY]: junk,
 			});
@@ -168,7 +183,15 @@ describe("writeItem", () => {
 });
 
 describe("what the window does", () => {
-	const base = { id: "galaxy" as const, motion: true, ripples: true, strength: "subtle" as const, reducedMotion: false };
+	const base = {
+		id: "galaxy" as const,
+		motion: true,
+		ripples: true,
+		behindChats: false,
+		strength: "subtle" as const,
+		reducedMotion: false,
+		chatShown: false,
+	};
 
 	it("animates and ripples by default", () => {
 		expect(animates(base)).toBe(true);

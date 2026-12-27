@@ -179,6 +179,8 @@ import type {
   DeleteJob,
   ParseJob,
   RunJob,
+  StopJob,
+  RestoreJob,
   ListJobRuns,
   ListJobTemplates,
   SaveJobTemplate,
@@ -1059,6 +1061,36 @@ describe("Daemon event fixtures match TypeScript types", () => {
     expect(m.error_code).toBe("auth_failed");
   });
 
+  it("turn_complete_needs_you", () => {
+    const m = fixtures.turn_complete_needs_you as TurnComplete;
+    expect(m.outcome).toBe("needs_you");
+    expect(m.needs?.map((need) => need.kind)).toEqual(["blocked", "check"]);
+    expect((fixtures.turn_complete as TurnComplete).outcome).toBeNull();
+  });
+
+  it("turn_complete_unchecked", () => {
+    const m = fixtures.turn_complete_unchecked as TurnComplete;
+    expect(m.outcome).toBe("unchecked");
+    expect(m.needs?.map((need) => need.kind)).toEqual(["unsettled"]);
+  });
+
+  it("turn_complete_changed", () => {
+    const m = fixtures.turn_complete_changed as TurnComplete;
+    expect(m.needs?.map((need) => [need.kind, need.text])).toEqual([["changed", "CHANGELOG.md"]]);
+  });
+
+  it("turn_complete_from_before", () => {
+    const m = fixtures.turn_complete_from_before as TurnComplete;
+    expect(m.outcome).toBe("checked");
+    expect(m.before?.map((need) => need.text)).toEqual(["npm test"]);
+  });
+
+  it("turn_complete_not_run", () => {
+    const m = fixtures.turn_complete_not_run as TurnComplete;
+    expect(m.outcome).toBeNull();
+    expect(m.not_run).toBe("Not run: npm run deploy");
+  });
+
   it("context_compacted", () => {
     const m = fixtures.context_compacted as ContextCompacted;
     expect(m.type).toBe("context_compacted");
@@ -1148,6 +1180,9 @@ describe("Daemon event fixtures match TypeScript types", () => {
     const changed = fixtures.todo_loop_goal_changed as TodoLoop;
     expect(changed.kind).toBe("goal_changed");
     expect(changed.goal?.check).toBe("pytest tests/test_dates.py, then the full suite");
+    expect(changed.by_app).toBe(false);
+    const byApp = fixtures.todo_loop_goal_by_app as TodoLoop;
+    expect([byApp.kind, byApp.by_app]).toEqual(["goal_set", true]);
   });
 
   it("todo_loop (TD-5459)", () => {
@@ -1439,6 +1474,9 @@ describe("Daemon event fixtures match TypeScript types", () => {
     expect(m.ok).toBe(true);
     expect(isString(m.reply)).toBe(true);
     expect(isString(m.detail)).toBe(true);
+    expect(m.window?.tokens).toBe(4096);
+    expect(isString(m.window?.warning)).toBe(true);
+    expect(isString(m.window?.fixes[0].command)).toBe(true);
   });
 
   it("diagnostics_report", () => {
@@ -1612,6 +1650,8 @@ describe("All fixtures have required shape", () => {
       "list_jobs", "save_job", "delete_job",
       "parse_job",
       "run_job",
+      "stop_job",
+      "restore_job",
       "list_job_runs",
       "list_job_templates",
       "save_job_template",
@@ -1643,8 +1683,8 @@ describe("All fixtures have required shape", () => {
       "ready", "session_state", "conversation_reset", "files_restore_preview", "files_restored", "user_turn", "user_turn_steer", "user_turn_run_permissions", "assistant_delta", "assistant_reasoning", "assistant_delta_response", "assistant_retract", "tool_call", "tool_result",
       "tool_result_truncated", "tool_result_diff", "tool_result_read_only", "tool_result_denied",
       "shell_output", "tool_progress", "approval_request", "approval_request_always_allow", "question_request", "question_answered", "plan_review", "plan_reviewed", "plan_reviewed_rejected", "plan_pinned", "decision_logged",
-      "checkpoint_notice", "verify_result", "cost_update", "boundary_update", "boundary_update_config_trust", "turn_complete",
-      "tier_state", "tier_state_plan", "tier_state_ultracode", "context_compacted", "context_compacted_manual", "context_compacted_inflight_trim", "context_compacted_clear_stale", "context_compacted_size_refusal", "context_compacted_fold", "context_usage", "task_list", "todo_loop", "todo_loop_goal_changed", "goal_check", "shell_jobs", "stop_check", "session_goal", "worktree_state", "worktree_state_closed", "session_list_worktree", "steering_reloaded", "rule_activated", "tier_switched",
+      "checkpoint_notice", "verify_result", "cost_update", "boundary_update", "boundary_update_config_trust", "turn_complete", "turn_retried", "provider_retry",
+      "tier_state", "tier_state_plan", "tier_state_ultracode", "context_compacted", "context_compacted_manual", "context_compacted_inflight_trim", "context_compacted_clear_stale", "context_compacted_size_refusal", "context_compacted_fold", "context_usage", "task_list", "todo_loop", "todo_loop_goal_changed", "todo_loop_goal_by_app", "goal_check", "shell_jobs", "stop_check", "session_goal", "worktree_state", "worktree_state_closed", "session_list_worktree", "steering_reloaded", "rule_activated", "tier_switched",
       "model_fallback", "context_usage_fallback", "tier_state_fallback",
       "instruction_stack", "instruction_files", "command_list", "context_pins", "session_search_results", "memory_files", "charter", "autonomy_start", "autonomy_summary", "memory_proposal", "steering_proposal", "steering_decision", "session_list", "policy_rules", "error",
       "error_with_session", "setup_state", "api_key_validated", "endpoint_models", "local_servers", "model_tested",
@@ -2105,6 +2145,18 @@ describe("Artifact messages match TypeScript types (TD-3201)", () => {
     expect(run.type).toBe("run_job");
     expect(run.job_id).toBe("job-1");
     expect("session_id" in run).toBe(false);
+  });
+
+  it("stop_job / restore_job (TD-5533)", () => {
+    const stop = fixtures.stop_job as StopJob;
+    expect(stop.type).toBe("stop_job");
+    expect(stop.job_id).toBe("job-1");
+    const restore = fixtures.restore_job as RestoreJob;
+    expect(restore.type).toBe("restore_job");
+    expect(restore.job_id).toBe("job-0");
+    const jobs = fixtures.job_list as JobList;
+    expect(jobs.jobs[0]?.stopping).toBe(false);
+    expect(jobs.restorable).toEqual(["job-0"]);
   });
 
   it("list_job_runs / job_runs (TD-3811)", () => {

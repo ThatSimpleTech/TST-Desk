@@ -36,12 +36,12 @@
 	import SteeringProposalBar from './SteeringProposalBar.svelte';
 	import MemoryProposalBar from './MemoryProposalBar.svelte';
 	import WorkspaceTrustCard from './WorkspaceTrustCard.svelte';
-	import FolderTrustCard from './FolderTrustCard.svelte';
 	import { onEvent } from '../connection-status.svelte.js';
 	import { entries, push } from '../timeline-store.svelte.js';
 	import { inspectorCounts, tabCount } from '../inspector';
 	import {
 		closeRowMenus,
+		newSession,
 		selectRow,
 		sessions,
 		setPickForNewSession,
@@ -53,7 +53,7 @@
 	import ArtifactPane from './ArtifactPane.svelte';
 	import ScheduledPane from './ScheduledPane.svelte';
 	import CodePane from './CodePane.svelte';
-	import { projects } from '../projects.svelte.js';
+	import { projects, showHome } from '../projects.svelte.js';
 	import { startArtifacts, bindArtifacts } from '../artifacts.svelte.js';
 	import { startScheduled, refreshJobs } from '../scheduled.svelte.js';
 	import { startCodeFeed, refreshCodeFeed } from '../code-feed.svelte.js';
@@ -113,7 +113,9 @@
 	import { chat, cancelTurn } from '../chat-store.svelte.js';
 	import { showCancel } from '../chat-store';
 	import { workspaces, closeWorkspaceMenu } from '../workspaces.svelte.js';
+	import ReadAloudStop from './ReadAloudStop.svelte';
 	import RemoteConnectForm from './RemoteConnectForm.svelte';
+	import { installBack, isBackPress } from '../back';
 	import { narrowMediaQuery } from '../layout-mode';
 
 	// TD-3701: one AppShell. Below 640px the CSS hides rail + inspector;
@@ -179,6 +181,7 @@
 					sessions.closeWorktreeFor !== null,
 				moreOpen,
 				composerFocused:
+					!isBackPress(event) &&
 					document.activeElement instanceof Element &&
 					document.activeElement.closest('.composer') !== null,
 			},
@@ -199,6 +202,7 @@
 			if (toggleDesign()) showRightPane('screen');
 		} else if (action === 'stop-computer-use') engageFromShortcut();
 		else if (action === 'safe-restart') restartSafely();
+		else if (action === 'new-session') newSession();
 		else if (action === 'next-session' || action === 'prev-session') {
 			const id = stepSessionId(sessionOrder(), chat.sessionId, action === 'next-session' ? 1 : -1);
 			if (id !== null) selectRow(id);
@@ -313,6 +317,12 @@
 		void startQuickEntryPermission().then((off) => {
 			offQuickEntryPermission = off;
 		});
+		// TD-5535: what Android's Back closes once no dialog or menu is open.
+		const offBack = installBack([
+			{ open: () => narrow && rightPane.open, close: () => setRightPaneOpen(false) },
+			{ open: () => narrow && showRail, close: () => (showRail = false) },
+			{ open: () => projects.surface !== 'home', close: showHome },
+		]);
 		const mq = window.matchMedia(narrowMediaQuery());
 		let restoreRightPane = false;
 		const syncNarrow = () => {
@@ -365,6 +375,7 @@
 			offFieldUndo();
 			offCloseHint();
 			offQuickEntryPermission();
+			offBack();
 			mq.removeEventListener('change', syncNarrow);
 		};
 	});
@@ -691,7 +702,6 @@
 <SteeringProposalBar />
 <ScheduleProposalBar />
 <WorkspaceTrustCard />
-<FolderTrustCard />
 {#if projects.surface === 'home'}
 	<MemoryProposalBar />
 {/if}
@@ -704,6 +714,8 @@
 <CuPermissionsPane />
 <CommandPalette />
 <RemoteConnectForm />
+<!-- Last: Tab reaches it after the open dialog's own controls. -->
+<ReadAloudStop overDialog />
 
 <style>
 	.pane-failed {
@@ -925,7 +937,7 @@
 	/* TD-3701: one pane on a narrow viewport (chat + approval). Rail and
 	   inspector stay in the DOM so optional reveal is a class, not a second
 	   shell. Keep in sync with NARROW_VIEWPORT_PX / narrowMediaQuery(). */
-	@media (max-width: 639px) {
+	@media (max-width: 639px), (pointer: coarse) and (max-device-height: 499px) {
 		/* A phone's width can't fit one row: the title and the tool buttons
 		   stay on top and the session's bar (workspace, context gauge, cost,
 		   state) takes a second row of its own that can wrap (TD-5109). */
@@ -979,6 +991,24 @@
 		.shell-body.shell-show-inspector :global(.splitpane .left),
 		.shell-body.shell-show-inspector :global(.splitpane .divider) {
 			display: none;
+		}
+	}
+
+	/* A phone on its side is too low for two rows, and most are wide enough
+	   for one. */
+	@media (pointer: coarse) and (max-device-height: 499px) and (min-width: 780px) {
+		.shell-header {
+			flex-wrap: nowrap;
+			gap: var(--space-2);
+			min-height: 0;
+			padding-block: var(--space-1);
+		}
+
+		.shell-header > :global(.titlebar) {
+			order: 0;
+			flex: 0 1 auto;
+			flex-wrap: nowrap;
+			overflow: hidden;
 		}
 	}
 </style>

@@ -138,6 +138,7 @@ def _rejected(credential_name: str, base_url: str, error: ProviderError) -> Prov
         message=rejected_key_message(credential_name, base_url, status),
         status_code=status,
         retryable=False,
+        detail=error.detail,
     )
 
 
@@ -319,7 +320,7 @@ class RefreshingProvider:
                 except KeychainError as exc:
                     self._digest = ""
                     return ProviderError(
-                        code="missing_api_key",
+                        code=exc.turn_code,
                         message=str(exc),
                         retryable=False,
                     )
@@ -363,7 +364,7 @@ class RefreshingProvider:
                     },
                 )
                 return ProviderError(
-                    code="missing_api_key",
+                    code=exc.turn_code,
                     message=str(exc),
                     retryable=False,
                 )

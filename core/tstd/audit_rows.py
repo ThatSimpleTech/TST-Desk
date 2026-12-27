@@ -216,7 +216,7 @@ def _read_source(
         # The kept writes' tables are made with every column this build knows.
         absent = absent_late(conn, spec.table) if source != KEPT_SOURCE else frozenset()
         shared = ", ".join(field_sql(spec, name, tables, absent) for name in SHARED)
-        detail = "".join(f", t.{col}" for col in spec.detail)
+        detail = "".join(", NULL" if col in absent else f", t.{col}" for col in spec.detail)
         sql = (
             f"SELECT t.rowid, t.ts, t.session_id, {shared}{detail} FROM {spec.table} AS t"
             + (f" WHERE {' AND '.join(clauses)}" if clauses else "")

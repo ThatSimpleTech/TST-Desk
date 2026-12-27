@@ -613,11 +613,11 @@ async def test_a_long_session_compacts_less_and_its_prompt_changes_only_in_batch
     assert len(clears) <= turns // 3
     points = _break_points(after_requests)
     assert min(b - a for a, b in pairwise(points)) >= 2
-    # MockProvider sends every call as ``call_mock_1``; each placeholder
-    # still names the file its own turn read.
+    # MockProvider sends every call as ``call_mock_1`` and the loop gives each
+    # its own id (TD-5522); each placeholder names the file its own turn read.
     last = [json.loads(line) for line in after_requests[-1]]
     ids = [m["tool_call_id"] for m in last if m["role"] == "tool"]
-    assert len(ids) > len(set(ids)), "the replay should repeat call ids"
+    assert len(ids) == len(set(ids)), "every call should have its own id"
     cleared, wrong = _misnamed_placeholders(after_requests)
     assert cleared > 0
     assert wrong == []

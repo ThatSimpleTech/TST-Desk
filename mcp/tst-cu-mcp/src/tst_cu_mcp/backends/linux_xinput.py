@@ -14,6 +14,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
+from tst_cu_mcp.backends import linux_xlib
 from tst_cu_mcp.backends.linux_takeover import (
     GENERIC_EVENT,
     MAPPING_NOTIFY,
@@ -34,7 +35,7 @@ from tst_cu_mcp.backends.linux_takeover import (
     present_values,
     raw_events,
 )
-from tst_cu_mcp.takeover import Listening, RealInput, TakeoverUnavailable
+from tst_cu_mcp.takeover import DisplayGone, Listening, RealInput, TakeoverUnavailable
 
 
 def _bind() -> SimpleNamespace:
@@ -127,8 +128,6 @@ def _bind() -> SimpleNamespace:
         raise TakeoverUnavailable(f"libXi is not installed ({exc})") from exc
 
     int_p = POINTER(c_int)
-    x11.XOpenDisplay.argtypes = [c_char_p]
-    x11.XOpenDisplay.restype = c_void_p
     x11.XCloseDisplay.argtypes = [c_void_p]
     x11.XDefaultRootWindow.argtypes = [c_void_p]
     x11.XDefaultRootWindow.restype = c_ulong
@@ -184,9 +183,9 @@ class X11RawInput:
     def __init__(self) -> None:
         ns = _bind()
         self._ns = ns
-        self._dpy: Any = ns.x11.XOpenDisplay(None)
+        self._dpy: Any = linux_xlib.open_display(ns.x11)
         if not self._dpy:
-            raise TakeoverUnavailable("cannot open the X display")
+            raise DisplayGone("cannot open the X display")
         try:
             self._opcode = self._xi_opcode()
             self._root = int(ns.x11.XDefaultRootWindow(self._dpy))
@@ -269,6 +268,11 @@ class X11RawInput:
         # Applied now. Going from keys to all input or back keeps what is
         # queued, so a key pressed at that moment still counts.
         ns.x11.XSync(self._dpy, 1 if drop_queued else 0)
+        self._check_display()
+
+    def _check_display(self) -> None:
+        if linux_xlib.lost(self._dpy):
+            raise DisplayGone("the X display went away")
 
     def fileno(self) -> int:
         return int(self._ns.x11.XConnectionNumber(self._dpy))
@@ -306,6 +310,8 @@ class X11RawInput:
                 ns.x11.XFreeEventData(self._dpy, ns.ctypes.byref(cookie))
             if converted is not None:
                 found.append(converted)
+        # Its socket reads as ready for ever once the server is gone.
+        self._check_display()
         return found
 
     def _convert(self, evtype: int, data: int | None) -> RealInput | None:
@@ -326,9 +332,9 @@ class X11RawInput:
         )
 
     def close(self) -> None:
-        if self._dpy:
+        if self._dpy and not linux_xlib.lost(self._dpy):
             self._ns.x11.XCloseDisplay(self._dpy)
-            self._dpy = None
+        self._dpy = None
 
 
 __all__ = ["X11RawInput"]

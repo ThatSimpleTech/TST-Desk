@@ -9,7 +9,8 @@
 // - moves focus in: to `initial` (a selector inside the dialog), else the
 //   first element marked [data-autofocus] or [autofocus], else the first
 //   focusable one, else the dialog's heading or the dialog itself;
-// - keeps Tab and Shift+Tab cycling inside it;
+// - keeps Tab and Shift+Tab cycling inside it, plus the one control that
+//   stays usable above it, marked `data-modal-control` (TD-5538);
 // - on close gives focus back to the control that opened it, or to the
 //   composer when that control is gone.
 // Escape stays the shell's (shortcuts.ts): it closes the top modal.
@@ -106,7 +107,10 @@ function onKeydown(event: KeyboardEvent): void {
 	const top = stack.at(-1);
 	if (event.key !== "Tab" || top === undefined) return;
 	const node = top.node;
-	const items = focusables(node);
+	// A control that stays usable over the dialog (read aloud's Stop) comes
+	// after the dialog's own.
+	const over = document.querySelectorAll<HTMLElement>("[data-modal-control]");
+	const items = [...focusables(node), ...over];
 	if (items.length === 0) {
 		event.preventDefault();
 		return;
@@ -114,10 +118,11 @@ function onKeydown(event: KeyboardEvent): void {
 	const first = items[0];
 	const last = items[items.length - 1];
 	const here = document.activeElement;
-	if (event.shiftKey && (here === first || !node.contains(here))) {
+	const outside = !node.contains(here) && !(here instanceof HTMLElement && items.includes(here));
+	if (event.shiftKey && (here === first || outside)) {
 		event.preventDefault();
 		last.focus();
-	} else if (!event.shiftKey && (here === last || !node.contains(here))) {
+	} else if (!event.shiftKey && (here === last || outside)) {
 		event.preventDefault();
 		first.focus();
 	}
@@ -172,6 +177,12 @@ export function closeTopModal(): boolean {
 	if (top?.onclose === undefined) return false;
 	top.onclose();
 	return true;
+}
+
+/** Close every open modal, the top one first: what the "approval is waiting"
+ *  strip does before it shows the card (TD-5535). */
+export function closeAllModals(): void {
+	for (const entry of [...stack].reverse()) entry.onclose?.();
 }
 
 /** An inline confirm that is not modal (a rail row's Delete or Close

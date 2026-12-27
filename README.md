@@ -485,6 +485,9 @@ While hidden, a running session or a parked approval badges the Dock (macOS) or 
 taskbar tooltip (Windows / Linux). A tray icon shows the running-session count; **Quit TST Desk** lives in the tray menu too. Clicking the app icon shows the window and focuses
 the approval if one is waiting.
 
+**Keys.** ⌘N / Ctrl+N starts a new chat in the folder of the one you are in, with the cursor in the
+message box. ⌘K / Ctrl+K opens the command palette, which lists the other actions.
+
 **If a chat breaks the window.** TST Desk reopens your last chat at start. If that chat leaves
 the window blank or wrong, press ⌘⌥⇧R / Ctrl+Alt+Shift+R (it works even when nothing on the page
 can be clicked), or ⌘K / Ctrl+K and choose **Safe start**: the window reloads on New chat and

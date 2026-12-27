@@ -46,8 +46,9 @@ the request names, down to a detail or a placement, is its own item with
 a check, and the review re-reads the request, then checks each item by
 the kind of work (close-ups and a measured scene for visual and 3D work,
 tests for code, a real run for an app). Only a call that runs the work or
-looks at it (:func:`is_check`) counts as a review round's check, and a
-command that exits non-zero does not (TD-5502). ``basic``
+looks at it (:func:`is_check`) counts as a review round's check. A command
+that exits non-zero does not (TD-5502), nor does one whose exit code says
+nothing about the work (:mod:`tstd.check_commands`). ``basic``
 keeps the wording and counting from before, so the two can be compared.
 
 A note that follows a step's tool results is added to the last result
@@ -58,36 +59,37 @@ in a row.
 
 from __future__ import annotations
 
-import os
-import re
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from .autonomy.dod import shell_exit_code
 from .config import DEFAULT_REVIEW_ROUNDS, LoopEnforcement, LoopReview
+from .job_checks import JobChecks
+from .last_ending import LastEnding
 from .logging import get_logger
 from .protocol import TaskListItem, TodoLoop, TodoLoopKind
 from .provider import ChatMessage, ToolDefinition
-from .scratch import SCRATCH_PARTS
-from .shell_read_only import READ_ONLY_ENTRIES
-from .shell_read_only import match as read_only_match
 from .task_list import next_open, open_items, pinned_text
-from .todo_notes import CHECK_GUIDE as CHECK_GUIDE
 from .todo_notes import (
+    CHANGED_SINCE_PASS,
     CHECK_NOT_RUN,
+    CHECK_SAYS_NOTHING,
     CHECK_STILL_RUNS,
     PAUSE_REASON,
-    PUNCH_CHECKS_FAILED,
     PUNCH_CHECKS_UNENDED,
     REMIND_NO_LIST,
     REMIND_STALE,
     REVIEW_TEXTS,
+    checks_left_text,
+    left_before_text,
 )
+from .todo_notes import CHECK_GUIDE as CHECK_GUIDE
 from .todo_notes import NOTE_PREFIX as NOTE_PREFIX
+from .work_checks import ShellChecks, changes_the_work, is_change, is_check, took_effect
 
 if TYPE_CHECKING:
+    from .check_commands import CheckLine
     from .session import Session
     from .tools.results import ToolResult
 
@@ -95,110 +97,15 @@ log = get_logger(__name__)
 
 TodoEnd = Literal["end", "retry", "pause"]
 
+#: The events that end a review.
+REVIEW_ENDS = frozenset({"review_clean", "review_failed", "review_unchecked", "review_limit"})
+
 #: The tool call that asks for a list when no change has come first.
 LIST_ASK_AFTER_CALLS = 3
 
 #: Tool calls without a ``task_list`` call after which ``remind`` calls the
 #: list stale.
 REMIND_STALE_CALLS = 10
-
-#: Tools whose call changes the work. ``shell`` is a change unless the
-#: fixed read-only list (TD-5103) covers the whole command line.
-CHANGING_TOOLS = frozenset({"fs_write", "fs_edit", "delegate", "workflow"})
-
-#: The fixed read-only list as the matcher takes it.
-_READ_ONLY = frozenset(READ_ONLY_ENTRIES)
-
-
-def is_change(name: str, arguments: Mapping[str, Any], root: Path | None) -> bool:
-    """True when the call changes the work: a write, an edit, a delegate, or a shell
-    command the read-only list does not cover."""
-    if name in CHANGING_TOOLS:
-        return True
-    if name != "shell":
-        return False
-    command = arguments.get("command")
-    if not isinstance(command, str) or not command.strip():
-        return True
-    return not read_only_match(command, _READ_ONLY, root)
-
-
-def changes_the_work(name: str, arguments: Mapping[str, Any], root: Path | None) -> bool:
-    """True for a call whose change a review round must check again: a file write or
-    edit outside the chat's scratch folder, a delegate or a workflow.
-
-    A check script the model writes to its scratch folder is how it checks,
-    not a change to the work. The shell is left out: a test run is a check.
-    """
-    if name not in CHANGING_TOOLS:
-        return False
-    path = arguments.get("path")
-    if name not in ("fs_write", "fs_edit") or root is None or not isinstance(path, str):
-        return True
-    target = os.path.normpath(os.path.join(root, path))
-    scratch = os.path.normpath(os.path.join(root, *SCRATCH_PARTS))
-    try:
-        return os.path.commonpath([target, scratch]) != scratch
-    except ValueError:  # another drive
-        return True
-
-
-def is_check(name: str, arguments: Mapping[str, Any], root: Path | None) -> bool:
-    """True when the call runs the work or looks at it (TD-5481, TD-5482): a shell
-    command the read-only list does not cover (tests, a build, a script), or a
-    browser or desktop tool.
-
-    File reads, searches, edits, the todo list, web tools, MCP tools,
-    delegate and consult are not checks: they show what was written, not
-    what it does.
-    """
-    if name.startswith(("browser_", "desktop_")):
-        return True
-    return name == "shell" and is_change(name, arguments, root)
-
-
-#: The job a shell result says it started, or moved the command to (TD-5137).
-_JOB_STARTED = re.compile(r"\bbackground job (job-\d+)\b")
-
-
-class ShellChecks:
-    """How shell checks ended, also those that run as background jobs (TD-5502).
-
-    The dispatcher calls a command that exits with 1 a success: it ran. What it
-    says of the work is in its exit code, which a job only has later.
-    """
-
-    def __init__(self, session: Session) -> None:
-        self._session = session
-        self._jobs: set[str] = set()
-
-    def forget(self) -> None:
-        """Checks started so far no longer count: the work has changed since."""
-        self._jobs.clear()
-
-    def exit_code(self, result: ToolResult) -> int | None:
-        """The check's exit code, or None with its background job kept to read later."""
-        job = self.started(result)
-        if job is not None:
-            self._jobs.add(job)
-        return shell_exit_code(result.output)
-
-    @staticmethod
-    def started(result: ToolResult) -> str | None:
-        """The background job the command became, or None."""
-        if shell_exit_code(result.output) is not None:
-            return None
-        started = _JOB_STARTED.search(result.output)
-        return started.group(1) if started is not None else None
-
-    def reads(self, name: str, arguments: Mapping[str, Any]) -> bool:
-        """Whether the call reads the output of a check that went to the background."""
-        return name == "shell_job_output" and arguments.get("job_id") in self._jobs
-
-    def job_exit_code(self, arguments: Mapping[str, Any]) -> int | None:
-        """The exit code of the job :meth:`reads` found, or None while it runs."""
-        job = self._session.shell_jobs.get(str(arguments["job_id"]))
-        return job.exit_code if job is not None else None
 
 
 def sent_back_text(items: Sequence[TaskListItem]) -> str:
@@ -262,11 +169,11 @@ def request_messages(session: Session, messages: list[ChatMessage]) -> list[Chat
     items = session.task_list
     steps = session.goal_steps
     pending = steps.pending_line() if steps is not None else None
-    if not items:
-        return _tail(messages, pending) if pending else messages
     review_round = loop.review_round if isinstance(loop, TurnTodoLoop) else 0
-    text = pinned_text(items, review_round, session.work_goal)
-    return _tail(messages, f"{text}\n{pending}" if pending else text)
+    pinned = pinned_text(items, review_round, session.work_goal) if items else None
+    left = loop.left_before() if isinstance(loop, TurnTodoLoop) else None
+    text = "\n".join(part for part in (pinned, left, pending) if part)
+    return _tail(messages, text) if text else messages
 
 
 async def add_note(session: Session, messages: list[ChatMessage], text: str) -> None:
@@ -337,16 +244,33 @@ class TurnTodoLoop:
         # What to say when no check counted; None when none was tried.
         self.round_shortfall: str | None = None
         self._shell_checks = ShellChecks(session)
+        # The whole turn's edits and checks: how a round, and the job, end.
+        self.work = JobChecks(session)
+        # How many checks had ended when the round began.
+        self._ended_before = 0
         self.round_nudged = False
         # Calls this round that changed the work (:func:`changes_the_work`):
         # once the list is finished again, another round checks what they did.
         self.round_edits = 0
+        # The round in which each command line first ran, 0 before the first.
+        self._first_run: dict[str, int] = {}
         # ``remind``: work began (a change or the third call), and calls
         # since the list last changed.
         self.work_began = False
         self.calls_since_list = 0
         # ``end_check``: the one check was asked for.
         self.end_checked = False
+        # The round that ended the turn had no clear result: the job is not
+        # called checked under a line that says so.
+        self.round_unchecked = False
+        # The last ending named steps of the list, blocked or open: until a new
+        # goal is written, every ending names those that are left (TD-5521).
+        self.steps_named = False
+        # The turn ended in the last round ``review_rounds`` allows: nobody
+        # looks again, so what is left needs the person (TD-5521).
+        self.at_limit = False
+        # What the last turn's round left is not this turn's.
+        session.quiet_round_open = False
 
     def active(self) -> bool:
         """False for ``off``, plan mode, unattended runs and delegate children."""
@@ -358,6 +282,22 @@ class TurnTodoLoop:
         router = session.router
         return not (router is not None and router.plan_mode)
 
+    def carry_over(self) -> None:
+        """Start from what the last ending named: it stays until it is settled (TD-5521)."""
+        last = LastEnding(self.session)
+        last.carry_into(self.work)
+        self.steps_named = last.named_steps and not last.over()
+
+    def left_before(self) -> str | None:
+        """What the model reads of the last ending's checks, for as long as they stand."""
+        carried = [check for check in self.work.left if check.carried]
+        return left_before_text(carried, self.work.from_before)
+
+    def goal_written(self) -> None:
+        """A goal was written: the steps the last ending named may be another job's."""
+        if self.steps_named and LastEnding(self.session).over():
+            self.steps_named = False
+
     async def after_batch(
         self,
         messages: list[ChatMessage],
@@ -365,19 +305,27 @@ class TurnTodoLoop:
         results: Sequence[ToolResult],
     ) -> None:
         """Count a batch the dispatcher ran; ask for a list when work began without one."""
+        root = Path(self.session.workspace_path) if self.session.workspace_path else None
+        self.work.track(
+            [(name, args, result) for (name, args), result in zip(calls, results, strict=True)],
+            root,
+        )
+        listed = any(name == "task_list" for name, _ in calls)
+        if listed:
+            self.work.works_on(self.session.task_list)
+        self.touched = self.touched or listed
         if not self.active() or not calls:
             return
-        root = Path(self.session.workspace_path) if self.session.workspace_path else None
         self.tool_calls += len(calls)
         self.calls_since_end += len(calls)
         if self.review_round:
             self._count_checks(calls, results, root)
-            self.round_edits += sum(
-                1 for name, arguments in calls if changes_the_work(name, arguments, root)
-            )
+            self.round_edits += sum(self._is_new_work(name, args, root) for name, args in calls)
+        for (name, arguments), result in zip(calls, results, strict=True):
+            if name == "shell" and took_effect(result):
+                self._first_run.setdefault(str(arguments.get("command")), self.review_round)
         self.calls_since_list += len(calls)
-        if any(name == "task_list" for name, _ in calls):
-            self.touched = True
+        if listed:
             self.calls_since_list = 0
         changed = any(is_change(name, arguments, root) for name, arguments in calls)
         if changed or self.tool_calls >= LIST_ASK_AFTER_CALLS:
@@ -389,6 +337,13 @@ class TurnTodoLoop:
         self.list_asked = True
         await self._note(messages, self.texts.list_ask)
         await self._event("list_asked")
+
+    def _is_new_work(self, name: str, arguments: Mapping[str, Any], root: Path | None) -> bool:
+        """Whether the call changed the work in a way that no round has looked at: a
+        command line that ran in an earlier round only does the same again."""
+        first = self._first_run.get(str(arguments.get("command"))) if name == "shell" else None
+        again = first is not None and first < self.review_round
+        return not again and changes_the_work(name, arguments, root)
 
     def _count_checks(
         self,
@@ -404,28 +359,45 @@ class TurnTodoLoop:
             self.round_calls += len(calls)
             return
         checks = self._shell_checks
+        counted = False
         for (name, arguments), result in zip(calls, results, strict=True):
             polled = checks.reads(name, arguments)
-            if not polled and not is_check(name, arguments, root):
+            line = self.work.line_of(name, arguments)
+            counts = line is not None if name == "shell" else is_check(name, arguments, root)
+            if not polled and not counts:
                 continue
+            counted = True
             state = CHECK_STILL_RUNS
             if polled:
-                code = checks.job_exit_code(arguments)
+                code = checks.job_exit_code(arguments, result)
             elif result.status != "success":
                 code, state = None, CHECK_NOT_RUN
             else:
                 code = checks.exit_code(result) if name == "shell" else 0
                 if not checks.started(result):
                     state = CHECK_NOT_RUN  # it timed out
-            if code is not None and code < 0:
-                code, state = None, CHECK_NOT_RUN  # killed, by its time limit say
+            if code is not None and line is not None:
+                code, state = self._told(line, code)
             if code == 0:
                 self.round_calls += 1
             elif code is not None:
                 self.round_calls = 0
-                self.round_shortfall = PUNCH_CHECKS_FAILED.format(code=code)
             elif self.round_calls == 0:
                 self.round_shortfall = PUNCH_CHECKS_UNENDED.format(state=state)
+        if counted and self.work.left:
+            # What passed says nothing about these.
+            self.round_calls = 0
+            self.round_shortfall = checks_left_text(self.work.left)
+
+    def _told(self, line: CheckLine, code: int) -> tuple[int | None, str]:
+        """The exit code as the checks of *line* have it: 0 when they passed, None
+        with the reason when it does not say."""
+        found = line.read(code)
+        if found.failed:
+            return code, ""
+        if found.passed or (found.hidden and self.work.stands(line)):
+            return 0, ""
+        return None, CHECK_NOT_RUN if found.why else CHECK_SAYS_NOTHING
 
     def reminder(self) -> str | None:
         """``remind``: the line the next request carries, if one is due."""
@@ -438,45 +410,101 @@ class TurnTodoLoop:
         return None
 
     async def at_turn_end(self, messages: list[ChatMessage]) -> TodoEnd:
-        """The model ended the turn: send it back, start a review, pause, or end."""
+        """The model ended the turn: send it back, start a review, pause, or end.
+
+        Two stops in a row with items open pause the turn, except in the last
+        round allowed: there the job ends, and says that it needs the person.
+        """
+        self.work.set_gone_aside()
         items = self.session.task_list
-        if not self.active() or self.mode == "remind" or not self.touched or not items:
+        self.session.quiet_round_open = False
+        if not self.active() or self.mode == "remind" or not self.touched:
+            return "end"
+        if self.mode != "end_check":
+            self.at_limit = self.review_round >= self.review_rounds > 0
+        if not items and not (self.at_limit and self.round_edits):
+            self._note_quiet_round()
             return "end"
         if self.mode == "end_check":
             if self.end_checked:
-                await self._event("review_clean")
+                await self._end_round()
                 return "end"
             self.end_checked = True
             self.review_round = 1
-            await self._note(messages, self.texts.end_check)
+            self._ended_before = self.work.ended
+            await self._note(messages, self._review_text(self.texts.end_check))
             await self._event("review_started")
             return "retry"
         if open_items(items):
             if self.sent_back and self.calls_since_end == 0:
-                return "pause"
+                if not self.at_limit:
+                    return "pause"
+                await self._event("review_limit")
+                return "end"
             await self.send_back(messages)
             return "retry"
-        if self.review_round and self.round_edits and self.review_round >= self.review_rounds > 0:
+        if self.at_limit and self.round_edits:
+            # By the round's own checks: an edit that never landed proves nothing.
+            self.round_unchecked = self._round_end() == "review_unchecked"
             await self._event("review_limit")
             return "end"
         if self.review_round == 0 or self.round_edits:
             self.review_round += 1
             self.round_calls = 0
             self.round_shortfall = None
+            self._ended_before = self.work.ended
             self._shell_checks.forget()
             self.round_nudged = False
             self.round_edits = 0
             self.sent_back = False
             self.calls_since_end = 0
-            await self._note(messages, self.texts.review.format(round=self.review_round))
+            text = self.texts.review.format(round=self.review_round)
+            await self._note(messages, self._review_text(text))
             await self._event("review_started")
             return "retry"
         if self.round_calls == 0 and not self.round_nudged:
             self.round_nudged = True
-            await self._note(messages, self.round_shortfall or self.texts.run_checks)
+            note = self.round_shortfall or self.texts.run_checks
+            if self.round_shortfall is None and self.review != "basic" and self.work.left:
+                left = checks_left_text(self.work.left).removeprefix(NOTE_PREFIX)
+                note = f"{note}\n{left.strip()}"
+            await self._note(messages, note)
             return "retry"
-        await self._event("review_clean")
+        await self._end_round()
         return "end"
+
+    def _review_text(self, text: str) -> str:
+        """*text*, with the files that no check has passed on since they changed."""
+        changed = self.work.changed_since_pass
+        return f"{text}\n{CHANGED_SINCE_PASS.format(files=changed)}" if changed else text
+
+    async def _end_round(self) -> None:
+        found = self._round_end()
+        self.round_unchecked = found == "review_unchecked"
+        self._note_quiet_round()
+        await self._event(found)
+
+    def _note_quiet_round(self) -> None:
+        """Keep for the alert that a round changed nothing and is not clean (TD-5521)."""
+        quiet = self.review_round > 0 and self.round_edits == 0
+        self.session.quiet_round_open = quiet and self._round_end() != "review_clean"
+
+    def _round_end(self) -> TodoLoopKind:
+        """What the round that ends the turn found (TD-5520).
+
+        It is clean only when its last check passed and none is left that
+        failed: a round that ran no check to its end, or whose failed check
+        never passed again, never reads as nothing to fix.
+        """
+        if self.work.failing:
+            return "review_failed"
+        if self.work.unsettled:
+            return "review_unchecked"
+        if self.work.ended == self._ended_before:
+            # ``basic`` counts any call as the round's check.
+            basic = self.review == "basic" and self.round_calls > 0
+            return "review_clean" if basic else "review_unchecked"
+        return "review_clean" if self.work.last == "passed" else "review_unchecked"
 
     def pause_reason(self) -> str:
         count = len(open_items(self.session.task_list))
@@ -499,13 +527,20 @@ class TurnTodoLoop:
         session = self.session
         items = session.task_list
         found = next_open(items)
+        ended = kind in REVIEW_ENDS
+        # The check a round could not call passed, when one failed.
+        failed = self.work.failing or self.work.unsettled
+        names_it = failed and kind in ("review_failed", "review_unchecked")
         await session.event_log.add(
             TodoLoop(
                 session_id=session.id,
                 kind=kind,
                 round=self.review_round,
+                round_limit=1 if self.mode == "end_check" else self.review_rounds,
                 open_items=len(open_items(items)),
                 next_item=found[1].content if found is not None else None,
+                blocked_items=[i.content for i in items if i.status == "blocked"] if ended else [],
+                check=failed[-1].command if names_it else None,
                 seq=1,
             )
         )

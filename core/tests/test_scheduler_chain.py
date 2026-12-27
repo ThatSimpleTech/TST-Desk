@@ -26,7 +26,7 @@ from tstd.scheduler.runner import (
     run_due_jobs,
     run_manual_job,
 )
-from tstd.scheduler.store import get_job, jobs_path, save_job
+from tstd.scheduler.store import delete_job, get_job, jobs_path, save_job
 
 _NOW = datetime(2026, 8, 21, 18, 0, tzinfo=UTC)
 _FUTURE = "2026-09-01T18:00:00+00:00"
@@ -357,6 +357,25 @@ async def test_a_parent_that_did_not_end_ok_does_not_chain(tmp_path: Path, mode:
         assert turns.calls == []
         assert parent.last_status == "missed"
         assert len(deliver.records) == 1
+
+
+async def test_a_follow_on_deleted_during_its_turn_still_says_how_it_ended(tmp_path: Path) -> None:
+    data, workspace = _dirs(tmp_path)
+    _store(data, workspace)
+
+    class _Deletes(_Turns):
+        async def __call__(self, workspace: Path, message: str) -> TurnResult:
+            if message == "draft the follow-up":
+                delete_job(data, "follow")
+            return await super().__call__(workspace, message)
+
+    turns = _Deletes()
+    turns.when("summarize the inbox", TurnResult("digest ready"))
+    turns.when("draft the follow-up", TurnResult("draft ready"))
+    deliver = await _due(data, turns)
+
+    assert get_job(data, "follow") is None
+    assert deliver.records == [("window", "digest ready"), ("window", "draft ready")]
 
 
 async def test_a_failed_follow_on_does_not_retry_or_continue(tmp_path: Path) -> None:

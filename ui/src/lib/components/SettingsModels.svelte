@@ -6,6 +6,7 @@
 		splitSharedRole,
 		saveTierCredential,
 		setBrainEveryMessage,
+		setPromptCache,
 		selectedCredential,
 		credentialHost,
 		closeSettings,
@@ -19,8 +20,18 @@
 	import { modelLabel } from "../effort";
 	import { MODELS_DOC_URL, openDoc } from "../docs-links";
 	import { openAddModel } from "../onboarding.svelte.js";
-	import { onMount } from "svelte";
+	import { onDestroy, onMount } from "svelte";
+	import { refusedAttrs } from "../field-error";
+	import {
+		awaitAnswer,
+		clearRefusal,
+		forgetForms,
+		NOT_A_WHOLE_NUMBER,
+		refusalOf,
+		showRefusal,
+	} from "../form-refusals.svelte.js";
 	import { sendToDaemon } from "../connection-status.svelte.js";
+	import FieldError from "./FieldError.svelte";
 	import ModelCatalog from "./ModelCatalog.svelte";
 	import ManagedNote from "./ManagedNote.svelte";
 	import { isManaged, managedNote } from "../managed";
@@ -54,8 +65,10 @@
 	function pickEdit(name: string): void {
 		drafts = {};
 		windowDrafts = {};
+		forgetForms("model");
 		chooseEditPreset(name);
 	}
+	onDestroy(() => forgetForms("model"));
 
 	// Both are modal: close Settings so the walkthrough is on top.
 	function addModel(): void {
@@ -81,11 +94,22 @@
 
 	function commitSlug(tier: string): void {
 		const next = slugValue(tier).trim();
-		if (next === "" || next === roles.slugs[tier]) return;
-		saveSlug(tier, next);
+		const form = `model:${tier}:slug`;
+		if (next === "" || next === roles.slugs[tier]) {
+			clearRefusal(form);
+			return;
+		}
+		awaitAnswer(saveSlug(tier, next), {
+			form,
+			kind: "set_tier_slug",
+			fields: ["slug"],
+			landed: () => roles.slugs[tier] === next,
+			saved: () => delete drafts[tier],
+		});
 	}
 
-	// TD-5189: the context window, editable. Saved on blur or Enter.
+	// TD-5189: the context window, editable. Saved on blur or Enter. A size
+	// the computer refuses stays typed, with the reason under it (TD-5537).
 	let windowDrafts = $state<Record<string, string>>({});
 
 	function windowValue(tier: string): string {
@@ -93,11 +117,26 @@
 	}
 
 	function commitWindow(tier: string): void {
-		const raw = windowDrafts[tier];
-		delete windowDrafts[tier];
-		if (raw === undefined) return;
-		const next = Number(raw.replace(/[\s,_]/g, ""));
-		saveContextWindow(tier, next);
+		const raw = windowDrafts[tier]?.replace(/[\s,_]/g, "");
+		const form = `model:${tier}:window`;
+		const next = Number(raw);
+		// Left empty or as it was: the stored size shows again.
+		if (raw === undefined || raw === "" || next === roles.cards[tier]?.context_window) {
+			delete windowDrafts[tier];
+			clearRefusal(form);
+			return;
+		}
+		if (!Number.isInteger(next)) {
+			showRefusal(form, { fields: { context_window: NOT_A_WHOLE_NUMBER } });
+			return;
+		}
+		awaitAnswer(saveContextWindow(tier, next), {
+			form,
+			kind: "set_tier_context_window",
+			fields: ["context_window"],
+			landed: () => roles.cards[tier]?.context_window === next,
+			saved: () => delete windowDrafts[tier],
+		});
 	}
 
 	// TD-5419: what the organisation's policy pins in the model being edited.
@@ -155,12 +194,15 @@
 		{/if}
 		{#if presetManaged}<ManagedNote text={managedNote(settings.managed)} />{/if}
 		{#each TIERS as tier (tier)}
+			{@const slugRefused = refusalOf(`model:${tier}:slug`)}
+			{@const windowRefused = refusalOf(`model:${tier}:window`)}
 			<label class="field">
 				<span class="field-name">{ROLE[tier].name}</span>
 				<input
 					class="input"
 					type="text"
 					aria-label={`${ROLE[tier].name} model`}
+					{...refusedAttrs(`${uid}-${tier}-slug`, slugRefused.fields.slug)}
 					value={slugValue(tier)}
 					placeholder={isDiscovered(tier) ? "auto-discovered" : ""}
 					disabled={settings.savingTier === tier || managed(tier)}
@@ -168,6 +210,10 @@
 					onblur={() => commitSlug(tier)}
 				/>
 			</label>
+			<FieldError
+				id="{uid}-{tier}-slug"
+				words={slugRefused.fields.slug ?? (slugRefused.message || undefined)}
+			/>
 			<p class="hint role">{ROLE[tier].job}</p>
 			{#if tier === "brain"}
 				<label class="field">
@@ -179,7 +225,12 @@
 						aria-checked={roles.brainEveryMessage}
 						checked={roles.brainEveryMessage}
 						disabled={settings.savingBrainEveryMessage || managed("brain_every_message")}
-						onchange={(e) => setBrainEveryMessage(e.currentTarget.checked)}
+						onchange={(e) => {
+							setBrainEveryMessage(e.currentTarget.checked);
+							// The box shows what is stored: it moves with the answer, and
+							// stays when the change was not sent or was refused.
+							e.currentTarget.checked = roles.brainEveryMessage;
+						}}
 					/>
 				</label>
 			{/if}
@@ -215,6 +266,7 @@
 						type="text"
 						inputmode="numeric"
 						aria-label={`${ROLE[tier].name} context window`}
+						{...refusedAttrs(`${uid}-${tier}-window`, windowRefused.fields.context_window)}
 						value={windowValue(tier)}
 						disabled={settings.savingWindowTier === tier || managed(tier)}
 						oninput={(e) => (windowDrafts[tier] = e.currentTarget.value)}
@@ -224,6 +276,32 @@
 						}}
 					/>
 				</label>
+				<FieldError
+					id="{uid}-{tier}-window"
+					words={windowRefused.fields.context_window ?? (windowRefused.message || undefined)}
+				/>
+				{#if typeof roles.cards[tier].prompt_cache === "boolean"}
+					<label class="field">
+						<span class="field-name">Prompt caching</span>
+						<input
+							type="checkbox"
+							role="switch"
+							aria-label={`${ROLE[tier].name} prompt caching`}
+							aria-describedby={`${uid}-${tier}-cache`}
+							aria-checked={roles.cards[tier].prompt_cache}
+							checked={roles.cards[tier].prompt_cache}
+							disabled={settings.savingPromptCacheTier === tier || managed(tier)}
+							onchange={(e) => {
+								setPromptCache(tier, e.currentTarget.checked);
+								e.currentTarget.checked = roles.cards[tier].prompt_cache ?? false; // as above
+							}}
+						/>
+					</label>
+					<p class="hint role" id={`${uid}-${tier}-cache`}>
+						The provider keeps the chat so far and charges less to read it again. A change applies
+						to new chats.
+					</p>
+				{/if}
 				{#if (roles.cards[tier].shared_with ?? []).length > 0}
 					<p class="hint role shared">
 						Shared with {(roles.cards[tier].shared_with ?? []).join(", ")}.

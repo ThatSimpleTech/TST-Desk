@@ -117,7 +117,33 @@ describe("wording", () => {
     expect(label("review_limit", { round: 5 })).toBe(
       "Review stopped at the limit of 5 rounds; the last round still changed files",
     );
+    expect(label("review_limit", { round: 5, open_items: 2, blocked_items: ["Deploy"] })).toBe(
+      "Review stopped at the limit of 5 rounds; 2 items still open; blocked: “Deploy”",
+    );
+    expect(label("review_limit", { round: 1, open_items: 1 })).toBe(
+      "Review stopped at the limit of 1 round; 1 item still open",
+    );
     expect(label("paused", { open_items: 1 })).toBe("Paused: the agent stopped twice with 1 item open");
+  });
+
+  it("never calls a failed or missing check clean, and names what is blocked (TD-5520)", () => {
+    const label = (kind: TodoLoop["kind"], extra: Partial<TodoLoop> = {}) =>
+      todoLabel(todoFromEvent(todo(kind, { round: 1, ...extra }) as TodoLoop));
+    expect(label("review_failed", { check: "pytest -q" })).toBe(
+      "Review round 1 ended with a check that still fails: pytest -q",
+    );
+    expect(label("review_unchecked")).toBe(
+      "Review round 1 not checked: no check gave a clear result",
+    );
+    expect(label("review_unchecked", { check: "pytest -q", blocked_items: ["Deploy"] })).toBe(
+      "Review round 1 not checked: pytest -q has not passed; blocked: “Deploy”",
+    );
+    expect(label("review_clean", { blocked_items: ["Deploy", "Sign the build"] })).toBe(
+      "Review round 1 found nothing to fix; blocked: “Deploy”, “Sign the build”",
+    );
+    for (const kind of ["review_failed", "review_unchecked"] as const) {
+      expect(label(kind)).not.toContain("nothing to fix");
+    }
   });
 
   it("renders as one line", () => {
@@ -213,6 +239,28 @@ describe("the goal (TD-5466)", () => {
     expect(label({ scope: "item", item: "Footer", answer: "not_closer", reason: "misaligned" })).toBe(
       "“Footer” falls short, reopened: misaligned",
     );
+  });
+
+  it("does not call an item reopened that stays done", () => {
+    const label = (extra: Partial<GoalCheck>) =>
+      goalLabel(goalFromEvent(check({ scope: "item", item: "Footer", kept: true, ...extra })));
+    expect(label({ answer: "not_closer", reason: "misaligned" })).toBe(
+      "“Footer” falls short, but stays done, as nothing changed since it was reopened: misaligned",
+    );
+    expect(label({ answer: "not_sure" })).toBe(
+      "“Footer” not sure, but stays done, as nothing changed since it was reopened",
+    );
+  });
+
+  it("says when the app wrote the goal, and from whose words (TD-5524)", () => {
+    const note = todoFromEvent(fixtures.todo_loop_goal_by_app as TodoLoop);
+    expect(note.byApp).toBe(true);
+    expect(todoLabel(note)).toBe(
+      "The agent wrote no goal, so the app wrote it from your message: Fix the dates before 1970",
+    );
+    // An older engine sends no such field: the goal is the agent's.
+    const { by_app: _, ...older } = fixtures.todo_loop_goal_by_app as TodoLoop;
+    expect(todoLabel(todoFromEvent(older as TodoLoop))).toBe("Goal set: Fix the dates before 1970");
   });
 
   it("shows a goal change, never silently", () => {

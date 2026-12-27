@@ -100,6 +100,11 @@ export function dismiss(id: number): void {
 }
 
 /** Drop every notice (connection teardown, tests). */
+/** Take *key*'s notice away: what it said is now said where it happened. */
+export function dismissKey(key: string): void {
+	for (const n of [...toasts, ...banners]) if (n.key === key) dismiss(n.id);
+}
+
 export function clearNotifications(): void {
 	for (const timer of toastTimers.values()) clearTimeout(timer);
 	toastTimers.clear();
@@ -146,7 +151,9 @@ export function notifyEvent(event: DaemonEventUnion): void {
 				for (const n of [...banners]) if (n.key === "turn:output_cap_thinking") dismiss(n.id);
 				break;
 			}
-			{
+			// TD-5530: the chat shows a card with the reason and its fix. A second
+			// message about it would only name the way through Settings.
+			if (!event.failure) {
 				const spec = turnFailureCopy(event.error_code);
 				if (spec !== null) notify(`turn:${event.error_code}`, spec);
 			}

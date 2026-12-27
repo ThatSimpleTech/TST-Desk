@@ -1,0 +1,73 @@
+// The message box while a new chat opens (TD-5527).
+//
+// New chat asks the engine for one, and the answer opens it. Until then the
+// pane still shows the chat before it, so what was typed, or sent with Enter,
+// went to that chat. Those words are for the new one: they wait here, and go
+// back to the box in view when no chat could be opened. The composer keeps the
+// files staged meanwhile the same way.
+
+import type { NewAttachment } from "./attachments";
+import { chat } from "./chat-store.svelte.js";
+
+/** A message Enter sent before its chat was there. */
+interface WaitingSend {
+  text: string;
+  files: readonly NewAttachment[];
+  send: () => void;
+}
+
+const box = $state({
+  /** The chat in view when New chat was asked for, while the new one opens. */
+  over: null as string | null,
+  text: "",
+});
+let sends: WaitingSend[] = [];
+
+/** What is typed from here on is for the chat being opened. */
+export function openNewChatBox(): void {
+  box.over = chat.sessionId;
+}
+
+/** Whether the message box in view is the new chat's. */
+export function isNewChatBox(): boolean {
+  return box.over !== null && box.over === chat.sessionId;
+}
+
+/** Whether a new chat is on its way, whichever chat is in view. */
+export function newChatOpens(): boolean {
+  return box.over !== null;
+}
+
+export function boxText(): string {
+  return isNewChatBox() ? box.text : chat.draft;
+}
+
+export function setBoxText(text: string): void {
+  if (isNewChatBox()) box.text = text;
+  else chat.draft = text;
+}
+
+/** Send *message* once its chat is there. */
+export function sendOnceOpen(message: WaitingSend): void {
+  sends.push(message);
+}
+
+/** Take what waited, once. The caller has the chat it is for. */
+export function takeNewChatBox(): { text: string; sends: WaitingSend[] } {
+  const taken = { text: box.text, sends };
+  box.over = null;
+  box.text = "";
+  sends = [];
+  return taken;
+}
+
+/** No chat came: everything goes back to the box in view, after its own words. */
+export function giveBackNewChatBox(): void {
+  const { text, sends: unsent } = takeNewChatBox();
+  const words = [...unsent.map((message) => message.text), text];
+  if (words.some((part) => part.trim() !== "")) {
+    chat.draft = [chat.draft, ...words].filter((part) => part.trim() !== "").join("\n\n");
+  }
+  const files = unsent.flatMap((message) => message.files);
+  if (files.length > 0) chat.refusedSend = { files, code: "", message: "" };
+}

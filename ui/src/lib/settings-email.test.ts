@@ -131,7 +131,8 @@ describe("Settings email", () => {
 			from_address: "desk@example.com",
 			password: "s3cret-smtp-pw",
 		});
-		expect((field("Password") as HTMLInputElement).value).toBe("");
+		// TD-5537: kept until the keychain has it, in case it is refused.
+		expect((field("Password") as HTMLInputElement).value).toBe("s3cret-smtp-pw");
 
 		emit(
 			setup({

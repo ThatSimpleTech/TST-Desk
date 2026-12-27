@@ -55,6 +55,26 @@ _CHECK = "$ npm test"
 # The plan the mock model puts up when a turn plans (TD-5123), so the walk
 # reviews it on the card.
 _PLAN = "## Plan\n1. Add `greet()` to app.py.\n2. Call it from main."
+# What the phone walk asks for (TD-5528): the model writes a list, then runs
+# a command long enough that its card must scroll, which asks first.
+_JOB = "Tidy the greeting"
+_JOB_CALLS = (
+    (
+        "task_list",
+        {
+            "goal": {
+                "request": "Tidy the greeting",
+                "quality": "It reads the same everywhere",
+                "check": "Search for the old one",
+            },
+            "tasks": [
+                {"content": "Find every greeting", "status": "in_progress"},
+                {"content": "Change them", "status": "pending"},
+            ],
+        },
+    ),
+    ("shell", {"command": "\n".join(f"touch greeting-{n}.txt" for n in range(1, 25))}),
+)
 
 
 class _WalkModel(MockProvider):
@@ -68,11 +88,19 @@ class _WalkModel(MockProvider):
     def __init__(self) -> None:
         super().__init__(default=Script(kind="stream", content=_REPLY))
         self._plan_next = False
+        self._job: list[Script] = []
 
     def chat_completion_stream(self, request: ChatCompletionRequest) -> Any:
         last = request.messages[-1] if request.messages else None
         content = last.content if last is not None and last.role == "user" else None
         self._plan_next = bool(request.tools) and isinstance(content, str) and PLAN_NOTE in content
+        # Once per chat: the loop's own notes quote the request back.
+        asked = sum(_JOB in str(m.content) for m in request.messages if m.role == "user")
+        if bool(request.tools) and isinstance(content, str) and _JOB in content and asked == 1:
+            self._job = [
+                Script(kind="tool_call", tool_name=name, tool_arguments=json.dumps(arguments))
+                for name, arguments in _JOB_CALLS
+            ]
         return super().chat_completion_stream(request)
 
     def _script_for(self, model: str) -> Script:
@@ -80,6 +108,8 @@ class _WalkModel(MockProvider):
             self._plan_next = False
             arguments = json.dumps({"plan": _PLAN})
             return Script(kind="tool_call", tool_name="exit_plan_mode", tool_arguments=arguments)
+        if self._job:
+            return self._job.pop(0)
         return super()._script_for(model)
 
 
@@ -303,6 +333,7 @@ async def serve(runtime_file: Path) -> None:
             "tasks": [content for content, _ in _TASKS],
             "check": _CHECK,
             "plan": _PLAN,
+            "job": _JOB,
         }
         await asyncio.to_thread(_write_runtime, runtime_file, payload)
         print(json.dumps(payload), flush=True)

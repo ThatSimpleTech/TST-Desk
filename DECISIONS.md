@@ -23308,3 +23308,610 @@ after output began is no longer asked for again, as in a turn.
 **Decision:** a helper accepts a reply that ends with `[DONE]` and no `finish_reason`, as a turn
 does. The work check, consult, web extract, summaries and memory distill still refuse one: they act
 on the reply as a verdict or store it, and half of one would pass for the whole.
+
+## 2026-12-24 — TD-5516..TD-5540: nothing looks broken (Class B)
+
+Each entry names the choice and the other option.
+
+### TD-5516 — A setting the model's server refuses is left out or renamed, and remembered
+
+- What a model refuses is learned from the server's own refusal and kept in memory only. Other
+  option: write it into `config.yaml` or ship a table of models. A table goes stale and would put
+  model names in the app; a saved entry would go on leaving a setting out after the server learned
+  to take it.
+- A refusal that is about the value drops only that value; a refusal that is about the name drops
+  the setting. When the wording doesn't say which, it counts as the value, so less is lost.
+
+### TD-5517 — A model that takes tools only on the Responses API works in a chat
+
+- The API is found by the server's own refusal, not by host or model name. The other option was a
+  list of hosts and models in config; it goes stale with every new model. The price is one refused
+  request per model and engine start, which `api: responses` saves.
+- `store: false` on every request, so the provider is asked not to keep the conversation. The
+  other option was `previous_response_id`, which sends less but leaves the chat on OpenAI's side
+  and breaks when the app shortens the history.
+- The APIs share one client (`ProviderClient`) and differ in a "wire" (`wires.py`). The other
+  option was a second client class with its own retries, timeouts and Stop.
+- The reasoning items ride in the existing `reasoning_details` field under their own type, so
+  sessions and compaction needed no change.
+- Thinking summaries are not asked for. `reasoning: {summary: auto}` in `extra_body` turns them
+  on.
+- In a refusal that is JSON, or that holds an object the way Python prints it, only the fields
+  where servers put their own words are read (`refusal_words.py`). The other option was the whole
+  body, as at first: it also holds what the chat or the model wrote, and that moved a model. The
+  price is that advice in a field not on the list is missed; `api: responses` is there for that.
+  Chat text quoted in any other form (pydantic's `input_value='…'`) is still read as the server's:
+  a model can then move to the Responses API until the engine stops, if the server answers there.
+
+### TD-5518 — Setup asks Ollama how much text it really holds, and for more when that is too little
+
+- A larger window is asked for with a second model name (`/api/create`, `num_ctx`). The other
+  option was loading the model once through Ollama's own API with `options.num_ctx`; the next
+  request on the OpenAI-compatible route does not carry the option, so it would not last. The
+  price is an extra name in `ollama list`; docs/models.md says how to remove it.
+- 32,768 is asked for, not the 64,000 Ollama's docs suggest for coding tools, because the row says
+  about 32k and a larger window needs more memory.
+- Only the test at the end of setup writes the window. The background refresh of model cards does
+  not ask `/api/ps`: it shows how the model is loaded at that moment, which another program can
+  change.
+- The paths `/api/ps`, `/api/show`, `/api/create`, `/api/generate`, `/api/delete` are in code, the
+  address comes from the model's entry.
+
+### TD-5519 — A failed summary keeps the last good one, and the compaction row says so
+
+- Over the cap, tool lines go before what was said, instead of strictly oldest first. In a long
+  run of tool steps the newest 2,000 characters are only tool lines, and the decision made before
+  them would be lost.
+- The opening request is kept only while there is no model's summary; after that the summary's
+  Goal says it.
+- A line "[Messages, shortened; the oldest may be left out]" separates the two parts in the text
+  the model reads. The next extract finds the good summary by it. Extracts saved by an older
+  version have no such line and are kept whole (they are at most 2,000 characters).
+- `test_second_compaction_folds_prior_summary_in` pinned the nested header of the old extract; it
+  now asks that the oldest turn's text is there, under one header.
+
+### TD-5520 — A failed or missing check never reads as a pass
+
+- One reader (`verdict.py`) for the review, the done-check and the workflow reviewer. The answer in
+  the form that was asked for decides (`verdict: pass`, `GREEN`), and what the reply says beside it
+  is about the work: "GREEN. It is red." is met when the button had to be red. When that kind of
+  answer is there twice the worse one counts. Only that form counts beside it: a reviewer is asked for
+  `verdict: ...`, so a lone "FAILED" on a line is about the work, while the goal's judge is asked for one
+  word, so a lone "RED" is an answer unless it is a list item or a quote. Other option: a fail counts
+  wherever the reply has the word. That turned a pass into a fail for work that is about failures or
+  about something red. The price: "verdict: pass, but 2 tests fail" is a pass, as it always was, and so
+  is "Overall: pass" with "Tests: FAILED" under it (TD-5549).
+- An item nobody could judge still counts as not met for an unattended run's breakers, as before.
+  Other option: leave their counts alone. That would let a run go on for longer when the judging
+  model is down, which nobody asked for.
+- `loop.review: basic` still counts any call as the round's check, as its definition says, so the
+  two modes stay comparable. A failed check ends the round as failed in both.
+- A check is known by its command and the folder it ran in, without what only wraps it or changes its
+  output (`uv run`, `-q`, a pipe), so a rerun is seen as the same check, and `npm test` in `web` says
+  nothing about the one in `api`.
+- Every check has one last known result: passed, failed or none. "Done and checked" needs a pass and no
+  check left without one. "Needs you" is for a check with nothing passed after its latest failure. All
+  else is "Done, not checked" with the command named: nobody can tell from outside whether a failure is
+  fixed, was never meant to pass (`diff`) or still stands. Other options: any later pass settles it, which
+  is how "found nothing to fix" followed tests that failed; or it always needs you, which finished work
+  with one stray command then did.
+- No result is: an exit code that a pipe or a later command hides, a run that was stopped or ran out of
+  time (also 124 under `timeout`), a program that was not found (127), and a run in the background never
+  read to its end. It counts only for a command whose words plainly say test, build, lint or type check
+  (`plain_checks.py`). Any other hidden command is left out, so a word the list misses gives the old
+  silence and not a false alarm. Other option: leave every hidden run out. A passing build and failing
+  `npm test | tail` then ended as "Done and checked".
+- A signal that stops a program (hang-up, interrupt, kill, terminate) is no result; one from a crash is a
+  failure. In `a || b` only `b` can give the code of a failure, so `a` has no result there.
+- The text that a line feeds to a command (`python3 - <<'PY'`) is that command's, so a bracket or a
+  bar in it says nothing about the line.
+- A line that collects its own result is read as its checks' result: `fail=0; npm test || fail=1; exit
+  $fail`. The variable has to start at 0, be set to nothing but a fixed number after `||` or in a
+  failing branch, and be what the line leaves with. When such a line fails with two checks in it, each of
+  them counts as failed, because nobody can tell which it was. Any other line is read as before.
+- `if`, `while` and `!` turn a result round wherever they stand on the line, also behind `do`, `then` and
+  `{`. A `!` with none of the others does only for what is plainly a check: `! npm test` ends with 0 when the
+  tests fail, and `! test -e old.txt` asks whether the file is gone.
+- That a question came true (`[`, `[[`, `((`, `test`) is no pass on a line that ended with another code than
+  0: `if [ $rc -ne 0 ]; then exit 1; fi` says that something failed. A test, a build or a lint on that line has
+  no result then. With none on it the line's own script failed, or else the question itself. That is over
+  when the same line, blanks aside, ends with 0 later; it is no pass by itself. A failure that the script
+  had in another line stays.
+- A check is looked for behind the programs that take a command (`docker run`, `kubectl exec`,
+  `xvfb-run`, `uvx`) and behind any program's `--`. No list of those is ever complete, so the first
+  command there that is known as a check is what the line runs. Not behind the `--` of a task runner or a
+  search, where a file or a word stands.
+- By its name alone a script is a check only when the name starts or ends with the word
+  (`check_invoice.py`, `run_tests.sh`), not `seed_test_data.py`. Only its own pass settles it. Other
+  option: any other check's pass does. Failing tests in a script file were then forgotten when a build passed.
+- An inline script (a heredoc, `python3 -c`, `node -e`) has no name of its own: the next one is written
+  differently, so one that was wrong once could never pass. In one job a later one of the same program that
+  passes settles it. The next message names it once, and it never counts there. The price: two inline
+  scripts about different things settle each other. A script file and a test command keep their names.
+- A line that can't be taken apart into its commands (a function call in `[[ … ]]`, an array) has no result
+  when it ends with 0, because nobody can tell whose code that is; ending with anything else it failed. It is
+  known by the checks that can be made out in it, so that their own pass settles it. Sums, `[[ … ]]`, `((…))`
+  and `$'…'` are read as plain words. Other option: 0 is a pass. `npm test | tail; echo $((1+1))` then passed.
+- A hidden run after the same check's own pass changes nothing until the next edit. Shell commands that
+  write files (`mv`, `sed -i`, `>`) count as an edit. A hidden rerun of a check that had failed leaves it
+  without a result when the work was edited in between, and failed when not.
+- Reading a document again is no pass while a check stands failed. A job whose last review round had no
+  clear result is not called checked.
+- Asking for a version is never a check, whatever its exit code: a program that is not there answers
+  "is it installed?" as well.
+- The review round and the job's ending read commands this way. The goal's question about finished
+  items keeps its older, looser reading, so it asks no more often than before, and a look at the change will do.
+- What is not a check is a short list in `check_commands.py`; a command that is on no list still
+  counts as one when its exit code shows, so a job can end as checked because an unrelated program ran well.
+
+### TD-5521 — A job says how it ended: checked, not checked, or needs you
+
+- The outcome is beside `failed`, not instead of it. `tst run` still exits 0 and a scheduled job
+  still counts as run when nothing failed, so scripts, chains and retries behave as before. Other
+  option: a new exit code for "needs you". That would break scripts that treat non-zero as an
+  error.
+- A turn is a job when it wrote a file, worked from a list, or was judged by a done-check. Other
+  option: every turn. A question would then end as "Done, not checked", which is noise.
+- When the review rounds are used up (five, unless `loop.review_rounds` says otherwise), a job with
+  an item open or blocked, or with a check that failed and has not passed since, is "Needs you" and
+  lists all of it. It ends there and does not pause, so the person gets the usual alert with the
+  whole list. The owner decided that. Other options: pause and wait, or end as "Done, not checked".
+- That is the one place where a failed check with a different pass after it is "Needs you". Before
+  the last round it is "Done, not checked", because a later round can still run it. After the last
+  round nothing will. It takes a command that is plainly a check: its name says that it tests,
+  builds, lints or checks types. Any other command that failed once and had something pass after it
+  (`node -e "require('./nothere')"` in the first minute) leaves "Done, not checked". A check that
+  gave no result and never failed does too, and when the last round's fixes were followed by passing
+  checks the job is judged as any other. An emptied to-do list changes none of this.
+- Two endings of a chat are mailed, both "Needs you". One is after the last round: the chat paused
+  there before, and a pause is mailed. The other is after a round, any round, that changed no file
+  and whose check failed, gave no result or never ran, also when the to-do list was emptied in it.
+  The owner decided that one. Other option: mail every "Needs you", which fills a mailbox set up for
+  job reports with chats the person is sitting at.
+- The one-line text for alerts and receipts names five things and counts the rest, and the desktop
+  notice is cut at 200 characters. Both name the failed checks first, so the cut never hides that
+  the tests fail. The chat's own card shows everything and keeps its order.
+- "Used up" means that the turn ends in the last round allowed, whether or not that round changed a
+  file. With `review_rounds: 0` they are never used up.
+- Handing a job that is stuck to a stronger model is not built. It is a question of its own.
+- What an ending named and what counts in the next job are two things, and the goal has no part in
+  either. A check that the last ending named counts again when the message says no job by itself ("continue"),
+  when it names the check or its kind ("the lint"), when the job changes a file that the earlier job
+  changed or takes up a step it left open or blocked, or when it runs the check itself. That can begin in the middle of a
+  turn, and holds until the check passes, also after a restart. Other option: a new goal ends it. A failing
+  test was then forgotten when the model only worded its goal anew, and a check that could never pass held up
+  every later job that came without one.
+- Otherwise it changes no outcome and starts no round, and is named once more, apart: "Done and checked.
+  From before: npm test has not passed (exited with code 1)." The ending after that leaves it out, unless
+  it counted in between or the person only said "continue". The price: a message such as "build a page"
+  makes a failing build count, and so does a step with a general name ("Run the tests") that was left open. A
+  step that was done says nothing: many lists end with the same one.
+- A check that can no longer be run is only named: its script is not in `package.json`, or its file or its
+  program is gone. Its file is also one that `pytest`, `unittest` or `node --test` was given. Where the
+  project can't say so, the check's last output does. What runs in a container or in a folder that an option
+  names is judged by its output alone. The other checks of its line still count, and are named until they pass.
+- For the job's own checks that is asked at the end of the turn, and only of what the project had when the
+  check ran: a test file removed or renamed as asked. One that never was there still counts. Other option:
+  whatever is not there is gone. `npm run tset`, or tests whose program is missing, then ended as "Done and
+  checked" once a build passed, with nothing tested.
+- For one step of the to-do list to read, list or search is a check too (this changes TD-5481): an archive,
+  a copy or a new name has nothing to run. The look has to succeed, after the last edit, and to be at a file
+  that was edited or at a folder that holds one; with a helper, or a command whose files nobody can tell
+  (`git pull`, `patch`, `$PAGES`), any look will do, also one that names no file: `git log`. A link is the file
+  it points to, and lies where it was made. It never answers a check that failed. Where the exit code is hidden
+  (`ls out | head`) the place decides. How the job ends is as it was: "Done, not checked" when nothing was run.
+- A look that shows nothing of the change finishes no step: the file is not there, the search has no match, or
+  only in files that were not edited, or `git status` and `git diff` show only others. It does end the wait
+  after a "not sure", since the model has looked and now has to mend it. A look that prints nothing shows
+  nothing, except `grep -q`, which answers with its exit code. Other option: any look counts. An archive in the
+  wrong folder was then ticked off after `ls` had said "No such file or directory".
+- A check that the app named and the model then ran word for word ends that wait, whatever it shows. It is no
+  check of the step, so a yes that rests on it alone is still put back. Word for word is the check as it stands
+  on the list, blanks aside, before the reply that ran it. Other option: only a look at the edited files ends
+  the wait. A step whose check is `git log -3` was then sent back to that same check for ever.
+- A step is put back once for each change. Marked done again and short again with nothing changed since, it
+  stays done with what fell short in its note, and the turn goes on. Other option: put it back each time.
+  "Search for the old number" finds nothing when the work is right, and that job never ended. A change is an
+  edit, a helper or a workflow, or a check that ends differently than its own last run. An edit that leaves
+  its files as they were is none, so the same wrong `sed` again and again ends too, and a check that failed
+  before it still stands as failed.
+- Such a job does not end as "Done and checked" until the step is settled: by a "yes" after a change, or,
+  where the model was not sure or had nothing to show for its "yes", by a test or a build that passes later.
+  After a "no" only a "yes" will do, so once something has changed that step is asked about again, together
+  with the next ones that are marked done. Other option: never again. One early "no" ("the page is not written
+  yet") then kept a finished job with passing tests from "Done and checked", and nothing said why.
+- The model is told at the start of a turn which checks count and which are from before.
+- When files changed after the last pass and nothing else says why a job is not checked, the ending names
+  them: "Done, not checked: files changed after the last check passed: CHANGELOG.md". Five are named and
+  the rest counted. Where a command does not say which files it changes, it is "the project folder", and
+  for a helper that does not either, "the work of a helper". The review round is told the same.
+- A command line that ran in an earlier round is no new work when it runs again, so `cp .env.example .env
+  && npm test` does not start round after round. It is compared as it was written. What it changed still
+  needs a check after it. A file that one line writes and also removes or moves on is not left changed by it.
+- A command that changes files of the work after the last pass counts as an edit, for the review
+  rounds and for the ending: `sed -i`, `cp`, a redirect, `git checkout -- file`, an unpacked archive.
+  Not when it only removes files, nor when all it writes is outside the workspace, in the chat's
+  scratch folder or in a `.log` file. A new branch from the files as they are changes nothing. It is
+  read from the words of the command, so a script that writes files without saying so is not seen.
+  Other option: compare the files on disk before and after each command, which is slow in a large
+  folder and would count what a build writes.
+- Removing files is no edit that wants a check, but a pass from before it no longer covers a later
+  run whose exit code is hidden. The same goes for a change in the middle of a line: in
+  `npm test && sed -i … && npm run lint` the lint still stands and the tests don't.
+- A test run inside `$( )`, backticks, `bash -c "…"` or a wrapper such as `docker compose exec app`
+  or `xvfb-run` is a check like the same run on its own, also in the middle of a longer line, and
+  its hidden exit code counts as no result. Inside
+  `$( )` and backticks only what is plainly a check counts, since most such commands fetch a value.
+- Asking a tool about itself is no check, as asking its version is not: `--help`, `--list`,
+  `pytest --collect-only`, `make -n`, `npx vitest -v`. Asking the work's own program is one, since
+  `python3 cli.py --help` runs it.
+- A scheduled run that needs you keeps the status `ok` and carries the outcome beside it, and no
+  retry is made: a second try would meet the same blocked step. Other option: record it as failed.
+- Whether its follow-on job starts is as it was. With the loop set to `enforce`, not when items
+  were left open: such a run used to wait until its time limit and fail. With `remind`, `off` or
+  `end_check`, open items hold nothing back. In every mode it still starts when items are blocked or
+  a check failed. Whether every job that needs you should hold its follow-on job back is the owner's
+  call and is open.
+
+### TD-5522 — One status that is true, with the step it is on
+
+- Two more words than the five in the plan, "Stopped" (the person pressed Stop) and "Cut off" (the
+  engine restarted in the middle of the turn). Neither is done and neither failed. Other option:
+  call both Failed, which blames the work for something the person or a restart did.
+- The status reports the current step and never judges whether the work gets anywhere: no progress
+  check, no timer, no warning. Other option: a "seems stuck" state, which is a progress check
+  under another name.
+- How a chat's last turn ended is kept apart from its mark (`ended` beside `attention`). Opening
+  the chat clears the mark, as TD-5523 wants, and the row stays quiet; its tooltip, a screen
+  reader, the search and the project page still say how it ended. Other option: a neutral word
+  such as "Finished", which is what a failed chat read before.
+
+### TD-5523 — Chats that need you stay on top of the list
+
+- One optional field, `attention`, on the session row instead of a flag for each reason. A value
+  this build does not know reads as none, so an older window or a paired computer never loses the
+  row.
+- A failed or cut-off mark goes when the chat is opened from its start or takes its next turn. The
+  other option was to clear it when the turn ends in an open window; a failure nobody read would
+  then be gone after a restart. So a failure in the chat you are looking at keeps its mark until
+  you open it again.
+- A chat that was waiting when the engine stopped lists as cut off, not waiting: its question went
+  with the old process, so there is nothing left to answer.
+- The mark for a failed turn is stored when the turn ends, so chats that failed before this
+  version have none. "Cut off" is read from the log, so it covers old chats too.
+- "Waiting" covers approvals, questions, plans and paused chats. The count used to cover approvals
+  only.
+
+### TD-5524 — A model that never writes its goal does not leave a job that looks finished
+
+- A goal is never skipped. The first reply with a change and no goal is told to write one. When the
+  next one has none either, one request offers only `task_list`. When that brings no goal, the app
+  writes it and the work goes on. The owner decided that the app may. Other option: end the job as
+  "Needs you", which is what happens now only when no message says what to do.
+- The one-tool request does not force a tool choice, since not every provider takes one. It has
+  another tool list than the requests around it, so where a provider caches the start of a request,
+  that one request is read in full.
+- The request is the person's own words: everything they wrote since the last job ended, cut to the
+  field's 600 characters. When that is fewer than five words ("continue", "make it blue"),
+  what they wrote for the job before goes in front of it. Text the app added around their words is
+  left out. Quality and check are one fixed line each. No model is called and nothing is made up
+  about the task. Other option: have a model write the goal, which costs a call and can put words in
+  the person's mouth.
+- The newest message is kept whole as far as it fits, and older ones are cut first. Comments on lines
+  are the comments with their file and line, without the code they quote. When the last ending named
+  something and the message says a job of its own, the goal says so in brackets behind the person's words
+  ("The job before it ended with work left: ..."), with up to 200 characters of what the last goal quoted.
+  That part is shortened, or left out, before the newest message is.
+- A goal the app wrote lasts for its job. The next message is asked for its own goal, and gets one
+  of the app's again only when the model writes none. A goal the model wrote stays, as before.
+- The goal follows the branch, as the to-do list does: after an edited message or a switch to
+  another version, the goal is the one that branch set, or none. Other option: keep the newest goal,
+  which left the goal of a message that was gone at the head of other work.
+  Both are read from the log, so clearing old tool results or a summary takes neither away.
+- When a provider refuses the request that offers only `task_list` (status 400 or 422), that is a
+  request that brought no goal: the app writes it and the turn goes on. Any other error ends the
+  turn as it does elsewhere.
+- Go-aheads are known by a list of English and Spanish words, the app's two languages. In another
+  language a bare "continue" is taken as the request.
+- Words after a call came back count as going on without a goal where nobody can answer: a scheduled
+  run, and one that denies and continues. Words never end such a turn.
+- In a chat it depends on what came back. After a change to a file, a question to the person ends the turn,
+  and any other words are asked for the goal. After a command, the first words are sent back once, with the
+  condition in the note: write the goal if the message asks for what the command does, else say that the
+  answer stands. The second end the turn. After nothing but a check (`npm test` for "why does it fail?") the
+  first do. Other option: always go on, which put a goal on a plain question.
+- When words end a turn in which something came back, the ending says what never ran: "Not run: tar czf
+  notes.tar.gz notes", "Nothing was changed: 1 change was sent back because no goal was written". It names
+  five commands and counts the rest. That is no outcome and sends no alert.
+- In the turn after that, the first call that needs a goal is not sent back again: the app writes the goal,
+  as after a go-ahead, and the call runs. "Yes" after a polite question then gets the work done.
+- A question to the person is known by its question mark, one inside code (`a?.b`) aside. A list of options
+  or one more sentence may stand after it ("Which style? Just reply with a number."). Reading too much as a
+  question costs little, because the ending says what did not run.
+- The chat says once per text that the app wrote a goal. A model that clears its list clears the goal
+  with it, and the app then writes the same one again without a second line in the chat.
+- The chat says that the app wrote the goal, in full ink, and the model may rewrite it. The to-do
+  list stays the model's: the app adds no items to it.
+- Commands that only look are a list of their own (`look_only.py`), apart from the permission list
+  of read-only commands (TD-5103). Other option: add them to that list. That would also let them
+  run without being asked about, which is a different question.
+
+### TD-5525 — Money spent is saved after each model call
+
+- A model call names its turn by a key, not by the turn row's number. Schema v12 adds one column,
+  `turn_key`, to `turns` and `model_calls`: a random id made at a turn's first call and written on
+  the call at once and on the turn's row when it completes. The log never changes a row, and a
+  turn's row number is not known while the turn runs, so the old `turn_id` cannot be filled in for
+  a call written first. The other options were to write the turn's row when the turn starts (its
+  cost, tokens and duration are only known at the end, so they would need a second table, and
+  every reader of `turns` would see zeros) or a table of links written at the end (it would name
+  row numbers, which mean nothing when a damaged log is set aside between the call and the turn's
+  end). `turn_id` stays for rows from before v12 and is read from either. As with every schema
+  step, a version from before this one sets a v12 `audit.db` aside as `audit.db.newer-*`, still
+  reads its spend, and starts a new log.
+
+### TD-5526 — Claude models keep the chat in the provider's cache by themselves
+
+- An entry that already points at Anthropic's own address moves to the Messages API by itself. The
+  other option was a switch that starts off, which leaves people paying full price without
+  knowing. `prompt_cache: false` or `api: chat` keeps such an entry on Chat Completions.
+- Hosts, models, API and price shares are rules in `config.yaml`, first match wins. The other
+  option, learning it from the server as in TD-5517, does not work here: a server that is not
+  asked to cache says nothing.
+- Only the steps of a chat and of its helpers ask. The other option was every request; a one-off
+  call would pay 1.25 times for something nobody reads back.
+- One marker at the top of the request, which caches up to the last block. The other option was
+  markers on chosen blocks; the docs give no gain from it for a chat that only grows.
+- API version `2023-06-01` is sent. The docs recommend the latest one, which refuses sampling
+  settings; with this one they go out as the person set them, and one a model refuses is left out
+  as in TD-5516.
+- Thinking is dropped when the messages before it, the tools or the reply's own text changed (a
+  summary, for example), because the newest models refuse it with an error then. The app compares
+  a digest it keeps with the thinking.
+- A refusal (an ordinary reply with `stop_reason: refusal`) is reported as an error with code 400,
+  the way the Responses path does it.
+
+### TD-5527 — A new chat has a name, a cursor and a key
+
+- The cursor also goes to the message box at launch, when nothing else has it. Other option: only
+  after a click. Chosen because the finding counted 45 Tab presses from a reload to the box.
+- Ctrl/Cmd+N does nothing behind an open dialog (as the model keys do). Other option: start the
+  chat behind it. Chosen because the new chat could not be seen.
+- With the cursor in the message box, Escape stops a running turn (TD-5406), so opening a working
+  chat and pressing Escape now stops it, as it already did for someone typing there.
+- Not built, not in the row: a key that only focuses the message box, and one Tab stop for the
+  message tools (both named in UIDESK-10's FIX and BETTER).
+- In a plain browser tab Ctrl/Cmd+N belongs to the browser; the desktop app gets it. Names of
+  chats on another paired computer still arrive with that computer's next list (up to about 30 s)
+  unless that chat is open here (about a second).
+
+### TD-5528 — On a phone the chat stays, and Approve is in view
+
+- A phone on its side is told by a touch screen less than 500 px high, not by the window's height,
+  so a tablet whose keyboard is open keeps its panes. Other option: the window's height, which
+  changes the layout each time a keyboard opens.
+- On a phone's side the approval card may take 60 % of the height instead of 40 %, so more than
+  one line of the command can be read next to Approve. Other option: keep 40 %, which left one
+  line.
+
+### TD-5529 — The answer is the agent's words, and the trust question is one line
+
+- An item that did not meet the goal, or that nobody could check, stays in the answer; only the
+  notes that say all is well fold away. Other option: fold every note, which hides the one the
+  person would act on.
+- Trusting is one click in the line, as it was one click in the card, and the text of the files is
+  behind Review. A file with invisible characters opens the full text without being asked. Other
+  option: Review first, always, which adds a step the one-touch trust took out on purpose.
+
+### TD-5530 — A provider error is a card with the button that fixes it
+
+- The engine runs the failed turn again (`retry_turn`). Other option: the window sends the message
+  again as a fork, as "Retry" does. Chosen because a fork loses the files, throws away the steps
+  the turn had done and leaves a "2/2" version of the message. An engine without `retry_turn`
+  still gets the fork. The handshake says which it is (`retry_turn` in `hello_ack`), so a window
+  or phone app newer than its engine knows before a button is pressed.
+- With no assistant line after a failure, the person's next message follows their last one, or a tool
+  result. The request puts "[This turn ended before a reply.]" between them, for every model; the
+  stored chat and the window have no such line. Other option: join the two messages. That was tried
+  first and does not reach a turn that failed after a tool step: Mistral's templates count neither
+  the call nor its result, so they still see two user messages in a row and refuse the chat for good.
+- What joins a running turn after a tool step (a message sent meanwhile, the open to-do list, an image
+  from a tool) is still refused by those templates, as before (TD-5548).
+- No button to the provider's own page. The config knows a key's name and server address, no page
+  to add credit; the card says to add it with the provider.
+- `provider_retry` counts what the engine's retry settings allow, so the default says "of 6".
+- A chat on another computer: the card names that computer and has no key field, and the server
+  address and key name stay on it.
+- Chats on the Grok engine keep today's notices; `retry_turn` is refused there
+  (`retry_unsupported`), because that engine keeps the conversation itself.
+- When the card shows, the notice at the top of the window for the same failure does not.
+- `tst run` prints the reason on stderr after the code, and its JSON `error.message` is the
+  reason; before, it was part of the reply. A scheduled run's result and mail add the reason to
+  the reply.
+- Text that had been streamed before the failure stays on screen and, as before, is not part of
+  the conversation the model gets.
+- Messages that wait in the queue still go out right after a failed turn, as before; Try again
+  then answers them together.
+- "Try again" on a Grok chat cannot send a message that had files, because the window does not
+  keep them; the card says so. It also says when "Use the built-in engine" has to wait for another
+  new chat.
+- A failed check or a stopped loop (`stop_check_failed`, `loop_crashed`) is not a failed model
+  call: the agent's own words stay as they are, and the card does not show.
+
+### TD-5531 — The moving background stays on the start screen, not behind a chat
+
+- The background is hidden behind chats for everyone, with a switch to keep it. "Also behind
+  chats" starts off on every device, also where a background was picked before, so the plain chat
+  reaches the people it is for. The other option was to keep it on for those who had picked a
+  background themselves; they would have kept the slow scrolling without knowing why. Click
+  ripples go with the background, because they are part of what moves behind the text. A
+  background picked in Settings while a chat is open is therefore not seen behind the dialog; the
+  line under the switch says why.
+- The background does not pause while scrolling. The finding also asked to stop the motion while
+  scrolling or streaming. With the default there is nothing left to stop. For "Also behind chats"
+  a pause while scrolling was built and measured, and taken out again: Classic took 44 to 46 ms a
+  frame with the pause and 44 to 66 ms without it, and Galaxy and Aurora scroll as fast as Off
+  either way. A pause while an answer is written was not built or measured. What costs the time in
+  Classic is the glow around its dots, which is drawn again under the moving text even when it
+  stands still (21 to 26 ms without the glow, 46 to 49 ms with it). With Motion switched off,
+  where the orbit stands in its resting pose instead of a paused one, a frame takes 25 to 27 ms.
+  Drawing the orbit on a canvas like the other backgrounds would be the way to make that choice
+  fast; it is not part of this story.
+
+### TD-5532 — Closing a chat's own copy never throws a result away
+
+- Results are told from setup products by who owns the folder, and named when unsure. An ignored
+  file is left out of the question only when it is known to be no result: it was there before the
+  agent's first turn and has not changed (a record in the worktree's git directory), the project
+  has the same bytes at the same path, or it is in a folder a tool owns by name (`node_modules`,
+  `__pycache__` …) or by a marker file (`pyvenv.cfg`, `composer/installed.json`). `dist`, `build`,
+  `out`, `target` and `coverage` are always named, and so is a loose file lying in `node_modules`.
+  The other option was to leave out the usual build folders too. Fewer questions, but a finished
+  program or a printed flyer often sits exactly there, and the wrong guess deletes it.
+- Merge back takes the checked-out commit and copies ignored results whole or not at all. Merge
+  back merges what the worktree has checked out. Commits made elsewhere are not merged: they stay
+  on their branch, or get one (`tst/wt/<id>-2`), and the note names them. Ignored results are
+  copied into the project, one listed folder whole or not at all, and never over a different file
+  there; when one does not fit, the worktree's folder stays. Other options: merge every branch the
+  agent made (it may have left one on purpose), or write the newer file over the project's (git
+  could not bring the old one back).
+
+### TD-5533 — A scheduled job keeps what you change while it runs
+
+- Deleted jobs are kept in memory until the engine stops, not on disk. The other option was a
+  trash in the store with a number of days. Delete should mean the text is gone from the computer,
+  and a trash needs a limit, a page and a way to empty it.
+- The Undo line has no timer. The other option was a notice that goes away after some seconds; a
+  person who needs longer to read or to reach the button would lose the job.
+- A stopped run keeps the status `failed` with its own words. The other option was a new status
+  `stopped`. An older build cannot read a job file with a status it does not know.
+- A time set during a run stands: the run does not move it on, and does not put a retry over it.
+  The other option was to advance the job as usual, which undoes the edit.
+- The window makes the new job's id, one per form, and the engine treats a repeated id as the same
+  job. The other option was a separate request id with a list of answered requests in the engine.
+- Ending the chat of a scheduled run ends the run. Before, the run waited for its time limit.
+  Shutting the engine down does not count as ending the chat.
+
+### TD-5534 — The agent knows the day and your time
+
+- The line is written into the message once and stays there. The other option was to add today's
+  line to the latest message only when a request is built; the turn would then change on the next
+  request, and a local server would have to read the chat again from that turn.
+- The line comes after the person's words, before the plan, ultracode and hook notes. In front of
+  them it would change how a message that starts with a command or a skill name reads.
+- A Grok turn that starts with "/" has no line, since Grok reads what follows as the command's
+  argument.
+- An edited one-off time sends the window's zone, not the job's old one. A person who types
+  "10:00" means their own clock.
+- A template's time typed without a zone stays without one and is read where the template is used,
+  as "tomorrow at 9:00" already was.
+- Windows gets no zone table. The other option was a new dependency (tzlocal) for the one case
+  where no window is involved.
+
+### TD-5535 — On a phone, Back closes what is open, and Settings is one column
+
+- Back asks the window what to close and leaves the app only when the window says there is
+  nothing. Other option: a history entry for each thing that opens, which also has to be cleaned
+  up each time one closes some other way.
+- Back does not answer an approval card, although Escape denies it: Back is pressed to leave, and
+  a denial ends the step. Other option: the same as Escape.
+- The notice counts what waits and no longer names the chat; Review goes to the card, which does.
+  Other option: the chat's name in the notice, which was cut off on a phone.
+
+### TD-5536 — Messages name the real reason
+
+- An action taken without a connection is told, not kept and sent later. A kept action could land
+  minutes afterwards, when the person has changed their mind or done it another way. A message
+  being written stays in the box, as before.
+- A new message type is told by default. `unsent.ts` lists the ones that stay quiet: what the
+  window sends by itself, and what already says so in place. A Settings form that shows "Not
+  saved" beside its field takes the pop-up away.
+- "Use the built-in engine" sends the message to a new chat, because a chat keeps the engine it
+  started with. It also changes what new chats use, so the next one does not meet the missing
+  program.
+- `tool_result.waits_for` is a field of its own. Other option: read the gate's error code in the
+  window. That code is shared by other refusals of the same gate.
+- An outside edit of `active_preset` changes the model in use, like the same edit on the page.
+- A deleted `config.yaml` counts as broken (the app keeps running on what it has). Other option:
+  write the shipped defaults, which would lose the person's settings without asking. Only a file
+  this run of the app had loaded counts as deleted; with no file at the start, one is made as
+  before.
+
+### TD-5537 — Eight small faults in setup, new chat, Scheduled and Settings
+
+- The engine names the field at fault. The other option was for the window to read it out of the
+  message text; that breaks when the wording changes, and the window would be guessing.
+- `in_reply_to` for forms is filled in at one place in the engine, where a form's message is
+  handled, not at each refusal.
+- A settings form empties itself only when the engine's own answer shows the value is there. The
+  other option was to empty on Save and put the text back on a refusal. A typed key or password
+  therefore stays in its (hidden) field until the answer comes, usually a moment.
+- The window no longer drops a model window under 1,024 without a word, and no longer replaces a
+  port that is not a number with 587. The engine's limits did not change; its answer is shown.
+- The refusal for an MCP address on another computer now says how it can be allowed (Import, or
+  `allow_remote: true`), in place of "loopback".
+- Finished one-offs are in a closed group under the live jobs. The other option was to leave them
+  in the list; after a few reminders they would push the live jobs out of view.
+
+### TD-5538 — Stop for reading aloud, a microphone that lets go, a dictation switch that works
+
+- What the switch sets: `speech.enabled` in config.yaml, one setting for the switch, the
+  microphone and the Configuration page. The other option was to keep `voice.yaml` as the switch
+  and have the microphone read that; then turning `speech.enabled` on in Configuration would have
+  done nothing.
+- `voice.yaml` is read once more at the start: an On is moved to `speech.enabled` and the old file
+  is set to off. Someone who switched dictation on earlier and saw nothing happen will now see a
+  microphone.
+- The server is `speech.base_url`, or `voice.base_url` when that is empty. The `voice` block stays
+  so nobody's file breaks. Having two blocks for one thing is still confusing; merging them is a
+  separate decision.
+- The microphone shows as soon as the switch is On, also with no server yet. The other option was
+  to refuse On until a server is set; that would be a rule the row did not ask for.
+- On is refused, and nothing is written, when the organisation does not allow the server. It used
+  to stay in the file, so dictation would have turned itself on once the policy changed.
+- Stop over a dialog is a second copy of the button. The other option was to lift the whole top
+  bar above dialogs, which would make the rest of the bar usable behind one.
+
+### TD-5539 — On Linux, desktop control cannot take the engine down
+
+- X failures are handled where a connection is opened, in the engine's process. One small module,
+  `backends/linux_xlib.py`, opens every X11 connection of `tst-cu-mcp` and sets the process's X
+  error handlers first. The other option was to move the ring, or all of desktop control, out of
+  the engine into a helper process: a crash there could never reach the chats, but it is a much
+  larger change to how the packaged app starts, stops and pauses desktop control, and with these
+  causes fixed nothing is known that still ends the process. The handlers count for the whole
+  process; nothing else in the engine sets any. A lost connection is left open on purpose (one
+  socket per logout): closing it while another thread is inside a call on it could crash.
+
+### TD-5540 — Very long chats open at once, and very long answers keep up with the model
+
+- A streamed reply is drawn block by block, with a rest in proportion to the cost.
+  `markdown-live.ts` reads the whole text with the Markdown reader each time, finds the first
+  block that differs from what is on screen and draws from there. Reading all of it keeps the
+  result right when a later piece changes an earlier block (a link defined at the end, a heading
+  underlined late), and it is the cheap part. The rest between drawings is needed as well: one
+  list, table or code block of 5,000 words is a single block, and drawn for every piece it was
+  still 30 s (list) and 96 s (table, code) behind. The other option was the rest alone, in one
+  file: smaller, but the whole answer jumps to a new drawing each time and selected text is lost,
+  where now finished blocks keep their place on the page. One known difference, only while the
+  text is being written: loose text after an unclosed raw `<table>` tag can stand on the other
+  side of the table until the answer ends.
+- Stored pieces of an answer stay one event each. Joining them on disk or when a chat is sent is
+  not done. Every event of a chat has its own number, the window takes a jump in the numbers for
+  lost events and connects again, and a window that lost its connection in the middle of an answer
+  asks for the rest from a number inside it. Merging the pieces on disk or in the log would break
+  that for every window already installed, a phone among them. Merging them only while a chat is
+  sent would need a new field and a hello feature, would save no disk, and would not help the old
+  phones the finding is about, because they would not ask for it. What is left to gain is small: a
+  finished 5,000-word answer (about 5,000 events, 0.85 MB) opens in 0.25 s.
+
+### TD-5469, once more — Taking hold of the chat's end again
+
+- A small move up still lets go of the end, as before. Sending a message with the view within 48 px of
+  the end takes hold again. Other option: ignore moves of a few pixels. A reader who starts to look back
+  slowly would then be pulled down again. The distance is the one at the last look at the view, plus what a
+  running reply has added since, and not the room a long message takes while it is typed.
+- A wheel or a finger over a box that scrolls by itself is not a move of the chat. When that box is at its
+  top and the browser moves the chat instead, the chat lets go.
+- End, Page Down and the arrow down take hold again when they come to the end. A click on a turn in the
+  Activity pane does not, since the person asked for that turn.

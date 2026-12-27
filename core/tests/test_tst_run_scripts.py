@@ -20,6 +20,7 @@ import pytest
 
 from tests.test_loop import make_config
 from tstd import cli, cli_run
+from tstd.chat_history_rows import typed_text
 from tstd.cli_run import RunError, UsageError, pick_session, read_message
 from tstd.cli_turn import (
     EXIT_APPROVAL_NEEDED,
@@ -41,7 +42,7 @@ class _Echo(MockProvider):
         self, request: ChatCompletionRequest
     ) -> AsyncIterator[StreamChunk | ProviderError]:
         last = next(m for m in reversed(request.messages) if m.role == "user")
-        self._default = Script(kind="stream", content=f"echo: {last.content}")
+        self._default = Script(kind="stream", content=f"echo: {typed_text(last.content)}")
         async for chunk in super().chat_completion_stream(request):
             yield chunk
 
@@ -274,7 +275,7 @@ class TestExistingSession:
             assert session is not None
             turns = [e.content for e in session.event_log.all_events if isinstance(e, UserTurn)]
             # The request that answered "second", before shutdown's distill call.
-            sent = [str(m.content) for m in provider.calls[-1].messages if m.role == "user"]
+            sent = [typed_text(m.content) for m in provider.calls[-1].messages if m.role == "user"]
         finally:
             await _stop(daemon, task)
         assert code == EXIT_OK
@@ -354,7 +355,20 @@ class TestJsonOutput:
             await _stop(daemon, task)
         assert code == EXIT_OK
         result = _json_line(capsys.readouterr().out)
-        assert set(result) == {"reply", "session_id", "cost", "status", "error"}
+        assert set(result) == {
+            "reply",
+            "session_id",
+            "cost",
+            "status",
+            "error",
+            "outcome",
+            "needs",
+            "before",
+            "not_run",
+        }
+        # A question and its answer is no job (TD-5521).
+        assert (result["outcome"], result["needs"]) == (None, [])
+        assert (result["before"], result["not_run"]) == ([], None)
         assert result["status"] == "success"
         assert result["reply"] == "echo: hi"
         assert result["session_id"] == sid
@@ -380,6 +394,7 @@ class TestJsonOutput:
         result = _json_line(capsys.readouterr().out)
         assert result["status"] == "error"
         assert result["error"]["code"] == "auth_failed"
+        assert (result["error"]["message"], result["reply"]) == ("no", "")
         assert result["session_id"]
 
     async def test_no_daemon_is_still_one_object(

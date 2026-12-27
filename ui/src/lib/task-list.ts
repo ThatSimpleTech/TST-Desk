@@ -33,8 +33,11 @@ export function currentTask(items: readonly TaskListItem[]): TaskListItem | null
 	);
 }
 
-/** The chat strip shows while something is left to do. A finished list
- *  stays in the Plan pane only, so it does not sit above the composer. */
-export function showTaskStrip(items: readonly TaskListItem[]): boolean {
+/** The chat strip shows while something is left to do, and while a turn
+ *  works on the list: the review of a finished one included (TD-5522). At
+ *  rest a finished list stays in the Plan pane only, so it does not sit
+ *  above the composer. */
+export function showTaskStrip(items: readonly TaskListItem[], live = false): boolean {
+	if (live && items.length > 0) return true;
 	return items.some((item) => item.status === "pending" || item.status === "in_progress");
 }

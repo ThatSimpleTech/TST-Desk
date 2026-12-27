@@ -45,8 +45,15 @@ test.afterAll(async () => {
 	await page.close();
 });
 
+// The Engine page offers these two only where the Grok CLI is not installed
+// (TD-5536), which is CI. Left out, the census is the same on a developer's
+// machine that has it; settings-engine.test.ts presses them.
+const GROK_MISSING = ["Check again", "Install Grok Build"];
+
 async function snap(region: string, root: Locator): Promise<void> {
-	census[region] = await controlNames(root);
+	const names = await controlNames(root);
+	census[region] =
+		region === "settings:Engine" ? names.filter((name) => !GROK_MISSING.includes(name)) : names;
 }
 
 test("opens a workspace and gets a mock reply", async () => {
@@ -238,8 +245,10 @@ async function walkMessageActions(): Promise<void> {
 	await expect(chat.getByText("Say hello once more")).toBeVisible();
 
 	// TD-5109: the model's copy becomes a summary; this window keeps every row.
+	// The walk's model answers with plain words, so the row says there is no
+	// summary (TD-5519).
 	await chat.getByRole("button", { name: "Summarize from here" }).first().click();
-	await expect(page.getByText("Summarized from a message").first()).toBeAttached();
+	await expect(page.getByText("Summary failed, messages shortened").first()).toBeAttached();
 	await expect(chat.getByText("Say hello once more")).toBeVisible();
 
 	// TD-5125: the files only, so a summarized turn still offers it. The git

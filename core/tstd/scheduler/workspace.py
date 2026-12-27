@@ -34,4 +34,4 @@ def resolve_workspace_name(raw: str, known: Iterable[str]) -> str:
 def require_folder(workspace: str) -> None:
     """Refuse a workspace that is not an existing directory."""
     if not Path(workspace).is_dir():
-        raise JobValidationError(f"Workspace: folder not found: {workspace}")
+        raise JobValidationError.about("workspace", f"folder not found: {workspace}")

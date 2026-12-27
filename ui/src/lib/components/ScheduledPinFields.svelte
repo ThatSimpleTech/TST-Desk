@@ -4,7 +4,8 @@
 	//
 	// A name the catalog no longer lists still has to appear, or an edit of
 	// that job would look like "use current" and saving would clear the pin.
-	import { scheduled, setDraftField } from '../scheduled.svelte.js';
+	import { refusedJobField, scheduled, setDraftField } from '../scheduled.svelte.js';
+	import ScheduledFieldError from './ScheduledFieldError.svelte';
 	import { settings } from '../settings.svelte.js';
 
 	let names = $derived.by(() => {
@@ -23,6 +24,7 @@
 <label class="field">
 	<span>Model preset</span>
 	<select
+		{...refusedJobField('preset')}
 		value={scheduled.draft.preset}
 		onchange={(e) => setDraftField('preset', e.currentTarget.value)}
 	>
@@ -32,14 +34,18 @@
 		{/each}
 	</select>
 </label>
+<ScheduledFieldError name="preset" />
 <label class="field">
 	<span>Engine</span>
-	<select value={scheduled.draft.engine} onchange={(e) => onEngine(e.currentTarget.value)}>
+	<select
+		{...refusedJobField('engine')}
+		value={scheduled.draft.engine} onchange={(e) => onEngine(e.currentTarget.value)}>
 		<option value="">Use current</option>
 		<option value="native">Native</option>
 		<option value="grok">Grok</option>
 	</select>
 </label>
+<ScheduledFieldError name="engine" />
 
 <style>
 	.field {

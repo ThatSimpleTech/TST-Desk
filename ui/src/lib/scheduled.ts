@@ -5,8 +5,9 @@
 // verb with the job's id. Run now is `run_job`; the tick still owns the
 // schedule.
 
-import type { JobEntry, JobRunEntry, SaveJob } from "./protocol";
+import type { JobEntry, JobRunEntry, SaveJob, TurnOutcome } from "./protocol";
 import { durationPhrase, maxRunDraftValue } from "./scheduled-max-run";
+import { endingTitle } from "./turn-ending";
 
 export type DeliverTo = JobEntry["deliver_to"];
 
@@ -207,7 +208,29 @@ function childLabel(id: string, jobs: readonly JobEntry[] | undefined): string {
 	return instruction !== "" ? instruction : id;
 }
 
+/**
+ * A one-off that has had its run (TD-5537). The engine parks it with no time
+ * left, so there is nothing to pause or resume; it can only be run again.
+ */
+export function jobSpent(job: JobEntry): boolean {
+	return !job.cadence && !job.next_run && !!job.last_run;
+}
+
+/** True when the last run did its work: it did not fail, wait, or end needing the person. */
+function jobDone(job: JobEntry): boolean {
+	return (!job.last_status || job.last_status === "ok") && !jobNeedsYou(job);
+}
+
+/** A spent one-off that did its work. Any other stays in sight, among the live jobs. */
+export function jobFinished(job: JobEntry): boolean {
+	return jobSpent(job) && !job.running && jobDone(job);
+}
+
 export function jobWhen(job: JobEntry, timeZone?: string): string {
+	if (jobSpent(job)) {
+		if (job.running) return "Once";
+		return jobDone(job) ? "Done" : outcomeWord(job.last_status, job.last_outcome);
+	}
 	if (job.paused) return "Paused";
 	if (job.next_run) return formatLocal(job.next_run, timeZone);
 	if (job.cadence) return job.cadence;
@@ -223,11 +246,12 @@ export function jobWhen(job: JobEntry, timeZone?: string): string {
 export function jobLastRun(job: JobEntry, timeZone?: string): string {
 	if (!job.last_run) return "Never run";
 	const when = formatLocal(job.last_run, timeZone);
-	return `${outcomeWord(job.last_status)} ${when}${deliverySuffix(job.last_delivery, job.last_delivery_error)}`;
+	return `${outcomeWord(job.last_status, job.last_outcome)} ${when}${deliverySuffix(job.last_delivery, job.last_delivery_error)}`;
 }
 
 /** Row status. An in-flight turn replaces the previous receipt until it lands. */
 export function jobActivity(job: JobEntry, timeZone?: string): string {
+	if (job.stopping) return "Stopping…";
 	if (job.running) return "Running…";
 	return jobLastRun(job, timeZone);
 }
@@ -247,29 +271,39 @@ export function jobWaiting(job: JobEntry): boolean {
 	return job.last_status === "waiting";
 }
 
+/** True when the last fire ended with something left that needs the person (TD-5521). */
+export function jobNeedsYou(job: JobEntry): boolean {
+	return job.last_status === "ok" && job.last_outcome === "needs_you";
+}
+
 /** True when the last regular slot was blocked by a local calendar. */
 export function jobSkipped(job: JobEntry): boolean {
 	return job.last_status === "skipped";
 }
 
-function outcomeWord(status: JobEntry["last_status"] | JobRunEntry["status"]): string {
+function outcomeWord(
+	status: JobEntry["last_status"] | JobRunEntry["status"],
+	outcome?: TurnOutcome | null,
+): string {
 	if (status === "failed") return "Failed";
 	if (status === "missed") return "Missed";
 	if (status === "waiting") return "Waiting for approval";
 	if (status === "skipped") return "Skipped (calendar)";
-	return "Ran";
+	// "Ran" is all there is to say about a turn that was no job, and about a
+	// run from before the outcome was kept.
+	return outcome ? endingTitle({ outcome }) : "Ran";
 }
 
 /**
- * One history row: local time, Ran, Failed, Missed, Waiting for
- * approval, or Skipped (calendar), and "manual" only when the fire was
+ * One history row: local time, how its job ended (or Ran), Failed, Missed,
+ * Waiting for approval, or Skipped (calendar), and "manual" only when the fire was
  * Run now. A scheduled fire is the default, so naming it adds nothing.
  * Missed is a late slot. Waiting is an approval card. Skipped is a day
  * blocked on a local calendar. None of those is a failed turn.
  */
 export function jobRunLabel(run: JobRunEntry, timeZone?: string): string {
 	const when = formatLocal(run.started_at, timeZone);
-	const outcome = outcomeWord(run.status);
+	const outcome = outcomeWord(run.status, run.outcome);
 	const attempt = attemptSuffix(run);
 	let label: string;
 	if (run.trigger === "manual") label = `${outcome} ${when} · manual${attempt}`;
@@ -429,38 +463,45 @@ export function draftFromJob(job: JobEntry): JobDraftFields {
  *
  * A blank cadence is sent as `""` because omitting it means "keep", and
  * that is the only way a recurring job becomes a one-shot. `next_run` is
- * sent only for a one-shot: on a cadence job the field is the armed slot
- * and the daemon keeps or re-arms it. The viewer zone goes out only for a
- * legacy job (no zone stored) whose cadence text changed — any other edit
- * keeps the zone the job already has.
+ * sent only for a one-shot whose schedule the person changed since the form
+ * was `opened`: on a cadence job the field is the armed slot and the daemon
+ * keeps or re-arms it, and a one-shot may have run while the form was open,
+ * so its old time would run it again. The viewer zone goes out for a
+ * changed one-shot time, which may be typed without a zone (TD-5534), and
+ * for a legacy job (no zone stored) whose cadence text changed. Any other
+ * edit keeps the zone the job already has.
  *
- * `paused` is the row's, not the draft's. The form has no pause control,
+ * `paused` is the row's, not the draft's: the form has no pause control,
  * and Pause on the row can flip while the form is open.
  */
 export function saveFromEdit(
 	draft: JobDraftFields,
 	job: JobEntry,
 	timezone: string | undefined = viewerTimeZone(),
+	opened: JobDraftFields = draftFromJob(job),
 ): SaveJob {
 	const cadence = draft.cadence.trim();
 	const nextRun = draft.next_run.trim();
+	const retimed = cadence !== opened.cadence.trim() || nextRun !== opened.next_run.trim();
 	const payload: SaveJob = {
 		type: "save_job",
 		id: job.id,
 		workspace: blankToNull(draft.workspace),
 		instruction: blankToNull(draft.instruction),
 		deliver_to: draft.deliver_to,
-		paused: job.paused,
+		// The engine parked a finished one-off; nobody paused it. Given a new
+		// time it is live again.
+		paused: job.paused && !(jobSpent(job) && retimed && (cadence !== "" || nextRun !== "")),
 	};
 	if (cadence === "") {
 		payload.cadence = "";
-		payload.next_run = nextRun;
+		if (retimed) payload.next_run = nextRun;
 	} else {
 		payload.cadence = cadence;
 	}
 	const legacy = job.timezone == null;
 	const cadenceChanged = cadence !== (job.cadence ?? "").trim();
-	if (legacy && cadenceChanged && timezone !== undefined && timezone !== "") {
+	if (((legacy && cadenceChanged) || (cadence === "" && retimed)) && timezone !== undefined && timezone !== "") {
 		payload.timezone = timezone;
 	}
 	// Always sent. `""` clears a pin back to "use current"; omitting it

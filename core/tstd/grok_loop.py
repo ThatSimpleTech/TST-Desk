@@ -31,12 +31,12 @@ from .grok_acp import (
     prompt_image_supported,
 )
 from .grok_home import acp_mcp_servers, media_kind, resolve_workspace_file, sniff_local_url
+from .local_time import with_sent_note
 from .logging import get_logger
 from .protocol import (
     AssistantDelta,
     AssistantReasoning,
     CostUpdate,
-    Error,
     GrokCommand,
     GrokCommands,
     GrokMode,
@@ -46,6 +46,7 @@ from .protocol import (
     ToolCall,
     ToolResult,
     TurnComplete,
+    TurnFailure,
     UserTurn,
 )
 from .provider import ChatMessage, content_as_text
@@ -542,6 +543,9 @@ async def grok_loop(
                     prompt_text = f"{user_content}\n\n{notes}" if user_content else notes
                     files = [(name, uri, media) for name, _rel, media, uri in saved]
                     prompt_images = None
+                # TD-5534. Not after a command: Grok reads what follows as its argument.
+                if queued.sent is not None and not prompt_text.startswith("/"):
+                    prompt_text = with_sent_note(prompt_text, queued.sent)
                 prompt_kwargs: dict[str, Any] = {}
                 if files:
                     prompt_kwargs["files"] = files
@@ -723,11 +727,10 @@ def _append_assistant(session: Session, text: str) -> None:
 
 
 async def _fail_turn(session: Session, turn_start: float, exc: GrokEngineError) -> None:
-    # Engine faults are Error events + a failed turn_complete. They are not
-    # assistant prose — putting them in assistant_delta is what printed
-    # "ACP client already started" in the chat bubble.
-    message = exc.message
-    await session.event_log.add(Error(session_id=session.id, code=exc.code, message=message, seq=1))
+    # Engine faults end the turn, with their reason on its end (TD-5530). They
+    # are not assistant prose — putting them in assistant_delta is what printed
+    # "ACP client already started" in the chat bubble — and not an error event
+    # beside it either, which was a second pop-up about the same thing.
     await session.conversation_changed()
     await session.event_log.add(
         TurnComplete(
@@ -738,6 +741,7 @@ async def _fail_turn(session: Session, turn_start: float, exc: GrokEngineError) 
             duration=time.time() - turn_start,
             failed=True,
             error_code=exc.code,
+            failure=TurnFailure(detail=exc.message),
             seq=1,
         )
     )

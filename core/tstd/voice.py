@@ -1,8 +1,7 @@
 """Hold-to-talk dictation (TD-4701).
 
-The mic is never always-on. Settings default off. Transcription is either
-OS dictation in the composer (no network from this process) or a POST to
-``voice.base_url`` from config — the host is never a Python literal.
+The mic is never always-on. This is the POST to ``voice.base_url``, used when
+``speech.base_url`` is empty; the host is never a Python literal.
 
 Audio bytes are not logged.
 """
@@ -45,7 +44,7 @@ class VoiceError(Exception):
 
 
 def voice_path(data_dir: str | Path) -> Path:
-    """Path of the user-data file that holds the dictation bit."""
+    """The file the Settings switch kept until TD-5538; read once more to carry it over."""
     return Path(data_dir) / "voice.yaml"
 
 

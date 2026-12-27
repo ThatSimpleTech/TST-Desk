@@ -26,16 +26,23 @@ from typing import Any, Literal
 
 from ..data_writes import write_off_loop
 from ..logging import get_logger
-from ..protocol import ApprovalRequest, QuestionRequest, ToolResult, TurnComplete
+from ..protocol import (
+    ApprovalRequest,
+    QuestionRequest,
+    SessionState,
+    ToolResult,
+    TurnComplete,
+    TurnOutcome,
+)
 from ..questions import question_text
-from ..session import Session
+from ..session import SHUTDOWN_REASON, Session
 from .email_delivery import deliver_job
 from .grace import _clock
 from .history import RunTrigger, append_run, close_waiting_run
 from .models import DeliverTo, Job, normalize_next_run, normalize_summary
 from .retry import finish_slot
-from .schedule import as_utc, parse_next_run, record_run
-from .store import list_jobs, save_job, transform_job
+from .schedule import as_utc, parse_next_run, record_run, same_schedule
+from .store import list_jobs, transform_job
 
 log = get_logger("tstd.scheduler.park")
 
@@ -57,6 +64,7 @@ class _Disk:
     deliver: bool
     channel: DeliverTo | None
     summary: str
+    outcome: TurnOutcome | None
 
 
 def pending_tool_summary(session: Session) -> str:
@@ -81,7 +89,8 @@ def pending_tool_summary(session: Session) -> str:
 async def await_turn_or_approval(session: Session, budget: float) -> bool:
     """True when the session is parked on an approval card.
 
-    A finished turn returns False so the caller reads the outcome.
+    A finished turn returns False so the caller reads the outcome, and so
+    does a chat the person ended: it sends no ``turn_complete``.
     ``budget`` is the runner's turn budget. Exceeding it raises
     ``TimeoutError``. The runner cancels that turn and records a
     max-run stop, which is not a transient retry. A turn that never
@@ -92,7 +101,7 @@ async def await_turn_or_approval(session: Session, budget: float) -> bool:
     while True:
         # A turn that already finished is not parked, even if it passed
         # through an approval the poll did not see in time.
-        if _turn_done(session):
+        if _turn_done(session) or chat_ended(session):
             return False
         if session.state == "awaiting_approval":
             return True
@@ -111,6 +120,20 @@ async def await_turn_or_approval(session: Session, budget: float) -> bool:
     if session.state == "awaiting_approval":
         return True
     raise TimeoutError("timed out waiting for turn_complete")
+
+
+def chat_ended(session: Session) -> bool:
+    """Whether the person ended the run's chat (TD-5533).
+
+    The engine cancels every chat when it shuts down. That run did not end:
+    its slot stays due, so the wait is left to be cancelled with its task.
+    """
+    if session.state != "cancelled":
+        return False
+    for event in reversed(session.event_log.all_events):
+        if isinstance(event, SessionState):
+            return event.reason != SHUTDOWN_REASON
+    return True
 
 
 def waiting_line(timezone: str | None, slot: str | None, summary: str) -> str:
@@ -144,26 +167,29 @@ async def park_run(
     this returns: a crash in between leaves the row parked for revive.
     ``advance`` moves the regular slot. Run now passes False and does
     not touch ``next_run``, ``paused``, ``attempt``, or ``resume_at``.
+    The person may have changed or deleted the job since *job* was read,
+    so the park goes onto the row as it is now (TD-5533).
     """
     stamp = normalize_next_run(as_utc(now).isoformat())
     text = _safe_summary(summary)
-    updates = finish_slot(job, now) if advance else {}
-    base = job.model_copy(update=updates) if updates else job
-    stamped = record_run(
-        base,
-        now,
-        status="waiting",
-        summary=text,
-        session_id=session_id,
-    )
-    stamped = stamped.model_copy(
-        update={
-            "last_run": stamp,
-            "parked_session_id": session_id,
-            "parked_started_at": stamp,
-        }
-    )
-    await write_off_loop(save_job, data_dir, stamped)
+
+    def mutate(current: Job) -> Job:
+        moves = advance and same_schedule(current, job)
+        return record_run(
+            current.model_copy(update=finish_slot(current, now) if moves else {}),
+            now,
+            status="waiting",
+            summary=text,
+            session_id=session_id,
+        ).model_copy(
+            update={
+                "last_run": stamp,
+                "parked_session_id": session_id,
+                "parked_started_at": stamp,
+            }
+        )
+
+    parked = await write_off_loop(transform_job, data_dir, job.id, mutate)
     await write_off_loop(
         append_run,
         data_dir,
@@ -175,6 +201,7 @@ async def park_run(
         summary=text,
         session_id=session_id,
         note=note,
+        deleted=parked is None,
     )
     log.info(
         "scheduled run parked for approval",
@@ -184,8 +211,8 @@ async def park_run(
     await deliver_job(
         deliver,
         data_dir,
-        job,
-        job.deliver_to,
+        parked,
+        (parked or job).deliver_to,
         notice,
         now,
         body=notice,
@@ -261,12 +288,16 @@ async def follow_parked(
     """
     await wait_for_parked_turn(session)
     status, summary = parked_outcome(session)
+    # Local import: the runner imports this module to park.
+    from .runner import job_ending
+
     return await _settle(
         data_dir,
         job_id,
         session_id=session.id,
         started_at=started_at,
         status=status,
+        outcome=job_ending(session)[0] if status == "ok" else None,
         summary=summary,
         deliver=deliver,
         trigger="schedule",
@@ -392,6 +423,7 @@ async def _settle(
     deliver: SlotDeliver,
     trigger: RunTrigger,
     scheduled_for: str | None,
+    outcome: TurnOutcome | None = None,
 ) -> bool:
     """History first, then the job, then one delivery if we still own it.
 
@@ -407,6 +439,7 @@ async def _settle(
         session_id=session_id,
         started_at=started_at,
         status=status,
+        outcome=outcome,
         summary=summary,
         trigger=trigger,
         scheduled_for=scheduled_for,
@@ -420,6 +453,7 @@ async def _settle(
             disk.summary,
             datetime.now(UTC),
             body=disk.summary,
+            outcome=disk.outcome,
             started_at=started_at,
             job_id=job_id,
         )
@@ -436,6 +470,7 @@ def _close_and_save(
     summary: str,
     trigger: RunTrigger,
     scheduled_for: str | None,
+    outcome: TurnOutcome | None,
 ) -> _Disk:
     closed = close_waiting_run(
         data_dir,
@@ -443,34 +478,32 @@ def _close_and_save(
         started_at=started_at,
         session_id=session_id,
         status=status,
+        outcome=outcome,
         summary=summary,
         trigger=trigger,
         scheduled_for=scheduled_for,
     )
     final_status = closed.status or status
     final_summary = closed.summary if closed.summary is not None else summary
-    channel: DeliverTo | None = None
-    saved = False
 
     def mutate(current: Job) -> Job | None:
-        nonlocal channel, saved
         if current.parked_session_id != session_id:
             return None
-        saved = True
-        channel = current.deliver_to
         updates: dict[str, Any] = {
             "parked_session_id": None,
             "parked_started_at": None,
         }
         if current.last_status == "waiting" and current.last_session_id == session_id:
             updates["last_status"] = final_status
+            updates["last_outcome"] = closed.outcome
             updates["last_summary"] = normalize_summary(final_summary)
         return current.model_copy(update=updates)
 
-    transform_job(data_dir, job_id, mutate)
+    saved = transform_job(data_dir, job_id, mutate)
     return _Disk(
-        saved=saved,
-        deliver=saved and closed.flipped,
-        channel=channel,
+        saved=saved is not None,
+        deliver=saved is not None and closed.flipped,
+        channel=None if saved is None else saved.deliver_to,
         summary=final_summary,
+        outcome=closed.outcome,
     )

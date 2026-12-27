@@ -23,8 +23,9 @@ from typing import Protocol
 from ..data_writes import write_off_loop
 from ..logging import get_logger
 from ..notify.email import EmailNotifyError
-from ..protocol import DaemonEvent, ToolCall
+from ..protocol import DaemonEvent, ToolCall, TurnOutcome
 from ..reply_retry import shown_deltas
+from ..turn_outcome import FROM_BEFORE, ending_line
 from .history import set_run_delivery
 from .models import DeliverTo, DeliveryStatus, Job, normalize_summary
 from .store import transform_job
@@ -89,8 +90,15 @@ async def deliver_job(
     body: str | None = None,
     started_at: str | None = None,
     job_id: str | None = None,
+    outcome: TurnOutcome | None = None,
 ) -> None:
     """Deliver one receipt. Email uses the bound sender when there is one."""
+    ending = ending_line(outcome, []) if channel != "window" else None
+    if ending is not None and not summary.startswith((f"{ending}:", ending + FROM_BEFORE)):
+        # The window shows how a job ended beside the receipt; a message has
+        # only its text. One that names what is left opens with that already.
+        summary = f"{ending}\n{summary}"
+        body = f"{ending}\n\n{body.strip()}" if body and body.strip() else None
     if channel != "email" or (job is None and job_id is None):
         await deliver(channel, summary)
         return

@@ -44,6 +44,10 @@ class ScheduledPin:
     max_run: int | None = None
     # TD-5263: a job the agent proposed does not run under skip-all.
     ignore_skip_all: bool = False
+    # TD-5533: whose turn this is, so Stop on that job's card finds its chat.
+    job_id: str | None = None
+    # TD-5534: the job's own zone, which its message is dated in.
+    timezone: str | None = None
 
 
 # None, not a shared ScheduledPin(): ContextVar defaults must not be a
@@ -59,6 +63,8 @@ def bind_scheduled_pin(job: Job) -> Token[ScheduledPin | None]:
             engine=job.engine,
             max_run=job.max_run,
             ignore_skip_all=job.origin == "agent" and not job.allow_skip_all,
+            job_id=job.id,
+            timezone=job.timezone,
         )
     )
 
@@ -114,7 +120,7 @@ def require_known_preset(name: str | None, catalog: Mapping[str, object]) -> Non
     # Lazy: this module is imported by models, which defines the error.
     from .models import JobValidationError
 
-    raise JobValidationError(f"Preset: '{name}' is not in the catalog")
+    raise JobValidationError.about("preset", f"'{name}' is not in the catalog")
 
 
 def pin_failure_summary(

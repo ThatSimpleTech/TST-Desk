@@ -2,7 +2,8 @@
 	import ConfirmButton from './ConfirmButton.svelte';
 	// Named API keys (TD-1717). Presence and given names only — the secret
 	// never enters the settings store. Test shows its verdict on the row it
-	// was pressed on (TD-5200).
+	// was pressed on (TD-5200). What was typed stays until the computer has
+	// it, and a refusal is explained beside the field (TD-5537).
 	import {
 		settings,
 		storeNamedKey,
@@ -12,9 +13,17 @@
 		deleteNamedKey,
 	} from "../settings.svelte.js";
 	import { keyTests, testKey } from "../key-tests.svelte.js";
+	import { onDestroy } from "svelte";
+	import { refusedAttrs } from "../field-error";
+	import { awaitAnswer, clearRefusal, forgetForms, refusalOf } from "../form-refusals.svelte.js";
+	import FieldError from "./FieldError.svelte";
 	import KeyTestResult from "./KeyTestResult.svelte";
 	import ManagedNote from "./ManagedNote.svelte";
 	import { isManaged, managedNote } from "../managed";
+
+	const uid = $props.id();
+	const adding = $derived(refusalOf("keys"));
+	onDestroy(() => forgetForms("keys"));
 
 	let newName = $state("");
 	let newKey = $state("");
@@ -24,29 +33,54 @@
 	let keyDrafts = $state<Record<string, string>>({});
 
 	function addSource(): void {
-		if (newName.trim() === "") return;
-		if (newKey.trim() !== "") {
-			storeNamedKey(newName, newKey, undefined, newHost);
-		} else {
-			createNamedSource(newName, newHost);
-		}
-		newName = "";
-		newKey = "";
-		newHost = "";
+		const name = newName.trim();
+		if (name === "") return;
+		const withKey = newKey.trim() !== "";
+		const sent = withKey
+			? storeNamedKey(newName, newKey, undefined, newHost)
+			: createNamedSource(newName, newHost);
+		awaitAnswer(sent, {
+			form: "keys",
+			kind: withKey ? "set_api_key" : "set_credential",
+			fields: ["name", "api_key", "base_url"],
+			landed: () => settings.credentials.some((c) => c.name === name && (!withKey || c.stored)),
+			saved: () => {
+				newName = "";
+				newKey = "";
+				newHost = "";
+			},
+		});
 	}
 
 	function saveRowKey(id: string, name: string): void {
 		const key = (keyDrafts[id] ?? "").trim();
 		if (key === "") return;
-		storeNamedKey(name, key, id);
-		keyDrafts[id] = "";
+		awaitAnswer(storeNamedKey(name, key, id), {
+			form: `keys:${id}`,
+			kind: "set_api_key",
+			fields: ["name", "api_key"],
+			landed: () => stored(id)?.stored === true,
+			saved: () => (keyDrafts[id] = ""),
+		});
+	}
+
+	function stored(id: string): (typeof settings.credentials)[number] | undefined {
+		return settings.credentials.find((c) => c.id === id);
 	}
 
 	function commitName(id: string): void {
 		const next = (drafts[id] ?? "").trim();
-		const current = settings.credentials.find((c) => c.id === id)?.name;
-		if (next === "" || next === current) return;
-		renameCredential(id, next);
+		if (next === "" || next === stored(id)?.name) {
+			clearRefusal(`keys:${id}`);
+			return;
+		}
+		awaitAnswer(renameCredential(id, next), {
+			form: `keys:${id}`,
+			kind: "set_credential",
+			fields: ["name"],
+			landed: () => stored(id)?.name === next,
+			saved: () => delete drafts[id],
+		});
 	}
 
 	function hostValue(id: string, stored: string | null | undefined): string {
@@ -54,10 +88,19 @@
 	}
 
 	function commitHost(id: string, name: string): void {
-		const current = (settings.credentials.find((c) => c.id === id)?.base_url ?? "").trim();
+		const current = (stored(id)?.base_url ?? "").trim();
 		const next = (hostDrafts[id] ?? current).trim();
-		if (next === current) return;
-		saveCredentialHost(id, name, next);
+		if (next === current) {
+			clearRefusal(`keys:${id}`);
+			return;
+		}
+		awaitAnswer(saveCredentialHost(id, name, next), {
+			form: `keys:${id}`,
+			kind: "set_credential",
+			fields: ["name", "base_url"],
+			landed: () => (stored(id)?.base_url ?? "") === next,
+			saved: () => delete hostDrafts[id],
+		});
 	}
 
 	// TD-5419: a pinned key row is read-only; Test still runs, it writes nothing.
@@ -96,23 +139,27 @@
 {/if}
 
 {#each settings.credentials as cred (cred.id)}
+	{@const refused = refusalOf(`keys:${cred.id}`)}
 	<div class="row">
 		<label class="field">
 			<span class="field-name">Name</span>
 			<input
 				class="input"
 				type="text"
+				{...refusedAttrs(`${uid}-${cred.id}-name`, refused.fields.name)}
 				value={drafts[cred.id] ?? cred.name}
 				disabled={managed(cred.id)}
 				oninput={(e) => (drafts[cred.id] = e.currentTarget.value)}
 				onblur={() => commitName(cred.id)}
 			/>
 		</label>
+		<FieldError id="{uid}-{cred.id}-name" words={refused.fields.name} />
 		<label class="field">
 			<span class="field-name">Host</span>
 			<input
 				class="input"
 				type="text"
+				{...refusedAttrs(`${uid}-${cred.id}-host`, refused.fields.base_url)}
 				value={hostValue(cred.id, cred.base_url)}
 				placeholder="preset URL"
 				disabled={managed(cred.id)}
@@ -120,6 +167,7 @@
 				onblur={() => commitHost(cred.id, drafts[cred.id] ?? cred.name)}
 			/>
 		</label>
+		<FieldError id="{uid}-{cred.id}-host" words={refused.fields.base_url} />
 		{#if !cred.stored}
 			<label class="field">
 				<span class="field-name">Key</span>
@@ -127,13 +175,16 @@
 					class="input"
 					type="password"
 					autocomplete="off"
+					{...refusedAttrs(`${uid}-${cred.id}-key`, refused.fields.api_key)}
 					value={keyDrafts[cred.id] ?? ""}
 					placeholder="Paste API key"
 					disabled={managed(cred.id)}
 					oninput={(e) => (keyDrafts[cred.id] = e.currentTarget.value)}
 				/>
 			</label>
+			<FieldError id="{uid}-{cred.id}-key" words={refused.fields.api_key} />
 		{/if}
+		<FieldError id="{uid}-{cred.id}-refused" words={refused.message || undefined} />
 		<p class="status">{cred.stored ? "Stored in the OS keychain." : "No key stored."}</p>
 		<p class="uses">{usesFor(cred.id)}</p>
 		{#if managed(cred.id)}<ManagedNote text={managedNote(settings.managed)} />{/if}
@@ -170,27 +221,39 @@
 <p class="hint">Add a provider source and optional <code>/v1</code> host URL.</p>
 <label class="field">
 	<span class="field-name">Name</span>
-	<input class="input" type="text" bind:value={newName} placeholder="OpenRouter, vLLM, …" />
+	<input
+		class="input"
+		type="text"
+		{...refusedAttrs(`${uid}-name`, adding.fields.name)}
+		bind:value={newName}
+		placeholder="OpenRouter, vLLM, …"
+	/>
 </label>
+<FieldError id="{uid}-name" words={adding.fields.name} />
 <label class="field">
 	<span class="field-name">Key</span>
 	<input
 		class="input"
 		type="password"
 		autocomplete="off"
+		{...refusedAttrs(`${uid}-key`, adding.fields.api_key)}
 		bind:value={newKey}
 		placeholder="Paste API key"
 	/>
 </label>
+<FieldError id="{uid}-key" words={adding.fields.api_key} />
 <label class="field">
 	<span class="field-name">Host</span>
 	<input
 		class="input"
 		type="text"
+		{...refusedAttrs(`${uid}-host`, adding.fields.base_url)}
 		bind:value={newHost}
 		placeholder="http://127.0.0.1:8000/v1"
 	/>
 </label>
+<FieldError id="{uid}-host" words={adding.fields.base_url} />
+<FieldError id="{uid}-refused" words={adding.message || undefined} />
 {#if addManaged}<ManagedNote text={managedNote(settings.managed)} />{/if}
 <div class="actions">
 	<button

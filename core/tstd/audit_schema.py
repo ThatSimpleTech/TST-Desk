@@ -37,22 +37,44 @@ WORKER_TABLES = ("tool_calls", "decisions", "model_calls")
 #: the daemon said at spawn (``worker_run_started``). Call ids repeat across
 #: replies, so this, not ``parent_call_id``, is what joins a run to its call.
 SPAWNED_RUNS = "spawned_runs"
-#: Data columns added after the chain columns, in the order they were added.
-LATE_COLUMNS: dict[str, tuple[str, ...]] = {
-    **{t: WORKER_COLUMNS for t in WORKER_TABLES},
-    "tool_calls": (*WORKER_COLUMNS, SPAWNED_RUNS),
+#: Schema v12 (TD-5525): which turn a model call was made for. A call is written
+#: as soon as it finishes, before its turn has a row (and so an id) to name, so
+#: both carry this key instead: a random one per turn. NULL for a call no turn
+#: made, a turn without calls, and rows from before v12, whose calls hold the
+#: turn's row number in ``turn_id``.
+TURN_KEY = "turn_key"
+#: Data columns added after the chain columns, by the schema step that added them.
+LATE_STEPS: dict[int, dict[str, tuple[str, ...]]] = {
+    11: {
+        **{t: WORKER_COLUMNS for t in WORKER_TABLES},
+        "tool_calls": (*WORKER_COLUMNS, SPAWNED_RUNS),
+    },
+    12: {"turns": (TURN_KEY,), "model_calls": (TURN_KEY,)},
 }
-SCHEMA_V11 = "\n".join(
-    f"ALTER TABLE {table} ADD COLUMN {column} TEXT;"
-    for table, columns in LATE_COLUMNS.items()
-    for column in columns
-)
+#: The same columns by table, in the order they were added.
+LATE_COLUMNS: dict[str, tuple[str, ...]] = {
+    table: tuple(c for step in LATE_STEPS.values() for c in step.get(table, ()))
+    for table in dict.fromkeys(t for step in LATE_STEPS.values() for t in step)
+}
+
+
+def _adds(step: int) -> str:
+    """The SQL of the schema step that adds its late columns."""
+    return "\n".join(
+        f"ALTER TABLE {table} ADD COLUMN {column} TEXT;"
+        for table, columns in LATE_STEPS[step].items()
+        for column in columns
+    )
+
+
+SCHEMA_V11 = _adds(11)
+SCHEMA_V12 = _adds(12)
 
 #: Each chained table's data columns, in schema order; every one also has
 #: :data:`CHAIN_COLUMNS`.
 DATA_COLUMNS: dict[str, tuple[str, ...]] = {
     "sessions": ("session_id", "workspace_path", "started_at"),
-    "turns": ("session_id", "turn_index", "tier", "tokens", "cost", "duration", "ts"),
+    "turns": ("session_id", "turn_index", "tier", "tokens", "cost", "duration", "ts", TURN_KEY),
     "tool_calls": (
         "session_id",
         "tool_call_id",
@@ -86,6 +108,7 @@ DATA_COLUMNS: dict[str, tuple[str, ...]] = {
         "is_classifier",
         "ts",
         *WORKER_COLUMNS,
+        TURN_KEY,
     ),
     "judgments": (
         "session_id",

@@ -1,18 +1,20 @@
 """Start on a config.yaml that no longer loads, and get back to one that did (SETMODEL-04).
 
-Every load at start and every write that lands keeps a copy of the file
-as ``config.yaml.last-good``. When config.yaml no longer loads at start
+Every load and every write that lands keeps a copy of the file as
+``config.yaml.last-good``. When config.yaml no longer loads at start
 (a typo, a half-finished hand edit, a zero-byte file), the daemon runs
 on that copy, or on the shipped defaults when there is none, instead of
-exiting. The broken file is left exactly as it is: the person may want
-to fix it by hand. Settings says what is wrong and offers to restore the
-last working copy, which keeps the broken one as
-``config.yaml.damaged-<stamp>``.
+exiting. When an edit made outside the app breaks it later, the daemon
+goes on with the config it has (TD-5536). The broken file is left
+exactly as it is: the person may want to fix it by hand. Settings says
+what is wrong and offers to restore the last working copy, which keeps
+the broken one as ``config.yaml.damaged-<stamp>``.
 """
 
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import os
 import shutil
 import tempfile
@@ -21,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from .config import ConfigError, ModelConfig, default_config_yaml
+from .config import ConfigError, ModelConfig, default_config_yaml, runs_on
 from .config_bind import call_config_loader
 from .data_version import read_only
 from .logging import get_logger
@@ -34,7 +36,7 @@ RunningOn = Literal["last_good", "defaults"]
 
 @dataclass(frozen=True)
 class ConfigTrouble:
-    """config.yaml did not load at start; what the daemon runs on instead."""
+    """config.yaml does not load; what the daemon runs on instead."""
 
     error: str
     running_on: RunningOn
@@ -46,6 +48,14 @@ def _fields(error: str) -> dict[str, dict[str, str]]:
 
 def _warn(message: str, exc: Exception) -> None:
     log.warning(message, extra=_fields(str(exc)))
+
+
+def file_version(config_path: Path) -> str:
+    """A fingerprint of the file's bytes; ``""`` when it is gone or cannot be read."""
+    try:
+        return hashlib.sha256(config_path.read_bytes()).hexdigest()
+    except OSError:
+        return ""
 
 
 def last_good_path(config_path: Path) -> Path:
@@ -91,9 +101,12 @@ def load_with_recovery(
     if good.is_file():
         try:
             text = good.read_text(encoding="utf-8")
-            return check_config_text(text, config_path), ConfigTrouble(error, "last_good")
+            config = check_config_text(text, config_path)
         except (OSError, ConfigError) as exc:
             _warn("the last-good copy does not load either", exc)
+        else:
+            runs_on(config_path)
+            return config, ConfigTrouble(error, "last_good")
     return check_config_text(default_config_yaml(), config_path), ConfigTrouble(error, "defaults")
 
 

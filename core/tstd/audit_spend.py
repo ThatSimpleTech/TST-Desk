@@ -29,9 +29,11 @@ import sqlite3
 from collections.abc import Callable, Iterator
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, NamedTuple, TypeVar
 
 from .audit_conn import is_memory, is_regular, open_read_only, said
+from .audit_rows_check import absent_late
+from .audit_schema import TURN_KEY
 from .audit_tamper import file_identity, kept_files
 from .logging import get_logger
 
@@ -336,24 +338,56 @@ def cut_turn_spend(
 ) -> tuple[float, int]:
     """What a turn a restart cut off had already spent: (dollars, tokens) (TD-5458).
 
-    A turn's calls are written with it when it completes; a turn the daemon
-    died in leaves them with no turn row, after the session's last one.
-    Their sum is what the sealing ``turn_complete`` reports, not 0. A summary
-    written before the turn began, *since*, is no part of it (TD-5512).
+    A turn's row is written when it completes, its calls as each finishes
+    (TD-5525); a turn the daemon died in leaves calls with no turn row, after
+    the session's last one. Their sum is what the sealing ``turn_complete``
+    reports, not 0. A summary written before the turn began, *since*, is no
+    part of it (TD-5512).
     """
     read = partial(_cut, session_id=session_id, since=since)
     parts = [part for _, part in read_each(store, read, folder)]
-    return round(sum(p[0] for p in parts), 6), sum(p[1] for p in parts)
+    # A finished turn's calls are its own, whatever a clock set back says of
+    # their times, and whichever file its row is in: a log set aside during a
+    # turn holds the turn's first calls, the next one its row.
+    finished = {key for part in parts for key in part.finished}
+    left = [call for part in parts for call in part.calls if call.turn not in finished]
+    return round(sum(c.cost for c in left), 6), sum(c.tokens for c in left)
 
 
-def _cut(conn: sqlite3.Connection, session_id: str, since: float) -> tuple[float, int]:
-    row = conn.execute(
-        "SELECT COALESCE(SUM(cost), 0), COALESCE(SUM(prompt_tokens + completion_tokens), 0)"
+class _Calls(NamedTuple):
+    """What one turn's calls came to; ``turn`` is None for a call that names none."""
+
+    turn: str | None
+    cost: float
+    tokens: int
+
+
+class _Cut(NamedTuple):
+    calls: list[_Calls]
+    finished: list[str]
+
+
+def _cut(conn: sqlite3.Connection, session_id: str, since: float) -> _Cut:
+    # A file from before v12 says which calls are a finished turn's in turn_id alone.
+    keyed = TURN_KEY not in absent_late(conn, "model_calls")
+    turn = "turn_key" if keyed else "NULL"
+    rows = conn.execute(
+        f"SELECT {turn}, SUM(cost), SUM(prompt_tokens + completion_tokens)"
         " FROM model_calls WHERE session_id = ? AND turn_id IS NULL AND is_classifier = 0"
-        " AND ts > COALESCE((SELECT MAX(ts) FROM turns WHERE session_id = ?), 0) AND ts >= ?",
+        " AND ts > COALESCE((SELECT MAX(ts) FROM turns WHERE session_id = ?), 0) AND ts >= ?"
+        " GROUP BY 1",
         (session_id, session_id, since),
-    ).fetchone()
-    return float(row[0] or 0.0), int(row[1] or 0)
+    ).fetchall()
+    calls = [
+        _Calls(None if key is None else str(key), float(cost or 0.0), int(tokens or 0))
+        for key, cost, tokens in rows
+    ]
+    if not keyed:
+        return _Cut(calls, [])
+    done = conn.execute(
+        "SELECT turn_key FROM turns WHERE session_id = ? AND turn_key IS NOT NULL", (session_id,)
+    ).fetchall()
+    return _Cut(calls, [str(key) for (key,) in done])
 
 
 def _spend(conn: sqlite3.Connection, session_id: str) -> PriorSpend:

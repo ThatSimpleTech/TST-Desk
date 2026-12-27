@@ -20,12 +20,21 @@ import asyncio
 import re
 import sys
 from abc import ABC, abstractmethod
+from typing import ClassVar
 
 from .proc_lifecycle import finish_subprocess
 
 
 class KeychainError(Exception):
     """Raised when a keychain operation fails."""
+
+    #: The ``error_code`` of a turn this ended. On the class, so every path
+    #: that reads a key names the same reason (TD-5536).
+    turn_code: ClassVar[str] = "missing_api_key"
+
+
+class KeychainValueError(KeychainError):
+    """The value typed cannot be kept; the keychain was not asked (TD-5537)."""
 
 
 class KeychainNotFound(KeychainError):
@@ -52,6 +61,8 @@ class KeychainLockedError(KeychainError):
     this to the ``keychain_locked`` error code so the UI can show unlock
     guidance instead of raw CLI stderr.
     """
+
+    turn_code: ClassVar[str] = "keychain_locked"
 
 
 # stderr substrings that mean "keychain is locked / password drifted",
@@ -314,13 +325,13 @@ def _reject_api_key_value(secret: str) -> None:
     """
     position = _unprintable_position(secret)
     if position is not None and secret[position - 1] in "\n\x00":
-        raise KeychainError(
+        raise KeychainValueError(
             f"A keychain value cannot contain a newline or NUL (character {position})."
         )
     if not secret.strip():
-        raise KeychainError("API key is empty")
+        raise KeychainValueError("API key is empty")
     if position is not None:
-        raise KeychainError(
+        raise KeychainValueError(
             f"The character at position {position} can't be used. API keys must be "
             "printable ASCII: plain letters, digits and symbols. Copy the key again."
         )
@@ -414,7 +425,7 @@ def check_api_key(api_key: str) -> None:
     _reject_api_key_value(api_key)
     position = unsendable_key_position(api_key)
     if position is not None:
-        raise KeychainError(
+        raise KeychainValueError(
             f"There is a space at the end, at position {position}. Remove it and save again."
         )
 

@@ -1497,7 +1497,7 @@ def test_scrub_keeps_chunk_base64_with_akia_run_and_scrubs_the_rest() -> None:
 
 
 def test_scrub_exemption_needs_pure_base64() -> None:
-    for impure in (f"aGk= {_AKIA_RUN}", f"{_AKIA_RUN}-x", f"{_AKIA_RUN}\n"):
+    for impure in (f"aGk= {_AKIA_RUN}", f"{_AKIA_RUN}-x", f"{_AKIA_RUN}\n", f"{_AKIA_RUN}==="):
         out = json.loads(scrub_wire_json(_chunk_frame(impure)))
         assert _AKIA_RUN not in out["data_b64"], impure
     # A non-string value is never held out either.

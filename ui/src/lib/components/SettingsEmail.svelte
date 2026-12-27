@@ -3,6 +3,17 @@
 	// the keychain. Microsoft and Google sign-in store tokens there too; this
 	// form never sees them. The Google client secret is typed here and stored
 	// the same way. SMTP fields stay in component state when that method is hidden.
+	// A typed password stays until the keychain has it, and a refusal is
+	// explained beside the field (TD-5537).
+	import { onDestroy } from 'svelte';
+	import { refusedAttrs } from '../field-error';
+	import {
+		awaitAnswer,
+		forgetForms,
+		NOT_A_WHOLE_NUMBER,
+		refusalOf,
+		showRefusal,
+	} from '../form-refusals.svelte.js';
 	import {
 		connectGoogle,
 		connectMicrosoft,
@@ -13,6 +24,7 @@
 		settings,
 	} from '../settings.svelte.js';
 	import { isManaged, managedNote } from '../managed';
+	import FieldError from './FieldError.svelte';
 	import ManagedNote from './ManagedNote.svelte';
 	// Each switch is named by its title, not its On/Off text (TD-5412, A11Y-06).
 	const uid = $props.id();
@@ -57,21 +69,55 @@
 		settings.googleAccount ? `Signed in as ${settings.googleAccount}` : 'Connected',
 	);
 
+	const refused = $derived(refusalOf('email'));
+	onDestroy(() => forgetForms('email'));
+
+	/** The fields on screen for *method*; a reason for another one gets a line. */
+	const shown = $derived(
+		method === 'smtp'
+			? ['host', 'port', 'username', 'from_address', 'password']
+			: method === 'google'
+				? ['from_address', 'google_client_secret']
+				: ['from_address'],
+	);
+
 	function save(): void {
 		const parsed = Number(port);
-		saveEmailNotify({
+		if (method === 'smtp' && (port.trim() === '' || !Number.isInteger(parsed))) {
+			showRefusal('email', { fields: { port: NOT_A_WHOLE_NUMBER } });
+			return;
+		}
+		const form = {
 			enabled,
 			method,
 			host: host.trim(),
-			port: Number.isInteger(parsed) && parsed >= 1 ? parsed : 587,
+			// Off SMTP the port isn't on screen, so it can't be corrected here.
+			port: Number.isInteger(parsed) ? parsed : settings.emailPort,
 			security,
 			username: username.trim(),
 			from_address: fromAddress.trim(),
 			password: password === '' ? null : password,
 			googleClientSecret: clientSecret === '' ? null : clientSecret,
+		};
+		awaitAnswer(saveEmailNotify(form), {
+			form: 'email',
+			kind: 'set_email_notify',
+			fields: shown,
+			landed: () =>
+				settings.emailEnabled === form.enabled &&
+				settings.emailMethod === form.method &&
+				settings.emailHost === form.host &&
+				settings.emailPort === form.port &&
+				settings.emailSecurity === form.security &&
+				settings.emailUsername === form.username &&
+				settings.emailFrom === form.from_address &&
+				(form.password === null || settings.emailPasswordStored) &&
+				(form.googleClientSecret === null || settings.googleClientSecretStored),
+			saved: () => {
+				password = '';
+				clientSecret = '';
+			},
 		});
-		password = '';
-		clientSecret = '';
 	}
 
 	function sendTest(): void {
@@ -145,12 +191,25 @@
 {#if method === 'smtp'}
 	<label class="field">
 		<span class="field-name">Host</span>
-		<input class="input" type="text" bind:value={host} placeholder="smtp.example.com" />
+		<input
+			class="input"
+			type="text"
+			{...refusedAttrs(`${uid}-host`, refused.fields.host)}
+			bind:value={host}
+			placeholder="smtp.example.com"
+		/>
 	</label>
+	<FieldError id="{uid}-host" words={refused.fields.host} />
 	<label class="field">
 		<span class="field-name">Port</span>
-		<input class="input" type="text" bind:value={port} />
+		<input
+			class="input"
+			type="text"
+			{...refusedAttrs(`${uid}-port`, refused.fields.port)}
+			bind:value={port}
+		/>
 	</label>
+	<FieldError id="{uid}-port" words={refused.fields.port} />
 	<label class="field">
 		<span class="field-name">Security</span>
 		<select class="input" bind:value={security}>
@@ -160,14 +219,27 @@
 	</label>
 	<label class="field">
 		<span class="field-name">Username</span>
-		<input class="input" type="text" bind:value={username} />
+		<input
+			class="input"
+			type="text"
+			{...refusedAttrs(`${uid}-username`, refused.fields.username)}
+			bind:value={username}
+		/>
 	</label>
+	<FieldError id="{uid}-username" words={refused.fields.username} />
 {/if}
 
 <label class="field">
 	<span class="field-name">From</span>
-	<input class="input" type="text" bind:value={fromAddress} placeholder="desk@example.com" />
+	<input
+		class="input"
+		type="text"
+		{...refusedAttrs(`${uid}-from`, refused.fields.from_address)}
+		bind:value={fromAddress}
+		placeholder="desk@example.com"
+	/>
 </label>
+<FieldError id="{uid}-from" words={refused.fields.from_address} />
 
 {#if method === 'smtp'}
 	<label class="field">
@@ -175,11 +247,13 @@
 		<input
 			class="input"
 			type="password"
+			{...refusedAttrs(`${uid}-password`, refused.fields.password)}
 			bind:value={password}
 			autocomplete="new-password"
 			placeholder={settings.emailPasswordStored ? 'Stored in the keychain' : 'Keychain only'}
 		/>
 	</label>
+	<FieldError id="{uid}-password" words={refused.fields.password} />
 {:else if method === 'microsoft' && settings.microsoftEnabled}
 	{#if settings.microsoftMessage}
 		<p class="hint">{settings.microsoftMessage}</p>
@@ -201,11 +275,13 @@
 		<input
 			class="input"
 			type="password"
+			{...refusedAttrs(`${uid}-client-secret`, refused.fields.google_client_secret)}
 			bind:value={clientSecret}
 			autocomplete="new-password"
 			placeholder={settings.googleClientSecretStored ? 'Stored in the keychain' : 'Keychain only'}
 		/>
 	</label>
+	<FieldError id="{uid}-client-secret" words={refused.fields.google_client_secret} />
 	{#if settings.googleMessage}
 		<p class="hint">{settings.googleMessage}</p>
 	{/if}
@@ -223,6 +299,7 @@
 {/if}
 
 {#if managed}<ManagedNote text={managedNote(settings.managed)} />{/if}
+<FieldError id="{uid}-refused" words={refused.message || undefined} />
 <div class="actions">
 	<button class="btn" type="button" disabled={managed} onclick={save}>Save</button>
 </div>

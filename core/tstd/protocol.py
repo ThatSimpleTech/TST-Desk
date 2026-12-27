@@ -12,9 +12,9 @@ from __future__ import annotations
 
 import hmac
 import json
-import re
 import secrets
-from typing import Annotated, Any, Literal
+import string
+from typing import Annotated, Any, Literal, get_args
 
 from pydantic import (
     BaseModel,
@@ -34,6 +34,7 @@ from .audit_wire import MAX_PAGE_SIZE, AuditChainCheck, AuditFilters, AuditRow
 from .autonomy.charter import Charter
 from .config_editor_wire import ConfigEdit, ConfigModelDef
 from .effort import LEGACY_ULTRACODE, EffortLevel
+from .form_refusal import field_reasons
 from .logging import redact_secrets, redact_structure
 from .reveal import reveal
 from .router import TierName
@@ -47,11 +48,16 @@ _TOKEN_BYTES = 32
 
 
 class HandshakeError(Exception):
-    """Raised when a handshake fails. Carries a typed error code."""
+    """Raised when a handshake fails. Carries a typed error code.
 
-    def __init__(self, code: str, message: str) -> None:
+    ``fields`` says why each field was refused, when the message was a form
+    (TD-5537).
+    """
+
+    def __init__(self, code: str, message: str, fields: dict[str, str] | None = None) -> None:
         self.code = code
         self.message = message
+        self.fields = fields
         super().__init__(f"{code}: {message}")
 
 
@@ -272,6 +278,11 @@ class UserMessage(ClientMessage):
     confirmed again, also after a restart. Additive: a client that sends no
     id gets no answer, as before. Only a UUID, since a restore writes the
     turn's id into a commit message.
+
+    ``timezone`` (TD-5534) is the IANA zone of the device the message was
+    typed on. The model is told the day and the time there, and a job it
+    proposes without a zone is in that one. Additive: without it, or with a
+    name this engine does not know, the engine's own computer decides.
     """
 
     type: Literal["user_message"] = "user_message"
@@ -282,6 +293,7 @@ class UserMessage(ClientMessage):
     run_permissions: RunPermissions | None = None
     only_if_idle: bool = False
     message_id: str | None = Field(default=None, pattern=_UUID)
+    timezone: str | None = None
 
     @model_validator(mode="after")
     def _own_turn(self) -> UserMessage:
@@ -421,6 +433,20 @@ class ForkFrom(ClientMessage):
     session_id: str
     user_index: int
     content: str
+
+
+class RetryTurn(ClientMessage):
+    """Run the last turn again after it failed (TD-5530).
+
+    The message, its files and the work done before the failure are still in
+    the conversation, so nothing is sent again: the turn goes on from where
+    it stopped, on the model and key in use now. Refused while a turn is in
+    flight, and when the last turn did not fail. The daemon answers with
+    ``turn_retried``.
+    """
+
+    type: Literal["retry_turn"] = "retry_turn"
+    session_id: str
 
 
 class CompactContext(ClientMessage):
@@ -660,8 +686,9 @@ class SetCoworker(ClientMessage):
 class SetVoice(ClientMessage):
     """Turn hold-to-talk dictation on or off (TD-4701).
 
-    Machine-wide, no session. Persists ``{user_data_dir}/voice.yaml``.
-    The daemon answers with ``setup_state``. Default off. No always-on mic.
+    Machine-wide, no session. Writes ``speech.enabled`` in config.yaml, which
+    the microphone reads (TD-5538). The daemon answers with ``setup_state``.
+    Default off. No always-on mic.
     """
 
     type: Literal["set_voice"] = "set_voice"
@@ -1369,7 +1396,7 @@ class RenameSession(ClientMessage):
 
     Metadata only: allowed while a turn is in flight. An empty or
     whitespace-only title restores the first-message auto-title (or
-    leaves the row untitled so the rail falls back to the short id).
+    leaves the row untitled, so the rail says "New chat").
     The daemon answers with a refreshed ``session_list``.
     """
 
@@ -1383,12 +1410,13 @@ class CloseWorktree(ClientMessage):
 
     ``action`` is what happens to a worktree with changes: ``keep`` leaves
     its folder and branch on disk, ``merge`` commits its changes on the
-    branch and merges the branch into the main checkout, ``remove``
-    deletes both. An unchanged worktree is removed whatever ``action``
-    says, and with no ``action`` a changed one is refused with
-    ``worktree_has_changes`` so the window can ask. Either way the session
-    then works in the main checkout. Refused mid-turn. Answered with
-    ``session_list``.
+    branch checked out there, merges that branch into the main checkout
+    and copies the results git ignores there, ``remove`` deletes both. An
+    unchanged worktree is removed whatever ``action`` says, and with no
+    ``action`` a changed one is refused with ``worktree_has_changes``,
+    whose message names what it holds, a line each (TD-5532), so the
+    window can ask. Either way the session then works in the main
+    checkout. Refused mid-turn. Answered with ``session_list``.
     """
 
     type: Literal["close_worktree"] = "close_worktree"
@@ -1499,6 +1527,9 @@ class AddModel(ClientMessage):
     context_window: int | None = Field(default=None, gt=0)
     input_price: float | None = Field(default=None, ge=0)
     output_price: float | None = Field(default=None, ge=0)
+    # TD-5526: what the server's list says for its cache. Additive.
+    cache_read_price: float | None = Field(default=None, ge=0)
+    cache_write_price: float | None = Field(default=None, ge=0)
 
 
 class TestModel(ClientMessage):
@@ -1775,6 +1806,20 @@ class SetTierContextWindow(ClientMessage):
     preset: str = Field(min_length=1)
     tier: str = Field(min_length=1)
     context_window: int = Field(ge=1024, le=16_777_216)
+
+
+class SetPromptCache(ClientMessage):
+    """A role's "Prompt caching" switch in Settings (TD-5526).
+
+    Narrow like ``set_tier_context_window``: two names and a boolean.
+    Written to ``presets.<preset>.<tier>.prompt_cache``; acked with
+    ``setup_state``. Applied to new sessions.
+    """
+
+    type: Literal["set_prompt_cache"] = "set_prompt_cache"
+    preset: str = Field(min_length=1)
+    tier: str = Field(min_length=1)
+    on: bool
 
 
 def _refuse_mcp_values(value: Any) -> Any:
@@ -2265,10 +2310,22 @@ class DeleteJob(ClientMessage):
 
     Also removes that job's run history (TD-3811) and clears ``then`` on
     any job that pointed at this id (TD-3817). Acked with ``job_list``.
-    Unknown id is a typed error. Does not run anything.
+    Unknown id is a typed error. Does not run anything. ``restore_job``
+    undoes it until the daemon stops.
     """
 
     type: Literal["delete_job"] = "delete_job"
+    job_id: str = Field(min_length=1)
+
+
+class RestoreJob(ClientMessage):
+    """Bring a deleted job back, with its place, links and history (TD-5533).
+
+    Acked with ``job_list``. An id that is not in its ``restorable`` is
+    ``job_not_found``.
+    """
+
+    type: Literal["restore_job"] = "restore_job"
     job_id: str = Field(min_length=1)
 
 
@@ -2296,6 +2353,18 @@ class RunJob(ClientMessage):
     """
 
     type: Literal["run_job"] = "run_job"
+    job_id: str = Field(min_length=1)
+
+
+class StopJob(ClientMessage):
+    """End the turn a scheduled job is running, clock or Run now (TD-5533).
+
+    ``stop_turn`` for the run's own chat, which stays open. The run ends
+    ``failed`` and is not retried. Acked with ``job_list``. A job that is
+    not running is left as it is, so a click that lands late does nothing.
+    """
+
+    type: Literal["stop_job"] = "stop_job"
     job_id: str = Field(min_length=1)
 
 
@@ -3011,6 +3080,9 @@ class ToolResult(DaemonEvent):
     # TD-5423: a worker's call, as on its ``tool_call``.
     worker_id: str | None = None
     parent_call_id: str | None = None
+    # TD-5536: the call was held back, not broken: it runs once the agent has
+    # written its goal. ``None`` for every other result, and in older logs.
+    waits_for: Literal["goal"] | None = None
 
 
 class ShellOutput(DaemonEvent):
@@ -3552,6 +3624,47 @@ class BoundaryUpdate(DaemonEvent):
     folder_trust: FolderTrust | None = None
 
 
+#: How a job ended (TD-5521): its last check passed, no check says so, or
+#: something is left that a person has to look at.
+TurnOutcome = Literal["checked", "unchecked", "needs_you"]
+
+
+class TurnNeed(BaseModel):
+    """One thing a finished turn leaves for the person to look at (TD-5521).
+
+    ``blocked`` and ``open`` are items of the task list, ``check`` a check
+    that still fails, and ``goal`` the goal the agent never wrote (TD-5524):
+    each of the four makes it ``needs_you``. ``unsettled`` alone makes it
+    ``unchecked``: a check that has not passed on the work as it is, because it
+    failed and only another one passed after it, or gave no result (a pipe hid
+    its exit code, or it was stopped). Once the review rounds are used up, a
+    test, build, lint or type check that failed makes it ``needs_you`` by
+    itself. ``changed`` names the files that changed after the last check that
+    passed, when nothing else says why the job is ``unchecked``. ``reason`` is
+    the item's note, or how the check fell short.
+    """
+
+    kind: Literal["goal", "blocked", "open", "check", "unsettled", "changed"]
+    text: str = Field(max_length=200)
+    reason: str | None = Field(default=None, max_length=500)
+
+
+class TurnFailure(BaseModel):
+    """What went wrong at the model's provider, for the window's card (TD-5530).
+
+    ``detail`` is the sentence for it and ``raw`` the provider's own reply,
+    cut short, when it had one. ``credential`` is the stored key the call
+    uses, empty when it sends none, so the window can take a new one. The
+    model never reads any of this.
+    """
+
+    detail: str
+    raw: str = ""
+    model: str = ""
+    host: str = ""
+    credential: str = ""
+
+
 class TurnComplete(DaemonEvent):
     """Summary of a completed turn.
 
@@ -3567,6 +3680,25 @@ class TurnComplete(DaemonEvent):
     thinking, after one retry with a larger cap where there was room
     (TD-5233), and ``empty_completion`` when it ended without writing
     anything and did not stop at the cap.
+
+    ``outcome`` says how a job ended (TD-5521), and ``needs`` what it leaves
+    for the person: what ``needs_you`` waits for, or the failed checks that
+    make it ``unchecked``. ``before`` are checks that an earlier job left and
+    that say nothing of this one: they are named once more, apart, and do not
+    change the outcome. ``outcome`` is ``None`` for a turn that
+    was no job (a question answered), one that failed on an error or was
+    stopped, plan mode, unattended steps, the grok engine and older daemons.
+
+    ``not_loaded`` names the project files the turn started without, because
+    the folder's trust card was unanswered or declined (TD-5529): "AGENTS.md
+    and 2 more". ``None`` when it had them all.
+
+    ``not_run`` says what the turn left unrun because no goal was written
+    (TD-5524): "Not run: npm run deploy". ``None`` when nothing was left so.
+
+    ``failure`` says more about a call to a model that failed (TD-5530).
+    Before it existed the same sentence was logged as an
+    ``assistant_delta`` starting "I encountered an error: ".
     """
 
     type: Literal["turn_complete"] = "turn_complete"
@@ -3577,6 +3709,39 @@ class TurnComplete(DaemonEvent):
     duration: float = Field(ge=0)
     failed: bool = False
     error_code: str | None = None
+    outcome: TurnOutcome | None = None
+    needs: list[TurnNeed] = Field(default_factory=list)
+    before: list[TurnNeed] = Field(default_factory=list)
+    not_loaded: str | None = None
+    not_run: str | None = None
+    failure: TurnFailure | None = None
+
+
+class TurnRetried(DaemonEvent):
+    """The failed last turn runs again (TD-5530, ``retry_turn``).
+
+    It starts a turn as ``user_turn`` does, without a new message: ``turn_id``
+    is the ``user_turn`` it runs again. A ``turn_complete`` ends it.
+    """
+
+    type: Literal["turn_retried"] = "turn_retried"
+    session_id: str
+    turn_id: str
+
+
+class ProviderRetry(DaemonEvent):
+    """A call to the model failed and is tried again after a wait (TD-5530).
+
+    ``attempt`` is the try that comes next, 2 for the first repeat, and
+    ``of`` how many there are in all (``provider_retry.max_retries`` plus the
+    first). ``code`` is the failure's error code.
+    """
+
+    type: Literal["provider_retry"] = "provider_retry"
+    session_id: str
+    attempt: int = Field(ge=1)
+    of: int = Field(ge=1)
+    code: str
 
 
 class ContextCompacted(DaemonEvent):
@@ -3621,6 +3786,11 @@ class ContextCompacted(DaemonEvent):
         "auto", "manual", "from_here", "inflight_trim", "clear_stale", "size_refusal", "fold"
     ] = "auto"
     guidance: str | None = None
+    #: Why no new summary was written (TD-5519): the summary model failed, so
+    #: the last good summary stayed whole and the newest folded messages went
+    #: under it, shortened. None when the summary was written, or when the
+    #: person chose the plain extract.
+    fallback: str | None = None
 
 
 class ContextUsage(DaemonEvent):
@@ -3668,6 +3838,7 @@ class WorkGoal(BaseModel):
 
     ``request`` is the user's request in the model's words, ``quality`` what
     top quality means for this task, and ``check`` how it will be checked.
+    When the model writes none, ``request`` is the user's own words (TD-5524).
     """
 
     request: str = Field(min_length=1, max_length=600)
@@ -3681,7 +3852,8 @@ class TaskList(DaemonEvent):
     The native loop's counterpart of ``grok_plan``. Each event carries the
     full list, so the newest one is the truth; an empty list clears it.
     ``goal`` is the goal that heads it (TD-5466), ``None`` before one is
-    written and from an older daemon.
+    written and from an older daemon. One the app wrote (TD-5524) can come
+    with an empty list.
     """
 
     type: Literal["task_list"] = "task_list"
@@ -3695,6 +3867,8 @@ TodoLoopKind = Literal[
     "sent_back",
     "review_started",
     "review_clean",
+    "review_failed",
+    "review_unchecked",
     "review_limit",
     "paused",
     "goal_set",
@@ -3709,22 +3883,36 @@ class TodoLoop(DaemonEvent):
     one. ``sent_back``: the model ended the turn with items open and was
     sent back to ``next_item``. ``review_started``: every item was done
     or blocked, so review round ``round`` began. ``review_clean``: that
-    round added nothing, so the turn ends. ``review_limit`` (TD-5485):
+    round changed nothing and its last check passed, so the turn ends.
+    ``review_failed`` (TD-5520): it changed nothing and ``check`` failed, with
+    nothing passed after it. ``review_unchecked``: no check gave a clear result
+    in it, or ``check`` has not passed, though another did.
+    Each end names the items left ``blocked_items``. ``review_limit`` (TD-5485):
     round ``round`` was the last ``loop.review_rounds`` allows, so the turn
-    ends although it changed the work. ``paused``: the model ended
+    ends although it changed the work, or although ``open_items`` are left
+    and the model stopped twice (TD-5521). ``paused``: the model ended
     twice in a row with items open and nothing done in between, so the
     turn waits for the user. ``goal_set`` and ``goal_changed`` (TD-5466):
     the model wrote its goal, or changed it, and ``goal`` is the new one,
-    so a goal never drifts out of the user's sight.
+    so a goal never drifts out of the user's sight. ``by_app`` (TD-5524,
+    additive) on a ``goal_set``: the model wrote none, so the app did, from
+    the user's own message.
+
+    ``round_limit`` (TD-5522) is how many review rounds this turn may run, so
+    a window can say "round 1 of up to 5"; 0 when nothing counts them.
     """
 
     type: Literal["todo_loop"] = "todo_loop"
     session_id: str
     kind: TodoLoopKind
     round: int = Field(default=0, ge=0)
+    round_limit: int = Field(default=0, ge=0)
     open_items: int = Field(default=0, ge=0)
     next_item: str | None = Field(default=None, max_length=200)
     goal: WorkGoal | None = None
+    by_app: bool = False
+    blocked_items: list[str] = Field(default_factory=list, max_length=50)
+    check: str | None = Field(default=None, max_length=200)
 
 
 GoalAnswer = Literal["closer", "not_closer", "not_sure", "unanswered"]
@@ -3740,7 +3928,9 @@ class GoalCheck(DaemonEvent):
     model's why. A ``not_closer`` step is undone from its checkpoint, or
     outside git from its copies (TD-5478), unless ``kept`` (the model said
     why it stays): ``undone`` lists the files put back, and ``undo_note``
-    says why nothing was undone, or, from copies, what was not.
+    says why nothing was undone, or, from copies, what was not. An item that
+    falls short is reopened; ``kept``, it stays done, since nothing changed
+    after it was reopened last (TD-5521).
     """
 
     type: Literal["goal_check"] = "goal_check"
@@ -3954,6 +4144,7 @@ class HooksState(DaemonEvent):
     """
 
     type: Literal["hooks_state"] = "hooks_state"
+    seq: int = 1
     session_id: str
     hooks: list[HookInfo] = Field(default_factory=list)
     workspace_state: str = "none"
@@ -4387,6 +4578,10 @@ class SessionWorktreeInfo(BaseModel):
     setup_note: str = ""
 
 
+SessionAttention = Literal["waiting", "failed", "cut_off", "needs_you"]
+SessionEnding = Literal["failed", "cut_off", "needs_you", "stopped"]
+
+
 class SessionSummary(BaseModel):
     """One entry in a ``session_list`` response."""
 
@@ -4420,7 +4615,7 @@ class SessionSummary(BaseModel):
     # from upstream. Only viewers ever see a non-None value.
     machine: str | None = None
     # Auto-title from the first non-empty user message (TD-3001). None
-    # until then — the rail falls back to the short id. Additive.
+    # until then — the rail says "New chat". Additive.
     title: str | None = None
     # Catalog preset this session opened with, or last switched to
     # (TD-1721). Empty on a store written before the field. Additive.
@@ -4433,6 +4628,27 @@ class SessionSummary(BaseModel):
     # The git worktree this session works in (TD-5126); ``workspace_path``
     # stays the folder it was opened on. Additive: None in that folder.
     worktree: SessionWorktreeInfo | None = None
+    # Why the chat belongs on top of the list (TD-5523). ``waiting``: it
+    # cannot go on without the person (an approval, a question, a plan, a
+    # pause). ``failed`` / ``cut_off`` / ``needs_you`` (the turn's own
+    # ending, TD-5521): how its last turn ended, until the chat is opened or
+    # runs again. Additive: None is nothing to tell.
+    attention: SessionAttention | None = None
+    # How its last turn ended when that was not well, also once the chat was
+    # opened (TD-5522), until it runs again. Additive: None is no such ending.
+    ended: SessionEnding | None = None
+
+    @field_validator("ended", mode="before")
+    @classmethod
+    def _unknown_ending_is_none(cls, value: Any) -> Any:
+        """As for ``attention``: a newer build's word costs the word, not the row."""
+        return value if value in get_args(SessionEnding) else None
+
+    @field_validator("attention", mode="before")
+    @classmethod
+    def _unknown_attention_is_none(cls, value: Any) -> Any:
+        """A newer build's reason reads as none here instead of costing the whole row."""
+        return value if value in get_args(SessionAttention) else None
 
 
 class SessionList(DaemonEvent):
@@ -4511,6 +4727,11 @@ class TierCard(BaseModel):
     # Settings can say what an unset ``vision`` comes to. Additive.
     vision: bool = False
     vision_source: VisionSource = "none"
+    # TD-5526: None is "the same as input". Additive.
+    cache_write_price: float | None = None
+    # Whether this role's chats ask the server to keep them, for a model
+    # that caches only when asked to. None: nothing to switch. Additive.
+    prompt_cache: bool | None = None
 
 
 class CredentialSummary(BaseModel):
@@ -4729,6 +4950,9 @@ class SetupState(DaemonEvent):
 
     type: Literal["setup_state"] = "setup_state"
     seq: int = 1
+    # The Settings form this answers, as on ``error``, or null: the same event
+    # is pushed when something else changed (TD-5537).
+    in_reply_to: str | None = None
     has_api_key: bool
     key_required: bool = True
     presets: list[str] = Field(default_factory=list)
@@ -4804,8 +5028,9 @@ class SetupState(DaemonEvent):
     engine: Literal["native", "grok"] = "native"
     grok_available: bool = False
     grok_binary: str | None = None
-    # TD-4701: hold-to-talk. Additive, default off. voice_has_endpoint is
-    # whether config.yaml names a transcription URL — never the URL itself.
+    # TD-4701: the dictation switch. Additive, default off. The same bit as
+    # ``speech_enabled`` below (TD-5538). voice_has_endpoint is whether
+    # config.yaml names a transcription URL, never the URL itself.
     voice_enabled: bool = False
     voice_has_endpoint: bool = False
     # TD-5509: the speaker button. Additive; None from an older daemon.
@@ -5161,6 +5386,9 @@ class EndpointModel(BaseModel):
 
     ``vision`` is whether the server says the model reads images (TD-5435),
     ``None`` when it does not say. Additive.
+
+    ``cache_write_price`` is from ``pricing.input_cache_write`` (TD-5526).
+    Additive.
     """
 
     id: str
@@ -5169,6 +5397,7 @@ class EndpointModel(BaseModel):
     input_price: float | None = None
     output_price: float | None = None
     cache_read_price: float | None = None
+    cache_write_price: float | None = None
     max_output_tokens: int | None = None
     vision: bool | None = None
 
@@ -5205,6 +5434,29 @@ class LocalServers(DaemonEvent):
     checked: list[str] = Field(default_factory=list)
 
 
+class WindowFix(BaseModel):
+    """One step that gives the model a larger window (TD-5518)."""
+
+    text: str
+    command: str = ""
+
+
+class TestedWindow(BaseModel):
+    """What Ollama says the tested model holds (TD-5518).
+
+    ``tokens`` is the window a chat gets. ``note`` says what the app changed
+    to get there. ``warning`` is empty when the window is large enough;
+    otherwise it says so, and ``fixes`` holds what the person can do.
+    """
+
+    __test__ = False  # a message, not a pytest class
+
+    tokens: int
+    note: str = ""
+    warning: str = ""
+    fixes: list[WindowFix] = Field(default_factory=list)
+
+
 class ModelTested(DaemonEvent):
     """Reply to ``test_model`` (TD-5172): the model's answer, or why it failed."""
 
@@ -5214,6 +5466,10 @@ class ModelTested(DaemonEvent):
     ok: bool
     reply: str = ""
     detail: str = ""
+    # TD-5516: settings the model's server refused, so requests go without them.
+    left_out: list[str] = Field(default_factory=list)
+    # TD-5518: null when the server does not say what it holds.
+    window: TestedWindow | None = None
 
 
 class PresetRoles(DaemonEvent):
@@ -5269,6 +5525,8 @@ class ConfigEditor(DaemonEvent):
     are edited in the file by hand. ``defaults`` holds the reset value of
     each key at a fixed place, by JSON-encoded path. ``version`` identifies
     the file's bytes; ``edit`` names the edit this event acknowledges.
+    ``loaded_changes``: the file had been changed outside the app, and the
+    daemon runs on those changes since this event (TD-5536).
     """
 
     type: Literal["config_editor"] = "config_editor"
@@ -5286,6 +5544,7 @@ class ConfigEditor(DaemonEvent):
     version: str = ""
     file: str = ""
     edit: ConfigEdit | None = None
+    loaded_changes: bool = False
 
 
 ConfigRejectCode = Literal[
@@ -5743,6 +6002,10 @@ class Error(DaemonEvent):
     # the window gives back that one and not the newest it sent. Absent when
     # the message had no id, and from older daemons.
     message_id: str | None = None
+    # TD-5537: why each field of a refused form was refused, by the form's
+    # field name, so the window can say it beside the field. Absent when no
+    # field is to blame, and from older daemons.
+    fields: dict[str, str] | None = None
 
 
 class ScreenFrame(DaemonEvent):
@@ -5944,6 +6207,9 @@ class JobEntry(BaseModel):
     # ``skipped`` is a regular slot blocked by a local calendar (TD-3818).
     # It is not ``missed`` (that one was late) and nothing is delivered.
     last_status: Literal["ok", "failed", "missed", "waiting", "skipped"] | None = None
+    # How the job of an ``ok`` run ended (TD-5521), as on ``turn_complete``.
+    # None when the turn was no job, and on every other status.
+    last_outcome: TurnOutcome | None = None
     last_summary: str | None = None
     last_session_id: str | None = None
     # One address when ``deliver_to`` is email (TD-3820).
@@ -5959,12 +6225,15 @@ class JobEntry(BaseModel):
     # Not persisted. It mirrors the daemon's in-flight set, so a restart
     # cannot show a turn that is no longer happening (TD-3809).
     running: bool = False
+    # ``stop_job`` was asked for and the turn has not ended yet (TD-5533).
+    stopping: bool = False
 
 
 class JobList(DaemonEvent):
-    """Response to ``list_jobs`` / ``save_job`` / ``delete_job`` / ``run_job`` (TD-3805).
+    """Response to every verb that lists or changes a scheduled job (TD-3805).
 
-    Connection-scoped. Seq is fixed at 1 so it cannot rewind attach.
+    Also pushed when a run starts and ends. Connection-scoped. Seq is
+    fixed at 1 so it cannot rewind attach.
     """
 
     type: Literal["job_list"] = "job_list"
@@ -5973,6 +6242,11 @@ class JobList(DaemonEvent):
     # ARTSCHED-32: rows of jobs.json this build cannot read. They are kept
     # in the file as they are; the list says so instead of hiding them.
     unreadable: int = 0
+    # Ids of deleted jobs ``restore_job`` can still bring back (TD-5533).
+    restorable: list[str] = Field(default_factory=list)
+    # The job whose ``save_job`` this list answers, or null. The same list is
+    # sent when a run starts or ends, and that says nothing of a save (TD-5537).
+    saved: str | None = None
 
 
 class JobRunEntry(BaseModel):
@@ -5993,6 +6267,8 @@ class JobRunEntry(BaseModel):
     # ``scheduled_for`` is null, the same as Run now: this was not a slot.
     trigger: Literal["schedule", "manual", "chained"]
     status: Literal["ok", "failed", "missed", "waiting", "skipped"]
+    # As ``JobEntry.last_outcome`` (TD-5521).
+    outcome: TurnOutcome | None = None
     summary: str | None = None
     session_id: str | None = None
     # 1-based try and the budget (retries + 1) when the job retries
@@ -6304,6 +6580,7 @@ ClientMessageT = Annotated[
     | ListPolicyRules
     | RevokePolicyRule
     | ForkFrom
+    | RetryTurn
     | CompactContext
     | SetBranch
     | PreviewRestoreFiles
@@ -6393,6 +6670,7 @@ ClientMessageT = Annotated[
     | SetBrainEveryMessage
     | RefreshModelCards
     | SetTierContextWindow
+    | SetPromptCache
     | SetCredential
     | DeleteCredential
     | SetTierCredential
@@ -6436,6 +6714,8 @@ ClientMessageT = Annotated[
     | DeleteJob
     | ParseJob
     | RunJob
+    | StopJob
+    | RestoreJob
     | ListJobRuns
     | ListJobTemplates
     | SaveJobTemplate
@@ -6493,6 +6773,8 @@ DaemonEventT = Annotated[
     | CostUpdate
     | BoundaryUpdate
     | TurnComplete
+    | TurnRetried
+    | ProviderRetry
     | TierState
     | ContextCompacted
     | ContextUsage
@@ -6619,6 +6901,7 @@ _KNOWN_CLIENT_TYPES = frozenset(
         "list_policy_rules",
         "revoke_policy_rule",
         "fork_from",
+        "retry_turn",
         "compact_context",
         "set_branch",
         "preview_restore_files",
@@ -6709,6 +6992,7 @@ _KNOWN_CLIENT_TYPES = frozenset(
         "set_brain_every_message",
         "refresh_model_cards",
         "set_tier_context_window",
+        "set_prompt_cache",
         "set_credential",
         "delete_credential",
         "set_tier_credential",
@@ -6749,8 +7033,10 @@ _KNOWN_CLIENT_TYPES = frozenset(
         "get_code_feed",
         "save_job",
         "delete_job",
+        "restore_job",
         "parse_job",
         "run_job",
+        "stop_job",
         "list_job_runs",
         "list_job_templates",
         "save_job_template",
@@ -6808,6 +7094,8 @@ _KNOWN_EVENT_TYPES = frozenset(
         "cost_update",
         "boundary_update",
         "turn_complete",
+        "turn_retried",
+        "provider_retry",
         "tier_state",
         "context_compacted",
         "context_usage",
@@ -6972,7 +7260,9 @@ def parse_client_message(raw: str) -> ClientMessageT:
         if data["type"] == "set_email_notify":
             # Same reason: the input may be the SMTP password (TD-3820).
             raise HandshakeError(
-                "bad_request", "Malformed set_email_notify: check the email settings fields."
+                "bad_request",
+                "Malformed set_email_notify: check the email settings fields.",
+                _refused_fields(e),
             ) from None
         if data["type"] in _MCP_VALUE_VERBS and isinstance(e, ValidationError):
             # The reasons without the input, which may be a token (TD-5110).
@@ -6980,8 +7270,15 @@ def parse_client_message(raw: str) -> ClientMessageT:
                 f"{'.'.join(str(part) for part in err['loc'][1:]) or 'message'}: {err['msg']}"
                 for err in e.errors(include_url=False, include_input=False, include_context=False)
             )
-            raise HandshakeError("bad_request", f"Malformed {data['type']}: {reasons}") from None
-        raise HandshakeError("bad_request", str(e)) from e
+            raise HandshakeError(
+                "bad_request", f"Malformed {data['type']}: {reasons}", _refused_fields(e)
+            ) from None
+        raise HandshakeError("bad_request", str(e), _refused_fields(e)) from e
+
+
+def _refused_fields(error: ValueError) -> dict[str, str] | None:
+    """The reasons by field, without the input (the first part is the message type)."""
+    return (field_reasons(error, under=1) or None) if isinstance(error, ValidationError) else None
 
 
 def parse_daemon_event(raw: str) -> DaemonEventT:
@@ -7036,11 +7333,13 @@ def build_hello_ack(machine_id: str | None = None, desktop_name: str | None = No
     me". Sent only after the token checked out. ``message_ids`` (TD-5508):
     this daemon takes a ``user_message``'s ``message_id``, and passes it on
     for a chat on another computer; one that does not would drop it there.
+    ``retry_turn`` (TD-5530): it can run a failed turn again.
     """
     payload: dict[str, Any] = {
         "type": "hello_ack",
         "version": PROTOCOL_VERSION,
         "message_ids": True,
+        "retry_turn": True,
     }
     if machine_id is not None:
         payload["machine_id"] = machine_id
@@ -7121,6 +7420,7 @@ def build_error(
     in_reply_to: str | None = None,
     proposal_id: str | None = None,
     comment_ids: list[str] | None = None,
+    fields: dict[str, str] | None = None,
 ) -> str:
     """Build a typed error message.
 
@@ -7133,8 +7433,9 @@ def build_error(
     (TD-5144) names the client message type the error answers, and
     ``proposal_id`` (TD-5158) the steering proposal it was about, and
     ``comment_ids`` (TD-5132) the line comments a refused send carried.
+    ``fields`` (TD-5537) gives the reason for each field of a refused form.
     """
-    payload: dict[str, str | list[str]] = {
+    payload: dict[str, str | list[str] | dict[str, str]] = {
         "type": "error",
         "code": code,
         "message": redact_secrets(message),
@@ -7149,13 +7450,21 @@ def build_error(
         payload["proposal_id"] = proposal_id
     if comment_ids is not None:
         payload["comment_ids"] = comment_ids
+    if fields:
+        payload["fields"] = {name: redact_secrets(why) for name, why in fields.items()}
     return json.dumps(payload)
 
 
 # Fields that carry file bytes as base64, by message type (TD-5143). The rest of
 # the frame is still scrubbed; a value that is not pure base64 is scrubbed as usual.
 _WIRE_SCRUB_EXEMPT: dict[str, str] = {"artifact_chunk": "data_b64"}
-_BASE64 = re.compile(r"[A-Za-z0-9+/]*={0,2}")
+_BASE64_LETTERS = string.ascii_letters + string.digits + "+/"
+
+
+def _is_base64(text: str) -> bool:
+    """Whether *text* is base64 letters, then at most two ``=``."""
+    letters = text.rstrip("=")
+    return len(text) - len(letters) <= 2 and not letters.strip(_BASE64_LETTERS)
 
 
 def scrub_wire_json(payload: str) -> str:
@@ -7178,7 +7487,7 @@ def scrub_wire_json(payload: str) -> str:
     if isinstance(obj, dict):
         field = _WIRE_SCRUB_EXEMPT.get(str(obj.get("type")))
         value = obj.get(field) if field else None
-        if field and isinstance(value, str) and _BASE64.fullmatch(value):
+        if field and isinstance(value, str) and _is_base64(value):
             held = (field, obj.pop(field))
     out = redact_structure(obj)
     if held is not None and isinstance(out, dict):

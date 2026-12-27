@@ -14,6 +14,7 @@ from pathlib import Path
 # Add core to path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from tstd.app_goal import APP_CHECK, APP_QUALITY
 from tstd.audit_wire import AuditChainCheck, AuditFilters, AuditRow
 from tstd.config_editor_wire import ConfigEdit, ConfigField, ConfigModelDef, ConfigNode
 from tstd.peer_policy import FORWARDED_VERBS
@@ -224,6 +225,7 @@ from tstd.protocol import (
     PresetRoles,
     PreviewMcpImport,
     PreviewRestoreFiles,
+    ProviderRetry,
     Question,
     QuestionAnswer,
     QuestionAnswered,
@@ -248,7 +250,9 @@ from tstd.protocol import (
     ResetConfigValue,
     RestoreFileEntry,
     RestoreFiles,
+    RestoreJob,
     Resume,
+    RetryTurn,
     ReviewPlan,
     RevokePolicyRule,
     RuleActivated,
@@ -323,12 +327,14 @@ from tstd.protocol import (
     SteerPoint,
     StopCheck,
     StopCheckItem,
+    StopJob,
     StopReadAloud,
     StoreRecovered,
     SubmitLineComments,
     SwitchPreset,
     TaskList,
     TaskListItem,
+    TestedWindow,
     TestEmail,
     TestModel,
     TierState,
@@ -341,6 +347,9 @@ from tstd.protocol import (
     Transcript,
     TrustWorkspaceConfig,
     TurnComplete,
+    TurnFailure,
+    TurnNeed,
+    TurnRetried,
     UsageExported,
     UsageReport,
     UsageRollup,
@@ -350,6 +359,7 @@ from tstd.protocol import (
     ValidateApiKey,
     VerifyResult,
     VerifyStarted,
+    WindowFix,
     WorkerJobInfo,
     WorkerJobs,
     WorkerResult,
@@ -414,6 +424,7 @@ FIXTURES = {
         ],
     ),
     "fork_from": ForkFrom(session_id="sess-1", user_index=0, content="hello again"),
+    "retry_turn": RetryTurn(session_id="sess-1"),
     "set_branch": SetBranch(session_id="sess-1", user_index=0, sibling_index=1),
     # TD-5125: "Restore files to here" and the preview it shows first.
     # TD-5131: the composer's chip count for a staged document.
@@ -1149,7 +1160,70 @@ FIXTURES = {
         duration=0.4,
         failed=True,
         error_code="auth_failed",
+        failure=TurnFailure(
+            detail="Authentication failed.",
+            raw='{"error":{"message":"invalid key"}}',
+            model="test-brain-slug",
+            host="mock.local",
+            credential="mock",
+        ),
         seq=13,
+    ),
+    "turn_complete_needs_you": TurnComplete(
+        session_id="sess-1",
+        tokens=1500,
+        cost=0.03,
+        tier="brain",
+        duration=2.5,
+        outcome="needs_you",
+        needs=[
+            TurnNeed(kind="blocked", text="Deploy the page", reason="No login for the host"),
+            TurnNeed(kind="check", text="npm test", reason="exited with code 1"),
+        ],
+        seq=14,
+    ),
+    "turn_complete_unchecked": TurnComplete(
+        session_id="sess-1",
+        tokens=1500,
+        cost=0.03,
+        tier="brain",
+        duration=2.5,
+        outcome="unchecked",
+        needs=[TurnNeed(kind="unsettled", text="npm test", reason="exited with code 1")],
+        seq=14,
+    ),
+    "turn_complete_changed": TurnComplete(
+        session_id="sess-1",
+        tokens=1500,
+        cost=0.03,
+        tier="brain",
+        duration=2.5,
+        outcome="unchecked",
+        needs=[TurnNeed(kind="changed", text="CHANGELOG.md")],
+        seq=14,
+    ),
+    "turn_complete_from_before": TurnComplete(
+        session_id="sess-1",
+        tokens=1500,
+        cost=0.03,
+        tier="brain",
+        duration=2.5,
+        outcome="checked",
+        before=[TurnNeed(kind="unsettled", text="npm test", reason="exited with code 1")],
+        seq=14,
+    ),
+    "turn_complete_not_run": TurnComplete(
+        session_id="sess-1",
+        tokens=1500,
+        cost=0.03,
+        tier="brain",
+        duration=2.5,
+        not_run="Not run: npm run deploy",
+        seq=14,
+    ),
+    "turn_retried": TurnRetried(session_id="sess-1", turn_id="turn-1", seq=14),
+    "provider_retry": ProviderRetry(
+        session_id="sess-1", attempt=2, of=4, code="connection_error", seq=15
     ),
     "tier_state": TierState(
         session_id="sess-1",
@@ -1411,6 +1485,16 @@ FIXTURES = {
         guidance="keep the parser work",
         seq=18,
     ),
+    # The summary model failed (TD-5519): the last good summary stayed.
+    "context_compacted_fallback": ContextCompacted(
+        session_id="sess-1",
+        dropped_messages=12,
+        kept_messages=8,
+        tokens_before=23412,
+        tokens_after=17595,
+        fallback="no summary after 120 seconds",
+        seq=18,
+    ),
     # The in-turn tool-result trim (TD-5150): dropped_messages counts the
     # results trimmed, and every message stays.
     "context_compacted_inflight_trim": ContextCompacted(
@@ -1506,6 +1590,17 @@ FIXTURES = {
             quality="Every date test passes and no other test breaks",
             check="pytest tests/test_dates.py, then the full suite",
         ),
+        seq=19,
+    ),
+    "todo_loop_goal_by_app": TodoLoop(
+        session_id="sess-1",
+        kind="goal_set",
+        goal=WorkGoal(
+            request="Fix the dates before 1970",
+            quality=APP_QUALITY,
+            check=APP_CHECK,
+        ),
+        by_app=True,
         seq=19,
     ),
     "goal_check": GoalCheck(
@@ -1927,7 +2022,17 @@ FIXTURES = {
         base_url="https://api.example.com/v1",
         error="The server refused the key. Check it and try again.",
     ),
-    "model_tested": ModelTested(preset="tst-default", ok=True, reply="I am working."),
+    "model_tested": ModelTested(
+        preset="tst-default",
+        ok=True,
+        reply="I am working.",
+        left_out=["temperature"],
+        window=TestedWindow(
+            tokens=4096,
+            warning="Ollama is giving this model 4k of memory; TST Desk needs about 32k.",
+            fixes=[WindowFix(text="Stop it and start it with:", command="ollama serve")],
+        ),
+    ),
     "preset_roles": PresetRoles(
         preset="budget",
         tier_slugs={"brain": "vendor/model-a", "worker": None},
@@ -2338,6 +2443,8 @@ FIXTURES = {
     "delete_job": DeleteJob(job_id="job-1"),
     "parse_job": ParseJob(text="every 2 hours in /ws/proj summarize the inbox deliver to slack"),
     "run_job": RunJob(job_id="job-1"),
+    "stop_job": StopJob(job_id="job-1"),
+    "restore_job": RestoreJob(job_id="job-0"),
     "list_job_runs": ListJobRuns(job_id="job-1"),
     "list_job_templates": ListJobTemplates(),
     "save_job_template": SaveJobTemplate(
@@ -2415,8 +2522,10 @@ FIXTURES = {
                 last_summary="3 threads need a reply",
                 last_session_id="sess-1",
                 running=False,
+                stopping=False,
             )
         ],
+        restorable=["job-0"],
     ),
     "job_runs": JobRuns(
         job_id="job-1",

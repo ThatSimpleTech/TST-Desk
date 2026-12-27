@@ -53,7 +53,7 @@ def title_from_user_message(content: str) -> str | None:
 
     First line only, whitespace collapsed, then length-capped. Empty,
     whitespace-only, and attachment-only (no text) stay untitled so the
-    rail keeps the short id.
+    rail keeps "New chat".
     """
     first = content.splitlines()[0] if content else ""
     collapsed = " ".join(first.split())
@@ -77,7 +77,7 @@ class SessionRecord:
     # as malformed.
     archived: bool = False
     # Display title (TD-3001 / TD-3002). A user rename, or a copy of
-    # auto_title until then. Null → the rail falls back to the short id.
+    # auto_title until then. Null → the rail says "New chat".
     title: str | None = None
     # First-message title, set once by maybe_set_title. Rename writes
     # `title` only; empty rename restores this (TD-3002). Defaulted so a
@@ -112,6 +112,13 @@ class SessionRecord:
     # "ultracode" means Max with the switch on. None on a row written before
     # the field (revive then uses the configured defaults).
     effort: str | None = None
+    # How the last turn ended when nobody has opened the chat since
+    # (TD-5523): "failed", "cut_off" or "needs_you", the marks a restart has to keep.
+    # None: nothing to tell.
+    attention: str | None = None
+    # The same, kept after the chat was opened, until it runs again (TD-5522):
+    # "failed", "cut_off", "needs_you" or "stopped". None: it ended well.
+    ended: str | None = None
     # Keys this build does not know, from a newer build (UPGRADE-01): kept
     # and written back as they were, so running an older build once never
     # drops a row or the field. Not a field of the stored row itself.
@@ -209,6 +216,8 @@ class SessionStore:
             plan_mode=existing.plan_mode if existing else False,
             model_calls=existing.model_calls if existing else None,
             effort=existing.effort if existing else None,
+            attention=existing.attention if existing else None,
+            ended=existing.ended if existing else None,
         )
         self._records[session_id] = record
         await self._persist()
@@ -294,7 +303,7 @@ class SessionStore:
         A non-empty value is trimmed, first-lined, and capped the same way
         as the first-message title. Empty, whitespace-only, or ``None``
         restores ``auto_title`` (itself ``None`` when there was never a
-        first-message title — the rail then falls back to the short id).
+        first-message title — the rail then says "New chat").
         Does not touch ``auto_title``. Returns False when the id is unknown.
         """
         record = self._records.get(session_id)
@@ -344,6 +353,28 @@ class SessionStore:
         if record.plan_mode is on:
             return True
         record.plan_mode = on
+        await self._persist()
+        return True
+
+    async def set_attention(self, session_id: str, attention: str | None) -> bool:
+        """Set or clear the mark on a failed or cut-off chat (TD-5523).
+
+        Returns True when it changed. Not use: opening a chat clears its
+        mark and must not move it to the top of the newest-first list.
+        """
+        record = self._records.get(session_id)
+        if record is None or record.attention == attention:
+            return False
+        record.attention = attention
+        await self._persist()
+        return True
+
+    async def set_ended(self, session_id: str, ended: str | None) -> bool:
+        """Record how the last turn ended (TD-5522); True when it changed."""
+        record = self._records.get(session_id)
+        if record is None or record.ended == ended:
+            return False
+        record.ended = ended
         await self._persist()
         return True
 

@@ -1,0 +1,144 @@
+// The one status of the chat on screen (TD-5522).
+//
+// The title bar used to say "Running" for as long as the chat's engine was
+// up, at rest too (TD-1714: the session's state is the loop's life, not a
+// turn), and nothing said which step was running. This reads what the daemon
+// already reports, the turn, its calls, its review rounds and how it ended,
+// and says one of a few words for it, with the step beside it. It reports; it
+// never judges whether the work gets anywhere.
+
+import type { ChatMessage, ToolBlock } from "./chat-message";
+import type { ChatState } from "./chat-store";
+import { stepWords } from "./tool-step";
+import { endingTitle } from "./turn-ending";
+
+export type WorkState =
+	| "working"
+	| "checking"
+	| "waiting"
+	| "done"
+	| "failed"
+	| "stopped"
+	| "cut_off";
+
+export type WorkTone = "info" | "warning" | "danger" | "success" | "muted";
+
+export const WORK_LABELS: Record<WorkState, string> = {
+	working: "Working",
+	checking: "Checking",
+	waiting: "Waiting for you",
+	done: "Done",
+	failed: "Failed",
+	stopped: "Stopped",
+	cut_off: "Cut off",
+};
+
+const TONES: Record<WorkState, WorkTone> = {
+	working: "info",
+	checking: "info",
+	waiting: "warning",
+	done: "success",
+	failed: "danger",
+	stopped: "muted",
+	cut_off: "danger",
+};
+
+/** A review round the turn is in (TD-5522): `limit` 0 when nothing counts them. */
+export interface ReviewRound {
+	round: number;
+	limit: number;
+}
+
+export interface WorkStatus {
+	state: WorkState;
+	label: string;
+	tone: WorkTone;
+	/** What is happening, or how it ended; "" when the state says it all. */
+	step: string;
+	/** State and step in one line, for the strip above the message box. */
+	line: string;
+	/** A turn, or the review after it, holds the chat. */
+	live: boolean;
+}
+
+export type WorkInput = Pick<
+	ChatState,
+	| "turnState"
+	| "awaitingFirstToken"
+	| "reviewRunning"
+	| "review"
+	| "undelivered"
+	| "lastTurnDuration"
+	| "lastTurnError"
+	| "lastTurnOutcome"
+	| "messages"
+>;
+
+function lastReply(messages: readonly ChatMessage[]): ChatMessage | undefined {
+	const last = messages[messages.length - 1];
+	return last?.role === "assistant" && !last.complete ? last : undefined;
+}
+
+/** The call that has no result yet; the newest, when several run at once. */
+function runningCall(messages: readonly ChatMessage[]): ToolBlock | undefined {
+	return lastReply(messages)?.tools?.findLast((tool) => tool.status === undefined);
+}
+
+/** "round 1 of up to 5" */
+export function roundWords(review: ReviewRound): string {
+	const of = review.limit > 0 ? ` of up to ${review.limit}` : "";
+	return `round ${review.round}${of}`;
+}
+
+function liveStep(input: WorkInput): string {
+	const call = runningCall(input.messages);
+	if (call !== undefined) return stepWords(call.name, call.arguments);
+	const parts = lastReply(input.messages)?.parts;
+	const last = parts?.[parts.length - 1];
+	if (!input.awaitingFirstToken && last?.kind === "text" && last.text !== "") return "Writing";
+	return "Thinking";
+}
+
+function waitStep(input: WorkInput): string {
+	if (input.turnState === "paused") return "Paused";
+	const call = runningCall(input.messages);
+	if (call === undefined) return "";
+	if (call.name === "ask_user") return "A question for you";
+	if (call.name === "exit_plan_mode") return "A plan to read";
+	return `Your OK for: ${stepWords(call.name, call.arguments)}`;
+}
+
+function status(state: WorkState, step: string, live: boolean, line?: string): WorkStatus {
+	const label = WORK_LABELS[state];
+	const words = line ?? (step === "" ? label : `${label} · ${step}`);
+	return { state, label, tone: TONES[state], step, line: words, live };
+}
+
+/** The status, or null when there is nothing true to say: no turn has run,
+ *  or the engine does not have the message yet (TD-5508 says that). */
+export function workStatus(input: WorkInput): WorkStatus | null {
+	const { turnState, review } = input;
+	if (turnState === "awaiting_approval" || turnState === "paused") {
+		return status("waiting", waitStep(input), true);
+	}
+	if (turnState === "running" || input.awaitingFirstToken) {
+		if (input.undelivered) return null;
+		const step = liveStep(input);
+		if (review === null) return status("working", step, true);
+		const round = roundWords(review);
+		return status("checking", round, true, `Checking the work, ${round} · ${step}`);
+	}
+	if (input.reviewRunning) return status("checking", "Reading the changes once more", true);
+	if (turnState === "failed") return status("failed", "", false);
+	if (turnState === "interrupted") return status("cut_off", "", false);
+	if (input.lastTurnError === "stopped" || turnState === "cancelled") {
+		return status("stopped", "", false);
+	}
+	if (input.lastTurnError === "interrupted_by_restart") return status("cut_off", "", false);
+	// A job that needs the person says so also when its last check failed.
+	const how = input.lastTurnOutcome;
+	if (how === "needs_you") return status("waiting", "", false);
+	if (input.lastTurnError !== null) return status("failed", "", false);
+	if (input.lastTurnDuration === null) return null;
+	return status("done", "", false, how === null ? undefined : endingTitle({ outcome: how }));
+}

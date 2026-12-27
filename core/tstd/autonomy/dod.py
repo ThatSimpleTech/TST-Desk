@@ -8,11 +8,11 @@ English, not argv.  All green stops the run; any red continues.  A red
 streak is TD-4203.
 
 The interactive done-check (TD-5124, ``tstd/stop_check.py``) polls its
-items through the same :func:`poll_definition_of_done`. Its runners may
-answer ``None`` for an item they could not judge (the person declined
-the command, the worker did not answer); the item is then red and
-``decided`` is false. The unattended runners here never do, so a
-charter's poll still fails toward red.
+items through the same :func:`poll_definition_of_done`. A runner may
+answer ``None`` for an item it could not judge (the person declined
+the command, the worker did not answer); the item is then not met and
+``decided`` is false: not checked, rather than red (TD-5520). An
+unattended run goes on either way, since only green ends it.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Literal
 
 from ..provider import ChatMessage, content_as_text
 from ..tools.results import ToolResult
+from ..verdict import read_verdict
 
 if TYPE_CHECKING:
     from ..session import Session
@@ -44,8 +45,8 @@ class DodItemResult:
     green: bool
     detail: str
     via: Literal["shell", "worker"]
-    # False when the runner could not judge the item (TD-5124): it is red,
-    # but nothing about the work was learnt.
+    # False when the runner could not judge the item (TD-5124): it is not
+    # met, but nothing about the work was learnt.
     decided: bool = True
 
 
@@ -70,16 +71,10 @@ def command_from_dod(item: str) -> str | None:
 
 
 def parse_dod_verdict(text: str) -> bool | None:
-    """Read GREEN/RED from a worker reply.  Anything else is ``None``."""
-    stripped = text.strip().strip(".:\"'`")
-    if not stripped:
-        return None
-    token = stripped.split()[0].upper()
-    if token == "GREEN":
-        return True
-    if token == "RED":
-        return False
-    return None
+    """Read GREEN/RED from a worker reply.  Anything else is ``None``: not checked."""
+    words = {"green": True, "red": False}
+    stated = read_verdict(text, words, worst_first=(False, True), one_word=True)
+    return stated.verdict if stated is not None else None
 
 
 def shell_exit_code(output: str) -> int | None:
@@ -187,32 +182,29 @@ def make_dod_poller(
 ) -> Callable[[], Awaitable[DodPoll]]:
     """Build a poller that uses this session's dispatcher and worker."""
 
-    async def _run_shell(command: str) -> tuple[bool, str]:
+    async def _run_shell(command: str) -> tuple[bool | None, str]:
         if dispatcher is None:
-            return False, "no dispatcher"
+            return None, "no dispatcher"
         try:
             result = await dispatch_check_command(
                 dispatcher, f"dod-{session.autonomy_turns}", {"command": command}, session
             )
         except Exception as exc:
-            return False, str(exc)
+            return None, str(exc)
         if result.status != "success":
-            return False, result.output[:_DETAIL_CHARS]
+            return None, result.output[:_DETAIL_CHARS]
         return shell_exit_zero(result.output), result.output[:_DETAIL_CHARS]
 
-    async def _ask_worker(item: str) -> tuple[bool, str]:
+    async def _ask_worker(item: str) -> tuple[bool | None, str]:
         if ask_worker is None:
-            return False, "no worker"
+            return None, "no worker"
         objective = session.charter.objective if session.charter is not None else ""
         prompt = dod_worker_prompt(item, objective, last_assistant_text(session.conversation))
         try:
             text = await ask_worker(prompt)
         except Exception as exc:
-            return False, str(exc)
-        verdict = parse_dod_verdict(text)
-        if verdict is None:
-            return False, text[:_DETAIL_CHARS]
-        return verdict, text[:_DETAIL_CHARS]
+            return None, str(exc)
+        return parse_dod_verdict(text), text[:_DETAIL_CHARS]
 
     async def _poll() -> DodPoll:
         charter = session.charter

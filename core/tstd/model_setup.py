@@ -83,7 +83,7 @@ def parse_model_list(payload: Any) -> list[EndpointModel] | None:
     Picks up what servers commonly report beside the id: a context length
     (``context_length``; or the served window, vLLM's ``max_model_len`` or
     llama.cpp's ``meta.n_ctx``, which wins), per-token prices
-    including the cache-read rate, OpenRouter's output cap
+    including the cache-read and cache-write rates, OpenRouter's output cap
     (``top_provider.max_completion_tokens``, TD-5185), and whether the
     model reads images (TD-5435, :func:`_takes_images`).
     """
@@ -114,6 +114,7 @@ def parse_model_list(payload: Any) -> list[EndpointModel] | None:
                 input_price=_per_million(pricing.get("prompt")),
                 output_price=_per_million(pricing.get("completion")),
                 cache_read_price=_per_million(pricing.get("input_cache_read")),
+                cache_write_price=_per_million(pricing.get("input_cache_write")),
                 max_output_tokens=_positive_int(top.get("max_completion_tokens")),
                 vision=_takes_images(entry),
             )

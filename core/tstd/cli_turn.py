@@ -54,6 +54,7 @@ from .cli_approvals import prompt_approval
 from .cli_questions import prompt_questions
 from .cli_questions import summary as question_summary
 from .logging import REDACTED
+from .turn_outcome import ending_line
 
 Status = Literal["success", "refused", "approval_needed", "error"]
 Output = Literal["text", "json", "ndjson"]
@@ -102,6 +103,13 @@ class TurnOutcome:
     cost: float = 0.0
     error_code: str | None = None
     error_message: str | None = None
+    # TD-5521: how the job ended (``checked``, ``unchecked``, ``needs_you``) and
+    # what it leaves for the person. None and empty for a turn that was no job.
+    ending: str | None = None
+    needs: list[dict[str, Any]] = field(default_factory=list)
+    before: list[dict[str, Any]] = field(default_factory=list)
+    # TD-5524: what never ran because no goal was written.
+    not_run: str | None = None
 
     @property
     def exit_code(self) -> int:
@@ -118,6 +126,10 @@ class TurnOutcome:
             "reply": self.reply,
             "cost": self.cost,
             "error": error,
+            "outcome": self.ending,
+            "needs": self.needs,
+            "before": self.before,
+            "not_run": self.not_run,
         }
 
 
@@ -189,6 +201,10 @@ class _TurnReader:
     # taken back out of the reply (TD-5159).
     reply: list[tuple[str | None, str]] = field(default_factory=list)
     cost: float = 0.0
+    ending: str | None = None
+    needs: list[dict[str, Any]] = field(default_factory=list)
+    before: list[dict[str, Any]] = field(default_factory=list)
+    not_run: str | None = None
     refusals: list[_Refusal] = field(default_factory=list)
     tool_names: dict[str, str] = field(default_factory=dict)
     line_open: bool = False
@@ -208,6 +224,10 @@ class _TurnReader:
             cost=self.cost,
             error_code=code,
             error_message=message,
+            ending=self.ending,
+            needs=self.needs,
+            before=self.before,
+            not_run=self.not_run,
         )
 
     def end_line(self) -> None:
@@ -394,10 +414,21 @@ class _TurnReader:
     def _complete(self, event: dict[str, Any]) -> TurnOutcome:
         self.end_line()
         self.cost = float(event.get("cost") or 0.0)
+        self.ending = event.get("outcome")
+        self.needs = [need for need in event.get("needs") or [] if isinstance(need, dict)]
+        # TD-5521: stderr, like the done-check's line; stdout stays the reply.
+        self.before = [need for need in event.get("before") or [] if isinstance(need, dict)]
+        self.not_run = event.get("not_run")
+        line = ending_line(self.ending, self.needs, self.before, self.not_run)
+        if line is not None and self.output == "text":
+            print(line, file=sys.stderr)
         if event.get("failed"):
             code = str(event.get("error_code") or "turn_failed")
-            print(code, file=sys.stderr)
-            return self.outcome("error", code, code)
+            # TD-5530: the reason came as text of the reply before; it is no
+            # part of the reply now, so it goes with the code.
+            detail = str((event.get("failure") or {}).get("detail") or "")
+            print(f"{code}: {detail}" if detail else code, file=sys.stderr)
+            return self.outcome("error", code, detail or code)
         if event.get("error_code") == "hook_blocked":
             # A user_prompt hook refused the message itself (TD-5134).
             self.refusals.append(_Refusal(tool="user_prompt", code="hook_blocked"))

@@ -12,7 +12,6 @@
 		setSection,
 		setTheme,
 		setCoworker,
-		setVoice,
 		setRemoteAttach,
 		rotateRemoteToken,
 		loadRules,
@@ -36,6 +35,7 @@
 	import SettingsAbout from './SettingsAbout.svelte';
 	import SettingsConfig from './SettingsConfig.svelte';
 	import CuIndicatorToggles from './CuIndicatorToggles.svelte';
+	import DictationSwitch from './DictationSwitch.svelte';
 	import SettingsBackground from './SettingsBackground.svelte';
 	import CuPolicyPane from './CuPolicyPane.svelte';
 	import SettingsBrowserLogins from './SettingsBrowserLogins.svelte';
@@ -126,6 +126,17 @@
 			<div class="main">
 				<div class="head">
 					<h1 class="title">{SECTION_LABEL[settings.section]}</h1>
+					<!-- TD-5535: on a phone this takes the menu's and the title's place. -->
+					<select
+						class="page"
+						aria-label="Settings page"
+						value={settings.section}
+						onchange={(e) => pick(e.currentTarget.value as SettingsSection)}
+					>
+						{#each SETTINGS_SECTIONS as name (name)}
+							<option value={name}>{SECTION_LABEL[name]}</option>
+						{/each}
+					</select>
 					<button class="close" type="button" aria-label="Close" onclick={closeSettings}>
 						<Icon name="x" size={14} />
 					</button>
@@ -161,23 +172,7 @@
 						>
 					</div>
 					<p class="hint" id="{uid}-switch-1-help">Stay running when the window closes. Quit always exits.</p>
-					<div class="keep-running">
-						<p class="keep-title" id="{uid}-switch-2">Hold-to-talk dictation</p>
-						<button
-							class="choice"
-							class:choice--active={settings.voiceEnabled}
-							type="button"
-							role="switch"
-							aria-labelledby="{uid}-switch-2"
-							aria-describedby="{uid}-switch-2-help"
-							aria-checked={settings.voiceEnabled}
-							onclick={() => setVoice(!settings.voiceEnabled)}
-							>{settings.voiceEnabled ? 'On' : 'Off'}</button
-						>
-					</div>
-					<p class="hint" id="{uid}-switch-2-help">
-						Hold the mic button in the composer to dictate text.
-					</p>
+					<DictationSwitch />
 					<CuIndicatorToggles />
 				{:else if settings.section === 'devices'}
 					<div class="keep-running keep-running--first">
@@ -309,7 +304,7 @@
 <style>
 	.overlay {
 		position: fixed;
-		inset: 0;
+		inset: var(--notice-clear) 0 var(--stop-clear);
 		z-index: var(--z-modal);
 		display: grid;
 		place-items: center;
@@ -376,6 +371,9 @@
 		min-height: 0;
 		overflow-y: auto;
 		overscroll-behavior: contain;
+		/* Room for the ring around a focused field, which the scroller cuts. */
+		margin-inline: calc(-1 * var(--space-1));
+		padding-inline: var(--space-1);
 	}
 
 	.head {
@@ -391,6 +389,10 @@
 		font-weight: var(--weight-semibold);
 		color: var(--color-ink);
 		margin: 0;
+	}
+
+	.page {
+		display: none;
 	}
 
 	.close {
@@ -472,5 +474,67 @@
 		font-size: var(--text-xs);
 		color: var(--color-ink-muted);
 		cursor: pointer;
+	}
+
+	/* One column on a phone: the page's name is the menu, Close stays beside
+	   it, and rows wrap when the text is large (TD-5535). */
+	@media (max-width: 639px), (pointer: coarse) and (max-device-height: 499px) {
+		.overlay {
+			place-items: stretch;
+		}
+
+		.pane {
+			width: 100%;
+			max-height: none;
+			border: 0;
+			border-radius: 0;
+		}
+
+		.nav {
+			display: none;
+		}
+
+		.head {
+			gap: var(--space-3);
+		}
+
+		.title {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+		}
+
+		.page {
+			display: block;
+			flex: 1 1 auto;
+			min-width: 0;
+			min-height: 44px;
+			padding: var(--space-1) var(--space-3);
+			font-size: var(--text-base);
+			font-weight: var(--weight-medium);
+			color: var(--color-ink);
+			background: var(--color-sunken);
+			border: 1px solid var(--color-hairline);
+			border-radius: var(--radius-md);
+		}
+
+		.close {
+			flex: 0 0 auto;
+			min-width: 44px;
+			min-height: 44px;
+		}
+
+		.group,
+		.keep-running,
+		.content :global(:is(.row, .line, .field, .seg, .actions)) {
+			flex-wrap: wrap;
+		}
+
+		.content :global(input) {
+			min-width: 0;
+			max-width: 100%;
+		}
 	}
 </style>

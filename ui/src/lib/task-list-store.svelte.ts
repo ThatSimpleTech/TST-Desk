@@ -8,6 +8,7 @@
 // the newest `plan_pinned` is the pinned plan.
 
 import { onEvent } from "./connection-status.svelte.js";
+import { onePane } from "./layout-mode";
 import type { DaemonEventUnion, TaskListItem, WorkGoal } from "./protocol";
 import { showRightPane } from "./right-pane.svelte.js";
 import { session } from "./session-status.svelte.js";
@@ -66,8 +67,9 @@ function reduce(event: DaemonEventUnion): void {
 	taskLists.bySession[event.session_id] = items;
 	workGoals.bySession[event.session_id] = event.goal ?? null;
 	// A new list opens the Plan pane, as Grok's plan does. Later updates
-	// leave the pane where the user put it.
-	if (!hadList && items.length > 0 && event.session_id === session.sessionId) {
+	// leave the pane where the user put it. On a phone the pane would take the
+	// chat's place, so the strip above the message box says it alone (TD-5528).
+	if (!hadList && items.length > 0 && event.session_id === session.sessionId && !onePane()) {
 		showRightPane("plan");
 	}
 }

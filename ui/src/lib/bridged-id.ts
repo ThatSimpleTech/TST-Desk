@@ -56,6 +56,7 @@ export const BRIDGED_VERBS: ReadonlySet<string> = new Set([
   "deny_verify",
   "new_session",
   "fork_from",
+  "retry_turn", // TD-5530
   "set_branch",
   "compact_context", // TD-5154: /compact and "Summarize from here" on another computer
   "preview_restore_files", // TD-5125: "Restore files to here" on another computer

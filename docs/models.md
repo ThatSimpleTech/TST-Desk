@@ -91,6 +91,9 @@ picker (**Add a model**) or from Settings → Models.
    becomes the model for new chats.
 6. **Test.** TST Desk sends the model one short message and shows the
    reply. If it fails, the message says why; fix it and press **Try again**.
+   Some models refuse a setting that others take, such as `temperature`.
+   TST Desk then leaves that setting out for this model and says so here
+   ([configuration.md](configuration.md#36-provider-specific-request-fields-extra_body)).
 
 Then pick a workspace folder and start chatting.
 
@@ -239,52 +242,53 @@ presets:
     validator: *local_model
 ```
 
-## Prompt caching for Claude models through OpenRouter
+### Ollama and how much text it holds
+
+TST Desk needs a model that holds about 32,000 tokens (32k): its own
+instructions, your files and the chat all share that space. Ollama picks
+the size itself from your graphics card's memory: 4k below 24 GB, 32k up
+to 48 GB, 256k above that. When a request is longer, it does not say so.
+
+So the walkthrough's test asks Ollama what it really gave the model:
+
+- **32k or more**: that number becomes the model's `context_window`.
+- **Less**: TST Desk asks Ollama for a larger copy, named after your model
+  (`gemma4:12b` becomes `gemma4:12b-tst-desk-32k`), and uses that when it
+  loads. The copy shares your model's files, so it takes no real disk space,
+  and your own model is not changed. A larger window uses more memory, so on
+  a small card the model may answer more slowly. `ollama rm <name>` removes
+  the copy once no model entry uses it.
+- **Less, and Ollama can't**: the walkthrough says so and shows how to
+  raise it, with a **Check again** button. The real, smaller number is
+  saved. If you raise it after closing the walkthrough, set the new number
+  in Settings → Model.
+
+This looks at Ollama on this computer or on your own network. Other local
+servers are left as they are: set `context_window` to what you started
+them with.
+
+## Prompt caching for Claude models
 
 A long chat sends the same opening (the tools, the instructions, the
-earlier messages) on every turn. A provider that caches it charges about a
-tenth of the input price for the part it has seen before. OpenAI models
-through OpenRouter cache on their own. Claude models cache only when the
-request asks, and TST Desk asks only if the entry says so. One line under
-each role does it:
+earlier messages) at every step. A provider that keeps it charges a
+fraction of the input price for the part it has seen before. OpenAI models
+do this on their own. Claude models do it only when the request asks, so
+TST Desk asks: for Claude models on OpenRouter, and with your own key from
+Anthropic (`https://api.anthropic.com/v1`). There is nothing to set up.
 
-<!-- verify: model -->
-```yaml
-presets:
-  claude-via-openrouter:
-    label: Claude (OpenRouter)
-    description: Hosted, with prompt caching on
-    brain: &claude
-      slug: anthropic/model-name
-      base_url: https://openrouter.ai/api/v1
-      credential: openrouter
-      context_window: 200000
-      max_output_tokens: 8192
-      input_price: 3.0
-      output_price: 15.0
-      cache_read_price: 0.3
-      cache_write_price: 3.75
-      extra_body:
-        cache_control:
-          type: ephemeral
-    worker: *claude
-    validator: *claude
-```
+Storing the opening costs a little more than plain input, and reading it
+back costs a tenth or less. Both prices come with the model when you add it
+or press **Refresh from servers**, so the cost meter counts them.
 
-`extra_body` is added to every request the role makes, so `cache_control`
-goes out as a top-level field, which is where OpenRouter reads it for
-Claude models. Storing a prompt in the cache costs more than plain input
-(1.25 times on Claude models), and `cache_write_price` is how the cost
-meter knows: without it a cache write is counted at `input_price` and the
-meter reads a little low. Take both cache prices from the provider's own
-price list for the model you use.
+To see it working, send two messages in one chat. The second turn's cost
+line shows cached tokens. Very short chats are not kept: depending on the
+model, Anthropic starts at 512 to 4,096 tokens.
 
-To see that it is working, send two messages in one chat on that entry.
-The second turn's cost line should show cached tokens. If it never does,
-the model or the route does not support it and the line can come out.
+**Settings → Model** has a **Prompt caching** switch for each role that
+runs such a model. By hand it is `prompt_cache: false` on the role.
 
-A Claude key used directly (not through OpenRouter) on its
-OpenAI-compatible address gets no prompt caching from TST Desk today.
+A gateway of your own that passes the marker on needs a rule: see
+`prompt_caching` in [configuration.md](configuration.md).
 
 ## Grok as one of your models
 
@@ -382,6 +386,8 @@ model's row only warns about a missing key.
 | "returned HTTP 404" when listing models | The URL is not the API URL. Most servers want the one that ends in `/v1`. |
 | "No server answered" | Check the URL, and for a local server, that it is running. |
 | "The server lists no models" | A local server may still be loading its model. Wait and try again. |
+| "Please use /v1/responses instead" | The model takes tools only on OpenAI's Responses API, and its server did not answer there. TST Desk switches to that API by itself; if the model's entry says `api: chat`, remove that line. |
+| "Ollama is giving this model 4k of memory" | Follow the steps under the message, then press **Check again**. See [Ollama and how much text it holds](#ollama-and-how-much-text-it-holds). |
 | The test message fails | The detail says why. A model that lists fine but fails a chat is often not a chat model; pick another. |
 
 The full list of keys for an entry is in [configuration.md](configuration.md#a-preset).

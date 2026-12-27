@@ -295,7 +295,7 @@ describe("commands", () => {
 
 	it("attaches to a listed session", () => {
 		emit(sessionList([["s-1", "2026-08-17T10:00:00Z"]]));
-		run("Attach to s-1");
+		run("Attach to New chat");
 		expect(mocks.chatSelects).toEqual(["s-1"]);
 		expect(palette.open).toBe(false);
 	});

@@ -111,12 +111,12 @@ export function selectArtifact(artifactId: string): boolean {
 	artifacts.selectedId = artifactId;
 	artifacts.preview = null;
 	artifacts.error = null;
-	artifacts.loading = true;
-	return sendToDaemon({
+	artifacts.loading = sendToDaemon({
 		type: "open_artifact",
 		session_id: artifacts.sessionId,
 		artifact_id: artifactId,
 	});
+	return artifacts.loading;
 }
 
 function reduce(event: DaemonEventUnion): void {

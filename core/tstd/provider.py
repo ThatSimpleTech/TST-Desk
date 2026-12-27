@@ -16,7 +16,14 @@ import json
 import math
 import random
 import re
-from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import (
+    AsyncGenerator,
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Iterable,
+    Sequence,
+)
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
@@ -30,6 +37,8 @@ from .keychain import invalid_key_message, unsendable_key_position
 from .logging import get_logger
 from .net import direct_transport
 from .net_log import REQUEST_HOOKS
+from .request_adapt import Adapting, RefusedSettings
+from .wires import CARRIED, ModelApi, wire_for
 
 log = get_logger("tstd.provider")
 
@@ -119,8 +128,10 @@ def flatten_reasoning_details(details: list[dict[str, Any]]) -> str | None:
 
     ``reasoning.text`` / ``reasoning.summary`` become visible thinking.
     Encrypted-only details still yield a non-empty marker so the first-token
-    watchdog (TD-1713) does not treat a thinking model as hung.
+    watchdog (TD-1713) does not treat a thinking model as hung. Another
+    API's carried items (``wires.CARRIED``) come at the end and show nothing.
     """
+    details = [item for item in details if item.get("type") != CARRIED]
     parts: list[str] = []
     for item in details:
         typ = str(item.get("type", ""))
@@ -363,6 +374,60 @@ def _moved_images(parts: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [{"type": "text", "text": TOOL_IMAGES_INTRO}, *parts]
 
 
+#: Stands where the reply of a turn that failed or was stopped would (TD-5530).
+NO_REPLY = "[This turn ended before a reply.]"
+
+
+def unanswered_turns_closed(messages: Sequence[ChatMessage]) -> list[ChatMessage]:
+    """*messages* with :data:`NO_REPLY` after each earlier turn that got no reply.
+
+    Some chat templates (Gemma, Mistral) refuse two user messages in a row, and
+    then every request after it. Mistral's count neither tool results nor the
+    calls, so a turn that failed at work leaves two as well. A summary between
+    the two messages goes into the second (:func:`wire_messages`), so the line
+    stands before it. Only the request changes: the stored chat, and the
+    window, have no such line.
+    """
+    out: list[ChatMessage] = []
+    for message in messages:
+        if message.role == "user" and not message.steer:
+            end = len(out)
+            while end and out[end - 1].role == "system":
+                end -= 1
+            if end and out[end - 1].role in ("user", "tool"):
+                out.insert(end, ChatMessage(role="assistant", content=NO_REPLY))
+        out.append(message)
+    return out
+
+
+def user_messages_joined(messages: Sequence[ChatMessage]) -> list[ChatMessage]:
+    """User messages in a row as one, in order (TD-5530).
+
+    Those of one turn: a message sent before its first step, or a compaction
+    summary ahead of the next message. Only the request changes.
+    """
+    out: list[ChatMessage] = []
+    for message in messages:
+        if message.role == "user" and out and out[-1].role == "user":
+            joined = _joined_content(out[-1].content, message.content)
+            out[-1] = replace(out[-1], content=joined)
+        else:
+            out.append(message)
+    return out
+
+
+def _joined_content(first: MessageContent | None, then: MessageContent | None) -> MessageContent:
+    if not first or not then:
+        return first or then or ""
+    if isinstance(first, str) and isinstance(then, str):
+        return f"{first}\n\n{then}"
+    return [
+        part
+        for content in (first, then)
+        for part in ([{"type": "text", "text": content}] if isinstance(content, str) else content)
+    ]
+
+
 def wire_messages(messages: Sequence[ChatMessage]) -> list[ChatMessage]:
     """The messages as the request body carries them (TD-5142).
 
@@ -418,6 +483,11 @@ def wire_messages(messages: Sequence[ChatMessage]) -> list[ChatMessage]:
     return out
 
 
+#: Asks for the whole prompt to be kept, up to its last block (TD-5526).
+#: OpenRouter and Anthropic's own API take the same field.
+CACHE_CONTROL = {"type": "ephemeral"}
+
+
 @dataclass
 class ChatCompletionRequest:
     """A chat completion request to the OpenAI-compatible API."""
@@ -444,17 +514,17 @@ class ChatCompletionRequest:
     # server's slots (TD-5269) and False as it leaves it, so a caller with
     # a time limit of its own can leave the wait out of it (TD-5512).
     on_line: Callable[[bool], None] | None = field(default=None, compare=False, repr=False)
+    # The next request starts with this one's messages, and its model keeps
+    # a prompt only when asked to (TD-5526, prompt_caching.py). Off for a
+    # one-off call: storing costs more than plain input, and nothing would
+    # read it back.
+    cache_prompt: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize to the OpenAI-compatible JSON request body."""
         d: dict[str, Any] = {
             "model": self.model,
-            "messages": [
-                self._message_to_dict(m)
-                for m in wire_messages(
-                    tool_images_after_results(current_turn_reasoning(self.messages))
-                )
-            ],
+            "messages": [self._message_to_dict(m) for m in self.sent_messages()],
         }
         if self.tools:
             d["tools"] = [tool_definition_payload(t) for t in self.tools]
@@ -478,7 +548,16 @@ class ChatCompletionRequest:
             # set, such as the classifier's temperature 0.0, wins.
             for key, value in self.extra_body.items():
                 d.setdefault(key, value)
+        if self.cache_prompt:
+            d.setdefault("cache_control", dict(CACHE_CONTROL))
         return d
+
+    def sent_messages(self) -> list[ChatMessage]:
+        """The messages as every API gets them: one system message at most, first,
+        and never two user messages in a row."""
+        closed = unanswered_turns_closed(self.messages)
+        shown = tool_images_after_results(current_turn_reasoning(closed))
+        return user_messages_joined(wire_messages(shown))
 
     @staticmethod
     def _message_to_dict(msg: ChatMessage) -> dict[str, Any]:
@@ -501,8 +580,9 @@ class ChatCompletionRequest:
             ]
         if msg.tool_call_id is not None:
             d["tool_call_id"] = msg.tool_call_id
-        if msg.reasoning_details:
-            d["reasoning_details"] = msg.reasoning_details
+        details = [d for d in msg.reasoning_details or () if d.get("type") != CARRIED]
+        if details:
+            d["reasoning_details"] = details
         if msg.reasoning_content:
             d["reasoning_content"] = msg.reasoning_content
         return d
@@ -551,11 +631,11 @@ class Usage:
             cached_prompt_tokens=cached,
             total_tokens=data.get("total_tokens", 0),
             cache_write_tokens=written,
-            reported_cost=_reported_cost(data.get("cost")),
+            reported_cost=reported_cost(data.get("cost")),
         )
 
 
-def _reported_cost(value: object) -> float | None:
+def reported_cost(value: object) -> float | None:
     """A host's ``usage.cost`` as dollars, or None when it is not a real amount."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
@@ -1034,17 +1114,37 @@ async def collect_stream(
     reply: some servers leave the finish reason off and send ``[DONE]``,
     and :class:`ProviderClient` reports a body that ends with neither.
     """
+    chunks: list[StreamChunk] = []
+    async for item in stream:
+        if isinstance(item, ProviderError):
+            return item
+        chunks.append(item)
+    if not chunks:
+        return ProviderError(
+            code="empty_stream",
+            message="The provider closed the stream without sending anything.",
+            retryable=False,
+        )
+    reply = folded(chunks, model)
+    if reply.finish_reason is None and needs_finish:
+        return ProviderError(
+            code="stream_interrupted",
+            message="The stream ended before the answer finished; the partial "
+            "answer was discarded.",
+            retryable=False,
+        )
+    return reply
+
+
+def folded(chunks: Iterable[StreamChunk], model: str) -> ChatCompletionResponse:
+    """A reply's chunks as one response."""
     response_id = ""
     content: list[str] = []
     details: list[dict[str, Any]] = []
     calls: dict[int, dict[str, str]] = {}
     finish_reason: str | None = None
     usage: Usage | None = None
-    saw_chunk = False
-    async for item in stream:
-        if isinstance(item, ProviderError):
-            return item
-        saw_chunk = True
+    for item in chunks:
         response_id = response_id or item.id
         delta = item.delta
         if delta.content:
@@ -1063,19 +1163,6 @@ async def collect_stream(
             usage = item.usage
         if item.finish_reason:
             finish_reason = item.finish_reason
-    if not saw_chunk:
-        return ProviderError(
-            code="empty_stream",
-            message="The provider closed the stream without sending anything.",
-            retryable=False,
-        )
-    if finish_reason is None and needs_finish:
-        return ProviderError(
-            code="stream_interrupted",
-            message="The stream ended before the answer finished; the partial "
-            "answer was discarded.",
-            retryable=False,
-        )
     tool_calls = [
         ToolCall(id=c["id"], function=FunctionCall(name=c["name"], arguments=c["arguments"]))
         for _, c in sorted(calls.items())
@@ -1101,9 +1188,8 @@ def auth_failure_message() -> str:
     """Actionable guidance for authentication failures (HTTP 401)."""
     return (
         "Authentication failed. Fix one of these and retry: "
-        "1) re-enter a valid API key for this provider — open the setup "
-        "wizard from the gear in the title bar, "
-        "2) check that the provider base_url in config.yaml "
+        "1) enter a valid API key for this provider, "
+        "2) check in Settings → Model that the server address "
         "matches the key's provider, "
         "3) verify the key has not expired or been revoked."
     )
@@ -1118,6 +1204,8 @@ _OVERFLOW_PHRASES: tuple[str, ...] = (
     "context_length_exceeded",
     "contextwindowexceedederror",
     "prompt is too long",
+    # Anthropic: "input length and `max_tokens` exceed context limit" (TD-5526).
+    "exceed context limit",
     # llama.cpp: "request (N tokens) exceeds the available context size" (TD-5177).
     "exceeds the available context size",
     "exceed_context_size_error",
@@ -1210,8 +1298,7 @@ def template_error_message(reason: str) -> str:
     detail = f": {reason.rstrip('.')}." if reason else "."
     return (
         f"The model server's chat template refused this conversation{detail} "
-        "Resending won't help. Start a fresh session, or switch the tier "
-        "to another model in config.yaml."
+        "Resending won't help. Use another model, or start a new chat."
     )
 
 
@@ -1219,9 +1306,8 @@ def context_length_message(provider_detail: str = "") -> str:
     """Actionable guidance for context-window-exceeded errors (HTTP 413)."""
     msg = (
         "The request exceeded the model's context window. "
-        "Reduce the conversation or tool results (start a new session, "
-        "trim the prompt), or switch the tier to a model with a larger "
-        "context window in config.yaml."
+        "Reduce the conversation or tool results (start a new chat, "
+        "trim the prompt), or use a model with a larger context window."
     )
     if provider_detail:
         msg = f"{msg} Provider detail: {provider_detail}"
@@ -1340,6 +1426,12 @@ class ProviderClient:
         # TD-5269: the count this server's calls share, daemon-wide. None is
         # no limit. Set by whoever builds the client (``Daemon._build_client``).
         self.gate: asyncio.Semaphore | None = None
+        # TD-5516: what each model here was found to refuse. A client built
+        # by the daemon gets the engine's own, so all of them share it.
+        self.refused = RefusedSettings()
+        # TD-5517: the API this client's model entry names. None is Chat
+        # Completions, until the server says a model needs another one.
+        self.api: ModelApi | None = None
         self._client = client or httpx.AsyncClient(
             timeout=self.timeout.to_httpx_timeout(),
             follow_redirects=True,
@@ -1375,10 +1467,6 @@ class ProviderClient:
             The response, or a ``ProviderError`` on failure (after retry
             exhaustion for retryable errors).
         """
-        body = request.to_dict()
-        # Ensure stream is False
-        body.pop("stream", None)
-        body.pop("stream_options", None)
 
         async def _attempt() -> ChatCompletionResponse | ProviderError:
             # One slot for this one exchange (TD-5269): the wait before a
@@ -1387,14 +1475,28 @@ class ProviderClient:
                 return await _exchange()
 
         async def _exchange() -> ChatCompletionResponse | ProviderError:
+            # TD-5516: a setting the server refuses by name is left out, or
+            # renamed as it asks, at once and in the same slot. So is a
+            # refusal that names the API to use instead (TD-5517).
+            call = self._open(request, stream=False)
+            while True:
+                answer = await _send(call)
+                if not isinstance(answer, ProviderError):
+                    call.accepted()
+                    return answer
+                if not call.adapt(answer):
+                    return call.final(answer)
+
+        async def _send(call: Adapting) -> ChatCompletionResponse | ProviderError:
             if (invalid := self._invalid_key()) is not None:
                 return invalid
             try:
                 async with asyncio.timeout(self.timeout.total):
+                    wire = wire_for(call.api)
                     response = await self._client.post(
-                        f"{self.base_url}/chat/completions",
-                        json=body,
-                        headers=self._headers(),
+                        f"{self.base_url}{wire.path}",
+                        json=call.body,
+                        headers=wire.headers(self._headers()),
                     )
             except TimeoutError:
                 log.warning("provider request passed total_timeout")
@@ -1441,10 +1543,10 @@ class ProviderClient:
             if response.is_success:
                 try:
                     data = response.json()
-                    embedded = self._error_envelope_status(data)
+                    embedded = wire.error(data)
                     if embedded is not None:
-                        return self._parse_error(response, status_override=embedded)
-                    return ChatCompletionResponse.from_api_dict(data)
+                        return self._parse_error(response, *embedded)
+                    return wire.whole(data, request, self.base_url)
                 except (ValueError, KeyError, IndexError) as e:
                     log.error(
                         "failed to parse provider response",
@@ -1494,9 +1596,6 @@ class ProviderClient:
         Yields:
             ``StreamChunk`` for each delta, or ``ProviderError`` on failure.
         """
-        body = request.to_dict()
-        body["stream"] = True
-        body["stream_options"] = {"include_usage": True}
 
         async def _stream_once() -> AsyncIterator[StreamChunk | ProviderError]:
             # Held from the request to the stream's end (TD-5269): the server
@@ -1508,23 +1607,50 @@ class ProviderClient:
             # server would go on generating into a socket nobody reads.
             async with (
                 self._slot(request.on_line),
-                contextlib.aclosing(_stream_exchange()) as exchange,
+                contextlib.aclosing(_stream_accepted()) as exchange,
             ):
                 async for chunk in exchange:
                     yield chunk
 
-        async def _stream_exchange() -> AsyncGenerator[StreamChunk | ProviderError, None]:
+        async def _stream_accepted() -> AsyncGenerator[StreamChunk | ProviderError, None]:
+            # TD-5516: as in ``chat_completion``. Only a refusal that is the
+            # first thing its exchange yields is answered with another
+            # request, so nothing is shown twice.
+            call = self._open(request, stream=True)
+            while True:
+                refused = shown = False
+                async with contextlib.aclosing(_stream_exchange(call)) as exchange:
+                    async for chunk in exchange:
+                        if not isinstance(chunk, ProviderError):
+                            call.accepted()
+                            shown = True
+                        elif shown:
+                            pass  # the reply broke off: that is no refusal
+                        elif call.adapt(chunk):
+                            refused = True
+                            break
+                        else:
+                            chunk = call.final(chunk)
+                        yield chunk
+                if not refused:
+                    return
+
+        async def _stream_exchange(
+            call: Adapting,
+        ) -> AsyncGenerator[StreamChunk | ProviderError, None]:
             if (invalid := self._invalid_key()) is not None:
                 yield invalid
                 return
             started = asyncio.get_running_loop().time()
+            wire = wire_for(call.api)
+            reader = wire.reader(request, self.base_url)
             try:
                 async with aconnect_sse(
                     self._client,
                     "POST",
-                    f"{self.base_url}/chat/completions",
-                    json=body,
-                    headers=self._headers(),
+                    f"{self.base_url}{wire.path}",
+                    json=call.body,
+                    headers=wire.headers(self._headers()),
                 ) as sse:
                     # Check for error responses
                     if not sse.response.is_success:
@@ -1547,11 +1673,9 @@ class ProviderClient:
                             data = __import__("json").loads(text) if text else None
                         except ValueError:
                             data = None
-                        embedded = self._error_envelope_status(data)
+                        embedded = wire.error(data)
                         if embedded is not None:
-                            yield self._parse_error(
-                                sse.response, text or None, status_override=embedded
-                            )
+                            yield self._parse_error(sse.response, *embedded)
                             return
 
                     in_tool_call = False
@@ -1596,14 +1720,14 @@ class ProviderClient:
                                 # reply if the server holds the body open.
                                 saw_done = True
                                 break
-                            inband = self._inband_error(event.data)
+                            inband = reader.error(event.data)
                             if inband is not None:
                                 yield self._inband_stream_error(
                                     sse.response, inband[0], inband[1], yielded_any
                                 )
                                 return
                             try:
-                                chunk = self._parse_stream_chunk(event.data)
+                                chunks = reader.read(event.data)
                             except ValueError as e:
                                 # Malformed chunk mid-tool-call => fail cleanly
                                 if in_tool_call:
@@ -1628,26 +1752,29 @@ class ProviderClient:
                                     extra={"extra_fields": {"error": str(e)[:100]}},
                                 )
                                 continue
-                            if chunk is None:
+                            if chunks is None:
                                 continue
                             if idle_deadline is not None and self.timeout.stream_idle:
                                 idle_deadline = loop.time() + self.timeout.stream_idle
-                            if not yielded_any and _shows_nothing(chunk):
-                                # llama.cpp's ``prompt_progress`` while it reads
-                                # a long prompt (TD-5183): a sign of life for
-                                # the watchdog above, never part of the reply.
-                                if not _is_prompt_progress(event.data):
-                                    held.append(chunk)
-                                continue
-                            if chunk.delta.tool_calls:
-                                in_tool_call = True
-                            if chunk.finish_reason:
-                                saw_finish = True
-                            yielded_any = True
-                            for early in held:
-                                yield early
-                            held.clear()
-                            yield chunk
+                            for chunk in chunks:
+                                if not yielded_any and _shows_nothing(chunk):
+                                    # llama.cpp's ``prompt_progress`` while it reads
+                                    # a long prompt (TD-5183): a sign of life for
+                                    # the watchdog above, never part of the reply.
+                                    if not _is_prompt_progress(event.data):
+                                        held.append(chunk)
+                                    continue
+                                if chunk.delta.tool_calls:
+                                    in_tool_call = True
+                                if chunk.finish_reason:
+                                    saw_finish = True
+                                yielded_any = True
+                                for early in held:
+                                    yield early
+                                held.clear()
+                                yield chunk
+                            if reader.done:
+                                break
                     except httpx.ReadTimeout:
                         # The socket went quiet for ``read`` seconds: the
                         # same stall the watchdog catches, one layer down.
@@ -1746,6 +1873,14 @@ class ProviderClient:
             # stops early (an error handed on, Stop) closes this generator,
             # and the hang-up has to reach the attempt and its response now.
             await aclose_stream(attempts)
+
+    def _open(self, request: ChatCompletionRequest, *, stream: bool) -> Adapting:
+        """The request as this server and model are known to take it."""
+
+        def body_for(api: ModelApi) -> dict[str, Any]:
+            return wire_for(api).body(request, self.base_url, stream=stream)
+
+        return self.refused.open(self.base_url, request.model, body_for, self.api)
 
     def _dropped_error(
         self, error: httpx.HTTPError, yielded_any: bool, in_tool_call: bool
@@ -2107,7 +2242,8 @@ class ProviderClient:
             provider_code=provider_code,
         )
 
-    def _parse_stream_chunk(self, raw: str) -> StreamChunk | None:
+    @staticmethod
+    def _parse_stream_chunk(raw: str) -> StreamChunk | None:
         """Parse a single SSE event from the streaming response.
 
         Args:

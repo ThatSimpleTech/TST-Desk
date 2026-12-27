@@ -32,7 +32,7 @@ import {
 	ws,
 } from "./connection-status.svelte.js";
 import { isChatUnheard } from "./chat-opening.svelte.js";
-import { chat, selectSession as selectChatSession } from "./chat-store.svelte.js";
+import { chat, selectSession as selectChatSession, sendUserMessage } from "./chat-store.svelte.js";
 import { forgetChat } from "./message-outbox";
 import {
 	focusSession,
@@ -42,12 +42,22 @@ import {
 	workspaceName,
 } from "./session-status.svelte.js";
 import { showHome, showProjects, showArtifacts, showScheduled, showCode, projects } from "./projects.svelte.js";
-import { railFunctions, type RailSurface } from "./rail";
-import { rowActivity, type BoundTurn, type RowActivity } from "./rail-activity";
+import { firstWaitingId, railFunctions, type RailSurface } from "./rail";
+import { rowActivity, rowWord, type BoundTurn, type RowActivity } from "./rail-activity";
 import { showCancel } from "./chat-store";
 import { isBridged, machineOf } from "./bridged-id";
-import { sessionMachineUp } from "./machines.svelte.js";
-import { failsPendingNew, pendingNewAnchor, setPendingNew } from "./pending-new-session";
+import { sessionOrderAcross } from "./machines";
+import { machines, sessionMachineUp } from "./machines.svelte.js";
+import { focusComposer } from "./composer-focus";
+import { openNewChatBox, setBoxText, takeNewChatBox } from "./new-chat-box.svelte.js";
+import { claimInline } from "./inline-errors";
+import {
+	answersPendingNew,
+	failsPendingNew,
+	pendingNewAnchor,
+	setPendingNew,
+	takeCarried,
+} from "./pending-new-session";
 import {
 	applySearchResults,
 	contentHit,
@@ -56,6 +66,8 @@ import {
 } from "./session-search.svelte.js";
 import type {
 	DaemonEventUnion,
+	SessionAttention,
+	SessionEnding,
 	SessionSearchHit,
 	SessionSummary,
 	SessionWorktreeInfo,
@@ -93,8 +105,8 @@ export interface SessionRow {
 	archived: boolean;
 	/** Pinned above newer unstarred rows (TD-3003). Daemon truth. */
 	starred: boolean;
-	/** Display title (TD-3001 / TD-3002). Null — rowTitle falls back to
-	 *  the short id. */
+	/** Display title (TD-3001 / TD-3002). Null until the first message:
+	 *  rowTitle says "New chat". */
 	title: string | null;
 	/** Catalog preset this session is using (TD-1721). Empty on old lists. */
 	preset: string;
@@ -107,6 +119,11 @@ export interface SessionRow {
 	/** The git worktree this session works in (TD-5126), null in its folder.
 	 *  Daemon truth from session_list. */
 	worktree: SessionWorktreeInfo | null;
+	/** Why the chat stands on top of the list, null when nothing (TD-5523).
+	 *  Daemon truth from session_list, pushed when it changes. */
+	attention?: SessionAttention | null;
+	/** How its last turn ended when that was not well (TD-5522), daemon truth. */
+	ended?: SessionEnding | null;
 }
 
 export const sessions = $state({
@@ -262,6 +279,8 @@ function reduce(event: DaemonEventUnion): void {
 				busy: s.busy === true,
 				machine: s.machine ?? machineOf(s.session_id),
 				worktree: s.worktree ?? null,
+				attention: s.attention ?? null,
+				ended: s.ended ?? null,
 			}))
 			.sort((a, b) => {
 				if (a.starred !== b.starred) return a.starred ? -1 : 1;
@@ -310,13 +329,16 @@ function reduce(event: DaemonEventUnion): void {
 		requestRefreshIfIdle();
 		return;
 	}
+	// The question is the answer to it, so no second notice says it (TD-5532).
 	if (event.type === "error" && event.code === "worktree_has_changes") {
+		claimInline(event);
 		sessions.closeWorktreeFor = event.session_id ?? sessions.closeWorktreeFor;
 		sessions.worktreeAsk = event.message;
 		sessions.refusal = null;
 		return;
 	}
 	if (event.type === "error" && WORKTREE_REFUSALS.has(event.code)) {
+		if (sessions.closeWorktreeFor !== null) claimInline(event);
 		sessions.refusal = event.message;
 		return;
 	}
@@ -339,14 +361,10 @@ function reduce(event: DaemonEventUnion): void {
 
 	// The new_session reply arrives as the fresh session's first
 	// session_state — before the refreshed list names it. Focus immediately.
-	// Only a state from the anchor's own computer can be that reply (TD-5015):
-	// another computer's sessions keep reporting while the new one is made.
-	if (
-		pendingNewAnchor() !== null &&
-		event.session_id !== chat.sessionId &&
-		machineOf(event.session_id) === machineOf(pendingNewAnchor())
-	) {
+	if (event.session_id !== chat.sessionId && answersPendingNew(event.session_id)) {
 		const anchor = pendingNewAnchor();
+		const carried = takeCarried();
+		const typed = takeNewChatBox();
 		setPendingNew(null);
 		// The new session shares the anchor's workspace by definition; the
 		// anchor's row is the authoritative path, session-status the fallback.
@@ -357,6 +375,11 @@ function reduce(event: DaemonEventUnion): void {
 		snapshotBoundActivity();
 		selectChatSession(event.session_id, event.state);
 		focusSession(event.session_id, event.state, workspacePath);
+		focusComposer();
+		if (carried?.send) sendUserMessage(carried.text);
+		for (const message of typed.sends) message.send();
+		const kept = carried?.send === false ? carried.text : "";
+		setBoxText([kept, typed.text].filter((part) => part.trim() !== "").join("\n\n"));
 		refresh();
 		return;
 	}
@@ -416,14 +439,27 @@ export function setFilter(value: string): void {
 	searchContent(value);
 }
 
-/** Click a row: attach the window to that session. No-op when unknown or
- *  already attached — the chat store's own switch no-ops the same id too. */
+/** Click a row: attach the window to that session, with the cursor in the
+ *  message box. No-op when unknown; nothing is attached again when it is
+ *  the open one — the chat store's own switch no-ops the same id too. */
 export function selectRow(sessionId: string): void {
 	const row = sessions.rows.find((r) => r.sessionId === sessionId);
-	if (row === undefined || row.sessionId === chat.sessionId) return;
+	if (row === undefined) return;
+	focusComposer();
+	if (row.sessionId === chat.sessionId) return;
 	snapshotBoundActivity();
 	selectChatSession(row.sessionId, row.state);
 	focusSession(row.sessionId, row.state, row.workspacePath);
+}
+
+/** The "N waiting" count's button (TD-5523): open the first chat that waits
+ *  for the person, on whatever shelf, filter or page the window is. */
+export function openFirstWaiting(): void {
+	const shelf = sessions.rows.filter((r) => !r.archived);
+	const id = firstWaitingId(shelf, sessionOrderAcross(shelf, machines.list), chat.sessionId);
+	if (id === null) return;
+	selectRow(id);
+	showHome();
 }
 
 /** Stamp the leaving session's turn evidence onto its row so the rail
@@ -445,6 +481,7 @@ function applyTurnEvidence(event: DaemonEventUnion): boolean {
 	if (event.type === "tool_call" && event.worker_id) return true;
 	if (
 		event.type === "user_turn" ||
+		event.type === "turn_retried" ||
 		event.type === "assistant_delta" ||
 		event.type === "assistant_reasoning" ||
 		event.type === "assistant_retract" ||
@@ -474,6 +511,11 @@ export function liveActivity(row: SessionRow): RowActivity {
 	return rowActivity(row, boundTurn());
 }
 
+/** The row's state in words, for its tooltip, a screen reader and the pages. */
+export function liveWord(row: SessionRow): string {
+	return rowWord(row, boundTurn());
+}
+
 /** The pane has heard nothing of its chat yet (TD-5511), so it cannot say
  *  whether a turn runs. Unless a message just went out from here. */
 function rowKnowsBetter(): boolean {
@@ -485,11 +527,13 @@ export function boundTurn(): BoundTurn {
 		sessionId: rowKnowsBetter() ? null : chat.sessionId,
 		turnState: chat.turnState,
 		awaitingFirstToken: chat.awaitingFirstToken,
+		reviewing: chat.reviewRunning,
 	};
 }
 
 /** New-session action: a fresh session in the attached session's workspace.
  *  Focus moves when the daemon's reply (its first session_state) lands.
+ *  The window returns to Home, so the chat is what you see from any page.
  *
  *  With nothing bound (TD-1711: auto-bind refuses terminal sessions, so a
  *  restart can leave the app unbound) the newest listed session is the
@@ -521,8 +565,20 @@ export function newSession(preset?: string): boolean {
 			? ({ type: "new_session", session_id: anchor } as const)
 			: ({ type: "new_session", session_id: anchor, preset } as const);
 	if (!sendToDaemon(message)) return false;
-	setPendingNew(anchor);
+	awaitNewChat(anchor);
 	return true;
+}
+
+/** A new_session for *anchor* went out: its chat opens with the answer, and
+ *  what is typed until then is for it. */
+function awaitNewChat(anchor: string): void {
+	setPendingNew(
+		anchor,
+		sessions.rows.map((r) => r.sessionId),
+	);
+	openNewChatBox();
+	showHome();
+	focusComposer();
 }
 
 /** Directory picker for the no-anchor fallback, wired by the shell.
@@ -608,8 +664,7 @@ export function newSessionInWorkspace(workspacePath: string): boolean {
 	}
 	if (pendingNewAnchor() !== null) return false;
 	if (!sendToDaemon({ type: "new_session", session_id: anchor.sessionId })) return false;
-	setPendingNew(anchor.sessionId);
-	showHome();
+	awaitNewChat(anchor.sessionId);
 	return true;
 }
 
@@ -621,8 +676,7 @@ export function newSessionFrom(anchorId: string): boolean {
 	if (!sessions.rows.some((r) => r.sessionId === anchorId)) return false;
 	if (!sessionMachineUp(anchorId)) return false;
 	if (!sendToDaemon({ type: "new_session", session_id: anchorId })) return false;
-	setPendingNew(anchorId);
-	showHome();
+	awaitNewChat(anchorId);
 	return true;
 }
 
@@ -632,7 +686,7 @@ export function newSessionFrom(anchorId: string): boolean {
 export const ROW_STATE_LABELS: Record<SessionSummary["state"], string> = {
 	idle: "Idle",
 	running: "Running",
-	awaiting_approval: "Awaiting approval",
+	awaiting_approval: "Waiting for you",
 	paused: "Paused",
 	complete: "Complete",
 	failed: "Failed",

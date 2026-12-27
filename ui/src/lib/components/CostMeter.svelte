@@ -249,7 +249,7 @@
 		color: var(--color-accent-hover);
 	}
 
-	@media (max-width: 639px) {
+	@media (max-width: 639px), (pointer: coarse) and (max-device-height: 499px) {
 		.popover {
 			position: fixed;
 			top: auto;

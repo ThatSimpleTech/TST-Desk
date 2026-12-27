@@ -18,8 +18,11 @@
 		"Read aloud",
 		"Restore files to here",
 		"Retry: resend your last message",
+		"Review",
+		"Run without",
 		"Send message",
-		"Summarize from here"
+		"Summarize from here",
+		"Trust"
 	],
 	"code": [],
 	"decisions": [
@@ -53,7 +56,7 @@
 		"Attach to <session>",
 		"Check for updates Look for a newer TST Desk release",
 		"End session Distill this session into memory",
-		"New session Start a fresh session in this workspace",
+		"New session Start a fresh session in this workspace (⌘N / Ctrl+N)",
 		"New window Open another window on the same daemon",
 		"Open decisions This session's decision ledger",
 		"Open in Terminal Resume this Grok session in the real TUI",
@@ -149,6 +152,7 @@
 		"Fireflies",
 		"Galaxy",
 		"Light",
+		"Set the server",
 		"Subtle",
 		"System",
 		"Vivid",

@@ -133,7 +133,7 @@
 <style>
 	.overlay {
 		position: fixed;
-		inset: 0;
+		inset: var(--notice-clear) 0 var(--stop-clear);
 		z-index: var(--z-modal);
 		display: grid;
 		place-items: center;

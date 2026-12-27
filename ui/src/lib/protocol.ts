@@ -92,6 +92,9 @@ export interface UserMessage extends ClientMessage {
    *  only confirms again when the same id comes back. Older daemons ignore
    *  it and answer nothing. */
   message_id?: string | null;
+  /** TD-5534: this device's IANA time zone. The model is told the day and
+   *  time the message was sent there. Omitted, the daemon's own is used. */
+  timezone?: string | null;
 }
 
 /** Send a message a restart left held (TD-5155). `queued_id` names a row of
@@ -147,6 +150,12 @@ export interface SubmitLineComments extends ClientMessage {
 }
 
 /** Replace a past user turn and fork from there (TD-1708). */
+/** TD-5530: run the failed last turn again, on the conversation as it is. */
+export interface RetryTurn extends ClientMessage {
+  type: "retry_turn";
+  session_id: string;
+}
+
 export interface ForkFrom extends ClientMessage {
   type: "fork_from";
   session_id: string;
@@ -868,6 +877,9 @@ export interface AddModel extends ClientMessage {
   context_window?: number | null;
   input_price?: number | null;
   output_price?: number | null;
+  // TD-5526: the server's prices for reading and storing cached input.
+  cache_read_price?: number | null;
+  cache_write_price?: number | null;
 }
 
 // TD-5172: one short test message to a preset's model (default: active).
@@ -986,6 +998,14 @@ export interface SetTierContextWindow extends ClientMessage {
   preset: string;
   tier: string;
   context_window: number;
+}
+
+/** TD-5526: turn prompt caching for one tier on or off. Acked with setup_state. */
+export interface SetPromptCache extends ClientMessage {
+  type: "set_prompt_cache";
+  preset: string;
+  tier: string;
+  on: boolean;
 }
 
 /** TD-5185: re-read prices and limits from each tier's host and write them
@@ -1536,6 +1556,12 @@ export interface DeleteJob extends ClientMessage {
   job_id: string;
 }
 
+/** Bring a deleted job back (TD-5533). Only an id in `JobList.restorable`. */
+export interface RestoreJob extends ClientMessage {
+  type: "restore_job";
+  job_id: string;
+}
+
 /** Turn natural language into a job draft (TD-3803). Does not persist. */
 export interface ParseJob extends ClientMessage {
   type: "parse_job";
@@ -1548,6 +1574,13 @@ export interface ParseJob extends ClientMessage {
  *  pushed when the turn finishes. Does not move `next_run` or `paused`. */
 export interface RunJob extends ClientMessage {
   type: "run_job";
+  job_id: string;
+}
+
+/** End the turn a scheduled job is running (TD-5533). Its chat stays open.
+ *  A job that is not running is left as it is. */
+export interface StopJob extends ClientMessage {
+  type: "stop_job";
   job_id: string;
 }
 
@@ -1630,6 +1663,7 @@ export type ClientMessageUnion =
   | RemoveQueued
   | SubmitLineComments
   | ForkFrom
+  | RetryTurn
   | CompactContext
   | SetBranch
   | PreviewRestoreFiles
@@ -1731,6 +1765,7 @@ export type ClientMessageUnion =
   | SetBrainEveryMessage
   | RefreshModelCards
   | SetTierContextWindow
+  | SetPromptCache
   | SetCredential
   | DeleteCredential
   | SetTierCredential
@@ -1773,8 +1808,10 @@ export type ClientMessageUnion =
   | GetCodeFeed
   | SaveJob
   | DeleteJob
+  | RestoreJob
   | ParseJob
   | RunJob
+  | StopJob
   | ListJobRuns
   | ListJobTemplates
   | SaveJobTemplate
@@ -1810,6 +1847,8 @@ export interface HelloAck {
   /** TD-5508: this daemon confirms a `user_message` that carries an id and
    *  drops a second copy. Absent from an older daemon. */
   message_ids?: boolean;
+  /** TD-5530: this daemon takes `retry_turn`. Absent from an older daemon. */
+  retry_turn?: boolean;
 }
 
 /** Out-of-band reply to `pair` (TD-5014), like `hello_ack`: not a sequenced
@@ -2098,6 +2137,8 @@ export interface ToolResult extends DaemonEvent {
   /** TD-5423: a worker's call, as on its `tool_call`. */
   worker_id?: string | null;
   parent_call_id?: string | null;
+  /** TD-5536: held back, not broken: it runs once the agent has written its goal. */
+  waits_for?: "goal" | null;
 }
 
 export interface ShellOutput extends DaemonEvent {
@@ -2429,6 +2470,24 @@ export interface BoundaryUpdate extends DaemonEvent {
   folder_trust?: FolderTrust | null;
 }
 
+/** How a job ended (TD-5521). `checked`: its last check passed and ran
+ *  after the last edit. `unchecked`: nothing says so. `needs_you`: something
+ *  is left for the person, listed in `needs`. */
+export type TurnOutcome = "checked" | "unchecked" | "needs_you";
+
+/** One thing a job leaves for the person (TD-5521): an item the agent marked
+ *  blocked, one it never finished, a check that still fails, or the goal it
+ *  never wrote (TD-5524). `unsettled` alone makes the job "unchecked": a check
+ *  that has not passed on the work as it is, because it failed and only another
+ *  one passed after it, or gave no result. Once the review rounds are used up, a
+ *  test, build, lint or type check that failed makes it "needs_you" by itself.
+ *  `changed` names the files that changed after the last check that passed. */
+export interface TurnNeed {
+  kind: "goal" | "blocked" | "open" | "check" | "unsettled" | "changed";
+  text: string;
+  reason?: string | null;
+}
+
 export interface TurnComplete extends DaemonEvent {
   type: "turn_complete";
   session_id: string;
@@ -2440,6 +2499,48 @@ export interface TurnComplete extends DaemonEvent {
   // notifications can key tailored copy off the typed cause.
   failed: boolean;
   error_code: string | null;
+  /** Null for a turn that was no job, and absent from an older daemon. */
+  outcome?: TurnOutcome | null;
+  needs?: TurnNeed[];
+  /** Checks an earlier job left that say nothing of this one: named once more. */
+  before?: TurnNeed[];
+  /** What never ran because no goal was written (TD-5524): "Not run: npm run deploy". */
+  not_run?: string | null;
+  /** The project files this turn started without (TD-5529): "AGENTS.md and 2 more". */
+  not_loaded?: string | null;
+  // TD-5530: what went wrong, when a model call failed. Absent on any other
+  // end, and from a daemon before it, which wrote the sentence as a reply.
+  failure?: TurnFailure | null;
+}
+
+/** Why a model call failed (TD-5530). `detail` is the engine's sentence and
+ *  `raw` the start of the provider's own reply. `credential` is the stored
+ *  key the call used, "" when it used none; it and `host` are "" for a chat
+ *  on another computer. */
+export interface TurnFailure {
+  detail: string;
+  raw: string;
+  model: string;
+  host: string;
+  credential: string;
+}
+
+/** TD-5530: the failed last turn runs again (`retry_turn`). `turn_id` is the
+ *  `user_turn` it runs again; a `turn_complete` ends it. */
+export interface TurnRetried extends DaemonEvent {
+  type: "turn_retried";
+  session_id: string;
+  turn_id: string | null;
+}
+
+/** TD-5530: a model call failed and is tried again after a wait. `attempt` is
+ *  the try that comes next, `of` how many there are in all. */
+export interface ProviderRetry extends DaemonEvent {
+  type: "provider_retry";
+  session_id: string;
+  attempt: number;
+  of: number;
+  code: string;
 }
 
 export interface SteeringReloaded extends DaemonEvent {
@@ -2693,7 +2794,7 @@ export interface SessionSummary {
   /** Pinned to the top of the rail (TD-3003). Machine-wide. */
   starred: boolean;
   /** Auto-title from the first non-empty user message (TD-3001). Null
-   *  until then — the rail falls back to the short id. Additive. */
+   *  until then — the rail says "New chat". Additive. */
   title?: string | null;
   /** Catalog preset this session opened with, or last switched to (TD-1721). */
   preset?: string;
@@ -2707,7 +2808,18 @@ export interface SessionSummary {
   /** TD-5126: the git worktree this session works in; `workspace_path`
    *  stays the folder it was opened on. Null/absent in that folder. */
   worktree?: SessionWorktreeInfo | null;
+  /** TD-5523: why the chat belongs on top of the list. `waiting`: it cannot
+   *  go on without the person. `failed` / `cut_off` / `needs_you` (the turn's
+   *  own ending, TD-5521): how its last turn ended, until the chat is opened or
+   *  runs again. Null/absent: nothing to tell. */
+  attention?: SessionAttention | null;
+  /** TD-5522: how its last turn ended when that was not well, also once the
+   *  chat was opened, until it runs again. Absent from an older daemon. */
+  ended?: SessionEnding | null;
 }
+
+export type SessionAttention = "waiting" | "failed" | "cut_off" | "needs_you";
+export type SessionEnding = "failed" | "cut_off" | "needs_you" | "stopped";
 
 export interface SessionList extends DaemonEvent {
   type: "session_list";
@@ -2779,6 +2891,9 @@ export interface ManagedState {
 export interface SetupState extends DaemonEvent {
   type: "setup_state";
   seq: number;
+  /** The Settings form this answers, null when something else changed and the
+   *  event was pushed; left out by an engine from before TD-5537. */
+  in_reply_to?: string | null;
   has_api_key: boolean;
   key_required: boolean;
   presets: string[];
@@ -2835,9 +2950,9 @@ export interface SetupState extends DaemonEvent {
   engine?: "native" | "grok";
   grok_available?: boolean;
   grok_binary?: string | null;
-  /** Hold-to-talk. Additive, default off. */
+  /** The dictation switch: the same bit as `speech_enabled` (TD-5538). Additive, default off. */
   voice_enabled?: boolean;
-  /** Whether config.yaml names a transcription URL — never the URL. */
+  /** Whether config.yaml names a transcription URL, never the URL. */
   voice_has_endpoint?: boolean;
   /** TD-5509: the speaker button. Additive; an older daemon omits it. */
   read_aloud?: ReadAloudInfo | null;
@@ -3201,6 +3316,11 @@ export interface TierCard {
   /** TD-5435: whether this role takes images now, and what decided it. Additive. */
   vision?: boolean;
   vision_source?: VisionSource;
+  /** TD-5526: what storing a cached token costs; null when it is the input price. Additive. */
+  cache_write_price?: number | null;
+  /** TD-5526: whether this role asks for prompt caching; null when its model
+   *  needs no asking or has none. Additive. */
+  prompt_cache?: boolean | null;
 }
 
 export interface CredentialSummary {
@@ -3221,6 +3341,8 @@ export interface EndpointModel {
   output_price?: number | null;
   // TD-5185: pricing.input_cache_read and top_provider.max_completion_tokens.
   cache_read_price?: number | null;
+  // TD-5526: pricing.input_cache_write.
+  cache_write_price?: number | null;
   max_output_tokens?: number | null;
   // TD-5435: whether the server says the model reads images; null when it does not say.
   vision?: boolean | null;
@@ -3280,6 +3402,21 @@ export interface PresetReadiness extends DaemonEvent {
   rows: PresetReady[];
 }
 
+/** TD-5518: one step that gives the model a larger window. */
+export interface WindowFix {
+  text: string;
+  command: string;
+}
+
+/** TD-5518: what Ollama says the tested model holds. `note` is what the
+ *  engine changed to get there; `warning` is empty when it is enough. */
+export interface TestedWindow {
+  tokens: number;
+  note: string;
+  warning: string;
+  fixes: WindowFix[];
+}
+
 export interface ModelTested extends DaemonEvent {
   type: "model_tested";
   seq: number;
@@ -3287,6 +3424,10 @@ export interface ModelTested extends DaemonEvent {
   ok: boolean;
   reply: string;
   detail: string;
+  /** TD-5516: settings the model's server refused, so requests go without them. */
+  left_out?: string[];
+  /** TD-5518: null when the server does not say what it holds. */
+  window?: TestedWindow | null;
 }
 
 /**
@@ -3316,6 +3457,8 @@ export interface ConfigEditor extends DaemonEvent {
   version: string;
   file: string;
   edit: ConfigEdit | null;
+  /** The file had been changed outside the app; those changes are in use since this event (TD-5536). */
+  loaded_changes?: boolean;
 }
 
 export type ConfigRejectCode =
@@ -3602,6 +3745,9 @@ export interface Error extends DaemonEvent {
   /** TD-5508: the `message_id` of the user_message this refuses. Absent when
    *  it had none, and from older daemons. */
   message_id?: string | null;
+  /** TD-5537: why each field of a refused form was refused, by the form's
+   *  field name. Absent when no field is to blame, and from older daemons. */
+  fields?: Record<string, string> | null;
 }
 
 /** A browser screenshot written to the session dir (TD-1710). Path, not bytes. */
@@ -3726,6 +3872,10 @@ export interface ContextCompacted extends DaemonEvent {
     | "size_refusal"
     | "fold";
   guidance?: string | null;
+  /** Why no new summary was written (TD-5519): the summary model failed, so
+   *  the last good summary stayed whole, with the newest messages under it,
+   *  shortened. Null, or left out by an older daemon, when it was written. */
+  fallback?: string | null;
 }
 
 /**
@@ -3764,7 +3914,8 @@ export interface TaskListItem {
  *  changed it (TD-5122). The newest one is the list; empty clears it. */
 /** The goal the agent wrote for its work, heading its list (TD-5466). */
 export interface WorkGoal {
-  /** The user's request, in the agent's words. */
+  /** The user's request, in the agent's words, or in the user's own when the
+   *  app wrote it (TD-5524). */
   request: string;
   /** What top quality means for this task. */
   quality: string;
@@ -3787,6 +3938,8 @@ export type TodoLoopKind =
   | "sent_back"
   | "review_started"
   | "review_clean"
+  | "review_failed"
+  | "review_unchecked"
   | "review_limit"
   | "paused"
   | "goal_set"
@@ -3798,16 +3951,27 @@ export interface TodoLoop extends DaemonEvent {
   session_id: string;
   kind: TodoLoopKind;
   round: number;
+  /** How many review rounds the turn may run (TD-5522); 0 when uncounted. */
+  round_limit?: number;
   open_items: number;
   next_item: string | null;
   /** The new goal, on `goal_set` and `goal_changed` (TD-5466). */
   goal?: WorkGoal | null;
+  /** On `goal_set`: the agent wrote no goal, so the app wrote it from the
+   *  user's own message (TD-5524). */
+  by_app?: boolean;
+  /** The items left blocked, on the events that end a review (TD-5520). */
+  blocked_items?: string[];
+  /** The check that still fails, on `review_failed`, or that has not passed, on
+   *  `review_unchecked` (TD-5520). */
+  check?: string | null;
 }
 
 /** The agent's answer to whether its work brought the project closer to its
  *  goal (TD-5466). `scope`: `step` after a step that changed the work, `item`
  *  after it marked items done. A `not_closer` step is undone (`undone`)
- *  unless `kept`. */
+ *  unless `kept`. An item that falls short is reopened; `kept`, it stays done,
+ *  since nothing changed after it was reopened last (TD-5521). */
 export interface GoalCheck extends DaemonEvent {
   type: "goal_check";
   session_id: string;
@@ -4050,6 +4214,8 @@ export interface JobEntry {
    *  `skipped` is a regular slot blocked by a local calendar (TD-3818). */
   last_run: string | null;
   last_status: "ok" | "failed" | "missed" | "waiting" | "skipped" | null;
+  /** How the job of an `ok` run ended (TD-5521). Null when its turn was no job. */
+  last_outcome?: TurnOutcome | null;
   last_summary: string | null;
   last_session_id: string | null;
   /** TD-5263: `agent` is a job saved from the agent's proposal card. */
@@ -4061,14 +4227,22 @@ export interface JobEntry {
   last_delivery_error?: string | null;
   /** True while a turn for this job is in flight (TD-3809). Not stored. */
   running: boolean;
+  /** `stop_job` was asked for and the turn has not ended yet (TD-5533). */
+  stopping?: boolean;
 }
 
-/** Response to list_jobs / save_job / delete_job / run_job (TD-3805, TD-3809). Connection-scoped. */
+/** Response to every verb that lists or changes a job (TD-3805), and pushed when a run
+ *  starts and ends. Connection-scoped. */
 export interface JobList extends DaemonEvent {
   type: "job_list";
   jobs: JobEntry[];
   /** ARTSCHED-32: rows of jobs.json this build cannot read; kept in the file as they are. */
   unreadable?: number;
+  /** Ids of deleted jobs `restore_job` can still bring back (TD-5533). */
+  restorable?: string[];
+  /** The job whose `save_job` this list answers, null for any other list; left
+   *  out by an engine from before TD-5537. */
+  saved?: string | null;
 }
 
 /** One fire on job_runs (TD-3811). `scheduled_for` is null for Run now and for a chained fire. */
@@ -4082,6 +4256,8 @@ export interface JobRunEntry {
    *  `skipped` is a regular slot blocked by a local calendar (TD-3818).
    *  Its summary is `calendar`, not the event title. */
   status: "ok" | "failed" | "missed" | "waiting" | "skipped";
+  /** As `JobEntry.last_outcome` (TD-5521). */
+  outcome?: TurnOutcome | null;
   summary: string | null;
   session_id: string | null;
   /** 1-based try when the job retries (TD-3814). Null on Run now and when retries is 0. */
@@ -4410,6 +4586,8 @@ export type DaemonEventUnion =
   | CostUpdate
   | BoundaryUpdate
   | TurnComplete
+  | TurnRetried
+  | ProviderRetry
   | TierState
   | ContextCompacted
   | ContextUsage

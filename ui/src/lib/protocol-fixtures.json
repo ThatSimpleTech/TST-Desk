@@ -21,7 +21,8 @@
     "steer": false,
     "run_permissions": null,
     "only_if_idle": false,
-    "message_id": null
+    "message_id": null,
+    "timezone": null
   },
   "user_message_id": {
     "type": "user_message",
@@ -31,7 +32,8 @@
     "steer": false,
     "run_permissions": null,
     "only_if_idle": false,
-    "message_id": "3f2b8c1e-6a4d-4f7b-9c2e-1d5a7b9e0f13"
+    "message_id": "3f2b8c1e-6a4d-4f7b-9c2e-1d5a7b9e0f13",
+    "timezone": null
   },
   "send_queued": {
     "type": "send_queued",
@@ -66,6 +68,10 @@
     "session_id": "sess-1",
     "user_index": 0,
     "content": "hello again"
+  },
+  "retry_turn": {
+    "type": "retry_turn",
+    "session_id": "sess-1"
   },
   "set_branch": {
     "type": "set_branch",
@@ -113,7 +119,8 @@
     "steer": false,
     "run_permissions": null,
     "only_if_idle": false,
-    "message_id": null
+    "message_id": null,
+    "timezone": null
   },
   "user_message_steer": {
     "type": "user_message",
@@ -123,7 +130,8 @@
     "steer": true,
     "run_permissions": null,
     "only_if_idle": false,
-    "message_id": null
+    "message_id": null,
+    "timezone": null
   },
   "approve": {
     "type": "approve",
@@ -663,7 +671,9 @@
     "credential": "openrouter",
     "context_window": 128000,
     "input_price": null,
-    "output_price": null
+    "output_price": null,
+    "cache_read_price": null,
+    "cache_write_price": null
   },
   "test_model": {
     "type": "test_model",
@@ -1225,7 +1235,8 @@
     "transcript": [],
     "hooks": [],
     "worker_id": null,
-    "parent_call_id": null
+    "parent_call_id": null,
+    "waits_for": null
   },
   "tool_result_truncated": {
     "type": "tool_result",
@@ -1241,7 +1252,8 @@
     "transcript": [],
     "hooks": [],
     "worker_id": null,
-    "parent_call_id": null
+    "parent_call_id": null,
+    "waits_for": null
   },
   "tool_result_diff": {
     "type": "tool_result",
@@ -1257,7 +1269,8 @@
     "transcript": [],
     "hooks": [],
     "worker_id": null,
-    "parent_call_id": null
+    "parent_call_id": null,
+    "waits_for": null
   },
   "tool_result_read_only": {
     "type": "tool_result",
@@ -1276,7 +1289,8 @@
     "transcript": [],
     "hooks": [],
     "worker_id": null,
-    "parent_call_id": null
+    "parent_call_id": null,
+    "waits_for": null
   },
   "tool_result_delegate": {
     "type": "tool_result",
@@ -1321,7 +1335,8 @@
     ],
     "hooks": [],
     "worker_id": null,
-    "parent_call_id": null
+    "parent_call_id": null,
+    "waits_for": null
   },
   "tool_result_after_write": {
     "type": "tool_result",
@@ -1352,7 +1367,8 @@
       }
     ],
     "worker_id": null,
-    "parent_call_id": null
+    "parent_call_id": null,
+    "waits_for": null
   },
   "tool_result_denied": {
     "type": "tool_result",
@@ -1368,7 +1384,8 @@
     "transcript": [],
     "hooks": [],
     "worker_id": null,
-    "parent_call_id": null
+    "parent_call_id": null,
+    "waits_for": null
   },
   "question_request": {
     "type": "question_request",
@@ -1699,7 +1716,13 @@
     "tier": "worker",
     "duration": 2.5,
     "failed": false,
-    "error_code": null
+    "error_code": null,
+    "outcome": null,
+    "needs": [],
+    "before": [],
+    "not_loaded": null,
+    "not_run": null,
+    "failure": null
   },
   "turn_complete_failed": {
     "type": "turn_complete",
@@ -1710,7 +1733,147 @@
     "tier": "brain",
     "duration": 0.4,
     "failed": true,
-    "error_code": "auth_failed"
+    "error_code": "auth_failed",
+    "outcome": null,
+    "needs": [],
+    "before": [],
+    "not_loaded": null,
+    "not_run": null,
+    "failure": {
+      "detail": "Authentication failed.",
+      "raw": "{\"error\":{\"message\":\"invalid key\"}}",
+      "model": "test-brain-slug",
+      "host": "mock.local",
+      "credential": "mock"
+    }
+  },
+  "turn_complete_needs_you": {
+    "type": "turn_complete",
+    "seq": 14,
+    "session_id": "sess-1",
+    "tokens": 1500,
+    "cost": 0.03,
+    "tier": "brain",
+    "duration": 2.5,
+    "failed": false,
+    "error_code": null,
+    "outcome": "needs_you",
+    "needs": [
+      {
+        "kind": "blocked",
+        "text": "Deploy the page",
+        "reason": "No login for the host"
+      },
+      {
+        "kind": "check",
+        "text": "npm test",
+        "reason": "exited with code 1"
+      }
+    ],
+    "before": [],
+    "not_loaded": null,
+    "not_run": null,
+    "failure": null
+  },
+  "turn_complete_unchecked": {
+    "type": "turn_complete",
+    "seq": 14,
+    "session_id": "sess-1",
+    "tokens": 1500,
+    "cost": 0.03,
+    "tier": "brain",
+    "duration": 2.5,
+    "failed": false,
+    "error_code": null,
+    "outcome": "unchecked",
+    "needs": [
+      {
+        "kind": "unsettled",
+        "text": "npm test",
+        "reason": "exited with code 1"
+      }
+    ],
+    "before": [],
+    "not_loaded": null,
+    "not_run": null,
+    "failure": null
+  },
+  "turn_complete_changed": {
+    "type": "turn_complete",
+    "seq": 14,
+    "session_id": "sess-1",
+    "tokens": 1500,
+    "cost": 0.03,
+    "tier": "brain",
+    "duration": 2.5,
+    "failed": false,
+    "error_code": null,
+    "outcome": "unchecked",
+    "needs": [
+      {
+        "kind": "changed",
+        "text": "CHANGELOG.md",
+        "reason": null
+      }
+    ],
+    "before": [],
+    "not_loaded": null,
+    "not_run": null,
+    "failure": null
+  },
+  "turn_complete_from_before": {
+    "type": "turn_complete",
+    "seq": 14,
+    "session_id": "sess-1",
+    "tokens": 1500,
+    "cost": 0.03,
+    "tier": "brain",
+    "duration": 2.5,
+    "failed": false,
+    "error_code": null,
+    "outcome": "checked",
+    "needs": [],
+    "before": [
+      {
+        "kind": "unsettled",
+        "text": "npm test",
+        "reason": "exited with code 1"
+      }
+    ],
+    "not_loaded": null,
+    "not_run": null,
+    "failure": null
+  },
+  "turn_complete_not_run": {
+    "type": "turn_complete",
+    "seq": 14,
+    "session_id": "sess-1",
+    "tokens": 1500,
+    "cost": 0.03,
+    "tier": "brain",
+    "duration": 2.5,
+    "failed": false,
+    "error_code": null,
+    "outcome": null,
+    "needs": [],
+    "before": [],
+    "not_loaded": null,
+    "not_run": "Not run: npm run deploy",
+    "failure": null
+  },
+  "turn_retried": {
+    "type": "turn_retried",
+    "seq": 14,
+    "session_id": "sess-1",
+    "turn_id": "turn-1"
+  },
+  "provider_retry": {
+    "type": "provider_retry",
+    "seq": 15,
+    "session_id": "sess-1",
+    "attempt": 2,
+    "of": 4,
+    "code": "connection_error"
   },
   "tier_state": {
     "type": "tier_state",
@@ -1841,7 +2004,8 @@
     "in_reply_to": null,
     "proposal_id": null,
     "comment_ids": null,
-    "message_id": null
+    "message_id": null,
+    "fields": null
   },
   "error_with_session": {
     "type": "error",
@@ -1853,7 +2017,8 @@
     "in_reply_to": null,
     "proposal_id": null,
     "comment_ids": null,
-    "message_id": null
+    "message_id": null,
+    "fields": null
   },
   "error_message_id": {
     "type": "error",
@@ -1865,7 +2030,8 @@
     "in_reply_to": "user_message",
     "proposal_id": null,
     "comment_ids": null,
-    "message_id": "3f2b8c1e-6a4d-4f7b-9c2e-1d5a7b9e0f13"
+    "message_id": "3f2b8c1e-6a4d-4f7b-9c2e-1d5a7b9e0f13",
+    "fields": null
   },
   "shell_output": {
     "type": "shell_output",
@@ -2094,7 +2260,8 @@
     "tokens_before": 12000,
     "tokens_after": 4000,
     "trigger": "auto",
-    "guidance": null
+    "guidance": null,
+    "fallback": null
   },
   "context_compacted_manual": {
     "type": "context_compacted",
@@ -2105,7 +2272,20 @@
     "tokens_before": 30000,
     "tokens_after": 9000,
     "trigger": "manual",
-    "guidance": "keep the parser work"
+    "guidance": "keep the parser work",
+    "fallback": null
+  },
+  "context_compacted_fallback": {
+    "type": "context_compacted",
+    "seq": 18,
+    "session_id": "sess-1",
+    "dropped_messages": 12,
+    "kept_messages": 8,
+    "tokens_before": 23412,
+    "tokens_after": 17595,
+    "trigger": "auto",
+    "guidance": null,
+    "fallback": "no summary after 120 seconds"
   },
   "context_compacted_inflight_trim": {
     "type": "context_compacted",
@@ -2116,7 +2296,8 @@
     "tokens_before": 30500,
     "tokens_after": 29300,
     "trigger": "inflight_trim",
-    "guidance": null
+    "guidance": null,
+    "fallback": null
   },
   "context_compacted_clear_stale": {
     "type": "context_compacted",
@@ -2127,7 +2308,8 @@
     "tokens_before": 23123,
     "tokens_after": 13153,
     "trigger": "clear_stale",
-    "guidance": null
+    "guidance": null,
+    "fallback": null
   },
   "context_compacted_size_refusal": {
     "type": "context_compacted",
@@ -2138,7 +2320,8 @@
     "tokens_before": 119268,
     "tokens_after": 119012,
     "trigger": "size_refusal",
-    "guidance": null
+    "guidance": null,
+    "fallback": null
   },
   "context_compacted_fold": {
     "type": "context_compacted",
@@ -2149,7 +2332,8 @@
     "tokens_before": 203517,
     "tokens_after": 61884,
     "trigger": "fold",
-    "guidance": null
+    "guidance": null,
+    "fallback": null
   },
   "context_usage": {
     "type": "context_usage",
@@ -2204,9 +2388,13 @@
     "session_id": "sess-1",
     "kind": "sent_back",
     "round": 0,
+    "round_limit": 0,
     "open_items": 2,
     "next_item": "Fix the date parser",
-    "goal": null
+    "goal": null,
+    "by_app": false,
+    "blocked_items": [],
+    "check": null
   },
   "todo_loop_goal_changed": {
     "type": "todo_loop",
@@ -2214,13 +2402,35 @@
     "session_id": "sess-1",
     "kind": "goal_changed",
     "round": 0,
+    "round_limit": 0,
     "open_items": 0,
     "next_item": null,
     "goal": {
       "request": "Dates before 1970 and after 2038 parse correctly",
       "quality": "Every date test passes and no other test breaks",
       "check": "pytest tests/test_dates.py, then the full suite"
-    }
+    },
+    "by_app": false,
+    "blocked_items": [],
+    "check": null
+  },
+  "todo_loop_goal_by_app": {
+    "type": "todo_loop",
+    "seq": 19,
+    "session_id": "sess-1",
+    "kind": "goal_set",
+    "round": 0,
+    "round_limit": 0,
+    "open_items": 0,
+    "next_item": null,
+    "goal": {
+      "request": "Fix the dates before 1970",
+      "quality": "Everything the request names is there and works.",
+      "check": "Run or open the result and compare it with the request, point by point."
+    },
+    "by_app": true,
+    "blocked_items": [],
+    "check": null
   },
   "goal_check": {
     "type": "goal_check",
@@ -2430,7 +2640,9 @@
           "main_dirty": 2,
           "setup": "running",
           "setup_note": ""
-        }
+        },
+        "attention": null,
+        "ended": null
       }
     ]
   },
@@ -2471,7 +2683,9 @@
         "title": "hello world",
         "preset": "tst-default",
         "busy": false,
-        "worktree": null
+        "worktree": null,
+        "attention": null,
+        "ended": null
       },
       {
         "session_id": "sess-2",
@@ -2486,7 +2700,9 @@
         "title": null,
         "preset": "",
         "busy": false,
-        "worktree": null
+        "worktree": null,
+        "attention": null,
+        "ended": null
       }
     ]
   },
@@ -2517,6 +2733,7 @@
   "setup_state": {
     "type": "setup_state",
     "seq": 1,
+    "in_reply_to": null,
     "has_api_key": false,
     "key_required": true,
     "presets": [
@@ -2915,6 +3132,7 @@
         "input_price": 3.0,
         "output_price": 15.0,
         "cache_read_price": null,
+        "cache_write_price": null,
         "max_output_tokens": null,
         "vision": null
       },
@@ -2925,6 +3143,7 @@
         "input_price": null,
         "output_price": null,
         "cache_read_price": null,
+        "cache_write_price": null,
         "max_output_tokens": null,
         "vision": null
       }
@@ -2944,7 +3163,21 @@
     "preset": "tst-default",
     "ok": true,
     "reply": "I am working.",
-    "detail": ""
+    "detail": "",
+    "left_out": [
+      "temperature"
+    ],
+    "window": {
+      "tokens": 4096,
+      "note": "",
+      "warning": "Ollama is giving this model 4k of memory; TST Desk needs about 32k.",
+      "fixes": [
+        {
+          "text": "Stop it and start it with:",
+          "command": "ollama serve"
+        }
+      ]
+    }
   },
   "preset_roles": {
     "type": "preset_roles",
@@ -3140,7 +3373,8 @@
         "workflow",
         "max_parallel"
       ]
-    }
+    },
+    "loaded_changes": false
   },
   "config_value_rejected": {
     "type": "config_value_rejected",
@@ -3168,6 +3402,7 @@
             "input_price": null,
             "output_price": null,
             "cache_read_price": null,
+            "cache_write_price": null,
             "max_output_tokens": null,
             "vision": null
           },
@@ -3178,6 +3413,7 @@
             "input_price": null,
             "output_price": null,
             "cache_read_price": null,
+            "cache_write_price": null,
             "max_output_tokens": null,
             "vision": null
           }
@@ -3702,6 +3938,14 @@
     "type": "run_job",
     "job_id": "job-1"
   },
+  "stop_job": {
+    "type": "stop_job",
+    "job_id": "job-1"
+  },
+  "restore_job": {
+    "type": "restore_job",
+    "job_id": "job-0"
+  },
   "list_job_runs": {
     "type": "list_job_runs",
     "job_id": "job-1"
@@ -3803,6 +4047,7 @@
         "skip_match": "holiday|PTO|OOO",
         "last_run": "2026-08-21T15:00:00+00:00",
         "last_status": "ok",
+        "last_outcome": null,
         "last_summary": "3 threads need a reply",
         "last_session_id": "sess-1",
         "email_to": null,
@@ -3810,10 +4055,15 @@
         "last_delivery_error": null,
         "origin": "user",
         "allow_skip_all": false,
-        "running": false
+        "running": false,
+        "stopping": false
       }
     ],
-    "unreadable": 0
+    "unreadable": 0,
+    "restorable": [
+      "job-0"
+    ],
+    "saved": null
   },
   "job_runs": {
     "type": "job_runs",
@@ -3825,6 +4075,7 @@
         "scheduled_for": "2026-08-21T12:00:00+00:00",
         "trigger": "schedule",
         "status": "ok",
+        "outcome": null,
         "summary": "3 threads need a reply",
         "session_id": "sess-1",
         "attempt": 2,
@@ -3838,6 +4089,7 @@
         "scheduled_for": "2026-08-21T12:45:00+00:00",
         "trigger": "schedule",
         "status": "missed",
+        "outcome": null,
         "summary": "Skipped the 7:45 AM run \u2014 10 h late",
         "session_id": null,
         "attempt": null,
@@ -3851,6 +4103,7 @@
         "scheduled_for": "2026-08-21T19:00:00+00:00",
         "trigger": "schedule",
         "status": "waiting",
+        "outcome": null,
         "summary": "Run `echo hi`",
         "session_id": "sess-park",
         "attempt": null,
@@ -3864,6 +4117,7 @@
         "scheduled_for": null,
         "trigger": "chained",
         "status": "ok",
+        "outcome": null,
         "summary": "draft ready",
         "session_id": "sess-chain",
         "attempt": null,
@@ -3877,6 +4131,7 @@
         "scheduled_for": "2026-12-25T13:00:00+00:00",
         "trigger": "schedule",
         "status": "skipped",
+        "outcome": null,
         "summary": "calendar",
         "session_id": null,
         "attempt": null,
@@ -4084,6 +4339,7 @@
     "type": "hello_ack",
     "version": 1,
     "message_ids": true,
+    "retry_turn": true,
     "machine_id": "mid_0123456789abcdef",
     "desktop_name": "desk"
   },
@@ -4123,6 +4379,7 @@
     "rename_session",
     "restore_files",
     "resume",
+    "retry_turn",
     "review_plan",
     "run_verify",
     "send_queued",

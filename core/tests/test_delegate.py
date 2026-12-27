@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from tests.machine_helpers import eventually
 from tests.test_dispatch import (
     attach_auto_approver,
     make_classifier,
@@ -17,7 +19,7 @@ from tests.test_dispatch import (
 )
 from tstd.autonomy import Boundary, DecisionClass, DecisionClassifier
 from tstd.boundary_config import CapsSection
-from tstd.config import DelegateConfig, SearchConfig
+from tstd.config import DelegateConfig, LoopConfig, SearchConfig
 from tstd.context import PromptAssembler
 from tstd.context.tokens import HeuristicTokenCounter
 from tstd.cost import CostTracker
@@ -331,6 +333,61 @@ async def test_parent_loop_delegate_returns_capped_summary(tmp_path: Path) -> No
     for call in worker_calls:
         names = [t.function.name for t in (call.tools or []) if t.function is not None]
         assert "delegate" not in names
+
+
+@pytest.mark.goal_gate
+async def test_a_delegate_before_the_goal_waits_for_it_and_then_runs(tmp_path: Path) -> None:
+    """TD-5536: its result says it waits for the goal, which the window shows."""
+    ws = _workspace(tmp_path)
+    session = Session(str(ws))
+    dispatcher = _parent_dispatcher(ws)
+    delegate = Script(
+        kind="tool_call", tool_name="delegate", tool_arguments='{"task": "Read notes.md"}'
+    )
+    goal = Script(
+        kind="tool_call",
+        tool_name="task_list",
+        tool_arguments=json.dumps(
+            {
+                "goal": {
+                    "request": "Read the notes.",
+                    "quality": "Nothing is left out.",
+                    "check": "Read them again.",
+                },
+                "tasks": [{"content": "Read the notes", "status": "in_progress"}],
+            }
+        ),
+    )
+    mock = MockProvider(
+        sequences={
+            "test-brain": [delegate, goal, delegate, Script(kind="text", content="All read.")],
+            "test-worker": [Script(kind="text", content="notes.md says hello from notes.")],
+        }
+    )
+    config = make_config().model_copy(update={"loop": LoopConfig(enforcement="enforce")})
+    router = TierRouter(lead_turns=80)  # the lead model makes every call here
+    runner = await start_loop(
+        session, router, mock, config, registry=dispatcher.registry, dispatcher=dispatcher
+    )
+
+    def results_so_far() -> list[ToolResultEvent]:
+        return [
+            e
+            for e in session.event_log.all_events
+            if isinstance(e, ToolResultEvent) and e.worker_id is None
+        ]
+
+    try:
+        # What the loop asks once the helper is back is not this test's.
+        await session.add_user_message("Ask a helper to read the notes")
+        await eventually(lambda: len(results_so_far()) >= 3, 6.0)
+    finally:
+        await runner.cancel()
+    results = results_so_far()
+    assert (results[0].status, results[0].error_code) == ("error", "goal_gate")
+    assert results[0].waits_for == "goal"
+    assert (results[2].status, results[2].waits_for) == ("success", None)
+    assert "hello from notes" in results[2].output
 
 
 # ── Side by side (TD-5195) ──────────────────────────────────────────────

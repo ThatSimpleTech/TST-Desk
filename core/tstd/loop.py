@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
-from . import cu_gate
+from . import cu_gate, folder_trust
 from .abortable import call_until_abort, until_abort
 from .audit_spend import SpendUnreadable
 from .audit_writer import ModelCallSink, forward_classifier_judgment
@@ -60,6 +60,7 @@ from .autonomy.verify import (
 from .autonomy.wakeup import deliver_wakeup
 from .autonomy.worker import JudgmentAudit
 from .browser.backend import is_browser_tool
+from .call_ids import own_ids
 from .compaction import ContextMeter, budget_threshold, estimate_tokens
 from .compaction_files import FileAccess
 from .compaction_model import compact_auto
@@ -97,10 +98,11 @@ from .cu_verify import ActuationVerifier
 from .discovery import discover_model, resolve_tier_slugs
 from .effort import DEFAULT_EFFORT, with_effort
 from .fallback import BackupChain, TurnBackups, announce_switch, backup_wanted
-from .goal_steps import GATE_CODE, TurnGoalSteps, sets_goal
+from .goal_steps import GATE_CODE, NO_GOAL, PUNCH_NO_GOAL, TurnGoalSteps, sets_goal
 from .hooks import HOOK_BLOCKED_NOTE, with_hook_context
 from .image_fit import fit_images
 from .keychain import KeychainError
+from .local_time import with_sent_note
 from .local_worker import (
     effective_tier,
     local_worker_tier,
@@ -129,6 +131,7 @@ from .plan_mode import with_plan_note
 from .plan_review import carry_for
 from .policy import read_guards, save_approved_imports, with_run_rules
 from .progress_guard import ProgressGuard, ToolNote, polls_running, tool_note
+from .prompt_caching import as_asked, caching
 from .prompt_images import cap_prompt_images, drop_answered_tool_images
 from .protocol import (
     AssistantDelta,
@@ -137,10 +140,13 @@ from .protocol import (
     ContextCompacted,
     DaemonEvent,
     DecisionLogged,
+    ProviderRetry,
     RuleActivated,
     SteeringReloaded,
     TierState,
     TurnComplete,
+    TurnFailure,
+    TurnRetried,
     UserTurn,
 )
 from .protocol import CheckpointNotice as CheckpointNoticeEvent
@@ -165,6 +171,7 @@ from .provider import (
 from .provider import (
     ToolDefinition as ProviderToolDefinition,
 )
+from .provider_refresh import host_label
 from .reply_guard import ReplyGuard, user_blocks
 from .reply_retry import (
     GUARDED_CODE,
@@ -208,6 +215,7 @@ from .tools.tool_search import TOOL_SEARCH_NAME
 from .tools.typed_text import mask_typed_text
 from .turn_fold import FoldState, fold_long_turn
 from .turn_images import drop_unsendable_images
+from .turn_outcome import TurnEnding, turn_ending
 from .worker_turn import inject_worker_notes, owes_the_turn, wait_for_workers
 from .workspace_trust import trusted_imports
 from .worktree_config import config_home, refresh_config
@@ -504,6 +512,7 @@ def _stream_turn(
     *,
     max_tokens: int | None = None,
     extra_body: dict[str, Any] | None = None,
+    cache_prompt: bool = False,
     on_retry: Callable[[ProviderError], None] | None = None,
 ) -> AsyncIterator[StreamChunk | ProviderError]:
     """Open a stream from the provider.
@@ -514,7 +523,8 @@ def _stream_turn(
 
     If *tools* is provided, it is passed as the ``tools`` parameter to
     the chat completion request. *max_tokens* and *extra_body* come
-    from the tier (TD-5008). *on_retry* hears each error the provider
+    from the tier (TD-5008). *cache_prompt* asks for prompt caching
+    (TD-5526): the next step starts with this one. *on_retry* hears each error the provider
     retries (TD-5476).
     """
     request = ChatCompletionRequest(
@@ -524,9 +534,32 @@ def _stream_turn(
         stream=True,
         max_tokens=max_tokens,
         extra_body=extra_body,
+        cache_prompt=cache_prompt,
         on_retry=on_retry,
     )
     return provider.chat_completion_stream(request)
+
+
+# How much of a provider's own reply a failure keeps for the window's Details.
+_RAW_FAILURE_CHARS = 2000
+
+
+def _provider_failure(
+    config: ModelConfig, tier_cfg: TierConfig, detail: str, *, raw: str = ""
+) -> TurnFailure:
+    """A failed model call as the window's card needs it (TD-5530).
+
+    It goes on ``turn_complete`` and nowhere else: as an assistant message it
+    read as the agent's own words, and the model was sent it with every
+    message after.
+    """
+    return TurnFailure(
+        detail=detail,
+        raw=redact_secrets(raw)[:_RAW_FAILURE_CHARS],
+        model=tier_cfg.slug or "",
+        host=host_label(tier_cfg.base_url),
+        credential=resolve_credential_id(tier_cfg, config) or "",
+    )
 
 
 async def _emit_turn_complete(
@@ -536,6 +569,9 @@ async def _emit_turn_complete(
     tracker: CostTracker,
     failed: bool = False,
     error_code: str | None = None,
+    ending: TurnEnding | None = None,
+    failure: TurnFailure | None = None,
+    not_run: str | None = None,
 ) -> None:
     """Emit a ``turn_complete`` event with cost and duration.
 
@@ -544,6 +580,9 @@ async def _emit_turn_complete(
 
     ``failed``/``error_code`` make a failed turn machine-visible so the UI
     can key tailored copy off the provider's typed code (TD-1008).
+    ``ending`` is how the job ended, for a turn that was one (TD-5521).
+    ``failure`` is what the window's card says about it (TD-5530).
+    ``not_run`` names the calls that never ran for want of a goal (TD-5524).
     """
     await session.workers.stop_all("the turn ended")
     # TD-5476: thinking held for the running turn goes with it.
@@ -558,6 +597,12 @@ async def _emit_turn_complete(
             duration=round(duration, 3),
             failed=failed,
             error_code=error_code,
+            outcome=ending.outcome if ending is not None else None,
+            needs=ending.needs if ending is not None else [],
+            before=ending.before if ending is not None else [],
+            not_loaded=session.not_loaded,
+            not_run=not_run,
+            failure=failure,
             seq=1,  # overwritten by event log
         )
     )
@@ -577,6 +622,7 @@ async def _refuse_prompt(
     so the conversation is left as it was.
     """
     turn_start = time.time()
+    session.not_loaded = None  # no model ran
     await session.event_log.add(
         UserTurn(
             session_id=session.id,
@@ -701,6 +747,7 @@ async def _stream_and_parse(
     on_usage: Callable[[Usage], None] | None = None,
     response_id: str | None = None,
     guard: ReplyGuard | None = None,
+    cache_prompt: bool = False,
     on_retry: Callable[[ProviderError], None] | None = None,
 ) -> StreamResult:
     """Call the provider, stream deltas, and accumulate tool calls.
@@ -774,6 +821,7 @@ async def _stream_and_parse(
             ),
             session.router.fast_extra_body if session.router is not None else None,
         ),
+        cache_prompt=cache_prompt,
         on_retry=on_retry,
     )
     try:
@@ -975,10 +1023,23 @@ async def _stream_turn_reply(
     ate_cap = [raise_cap]
     echoing = session.reasoning_echo.echoes(tier_cfg)
 
+    # TD-5530: the call is waiting to be tried again; the window says which
+    # try comes next. The provider tells of it in a plain call, so each
+    # notice is a task of its own, done before the reply is read further.
+    notices: list[asyncio.Task[DaemonEvent]] = []
+
     def heard(error: ProviderError) -> None:
         # A refusal a provider retry got past still teaches (TD-5476).
         if asks_for_reasoning(error.status_code, error.message, error.detail):
             _learn_echo(session, tier_cfg, model_slug, messages)
+        notice = ProviderRetry(
+            session_id=session.id,
+            attempt=len(notices) + 2,
+            of=config.provider_retry.max_retries + 1,
+            code=error.code,
+            seq=1,
+        )
+        notices.append(asyncio.create_task(session.event_log.add(notice)))
 
     def attempt(response_id: str) -> Awaitable[StreamResult]:
         cfg = tier_cfg
@@ -999,6 +1060,7 @@ async def _stream_turn_reply(
                 )
 
         async def run() -> StreamResult:
+            notices.clear()  # each call has its own tries
             # JOURNEY1-10: say who writes this response, before its text.
             await session.event_log.add(
                 AssistantModel(
@@ -1021,8 +1083,10 @@ async def _stream_turn_reply(
                 on_usage=_calibration_observer(counter, request, tool_definitions),
                 response_id=response_id,
                 guard=guard,
+                cache_prompt=caching(config, cfg) is True,
                 on_retry=heard,
             )
+            await asyncio.gather(*notices)
             last_trip[0] = (
                 result.error_msg.rsplit(": ", 1)[-1] if result.error_code == GUARDED_CODE else None
             )
@@ -1138,14 +1202,12 @@ def _keychain_failure(error: KeychainError) -> StreamResult:
 
     So does a host the machine policy does not allow (TD-5419), by name.
     """
-    from .managed_guard import PolicyRefusal
-
     return StreamResult(
         content="",
         tool_calls={},
         failed=True,
         error_msg=str(error),
-        error_code="managed_by_policy" if isinstance(error, PolicyRefusal) else "missing_api_key",
+        error_code=error.turn_code,
         raw_detail="",
         finish_reason=None,
         reasoning_details=None,
@@ -1478,6 +1540,11 @@ def _batch_calls(
     ]
 
 
+#: The goal gate's texts for a call made before there is a goal. Its other
+#: texts (answer first, check first) share ``GATE_CODE``.
+_NO_GOAL_YET = frozenset({NO_GOAL, PUNCH_NO_GOAL})
+
+
 async def _dispatch_and_append_results(
     dispatcher: ToolDispatcher,
     session: Session,
@@ -1547,6 +1614,7 @@ async def _dispatch_and_append_results(
                 allowed_by=list(r.allowed_by),
                 transcript=list(r.transcript),
                 hooks=list(r.hooks),
+                waits_for="goal" if refused.get(r.tool_call_id) in _NO_GOAL_YET else None,
                 seq=1,
             )
         )
@@ -1864,6 +1932,7 @@ async def _fit_prompt(
                 kept_messages=compaction.kept_messages,
                 tokens_before=compaction.tokens_before,
                 tokens_after=compaction.tokens_after,
+                fallback=compaction.fallback,
                 seq=1,  # overwritten by the event log
             )
         )
@@ -2104,9 +2173,10 @@ async def agent_loop(
     # The key and timeouts are part of the key too, as in the daemon's own
     # cache: a backup on the same host with a second key, or other
     # timeouts, gets a client of its own (TD-5120).
-    providers: dict[tuple[str, str, tuple[float | None, ...]], ProviderLike] = {}
+    providers: dict[tuple[str, str, tuple[float | str | None, ...]], ProviderLike] = {}
 
     async def client_for(tier_cfg: TierConfig) -> ProviderLike:
+        tier_cfg = as_asked(config, tier_cfg)
         key = (
             tier_cfg.base_url,
             resolve_credential_id(tier_cfg) or "",
@@ -2482,8 +2552,14 @@ async def agent_loop(
         if session.config is not None:
             session.hooks.user = session.config.hooks
         session.hooks.stop_blocks = 0
-        prompt_hooks = await session.hooks.run("user_prompt", {"prompt": queued.display})
-        if prompt_hooks.block is not None:
+        # TD-5530: a turn tried again already passed them, with the context
+        # they added in its message.
+        prompt_hooks = (
+            None
+            if queued.retry
+            else await session.hooks.run("user_prompt", {"prompt": queued.display})
+        )
+        if prompt_hooks is not None and prompt_hooks.block is not None:
             await _refuse_prompt(session, queued, prompt_hooks.block, router.active_tier, tracker)
             continue
         # TD-5124: ``/goal`` is TST Desk's own command, never a skill's.
@@ -2542,6 +2618,10 @@ async def agent_loop(
         if goal_command is not None and goal_command.kind == "set":
             # The goal is the task: the model gets it as a directive.
             provider_content = goal_provider_content(goal_command.text, queued.provider)
+        # TD-5534: when and where it was sent, once, so the turn never changes.
+        if queued.sent is not None:
+            session.person_zone = queued.sent.zone
+            provider_content = with_sent_note(provider_content, queued.sent)
         # TD-5123: while planning, the message reaches the model with the
         # plan-mode note after it; the window shows it as typed.
         if router.plan_mode:
@@ -2554,23 +2634,31 @@ async def agent_loop(
             from .tools.workflow import with_ultracode_note
 
             provider_content = with_ultracode_note(provider_content)
-        # TD-5134: session_start's context rides on the first turn after it.
-        hook_context = "\n\n".join([*session.hooks.pending_context, prompt_hooks.context])
-        session.hooks.pending_context = []
-        provider_content = with_hook_context(provider_content, hook_context.strip())
-        messages.append(ChatMessage(role="user", content=provider_content))
-        await session.event_log.add(
-            UserTurn(
-                session_id=session.id,
-                turn_id=queued.id,
-                content=queued.display,
-                run_permissions=queued.run_permissions,
-                line_comments=queued.line_comments,
-                typed=queued.typed,
-                attachments=queued.attachments,
-                seq=1,
+        if prompt_hooks is None:
+            # TD-5530: the message is in the conversation from the first try,
+            # its files and notes with it, and a goal it set is set.
+            goal_command = None
+            await session.event_log.add(
+                TurnRetried(session_id=session.id, turn_id=queued.id, seq=1)
             )
-        )
+        else:
+            # TD-5134: session_start's context rides on the first turn after it.
+            hook_context = "\n\n".join([*session.hooks.pending_context, prompt_hooks.context])
+            session.hooks.pending_context = []
+            provider_content = with_hook_context(provider_content, hook_context.strip())
+            messages.append(ChatMessage(role="user", content=provider_content))
+            await session.event_log.add(
+                UserTurn(
+                    session_id=session.id,
+                    turn_id=queued.id,
+                    content=queued.display,
+                    run_permissions=queued.run_permissions,
+                    line_comments=queued.line_comments,
+                    typed=queued.typed,
+                    attachments=queued.attachments,
+                    seq=1,
+                )
+            )
         if goal_command is not None and goal_command.kind == "set":
             await set_goal(session, goal_command.text, "set")
         await session.conversation_changed()
@@ -2596,6 +2684,10 @@ async def agent_loop(
         clear_turn_writes(session)
         session.reasoning_echo.end_turn()
         turn_start = time.time()
+        # TD-5529: a turn that starts without the project's files says so.
+        session.not_loaded = await asyncio.to_thread(
+            folder_trust.not_loaded, session.workspace_path
+        )
         # PERF2-07: a chat's call and clock caps count per turn. Counted from
         # the loop's start they were a lifetime limit, and the clock was the
         # app's uptime: every chat refused its next message after 200 calls
@@ -2646,8 +2738,6 @@ async def agent_loop(
         try:
             await resolve_tier_slugs(config)
         except ModelDiscoveryError as e:
-            messages.append(ChatMessage(role="assistant", content=f"I encountered an error: {e}"))
-            await session.conversation_changed()
             await _emit_turn_complete(
                 session,
                 router.active_tier,
@@ -2655,6 +2745,7 @@ async def agent_loop(
                 tracker,
                 failed=True,
                 error_code="model_unresolved",
+                failure=TurnFailure(detail=str(e), host=host_label(e.endpoint)),
             )
             log.warning(
                 "turn failed: no model resolved for the endpoint",
@@ -2723,7 +2814,11 @@ async def agent_loop(
             config.loop.enforcement,
             config.loop.goal_check,
             review=config.loop.review,
+            asked=queued.display,
+            unattended=_nobody_can_resume(session),
         )
+        await steps.drop_last_jobs_goal()
+        todo.carry_over()
         # Model calls this turn has made, and the last tool batch: where a
         # message sent mid-turn joins it (TD-5112).
         turn_step = 0
@@ -2768,7 +2863,9 @@ async def agent_loop(
                 config.loop.enforcement,
                 config.loop.review,
             )
-            tool_definitions = offered_tools(turn_tool_definitions, tier, config.consult)
+            tool_definitions = steps.offered(
+                offered_tools(turn_tool_definitions, tier, config.consult)
+            )
             tier_cfg = effective_tier(config, tier, cu_heavy=cu_heavy)
             if (
                 tier == "worker"
@@ -2783,10 +2880,6 @@ async def agent_loop(
                 try:
                     tier_cfg.slug = await discover_model(tier_cfg.base_url, tier="worker")
                 except ModelDiscoveryError as e:
-                    messages.append(
-                        ChatMessage(role="assistant", content=f"I encountered an error: {e}")
-                    )
-                    await session.conversation_changed()
                     await _emit_turn_complete(
                         session,
                         tier,
@@ -2794,6 +2887,7 @@ async def agent_loop(
                         tracker,
                         failed=True,
                         error_code="model_unresolved",
+                        failure=TurnFailure(detail=str(e), host=host_label(e.endpoint)),
                     )
                     log.warning(
                         "turn failed: no model resolved for the local worker",
@@ -3045,32 +3139,18 @@ async def agent_loop(
             try:
                 provider = await client_for(tier_cfg)
             except KeychainError as e:
-                keychain_msg = f"I encountered an error: {e}"
-                messages.append(
-                    ChatMessage(
-                        role="assistant",
-                        content=keychain_msg,
-                    )
-                )
-                await session.event_log.add(
-                    AssistantDelta(
-                        session_id=session.id,
-                        delta=keychain_msg,
-                        seq=1,
-                    )
-                )
-                await session.conversation_changed()
                 await _emit_turn_complete(
                     session,
                     tier,
                     turn_start,
                     tracker,
                     failed=True,
-                    error_code="missing_api_key",
+                    error_code=e.turn_code,
+                    failure=_provider_failure(config, tier_cfg, str(e)),
                 )
                 log.warning(
-                    "turn failed: no API key in keychain",
-                    extra={"extra_fields": {"session_id": session.id}},
+                    "turn failed: no key to call the model with",
+                    extra={"extra_fields": {"session_id": session.id, "code": e.turn_code}},
                 )
                 if session.autonomy:
                     return
@@ -3285,9 +3365,10 @@ async def agent_loop(
                     break
 
                 if error_code in SIZE_REFUSALS:
-                    # The raw body is for the log. Assistant text is built
-                    # below from the configured window, once shrinking the
-                    # request and sending it again has not got it in (TD-5456).
+                    # The raw body is for the log. The card's sentence is
+                    # built below from the configured window, once shrinking
+                    # the request and sending it again has not got it in
+                    # (TD-5456).
                     raw = redact_secrets(raw_detail or error_msg)[:2000]
                     log.warning(
                         "provider context overflow",
@@ -3314,6 +3395,24 @@ async def agent_loop(
                             attempt=size_retries,
                         )
                         continue
+                elif steps.refused_for_the_list(reply.status_code):
+                    # TD-5524: the request for the goal alone was refused, not
+                    # the work: it brought no goal, and the turn goes on.
+                    if partial := (collected_content or "").strip():
+                        messages.append(ChatMessage(role="assistant", content=partial))
+                        await session.conversation_changed()
+                    await steps.on_refused(messages)
+                    if not steps.gave_up_on_goal:
+                        continue
+                    await _emit_turn_complete(
+                        session,
+                        tier,
+                        turn_start,
+                        tracker,
+                        ending=turn_ending(todo, steps, stop_check),
+                    )
+                    session.snapshot_branches()
+                    break
 
                 router.record_failure()
                 failure_msg = transcript_failure_text(
@@ -3324,26 +3423,23 @@ async def agent_loop(
                     shrunk=size_retries > 0,
                     status=reply.status_code,
                 )
-                messages.append(
-                    ChatMessage(
-                        role="assistant",
-                        content=failure_msg,
-                    )
-                )
-                # The message has to reach the event log too, not just the
-                # persisted conversation: without a delta the chat pane shows
-                # nothing at all on a failed turn — live or on replay — and a
-                # turn that answers with silence reads as a hung app.
-                await session.event_log.add(
-                    AssistantDelta(
-                        session_id=session.id,
-                        delta=failure_msg,
-                        seq=1,
-                    )
-                )
-                await session.conversation_changed()
+                # The sentence has to reach the event log: without it the chat
+                # pane shows nothing at all on a failed turn, live or on
+                # replay, and a turn that answers with silence reads as a hung
+                # app.
                 await _emit_turn_complete(
-                    session, tier, turn_start, tracker, failed=True, error_code=error_code
+                    session,
+                    tier,
+                    turn_start,
+                    tracker,
+                    failed=True,
+                    error_code=error_code,
+                    failure=_provider_failure(
+                        config,
+                        tier_cfg,
+                        failure_msg,
+                        raw=raw_detail or ("" if error_msg == failure_msg else error_msg),
+                    ),
                 )
                 log.warning(
                     "turn failed",
@@ -3403,15 +3499,6 @@ async def agent_loop(
                     sent=sent_cap,
                     near_full=prompt_tokens >= budget_threshold(tier_cfg),
                 )
-                messages.append(ChatMessage(role="assistant", content=empty_msg))
-                await session.conversation_changed()
-                await session.event_log.add(
-                    AssistantDelta(
-                        session_id=session.id,
-                        delta=empty_msg,
-                        seq=1,
-                    )
-                )
                 await _emit_turn_complete(
                     session,
                     tier,
@@ -3419,6 +3506,7 @@ async def agent_loop(
                     tracker,
                     failed=True,
                     error_code=empty_code,
+                    failure=_provider_failure(config, tier_cfg, empty_msg),
                 )
                 log.warning(
                     "turn failed: empty completion",
@@ -3446,6 +3534,10 @@ async def agent_loop(
             empty_retries_left = 1
             size_retries = 0
             was_go_on, went_on = went_on, False
+
+            # TD-5522: a server that reuses its call ids gets fresh ones here,
+            # before the log, the conversation or a refusal reads them.
+            own_ids([tool_calls], session.used_call_ids)
 
             # A reply stopped at max_output_tokens (TD-5008): cut text is
             # kept; a cut tool call is never run or replayed as sent.
@@ -3578,6 +3670,18 @@ async def agent_loop(
                         messages, [call for call, _ in ran], [result for _, result in ran]
                     )
                     await steps.after_batch(messages, batch, collected)
+                    # TD-5524: no goal, and no message says what to do: more
+                    # of the same helps nobody, so the person is told.
+                    if steps.gave_up_on_goal:
+                        await _emit_turn_complete(
+                            session,
+                            tier,
+                            turn_start,
+                            tracker,
+                            ending=turn_ending(todo, steps, stop_check),
+                        )
+                        session.snapshot_branches()
+                        break
                     if session.autonomy and session.autonomy_class_c:
                         await _emit_turn_complete(session, tier, turn_start, tracker)
                         session.snapshot_branches()
@@ -3638,7 +3742,17 @@ async def agent_loop(
             # TD-5459: open items send the model back; a finished list
             # starts a review round; a round that changed nothing, or the last
             # one loop.review_rounds allows, ends it.
-            todo_end = await todo.at_turn_end(messages)
+            no_goal = steps.gave_up_on_goal
+            todo_end = "end" if no_goal else await todo.at_turn_end(messages)
+            # TD-5521: nobody is there to resume a scheduled run, so it ends
+            # with its open items listed instead of waiting out its limit.
+            # TD-5524: a job that nobody says what to do ends the same way.
+            if no_goal or (todo_end == "pause" and session.scheduled_run):
+                await _emit_turn_complete(
+                    session, tier, turn_start, tracker, ending=turn_ending(todo, steps, stop_check)
+                )
+                session.snapshot_branches()
+                break
             if todo_end == "pause":
                 await todo.on_pause()
                 await session.pause_at_cap(todo.pause_reason()[:_GUARD_REASON_LIMIT])
@@ -3665,6 +3779,8 @@ async def agent_loop(
                 tracker,
                 failed=checked == "failed",
                 error_code="stop_check_failed" if checked == "failed" else None,
+                ending=turn_ending(todo, steps, stop_check),
+                not_run=steps.not_run(changed=todo.work.edited),
             )
             await maybe_verify_after_turn(
                 session, config, tracker, client_for, assembler, calibration

@@ -11,6 +11,8 @@ import {
 	jobFailed,
 	jobMeta,
 	jobMissed,
+	jobNeedsYou,
+	jobWaiting,
 	jobLastRun,
 	jobRunLabel,
 	jobWhen,
@@ -26,6 +28,8 @@ import {
 const mocks = vi.hoisted(() => ({
 	handler: null as ((e: DaemonEventUnion) => void) | null,
 	sent: [] as ClientMessageUnion[],
+	/** The engine is away: nothing is sent. */
+	away: false,
 }));
 
 vi.mock("./connection-status.svelte.js", () => ({
@@ -36,6 +40,7 @@ vi.mock("./connection-status.svelte.js", () => ({
 		};
 	},
 	sendToDaemon: (msg: ClientMessageUnion) => {
+		if (mocks.away) return false;
 		mocks.sent.push(msg);
 		return true;
 	},
@@ -60,6 +65,12 @@ function emit(event: DaemonEventUnion): void {
 	mocks.handler?.(event);
 }
 
+/** The id the window gave the job it just sent (TD-5533). */
+function createdId(): string {
+	const sent = mocks.sent.at(-1);
+	return sent?.type === "save_job" ? (sent.id ?? "") : "";
+}
+
 function job(over: Partial<JobEntry> & Pick<JobEntry, "id">): JobEntry {
 	return {
 		workspace: "/ws/proj",
@@ -78,6 +89,7 @@ function job(over: Partial<JobEntry> & Pick<JobEntry, "id">): JobEntry {
 }
 
 beforeEach(() => {
+	mocks.away = false;
 	mocks.sent.length = 0;
 	resetScheduled();
 	startScheduled();
@@ -156,6 +168,19 @@ describe("copy and draft", () => {
 		expect(jobFailed(bad)).toBe(true);
 	});
 
+	it("says how the job of the last fire ended (TD-5521)", () => {
+		const ended = (over: Partial<JobEntry>) =>
+			job({ id: "j1", last_run: "2026-08-21T18:00:00+00:00", last_status: "ok", ...over });
+		expect(jobLastRun(ended({ last_outcome: "checked" }), "UTC")).toMatch(/^Done and checked /);
+		expect(jobLastRun(ended({ last_outcome: "unchecked" }), "UTC")).toMatch(/^Done, not checked /);
+		const left = ended({ last_outcome: "needs_you" });
+		expect(jobLastRun(left, "UTC")).toMatch(/^Needs you /);
+		expect([jobNeedsYou(left), jobFailed(left), jobWaiting(left)]).toEqual([true, false, false]);
+		expect(jobNeedsYou(ended({ last_outcome: "checked" }))).toBe(false);
+		// The receipt of a failed run says that it failed, whatever else it carries.
+		expect(jobNeedsYou(ended({ last_status: "failed", last_outcome: "needs_you" }))).toBe(false);
+	});
+
 	it("says Running while a turn is in flight", () => {
 		const row = job({ id: "j1", last_run: "2026-08-21T18:00:00+00:00", last_status: "ok", running: true });
 		expect(jobActivity(row)).toBe("Running…");
@@ -227,6 +252,15 @@ describe("workspaceSuggestions", () => {
 });
 
 describe("scheduled store", () => {
+	it("does not wait for an answer to a request that was never sent", () => {
+		emit({ type: "job_list", seq: 1, jobs: [job({ id: "j1" })] });
+		mocks.away = true;
+		expect(runJob("j1")).toBe(false);
+		expect(scheduled.loading).toBe(false);
+		expect(deleteScheduledJob("j1")).toBe(false);
+		expect(scheduled.loading).toBe(false);
+	});
+
 	it("lists jobs from job_list", () => {
 		refreshJobs();
 		expect(mocks.sent).toEqual([{ type: "list_jobs" }, { type: "list_job_templates" }]);
@@ -271,6 +305,7 @@ describe("scheduled store", () => {
 		expect(createJob()).toBe(true);
 		expect(mocks.sent.at(-1)).toEqual({
 			type: "save_job",
+			id: expect.any(String),
 			workspace: "/ws/proj",
 			instruction: "summarize the inbox",
 			cadence: "weekdays at 9:00",
@@ -347,7 +382,7 @@ describe("scheduled store", () => {
 		// Still filled: nothing has come back yet, so the create may still fail.
 		expect(scheduled.draft.instruction).toBe("summarize the inbox");
 
-		emit({ type: "job_list", seq: 1, jobs: [job({ id: "j1" })] });
+		emit({ type: "job_list", seq: 1, jobs: [job({ id: createdId() })] });
 		expect(scheduled.draft.instruction).toBe("");
 		expect(scheduled.draft.next_run).toBe("");
 		expect(scheduled.draft.workspace).toBe("/ws/proj");
@@ -398,6 +433,14 @@ describe("run history (TD-3811)", () => {
 		expect(manual).toMatch(/^Failed /);
 		expect(manual.endsWith(" · manual")).toBe(true);
 		expect(sessionMissingCopy()).toBe("Session no longer exists");
+	});
+
+	it("names how the job of each run ended (TD-5521)", () => {
+		expect(jobRunLabel(run({ outcome: "checked" }), "UTC")).toMatch(/^Done and checked /);
+		expect(jobRunLabel(run({ outcome: "unchecked" }), "UTC")).toMatch(/^Done, not checked /);
+		expect(jobRunLabel(run({ outcome: "needs_you", trigger: "manual" }), "UTC")).toMatch(
+			/^Needs you .* · manual$/,
+		);
 	});
 
 	it("asks for the log when history opens and stores the reply", () => {
@@ -481,11 +524,12 @@ describe("run history (TD-3811)", () => {
 		setDraftField("workspace", "/ws/proj");
 		setDraftField("instruction", "summarize the inbox");
 		expect(createJob()).toBe(true);
+		const created = createdId();
 		mocks.sent.length = 0;
 		emit({
 			type: "job_list",
 			seq: 1,
-			jobs: [job({ id: "j1", last_run: "2026-08-21T17:00:00+00:00" })],
+			jobs: [job({ id: "j1", last_run: "2026-08-21T17:00:00+00:00" }), job({ id: created })],
 		});
 		expect(mocks.sent).toEqual([{ type: "list_job_runs", job_id: "j1" }]);
 		expect(scheduled.historyOpen.j1).toBe(true);

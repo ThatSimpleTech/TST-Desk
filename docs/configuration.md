@@ -134,6 +134,7 @@ with the reason under the field. Line endings stay as the file has them.
 | `model_concurrency` | mapping | no limits | How many calls one model server answers at once, across the whole daemon (TD-5269). Omitted in an older user copy means no limit, as before. A new install's `config.yaml` sets `loopback_default: 2` (TD-5282). |
 | `workflow` | mapping | see below | Limits for the `workflow` tool, which runs workers side by side while a session's Ultracode switch is on (TD-5195). Omitted means the defaults: 3 at once, 8 a call. |
 | `model_refresh` | mapping | see below | Refresh every model's prices, windows and slug spelling in the background (TD-5197), while Settings → About → Check online in the background is on. Omitted means on, every 24 hours. |
+| `prompt_caching` | list of rules | the shipped list | Hosts and models that keep a prompt for the next request only when asked to (TD-5526, §2 `prompt_caching`): Claude models on OpenRouter and with a key from Anthropic. TST Desk asks by itself where a rule matches. Set `[]` to never ask. Omitted in an older user copy is filled from the shipped file at load. |
 | `vision_models` | list of name patterns | the shipped list | Model names that take images, for a tier with no `vision` line whose server has not said (TD-5435, §2 `vision_models`). Set `[]` to stop matching names. Omitted in an older user copy is filled from the shipped file at load. |
 | `shell` | mapping | see below | The read-only shell list (TD-5103): commands that run without asking. Omitted in an older user copy means the whole built-in list, on. Config can shrink it or switch it off, never add to it. |
 | `remote` | mapping | see below | Opt-in Tailscale bind. Omitted in an older user copy is filled from the shipped file at load. Empty `bind` is loopback only. |
@@ -735,7 +736,11 @@ With email enabled, alerts go to your own mailbox too (TD-5507):
 `from_address`, or the signed-in Microsoft or Google mailbox when that is
 blank. Every pause is mailed. An approval, a question or a plan to review is
 mailed only from unattended work (a scheduled job or a charter run), and so
-is a charter run's stop. A finished turn is never mailed.
+is a charter run's stop. A finished turn is never mailed, with two exceptions
+(TD-5521), both chats that end as "Needs you". One has used up its review
+rounds (`loop.review_rounds`); it paused there before. In the other the last
+review round changed no file, and its check failed, gave no result or never
+ran.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
@@ -831,16 +836,18 @@ the connection expired and tells the user to reconnect.
 Hold-to-talk dictation (TD-4701). Off by default. There is no cloud
 speech URL and no Web Speech API path. The window records only while
 the control is held, then the daemon POSTs to
-`{base_url}/audio/transcriptions`. Empty `base_url` is unconfigured:
-the control (when `enabled`) tells the user to set this key. Optional
+`{base_url}/audio/transcriptions`. With `base_url` empty,
+`voice.base_url` is used; with both empty, dictation has no server: the
+microphone shows (when `enabled`) and Settings → Appearance says what is
+needed. Optional
 `credential` is a named keychain id used as a Bearer token; the secret
 is never this file. Omit `credential` for a keyless loopback whisper
 server.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `enabled` | bool | `false` | When false, the hold-to-talk control is hidden. |
-| `base_url` | string | *empty* | OpenAI-compatible transcriptions root, including `/v1`. Empty disables even if `enabled` is true. No shipped cloud URL. |
+| `enabled` | bool | `false` | When false, the hold-to-talk control is hidden. The "Hold-to-talk dictation" switch in Settings → Appearance writes this key. |
+| `base_url` | string | *empty* | OpenAI-compatible transcriptions root, including `/v1`. Empty uses `voice.base_url`. No shipped cloud URL. |
 | `model` | string | *empty* | Transcriptions `model` field. Empty omits it (local servers often have a default). |
 | `timeout_seconds` | float > 0 | `30` | How long the POST may run. |
 | `credential` | string | *empty* | Named keychain id sent as `Authorization: Bearer`: a lowercase slug, never another keychain item's name. Empty sends no key. |
@@ -1054,19 +1061,28 @@ message; `/compact` and "Summarize from here" do the same on request
   built-in prompt; the worker gets the folded turns (a prior summary whole,
   then the newest messages first when they do not all fit its window) and,
   for `/compact guidance`, your guidance. The summary falls back to the
-  short extractive one (about 200 characters of each folded message, 2,000
-  in all) when the worker fails, takes longer than
+  short extractive one when the worker fails, takes longer than
   `summary_timeout_seconds`, is cut off at `summary_max_tokens`, or, with the
   built-in prompt, answers without the four headings in order. A custom
   prompt's answer only has to be non-empty. Compaction never fails because
   of the worker. `summary: extractive` never calls a model.
+- **When the summary fails.** The extractive one keeps the last summary the
+  worker wrote whole, and puts the folded messages under it, about 200
+  characters of each and 2,000 in all (TD-5519). Over that, tool calls and
+  results go first, then the oldest messages, so the newest stay. When it
+  fails again, the messages of both compactions share the 2,000. If no
+  summary was ever written, your first message stays too. The compaction's
+  row in the activity pane then reads "Summary failed, messages shortened"
+  with the reason. The next compaction asks for a summary again, and gives
+  the worker all of this to write it from.
   A worker with `reasoning_effort: true` is asked for `low` here, whatever the
   picker says: a model that thinks at length can spend all of
   `summary_max_tokens` on it and leave no summary. A top-level
   `reasoning_effort` in the worker's own `extra_body` goes out instead; that
   one also goes with the worker's other requests that set no level of their
   own. A model that refuses the request as a bad one (HTTP 400, but not for its
-  length) is asked once more without the `low` (TD-5513).
+  length) is asked once more without the `low` (TD-5513). When the refusal names
+  the setting, that is remembered for the model (§3.6).
 - **In the background.** Once a request passes `background_percent` of the
   budget, the turns the next compaction can fold are summarized while the
   turn runs. There are two such spans: everything before the previous user
@@ -1142,8 +1158,7 @@ message; `/compact` and "Summarize from here" do the same on request
   system prompt, which compaction never folds, so its body is in every
   request after a compaction too, within its own size cap.
 - The worker's calls are priced as worker calls outside the turn (as the
-  memory distill is) and show in the cost meter. The `context_compacted`
-  row is the same whichever summary was used.
+  memory distill is) and show in the cost meter.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
@@ -1263,10 +1278,10 @@ compare the ways of running a turn.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `enforcement` | `enforce`, `remind`, `off` or `end_check` | `enforce` | `enforce`: the model writes a goal (the request in its words, what top quality means, how it will be checked) before any call that changes the work, and is asked whether the work meets it, as `goal_check` sets; work that begins with no todo list is asked for one, starting with every item the user's message names; the list rides at the end of every request with the next open item; a turn that ends with items open is sent back to the next one (twice in a row with nothing done in between pauses it); and when every item is done or blocked, review rounds re-run each item's check until a round changes no file outside the scratch folder, or `review_rounds` rounds have run. `remind`: nothing is blocked or pinned; the next request carries a one-line reminder when work began with no list, or the list has not changed in 10 tool calls, and the model decides when it is done. `off`: the `task_list` tool is offered, nothing more. `end_check`: the goal is required before any change, the list is asked for and pinned, and the first time the model ends the turn it is asked once to check the work against the request. The tool's description is worded for the mode. |
-| `goal_check` | `per_item` or `per_change` | `per_item` | Used only with `enforcement: enforce`. `per_item`: when the model marks a todo item done, it is asked once whether the item meets the goal's bar, which check it ran and what that showed (yes, no or not sure). Yes counts only when a check that passed ran after the last edit (a write, an edit, a delegate or a workflow). A command passes when it exits 0; one that exits with another code leaves the item open with that code in its note, and edits still run so the model can fix what it found (TD-5502). A check sent to the background counts once `shell_job_output` shows it ended with 0. A check is a shell command the read-only list does not cover (tests, a build, a script) or a browser or desktop tool; reading, listing or searching files is not, except that when every edit since the last check was to a document (`.md`, `.markdown`, `.txt`, `.rst`, `.adoc`, `.tex` or `.org`), re-reading one of those files is its check. A yes with no such check counts as not sure. The answer is the first word of the reply with a comma, colon, dash, full stop or line end after it ("Yes, the tests pass"); "No problem" or "Yes the tests pass" is no answer, and the model is asked again, in both settings. No or not sure reopens the item with the reason in its note; nothing is undone. `per_change`: after each step that changed the work, the model answers whether it brought the project closer (closer, not closer or not sure); a step that is not closer is undone from its checkpoint unless the model says why it stays (outside a git repository, the file tools' changes in that step are undone from copies kept in the chat's data folder), and marking an item done is asked as well. In both, after a not sure, edits wait until a check runs. In `per_change`, a step answered not sure stays open until its check, whose batch joins it: the answer after the check is for both, and not closer undoes both. |
+| `enforcement` | `enforce`, `remind`, `off` or `end_check` | `enforce` | `enforce`: the model writes a goal (the request in its words, what top quality means, how it will be checked) before any call that changes the work (a change without one comes back unrun; ignored twice, one request offers only `task_list`, and if that brings no goal the app writes it from the user's own message and the work goes on; in a chat the model may also answer in words, and the ending then says what did not run, TD-5524), and is asked whether the work meets it, as `goal_check` sets; work that begins with no todo list is asked for one, starting with every item the user's message names; the list rides at the end of every request with the next open item; a turn that ends with items open is sent back to the next one (twice in a row with nothing done in between pauses it, or ends it as "Needs you" in the last round allowed); and when every item is done or blocked, review rounds re-run each item's check until a round changes no file outside the scratch folder, or `review_rounds` rounds have run. `remind`: nothing is blocked or pinned; the next request carries a one-line reminder when work began with no list, or the list has not changed in 10 tool calls, and the model decides when it is done. `off`: the `task_list` tool is offered, nothing more; an unquoted `off` works too (YAML reads it, like `no` or `false`, as false, which counts as `off`). `end_check`: the goal is required before any change, the list is asked for and pinned, and the first time the model ends the turn it is asked once to check the work against the request. The tool's description is worded for the mode. |
+| `goal_check` | `per_item` or `per_change` | `per_item` | Used only with `enforcement: enforce`. `per_item`: when the model marks a todo item done, it is asked once whether the item meets the goal's bar, which check it ran and what that showed (yes, no or not sure). Yes counts only when a check that passed ran after the last edit (a write, an edit, a delegate or a workflow). A command passes when it exits 0; one that exits with another code leaves the item open with that code in its note, and edits still run so the model can fix what it found (TD-5502). A check sent to the background counts once `shell_job_output` shows it ended with 0. A check is a shell command the read-only list does not cover (tests, a build, a script) or a browser or desktop tool. Reading, listing or searching is one too, with the file tools or a command such as `ls` or `grep`, when it succeeds after the last edit and is at a file that was edited or at a folder that holds one, unless a check failed since that edit. A look that finds nothing is none (the file is not there, no match). Where the edited files are not known, any look counts. How the job ends still rests on what was run (TD-5521). A yes with no such check counts as not sure. The answer is the first word of the reply with a comma, colon, dash, full stop or line end after it ("Yes, the tests pass"); "No problem" or "Yes the tests pass" is no answer, and the model is asked again, in both settings. No or not sure reopens the item with the reason in its note; nothing is undone. An item goes back once for each change: when it is marked done again and falls short again with nothing changed since, it stays done, and the job does not end as checked until that is settled. A change is an edit, a helper or a workflow, or a check that ended differently than the time before. `per_change`: after each step that changed the work, the model answers whether it brought the project closer (closer, not closer or not sure); a step that is not closer is undone from its checkpoint unless the model says why it stays (outside a git repository, the file tools' changes in that step are undone from copies kept in the chat's data folder), and marking an item done is asked as well. In both, after a not sure, edits wait until a check runs or the model has looked; after a no they never wait. In `per_change`, a step answered not sure stays open until its check, whose batch joins it: the answer after the check is for both, and not closer undoes both. |
 | `review` | `punch_list` or `basic` | `punch_list` | How the todo list is written and checked under `enforce` and `end_check` (TD-5482); `remind` and `off` read the same under either. `punch_list`: every concrete thing the request names is its own item with a check, down to a detail or a placement ("the sign hangs above the door"). Each review round (and `end_check`'s one check) first re-reads the request and adds any missing item, then checks each item on the work as it is now, by the kind of work the model sees: for visual, UI or 3D work, fresh screenshots and close-ups of each named part from several angles, compared with earlier ones, and for 3D a script that reports the gaps and contacts between objects (what should rest on something touches it, what should not intersect does not); for code, the tests that cover each item; for an app, launching it and using each flow. Only a shell command the read-only list does not cover, or a browser or desktop tool, counts as a round's check, and a command only when it exits 0 (TD-5502): a round with none is asked once to run its checks or fix what the command found. Reading files alone is no check, and neither is a command that failed, was refused, ran out of time or is still running in the background; one sent to the background counts once `shell_job_output` shows it ended with 0. `basic`: the wording from before this setting, and any tool call counts. Use it to compare the two. |
-| `review_rounds` | integer, 0 or more | `5` | Used by `enforcement: enforce`. The most review rounds a turn gets: after that many, the turn ends even when the last round still changed files (TD-5485). Some models keep making small edits round after round, and a round that changes the work otherwise earns another. `0` means no limit. |
+| `review_rounds` | integer, 0 or more | `5` | Used by `enforcement: enforce`. The most review rounds a turn gets: after that many, the turn ends even when the last round still changed files (TD-5485), and as "Needs you" when an item is still open or blocked, or a test, build, lint or type check that failed has not passed since (TD-5521). Some models keep making small edits round after round, and a round that changes the work otherwise earns another. The same command line run again in a later round is no change. `0` means no limit. |
 
 <!-- verify: model -->
 ```yaml
@@ -1357,8 +1372,9 @@ flipping the switch never changes a request's tools or system message.
 - With `check` on (the default), each task that finishes is checked by a
   separate read-only child on the validator tier, against the files and
   the writer's branch, before its result comes back: `confirmed`,
-  `doubtful` or `wrong`, with up to five lines of reasons. A failed task is
-  not checked. The model gets every result, in task order, in one capped
+  `doubtful` or `wrong`, with up to five lines of reasons. A check with no
+  verdict, or one that did not finish, is `not checked`. A failed task gets
+  no check. The model gets every result, in task order, in one capped
   reply.
 - Every worker and checker is a model call on its tier, priced at that
   tier's rates and held to the session's caps (§4.2). The call asks for
@@ -1412,6 +1428,48 @@ model_refresh:
   auto: true
   every_hours: 12
 ```
+
+### `prompt_caching`
+
+Every step of a chat sends the whole chat again. Most servers keep what they
+have read and charge a fraction for it the next time, by themselves. Claude
+models do so only when the request asks. Each rule names a host and the
+models on it to ask for (TD-5526); the first that matches a tier counts:
+
+| Key | Type | Default | Effect |
+|---|---|---|---|
+| `host` | string | *required* | The host name in the tier's address, such as `openrouter.ai`. |
+| `models` | list of name patterns | *required* | The models, by name without the `provider/` prefix, ignoring case. `*` and `?` are wildcards. |
+| `api` | `chat`, `responses`, `messages` or unset | unset | The API the caching belongs to. The model is asked through it. Unset is Chat Completions. |
+| `cache_read_share` | float ≥ 0 or unset | unset | What reading a kept token costs, as a share of `input_price`. For a host whose model list has no prices. |
+| `cache_write_share` | float ≥ 0 or unset | unset | The same for storing one. |
+
+Where a rule matches, the steps of a chat and of its helpers go out with
+`"cache_control": {"type": "ephemeral"}`, and the host then reads back
+everything up to the last step. Storing costs a little more than plain input,
+so calls that nothing follows (the setup test, a summary, the after-write
+review) do not ask. A `cache_control` of your own in the tier's `extra_body`
+is sent instead, for example with `ttl: 1h`.
+
+Anthropic's Chat Completions endpoint has no caching, so the shipped rules for
+`api.anthropic.com` ask those models through Anthropic's own Messages API
+(§3.6). The shares fill in the two cache prices when a model is added and when
+its card is refreshed, if the host lists none and the entry has none of its
+own.
+
+To turn it off for one model, use the **Prompt caching** switch in Settings →
+Model, or `prompt_cache: false` on its tiers. A gateway of your own that
+passes the marker on takes a rule here:
+
+<!-- verify: model -->
+```yaml
+prompt_caching:
+  - host: gateway.example.com
+    models: [claude-*]
+```
+
+Your list replaces the shipped one, so repeat the shipped rules you still
+need.
 
 ### `vision_models`
 
@@ -1798,6 +1856,8 @@ that stopped there inside a tool call (TD-5461).
 
 How long one scheduled turn may run before the daemon cancels it (TD-3819). The same number is the base wait for `tst run`. A job can set its own limit, from 1 to 60 minutes, on the Scheduled form. When the limit expires the turn is cancelled and the receipt says `stopped after N minutes (max run time)`. That reason is not retried.
 
+Stop on a running job's card ends the turn by hand (TD-5533). The receipt says `stopped before it finished`; it is not retried and starts no follow-on job. A job changed or deleted while it runs keeps the change: the run adds only its own result.
+
 `tst run --timeout SECONDS` replaces this base for one command. The provider retry allowance is still added when the config can be read, the same as before. The wait is the same when `tst run --session` or `--continue` sends into an existing session (TD-5111); see architecture.md for its output modes and exit codes.
 
 | Key | Type | Default | Effect |
@@ -1838,11 +1898,19 @@ the folder; its `worktree_state` note says why, and `tst run` prints it.
   daemon makes (TD-5157). A file a filter would rewrite (git-lfs) is checked out as git
   stores it; `worktree.setup: "git lfs pull"` fetches the real files.
 - **Closing.** A row's **Close worktree…** keeps it (its folder and branch stay on disk),
-  merges it back (its changes are committed on the branch and the branch is merged into the
-  main checkout; a merge that would conflict, or a main checkout in the middle of a merge or
-  rebase, is refused and nothing changes) or removes it with its changes. An unchanged
-  worktree is removed whichever you pick. The session then works in the main checkout. While
+  merges it back (its changes are committed on the branch checked out there and that branch is
+  merged into the main checkout; a merge that would conflict, or a main checkout in the middle
+  of a merge or rebase, is refused and nothing changes) or removes it with its changes. An
+  unchanged worktree is removed whichever you pick. The session then works in the main checkout. While
   it closes, a new message to the session is refused with a note to send it again (TD-5161).
+- **What counts as a change (TD-5532).** Uncommitted files; commits, also on a branch the agent
+  made or on no branch; and files git ignores, such as a flyer in `build/`. The question names
+  them. Merging back copies the ignored files into the project; it never writes over a file
+  there, and keeps the worktree's folder when something could not be copied. Installed
+  packages and caches (`node_modules`, a virtualenv, `__pycache__`) are not counted, nor is
+  what `.tst/worktree-include` or `worktree.setup` put there, unless it changed since. A
+  folder like `dist` or `build` could be either, so it is named. Edits inside a submodule are
+  named too, and stay in the worktree's folder: merging back does not take them.
 - **Removed on its own when unchanged:** when its session is deleted, and when a scheduled
   run ends. A worktree with changes is never removed without your choice: deleting its
   session leaves it on disk on its branch, and a scheduled run's stays with its session.
@@ -1857,7 +1925,9 @@ the folder; its `worktree_state` note says why, and `tst run` prints it.
 - **Delegated workers.** `delegate` with `worktree: true` gives the child its own worktree
   from the parent's last commit. The child is told that worktree as its root, the one its
   tools work in. Its changes come back committed on its branch, which the parent reviews and
-  merges through the shell; the folder is removed.
+  merges through the shell; the folder is removed. When only the folder has something, such as
+  a file git ignores, it stays, and the child's report says where it is and how to remove it
+  (TD-5532).
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
@@ -2176,7 +2246,7 @@ cannot read (garbage renamed over it, or a write that is still "malformed"
 after the connection is reopened, checked and the write tried once more) is set
 aside as `audit.db.damaged-<stamp>`. Each keeps its `-wal` and `-shm` beside it
 (0600, never deleted), and a new `audit.db` takes the whole write that was
-being made (a turn and its model calls in one transaction, so their ids agree).
+being made (a tool call and its approvals in one transaction, so their ids agree).
 All of it runs under one lock in the daemon. Every set-aside is noted, one
 found when the daemon starts included; on the first start after upgrading from
 a version before the chain (the folder's `data_version.json` format below 2,
@@ -2192,11 +2262,18 @@ in memory. A folder written by a newer TST Desk is not checked; an `audit.db`
 alone whose schema version this build does not know is set aside as
 `audit.db.newer-<stamp>` (below).
 
+A model call is written as soon as it finishes (TD-5525), so a crash or a
+forced kill in the middle of a turn loses no finished call's cost. The turn's
+own row follows when the turn completes, and both hold the same `turn_key`;
+calls no completed turn made (a turn that was stopped or cut short) keep a key no
+turn row has. The usage export's `turn_id` is that turn's row number in the
+same file, empty when there is none.
+
 What recording promises: a missing or locked key store never stops it. When
 neither the OS keychain nor `audit.key` can be used, rows are recorded unsigned
 and Doctor's `audit` row says so. It does not promise to survive every lock,
-crash or full disk. A write that meets a lock or busy error anywhere (a turn
-with its model calls, a tool call, a session starting or reattaching) is kept
+crash or full disk. A write that meets a lock or busy error anywhere (a model
+call, a turn, a tool call, a session starting or reattaching) is kept
 whole, in memory only, and kept writes are retried, oldest first and each
 whole, before the next write, a spend read and Doctor's check, while TST Desk
 runs; Doctor says how many are waiting, the chat is told its write is kept
@@ -3017,18 +3094,18 @@ Which agent loop new sessions start. The window is always a viewer; this picks w
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `kind` | `native` or `grok` | `native` | `native` is the TST 3-tier OpenAI-compatible loop. `grok` spawns the installed Grok Build CLI over ACP (`grok agent stdio`). Auth for grok stays in `~/.grok/auth.json` — never this file. New sessions pick up a change; a running session keeps the engine it started with. |
+| `kind` | `native` or `grok` | `native` | `native` is the TST 3-tier OpenAI-compatible loop. `grok` spawns the installed Grok Build CLI over ACP (`grok agent stdio`). Auth for grok stays in `~/.grok/auth.json` — never this file. New sessions pick up a change; a running session keeps the engine it started with. Settings → Engine offers Grok once its program is on this computer. A chat whose Grok program is gone says so, with **Use the built-in engine**: it sets `native` here, or the model new chats use when that one runs on Grok, and sends that message in a new chat. |
 | `binary` | string | empty | Path to the `grok` executable. Empty means PATH, then `~/.grok/bin/grok`. |
 
 The Grok CLI itself is unchanged: `grok`, `grok -p`, `grok agent stdio`, SSH, and tmux keep working with or without TST Desk.
 
 ### `voice`
 
-Hold-to-talk dictation (TD-4701). The Settings toggle is off by default and lives in `voice.yaml` in the daemon's data directory (the platform directory above when `--data-dir` is omitted), not this file. This block only names a transcription endpoint. Empty `base_url` means the composer uses OS dictation (no network from `tstd`). Works with whichever engine the session is running — it fills the composer, it does not talk to the agent loop.
+Hold-to-talk dictation (TD-4701). This block only names a transcription endpoint, used when `speech.base_url` is empty; `speech.enabled` turns dictation on or off, here and in Settings (TD-5538). Works with whichever engine the session is running — it fills the composer, it does not talk to the agent loop.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `base_url` | string | *empty* | OpenAI-compatible `/v1` root. `tstd` POSTs `{base_url}/audio/transcriptions`. Empty disables the endpoint path. The host is configuration, never Python. |
+| `base_url` | string | *empty* | OpenAI-compatible `/v1` root. `tstd` POSTs `{base_url}/audio/transcriptions`. Empty names none. The host is configuration, never Python. |
 | `credential` | string | *empty* | Named key from the catalog: a lowercase slug, never another keychain item's name. Required when `base_url` is off-box; omit on loopback. |
 | `timeout_seconds` | float > 0 | `30` | How long to wait for the transcription response. |
 
@@ -3063,13 +3140,15 @@ for a session with the `set_tier` message.
 | Key | Type | Default | Effect |
 |---|---|---|---|
 | `slug` | string, non-empty | none | The model identifier sent as `model` on every request. Optional **only** when `base_url` is on loopback — see §3.4. `slug:` with no value means the same as leaving it out; `slug: ""` is an error. |
-| `base_url` | string | *required* | The OpenAI-compatible endpoint when the bound credential has no host of its own. Requests go to `{base_url}/chat/completions`. A credential `base_url` wins (TD-1718). |
+| `base_url` | string | *required* | The OpenAI-compatible endpoint when the bound credential has no host of its own. Requests go to `{base_url}/chat/completions`, or to `{base_url}/responses` or `{base_url}/messages` for a model that needs that API (`api`, below). A credential `base_url` wins (TD-1718). |
+| `api` | `chat`, `responses`, `messages` or unset | unset | Which API the model is asked through (TD-5517). `chat` is Chat Completions, `responses` is OpenAI's Responses API, `messages` is Anthropic's Messages API (TD-5526). Unset takes the API of the `prompt_caching` rule that matches the model, if there is one (§2). Otherwise it starts on Chat Completions and moves to the Responses API when the server refuses a request and names it, as OpenAI does for tools on its current models; see §3.6. Set it to skip that first refusal, or to `chat` to never move. |
 | `credential` | string | none | Named key from `credentials`. A bound id is sent even on loopback, and that key's host is used when set. Unbound loopback sends no key. Unbound remote sends the `openrouter` key only when its `base_url` is that key's own host; any other host gets no key and keeps its own URL (DOCS2-05). |
 | `input_price` | float ≥ 0 | *required* | Dollars per **million** prompt tokens that were not served from cache. |
 | `output_price` | float ≥ 0 | *required* | Dollars per **million** completion tokens. |
 | `cache_read_price` | float ≥ 0 | *required* | Dollars per **million** prompt tokens served from cache. |
-| `cache_write_price` | float ≥ 0 | unset | Dollars per **million** prompt tokens the provider stores in its cache on a call, when it charges more for those than `input_price` (1.25 times input on Anthropic models). Counted from the response's `prompt_tokens_details.cache_write_tokens`. Unset charges them at `input_price`, which is what the meter did before this key existed (TD-5280). The model-card refresh does not fill it in; set it by hand from the provider's price list. |
-| `context_window` | int > 0 | *required* | The compaction budget — see below. |
+| `cache_write_price` | float ≥ 0 | unset | Dollars per **million** prompt tokens the provider stores in its cache on a call, when it charges more for those than `input_price` (1.25 times input on Anthropic models). Counted from the response's `prompt_tokens_details.cache_write_tokens`. Unset charges them at `input_price`, which is what the meter did before this key existed (TD-5280). The model-card refresh fills it in when the host's list has it, or a `prompt_caching` rule knows it and the entry has none (TD-5526). |
+| `prompt_cache` | bool | `true` | Ask for prompt caching where a `prompt_caching` rule matches the model (TD-5526, §2). `false` stops asking; a model on Anthropic's own server is then asked through Chat Completions. Settings' **Prompt caching** switch writes it. No effect on a model without a rule. |
+| `context_window` | int > 0 | *required* | The compaction budget — see below. For a model added from Ollama, the walkthrough's test writes the window Ollama reports for it. |
 | `max_output_tokens` | int > 0 | *required* | Sent as `max_tokens` on the tier's requests, and the answer reservation subtracted from `context_window` — see below. A turn's reply that spends all of it thinking, or stops inside a tool call, is asked once more with a larger cap, and a larger cap that worked is where the session's later calls to that model start; see "A reply that spends the whole cap thinking" below (TD-5233, TD-5461). |
 | `vision` | bool or unset | unset | Whether PNG/JPEG/GIF/WebP attachments are accepted on user turns routed to this tier (TD-4705), and whether `fs_read` returns an image file, or PDF page images on request, as an image the model sees (TD-5130). `true` or `false` always wins. Unset follows the model (TD-5435): on when its server's model list says it takes images, otherwise when its name matches `vision_models`, otherwise off — see §2 `vision_models`. Set `true` for a model that reads images but neither says so; set `false` to keep images away from one that does. |
 | `reasoning_effort` | bool | `false` | When `true`, the picker's effort level (`low`, `medium`, `high`, `xhigh`, `max`) goes out as `reasoning_effort` on this tier's turn requests, and on the requests of delegate and workflow children that run on it (TD-5195). A compaction summary sends `low` (TD-5513). Ultracode is never sent: it is a switch, not a level. Turn it on only for a gateway or provider that supports the field. |
@@ -3288,7 +3367,8 @@ also runs by itself at start and every day (`model_refresh`, §2). From that mod
 |---|---|---|
 | `pricing.prompt` | `input_price` | dollars per token, written per million |
 | `pricing.completion` | `output_price` | dollars per token, written per million |
-| `pricing.input_cache_read` | `cache_read_price` | left alone when the card has none |
+| `pricing.input_cache_read` | `cache_read_price` | left alone when the card has none, unless a `prompt_caching` rule knows it and the entry has no price of its own |
+| `pricing.input_cache_write` | `cache_write_price` | the same |
 | `context_length` | `context_window` | the model's ceiling: only when the server is not on this computer |
 | served window: vLLM `max_model_len`, llama.cpp `meta.n_ctx`, a LiteLLM gateway's `/model/info` `max_input_tokens` | `context_window` | what the server was started with: taken wherever the server runs, and wins over `context_length` (TD-5189) |
 | `top_provider.max_completion_tokens` | `max_output_tokens` | a ceiling: only ever lowers the stored value, never raises it |
@@ -3385,10 +3465,18 @@ In practice you add the `my-mix:` block alongside the shipped presets and change
 `active_preset`. The first-run wizard is the only part of the UI that writes `active_preset`;
 after onboarding, change it by hand here.
 
-**When an edit takes effect.** The model config is read once at daemon start. Changing a preset
-or a tier slug from the UI reloads the file immediately; a hand edit does not, so quit and
-reopen the app to pick it up. Either way, sessions already open keep the tiers they started
-with — only new sessions route on the change.
+**When an edit takes effect.** The model config is read at daemon start and after every change
+made in the app. A hand edit is read when Settings → Configuration is opened, or when you come
+back to the window with that page open: it says "Loaded your changes to config.yaml.", and the
+file's `active_preset` is the model new chats use. Otherwise quit and reopen the app to pick it
+up. Sessions already open keep the tiers they started with — only new sessions route on the
+change.
+
+**When the file does not load.** The daemon keeps running on the last configuration that did,
+leaves your file as it is, and says what is wrong with it in Settings, which offers to put the
+last working copy (`config.yaml.last-good`) back. Your broken file is kept beside it as
+`config.yaml.damaged-<stamp>`. A `config.yaml` that was deleted while the app runs is treated
+the same way.
 
 ### 3.4 Local models, and when `slug` may be omitted
 
@@ -3611,6 +3699,36 @@ The reserved fields are `model`, `messages`, `tools`, `tool_choice`, `stream`,
 output cap). Values must be plain JSON: strings, numbers, booleans, null, lists and maps. YAML
 reads an unquoted `2026-10-09` as a date, so quote dates and times, or the config fails to
 load with `extra_body must be plain JSON`.
+
+**A setting the server refuses.** Some models do not take every setting of a request: one wants
+`max_completion_tokens` in place of `max_tokens`, another takes no `temperature` or no
+`reasoning_effort`. When a server answers HTTP 400 or 422 and names such a setting, TST Desk sends
+the request again at once without it, or under the name the server asks for (TD-5516). That goes
+for the fields TST Desk sends itself and for the ones in `extra_body`, on every call to the model.
+When only the value was refused, another value is still sent. What it found is kept for that model
+on that server until the engine stops, so the first request after a restart may be refused once
+more. A field left out this way is named in the reply to **Test**, in Doctor's `provider` row and in the log
+(`model server refused a setting`). A refusal that names no setting is not sent again.
+
+**A model that needs the Responses API.** OpenAI's current models take tools only on
+`/v1/responses` and refuse them on Chat Completions with a message that says so. TST Desk then
+sends the request there and uses that API for every later call to that model on that server
+(TD-5517), also until the engine stops. `api: responses` in the model's entry goes there from the
+first call. Requests carry `store: false`, so the provider is asked not to keep the conversation;
+the model's sealed reasoning goes back to it between tool steps and is never shown. `extra_body`
+applies there too, in that API's own words: `reasoning_effort` becomes `reasoning.effort`, and
+`reasoning: {summary: auto}` asks for a readable summary of the thinking. A server that repeats
+the advice but has no `/responses` gets the request on Chat Completions without the setting it
+refused.
+
+**Claude models with a key from Anthropic.** Anthropic's Chat Completions endpoint has no prompt
+caching, so a `prompt_caching` rule (§2) sends these models to `/v1/messages`, their Messages API
+(TD-5526). `api: chat` in the entry, or `prompt_cache: false`, keeps them on Chat Completions.
+`extra_body` applies here too, in that API's own words: `reasoning_effort` becomes
+`output_config.effort`, and `thinking: {type: adaptive, display: summarized}` asks for a readable
+summary of the thinking. The sealed thinking goes back to the model between tool steps. It is only
+valid after the exact instructions, tools and messages it was written for, so once any of those has
+changed, by a summary for example, it is left out.
 
 **Verdict calls (`verdict_extra_body`).** The tool-call classifier, DoD polls and judgment calls
 that run on the worker ask for a one-word answer in 8 tokens (TD-5012). On a reasoning model
@@ -4535,13 +4653,16 @@ about a second, without waiting for the agent's next action. Wayland has no real
 of screenshots, and a grab also hides it, so it cannot appear in the frame. This
 is not a second hardware pointer.
 
-**Background**, **Strength**, **Motion** and **Click ripples** (TD-5202) are not keys in this file either.
+**Background**, **Strength**, **Also behind chats**, **Motion** and **Click ripples** (TD-5202, TD-5531) are not keys in this file either.
 Settings → Appearance keeps them per device, like the theme, in the window's local storage:
 a phone and a computer on one daemon each keep their own. Background is Off (the plain
 ground, nothing drawn), Classic (the default: the orbit halo, the header light and the
 dust), Galaxy, Deep space, Aurora, Constellations or Fireflies; the command palette's
-**Toggle background** switches it off and back. Motion off holds a still frame of the same
-background, and Click ripples turns the ring of light from a click in the chat off on its
+**Toggle background** switches it off and back. The background shows on the start screen and
+on the other screens without a chat; behind a chat's messages the page is plain, which also
+saves the drawing work while a chat is open. **Also behind chats** (off by default) keeps it,
+and the click ripples, there too. Motion off holds a still frame of the same
+background, and Click ripples turns the ring of light from a click in the chat pane off on its
 own. When the system asks for reduced motion, backgrounds hold still and clicks do not
 ripple, whatever the switches say. While another window has the focus (a click into a
 preview inside the app does not count), the background holds its last frame and draws nothing new, then carries on from there when you come back;

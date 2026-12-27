@@ -12,6 +12,7 @@ import os
 import tempfile
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +21,7 @@ from pydantic import ValidationError
 from ..data_version import read_only
 from ..logging import get_logger
 from ..store_recovery import Recovery, keep_backup, read_backup, set_aside
-from .history import delete_history
+from .history import delete_history, forget_history, restore_history
 from .models import Job, JobDraft, JobValidationError, validate_draft
 
 log = get_logger("tstd.scheduler.store")
@@ -33,6 +34,23 @@ _JOBS_FILE = "jobs.json"
 # had cleared it. History has its own lock; never take that one while
 # this one is held (``delete_job`` takes this one first, then history).
 _STORE_LOCK = threading.RLock()
+
+
+@dataclass
+class _Deleted:
+    """A deleted job, kept so the person can have it back (TD-5533)."""
+
+    job: Job
+    #: Its place in the list.
+    index: int
+    #: The jobs whose ``then`` named it.
+    linked: tuple[str, ...]
+
+
+#: Per data dir, the jobs deleted since this process started, oldest first.
+#: Memory only: a deleted job is off the disk at once, and gone for good when
+#: the engine stops.
+_DELETED: dict[str, dict[str, _Deleted]] = {}
 
 
 def jobs_path(data_dir: str | Path) -> Path:
@@ -71,6 +89,11 @@ def transform_job(
     The lock is held across the read and the write so two updates of one
     row cannot put back a field the other just cleared. ``mutate`` must
     not touch the history log: this lock is not the history lock.
+
+    A job deleted meanwhile is still missing to the caller, but the change
+    lands on the copy kept for ``restore_job``. A run that ends after its
+    job was deleted would otherwise leave that copy due for the same slot,
+    or waiting for an approval that was already answered.
     """
     with _STORE_LOCK:
         jobs = _read_jobs(data_dir)
@@ -83,15 +106,27 @@ def transform_job(
             jobs[index] = updated
             _write_jobs(Path(data_dir), jobs)
             return updated
+        gone = _deleted(data_dir).get(job_id)
+        if gone is not None:
+            gone.job = mutate(gone.job) or gone.job
     return None
 
 
 def delete_job(data_dir: str | Path, job_id: str) -> bool:
-    """Remove a job by id, and its run history. False when it was not present."""
+    """Remove a job by id, and its run history. False when it was not present.
+
+    ``restore_job`` brings both back until this process ends.
+    """
     with _STORE_LOCK:
         jobs = _read_jobs(data_dir)
-        if not any(item.id == job_id for item in jobs):
+        found = next((n for n, item in enumerate(jobs) if item.id == job_id), None)
+        if found is None:
             return False
+        _deleted(data_dir)[job_id] = _Deleted(
+            job=jobs[found],
+            index=found,
+            linked=tuple(item.id for item in jobs if item.then == job_id),
+        )
         # A follow-on that named this job would otherwise point at nothing.
         # Clearing it here, under the same lock as the delete, is what the
         # next job_list shows (TD-3817).
@@ -106,6 +141,59 @@ def delete_job(data_dir: str | Path, job_id: str) -> bool:
         # history lock only, then this one, and never the other way around.
         delete_history(data_dir, job_id)
     return True
+
+
+def restorable_jobs(data_dir: str | Path) -> list[str]:
+    """Ids of the deleted jobs ``restore_job`` can bring back, oldest first."""
+    with _STORE_LOCK:
+        return list(_deleted(data_dir))
+
+
+def restore_job(data_dir: str | Path, job_id: str) -> Job | None:
+    """Undo ``delete_job``: the row, its place, its links and its history.
+
+    None when there is nothing to bring back. A link the list has changed
+    under is left off: a follow-on that is itself gone, and one that would
+    now make a loop.
+    """
+    with _STORE_LOCK:
+        gone = _deleted(data_dir).pop(job_id, None)
+        if gone is None:
+            return None
+        jobs = _read_jobs(data_dir)
+        links = {item.id: item.then for item in jobs}
+        job = gone.job
+        if job.then is not None and (
+            job.then not in links or _reaches(links, job.then, gone.linked)
+        ):
+            job = job.model_copy(update={"then": None})
+        links[job.id] = job.then
+        jobs = [
+            item.model_copy(update={"then": job_id})
+            if item.id in gone.linked and item.then is None
+            else item
+            for item in jobs
+        ]
+        jobs.insert(gone.index, job)
+        _write_jobs(Path(data_dir), jobs)
+        restore_history(data_dir, job_id)
+        return job
+
+
+def _reaches(links: dict[str, str | None], start: str, targets: tuple[str, ...]) -> bool:
+    """Whether following ``then`` from *start* comes to one of *targets*."""
+    seen: set[str] = set()
+    current: str | None = start
+    while current is not None and current not in seen:
+        if current in targets:
+            return True
+        seen.add(current)
+        current = links.get(current)
+    return False
+
+
+def _deleted(data_dir: str | Path) -> dict[str, _Deleted]:
+    return _DELETED.setdefault(str(Path(data_dir)), {})
 
 
 #: Per data dir, what the last unreadable jobs.json came back as (ERR2B-04).
@@ -169,6 +257,9 @@ def _upsert(data_dir: str | Path, record: Job) -> Job:
             jobs[index] = record
             _write_jobs(Path(data_dir), jobs)
             return record
+    if _deleted(data_dir).pop(record.id, None) is not None:
+        # Saved again under a deleted job's id: this one owns it now.
+        forget_history(data_dir, record.id)
     jobs.append(record)
     _write_jobs(Path(data_dir), jobs)
     return record

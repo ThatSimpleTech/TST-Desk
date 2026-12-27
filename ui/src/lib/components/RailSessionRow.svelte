@@ -24,6 +24,7 @@
 		closeRowMenus,
 		ACTIVITY_LABELS,
 		liveActivity,
+		liveWord,
 		ROW_STATE_LABELS,
 		rowSubtitle,
 		rowHit,
@@ -32,6 +33,7 @@
 		activityTone,
 		type SessionRow
 	} from '../sessions.svelte.js';
+	import { UNTITLED_CHAT } from '../rail-activity';
 	import {
 		cancelRename,
 		closeWorktree,
@@ -80,11 +82,8 @@
 	let inputEl = $state<HTMLInputElement | undefined>(undefined);
 	let renameSeed = $state<string | null>(null);
 
-	// A titled row reads as a sentence, so it is set in the sans; only the
-	// bare id fallback keeps the mono. The id itself lives in the tooltip.
-	let untitled = $derived(row.title === null || row.title.trim() === '');
 	// Only surface a state word when the session is active, waiting, or abnormal;
-	// quiet finished sessions let the dot speak without repeating "Finished" on every row.
+	// quiet finished sessions let the dot speak without repeating "Done" on every row.
 	const QUIET_STATES: ReadonlySet<string> = new Set(['none', 'idle', 'complete', 'running']);
 	let statusWord = $derived(
 		activity !== 'finished'
@@ -94,7 +93,7 @@
 				: ROW_STATE_LABELS[row.state]
 	);
 	let tooltip = $derived(
-		`${rowTitleFull(row)}\n${row.sessionId.slice(0, 8)} · ${rowSubtitle(row)} · ${ROW_STATE_LABELS[row.state]}`
+		`${rowTitleFull(row)}\n${row.sessionId.slice(0, 8)} · ${rowSubtitle(row)} · ${statusWord ?? liveWord(row)}`
 	);
 
 	$effect(() => {
@@ -103,7 +102,8 @@
 			return;
 		}
 		if (renameSeed === row.sessionId) return;
-		draft = rowTitleFull(row);
+		// Empty for a chat without a name: leaving the box saves what is in it.
+		draft = row.title ?? '';
 		renameSeed = row.sessionId;
 	});
 
@@ -160,9 +160,10 @@
 				aria-hidden="true"
 			></span>
 			<span class="row-text">
-				<span class="row-title" class:row-title--id={untitled} title={rowTitleFull(row)}>{rowTitleFull(row)}</span>
+				<span class="row-title" title={rowTitleFull(row)}>{rowTitleFull(row)}</span>
 				<span class="row-sub">
-					{rowSubtitle(row)}{#if statusWord !== null} · <span class="row-state">{statusWord}</span>{/if}
+					<span class="row-where">{rowSubtitle(row)}</span>
+					{#if statusWord !== null}· <span class="row-state">{statusWord}</span>{/if}
 				</span>
 				{#if hit !== null}
 					<span class="row-hit" title={`Turn ${hit.turn}, ${hit.role === 'user' ? 'you' : 'the assistant'}: ${hit.snippet}`}>
@@ -227,6 +228,7 @@
 				class="rename"
 				bind:this={inputEl}
 				bind:value={draft}
+				placeholder={UNTITLED_CHAT}
 				aria-label="Session name"
 				onkeydown={onRenameKey}
 				onblur={commitRename}
@@ -260,7 +262,7 @@
 			{#if sessions.worktreeAsk === null}
 				<p class="commit-copy">Checking the worktree…</p>
 			{:else}
-				<p class="commit-copy">{sessions.worktreeAsk}</p>
+				<p class="commit-copy holds">{sessions.worktreeAsk}</p>
 				<div class="commit-btns">
 					<!-- The safe choice takes focus (TD-5405). -->
 					<button class="btn" type="button" use:autofocus title={CLOSE_WORKTREE_HINTS.keep} onclick={() => closeWorktree('keep')}>
@@ -481,20 +483,23 @@
 		white-space: nowrap;
 	}
 
-	.row-title--id {
-		font-family: var(--font-mono);
-	}
-
 	.row-sub {
 		font-size: var(--text-xs);
 		font-family: var(--font-sans);
 		color: var(--color-ink-muted);
-		overflow: hidden;
-		text-overflow: ellipsis;
+		display: flex;
+		gap: var(--space-1);
 		white-space: nowrap;
 	}
 
+	.row-where {
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	/* The word that says what the chat needs is never the part cut off (TD-5521). */
 	.row-state {
+		flex: none;
 		color: var(--color-ink-secondary);
 	}
 
@@ -587,6 +592,12 @@
 		font-size: var(--text-xs);
 		line-height: var(--leading-normal);
 		color: var(--color-ink-secondary);
+	}
+
+	/* One line per thing the worktree holds, names of any length (TD-5532). */
+	.holds {
+		white-space: pre-line;
+		overflow-wrap: anywhere;
 	}
 
 	.commit-btns {

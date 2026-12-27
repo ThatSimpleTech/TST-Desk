@@ -210,7 +210,7 @@
 	   gauge is not always at its start: the popover is fixed to the screen, a
 	   margin in from each side, below the gauge (top set by place()). Keep in
 	   sync with NARROW_VIEWPORT_PX. */
-	@media (max-width: 639px) {
+	@media (max-width: 639px), (pointer: coarse) and (max-device-height: 499px) {
 		.popover {
 			position: fixed;
 			left: var(--space-4);

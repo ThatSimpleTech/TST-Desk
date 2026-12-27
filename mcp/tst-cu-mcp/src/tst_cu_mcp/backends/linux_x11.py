@@ -12,6 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from tst_cu_mcp.backends import linux_xlib
 from tst_cu_mcp.backends.base import Rect
 from tst_cu_mcp.focus import WindowInfo
 
@@ -116,9 +117,6 @@ def _x11() -> Any:
     xrandr = ctypes.CDLL("libXrandr.so.2")
     xtst = ctypes.CDLL("libXtst.so.6")
 
-    x11.XOpenDisplay.argtypes = [c_char_p]
-    x11.XOpenDisplay.restype = c_void_p
-    x11.XCloseDisplay.argtypes = [c_void_p]
     x11.XDefaultScreen.argtypes = [c_void_p]
     x11.XDefaultScreen.restype = c_int
     x11.XRootWindow.argtypes = [c_void_p, c_int]
@@ -181,7 +179,7 @@ def _x11() -> Any:
     ]
     x11.XQueryPointer.restype = c_int
     x11.XKeysymToKeycode.argtypes = [c_void_p, c_ulong]
-    x11.XKeysymToKeycode.restype = c_uint
+    x11.XKeysymToKeycode.restype = c_ubyte
     x11.XDefaultRootWindow.argtypes = [c_void_p]
     x11.XDefaultRootWindow.restype = c_ulong
 
@@ -232,11 +230,12 @@ def _x11() -> Any:
 def display() -> Any:
     """Open (and cache) the X connection. Raises if ``DISPLAY`` is unusable."""
     cached = _STATE.get("dpy")
-    if cached is not None:
+    # A lost one is left as it is, not closed: another thread may be in a call on it.
+    if cached is not None and not linux_xlib.lost(cached):
         return cached
     ns = _x11()
     name = os.environ.get("DISPLAY", "")
-    dpy = ns.x11.XOpenDisplay(name.encode() if name else None)
+    dpy = linux_xlib.open_display(ns.x11, name.encode() if name else None)
     if not dpy:
         raise RuntimeError(
             "cannot open an X11 display. Set DISPLAY and use an X11 session. "
@@ -455,11 +454,15 @@ def press_keysym(keysym: int, *, down: bool) -> None:
 
 
 def _atom(dpy: Any, name: bytes) -> int:
+    if linux_xlib.lost(dpy):
+        return 0
     ns = _x11()
     return int(ns.x11.XInternAtom(dpy, name, 0))
 
 
 def _property(dpy: Any, window: int, atom: int, req_type: int, length: int) -> bytes | None:
+    if linux_xlib.lost(dpy):
+        return None
     ns = _x11()
     actual_type = ns.c_ulong()
     actual_format = ns.c_int()
@@ -487,6 +490,15 @@ def _property(dpy: Any, window: int, atom: int, req_type: int, length: int) -> b
         return bytes(prop[:count])
     finally:
         ns.x11.XFree(prop)
+
+
+def _attributes(dpy: Any, window: int) -> Any | None:
+    """The window's ``XWindowAttributes``; None once it, or the display, is gone."""
+    if linux_xlib.lost(dpy):
+        return None
+    ns = _x11()
+    attrs = ns.XWindowAttributes()
+    return attrs if ns.x11.XGetWindowAttributes(dpy, window, ns.byref(attrs)) else None
 
 
 def _process_name(pid: int) -> str:
@@ -595,10 +607,8 @@ def _popups(dpy: Any, root: int) -> list[WindowInfo]:
             ns.x11.XFree(children)
     found: list[WindowInfo] = []
     for window in reversed(windows):
-        attrs = ns.XWindowAttributes()
-        if not ns.x11.XGetWindowAttributes(dpy, window, ns.byref(attrs)):
-            continue
-        if not attrs.override_redirect or int(attrs.map_state) != _IS_VIEWABLE:
+        attrs = _attributes(dpy, window)
+        if attrs is None or not attrs.override_redirect or int(attrs.map_state) != _IS_VIEWABLE:
             continue
         info = _describe_window(dpy, window)
         if info.width > 0 and info.height > 0 and (info.pid or info.title):
@@ -610,11 +620,8 @@ _IS_VIEWABLE = 2
 
 
 def _viewable(dpy: Any, window: int) -> bool:
-    ns = _x11()
-    attrs = ns.XWindowAttributes()
-    if not ns.x11.XGetWindowAttributes(dpy, window, ns.byref(attrs)):
-        return False
-    return int(attrs.map_state) == _IS_VIEWABLE
+    attrs = _attributes(dpy, window)
+    return attrs is not None and int(attrs.map_state) == _IS_VIEWABLE
 
 
 def _wm_state(dpy: Any, window: int) -> set[int]:
@@ -670,9 +677,8 @@ def _describe_window(dpy: Any, window: int) -> WindowInfo:
     if pid_raw:
         pid = int.from_bytes(pid_raw[:4], byteorder="little")
 
-    attrs = ns.XWindowAttributes()
     x = y = width = height = 0
-    if ns.x11.XGetWindowAttributes(dpy, window, ns.byref(attrs)):
+    if (attrs := _attributes(dpy, window)) is not None:
         width = int(attrs.width)
         height = int(attrs.height)
         dest_x = ns.c_int()

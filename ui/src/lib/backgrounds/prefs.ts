@@ -12,6 +12,7 @@ import { DEFAULT_BACKGROUND, isBackgroundId, type BackgroundId } from "./catalog
 export const BACKGROUND_KEY = "tst-desk:background";
 export const MOTION_KEY = "tst-desk:background-motion";
 export const RIPPLES_KEY = "tst-desk:background-ripples";
+export const BEHIND_CHATS_KEY = "tst-desk:background-behind-chats";
 export const STRENGTH_KEY = "tst-desk:background-strength";
 /** The last background other than Off, so the palette's toggle can bring it back. */
 export const LAST_ON_KEY = "tst-desk:background-last";
@@ -30,8 +31,10 @@ export interface BackgroundPrefs {
 	id: BackgroundId;
 	/** Animated (true) or a still frame of the same background. */
 	motion: boolean;
-	/** A ring of light from every click in the chat. */
+	/** A ring of light from every click in the chat pane. */
 	ripples: boolean;
+	/** Behind the messages of a chat as well, not only where there are none. */
+	behindChats: boolean;
 	strength: BackgroundStrength;
 }
 
@@ -39,6 +42,7 @@ export const DEFAULT_PREFS: Readonly<BackgroundPrefs> = {
 	id: DEFAULT_BACKGROUND,
 	motion: true,
 	ripples: true,
+	behindChats: false,
 	strength: "subtle",
 };
 
@@ -78,6 +82,7 @@ export function readPrefs(store: ReadStore | null): BackgroundPrefs {
 		id: isBackgroundId(id) ? id : DEFAULT_PREFS.id,
 		motion: readFlag(store, MOTION_KEY, DEFAULT_PREFS.motion),
 		ripples: readFlag(store, RIPPLES_KEY, DEFAULT_PREFS.ripples),
+		behindChats: readFlag(store, BEHIND_CHATS_KEY, DEFAULT_PREFS.behindChats),
 		strength: isStrength(strength) ? strength : DEFAULT_PREFS.strength,
 	};
 }
@@ -106,13 +111,19 @@ export function flagValue(on: boolean): "on" | "off" {
 }
 
 /** What the window should actually do, once the OS has had its say. */
-export interface BackgroundLive {
-	id: BackgroundId;
-	motion: boolean;
-	ripples: boolean;
-	strength: BackgroundStrength;
+export interface BackgroundLive extends BackgroundPrefs {
+	/** The messages of a chat are on screen. */
+	chatShown: boolean;
 	/** The OS asks for reduced motion: still frame, no ripples, whatever the toggles say. */
 	reducedMotion: boolean;
+}
+
+/** Whether the window has its background at all. A chat is plain unless asked
+ *  otherwise: a background moving behind the text distracts, and where the
+ *  window paints in software it makes scrolling several times slower and
+ *  keeps an idle window busy (TD-5531). */
+export function shows(state: BackgroundLive): boolean {
+	return state.behindChats || !state.chatShown;
 }
 
 /** Whether frames run at all. Off never animates; reduced motion holds still. */

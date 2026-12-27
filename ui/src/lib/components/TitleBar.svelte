@@ -7,13 +7,15 @@
 	//
 	// The picker and the meter own their own markup and styles in
 	// WorkspacePicker/CostMeter; what stays here is the row itself.
-	import { session, type SessionIndicator } from '../session-status.svelte.js';
+	import { session } from '../session-status.svelte.js';
+	import { chatStatus } from '../work-status.svelte.js';
 	import { openSettings, settings } from '../settings.svelte.js';
 	import { grok } from '../grok.svelte.js';
 	import { formatUsd } from '../cost-format.js';
 	import ContextGauge from './ContextGauge.svelte';
 	import CostMeter from './CostMeter.svelte';
 	import CuKillSwitch from './CuKillSwitch.svelte';
+	import ReadAloudStop from './ReadAloudStop.svelte';
 	import WorkspacePicker from './WorkspacePicker.svelte';
 
 	interface Props {
@@ -22,28 +24,16 @@
 	}
 	let { pickDirectory }: Props = $props();
 
-	const STATE_LABELS: Record<SessionIndicator, string> = {
-		none: 'Idle',
-		idle: 'Idle',
-		running: 'Running',
-		awaiting_approval: 'Awaiting approval',
-		paused: 'Paused',
-		complete: 'Complete',
-		failed: 'Failed',
-		cancelled: 'Cancelled',
-		interrupted: 'Interrupted',
-	};
-
-	const QUIET_STATES: ReadonlySet<SessionIndicator> = new Set(['none', 'idle', 'complete']);
-	let showStateLabel = $derived(!QUIET_STATES.has(session.state));
-
-	function stateTone(state: SessionIndicator): string {
-		if (state === 'running') return 'info';
-		if (state === 'awaiting_approval' || state === 'paused') return 'warning';
-		if (state === 'failed') return 'danger';
-		if (state === 'complete') return 'success';
-		return 'muted';
-	}
+	// TD-5522: what the chat is doing, from its turn. The session's own state
+	// says "running" for as long as the engine is up, at rest too.
+	let status = $derived(chatStatus());
+	let statusTip = $derived(
+		status === null
+			? undefined
+			: (status.state === 'waiting' || status.state === 'failed') && session.reason !== null
+				? `${status.line}\n${session.reason}`
+				: status.line,
+	);
 
 	// Spend against the cap, drawn as a bar so the eye reads it without
 	// arithmetic. Hours and iterations stay in the tooltip: they are limits
@@ -70,6 +60,7 @@
 <div class="titlebar">
 	<WorkspacePicker {pickDirectory} />
 	<CuKillSwitch />
+	<ReadAloudStop />
 	{#if settings.skipAllApprovals}
 		<!-- APPROVE-05: while approvals are off it says so, everywhere. -->
 		<button
@@ -101,15 +92,14 @@
 			</span>
 		{/if}
 
-		<!-- Session state: quiet resting states show only the subtle dot; active/error states show text -->
-		<span
-			class="indicator indicator--{stateTone(session.state)}"
-			title={session.reason ?? STATE_LABELS[session.state]}
-			aria-label={STATE_LABELS[session.state]}
-		>
-			<span class="dot" aria-hidden="true"></span>
-			{#if showStateLabel}{STATE_LABELS[session.state]}{/if}
-		</span>
+		<!-- One status (TD-5522): nothing at all in a chat where nothing ran. -->
+		{#if status !== null}
+			<span class="indicator indicator--{status.tone}" data-state={status.state} title={statusTip}>
+				<span class="dot" aria-hidden="true"></span>
+				<span>{status.label}</span>
+				{#if status.step !== ''}<span class="step">{status.step}</span>{/if}
+			</span>
+		{/if}
 	{/if}
 </div>
 
@@ -168,6 +158,15 @@
 		background: var(--color-ink-muted);
 	}
 
+	.indicator .step {
+		min-width: 0;
+		max-width: 40ch;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		font-weight: normal;
+		color: var(--color-ink-secondary);
+	}
+
 	.indicator--info .dot { background: var(--color-accent); }
 	.indicator--warning .dot { background: var(--color-warn); }
 	.indicator--danger .dot { background: var(--color-err); }
@@ -201,4 +200,11 @@
 
 	.cap--warning .cap-fill { background: var(--color-warn); }
 	.cap--danger .cap-fill { background: var(--color-err); }
+
+	/* A phone on its side: one row, and the line under the chat says the step. */
+	@media (pointer: coarse) and (max-device-height: 499px) and (min-width: 780px) {
+		.indicator .step {
+			display: none;
+		}
+	}
 </style>

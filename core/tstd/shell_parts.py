@@ -1,0 +1,269 @@
+"""The commands of a shell line, in order, and what joins them (TD-5520).
+
+What a line's exit code says about the work depends on which command it came
+from: ``pytest | tail -5`` ends with ``tail``'s. The scanner behind the
+permission rules (:mod:`tstd.policy_shell_scan`) cuts the line; this module
+keeps what stands between the pieces. Nothing here allows or refuses a
+command.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, replace
+from typing import Literal
+
+from .policy_shell import host_dialects
+from .policy_shell_scan import Scanner, Seg
+from .policy_shell_words import peel_all, program_name, unquote
+
+#: What stands before a command: ``;`` is also a new line, ``""`` the start.
+Joint = Literal["", ";", "&", "&&", "||", "|"]
+
+_JOINT = re.compile(r"[ \t)]*(&&|\|\||\||&|)")
+_SIGN = r"(&>>|&>|>>|>\||>&|>|<<<|<<-|<<|<&|<>|<)"
+#: A redirect: a descriptor, the operator, and its target when it is glued on.
+_REDIRECT = re.compile(rf"^[0-9]*{_SIGN}(.*)$", re.S)
+_OPERATOR = re.compile(_SIGN)
+_NOWHERE = re.compile(r"^(/dev/null|/dev/std(out|err)|nul)$", re.I)
+_DESCRIPTOR = re.compile(r"^([0-9]+-?|-)$")
+#: What the shell reads as text, by whether it is a POSIX one.
+_QUOTED = {
+    True: re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`""", re.S),
+    False: re.compile(r"""\^.|"[^"]*\"""", re.S),
+}
+_CONDITIONS = frozenset({"if", "elif", "while", "until"})
+#: ``$((n + 1))``, ``((n++))`` and ``[[ $a == b ]]``, where the scanner stops.
+_SUM = re.compile(r"(\$|\bfor\s*)?\(\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)\)")
+_TEST = re.compile(r"\[\[(\s(?:(?!\[\[\s)[^\n])*?\s)\]\]")
+#: A sum of one variable, and one that counts it up.
+_ONE_NAME = re.compile(r"\s*\$?([A-Za-z_]\w*)\s*")
+_COUNTS_UP = re.compile(r"\s*(?:\$?(\w+)\s*(?:\+\+|\+=?\s*[1-9]\d*)|\+\+\s*(\w+))\s*")
+#: Two words side by side are a command: ``((cd api && npm test) || true)``.
+_COMMAND = re.compile(r"\w\s+[\w\"'$]|\$\(|`")
+_HOLDS_ONE = re.compile(r"[$<>]\(|`")
+_SIGNS = re.compile(r"[()|&;<>]+")
+
+
+@dataclass(frozen=True)
+class Part:
+    """One command of a line."""
+
+    #: Its words as the program gets them, without wrappers, keywords,
+    #: assignments and redirects. Empty for a bare ``fi`` or ``X=1``.
+    words: tuple[str, ...]
+    #: What stands between the command before it and this one.
+    joint: Joint
+    #: The files its output goes to.
+    targets: tuple[str, ...] = ()
+    #: It decides an ``if`` or a loop.
+    condition: bool = False
+    #: It was left running: the line went on without it.
+    background: bool = False
+    #: The text a heredoc feeds it.
+    fed: tuple[str, ...] = ()
+    #: What stands before the program: ``then``, ``FOO=1``, ``timeout 60``.
+    led: tuple[str, ...] = ()
+    #: The brackets of the groups that begin with it, and of those that end with it.
+    opens: str = ""
+    closes: str = ""
+    #: How many ``$( … )`` it stands in. Those a command holds come right before it.
+    depth: int = 0
+
+    @property
+    def writes(self) -> bool:
+        """Its output goes to a file."""
+        return bool(self.targets)
+
+    @property
+    def timed(self) -> bool:
+        """It runs under ``timeout``, which ends with 124 when the time is up."""
+        return any(program_name(word) in ("timeout", "gtimeout") for word in self.led)
+
+
+def parts(command: str) -> list[Part] | None:
+    """The commands *command* runs one after the other, or None when it cannot be cut.
+
+    A command inside ``$( … )`` or backticks comes before the one whose word it
+    makes, in a group of its own and one deeper.
+    """
+    scanner = _scanned(command)
+    if not scanner.complete:
+        return None
+    command, segs = scanner.text, scanner.segs
+    outer = [s for s in segs if not s.foreign and not any(_holds(o, s) for o in segs)]
+    outer.sort(key=lambda s: s.start)
+    if not outer:  # a comment
+        return []
+    found: list[Part] = []
+    joint: Joint = ""
+    opens = _brackets("(", command[: outer[0].start])
+    for seg, after in zip(outer, [*outer[1:], None], strict=True):
+        gap = _between(scanner, seg.end, after.start if after is not None else len(command))
+        behind = _joint(gap)
+        part, first = _part(seg, joint, background=behind == "&"), seg.raw_words()[:1]
+        if found and not part.words and (first == ["}"] or (found[-1].closes and _redirects(seg))):
+            # The end of a group, `}` or the `2>&1` after a `)`, is no command.
+            last, ends = found[-1], ("}" if first == ["}"] else "") + _brackets(")", gap)
+            found[-1] = replace(last, closes=last.closes + ends, background=part.background)
+        else:
+            begins = opens + ("{" if first == ["{"] else "")
+            for start, end, text in scanner.inner:
+                if seg.start <= start and end <= seg.end:
+                    found.extend(_inside(text))
+            found.append(replace(part, opens=begins, closes=_brackets(")", gap)))
+        joint, opens = behind, _brackets("(", gap)
+    return found
+
+
+def _inside(text: str) -> list[Part]:
+    """The commands of one ``$( … )``, as the group they are."""
+    found = [replace(part, depth=part.depth + 1) for part in parts(text) or ()]
+    if not found:
+        return []
+    first = next(k for k, part in enumerate(found) if part.depth == 1)
+    found[first] = replace(found[first], opens="(" + found[first].opens)
+    found[-1] = replace(found[-1], closes=found[-1].closes + ")")
+    return found
+
+
+def _between(scanner: Scanner, start: int, end: int) -> str:
+    """The line from *start* to *end*, without the texts it feeds its commands: a
+    bracket in a script is the script's."""
+    kept: list[str] = []
+    for begins, ends in scanner.fed:
+        if start <= begins and ends <= end:
+            kept.append(scanner.text[start:begins])
+            start = ends
+    return "".join((*kept, scanner.text[start:end]))
+
+
+def _brackets(bracket: str, gap: str) -> str:
+    """Every *bracket* that stands between two commands, comments aside."""
+    return bracket * re.sub(r"#[^\n]*", "", gap).count(bracket)
+
+
+def _redirects(seg: Seg) -> bool:
+    return all(_REDIRECT.match(word) for word in seg.raw_words()[:1])
+
+
+def every_part(command: str) -> list[Part] | None:
+    """Every command *command* can run, those inside ``$( … )`` and ``sh -c`` too."""
+    scanner = _scanned(command)
+    return [_part(seg, "") for seg in scanner.segs] if scanner.complete else None
+
+
+def _in_plain_words(command: str) -> str:
+    """*command* without the signs the scanner stops at, which run nothing: a sum and
+    ``[[ … ]]`` as the ``[ … ]`` it is, and ``$'\\n'`` as ``'\\n'``."""
+
+    def total(found: re.Match[str]) -> str:
+        sign, sum_ = (found.group(1) or "").strip(), found.group(2)
+        if _COMMAND.search(sum_):
+            return found.group()
+        if sign == "for":
+            return "for _"
+        if sign and (name := _ONE_NAME.fullmatch(sum_)):
+            return f"${name.group(1)}"
+        if up := _COUNTS_UP.fullmatch(sum_):  # more than 0: `fail=$((fail + 1))`
+            return "1" if sign else f"{up.group(1) or up.group(2)}=1"
+        return "$_" if sign else "[ _ ]"
+
+    def test(found: re.Match[str]) -> str:
+        said = found.group(1)
+        return found.group() if _HOLDS_ONE.search(said) else f"[{_SIGNS.sub(' ', said)}]"
+
+    return _TEST.sub(test, _SUM.sub(total, command)).replace("$'", "'")
+
+
+def _scanned(command: str) -> Scanner:
+    dialect = host_dialects()[-1]
+    if dialect == "posix":
+        command = _in_plain_words(command)
+    scanner = Scanner(command, dialect, 0)
+    scanner.run()
+    return scanner
+
+
+def _holds(outer: Seg, inner: Seg) -> bool:
+    return (
+        not outer.foreign
+        and outer is not inner
+        and outer.start <= inner.start
+        and inner.end <= outer.end
+    )
+
+
+def _joint(gap: str) -> Joint:
+    found = _JOINT.match(gap)
+    sign = found.group(1) if found is not None else ""
+    if sign == "&" and host_dialects()[-1] == "cmd":
+        return ";"  # cmd's `&` runs the next command when this one has ended
+    return sign or ";"  # type: ignore[return-value]
+
+
+def _part(seg: Seg, joint: Joint, *, background: bool = False) -> Part:
+    posix = host_dialects()[-1] == "posix"
+    words, targets = _without_redirects(seg.raw_words(), posix)
+    start = peel_all(words)
+    ran = words[start:]
+    if not ran and any(word.startswith("-") for word in words):
+        ran = words  # `sudo -s`, `env -S "rm a"`: the options say what runs
+    # `command -v node` asks where node is; `command node` runs it.
+    asks = words[:1] == ["command"] and words[1:2] in (["-v"], ["-V"])
+    return Part(
+        words=tuple(words if asks else ran),
+        joint=joint,
+        targets=tuple(targets),
+        condition=not _CONDITIONS.isdisjoint(words[:start]),
+        background=background,
+        fed=tuple(seg.bodies),
+        led=tuple(words[:start]),
+    )
+
+
+def _without_redirects(raw: list[str], posix: bool) -> tuple[list[str], list[str]]:
+    """*raw* without its redirects and quotes, and the files the redirects write."""
+    words: list[str] = []
+    targets: list[str] = []
+    sign = ""  # of a redirect whose target comes next
+    for piece in (piece for word in raw for piece in _cut(word, posix)):
+        redirect = _REDIRECT.match(piece)
+        if redirect is None and not sign:
+            words.append(unquote(piece, posix))
+            continue
+        target = piece
+        if redirect is not None:
+            sign, target = redirect.groups()
+        if target:
+            target = unquote(target, posix)
+            targets += [target] if _to_a_file(sign, target) else []
+            sign = ""
+    return words, targets
+
+
+def _to_a_file(sign: str, target: str) -> bool:
+    if ">" not in sign or _NOWHERE.match(target):
+        return False
+    return not (sign.endswith("&") and _DESCRIPTOR.match(target))  # `2>&1`
+
+
+def _cut(word: str, posix: bool) -> list[str]:
+    """*word* cut at its redirects, which need no space: ``hi>f`` is ``hi`` and ``>f``."""
+    pieces: list[str] = []
+    start = i = depth = 0
+    while i < len(word):
+        if quoted := _QUOTED[posix].match(word, i):
+            i = quoted.end()
+        elif word.startswith(("$(", "${", "<(", ">("), i):
+            depth, i = depth + 1, i + 2
+        elif depth:  # inside `$( … )`, whose commands are parts of their own
+            depth, i = depth + (word[i] in "({") - (word[i] in ")}"), i + 1
+        elif operator := _OPERATOR.match(word, i):
+            if not word[start:i].isdigit():
+                pieces.append(word[start:i])
+                start = i
+            i = operator.end()
+        else:
+            i += 1
+    return [piece for piece in (*pieces, word[start:]) if piece]

@@ -21,6 +21,7 @@ from ..git_restore import restore_blobs
 from ..git_safe import git_command
 from ..logging import get_logger
 from ..proc_lifecycle import finish_subprocess
+from ..protocol import VerifyResult
 from .checkpoint import auto_branch, auto_ref
 
 if TYPE_CHECKING:
@@ -29,6 +30,12 @@ if TYPE_CHECKING:
 log = get_logger("tstd.autonomy.revert")
 
 DRIFT_STOP = "breaker:drift"
+#: What the window shows when the supervising model gave no readable answer.
+NOT_CHECKED = (
+    "The unattended run's check gave no answer that could be read, so the work since the last "
+    "check was not checked. The run goes on, the last good point stays where it was, and the "
+    "next check covers this part too."
+)
 _GIT_TIMEOUT = 30.0
 _PROTECTED_REFS = frozenset({"refs/heads/main", "refs/heads/master", "HEAD"})
 
@@ -51,11 +58,20 @@ async def apply_drift_result(session: Session, result: object | None) -> bool:
     """Apply this turn's drift check. ``True`` means the run must stop.
 
     ``result is None`` means no check ran this turn — streak and last-good
-    are left alone. A clean check resets the streak and records the auto
-    tip as last good. Drift increments the streak, reverts when a last
-    good SHA exists, and re-plans on brain unless the streak reaches 2.
+    are left alone. So does a check with no readable answer (TD-5520): the
+    run goes on, nobody approved the work, and the window says so. A clean
+    check resets the streak and records the auto tip as last good. Drift
+    increments the streak, reverts when a last good SHA exists, and re-plans
+    on brain unless the streak reaches 2.
     """
     if result is None:
+        return False
+    if bool(getattr(result, "unparseable", False)):
+        await session.event_log.add(
+            VerifyResult(
+                session_id=session.id, verdict="error", summary=NOT_CHECKED, cost=0.0, seq=1
+            )
+        )
         return False
     if not bool(getattr(result, "drift_detected", False)):
         session.autonomy_drift_streak = 0

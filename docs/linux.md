@@ -40,7 +40,9 @@ API keys go through `secret-tool` (libsecret) over stdin. The service is
 Service running (GNOME Keyring, KWallet, or the desktop's equivalent).
 
 A locked collection is `keychain_locked`, not raw CLI stderr. Unlock the login
-keyring, then retry Store. There is no Keychain Access app on Linux.
+keyring, then retry Store. There is no Keychain Access app on Linux. A chat
+whose model needs a key then says that the key store is locked, not that the
+key is missing (TD-5536): unlock it and press Try again on its card.
 
 `secret-tool` is discovered at call time. The Linux backend is selected
 whenever `sys.platform` is Linux, even if the binary is missing — the first
@@ -64,6 +66,15 @@ is usually `0700` as well.
 Live desktop computer-use is **X11 only** (TD-2001). `mcp/tst-cu-mcp` talks to
 `libX11` / `libXrandr` / `libXtst` and captures through Pillow. Policy
 (kill-switch, `expect_window`) is the same layer as macOS and Windows.
+
+The packaged app runs this library inside the engine, and Xlib's own answer to
+an error is to end the program. So every connection is opened by
+`backends/linux_xlib.py` (TD-5539): a request about a window that has just
+closed returns its failure, and when the X server itself goes away (a logout)
+desktop steps fail while the engine and its chats go on. The next step after a
+new login on the same display opens it again, with the ring and the takeover
+watch. Outliving the X server needs libX11 1.7 or newer (2020); with an older
+one the engine still ends with its display.
 
 `health` decides support from the environment, without opening a Display:
 

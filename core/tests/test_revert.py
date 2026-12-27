@@ -20,6 +20,7 @@ from tstd.autonomy.revert import (
     restore_auto_branch,
 )
 from tstd.autonomy.runner import CONTINUE_PREFIX, advance_autonomy, should_notify
+from tstd.autonomy.supervisor import parse_drift_answer
 from tstd.autonomy.verify import maybe_verify_after_turn, note_tool_result
 from tstd.cost import CostTracker
 from tstd.mock import MockProvider, Script
@@ -303,3 +304,18 @@ async def test_skipped_check_does_not_touch_streak(tmp_path: Path) -> None:
     assert session.autonomy_drift_streak == 1
     assert session.autonomy_last_good_sha == "abc"
     assert session.autonomy_stop_reason is None
+
+
+async def test_a_check_nobody_answered_approves_nothing_and_says_so(tmp_path: Path) -> None:
+    """TD-5520: the streak and the last good point stay, and the window hears of it."""
+    session = Session(str(tmp_path))
+    session.autonomy_drift_streak = 1
+    session.autonomy_last_good_sha = "abc"
+    for reply in ("", "I am not sure, maybe?"):
+        assert await apply_drift_result(session, parse_drift_answer(reply)) is False
+        assert session.autonomy_drift_streak == 1
+        assert session.autonomy_last_good_sha == "abc"
+        assert session.autonomy_stop_reason is None
+    said = [e for e in session.event_log.all_events if isinstance(e, VerifyResult)]
+    assert [e.verdict for e in said] == ["error", "error"]
+    assert "not checked" in said[0].summary

@@ -21,6 +21,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from .hooks import HOOK_NOTE_HEADER
+from .local_time import SENT_NOTE_PREFIX
 from .logging import redact_secrets
 from .plan_mode import PLAN_NOTE
 from .protocol import HistoryMessage, HistoryTool
@@ -116,6 +117,7 @@ def _note_prefixes() -> tuple[str, ...]:
         *(note[: note.index(".") + 1] for note in opening),
         HOOK_NOTE_HEADER,
         WORKER_NOTE_PREFIX,
+        SENT_NOTE_PREFIX,
     )
 
 

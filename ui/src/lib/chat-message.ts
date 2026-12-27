@@ -12,6 +12,9 @@ import type {
   StopCheck,
   StopCheckItem,
   TodoLoopKind,
+  TurnFailure,
+  TurnNeed,
+  TurnOutcome,
   WorkGoal,
   WorkerStep,
 } from "./protocol";
@@ -92,6 +95,17 @@ export interface ChatMessage {
   /** Where the latest model response began on this assistant row, so an
    *  `assistant_retract` can take it back off (TD-5159, chat-retract.ts). */
   responseMark?: ResponseMark;
+  /** The turn ended here because a model call failed (TD-5530): the card
+   *  under this row says why and offers the fix. Nobody said it. */
+  failure?: FailedTurn;
+}
+
+/** A failed turn as its card needs it (TD-5530), from `turn_complete`. */
+export interface FailedTurn extends TurnFailure {
+  code: string;
+  /** The engine can run the turn again. False where it, or the computer the
+   *  chat is on, has no `retry_turn`: there the message is sent again. */
+  again: boolean;
 }
 
 /** One ordered entry on an assistant row: a text segment, a tool call, a
@@ -108,7 +122,10 @@ export type ChatPart =
   | { kind: "tool"; tool: ToolBlock }
   | { kind: "check"; check: CheckBlock }
   | { kind: "todo"; todo: TodoNote }
-  | { kind: "goal"; goal: GoalNote };
+  | { kind: "goal"; goal: GoalNote }
+  | { kind: "ending"; ending: TurnEnding }
+  | { kind: "not_run"; text: string }
+  | { kind: "not_loaded"; files: string };
 
 /** One step's thinking on an assistant row (TD-5470). `startedAt` is the
  *  epoch ms of its first delta; `ms` is how long it ran, set once the step
@@ -129,6 +146,21 @@ export interface TodoNote {
   nextItem: string | null;
   /** The new goal on `goal_set` / `goal_changed` (TD-5466). */
   goal: WorkGoal | null;
+  /** The app wrote the goal, from the person's own message (TD-5524). */
+  byApp?: boolean;
+  /** The items a review left blocked (TD-5520). */
+  blocked?: string[];
+  /** The check that still fails on `review_failed` (TD-5520). */
+  check?: string;
+}
+
+/** How the job on this reply ended (TD-5521), from its `turn_complete`,
+ *  which replays on attach. */
+export interface TurnEnding {
+  outcome: TurnOutcome;
+  needs: TurnNeed[];
+  /** Checks an earlier job left, which did not decide the outcome. */
+  before: TurnNeed[];
 }
 
 /** The agent's answer about a step or an item against its goal (TD-5466),
@@ -153,6 +185,11 @@ export interface CheckBlock {
   items: StopCheckItem[];
 }
 
+/** The error code of a call the work loop held back: before the goal is
+ *  written, or before a question or a check is answered (GATE_CODE in
+ *  core/tstd/goal_steps.py). Nothing broke, so it is not shown as a failure. */
+export const HELD_BACK = "goal_gate";
+
 /** One tool call on an assistant row (TD-1902). `status` is unset while
  *  the call is still running — that is what keeps the disclosure open. */
 export interface ToolBlock {
@@ -163,6 +200,8 @@ export interface ToolBlock {
   status?: "success" | "error";
   output?: string;
   errorCode?: string | null;
+  /** What a call that was held back waits for, when the engine said (TD-5536). */
+  waitsFor?: "goal" | null;
   /** Files a `send_file` call put in the chat (TD-5144), in arrival order.
    *  Filled from the session's `artifact_ready` events, which replay on
    *  attach, so the cards come back with the transcript. */

@@ -236,6 +236,7 @@ export function ingestEvent(event: DaemonEventUnion): void {
       session.visionSource = event.vision_source ?? "none";
       break;
     case "user_turn":
+    case "turn_retried":
       session.turnActive = true;
       break;
     case "turn_complete":
@@ -267,8 +268,8 @@ export function ingestEvent(event: DaemonEventUnion): void {
 
 /** Ask the daemon to open a workspace (the title bar's picker action). */
 export function openWorkspace(path: string): void {
+  if (client?.openWorkspace(path) === false) return;
   pendingPath = path;
-  client?.openWorkspace(path);
   void persistLastWorkspace(path);
 }
 
@@ -379,25 +380,28 @@ export function setPlan(on: boolean): void {
   client?.setPlan(session.sessionId, on);
 }
 
+// The three below show a pick at once, but only one that was sent: with the
+// engine away, the chat goes on as it was (ERRORS-05).
+
 /** Pick the reasoning effort. The chip follows at once; tier_state confirms. */
 export function setEffort(effort: EffortLevel): void {
   if (session.sessionId === null) return;
+  if (client?.setEffort(session.sessionId, effort) === false) return;
   session.effort = effort;
-  client?.setEffort(session.sessionId, effort);
 }
 
 /** Turn Fast on or off. The switch may move hardware: tier_state confirms, with a note. */
 export function setFast(on: boolean): void {
   if (session.sessionId === null) return;
+  if (client?.setFast(session.sessionId, on) === false) return;
   session.fastNote = on ? "Turning fast on…" : "Turning fast off…";
-  client?.setFast(session.sessionId, on);
 }
 
 /** Turn Ultracode on or off. The row and chip follow at once; tier_state confirms. */
 export function setUltracode(on: boolean): void {
   if (session.sessionId === null) return;
+  if (client?.setUltracode(session.sessionId, on) === false) return;
   session.ultracode = on;
-  client?.setUltracode(session.sessionId, on);
 }
 
 /** Retarget this session at a catalog preset. The composer follows tier_state. */

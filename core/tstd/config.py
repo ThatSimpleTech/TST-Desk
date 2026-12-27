@@ -49,6 +49,7 @@ from .net import is_private_or_loopback_url as is_private_or_loopback_url
 from .preset_overrides import PresetOverrides, merged_sections
 from .provider import TimeoutConfig
 from .shell_read_only import READ_ONLY_ENTRIES
+from .wires import ModelApi
 
 TierName = Literal["brain", "worker", "validator"]
 TIER_NAMES: tuple[TierName, ...] = ("brain", "worker", "validator")
@@ -313,6 +314,13 @@ class TierConfig(BaseModel):
     # else whether the name is in ``vision_models``; neither means off.
     # See model_vision.takes_images.
     vision: bool | None = None
+    # Which API this model is asked through (TD-5517). None: Chat
+    # Completions, until the server refuses it and names another one.
+    api: ModelApi | None = None
+    # Prompt caching for a model that has it only on request (TD-5526), by
+    # the first ``prompt_caching`` rule that fits. Without one this does
+    # nothing: most servers cache by themselves.
+    prompt_cache: bool = True
     # When true, the picker's effort level goes out as ``reasoning_effort``
     # on this tier's requests. Turn it on only for a gateway or provider
     # that supports the field, so a server that rejects unknown fields
@@ -371,17 +379,18 @@ class TierConfig(BaseModel):
     # backup can never be priced as the free local model it stands in for.
     fallbacks: list[TierConfig] = Field(default_factory=list)
 
-    def timeout_key(self) -> tuple[float, float, float | None, float | None]:
-        """The timeouts a provider client is built with, as a cache key.
+    def timeout_key(self) -> tuple[float | str | None, ...]:
+        """What a provider client carries besides its server and key, as a cache key.
 
-        A client carries its timeouts, so two tiers, or a tier and its
-        backup (TD-5120), may share one only when these match too.
+        Its timeouts and, since TD-5517, its ``api``. Two tiers, or a tier
+        and its backup (TD-5120), may share one only when these match too.
         """
         return (
             self.connect_timeout,
             self.read_timeout,
             self.total_timeout,
             self.stream_idle_timeout,
+            self.api,
         )
 
     def timeouts(self) -> TimeoutConfig:
@@ -749,6 +758,23 @@ class LocalServerConfig(BaseModel):
                 "local_servers base_url must be a loopback or private LAN/Tailscale http(s) URL"
             )
         return url
+
+
+class PromptCachingRule(BaseModel):
+    """Models on one host that keep a prompt only when asked to (TD-5526)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    host: str = Field(min_length=1)
+    # Patterns as in ``vision_models``.
+    models: list[Annotated[str, Field(min_length=1)]] = Field(min_length=1)
+    # The API the marker belongs to, when it is not Chat Completions. A
+    # model this rule fits is asked through it.
+    api: ModelApi | None = None
+    # What reading and storing cost as a share of the input price, for a
+    # host whose model list has no prices for them.
+    cache_read_share: float | None = Field(default=None, ge=0)
+    cache_write_share: float | None = Field(default=None, ge=0)
 
 
 class ProjectContextConfig(BaseModel):
@@ -1668,10 +1694,9 @@ class RemoteConfig(BaseModel):
 class VoiceConfig(BaseModel):
     """Optional speech-to-text endpoint for hold-to-talk (TD-4701).
 
-    Empty ``base_url`` means the composer uses OS dictation only. A filled
-    URL is an OpenAI-compatible ``/audio/transcriptions`` root; the host
-    comes from this file, never from Python. Dictation itself is off until
-    Settings turns it on (``voice.yaml`` in the daemon's data directory).
+    Used when ``speech.base_url`` is empty (TD-5538). A filled URL is an
+    OpenAI-compatible ``/audio/transcriptions`` root; the host comes from
+    this file, never from Python. ``speech.enabled`` is the on/off.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -2048,7 +2073,8 @@ class LoopConfig(BaseModel):
     the wording and counting from before, so the two can be compared.
     ``goal_check`` (TD-5481, ``enforce`` only): ``per_item`` asks once per
     todo item, when the model marks it done, and takes "yes" only when a
-    check ran after the last edit. ``per_change`` asks after every step
+    check, or a look at what was edited, came after the last edit.
+    ``per_change`` asks after every step
     that changed the work and undoes a "not closer" step.
     ``review_rounds`` (TD-5485): after this many review rounds the turn
     ends even when the last one changed the work; 0 means no count.
@@ -2060,6 +2086,17 @@ class LoopConfig(BaseModel):
     review: LoopReview = "punch_list"
     goal_check: GoalCheckMode = "per_item"
     review_rounds: int = Field(default=DEFAULT_REVIEW_ROUNDS, ge=0)
+
+    @field_validator("enforcement", mode="before")
+    @classmethod
+    def _yaml_off(cls, v: Any) -> Any:
+        # YAML reads a bare ``off`` as a boolean (TD-5537). A bare ``on``
+        # names none of the modes, so it is refused with the words to write.
+        if v is True:
+            raise ValueError(
+                "YAML reads a bare on, yes or true as true; write enforce, remind or end_check"
+            )
+        return "off" if v is False else v
 
 
 class ToolsConfig(BaseModel):
@@ -2176,6 +2213,10 @@ class ModelConfig(BaseModel):
     # host has not said (TD-5435). fnmatch patterns. The shipped list is in
     # config.yaml; the loader fills it into older copies.
     vision_models: list[Annotated[str, Field(min_length=1)]] = Field(default_factory=list)
+    # Where a request has to ask for prompt caching (TD-5526); the first
+    # rule that fits counts. The shipped list is in config.yaml; the loader
+    # fills it into older copies.
+    prompt_caching: list[PromptCachingRule] = Field(default_factory=list)
     shell: ShellConfig = Field(default_factory=ShellConfig)
     sandbox: SandboxDefaults = Field(default_factory=SandboxDefaults)
     provider_retry: ProviderRetryConfig = Field(default_factory=ProviderRetryConfig)
@@ -2233,6 +2274,8 @@ class ModelConfig(BaseModel):
                 data = {**data, "local_servers": []}
             if data.get("vision_models") is None and "vision_models" in data:
                 data = {**data, "vision_models": []}
+            if data.get("prompt_caching") is None and "prompt_caching" in data:
+                data = {**data, "prompt_caching": []}
         return data
 
     @model_validator(mode="after")
@@ -2405,7 +2448,15 @@ class ModelConfig(BaseModel):
 
 
 class ConfigError(Exception):
-    """Raised when the model configuration is invalid or missing."""
+    """Raised when the model configuration is invalid or missing.
+
+    ``field`` is the form field at fault, when a person typed the value and
+    the words are about that one field (TD-5537).
+    """
+
+    def __init__(self, message: str, field: str | None = None) -> None:
+        super().__init__(message)
+        self.field = field
 
 
 NO_MODEL_MESSAGE = "No model is set up yet"
@@ -2510,8 +2561,25 @@ def _seed_source() -> Traversable:
     return resources.files("tstd").joinpath(_DEFAULT_CONFIG_RESOURCE)
 
 
+#: What a reader or a writer of a config.yaml that went away is told (TD-5536).
+CONFIG_GONE = "config.yaml is missing"
+
+#: The files whose settings this process runs on, from the file or from its last
+#: good copy. One that goes missing after that was taken away from outside. The
+#: shipped defaults in its place would be loaded over the settings in use, and
+#: copied over ``config.yaml.last-good``.
+_loaded_files: set[Path] = set()
+
+
+def runs_on(config_path: Path) -> None:
+    """This process runs on the settings of *config_path* from here on."""
+    _loaded_files.add(config_path)
+
+
 def ensure_user_config(path: Path | None = None) -> Path:
     """Copy the shipped default config to the resolved path if missing.
+
+    :class:`ConfigError` when this process had loaded the file before.
 
     Returns that path. ``None`` is the library file
     (:func:`config_yaml_path`). Both streams are closed before return,
@@ -2520,6 +2588,8 @@ def ensure_user_config(path: Path | None = None) -> Path:
     """
     config_path = path if path is not None else config_yaml_path()
     if not config_path.exists():
+        if config_path in _loaded_files:
+            raise ConfigError(CONFIG_GONE)
         config_path.parent.mkdir(parents=True, exist_ok=True)
         source = _seed_source()
         with source.open("rb") as src, config_path.open("wb") as dst:
@@ -2542,7 +2612,9 @@ def load_config(path: Path | None = None) -> ModelConfig:
             validation. Messages name the offending key.
     """
     config_path = ensure_user_config(path)
-    return config_from_data(_load_yaml(config_path), config_path)
+    config = config_from_data(_load_yaml(config_path), config_path)
+    runs_on(config_path)
+    return config
 
 
 # Top-level sections a user copy from before they existed is given from the
@@ -2571,6 +2643,7 @@ FILLED_FROM_SHIPPED: tuple[str, ...] = (
     "credentials",
     "local_servers",
     "vision_models",
+    "prompt_caching",
 )
 
 
@@ -2788,8 +2861,8 @@ def _apply_managed(config: ModelConfig, policy: ManagedPolicy, yours: dict[str, 
     if voice.base_url.strip() and not policy.host_allowed(voice.base_url):
         voice.base_url = ""
         refused.append(
-            "Voice input uses the computer's own dictation: the transcription host is "
-            "not one your organisation allows."
+            "The server in voice.base_url is not used for dictation: its host is not one "
+            "your organisation allows."
         )
     aloud = config.read_aloud
     if not all(policy.host_allowed(u) for u in (aloud.model_url, aloud.packages_url) if u):

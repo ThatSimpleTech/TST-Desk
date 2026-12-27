@@ -6,6 +6,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { CONNECTION_SCOPED, ProtocolClient, type SocketLike } from "./client";
+import type { ClientMessageUnion } from "./protocol";
 import fixtures from "./protocol-fixtures.json";
 
 interface FakeServer {
@@ -66,6 +67,7 @@ function buildClient(opts: {
   baseBackoffMs?: number;
   maxBackoffMs?: number;
   attach?: string;
+  onUnsent?: (msg: ClientMessageUnion) => void;
 } = {}) {
   const sockets: FakeSocket[] = [];
   const servers: FakeServer[] = [];
@@ -88,7 +90,7 @@ function buildClient(opts: {
       baseBackoffMs: opts.baseBackoffMs ?? 5,
       maxBackoffMs: opts.maxBackoffMs ?? 20,
     },
-    { onStateChange, onEvent },
+    { onStateChange, onEvent, onUnsent: opts.onUnsent },
   );
 
   return {
@@ -188,6 +190,15 @@ describe("send", () => {
     expect(ok).toBe(false);
     // Only the hello handshake frame is on the wire.
     expect(h.sockets[0].sent.length).toBe(1);
+  });
+
+  it("reports a message it could not send, but not one the window sends again by itself", async () => {
+    const unsent: ClientMessageUnion[] = [];
+    const h = buildClient({ onUnsent: (msg) => unsent.push(msg) });
+    const stop: ClientMessageUnion = { type: "stop_turn", session_id: "s1" };
+    h.client.send(stop);
+    h.client.send(stop, false);
+    expect(unsent).toEqual([stop]);
   });
 });
 

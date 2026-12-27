@@ -22,7 +22,7 @@
 import { onEvent, onConnectionState, sendToDaemon } from "./connection-status.svelte.js";
 import { sendKeyCheck, takeVerdict } from "./key-tests.svelte.js";
 import { openWorkspace } from "./session-status.svelte.js";
-import type { DaemonEventUnion, EndpointModel, LocalServer } from "./protocol";
+import type { DaemonEventUnion, EndpointModel, LocalServer, TestedWindow } from "./protocol";
 
 export type WizardStep = "welcome" | "model" | "workspace" | "done";
 export const WIZARD_STEPS: readonly WizardStep[] = ["welcome", "model", "workspace", "done"] as const;
@@ -49,12 +49,21 @@ function blankModelForm() {
 		contextWindow: null as number | null,
 		inputPrice: null as number | null,
 		outputPrice: null as number | null,
+		cacheReadPrice: null as number | null,
+		cacheWritePrice: null as number | null,
 		adding: false,
 		addError: "",
 		/** The preset add_model wrote (the active one after the ack). */
 		added: "",
 		testing: false,
-		test: null as { ok: boolean; reply: string; detail: string } | null,
+		/** `leftOut`: settings the model's server refused, so they are not sent (TD-5516). */
+		test: null as {
+			ok: boolean;
+			reply: string;
+			detail: string;
+			leftOut?: string[];
+			window?: TestedWindow | null;
+		} | null,
 	};
 }
 
@@ -170,7 +179,13 @@ function reduce(event: DaemonEventUnion): void {
 			break;
 		case "model_tested":
 			onboarding.model.testing = false;
-			onboarding.model.test = { ok: event.ok, reply: event.reply, detail: event.detail };
+			onboarding.model.test = {
+				ok: event.ok,
+				reply: event.reply,
+				detail: event.detail,
+				leftOut: event.left_out,
+				window: event.window
+			};
 			break;
 		case "error":
 			if (onboarding.model.adding) {
@@ -303,6 +318,8 @@ export function pickManualModel(slug: string): void {
 	form.contextWindow = null;
 	form.inputPrice = null;
 	form.outputPrice = null;
+	form.cacheReadPrice = null;
+	form.cacheWritePrice = null;
 	if (form.label === "") form.label = labelFromSlug(trimmed);
 	form.listError = "";
 	form.sub = "label";
@@ -315,6 +332,8 @@ export function pickModel(row: EndpointModel): void {
 	form.contextWindow = row.context_window ?? null;
 	form.inputPrice = row.input_price ?? null;
 	form.outputPrice = row.output_price ?? null;
+	form.cacheReadPrice = row.cache_read_price ?? null;
+	form.cacheWritePrice = row.cache_write_price ?? null;
 	if (form.label === "") form.label = labelFromSlug(row.id);
 	form.sub = "label";
 }
@@ -337,6 +356,8 @@ export function addModel(label: string, description: string): void {
 		...(form.contextWindow !== null ? { context_window: form.contextWindow } : {}),
 		...(form.inputPrice !== null ? { input_price: form.inputPrice } : {}),
 		...(form.outputPrice !== null ? { output_price: form.outputPrice } : {}),
+		...(form.cacheReadPrice !== null ? { cache_read_price: form.cacheReadPrice } : {}),
+		...(form.cacheWritePrice !== null ? { cache_write_price: form.cacheWritePrice } : {}),
 	});
 	if (!sent) {
 		form.adding = false;

@@ -8,12 +8,15 @@
 		expanded,
 		live = false,
 		label,
+		plain = false,
 		ontoggle,
 		children,
 	}: {
 		expanded: boolean;
 		live?: boolean;
 		label: string;
+		/** The body holds rows of its own, not one block of text. */
+		plain?: boolean;
 		ontoggle: () => void;
 		children: Snippet;
 	} = $props();
@@ -27,7 +30,7 @@
 		<span class="label" class:shimmer={live}>{label}</span>
 	</button>
 	{#if expanded}
-		<div class="body">{@render children()}</div>
+		<div class="body" class:plain>{@render children()}</div>
 	{/if}
 </div>
 
@@ -71,6 +74,10 @@
 		color: var(--color-ink-muted);
 		white-space: pre-wrap;
 		user-select: text;
+	}
+
+	.body.plain {
+		white-space: normal;
 	}
 
 	.shimmer {

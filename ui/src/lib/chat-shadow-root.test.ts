@@ -69,8 +69,9 @@ describe("a chat message in its own shadow root", () => {
 		await tick();
 		const host = document.body.querySelector(".markdown-host");
 		expect(document.body.querySelectorAll(".markdown-host")).toHaveLength(1);
-		// Live: the placeholder is there, not yet KaTeX.
-		expect(deepQuery(document.body, ".md-katex-ph")).not.toBeNull();
+		// Live: the placeholder is there, not yet KaTeX. It may come after the
+		// rest that follows the first drawing (TD-5540).
+		await vi.waitFor(() => expect(deepQuery(document.body, ".md-katex-ph")).not.toBeNull());
 		props.live = false;
 		flushSync();
 		await vi.waitFor(() => expect(deepQuery(document.body, ".katex")).not.toBeNull());

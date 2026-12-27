@@ -62,6 +62,10 @@ class TakeoverUnavailable(RuntimeError):
     """This session has no way to tell the person's input from ours."""
 
 
+class DisplayGone(TakeoverUnavailable):
+    """The display to watch cannot be reached. Another one can come, after a new login."""
+
+
 @dataclass(frozen=True)
 class RealInput:
     """One input event, already classified by its source."""
@@ -272,7 +276,7 @@ def _ensure_watcher(g: TakeoverGuard) -> None:
     if not (cfg.takeover_enabled or cfg.takeover_double_escape):
         return
     with _SETUP:
-        if _WATCHER is None:
+        if _WATCHER is None or _WATCHER.display_gone:
             factory = _source_factory()
             if factory is None:
                 return
@@ -355,6 +359,7 @@ def reset() -> None:
 __all__ = [
     "DEADBAND_PX",
     "DOUBLE_ESCAPE_SECONDS",
+    "DisplayGone",
     "Listening",
     "RealInput",
     "TakeoverGuard",

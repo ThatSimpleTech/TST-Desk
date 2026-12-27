@@ -18,6 +18,7 @@ from .protocol import (
     CostUpdate,
     DaemonEvent,
     TurnComplete,
+    TurnRetried,
     UserTurn,
     VerifyResult,
     VerifyStarted,
@@ -41,11 +42,11 @@ REVIEW_CUT_BY_RESTART = "Not reviewed: TST Desk restarted during the review."
 
 
 def open_turn(events: Sequence[DaemonEvent]) -> bool:
-    """True when the last ``user_turn`` has no ``turn_complete`` after it."""
+    """True when the last turn to start has no ``turn_complete`` after it."""
     last_user = 0
     last_complete = 0
     for event in events:
-        if isinstance(event, UserTurn):
+        if isinstance(event, UserTurn | TurnRetried):
             last_user = max(last_user, event.seq)
         elif isinstance(event, TurnComplete):
             last_complete = max(last_complete, event.seq)
@@ -69,7 +70,7 @@ def crashed_turn(
             if event.failed:
                 return None
             break
-        if isinstance(event, UserTurn) and event.steer is None:
+        if isinstance(event, TurnRetried) or (isinstance(event, UserTurn) and event.steer is None):
             started = event.ts or now
             break
         if isinstance(event, CostUpdate) and cost == 0.0:

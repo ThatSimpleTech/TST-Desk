@@ -234,7 +234,6 @@ async def test_every_buffered_call_is_kept_when_the_first_meets_a_lock(tmp_path:
     for cost in (1.0, 2.0, 3.0):
         writer.record_model_call(session.id, make_record(cost=cost), is_classifier=False)
     with locked(db):
-        writer._flush_pending_model_calls(session.id)
         await writer._queue.join()
         assert store.verify_chain().waiting == 3
     store._land_kept()
@@ -297,7 +296,6 @@ async def test_a_flush_tells_a_lost_call_before_a_kept_one(
     monkeypatch.setattr(store, "was_kept", lambda exc: exc is kept)
     for cost in (1.0, 2.0):
         writer.record_model_call(session.id, make_record(cost=cost), is_classifier=False)
-    writer._flush_pending_model_calls(session.id)
     await writer._queue.join()
     (told,) = _errors(session)
     assert "not being recorded" in told.message

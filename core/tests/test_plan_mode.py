@@ -30,6 +30,7 @@ from tstd.autonomy.classifier import (
     DecisionClass,
     DecisionClassifier,
 )
+from tstd.chat_history_rows import typed_text
 from tstd.daemon import Daemon
 from tstd.mock import Script
 from tstd.notify import discord, ntfy, slack, telegram
@@ -379,7 +380,8 @@ async def test_a_write_while_planning_is_refused_and_the_model_is_told(make_run:
     # The message reached the model with the plan-mode note after it.
     first = run.provider.calls[0]
     user = [m for m in first.messages if m.role == "user"][-1]
-    assert user.content == f"add greet.py\n\n{PLAN_NOTE}"
+    assert typed_text(user.content) == "add greet.py"
+    assert str(user.content).endswith(f"]\n\n{PLAN_NOTE}")
 
 
 async def test_without_plan_mode_the_message_has_no_note(make_run: Any) -> None:
@@ -387,7 +389,7 @@ async def test_without_plan_mode_the_message_has_no_note(make_run: Any) -> None:
     await run.message("hello")
     await run.finished()
     user = [m for m in run.provider.calls[0].messages if m.role == "user"][-1]
-    assert user.content == "hello"
+    assert typed_text(user.content) == "hello" and PLAN_NOTE not in str(user.content)
 
 
 async def test_approving_ends_plan_mode_with_the_plan_pinned(make_run: Any) -> None:
@@ -562,7 +564,8 @@ async def test_plan_mode_outlives_a_restart_and_writes_stay_refused(tmp_path: Pa
         assert (result.status, result.error_code) == ("error", "plan_mode")
         assert not (ws / "greet.py").exists()
         user = [m for m in provider.calls[0].messages if m.role == "user"][-1]
-        assert user.content == f"add greet.py\n\n{PLAN_NOTE}"
+        assert typed_text(user.content) == "add greet.py"
+        assert str(user.content).endswith(f"]\n\n{PLAN_NOTE}")
     finally:
         await _shutdown(second, sid)
 

@@ -79,7 +79,10 @@ def check_name(kind: ValueKind, name: str) -> None:
             )
         return
     if not HEADER_NAME_RE.match(name):
-        raise ValueError(f"header name {name!r} is not a valid HTTP field name")
+        raise ValueError(
+            f"header name {name!r} can't be used: write letters, numbers and dashes, "
+            "such as X-Api-Key"
+        )
     folded = name.lower()
     if (
         folded in RESERVED_HEADERS

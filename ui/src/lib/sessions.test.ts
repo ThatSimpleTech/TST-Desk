@@ -140,7 +140,7 @@ import {
 import { railFunctions } from "./rail";
 import { machines, resetMachines } from "./machines.svelte.js";
 import { NEW_SESSION_REPLY_MS } from "./pending-new-session";
-import { projects, resetProjects, showArtifacts, showProjects, showScheduled } from "./projects.svelte.js";
+import { projects, resetProjects, showArtifacts, showCode, showProjects, showScheduled } from "./projects.svelte.js";
 
 // ── Fixtures ───────────────────────────────────────────────────────────────
 
@@ -469,6 +469,25 @@ describe("new session", () => {
     expect(sentTypes()).toEqual(["new_session", "list_sessions"]);
   });
 
+  // SCHEDVOICE-07: the chat was made and the page stayed where it was.
+  it.each([
+    ["Scheduled", showScheduled],
+    ["Projects", showProjects],
+    ["Artifacts", showArtifacts],
+    ["Code", showCode],
+  ])("shows the new chat when pressed on %s", (_page, show) => {
+    show();
+    expect(newSession()).toBe(true);
+    expect(projects.surface).toBe("home");
+  });
+
+  it("stays on the page when nothing was sent", () => {
+    showScheduled();
+    mocks.sendResult = false;
+    expect(newSession()).toBe(false);
+    expect(projects.surface).toBe("scheduled");
+  });
+
   it("does not treat the anchor's own transitions as the new session", () => {
     newSession();
     emit(sessionState("s1", "running"));
@@ -676,7 +695,7 @@ describe("presentation helpers", () => {
     expect(recencyLabel("not-a-date", now)).toBe("");
   });
 
-  it("row title is the short id; subtitle names the workspace", () => {
+  it("row title is New chat until it has one; subtitle names the workspace", () => {
     const row = {
       sessionId: "abc12345-0000-0000-0000-000000000000",
       workspacePath: "/ws/api-server",
@@ -690,7 +709,7 @@ describe("presentation helpers", () => {
       machine: null,
       worktree: null,
     };
-    expect(rowTitle(row)).toBe("abc12345");
+    expect(rowTitle(row)).toBe("New chat");
     expect(rowSubtitle(row)).toBe("api-server");
   });
 
@@ -754,7 +773,7 @@ describe("presentation helpers", () => {
     emit(sessionList([["abc12345-xxxx", "2026-08-14T09:00:00Z", "idle", "/ws/proj", false, false, "Custom"]]));
     expect(rowTitle(sessions.rows[0])).toBe("Custom");
     emit(sessionList([["abc12345-xxxx", "2026-08-14T09:00:00Z", "idle", "/ws/proj", false, false, null]]));
-    expect(rowTitle(sessions.rows[0])).toBe("abc12345");
+    expect(rowTitle(sessions.rows[0])).toBe("New chat");
   });
 
   it("row title display is capped at 20 characters (TD-1720)", () => {
@@ -778,7 +797,7 @@ describe("turn activity (TD-1720)", () => {
     emit(sessionList([["s1", "2026-08-14T09:00:00Z", "running"]]));
     expect(sessions.rows[0]?.busy).toBe(false);
     expect(liveActivity(sessions.rows[0]!)).toBe("finished");
-    expect(ACTIVITY_LABELS.finished).toBe("Finished");
+    expect(ACTIVITY_LABELS.finished).toBe("Done");
   });
 
   it("turn evidence on the wire updates busy in place", () => {

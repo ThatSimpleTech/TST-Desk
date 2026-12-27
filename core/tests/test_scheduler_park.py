@@ -537,7 +537,7 @@ async def test_a_parked_summary_is_redacted(tmp_path: Path) -> None:
     workspace = tmp_path / "ws"
     workspace.mkdir()
     key = "sk-" + "c" * 40  # tst-secret-ok
-    job = _job(workspace)
+    job = save_job(data, _job(workspace))
     deliver = RecordingDeliver()
     await park_run(
         data,

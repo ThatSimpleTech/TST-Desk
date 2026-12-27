@@ -6,7 +6,8 @@
 	// is left out, because a job cannot follow itself. An id the list no
 	// longer has still has to appear, or Save would clear a link the user
 	// did not touch.
-	import { scheduled, setDraftField } from '../scheduled.svelte.js';
+	import { refusedJobField, scheduled, setDraftField } from '../scheduled.svelte.js';
+	import ScheduledFieldError from './ScheduledFieldError.svelte';
 
 	let choices = $derived.by(() => {
 		const options = scheduled.items
@@ -23,6 +24,7 @@
 <label class="field">
 	<span>Then run</span>
 	<select
+		{...refusedJobField('then')}
 		value={scheduled.draft.then}
 		onchange={(e) => setDraftField('then', e.currentTarget.value)}
 	>
@@ -33,6 +35,7 @@
 	</select>
 	<span class="hint">Runs once after this job succeeds.</span>
 </label>
+<ScheduledFieldError name="then" />
 
 <style>
 	.field {

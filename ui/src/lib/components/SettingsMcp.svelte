@@ -2,7 +2,8 @@
 	import ConfirmButton from './ConfirmButton.svelte';
 	// MCP servers (TD-4403). The list is daemon truth from setup_state.
 	// Command is argv tokens. A token goes to the keychain (TD-5110): the
-	// value field is write-only and is cleared once it is sent.
+	// value field is write-only and is cleared once the keychain has it. A
+	// refused server or token stays typed, with the reason beside it (TD-5537).
 	import {
 		settings,
 		saveMcpServer,
@@ -14,6 +15,10 @@
 		type McpValueRow,
 	} from "../settings.svelte.js";
 	import { originWords, permissionCopy } from "../phone-permissions";
+	import { onDestroy } from "svelte";
+	import { refusedAttrs } from "../field-error";
+	import { awaitAnswer, forgetForms, refusalOf } from "../form-refusals.svelte.js";
+	import FieldError from "./FieldError.svelte";
 	import SettingsMcpImport from "./SettingsMcpImport.svelte";
 	import ManagedNote from "./ManagedNote.svelte";
 	import ManagedScope from "./ManagedScope.svelte";
@@ -35,6 +40,9 @@
 	let secretNames = $state<Record<string, string>>({});
 	let secretValues = $state<Record<string, string>>({});
 
+	const adding = $derived(refusalOf("mcp"));
+	onDestroy(() => forgetForms("mcp"));
+
 	// TD-5419: a server the policy pins is read-only here; one its allow-list
 	// refuses is listed with the daemon's reason, since it never starts.
 	function held(id: string): boolean {
@@ -47,9 +55,20 @@
 
 	function saveSecret(id: string): void {
 		if (!canSaveSecret(id)) return;
-		saveMcpSecret(id, secretNames[id] ?? "", secretValues[id] ?? "");
-		secretNames[id] = "";
-		secretValues[id] = "";
+		const name = (secretNames[id] ?? "").trim().toLowerCase();
+		awaitAnswer(saveMcpSecret(id, secretNames[id] ?? "", secretValues[id] ?? ""), {
+			form: `mcp:${id}`,
+			kind: "set_mcp_secret",
+			fields: ["name", "value"],
+			landed: () =>
+				(settings.mcpServers.find((s) => s.id === id)?.values ?? []).some(
+					(v) => v.name.toLowerCase() === name && v.source === "keychain" && v.stored,
+				),
+			saved: () => {
+				secretNames[id] = "";
+				secretValues[id] = "";
+			},
+		});
 	}
 
 	function valueLabel(server: McpServerRow): string {
@@ -88,11 +107,27 @@
 			url: draftTransport === "http" ? url : "",
 			enabled: true,
 		};
-		saveMcpServer(row);
-		draftId = "";
-		draftTransport = "stdio";
-		draftCommand = [""];
-		draftUrl = "";
+		awaitAnswer(saveMcpServer(row), {
+			form: "mcp",
+			kind: "set_mcp_server",
+			fields: ["id", draftTransport === "stdio" ? "command" : "url"],
+			landed: () => settings.mcpServers.some((s) => sameServer(s, row)),
+			saved: () => {
+				draftId = "";
+				draftTransport = "stdio";
+				draftCommand = [""];
+				draftUrl = "";
+			},
+		});
+	}
+
+	function sameServer(a: McpServerRow, b: McpServerRow): boolean {
+		return (
+			a.id === b.id &&
+			a.transport === b.transport &&
+			a.url === b.url &&
+			a.command.join("\n") === b.command.join("\n")
+		);
 	}
 
 	function canAdd(): boolean {
@@ -113,6 +148,7 @@
 {/if}
 
 {#each settings.mcpServers as server (server.id)}
+	{@const refused = refusalOf(`mcp:${server.id}`)}
 	<div class="row">
 		<p class="name" id="{uid}-server-{server.id}">{server.id}</p>
 		<p class="meta">
@@ -177,23 +213,28 @@
 				<input
 					class="input"
 					type="text"
+					{...refusedAttrs(`${uid}-${server.id}-name`, refused.fields.name)}
 					autocomplete="off"
 					value={secretNames[server.id] ?? ""}
 					placeholder={server.transport === "stdio" ? "GITHUB_TOKEN" : "Authorization"}
 					oninput={(e) => (secretNames[server.id] = e.currentTarget.value)}
 				/>
 			</label>
+			<FieldError id="{uid}-{server.id}-name" words={refused.fields.name} />
 			<label class="field">
 				<span class="field-name">Value</span>
 				<input
 					class="input"
 					type="password"
+					{...refusedAttrs(`${uid}-${server.id}-value`, refused.fields.value)}
 					autocomplete="off"
 					value={secretValues[server.id] ?? ""}
 					placeholder={server.transport === "stdio" ? "Paste token" : "Bearer …"}
 					oninput={(e) => (secretValues[server.id] = e.currentTarget.value)}
 				/>
 			</label>
+			<FieldError id="{uid}-{server.id}-value" words={refused.fields.value} />
+			<FieldError id="{uid}-{server.id}-refused" words={refused.message || undefined} />
 			<div class="actions">
 				<button
 					class="btn"
@@ -214,8 +255,15 @@
 <p class="hint">Add a server — id is a lowercase slug.</p>
 <label class="field">
 	<span class="field-name">Id</span>
-	<input class="input" type="text" bind:value={draftId} placeholder="example" />
+	<input
+		class="input"
+		type="text"
+		{...refusedAttrs(`${uid}-id`, adding.fields.id)}
+		bind:value={draftId}
+		placeholder="example"
+	/>
 </label>
+<FieldError id="{uid}-id" words={adding.fields.id} />
 <div class="field">
 	<span class="field-name">Transport</span>
 	<div class="group" role="radiogroup" aria-label="Transport">
@@ -244,6 +292,7 @@
 			<input
 				class="input"
 				type="text"
+				{...i === 0 ? refusedAttrs(`${uid}-command`, adding.fields.command) : {}}
 				value={token}
 				placeholder={i === 0 ? "npx" : "-y"}
 				oninput={(e) => setArg(i, e.currentTarget.value)}
@@ -251,6 +300,7 @@
 			<button class="btn" type="button" onclick={() => removeArg(i)}>Remove</button>
 		</label>
 	{/each}
+	<FieldError id="{uid}-command" words={adding.fields.command} />
 	<div class="actions">
 		<button class="btn" type="button" onclick={addArg}>Add argument</button>
 	</div>
@@ -260,14 +310,17 @@
 		<input
 			class="input"
 			type="text"
+			{...refusedAttrs(`${uid}-url`, adding.fields.url)}
 			bind:value={draftUrl}
 			placeholder="http://127.0.0.1:8765/mcp"
 		/>
 	</label>
+	<FieldError id="{uid}-url" words={adding.fields.url} />
 {/if}
 {#if draftId.trim() !== "" && held(draftId.trim())}
 	<ManagedNote text={managedNote(settings.managed)} />
 {/if}
+<FieldError id="{uid}-refused" words={adding.message || undefined} />
 <div class="actions">
 	<button class="btn" type="button" disabled={!canAdd()} onclick={addServer}>Add server</button>
 </div>

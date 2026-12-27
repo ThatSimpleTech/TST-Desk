@@ -178,6 +178,24 @@ describe("tool folds (TD-1902)", () => {
     expect(toolLabel(fold("delegate", { task: "Fix   the\nflaky tests" }))).toBe("delegate · Fix the flaky tests");
     expect(toolLabel(fold("delegate", { task: "x".repeat(50) }))).toBe(`delegate · ${"x".repeat(40)}…`);
     expect(toolLabel(fold("delegate", { task: "Fix the tests" }, "error"))).toBe("delegate failed · Fix the tests");
-    expect(toolLabel(fold("fs_read", { path: "a.txt" }))).toBe("fs_read");
+    // TD-5522: a step says which file or command.
+    expect(toolLabel(fold("fs_read", { path: "a.txt" }))).toBe("fs_read · a.txt");
+  });
+
+  it("a call held back until the goal is written says so, not that it failed (TD-5536)", () => {
+    const held = {
+      toolCallId: "tc-9",
+      name: "delegate",
+      arguments: { task: "Fix the tests" },
+      status: "error" as const,
+      errorCode: "goal_gate",
+      waitsFor: "goal" as "goal" | null,
+    };
+    expect(toolLabel(held)).toBe("delegate waiting for the goal first · Fix the tests");
+    // The same gate also holds calls for a question or a check.
+    expect(toolLabel({ ...held, waitsFor: null })).toBe("delegate not run yet · Fix the tests");
+    expect(toolLabel({ ...held, waitsFor: null, errorCode: "delegate_failed" })).toBe(
+      "delegate failed · Fix the tests",
+    );
   });
 });

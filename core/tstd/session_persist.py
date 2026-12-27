@@ -258,6 +258,23 @@ class LogTail:
         return self.events[-1][0] if self.events else 0
 
 
+# The events that start and end a turn.
+_TURN_STARTS = frozenset({"user_turn", "turn_retried"})
+_TURN_EDGES = _TURN_STARTS | {"turn_complete"}
+
+
+def _turn_edge(raw: bytes) -> str | None:
+    """The line's type when it starts or ends a turn. Other lines are not parsed."""
+    if not any(edge.encode() in raw for edge in _TURN_EDGES):
+        return None
+    try:
+        row = json.loads(raw)
+    except ValueError:
+        return None
+    kind = row.get("type") if isinstance(row, dict) else None
+    return kind if kind in _TURN_EDGES else None
+
+
 class SessionPersist:
     """One directory per session under ``data_dir/sessions/<id>/``."""
 
@@ -554,6 +571,38 @@ class SessionPersist:
         if not events and size > 0:
             return None
         return LogTail(events=tuple(sorted(events)), whole=start == 0)
+
+    def turn_open(self, session_id: str, tail: LogTail | None) -> bool:
+        """Whether the chat's last turn never ended (TD-5523; ``turn_seal.open_turn``).
+
+        The newest line that starts or ends a turn says so, and *tail* mostly
+        holds it. One long turn can fill the whole tail; only then is the log
+        read further back, up to that line and no further.
+        """
+        if tail is not None:
+            for _seq, kind in reversed(tail.events):
+                if kind in _TURN_EDGES:
+                    return kind in _TURN_STARTS
+            if tail.whole:
+                return False
+        path = self.dir_for(session_id) / _EVENTS
+        try:
+            with path.open("rb") as handle:
+                end = handle.seek(0, os.SEEK_END)
+                rest = b""  # the start of a line whose end was read before it
+                while end > 0:
+                    start = max(0, end - _TAIL_BYTES)
+                    handle.seek(start)
+                    lines = (handle.read(end - start) + rest).split(b"\n")
+                    rest = lines.pop(0) if start > 0 else b""
+                    for raw in reversed(lines):
+                        edge = _turn_edge(raw)
+                        if edge is not None:
+                            return edge in _TURN_STARTS
+                    end = start
+        except OSError:
+            return False
+        return False
 
     def has_conversation(self, session_id: str) -> bool:
         """Whether the chat has a saved conversation (a revive would start its loop)."""

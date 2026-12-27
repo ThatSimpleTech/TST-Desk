@@ -62,4 +62,16 @@ describe("TimelineEntryRow for context_compacted (TD-5150)", () => {
 		expect(el.querySelector(".kind")?.textContent).toBe("Compaction");
 		expect(el.querySelector(".title")?.textContent).toBe("Context compacted");
 	});
+
+	it("says when the summary failed, and why (TD-5519)", () => {
+		const event = fixtures.context_compacted_fallback as ContextCompacted;
+		const el = row(event);
+		expect(el.classList.contains("row--warning")).toBe(true);
+		expect(el.querySelector(".kind")?.textContent).toBe("Compaction");
+		expect(el.querySelector(".title")?.textContent).toBe("Summary failed, messages shortened");
+		expect(el.querySelector(".preview")?.textContent).toBe(
+			"no summary after 120 seconds · 23412 → 17595 tokens (12 dropped)",
+		);
+		expect(eventToEntry(event)?.details.summary_error).toBe("no summary after 120 seconds");
+	});
 });

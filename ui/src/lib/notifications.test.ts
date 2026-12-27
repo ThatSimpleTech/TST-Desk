@@ -65,6 +65,15 @@ afterEach(() => {
 });
 
 describe("error copy", () => {
+  it("a model the organisation blocks and a locked key store name themselves (TD-5536)", () => {
+    const blocked = turnFailureCopy("managed_by_policy");
+    expect(blocked?.severity).toBe("banner");
+    expect(blocked?.title).toBe("Your organisation does not allow this model");
+    const locked = turnFailureCopy("keychain_locked");
+    expect(locked?.title).toBe("The key store is locked");
+    for (const spec of [blocked, locked]) expect(spec?.body).not.toContain("API key");
+  });
+
   it("missing key and auth failure are banners naming the fix", () => {
     for (const code of ["missing_api_key", "auth_failed"] as const) {
       const spec = turnFailureCopy(code);
@@ -94,7 +103,7 @@ describe("error copy", () => {
     expect(spec?.severity).toBe("banner");
     expect(spec?.title).not.toBe("Turn failed");
     expect(spec?.body).not.toContain("model_unresolved");
-    expect(spec?.body).toContain("slug:");
+    expect(spec?.body).toContain("pick another model"); // TD-5530: the fix in the window
     expect(spec?.body).toMatch(/diagnostics/i);
   });
 
@@ -114,7 +123,7 @@ describe("error copy", () => {
     expect(spec?.severity).toBe("banner");
     expect(spec?.title).toBe("Context window exceeded");
     expect(spec?.body).toMatch(/context window/i);
-    expect(spec?.body).toMatch(/config\.yaml/);
+    expect(spec?.body).toMatch(/[Ss]witch/); // TD-5530: the fix in the window
     expect(spec?.body).not.toMatch(/ContextWindowExceeded|litellm|maximum context length/i);
   });
 

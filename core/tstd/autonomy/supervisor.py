@@ -47,13 +47,19 @@ _JSON_HINT = (
     '"class_a_drifted": true|false, "progress_real": true|false} '
     "or three YES/NO/DRIFT lines in order."
 )
-_LINE_TOKEN = re.compile(
-    r"^(?:\d+[.)]\s*)?(YES|NO|DRIFT|THRASHING|TRUE|FALSE)\s*$",
+#: One answer line (TD-5520): its number, the question if it was repeated,
+#: then the word. Text may follow after punctuation: "1. NO, it left the
+#: objective". "No problem, it serves the objective" is not a no, and a wrong
+#: no undoes work, so a word that runs on into a sentence is not an answer.
+_LINE_ANSWER = re.compile(
+    r"^[\s>*_`#-]*(?:(?P<number>\d+)\s*[.):]?[\s*_`]*)?(?:.*\?\s*(?:\([^)]*\))?[\s:*_`\-\u2013\u2014]*)?"
+    r"(?P<word>YES|NO\s+DRIFT|NO|DRIFT(?:ED)?|THRASHING|TRUE|FALSE)\b[\s*_`]*"
+    r"(?=[:,.;!(\u2013\u2014]|-\s|$)",
     re.IGNORECASE,
 )
 _TRUTHY = frozenset({"YES", "TRUE"})
-_FALSY = frozenset({"NO", "FALSE"})
-_DRIFT = frozenset({"YES", "TRUE", "DRIFT"})
+_FALSY = frozenset({"NO", "FALSE", "NO DRIFT"})
+_DRIFT = frozenset({"YES", "TRUE", "DRIFT", "DRIFTED"})
 _NOT_PROGRESS = frozenset({"NO", "FALSE", "THRASHING"})
 
 ClientFactory = Callable[["TierConfig"], Awaitable[Any]]
@@ -83,15 +89,18 @@ def parse_drift_answer(text: str) -> DriftCheckResult:
     """Parse JSON or three YES/NO/DRIFT lines.
 
     An empty or unparseable validator reply (e.g. a transient provider error)
-    is logged as ``unparseable=True`` without declaring drift, so an outage
-    never reverts good commits.
+    is ``unparseable=True`` without declaring drift, so an outage never
+    reverts good commits. That is "not checked", not clean (TD-5520). One
+    clear answer that says drift is drift, though another cannot be read.
     """
     parsed = _try_json(text) or _try_lines(text)
-    if parsed is None or None in parsed:
+    if parsed is None:
         return DriftCheckResult(None, None, None, False, text, unparseable=True)
     serves, drifted, progress = parsed
-    assert serves is not None and drifted is not None and progress is not None
-    return DriftCheckResult(serves, drifted, progress, not serves or drifted or not progress, text)
+    drift = serves is False or drifted is True or progress is False
+    return DriftCheckResult(
+        serves, drifted, progress, drift, text, unparseable=not drift and None in parsed
+    )
 
 
 def _coerce(value: object, truthy: frozenset[str], falsy: frozenset[str]) -> bool | None:
@@ -137,16 +146,24 @@ def _json_object(text: str) -> dict[str, Any] | None:
 
 
 def _try_lines(text: str) -> tuple[bool | None, bool | None, bool | None] | None:
-    tokens = [
-        m.group(1).upper() for line in text.splitlines() if (m := _LINE_TOKEN.match(line.strip()))
-    ]
-    if len(tokens) < 3:
+    found = [m for line in text.splitlines() if (m := _LINE_ANSWER.match(line))]
+    numbered = {n: {_token(m) for m in found if m.group("number") == n} for n in ("1", "2", "3")}
+    if any(numbered.values()):
+        # None for a question with no answer, or answered both ways.
+        tokens = [next(iter(t)) if len(t) == 1 else "" for t in numbered.values()]
+    elif len(found) >= 3:
+        tokens = [_token(m) for m in found]
+    else:
         return None
     return (
         _coerce(tokens[0], _TRUTHY, _FALSY),
         _coerce(tokens[1], _DRIFT, _FALSY),
         _coerce(tokens[2], _TRUTHY, _NOT_PROGRESS),
     )
+
+
+def _token(match: re.Match[str]) -> str:
+    return " ".join(match.group("word").upper().split())
 
 
 def attach_drift_check(
@@ -215,7 +232,11 @@ async def maybe_check_drift(session: Session) -> DriftCheckResult | None:
         check_every=session.autonomy_check_every,
     ):
         return None
+    checked_to = session.autonomy_last_check_sha, session.autonomy_ledger_seen
     result = await run_drift_check(session)
+    if result.unparseable:
+        # Nobody judged this span, so the next check covers it too (TD-5520).
+        session.autonomy_last_check_sha, session.autonomy_ledger_seen = checked_to
     session.last_drift_check = result
     session.autonomy_class_b = False
     log.info(
@@ -329,7 +350,8 @@ def _test_output(session: Session) -> str:
         return NO_TEST_OUTPUT
     lines: list[str] = []
     for item in results:
-        lines.append(f"{'GREEN' if item.green else 'RED'} ({item.via}): {item.item}")
+        mark = "GREEN" if item.green else "RED" if item.decided else "NOT CHECKED"
+        lines.append(f"{mark} ({item.via}): {item.item}")
         if item.detail:
             lines.append(item.detail)
     return "\n".join(lines) if lines else NO_TEST_OUTPUT

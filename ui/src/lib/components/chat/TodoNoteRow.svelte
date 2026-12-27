@@ -9,7 +9,7 @@
 
 	const text = $derived(note !== null ? todoLabel(note) : goal !== null ? goalLabel(goal) : '');
 	const kind = $derived(
-		note !== null ? note.kind : goal !== null ? `goal-${goal.answer}` : ''
+		note !== null ? (note.byApp ? 'goal-by-app' : note.kind) : goal !== null ? `goal-${goal.answer}` : ''
 	);
 </script>
 
@@ -25,6 +25,7 @@
 	}
 	.todo-note[data-kind='paused'],
 	.todo-note[data-kind='goal_changed'],
+	.todo-note[data-kind='goal-by-app'],
 	.todo-note[data-kind='goal-not_closer'] {
 		color: var(--color-ink);
 	}

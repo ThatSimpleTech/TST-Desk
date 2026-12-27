@@ -13,6 +13,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from typing import Any
 
+from tst_cu_mcp.backends import linux_xlib
 from tst_cu_mcp.overlay.agents import Agent
 from tst_cu_mcp.overlay.style import (
     CORE_WIDTH_PX,
@@ -114,6 +115,8 @@ class LinuxOverlay:
     def _ensure(self) -> bool:
         if self.degraded:
             return False
+        if self._dpy is not None and linux_xlib.lost(self._dpy):
+            self._destroy()
         if self._dpy is not None:
             return True
         try:
@@ -128,9 +131,11 @@ class LinuxOverlay:
         from tst_cu_mcp.backends import get_backend
 
         x11 = _load_x11()
-        dpy = x11.XOpenDisplay(None)
+        dpy = linux_xlib.open_display(x11.lib)
         if not dpy:
-            raise RuntimeError("XOpenDisplay failed")
+            # No display to act on either, until someone logs in again: the
+            # next action tries again instead of driving with no ring for good.
+            return
         self._x11 = x11
         self._dpy = dpy
         rust = _rgb_pixel(x11, dpy, LIGHT_RUST_RGB)
@@ -148,13 +153,17 @@ class LinuxOverlay:
                 self._windows.append(_create_bar(x11, dpy, bx, by, bw, bh, rust))
         x11.XFlush(dpy)
         self._stop.clear()
-        self._thread = threading.Thread(target=self._pulse, name="cu-overlay-pulse", daemon=True)
+        self._thread = threading.Thread(
+            target=self._pulse, args=(dpy,), name="cu-overlay-pulse", daemon=True
+        )
         self._thread.start()
 
-    def _pulse(self) -> None:
+    def _pulse(self, dpy: int) -> None:
         while not self._stop.wait(TICK_SECONDS):
             with self._lock:
-                if self.degraded or self._dpy is None or not self._visible or self._grab_depth:
+                if self._dpy != dpy or linux_xlib.lost(dpy):
+                    return  # The display went away; the ring's next one has its own pulse.
+                if self.degraded or not self._visible or self._grab_depth:
                     continue
                 try:
                     alpha = _pulse_alpha(time.monotonic())
@@ -165,7 +174,7 @@ class LinuxOverlay:
                     return
 
     def _apply_map(self, mapped: bool) -> None:
-        if self._dpy is None or self._x11 is None:
+        if self._dpy is None or self._x11 is None or linux_xlib.lost(self._dpy):
             return
         for win in self._windows:
             if mapped:
@@ -179,7 +188,7 @@ class LinuxOverlay:
         self._x11 = None
         self._dpy = None
         self._windows = []
-        if x11 is None or dpy is None:
+        if x11 is None or dpy is None or linux_xlib.lost(dpy):
             return
         for win in windows:
             with suppress(Exception):
@@ -257,7 +266,7 @@ def _load_x11() -> Any:
     if _X11_NS is not None:
         return _X11_NS
     import ctypes
-    from ctypes import Structure, c_char_p, c_int, c_long, c_ulong, c_ushort, c_void_p
+    from ctypes import Structure, c_char_p, c_int, c_long, c_uint, c_ulong, c_ushort, c_void_p
     from types import SimpleNamespace
 
     class XColor(Structure):
@@ -290,8 +299,6 @@ def _load_x11() -> Any:
         )
 
     lib = ctypes.cdll.LoadLibrary("libX11.so.6")
-    lib.XOpenDisplay.restype = c_void_p
-    lib.XOpenDisplay.argtypes = [c_char_p]
     lib.XDefaultScreen.argtypes = [c_void_p]
     lib.XDefaultScreen.restype = c_int
     lib.XRootWindow.argtypes = [c_void_p, c_int]
@@ -306,6 +313,20 @@ def _load_x11() -> Any:
     lib.XBlackPixel.restype = c_ulong
     lib.XAllocColor.argtypes = [c_void_p, c_ulong, c_void_p]
     lib.XAllocColor.restype = c_int
+    lib.XCreateWindow.argtypes = [
+        c_void_p,
+        c_ulong,
+        c_int,
+        c_int,
+        c_uint,
+        c_uint,
+        c_uint,
+        c_int,
+        c_uint,
+        c_void_p,
+        c_ulong,
+        c_void_p,
+    ]
     lib.XCreateWindow.restype = c_ulong
     lib.XInternAtom.restype = c_ulong
     lib.XInternAtom.argtypes = [c_void_p, c_char_p, c_int]
@@ -327,7 +348,7 @@ def _load_x11() -> Any:
     # Structs live on a namespace, not on CDLL — mypy has no XColor attr
     # on ctypes.CDLL (same class of issue as TD-4823's windows.py).
     ns = SimpleNamespace(
-        XOpenDisplay=lib.XOpenDisplay,
+        lib=lib,
         XDefaultScreen=lib.XDefaultScreen,
         XRootWindow=lib.XRootWindow,
         XDefaultColormap=lib.XDefaultColormap,

@@ -85,7 +85,7 @@ class TestDaemon:
         [
             (None, True, f"Key accepted by {SPARE}."),
             (NO_SUCH_MODEL, True, f"Key accepted by {SPARE}. No model uses it yet."),
-            (REFUSED, False, "re-enter a valid API key"),
+            (REFUSED, False, "enter a valid API key"),
             (KeychainError("API key not found in keychain."), False, "API key not found"),
             (
                 ModelDiscoveryError(

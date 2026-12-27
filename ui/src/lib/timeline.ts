@@ -20,6 +20,7 @@
 // activity kinds shown here.
 
 import type { ContextCompacted, DaemonEventUnion, AfterWriteRun, ModelFallback, SessionState, TurnComplete, UserTurn } from "./protocol";
+import { HELD_BACK } from "./chat-message";
 import { formatTokens } from "./context-gauge";
 
 /** Presentation category driving visually distinct treatment (AC #6).
@@ -307,9 +308,13 @@ export function eventToEntry(event: DaemonEventUnion): TimelineEntry | null {
         title:
           event.error_code === "approval_denied"
             ? "Denied"
-            : event.status === "success"
-              ? "Result"
-              : "Error",
+            : event.waits_for === "goal"
+              ? "Waiting for the goal first"
+              : event.error_code === HELD_BACK
+                ? "Not run yet"
+                : event.status === "success"
+                  ? "Result"
+                  : "Error",
         preview: truncate(event.output),
         details: {
           status: event.status,
@@ -372,7 +377,12 @@ export function eventToEntry(event: DaemonEventUnion): TimelineEntry | null {
         id: `verify:${event.seq}`,
         kind: "verify",
         seq: event.seq,
-        title: event.pending ? "Verify pending" : `Verify ${event.verdict}`,
+        // TD-5520: a review with no readable answer is not a verdict.
+        title: event.pending
+          ? "Verify pending"
+          : event.verdict === "error"
+            ? "Not reviewed"
+            : `Verify ${event.verdict}`,
         preview: event.summary,
         details: {
           verdict: event.verdict,
@@ -416,12 +426,15 @@ export function eventToEntry(event: DaemonEventUnion): TimelineEntry | null {
       if (trigger === "size_refusal") return sizeRefusalEntry(event);
       if (trigger === "fold") return foldEntry(event);
       const guidance = event.guidance ?? null;
-      const counts = `${event.tokens_before} → ${event.tokens_after} tokens (${event.dropped_messages} dropped)`;
+      const tokens = `${event.tokens_before} → ${event.tokens_after} tokens (${event.dropped_messages} dropped)`;
+      // TD-5519: the summary model failed, so the agent works on with less.
+      const failed = event.fallback ?? null;
+      const counts = failed !== null ? `${truncate(failed, 80)} · ${tokens}` : tokens;
       return {
         id: `compaction:${event.seq}`,
         kind: "compaction",
         seq: event.seq,
-        title: compactionTitle(trigger),
+        title: failed !== null ? "Summary failed, messages shortened" : compactionTitle(trigger),
         preview: guidance !== null ? `${counts} · keeping: ${truncate(guidance, 80)}` : counts,
         details: {
           dropped_messages: event.dropped_messages,
@@ -430,6 +443,7 @@ export function eventToEntry(event: DaemonEventUnion): TimelineEntry | null {
           tokens_after: event.tokens_after,
           trigger,
           guidance,
+          ...(failed !== null ? { summary_error: failed } : {}),
         },
       };
     }
@@ -577,6 +591,10 @@ export class Timeline {
    *  it: the entry of the latest call under it, and whether another call
    *  with that id was still waiting when it came (two in one reply). */
   private _waiting = new Map<string, { entry: string; shared: boolean }>();
+  /** TD-5540: where each call's latest approval card sits in `_entries`, which
+   *  only grows or is emptied whole. Every result asks for one and nearly none
+   *  has one, so a search froze the window on a chat of thousands of steps. */
+  private _approvalAt = new Map<string, number>();
 
   /** Storage is injected so the caller can supply a reactive (`$state`) array. */
   constructor(storage: TimelineEntry[] = []) {
@@ -653,6 +671,15 @@ export class Timeline {
       this._entries.push(turnEntry(event, this._turns));
       return;
     }
+    if (event.type === "turn_retried") {
+      // TD-5530: the failed turn runs again, so its header is open again.
+      const turn = this._findTurn();
+      if (turn !== null) {
+        turn.details.status = "running";
+        turn.details.error_code = null;
+      }
+      return;
+    }
     if (event.type === "turn_complete") {
       this._closeTurn(event);
       return;
@@ -673,6 +700,9 @@ export class Timeline {
       const parent = entry.workerId === undefined ? undefined : this._runs.get(entry.workerId);
       if (parent) entry.runParent = parent;
       this._entries.push(entry);
+      if (entry.kind === "approval" && entry.toolCallId !== undefined) {
+        this._approvalAt.set(entry.toolCallId, this._entries.length - 1);
+      }
       if (event.type === "tool_call") {
         const shared = this._waiting.has(event.tool_call_id);
         this._waiting.set(event.tool_call_id, { entry: entry.id, shared });
@@ -712,6 +742,7 @@ export class Timeline {
     this._turns = 0;
     this._runs.clear();
     this._waiting.clear();
+    this._approvalAt.clear();
   }
 
   /** TD-5423: link a run to the call being dispatched when it started: the
@@ -780,10 +811,7 @@ export class Timeline {
 
   /** Most recent approval entry for the given tool_call_id, if any. */
   private _findApproval(toolCallId: string): TimelineEntry | null {
-    for (let i = this._entries.length - 1; i >= 0; i--) {
-      const e = this._entries[i];
-      if (e.kind === "approval" && e.toolCallId === toolCallId) return e;
-    }
-    return null;
+    const at = this._approvalAt.get(toolCallId);
+    return at === undefined ? null : this._entries[at];
   }
 }

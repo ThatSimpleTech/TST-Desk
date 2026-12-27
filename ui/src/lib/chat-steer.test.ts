@@ -9,6 +9,7 @@ import { waitingLabel } from "./chat-queue";
 import { createChatState, createChatStore, showCancel, type ChatDeps } from "./chat-store";
 import { createDraftStore } from "./draft-store";
 import type { ClientMessageUnion, DaemonEventUnion, UserTurn } from "./protocol";
+import { viewerTimeZone } from "./scheduled";
 
 function sessionList(): DaemonEventUnion {
   return {
@@ -94,13 +95,14 @@ describe("Send now while a turn runs", () => {
     expect(userSends()).toEqual(["build it", "also run the linter"]);
     // It asks the daemon to steer; the turn's own send did not.
     const wire = sent.filter((m) => m.type === "user_message");
-    expect(wire[0]).toEqual({ type: "user_message", session_id: "s1", content: "build it", message_id: expect.any(String) });
+    expect(wire[0]).toEqual({ type: "user_message", session_id: "s1", content: "build it", message_id: expect.any(String), timezone: viewerTimeZone() });
     expect(wire[1]).toEqual({
       type: "user_message",
       session_id: "s1",
       content: "also run the linter",
       steer: true,
       message_id: expect.any(String),
+      timezone: viewerTimeZone(),
     });
     expect(state.queued).toMatchObject([{ id, text: "also run the linter", waiting: true }]);
     // Not in the transcript yet: the model has not read it.

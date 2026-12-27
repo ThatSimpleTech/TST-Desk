@@ -1,4 +1,7 @@
 <script lang="ts">
+	import { onMount } from "svelte";
+	import { onEvent, sendToDaemon } from "../connection-status.svelte.js";
+	import { openExternal } from "../external-link";
 	import { grok } from "../grok.svelte.js";
 	import { settings, setEngine } from "../settings.svelte.js";
 	import GrokOnPicker from "./GrokOnPicker.svelte";
@@ -6,6 +9,30 @@
 	import { isManaged, managedNote } from "../managed";
 
 	let managed = $derived(isManaged(settings.managed, "engine.kind"));
+
+	const INSTALL_PAGE = "https://docs.x.ai/build/overview";
+
+	/** TD-5536: without the program, choosing it only makes new chats fail, so
+	 *  the choice waits. One made while it was here stays, to be changed. */
+	let held = $derived(!settings.grokAvailable && settings.engine !== "grok");
+
+	/** `asked`: "Check again" waits for the engine. `missing`: it looked. */
+	let check = $state<"asked" | "missing" | null>(null);
+
+	onMount(() =>
+		onEvent((event) => {
+			if (event.type === "setup_state" && check === "asked") check = "missing";
+		}),
+	);
+
+	function checkAgain(): void {
+		if (sendToDaemon({ type: "get_setup_state" })) check = "asked";
+	}
+
+	function openInstallPage(event: MouseEvent): void {
+		event.preventDefault();
+		void openExternal(INSTALL_PAGE);
+	}
 
 	const ENGINES = [
 		{
@@ -31,7 +58,7 @@
 			type="button"
 			role="radio"
 			aria-checked={settings.engine === option.kind}
-			disabled={settings.savingEngine || managed}
+			disabled={settings.savingEngine || managed || (option.kind === "grok" && held)}
 			onclick={() => setEngine(option.kind)}
 		>
 			<span class="choice-label">{option.label}</span>
@@ -41,12 +68,18 @@
 </div>
 {#if managed}<ManagedNote text={managedNote(settings.managed)} />{/if}
 
-{#if settings.engine === "grok"}
-	{#if settings.grokAvailable}
-		<p class="hint">Grok CLI is ready for new sessions.</p>
-	{:else}
-		<p class="hint warn">Grok CLI not found. Install Grok Build and run <code>grok login</code>.</p>
-	{/if}
+{#if !settings.grokAvailable}
+	<div class="missing">
+		<p class="hint" class:warn={!held}>
+			Grok Build is not on this computer.
+			<a href={INSTALL_PAGE} onclick={openInstallPage}>Install Grok Build</a>, run
+			<code>grok login</code>, then check again.
+		</p>
+		<button class="btn" type="button" disabled={check === "asked"} onclick={checkAgain}>Check again</button>
+		{#if check === "missing"}<span class="hint" role="status">Still not found.</span>{/if}
+	</div>
+{:else if settings.engine === "grok"}
+	<p class="hint">Grok CLI is ready for new sessions.</p>
 {/if}
 
 <GrokOnPicker />
@@ -104,6 +137,42 @@
 	}
 	.choice--active {
 		border-color: var(--color-accent);
+	}
+	.choice:disabled {
+		opacity: 0.6;
+		cursor: not-allowed;
+	}
+	.missing {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2) var(--space-3);
+		margin: var(--space-3) 0 var(--space-4);
+	}
+	.missing .hint {
+		margin: 0;
+	}
+	.missing p {
+		flex-basis: 100%;
+	}
+	.missing a {
+		color: var(--color-accent);
+	}
+	.btn {
+		font-size: var(--text-sm);
+		padding: var(--space-1) var(--space-3);
+		border-radius: var(--radius-sm);
+		border: var(--border-width) solid var(--color-hairline);
+		background: var(--color-ground);
+		color: var(--color-ink);
+		cursor: pointer;
+	}
+	.btn:hover:not(:disabled) {
+		border-color: var(--color-accent);
+	}
+	.btn:disabled {
+		opacity: 0.6;
+		cursor: default;
 	}
 	.choice-label {
 		display: block;

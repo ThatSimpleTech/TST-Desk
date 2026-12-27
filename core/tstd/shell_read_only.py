@@ -303,6 +303,12 @@ def match(
     return tuple(dict.fromkeys(call.entry for call in calls))
 
 
+def reads_only(command: str) -> bool:
+    """Whether every command of *command* is one of the list's reads, wherever
+    the files it reads are. It says nothing about whether the line may run."""
+    return bool(_calls(command, frozenset(READ_ONLY_ENTRIES)))
+
+
 def run_env(
     command: str,
     env: Mapping[str, str],

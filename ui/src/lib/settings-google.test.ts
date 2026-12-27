@@ -179,6 +179,29 @@ describe("Settings Google email", () => {
 			password: null,
 			google_client_secret: "desk-client-secret",
 		});
+		// TD-5537: cleared by the answer that says it is stored.
+		emit(
+			setup({
+				email: {
+					enabled: true,
+					method: "google",
+					host: "smtp.example.com",
+					port: 587,
+					security: "starttls",
+					username: "desk",
+					from_address: "desk@example.com",
+					password_stored: true,
+				},
+				google: {
+					enabled: true,
+					connected: false,
+					phase: "idle",
+					message: "",
+					client_secret_stored: true,
+				},
+			}),
+		);
+		await tick();
 		expect(field("Client secret").value).toBe("");
 
 		requireButton("Sign in with Google").click();

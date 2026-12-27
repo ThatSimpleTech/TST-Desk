@@ -255,9 +255,9 @@ FEATURE_HELP: dict[str, str | tuple[str, str]] = {
         "How long sign-in waits for the browser to come back.",
         S,
     ),
-    "SpeechConfig.enabled": "Show the hold-to-talk control.",
+    "SpeechConfig.enabled": "Show the hold-to-talk control. The dictation switch sets this.",
     "SpeechConfig.base_url": "OpenAI-compatible transcriptions root, including /v1. Empty "
-    "turns it off.",
+    "uses voice.base_url.",
     "SpeechConfig.model": "The transcriptions model. Empty lets the server choose.",
     "SpeechConfig.timeout_seconds": ("How long a transcription may run.", S),
     "SpeechConfig.credential": "Named key sent as a bearer token. Empty sends none.",
@@ -273,8 +273,8 @@ FEATURE_HELP: dict[str, str | tuple[str, str]] = {
     "EngineConfig.kind": "native is the built-in three-tier loop; grok runs the installed "
     "Grok Build CLI.",
     "EngineConfig.binary": "Path to the grok program. Empty: PATH, then ~/.grok/bin/grok.",
-    "VoiceConfig.base_url": "OpenAI-compatible /v1 root for dictation. Empty uses the "
-    "system's dictation.",
+    "VoiceConfig.base_url": "OpenAI-compatible /v1 root for dictation, used when "
+    "speech.base_url is empty.",
     "VoiceConfig.credential": "Named key to send; needed when base_url is off this computer.",
     "VoiceConfig.timeout_seconds": ("How long a transcription may run.", S),
     "ReadAloudConfig.model_url": "Folder the Kokoro voice model is downloaded from. Empty turns "

@@ -49,8 +49,9 @@
 		title={settings.grokAvailable ? "" : "Grok CLI not found"}
 		onclick={add}>Add Grok to models</button
 	>
-	{#if !settings.grokAvailable && settings.engine !== "grok"}
-		<p class="hint warn">Grok CLI not found. Install Grok Build and run <code>grok login</code>.</p>
+	{#if !settings.grokAvailable}
+		<!-- How to is above, beside the engine's choice (TD-5536). -->
+		<p class="hint">Install Grok Build to add it.</p>
 	{/if}
 	{#if problem}
 		<p class="hint warn" role="alert">{problem}</p>

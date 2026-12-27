@@ -12,6 +12,7 @@ from tstd.autonomy.dod import DodItemResult, DodPoll
 from tstd.autonomy.ledger import DecisionLedger, LedgerEntry
 from tstd.autonomy.supervisor import (
     DriftCheckResult,
+    _test_output,
     assemble_check_prompt,
     invoke_validator,
     maybe_check_drift,
@@ -243,6 +244,38 @@ async def test_unparseable_is_fail_closed_report_only(tmp_path: Path) -> None:
     assert result.unparseable is True
     assert result.drift_detected is False
     assert session.autonomy_stop_reason is None
+
+
+async def test_the_next_check_covers_what_an_unread_one_did_not(tmp_path: Path) -> None:
+    """TD-5520: a check with no readable answer leaves its span for the next."""
+    session = _session(tmp_path, turns=5)
+    session.autonomy_last_check_sha, session.autonomy_ledger_seen = "abc", 3
+    replies = iter(["", CLEAN_JSON])
+
+    async def _validator(_prompt: str) -> str:
+        session.autonomy_ledger_seen = 7  # as building the prompt moves it
+        return next(replies)
+
+    session.validator_call = _validator
+    await maybe_check_drift(session)
+    assert (session.autonomy_last_check_sha, session.autonomy_ledger_seen) == ("abc", 3)
+    session.autonomy_turns = 10
+    await maybe_check_drift(session)
+    assert session.autonomy_ledger_seen == 7
+
+
+def test_an_item_nobody_judged_is_not_shown_as_red(tmp_path: Path) -> None:
+    session = _session(tmp_path, turns=5)
+    session.last_dod_poll = DodPoll(
+        (
+            DodItemResult("tests pass", False, "RED", "worker"),
+            DodItemResult("the page loads", False, "no answer", "worker", decided=False),
+        )
+    )
+    assert _test_output(session).splitlines()[::2] == [
+        "RED (worker): tests pass",
+        "NOT CHECKED (worker): the page loads",
+    ]
 
 
 # ── Cost is not a user turn ──────────────────────────────────────────────

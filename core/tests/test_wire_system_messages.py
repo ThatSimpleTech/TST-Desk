@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import pytest
 
 from tests.test_compaction import pad, run_session, tiny_config
 from tests.test_context_fit import _forge_config, _run
@@ -24,6 +25,7 @@ from tstd.context_fit import transcript_failure_text
 from tstd.mock import MockProvider, Script
 from tstd.protocol import ContextCompacted
 from tstd.provider import (
+    NO_REPLY,
     ChatCompletionRequest,
     ChatMessage,
     FunctionCall,
@@ -445,3 +447,78 @@ async def test_other_llama_cpp_render_failures_are_template_errors() -> None:
     assert result.retryable is False
     assert len(hits) == 1
     assert "Unknown (built-in) filter 'items' for type String" in result.message
+
+
+# ── user messages in a row (TD-5530) ─────────────────────────────────────
+
+_IMAGE = {"type": "image_url", "image_url": {"url": "data:image/png;base64,aGk="}}
+
+
+def _text(text: str) -> dict[str, Any]:
+    return {"type": "text", "text": text}
+
+
+def test_user_messages_of_one_turn_go_as_one() -> None:
+    stored = [
+        ChatMessage(role="system", content="PROMPT"),
+        ChatMessage(role="user", content="one"),
+        ChatMessage(role="user", content=[_text("look"), _IMAGE], steer=True),
+        ChatMessage(role="user", content="two", steer=True),
+        ChatMessage(role="assistant", content="Hello."),
+        ChatMessage(role="user", content="three"),
+        ChatMessage(role="user", content="", steer=True),
+    ]
+    kept = [m.content for m in stored]
+    assert body_messages(stored) == [
+        {"role": "system", "content": "PROMPT"},
+        {"role": "user", "content": [_text("one"), _text("look"), _IMAGE, _text("two")]},
+        {"role": "assistant", "content": "Hello."},
+        {"role": "user", "content": "three"},
+    ]
+    assert [m.content for m in stored] == kept
+
+
+def test_user_messages_of_two_turns_stay_apart() -> None:
+    stored = [ChatMessage(role="user", content=text) for text in ("one", "two")]
+    assert body_messages(stored) == [
+        {"role": "user", "content": "one"},
+        {"role": "assistant", "content": NO_REPLY},
+        {"role": "user", "content": "two"},
+    ]
+    assert [m.role for m in stored] == ["user", "user"]
+
+
+@pytest.mark.parametrize("worked", [False, True], ids=["at-once", "after-a-tool"])
+def test_a_summary_after_a_turn_without_a_reply_leaves_no_two_user_messages(worked: bool) -> None:
+    """ "Summarize from here" on the message after a turn that failed (TD-5530)."""
+    call = ToolCall(id="c1", function=FunctionCall(name="look", arguments="{}"))
+    work = [
+        ChatMessage(role="assistant", tool_calls=[call]),
+        ChatMessage(role="tool", tool_call_id="c1", content="Here."),
+    ]
+    sent = body_messages(
+        [
+            ChatMessage(role="user", content="one"),
+            *(work if worked else []),
+            ChatMessage(role="system", content="SUMMARY"),
+            ChatMessage(role="user", content="two"),
+        ]
+    )
+    roles = ["user", *(["assistant", "tool"] if worked else []), "assistant", "user"]
+    assert [m["role"] for m in sent] == roles
+    assert sent[-2]["content"] == NO_REPLY
+    assert sent[-1]["content"] == "SUMMARY\n\ntwo"
+
+
+def test_a_picture_from_a_tool_and_a_message_after_it_go_as_one() -> None:
+    call = ToolCall(id="c1", function=FunctionCall(name="look", arguments="{}"))
+    sent = body_messages(
+        [
+            ChatMessage(role="user", content="look at it"),
+            ChatMessage(role="assistant", tool_calls=[call]),
+            ChatMessage(role="tool", tool_call_id="c1", content=[_text("Here."), _IMAGE]),
+            ChatMessage(role="user", content="and be quick", steer=True),
+        ]
+    )
+    assert [m["role"] for m in sent] == ["user", "assistant", "tool", "user"]
+    assert sent[-1]["content"][-2:] == [_IMAGE, _text("and be quick")]

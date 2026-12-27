@@ -227,9 +227,10 @@ class TestTurn:
         assert (turn.failed, turn.error_code) == (True, "stream_stalled")
         assert gateway.requests == 2
         # The first attempt is withdrawn; the second stays, as before this
-        # story, above the failure line that says it was discarded.
+        # story, above the card that says it was discarded.
         (retract,) = _of(session, AssistantRetract)
-        assert _shown(session).startswith("attempt 2 I encountered an error:")
+        assert _shown(session).startswith("attempt 2")
+        assert turn.failure is not None
         assert "attempt 1" not in _shown(session)
         assert retract.response_id == _of(session, AssistantDelta)[0].response_id
         assert all("attempt" not in m for m in _assistant_messages(session))

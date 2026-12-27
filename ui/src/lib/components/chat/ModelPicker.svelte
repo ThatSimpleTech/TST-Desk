@@ -25,13 +25,15 @@
 	import ModelRow from "./ModelRow.svelte";
 	import { onMount } from "svelte";
 	import { askReadiness, watchReadiness } from "../../model-ready.svelte.js";
+	import { closeModelPicker, modelPicker, openModelPicker } from "../../model-picker-open.svelte.js";
 	import { sectionModels } from "../../model-sections";
 	import { session, setEffort, setFast, setUltracode } from "../../session-status.svelte.js";
 	import { settings } from "../../settings.svelte.js";
 
 	type View = "main" | "effort" | "more" | "teams";
 
-	let open = $state(false);
+	const open = $derived(modelPicker.open);
+	let chip: HTMLButtonElement | null = $state(null);
 	let view = $state<View>("main");
 
 	const current = $derived(session.preset);
@@ -46,26 +48,34 @@
 	// TD-5236: the main list in sections; the daemon says which each model is in.
 	const sections = $derived(sectionModels(groups.main, settings.presetGroups, settings.pickerGroups));
 
-	function close(): void {
-		open = false;
+	function close(picked = false): void {
+		closeModelPicker(picked);
 		view = "main";
 	}
 
 	// TD-5240: opening the picker asks the daemon which models can run now.
 	onMount(watchReadiness);
+	// The menu does not outlive its chip.
+	onMount(() => () => closeModelPicker());
+	let answered = modelPicker.asked;
 
 	function toggle(): void {
 		if (!settings.hasModel) openAddModel();
 		else if (open) close();
-		else {
-			open = true;
-			askReadiness();
-		}
+		else openModelPicker();
 	}
 
+	// TD-5530: opened from a failed turn's card too, so the cursor comes along.
+	$effect(() => {
+		if (modelPicker.asked === answered) return;
+		answered = modelPicker.asked;
+		askReadiness();
+		chip?.focus();
+	});
+
 	function addModel(): void {
-		close();
 		openAddModel();
+		close();
 	}
 
 	function howModelsWork(): void {
@@ -102,6 +112,7 @@
 	<button
 		class="chip"
 		type="button"
+		bind:this={chip}
 		aria-label="Model and effort"
 		aria-haspopup="menu"
 		aria-expanded={open}
@@ -119,7 +130,7 @@
 						<div class="section" role="presentation">{section.title}</div>
 					{/if}
 					{#each section.names as name (name)}
-						<ModelRow {name} onpicked={close} />
+						<ModelRow {name} onpicked={() => close(true)} />
 					{/each}
 				{/each}
 				<div class="rule" role="separator"></div>
@@ -215,7 +226,7 @@
 					<p class="hint">Each team gives planning, doing and checking their own models.</p>
 				{/if}
 				{#each view === "teams" ? groups.teams : groups.more as name (name)}
-					<ModelRow {name} onpicked={close} />
+					<ModelRow {name} onpicked={() => close(true)} />
 				{/each}
 			{/if}
 		</div>

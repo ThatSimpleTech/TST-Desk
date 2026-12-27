@@ -8,9 +8,14 @@ request names on the list and checks each one by the kind of work.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from .config import LoopReview
+
+if TYPE_CHECKING:
+    from .job_checks import LeftCheck
 
 #: Every note the todo loop adds starts so, so the model can tell it from the user.
 NOTE_PREFIX = "[TST Desk]"
@@ -87,6 +92,9 @@ PUNCH_REVIEW = (
     "done."
 )
 
+#: Ends a review's note when files changed after the last check that passed.
+CHANGED_SINCE_PASS = "Files changed after the last check passed: {files}"
+
 RUN_CHECKS = (
     f"{NOTE_PREFIX} This review round ran no checks. Run each item's check now on the work as it "
     "is, rather than recalling earlier results. Then add an item for any problem, or give your "
@@ -99,11 +107,13 @@ PUNCH_RUN_CHECKS = (
     "Then add an item for any problem, or give your final reply."
 )
 
-#: ``punch_list``: the round's checks did not pass, by exit code (TD-5502).
-PUNCH_CHECKS_FAILED = (
-    f"{NOTE_PREFIX} No check this review round ran has passed: the last one exited with code "
-    "{code}. Fix what it found and run it again, or add an item for the problem. If it cannot "
-    "pass, say so in your final reply."
+#: ``punch_list``: checks that failed or gave no result, and have not passed
+#: since, with how each fell short (TD-5502, TD-5521).
+PUNCH_CHECKS_LEFT = (
+    f"{NOTE_PREFIX} These checks have not passed on the work as it is now:\n{{left}}\n"
+    "Fix what they found and run each again so that its own exit code shows (no pipe and nothing "
+    "after it), or add an item for the problem. If one was never meant to pass (a server you "
+    "stopped, files that should differ) or cannot pass, say so in your final reply."
 )
 
 #: ``punch_list``: no check has a result: refused, timed out, or still running.
@@ -113,6 +123,33 @@ PUNCH_CHECKS_UNENDED = (
 )
 CHECK_STILL_RUNS = "is still running in the background"
 CHECK_NOT_RUN = "was refused, failed to start or did not run to its end"
+CHECK_SAYS_NOTHING = "ended with an exit code that does not say whether it passed"
+
+
+def checks_left_text(left: Iterable[LeftCheck]) -> str:
+    """The note that names every check in *left*, with how it fell short."""
+    lines = "\n".join(f"- `{check.command}`: {check.reason}" for check in left)
+    return PUNCH_CHECKS_LEFT.format(left=lines)
+
+
+#: The first request of a turn: what the last ending named (TD-5521).
+_LEFT_BEFORE = "[Checks that had not passed when the last job ended]"
+_LEFT_COUNT = "If you work on, these count until they pass on the work as it is then:"
+_LEFT_ONLY_NAMED = (
+    "From before. These say nothing about this job, unless it changes the same files, works on "
+    "the same steps or runs them:"
+)
+
+
+def left_before_text(count: Iterable[LeftCheck], before: Iterable[LeftCheck]) -> str | None:
+    """Which checks of the last ending count in this job, and which are only named."""
+    parts = [
+        "\n".join([head, *(f"- `{check.command}`: {check.reason}" for check in checks)])
+        for head, checks in ((_LEFT_COUNT, list(count)), (_LEFT_ONLY_NAMED, list(before)))
+        if checks
+    ]
+    return "\n".join([_LEFT_BEFORE, *parts]) if parts else None
+
 
 REMIND_NO_LIST = (
     f"{NOTE_PREFIX} Reminder: this task has several steps. Keep a todo list with task_list."

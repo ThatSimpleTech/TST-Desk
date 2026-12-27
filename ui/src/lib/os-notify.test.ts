@@ -112,6 +112,44 @@ describe("noticeFor", () => {
 		expect(noticeFor(turn(true))?.title).toBe("Turn failed");
 	});
 
+	it("says how a job ended, and what it leaves for the person (TD-5521)", () => {
+		const ended = (outcome: string, needs: unknown[] = []) =>
+			noticeFor({ ...turn(), outcome, needs } as unknown as DaemonEventUnion);
+		expect(ended("checked")).toMatchObject({ title: "Done and checked", body: "The agent finished the job" });
+		expect(ended("unchecked")?.title).toBe("Done, not checked");
+		const needs = [
+			{ kind: "blocked", text: "Deploy", reason: "No login" },
+			{ kind: "check", text: "npm test", reason: "2 failed\nexited with code 1" },
+		];
+		expect(ended("needs_you", needs)).toMatchObject({
+			title: "Needs you",
+			body: "Check still fails: npm test (exited with code 1); Blocked: Deploy (No login)",
+		});
+	});
+
+	it("names what an earlier job left, after this one's own ending (TD-5521)", () => {
+		const before = [{ kind: "unsettled", text: "npm test", reason: "exited with code 1" }];
+		const needs = [{ kind: "unsettled", text: "npm run lint", reason: null }];
+		const body = (more: object) => noticeFor({ ...turn(), ...more } as unknown as DaemonEventUnion)?.body;
+		const old = "From before: npm test has not passed (exited with code 1)";
+		expect(body({ outcome: "checked", needs: [], before })).toBe(old);
+		expect(body({ outcome: "unchecked", needs, before })).toBe(`Has not passed: npm run lint. ${old}`);
+	});
+
+	it("names the files that changed after the last check that passed (TD-5521)", () => {
+		const needs = [{ kind: "changed", text: "CHANGELOG.md" }];
+		const event = { ...turn(), outcome: "unchecked", needs } as unknown as DaemonEventUnion;
+		expect(noticeFor(event)).toMatchObject({
+			title: "Done, not checked",
+			body: "Files changed after the last check passed: CHANGELOG.md",
+		});
+	});
+
+	it("does not change for a turn that was no job and left a command unrun (TD-5524)", () => {
+		const notice = noticeFor({ ...turn(), not_run: "Not run: npm run deploy" } as unknown as DaemonEventUnion);
+		expect(notice).toMatchObject({ title: "Turn complete", body: "The agent finished a turn" });
+	});
+
 	it("says why a turn failed in the window's words, not the raw code (TD-5233)", () => {
 		expect(noticeFor(turn(true, "output_cap_thinking"))?.body).toBe("Model ran out of room to answer");
 		expect(noticeFor(turn(true, "empty_completion"))?.body).toBe("No answer");
@@ -316,6 +354,26 @@ describe("scheduledNotices", () => {
 				body: "3 new messages, none urgent",
 				kind: "scheduled",
 			},
+		]);
+	});
+
+	it("names what failed first, since a banner cuts the end (TD-5521)", () => {
+		const step = (text: string) => ({ kind: "blocked", text, reason: "Nobody here has the login for that account" });
+		const needs = [
+			...["Publish the page", "Ask the bank", "Tell the team"].map(step),
+			{ kind: "unsettled", text: "npm run lint | tail -3", reason: "gave no result: its exit code was hidden" },
+			{ kind: "unsettled", text: "npm test", reason: "exited with code 1" },
+		];
+		const notice = noticeFor({ ...turn(), outcome: "needs_you", needs } as unknown as DaemonEventUnion);
+		expect(notice?.body).toMatch(/^Has not passed: npm test \(exited with code 1\); Blocked: Publish the page/);
+	});
+
+	it("says when a finished job needs the person, and what for (TD-5521)", () => {
+		const before = runStamps([jobRow({ id: "j1" })]);
+		const left = "Needs you: blocked: Deploy (No login)";
+		const row: JobEntry = { ...RAN_ONCE, last_outcome: "needs_you", last_summary: left };
+		expect(scheduledNotices(before, [row])).toEqual([
+			{ title: "Scheduled job needs you", body: left, kind: "scheduled" },
 		]);
 	});
 

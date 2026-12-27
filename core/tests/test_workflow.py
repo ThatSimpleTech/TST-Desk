@@ -478,12 +478,12 @@ async def test_each_finished_task_is_checked_and_failed_ones_are_not(tmp_path: P
     out = await handle_workflow(parent, _research("alpha", "beta", "gamma", "delta"))
 
     assert out.text.startswith(
-        "Workflow: 4 tasks, 3 done, 1 failed. Checks: 1 confirmed, 1 doubtful, 1 wrong."
+        "Workflow: 4 tasks, 3 done, 1 failed. Checks: 1 confirmed, 1 wrong, 1 not checked."
     )
     sections = _sections(out)
     assert sections[0] == "## 1. alpha  [done] [check: confirmed]"
     assert sections[1] == "## 2. beta  [done] [check: wrong]"
-    assert sections[2] == "## 3. gamma  [done] [check: doubtful]"
+    assert sections[2] == "## 3. gamma  [done] [check: not checked]"
     assert sections[3].startswith("## 4. delta  [failed: ")
     assert "check:" not in sections[3]
     assert "Check: the function does not exist\nNo such name in src." in out.text
@@ -520,12 +520,12 @@ async def test_the_check_falls_back_to_the_worker_tier(tmp_path: Path) -> None:
         ("**VERDICT:** confirmed", "confirmed"),
         ("**VERDICT**: wrong\nno such function", "wrong"),
         ("Verdict: `wrong`", "wrong"),
-        ("VERDICT: confirmed | doubtful | wrong", "doubtful"),
-        ("", "doubtful"),
-        ("I could not decide.", "doubtful"),
+        ("VERDICT: confirmed | doubtful | wrong", "not checked"),
+        ("", "not checked"),
+        ("I could not decide.", "not checked"),
     ],
 )
-def test_verdicts_are_parsed_and_junk_is_doubtful(reply: str, verdict: str) -> None:
+def test_verdicts_are_parsed_and_junk_is_not_checked(reply: str, verdict: str) -> None:
     assert parse_verdict(reply)[0] == verdict
 
 

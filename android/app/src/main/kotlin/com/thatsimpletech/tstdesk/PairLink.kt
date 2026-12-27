@@ -160,6 +160,9 @@ const val PAIR_LINK_CALLBACK = "__tstDeskOnPairLink"
 // TD-5145: received-file events, and the TstDeskFiles key for the top frame.
 const val FILE_CALLBACK = "__tstDeskOnFile"
 const val FILES_KEY_CALLBACK = "__tstDeskOnFilesKey"
+
+// TD-5535: asked on Back; true when the page closed something.
+const val BACK_CALLBACK = "__tstDeskOnBack"
 private val PAGE_CALLBACKS = setOf(SCAN_CALLBACK, PAIR_LINK_CALLBACK, FILE_CALLBACK, FILES_KEY_CALLBACK)
 
 /**
@@ -172,3 +175,12 @@ fun pageCallScript(function: String, jsonArgument: String): String {
     return "(function(){var f=window.$function;if(typeof f!=='function')return false;" +
         "try{f($jsonArgument);}catch(e){setTimeout(function(){throw e;},0);}return true;})()"
 }
+
+/**
+ * Script that asks the page whether Back closed something there (TD-5535).
+ * False when the page has no answer yet or its handler throws, so Back then
+ * does what Android does.
+ */
+fun pageBackScript(): String =
+    "(function(){var f=window.$BACK_CALLBACK;if(typeof f!=='function')return false;" +
+        "try{return f()===true;}catch(e){setTimeout(function(){throw e;},0);return false;}})()"

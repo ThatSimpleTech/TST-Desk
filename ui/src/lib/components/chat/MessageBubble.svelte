@@ -19,6 +19,7 @@
 	import { readAloud } from "../../read-aloud.svelte.js";
 	import { forkFrom, requestCompact, setBranch } from "../../chat-store.svelte.js";
 	import { openRestore, takeUnsentEdit } from "../../rewind-store.svelte.js";
+	import { replyRows } from "../../reply-parts";
 	import { hasReasoning, hasThinkingParts } from "../../reasoning-disclosure.svelte.js";
 	import Icon from "../Icon.svelte";
 	import AttachmentChips from "./AttachmentChips.svelte";
@@ -27,8 +28,11 @@
 	import ReasoningBlock from "./ReasoningBlock.svelte";
 	import ThinkingFold from "./ThinkingFold.svelte";
 	import ToolFold from "./ToolFold.svelte";
+	import ToolRunFold from "./ToolRunFold.svelte";
+	import WorkNotes from "./WorkNotes.svelte";
 	import CheckFold from "./CheckFold.svelte";
 	import TodoNoteRow from "./TodoNoteRow.svelte";
+	import TurnEndingRow from "./TurnEndingRow.svelte";
 	import NoticeRow from "./NoticeRow.svelte";
 	import ReadAloudButton from "./ReadAloudButton.svelte";
 	import ReadAloudNote from "./ReadAloudNote.svelte";
@@ -121,6 +125,7 @@
 	// ends in text: a row ending in a running tool already shows life in
 	// the fold's shimmer.
 	const parts = $derived(message.parts);
+	const reply = $derived(replyRows(parts ?? [], message.complete));
 	const lastTextIndex = $derived.by(() => {
 		if (parts === undefined) return -1;
 		for (let i = parts.length - 1; i >= 0; i--) {
@@ -154,7 +159,10 @@
 				<!-- Chronological: text segments and tool folds in arrival
 				     order, so a tool that ran after the last text renders
 				     after it instead of above the whole answer. -->
-				{#each parts as part, i (i)}
+				{#each reply.rows as row (row.index)}
+					{#if row.kind === "run"}
+						<ToolRunFold messageId={message.id} name={row.name} blocks={row.blocks} complete={message.complete} />
+					{:else}{@const part = row.part}{@const i = row.index}
 					{#if part.kind === "reasoning"}
 						<ThinkingFold messageId={message.id} index={i} part={part.thinking} complete={message.complete} />
 					{:else if part.kind === "tool"}
@@ -166,7 +174,7 @@
 						<TodoNoteRow note={part.todo} />
 					{:else if part.kind === "goal"}
 						<TodoNoteRow goal={part.goal} />
-					{:else if part.text !== ""}
+					{:else if part.kind === "text" && part.text !== ""}
 						<Markdown text={part.text} live={!message.complete && i === lastTextIndex} />
 						<!-- The caret marks the answer being written. Over an
 						     empty body during a reasoning phase it would be a
@@ -177,6 +185,17 @@
 								class="cursor"
 								aria-hidden="true">▍</span
 							>{/if}
+					{/if}
+					{/if}
+				{/each}
+				{#if reply.notes.length > 0}<WorkNotes messageId={message.id} notes={reply.notes} />{/if}
+				{#each reply.closing as part, i (i)}
+					{#if part.kind === "ending"}
+						<TurnEndingRow ending={part.ending} />
+					{:else if part.kind === "not_run"}
+						<p class="closing-note not-run" role="note">{part.text}</p>
+					{:else if part.kind === "not_loaded"}
+						<p class="closing-note not-loaded" role="note">Ran without {part.files}</p>
 					{/if}
 				{/each}
 			{:else}
@@ -347,6 +366,13 @@
 </div>
 
 <style>
+	.closing-note {
+		overflow-wrap: anywhere;
+		margin: var(--space-1) 0;
+		font-size: var(--text-sm);
+		color: var(--color-ink-muted);
+	}
+
 	.row {
 		display: flex;
 	}

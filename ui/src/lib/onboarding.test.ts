@@ -60,6 +60,7 @@ import {
   openAddModel,
   setModelUrl,
   listModels,
+  pickManualModel,
   pickModel,
   addModel,
   testModel,
@@ -376,6 +377,19 @@ describe("Add a model (TD-5172)", () => {
     expect(onboarding.model.listError).toContain("refused the key");
   });
 
+  it("hands on the server's cache prices, and forgets them with the model (TD-5526)", () => {
+    start();
+    openAddModel();
+    setModelUrl("https://api.example.com/v1");
+    pickModel({ id: "vendor/model-a", cache_read_price: 0.2, cache_write_price: 5 });
+    addModel("A", "");
+    const [sent] = send({ type: "add_model" } as ClientMessageUnion);
+    expect(sent).toMatchObject({ cache_read_price: 0.2, cache_write_price: 5 });
+    pickManualModel("vendor/other");
+    expect(onboarding.model.cacheReadPrice).toBeNull();
+    expect(onboarding.model.cacheWritePrice).toBeNull();
+  });
+
   it("pick → label → save sends add_model, then tests the new model", () => {
     start();
     openAddModel();
@@ -416,6 +430,18 @@ describe("Add a model (TD-5172)", () => {
     } as DaemonEventUnion);
     expect(onboarding.model.testing).toBe(false);
     expect(onboarding.model.test).toEqual({ ok: true, reply: "I am working.", detail: "" });
+
+    const window = { tokens: 4096, note: "", warning: "4k is too little.", fixes: [] };
+    emit({
+      type: "model_tested",
+      seq: 1,
+      preset: "my-model",
+      ok: true,
+      reply: "I am working.",
+      detail: "",
+      window,
+    } as DaemonEventUnion);
+    expect(onboarding.model.test?.window).toEqual(window);
   });
 
   it("a refused save shows the daemon's message", () => {

@@ -35,8 +35,7 @@ import {
 	sessions,
 	rowSubtitle,
 	rowTitleFull,
-	liveActivity,
-	ACTIVITY_LABELS,
+	liveWord,
 } from "./sessions.svelte.js";
 
 export const palette = $state({
@@ -52,7 +51,7 @@ function sessionEntries(): PaletteEntry[] {
 	return sessions.rows.map((row) => ({
 		id: `session:${row.sessionId}`,
 		title: `Attach to ${rowTitleFull(row)}`,
-		subtitle: `${rowSubtitle(row)} · ${ACTIVITY_LABELS[liveActivity(row)]}`,
+		subtitle: `${rowSubtitle(row)} · ${liveWord(row)}`,
 		icon: "message-square" as const,
 		keywords: `${row.sessionId} ${row.workspacePath} session switch`,
 		command: { kind: "attach", sessionId: row.sessionId },

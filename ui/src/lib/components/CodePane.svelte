@@ -425,7 +425,7 @@
 	}
 
 	/* A phone: the time goes above its line so the text keeps the width. */
-	@media (max-width: 639px) {
+	@media (max-width: 639px), (pointer: coarse) and (max-device-height: 499px) {
 		.col {
 			padding: var(--space-6) var(--space-4);
 		}

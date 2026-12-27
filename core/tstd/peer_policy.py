@@ -33,7 +33,14 @@ from urllib.parse import urlsplit
 
 from .phone_permissions import LABELS
 from .phone_verbs import PHONE_OPEN, PHONE_OPT_IN, never_from_a_phone, required_capability
-from .protocol import ClientMessage, DaemonEvent, ModelFallback, TierState, build_error
+from .protocol import (
+    ClientMessage,
+    DaemonEvent,
+    ModelFallback,
+    TierState,
+    TurnComplete,
+    build_error,
+)
 
 DeviceKind = Literal["phone", "machine"]
 
@@ -85,6 +92,8 @@ MACHINE_PEER_VERBS: frozenset[str] = frozenset(
         "deny_verify",
         "new_session",
         "fork_from",
+        # TD-5530: the failed last turn again, as it stands.
+        "retry_turn",
         "set_branch",
         # TD-5154: /compact, "Summarize from here" and the gauge's button.
         # Like fork_from it rewrites only that session's model context.
@@ -334,8 +343,8 @@ def service_hosts(config_dump: object) -> frozenset[str]:
 def outbound_event(event: DaemonEvent, peer: PeerView, hosts: Collection[str] = ()) -> DaemonEvent:
     """*event* as *peer* may see it: another computer never learns service hosts (TD-5169).
 
-    The title bar's ``hosts`` and a fallback's ``from_host``/``to_host`` say
-    where this computer's models live. A phone keeps them (it edits
+    The title bar's ``hosts``, a fallback's ``from_host``/``to_host`` and a
+    failure's ``host`` say where this computer's models live. A phone keeps them (it edits
     Services); a machine peer gets the slugs without the hosts, and a hub
     relays a bridged session to its own clients with them already gone.
     *hosts* (from ``service_hosts``) are also replaced anywhere in the
@@ -349,6 +358,11 @@ def outbound_event(event: DaemonEvent, peer: PeerView, hosts: Collection[str] = 
         event = event.model_copy(update={"hosts": {}})
     elif isinstance(event, ModelFallback) and (event.from_host or event.to_host):
         event = event.model_copy(update={"from_host": "", "to_host": ""})
+    elif isinstance(event, TurnComplete) and event.failure is not None:
+        # TD-5530: the key's name goes too. A key is stored on the computer
+        # that uses it, so a window over there has nothing to do with it.
+        failure = event.failure.model_copy(update={"host": "", "credential": ""})
+        event = event.model_copy(update={"failure": failure})
     if not hosts:
         return event
     pattern = _host_pattern(frozenset(hosts))

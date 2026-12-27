@@ -58,6 +58,8 @@ PHONE_OPT_IN: dict[str, str] = {
     # and deleting one stays open.
     "start_autonomy": UNATTENDED_RUNS,
     "run_job": UNATTENDED_RUNS,
+    # Like Resume: the job is back on its schedule (TD-5533).
+    "restore_job": UNATTENDED_RUNS,
     "save_job": UNATTENDED_RUNS,
 }
 
@@ -165,6 +167,7 @@ PHONE_OPEN: frozenset[str] = frozenset(
         "reset_cu_permissions",
         "restore_files",
         "resume",
+        "retry_turn",
         "review_plan",
         "revoke_policy_rule",
         "rotate_remote_token",
@@ -189,6 +192,7 @@ PHONE_OPEN: frozenset[str] = frozenset(
         "set_plan",
         "set_preset",
         "set_preset_label",
+        "set_prompt_cache",
         "set_remote_attach",
         "set_session_preset",
         "set_session_star",
@@ -205,6 +209,7 @@ PHONE_OPEN: frozenset[str] = frozenset(
         "start_pairing",
         "steering_reject",
         "stop_read_aloud",
+        "stop_job",
         "stop_turn",
         "submit_line_comments",
         "switch_preset",

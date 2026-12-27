@@ -25,9 +25,9 @@
 	} from '../projects';
 	import { setWorkspacePin } from '../workspaces.svelte.js';
 	import {
-		ACTIVITY_LABELS,
 		activityTone,
 		liveActivity,
+		liveWord,
 		newSessionInWorkspace,
 		recencyLabel,
 		rowTitle,
@@ -180,7 +180,7 @@
 										<span class="card-text">
 											<span class="card-name" title={rowTitleFull(row)}>{rowTitle(row)}</span>
 											<span class="card-path"
-												>{ACTIVITY_LABELS[liveActivity(row)]} · {recencyLabel(row.updatedAt)}</span
+												>{liveWord(row)} · {recencyLabel(row.updatedAt)}</span
 											>
 										</span>
 									</button>
@@ -263,6 +263,7 @@
 		align-items: center;
 		gap: var(--space-3);
 		width: 100%;
+		min-width: 0;
 		text-align: left;
 		border: var(--border-width) solid var(--color-hairline);
 		background: var(--color-lifted);

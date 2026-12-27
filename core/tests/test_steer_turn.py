@@ -22,6 +22,7 @@ from tests.test_dispatch import attach_auto_approver
 from tests.test_loop import make_config, mock_factory, wait_for_turn
 from tstd.audit import AuditStore, audit_db_path
 from tstd.audit_writer import AuditWriter
+from tstd.chat_history_rows import typed_text
 from tstd.compaction import budget_threshold, estimate_tokens, maybe_compact
 from tstd.config import TierConfig, cached_config
 from tstd.context.tokens import HeuristicTokenCounter
@@ -602,7 +603,7 @@ async def test_a_paired_phone_steers_a_turn_the_window_started(
         await _recv_until(phone, "turn_complete")
 
         last = _brain(mock, cached_config().tier("brain").slug or "")[1].messages
-        assert [(m.role, m.content) for m in last[-2:]][-1] == ("user", "then say goodbye")
+        assert (last[-1].role, typed_text(last[-1].content)) == ("user", "then say goodbye")
         assert last[-2].role == "tool"
         session = daemon.session_registry.get(sid)
         assert session is not None
@@ -656,7 +657,7 @@ async def test_a_message_that_does_not_ask_to_steer_keeps_its_own_turn(
         # own started with it.
         calls = mock.calls
         assert all(m.content != "and then this" for m in calls[1].messages)
-        assert any(call.messages[-1].content == "and then this" for call in calls[2:])
+        assert any(typed_text(call.messages[-1].content) == "and then this" for call in calls[2:])
     finally:
         await window.close()
 

@@ -43,7 +43,11 @@ from tstd.protocol import (
     ApprovalRequest,
     DaemonEvent,
     QuestionRequest,
+    TodoLoop,
+    TodoLoopKind,
     TurnComplete,
+    TurnNeed,
+    TurnOutcome,
 )
 from tstd.protocol import SessionState as SessionStateEvent
 from tstd.session import Session
@@ -254,6 +258,83 @@ async def test_a_charter_run_that_crashes_is_mailed(tmp_path: Path, sent: Sent) 
     await session.event_log.add(crash)
     await _settle()
     assert sent == [("email", f"Turn failed: {LOOP_CRASHED}")]
+    await _close(daemon, session)
+
+
+def _loop(session: Session, kind: TodoLoopKind) -> TodoLoop:
+    return TodoLoop(session_id=session.id, kind=kind, round=5, round_limit=5, seq=1)
+
+
+def _ended(session: Session, outcome: TurnOutcome) -> TurnComplete:
+    needs = [TurnNeed(kind="unsettled", text="npm test", reason="exited with code 1")]
+    return TurnComplete(
+        session_id=session.id,
+        tokens=1,
+        cost=0,
+        tier="worker",
+        duration=0.1,
+        outcome=outcome,
+        needs=needs if outcome != "checked" else [],
+        seq=1,
+    )
+
+
+async def test_a_chat_that_used_up_its_rounds_is_mailed_when_it_needs_the_person(
+    tmp_path: Path, sent: Sent
+) -> None:
+    """TD-5521: it paused there before, and a pause is mailed."""
+    daemon, session = await _open(tmp_path, "email")
+    await session.event_log.add(_loop(session, "review_started"))
+    await session.event_log.add(_loop(session, "review_limit"))
+    await session.event_log.add(_ended(session, "needs_you"))
+    await _settle()
+    text = "Needs you: has not passed: npm test (exited with code 1)"
+    assert sent == [("email", text)]
+    await _close(daemon, session)
+
+
+@pytest.mark.parametrize(
+    ("kind", "outcome"),
+    [
+        ("review_limit", "checked"),
+        ("review_limit", "unchecked"),
+        ("review_failed", "needs_you"),
+        ("review_clean", "needs_you"),
+    ],
+)
+async def test_every_other_ending_of_a_chat_is_not_mailed(
+    tmp_path: Path, sent: Sent, kind: TodoLoopKind, outcome: TurnOutcome
+) -> None:
+    """The one after a round that changed nothing is in ``test_quiet_round_mail.py``."""
+    daemon, session = await _open(tmp_path, "email")
+    await session.event_log.add(_loop(session, kind))
+    await session.event_log.add(_ended(session, outcome))
+    await _settle()
+    assert sent == []
+    await _close(daemon, session)
+
+
+async def test_rounds_used_up_in_an_earlier_turn_mail_nothing_now(
+    tmp_path: Path, sent: Sent
+) -> None:
+    daemon, session = await _open(tmp_path, "email")
+    await session.event_log.add(_loop(session, "review_limit"))
+    await session.event_log.add(_ended(session, "checked"))
+    await session.event_log.add(_ended(session, "needs_you"))
+    await _settle()
+    assert sent == []
+    await _close(daemon, session)
+
+
+async def test_a_scheduled_job_that_used_up_its_rounds_mails_its_report_only(
+    tmp_path: Path, sent: Sent
+) -> None:
+    daemon, session = await _open(tmp_path, "email")
+    session.scheduled_run = True
+    await session.event_log.add(_loop(session, "review_limit"))
+    await session.event_log.add(_ended(session, "needs_you"))
+    await _settle()
+    assert sent == []
     await _close(daemon, session)
 
 

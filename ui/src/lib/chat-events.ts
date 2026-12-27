@@ -9,6 +9,7 @@ import type { BranchSnaps } from "./chat-fork";
 import { applyHeldList, clearHeldPending } from "./chat-held";
 import { applyHistory, nextUserIndex, noteTrimmed, numberUnconfirmed, unconfirmed } from "./chat-history";
 import { markResponse, withdrawResponse } from "./chat-retract";
+import { clearFailure, noteFailure } from "./chat-failure";
 import type { Delivery } from "./chat-delivery";
 import type { ChatMessage, ChatPart, ChatState, ToolBlock } from "./chat-store";
 import type { MessageQueue } from "./chat-queue";
@@ -21,6 +22,7 @@ import type { DaemonEventUnion, SessionState, SessionSummary, TurnAttachment } f
 import { sentFileFromEvent, type SentFileRef } from "./sent-files";
 import { checkFromEvent } from "./stop-check";
 import { goalFromEvent, todoFromEvent } from "./todo-loop";
+import { endingFromEvent } from "./turn-ending";
 import { chooseBoundSession, isTerminal } from "./session-binding";
 import { windowBindSessionId } from "./window-bind";
 
@@ -40,7 +42,7 @@ export interface BindHold {
 /** Collaborators the reducer may touch. The store keeps the rest. */
 export interface ChatEventContext {
   state: ChatState;
-  wait: Pick<FirstTokenWait, "begin" | "end">;
+  wait: Pick<FirstTokenWait, "begin" | "end" | "again">;
   queue: Pick<MessageQueue, "flushHead" | "settle" | "hasWaiting" | "release">;
   /** Messages the daemon has not confirmed (TD-5508, chat-delivery.ts). */
   delivery: Omit<Delivery, "send" | "bound" | "reconnected" | "stopped">;
@@ -333,6 +335,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       if (event.session_id !== state.sessionId) return;
       // A turn starts only once the loop is free: no review is running.
       state.reviewRunning = false;
+      if (event.steer == null) state.review = null;
       // The daemon writes user_turn when the turn starts, and turn_complete
       // when it ends, so this is turn evidence (TD-1714) on the terms a delta
       // is. Without it a pane that attached before the first token (a phone
@@ -363,6 +366,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       // A new turn, from this pane or another device: the cut one is no
       // longer the last, so its Continue goes (TD-5019).
       state.lastTurnError = null;
+      state.lastTurnOutcome = null;
       // TD-5508: the row we sent with this id. What came while it was on its
       // way (the rest of an earlier turn) sits after it, so it moves to where
       // its turn begins.
@@ -562,7 +566,23 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
     }
     case "turn_complete": {
       if (event.session_id !== state.sessionId) return;
+      // A line on the reply, never a row of its own for a turn that said nothing.
+      const reply = state.messages[state.messages.length - 1];
+      if (event.not_loaded && reply?.role === "assistant" && !reply.complete) {
+        pushPart(reply, { kind: "not_loaded", files: event.not_loaded }, clockOf(event));
+      }
+      const ending = endingFromEvent(event);
+      if (ending !== null) {
+        const row = currentAssistant(ctx, eventMs(event));
+        pushPart(row, { kind: "ending", ending }, clockOf(event));
+      }
+      if (event.not_run) {
+        const row = currentAssistant(ctx, eventMs(event));
+        pushPart(row, { kind: "not_run", text: event.not_run }, clockOf(event));
+      }
       sealInFlightAssistant(state, clockOf(event));
+      state.lastTurnOutcome = event.outcome ?? null;
+      state.review = null;
       wait.end();
       // The turn is provably over; the session itself stays alive.
       state.turnState = null;
@@ -570,6 +590,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       // said; the client never clocks turns itself (AGENTS §6).
       state.lastTurnDuration = event.duration;
       state.lastTurnError = event.error_code ?? null;
+      noteFailure(state, event);
       ctx.forks.saveActive(state);
       // The loop is free: the queue's head becomes the next turn (TD-1704).
       // Only here, never on a terminal session_state — the daemon refuses
@@ -588,6 +609,21 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       // turn runs is still the daemon's to say (AGENTS §6), so a refusal
       // that crossed this event cannot leave the window holding one.
       if (ctx.queue.hasWaiting()) wait.begin();
+      return;
+    }
+    case "turn_retried": {
+      // TD-5530: the failed turn runs again on the conversation as it is, so
+      // its card goes and nothing is added.
+      if (event.session_id !== state.sessionId) return;
+      clearFailure(state.messages);
+      state.lastTurnError = null;
+      state.turnState = "running";
+      wait.begin();
+      return;
+    }
+    case "provider_retry": {
+      if (event.session_id !== state.sessionId) return;
+      wait.again(event.attempt, event.of);
       return;
     }
     case "session_state": {
@@ -650,6 +686,9 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         if (event.in_reply_to === "send_queued") wait.end();
         return;
       }
+      // A refused Try again (TD-5530) sent no message to give back; the
+      // toast says why, and the card stays.
+      if (event.in_reply_to === "retry_turn") return;
       if (event.in_reply_to === "fork_from") {
         // An Edit or Retry was refused (TD-5158): a summarized message, a
         // turn still running, a drain. The editor has closed, so the text
@@ -742,6 +781,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         block.status = event.status;
         block.output = event.output;
         block.errorCode = event.error_code ?? null;
+        block.waitsFor = event.waits_for ?? null;
         if (event.transcript !== undefined && event.transcript.length > 0) {
           block.transcript = event.transcript;
         }
@@ -778,6 +818,11 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       if (event.session_id !== state.sessionId) return;
       const row = currentAssistant(ctx, eventMs(event));
       pushPart(row, { kind: "todo", todo: todoFromEvent(event) }, clockOf(event));
+      if (event.kind === "review_started") {
+        state.review = { round: event.round, limit: event.round_limit ?? 0 };
+      } else if (event.kind.startsWith("review_")) {
+        state.review = null;
+      }
       return;
     }
     case "goal_check": {

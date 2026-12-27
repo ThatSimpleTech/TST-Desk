@@ -29,9 +29,9 @@ from .email_delivery import deliver_job
 from .history import append_run
 from .models import Job, JobValidationError
 from .park import ParkHook, park_run
-from .runner import Deliver, InFlight, TurnFn, TurnResult, _turn_result
+from .runner import Deliver, InFlight, TurnFn, TurnResult, _turn_result, stamp_run
 from .schedule import record_run
-from .store import get_job, save_job
+from .store import get_job, transform_job
 
 log = get_logger("tstd.scheduler.chain")
 
@@ -62,10 +62,11 @@ def require_chain(jobs: list[Job], job: Job) -> None:
     links: dict[str, str | None] = {item.id: item.then for item in jobs}
     links[job.id] = target
     if target not in links:
-        raise JobValidationError(f"Then: no job {target!r}")
+        raise JobValidationError.about("then", f"no job {target!r}")
     path = _cycle(links, job.id)
     if path is not None:
-        raise JobValidationError(" → ".join(path))
+        loop = " → ".join(path)
+        raise JobValidationError(loop, {"then": f"These jobs would start each other: {loop}"})
 
 
 def _cycle(links: Mapping[str, str | None], start: str) -> list[str] | None:
@@ -100,6 +101,10 @@ async def follow_chain(
     child = await asyncio.to_thread(get_job, data_dir, parent.then)
     if child is None:
         return
+    if in_flight is not None:
+        # The parent's own turn is done. It stays claimed until the chain
+        # ends, but its card must not offer to stop the child's run.
+        in_flight.turn_over(parent.id)
     note = chain_note(parent.id)
     if child.paused:
         await _record_miss(data_dir, child, now, MISSED_PAUSED, note, deliver)
@@ -137,16 +142,12 @@ async def _run_linked(
     on_parked: ParkHook | None,
 ) -> None:
     """One chained fire. The schedule is not moved. Ok continues the chain."""
-    result = await _turn_result(child, run_turn)
-    fresh = await asyncio.to_thread(get_job, data_dir, child.id)
-    if fresh is None:
-        # Deleted during the turn. Do not write the row back.
-        return
+    result = await _turn_result(child, run_turn, in_flight)
     if result.waiting and result.session_id:
         # A parked follow-on is not an ok end, so its own ``then`` waits.
         started = await park_run(
             data_dir,
-            fresh,
+            child,
             now,
             session_id=result.session_id,
             summary=result.summary,
@@ -157,44 +158,42 @@ async def _run_linked(
             note=note,
         )
         if on_parked is not None:
-            on_parked(fresh.id, result.session_id, started)
+            on_parked(child.id, result.session_id, started)
         return
     if result.waiting:
         result = TurnResult(summary=result.summary or "a tool call", ok=False)
-    stamped = record_run(
-        fresh,
-        now,
-        status="ok" if result.ok else "failed",
-        summary=result.summary,
-        session_id=result.session_id,
-    )
-    await write_off_loop(save_job, data_dir, stamped)
+    stamped = await stamp_run(data_dir, child.id, now, result)
     recorded = await write_off_loop(
         append_run,
         data_dir,
-        fresh.id,
+        child.id,
         started_at=now,
         scheduled_for=None,
         trigger="chained",
         status="ok" if result.ok else "failed",
+        outcome=result.outcome,
         summary=result.summary,
         session_id=result.session_id,
         note=note,
+        deleted=stamped is None,
     )
+    # A job deleted during its turn still says how the turn ended, as a run
+    # that was not chained does. Its row is not written back.
     await deliver_job(
         deliver,
         data_dir,
-        fresh,
-        fresh.deliver_to,
+        stamped,
+        (stamped or child).deliver_to,
         result.summary,
         now,
         body=result.report,
+        outcome=result.outcome,
         started_at=recorded.started_at,
     )
-    if result.ok:
+    if stamped is not None and result.starts_next:
         log.info(
             "scheduled chain continued",
-            extra={"extra_fields": {"job_id": fresh.id, "depth": depth}},
+            extra={"extra_fields": {"job_id": child.id, "depth": depth}},
         )
         await follow_chain(
             data_dir,
@@ -217,11 +216,13 @@ async def _record_miss(
     deliver: Deliver,
 ) -> None:
     """One missed chained start. The child's slot stays where it is."""
-    fresh = await asyncio.to_thread(get_job, data_dir, child.id)
+
+    def miss(current: Job) -> Job:
+        return record_run(current, now, status="missed", summary=reason, session_id=None)
+
+    fresh = await write_off_loop(transform_job, data_dir, child.id, miss)
     if fresh is None:
         return
-    stamped = record_run(fresh, now, status="missed", summary=reason, session_id=None)
-    await write_off_loop(save_job, data_dir, stamped)
     recorded = await write_off_loop(
         append_run,
         data_dir,

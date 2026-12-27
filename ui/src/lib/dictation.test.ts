@@ -31,6 +31,7 @@ import { settings } from "./settings.svelte.js";
 import {
 	COPY,
 	beginHold,
+	cancelHold,
 	endHold,
 	onTranscript,
 	resetDictation,
@@ -132,6 +133,88 @@ describe("hold-to-talk", () => {
 		emit({ type: "transcript", seq: 1, ok: true, text: "hello from the mic" });
 		expect(heard).toEqual(["hello from the mic"]);
 		expect(dictation.transcribing).toBe(false);
+	});
+
+	describe("while the microphone takes a moment to open (TD-5538)", () => {
+		let open: ((stream: unknown) => void)[] = [];
+		const stream = () => {
+			const stop = vi.fn();
+			return { stop, getTracks: () => [{ stop }] };
+		};
+
+		beforeEach(() => {
+			open = [];
+			settings.speechEnabled = true;
+			settings.speechReady = true;
+			(navigator.mediaDevices.getUserMedia as ReturnType<typeof vi.fn>).mockImplementation(
+				() => new Promise((resolve) => open.push(resolve)),
+			);
+		});
+
+		it("a quick click does not leave it recording", async () => {
+			const press = beginHold();
+			await endHold();
+			const mic = stream();
+			open[0](mic);
+			await press;
+			expect(dictation.holding).toBe(false);
+			expect(mic.stop).toHaveBeenCalled();
+			expect(mocks.sent).toEqual([]);
+			expect(dictation.error).toBeNull();
+		});
+
+		it("a refusal that comes late leaves a newer recording alone", async () => {
+			const refuse: (() => void)[] = [];
+			(navigator.mediaDevices.getUserMedia as ReturnType<typeof vi.fn>).mockImplementationOnce(
+				() => new Promise((_, reject) => refuse.push(() => reject(new Error("NotAllowedError")))),
+			);
+			const first = beginHold();
+			await endHold();
+			const second = beginHold();
+			open[0](stream());
+			await second;
+			expect(dictation.holding).toBe(true);
+			refuse[0]();
+			await first;
+			expect(dictation.error).toBeNull();
+		});
+
+		it("a quick click that is refused still says so", async () => {
+			(navigator.mediaDevices.getUserMedia as ReturnType<typeof vi.fn>).mockImplementationOnce(
+				() => Promise.reject(new Error("NotAllowedError")),
+			);
+			const press = beginHold();
+			await endHold();
+			await press;
+			expect(dictation.error).toBe(COPY.denied);
+		});
+
+		it("neither does a press the system took away", async () => {
+			const press = beginHold();
+			cancelHold();
+			const mic = stream();
+			open[0](mic);
+			await press;
+			expect(dictation.holding).toBe(false);
+			expect(mic.stop).toHaveBeenCalled();
+		});
+
+		it("a second press records, and the first one's microphone is closed", async () => {
+			const first = beginHold();
+			await endHold();
+			const second = beginHold();
+			const [early, late] = [stream(), stream()];
+			open[0](early);
+			await first;
+			expect(early.stop).toHaveBeenCalled();
+			expect(dictation.holding).toBe(false);
+			open[1](late);
+			await second;
+			expect(dictation.holding).toBe(true);
+			await endHold();
+			expect(late.stop).toHaveBeenCalled();
+			expect(mocks.sent).toHaveLength(1);
+		});
 	});
 
 	it("maps a failed transcript to copy that never includes a URL", async () => {

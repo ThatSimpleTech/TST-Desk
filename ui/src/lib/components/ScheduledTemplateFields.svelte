@@ -2,7 +2,14 @@
 	// Start from a template, or save the form as one (TD-3816).
 	// Presentational: picking a template fills the draft and does not
 	// create a job. Save as template stores this form under a name.
-	import { applyTemplate, saveAsTemplate, scheduled, setTemplateName } from '../scheduled.svelte.js';
+	import {
+		applyTemplate,
+		refusedJobField,
+		saveAsTemplate,
+		scheduled,
+		setTemplateName,
+	} from '../scheduled.svelte.js';
+	import ScheduledFieldError from './ScheduledFieldError.svelte';
 
 	function onPick(value: string): void {
 		applyTemplate(value);
@@ -28,11 +35,13 @@
 <label class="field">
 	<span>Template name</span>
 	<input
+		{...refusedJobField('name')}
 		type="text"
 		value={scheduled.templateName}
 		oninput={(e) => setTemplateName(e.currentTarget.value)}
 	/>
 </label>
+<ScheduledFieldError name="name" />
 <button class="action" type="button" onclick={() => saveAsTemplate()}>Save as template</button>
 
 <style>

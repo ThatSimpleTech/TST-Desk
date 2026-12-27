@@ -47,6 +47,7 @@ SECTION_TITLES: dict[str, str] = {
     "workflow": "Workflow",
     "model_refresh": "Model refresh",
     "vision_models": "Models that take images",
+    "prompt_caching": "Prompt caching",
     "shell": "Shell",
     "sandbox": "Shell sandbox",
     "provider_retry": "Provider retries",
@@ -109,8 +110,8 @@ _MODEL_HELP: dict[str, str | tuple[str, str]] = {
     ),
     "LoopConfig.goal_check": (
         "With enforce: per_item asks once per todo item, when it is marked done, and takes "
-        "yes only with a check run after the last edit. per_change asks after every change "
-        "and undoes one that is not closer."
+        "yes only with a check, or a look at what was edited, after the last edit. per_change "
+        "asks after every change and undoes one that is not closer."
     ),
     "DelegateConfig.background": (
         "Limits for a child started in the background. The turn waits for it."
@@ -144,6 +145,9 @@ _MODEL_HELP: dict[str, str | tuple[str, str]] = {
     "ModelConfig.vision_models": "Model names that take images, for a role with vision not "
     "set whose server has not said. Wildcards * and ?; the provider/ prefix and case are "
     "ignored. Empty: names are not matched.",
+    "ModelConfig.prompt_caching": "Models that keep a prompt for the next request only when "
+    "asked to, by the host they are on. Most servers do it by themselves and need no rule. "
+    "The first rule that fits counts.",
     "ModelConfig.shell": "The read-only shell list: commands that run without asking.",
     "ModelConfig.sandbox": "The shell sandbox for every workspace on this computer (Linux).",
     "SandboxDefaults.default": (
@@ -223,6 +227,12 @@ _MODEL_HELP: dict[str, str | tuple[str, str]] = {
     "TierConfig.slug": "The model id sent as model. Optional on a loopback endpoint, where "
     "it is read from /v1/models.",
     "TierConfig.base_url": "The OpenAI-compatible endpoint. A bound key's own host wins over this.",
+    "TierConfig.api": "Which API the model is asked through: chat (Chat Completions), "
+    "responses (OpenAI's Responses API) or messages (Anthropic's Messages API). Not set: "
+    "what a prompt_caching rule names, else chat, until the server refuses it and names "
+    "responses.",
+    "TierConfig.prompt_cache": "Ask the server to keep the chat so far, so the next step "
+    "reads it at the cache price. Only for a model a prompt_caching rule fits.",
     "TierConfig.input_price": ("Dollars per million prompt tokens not served from cache.", USD),
     "TierConfig.output_price": ("Dollars per million completion tokens.", USD),
     "TierConfig.cache_read_price": ("Dollars per million prompt tokens served from cache.", USD),
@@ -295,6 +305,15 @@ _MODEL_HELP: dict[str, str | tuple[str, str]] = {
     "FastConfig.note": "One line the Fast switch shows, such as how long switching takes.",
     "CredentialConfig.name": "The name Settings shows for this key.",
     "CredentialConfig.base_url": "The host this key talks to. Empty keeps the tier's URL.",
+    "PromptCachingRule.host": "The endpoint's host name.",
+    "PromptCachingRule.models": "Model names on it, with wildcards * and ?. The provider/ "
+    "prefix and case are ignored.",
+    "PromptCachingRule.api": "The API the caching belongs to, when it is not chat. A model "
+    "this rule fits is asked through it.",
+    "PromptCachingRule.cache_read_share": "Price of a cached prompt token as a share of the "
+    "input price. For a host whose model list has no cache prices.",
+    "PromptCachingRule.cache_write_share": "Price of storing a prompt token as a share of "
+    "the input price. For a host whose model list has no cache prices.",
     "LocalServerConfig.name": "The server's name in the list.",
     "LocalServerConfig.base_url": "Its OpenAI-compatible root on this computer (loopback only).",
 }

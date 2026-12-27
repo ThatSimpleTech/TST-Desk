@@ -15,9 +15,16 @@ export interface HubIdentity {
   desktopName: string | null;
   /** It confirms a message that carries an id, and drops a copy (TD-5508). */
   messageIds: boolean;
+  /** It can run a failed turn again (`retry_turn`, TD-5530). */
+  retryTurn: boolean;
 }
 
-export const hub = $state<HubIdentity>({ machineId: null, desktopName: null, messageIds: false });
+export const hub = $state<HubIdentity>({
+  machineId: null,
+  desktopName: null,
+  messageIds: false,
+  retryTurn: false,
+});
 
 /** Record a handshake. Every ack replaces the last one, so reconnecting to
  *  an older daemon turns the machines feature back off. */
@@ -25,6 +32,7 @@ export function noteHandshake(ack: HelloAck): void {
   hub.machineId = typeof ack.machine_id === "string" ? ack.machine_id : null;
   hub.desktopName = typeof ack.desktop_name === "string" ? ack.desktop_name : null;
   hub.messageIds = ack.message_ids === true;
+  hub.retryTurn = ack.retry_turn === true;
 }
 
 /** True when the daemon knows about other computers (sent machine_id). */
@@ -37,4 +45,5 @@ export function resetHub(): void {
   hub.machineId = null;
   hub.desktopName = null;
   hub.messageIds = false;
+  hub.retryTurn = false;
 }

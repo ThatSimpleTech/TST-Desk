@@ -51,7 +51,7 @@ export const ACTION_ENTRIES: readonly PaletteEntry[] = [
 	{
 		id: "action:new-session",
 		title: "New session",
-		subtitle: "Start a fresh session in this workspace",
+		subtitle: "Start a fresh session in this workspace (⌘N / Ctrl+N)",
 		icon: "plus",
 		keywords: "create start chat",
 		command: { kind: "new-session" },

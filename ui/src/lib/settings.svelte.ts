@@ -13,6 +13,7 @@
 
 import { isBridged } from "./bridged-id";
 import { onEvent, sendToDaemon } from "./connection-status.svelte.js";
+import { reduceFormAnswers } from "./form-refusals.svelte.js";
 import { reduceKeyTests, resetKeyTests } from "./key-tests.svelte.js";
 import { reducePairing } from "./pair-device.svelte.js";
 import { reduceDataBackup } from "./data-backup.svelte.js";
@@ -147,6 +148,8 @@ export const settings = $state({
 	refreshingCards: false,
 	// TD-5189: the tier whose context window is being saved.
 	savingWindowTier: null as string | null,
+	/** Tier whose prompt caching switch is being saved (TD-5526). */
+	savingPromptCacheTier: null as string | null,
 	/** Tier whose credential save is in flight. */
 	savingCredentialTier: null as string | null,
 	/** Policy section. Rules are per-workspace, so they need a session. */
@@ -262,7 +265,10 @@ export function startSettings(): () => void {
 	started = true;
 	settings.theme = readStoredTheme();
 	applyTheme(settings.theme);
-	const off = onEvent(reduce);
+	const off = onEvent((event) => {
+		reduce(event);
+		reduceFormAnswers(event);
+	});
 	return () => {
 		started = false;
 		off();
@@ -297,6 +303,7 @@ export function resetSettings(): void {
 	settings.editRoles = null;
 	settings.refreshingCards = false;
 	settings.savingWindowTier = null;
+	settings.savingPromptCacheTier = null;
 	settings.savingCredentialTier = null;
 	settings.rules = [];
 	settings.rulesSessionId = null;
@@ -473,6 +480,7 @@ function reduce(event: DaemonEventUnion): void {
 		settings.savingWindowTier = null;
 		// A refused switch must not leave it greyed out (TD-5393 review).
 		settings.savingBrainEveryMessage = false;
+		settings.savingPromptCacheTier = null;
 	}
 	if (event.type === "preset_roles" && event.preset === settings.editPreset) {
 		settings.editRoles = {
@@ -510,6 +518,7 @@ function reduce(event: DaemonEventUnion): void {
 		// refresh_model_cards.
 		settings.refreshingCards = false;
 		settings.savingWindowTier = null;
+		settings.savingPromptCacheTier = null;
 		settings.savingTier = null;
 		settings.savingCredentialTier = null;
 		// TD-5241: setup_state describes the active model. One being edited
@@ -665,10 +674,10 @@ export function setTheme(theme: Theme): void {
 	if (typeof localStorage !== "undefined") localStorage.setItem(THEME_KEY, theme);
 }
 
-export function setEngine(kind: "native" | "grok"): void {
-	settings.savingEngine = true;
-	const sent = sendToDaemon({ type: "set_engine", kind });
-	if (!sent) settings.savingEngine = false;
+/** False when it was not sent. */
+export function setEngine(kind: "native" | "grok"): boolean {
+	settings.savingEngine = sendToDaemon({ type: "set_engine", kind });
+	return settings.savingEngine;
 }
 
 // ── Model ─────────────────────────────────────────────────────────────
@@ -733,23 +742,28 @@ export function chooseEditPreset(name: string): void {
 	sendToDaemon({ type: "get_preset_roles", name });
 }
 
+// The save functions of a form return whether the message was sent (TD-5537):
+// a form keeps what was typed when it was not.
+
 /** Persist a tier's slug. No-ops on a blank value or with no active preset. */
-export function saveSlug(tier: string, slug: string): void {
+export function saveSlug(tier: string, slug: string): boolean {
 	const preset = editTarget();
 	const trimmed = slug.trim();
-	if (preset === null || trimmed === "") return;
+	if (preset === null || trimmed === "") return false;
 	settings.savingTier = tier;
 	const sent = sendToDaemon({ type: "set_tier_slug", preset, tier, slug: trimmed });
 	if (!sent) settings.savingTier = null;
+	return sent;
 }
 
 /** JOURNEY1-10: turn the edited team's "Brain opens every message" on or off. */
-export function setBrainEveryMessage(on: boolean): void {
+export function setBrainEveryMessage(on: boolean): boolean {
 	const preset = editTarget();
-	if (preset === null) return;
+	if (preset === null) return false;
 	settings.savingBrainEveryMessage = true;
 	const sent = sendToDaemon({ type: "set_brain_every_message", preset, on });
 	if (!sent) settings.savingBrainEveryMessage = false;
+	return sent;
 }
 
 /** SETMODEL-02: give a role that shares an entry through an anchor its own. */
@@ -770,13 +784,23 @@ export function refreshModelCards(): void {
 
 /** TD-5189: set a tier's context window by hand. Ignores a non-number or
  *  an unchanged value; the daemon refuses one too small for the reply. */
-export function saveContextWindow(tier: string, window: number): void {
+export function saveContextWindow(tier: string, window: number): boolean {
 	const preset = editTarget();
-	if (preset === null || !Number.isInteger(window) || window < 1024) return;
-	if (roleView().cards[tier]?.context_window === window) return;
+	if (preset === null || !Number.isInteger(window)) return false;
+	if (roleView().cards[tier]?.context_window === window) return false;
 	settings.savingWindowTier = tier;
 	const sent = sendToDaemon({ type: "set_tier_context_window", preset, tier, context_window: window });
 	if (!sent) settings.savingWindowTier = null;
+	return sent;
+}
+
+/** TD-5526: turn prompt caching for one role of the edited model on or off. */
+export function setPromptCache(tier: string, on: boolean): void {
+	const preset = editTarget();
+	if (preset === null) return;
+	settings.savingPromptCacheTier = tier;
+	const sent = sendToDaemon({ type: "set_prompt_cache", preset, tier, on });
+	if (!sent) settings.savingPromptCacheTier = null;
 }
 
 /** Host the selected named key talks to, or null to keep the tier URL. */
@@ -813,12 +837,12 @@ export function storeNamedKey(
 	apiKey: string,
 	credential?: string,
 	baseUrl?: string,
-): void {
+): boolean {
 	const trimmedName = name.trim();
 	const trimmedKey = apiKey.trim();
-	if (trimmedName === "" || trimmedKey === "") return;
+	if (trimmedName === "" || trimmedKey === "") return false;
 	const host = (baseUrl ?? "").trim();
-	sendToDaemon({
+	return sendToDaemon({
 		type: "set_api_key",
 		api_key: trimmedKey,
 		name: trimmedName,
@@ -827,17 +851,17 @@ export function storeNamedKey(
 	});
 }
 
-export function renameCredential(credential: string, name: string): void {
+export function renameCredential(credential: string, name: string): boolean {
 	const trimmed = name.trim();
-	if (trimmed === "") return;
-	sendToDaemon({ type: "set_credential", credential, name: trimmed });
+	if (trimmed === "") return false;
+	return sendToDaemon({ type: "set_credential", credential, name: trimmed });
 }
 
 /** Persist the host a named key talks to (TD-1722). Empty clears it. */
-export function saveCredentialHost(credential: string, name: string, baseUrl: string): void {
+export function saveCredentialHost(credential: string, name: string, baseUrl: string): boolean {
 	const trimmedName = name.trim();
-	if (credential.trim() === "" || trimmedName === "") return;
-	sendToDaemon({
+	if (credential.trim() === "" || trimmedName === "") return false;
+	return sendToDaemon({
 		type: "set_credential",
 		credential,
 		name: trimmedName,
@@ -846,11 +870,11 @@ export function saveCredentialHost(credential: string, name: string, baseUrl: st
 }
 
 /** Add a catalog row without a secret (TD-1723). Host is optional. */
-export function createNamedSource(name: string, baseUrl?: string): void {
+export function createNamedSource(name: string, baseUrl?: string): boolean {
 	const trimmedName = name.trim();
-	if (trimmedName === "") return;
+	if (trimmedName === "") return false;
 	const host = (baseUrl ?? "").trim();
-	sendToDaemon({
+	return sendToDaemon({
 		type: "set_credential",
 		name: trimmedName,
 		...(host !== "" ? { base_url: host } : {}),
@@ -905,8 +929,8 @@ export function setCoworker(enabled: boolean): void {
 }
 
 /** Turn hold-to-talk dictation on or off (TD-4701). Acked with setup_state. */
-export function setVoice(enabled: boolean): void {
-	sendToDaemon({ type: "set_voice", enabled });
+export function setVoice(enabled: boolean): boolean {
+	return sendToDaemon({ type: "set_voice", enabled });
 }
 
 /** Turn remote attach on or off (TD-3603). Acked with setup_state. */
@@ -1005,10 +1029,10 @@ export function setJudgments(next: {
 // ── MCP servers (TD-4403) ────────────────────────────────────────────
 
 /** Persist one listed server. Command is argv tokens; there is no env. */
-export function saveMcpServer(server: McpServerRow): void {
+export function saveMcpServer(server: McpServerRow): boolean {
 	const id = server.id.trim();
-	if (id === "") return;
-	sendToDaemon({
+	if (id === "") return false;
+	return sendToDaemon({
 		type: "set_mcp_server",
 		id,
 		transport: server.transport,
@@ -1040,12 +1064,12 @@ function mcpTarget(serverId: string): "env" | "header" | null {
 
 /** Put one value in the keychain for a listed server (TD-5110). The value
  *  goes straight to the daemon and is never kept in this store. */
-export function saveMcpSecret(serverId: string, name: string, value: string): void {
+export function saveMcpSecret(serverId: string, name: string, value: string): boolean {
 	const target = mcpTarget(serverId);
 	const trimmedName = name.trim();
 	const trimmedValue = value.trim();
-	if (target === null || trimmedName === "" || trimmedValue === "") return;
-	sendToDaemon({
+	if (target === null || trimmedName === "" || trimmedValue === "") return false;
+	return sendToDaemon({
 		type: "set_mcp_secret",
 		server_id: serverId,
 		target,
@@ -1074,11 +1098,11 @@ export function saveEmailNotify(input: {
 	from_address: string;
 	password: string | null;
 	googleClientSecret?: string | null;
-}): void {
+}): boolean {
 	// Omit an empty secret so a Microsoft or SMTP save stays the same object
 	// the form has always sent. A typed secret is sent only for Google.
 	const secret = input.googleClientSecret;
-	sendToDaemon({
+	return sendToDaemon({
 		type: "set_email_notify",
 		enabled: input.enabled,
 		method: input.method,

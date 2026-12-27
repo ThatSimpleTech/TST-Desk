@@ -306,7 +306,7 @@ class TestValidateApiKey:
                 )
                 resp = await _ask(ws, {"type": "validate_api_key"})
                 assert resp["ok"] is False
-                assert "title bar" in resp["detail"]
+                assert "Settings → Model " in resp["detail"]
                 await ws.close()
             finally:
                 await _stop_daemon(task)
@@ -348,7 +348,7 @@ class TestValidateApiKey:
                 )
                 resp = await _ask(ws, {"type": "validate_api_key", "api_key": "sk-bad"})
                 assert resp["ok"] is False
-                assert "re-enter a valid API key" in resp["detail"]
+                assert "enter a valid API key" in resp["detail"]
                 await ws.close()
             finally:
                 await _stop_daemon(task)

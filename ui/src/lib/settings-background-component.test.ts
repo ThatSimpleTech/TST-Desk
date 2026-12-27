@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync, mount, unmount } from "svelte";
 import SettingsBackground from "./components/SettingsBackground.svelte";
 import { BACKGROUNDS } from "./backgrounds/catalog";
-import { BACKGROUND_KEY, MOTION_KEY, RIPPLES_KEY, STRENGTH_KEY } from "./backgrounds/prefs";
+import { BACKGROUND_KEY, BEHIND_CHATS_KEY, MOTION_KEY, RIPPLES_KEY, STRENGTH_KEY } from "./backgrounds/prefs";
 import { background, loadBackground, setBackground } from "./backgrounds/store.svelte.js";
 
 let target: HTMLElement;
@@ -234,6 +234,21 @@ describe("the switches", () => {
 		expect(localStorage.getItem(RIPPLES_KEY)).toBe("off");
 		expect(toggle("Motion").textContent).toBe("Off");
 		expect(toggle("Motion").getAttribute("aria-checked")).toBe("false");
+	});
+
+	it("Also behind chats is off, says where the background shows, and saves its choice", () => {
+		const id = toggle("Also behind chats").getAttribute("aria-labelledby");
+		expect(document.getElementById(id ?? "")?.textContent).toBe("Also behind chats");
+		expect(toggle("Also behind chats").getAttribute("aria-checked")).toBe("false");
+		expect(target.textContent).toContain("without a chat");
+		toggle("Also behind chats").click();
+		flushSync();
+		expect(background.behindChats).toBe(true);
+		expect(localStorage.getItem(BEHIND_CHATS_KEY)).toBe("on");
+		expect(target.textContent).not.toContain("without a chat");
+		setBackground("off");
+		flushSync();
+		expect(toggle("Also behind chats").disabled).toBe(true);
 	});
 
 	it("stand down under Off, which has nothing to move", () => {

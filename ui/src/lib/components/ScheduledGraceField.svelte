@@ -5,7 +5,8 @@
 	// list still has to appear, or editing that job would show "Always run"
 	// and saving would clear it.
 	import { GRACE_CHOICES } from '../scheduled';
-	import { scheduled, setDraftField } from '../scheduled.svelte.js';
+	import { refusedJobField, scheduled, setDraftField } from '../scheduled.svelte.js';
+	import ScheduledFieldError from './ScheduledFieldError.svelte';
 
 	let choices = $derived.by(() => {
 		const known = GRACE_CHOICES.map(({ value, label }) => ({ value, label }));
@@ -19,12 +20,15 @@
 
 <label class="field">
 	<span>If late</span>
-	<select value={scheduled.draft.grace} onchange={(e) => setDraftField('grace', e.currentTarget.value)}>
+	<select
+		{...refusedJobField('grace')}
+		value={scheduled.draft.grace} onchange={(e) => setDraftField('grace', e.currentTarget.value)}>
 		{#each choices as choice (choice.value)}
 			<option value={choice.value}>{choice.label}</option>
 		{/each}
 	</select>
 </label>
+<ScheduledFieldError name="grace" />
 
 <style>
 	.field {

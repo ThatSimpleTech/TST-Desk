@@ -109,6 +109,41 @@ describe("eventToEntry", () => {
     expect(denied!.details.error_code).toBe("approval_denied");
   });
 
+  it("says a review with no answer was not a review (TD-5520)", () => {
+    const entry = eventToEntry(
+      evt({
+        type: "verify_result",
+        session_id: "s1",
+        verdict: "error",
+        summary: "The reviewer gave no answer, so this change was not reviewed.",
+        cost: 0,
+        pending: false,
+        seq: 13,
+      }),
+    );
+    expect(entry!.title).toBe("Not reviewed");
+  });
+
+  it("names a call held back until the goal is written, instead of 'Error' (TD-5536)", () => {
+    const held = (waits_for: "goal" | null) =>
+      eventToEntry(
+        evt({
+          type: "tool_result",
+          session_id: "s1",
+          tool_call_id: "tc1",
+          status: "error",
+          output: "Not run.",
+          truncated: false,
+          error_code: "goal_gate",
+          waits_for,
+          seq: 6,
+        }),
+      )!;
+    expect(held("goal").title).toBe("Waiting for the goal first");
+    expect(entryTone(held("goal"))).toBe("warning");
+    expect(held(null).title).toBe("Not run yet"); // held for a question or a check
+  });
+
   it("maps a verify_result to a timeline row, not a chat bubble", () => {
     const entry = eventToEntry(
       evt({

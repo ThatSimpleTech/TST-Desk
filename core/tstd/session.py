@@ -32,6 +32,7 @@ from .autonomy.judgment import JudgmentBackend
 from .boundary_config import BoundaryConfig
 from .compaction import ContextMeter, window_user_turns
 from .hooks import HookRunner
+from .local_time import SentAt, sent_now
 from .logging import KeyStreams, get_logger, redact_structure
 from .message_ids import AcceptedMessages
 from .plan_review import PendingPlan, carry_for
@@ -75,6 +76,7 @@ from .shell_jobs import ShellJobs
 from .size_recovery import SizeLimits
 from .task_list import follow_branch
 from .turn_fold import FoldState
+from .turn_retry import ends_in_failure_line, last_turn, last_turn_failed
 from .turn_seal import crashed_turn
 from .worker_jobs import WorkerJobs, stopper
 from .workspace_trust import TrustStore, WorkspaceConfigView
@@ -94,6 +96,11 @@ if TYPE_CHECKING:
     from .tools.registry import Tool
 
 log = get_logger("tstd.session")
+
+# The reason a clean stop gives each loop it ends (TD-5018). Like a revive's
+# ``running``, it is the daemon's lifecycle, not use of the chat: neither
+# moves the row's ``updated_at`` (TD-5201).
+SHUTDOWN_REASON = "daemon shutdown"
 
 
 @dataclass(frozen=True)
@@ -132,6 +139,12 @@ class QueuedUserMessage:
     # JOURNEY1-10: an unattended run's continue prompt, not the person's
     # message. Kept in the queue file, so it stays one after a restart.
     autonomy_step: bool = False
+    # TD-5534: when it was sent and where; the model reads it as a line after
+    # the message. None for text no person sent.
+    sent: SentAt | None = None
+    # TD-5530: the failed last turn again. Its message is in the
+    # conversation already, so the loop adds none.
+    retry: bool = False
 
     @classmethod
     def plain(cls, text: str) -> QueuedUserMessage:
@@ -654,6 +667,9 @@ class Session:
         # (and takes it out), so Activity can tell a card nobody answered
         # from one approved before the run was stopped mid-call.
         self._cut_worker_cards: set[str] = set()
+        self._used_call_ids: set[str] | None = None
+        # TD-5529: the project files this turn started without, for its end.
+        self.not_loaded: str | None = None
         # TD-5121: ask_user questions parked the same way, by tool call id.
         # Skip-all never answers one; only answer_question, Stop or cancel.
         self.pending_questions: dict[str, PendingQuestion] = {}
@@ -783,6 +799,9 @@ class Session:
         # it cannot start background shell jobs. Cleared when the run
         # returns, so a person who carries on in the window is not refused.
         self.scheduled_run = False
+        # TD-5534: the zone of the person's last message. A job they ask for
+        # without naming a zone is in this one.
+        self.person_zone: str | None = None
         # TD-5263: set for the run of a job the agent proposed. Skip-all
         # does not apply to this session; its asks park for the person.
         self.ignores_skip_all = False
@@ -790,6 +809,9 @@ class Session:
         self.autonomy_turns = 0
         self.autonomy_class_c = False
         self.autonomy_class_b = False
+        # TD-5521: the review round that ended the turn changed no file, and
+        # its check failed or never ran.
+        self.quiet_round_open = False
         self.autonomy_stop_reason: str | None = None
         self.autonomy_notify: Callable[[str], Awaitable[None]] | None = None
         # TD-4303: Class C reasons kept after the stop reason is rewritten
@@ -1295,6 +1317,21 @@ class Session:
         if self._state != "awaiting_approval":
             await self.set_state("awaiting_approval", reason=reason)
 
+    @property
+    def used_call_ids(self) -> set[str]:
+        """The tool call ids this chat's log already holds (TD-5522).
+
+        Read from the log once, so a chat opened again after a restart does
+        not take an old id for a new call.
+        """
+        if self._used_call_ids is None:
+            self._used_call_ids = {
+                event.tool_call_id
+                for event in self.event_log.all_events
+                if isinstance(event, ToolCall)
+            }
+        return self._used_call_ids
+
     def take_cut_card(self, tool_call_id: str) -> bool:
         """Whether a worker's call was stopped at its open card; asked once (TD-5423)."""
         if tool_call_id not in self._cut_worker_cards:
@@ -1713,6 +1750,8 @@ class Session:
             # for a turn of its own instead.
             if self._steer_turn is not None and found.run_permissions is None:
                 found = replace(found, steer_into=self._steer_turn)
+            if found.sent is not None:
+                found = replace(found, sent=found.sent.again())
             self._waiting.append(found)
             self._open_turns += 1
             await self._write_queue()
@@ -1898,9 +1937,43 @@ class Session:
         self._branch_cursor[user_index] = len(siblings) - 1
         self.conversation[cut:] = []
         self._drain_user_queue()
-        await follow_branch(self)
-        await self.add_user_message(text)
-        return self._emit_reset(user_index, text)
+        reset = self._emit_reset(user_index, text)
+        await follow_branch(self, reset)
+        sent = await asyncio.to_thread(sent_now, self.person_zone)
+        await self.add_user_message(QueuedUserMessage(display=text, provider=text, sent=sent))
+        return reset
+
+    def retry_turn(self) -> str | None:
+        """Run the failed last turn again on the conversation as it stands (TD-5530).
+
+        Returns a refusal code, or None once the loop has it. Nothing goes in
+        the queue file: a restart before the turn starts leaves the chat as
+        it was, failed and ready to be tried again. A ``tst run`` turn keeps
+        its deny rules only, as one held over a restart does (TD-5161).
+        """
+        if self.engine == "grok":
+            return "retry_unsupported"
+        if self.turn_in_flight:
+            return "turn_in_progress"
+        events = self.event_log.all_events
+        if not last_turn_failed(events):
+            return "nothing_to_retry"
+        if ends_in_failure_line(self.conversation):
+            del self.conversation[-1]
+        turn = last_turn(events)
+        text = turn.content if turn is not None else ""
+        rules = turn.run_permissions if turn is not None else None
+        self._open_turns += 1
+        self._user_message_queue.put_nowait(
+            QueuedUserMessage(
+                display=text,
+                provider=text,
+                id=turn.turn_id if turn is not None else str(uuid.uuid4()),
+                run_permissions=RunPermissions(deny=rules.deny) if rules and rules.deny else None,
+                retry=True,
+            )
+        )
+        return None
 
     def compact_refusal(self, user_index: int | None = None) -> str | None:
         """Why :meth:`compact_now` would refuse before calling the worker, or None.
@@ -1992,6 +2065,7 @@ class Session:
                 tokens_after=stats.tokens_after,
                 trigger="manual" if user_index is None else "from_here",
                 guidance=guidance.strip() or None,
+                fallback=stats.fallback,
                 seq=1,
             )
         )
@@ -2069,9 +2143,6 @@ class Session:
         self._branch_cursor[user_index] = sibling_index
         self.conversation[:] = deepcopy(siblings[sibling_index])
         self._drain_user_queue()
-        await follow_branch(self)
-        async with self._queue_lock:
-            await self._write_queue()
         position = self._find_user_turn(user_index)
         text = (
             ""
@@ -2080,9 +2151,13 @@ class Session:
         )
         # No user_turn follows a sibling switch, so the reset says how many
         # turns the restored sibling holds.
-        return self._emit_reset(
+        reset = self._emit_reset(
             user_index, text, user_turns=len(window_user_turns(self.conversation))
         )
+        await follow_branch(self, reset)
+        async with self._queue_lock:
+            await self._write_queue()
+        return reset
 
     @property
     def summary(self) -> dict[str, Any]:

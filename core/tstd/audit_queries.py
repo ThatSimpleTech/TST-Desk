@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from .audit import AuditStore
 from .audit_chain import ChainBroken as ChainBroken
 from .audit_rows_check import absent_late
+from .audit_schema import TURN_KEY
 from .audit_spend import read_each, usage_totals
 from .audit_spend import session_spend as spend_in_folder
 from .logging import get_logger
@@ -51,13 +52,28 @@ class CostAggregate:
     classifier_cost: float
 
 
+#: One session's calls, each with its turn's row id, in the ``costs`` view's columns.
+_TURN_COSTS = (
+    "(SELECT COALESCE(c.turn_id, t.id) AS turn_id, c.prompt_tokens, c.cached_prompt_tokens,"
+    " c.completion_tokens,"
+    " CASE WHEN c.is_classifier = 0 THEN c.cost ELSE 0 END AS cost,"
+    " CASE WHEN c.is_classifier = 1 THEN c.cost ELSE 0 END AS classifier_cost"
+    " FROM model_calls c LEFT JOIN turns t ON t.turn_key = c.turn_key WHERE c.session_id = ?)"
+)
+
+
 def _aggregate(
-    conn: sqlite3.Connection, scope: Scope, key_expr: str, where: str, params: tuple[str, ...]
+    conn: sqlite3.Connection,
+    scope: Scope,
+    key_expr: str,
+    where: str,
+    params: tuple[str, ...],
+    source: str = "costs",
 ) -> list[CostAggregate]:
     rows = conn.execute(
         f"SELECT {key_expr}, SUM(prompt_tokens), SUM(cached_prompt_tokens),"
         f" SUM(completion_tokens), SUM(cost), SUM(classifier_cost)"
-        f" FROM costs {where} GROUP BY {key_expr} ORDER BY {key_expr}",
+        f" FROM {source} {where} GROUP BY {key_expr} ORDER BY {key_expr}",
         params,
     ).fetchall()
     return [
@@ -75,13 +91,19 @@ def _aggregate(
 
 
 def cost_by_turn(store: AuditStore, session_id: str) -> list[CostAggregate]:
-    """Cost per turn within a session (classifier calls have no turn — excluded)."""
+    """Cost per turn within a session, by turn row id.
+
+    A call names its turn by key (TD-5525), or by row id when it was written
+    before schema v12. Calls no completed turn made (a classifier's, a turn
+    cut short) are excluded.
+    """
     return _aggregate(
         store._conn,
         "turn",
         "turn_id",
-        "WHERE session_id = ? AND turn_id IS NOT NULL",
+        "WHERE turn_id IS NOT NULL",
         (session_id,),
+        source=_TURN_COSTS,
     )
 
 
@@ -223,10 +245,14 @@ def _calls(conn: sqlite3.Connection) -> list[tuple[float, int, tuple[Any, ...]]]
     # A file older than v11 has no worker columns (TD-5423): they read NULL.
     absent = absent_late(conn, "model_calls")
     cols = ", ".join("NULL" if c in absent else c for c in _EXPORT_COLUMNS)
-    at_ts = _EXPORT_COLUMNS.index("ts")
+    key = "NULL" if TURN_KEY in absent else TURN_KEY
+    at_ts, at_turn = _EXPORT_COLUMNS.index("ts"), _EXPORT_COLUMNS.index("turn_id")
+    turns = _turn_ids(conn)
     # rowid: the kept writes' in-memory table has no id column (review round 9).
     out: list[tuple[float, int, tuple[Any, ...]]] = []
-    for row in conn.execute(f"SELECT {cols}, rowid FROM model_calls"):
+    for *found, turn_key, rowid in conn.execute(f"SELECT {cols}, {key}, rowid FROM model_calls"):
+        found[at_turn] = turns.get(turn_key, found[at_turn])
+        row = tuple(found)
         if not all(v is None or isinstance(v, str | int | float) for v in row):
             raise ValueError("a model call holds a value that is not text or a number")
         try:
@@ -234,8 +260,21 @@ def _calls(conn: sqlite3.Connection) -> list[tuple[float, int, tuple[Any, ...]]]
             datetime.fromtimestamp(ts, tz=UTC)
         except (TypeError, ValueError, OverflowError, OSError) as exc:
             raise ValueError("a model call's time is not a time") from exc
-        out.append((ts, int(row[-1]), row))
+        out.append((ts, int(rowid), row))
     return out
+
+
+def _turn_ids(conn: sqlite3.Connection) -> dict[object, int]:
+    """Each keyed turn's row id in this file (TD-5525).
+
+    A turn still running, cut short, or whose row went to another file (a
+    set-aside in between) is not here, so its calls name no turn. Nor is any
+    in a file from before v12, or in the kept writes' table of calls alone.
+    """
+    has = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'turns'")
+    if has.fetchone() is None or TURN_KEY in absent_late(conn, "turns"):
+        return {}
+    return dict(conn.execute("SELECT turn_key, id FROM turns WHERE turn_key IS NOT NULL"))
 
 
 def _gate(store: AuditStore, folder: Path | None, in_memory: bool) -> None:
@@ -296,7 +335,7 @@ def export_rows(
     found.sort(key=lambda f: f[:3])
     out: list[dict[str, object]] = []
     for ts, name, _, row in found:
-        record = dict(zip(_EXPORT_COLUMNS, row[:-1], strict=True))
+        record = dict(zip(_EXPORT_COLUMNS, row, strict=True))
         record["ts"] = datetime.fromtimestamp(ts, tz=UTC).isoformat()
         record["source"] = name
         out.append(record)

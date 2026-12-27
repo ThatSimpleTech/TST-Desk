@@ -12,6 +12,7 @@ import {
 	rowActivity,
 	rowTitle,
 	rowTitleFull,
+	rowWord,
 	type ActivityRow,
 } from "./rail-activity";
 
@@ -28,7 +29,7 @@ function row(over: Partial<ActivityRow> = {}): ActivityRow {
 describe("rowActivity", () => {
 	it("does not treat running as working", () => {
 		expect(rowActivity(row({ state: "running", busy: false }))).toBe("finished");
-		expect(ACTIVITY_LABELS.finished).toBe("Finished");
+		expect(ACTIVITY_LABELS.finished).toBe("Done");
 		expect(activityTone("finished")).toBe("muted");
 	});
 
@@ -67,6 +68,36 @@ describe("rowActivity", () => {
 		).toBe("working");
 	});
 
+	it("an open chat a restart cut off says so, as the chat itself does", () => {
+		const cut = row({ state: "interrupted", busy: false });
+		const bound = { sessionId: cut.sessionId, turnState: "interrupted", awaitingFirstToken: false } as const;
+		expect(rowActivity(cut, bound)).toBe("cut_off");
+	});
+
+	it("the review after a turn is work, as the title bar says", () => {
+		const open = row();
+		const bound = { sessionId: open.sessionId, turnState: null, awaitingFirstToken: false, reviewing: true };
+		expect(rowActivity(open, bound)).toBe("working");
+	});
+
+	it("an opened chat has no mark, and its word still says how it ended", () => {
+		const bound = { sessionId: row().sessionId, turnState: null, awaitingFirstToken: false };
+		for (const [ended, word] of [
+			["failed", "Failed"],
+			["cut_off", "Cut off"],
+			["needs_you", "Needs you"],
+			["stopped", "Stopped"],
+			[null, "Done"],
+		] as const) {
+			const seen = row({ attention: null, ended });
+			for (const pane of [undefined, bound]) {
+				expect(rowActivity(seen, pane)).toBe("finished"); // a quiet dot, no mark
+				expect(rowWord(seen, pane)).toBe(word);
+			}
+		}
+		expect(rowWord(row({ busy: true, ended: "failed" }))).toBe("Working");
+	});
+
 	it("bound overlay does not leak onto another row", () => {
 		const other = row({ sessionId: "other", state: "running", busy: false });
 		expect(
@@ -88,9 +119,9 @@ describe("rowTitle cap", () => {
 		expect(rowTitle(long).length).toBe(21);
 	});
 
-	it("leaves short titles and the short-id fallback alone", () => {
+	it("leaves short titles alone and calls an unnamed chat New chat", () => {
 		expect(rowTitle(row({ title: "Fix the rail titles" }))).toBe("Fix the rail titles");
-		expect(rowTitle(row({ title: null }))).toBe("abc12345");
+		expect(rowTitle(row({ title: null }))).toBe("New chat");
 		expect(rowTitleFull(row({ title: "  Named  " }))).toBe("Named");
 	});
 });

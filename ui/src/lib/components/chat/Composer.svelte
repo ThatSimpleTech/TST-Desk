@@ -41,6 +41,7 @@
 	import { clearPicks, design, removePick } from "../../design.svelte.js";
 	import type { AttachmentLimits, VisionSource } from "../../protocol";
 	import { grok, matchingGrokCommands, runGrokCommand } from "../../grok.svelte.js";
+	import { isNewChatBox, newChatOpens } from "../../new-chat-box.svelte.js";
 	import { localWorkspacePath, session } from "../../session-status.svelte.js";
 	import { onConnectionState, onDaemonEvent, sendToDaemon } from "../../connection-status.svelte.js";
 	import {
@@ -61,6 +62,7 @@
 
 	let {
 		disabled = false,
+		held = null,
 		running = false,
 		value = $bindable(""),
 		limits,
@@ -71,6 +73,9 @@
 		returned = $bindable(null),
 	}: {
 		disabled?: boolean;
+		/** Why a message can't be sent right now, or null (old:UI-07). It can
+		    still be written; only what needs the engine is held. */
+		held?: string | null;
 		/** A turn is in flight; the send button becomes stop. */
 		running?: boolean;
 		/** Draft text — bindable so the greeting's suggestion chips can insert
@@ -228,22 +233,33 @@
 	// composer stays mounted when the chat changes, so they are parked under
 	// that chat and the new chat's own come back; a file meant for a local
 	// model is never sent to the next chat, which may be a hosted one.
+	// While a new chat opens the box is that chat's (TD-5527): what is staged
+	// then goes where its words go, to the new chat or back to the box in view.
+	const NEW_CHAT = "new chat";
 	const stagedByChat = new Map<string | null, { files: AttachmentDraft[]; refusal: AttachmentRefusal | null }>();
 	let stagedFor: string | null = untrack(() => session.sessionId);
+	function unpark(id: string | null): { files: AttachmentDraft[]; refusal: AttachmentRefusal | null } {
+		const back = stagedByChat.get(id);
+		stagedByChat.delete(id);
+		// An answer to a read sent from the other chat may have been missed.
+		const files = back?.files ?? [];
+		return { files: unmeasurePending(files) ?? files, refusal: back?.refusal ?? null };
+	}
 	$effect(() => {
-		const id = session.sessionId;
+		const id = isNewChatBox() ? NEW_CHAT : session.sessionId;
+		const opens = newChatOpens();
 		untrack(() => {
-			if (id === stagedFor) return;
-			if (attachments.length > 0 || refusal !== null) {
-				stagedByChat.set(stagedFor, { files: attachments, refusal });
+			if (id !== stagedFor) {
+				if (attachments.length > 0 || refusal !== null) {
+					stagedByChat.set(stagedFor, { files: attachments, refusal });
+				}
+				({ files: attachments, refusal } = unpark(id));
+				stagedFor = id;
 			}
-			const back = stagedByChat.get(id);
-			stagedByChat.delete(id);
-			// An answer to a read sent from the other chat may have been missed.
-			const files = back?.files ?? [];
-			attachments = unmeasurePending(files) ?? files;
-			refusal = back?.refusal ?? null;
-			stagedFor = id;
+			if (opens || !stagedByChat.has(NEW_CHAT)) return;
+			const late = unpark(NEW_CHAT);
+			attachments = [...attachments, ...late.files];
+			refusal = late.refusal ?? refusal;
 		});
 	});
 
@@ -355,7 +371,7 @@
 			...picks.drafts.map((d, i) => ({ ...d, id: `d${i}` })),
 		];
 		// TD-1709: attached files alone are a message worth sending.
-		if ((text === "" && outgoing.length === 0) || disabled) return;
+		if ((text === "" && outgoing.length === 0) || disabled || held !== null) return;
 		onsubmit(text, outgoing);
 		value = "";
 		attachments = [];
@@ -526,7 +542,7 @@
 					<ModelControls />
 				</div>
 				<div class="actions">
-					<DictationButton {disabled} ontranscript={appendDictation} />
+					<DictationButton disabled={disabled || held !== null} ontranscript={appendDictation} />
 					<div class="attach-wrap">
 						<input
 							bind:this={picker}
@@ -589,7 +605,7 @@
 							</div>
 						{/if}
 					</div>
-					{#if running && !disabled}
+					{#if running && !disabled && held === null}
 						<button
 							type="button"
 							class="send"
@@ -603,8 +619,8 @@
 						<button
 							type="button"
 							class="send"
-							{disabled}
-							title="Send message"
+							disabled={disabled || held !== null}
+							title={held ?? "Send message"}
 							onclick={submit}
 							aria-label="Send message"
 						>
@@ -780,7 +796,7 @@
 	/* Narrow viewport (TD-3701 breakpoint): overlay to the centre of the
 	   composer instead of hanging off the screen edge. Dropping the wrap's
 	   anchor lets the menu position against the bar, which spans the card. */
-	@media (max-width: 639px) {
+	@media (max-width: 639px), (pointer: coarse) and (max-device-height: 499px) {
 		.attach-wrap {
 			position: static;
 		}
@@ -881,5 +897,32 @@
 		font-size: var(--text-xs);
 		text-align: center;
 		color: var(--color-warn);
+	}
+
+	/* A phone on its side has room for the text and its buttons on one line,
+	   and the chat needs the other one. */
+	@media (pointer: coarse) and (max-device-height: 499px) {
+		.composer {
+			padding-top: 0;
+			padding-bottom: calc(var(--kb-inset) + var(--space-2));
+		}
+
+		.card {
+			padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3);
+		}
+
+		.entry {
+			flex-direction: row;
+			align-items: flex-end;
+			gap: var(--space-2);
+		}
+
+		.draft {
+			flex: 1;
+		}
+
+		.bar {
+			flex: none;
+		}
 	}
 </style>

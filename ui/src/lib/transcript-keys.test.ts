@@ -111,6 +111,18 @@ describe("the conversation from the keyboard", () => {
 		expect(document.querySelector(".jump")?.textContent).toContain("Jump to latest");
 	});
 
+	it("takes hold of the end again with End or Page Down, though nothing moves", () => {
+		for (const name of ["End", "PageDown"]) {
+			scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -1 }));
+			flushSync();
+			expect(document.querySelector(".jump")).not.toBeNull();
+			key(scroller, { key: name });
+			flushSync();
+			expect(top).toBe(MAX);
+			expect(document.querySelector(".jump")).toBeNull();
+		}
+	});
+
 	it("leaves a key on a button inside a message to that button", () => {
 		const inner = document.createElement("button");
 		scroller.querySelector(".row")?.appendChild(inner);
@@ -137,6 +149,15 @@ describe("the conversation from the keyboard", () => {
 		textarea.setSelectionRange(7, 7);
 		key(textarea, { key: "End", ctrlKey: true });
 		expect(top).toBe(MAX);
+	});
+
+	it("Page Up holds though the reply has grown since the chat last looked", async () => {
+		Object.defineProperty(scroller, "scrollHeight", { configurable: true, get: () => HEIGHT + 60 });
+		scroller.focus();
+		key(scroller, { key: "PageUp" });
+		await tick();
+		expect(top).toBe(MAX - Math.round(VIEW * 0.9));
+		expect(document.querySelector(".jump")).not.toBeNull();
 	});
 });
 

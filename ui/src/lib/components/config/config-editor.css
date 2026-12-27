@@ -214,6 +214,7 @@
 .cfg-root .cfg-error {
 	margin: var(--space-1) 0 0;
 	font-size: var(--text-xs);
+	overflow-wrap: anywhere; /* it names the file's whole path */
 }
 
 /* ── inputs and buttons ── */

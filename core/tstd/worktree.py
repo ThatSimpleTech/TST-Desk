@@ -13,8 +13,11 @@ file a filter would rewrite (git-lfs, for one) is checked out as git
 stores it. ``worktree.setup`` (``git lfs pull``, say) is the user's way
 to run their own filters there.
 
-This module knows git and the file system only. Which sessions get a
-worktree, and what happens to the session around these calls, is
+This module knows git and the file system only. What a worktree holds is
+counted here (its commits by :mod:`tstd.worktree_commits`, the files git
+ignores by :mod:`tstd.worktree_results`), and :mod:`tstd.worktree_close`
+puts it somewhere before the folder goes. Which sessions get a worktree,
+and what happens to the session around these calls, is
 :mod:`tstd.worktree_session`.
 """
 
@@ -33,6 +36,14 @@ from .data_writes import write_off_loop
 from .git_raw import GitRawError, checked_git, filter_pins, run_git
 from .git_stage import commit_on_head
 from .proc_lifecycle import finish_subprocess
+from .worktree_commits import WorkLine, work_lines
+from .worktree_results import (
+    IgnoredResult,
+    ignored_results,
+    inner_repos,
+    own_tst,
+    record_given,
+)
 
 #: Branches the daemon creates for worktrees: ``tst/wt/<name>``.
 BRANCH_PREFIX = "tst/wt/"
@@ -117,11 +128,16 @@ class WorktreeChanges:
     """What a worktree holds that its base did not."""
 
     files: int  # uncommitted paths, untracked included, ignored not
-    commits: int  # commits on the branch since the base
+    lines: tuple[WorkLine, ...] = ()  # its commits, wherever they are (TD-5532)
+    ignored: tuple[IgnoredResult, ...] = ()  # results git says nothing about (TD-5532)
+
+    @property
+    def commits(self) -> int:
+        return sum(line.commits for line in self.lines)
 
     @property
     def changed(self) -> bool:
-        return self.files > 0 or self.commits > 0
+        return bool(self.files or self.lines or self.ignored)
 
 
 def branch_for(name: str) -> str:
@@ -166,36 +182,21 @@ async def find_repo(workspace: Path, env: Mapping[str, str]) -> RepoSpot | None:
     return RepoSpot(top=top, prefix=prefix, head=head, in_head=in_head)
 
 
-#: ``.tst`` entries that are the user's shared content, not TST Desk's own.
-_SHARED_TST = frozenset(
-    {"rules", "skills", "commands", "context", "agents", "worktree-include"}  # agents: TD-5161
-)
-
-
-def _own_untracked(xy: str, path: str) -> bool:
-    """An untracked file TST Desk planted in a ``.tst`` folder, not the user's work.
-
-    The ``.tst/memory`` templates, the copied ``.tst/config.yaml``, the
-    decisions ledger and attachment copies appear in every worktree. They
-    neither make one "changed" nor travel back in a merge, where an
-    untracked copy in the main checkout would stop it. Memory the user
-    accepts is committed, so it still counts, and so does anything new in
-    the shared ``rules``, ``skills``, ``commands``, ``context`` and
-    ``agents`` folders.
-    """
-    if xy != "??":
-        return False
-    parts = path.split("/")
-    if ".tst" not in parts[:-1]:
-        return False
-    after = parts[parts.index(".tst") + 1]
-    return after not in _SHARED_TST
-
-
-async def _status(top: Path, env: Mapping[str, str]) -> list[tuple[str, str]]:
+async def _status(
+    top: Path, env: Mapping[str, str], *, ignored: bool = False
+) -> list[tuple[str, str]]:
     """``(XY, path)`` per changed path: untracked listed file by file.
 
-    Ignored files and TST Desk's own untracked ``.tst`` files are left out.
+    TST Desk's own untracked ``.tst`` files are left out. The ``.tst/memory``
+    templates, the copied ``.tst/config.yaml``, the decisions ledger and
+    attachment copies appear in every worktree. They neither make one
+    "changed" nor travel back in a merge, where an untracked copy in the
+    main checkout would stop it. Memory the user accepts is committed, so
+    it still counts, and so does anything new in the shared ``rules``,
+    ``skills``, ``commands``, ``context`` and ``agents`` folders.
+
+    With *ignored*, ignored paths come too, as ``!!``: a folder git ignores
+    whole is one path, ending in ``/``.
     """
     pins = await filter_pins(top, env)
     out = await checked_git(
@@ -207,15 +208,31 @@ async def _status(top: Path, env: Mapping[str, str]) -> list[tuple[str, str]]:
         "--no-renames",
         "--untracked-files=all",
         "--ignore-submodules=dirty",
+        *(("--ignored=matching",) if ignored else ()),
         env=env,
     )
     found: list[tuple[str, str]] = []
     for entry in out.split(b"\0"):
         if len(entry) > 3:
             xy, path = entry[:2].decode("ascii", "replace"), os.fsdecode(entry[3:])
-            if not _own_untracked(xy, path):
+            if xy != "??" or not own_tst(path):
                 found.append((xy, path))
     return found
+
+
+async def _ignored_entries(top: Path, env: Mapping[str, str]) -> list[str]:
+    return [path for xy, path in await _status(top, env, ignored=True) if xy == "!!"]
+
+
+async def note_given(wt: SessionWorktree, env: Mapping[str, str]) -> None:
+    """Record what git ignores in *wt* before the agent's first turn (TD-5532).
+
+    What ``.tst/worktree-include`` copied in and what the setup command
+    made is no result of the chat, as long as nobody changes it.
+    """
+    top = Path(wt.path)
+    entries = [*await _ignored_entries(top, env), *await inner_repos(top, env)]
+    await record_given(top, entries, env)
 
 
 async def main_dirty_count(top: Path, env: Mapping[str, str]) -> int:
@@ -378,24 +395,29 @@ async def run_setup(
 
 
 async def changes(wt: SessionWorktree, env: Mapping[str, str]) -> WorktreeChanges:
-    """Uncommitted paths in the worktree and commits on its branch since the base.
+    """What *wt* holds: uncommitted paths, commits wherever they are, ignored results.
 
-    A worktree folder deleted by hand has no uncommitted paths left to count.
+    A worktree folder deleted by hand has no files left to count.
     """
-    top = Path(wt.repo_top)
-    files = 0
-    if await asyncio.to_thread(Path(wt.path).is_dir):
-        files = len(await _status(Path(wt.path), env))
-    rc, out, _err = await run_git(
-        top, "rev-list", "--count", f"{wt.base}..refs/heads/{wt.branch}", env=env
-    )
-    commits = int(out.strip() or b"0") if rc == 0 else 0
-    return WorktreeChanges(files=files, commits=commits)
+    top, here = Path(wt.repo_top), Path(wt.path)
+    lines = await work_lines(top, here, wt.branch, wt.base, env)
+    if not await asyncio.to_thread(here.is_dir):
+        return WorktreeChanges(files=0, lines=lines)
+    listed = await _status(here, env, ignored=True)
+    unseen = [*(p for xy, p in listed if xy == "!!"), *await inner_repos(here, env)]
+    ignored = await ignored_results(here, top, unseen, env)
+    files = sum(xy != "!!" for xy, _path in listed)
+    return WorktreeChanges(files=files, lines=lines, ignored=ignored)
+
+
+async def uncommitted(wt_top: Path, env: Mapping[str, str]) -> list[str]:
+    """The changed paths in a worktree that are in no commit."""
+    return [path for _xy, path in await _status(wt_top, env)]
 
 
 async def commit_all(wt_top: Path, message: str, env: Mapping[str, str]) -> str | None:
     """Commit every uncommitted path in a worktree on its branch; ``None`` when clean."""
-    paths = [wt_top / path for _xy, path in await _status(wt_top, env)]
+    paths = [wt_top / path for path in await uncommitted(wt_top, env)]
     if not paths:
         return None
     return await commit_on_head(wt_top, paths, message, env=env)
@@ -416,56 +438,6 @@ async def remove(wt: SessionWorktree, env: Mapping[str, str], *, delete_branch: 
         rc, _out, err = await run_git(top, "branch", "-D", wt.branch, env=env)
         if rc != 0 and b"not found" not in err:
             raise WorktreeError(f"git branch -D failed: {err.decode('utf-8', 'replace').strip()}")
-
-
-async def _unfinished(top: Path, env: Mapping[str, str]) -> str | None:
-    """The operation the main checkout is in the middle of, if any."""
-    out = await checked_git(top, "rev-parse", "--git-dir", env=env)
-    git_dir = top / os.fsdecode(out.strip())
-    for name, what in (
-        ("MERGE_HEAD", "a merge"),
-        ("CHERRY_PICK_HEAD", "a cherry-pick"),
-        ("REVERT_HEAD", "a revert"),
-        ("rebase-merge", "a rebase"),
-        ("rebase-apply", "a rebase"),
-    ):
-        if await asyncio.to_thread(os.path.lexists, git_dir / name):
-            return what
-    return None
-
-
-async def merge_back(wt: SessionWorktree, message: str, env: Mapping[str, str]) -> str:
-    """Commit the worktree's changes on its branch and merge it into the main checkout.
-
-    Refused, with the main checkout untouched, when it is mid-merge or
-    mid-rebase, when the merge would conflict, or when it has local
-    changes the merge would overwrite. Returns a line for the user.
-    """
-    top = Path(wt.repo_top)
-    if await asyncio.to_thread(Path(wt.path).is_dir):
-        await commit_all(Path(wt.path), message, env)
-    busy = await _unfinished(top, env)
-    if busy is not None:
-        raise WorktreeError(f"The main checkout is in the middle of {busy}. Finish it first.")
-    rc, out, err = await run_git(
-        top, "merge-tree", "--write-tree", "--quiet", "HEAD", wt.branch, env=env
-    )
-    if rc == 1:
-        raise WorktreeError(
-            f"{wt.branch} would conflict with the main checkout. "
-            "Keep the worktree and merge it by hand."
-        )
-    if rc != 0:
-        raise WorktreeError(f"git merge-tree failed: {err.decode('utf-8', 'replace').strip()}")
-    pins = await filter_pins(top, env)
-    rc, _out, err = await run_git(
-        top, *pins, "merge", "--no-edit", "-m", f"Merge {wt.branch} (TST Desk)", wt.branch, env=env
-    )
-    if rc != 0:
-        await run_git(top, "merge", "--abort", env=env)
-        detail = err.decode("utf-8", "replace").strip() or os.fsdecode(out).strip()
-        raise WorktreeError(f"git merge failed, nothing was changed: {detail}")
-    return f"Merged {wt.branch} into the main checkout."
 
 
 __all__ = [
@@ -489,7 +461,8 @@ __all__ = [
     "find_repo",
     "folder_for",
     "main_dirty_count",
-    "merge_back",
+    "note_given",
     "remove",
     "run_setup",
+    "uncommitted",
 ]

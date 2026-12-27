@@ -10,14 +10,14 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 
 import pytest
 
 from tests.test_loop import make_config, mock_factory, wait_for_turn
-from tstd.audit import AuditStore, ModelCallRow
+from tstd.audit import AuditStore
 from tstd.audit_writer import AuditWriter
 from tstd.cost import CallRecord
 from tstd.loop import agent_loop
@@ -56,7 +56,7 @@ def make_record(tier: str = "brain", cost: float = 0.00166) -> CallRecord:
 
 
 async def test_loop_turn_and_model_call_are_recorded(store: AuditStore) -> None:
-    """A real loop turn lands in turns + model_calls, linked by turn_id."""
+    """A real loop turn lands in turns + model_calls, linked by turn_key."""
     session = Session("/tmp/ws")
     writer = AuditWriter(store)
     writer.start()
@@ -79,19 +79,19 @@ async def test_loop_turn_and_model_call_are_recorded(store: AuditStore) -> None:
     assert sessions == [("/tmp/ws",)]
 
     turns = store._conn.execute(
-        "SELECT id, turn_index, tier, tokens, cost, duration FROM turns"
+        "SELECT turn_key, turn_index, tier, tokens, cost, duration FROM turns"
     ).fetchall()
     assert len(turns) == 1
-    turn_id, index, tier, tokens, cost, duration = turns[0]
+    turn_key, index, tier, tokens, cost, duration = turns[0]
     assert (index, tier) == (1, "brain")
     assert tokens > 0 and cost > 0 and duration >= 0
 
     calls = store._conn.execute(
-        "SELECT turn_id, tier, model, prompt_tokens, cached_prompt_tokens,"
+        "SELECT turn_key, tier, model, prompt_tokens, cached_prompt_tokens,"
         " completion_tokens, cost, is_classifier FROM model_calls"
     ).fetchall()
     assert len(calls) == 1
-    assert calls[0][0] == turn_id  # linked
+    assert calls[0][0] == turn_key is not None  # linked
     assert calls[0][1:6] == ("brain", "test-brain", 1200, DEFAULT_CACHED_TOKENS, 480)
     # brain prices in make_config: 200*1.0 + 1000*0.5 + 480*2.0, per million
     assert calls[0][6] == pytest.approx(0.00166)
@@ -121,7 +121,7 @@ async def test_multi_turn_indices_and_linkage(store: AuditStore) -> None:
 
     rows = store._conn.execute(
         "SELECT t.turn_index, COUNT(m.id) FROM turns t"
-        " LEFT JOIN model_calls m ON m.turn_id = t.id GROUP BY t.id ORDER BY t.turn_index"
+        " LEFT JOIN model_calls m ON m.turn_key = t.turn_key GROUP BY t.id ORDER BY t.turn_index"
     ).fetchall()
     assert rows == [(1, 1), (2, 1)]
     await writer.close()
@@ -391,9 +391,8 @@ async def test_producers_never_block_on_store(tmp_path: Path) -> None:
     writer.start()
     await writer._queue.join()
     assert store._conn.execute("SELECT COUNT(*) FROM tool_calls").fetchone()[0] == 50
-    # Buffered model calls are not flushed yet — no turn completed.
-    assert store._conn.execute("SELECT COUNT(*) FROM model_calls").fetchone()[0] == 0
-    # close() flushes them (turn_id unknown) before closing the store.
+    # Model calls are written as they come, though no turn completed (TD-5525).
+    assert store._conn.execute("SELECT COUNT(*) FROM model_calls").fetchone()[0] == 50
     await writer.close()
     verifier = AuditStore(tmp_path / "audit.db")
     try:
@@ -422,12 +421,12 @@ class _FlakyStore(AuditStore):
         cost: float,
         duration: float,
         ts: float | None = None,
-        model_calls: Sequence[ModelCallRow] = (),
+        turn_key: str | None = None,
     ) -> int:
         if self.fail_writes:
             raise RuntimeError("disk full")
         return super().append_turn(
-            session_id, turn_index, tier, tokens, cost, duration, ts, model_calls
+            session_id, turn_index, tier, tokens, cost, duration, ts, turn_key
         )
 
 

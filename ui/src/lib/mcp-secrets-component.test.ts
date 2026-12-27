@@ -6,7 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync, mount, unmount } from "svelte";
-import type { ClientMessageUnion } from "./protocol";
+import type { ClientMessageUnion, DaemonEventUnion } from "./protocol";
 
 const mocks = vi.hoisted(() => ({ sent: [] as ClientMessageUnion[] }));
 
@@ -17,6 +17,7 @@ vi.mock("./connection-status.svelte.js", () => ({
 
 import SettingsMcp from "./components/SettingsMcp.svelte";
 import { ARM_MS } from "./approval-arming";
+import { reduceFormAnswers } from "./form-refusals.svelte.js";
 import { settings } from "./settings.svelte.js";
 
 const TOKEN = "td5110-ui-Wq7zP3kLm9";
@@ -106,6 +107,10 @@ describe("SettingsMcp keychain values", () => {
 		expect(mocks.sent).toEqual([
 			{ type: "set_mcp_secret", server_id: "gh", target: "env", name: "API_TOKEN", value: TOKEN },
 		]);
+		// TD-5537: cleared by the answer that says the keychain has it.
+		settings.mcpServers[0].values = [{ name: "API_TOKEN", source: "keychain", stored: true }];
+		reduceFormAnswers({ type: "setup_state" } as DaemonEventUnion);
+		flushSync();
 		expect(input("Paste token").value).toBe("");
 		expect(JSON.stringify(settings)).not.toContain(TOKEN);
 		expect(target.innerHTML).not.toContain(TOKEN);

@@ -1,8 +1,8 @@
 """Audit write ops as data, so a kept op can be written later (TD-5420, rounds 7 and 8).
 
 Every write the audit store makes is one op: a session attach or create
-(:class:`SessionOp`), or the rows of one fact (:class:`RowsOp`: a turn and
-its model calls, a tool call and its ``allowed_calls`` row). An op is plain
+(:class:`SessionOp`), or the rows of one fact (:class:`RowsOp`: a model
+call, a tool call and its ``allowed_calls`` row). An op is plain
 data: values are JSON scalars, and a row that refers to an earlier row of
 the same op names it by position (:attr:`Insert.refs`), so when the op is
 run again in another file every id it hands out is that file's. That is
@@ -38,6 +38,8 @@ MODEL_CALL_COLUMNS = (
     # TD-5423: the usage export names a child's run and its parent call.
     "worker_id",
     "parent_call_id",
+    # TD-5525: which turn the call was made for.
+    "turn_key",
 )
 #: A session's start row: its workspace and when it started.
 SessionDetails = tuple[str, float]
@@ -100,11 +102,10 @@ def kept_spend(ops: Iterable[WriteOp]) -> sqlite3.Connection | None:
     """The ``model_calls`` rows of kept, unwritten ops, as an in-memory table; None if none.
 
     A spend read sums them with the files on disk, so spend a lock kept from
-    landing is never read as $0 (review round 7). A row's ``turn_id`` is its
-    turn's, still unwritten, so it is NULL here.
+    landing is never read as $0 (review round 7).
     """
     rows = [
-        tuple(None if c in i.refs else i.values.get(c) for c in MODEL_CALL_COLUMNS)
+        tuple(i.values.get(c) for c in MODEL_CALL_COLUMNS)
         for op in ops
         if isinstance(op, RowsOp)
         for i in op.inserts

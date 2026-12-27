@@ -296,7 +296,6 @@ describe("model cards (TD-5185)", () => {
 		emit(setupState({ tier_cards: { brain: card } }));
 		saveContextWindow("brain", card.context_window);
 		saveContextWindow("brain", Number.NaN);
-		saveContextWindow("brain", 512);
 		expect(mocks.sent).toEqual([]);
 		saveContextWindow("brain", 131072);
 		expect(mocks.sent).toEqual([

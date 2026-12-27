@@ -12,21 +12,28 @@ import {
   observeSize,
   type ObserveContent,
   type ScrollContainerLike,
+  type TouchLike,
   type WheelLike,
 } from "./autoscroll.svelte";
 
 interface FakeContainer extends ScrollContainerLike {
   fireScroll(): void;
-  wheel(deltaY: number): void;
+  /** Turned over the chat, or over *target* in it. */
+  wheel(deltaY: number, target?: unknown): void;
+  /** A finger put down, then drawn through *points* ([across, down] in px);
+   *  a name among them is what it was put down on. */
+  finger(...points: ([number, number] | string)[]): void;
   listenerCount(): number;
   setScrollHeight(value: number): void;
+  setClientHeight(value: number): void;
 }
 
 function fakeContainer(options: { scrollTop?: number; scrollHeight?: number } = {}): FakeContainer {
   let scrollListener: (() => void) | null = null;
   let wheelListener: ((event: WheelLike) => void) | null = null;
+  const touchListeners = new Map<string, (event: TouchLike) => void>();
   let contentHeight = options.scrollHeight ?? 1000;
-  const clientHeight = 500;
+  let clientHeight = 500;
   let top = 0;
   const clamp = (value: number) => Math.max(0, Math.min(value, contentHeight - clientHeight));
   const fake = {
@@ -36,7 +43,9 @@ function fakeContainer(options: { scrollTop?: number; scrollHeight?: number } = 
     set scrollTop(value: number) {
       top = clamp(value);
     },
-    clientHeight,
+    get clientHeight() {
+      return clientHeight;
+    },
     get scrollHeight() {
       return contentHeight;
     },
@@ -44,22 +53,41 @@ function fakeContainer(options: { scrollTop?: number; scrollHeight?: number } = 
       contentHeight = value;
       top = clamp(top);
     },
-    addEventListener(type: "scroll" | "wheel", fn: (() => void) | ((event: WheelLike) => void)) {
-      if (type === "scroll") scrollListener = fn as () => void;
-      else wheelListener = fn as (event: WheelLike) => void;
+    setClientHeight(value: number) {
+      clientHeight = value;
+      top = clamp(top);
     },
-    removeEventListener(type: "scroll" | "wheel", fn: unknown) {
+    addEventListener(type: string, fn: unknown) {
+      if (type === "scroll") scrollListener = fn as () => void;
+      else if (type === "wheel") wheelListener = fn as (event: WheelLike) => void;
+      else touchListeners.set(type, fn as (event: TouchLike) => void);
+    },
+    removeEventListener(type: string, fn: unknown) {
       if (type === "scroll" && scrollListener === fn) scrollListener = null;
       if (type === "wheel" && wheelListener === fn) wheelListener = null;
+      if (touchListeners.get(type) === fn) touchListeners.delete(type);
     },
     fireScroll() {
       scrollListener?.();
     },
-    wheel(deltaY: number) {
-      wheelListener?.({ deltaY });
+    wheel(deltaY: number, target: unknown = null) {
+      wheelListener?.({ deltaY, target });
+    },
+    finger(...points: ([number, number] | string)[]) {
+      const target = points.find((point) => typeof point === "string") ?? null;
+      points
+        .filter((point) => typeof point !== "string")
+        .forEach(([x, y], n) =>
+          touchListeners.get(n === 0 ? "touchstart" : "touchmove")?.({
+            touches: [{ clientX: x, clientY: y }],
+            target,
+          }),
+        );
     },
     listenerCount() {
-      return (scrollListener === null ? 0 : 1) + (wheelListener === null ? 0 : 1);
+      return (
+        (scrollListener === null ? 0 : 1) + (wheelListener === null ? 0 : 1) + touchListeners.size
+      );
     },
   } as FakeContainer;
   fake.scrollTop = options.scrollTop ?? 0;
@@ -134,11 +162,31 @@ describe("createAutoScroll", () => {
     expect(c.scrollTop).toBe(900); // following resumes after the jump
   });
 
+  it("a jump up the chat lets go of the end, though rows are measured on the way", () => {
+    const c = fakeContainer({ scrollTop: 500 });
+    const auto = createAutoScroll(c);
+    auto.leaveFor(100);
+    c.scrollTop = 100;
+    c.setScrollHeight(1300);
+    c.fireScroll();
+    expect(auto.pinned).toBe(false);
+    expect(c.scrollTop).toBe(100);
+    auto.destroy();
+  });
+
+  it("a jump to what the end already shows does not", () => {
+    const c = fakeContainer({ scrollTop: 500 });
+    const auto = createAutoScroll(c);
+    auto.leaveFor(490);
+    expect(auto.pinned).toBe(true);
+    auto.destroy();
+  });
+
   it("destroy removes its listeners and stops watching the content", () => {
     const c = fakeContainer();
     const content = fakeObserver();
     const auto = createAutoScroll(c, content.observe);
-    expect(c.listenerCount()).toBe(2);
+    expect(c.listenerCount()).toBe(4);
     expect(content.observing()).toBe(true);
     auto.destroy();
     expect(c.listenerCount()).toBe(0);
@@ -228,6 +276,26 @@ describe("only the reader unpins (TD-5469)", () => {
     expect(auto.pinned).toBe(true);
   });
 
+  it("a wheel or a finger inside a box that scrolls by itself is that box's", () => {
+    const c = fakeContainer({ scrollTop: 500 });
+    const auto = createAutoScroll(c, undefined, (target) => target === "box");
+    c.wheel(-40, "box");
+    c.finger([150, 200], [150, 260], "box");
+    expect(auto.pinned).toBe(true);
+    // It came to its top, and the browser moves the chat instead.
+    c.scrollTop = 460;
+    c.fireScroll();
+    expect(auto.pinned).toBe(false);
+  });
+
+  it("a finger that first moved such a box on, then back, is that box's", () => {
+    const c = fakeContainer({ scrollTop: 500 });
+    const at = [false, true];
+    const auto = createAutoScroll(c, undefined, () => at.shift() ?? true);
+    c.finger([150, 200], [150, 140], [150, 190], "box");
+    expect(auto.pinned).toBe(true);
+  });
+
   it("scrolling back down to the bottom pins again", () => {
     const c = fakeContainer({ scrollTop: 500 });
     const content = fakeObserver();
@@ -243,6 +311,75 @@ describe("only the reader unpins (TD-5469)", () => {
     expect(c.scrollTop).toBe(800);
   });
 
+  it("small steps up from the bottom stay the reader's, though each ends near it", () => {
+    const c = fakeContainer({ scrollTop: 500 });
+    const auto = createAutoScroll(c);
+    c.scrollTop = 500;
+    c.fireScroll();
+    for (const top of [496, 492, 488]) {
+      c.wheel(-4);
+      c.scrollTop = top;
+      c.fireScroll();
+      expect(auto.pinned).toBe(false);
+    }
+    c.setScrollHeight(1040);
+    auto.maybeFollow();
+    expect(c.scrollTop).toBe(488);
+  });
+
+  it("the last scroll of the follow, heard after the wheel turned, does not pin again", () => {
+    const c = fakeContainer({ scrollTop: 500 });
+    const auto = createAutoScroll(c);
+    auto.maybeFollow();
+    c.wheel(-100);
+    c.fireScroll();
+    expect(auto.pinned).toBe(false);
+  });
+
+  it("a finger drawing the chat down unpins before its scroll is reported", () => {
+    const c = fakeContainer({ scrollTop: 500 });
+    const auto = createAutoScroll(c);
+    c.finger([100, 200], [100, 206], [101, 212]);
+    expect(auto.pinned).toBe(false);
+    c.setScrollHeight(1200);
+    auto.maybeFollow();
+    expect(c.scrollTop).toBe(500);
+  });
+
+  it("measured from where the finger turned, not from where it was put down", () => {
+    const c = fakeContainer({ scrollTop: 500 });
+    const auto = createAutoScroll(c);
+    c.finger([100, 200], [100, 150], [100, 165]);
+    expect(auto.pinned).toBe(false);
+  });
+
+  it("a finger that slips on a tap, is drawn up, or is drawn across does not", () => {
+    const c = fakeContainer({ scrollTop: 500 });
+    const auto = createAutoScroll(c);
+    c.finger([100, 200], [101, 204]);
+    c.finger([100, 200], [100, 120]);
+    c.finger([100, 200], [160, 212]);
+    expect(auto.pinned).toBe(true);
+  });
+
+  it("nor one on a chat too short to scroll", () => {
+    const c = fakeContainer({ scrollTop: 0, scrollHeight: 520 });
+    const auto = createAutoScroll(c);
+    c.finger([100, 200], [100, 300]);
+    expect(auto.pinned).toBe(true);
+  });
+
+  it("content that shrinks to the view of a reader who had scrolled up pins again", () => {
+    const c = fakeContainer({ scrollTop: 500 });
+    const auto = createAutoScroll(c);
+    c.scrollTop = 300;
+    c.fireScroll();
+    expect(auto.pinned).toBe(false);
+    c.setScrollHeight(700);
+    c.fireScroll();
+    expect(auto.pinned).toBe(true);
+  });
+
   it("content that shrinks under a pinned reader keeps it pinned", () => {
     // A fold closing when its step ends: the browser clamps scrollTop down.
     const c = fakeContainer({ scrollTop: 500, scrollHeight: 1000 });
@@ -250,6 +387,132 @@ describe("only the reader unpins (TD-5469)", () => {
     c.setScrollHeight(800);
     c.fireScroll();
     expect(auto.pinned).toBe(true);
+  });
+});
+
+// TD-5521: the end of a turn takes the box under the chat away, folds the
+// reply's notes and adds how the job ended, all in one step. The browser moves
+// the scroll up to fit in the middle of it, and its event comes after the rest.
+describe("the browser's own move up does not unpin (TD-5521)", () => {
+  function pinnedAtTheEnd() {
+    const c = fakeContainer({ scrollTop: 500, scrollHeight: 1000 });
+    const content = fakeObserver();
+    const auto = createAutoScroll(c, content.observe);
+    auto.maybeFollow();
+    return { c, content, auto };
+  }
+
+  it("when the chat gets taller and the reply longer at once", () => {
+    const { c, auto } = pinnedAtTheEnd();
+    c.setClientHeight(560);
+    expect(c.scrollTop).toBe(440);
+    c.setScrollHeight(1106);
+    c.fireScroll();
+    expect(auto.pinned).toBe(true);
+    expect(c.scrollTop).toBe(546);
+  });
+
+  it("when notes fold and a longer card takes their place", () => {
+    const { c, auto } = pinnedAtTheEnd();
+    c.setScrollHeight(970);
+    c.setScrollHeight(1100);
+    c.fireScroll();
+    expect(auto.pinned).toBe(true);
+    expect(c.scrollTop).toBe(600);
+  });
+
+  it("and the reader's next move up still does", () => {
+    const { c, auto } = pinnedAtTheEnd();
+    c.setClientHeight(560);
+    c.setScrollHeight(1106);
+    c.fireScroll();
+    c.scrollTop = 400;
+    c.fireScroll();
+    expect(auto.pinned).toBe(false);
+    expect(c.scrollTop).toBe(400);
+  });
+
+  it("nor does it pull back a reader who is already higher up", () => {
+    const { c, auto } = pinnedAtTheEnd();
+    c.scrollTop = 200;
+    c.fireScroll();
+    c.setScrollHeight(1100);
+    c.scrollTop = 150;
+    c.fireScroll();
+    expect(auto.pinned).toBe(false);
+    expect(c.scrollTop).toBe(150);
+  });
+});
+
+describe("a message sent after a small move at the end (TD-5469)", () => {
+  /** Two fingers rest on a trackpad: the chat stands *up* px above its end. */
+  function nudged(up: number) {
+    const c = fakeContainer({ scrollTop: 500 });
+    const content = fakeObserver();
+    const auto = createAutoScroll(c, content.observe);
+    c.wheel(-1);
+    c.scrollTop = 500 - up;
+    c.fireScroll();
+    expect(auto.pinned).toBe(false);
+    return { c, content, auto };
+  }
+
+  it("follows the message and its reply again", () => {
+    for (const up of [0, 4, BOTTOM_THRESHOLD_PX]) {
+      const { c, content, auto } = nudged(up);
+      auto.messageSent();
+      expect(auto.pinned).toBe(true);
+      c.setScrollHeight(1400);
+      content.grow();
+      expect(c.scrollTop).toBe(900);
+    }
+  });
+
+  it("leaves a reader who is further up where they are", () => {
+    const { c, content, auto } = nudged(BOTTOM_THRESHOLD_PX + 1);
+    auto.messageSent();
+    c.setScrollHeight(1400);
+    content.grow();
+    expect(auto.pinned).toBe(false);
+    expect(c.scrollTop).toBe(500 - BOTTOM_THRESHOLD_PX - 1);
+  });
+
+  it("and one whom the reply has left behind since", () => {
+    const { c, content, auto } = nudged(4);
+    c.setScrollHeight(1400);
+    content.grow();
+    auto.messageSent();
+    expect(auto.pinned).toBe(false);
+  });
+
+  it("does not count the room that a long message takes while it is typed", () => {
+    const { c, content, auto } = nudged(4);
+    c.setClientHeight(400);
+    content.grow();
+    auto.messageSent();
+    expect(auto.pinned).toBe(true);
+    expect(c.scrollTop).toBe(600);
+  });
+});
+
+describe("a key at the end of the chat (TD-5469)", () => {
+  it("takes hold of the end again, though nothing moves", () => {
+    const c = fakeContainer({ scrollTop: 500 });
+    const auto = createAutoScroll(c);
+    c.wheel(-1);
+    expect(auto.pinned).toBe(false);
+    auto.leaveFor(500); // a click on the last turn in the Activity pane
+    expect(auto.pinned).toBe(false);
+    auto.keyTo(500); // End, or Page Down
+    expect(auto.pinned).toBe(true);
+  });
+
+  it("does not when it goes up, though it ends near it", () => {
+    const c = fakeContainer({ scrollTop: 500 });
+    const auto = createAutoScroll(c);
+    c.wheel(-1);
+    auto.keyTo(470);
+    expect(auto.pinned).toBe(false);
   });
 });
 

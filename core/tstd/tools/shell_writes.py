@@ -75,7 +75,7 @@ _NULL_DEVICES = frozenset({"nul", "nul:", "$null"})
 
 
 @dataclass
-class _Scope:
+class WriteScope:
     """The workspace a target must fall inside to count."""
 
     roots: tuple[str, ...]
@@ -84,7 +84,7 @@ class _Scope:
     temp_names: set[str] = field(default_factory=lambda: {"TMPDIR", "TMP", "TEMP"})
 
     @classmethod
-    def of(cls, workspace: str | Path, mount: str | None) -> _Scope:
+    def of(cls, workspace: str | Path, mount: str | None) -> WriteScope:
         raw = os.path.normpath(os.path.abspath(workspace))
         mounted = (os.path.normpath(mount),) if mount else ()
         roots = tuple(dict.fromkeys((raw, os.path.realpath(raw), *mounted)))
@@ -161,7 +161,7 @@ def writes_workspace_files(
     *mount* is where a container sees the workspace (autonomy mounts it at
     ``/workspace``); a path under it counts too.
     """
-    scope = _Scope.of(workspace, mount)
+    scope = WriteScope.of(workspace, mount)
     return _Walk(scope, scope.roots[0], 0).command_writes(command)
 
 
@@ -169,7 +169,7 @@ def writes_workspace_files(
 class _Walk:
     """One pass over a command's simple commands, tracking the cwd."""
 
-    scope: _Scope
+    scope: WriteScope
     cwd: str | None
     nesting: int
     #: The cwd outside each `( ... )` subshell entered so far.
@@ -247,7 +247,7 @@ def _closed_subshells(tokens: tuple[Token, ...]) -> int:
 
 
 def _redirect_pass(
-    segment: tuple[Token, ...], scope: _Scope, cwd: str | None
+    segment: tuple[Token, ...], scope: WriteScope, cwd: str | None
 ) -> tuple[list[str], bool, list[str]]:
     """Judge the segment's redirections: (other words, verdict, heredoc bodies)."""
     words: list[str] = []
@@ -275,13 +275,14 @@ def _redirect_pass(
             if target.body is not None:
                 bodies.append(target.body)
             continue  # `< in`, `<<EOF`, `<<< str`: read, never written
-        if token.text == ">&" and (target.text.isdigit() or target.text == "-"):
+        # The descriptor may stand last in a `$( … )`, a backtick or a group.
+        if token.text == ">&" and re.match(r"^(\d+|-)[)`]*$", target.text):
             continue  # `2>&1`, `>&2`, `>&-`
         wrote = wrote or _output_hits(target.text, scope, cwd)
     return words, wrote, bodies
 
 
-def _output_hits(target: str, scope: _Scope, cwd: str | None) -> bool:
+def _output_hits(target: str, scope: WriteScope, cwd: str | None) -> bool:
     """A captured ``.log`` is output, not a file change fs_write could make."""
     return not target.lower().endswith(".log") and scope.inside(target, cwd)
 
@@ -315,7 +316,7 @@ def _program_name(word: str) -> str:
     return os.path.basename(word.lstrip("({"))
 
 
-def _program_writes(name: str, args: list[str], scope: _Scope, cwd: str | None) -> bool:
+def _program_writes(name: str, args: list[str], scope: WriteScope, cwd: str | None) -> bool:
     if name == "tee":
         return any(_output_hits(arg, scope, cwd) for arg in args if arg and not arg.startswith("-"))
     if name == "dd":
@@ -338,7 +339,7 @@ def _program_writes(name: str, args: list[str], scope: _Scope, cwd: str | None) 
     return False
 
 
-def _in_place_hits(files: list[str] | None, scope: _Scope, cwd: str | None) -> bool:
+def _in_place_hits(files: list[str] | None, scope: WriteScope, cwd: str | None) -> bool:
     """An in-place edit counts unless every named file is outside the workspace.
 
     No file operand means `xargs` or `find -exec` feeds the names, which
@@ -350,7 +351,7 @@ def _in_place_hits(files: list[str] | None, scope: _Scope, cwd: str | None) -> b
     return not named or any(scope.inside(f, cwd) for f in named)
 
 
-def _find_exec_writes(args: list[str], scope: _Scope, cwd: str | None) -> bool:
+def _find_exec_writes(args: list[str], scope: WriteScope, cwd: str | None) -> bool:
     """``find ... -exec sed -i ... {} +`` runs a writer per match."""
     for i, arg in enumerate(args):
         if arg not in ("-exec", "-execdir", "-ok", "-okdir"):

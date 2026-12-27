@@ -13,6 +13,7 @@ import type { NewAttachment } from "./attachments";
 import { isBridged } from "./bridged-id";
 import { createDelivery } from "./chat-delivery";
 import type { ChatMessage, ReplyAuthor } from "./chat-message";
+import type { ReviewRound } from "./work-status";
 import { applyChatEvent, type BindHold } from "./chat-events";
 import { createBranchSnaps } from "./chat-fork";
 import { clearHeldPending, type HeldMessage } from "./chat-held";
@@ -30,6 +31,7 @@ import type {
   SessionState,
   SessionSummary,
   SetPlan,
+  TurnOutcome,
   UserMessage,
 } from "./protocol";
 
@@ -68,6 +70,8 @@ export interface ChatState {
   /** The withdrawn reply's `assistant_retract` reason while retrying, else
    *  null: the Working line words a retry by it (TD-5233). */
   retryReason: string | null;
+  /** A failed model call is tried again after a wait (TD-5530). */
+  tryingAgain: { attempt: number; of: number } | null;
   /** Seconds the last turn took, as measured by the daemon on turn_complete.
    *  The UI never times turns itself (AGENTS §6). Cleared on the next send. */
   lastTurnDuration: number | null;
@@ -76,6 +80,9 @@ export interface ChatState {
    *  sealed after a restart cut it off, and the pane offers Continue for it
    *  (TD-5019). */
   lastTurnError: string | null;
+  /** How that turn's job ended (TD-5521), or null for a turn that was no
+   *  job. Cleared with lastTurnError. */
+  lastTurnOutcome: TurnOutcome | null;
   /** The daemon's replay_done for this chat has come since it was bound: what
    *  arrives now is live, not the log replayed (TD-5411). */
   caughtUp: boolean;
@@ -93,6 +100,9 @@ export interface ChatState {
    *  `verify_result` yet. It runs after turn_complete, so the turn state
    *  says idle, but it holds the loop and Stop ends it (TD-5151). */
   reviewRunning: boolean;
+  /** The review round the turn is in (TD-5522), from the todo loop's own
+   *  events: set when a round starts, null once the review or the turn ends. */
+  review: ReviewRound | null;
   /** User turns before the replay's first one, when the log no longer
    *  reaches the chat's start (TD-5201): the daemon numbers turns from the
    *  session's start, and Edit and Retry fork by that number. Null when the
@@ -200,13 +210,16 @@ export function createChatState(): ChatState {
     awaitingSince: null,
     retryingReply: false,
     retryReason: null,
+    tryingAgain: null,
     lastTurnDuration: null,
     lastTurnError: null,
+    lastTurnOutcome: null,
     caughtUp: false,
     draft: "",
     refusedSend: null,
     undelivered: false,
     reviewRunning: false,
+    review: null,
     userTurnBase: 0,
   };
 }
@@ -312,6 +325,7 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
     wait.begin();
     state.lastTurnDuration = null;
     state.lastTurnError = null;
+    state.lastTurnOutcome = null;
     return true;
   }
 
@@ -333,6 +347,7 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
       wait.begin();
       state.lastTurnDuration = null;
       state.lastTurnError = null;
+      state.lastTurnOutcome = null;
     }
     return true;
   }
@@ -564,8 +579,10 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
       resetDisclosures();
       queue.clear();
       wait.end();
+      state.review = null;
       state.lastTurnDuration = null;
       state.lastTurnError = null;
+      state.lastTurnOutcome = null;
       state.draft = "";
       sending.length = 0;
       earlyFiles.clear();

@@ -1,7 +1,8 @@
 <script lang="ts">
 	// Settings → Appearance → Background (TD-5202): pick the background, or
 	// turn it off, how strongly the veil behind the panes quiets it, and the
-	// Motion and Click ripples switches. Saved per device, like the theme.
+	// Also behind chats, Motion and Click ripples switches. Saved per device,
+	// like the theme.
 	//
 	// Each tile shows the real background in miniature — the same component
 	// the window uses, drawn into the tile — held still until the pointer or
@@ -25,6 +26,7 @@
 	import {
 		background,
 		setBackground,
+		setBackgroundBehindChats,
 		setBackgroundMotion,
 		setBackgroundRipples,
 		setBackgroundStrength,
@@ -149,6 +151,24 @@
 	</div>
 	{#if !isOff && veiled && background.strength === 'vivid'}
 		<p class="hint">Vivid increases background contrast; subtle text may be harder to read.</p>
+	{/if}
+
+	<div class="row">
+		<p class="title" id="background-chats-title">Also behind chats</p>
+		<button
+			class="choice"
+			class:choice--active={background.behindChats && !isOff}
+			type="button"
+			role="switch"
+			aria-labelledby="background-chats-title"
+			aria-checked={background.behindChats}
+			disabled={isOff}
+			onclick={() => setBackgroundBehindChats(!background.behindChats)}
+			>{background.behindChats ? 'On' : 'Off'}</button
+		>
+	</div>
+	{#if !isOff && !background.behindChats}
+		<p class="hint">Shown on the start screen and other screens without a chat.</p>
 	{/if}
 
 	<div class="row">

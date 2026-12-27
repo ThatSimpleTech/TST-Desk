@@ -262,6 +262,11 @@ class Hub:
         # up the next.
         await self._deliver([(connection, payload) for connection in targets])
 
+    async def push_rows(self) -> None:
+        """Send every viewer the fresh list: a row changed that it cannot know of (TD-5523)."""
+        if self._ws.viewer_connections():
+            await self._on_rows(True, None)
+
     async def _on_machines(self) -> None:
         frames = []
         for connection in self._ws.viewer_connections():

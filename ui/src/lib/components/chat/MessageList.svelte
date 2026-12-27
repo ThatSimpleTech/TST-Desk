@@ -9,9 +9,17 @@
 	// calls, notes, rows measured late), not only the reply's text.
 	import { untrack } from "svelte";
 	import { createVirtualizer } from "@tanstack/svelte-virtual";
-	import { createAutoScroll, isAtBottom, observeSize, type AutoScroll } from "../../autoscroll.svelte";
+	import {
+		createAutoScroll,
+		innerScroll,
+		isAtBottom,
+		observeSize,
+		type AutoScroll,
+	} from "../../autoscroll.svelte";
 	import type { ChatMessage } from "../../chat-store";
+	import FailureCard from "./FailureCard.svelte";
 	import MessageBubble from "./MessageBubble.svelte";
+	import { openFailure } from "../../chat-failure";
 	import Icon from "../Icon.svelte";
 	import { chatJump } from "../../chat-jump.svelte.js";
 	import { registerTranscript, scrollBy, transcriptKey } from "../../transcript-keys";
@@ -86,7 +94,7 @@
 
 	$effect(() => {
 		if (scrollEl === null) return;
-		const instance = createAutoScroll(scrollEl, observeSize(sizerEl));
+		const instance = createAutoScroll(scrollEl, observeSize(sizerEl, scrollEl), innerScroll(scrollEl));
 		auto = instance;
 		return () => {
 			instance.destroy();
@@ -160,6 +168,12 @@
 		untrack(() => auto?.maybeFollow());
 	});
 
+	// A message of the person's own joins the list.
+	const sentId = $derived(messages.findLast((message) => message.role === "user")?.id);
+	$effect(() => {
+		if (sentId !== undefined) untrack(() => auto?.messageSent());
+	});
+
 	// Dynamic row measurement: virtual-core reads data-index off the node.
 	function measure(node: HTMLDivElement) {
 		$virtualizer.measureElement(node);
@@ -172,10 +186,10 @@
 
 	// Jump-to-turn from the Activity pane (navigation round, 2026-09). The
 	// nonce is the trigger; the list finds the user message that opened the
-	// turn and scrolls it to the top. Scrolling up unpins auto-scroll the way
-	// any scroll up does, so the jump button appears and the stream does not
-	// drag the reader back down. Messages and the virtualizer are read
-	// untracked so growth mid-stream cannot replay the jump.
+	// turn and scrolls it to the top. A turn above the end unpins auto-scroll
+	// first, so the jump button appears and neither the rows measured on the way
+	// nor the stream take the reader back down (TD-5469). Messages and the
+	// virtualizer are read untracked so growth mid-stream cannot replay the jump.
 	$effect(() => {
 		const nonce = chatJump.nonce;
 		const turnId = chatJump.turnId;
@@ -186,7 +200,10 @@
 		);
 		if (index < 0) return;
 		const id = untrack(() => messages[index]?.id ?? null);
-		untrack(() => $virtualizer.scrollToIndex(index, { align: "start" }));
+		untrack(() => {
+			auto?.leaveFor($virtualizer.getOffsetForIndex(index, "start")?.[0] ?? 0);
+			$virtualizer.scrollToIndex(index, { align: "start" });
+		});
 		targetId = id;
 		const timer = setTimeout(() => {
 			targetId = null;
@@ -194,7 +211,7 @@
 		return () => clearTimeout(timer);
 	});
 
-	$effect(() => registerTranscript(scrollEl));
+	$effect(() => registerTranscript(scrollEl, (top) => auto?.keyTo(top)));
 
 	// The focused transcript scrolls itself (TD-5410): WebKit on macOS and
 	// Linux gives a focused scroller no keys of its own when it holds
@@ -272,6 +289,10 @@
 						{turnLive}
 						{onretry}
 					/>
+					{#if messages[row.index].failure}
+						{@const failure = messages[row.index].failure!}
+						<FailureCard {failure} open={!turnLive && failure === openFailure(messages)} />
+					{/if}
 				</div>
 			{/each}
 		</div>
@@ -288,6 +309,9 @@
 		position: relative;
 		flex: 1;
 		min-height: 0;
+		/* Squeezed to nothing, the list's padding still showed a line of it,
+		   drawn over whatever came next. */
+		overflow: hidden;
 	}
 
 	.scroll {
@@ -362,5 +386,12 @@
 
 	.jump:hover {
 		background: var(--color-accent-hover);
+	}
+
+	/* A phone on its side: every line counts. */
+	@media (pointer: coarse) and (max-device-height: 499px) {
+		.scroll {
+			padding-block: var(--space-2) 0;
+		}
 	}
 </style>

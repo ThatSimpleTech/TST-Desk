@@ -16,10 +16,12 @@ images it lost, and tells the model they were dropped.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from typing import Any
 
 from pydantic import TypeAdapter, ValidationError
 
+from .local_time import SentAt, known_zone
 from .logging import get_logger
 from .protocol import (
     DaemonEvent,
@@ -82,6 +84,8 @@ def queue_rows(messages: Sequence[QueuedUserMessage]) -> list[dict[str, Any]]:
             rows[-1]["typed"] = message.typed
         if message.autonomy_step:
             rows[-1]["autonomy_step"] = True
+        if message.sent is not None:
+            rows[-1]["sent"] = {"at": message.sent.at.isoformat(), "zone": message.sent.zone}
         if message.attachments:
             rows[-1]["attachments"] = [a.model_dump() for a in message.attachments]
         # TD-5161: a restart drops a run's allow rules (they would widen the
@@ -132,6 +136,18 @@ def _attachments(row: dict[str, Any]) -> list[TurnAttachment] | None:
         return None
 
 
+def _sent(row: dict[str, Any]) -> SentAt | None:
+    """When a row's message was sent (TD-5534); a malformed one is dropped."""
+    raw = row.get("sent")
+    if raw is None:
+        return None
+    try:
+        return SentAt(datetime.fromisoformat(raw["at"]).astimezone(UTC), known_zone(raw["zone"]))
+    except (TypeError, KeyError, ValueError, AttributeError):
+        log.warning("dropping malformed queued message time")
+        return None
+
+
 def messages_from_rows(rows: Sequence[dict[str, Any]]) -> list[QueuedUserMessage]:
     """Rows back as messages. A row missing a field is skipped and logged."""
     messages: list[QueuedUserMessage] = []
@@ -166,6 +182,7 @@ def messages_from_rows(rows: Sequence[dict[str, Any]]) -> list[QueuedUserMessage
                 typed=row["typed"] if isinstance(row.get("typed"), str) else None,
                 attachments=_attachments(row),
                 autonomy_step=row.get("autonomy_step") is True,
+                sent=_sent(row),
             )
         )
     return messages

@@ -11,35 +11,46 @@
 		cancelEdit,
 		createJob,
 		deleteScheduledJob,
+		dismissDeleted,
 		editJob,
 		parseJobRequest,
 		pauseJob,
+		refusedJobField,
+		restoreJob,
 		runJob,
 		saveEdit,
 		scheduled,
 		setAllowSkipAll,
 		setDraftField,
 		setParseText,
+		stopJob,
 	} from '../scheduled.svelte.js';
 	import {
 		jobActivity,
 		jobFailed,
+		jobFinished,
 		jobFormCopy,
 		jobMeta,
 		jobMissed,
+		jobNeedsYou,
 		jobSkipped,
+		jobSpent,
 		jobWaiting,
 		jobsEmptyCopy,
 		sessionMissingCopy,
 		workspaceSuggestions,
 	} from '../scheduled';
+	import { tick, untrack } from 'svelte';
+	import type { JobEntry } from '../protocol';
 	import { showHome } from '../projects.svelte.js';
 	import { findOrFetchSession, selectRow } from '../sessions.svelte.js';
 	import { visibleRecents, workspaces } from '../workspaces.svelte.js';
 	import { workspaceName } from '../session-status.svelte.js';
 	import AlertChannelNote from './AlertChannelNote.svelte';
 	import EmptyState from './EmptyState.svelte';
+	import Icon from './Icon.svelte';
 	import ScheduledCalendarField from './ScheduledCalendarField.svelte';
+	import ScheduledFieldError from './ScheduledFieldError.svelte';
 	import ScheduledGraceField from './ScheduledGraceField.svelte';
 	import ScheduledMaxRunField from './ScheduledMaxRunField.svelte';
 	import ScheduledHistory from './ScheduledHistory.svelte';
@@ -51,6 +62,15 @@
 	let empty = $derived(jobsEmptyCopy());
 	let editing = $derived(scheduled.editingId !== null);
 	let missing = $state<Record<string, true>>({});
+	let undoable = $derived(scheduled.deleted.filter((row) => scheduled.restorable.includes(row.id)));
+
+	// The second click of a double click is not a second job. It can land
+	// after the first was answered, on a form that is empty again.
+	function submit(event: MouseEvent): void {
+		if (event.detail > 1) return;
+		if (editing) saveEdit();
+		else createJob();
+	}
 	let hasAdvanced = $derived(
 		scheduled.draft.next_run.trim() !== '' ||
 			scheduled.draft.grace.trim() !== '' ||
@@ -64,6 +84,38 @@
 			scheduled.templateId !== '' ||
 			scheduled.templatesNotice !== null,
 	);
+
+	// The person's click decides. It opens by itself only when a job, a
+	// template or a described job brings something that is in there (TD-5537).
+	let advancedOpen = $state(false);
+	// Kept here too: the group goes while its only job runs again.
+	let finishedOpen = $state(false);
+	$effect(() => {
+		void scheduled.editingId;
+		void scheduled.templateId;
+		if (hasAdvanced) advancedOpen = true;
+	});
+
+	// A refused form: show the part the field is in, and put the cursor there.
+	// Once for each refusal, not again while the person corrects a field.
+	const PLAIN_FIELDS = new Set([
+		'workspace',
+		'instruction',
+		'cadence',
+		'deliver_to',
+		'email_to',
+	]);
+	let form = $state<HTMLElement | null>(null);
+	$effect(() => {
+		if (scheduled.refusals === 0) return;
+		untrack(() => {
+			if (Object.keys(scheduled.fieldErrors).some((name) => !PLAIN_FIELDS.has(name))) advancedOpen = true;
+		});
+		void tick().then(() => form?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
+	});
+
+	let finished = $derived(scheduled.items.filter(jobFinished));
+	let current = $derived(scheduled.items.filter((row) => !jobFinished(row)));
 
 	// ARTSCHED-01: the rail's list can lag a run's new session; ask the
 	// daemon before saying it is gone.
@@ -92,6 +144,90 @@
 	}
 </script>
 
+{#snippet card(row: JobEntry)}
+	<div
+		class="card"
+		class:card-failed={jobFailed(row)}
+		class:card-missed={jobMissed(row)}
+		class:card-skipped={jobSkipped(row)}
+		class:card-waiting={jobWaiting(row)}
+		class:card-needs-you={jobNeedsYou(row)}
+	>
+		<span class="card-name">{row.instruction}</span>
+		{#if row.origin === 'agent'}
+			<span class="card-origin">Proposed by the agent</span>
+			<label class="card-tick">
+				<input
+					type="checkbox"
+					checked={row.allow_skip_all ?? false}
+					onchange={(e) => setAllowSkipAll(row.id, e.currentTarget.checked)}
+				/>
+				Run without approval prompts
+			</label>
+		{/if}
+		<span class="card-meta">{jobMeta(row, undefined, scheduled.items)}</span>
+		<span class="card-path">{row.workspace}</span>
+		<span
+			class="card-run"
+			class:run-failed={jobFailed(row) && !row.running}
+			class:run-missed={jobMissed(row) && !row.running}
+			class:run-skipped={jobSkipped(row) && !row.running}
+			class:run-waiting={jobWaiting(row) && !row.running}
+			class:run-needs-you={jobNeedsYou(row) && !row.running}>{jobActivity(row)}</span
+		>
+		{#if row.last_summary}
+			<p class="card-summary">{row.last_summary}</p>
+		{/if}
+		<ScheduledHistory jobId={row.id} />
+		{#if (jobWaiting(row) || jobNeedsYou(row)) && row.last_session_id}
+			{#if missing[row.last_session_id]}
+				<p class="gone">{sessionMissingCopy()}</p>
+			{:else}
+				<button
+					class="action"
+					type="button"
+					onclick={() => openSession(row.last_session_id)}
+				>
+					Open session
+				</button>
+			{/if}
+		{/if}
+		<div class="actions">
+			<button class="action" type="button" onclick={() => editJob(row.id)}>Edit</button>
+			<button
+				class="action"
+				type="button"
+				disabled={row.running}
+				onclick={() => runJob(row.id)}
+			>
+				{jobSpent(row) ? 'Run again' : 'Run now'}
+			</button>
+			{#if !jobSpent(row)}
+				<button class="action" type="button" onclick={() => pauseJob(row.id)}>
+					{row.paused ? 'Resume' : 'Pause'}
+				</button>
+			{/if}
+			<button class="action action-danger" type="button" onclick={() => deleteScheduledJob(row.id)}>
+				Delete
+			</button>
+			{#if row.running}
+				<!-- Not in Run now's place: a double click there would start and stop. -->
+				<button
+					class="action"
+					type="button"
+					disabled={row.stopping}
+					onclick={() => stopJob(row.id)}
+				>
+					Stop
+				</button>
+			{/if}
+		</div>
+		{#if row.paused && !jobSpent(row)}
+			<AlertChannelNote />
+		{/if}
+	</div>
+{/snippet}
+
 <div class="pane">
 	<section class="list-col" aria-label="Scheduled">
 		<h1 class="title">Scheduled</h1>
@@ -103,84 +239,45 @@
 				{scheduled.unreadable === 1 ? 'was' : 'were'} skipped. Nothing was deleted.
 			</p>
 		{/if}
+		<div class="undo" role="status">
+			{#each undoable as row (row.id)}
+				<div class="undo-line">
+					<span class="undo-name">Deleted “{row.name}”</span>
+					<button class="action" type="button" onclick={() => restoreJob(row.id)}>Undo</button>
+					<button
+						class="undo-close"
+						type="button"
+						aria-label="Dismiss"
+						onclick={() => dismissDeleted(row.id)}
+					>
+						<Icon name="x" size={14} />
+					</button>
+				</div>
+			{/each}
+		</div>
 		{#if scheduled.items.length === 0}
 			<EmptyState align="start" body={empty} />
 		{:else}
-			<ul class="list">
-				{#each scheduled.items as row (row.id)}
-					<li>
-						<div
-							class="card"
-							class:card-failed={jobFailed(row)}
-							class:card-missed={jobMissed(row)}
-							class:card-skipped={jobSkipped(row)}
-							class:card-waiting={jobWaiting(row)}
-						>
-							<span class="card-name">{row.instruction}</span>
-							{#if row.origin === 'agent'}
-								<span class="card-origin">Proposed by the agent</span>
-								<label class="card-tick">
-									<input
-										type="checkbox"
-										checked={row.allow_skip_all ?? false}
-										onchange={(e) => setAllowSkipAll(row.id, e.currentTarget.checked)}
-									/>
-									Run without approval prompts
-								</label>
-							{/if}
-							<span class="card-meta">{jobMeta(row, undefined, scheduled.items)}</span>
-							<span class="card-path">{row.workspace}</span>
-							<span
-								class="card-run"
-								class:run-failed={jobFailed(row) && !row.running}
-								class:run-missed={jobMissed(row) && !row.running}
-								class:run-skipped={jobSkipped(row) && !row.running}
-								class:run-waiting={jobWaiting(row) && !row.running}>{jobActivity(row)}</span
-							>
-							{#if row.last_summary}
-								<p class="card-summary">{row.last_summary}</p>
-							{/if}
-							<ScheduledHistory jobId={row.id} />
-							{#if jobWaiting(row) && row.last_session_id}
-								{#if missing[row.last_session_id]}
-									<p class="gone">{sessionMissingCopy()}</p>
-								{:else}
-									<button
-										class="action"
-										type="button"
-										onclick={() => openSession(row.last_session_id)}
-									>
-										Open session
-									</button>
-								{/if}
-							{/if}
-							<div class="actions">
-								<button class="action" type="button" onclick={() => editJob(row.id)}>Edit</button>
-								<button
-									class="action"
-									type="button"
-									disabled={row.running}
-									onclick={() => runJob(row.id)}
-								>
-									Run now
-								</button>
-								<button class="action" type="button" onclick={() => pauseJob(row.id)}>
-									{row.paused ? 'Resume' : 'Pause'}
-								</button>
-								<button class="action action-danger" type="button" onclick={() => deleteScheduledJob(row.id)}>
-									Delete
-								</button>
-							</div>
-							{#if row.paused}
-								<AlertChannelNote />
-							{/if}
-						</div>
-					</li>
-				{/each}
-			</ul>
+			{#if current.length > 0}
+				<ul class="list">
+					{#each current as row (row.id)}
+						<li>{@render card(row)}</li>
+					{/each}
+				</ul>
+			{/if}
+			{#if finished.length > 0}
+				<details class="finished" bind:open={finishedOpen}>
+					<summary>Finished ({finished.length})</summary>
+					<ul class="list">
+						{#each finished as row (row.id)}
+							<li>{@render card(row)}</li>
+						{/each}
+					</ul>
+				</details>
+			{/if}
 		{/if}
 	</section>
-	<section class="form-col" aria-label={editing ? 'Edit scheduled job' : 'New scheduled job'}>
+	<section class="form-col" bind:this={form} aria-label={editing ? 'Edit scheduled job' : 'New scheduled job'}>
 		<h2 class="form-title">{formCopy.title}</h2>
 		<p class="lede">{formCopy.lede}</p>
 		<label class="field">
@@ -197,6 +294,7 @@
 			<span>Workspace</span>
 			<span class="row">
 				<input
+					{...refusedJobField('workspace')}
 					type="text"
 					list="scheduled-workspaces"
 					value={scheduled.draft.workspace}
@@ -211,17 +309,21 @@
 				{/each}
 			</datalist>
 		</label>
+		<ScheduledFieldError name="workspace" />
 		<label class="field">
 			<span>Instruction</span>
 			<textarea
+				{...refusedJobField('instruction')}
 				rows="3"
 				value={scheduled.draft.instruction}
 				oninput={(e) => setDraftField('instruction', e.currentTarget.value)}
 			></textarea>
 		</label>
+		<ScheduledFieldError name="instruction" />
 		<label class="field">
 			<span>Cadence</span>
 			<input
+				{...refusedJobField('cadence')}
 				type="text"
 				value={scheduled.draft.cadence}
 				oninput={(e) => setDraftField('cadence', e.currentTarget.value)}
@@ -229,9 +331,11 @@
 			/>
 			<span class="hint">e.g. weekdays at 7:45 · every 2 hours · 45 7 * * 1-5</span>
 		</label>
+		<ScheduledFieldError name="cadence" />
 		<label class="field">
 			<span>Deliver to</span>
 			<select
+				{...refusedJobField('deliver_to')}
 				value={scheduled.draft.deliver_to}
 				onchange={(e) =>
 					setDraftField('deliver_to', e.currentTarget.value as typeof scheduled.draft.deliver_to)}
@@ -242,29 +346,34 @@
 				<option value="email">email</option>
 			</select>
 		</label>
+		<ScheduledFieldError name="deliver_to" />
 		{#if scheduled.draft.deliver_to === 'email'}
 			<label class="field">
 				<span>Email address</span>
 				<input
+					{...refusedJobField('email_to')}
 					type="email"
 					value={scheduled.draft.email_to}
 					oninput={(e) => setDraftField('email_to', e.currentTarget.value)}
 					placeholder="owner@example.com"
 				/>
 			</label>
+			<ScheduledFieldError name="email_to" />
 		{/if}
-		<details class="advanced-fold" open={hasAdvanced}>
+		<details class="advanced-fold" bind:open={advancedOpen}>
 			<summary>Advanced options</summary>
 			<div class="advanced-body">
 				<ScheduledTemplateFields />
 				<label class="field">
 					<span>Next run</span>
 					<input
+						{...refusedJobField('next_run')}
 						type="text"
 						value={scheduled.draft.next_run}
 						oninput={(e) => setDraftField('next_run', e.currentTarget.value)}
 					/>
 				</label>
+				<ScheduledFieldError name="next_run" />
 				<ScheduledGraceField />
 				<ScheduledRetriesField />
 				<ScheduledMaxRunField />
@@ -277,7 +386,7 @@
 			<p class="error" role="alert">{scheduled.error}</p>
 		{/if}
 		<div class="row">
-			<button class="action create" type="button" onclick={() => (editing ? saveEdit() : createJob())}>
+			<button class="action create" type="button" onclick={submit}>
 				{formCopy.submit}
 			</button>
 			{#if editing}
@@ -331,6 +440,8 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-4);
+		/* A refused field's words sit under it, not midway to the next one. */
+		--field-error-gap: calc(-1 * var(--space-3));
 	}
 
 	.title,
@@ -383,6 +494,47 @@
 		color: var(--color-ink-muted);
 	}
 
+	/* In view however far down the list the deleted card was. */
+	.undo {
+		position: sticky;
+		top: calc(-1 * var(--space-8));
+		z-index: 1;
+		display: flex;
+		flex-direction: column;
+		background: var(--color-ground);
+	}
+
+	.undo-line {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		padding: var(--space-3) 0;
+		border-bottom: var(--border-width) solid var(--color-hairline);
+		font-size: var(--text-sm);
+		color: var(--color-ink-secondary);
+	}
+
+	.undo-name {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.undo-close {
+		display: inline-flex;
+		border: none;
+		background: transparent;
+		color: var(--color-ink-secondary);
+		padding: var(--space-1);
+		cursor: pointer;
+	}
+
+	.undo-close:hover {
+		color: var(--color-ink);
+	}
+
 	.list {
 		list-style: none;
 		margin: var(--space-6) 0 0;
@@ -431,11 +583,14 @@
 		border-color: var(--color-err);
 	}
 
-	/* Missed is a skipped slot, not a turn that failed. Warn, not the error red. */
+	/* Missed is a skipped slot, not a turn that failed. Warn, not the error red.
+	   A job that needs the person did not fail either. */
+	.run-needs-you,
 	.run-missed {
 		color: var(--color-warn);
 	}
 
+	.card-needs-you,
 	.card-missed {
 		border-color: var(--color-warn);
 	}
@@ -482,6 +637,7 @@
 
 	.actions {
 		display: flex;
+		flex-wrap: wrap;
 		gap: var(--space-2);
 		margin-top: var(--space-2);
 	}
@@ -536,6 +692,24 @@
 	.unreadable {
 		margin: 0 0 var(--space-3);
 		color: var(--color-warn, var(--color-err));
+	}
+
+	.finished {
+		margin-top: var(--space-4);
+	}
+
+	.finished summary {
+		font-size: var(--text-sm);
+		color: var(--color-ink-secondary);
+		cursor: pointer;
+	}
+
+	.finished summary:hover {
+		color: var(--color-ink);
+	}
+
+	.finished .list {
+		margin-top: var(--space-3);
 	}
 
 	.advanced-fold {
