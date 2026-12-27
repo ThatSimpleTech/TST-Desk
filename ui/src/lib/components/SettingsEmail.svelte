@@ -70,6 +70,12 @@
 		settings.googleAccount ? `Signed in as ${settings.googleAccount}` : 'Connected',
 	);
 
+	/** A sign-in button stands above Save, and signing in comes first. */
+	const signInFirst = $derived(
+		(method === 'microsoft' && settings.microsoftEnabled && settings.microsoftPhase !== 'connected') ||
+			(method === 'google' && settings.googleEnabled && settings.googlePhase !== 'connected'),
+	);
+
 	const refused = $derived(refusalOf('email'));
 	onDestroy(() => forgetForms('email'));
 
@@ -316,7 +322,7 @@
 
 {#if managed}<ManagedNote text={managedNote(settings.managed)} />{/if}
 <FieldError id="{uid}-refused" words={refused.message || undefined} />
-<div class="actions" data-part="settings-actions actions">
+<div class="actions" data-part="settings-actions actions" data-state={signInFirst ? 'second' : undefined}>
 	<button class="btn" data-part="settings-button button button-primary" type="button" disabled={managed} onclick={save}>Save</button>
 </div>
 </SheetGroup>
@@ -326,7 +332,7 @@
 	<span class="field-name" data-part="settings-field-name field-label">Test to</span>
 	<input class="input" data-part="settings-input field" type="email" bind:value={testTo} placeholder="owner@example.com" />
 </label>
-<div class="actions" data-part="settings-actions actions">
+<div class="actions" data-part="settings-actions actions" data-state="second">
 	<button class="btn" data-part="settings-button button button-primary" type="button" onclick={sendTest}>Send test email</button>
 </div>
 {#if settings.emailTestOk === true}

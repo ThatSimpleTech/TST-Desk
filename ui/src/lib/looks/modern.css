@@ -26,6 +26,15 @@
  * look. tokens.test.ts and look-sheets.test.ts hold all four to the same
  * rules as tokens.css: known names, the two dark blocks in step, 4.5:1 for
  * text.
+ *
+ * `:has()` only on the last part of a selector, in the sheets of any look.
+ * With `row:has(switch) name` the browser weighs the whole page anew each time
+ * a node comes or goes: 25 ms and more for a menu that opens, against less
+ * than one. Say it another way:
+ *   - name the part itself:    `name:has(~ switch)`, `switch ~ name`
+ *   - a word in the markup:    `row[data-state~="second"] name`
+ *   - a value the part reads:  `row:has(switch) { --room: 0 }`, and in the
+ *                              rule of the name `padding: var(--room, 8px)`
  */
 
 /* Light, and what both themes share. This block is stronger than Classic's
@@ -469,11 +478,8 @@
 }
 
 /* ── What a part takes from the state of another ──
-   Said as a value on the element that holds both, which the part then reads.
-   A rule that reaches from there down to the part, `main:has(…) [part]`, says
-   the same, but the browser then styles everything in `main` anew after every
-   change in it, whatever the look: some 25 ms each time, measured on a busy
-   machine with one chat open, against less than one. */
+   Said as a value on the element that holds both, which the part then reads;
+   the top of this file says why. */
 
 :root[data-look="modern"] main:has([data-part~="main-layer"][data-state~="hidden"]) {
 	/* Off the chat, the page has a name of its own. */

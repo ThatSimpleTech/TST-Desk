@@ -48,7 +48,7 @@
 
 /* Removing something is one button among others until it is really asked:
    then, and under the pointer, it is red. */
-:root[data-look="modern"] :is([data-part~="dialog"], [data-part~="scheduled-pane"], [data-part~="artifacts-pane"], [data-part~="projects-pane"], [data-part~="code-page"]) :is([data-part~="settings-actions"]:has(> [data-part~="settings-ask"]), [data-part~="confirm-ask"], [data-part~="dialog-actions"], [data-part~="settings-confirm"], [data-part~="settings-offer"], [data-part~="settings-skip-confirm"], [data-part~="config-row"]) [data-part~="button-danger"] {
+:root[data-look="modern"] :is([data-part~="dialog"], [data-part~="scheduled-pane"], [data-part~="artifacts-pane"], [data-part~="projects-pane"], [data-part~="code-page"]) :is([data-part~="settings-actions"][data-state~="asking"], [data-part~="confirm-ask"], [data-part~="dialog-actions"], [data-part~="settings-confirm"], [data-part~="settings-offer"], [data-part~="settings-skip-confirm"], [data-part~="config-row"]) [data-part~="button-danger"] {
 	background: color-mix(in srgb, var(--color-err) 10%, transparent);
 	color: var(--color-err);
 }
@@ -316,7 +316,7 @@
 
 :root[data-look="modern"] [data-part~="settings-content"] > [data-part~="settings-title"],
 :root[data-look="modern"] [data-part~="settings-content"] :is([data-part~="settings-sub"], [data-part~="settings-heading"])[data-part~="title"],
-:root[data-look="modern"] [data-part~="settings-content"] :is([data-part~="settings-block"]:has(> [data-part~="settings-list"]), [data-part~="settings-head"], [data-part~="settings-group"], [data-part~="settings-folders"], [data-part~="settings-bundle"], [data-part~="settings-backup"]) > [data-part~="settings-title"] {
+:root[data-look="modern"] [data-part~="settings-content"] :is([data-part~="settings-block"][data-part~="settings-permissions"], [data-part~="settings-head"], [data-part~="settings-group"], [data-part~="settings-folders"], [data-part~="settings-bundle"], [data-part~="settings-backup"]) > [data-part~="settings-title"] {
 	margin: 0;
 	font-size: 0.875rem;
 	font-weight: var(--weight-semibold);
@@ -421,7 +421,7 @@
 	color: var(--color-ink-muted);
 }
 
-:root[data-look="modern"] [data-part~="settings-content"] [data-part~="settings-block"]:has(> [data-part~="settings-list"]) {
+:root[data-look="modern"] [data-part~="settings-content"] [data-part~="settings-block"][data-part~="settings-permissions"] {
 	display: block;
 	margin-top: var(--space-8);
 	padding: 0;
@@ -798,7 +798,7 @@
 	margin-top: var(--space-6);
 }
 
-:root[data-look="modern"] [data-part~="settings-roles-fold"] > [data-part~="settings-field"]:has(> [aria-label$=" model"]) > [data-part~="settings-field-name"] {
+:root[data-look="modern"] [data-part~="settings-roles-fold"] > [data-part~="settings-field"] > [data-part~="settings-field-name"]:has(~ [aria-label$=" model"]) {
 	color: var(--color-ink);
 	font-weight: var(--weight-medium);
 }
@@ -1199,7 +1199,7 @@
 	align-items: center;
 }
 
-:root[data-look="modern"] [data-page="email"] > [data-part~="settings-block"]:has([data-part~="settings-choice"]:only-child) [data-part~="settings-choices"] {
+:root[data-look="modern"] [data-page="email"] > [data-part~="settings-block"] [data-part~="settings-choices"]:has(> [data-part~="settings-choice"]:only-child) {
 	padding: 0;
 	background: transparent;
 }
@@ -1241,15 +1241,13 @@
 	border-top: 1px solid var(--color-hairline);
 }
 
-:root[data-look="modern"] [data-page="email"] > [data-part~="settings-field"]:has(> [type="email"]) + [data-part~="settings-actions"] > [data-part~="button-primary"],
-:root[data-look="modern"] [data-page="email"] > [data-part~="settings-actions"]:has(> [data-part~="button-primary"]) + [data-part~="settings-actions"] > [data-part~="button-primary"],
+:root[data-look="modern"] [data-part~="settings-content"][data-page="email"] > [data-part~="settings-actions"][data-state~="second"] > [data-part~="button-primary"],
 :root[data-look="modern"] [data-page="github"] [data-part~="button-primary"] + [data-part~="button-primary"] {
 	background: color-mix(in srgb, var(--color-ink) 7%, transparent);
 	color: var(--color-ink);
 }
 
-:root[data-look="modern"] [data-page="email"] > [data-part~="settings-field"]:has(> [type="email"]) + [data-part~="settings-actions"] > [data-part~="button-primary"]:hover,
-:root[data-look="modern"] [data-page="email"] > [data-part~="settings-actions"]:has(> [data-part~="button-primary"]) + [data-part~="settings-actions"] > [data-part~="button-primary"]:hover,
+:root[data-look="modern"] [data-part~="settings-content"][data-page="email"] > [data-part~="settings-actions"][data-state~="second"] > [data-part~="button-primary"]:hover,
 :root[data-look="modern"] [data-page="github"] [data-part~="button-primary"] + [data-part~="button-primary"]:hover {
 	background: color-mix(in srgb, var(--color-ink) 13%, transparent);
 }
@@ -1325,7 +1323,7 @@
 	padding-top: 12px;
 }
 
-:root[data-look="modern"] [data-part~="settings-main"]:has(> [data-page="config"]) > [data-part~="settings-head"]::after {
+:root[data-look="modern"] [data-part~="settings-main"] > [data-part~="settings-head"]:has(~ [data-page="config"])::after {
 	display: none;
 }
 
@@ -1448,7 +1446,7 @@
 	grid-template-columns: minmax(0, 1fr);
 }
 
-:root[data-look="modern"] [data-part~="config-root"] [data-part~="config-field"]:has(> [data-part~="config-control"] :is([data-part~="config-choice"]:nth-child(4), textarea, [data-part~="config-rows"], [data-part~="config-button"])) > [data-part~="config-control"] {
+:root[data-look="modern"] [data-part~="config-root"] [data-part~="config-field"] > [data-part~="config-control"]:has(:is([data-part~="config-choice"]:nth-child(4), textarea, [data-part~="config-rows"], [data-part~="config-button"])) {
 	grid-area: auto / 1;
 	order: 1;
 	justify-content: flex-start;
@@ -1791,12 +1789,12 @@
 }
 
 /* While a computer is offered, that is the question; the form's own button waits. */
-:root[data-look="modern"] [data-part~="connect"]:has(> [data-part~="connect-offer"]) [data-part~="connect-actions"] > [data-part~="button-primary"] {
+:root[data-look="modern"] [data-part~="connect"] > [data-part~="connect-offer"] ~ * [data-part~="connect-actions"] > [data-part~="button-primary"] {
 	background: color-mix(in srgb, var(--color-ink) 7%, transparent);
 	color: var(--color-ink);
 }
 
-:root[data-look="modern"] [data-part~="connect"]:has(> [data-part~="connect-offer"]) [data-part~="connect-actions"] > [data-part~="button-primary"]:hover:not(:disabled) {
+:root[data-look="modern"] [data-part~="connect"] > [data-part~="connect-offer"] ~ * [data-part~="connect-actions"] > [data-part~="button-primary"]:hover:not(:disabled) {
 	background: color-mix(in srgb, var(--color-ink) 13%, transparent);
 }
 
@@ -2379,12 +2377,12 @@
 }
 
 /* Once the question below it is open, that one is answered, so Start steps back. */
-:root[data-look="modern"] [data-part~="charter-form"]:has(> [data-part~="charter-confirm"]) > [data-part~="charter-actions"] > [data-part~="charter-start"] {
+:root[data-look="modern"] [data-part~="charter-form"][data-state~="signing"] > [data-part~="charter-actions"] > [data-part~="charter-start"] {
 	background: var(--modern-soft);
 	color: var(--color-ink);
 }
 
-:root[data-look="modern"] [data-part~="charter-form"]:has(> [data-part~="charter-confirm"]) > [data-part~="charter-actions"] > [data-part~="charter-start"]:hover:not(:disabled) {
+:root[data-look="modern"] [data-part~="charter-form"][data-state~="signing"] > [data-part~="charter-actions"] > [data-part~="charter-start"]:hover:not(:disabled) {
 	background: var(--modern-soft-hover);
 }
 
@@ -3101,7 +3099,7 @@
 
 	:root[data-look="modern"] [data-part~="settings-content"] > [data-part~="settings-title"],
 	:root[data-look="modern"] [data-part~="settings-content"] :is([data-part~="settings-sub"], [data-part~="settings-heading"])[data-part~="title"],
-	:root[data-look="modern"] [data-part~="settings-content"] :is([data-part~="settings-block"]:has(> [data-part~="settings-list"]), [data-part~="settings-head"], [data-part~="settings-group"], [data-part~="settings-folders"], [data-part~="settings-bundle"], [data-part~="settings-backup"]) > [data-part~="settings-title"],
+	:root[data-look="modern"] [data-part~="settings-content"] :is([data-part~="settings-block"][data-part~="settings-permissions"], [data-part~="settings-head"], [data-part~="settings-group"], [data-part~="settings-folders"], [data-part~="settings-bundle"], [data-part~="settings-backup"]) > [data-part~="settings-title"],
 	:root[data-look="modern"] [data-part~="settings-version"] {
 		font-size: 1.0625rem;
 		line-height: 24px;
@@ -3185,7 +3183,7 @@
 		align-items: center;
 	}
 
-	:root[data-look="modern"] [data-part~="settings-field"]:has(> [data-part~="checkbox"]) > [data-part~="settings-field-name"] {
+	:root[data-look="modern"] [data-part~="settings-field"] > [data-part~="settings-field-name"]:has(~ [data-part~="checkbox"]) {
 		grid-column: 1;
 	}
 
@@ -3297,7 +3295,7 @@
 		grid-template-columns: minmax(0, 1fr);
 	}
 
-	:root[data-look="modern"] [data-part~="config-root"] [data-part~="config-field"]:not(:has(> [data-part~="config-control"] > [data-part~="switch"])) > [data-part~="config-control"] {
+	:root[data-look="modern"] [data-part~="config-root"] [data-part~="config-field"] > [data-part~="config-control"]:not(:has(> [data-part~="switch"])) {
 		grid-area: auto / 1;
 		order: 1;
 		justify-content: flex-start;

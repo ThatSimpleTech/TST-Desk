@@ -140,7 +140,7 @@
 							/>{/if}
 					</div>
 					{#if confirming === name}
-						<div class="actions" data-part="settings-actions actions">
+						<div class="actions" data-part="settings-actions actions" data-state="asking">
 							<span class="ask" data-part="settings-ask">Remove {label(name)}?</span>
 							<button
 								class="btn btn--danger"

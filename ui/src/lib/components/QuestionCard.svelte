@@ -101,7 +101,7 @@
 	</header>
 
 	{#each card.questions as question, index (index)}
-		<fieldset class="question" data-part="question" disabled={locked}>
+		<fieldset class="question" data-part="question" data-state={question.multi_select ? 'several' : undefined} disabled={locked}>
 			<legend class="ask" data-part="question-ask">
 				{#if question.header}<span class="chip" data-part="question-chip chip">{question.header}</span>{/if}
 				<span class="text" data-part="question-text">{question.question}</span>

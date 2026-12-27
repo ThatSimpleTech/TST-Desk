@@ -65,6 +65,7 @@
 		<form
 		class="form"
 		data-part="charter-form"
+		data-state={charter.confirming ? 'signing' : undefined}
 		onsubmit={(e) => {
 			e.preventDefault();
 			saveCharter();

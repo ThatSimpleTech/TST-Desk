@@ -10,6 +10,8 @@
  * with :root[data-look="retro"], so nothing here can touch another look.
  * tokens.test.ts and look-sheets.test.ts hold both files to the same rules as
  * tokens.css: known names, the two dark blocks in step, 4.5:1 for text.
+ * `:has()` stands only on the last part of a selector; modern.css says why, at
+ * the top, and what to write instead.
  *
  * How it is made
  *  - Every surface is the same grey plate, --color-lifted. What can be pressed
@@ -429,12 +431,12 @@
 }
 
 /* A picked background lies on the page, so the plate comes off it and the
-   sheet of the chat lets it through. The layout puts it before <main>. */
-:root[data-look="retro"]:has(body :not(script) + main) {
+   sheet of the chat lets it through. */
+:root[data-look="retro"]:has(main[data-state~="backdrop"]) {
 	background: var(--color-ground);
 }
 
-:root[data-look="retro"] body:has(:not(script) + main) :is([data-part~="chat-list"], [data-part~="chat-empty"], [data-part~="chat-opening"]) {
+:root[data-look="retro"] main[data-state~="backdrop"] :is([data-part~="chat-list"], [data-part~="chat-empty"], [data-part~="chat-opening"]) {
 	background: none;
 }
 
@@ -607,11 +609,6 @@
 
 :root[data-look="retro"] [data-part~="switch"]:disabled::before {
 	background-color: var(--color-lifted);
-}
-
-:root[data-look="retro"] :has(> [data-part~="switch"]) {
-	justify-content: flex-start;
-	gap: 4px;
 }
 
 /* ---- What opens and closes: the plus and the minus of a tree ---- */
@@ -1125,7 +1122,7 @@
 	background: radial-gradient(circle, var(--color-ink) var(--retro-radio-dot), transparent 0), var(--retro-radio);
 }
 
-:root[data-look="retro"] [data-part~="question"]:has([data-part~="question-hint"]) [data-part~="question-option"]::before {
+:root[data-look="retro"] [data-part~="question"][data-state~="several"] [data-part~="question-option"]::before {
 	left: 2px;
 	top: 5px;
 	width: 15px;
@@ -1134,7 +1131,7 @@
 	box-shadow: var(--retro-well);
 }
 
-:root[data-look="retro"] [data-part~="question"]:has([data-part~="question-hint"]) [data-part~="question-option"][data-state~="active"]::before {
+:root[data-look="retro"] [data-part~="question"][data-state~="several"] [data-part~="question-option"][data-state~="active"]::before {
 	background-image: var(--retro-tick);
 }
 
@@ -1728,11 +1725,16 @@
 
 :root[data-look="retro"] [data-part~="chat-status"] {
 	height: 22px;
-	padding: 0 4px;
+	padding: 0 var(--retro-jump-room, 4px) 0 4px;
 }
 
 /* The way back to the end stands beside the sheet's words, on the line below
-   it, so it never lies over what is being read. */
+   it, so it never lies over what is being read. That line's words end before
+   it: the column, which holds both, says how much room it takes. */
+:root[data-look="retro"] [data-part~="chat-column"]:has([data-part~="chat-jump"]) {
+	--retro-jump-room: 150px;
+}
+
 :root[data-look="retro"] [data-part~="chat-list"] {
 	overflow: visible;
 }
@@ -1746,10 +1748,6 @@
 	font-weight: 400;
 	transform: none;
 	animation: none;
-}
-
-:root[data-look="retro"] [data-part~="chat-list"]:has(> [data-part~="chat-jump"]) ~ [data-part~="chat-status"] {
-	padding-right: 150px;
 }
 
 /* What goes next stands on the plate, as wide as the box below it. */
@@ -2567,17 +2565,15 @@
 	   the chat, or that there is no connection. */
 
 	:root[data-look="retro"] [data-part~="header-title"] {
-		align-self: flex-start;
+		align-self: var(--retro-name-place, center);
 		height: 18px;
 		line-height: 18px;
 	}
 
 	:root[data-look="retro"] [data-part~="header"]:has([data-part~="facts-status"], [data-part~="connection-pill"]) {
-		position: relative;
-	}
+		--retro-name-place: flex-start;
 
-	:root[data-look="retro"] [data-part~="header"]:not(:has([data-part~="facts-status"], [data-part~="connection-pill"])) > [data-part~="header-title"] {
-		align-self: center;
+		position: relative;
 	}
 
 	:root[data-look="retro"] [data-part~="header"] > [data-part~="connection"]:has(> [data-part~="connection-pill"]),
@@ -2898,12 +2894,16 @@
 	}
 
 	/* The state stands under the name, so the name keeps that much room. */
-	:root[data-look="retro"] [data-part~="header"]:has([data-part~="facts-status"]) > [data-part~="header-title"] {
-		min-width: 112px;
+	:root[data-look="retro"] [data-part~="header"]:has([data-part~="facts-status"]) {
+		--retro-name-room: 112px;
 	}
 
-	:root[data-look="retro"] [data-part~="header"]:has([data-part~="connection-pill"]) > [data-part~="header-title"] {
-		min-width: 176px;
+	:root[data-look="retro"] [data-part~="header"]:has([data-part~="connection-pill"]) {
+		--retro-name-room: 176px;
+	}
+
+	:root[data-look="retro"] [data-part~="header"] > [data-part~="header-title"] {
+		min-width: var(--retro-name-room, auto);
 	}
 
 	:root[data-look="retro"] [data-part~="facts"] > [data-part~="facts-status"] {
