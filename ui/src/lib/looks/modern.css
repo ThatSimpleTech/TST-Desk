@@ -1182,7 +1182,7 @@
 }
 
 :root[data-look="modern"] :is([data-part~="model-mode"], [data-part~="model-chip"]):hover:not([aria-pressed="true"]) {
-	background: var(--modern-soft);
+	background: var(--modern-press);
 	color: var(--color-ink);
 }
 
@@ -1195,6 +1195,17 @@
 :root[data-look="modern"] :is([data-part~="composer-attach"], [data-part~="dictation-button"]) {
 	border-radius: var(--radius-md);
 	color: var(--color-ink-secondary);
+}
+
+:root[data-look="modern"] :is([data-part~="composer-attach"], [data-part~="dictation-button"]):hover:not(:disabled) {
+	background: var(--modern-press);
+	color: var(--color-ink);
+}
+
+/* The microphone is open: no hover may look like it, the pointer is on it. */
+:root[data-look="modern"] [data-part~="dictation-button"][data-state~="holding"]:not(:disabled) {
+	background: var(--modern-signal);
+	color: var(--modern-on-signal);
 }
 
 :root[data-look="modern"] [data-part~="composer-send"]:disabled {
