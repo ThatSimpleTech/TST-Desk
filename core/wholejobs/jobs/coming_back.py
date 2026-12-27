@@ -19,7 +19,13 @@ async def window_leaves_and_comes_back(j: Job) -> None:
     equal(fresh.answer(), "One. Two. Three. Four.", "the answer in a new window")
 
 
-@job("After a hard stop in the middle of an answer the chat is there again and goes on.")
+@job(
+    "After a hard stop in the middle of an answer the chat is there again and goes on.",
+    may_swap={
+        "cost_update": "A chat that is loaded again tells what it has cost so far, while the "
+        "engine ends the turn that was cut off. Either can come first."
+    },
+)
 async def hard_stop_and_restart(j: Job) -> None:
     j.model.will(
         say("First answer."),
