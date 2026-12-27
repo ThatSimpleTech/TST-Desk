@@ -66,6 +66,11 @@ jobs:
         # errors accumulated). See DECISIONS.md 2026-08-14.
         run: uv run mypy tstd
 
+      # TD-5566: the window's types, the samples, the guide's tables and the
+      # JSON Schema are what the script writes from tstd/protocol.py.
+      - name: Copies of the messages are up to date
+        run: uv run python scripts/generate_protocol.py --check
+
       - name: Test (pytest)
         run: uv run pytest -q --tb=short
         env:

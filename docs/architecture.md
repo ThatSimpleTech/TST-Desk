@@ -8,9 +8,9 @@ The spec (`docs/tst-desk-spec.md`) says what we are building. This says how it i
 the two disagree, the spec wins and this file is the bug.
 
 Every table and every code block below is checked against the code by
-`core/tests/test_docs_architecture_guide.py`. The protocol tables are compared against the
-discriminated unions in `core/tstd/protocol.py`, so adding a message without documenting it
-fails the suite. The "how to add a tool" walkthrough (and the plugin `register()` walkthrough)
+`core/tests/test_docs_architecture_guide.py`. The protocol tables are written from
+`core/tstd/protocol.py` and compared against its discriminated unions, so adding a message
+without documenting it fails the suite. The "how to add a tool" walkthrough (and the plugin `register()` walkthrough)
 are registered and dispatched by that test, so a walkthrough that stopped working fails too.
 
 ---
@@ -1226,25 +1226,40 @@ are stamped by a session's event log, `connection` events fix it at 1, and `ping
 
 ### Adding a message
 
-Six places, in this order:
+A message is described once, in `core/tstd/protocol.py`. A script writes everything else that
+repeats it (TD-5566). In this order:
 
-1. The pydantic model in `core/tstd/protocol.py`.
-2. Its union — `ClientMessageT` or `DaemonEventT`.
-3. Its frozenset — `_KNOWN_CLIENT_TYPES` or `_KNOWN_EVENT_TYPES`.
-4. The matching table above.
-5. The TypeScript interface in `ui/src/lib/protocol.ts`, and `KNOWN_EVENT_TYPES` in
-   `ui/src/lib/client.ts` for an event.
-6. A fixture in `core/scripts/generate_protocol_fixtures.py`, which regenerates
-   `ui/src/lib/protocol-fixtures.json` for the UI's round-trip test.
+1. Write the pydantic model in `core/tstd/protocol.py`, under "Client → Daemon" or
+   "Daemon → Client". Its docstring says what the message is, and a `#:` comment above a field
+   says what the field means. Both are copied to every reader of the wire. A plain `#` comment
+   is a note about the engine and is not.
+2. Name it in its union, `ClientMessageT` or `DaemonEventT`, and put its `type` in the frozenset
+   beside it, `_KNOWN_CLIENT_TYPES` or `_KNOWN_EVENT_TYPES`. A test holds the two equal.
+3. For an event, put its `type` in `KNOWN_EVENT_TYPES` in `ui/src/lib/client.ts`, or the window
+   drops it, and write the code that reads it. A UI test names an event that is missing there or
+   that nothing in the window reads.
+4. In `core/`, run `uv run python scripts/generate_protocol.py`, and commit what it writes:
+   - `ui/src/lib/protocol.ts`, the window's types;
+   - `ui/src/lib/protocol-fixtures.json`, a sample of every message, which the UI's round-trip
+     test reads;
+   - the two tables above;
+   - `docs/protocol.schema.json`, the JSON Schema of every message, for a part in another
+     language.
+5. Only when a test needs certain values, or the model's own checks refuse the sample the script
+   makes, write one by hand in `core/scripts/generate_protocol_fixtures.py` and run step 4 again.
+
+Changing a message is steps 1 and 4. The copies are never edited by hand: CI and the suite run
+the script with `--check`, which fails and names the copy that differs.
+
+What the types alone cannot say is a tag in a `#:` comment: `@guide` above a class is its row in
+the tables above (without one the row is the docstring), and `@always` names the fields with a
+default that the window may still count on, where any other field with a default is optional to
+it. `core/scripts/protocol_copies/__init__.py` lists all of them.
 
 A session verb a paired computer may send (such as `set_ultracode`, TD-5195) also goes in
 `MACHINE_PEER_VERBS` in `core/tstd/peer_policy.py` and `BRIDGED_VERBS` in
 `ui/src/lib/bridged-id.ts`. A UI test holds `BRIDGED_VERBS` equal to the fixtures'
 `forwarded_verbs`.
-
-The doc test fails until step 4 is done, and steps 2 and 3 are checked against each other. The
-TypeScript types are a deliberate hand-mirror rather than generated code (`DECISIONS.md`, TD-204
-§4) — the fixture round-trip is what keeps the mirror honest.
 
 Prefer additive fields with defaults over a version bump: a client that ignores a new optional
 field should keep behaving exactly as it did. That is why `SetupState.key_required`,
