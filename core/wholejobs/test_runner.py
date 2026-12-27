@@ -170,6 +170,15 @@ def test_a_difference_is_told(
     assert told in "\n".join(map(": ".join, found))
 
 
+def test_a_message_with_other_line_ends_stays_one(tmp_path: Path) -> None:
+    text = "One\u2028two\u2029three\u0085four"
+    one = _recording(tmp_path / "one", CHAT_A, answer=text)
+    path = one / "windows/1.jsonl"
+    path.write_text(path.read_text().encode().decode("unicode_escape", "surrogatepass"))
+    other = _recording(tmp_path / "other", CHAT_B, answer=text)
+    assert list(compare(one, other, {})) == []
+
+
 def test_a_file_named_by_the_time_is_compared(two: tuple[Path, Path]) -> None:
     """The engine puts a damaged file aside under the time; two of them stay two."""
     for folder, day in zip(two, ("27", "28"), strict=True):

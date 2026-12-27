@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import sqlite3
 import stat
@@ -50,7 +51,7 @@ def _requests(folder: Path, *, by_answer: bool) -> dict[str, Page]:
     """Each request to the model letter for letter, and how it was sent."""
     found: dict[str, Page] = {}
     others: Page = []
-    for line in (folder / "model/calls.jsonl").read_text(encoding="utf-8").splitlines():
+    for line in _lines((folder / "model/calls.jsonl").read_text(encoding="utf-8")):
         call = json.loads(line)
         head = steady(one_line({"path": call.get("path"), "headers": call["headers"]}))
         if "request" not in call:
@@ -71,7 +72,7 @@ def _window(name: str, path: Path, may_swap: Mapping[str, str]) -> dict[str, Pag
     found: dict[str, Page] = {}
     chats: Page = []
     asked = False
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in _lines(path.read_text(encoding="utf-8")):
         row = json.loads(line)
         who, message = str(row["from"]), row["message"]
         kind = message.get("type") if isinstance(message, dict) else None
@@ -149,14 +150,19 @@ def _file(name: str, path: Path, may_swap: Mapping[str, str]) -> dict[str, Page]
         return {name: [Steady(repr(data), ())]}
     if may_swap and path.suffix == ".jsonl":
         found: dict[str, Page] = {}
-        for line in text.splitlines():
+        for line in _lines(text):
             _add(found, name, json.loads(line), may_swap)
         return found
     return {name: _text(text)}
 
 
 def _text(text: str) -> Page:
-    return [steady(line) for line in text.splitlines(keepends=True)]
+    return [steady(line) for line in _lines(text)]
+
+
+def _lines(text: str) -> list[str]:
+    """Cut at each newline and nowhere else; ``splitlines`` also cuts at signs inside a message."""
+    return re.findall(r"[^\n]*\n|[^\n]+", text)
 
 
 def _database(path: Path, *, loose: bool) -> dict[str, Page]:
