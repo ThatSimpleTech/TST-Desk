@@ -109,6 +109,19 @@ async def window_that_stops_reading(j: Job) -> None:
         true(asleep.close_code in (1013, 1006), "a window that reads nothing is never cut off")
     # Every 15 seconds each window hears that its line is still there.
     await window.until(lambda: window.all("ping") or None, "ping")
+    # Nor does such a window hold up the end: the engine has five seconds for all of it, and gives
+    # back something else than 0 when it needs more.
+    async with connect(address, compression=None, max_size=None, max_queue=1) as asleep:
+        await asleep.send(json.dumps({"type": "hello", "token": j.engine.token, "version": 1}))
+        await asleep.recv()
+        for on in (True, False):
+            await window.ask("set_skip_all_approvals", "setup_state", enabled=on)
+        await j.engine.end()
+        with contextlib.suppress(ConnectionClosed):
+            async for _ in asleep:
+                pass
+    for each in (window, slow):
+        equal((await each.closed())[0], 1001, "how the line of a window that listens ended")
 
 
 @job(
