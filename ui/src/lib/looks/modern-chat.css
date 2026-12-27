@@ -1312,7 +1312,7 @@
 		overflow-y: auto;
 	}
 
-	:root[data-look="modern"] [data-part~="model-menu"] > * {
+	:root[data-look="modern"] [data-part~="model-menu"] > :where([data-part]) {
 		flex: none;
 	}
 
@@ -1326,7 +1326,7 @@
 		column-gap: var(--space-4);
 	}
 
-	:root[data-look="modern"] :is([data-part~="question-card"], [data-part~="plan-review-card"], [data-part~="memory-card"], [data-part~="steering-card"], [data-part~="schedule-card"], [data-part~="trust-card"]) > * {
+	:root[data-look="modern"] :is([data-part~="question-card"], [data-part~="plan-review-card"], [data-part~="memory-card"], [data-part~="steering-card"], [data-part~="schedule-card"], [data-part~="trust-card"]) > :where([data-part]) {
 		grid-column: 1 / -1;
 	}
 

@@ -1058,7 +1058,7 @@
 	gap: 0 var(--space-4);
 }
 
-:root[data-look="modern"] [data-page="mcp"] > [data-part~="settings-row"] > * {
+:root[data-look="modern"] [data-page="mcp"] > [data-part~="settings-row"] > :where([data-part]) {
 	grid-column: 1;
 }
 
@@ -1070,7 +1070,7 @@
 	display: contents;
 }
 
-:root[data-look="modern"] [data-page="mcp"] [data-part~="settings-managed-scope"] > * {
+:root[data-look="modern"] [data-page="mcp"] [data-part~="settings-managed-scope"] > :where([data-part]) {
 	grid-column: 1;
 }
 
@@ -1429,7 +1429,7 @@
 	padding: 12px 0;
 }
 
-:root[data-look="modern"] [data-part~="config-root"] [data-part~="config-field"] > * {
+:root[data-look="modern"] [data-part~="config-root"] [data-part~="config-field"] > :where([data-part]) {
 	grid-column: 1;
 }
 
@@ -1789,12 +1789,12 @@
 }
 
 /* While a computer is offered, that is the question; the form's own button waits. */
-:root[data-look="modern"] [data-part~="connect"] > [data-part~="connect-offer"] ~ * [data-part~="connect-actions"] > [data-part~="button-primary"] {
+:root[data-look="modern"] [data-part~="connect"] > [data-part~="connect-offer"] ~ [data-part~="connect-fields"] [data-part~="connect-actions"] > [data-part~="button-primary"] {
 	background: color-mix(in srgb, var(--color-ink) 7%, transparent);
 	color: var(--color-ink);
 }
 
-:root[data-look="modern"] [data-part~="connect"] > [data-part~="connect-offer"] ~ * [data-part~="connect-actions"] > [data-part~="button-primary"]:hover:not(:disabled) {
+:root[data-look="modern"] [data-part~="connect"] > [data-part~="connect-offer"] ~ [data-part~="connect-fields"] [data-part~="connect-actions"] > [data-part~="button-primary"]:hover:not(:disabled) {
 	background: color-mix(in srgb, var(--color-ink) 13%, transparent);
 }
 
@@ -2201,7 +2201,7 @@
 		align-items: start;
 	}
 
-	:root[data-look="modern"] [data-part~="projects-home-cols"] > * {
+	:root[data-look="modern"] [data-part~="projects-home-cols"] > :where([data-part]) {
 		grid-column: 2;
 	}
 
@@ -2500,7 +2500,7 @@
 	padding: 28px 32px 40px;
 }
 
-:root[data-look="modern"] [data-part~="scheduled-list-col"] > * {
+:root[data-look="modern"] [data-part~="scheduled-list-col"] > :where([data-part]) {
 	max-width: 47.5rem;
 	margin-inline: auto;
 }
@@ -2676,7 +2676,7 @@
 	border-top: 1px solid var(--color-hairline);
 }
 
-:root[data-look="modern"] [data-part~="scheduled-history-run"] > * {
+:root[data-look="modern"] [data-part~="scheduled-history-run"] > :where([data-part]) {
 	grid-column: 1;
 }
 
@@ -2826,7 +2826,7 @@
 	}
 
 	/* The form is as wide as a form reads, not as the window is. */
-	:root[data-look="modern"] [data-page="form"] > [data-part~="scheduled-form-col"] > * {
+	:root[data-look="modern"] [data-page="form"] > [data-part~="scheduled-form-col"] > :where([data-part]) {
 		width: 100%;
 		max-width: 34rem;
 		margin-inline: auto;

@@ -1506,7 +1506,7 @@
 		grid-template-rows: auto auto auto minmax(0, 1fr) repeat(7, auto) minmax(30px, auto);
 	}
 
-	:root[data-look="modern"] main > * {
+	:root[data-look="modern"] main > :where([data-part]) {
 		grid-column: 2;
 	}
 
@@ -1549,7 +1549,7 @@
 
 	/* The smallest step on the sheets, a hair under 4px, as the design was
 	   drawn: 4px moves every line of the chat by up to a pixel. */
-	:root[data-look="modern"] [data-part~="split"] > * {
+	:root[data-look="modern"] [data-part~="split"] > :where([data-part]) {
 		--space-1: 0.25rem;
 	}
 
@@ -1778,14 +1778,6 @@
 
 	:root[data-look="modern"] [data-part~="chat-column"] > [data-part~="chat-empty"] {
 		display: contents;
-	}
-
-	:root[data-look="modern"] [data-part~="chat-empty"] ~ * {
-		order: 2;
-	}
-
-	:root[data-look="modern"] [data-part~="chat-empty"] > * {
-		order: 1;
 	}
 
 	:root[data-look="modern"] [data-part~="chat-empty"] > [data-part~="chat-hello"] {
