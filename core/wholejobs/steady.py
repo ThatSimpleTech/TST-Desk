@@ -91,6 +91,13 @@ MESSAGES_LEFT_OUT = {
     "is the answer to the last question for it; the runner asks at the end of each job.",
 }
 
+#: Messages that are compared apart from the others: with their content and in their own
+#: order, but not where they lie between the messages of a chat.
+MESSAGES_APART = {
+    "user_message_accepted": "The receipt for a person's message. The engine has given the "
+    "message to the chat by then, and the chat may begin with it before the receipt is sent.",
+}
+
 #: The window's messages and the engine's are compared each in their own order:
 #: how they lie between each other is up to the line, which carries both at once.
 

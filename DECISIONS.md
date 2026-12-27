@@ -24168,6 +24168,10 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
   write the same word for each. A message under the wrong chat's id would then pass.
 - The window's messages and the engine's are compared each in their own order. How they lie between each other is
   chance: both travel at once.
+- The receipt for a person's message is compared apart from the chat's messages. The engine gives the message to
+  the chat first, so the chat may begin with it before the receipt is sent.
+- A hard stop in a job waits until the engine has written nothing for a second. Other option: leave out what a stop
+  in the middle of a save leaves behind. `compare` would then be blind to it for every job.
 - The pushed list of chats is not compared, only the answer when a window asks for it. The engine waits 50 ms for
   more changes before it sends one, so the clock decides how many come.
 - The engine's log is recorded and not compared. It is for its makers, and another engine words it in its own way.

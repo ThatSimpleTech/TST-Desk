@@ -130,8 +130,9 @@ tells an error (`wait("error")` for a job that expects one).
 - `j.keys()` is what stands in the key store.
 - `await j.engine.end()` quits the engine as the app does, `await j.engine.kill()` stops it and
   all it started at once, `await j.start()` starts it again. Then `await window.come_back()`.
-  Before a kill, `await j.saved("Two. ")` waits until a chat's file has the text: a window can
-  see it a moment earlier, and then the clock would decide what is there after the restart.
+  Before a kill, `await j.saved("Two. ")` waits until a chat's file has the text and the engine
+  has written nothing for a second. Without it the clock decides what is there after the restart,
+  and two runs differ.
 
 ### What every job checks by itself
 

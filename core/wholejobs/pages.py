@@ -12,7 +12,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-from .steady import FILES_LEFT_OUT, MESSAGES_LEFT_OUT, Steady, steady
+from .steady import FILES_LEFT_OUT, MESSAGES_APART, MESSAGES_LEFT_OUT, Steady, steady
 
 Page = list[Steady]
 _SQLITE = b"SQLite format 3\0"
@@ -66,7 +66,7 @@ def _requests(folder: Path, *, by_answer: bool) -> dict[str, Page]:
 def _window(name: str, path: Path, may_swap: Mapping[str, str]) -> dict[str, Page]:
     """A window's messages by their content, on a page for each direction.
 
-    Those that may swap stand on pages of their own.
+    Those whose place is not compared stand on pages of their own.
     """
     found: dict[str, Page] = {}
     chats: Page = []
@@ -83,14 +83,14 @@ def _window(name: str, path: Path, may_swap: Mapping[str, str]) -> dict[str, Pag
 
 
 def _add(found: dict[str, Page], page: str, message: Any, may_swap: Mapping[str, str]) -> None:
-    """Put a message on its page: one of its own when its kind may swap."""
+    """Put a message on its page: one for its kind alone when its place is not compared."""
     kind = message.get("type") if isinstance(message, dict) else None
     if kind in MESSAGES_LEFT_OUT:
         return
     if may_swap and isinstance(message, dict):
         # It counts the messages before it, so it moves with them.
         message = {name: value for name, value in message.items() if name != "seq"}
-    page = f"{page}: {kind}" if kind in may_swap else page
+    page = f"{page}: {kind}" if kind in may_swap or kind in MESSAGES_APART else page
     found.setdefault(page, []).append(steady(one_line(message)))
 
 

@@ -170,6 +170,20 @@ def test_only_the_place_of_a_kind_that_may_swap_is_let_go(two: tuple[Path, Path]
     assert list(compare(*two, may_swap))
 
 
+def test_a_receipt_may_lie_elsewhere_but_not_be_missing(two: tuple[Path, Path]) -> None:
+    receipt = {"type": "user_message_accepted", "session_id": CHAT_A, "message_id": "m-1"}
+    for folder, chat, place in ((two[0], CHAT_A, 1), (two[1], CHAT_B, 3)):
+        path = folder / "windows/1.jsonl"
+        lines = path.read_text().splitlines()
+        row = {"at": 1, "from": "engine", "message": {**receipt, "session_id": chat}}
+        path.write_text("\n".join([*lines[:place], json.dumps(row), *lines[place:]]) + "\n")
+    assert list(compare(*two, {})) == []
+    _rewrite("windows/1.jsonl", '"user_message_accepted"', '"ping"')(two[1])
+    ((place_told, told),) = compare(*two, {})
+    assert "user_message_accepted" in place_told
+    assert "only in the first" in told
+
+
 # -- the stand-in model --------------------------------------------------------------
 
 

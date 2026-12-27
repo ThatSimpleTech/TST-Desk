@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import importlib
 import inspect
 import json
@@ -164,13 +165,29 @@ class Job:
         }
 
     async def saved(self, text: str, seconds: float = 60) -> None:
-        """Until *text* stands in a chat's file: the window can have it a moment earlier."""
-        chats, wanted = self.data / "sessions", text.encode()
+        """Until *text* stands in a chat's file and the engine has stopped writing.
+
+        A window can have a text a moment before the disk, and the list of chats is written
+        again a quarter of a second later. A kill in between would leave it to the clock what
+        is there afterwards. That the engine writes no more only a clock can tell: one second.
+        """
+        wanted = text.encode()
         async with asyncio.timeout(seconds):
-            while not any(  # noqa: ASYNC110 - another process writes it
-                wanted in p.read_bytes() for p in chats.rglob("*") if p.is_file()
+            before: dict[Path, tuple[int, int]] = {}
+            while (now := self._written()) != before or not any(
+                wanted in path.read_bytes() for path in now if "sessions" in path.parts
             ):
-                await asyncio.sleep(0.01)
+                before = now
+                await asyncio.sleep(1)
+
+    def _written(self) -> dict[Path, tuple[int, int]]:
+        """The files of the data folder without the log: when each was written, and its size."""
+        found = {}
+        for path in self.data.rglob("*"):
+            with contextlib.suppress(FileNotFoundError):  # a temporary file, gone by now
+                if path.is_file() and "logs" not in path.parts:
+                    found[path] = (path.stat().st_mtime_ns, path.stat().st_size)
+        return found
 
     def keys(self) -> dict[str, str]:
         """What is in the key store."""
