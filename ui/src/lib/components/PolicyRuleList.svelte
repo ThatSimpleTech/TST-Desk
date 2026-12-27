@@ -55,7 +55,7 @@
 	let remoteName = $derived(machineNameFor(sessionId));
 </script>
 
-<div class="skip-all" data-part="settings-row">
+<div class="skip-all" data-part="settings-row settings-tick">
 	<div>
 		<p class="skip-title" data-part="settings-title title" id="{uid}-switch-1">Dangerously skip permissions</p>
 		<p class="hint" data-part="settings-hint hint" id="{uid}-switch-1-help">
@@ -107,10 +107,10 @@
 	<ManagedNote text={managedNote(settings.managed)} />
 {:else if !settings.skipAllApprovals && !canSkipAll}
 	<!-- TD-5283: a phone turns this on only if the computer allowed it. -->
-	<p class="hint off-note" data-part="settings-hint hint">{skipAllOffNote}</p>
+	<p class="hint off-note" data-part="settings-hint hint settings-tick-more">{skipAllOffNote}</p>
 {/if}
 
-<div class="skip-all" data-part="settings-row">
+<div class="skip-all" data-part="settings-row settings-tick">
 	<div>
 		<p class="skip-title" data-part="settings-title title" id="{uid}-switch-2">Load global memory</p>
 		<p class="hint" data-part="settings-hint hint" id="{uid}-switch-2-help">

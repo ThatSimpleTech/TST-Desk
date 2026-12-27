@@ -47,7 +47,7 @@
 <p class="version" data-part="settings-version">TST Desk {version}</p>
 
 <SheetGroup title="Updates">
-<div class="row" data-part="settings-row">
+<div class="row" data-part="settings-row settings-tick">
 	<div>
 		<p class="title" data-part="settings-title title" id="{uid}-switch-1">Automatic updates</p>
 		<p class="hint" data-part="settings-hint hint" id="{uid}-switch-1-help">

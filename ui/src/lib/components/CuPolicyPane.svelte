@@ -50,7 +50,7 @@
 	{/if}
 </div>
 
-<div class="row" data-part="settings-row">
+<div class="row" data-part="settings-row settings-tick">
 	<div>
 		<p class="title" data-part="settings-title title" id="{uid}-switch-1">Enable computer use</p>
 		<p class="hint" data-part="settings-hint hint" id="{uid}-switch-1-help">Allow the agent to view and control desktop apps.</p>
@@ -70,7 +70,7 @@
 	>
 </div>
 
-<div class="row" data-part="settings-row">
+<div class="row" data-part="settings-row settings-tick">
 	<div>
 		<p class="title" data-part="settings-title title" id="{uid}-switch-2">Restore hidden apps when done</p>
 		<p class="hint" data-part="settings-hint hint" id="{uid}-switch-2-help">Unhide apps hidden during full-control tasks.</p>

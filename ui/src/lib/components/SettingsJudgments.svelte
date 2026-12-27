@@ -28,7 +28,7 @@
 </div>
 
 <ManagedScope held={managed}>
-<div class="row" data-part="settings-row">
+<div class="row" data-part="settings-row settings-tick">
 	<div>
 		<p class="title" data-part="settings-title title" id="{uid}-switch-1">Verify actions</p>
 		<p class="hint" data-part="settings-hint hint" id="{uid}-switch-1-help">Check computer-use actions against before/after state.</p>
@@ -48,7 +48,7 @@
 	>
 </div>
 
-<div class="row" data-part="settings-row">
+<div class="row" data-part="settings-row settings-tick">
 	<div>
 		<p class="title" data-part="settings-title title" id="{uid}-switch-2">Stop spinning runs</p>
 		<p class="hint" data-part="settings-hint hint" id="{uid}-switch-2-help">Pause unattended runs making no progress.</p>
@@ -68,7 +68,7 @@
 	>
 </div>
 
-<div class="row" data-part="settings-row">
+<div class="row" data-part="settings-row settings-tick">
 	<div>
 		<p class="title" data-part="settings-title title" id="{uid}-switch-3">Browser element picker</p>
 		<p class="hint" data-part="settings-hint hint" id="{uid}-switch-3-help">Use structured element selection before coordinate clicking.</p>

@@ -136,7 +136,7 @@
 	{/if}
 </p>
 
-<div class="keep" data-part="settings-block">
+<div class="keep" data-part="settings-block settings-tick">
 	<p class="keep-title" data-part="settings-title title" id="{uid}-switch-1">Email enabled</p>
 	<button
 		class="choice"

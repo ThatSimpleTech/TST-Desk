@@ -283,7 +283,7 @@
 
 /* ---- A box to tick, its name beside it, what it does under the name ---- */
 
-:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-row"], [data-part~="settings-block"]):has(> [data-part~="switch"]) {
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-tick"] {
 	position: relative;
 	align-items: flex-start;
 	justify-content: flex-start;
@@ -302,28 +302,30 @@
 	inset: 0;
 }
 
-:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-row"], [data-part~="settings-block"]):has(> [data-part~="switch"]) [data-part~="title"] {
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-tick"] [data-part~="title"] {
 	margin: 0;
 	line-height: 24px;
+	color: var(--retro-tick-ink, var(--color-ink));
+	text-shadow: var(--retro-tick-shine, none);
 }
 
-:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-row"], [data-part~="settings-block"]):has(> [data-part~="switch"]) + [data-part~="hint"] {
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-tick"] + [data-part~="hint"] {
 	margin: -8px 0 0 28px;
 }
 
-:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-row"], [data-part~="settings-block"]):has(> [data-part~="switch"]) [data-part~="hint"] {
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-tick"] [data-part~="hint"] {
 	margin: -2px 0 0;
 }
 
-:root[data-look="retro"] [data-part~="settings-content"] :has(> [data-part~="switch"]) ~ [data-part~="settings-link"] {
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-tick"] ~ [data-part~="settings-link"] {
 	justify-self: start;
 	margin: -4px 0 0 28px;
 }
 
 /* Greyed with its box. */
-:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-row"], [data-part~="settings-block"]):has(> [data-part~="switch"]:disabled) [data-part~="title"] {
-	color: var(--retro-off);
-	text-shadow: var(--retro-off-shine);
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-tick"]:has(> [data-part~="switch"]:disabled) {
+	--retro-tick-ink: var(--retro-off);
+	--retro-tick-shine: var(--retro-off-shine);
 }
 
 /* ---- Names in one column, what is filled in in the next ---- */
@@ -337,7 +339,7 @@
 }
 
 :root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-field-name"], [data-part~="settings-label"]),
-:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-row"]:not(:has(> [data-part~="switch"])) > [data-part~="title"]:not([data-part~="group-title"]) {
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-row"]:not([data-part~="settings-tick"]) > [data-part~="title"]:not([data-part~="group-title"]) {
 	flex: 0 0 var(--retro-names);
 	font-size: var(--text-sm);
 	color: var(--color-ink);
@@ -345,11 +347,11 @@
 }
 
 :root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-field-name"], [data-part~="settings-label"])::after,
-:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-row"]:not(:has(> [data-part~="switch"])) > [data-part~="title"]:not([data-part~="group-title"])::after {
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-row"]:not([data-part~="settings-tick"]) > [data-part~="title"]:not([data-part~="group-title"])::after {
 	content: ':' / '';
 }
 
-:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-row"]:not([data-part~="row"], [data-part~="group-frame"]):not(:has(> [data-part~="switch"])) {
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-row"]:not([data-part~="row"], [data-part~="group-frame"]):not([data-part~="settings-tick"]) {
 	justify-content: flex-start;
 	gap: 4px 8px;
 }
@@ -388,7 +390,7 @@
 }
 
 /* A name with a line of words under it, and what is set beside the two. */
-:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-row"]:not(:has(> [data-part~="switch"])):has(> :is([data-part~="settings-input"], [data-part~="settings-seg"]):not(:first-child)):has(> :first-child > [data-part~="title"]) {
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-row"]:not([data-part~="settings-tick"]):has(> :is([data-part~="settings-input"], [data-part~="settings-seg"]):not(:first-child)):has(> :first-child > [data-part~="title"]) {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) 16.5rem;
 	gap: 4px 12px;
@@ -416,16 +418,18 @@
 	gap: 7px;
 }
 
-:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-field"]:has(> [data-part~="checkbox"]) > [data-part~="checkbox"] {
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-field"] > [data-part~="checkbox"] {
 	order: -1;
 	margin: 0;
 }
 
-:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-field"]:has(> [data-part~="checkbox"]) > [data-part~="settings-field-name"] {
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-field"] > [data-part~="checkbox"] ~ [data-part~="settings-field-name"],
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-field"] > [data-part~="settings-field-name"]:has(~ [data-part~="checkbox"]) {
 	flex: 0 1 auto;
 }
 
-:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-field"]:has(> [data-part~="checkbox"]) > [data-part~="settings-field-name"]::after {
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-field"] > [data-part~="checkbox"] ~ [data-part~="settings-field-name"]::after,
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-field"] > [data-part~="settings-field-name"]:has(~ [data-part~="checkbox"])::after {
 	content: none;
 }
 
@@ -517,7 +521,8 @@
 
 /* A phone that added servers asks for more: sentence, sentence, a box to tick,
    and the two answers under them. */
-:root[data-look="retro"] [data-part~="settings-content"] li > [data-part~="settings-confirm"]:has([data-part~="checkbox"]) > [data-part~="settings-confirm-text"] {
+:root[data-look="retro"] [data-part~="settings-content"] li > [data-part~="settings-confirm"] > [data-part~="settings-confirm-text"] ~ [data-part~="settings-confirm-text"],
+:root[data-look="retro"] [data-part~="settings-content"] li > [data-part~="settings-confirm"] > [data-part~="settings-confirm-text"]:has(~ [data-part~="settings-confirm-text"]) {
 	display: flex;
 	flex-basis: 100%;
 	align-items: center;
@@ -2463,7 +2468,7 @@
 	}
 
 	/* A box to tick: the whole line is it. */
-	:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-row"], [data-part~="settings-block"]):has(> [data-part~="switch"]) {
+	:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-tick"] {
 		flex-wrap: nowrap;
 		min-height: 40px;
 	}
@@ -2479,24 +2484,24 @@
 		top: 12px;
 	}
 
-	:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-row"], [data-part~="settings-block"]):has(> [data-part~="switch"]) > :not([data-part~="switch"]) {
+	:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-tick"] > :not([data-part~="switch"]) {
 		flex: 1 1 0;
 		min-width: 0;
 	}
 
-	:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-row"], [data-part~="settings-block"]):has(> [data-part~="switch"]) [data-part~="title"] {
+	:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-tick"] [data-part~="title"] {
 		padding: 8px 0;
 	}
 
-	:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-row"], [data-part~="settings-block"]):has(> [data-part~="switch"]) [data-part~="hint"] {
+	:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-tick"] [data-part~="hint"] {
 		margin-top: -8px;
 	}
 
-	:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-row"], [data-part~="settings-block"]):has(> [data-part~="switch"]) + [data-part~="hint"] {
+	:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-tick"] + [data-part~="hint"] {
 		margin-top: -14px;
 	}
 
-	:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-row"], [data-part~="settings-block"]):has(> [data-part~="switch"]):has([data-part~="hint"]) + [data-part~="hint"] {
+	:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-tick"] + [data-part~="settings-tick-more"] {
 		margin-top: -4px;
 	}
 
@@ -2521,8 +2526,8 @@
 	}
 
 	/* The name stands over what it names, and the field has the whole width. */
-	:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-field"]:not(:has(> [data-part~="checkbox"])) > :is([data-part~="settings-field-name"], [data-part~="settings-label"]),
-	:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-row"]:not(:has(> [data-part~="switch"])) > [data-part~="title"]:not([data-part~="group-title"]) {
+	:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-field"] > :is([data-part~="settings-field-name"], [data-part~="settings-label"]):not([data-part~="checkbox"] ~ *):not(:has(~ [data-part~="checkbox"])),
+	:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-row"]:not([data-part~="settings-tick"]) > [data-part~="title"]:not([data-part~="group-title"]) {
 		flex: 1 0 100%;
 	}
 
@@ -2539,7 +2544,7 @@
 		padding-left: 0;
 	}
 
-	:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-row"]:not(:has(> [data-part~="switch"])):has(> :is([data-part~="settings-input"], [data-part~="settings-seg"]):not(:first-child)):has(> :first-child > [data-part~="title"]) {
+	:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-row"]:not([data-part~="settings-tick"]):has(> :is([data-part~="settings-input"], [data-part~="settings-seg"]):not(:first-child)):has(> :first-child > [data-part~="title"]) {
 		grid-template-columns: minmax(0, 1fr);
 	}
 

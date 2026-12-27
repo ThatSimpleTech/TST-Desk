@@ -145,7 +145,7 @@
 		<p class="hint" data-part="settings-hint hint">Vivid increases background contrast; subtle text may be harder to read.</p>
 	{/if}
 
-	<div class="row" data-part="settings-row">
+	<div class="row" data-part="settings-row settings-tick">
 		<p class="title" data-part="settings-title title" id="background-chats-title">Also behind chats</p>
 		<button
 			class="choice"
@@ -165,7 +165,7 @@
 		<p class="hint" data-part="settings-hint hint">Shown on the start screen and other screens without a chat.</p>
 	{/if}
 
-	<div class="row" data-part="settings-row">
+	<div class="row" data-part="settings-row settings-tick">
 		<p class="title" data-part="settings-title title" id="background-motion-title">Motion</p>
 		<button
 			class="choice"
@@ -180,7 +180,7 @@
 			onclick={() => setBackgroundMotion(!background.motion)}>{background.motion ? 'On' : 'Off'}</button
 		>
 	</div>
-	<div class="row" data-part="settings-row">
+	<div class="row" data-part="settings-row settings-tick">
 		<p class="title" data-part="settings-title title" id="background-ripples-title">Click ripples</p>
 		<button
 			class="choice"

@@ -6,7 +6,7 @@
 </script>
 
 <div class="group" data-part="settings-group group-rows">
-	<div class="row" data-part="settings-row">
+	<div class="row" data-part="settings-row settings-tick">
 		<p class="title" data-part="settings-title title" id="{uid}-switch-1">Computer-use glow</p>
 		<button
 			class="choice"
@@ -22,7 +22,7 @@
 			>{settings.cuGlow ? 'On' : 'Off'}</button
 		>
 	</div>
-	<div class="row" data-part="settings-row">
+	<div class="row" data-part="settings-row settings-tick">
 		<p class="title" data-part="settings-title title" id="{uid}-switch-2">Agent cursor</p>
 		<button
 			class="choice"
@@ -38,7 +38,7 @@
 			>{settings.cuAgentCursor ? 'On' : 'Off'}</button
 		>
 	</div>
-	<div class="row" data-part="settings-row">
+	<div class="row" data-part="settings-row settings-tick">
 		<p class="title" data-part="settings-title title" id="{uid}-switch-3">Show border on real display</p>
 		<button
 			class="choice"

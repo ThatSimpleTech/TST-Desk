@@ -175,7 +175,7 @@
 					<SettingsBackground />
 					</SheetGroup>
 					<SheetGroup title="Options">
-					<div class="keep-running" data-part="settings-block">
+					<div class="keep-running" data-part="settings-block settings-tick">
 						<p class="keep-title" data-part="settings-title title" id="{uid}-switch-1">Keep running in background</p>
 						<button
 							class="choice"
@@ -198,7 +198,7 @@
 					<CuIndicatorToggles />
 					</SheetGroup>
 				{:else if settings.section === 'devices'}
-					<div class="keep-running keep-running--first" data-part="settings-block">
+					<div class="keep-running keep-running--first" data-part="settings-block settings-tick">
 						<p class="keep-title" data-part="settings-title title" id="{uid}-switch-3">Allow remote attach</p>
 						<button
 							class="choice"
