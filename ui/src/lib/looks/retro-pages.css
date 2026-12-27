@@ -486,9 +486,60 @@
 	border: 1px solid var(--retro-edge);
 }
 
-:root[data-look="retro"] [data-part~="settings-content"] li > [data-part~="confirm-ask"] > [data-part~="confirm-question"] {
+/* The same note wherever something is asked before it is done: under a key,
+   under a computer, over an export file that should go. */
+:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="actions"] > [data-part~="confirm-ask"], li > [data-part~="settings-confirm"], [data-part~="settings-offer"]) {
+	display: flex;
+	flex-flow: row wrap;
+	flex: 1 0 100%;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 6px;
+	width: 100%;
+	margin-top: 4px;
+	padding: 4px;
+	background: var(--retro-note);
+	border: 1px solid var(--retro-edge);
+	border-radius: 0;
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] :is(li > [data-part~="confirm-ask"] > [data-part~="confirm-question"], [data-part~="actions"] > [data-part~="confirm-ask"] > [data-part~="confirm-question"], li > [data-part~="settings-confirm"] > [data-part~="settings-confirm-text"], [data-part~="settings-offer-text"]) {
 	flex: 1 1 12rem;
+	min-width: 0;
 	padding-left: 4px;
+	font-size: var(--text-sm);
+	color: var(--color-ink);
+}
+
+:root[data-look="retro"] [data-part~="settings-content"] li:has(> [data-part~="settings-confirm"]) {
+	flex-wrap: wrap;
+}
+
+/* A phone that added servers asks for more: sentence, sentence, a box to tick,
+   and the two answers under them. */
+:root[data-look="retro"] [data-part~="settings-content"] li > [data-part~="settings-confirm"]:has([data-part~="checkbox"]) > [data-part~="settings-confirm-text"] {
+	display: flex;
+	flex-basis: 100%;
+	align-items: center;
+	gap: 6px;
+	max-width: none;
+	text-align: left;
+}
+
+@media (max-width: 859px) {
+	:root[data-look="retro"] [data-part~="settings-content"] [data-part~="actions"] > [data-part~="confirm-ask"] > [data-part~="confirm-question"] {
+		flex-basis: 100%;
+	}
+}
+
+@media (min-width: 640px) {
+	:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-machine"]:not(:has(> [data-part~="settings-confirm"])) {
+		flex-wrap: nowrap;
+	}
+
+	:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-machine"] > [data-part~="settings-who"] {
+		min-width: 0;
+	}
 }
 
 /* The buttons of a row stay beside its name, which takes a second line first. */
@@ -1308,8 +1359,8 @@
 	letter-spacing: 0.06em;
 }
 
-:root[data-look="retro"] [data-part~="screen-permissions"] {
-	gap: 10px;
+:root[data-look="retro"] [data-part~="screen-permissions-head"] {
+	margin-bottom: 12px;
 }
 
 :root[data-look="retro"] [data-part~="screen-permissions"] > :not([data-part~="dialog-head"]) {
@@ -2771,5 +2822,16 @@
 	:root[data-look="retro"] [data-part~="code-page-event"] {
 		grid-template-columns: 7.5rem minmax(0, 1fr);
 		padding-block: 5px;
+	}
+
+	/* A question takes the line, its two answers the next one. */
+	:root[data-look="retro"] [data-part~="settings-content"] :is(li > [data-part~="confirm-ask"] > [data-part~="confirm-question"], [data-part~="actions"] > [data-part~="confirm-ask"] > [data-part~="confirm-question"], li > [data-part~="settings-confirm"] > [data-part~="settings-confirm-text"], [data-part~="settings-offer-text"]) {
+		flex-basis: 100%;
+		padding: 2px 4px;
+	}
+
+	:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="actions"] > [data-part~="confirm-ask"], li > [data-part~="confirm-ask"], li > [data-part~="settings-confirm"], [data-part~="settings-offer"]) {
+		gap: 8px;
+		padding: 6px;
 	}
 }
