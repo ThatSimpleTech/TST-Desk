@@ -306,7 +306,7 @@ async def test_a_refused_call_ends_with_its_own_reason(
 
 
 async def test_an_empty_reply_is_not_something_the_agent_said(tmp_path: Path) -> None:
-    server = _Server(_answer(""), _answer(""))
+    server = _Server(_answer(""), _answer(""), _answer(""))
     async with _loop(tmp_path, server) as session:
         await session.add_user_message("say hello")
         failed = await wait_for_turn(session, 1)

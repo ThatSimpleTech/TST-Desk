@@ -23,7 +23,7 @@ from .protocol import (
     VerifyResult,
     VerifyStarted,
 )
-from .provider import ChatMessage
+from .provider import ChatMessage, ToolCall
 
 if TYPE_CHECKING:
     from .router import TierName
@@ -102,6 +102,17 @@ def open_review(events: Sequence[DaemonEvent]) -> bool:
     return started > finished
 
 
+def cut_calls(messages: Sequence[ChatMessage]) -> list[ToolCall]:
+    """The tool calls the trailing assistant message left without a reply."""
+    index = len(messages) - 1
+    while index >= 0 and messages[index].role == "tool":
+        index -= 1
+    if index < 0 or messages[index].role != "assistant":
+        return []
+    answered = {message.tool_call_id for message in messages[index + 1 :]}
+    return [call for call in messages[index].tool_calls or [] if call.id not in answered]
+
+
 def repair_cut_conversation(messages: Sequence[ChatMessage]) -> list[ChatMessage]:
     """*messages* with a reply for every tool call the trailing assistant left open.
 
@@ -111,17 +122,10 @@ def repair_cut_conversation(messages: Sequence[ChatMessage]) -> list[ChatMessage
     appended in call order. A conversation with nothing open comes back
     unchanged.
     """
-    repaired = list(messages)
-    index = len(repaired) - 1
-    while index >= 0 and repaired[index].role == "tool":
-        index -= 1
-    if index < 0:
-        return repaired
-    assistant = repaired[index]
-    if assistant.role != "assistant" or not assistant.tool_calls:
-        return repaired
-    answered = {message.tool_call_id for message in repaired[index + 1 :]}
-    for call in assistant.tool_calls:
-        if call.id not in answered:
-            repaired.append(ChatMessage(role="tool", content=CUT_BY_RESTART, tool_call_id=call.id))
-    return repaired
+    return [
+        *messages,
+        *(
+            ChatMessage(role="tool", content=CUT_BY_RESTART, tool_call_id=call.id)
+            for call in cut_calls(messages)
+        ),
+    ]

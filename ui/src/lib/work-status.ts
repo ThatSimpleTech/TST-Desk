@@ -9,6 +9,7 @@
 
 import type { ChatMessage, ToolBlock } from "./chat-message";
 import type { ChatState } from "./chat-store";
+import { SERVER_WAIT } from "./server-wait";
 import { stepWords } from "./tool-step";
 import { endingTitle } from "./turn-ending";
 
@@ -16,6 +17,7 @@ export type WorkState =
 	| "working"
 	| "checking"
 	| "waiting"
+	| "waiting_server"
 	| "done"
 	| "failed"
 	| "stopped"
@@ -27,6 +29,7 @@ export const WORK_LABELS: Record<WorkState, string> = {
 	working: "Working",
 	checking: "Checking",
 	waiting: "Waiting for you",
+	waiting_server: SERVER_WAIT,
 	done: "Done",
 	failed: "Failed",
 	stopped: "Stopped",
@@ -37,6 +40,7 @@ const TONES: Record<WorkState, WorkTone> = {
 	working: "info",
 	checking: "info",
 	waiting: "warning",
+	waiting_server: "info",
 	done: "success",
 	failed: "danger",
 	stopped: "muted",
@@ -65,6 +69,7 @@ export type WorkInput = Pick<
 	ChatState,
 	| "turnState"
 	| "awaitingFirstToken"
+	| "serverWait"
 	| "reviewRunning"
 	| "review"
 	| "undelivered"
@@ -80,7 +85,7 @@ function lastReply(messages: readonly ChatMessage[]): ChatMessage | undefined {
 }
 
 /** The call that has no result yet; the newest, when several run at once. */
-function runningCall(messages: readonly ChatMessage[]): ToolBlock | undefined {
+export function runningCall(messages: readonly ChatMessage[]): ToolBlock | undefined {
 	return lastReply(messages)?.tools?.findLast((tool) => tool.status === undefined);
 }
 
@@ -122,6 +127,7 @@ export function workStatus(input: WorkInput): WorkStatus | null {
 		return status("waiting", waitStep(input), true);
 	}
 	if (turnState === "running" || input.awaitingFirstToken) {
+		if (input.serverWait !== null) return status("waiting_server", "", true);
 		if (input.undelivered) return null;
 		const step = liveStep(input);
 		if (review === null) return status("working", step, true);

@@ -17863,3 +17863,29 @@ work done. After a summary of the chat it could not tell that the plan had been 
 - [x] A plan that an older version saved counts as carried out
 
 **Size:** 3 · **Depends on:** TD-5123, TD-5460 · **Status:** In review
+
+### TD-5560 — A turn waits for a model server that is down, and goes on by itself
+
+A server that restarted, loaded its model or was busy for more than a few seconds ended the turn with an
+error. A job that ran at night stood still until somebody pressed Try again in the morning.
+
+- [x] When the short tries and the backups are spent, the turn waits 30 seconds, then longer each time, up to
+      5 minutes, or for as long as the provider asks. The wait has no end of its own
+- [x] The turn goes on where it was: finished steps stay, and the list, the goal and the checks count on
+- [x] The chat shows "Waiting for the model server" with what failed, the next try, Try now and Stop. The chat
+      list says it too, and one alert goes out for each outage
+- [x] A message, Try now or another model ends the wait at once
+- [x] It lasts over a restart of TST Desk, and an update doesn't hold for it. Scheduled jobs and unattended
+      runs are not taken up after a restart, as before
+- [x] A wrong key, an unknown model, a refused request and a server error that is about the request itself still
+      end the turn. One that says the prompt is too long makes the chat smaller instead, whatever its status
+- [x] The caps a person set still hold: a try that the server took and then broke off counts as a call, one that
+      never reached it doesn't. The time cap doesn't count the wait
+- [x] A helper in the background waits like the chat. One that the turn waits for does so only on the chat's
+      own model and address, and otherwise reports the failure
+- [x] `tst run` doesn't wait: it ends with the server's error, because somebody waits for the command
+- [x] `provider_retry.max_retries: 0` turns the wait off
+- [x] A reply limit that is refused as too large makes the chat smaller and asks again. An agent whose reply is
+      empty twice is told so once before the turn fails
+
+**Size:** 5 · **Depends on:** TD-5120, TD-5465 · **Status:** In review

@@ -257,10 +257,12 @@ class ModelDiscoveryError(Exception):
     detail) instead of re-deriving them from the text.
     """
 
-    def __init__(self, message: str, *, endpoint: str, fix: str) -> None:
+    def __init__(self, message: str, *, endpoint: str, fix: str, server_down: bool = False) -> None:
         super().__init__(f"{message}. {fix}")
         self.endpoint = endpoint
         self.fix = fix
+        # Nothing answered yet, or a 5xx: a turn waits for it (server_wait.py).
+        self.server_down = server_down
 
 
 class ReplyGuardConfig(BaseModel):

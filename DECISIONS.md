@@ -23938,3 +23938,17 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
   list. A plan may never reach the list, and its steps can get other words there.
 - A plan without the mark, from an older version, counts as carried out. Other option: open. Every old chat with a
   plan would then be asked about work that was finished long ago.
+
+### TD-5560 — A turn waits for a model server that is down, and goes on by itself
+
+- The wait has no end of its own. The person ends it, or a cap does. Other option: give up after an hour. A server
+  that is down overnight is the case this is for, and a waiting turn costs nothing.
+- Any server error is waited out unless it is about the request itself, which no wait mends. Other option: a fixed
+  list of errors to wait for. Local servers word theirs in too many ways. The price: a server that always answers
+  with an error is asked every five minutes until somebody looks. The card shows the error.
+- After a wait each try is one request, and one that the server took counts as a call. Other option: count none.
+  A server that breaks off every reply would then spend money past the person's cap.
+- `tst run` doesn't wait, because a script waits for its answer. A helper that the turn waits for does so only on
+  the chat's own model and address. On another server the chat can go on without it.
+- A restart takes the wait up again from the chat's row in `sessions.json`, but not for a scheduled job, which runs
+  again by itself, nor for an unattended run, which is never taken up.

@@ -19,6 +19,11 @@ thinking tokens count against ``max_tokens``, so the stream ends at
 ``"length"`` with no answer and no tool call. The turn asks once more with
 a larger cap (TD-5233, reply_retry.py), sized here, and when that also ends
 with no answer the chat says which setting to raise.
+
+A reply with nothing in it that did not end at the cap is asked for once more
+as it is, and when that one is empty too the agent is told so, once
+(:data:`EMPTY_REPLY_NOTE`), before the turn fails. An answer to a question of the
+app's own that stays empty fails nothing (``TurnTodoLoop.no_answer``).
 """
 
 from __future__ import annotations
@@ -86,6 +91,13 @@ def cut_text_note(max_output_tokens: int) -> str:
         "What you wrote is kept: go on from where it stopped, without repeating it. If you were "
         "about to call a tool, call it now."
     )
+
+
+#: What the agent is told after a second empty reply in a row.
+EMPTY_REPLY_NOTE = (
+    "[TST Desk] Your last reply was empty: it had no text and no tool call. Carry on with the "
+    "work, or write your final reply if it is finished."
+)
 
 
 def stub_call(call_id: str, name: str) -> ToolCall:
@@ -170,6 +182,13 @@ def cap_setting(tier: str, preset: str, fallback: int = 0) -> str:
     if fallback:
         return f"the {tier} tier's backup ({path}.fallbacks[{fallback - 1}])"
     return f"the {tier} tier ({path})"
+
+
+def empty_reply_why(finish_reason: str | None) -> str:
+    """The same in a few words, for a question of the app's that got such a reply."""
+    if finish_reason == LENGTH_FINISH:
+        return "the model used its whole output limit thinking"
+    return "the model sent nothing"
 
 
 def empty_reply_failure(

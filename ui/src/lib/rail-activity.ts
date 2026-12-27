@@ -10,13 +10,14 @@
 // row so the dot moves with the composer, not the next list refresh.
 
 import type { SessionAttention, SessionEnding, SessionState, SessionSummary } from "./protocol";
+import { SERVER_WAIT } from "./server-wait";
 import { isTerminal } from "./session-binding";
 
 /** Display cap for rail / recents names. Storage stays at 60 (TD-3001). */
 export const ROW_TITLE_MAX_LEN = 20;
 
 export type RowActivity =
-	| "working" | "waiting" | "paused" | "failed" | "cut_off" | "needs_you" | "finished";
+	| "working" | "waiting_server" | "waiting" | "paused" | "failed" | "cut_off" | "needs_you" | "finished";
 
 export type ActivityTone = "info" | "warning" | "danger" | "success" | "muted";
 
@@ -25,6 +26,8 @@ export interface ActivityRow {
 	sessionId: string;
 	state: SessionSummary["state"];
 	busy: boolean;
+	/** Its turn waits for the model server (daemon truth); absent: no. */
+	waitingForServer?: boolean;
 	title: string | null;
 	/** Why the chat stands on top of the list (TD-5523), daemon truth. */
 	attention?: SessionAttention | null;
@@ -37,12 +40,15 @@ export interface BoundTurn {
 	sessionId: string | null;
 	turnState: SessionState["state"] | null;
 	awaitingFirstToken: boolean;
+	/** The turn waits for its model server and goes on by itself. */
+	waitingForServer?: boolean;
 	/** The changes are being read once more after the turn (TD-5522). */
 	reviewing?: boolean;
 }
 
 export const ACTIVITY_LABELS: Record<RowActivity, string> = {
 	working: "Working",
+	waiting_server: SERVER_WAIT,
 	waiting: "Waiting for you",
 	paused: "Paused",
 	failed: "Failed",
@@ -68,7 +74,7 @@ export function rowWord(row: ActivityRow, bound?: BoundTurn): string {
 
 /** Dot tone for turn activity — working is accent, not "the session exists". */
 export function activityTone(activity: RowActivity): ActivityTone {
-	if (activity === "working") return "info";
+	if (activity === "working" || activity === "waiting_server") return "info";
 	if (activity === "waiting" || activity === "paused" || activity === "needs_you") return "warning";
 	if (activity === "failed" || activity === "cut_off") return "danger";
 	return "muted";
@@ -94,6 +100,7 @@ function activityFromBound(bound: BoundTurn, row: ActivityRow): RowActivity {
 	if (bound.turnState === "awaiting_approval") return "waiting";
 	if (bound.turnState === "paused") return "paused";
 	if (bound.turnState === "failed") return "failed";
+	if (bound.waitingForServer) return "waiting_server";
 	if (bound.turnState === "running" || bound.awaitingFirstToken || bound.reviewing) return "working";
 	// A null turnState is "no turn" (TD-1714), even if the list still says
 	// running. Fall through to the row's parked/terminal state only.
@@ -112,7 +119,7 @@ function activityFromRow(row: ActivityRow): RowActivity {
 	if (row.state === "awaiting_approval") return "waiting";
 	if (row.state === "paused") return "paused";
 	if (row.state === "failed") return "failed";
-	if (row.busy && !isTerminal(row.state)) return "working";
+	if (row.busy && !isTerminal(row.state)) return row.waitingForServer ? "waiting_server" : "working";
 	return lastTurn(row);
 }
 

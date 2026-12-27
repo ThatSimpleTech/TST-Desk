@@ -4,9 +4,10 @@
 // never told a reply had arrived. Now one polite status says "Reply ready",
 // or what went wrong, once, when a turn ends while the chat is on screen.
 // Opening another chat, its replayed log, or a turn that starts, says
-// nothing.
+// nothing. A turn that waits for its model server says so once.
 
 import type { TurnOutcome } from "./protocol";
+import { GOES_ON, SERVER_WAIT } from "./server-wait";
 import { endingTitle } from "./turn-ending";
 
 export interface TurnSnapshot {
@@ -14,6 +15,8 @@ export interface TurnSnapshot {
 	/** A turn is running or parked (chat-store showCancel). */
 	live: boolean;
 	stalled: boolean;
+	/** The turn waits for its model server and goes on by itself. */
+	serverWait?: boolean;
 	/** The line for a message the engine has not confirmed, while the pane
 	 *  shows it (TD-5508). */
 	undelivered?: string | null;
@@ -58,6 +61,10 @@ export function createAnnouncer(): (now: TurnSnapshot) => string {
 			said = STALLED;
 		} else if (before.live && !now.live) {
 			said = endedLine(now.error, now.outcome ?? null);
+		} else if (Boolean(now.serverWait) !== Boolean(before.serverWait)) {
+			// Once per wait, not at every try. Emptied when it is over, or the
+			// same words would not be read out for the next one.
+			said = now.serverWait ? `${SERVER_WAIT}. ${GOES_ON}` : "";
 		}
 		return said;
 	};

@@ -10,14 +10,16 @@ empty, so a config without that preset does not crash.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 from urllib.parse import urlparse
 
 from .config import FastConfig, ModelConfig, TierConfig, apply_credential_host
 from .model_vision import image_support
 from .protocol import TierState, ToolCall
 from .router import TIER_NAMES, TierName
-from .session import Session
+
+if TYPE_CHECKING:
+    from .session import Session
 
 #: Grok reports MCP tools as ``<server>__<tool>``; the computer-use server
 #: is registered as ``computer-use`` (``grok_home.computer_use_mcp``).

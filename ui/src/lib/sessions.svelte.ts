@@ -113,6 +113,9 @@ export interface SessionRow {
 	/** A turn is in flight (TD-1720). Daemon truth from session_list.busy;
 	 *  live events and the bound pane may update it in place. */
 	busy: boolean;
+	/** Its turn waits for the model server and goes on by itself. From
+	 *  session_list, and updated in place as `busy` is. */
+	waitingForServer?: boolean;
 	/** The paired computer this row lives on (`mch_…`), or null for this
 	 *  computer's own (TD-5015). Gates still read `machineOf(sessionId)`. */
 	machine: string | null;
@@ -277,6 +280,7 @@ function reduce(event: DaemonEventUnion): void {
 				title: s.title ?? null,
 				preset: s.preset ?? "",
 				busy: s.busy === true,
+				waitingForServer: s.waiting_for_server === true,
 				machine: s.machine ?? machineOf(s.session_id),
 				worktree: s.worktree ?? null,
 				attention: s.attention ?? null,
@@ -469,6 +473,7 @@ export function snapshotBoundActivity(): void {
 	const row = sessions.rows.find((r) => r.sessionId === chat.sessionId);
 	if (row === undefined) return;
 	row.busy = showCancel(chat.turnState) || chat.awaitingFirstToken;
+	row.waitingForServer = chat.serverWait != null;
 	if (chat.turnState === "awaiting_approval") row.state = "awaiting_approval";
 }
 
@@ -482,6 +487,7 @@ function applyTurnEvidence(event: DaemonEventUnion): boolean {
 	if (
 		event.type === "user_turn" ||
 		event.type === "turn_retried" ||
+		event.type === "provider_retry" ||
 		event.type === "assistant_delta" ||
 		event.type === "assistant_reasoning" ||
 		event.type === "assistant_retract" ||
@@ -491,7 +497,7 @@ function applyTurnEvidence(event: DaemonEventUnion): boolean {
 		event.type === "question_request" ||
 		event.type === "plan_review"
 	) {
-		setRowBusy(event.session_id, true);
+		setRowBusy(event.session_id, true, event.type === "provider_retry" && event.waiting != null);
 		return true;
 	}
 	if (event.type === "turn_complete") {
@@ -501,9 +507,11 @@ function applyTurnEvidence(event: DaemonEventUnion): boolean {
 	return false;
 }
 
-function setRowBusy(sessionId: string, busy: boolean): void {
+function setRowBusy(sessionId: string, busy: boolean, waitingForServer = false): void {
 	const row = sessions.rows.find((r) => r.sessionId === sessionId);
-	if (row !== undefined) row.busy = busy;
+	if (row === undefined) return;
+	row.busy = busy;
+	row.waitingForServer = waitingForServer;
 }
 
 /** Activity for a row, overlaying the bound pane's turn evidence. */
@@ -527,6 +535,7 @@ export function boundTurn(): BoundTurn {
 		sessionId: rowKnowsBetter() ? null : chat.sessionId,
 		turnState: chat.turnState,
 		awaitingFirstToken: chat.awaitingFirstToken,
+		waitingForServer: chat.serverWait != null,
 		reviewing: chat.reviewRunning,
 	};
 }

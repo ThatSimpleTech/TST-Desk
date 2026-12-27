@@ -36,9 +36,10 @@ async def helper_reply(
     """The whole reply to *request*, or the error that ended the last try.
 
     The caller races this against Stop and cancels it: that closes the open
-    stream, or ends the wait between two tries.
+    stream, or ends the wait between two tries. A request with ``one_try`` is
+    not asked again here either: the caller waits between its tries.
     """
-    allowed = stall_retries(retry)
+    allowed = 0 if request.one_try else stall_retries(retry)
     retried = 0
     while True:
         # A finished reply is what it is for a turn: ``[DONE]`` alone will do.

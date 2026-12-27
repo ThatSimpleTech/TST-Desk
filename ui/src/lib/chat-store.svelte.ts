@@ -135,6 +135,8 @@ export function requestCompact(guidance = "", userIndex?: number): boolean {
   return false;
 }
 export const cancelTurn: () => boolean = store.cancelTurn;
+/** Ask the model server again now, while the turn waits for it. */
+export const tryServerNow: () => boolean = store.tryServerNow;
 /** Queue actions (TD-1704), bound for the queued-row controls. */
 export const sendQueuedNow: (id: string) => boolean = store.sendQueuedNow;
 export const editQueuedMessage: (id: string, text: string) => void = store.editQueuedMessage;

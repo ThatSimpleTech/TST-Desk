@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from tstd.protocol import AssistantDelta, SessionState, TurnComplete, UserTurn
 from tstd.provider import ChatMessage, FunctionCall, ToolCall
-from tstd.turn_seal import CUT_BY_RESTART, open_turn, repair_cut_conversation
+from tstd.turn_seal import CUT_BY_RESTART, cut_calls, open_turn, repair_cut_conversation
 
 
 def _call(call_id: str) -> ToolCall:
@@ -90,3 +90,14 @@ class TestRepairCutConversation:
 
     def test_empty_conversation_unchanged(self) -> None:
         assert repair_cut_conversation([]) == []
+
+
+def test_cut_calls_names_the_calls_without_a_reply() -> None:
+    asked = ChatMessage(role="assistant", content=None, tool_calls=[_call("c1"), _call("c2")])
+    first = ChatMessage(role="tool", content="text", tool_call_id="c1")
+    second = ChatMessage(role="tool", content="text", tool_call_id="c2")
+    assert [c.id for c in cut_calls([asked])] == ["c1", "c2"]
+    assert [c.id for c in cut_calls([asked, first])] == ["c2"]
+    assert cut_calls([asked, first, second]) == []
+    assert cut_calls([asked, first, second, ChatMessage(role="user", content="next")]) == []
+    assert cut_calls([]) == []

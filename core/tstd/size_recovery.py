@@ -20,8 +20,11 @@ times at most, and the session keeps what each refusal taught it:
 2. A refusal with no images, one where fitting changed nothing, and the
    second refusal in any case budget for ``LEARNED_SHARE`` of the refused
    request's estimated tokens on that model, so compaction and the
-   in-turn trim fit the prompt under it. The second refusal also tightens
-   the image budget to a share of what was sent that time.
+   in-turn trim fit the prompt under it. A request refused for the larger
+   reply limit it asked for (TD-5233) teaches ``LEARNED_SHARE`` of both
+   together, so a short chat does not end up with a window as small as
+   itself. The second refusal also tightens the image budget to a share of
+   what was sent that time.
 
 Both are applied before each call, through :meth:`SizeLimits.tier` and
 :meth:`SizeLimits.image_budget`, so every later request shrinks before it
@@ -107,15 +110,19 @@ class SizeLimits:
         self.image_budgets[key] = learned
         return learned
 
-    def learn_window(self, tier: TierConfig, refused_tokens: int) -> int:
+    def learn_window(self, tier: TierConfig, refused_tokens: int, reply_room: int = 0) -> int:
         """Budget the model at ``LEARNED_SHARE`` of a refused request. Returns the window.
 
         The window is chosen so its compaction budget (``budget_threshold``)
-        lands on that share. It only ever goes down, and never above the
-        configured window.
+        lands on that share. *reply_room* is the ``max_tokens`` the request
+        asked for: one well above the tier's own was refused for that room
+        too, so the window is at least the share of both. It only ever goes
+        down, and never above the configured window.
         """
         budget = max(MIN_LEARNED_BUDGET, int(refused_tokens * LEARNED_SHARE))
         window = tier.max_output_tokens + math.ceil(budget / THRESHOLD_FRACTION)
+        if reply_room > tier.max_output_tokens:
+            window = max(window, int((refused_tokens + reply_room) * LEARNED_SHARE))
         key = model_key(tier)
         learned = min(self.windows.get(key, tier.context_window), tier.context_window, window)
         self.windows[key] = learned
@@ -141,6 +148,7 @@ async def shrink_after_refusal(
     tools: Sequence[ToolDefinition] | None,
     limits: SizeLimits,
     attempt: int,
+    reply_room: int = 0,
 ) -> SizeStep:
     """Shrink *messages* in place after the host refused them as too big.
 
@@ -148,8 +156,8 @@ async def shrink_after_refusal(
     estimate cannot see them. A request with images learns an image budget
     from the bytes they took and is fitted to it. A first attempt that
     could not change the images, and every second attempt, also learn a
-    window from the refused size; the next ``_fit_prompt`` then compacts
-    and trims to it.
+    window from the refused size and the *reply_room* asked for next to it;
+    the next ``_fit_prompt`` then compacts and trims to it.
     """
     tokens_before, _ = estimate_tokens(messages, counter, tools)
     sent = image_bytes(messages)
@@ -161,5 +169,5 @@ async def shrink_after_refusal(
         shrunk, removed = fit.shrunk, fit.dropped
     learned = None
     if attempt >= 2 or not (shrunk or removed):
-        learned = limits.learn_window(tier, tokens_before)
+        learned = limits.learn_window(tier, tokens_before, reply_room)
     return SizeStep(attempt, shrunk, removed, budget, learned, tokens_before)

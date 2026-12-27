@@ -7,9 +7,12 @@
 //
 // This module owns the timer and the state fields the shimmer reads, and
 // nothing else. It knows no protocol — no session id, no events, no wire (a
-// retry's reason is held as an opaque string for the pane to word). The
+// retry's reason and a wait for the server are held as they came, for the
+// pane to word). The
 // store decides *when* a wait begins and ends, from turn evidence; this decides
 // what a wait already in progress is worth.
+
+import type { ProviderWait } from "./protocol";
 
 /** The slice of ChatState the wait owns. Everything else on the state is the
  *  store's; nothing here reads or writes past these fields. */
@@ -26,6 +29,9 @@ export interface FirstTokenWaitState {
   /** The model call failed and is tried again after a wait (TD-5530): which
    *  try comes next, of how many. Null when no such wait runs. */
   tryingAgain: { attempt: number; of: number } | null;
+  /** Those tries are spent and the turn waits for the server: the pane shows
+   *  a card for it and no Working line. Null when no such wait runs. */
+  serverWait: ProviderWait | null;
 }
 
 /** First-token watchdog (TD-1713): a wait this long with no assistant_delta
@@ -45,6 +51,9 @@ export interface FirstTokenWait {
   /** The call failed and is tried again (TD-5530): the wait goes on, and the
    *  Working line counts the tries. */
   again(attempt: number, of: number): void;
+  /** The tries are spent and the turn waits for its model server. The person
+   *  knows why nothing comes, so no clock runs and nothing is stalled. */
+  forServer(waiting: ProviderWait): void;
   /** Re-judge a wait in progress from the wall clock, after a suspension the
    *  timer slept through (TD-1716). */
   resume(): void;
@@ -88,6 +97,7 @@ export function createFirstTokenWait(state: FirstTokenWaitState): FirstTokenWait
         return;
       }
       state.awaitingFirstToken = true;
+      state.serverWait = null;
       state.turnStalled = false;
       state.awaitingSince = Date.now();
       state.retryingReply = retryReason !== undefined;
@@ -102,6 +112,7 @@ export function createFirstTokenWait(state: FirstTokenWaitState): FirstTokenWait
       state.retryingReply = false;
       state.retryReason = null;
       state.tryingAgain = null;
+      state.serverWait = null;
       clearStallTimer();
     },
 
@@ -111,6 +122,11 @@ export function createFirstTokenWait(state: FirstTokenWaitState): FirstTokenWait
       state.turnStalled = false;
       state.tryingAgain = { attempt, of };
       arm();
+    },
+
+    forServer(waiting: ProviderWait): void {
+      this.end();
+      state.serverWait = waiting;
     },
 
     /** A suspended webview's timers do not fire, and the OS hands back the

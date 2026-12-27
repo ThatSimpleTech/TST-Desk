@@ -12,6 +12,7 @@ from .protocol import (
     ApprovalRequest,
     DaemonEvent,
     PlanReview,
+    ProviderRetry,
     QuestionRequest,
     TurnComplete,
 )
@@ -19,6 +20,7 @@ from .protocol import SessionState as SessionStateEvent
 from .questions import question_text
 from .turn_outcome import ending_of
 
+GOES_ON = "The work goes on by itself when it answers."
 _PAUSED_FALLBACK = "The chat is waiting for you"
 
 
@@ -39,6 +41,11 @@ def message_for(event: DaemonEvent) -> str | None:
         # TD-5521: a job says how it ended, and what it leaves for the person.
         ending = ending_of(event)
         return ending or "Turn complete: The agent finished a turn"
+    if isinstance(event, ProviderRetry):
+        # Once per outage: the turn goes on by itself, so nobody has to act.
+        if event.waiting is None or event.waiting.tries != 1:
+            return None
+        return f"Waiting for the model server: {event.waiting.failure} {GOES_ON}"
     return waiting_text(event)
 
 

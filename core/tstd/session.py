@@ -12,6 +12,7 @@ import contextlib
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Iterable, Iterator
+from contextlib import AbstractAsyncContextManager
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from itertools import pairwise
@@ -35,7 +36,7 @@ from .hooks import HookRunner
 from .local_time import SentAt, sent_now
 from .logging import KeyStreams, get_logger, redact_structure
 from .message_ids import AcceptedMessages
-from .plan_review import PendingPlan, carry_for
+from .plan_review import PendingPlan, carry_for, restore_older_work
 from .plan_review import resolve_all as resolve_plans
 from .policy import (
     ApprovalOutcome,
@@ -72,6 +73,7 @@ from .questions import PendingQuestion, resolve_all
 from .reasoning_echo import ReasoningEcho
 from .reply_limit import ReplyLimits
 from .scratch import scratch_dir
+from .server_wait import Outage, ServerWait, no_server
 from .shell_jobs import ShellJobs
 from .size_recovery import SizeLimits
 from .task_list import follow_branch
@@ -90,6 +92,7 @@ if TYPE_CHECKING:
     from .fallback import TurnBackups
     from .goal_steps import TurnGoalSteps
     from .router import TierName, TierRouter
+    from .scheduler.line import JobTurn
     from .scheduler.proposals import ParkedSchedule
     from .steering_proposals import ParkedSteering
     from .todo_loop import TurnTodoLoop
@@ -145,6 +148,12 @@ class QueuedUserMessage:
     # TD-5530: the failed last turn again. Its message is in the
     # conversation already, so the loop adds none.
     retry: bool = False
+    # With ``retry``: the turn did not fail. It waited for its model server
+    # when TST Desk stopped, and goes on waiting (server_wait.py).
+    resumed: bool = False
+    # ``tst run``: somebody waits for the command, so the turn does not wait
+    # for a model server that is down. It ends with the server's error.
+    wait_for_server: bool = True
 
     @classmethod
     def plain(cls, text: str) -> QueuedUserMessage:
@@ -607,6 +616,18 @@ class Session:
         # ``worker_jobs``. ``steer_arrived`` wakes a turn waiting on them.
         self.workers = WorkerJobs(self._log_workers, self._log_worker_result)
         self.steer_arrived = asyncio.Event()
+        # The turn's wait for its model server (server_wait.py), those of the
+        # helpers it waits for, and what ends one of them early.
+        self.helper_waits: set[ServerWait] = set()
+        # Asked with a server's host and model before the turn waits for it, helpers
+        # included. None: it waits for any. Back to None when the turn ends.
+        self.waits_for: Callable[[str, str], bool] | None = None
+        # A due job's place in the line of jobs, while its run lasts.
+        self.job_turn: JobTurn | None = None
+        # The servers this turn found down, by host: one alert for each.
+        self.outages: dict[str, Outage] = {}
+        self.server_wait = ServerWait(self)
+        self._try_now: set[asyncio.Event] = set()
         # TD-5124: the goal ``/goal`` set, checked when the model ends a
         # turn until a check passes; rebuilt from the log on revive. And
         # how many checks have judged it, for ``/goal`` on its own.
@@ -615,12 +636,23 @@ class Session:
         # TD-5123: the plan the person approved to end plan mode. Carried
         # into every compaction summary; rebuilt from the log on revive.
         self.pinned_plan: str = ""
+        # True from the approval until a turn the plan belonged to ends with
+        # the goal met (goal_end.py): until then it is work to carry out.
+        self.plan_open = False
+        # Jobs ended without a clear "Goal: met": what their replies said was missing, ""
+        # when none did. None once a note named it and the goal is met. Rebuilt from the log.
+        self.left_unclear: str | None = None
+        # The work from before a message that the agent was last asked about (the mark in
+        # that event): it is not asked about the same twice. Rebuilt from the log.
+        self.asked_about: str | None = None
         # user_index -> sibling snapshots of conversation
         self._branches: dict[int, list[list[ChatMessage]]] = {}
         self._branch_cursor: dict[int, int] = {}
         # A manual compaction is waiting on the worker (TD-5128).
         self._compacting = False
         self._resume_event = asyncio.Event()
+        # Whether the app made that pause because the work did not get on.
+        self._stuck = False
         # Workspace boundary (TD-706), resolved by the daemon on open.
         self.boundary_config = BoundaryConfig()
         # Shell calls the gate let run unasked because they run under
@@ -901,6 +933,10 @@ class Session:
             self._open_turns = max(0, self._open_turns - 1)
             self._steer_turn = None
             self.run_permissions = None
+            self.server_wait.over()
+            self.helper_waits.clear()
+            self.outages.clear()
+            self.waits_for = None
 
     @property
     def turn_in_flight(self) -> bool:
@@ -1018,6 +1054,7 @@ class Session:
             seq=1,
             reason=reason,
             engine=self.engine,
+            stuck=self._stuck_pause,
         )
         await self.event_log.add(event)
 
@@ -1108,6 +1145,47 @@ class Session:
             for task in (cancel_wait, stop_wait):
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
+
+    # ── Waiting for the model server ────────────────────────────────
+
+    @property
+    def server_down(self) -> ServerWait | None:
+        """The wait for the model server the turn is in: its own, or that of a
+        helper it waits for. None otherwise, and in a chat that is paused."""
+        if self._state != "running":
+            return None
+        waits = [self.server_wait, *self.helper_waits]
+        return next((wait for wait in waits if wait.code is not None), None)
+
+    @property
+    def report_sent_on(self) -> bool:
+        """True while the turn's report goes to somebody outside the chat: a scheduled
+        job's channel, or whoever waits for ``tst run`` (``turn_report.py``)."""
+        return self.scheduled_run or self.waits_for is no_server
+
+    def while_it_waits(self) -> AbstractAsyncContextManager[None]:
+        """Around a wait for the server: a due job lets the next one work meanwhile."""
+        return self.job_turn.waits(self) if self.job_turn else contextlib.nullcontext()
+
+    def beside(self) -> AbstractAsyncContextManager[None]:
+        """Around each of the turn's calls that run at the same time (scheduler/line.py)."""
+        return self.job_turn.beside(self) if self.job_turn else contextlib.nullcontext()
+
+    @contextlib.contextmanager
+    def server_try(self) -> Iterator[asyncio.Event]:
+        """While something waits for the server: an event that ends the wait early."""
+        now = asyncio.Event()
+        self._try_now.add(now)
+        try:
+            yield now
+        finally:
+            self._try_now.discard(now)
+
+    def try_server_now(self) -> None:
+        """Try again at once: the person pressed Try now, wrote or switched the model."""
+        self.server_wait.due()
+        for now in self._try_now:
+            now.set()
 
     # ── After-write review (TD-5151) ────────────────────────────────
 
@@ -1630,13 +1708,22 @@ class Session:
 
     # ── Cap pause (TD-707) ──────────────────────────────────────────
 
-    async def pause_at_cap(self, reason: str) -> None:
+    async def pause_at_cap(self, reason: str, *, stuck: bool = False) -> None:
         """Enter the paused-at-cap state (a fault report, not approval).
 
         The loop parks in ``wait_for_resume`` until the user raises the
         cap and the daemon signals ``resume``.
+
+        *stuck* marks a pause the app made because the work did not get on
+        (the todo loop's, the progress guard's). A message answers that one:
+        it resumes the turn and joins it. One that waits already goes in
+        instead of the pause.
         """
+        if stuck and self.let_waiting_in():
+            self._resume_event.set()
+            return
         self._resume_event.clear()
+        self._stuck = stuck
         await self.set_state("paused", reason=reason)
         # A stop or cancel that landed while the state was changing
         # must not leave the loop parked.
@@ -1654,11 +1741,52 @@ class Session:
             self._resume_event.set()
         await self._resume_event.wait()
 
-    async def resume(self) -> None:
+    async def resume(self, reason: str = "resumed after cap adjustment") -> None:
         """Resume from a cap pause; the loop re-checks caps next call."""
         self._resume_event.set()
         if self._state == "paused":
-            await self.set_state("running", reason="resumed after cap adjustment")
+            await self.set_state("running", reason=reason)
+
+    @property
+    def _stuck_pause(self) -> bool:
+        """Whether the app paused the turn because the work did not get on."""
+        return self._stuck and self._state == "paused"
+
+    @property
+    def message_waits(self) -> bool:
+        """Whether a message for the running turn has not been read by it yet."""
+        queue = self._user_message_queue
+        queued = [queue.get_nowait() for _ in range(queue.qsize())]
+        for message in queued:
+            queue.put_nowait(message)
+        turn = self._steer_turn
+        return turn is not None and any(m.steer_into == turn for m in queued)
+
+    def let_waiting_in(self) -> bool:
+        """Every message that waits joins the running turn, in the order they came.
+
+        For a turn that cannot go on without the person: it is stuck, or its
+        model server is down. True when one is there for the turn to read.
+        """
+        queue = self._user_message_queue
+        for _ in range(queue.qsize()):
+            queue.put_nowait(self._for_the_turn(queue.get_nowait()))
+        return self.message_waits
+
+    def _for_the_turn(self, queued: QueuedUserMessage) -> QueuedUserMessage:
+        """*queued* as one the running turn reads at its next step.
+
+        Not one with its own run rules (TD-5118, TD-5161): the turn keeps its
+        own, so they would not apply. It waits for a turn of its own.
+        """
+        if self._steer_turn is None or queued.run_permissions is not None:
+            return queued
+        return replace(queued, steer_into=self._steer_turn)
+
+    async def _answer_pause(self) -> None:
+        """A message for the turn came: go on when the app had paused it as stuck."""
+        if self._stuck_pause and self.message_waits:
+            await self.resume("resumed by a message")
 
     # ── User message queue ──────────────────────────────────────────
 
@@ -1699,11 +1827,17 @@ class Session:
                 is logged and the message runs from memory.
         """
         queued = QueuedUserMessage.plain(content) if isinstance(content, str) else content
-        if steer and self._steer_turn is not None and queued.run_permissions is None:
-            # A message with its own run rules (TD-5118) never steers: the
-            # running turn keeps its own, so the rules would not apply.
-            queued = replace(queued, steer_into=self._steer_turn)
+        # A turn that waits for its server may do so for hours: what the
+        # person writes meanwhile joins it rather than waiting behind it.
+        # A turn the app paused as stuck goes on with it.
+        if self.server_down is not None or self._stuck_pause:
+            steer = True
+            self.let_waiting_in()
+        if steer:
+            queued = self._for_the_turn(queued)
+        if queued.steer_into is not None:
             self.steer_arrived.set()
+            self.try_server_now()
         self._open_turns += 1
         try:
             async with self._queue_lock:
@@ -1715,6 +1849,7 @@ class Session:
             if queued in self._waiting:
                 self._waiting.remove(queued)
             raise
+        await self._answer_pause()
 
     async def user_turn_logged(self, queued: QueuedUserMessage) -> None:
         """*queued*'s user_turn and conversation are saved: it is not waiting (TD-5155).
@@ -1745,11 +1880,9 @@ class Session:
             self.held_messages = [m for m in self.held_messages if m.id != queued_id]
             # Send on a held row is always a click, so mid-turn it steers,
             # as Send now does (TD-5112).
-            # Not one with its own run rules (TD-5161): the running turn
-            # keeps its own, so a restored --deny would not hold; it waits
-            # for a turn of its own instead.
-            if self._steer_turn is not None and found.run_permissions is None:
-                found = replace(found, steer_into=self._steer_turn)
+            found = self._for_the_turn(found)
+            if found.steer_into is not None:
+                self.try_server_now()
             if found.sent is not None:
                 found = replace(found, sent=found.sent.again())
             self._waiting.append(found)
@@ -1758,6 +1891,7 @@ class Session:
         # The list goes out before the loop can log the turn it starts.
         await self.log_held_messages()
         self._user_message_queue.put_nowait(found)
+        await self._answer_pause()
         return True
 
     async def remove_held(self, queued_id: str) -> bool:
@@ -1902,8 +2036,9 @@ class Session:
     def _emit_reset(
         self, user_index: int, content: str, *, user_turns: int | None = None
     ) -> ConversationReset:
+        """The chat is on another branch now, and what its jobs left is that branch's."""
         siblings = self._branches.get(user_index, [[]])
-        return ConversationReset(
+        reset = ConversationReset(
             session_id=self.id,
             user_index=user_index,
             sibling_index=self._branch_cursor.get(user_index, 0),
@@ -1912,6 +2047,8 @@ class Session:
             user_turns=user_turns,
             seq=1,
         )
+        restore_older_work(self, [*self.event_log.all_events, reset])
+        return reset
 
     async def fork_from(self, user_index: int, content: str) -> ConversationReset | str:
         """Replace the window's user turn *user_index* and drop everything after it.
@@ -1940,6 +2077,7 @@ class Session:
         reset = self._emit_reset(user_index, text)
         await follow_branch(self, reset)
         sent = await asyncio.to_thread(sent_now, self.person_zone)
+        reset = self._emit_reset(user_index, text)
         await self.add_user_message(QueuedUserMessage(display=text, provider=text, sent=sent))
         return reset
 
@@ -1953,6 +2091,9 @@ class Session:
         """
         if self.engine == "grok":
             return "retry_unsupported"
+        if self.server_down is not None:
+            self.try_server_now()
+            return None
         if self.turn_in_flight:
             return "turn_in_progress"
         events = self.event_log.all_events
@@ -1960,20 +2101,30 @@ class Session:
             return "nothing_to_retry"
         if ends_in_failure_line(self.conversation):
             del self.conversation[-1]
-        turn = last_turn(events)
+        self.run_last_turn(resumed=False)
+        return None
+
+    def run_last_turn(self, *, resumed: bool) -> None:
+        """Hand the loop the last turn again, with its message where it is.
+
+        *resumed*: the turn never ended. It waited for its model server when
+        TST Desk stopped, and goes on waiting.
+        """
+        turn = last_turn(self.event_log.all_events)
         text = turn.content if turn is not None else ""
         rules = turn.run_permissions if turn is not None else None
-        self._open_turns += 1
-        self._user_message_queue.put_nowait(
-            QueuedUserMessage(
-                display=text,
-                provider=text,
-                id=turn.turn_id if turn is not None else str(uuid.uuid4()),
-                run_permissions=RunPermissions(deny=rules.deny) if rules and rules.deny else None,
-                retry=True,
-            )
+        queued = QueuedUserMessage(
+            display=text,
+            provider=text,
+            id=turn.turn_id if turn is not None else str(uuid.uuid4()),
+            run_permissions=RunPermissions(deny=rules.deny) if rules and rules.deny else None,
+            retry=True,
+            resumed=resumed,
         )
-        return None
+        self._open_turns += 1
+        self._user_message_queue.put_nowait(queued)
+        if resumed:
+            self.open_steering(queued.id)
 
     def compact_refusal(self, user_index: int | None = None) -> str | None:
         """Why :meth:`compact_now` would refuse before calling the worker, or None.

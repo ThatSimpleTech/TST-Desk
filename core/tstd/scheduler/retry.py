@@ -51,6 +51,10 @@ TRANSIENT_RULES: tuple[tuple[Literal["exact", "prefix", "contains", "http"], str
     ("exact", "gateway_timeout", True),
     ("exact", "overloaded", True),
     ("exact", "provider_unavailable", True),
+    # What a turn waits out by itself (server_wait.py) is worth a later try.
+    ("exact", "request_error", True),
+    ("exact", "empty_stream", True),
+    ("exact", "stream_interrupted", True),
     # ERR2A-01: an exhausted quota or balance does not come back by waiting.
     ("exact", "quota_exhausted", False),
     ("exact", "request_refused", False),

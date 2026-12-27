@@ -54,8 +54,8 @@ export function waitingLabel(engine: "native" | "grok" | null | undefined): stri
 }
 
 export interface MessageQueue {
-  /** Park a message the running turn will not get to yet. */
-  add(text: string, attachments?: readonly NewAttachment[]): void;
+  /** Park a message the running turn will not get to yet. Returns its id. */
+  add(text: string, attachments?: readonly NewAttachment[]): string;
   /** Hand one row over now, ahead of the rows before it — the steer. */
   sendNow(id: string): boolean;
   /** Replace a row's text in place, keeping its id and its position. */
@@ -106,9 +106,11 @@ export function createMessageQueue(
   }
 
   return {
-    add(text: string, attachments: readonly NewAttachment[] = []): void {
+    add(text: string, attachments: readonly NewAttachment[] = []): string {
       nextId += 1;
-      state.queued.push({ id: `q${nextId}`, text, attachments: [...attachments] });
+      const id = `q${nextId}`;
+      state.queued.push({ id, text, attachments: [...attachments] });
+      return id;
     },
 
     sendNow(id: string): boolean {

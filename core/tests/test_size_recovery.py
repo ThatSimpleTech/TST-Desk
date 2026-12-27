@@ -15,6 +15,8 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from tests.test_image_fit import png_url, screenshot_png
 from tests.test_loop import mock_factory, wait_for_turn
 from tests.test_read_tools import make_dispatcher
@@ -25,7 +27,7 @@ from tstd.context_fit import SHRUNK_NOTE
 from tstd.image_fit import KEEP_NEWEST, image_bytes
 from tstd.loop import agent_loop
 from tstd.mock import MockProvider, Script
-from tstd.protocol import AssistantDelta, ContextCompacted
+from tstd.protocol import AssistantDelta, AssistantRetract, ContextCompacted
 from tstd.provider import (
     ChatCompletionRequest,
     ChatMessage,
@@ -204,6 +206,18 @@ def test_learned_window_only_goes_down() -> None:
     first = limits.learn_window(tier, 100_000)
     assert limits.learn_window(tier, 400_000) == first
     assert limits.learn_window(tier, 50_000) < first
+
+
+def test_a_learned_window_counts_the_reply_room_that_was_asked_for() -> None:
+    tier = _tier(context_window=262_144, max_output_tokens=4096)
+    # A short chat that asked for 131,072 tokens of reply was refused for those.
+    window = SizeLimits().learn_window(tier, 425, reply_room=131_072)
+    assert window == int((425 + 131_072) * LEARNED_SHARE)
+    # Room at the tier's own limit is what the plain lesson already leaves free.
+    plain = SizeLimits().learn_window(tier, 100_000)
+    assert SizeLimits().learn_window(tier, 100_000, reply_room=4096) == plain
+    # What fitted next to a long prompt never makes the lesson smaller.
+    assert SizeLimits().learn_window(tier, 100_000, reply_room=8192) >= plain
 
 
 def test_learned_window_never_exceeds_the_configured_one() -> None:
@@ -404,6 +418,7 @@ async def test_a_chat_with_no_refusal_sends_its_images_as_they_are(tmp_path: Pat
     assert _urls(session.conversation) == before
 
 
+@pytest.mark.usefixtures("either_gate")
 async def test_a_text_only_400_compacts_to_the_learned_window(tmp_path: Path) -> None:
     config = _config(context_window=65536, max_output_tokens=4096)
     mock = _Recording(
@@ -435,6 +450,124 @@ async def test_a_text_only_400_compacts_to_the_learned_window(tmp_path: Path) ->
     ]
     assert compactions
     assert session.size_limits.windows
+
+
+def _thinks_to_cap() -> Script:
+    """A reply that spent its whole output limit thinking (TD-5233)."""
+    return Script(kind="stream", reasoning="Weighing every option", finish_reason="length")
+
+
+@pytest.mark.parametrize(
+    ("code", "status"), [("context_overflow", 400), ("context_length_exceeded", 413)]
+)
+@pytest.mark.usefixtures("either_gate")
+async def test_a_larger_reply_limit_refused_as_too_large_shrinks_the_chat(
+    tmp_path: Path, code: str, status: int
+) -> None:
+    # A long chat: the reply spent its output limit thinking, and the request
+    # with a larger one did not fit. That refusal was hidden behind the first
+    # reply, so the chat was never shrunk and the turn failed.
+    config = _config(context_window=65536, max_output_tokens=4096)
+    mock = _Recording(
+        sequences={
+            "gateway-model": [
+                _thinks_to_cap(),
+                _refusal(code, status),
+                Script(kind="stream", content="Done."),
+            ]
+        }
+    )
+    session = Session(str(tmp_path))
+    session.conversation.extend(_long_history(6, 24_000))
+    runner = await _run(session, mock, config, tmp_path)
+    try:
+        await session.add_user_message("Summarize where we are")
+        turn = await wait_for_turn(session, 1, 15.0)
+    finally:
+        await runner.cancel()
+
+    assert (turn.failed, turn.error_code) == (False, None)
+    first, larger, again = (call.max_tokens for call in mock.calls)
+    assert first == again == 4096
+    assert larger is not None and larger >= 2 * 4096
+    sent, refused, resent = mock.sent_tokens
+    assert sent == refused
+    assert resent <= refused * LEARNED_SHARE
+    assert len(_size_rows(session)) == 1
+    withdrawn = [e for e in session.event_log.all_events if isinstance(e, AssistantRetract)]
+    assert [e.reason for e in withdrawn] == ["output_cap_thinking"]
+    assert _shown(session) == "Done."
+
+
+async def test_the_shrunk_chat_may_ask_for_the_larger_limit_again(tmp_path: Path) -> None:
+    config = _config(context_window=65536, max_output_tokens=4096)
+    mock = _Recording(
+        sequences={
+            "gateway-model": [
+                _thinks_to_cap(),
+                _refusal("context_overflow", 400),
+                _thinks_to_cap(),
+                Script(kind="stream", content="Done."),
+            ]
+        }
+    )
+    session = Session(str(tmp_path))
+    session.conversation.extend(_long_history(6, 24_000))
+    runner = await _run(session, mock, config, tmp_path)
+    try:
+        await session.add_user_message("Summarize where we are")
+        turn = await wait_for_turn(session, 1, 15.0)
+    finally:
+        await runner.cancel()
+
+    assert (turn.failed, turn.error_code) == (False, None)
+    caps = [call.max_tokens or 0 for call in mock.calls]
+    assert caps[0] == caps[2] == 4096
+    assert caps[3] >= 2 * 4096
+    # The room it asks for is that of the smaller window the refusal taught.
+    assert mock.sent_tokens[3] + caps[3] < mock.sent_tokens[1] + caps[1]
+
+
+async def test_a_short_chat_keeps_its_window_when_only_the_reply_room_was_too_large(
+    tmp_path: Path,
+) -> None:
+    config = _config(context_window=262_144, max_output_tokens=4096)
+    done = Script(kind="stream", content="Done.")
+    refused = [_thinks_to_cap(), _refusal("context_overflow", 400), done]
+    mock = _Recording(sequences={"gateway-model": refused})
+    session = Session(str(tmp_path))
+    runner = await _run(session, mock, config, tmp_path)
+    try:
+        await session.add_user_message("Which option?")
+        turn = await wait_for_turn(session, 1, 15.0)
+    finally:
+        await runner.cancel()
+
+    assert (turn.failed, turn.error_code) == (False, None)
+    (window,) = session.size_limits.windows.values()
+    asked = mock.sent_tokens[1] + (mock.calls[1].max_tokens or 0)
+    # Under what was refused, and not a fraction of what this chat was given.
+    assert asked // 2 < window < asked
+
+
+async def test_a_larger_reply_limit_that_never_fits_ends_after_two_shrinks(
+    tmp_path: Path,
+) -> None:
+    config = _config(context_window=65536, max_output_tokens=4096)
+    refused = [_thinks_to_cap(), _refusal("context_overflow", 400)]
+    mock = _Recording(sequences={"gateway-model": refused * 4})
+    session = Session(str(tmp_path))
+    session.conversation.extend(_long_history(6, 24_000))
+    runner = await _run(session, mock, config, tmp_path)
+    try:
+        await session.add_user_message("Summarize where we are")
+        turn = await wait_for_turn(session, 1, 15.0)
+    finally:
+        await runner.cancel()
+
+    assert turn.failed is True
+    assert len(_size_rows(session)) == 2
+    assert len(mock.calls) <= 6
 
 
 async def test_a_refusal_that_never_clears_fails_after_two_shrinks(tmp_path: Path) -> None:

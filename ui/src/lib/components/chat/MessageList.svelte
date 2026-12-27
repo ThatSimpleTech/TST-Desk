@@ -17,8 +17,10 @@
 		type AutoScroll,
 	} from "../../autoscroll.svelte";
 	import type { ChatMessage } from "../../chat-store";
+	import type { ProviderWait } from "../../protocol";
 	import FailureCard from "./FailureCard.svelte";
 	import MessageBubble from "./MessageBubble.svelte";
+	import ServerWaitCard from "./ServerWaitCard.svelte";
 	import { openFailure } from "../../chat-failure";
 	import Icon from "../Icon.svelte";
 	import { chatJump } from "../../chat-jump.svelte.js";
@@ -35,11 +37,14 @@
 	let {
 		messages,
 		turnLive = false,
+		serverWait = null,
 		onretry,
 	}: {
 		messages: ChatMessage[];
 		/** A turn is in flight — message actions use it to stand retry down (TD-1606). */
 		turnLive?: boolean;
+		/** The turn waits for its model server: a card under the last row. */
+		serverWait?: ProviderWait | null;
 		onretry?: () => void;
 	} = $props();
 
@@ -292,6 +297,9 @@
 					{#if messages[row.index].failure}
 						{@const failure = messages[row.index].failure!}
 						<FailureCard {failure} open={!turnLive && failure === openFailure(messages)} />
+					{/if}
+					{#if serverWait !== null && row.index === messages.length - 1}
+						<ServerWaitCard waiting={serverWait} />
 					{/if}
 				</div>
 			{/each}

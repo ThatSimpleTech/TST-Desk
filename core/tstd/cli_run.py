@@ -13,6 +13,9 @@ protocol events as NDJSON. The exit code says how the turn ended (see
 ``--on-ask deny-and-continue`` makes every approval that turn would ask
 for a refusal the model reads (TD-5118). The daemon applies them, beside
 the workspace's own rules; see :func:`run_permissions`.
+
+The turn does not wait for a model server that is down, as a turn from the
+window does: after the normal tries it fails with the server's error.
 """
 
 from __future__ import annotations
@@ -423,6 +426,8 @@ async def _turn(
         if notice is not None:
             print(notice, file=sys.stderr)
     sent: dict[str, Any] = {"type": "user_message", "session_id": sid, "content": message}
+    # Somebody waits for this command: a server that is down is its answer.
+    sent["wait_for_server"] = False
     if permissions is not None:
         sent["run_permissions"] = permissions
     if existing:

@@ -34,7 +34,7 @@ from tstd.chat_history_rows import typed_text
 from tstd.daemon import Daemon
 from tstd.mock import Script
 from tstd.notify import discord, ntfy, slack, telegram
-from tstd.plan_mode import PLAN_NOTE, with_plan_note
+from tstd.plan_mode import PLAN_NOTE, drop_stored_notes
 from tstd.plan_review import (
     carry_for,
     keep_pinned_plan_visible,
@@ -53,6 +53,7 @@ from tstd.protocol import (
     ToolResult,
     TurnComplete,
 )
+from tstd.provider import ChatMessage
 from tstd.router import TierRouter
 from tstd.session import Session
 from tstd.session_store import SessionStore
@@ -282,10 +283,20 @@ async def test_a_refused_write_writes_nothing_whatever_the_policy_says(tmp_path:
     assert (tmp_path / "out.txt").read_text(encoding="utf-8") == "hi"
 
 
-def test_the_note_follows_the_persons_words() -> None:
-    assert with_plan_note("fix the bug") == f"fix the bug\n\n{PLAN_NOTE}"
+def test_a_note_an_older_version_stored_comes_out_and_nothing_else_does() -> None:
     parts = [{"type": "text", "text": "look"}, {"type": "image_url", "image_url": {"url": "x"}}]
-    assert with_plan_note(parts) == [*parts, {"type": "text", "text": PLAN_NOTE}]
+    messages = [
+        ChatMessage(role="user", content=f"fix the bug\n\n{PLAN_NOTE}\n\n[another note]"),
+        ChatMessage(role="user", content=[*parts, {"type": "text", "text": PLAN_NOTE}]),
+        ChatMessage(role="user", content="no note [Plan mode is on. You are planning it]"),
+    ]
+    assert drop_stored_notes(messages)
+    assert [m.content for m in messages] == [
+        "fix the bug\n\n[another note]",
+        parts,
+        "no note [Plan mode is on. You are planning it]",
+    ]
+    assert not drop_stored_notes(messages)
 
 
 # ── A real daemon: plan mode, then the plan review ──────────────────────
@@ -510,7 +521,7 @@ def test_compaction_carries_the_plan_ahead_of_the_task_list(tmp_path: Path) -> N
     session.pinned_plan = PLAN
     session.task_list = [TaskListItem(content="read the code", status="done")]
     carried = carry_for(session)
-    assert carried.startswith("The plan the user approved (pinned")
+    assert carried.startswith("The plan the user approved, after the message")
     assert carried.index(PLAN) < carried.index("Your task list")
 
 

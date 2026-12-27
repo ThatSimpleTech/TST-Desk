@@ -87,6 +87,9 @@ export interface UserMessage extends ClientMessage {
   /** TD-5160: refuse with `session_busy` instead of queueing when the
    *  session already owes a turn (`tst run` sets it; the window does not). */
   only_if_idle?: boolean;
+  /** False: end the turn with the server's error instead of waiting for a
+   *  model server that is down (`tst run` sets it; the window does not). */
+  wait_for_server?: boolean;
   /** TD-5508: this message's id, a lower-case UUID the window makes. The
    *  daemon answers `user_message_accepted` once the message is saved, and
    *  only confirms again when the same id comes back. Older daemons ignore
@@ -1896,6 +1899,9 @@ export interface SessionState extends DaemonEvent {
   reason?: string | null;
   /** Loop this session started with. Additive; older daemons omit it. */
   engine?: "native" | "grok" | null;
+  /** With `paused`: the turn was stuck, so the next message goes on with it.
+   *  False for a pause at a cap. Additive; older daemons omit it. */
+  stuck?: boolean;
 }
 
 /** The conversation forked or a sibling was selected (TD-1708). */
@@ -2048,6 +2054,9 @@ export interface AssistantModel extends DaemonEvent {
   response_id: string;
   tier: "brain" | "worker" | "validator";
   model: string;
+  /** The response before it was cut at the output cap, and this one goes on
+   *  from where it stopped. Absent from older daemons. */
+  continues?: boolean;
 }
 
 export interface AssistantDelta extends DaemonEvent {
@@ -2075,7 +2084,11 @@ export interface AssistantReasoning extends DaemonEvent {
 /** Withdraw one model response's text and thinking (TD-5159). The provider
  *  went quiet partway through it (`reason`: `stream_stalled`) and the daemon
  *  asks again under a new id. Tool calls already run, and earlier responses
- *  in the turn, stay. */
+ *  in the turn, stay. Four reasons are not asked again, since the answer said
+ *  nothing to the person and the reply before it stands: `not_asked_for` (the
+ *  question about older open work), `goal_met` (one about the goal),
+ *  `nothing_to_do` (`promise_asked`) and `nothing_new` (it repeats the reply
+ *  before it or the app's own words, or it broke off). */
 export interface AssistantRetract extends DaemonEvent {
   type: "assistant_retract";
   session_id: string;
@@ -2277,6 +2290,9 @@ export interface PlanPinned extends DaemonEvent {
   type: "plan_pinned";
   session_id: string;
   plan: string;
+  /** The job still has this plan to carry out. Null or absent: an older
+   *  version logged it, and it counts as closed. */
+  open?: boolean | null;
 }
 
 export interface DecisionLogged extends DaemonEvent {
@@ -2481,9 +2497,30 @@ export type TurnOutcome = "checked" | "unchecked" | "needs_you";
  *  that has not passed on the work as it is, because it failed and only another
  *  one passed after it, or gave no result. Once the review rounds are used up, a
  *  test, build, lint or type check that failed makes it "needs_you" by itself.
- *  `changed` names the files that changed after the last check that passed. */
+ *  `left` makes it "unchecked" at best: a step that is open only because a later
+ *  list left it out, one from before the message that the message seems to name, when
+ *  the agent has neither done it nor said that the goal is met, the approved
+ *  plan with no step on the list, or a file that a change which came back unrun was
+ *  to write, when the turn made none. So does `unclear`: nothing clear was said about
+ *  the goal, and `text` is what the reply named as not done, or `reason` why no answer
+ *  came. `short`: a step that
+ *  stayed done though by the agent's own answer it fell short. `dropped`: a step the
+ *  agent took off the job in this turn. Neither changes the ending by being named.
+ *  `changed` names the files that changed after the last check that passed, when
+ *  nothing else says why the job is "unchecked". `unclear` and the approved plan may
+ *  also come with a turn that has none. */
 export interface TurnNeed {
-  kind: "goal" | "blocked" | "open" | "check" | "unsettled" | "changed";
+  kind:
+    | "goal"
+    | "blocked"
+    | "open"
+    | "check"
+    | "unsettled"
+    | "changed"
+    | "short"
+    | "left"
+    | "unclear"
+    | "dropped";
   text: string;
   reason?: string | null;
 }
@@ -2502,7 +2539,8 @@ export interface TurnComplete extends DaemonEvent {
   /** Null for a turn that was no job, and absent from an older daemon. */
   outcome?: TurnOutcome | null;
   needs?: TurnNeed[];
-  /** Checks an earlier job left that say nothing of this one: named once more. */
+  /** What an earlier job left and what says nothing of this one: checks, steps, a
+   *  plan, an unclear end. It may come with a turn that has no outcome. */
   before?: TurnNeed[];
   /** What never ran because no goal was written (TD-5524): "Not run: npm run deploy". */
   not_run?: string | null;
@@ -2541,6 +2579,23 @@ export interface ProviderRetry extends DaemonEvent {
   attempt: number;
   of: number;
   code: string;
+  /** Those tries are spent and the turn waits for the server; `attempt` and
+   *  `of` are then both the number of the next try. Null/absent: the short
+   *  wait inside one call, and an older engine. */
+  waiting?: ProviderWait | null;
+}
+
+/** A turn that waits for its model server and goes on by itself. */
+export interface ProviderWait {
+  /** The server's last failure, in a sentence. */
+  failure: string;
+  /** When the wait began (ISO 8601). */
+  since: string;
+  /** When the server is asked again (ISO 8601). */
+  next_try: string;
+  /** How often it failed the turn, or a helper it waits for, since it last
+   *  gave a whole reply. 1 comes once per outage: that one is the alert. */
+  tries: number;
 }
 
 export interface SteeringReloaded extends DaemonEvent {
@@ -2816,6 +2871,9 @@ export interface SessionSummary {
   /** TD-5522: how its last turn ended when that was not well, also once the
    *  chat was opened, until it runs again. Absent from an older daemon. */
   ended?: SessionEnding | null;
+  /** Its turn waits for the model server and goes on by itself. Absent from
+   *  an older daemon. */
+  waiting_for_server?: boolean;
 }
 
 export type SessionAttention = "waiting" | "failed" | "cut_off" | "needs_you";
@@ -3898,16 +3956,23 @@ export interface ContextUsage extends DaemonEvent {
 }
 
 /** A task list item's state (TD-5122). `blocked`: the model can't do it, and
- *  `note` says why (TD-5459). */
-export type TaskStatus = "pending" | "in_progress" | "done" | "blocked";
+ *  `note` says why (TD-5459). `dropped`: the job goes without it, and `note`
+ *  says why. */
+export type TaskStatus = "pending" | "in_progress" | "done" | "blocked" | "dropped";
 
 export interface TaskListItem {
   content: string;
   status: TaskStatus;
   /** The real check for the item (TD-5459). Absent or null from an older daemon. */
   check?: string | null;
-  /** What was done or found; the reason for a blocked item (TD-5459). */
+  /** What was done or found; the reason for a blocked (TD-5459) or a dropped
+   *  item. */
   note?: string | null;
+  /** The app added the item, not the model. Absent from an older daemon. */
+  by_app?: boolean;
+  /** The app opened the item again after the model had ticked it off, or kept it
+   *  when a later list left it out. Absent from an older daemon. */
+  kept_open?: boolean;
 }
 
 /** The session's whole task list after the native loop's `task_list` tool
@@ -3932,7 +3997,12 @@ export interface TaskList extends DaemonEvent {
 }
 
 /** What the todo loop did (TD-5459): asked for a list, sent the model back
- *  to an open item, started or finished a review round, or paused. */
+ *  to an open item, started or finished a review round, asked the setup's
+ *  stronger model about a stuck job, or paused. `older_asked`: it asked whether
+ *  the message wants the work still open from before. `compared`: the end of a
+ *  turn without a list is compared with the request. `promise_asked`: it asked
+ *  about words that stood for work: a promise, or a call that never ran. The chat
+ *  shows none of the three, nor the line that answers them (app-ask.ts). */
 export type TodoLoopKind =
   | "list_asked"
   | "sent_back"
@@ -3941,6 +4011,12 @@ export type TodoLoopKind =
   | "review_failed"
   | "review_unchecked"
   | "review_limit"
+  | "advice_asked"
+  | "advice_given"
+  | "advice_failed"
+  | "older_asked"
+  | "compared"
+  | "promise_asked"
   | "paused"
   | "goal_set"
   | "goal_changed";
@@ -3965,20 +4041,35 @@ export interface TodoLoop extends DaemonEvent {
   /** The check that still fails, on `review_failed`, or that has not passed, on
    *  `review_unchecked` (TD-5520). */
   check?: string | null;
+  /** On `older_asked`: a mark of the work it named, for the daemon alone. */
+  about?: string | null;
+  /** A note of this turn asked for the goal line. Absent from an older daemon. */
+  asks_goal?: boolean;
+  /** The stronger model, on the three advice kinds. */
+  model?: string | null;
+  /** What it answered, on `advice_given`. */
+  advice?: string | null;
 }
 
 /** The agent's answer to whether its work brought the project closer to its
  *  goal (TD-5466). `scope`: `step` after a step that changed the work, `item`
  *  after it marked items done. A `not_closer` step is undone (`undone`)
- *  unless `kept`. An item that falls short is reopened; `kept`, it stays done,
- *  since nothing changed after it was reopened last (TD-5521). */
+ *  unless `kept`; a `not_sure` one waits for its check, unless `kept`: no change
+ *  was seen since the last not sure. `goal` is the comparison before the turn ends: `closer` says
+ *  the goal is met, `not_closer` that `reason` is missing and is on the list
+ *  now, `needs_user` that only the person can give `reason`. An item that is
+ *  not `closer` is reopened, or `kept` as done when no change was seen since it
+ *  was last reopened (TD-5521). */
 export interface GoalCheck extends DaemonEvent {
   type: "goal_check";
   session_id: string;
-  scope: "step" | "item";
-  answer: "closer" | "not_closer" | "not_sure" | "unanswered";
+  scope: "step" | "item" | "goal";
+  answer: "closer" | "not_closer" | "not_sure" | "needs_user" | "unanswered";
   reason: string | null;
   item: string | null;
+  /** On a goal: what the chat's jobs left missing without a clear end. Absent from an
+   *  older daemon. */
+  left?: string | null;
   kept: boolean;
   undone: string[];
   undo_note: string | null;
@@ -4160,7 +4251,9 @@ export interface TierSwitched extends DaemonEvent {
 }
 
 /** A tier's endpoint failed after its retry budget and the turn moved to the
- *  next backup in its `fallbacks` (TD-5120). `reason` is the error code.
+ *  next backup in its `fallbacks` (TD-5120). `reason` is the error code; an
+ *  account out of credit (`insufficient_credits`, `quota_exhausted`) moves it
+ *  at once.
  *  Hosts are hostname:port. Later calls in the turn stay on the backup. */
 export interface ModelFallback extends DaemonEvent {
   type: "model_fallback";

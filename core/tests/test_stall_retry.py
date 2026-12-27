@@ -323,7 +323,7 @@ class TestReaders:
         session = Session(str(tmp_path))
         for event in _withdrawn_turn():
             await session.event_log.add(event)
-        assert turn_outcome(session) == ("Checking. Done.", False, None)
+        assert turn_outcome(session) == ("Done.", False, None)
 
     def test_the_mailed_reply_leaves_it_out(self) -> None:
         assert final_assistant_text(_withdrawn_turn()) == "Done."
@@ -335,7 +335,7 @@ class TestReaders:
         outcome = None
         for event in _withdrawn_turn()[1:]:
             outcome = await reader.feed(None, json.loads(event.model_dump_json()))
-        assert outcome is not None and outcome.reply == "Checking. Done."
+        assert outcome is not None and outcome.reply == "Done."
         err = capsys.readouterr().err
         assert "withdrawn" in err
 

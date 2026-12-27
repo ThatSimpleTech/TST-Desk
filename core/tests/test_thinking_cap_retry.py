@@ -104,7 +104,7 @@ async def _run(
         sequences={"test-brain": scripts},
         scripts={"test-brain": Script(kind="stream", content="UNEXPECTED EXTRA CALL")},
     )
-    runner = await start_loop(session, TierRouter(), mock, config)
+    runner = await start_loop(session, TierRouter(lead_turns=80), mock, config)
     try:
         await session.add_user_message(message)
         if stop_on_retract:
@@ -205,12 +205,12 @@ async def test_an_empty_reply_not_at_the_cap_is_asked_once_more(tmp_path: Path) 
     assert _last_assistant(session) == _ANSWER
 
 
-async def test_two_empty_replies_fail_the_turn(tmp_path: Path) -> None:
+async def test_three_empty_replies_fail_the_turn(tmp_path: Path) -> None:
     empty = Script(kind="stream", reasoning="Hmm, well")
-    session, turn, mock = await _run(tmp_path, [empty, empty], _config())
+    session, turn, mock = await _run(tmp_path, [empty, empty, empty], _config())
 
     assert (turn.failed, turn.error_code) == (True, "empty_completion")
-    assert len(_brain_calls(mock)) == 2
+    assert len(_brain_calls(mock)) == 3
     assert not _of(session, AssistantRetract)
     assert _why(turn) == _NO_ANSWER
 
@@ -229,7 +229,7 @@ async def test_max_retries_zero_turns_it_off(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("code", "status"), [("insufficient_credits", 402), ("context_overflow", 400)]
+    ("code", "status"), [("insufficient_credits", 402), ("invalid_request", 400)]
 )
 async def test_a_refused_larger_cap_keeps_the_first_reply(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, code: str, status: int
@@ -242,10 +242,28 @@ async def test_a_refused_larger_cap_keeps_the_first_reply(
     assert (turn.failed, turn.error_code) == (True, "output_cap_thinking")
     assert _caps(mock) == [_CAP, _RAISED]
     assert "(4,096 tokens)" in _why(turn)
-    # No tighter retry for an overflow, and nothing elided for one.
+    # Only a refusal for its size shrinks the chat (test_size_recovery.py).
     assert not _of(session, ContextCompacted)
     (warning,) = [r for r in caplog.records if "larger output cap was refused" in r.getMessage()]
     assert warning.extra_fields["code"] == code  # type: ignore[attr-defined]
+
+
+async def test_a_short_chat_that_thinks_past_a_refused_larger_cap_names_the_setting(
+    tmp_path: Path,
+) -> None:
+    refused = Script(kind="error", error_code="context_overflow", status_code=400, content="big")
+    scripts = [_thinks_to_cap(), refused, _thinks_to_cap(), _thinks_to_cap()]
+    _, turn, mock = await _run(tmp_path, scripts, _config())
+
+    # Asked once more after the refusal, and then with a limit that is large
+    # but smaller than the one refused; the turn still ends with the setting to
+    # raise.
+    *caps, smaller = _caps(mock)
+    assert caps == [_CAP, _RAISED, _CAP]
+    assert smaller is not None and 2 * _CAP <= smaller < _RAISED
+    assert (turn.failed, turn.error_code) == (True, "output_cap_thinking")
+    assert f"at a raised limit of {smaller:,} tokens" in _why(turn)
+    assert "now 4,096" in _why(turn)
 
 
 async def test_a_retryable_failure_of_the_larger_cap_is_the_turns(tmp_path: Path) -> None:
@@ -394,7 +412,7 @@ async def test_a_backup_that_thought_to_its_cap_names_its_own_setting(tmp_path: 
     ("scripts", "code", "sent", "finish"),
     [
         ([_thinks_to_cap(), _thinks_to_cap()], "output_cap_thinking", _RAISED, "length"),
-        ([Script(kind="stream", reasoning="Hmm")] * 2, "empty_completion", _CAP, "stop"),
+        ([Script(kind="stream", reasoning="Hmm")] * 3, "empty_completion", _CAP, "stop"),
     ],
 )
 async def test_the_empty_reply_warning_names_model_cap_reason_prompt_and_code(
@@ -431,20 +449,20 @@ async def test_a_near_full_context_adds_the_new_chat_note(
     # budget (0.8 of 7000) and leaves no room for a larger cap.
     _, turn, mock = await _run(
         tmp_path,
-        [script, script],
+        [script] * 3,
         _config(cap=1_000, window=8_000),
         message="hi " + "word " * 4_600,
     )
 
     assert (turn.failed, turn.error_code) == (True, code)
-    # No room for a larger cap; an empty reply is still asked once more.
-    assert len(_brain_calls(mock)) == (2 if code == "empty_completion" else 1)
+    # No room for a larger cap; an empty reply is still asked twice more.
+    assert len(_brain_calls(mock)) == (3 if code == "empty_completion" else 1)
     assert _why(turn).endswith(" " + _CONTEXT_NOTE)
 
 
 async def test_the_note_is_left_out_when_the_context_is_not_near_full(tmp_path: Path) -> None:
     _, turn, _ = await _run(
-        tmp_path, [Script(kind="stream", reasoning="Hmm")] * 2, _config(cap=1_000, window=8_000)
+        tmp_path, [Script(kind="stream", reasoning="Hmm")] * 3, _config(cap=1_000, window=8_000)
     )
     assert _why(turn) == _NO_ANSWER
 
