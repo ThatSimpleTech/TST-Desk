@@ -59,7 +59,6 @@
 	--modern-desk:          #efefef;   /* what everything lies on */
 	--modern-sheet-edge:    #dedede;   /* round a sheet, and round the open chat's row */
 	--modern-field:         #f3f3f3;   /* the message box, on its sheet */
-	--modern-panel:         #f4f4f4;   /* the settings menu */
 	--modern-soft:          #e4e4e4;   /* the chosen one, a quiet button */
 	--modern-soft-hover:    #e7e7e7;   /* a row under the pointer */
 	--modern-press:         #e2e2e2;   /* a quiet button under the pointer */
@@ -182,7 +181,6 @@
 		--modern-desk:          #111111;
 		--modern-sheet-edge:    #2b2b2b;
 		--modern-field:         #282828;
-		--modern-panel:         #171717;
 		--modern-soft:          #2b2b2b;
 		--modern-soft-hover:    #1f1f1f;
 		--modern-press:         #353535;
@@ -232,7 +230,6 @@
 	--modern-desk:          #111111;
 	--modern-sheet-edge:    #2b2b2b;
 	--modern-field:         #282828;
-	--modern-panel:         #171717;
 	--modern-soft:          #2b2b2b;
 	--modern-soft-hover:    #1f1f1f;
 	--modern-press:         #353535;
