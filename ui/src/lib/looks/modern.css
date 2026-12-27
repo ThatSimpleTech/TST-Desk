@@ -1280,6 +1280,12 @@
 		background: var(--color-ground);
 	}
 
+	/* The smallest step on the sheets, a hair under 4px, as the design was
+	   drawn: 4px moves every line of the chat by up to a pixel. */
+	:root[data-look="modern"] [data-part~="split"] > * {
+		--space-1: 0.25rem;
+	}
+
 	:root[data-look="modern"] main > [data-part~="bar"] {
 		margin: 8px 8px 0 0;
 		border: 1px solid var(--modern-sheet-edge);
@@ -1633,6 +1639,18 @@
 		max-width: calc(100vw - 116px);
 	}
 
+	/* A finger gets the whole height of the line. The words stay in place:
+	   what the button grows by, its margin takes back. */
+	:root[data-look="modern"] [data-part~="foot"] :is([data-part~="workspace-button"], [data-part~="screen-stop"], [data-part~="facts-approvals-off"]) {
+		min-height: 30px;
+		margin-block: -3px;
+	}
+
+	:root[data-look="modern"] [data-part~="foot"] :is([data-part~="context-button"], [data-part~="cost-button"]) {
+		min-height: 28px;
+		margin-block: -3px;
+	}
+
 	/* While the line over the message box says the state, once is enough. */
 	:root[data-look="modern"] main:has([data-part~="chat-status-step"]):not(:has([data-part~="main-layer"][data-state~="hidden"])) [data-part~="facts-status"] {
 		display: none;
@@ -1712,7 +1730,7 @@
 	}
 }
 
-/* A phone on its side is low: the two strips give their height to the chat. */
+/* A phone on its side is low: the header gives some height to the chat. */
 @media (pointer: coarse) and (max-device-height: 499px) {
 	:root[data-look="modern"] {
 		--header-height: 36px;
@@ -1720,10 +1738,6 @@
 
 	:root[data-look="modern"] [data-part~="header-button"] {
 		height: 36px;
-	}
-
-	:root[data-look="modern"] [data-part~="foot"] {
-		min-height: 28px;
 	}
 }
 
