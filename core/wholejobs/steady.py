@@ -61,7 +61,7 @@ IN_TEXT = (
     ),
     MayDiffer(
         "secret",
-        r'(?<="token":)\s*"[0-9a-f]{64}"|(?<="key_id":)\s*"[0-9a-f]{16}"'
+        r'(?<="token":)\s*"[0-9a-f]{64}"|(?<="replaces":)\s*"[0-9a-f]{64}"|(?<="key_id":)\s*"[0-9a-f]{16}"'
         r'|(?<=audit-integrity-key-[0-9a-f]{16}":)\s*"[0-9a-f]{64}"'
         r"|(?<=token_sha256: )[0-9a-f]{64}|\A[0-9a-f]{64}\Z",
         "Made up: the token of each start, a phone's key, the key that signs the audit log.",
