@@ -86,8 +86,8 @@ async def list_of_chats(j: Job) -> None:
     kept = await _rows(window)
     await j.engine.end()
     await window.closed()
-    await j.start_again(window)
     window.chat = first
+    await j.start_again(window)
     equal(await _rows(window), kept, "the list after a restart")
     state = await window.ask("get_setup_state", "setup_state")
     equal(state["pinned_workspaces"], [str(other)], "the pinned folders after a restart")
@@ -135,8 +135,8 @@ async def search_in_chats(j: Job) -> None:
 
     await j.engine.end()
     await window.closed()
-    await j.start_again(window)
     window.chat = garden
+    await j.start_again(window)
     await finds("wheelb", (garden, "assistant"))
     await window.show(garden)
     await window.say("Is there another one?")
