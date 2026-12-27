@@ -54,13 +54,13 @@ async def unreadable_line_is_no_check(j: Job) -> None:
 
 @job("A check the model wrote with a slip in it counts no more once the mended one passes.")
 async def mended_check_counts(j: Job) -> None:
-    wrong, right = (
-        f"python3 -c \"assert open('a.txt').read().strip() == '{text}'\"" for text in ("A", "a")
-    )
+    # It prints nothing: a traceback comes in one piece or in two, as the clock has it.
+    script = "import sys; sys.exit(open('a.txt').read().strip() != '{}')"
+    wrong, right = (f'python3 -c "{script.format(text)}"' for text in ("A", "a"))
     end = await ends(
         j,
         call("shell", command=wrong),
-        call("shell", command=right, asked="AssertionError"),
+        call("shell", command=right, asked="exit code: 1"),
         todo((STEP, "done", "it says a"), asked="exit code: 0"),
         say("Yes, the script passed.\n\na.txt is there.", asked="You marked"),
         call("shell", command=right, asked="Review round 1"),
