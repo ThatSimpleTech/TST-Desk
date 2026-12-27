@@ -10,7 +10,10 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import fcntl
 import json
+import termios
+from array import array
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -160,6 +163,18 @@ class Window:
     def hold(self) -> None:
         """Read nothing more, as a window whose computer has no time for it; see ``read_on``."""
         self._line.transport.pause_reading()
+
+    async def unread(self, letters: int) -> None:
+        """While it reads nothing: until so much has come for it and waits."""
+        line = self._line.transport.get_extra_info("socket")
+
+        async def look() -> None:
+            waits = array("i", [0])
+            while waits[0] < letters:
+                await asyncio.sleep(0.01)
+                fcntl.ioctl(line.fileno(), termios.FIONREAD, waits)
+
+        await asyncio.wait_for(look(), WAIT_S)
 
     def read_on(self) -> None:
         """Read again, with everything that came meanwhile."""

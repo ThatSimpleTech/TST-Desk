@@ -197,6 +197,17 @@ class Job:
                 before = now
                 await asyncio.sleep(1)
 
+    async def start_again(self, window: Window) -> None:
+        """Start the engine anew; *window* connects, and shows no chat yet.
+
+        The engine looks at every chat first, which writes in them. A window that opens a chat
+        before it is through can miss a message; that is a fault with a job of its own.
+        """
+        await self.start()
+        await self.saved("")
+        await window.connect()
+        await window.greet()
+
     def _written(self) -> dict[Path, tuple[int, int]]:
         """The files of the data folder without the log: when each was written, and its size."""
         found = {}

@@ -75,6 +75,7 @@ async def engine_comes_and_goes(j: Job) -> None:
     stranger = await j.line(Way(token=old))
     await stranger.send("hello", token=old, version=1)
     equal((await stranger.wait("error"))["code"], "auth_failed", "the token of the last start")
+    await j.saved("")
     await window.come_back()
     end = window.all("turn_complete")[-1]
     equal(end["error_code"], "interrupted_by_restart", "how the turn that was cut off ended")
@@ -88,6 +89,7 @@ async def engine_comes_and_goes(j: Job) -> None:
     # The app is gone without a word: the engine does not stay behind.
     app = await asyncio.create_subprocess_exec("sleep", "600")
     await j.engine.start(parent=app.pid)
+    await j.saved("")
     await window.come_back()
     app.kill()
     await app.wait()

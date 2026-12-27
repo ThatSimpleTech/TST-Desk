@@ -7,9 +7,7 @@ from wholejobs import Job, Window, equal, job, lacks, say, true, wait
 
 async def _again(j: Job, window: Window) -> list[dict[str, Any]]:
     """Start the engine and connect the window, which opens no chat yet; the list it gets."""
-    await j.start()
-    await window.connect()
-    await window.greet()
+    await j.start_again(window)
     rows: list[dict[str, Any]] = (await window.ask("list_sessions", "session_list"))["sessions"]
     return rows
 

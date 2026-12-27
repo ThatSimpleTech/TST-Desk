@@ -83,10 +83,8 @@ async def list_of_chats(j: Job) -> None:
     kept = await _rows(window)
     await j.engine.end()
     await window.closed()
-    await j.start()
+    await j.start_again(window)
     window.chat = first
-    await window.connect()
-    await window.greet()
     equal(await _rows(window), kept, "the list after a restart")
     state = await window.ask("get_setup_state", "setup_state")
     equal(state["pinned_workspaces"], [str(other)], "the pinned folders after a restart")
@@ -133,10 +131,8 @@ async def search_in_chats(j: Job) -> None:
 
     await j.engine.end()
     await window.closed()
-    await j.start()
+    await j.start_again(window)
     window.chat = garden
-    await window.connect()
-    await window.greet()
     await finds("wheelb", (garden, "assistant"))
     await window.show(garden)
     await window.say("Is there another one?")
@@ -151,10 +147,8 @@ async def search_in_chats(j: Job) -> None:
     for part in j.data.glob("session_index.db*"):
         part.unlink()
     (j.data / "session_index.db").write_text("no database at all, just text\n" * 40)
-    await j.start()
+    await j.start_again(window)
     window.chat = ""
-    await window.connect()
-    await window.greet()
     found = await window.ask("search_sessions", "session_search_results", query="marmalade")
     equal((found["hits"], found["available"]), ([], False), "a search in a broken index")
     equal([row["session_id"] for row in await _rows(window)], [kitchen], "the list of chats")

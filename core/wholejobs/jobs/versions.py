@@ -40,9 +40,7 @@ async def data_of_another_version(j: Job) -> None:
     listed.write_text(json.dumps([{**old, "glow": {"colour": "red"}}]))
     for name in ("data_version.json", "machine-id"):
         (j.data / name).unlink()
-    await j.start()
-    await window.connect()
-    await window.greet()
+    await j.start_again(window)
     (seen,) = (await window.ask("list_sessions", "session_list"))["sessions"]
     equal((seen["session_id"], seen["archived"], seen["starred"]), (chat, False, False), "the row")
     await window.show(chat)
@@ -60,9 +58,7 @@ async def data_of_another_version(j: Job) -> None:
     for newer in ({"format": 99}, {"written_by": "99.0.0"}):
         (j.data / "data_version.json").write_text(json.dumps({**stamp, **newer}))
         before = _kept(j.data)
-        await j.start()
-        await window.connect()
-        await window.greet()
+        await j.start_again(window)
         state = await window.ask("get_setup_state", "setup_state")
         true(state["data_written_by"], "the window is not told that the folder is only read")
         await window.show(chat)
@@ -81,9 +77,7 @@ async def data_of_another_version(j: Job) -> None:
         equal(changed, [], "what was written into the folder")
 
     # Then the person goes on with this version: the folder is copied first.
-    await j.start()
-    await window.connect()
-    await window.greet()
+    await j.start_again(window)
     plan = await window.ask("plan_data_backup", "data_backup_plan")
     true(plan["enough_space"], "there is no room for the backup")
     done = await window.ask("continue_with_backup", "data_backup_done")
@@ -94,9 +88,7 @@ async def data_of_another_version(j: Job) -> None:
     equal(missing, [], "what is not in the backup as it was")
     await j.engine.end()
     await window.closed()
-    await j.start()
-    await window.connect()
-    await window.greet()
+    await j.start_again(window)
     state = await window.ask("get_setup_state", "setup_state")
     equal(state["data_written_by"], None, "whose folder it is after the backup")
     await window.show(chat)
