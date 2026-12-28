@@ -191,6 +191,17 @@ async def test_a_file_found_damaged_while_it_runs_is_told_to_every_window(
     assert [p.path for p in load_pins(workspace)] == ["notes.txt"]
 
 
+async def test_what_was_kept_before_the_engine_began_is_no_news(
+    tmp_path: Path, fleet: Fleet
+) -> None:
+    """Its first answer began a task that told it to nobody."""
+    store_recovery.note_kept(tmp_path / "stars.yaml.corrupt", "stars")
+    daemon = await fleet.start(tmp_path / "d")
+    before = list(daemon._tasks)
+    await daemon._handle_message(json.dumps({"type": "list_sessions"}), None)
+    assert daemon._tasks == before
+
+
 def test_the_files_of_a_damaged_index_stay_after_the_next_start(tmp_path: Path) -> None:
     """The next start removes files that no index names, and the new index names none of these."""
     persist = SessionPersist(tmp_path)

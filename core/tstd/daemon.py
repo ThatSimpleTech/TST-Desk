@@ -1787,7 +1787,9 @@ class Daemon:
         bind_folder_trust(self.folder_trust)
         self._audit_recovery: Recovery | None = None
         # TD-5569: how many of the kept small files the open windows know of.
-        self._told_kept = 0
+        # Before the first one opens, there is none to tell; each is told all
+        # when it opens.
+        self._told_kept = kept_count()
         # TD-5569: how many reads of the settings' state have begun, and of the
         # finished ones the state of the one that began last.
         self._setup_reads = 0
