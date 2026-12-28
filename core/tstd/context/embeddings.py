@@ -21,8 +21,7 @@ import math
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import httpx
-
+from ..late import httpx
 from ..logging import get_logger
 from ..net import direct_transport
 from .memory_loader import (

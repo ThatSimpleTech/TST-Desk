@@ -7,10 +7,10 @@ module does not introduce a second palette.
 
 from __future__ import annotations
 
-import html
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from ..late import html
 from .email_markdown import FONT, PALETTE, bg, css, font, render_markdown
 
 _COLUMN = "680px"

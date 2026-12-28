@@ -22,13 +22,13 @@ import asyncio
 import base64
 import contextlib
 import re
-import smtplib
 import ssl
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.message import EmailMessage
 from typing import TYPE_CHECKING
 
+from ..late import smtplib
 from ..logging import get_logger
 from .email_html import local_when, render_report_html
 

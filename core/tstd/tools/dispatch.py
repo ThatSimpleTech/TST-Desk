@@ -14,14 +14,11 @@ import inspect
 import json
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from dataclasses import replace
+from functools import cache
 from itertools import groupby
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 from urllib.parse import urlsplit
-
-from jsonschema import ValidationError as SchemaError
-from jsonschema.validators import validator_for
-from referencing import Registry
 
 from .. import cu_gate, shell_sandbox
 from ..after_write import WRITE_TOOLS, run_after_write
@@ -37,6 +34,7 @@ from ..browser.sites import chat_sites, site_cards, site_reason
 from ..cu_verify import ActuationVerifier, StateProbe, Verification
 from ..desktop.protocol import DesktopError
 from ..hooks import after_tool, before_tool, hook_runner
+from ..late import jsonschema
 from ..logging import get_logger, redact_secrets
 from ..memory_commit import MemoryCommitter
 from ..plan_mode import PLAN_MODE_REFUSED, planning_refusal
@@ -74,6 +72,9 @@ from .results import (
     truncate_output,
 )
 from .typed_text import mask_typed_text
+
+if TYPE_CHECKING:
+    from referencing import Registry
 
 __all__ = [
     "ToolDispatcher",
@@ -1245,7 +1246,7 @@ class ToolDispatcher:
             _validator(tool.parameters).validate(arguments)
         except _RefusedRef as e:
             return f"Invalid schema for '{tool.name}': {e}"
-        except SchemaError as e:
+        except jsonschema.ValidationError as e:
             path = " → ".join(str(p) for p in e.path) if e.path else "(root)"
             return (
                 f"Invalid arguments for '{tool.name}': "
@@ -1291,13 +1292,17 @@ class _RefusedRef(Exception):
 # URI. Without one, jsonschema's deprecated default registry opens the URI
 # (http, https or file) with no timeout, on the event loop, before the
 # classifier sees the call.
-_NO_FETCH: Registry[Any] = Registry()
+@cache
+def _no_fetch() -> Registry[Any]:
+    from referencing import Registry
+
+    return Registry()
 
 
 def _validator(schema: dict[str, Any]) -> Any:
-    cls = validator_for(schema)
+    cls = jsonschema.validators.validator_for(schema)
     cls.check_schema(schema)
-    return _CheckedValidator(cls(schema, registry=_NO_FETCH))
+    return _CheckedValidator(cls(schema, registry=_no_fetch()))
 
 
 class _CheckedValidator:

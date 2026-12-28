@@ -11,10 +11,9 @@ from __future__ import annotations
 
 from typing import Any
 
-import httpx
-
 from .config import ConfigError, allocate_credential_id, is_loopback_url
 from .keychain import invalid_key_message, unsendable_key_position
+from .late import httpx
 from .net import direct_transport
 from .protocol import EndpointModel, EndpointModels
 

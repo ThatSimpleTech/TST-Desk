@@ -9,9 +9,10 @@ every rule is inline.
 
 from __future__ import annotations
 
-import html
 import re
 from typing import Final
+
+from ..late import html
 
 # Mid blue, not navy. A navy link clears the white card and then fails
 # once Gmail's dark theme inverts that card; this value stays near 4:1

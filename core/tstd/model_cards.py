@@ -41,8 +41,6 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Literal
 
-import httpx
-
 from .config import (
     TIER_NAMES,
     ConfigError,
@@ -55,6 +53,7 @@ from .config import (
 )
 from .key_hosts import key_refusal
 from .keychain import KeychainError
+from .late import httpx
 from .model_setup import default_max_output, list_endpoint_models
 from .model_vision import process_vision_store
 from .prompt_caching import cache_prices, find_rule

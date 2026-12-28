@@ -13,9 +13,8 @@ day, and words for doing nothing more ("I'll leave it") are no promise.
 
 from __future__ import annotations
 
-import re
-
 from .goal_end import without_goal_line
+from .late import late_re as re
 
 _FLAGS = re.IGNORECASE
 _TEXT = re.IGNORECASE | re.MULTILINE | re.DOTALL

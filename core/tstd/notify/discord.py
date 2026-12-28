@@ -11,10 +11,9 @@ import asyncio
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-import httpx
-
 from ..alert_text import message_for
 from ..keychain import KeychainError, get_discord_webhook_url
+from ..late import httpx
 from ..logging import get_logger
 from ..protocol import DaemonEvent
 

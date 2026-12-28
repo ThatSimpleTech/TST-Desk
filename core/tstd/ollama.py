@@ -17,9 +17,8 @@ import sys
 from dataclasses import dataclass
 from typing import Any
 
-import httpx
-
 from .config import TierConfig, is_loopback_url
+from .late import httpx
 from .model_setup import LIST_TIMEOUT, LOOPBACK_CONTEXT_WINDOW, default_max_output
 from .net import direct_transport
 from .protocol import TestedWindow, WindowFix

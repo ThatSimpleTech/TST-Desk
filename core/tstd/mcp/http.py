@@ -7,9 +7,7 @@ import contextlib
 from collections.abc import AsyncIterator, Mapping
 from typing import Any
 
-import httpx
-from httpx_sse import EventSource
-
+from ..late import httpx, httpx_sse
 from ..logging import get_logger
 from .answers import (
     OnMessage,
@@ -384,7 +382,7 @@ class HttpMcpClient:
         if req_id is None or response.status_code == 202 or "method" not in payload:
             return None  # a notification, or our reply to the server
         if "text/event-stream" in response.headers.get("content-type", ""):
-            events = (event.data async for event in EventSource(response).aiter_sse())
+            events = (event.data async for event in httpx_sse.EventSource(response).aiter_sse())
             return await sse_answer(events, req_id, on_message)
         return json_answer(await response.aread(), req_id)
 
@@ -421,7 +419,7 @@ class HttpMcpClient:
                     kind = response.headers.get("content-type", "")
                     if response.status_code >= 400 or not kind.startswith("text/event-stream"):
                         return  # 405 or not a stream: this server offers none
-                    async for event in EventSource(response).aiter_sse():
+                    async for event in httpx_sse.EventSource(response).aiter_sse():
                         message = parse_message(event.data)
                         if message is not None:
                             await self._on_server_message(message)

@@ -20,16 +20,21 @@ import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
 
 import websockets.exceptions
-from websockets.asyncio.client import ClientConnection, connect
 
+from .late import late_function
 from .logging import get_logger
 from .protocol import PROTOCOL_VERSION
 from .remote_devices import normalize_code
 from .tailscale_bind import is_tailscale_address
+
+if TYPE_CHECKING:
+    from websockets.asyncio.client import ClientConnection, connect
+else:  # the client half of the library, for an engine with paired computers
+    connect = late_function("websockets.asyncio.client", "connect")
 
 log = get_logger("tstd.machine_pairing")
 

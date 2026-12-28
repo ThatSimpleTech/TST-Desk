@@ -25,8 +25,7 @@ import time
 from typing import Any
 from urllib.parse import urlsplit
 
-import httpx
-
+from ..late import httpx
 from ..logging import get_logger
 from ..net import direct_transport
 from .judgment import Judgment, JudgmentKind, JudgmentQuestion

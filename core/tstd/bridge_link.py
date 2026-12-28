@@ -24,10 +24,9 @@ import json
 import random
 import time
 from collections.abc import Awaitable, Callable, Coroutine
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import websockets.exceptions
-from websockets.asyncio.client import ClientConnection
 
 from .keychain import KeychainError, KeychainLockedError
 from .logging import get_logger
@@ -39,6 +38,9 @@ from .machine_pairing import (
     dial,
     hello_frame,
 )
+
+if TYPE_CHECKING:
+    from websockets.asyncio.client import ClientConnection
 
 log = get_logger("tstd.bridge_link")
 
