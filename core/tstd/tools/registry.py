@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any, Literal
 if TYPE_CHECKING:
     from ..config import SearchConfig
 
+from ..host_shell import SH, host_shell
 from ..provider import FunctionDefinition, ToolDefinition
 from .write import MAX_EDITS
 
@@ -289,11 +290,11 @@ class ToolRegistry:
 
 def _how_commands_run() -> str:
     """What a model gets wrong about the shell unless it is told (TD-5503)."""
-    shell = (
-        "cmd /c (/bin/sh in an unattended run's container)"
-        if sys.platform == "win32"
-        else "/bin/sh, not bash: for [[ ]], source, arrays or pipefail use bash -c '...'"
-    )
+    shell = "cmd /c" if sys.platform == "win32" else host_shell()
+    if shell == SH:
+        shell += ", not bash: [[ ]], source, arrays and pipefail do not work"
+    else:
+        shell += " (/bin/sh in an unattended run's container)"
     return (
         "Each call starts a fresh shell in the session's workspace directory, so cd and "
         "exported variables do not carry over. "
@@ -706,7 +707,8 @@ def _register_builtins(registry: ToolRegistry, *, search: SearchConfig | None = 
                     "on_timeout": {
                         "type": "string",
                         "enum": ["kill", "background"],
-                        "description": "At the timeout: kill (default) or keep it as a job",
+                        "description": "At the timeout: kill (default) or keep it as a job. "
+                        "An unattended run and a delegated task cannot keep one: it is killed",
                     },
                 },
                 "required": ["command"],

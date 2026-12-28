@@ -21,6 +21,7 @@ from tests.test_shell_sandbox import needs_bwrap
 from tstd import shell_sandbox
 from tstd.boundary_config import BoundaryConfig, BoundarySection
 from tstd.config import SandboxDefaults
+from tstd.host_shell import host_shell
 from tstd.sandbox import egress
 from tstd.sandbox.proxy import EgressDecision, EgressProxy
 from tstd.session import Session
@@ -184,7 +185,7 @@ def test_the_bridge_runs_first_and_execs_the_command(tmp_path: Path) -> None:
         pass_fds=(7,),
     )
     tail = plan.argv[plan.argv.index("--") + 1 :]
-    assert tail == ["py", "-c", "bridge", "7", "3128", "/bin/sh", "-c", "echo hi"]
+    assert tail == ["py", "-c", "bridge", "7", "3128", host_shell(), "-c", "echo hi"]
     assert plan.pass_fds == (7,)
     assert "--unshare-all" in plan.argv
 

@@ -47,6 +47,7 @@ from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from .host_shell import host_shell
 from .logging import user_data_dir
 from .policy_shell import split_command
 from .sandbox import BackendStatus, Enforcement, current_status
@@ -620,5 +621,5 @@ def build_plan(
     # is left out rather than shipped untested.
     for name in _UNSET_ENV:
         argv += ["--unsetenv", name]
-    argv += ["--chdir", workspace, "--", *bridge, "/bin/sh", "-c", command]
+    argv += ["--chdir", workspace, "--", *bridge, host_shell(), "-c", command]
     return SandboxPlan(argv, seccomp=filter_path, pass_fds=pass_fds)

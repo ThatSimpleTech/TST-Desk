@@ -38,6 +38,7 @@ from tstd.boundary_config import BoundaryConfig, boundary_from_mapping
 from tstd.config import ConfigError
 from tstd.daemon import Daemon
 from tstd.host_memory import MIB, default_shell_memory_mb, physical_memory_mb
+from tstd.host_shell import host_shell
 from tstd.mock import MockProvider, Script
 from tstd.protocol import ApprovalRequest, ToolResult, TurnComplete
 from tstd.session import Session
@@ -234,7 +235,7 @@ class TestRlimit:
     async def test_the_command_text_reaches_the_shell_unchanged(self, tmp_path: Path) -> None:
         command = "printf '%s|' \"a b\" 'c'\"'\"'d' \"$0\"; echo; exit 7"
         result = await run_shell(_session(tmp_path, 128), command)
-        assert "a b|c'd|/bin/sh|" in result
+        assert f"a b|c'd|{host_shell()}|" in result
         assert "exit code: 7" in result
 
     async def test_an_ordinary_failure_gets_no_note(self, tmp_path: Path) -> None:
@@ -388,7 +389,7 @@ class TestScope:
         result = await run_shell(_session(tmp_path, 64), command)
         assert "[kept]" in result
         assert "pid-ok" in result
-        assert "/bin/sh|" in result
+        assert f"{host_shell()}|" in result
 
 
 # ── The scope's journal line never carries the command ─────────────────
@@ -411,7 +412,7 @@ def test_the_scope_description_is_fixed_text_not_the_command() -> None:
     assert "--description=tstd shell command" in argv[:split]
     # The command is only ever the scope's payload, never one of its settings.
     assert not any(_SECRET in arg for arg in argv[:split])
-    assert argv[split + 1 :] == ["/bin/sh", "-c", command]
+    assert argv[split + 1 :] == [host_shell(), "-c", command]
 
 
 # ── Review notes (TD-5160): whose kill it was, and a scope that never started
