@@ -255,6 +255,49 @@ describe("what Tab goes round in", () => {
 		expect(focusables(host).map((el) => el.id)).toEqual(["a", "b", "c", "d", "last"]);
 	});
 
+	// On a narrow window Settings has a select in place of its list of pages. The
+	// list's first button was given the focus and could not take it: Tab never
+	// came into the dialog (TD-5567).
+	describe("where the first control is not drawn", () => {
+		let box: HTMLElement;
+		let open: { destroy(): void };
+		const tab = (shiftKey = false): string => {
+			document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true }));
+			return document.activeElement!.id;
+		};
+
+		beforeEach(async () => {
+			host.innerHTML = '<div id="box" role="dialog"><nav><button id="unseen">Model</button></nav><button id="a">Close</button><button id="b">Save</button></div>';
+			box = host.querySelector("#box")!;
+			const nav = box.querySelector("nav")!;
+			for (const el of box.querySelectorAll<HTMLElement>("*")) el.checkVisibility = () => !nav.contains(el);
+			open = modal(box);
+			await settle();
+		});
+		afterEach(() => open.destroy());
+
+		it("the dialog itself takes the focus, without a ring", () => {
+			expect(focusables(box).map((el) => el.id)).toEqual(["a", "b"]);
+			expect(document.activeElement).toBe(box);
+			expect(box.style.outline).toContain("none");
+		});
+
+		it("Tab goes to the first that is drawn, and round", () => {
+			expect(tab()).toBe("a");
+			document.getElementById("b")!.focus();
+			expect(tab()).toBe("a");
+			expect(tab(true)).toBe("b");
+		});
+
+		it("Shift+Tab goes to the last, and closing gives the focus back", async () => {
+			expect(tab(true)).toBe("b");
+			open.destroy();
+			await settle();
+			expect(document.activeElement).toBe(opener);
+		});
+	});
+
+
 	it("reaches a fold that is the last thing in the dialog, both ways", () => {
 		host.innerHTML = '<div id="box"><button id="a">A</button><details><summary id="last">Setup guide</summary><button>x</button></details></div>';
 		const box = host.querySelector<HTMLElement>("#box")!;

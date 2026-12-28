@@ -8,7 +8,8 @@
 // - makes everything outside it inert, and restores exactly what it changed;
 // - moves focus in: to `initial` (a selector inside the dialog), else the
 //   first element marked [data-autofocus] or [autofocus], else the first
-//   focusable one, else the dialog's heading or the dialog itself;
+//   focusable one, else the dialog's heading or the dialog itself; the dialog
+//   itself also where the first one is not drawn;
 // - keeps Tab and Shift+Tab cycling inside it, plus the one control that
 //   stays usable above it, marked `data-modal-control` (TD-5538);
 // - on close gives focus back to the control that opened it, or to the
@@ -43,10 +44,19 @@ function folded(el: HTMLElement): boolean {
 	return false;
 }
 
+/** What the page does not draw takes no focus either: the list of pages in
+ *  Settings on a narrow window, where a select stands for it. An engine that
+ *  cannot say is one that draws everything. */
+function drawn(el: HTMLElement): boolean {
+	return el.checkVisibility?.({ visibilityProperty: true }) ?? true;
+}
+
 export function focusables(root: HTMLElement): HTMLElement[] {
-	return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
-		(el) => !el.closest("[inert]") && el.getAttribute("aria-hidden") !== "true" && !el.matches(":disabled") && !folded(el),
-	);
+	return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(live).filter(drawn);
+}
+
+function live(el: HTMLElement): boolean {
+	return !el.closest("[inert]") && el.getAttribute("aria-hidden") !== "true" && !el.matches(":disabled") && !folded(el);
 }
 
 /** Open modals, newest last. Only the top one traps Tab; inert is always
@@ -92,8 +102,17 @@ function firstFocus(node: HTMLElement, initial: string | undefined): HTMLElement
 	if (named !== null) return named;
 	const marked = node.querySelector<HTMLElement>("[data-autofocus],[autofocus]");
 	if (marked !== null) return marked;
-	const first = focusables(node)[0];
-	if (first !== undefined) return first;
+	const first = [...node.querySelectorAll<HTMLElement>(FOCUSABLE)].find(live);
+	if (first !== undefined && drawn(first)) return first;
+	if (focusables(node).length > 0) {
+		// The control that comes first is not drawn, as in Settings on a phone.
+		// The dialog itself takes the focus then: a reader says its name, Tab
+		// goes to what is drawn, and no ring stands round a control that a tap
+		// on something else has opened (TD-5567).
+		node.tabIndex = -1;
+		node.style.outline = "none";
+		return node;
+	}
 	const heading = node.querySelector<HTMLElement>("h1,h2,h3,[role='heading']");
 	const target = heading ?? node;
 	if (!target.hasAttribute("tabindex")) target.tabIndex = -1;
@@ -127,7 +146,8 @@ function onKeydown(event: KeyboardEvent): void {
 	const first = items[0];
 	const last = items[items.length - 1];
 	const here = document.activeElement;
-	const outside = !node.contains(here) && !(here instanceof HTMLElement && items.includes(here));
+	// The dialog itself comes before its first control and after its last.
+	const outside = here === node || (!node.contains(here) && !(here instanceof HTMLElement && items.includes(here)));
 	if (event.shiftKey && (here === first || outside)) {
 		event.preventDefault();
 		last.focus();
