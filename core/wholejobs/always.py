@@ -64,8 +64,6 @@ def _key_told(job: Job) -> Iterator[str]:
 _MAY_BE_OPEN = {
     "worktrees/": "A chat's own copy of the project. Git makes its files, with the rights they "
     "have in the project's folder, too.",
-    "config.yaml": "On a new computer it is the shipped file, with nothing of the person's in it; "
-    "with the first change in the settings it is closed.",
 }
 
 

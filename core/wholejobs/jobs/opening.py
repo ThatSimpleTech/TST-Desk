@@ -28,14 +28,7 @@ async def plan_switch_at_opening(j: Job) -> None:
     equal(window.answer(), "Here is what I would do.", "the answer")
 
 
-@job(
-    "The settings are closed to others who use the computer, from their first writing on.",
-    known_fault={
-        "others may read the settings of a new computer": "The first config.yaml is a copy of the "
-        "shipped file, with the rights any new file has. It is closed with the first change in the "
-        "settings. In every run."
-    },
-)
+@job("The settings are closed to others who use the computer, from their first writing on.")
 async def settings_are_closed_from_the_first(j: Job) -> None:
     window = await j.window()
     rights = stat.S_IMODE((j.data / "config.yaml").stat().st_mode)

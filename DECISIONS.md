@@ -24318,3 +24318,10 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
   is hidden.
 - A cancelled request is waited for until it is hung up, however often it is cancelled meanwhile. Other option: hand
   each cancel on. The second one broke off the hanging up, and the request stayed open until the model's next word.
+- `compare` keeps to today's form of a message, to the letter: a time with `+00:00`, an id with its dashes, `0.0` where
+  the engine writes `0.0`, one piece of the model's answer in one message. Other option: count another form that means
+  the same as equal. Older phone apps read these messages, and an older app has to read the files.
+- How long an engine stays after its app is gone is told, and red over 10 s. Other option: told only, as other times
+  are. An engine that stayed for a minute was then no more than "SLOWER".
+- The rights of the files in a chat's own copy of the project are not judged by the whole jobs: git makes them, with the
+  rights they have in the project. Whether the app should close that folder to others is open.

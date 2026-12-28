@@ -209,23 +209,9 @@ async def damaged_settings_are_kept(j: Job) -> None:
     equal(kept, [damaged], "the damaged settings, kept beside them")
 
 
-_KEPT = (
-    "A small file that cannot be read counts as an empty one, and the next click writes a new one "
-    "over it. What the person had there is gone, and nobody hears of it. In every run."
-)
-_SMALL = (
-    "session_stars.yaml, workspace_pins.yaml, approvals.yaml, memory.yaml, coworker.yaml, "
-    "cu-indicators.yaml"
-)
-
-
 @job(
     "A small file that is damaged is kept beside the new one, and a window is told of it.",
     may_swap=WOKEN,
-    known_fault={
-        f"nothing is left of the damaged {_SMALL}": _KEPT,
-        f"no window is told of the damaged {_SMALL}": _KEPT,
-    },
 )
 async def damaged_small_files_are_kept(j: Job) -> None:
     j.model.will(say("Yes."))

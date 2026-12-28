@@ -88,11 +88,6 @@ async def waiting_messages_after_a_hard_stop(j: Job) -> None:
 @job(
     "A hard stop in an answer longer than what the chat's file keeps leaves the chat cut off, too.",
     may_swap=WOKEN,
-    known_fault={
-        "nothing says that the long answer was cut off": "The file keeps the newest 10,000 "
-        "messages. One long answer pushes out the one with which its turn began, and without it "
-        "the engine takes the turn for one that is over. In every run."
-    },
 )
 async def long_answer_is_cut_off(j: Job) -> None:
     numbers = [f"{number} " for number in range(11_000)]

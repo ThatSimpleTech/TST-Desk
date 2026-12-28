@@ -28,14 +28,6 @@ async def _is_answered(window: Window, text: str) -> bool:
 @job(
     "A message with half a sign in it is answered, and so is a chat that has one from before.",
     may_swap=WOKEN,
-    known_fault={
-        "the chat takes no more messages after half a sign": "Half a sign cannot be written to a "
-        "file, so the chat breaks down at the message, without a word.",
-        "a chat with half a sign from before answers nothing": "It stays in what the model is "
-        "told, and no request with it can be sent: each turn fails, after a restart, too.",
-        "what lies between never came": "The message with half a sign has its number in the chat "
-        "and is never sent.",
-    },
 )
 async def half_a_sign_is_taken(j: Job) -> None:
     j.model.when(lambda _: True, say("Yes."), always=True)
@@ -64,14 +56,7 @@ async def half_a_sign_is_taken(j: Job) -> None:
     true(good, "a chat with half a sign from before answers nothing")
 
 
-@job(
-    "Half a sign in an answer of the model does not end the chat.",
-    known_fault={
-        "nothing more comes of a chat after half a sign from the model": "The line of messages to "
-        "each window that shows the chat breaks at that piece. The turn goes on, and no window "
-        "hears its end."
-    },
-)
+@job("Half a sign in an answer of the model does not end the chat.")
 async def half_a_sign_from_the_model(j: Job) -> None:
     # A server that cuts its text without looking sends one sign as two halves.
     j.model.when(lambda r: "Draw a" in r.new, say("A leaf: ", FIRST, SECOND, "."), always=True)
@@ -84,13 +69,7 @@ async def half_a_sign_from_the_model(j: Job) -> None:
         equal(window.answer(), "Yes.", "the next answer")
 
 
-@job(
-    "Half a sign in the name of a chat does not take the list of chats away.",
-    known_fault={
-        "list_sessions and was told the error internal_error": "The name is kept as it is, and no "
-        "list with it can be sent: no window shows its chats any more, after a restart neither."
-    },
-)
+@job("Half a sign in the name of a chat does not take the list of chats away.")
 async def half_a_sign_in_a_name(j: Job) -> None:
     j.model.will(say("Yes."))
     window = await j.open_chat()
@@ -100,13 +79,7 @@ async def half_a_sign_in_a_name(j: Job) -> None:
     true(FIRST not in row["title"], "the list has half a sign in it")
 
 
-@job(
-    "Half a sign in what the model writes down does not end the chat.",
-    known_fault={
-        "nothing more comes of a chat after half a sign from the model": "The step is in what the "
-        "model is told, and no request with it can be sent: each turn fails."
-    },
-)
+@job("Half a sign in what the model writes down does not end the chat.")
 async def half_a_sign_in_a_step(j: Job) -> None:
     write = call("fs_write", path="leaf.txt", content=f"A {FIRST} leaf\n")
     j.model.when(lambda r: "Write it" in r.new, write, always=True)
@@ -119,13 +92,7 @@ async def half_a_sign_in_a_step(j: Job) -> None:
         equal(window.answer(), "Done.", "the next answer")
 
 
-@job(
-    "A file whose name is no text does not keep the chats of its folder from an answer.",
-    known_fault={
-        "no chat of the folder answers": "The model is told the names of the files in the folder, "
-        "and one that is no text cannot be written down: each turn in it fails at once."
-    },
-)
+@job("A file whose name is no text does not keep the chats of its folder from an answer.")
 async def file_name_that_is_no_text(j: Job) -> None:
     # As an old program or an old archive leaves it, with the letters of another alphabet.
     os.close(os.open(os.fsencode(j.work) + b"/caf\xe9.txt", os.O_CREAT | os.O_WRONLY, 0o644))
