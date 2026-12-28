@@ -282,6 +282,53 @@ describe("reconnect and backoff", () => {
   });
 });
 
+describe("the host has the engine (TD-5568)", () => {
+  it("connects at once, not at the end of the wait", async () => {
+    const h = buildClient({ baseBackoffMs: 500, maxBackoffMs: 15_000 });
+    h.setInfo(null);
+    await h.client.start();
+    await vi.advanceTimersByTimeAsync(500 + 1000 + 10); // now waiting for 2 s
+    h.setInfo({ port: 9000, token: "t" });
+    h.client.wake();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.sockets).toHaveLength(1);
+    h.servers[0].handshake();
+    expect(h.client.connectionState).toBe("connected");
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(h.sockets).toHaveLength(1); // the wait it cut short opens nothing more
+  });
+
+  it("is not fooled by an answer that was given before", async () => {
+    const answers: ((info: { port: number; token: string } | null) => void)[] = [];
+    const sockets: FakeSocket[] = [];
+    const client = new ProtocolClient({
+      getDaemonInfo: () => new Promise((resolve) => answers.push(resolve)),
+      socketFactory: (url) => {
+        const s = makeConnection(url);
+        sockets.push(s.socket);
+        return s.socket;
+      },
+    });
+    void client.start();
+    client.wake();
+    answers[1]({ port: 9000, token: "t" });
+    answers[0](null);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(sockets).toHaveLength(1);
+  });
+
+  it("leaves a connection that stands, and one that was stopped", async () => {
+    const h = buildClient();
+    await h.client.start();
+    h.servers[0].handshake();
+    h.client.wake();
+    h.client.stop();
+    h.client.wake();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(h.sockets).toHaveLength(1);
+  });
+});
+
 describe("from_seq replay — no gaps, no duplicates", () => {
   it("attaches at lastSeq+1 when reconnecting", async () => {
     const h = buildClient({ attach: "sess-1" });
