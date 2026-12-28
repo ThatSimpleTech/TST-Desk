@@ -1371,6 +1371,9 @@ def _shipped_typesafe_base_url() -> str:
 
 #: The connection whose message is being handled, or None outside a handler.
 _ANSWERING: ContextVar[object | None] = ContextVar("tstd_answering", default=None)
+#: A list the reply shares with the other windows, before and after its scrub:
+#: with many chats the scrub is nearly all a list costs (TD-5569).
+_SCRUBBED: ContextVar[tuple[str, str] | None] = ContextVar("tstd_scrubbed", default=None)
 
 #: A reply at least this long is scrubbed on a worker thread (TD-5446). A
 #: reply under it holds the event loop for about 3 ms at most; a thread's
@@ -1760,6 +1763,7 @@ class Daemon:
         # TD-5523: the session list on its way to every window, and whether a
         # row changed since it was built.
         self._list_push: asyncio.Task[None] | None = None
+        self._lists_built = 0  # TD-5569: tells a verb whether its list is still the newest
         self._list_changed = False
         self._restore_locks: dict[str, asyncio.Lock] = {}
         self._restore_progress: tuple[int, int] = (0, 0)
@@ -4962,9 +4966,15 @@ class Daemon:
             self._list_push = asyncio.create_task(self._push_list(), name="session-list")
 
     async def _changed_list(self) -> str:
-        """The reply to a verb that changed the list; every other window gets it too (TD-5568)."""
-        await self.hub.push_rows(exclude=_ANSWERING.get())
-        return await self._handle_list_sessions()
+        """The reply to a verb that changed the list; every other window gets it too (TD-5568).
+
+        One list for both (TD-5569). The push yields: when another list was
+        built meanwhile, this window may have it already, and gets a new one.
+        """
+        listing = await self._handle_list_sessions()
+        built = self._lists_built
+        _SCRUBBED.set(await self.hub.push_rows(exclude=_ANSWERING.get(), own=listing))
+        return listing if built == self._lists_built else await self._handle_list_sessions()
 
     async def _push_list(self) -> None:
         while self._list_changed:
@@ -5240,10 +5250,13 @@ class Daemon:
         # windows what this one's reply already says (TD-5236). A handler
         # runs in its connection's own task, so this is that task's value.
         token = _ANSWERING.set(_connection)
+        shared = _SCRUBBED.set(None)
         try:
             reply = await self._dispatch_message(raw, _connection)
+            scrubbed = _SCRUBBED.get()
         finally:
             _ANSWERING.reset(token)
+            _SCRUBBED.reset(shared)
         if self._told_kept != kept_count():
             # On its own: the reply in hand takes its place before anything newer (TD-5569).
             self._tasks.append(asyncio.create_task(self._tell_kept_files(), name="kept-files"))
@@ -5251,7 +5264,11 @@ class Daemon:
             return None
         # TD-5015: a viewer's session_list carries every computer's rows;
         # a remote peer's setup_state drops this computer's devices.
-        return await self._scrub_reply(self.hub.finish(reply, _connection), _connection)
+        payload = self.hub.finish(reply, _connection)
+        if scrubbed is not None and scrubbed[0] == payload:
+            async with self.ws_server.replying(_connection):
+                return scrubbed[1]
+        return await self._scrub_reply(payload, _connection)
 
     async def _scrub_reply(self, payload: str, connection: Any) -> str:
         """The reply funnel's scrub (TD-4802), never skipped; a large reply's runs off the loop.
@@ -9075,6 +9092,7 @@ class Daemon:
                 )
             )
         summaries.sort(key=lambda s: (s.starred, s.updated_at), reverse=True)
+        self._lists_built += 1
         return SessionList(seq=1, sessions=summaries).model_dump_json()
 
     def _release_session(self, session_id: str) -> None:
