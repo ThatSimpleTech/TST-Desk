@@ -51,13 +51,16 @@ def test_what_is_no_leak_is_not_told(job: Any, tmp_path: Path) -> None:
     assert list(leaks.look(job)) == []
 
 
-def test_things_that_cannot_be_read_do_not_end_the_look(job: Any) -> None:
+def test_things_that_cannot_be_read_do_not_end_the_look(
+    job: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
     os.mkfifo(job.scratch / "pipe")
     (job.scratch / "nowhere").symlink_to(job.scratch / "gone")
     (job.scratch / "round").symlink_to(job.scratch / "round")
     (job.home / "shut").write_text(KEY)
     (job.home / "shut").chmod(0)
     (job.scratch / "z").write_text(KEY)
+    monkeypatch.chdir(job.scratch)  # a socket's name must be short
     with socket.socket(socket.AF_UNIX) as line:
-        line.bind(os.path.relpath(job.scratch / "line"))
+        line.bind("line")
         assert leaks.files_with(KEY) == [job.scratch / "z"]
