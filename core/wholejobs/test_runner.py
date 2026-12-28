@@ -52,6 +52,7 @@ def test_nothing_here_imports_the_engine() -> None:
         ('{"duration":0.029}', '{"duration":1.5}'),
         ('{"size_bytes":10,"target":"/a"}', '{"size_bytes":11,"target":"/a"}'),
         (f"sessions/{CHAT_A}/meta.json", f"sessions/{CHAT_B}/meta.json"),
+        ("worktrees/work-" + "a" * 8 + "/.git", "worktrees/work-" + "b" * 8 + "/.git"),
         ('"artifact_id": "' + "a" * 32 + '"', '"artifact_id": "' + "b" * 32 + '"'),
         ("artifacts/" + "a" * 32 + "/plan.txt", "artifacts/" + "b" * 32 + "/plan.txt"),
         ('{"row_hash": "' + "a" * 64 + '"}', '{"row_hash": "' + "b" * 64 + '"}'),
@@ -309,6 +310,13 @@ async def test_the_pieces_of_an_answer_stay_pieces(asked: _Asked) -> None:
     assert b"call_2_1" in tools
     assert b'"finish_reason": "tool_calls"' in tools
     assert asked.trouble == []
+
+
+async def test_half_a_sign_is_sent_as_a_server_can_send_it(asked: _Asked) -> None:
+    """It has no bytes of its own, so it comes as JSON writes it."""
+    asked.server.will(say("A leaf: ", "\ud83c", "\udf31"))
+    told = await asked.ask("Draw a leaf.")
+    assert (b'"\\ud83c"' in told, b'"\\udf31"' in told) == (True, True)
 
 
 async def test_an_answer_waits_until_the_job_says_go(asked: _Asked) -> None:

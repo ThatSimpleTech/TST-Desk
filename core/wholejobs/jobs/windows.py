@@ -89,7 +89,7 @@ async def two_windows_on_one_chat(j: Job) -> None:
     true(not third.of_chat(first.chat), "a window that shows no chat was sent one")
 
 
-async def _hears_that_the_line_is_there(window: Window) -> None:
+async def hears_that_the_line_is_there(window: Window) -> None:
     """Three times a ping: the window takes a line that is silent for 30 seconds for a dead one."""
 
     def heard(times: int) -> bool | None:
@@ -110,7 +110,7 @@ async def window_that_stops_reading(j: Job) -> None:
     pieces = [f"{i} " + "z" * 50_000 for i in range(80)] + [f"{i}, " for i in range(1500)]
     j.model.will(say(*pieces))
     window = await j.open_chat()
-    pings = asyncio.create_task(_hears_that_the_line_is_there(window))
+    pings = asyncio.create_task(hears_that_the_line_is_there(window))
     # Not compressed, so that what waits for it fills the line.
     slow = await j.line(Way(compressed=False))
     await slow.greet()

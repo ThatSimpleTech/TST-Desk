@@ -126,11 +126,13 @@ IN_TEXT = (
         # A person's messages have ids the job gives; those are the same in every run.
         r"(?!0{8}-)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"
         r"|\b(?:resp-|mid_)[0-9a-f]{16}\b|\b(?:dev_|run-)[0-9a-f]{12}\b"
+        r"|(?<=/work-)[0-9a-f]{8}\b|(?<=tst/wt/)[0-9a-f]{8}\b"
         r'|(?<="turn_key":)\s*"[0-9a-f]{32}"|(?<="plan_id":)\s*"[0-9a-f]{16,20}"'
         r'|(?:(?<=artifacts/)|(?<="artifact_id":")|(?<="artifact_id": ")|(?<="id":")|(?<="id": "))'
         r"(?!0{32})[0-9a-f]{32}\b",
         "The engine makes them up: chats, answers, devices, helpers, files it gives out, "
-        "what an undo is about to do, the computer's own name.",
+        "what an undo is about to do, the computer's own name, a chat's copy of the project (its "
+        "folder and its branch).",
         paired=True,
     ),
     MayDiffer(
@@ -203,6 +205,16 @@ MESSAGES_LEFT_OUT = {
     "in which chats it says something else than the last list before it: that is what a window "
     "still did not know when all was at rest. How many came by themselves is told, too, when it "
     "is no matter of chance, see ``unasked.py``.",
+}
+
+#: Messages that are compared one by one where the window asked for them, and not where they came
+#: by themselves. What ``session_list`` is told by is told of these, too: in what the answer to
+#: the last question, which the runner asks at the end of each job, says something else than the
+#: last such message before it.
+MESSAGES_PUSHED = {
+    "setup_state": "Pushed when something in the settings has changed, a phone has connected or "
+    "left, with what else changed meanwhile: the clock decides how many come, where they lie "
+    "among the other messages and what those in the middle hold.",
 }
 
 #: What a window does not know before it asks and need not: these come with the next change.

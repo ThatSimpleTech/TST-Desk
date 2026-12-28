@@ -10,20 +10,29 @@ from wholejobs import (
     equal,
     holds,
     job,
+    leaks,
     say,
     todo,
     true,
     wait,
 )
 
-#: Shaped like a key, and none; in two parts, so that nobody's search for lost keys finds it.
+#: Shaped like keys, and none; in two parts, so that nobody's search for lost keys finds them.
 KEY = "sk-or-" + "v1-" + "62ad73be84cf95d0" * 4
+CUT_KEY = "sk-or-" + "v1-" + "73be84cf95d062ad" * 4
+GONE = "[REDACTED]"
+#: Of a message that has left the chat's file so many letters are shown.
+SHOWN = 20_000
+_BEGIN = f"What did I plant? My key is {KEY}."
+#: The second key stands where the message is cut. Cut before the keys are hidden, it would leave
+#: thirteen letters, too few to be known for a key.
+QUESTION = f"{_BEGIN:.<{SHOWN - 14}} {CUT_KEY} is another one.{' So it is.' * 20}"
 #: More than the 10,000 messages a chat keeps as shipped.
 NUMBERS = [f"{number} " for number in range(11_000)]
 CHECK = "diff plan.txt beds.txt"
 #: What has no message any more, without the steps of the work. The long answer still has some.
 TOLD = [
-    ("user", "What did I plant? My key is [REDACTED]."),
+    ("user", QUESTION.replace(KEY, GONE).replace(CUT_KEY, GONE)[:SHOWN].rstrip() + " …"),
     ("assistant", f"Yes, {CHECK} passed.\n\nTulips, near the gate."),
     ("assistant", "Goal: met"),
     ("user", "Count very far."),
@@ -46,7 +55,7 @@ async def long_chat_opens(j: Job) -> None:
     )
     window = await j.open_chat()
     chat = window.chat
-    await window.write(f"What did I plant? My key is {KEY}.")
+    await window.write(QUESTION)
     await window.end(approving=True)
     await window.say("Count very far.")
     equal(window.answer(), "".join(NUMBERS), "the long answer")
@@ -68,9 +77,12 @@ async def long_chat_opens(j: Job) -> None:
         (row,) = late.all("task_list")[-1]["items"]
         equal(row["content"], "Look at the beds", "the list beside the chat")
         equal((past["user_turns"], past["truncated"]), (2, False), "the questions before it")
+        for key in (KEY, CUT_KEY):
+            equal(leaks.shown(j, key[:12]), [], "the messages with the beginning of a key")
         equal(late.all("replay_done")[0]["seq"], late.last_seq(), "the end of what was")
 
     await opens(await j.window())
+    await opens(await j.phone(window))
     # From the middle on: the rest and no more. A client that knows of no extras gets none.
     middle = await j.window()
     await middle.show(chat, last - 4)

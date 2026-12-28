@@ -129,6 +129,7 @@ class Job:
         self.home = box.HOME
         self._ids = 0
         self._trouble: list[str] = []
+        self._told: list[str] = []
         self.engine = Engine(engine, recording, watch, self._quits, self._trouble.append)
         self._before = False
         self.model = StandIn(recording, self._trouble.append)
@@ -302,9 +303,14 @@ class Job:
         if self._trouble:
             raise JobFailed("; ".join(self._trouble))
 
+    def tell(self, what: str) -> None:
+        """Say this beside the job's result, good or not: a time that is told and not judged."""
+        self._told.append(what)
+
     def note(self) -> dict[str, Any]:
         """The job's numbers for the recording."""
         return {
+            "told": self._told,
             "model_calls": sum(len(model.requests) for model in self.models),
             "engine_runs": self.engine.runs,
             "windows": len(self.windows),

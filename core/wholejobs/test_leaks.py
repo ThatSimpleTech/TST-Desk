@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import socket
 from pathlib import Path
@@ -10,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from . import leaks
+from . import box, leaks
 from .job import KEY
 
 
@@ -64,3 +65,25 @@ def test_things_that_cannot_be_read_do_not_end_the_look(
     with socket.socket(socket.AF_UNIX) as line:
         line.bind("line")
         assert leaks.files_with(KEY) == [job.scratch / "z"]
+
+
+def test_a_text_in_pieces_is_found_where_it_is_shown_and_kept(
+    job: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    whole = {"type": "tool_result", "output": f"it is {KEY}"}
+    cut = [
+        {"type": "shell_output", "chunk": KEY[:9]},
+        {"type": "ping"},
+        {"type": "shell_output", "chunk": KEY[9:]},
+    ]
+    job.windows = [
+        SimpleNamespace(number=1, messages=[*cut, {"type": "user_turn", "content": KEY[:9]}]),
+        SimpleNamespace(number=2, messages=[whole]),
+    ]
+    assert leaks.shown(job, KEY) == ["shell_output to window 1", "tool_result to window 2"]
+    monkeypatch.setattr(box, "DATA", job.data)
+    log = job.data / "sessions/a/events.jsonl"
+    log.parent.mkdir(parents=True)
+    log.write_text("".join(json.dumps(message) + "\n" for message in cut))
+    (job.scratch / "note.txt").write_text(KEY)
+    assert leaks.kept(KEY) == ["events.jsonl", "note.txt"]

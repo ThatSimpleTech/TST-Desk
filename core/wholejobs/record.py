@@ -111,10 +111,15 @@ class WindowLog:
         self._recording = recording
         self._file = file
 
-    def note(self, who: str, frame: str) -> None:
-        """A message from ``window`` or ``engine``; or what happened to the ``connection``."""
+    def note(self, who: str, frame: str, asks_for: str = "") -> None:
+        """A message from ``window`` or ``engine``; or what happened to the ``connection``.
+
+        With a question of the window's, the kind of message that answers it.
+        """
         told = frame if _one_object(frame) else json.dumps(frame, ensure_ascii=False)
-        self._file.write(f'{{"at": {self._recording.at()}, "from": "{who}", "message": {told}}}\n')
+        more = f', "asks_for": "{asks_for}"' if asks_for else ""
+        at = self._recording.at()
+        self._file.write(f'{{"at": {at}, "from": "{who}"{more}, "message": {told}}}\n')
 
 
 def _one_object(frame: str) -> bool:

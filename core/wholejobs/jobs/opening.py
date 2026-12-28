@@ -1,6 +1,8 @@
-"""A chat is opened and something is said to it in the same moment."""
+"""The app is opened for the first time, and a chat is opened and written to in one moment."""
 
-from wholejobs import Job, equal, job, say
+import stat
+
+from wholejobs import KEY, Job, equal, job, say, true
 
 
 @job("A task sent again in plan mode, the moment a chat opens, reaches the window whole.")
@@ -24,3 +26,20 @@ async def plan_switch_at_opening(j: Job) -> None:
     plan = [m["plan"] for m in window.all("tier_state")]
     equal(plan[-1:], [True], "the plan switch as the window shows it")
     equal(window.answer(), "Here is what I would do.", "the answer")
+
+
+@job(
+    "The settings are closed to others who use the computer, from their first writing on.",
+    known_fault={
+        "others may read the settings of a new computer": "The first config.yaml is a copy of the "
+        "shipped file, with the rights any new file has. It is closed with the first change in the "
+        "settings. In every run."
+    },
+)
+async def settings_are_closed_from_the_first(j: Job) -> None:
+    window = await j.window()
+    rights = stat.S_IMODE((j.data / "config.yaml").stat().st_mode)
+    true(not rights & 0o077, "others may read the settings of a new computer")
+    await window.add_model(KEY)
+    rights = stat.S_IMODE((j.data / "config.yaml").stat().st_mode)
+    equal(rights, 0o600, "the rights of the settings after a change")

@@ -45,16 +45,20 @@ async def _play(kind: Kind, job: Job) -> None:
 
 
 async def _over(job: Job) -> None:
-    """The windows ask for the list a last time and leave, and the engine is quit.
+    """The windows ask for the settings and the list a last time and leave; the engine is quit.
 
     At rest first. What a turn leaves behind, its row in the audit log and its mark in the list
     of chats, comes a moment after the window was told that it is over.
     """
     await job.saved()
-    for window in job.windows:
-        if window.open:
-            await window.ask("list_sessions", "session_list")
-            await window.leave()
+    open_ones = [window for window in job.windows if window.open]
+    for window in open_ones:
+        if window.all("setup_state"):  # another computer is not sent them
+            await window.ask("get_setup_state", "setup_state")
+        await window.ask("list_sessions", "session_list")
+    # Only now: the settings say of a phone whether it is there.
+    for window in open_ones:
+        await window.leave()
     await job.engine.end()
 
 

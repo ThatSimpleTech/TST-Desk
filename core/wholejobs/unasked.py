@@ -7,9 +7,11 @@ engines differ when no one answer fits both. A job that is over soon says little
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from functools import partial
 from itertools import pairwise
 
+from .steady import MESSAGES_PUSHED
 from .taken import Row, Taken
 
 #: From at least to at most so many seconds.
@@ -30,12 +32,21 @@ def unasked(one: Taken, other: Taken) -> Iterator[tuple[str, str]]:
     told = "after a start it comes in"
     yield from _apart("the clock's look at the models", told, _looks(one), _looks(other))
     for name in one.windows.keys() & other.windows.keys():
-        first, second = _pushed(one.windows[name]), _pushed(other.windows[name])
-        if max(first, second) > 2 * min(first, second) + 3:
-            yield (
-                f"window {name}, the list of chats",
-                f"came {first} times without a question in the first, {second} times in the second",
-            )
+        yield from _times(f"window {name}, the list of chats", _pushed, one, other, name)
+        for kind in MESSAGES_PUSHED:
+            count = partial(_unasked, kind)
+            yield from _times(f"window {name}, the {kind}", count, one, other, name)
+
+
+def _times(
+    what: str, count: Callable[[list[Row]], int], one: Taken, other: Taken, name: str
+) -> Iterator[tuple[str, str]]:
+    first, second = count(one.windows[name]), count(other.windows[name])
+    if max(first, second) > 2 * min(first, second) + 3:
+        yield (
+            what,
+            f"came {first} times without a question in the first, {second} times in the second",
+        )
 
 
 def still_at_work(one: Taken, other: Taken) -> Iterator[str]:
@@ -130,3 +141,8 @@ def _pushed(rows: list[Row]) -> int:
     """How many lists of chats came that the window did not ask for."""
     lists = sum(row.kind == "session_list" for row in rows)
     return max(0, lists - sum(row.who == "window" and row.kind in _FOR_THE_LIST for row in rows))
+
+
+def _unasked(kind: str, rows: list[Row]) -> int:
+    """How many messages of this kind came that are no answer to a question of the window's."""
+    return sum(row.kind == kind for row in rows) - len(Taken.answers(rows, kind))

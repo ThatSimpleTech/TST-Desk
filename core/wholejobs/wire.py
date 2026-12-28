@@ -59,7 +59,10 @@ def event(
     }
     if usage is not None:
         event["usage"] = usage
-    chunk(writer, b"data: " + json.dumps(event, ensure_ascii=False).encode() + b"\n\n")
+    text = json.dumps(event, ensure_ascii=False)
+    if any("\ud800" <= sign <= "\udfff" for sign in text):  # half a sign has no bytes of its own
+        text = json.dumps(event)
+    chunk(writer, b"data: " + text.encode() + b"\n\n")
 
 
 def deltas(piece: Piece, index: int, name: str) -> list[dict[str, Any]]:

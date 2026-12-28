@@ -1,10 +1,15 @@
 """A model's server that goes away in the middle of an answer and comes back."""
 
+import asyncio
+
 from wholejobs import Job, call, equal, holds, job, say, wait
+
+from .windows import hears_that_the_line_is_there
 
 
 @job(
-    "When the model's server goes away, the chat says so, waits, and goes on by itself.",
+    "When the model's server goes away, the chat says so, waits, and goes on by itself. A phone "
+    "that looks on hears all the while that its line is there.",
     limit=240,
     long=True,
 )
@@ -16,6 +21,9 @@ async def server_goes_and_comes_back(j: Job) -> None:
         say("On Monday there were 50."),
     )
     window = await j.open_chat()
+    phone = await j.phone(window)
+    await phone.show(window.chat)
+    pings = asyncio.create_task(hears_that_the_line_is_there(phone))
     await window.write("How many visitors came on Monday?")
     await window.sees("On Monday ")
     await j.model.stop()
@@ -28,3 +36,6 @@ async def server_goes_and_comes_back(j: Job) -> None:
     equal(end["failed"], False, "whether the turn failed")
     equal(window.answer(), "On Monday there were 50.", "the answer")
     holds(j.model.calls[-1].text, "mon,50", "what the model still knows of the file")
+    await phone.end()
+    equal(phone.answer(), "On Monday there were 50.", "the answer on the phone")
+    await pings
