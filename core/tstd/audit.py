@@ -36,9 +36,10 @@ from typing import Any, Literal
 from .approval_record import ApprovalDecision, ApprovalResult, Approver, ApproverKind
 from .audit_chain import SCHEMA_V9
 from .audit_keep import KeepingStore
-from .audit_ops import Insert, RowsOp, SessionOp, valid_text, valid_values
+from .audit_ops import Insert, RowsOp, SessionOp, valid_values
 from .audit_schema import SCHEMA_V11, SCHEMA_V12
 from .logging import redact_secrets, redact_structure, user_data_dir
+from .valid_text import valid_text
 
 DecisionClass = Literal["A", "B", "C"]
 ToolCallStatus = Literal["success", "error", "refused"]

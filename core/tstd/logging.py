@@ -1292,6 +1292,76 @@ _STREAM_VALUE_LEAD = re.compile(rf"{_STREAM_NAME}{_STREAM_LEAD}|(?<=--){_STREAM_
 _STREAM_VALUE = re.compile(r"(?![$({\[<])[^\s\"'(){}\[\],;&]++")
 _STREAM_QUOTED = {q: re.compile(rf"(?![$<])[^\s(\[{{{q}]++") for q in "\"'"}
 _STREAM_QUOTED["`"] = re.compile(r"[^\s(\[{`]++")  # the upper-case rule reads it as a value's start
+# What ends a sentence or a part of one in Chinese and Japanese, which have no
+# blanks: no key and no password holds it.
+_STREAM_SENTENCE = re.compile("[\u3001\u3002\uff01\uff0c\uff1a\uff1b\uff1f\u300c\u300d]")
+
+
+def _is_no_key(value: str) -> bool:
+    """Whether *value*, which has not ended, can be no key any more (TD-5569).
+
+    Without a digit, "/", "+" or "=" the whole-text scrub takes it for words
+    ("token: words-with-dashes"), and a key has one of them early: of a billion
+    random keys, less than one has none in its first 128 letters.
+    """
+    if any(c.isdigit() or c in "/+=" for c in value):
+        return False
+    return len(value) >= _STREAM_CONTEXT or _STREAM_SENTENCE.search(value) is not None
+
+
+def _open_values(text: str) -> Iterator[int]:
+    """Where the values begin that a credential's name stands before and that run
+    to the end of *text*."""
+    if "=" in text or ":" in text or "--" in text:
+        for lead in _STREAM_VALUE_LEAD.finditer(text):
+            at = lead.end()
+            quote = text[at - 1]
+            value = _STREAM_QUOTED.get(quote, _STREAM_VALUE)
+            if value.fullmatch(text, at) is not None or (quote == "`" and at == len(text)):
+                yield at
+
+
+# The user info of a link that reads as its host and port: a quiet stream lets it
+# go ("http://localhost:3000").
+_STREAM_HOST = re.compile(
+    r"(?:\[[0-9A-Fa-f:.]*\]?|[\w-]+(?:\.[\w-]*)+|[\w-]+(?=:)|[A-Za-z-]{1,15})(?::[0-9]{0,5})?"
+)
+
+
+def _open_userinfo(text: str) -> int | None:
+    """Where the user info of a link that runs to the end of *text* begins."""
+    host = text.rfind("://") + 3
+    if (
+        2 < host < len(text)
+        and _STREAM_USERINFO.fullmatch(text, host) is not None
+        and _STREAM_SCHEME.search(text, max(0, host - 24), host) is not None
+    ):
+        return host
+    return None
+
+
+def _open_known(text: str) -> Iterator[int]:
+    """Where the first letters of a known secret begin that run to the end of *text*."""
+    for known in _KNOWN_SECRETS:
+        at = text.find(known[0], max(0, len(text) - len(known) + 1))
+        while at != -1 and not known.startswith(text[at:]):
+            at = text.find(known[0], at + 1)
+        if at != -1:
+            yield at
+
+
+def _has_much_of_a_key(text: str) -> bool:
+    """Whether the end of *text* has so much of a key's start that a quiet stream
+    goes on holding it (TD-5569): most of it would show. A word with "sk-" in it
+    ("disk-usage-report") has no digit and no capital."""
+    token = _STREAM_TOKEN.search(text, len(text.rstrip(_STREAM_RUN)))
+    begun = token.group() if token is not None else ""
+    if len(begun) >= 12 and any(c.isdigit() or c.isupper() for c in begun[4:]):
+        return True
+    if any(len(text) - at >= 4 for at in _open_known(text)):
+        return True
+    userinfo = _open_userinfo(text)
+    return userinfo is not None and _STREAM_HOST.fullmatch(text, userinfo) is None
 
 
 def _still_read(text: str) -> str:
@@ -1322,27 +1392,14 @@ def _key_start(text: str, holds_key: bool) -> int:
                 starts.append(after + token.start())
         if _STREAM_BEARER.search(text, max(0, run - 7), run) is not None:
             starts.append(run)
-    host = text.rfind("://") + 3
-    if (
-        2 < host < end
-        and _STREAM_USERINFO.fullmatch(text, host) is not None
-        and _STREAM_SCHEME.search(text, max(0, host - 24), host) is not None
-    ):
-        starts.append(host)
-    for known in _KNOWN_SECRETS:
-        at = text.find(known[0], max(0, end - len(known) + 1))
-        while at != -1 and not known.startswith(text[at:]):
-            at = text.find(known[0], at + 1)
-        starts.append(at if at != -1 else end)
-    if "=" in text or ":" in text or "--" in text:
-        for lead in _STREAM_VALUE_LEAD.finditer(text):
-            at = lead.end()
-            quote = text[at - 1]
-            value = _STREAM_QUOTED.get(quote, _STREAM_VALUE)
-            if value.fullmatch(text, at) is not None or (quote == "`" and at == end):
-                # The upper-case rule masks a backtick with the value.
-                starts.append(at - 1 if quote == "`" else at)
-                break
+    if (userinfo := _open_userinfo(text)) is not None:
+        starts.append(userinfo)
+    starts += _open_known(text)
+    for at in _open_values(text):
+        if any(a <= at < b for a, b in keys) or not _is_no_key(text[at:]):
+            # The upper-case rule masks a backtick with the value.
+            starts.append(at - 1 if text[at - 1] == "`" else at)
+            break
     start = min(starts)
     if start < end:
         # A key that goes on there, or ends there, is held with it.
@@ -1359,7 +1416,8 @@ class KeyStreams:
     while a key is open (its BEGIN line came, its END line not yet) nothing,
     until its END line comes, and otherwise all but an end that may be the
     start of a key. ``flush(stream)`` returns what *stream* holds, scrubbed as
-    the end of its text. ``end(stream)`` forgets it.
+    the end of its text; ``flush_quiet(stream)`` does so for a stream that may
+    go on. ``end(stream)`` forgets it.
     """
 
     def __init__(self) -> None:
@@ -1367,6 +1425,8 @@ class KeyStreams:
         self._open: set[object] = set()
         # The end of what went out of each stream, as it was and scrubbed.
         self._before: dict[object, tuple[str, str]] = {}
+        # What of an open key's BEGIN line went out while its stream was quiet.
+        self._shown: dict[object, str] = {}
 
     def __len__(self) -> int:
         return len(self._held.keys() | self._open | self._before.keys())
@@ -1383,6 +1443,7 @@ class KeyStreams:
         self._held.pop(stream, None)
         self._open.discard(stream)
         self._before.pop(stream, None)
+        self._shown.pop(stream, None)
 
     def end_where(self, done: Callable[[object], bool]) -> None:
         """Forget every stream *done* says is over."""
@@ -1405,21 +1466,47 @@ class KeyStreams:
         held = self._held.pop(stream, "")
         if stream in self._open:
             self._open.discard(stream)
-            return redact_secrets(held)
+            return self._after_shown(stream, redact_secrets(held))
         return self._go_out(stream, held)
+
+    def flush_quiet(self, stream: object) -> str:
+        """What *stream* holds, scrubbed as the end of its text, though more may
+        come: if it was a key's start after all, what comes is still read after
+        it. A private key, or what has much of another, stays held."""
+        held = self._held.get(stream, "")
+        whole = self._before.get(stream, ("", ""))[0] + held
+        scrubbed = redact_secrets(whole)
+        if stream in self._open or _has_much_of_a_key(scrubbed):
+            return ""
+        self._held.pop(stream, None)
+        out = self._go_out(stream, held, scrubbed)
+        if (start := _key_start(whole, scrubbed != whole)) < len(whole):
+            begun = whole[max(0, start - _STREAM_CONTEXT) :]
+            self._before[stream] = (begun, redact_secrets(begun))
+        return out
 
     def _read(self, stream: object, text: str) -> str:
         """*text* with no key open before it."""
+        before = self._before.get(stream, ("", ""))[0]
+        whole = before + text
         begin = None
-        for match in _STREAM_KEY_BEGIN.finditer(text):
-            begin = match
-        if begin is not None and not _STREAM_KEY_END.search(text, begin.end()):
+        for match in _STREAM_KEY_BEGIN.finditer(whole):
+            if match.end() > len(before):
+                begin = match
+        if begin is not None and not _STREAM_KEY_END.search(whole, begin.end()):
             # A key opens: what comes before it goes out, the rest is held.
             self._open.add(stream)
-            before = self._go_out(stream, text[: begin.start()])
+            at = begin.start()
+            out = self._go_out(stream, whole[len(before) : at])
+            if at < len(before):
+                self._shown[stream] = before[at:]
             self._before.pop(stream, None)
-            return before + self._read_key(stream, text[begin.start() :], "")
+            return out + self._read_key(stream, whole[at:], "")
         return self._let_go(stream, text)
+
+    def _after_shown(self, stream: object, out: str) -> str:
+        """*out*, the text of an open key, without what of it had gone out."""
+        return out.removeprefix(self._shown.pop(stream, ""))
 
     def _let_go(self, stream: object, text: str) -> str:
         """*text* scrubbed, but for an end that may be the start of a key
@@ -1452,14 +1539,18 @@ class KeyStreams:
         # Near a key all of it: the next one may stand right after it.
         kept = _still_read(whole) if scrubbed == whole else whole
         if len(kept) > 2 * _STREAM_CONTEXT:
-            kept = kept[-_STREAM_CONTEXT:]
+            value = next(_open_values(kept), None)
+            if value is None:
+                kept = kept[-_STREAM_CONTEXT:]
+            else:  # of a long value its start, where its name stands
+                kept = kept[: value + _STREAM_CONTEXT][-2 * _STREAM_CONTEXT :]
         self._before[stream] = (kept, scrubbed if kept == whole else redact_secrets(kept))
         if scrubbed.startswith(shown):
             return scrubbed[len(shown) :]
         # A mask now covers the end of what went out (a letter of "sk-", what a
         # reply said before it went on thinking): the rest of it is masked.
         out = len(before)
-        spans = [(max(a - out, 0), b - out) for a, b in secret_spans(whole) if b > out]
+        spans = [(max(a - out, 0), b - out) for a, b in _all_spans(whole) if b > out]
         return _masked(text, spans)
 
     def _read_key(self, stream: object, held: str, chunk: str) -> str:
@@ -1468,7 +1559,8 @@ class KeyStreams:
         end = _STREAM_KEY_END.search(text, max(0, len(held) - _STREAM_END_OVERLAP))
         if end is not None:
             self._open.discard(stream)
-            return redact_secrets(text[: end.end()]) + self._read(stream, text[end.end() :])
+            out = self._after_shown(stream, redact_secrets(text[: end.end()]))
+            return out + self._read(stream, text[end.end() :])
         if len(text) > _STREAM_OPEN:
             # Past the most it holds: what comes before the last BEGIN line in
             # it goes out, and it holds on from that line (a grep hit's header
@@ -1479,8 +1571,9 @@ class KeyStreams:
             for match in _STREAM_KEY_BEGIN.finditer(text, 1):
                 later = match
             if later is None:
-                return self._let_go(stream, text)
-            return redact_secrets(text[: later.start()]) + self._read(stream, text[later.start() :])
+                return self._after_shown(stream, self._let_go(stream, text))
+            out = self._after_shown(stream, redact_secrets(text[: later.start()]))
+            return out + self._read(stream, text[later.start() :])
         self._held[stream] = text
         return ""
 
@@ -1510,6 +1603,18 @@ def secret_spans(text: str) -> list[tuple[int, int]]:
     found += _assignment_spans(text)
     merged = _merged(found)
     return merged
+
+
+def _all_spans(text: str) -> list[tuple[int, int]]:
+    """:func:`secret_spans`, and the keys :func:`redact_secrets` finds only once
+    the one before them is masked: "AIza…eyJ…", glued to it (TD-5569)."""
+    spans = secret_spans(text)
+    while True:
+        masked, back = _masked_with_origin(text, spans)
+        more = _merged(spans + back(secret_spans(masked)))
+        if more == spans:
+            return spans
+        spans = more
 
 
 # A URL, without the sentence punctuation that may follow it.

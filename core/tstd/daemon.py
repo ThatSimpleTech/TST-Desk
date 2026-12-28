@@ -776,7 +776,7 @@ from .speech import transcribe as transcribe_speech
 from .start_heartbeat import StartHeartbeat
 from .steering_proposals import decide as decide_steering
 from .steering_proposals import expire_restored as expire_restored_steering
-from .store_recovery import Recovery
+from .store_recovery import Recovery, kept_count, kept_files
 from .tailscale_bind import InterfaceEnumerator, resolve_remote_bind
 from .task_list import keep_task_list_visible, restore_task_list
 from .tools import ToolDispatcher, create_registry, register_builtin_handlers
@@ -1371,6 +1371,9 @@ def _shipped_typesafe_base_url() -> str:
 
 #: The connection whose message is being handled, or None outside a handler.
 _ANSWERING: ContextVar[object | None] = ContextVar("tstd_answering", default=None)
+#: A list the reply shares with the other windows, before and after its scrub:
+#: with many chats the scrub is nearly all a list costs (TD-5569).
+_SCRUBBED: ContextVar[tuple[str, str] | None] = ContextVar("tstd_scrubbed", default=None)
 
 #: A reply at least this long is scrubbed on a worker thread (TD-5446). A
 #: reply under it holds the event loop for about 3 ms at most; a thread's
@@ -1593,6 +1596,16 @@ def _job_templates_event(views: list[TemplateView], *, saved_by_newer: bool = Fa
     ).model_dump_json()
 
 
+def _store_recovered(row: Recovery) -> StoreRecovered:
+    return StoreRecovered(
+        store=row.store,  # type: ignore[arg-type]
+        kept_as=row.kept_as,
+        from_backup=row.from_backup,
+        rebuilt=row.rebuilt,
+        memory_only=row.memory_only,
+    )
+
+
 def _recovery_detail(event: StoreRecovered) -> str:
     """The Doctor row for one store that could not be read at start."""
     if event.store == "audit":
@@ -1602,6 +1615,9 @@ def _recovery_detail(event: StoreRecovered) -> str:
                 "this run keeps its audit records in memory only."
             )
         return f"audit.db was damaged and kept as {event.kept_as}; a new audit log was started."
+    if event.store not in ("sessions", "jobs"):  # TD-5569: a small file, which has no backup
+        what = event.kept_as.split(".damaged-")[0].split(".unread-")[0]
+        return f"{what} could not be read and was kept as {event.kept_as}; it starts anew."
     name = "sessions.json" if event.store == "sessions" else "jobs.json"
     found = f"could not be read and was kept as {event.kept_as}" if event.kept_as else "was missing"
     return (
@@ -1742,9 +1758,12 @@ class Daemon:
         self._waiting_rows: dict[str, tuple[str, int, bool, bool]] = {}
         # Chats whose row says that they wait for their model server.
         self._server_waits: set[str] = set()
+        # Chats the windows' lists show at work (TD-5570).
+        self._at_work: set[str] = set()
         # TD-5523: the session list on its way to every window, and whether a
         # row changed since it was built.
         self._list_push: asyncio.Task[None] | None = None
+        self._lists_built = 0  # TD-5569: tells a verb whether its list is still the newest
         self._list_changed = False
         self._restore_locks: dict[str, asyncio.Lock] = {}
         self._restore_progress: tuple[int, int] = (0, 0)
@@ -1762,10 +1781,19 @@ class Daemon:
         # SECUX2-01: which folders' own instructions load. A chat's worktree
         # reads its project's decision.
         self.folder_trust = FolderTrustStore(self.data_dir)
+        self.folder_trust.keep_damaged()
         self._start_step("opened folder trust")
         self.folder_trust.set_project_lookup(self._project_of_workspace)
         bind_folder_trust(self.folder_trust)
         self._audit_recovery: Recovery | None = None
+        # TD-5569: how many of the kept small files the open windows know of.
+        # Before the first one opens, there is none to tell; each is told all
+        # when it opens.
+        self._told_kept = kept_count()
+        # TD-5569: how many reads of the settings' state have begun, and of the
+        # finished ones the state of the one that began last.
+        self._setup_reads = 0
+        self._newest_setup: tuple[int, SetupState] | None = None
         # When set, a watchdog task shuts the daemon down if this host dies.
         self._parent_pid = parent_pid
         self._parent_poll_interval = 1.0
@@ -2141,6 +2169,27 @@ class Daemon:
         return await self._client_for((config or self.config).tier("brain"))
 
     async def _setup_state_event(self) -> SetupState:
+        """The settings as they are now, never older than what a caller already got.
+
+        A read waits for the key store and the connectors, so of two that run at
+        once the older may finish last: two windows that changed a setting at the
+        same moment could then end on the setting before (TD-5569). It gets what
+        the newer one read, which holds its own change too. Nobody waits for
+        another read. The caller sends it without yielding first.
+        """
+        self._setup_reads += 1
+        begun = self._setup_reads
+        state = await self._read_setup_state()
+        if self._newest_setup is None or begun > self._newest_setup[0]:
+            self._newest_setup = (begun, state)
+        return self._newest_setup[1]
+
+    def _newest_setup_frame(self) -> str:
+        """The newest state read, for a caller that sent something since its own read (TD-5569)."""
+        assert self._newest_setup is not None
+        return scrub_wire_json(self._newest_setup[1].model_dump_json())
+
+    async def _read_setup_state(self) -> SetupState:
         """Current onboarding state (TD-1101): key presence + preset choice.
 
         ``has_api_key`` is the wizard's first-run signal; presence is probed
@@ -3160,6 +3209,9 @@ class Daemon:
         self._slug_snapshot = _snapshot_slugs(self.config)
         log.info("model added", extra={"extra_fields": {"preset": name}})
         await self._tell_other_windows_the_catalog()
+        await self._note_phone_change(
+            MODELS_AND_KEYS, f"added the model '{msg.label}' ({msg.slug})."
+        )
         return (await self._setup_state_event()).model_dump_json()
 
     async def _handle_catalog_edit(
@@ -3580,11 +3632,11 @@ class Daemon:
 
         # ERR2B-04: a store that could not be read stays visible here too.
         for event in self._store_recoveries():
-            checks.append(
-                DiagnosticCheck(
-                    name=f"store:{event.store}", status="warn", detail=_recovery_detail(event)
-                )
-            )
+            # Two of one kind (two switches, two chats' files) are two rows (TD-5569).
+            name = f"store:{event.store}"
+            if any(check.name == name for check in checks):
+                name = f"{name}:{event.kept_as}"
+            checks.append(DiagnosticCheck(name=name, status="warn", detail=_recovery_detail(event)))
 
         # TD-5279: a phone permission left on is worth seeing outside Settings.
         phone_row = self.phone_store.doctor_row()
@@ -4237,10 +4289,11 @@ class Daemon:
             # returns. A loop or task cancelled above may have left one in its
             # thread (see data_writes).
             await phases.run("data_writes", settle_data_writes())
-            # TD-5129: write any reply text still buffered, then let go of the
-            # file. After the last event write, so none opens it again.
-            await phases.run("session_index", asyncio.to_thread(self._close_session_index))
             await phases.run("session_store", self._session_store.flush())
+            # TD-5129: write any reply text still buffered, then let go of the
+            # file. After the last event write, so none opens it again; and
+            # after the list, since a deleted chat's words may take a moment.
+            await phases.run("session_index", asyncio.to_thread(self._close_session_index))
             phases.log_if_slow()
         log.info("shutdown complete")
 
@@ -4312,6 +4365,11 @@ class Daemon:
         from .lsp import default_pool
 
         await phases.run("lsp", default_pool().aclose())
+
+    def _clear_deleted_words(self) -> None:
+        """Take the words of deleted chats out of the search file, beside the work (TD-5569)."""
+        clearing = asyncio.to_thread(self._session_index.clear_words)
+        self._tasks.append(asyncio.create_task(clearing, name="deleted-words"))
 
     def _close_session_index(self) -> None:
         self._session_index.flush()
@@ -4513,6 +4571,17 @@ class Daemon:
             "waiting chats surveyed",
             extra={"extra_fields": {"chats": len(self._restore_pending), "caught_up": caught}},
         )
+        await self._forget_unknown_chats()
+        self._clear_deleted_words()
+
+    async def _forget_unknown_chats(self) -> None:
+        """Drop from the search file the chats that are gone everywhere else: a stop
+        came in the middle of their deletion (TD-5569)."""
+        for sid in await asyncio.to_thread(self._session_index.sessions):
+            if self._session_store.get(sid) or self.session_registry.get(sid):
+                continue
+            if not await asyncio.to_thread(self._session_persist.dir_for(sid).is_dir):
+                await write_off_loop(self._session_index.forget, sid)
 
     async def _survey_waiting(self) -> int:
         """Note each waiting chat's row, and index what search missed. Returns how many."""
@@ -4899,9 +4968,15 @@ class Daemon:
             self._list_push = asyncio.create_task(self._push_list(), name="session-list")
 
     async def _changed_list(self) -> str:
-        """The reply to a verb that changed the list; every other window gets it too (TD-5568)."""
-        await self.hub.push_rows(exclude=_ANSWERING.get())
-        return await self._handle_list_sessions()
+        """The reply to a verb that changed the list; every other window gets it too (TD-5568).
+
+        One list for both (TD-5569). The push yields: when another list was
+        built meanwhile, this window may have it already, and gets a new one.
+        """
+        listing = await self._handle_list_sessions()
+        built = self._lists_built
+        _SCRUBBED.set(await self.hub.push_rows(exclude=_ANSWERING.get(), own=listing))
+        return listing if built == self._lists_built else await self._handle_list_sessions()
 
     async def _push_list(self) -> None:
         while self._list_changed:
@@ -4917,6 +4992,16 @@ class Daemon:
     async def _keep_ending(self, session_id: str, ended: SessionEnding | None) -> None:
         """Keep how the last turn ended, for after the mark is gone (TD-5522)."""
         if await self._session_store.set_ended(session_id, ended):
+            self._announce_list()
+
+    def _tell_work(self, sess: Session) -> None:
+        """Tell every window when a chat's work begins or is over (TD-5570).
+
+        Work that ends well leaves no mark, and a second message changes none,
+        so neither told a window that looks at another chat.
+        """
+        if sess.turn_in_flight != (sess.id in self._at_work):
+            self._at_work.symmetric_difference_update({sess.id})
             self._announce_list()
 
     async def _scheduled_run_turn(self, workspace: Path, message: str) -> TurnResult:
@@ -5033,6 +5118,8 @@ class Daemon:
             await self._session_store.set_effort(
                 event.session_id, effort_record(event.effort, event.ultracode)
             )
+        if live is not None:
+            self._tell_work(live)
         if live is not None and not isinstance(event, ProviderRetry):
             await self._keep_server_wait(live, event)
         if live is not None and isinstance(event, GoalCheck | TaskList | TurnComplete):
@@ -5165,15 +5252,25 @@ class Daemon:
         # windows what this one's reply already says (TD-5236). A handler
         # runs in its connection's own task, so this is that task's value.
         token = _ANSWERING.set(_connection)
+        shared = _SCRUBBED.set(None)
         try:
             reply = await self._dispatch_message(raw, _connection)
+            scrubbed = _SCRUBBED.get()
         finally:
             _ANSWERING.reset(token)
+            _SCRUBBED.reset(shared)
+        if self._told_kept != kept_count():
+            # On its own: the reply in hand takes its place before anything newer (TD-5569).
+            self._tasks.append(asyncio.create_task(self._tell_kept_files(), name="kept-files"))
         if reply is None:
             return None
         # TD-5015: a viewer's session_list carries every computer's rows;
         # a remote peer's setup_state drops this computer's devices.
-        return await self._scrub_reply(self.hub.finish(reply, _connection), _connection)
+        payload = self.hub.finish(reply, _connection)
+        if scrubbed is not None and scrubbed[0] == payload:
+            async with self.ws_server.replying(_connection):
+                return scrubbed[1]
+        return await self._scrub_reply(payload, _connection)
 
     async def _scrub_reply(self, payload: str, connection: Any) -> str:
         """The reply funnel's scrub (TD-4802), never skipped; a large reply's runs off the loop.
@@ -6228,6 +6325,7 @@ class Daemon:
                 hub=self.hub,
                 trust=self.device_trust,
                 setup_state=self._setup_state_event,
+                newest=self._newest_setup_frame,
             )
         if isinstance(msg, RotateRemoteToken):
             return await self._handle_rotate_remote_token()
@@ -6406,7 +6504,8 @@ class Daemon:
                 persist=self._session_persist,
             )
             if refusal is None:
-                await asyncio.to_thread(self._session_index.remove, msg.session_id)
+                await write_off_loop(self._session_index.forget, msg.session_id)
+                self._clear_deleted_words()
                 self.session_stars = [i for i in self.session_stars if i != msg.session_id]
                 save_session_stars(self.data_dir, self.session_stars)
                 # TD-5471: the chat's browser tab goes too, in the background
@@ -6617,12 +6716,7 @@ class Daemon:
             return scanned.model_dump_json()
 
         if isinstance(msg, AddModel):
-            added = await self._handle_add_model(msg)
-            if json.loads(added).get("type") == "setup_state":
-                await self._note_phone_change(
-                    MODELS_AND_KEYS, f"added the model '{msg.label}' ({msg.slug})."
-                )
-            return added
+            return await self._handle_add_model(msg)
 
         if isinstance(msg, TestModel):
             return (await self._test_model(msg.preset)).model_dump_json()
@@ -8295,13 +8389,14 @@ class Daemon:
 
     async def _handle_set_remote_attach(self, msg: SetRemoteAttach) -> str:
         """The Settings toggle; the other windows and the phones show it too."""
-        reply = await self._switch_remote_attach(msg)
-        if json.loads(reply)["type"] != "error":
-            await self._tell_other_windows_the_catalog()
-        return reply
+        refused = await self._switch_remote_attach(msg)
+        if refused is not None:
+            return refused
+        await self._tell_other_windows_the_catalog()
+        return (await self._setup_state_event()).model_dump_json()
 
-    async def _switch_remote_attach(self, msg: SetRemoteAttach) -> str:
-        """Persist the switch and rebind the extra listener only."""
+    async def _switch_remote_attach(self, msg: SetRemoteAttach) -> str | None:
+        """Persist the switch and rebind the extra listener only. An error frame when refused."""
         # TD-5419: checked here, not only at dispatch: pairing turns remote
         # attach on through this handler (review round 2).
         if msg.enabled and managed_guard.remote_off(self.config):
@@ -8341,7 +8436,7 @@ class Daemon:
             await self.ws_server.apply_bind("")
         self.remote_attach_enabled = msg.enabled
         save_remote_attach(self.data_dir, msg.enabled, self.remote_attach_last_bind)
-        return (await self._setup_state_event()).model_dump_json()
+        return None
 
     async def _handle_rotate_remote_token(self) -> str:
         """New phone token from Settings (TD-5005); answers with setup_state."""
@@ -8583,11 +8678,12 @@ class Daemon:
         turned_on = False
         if self.ws_server.extra_host is None:
             turned_on = not self.remote_attach_enabled
-            refused = json.loads(await self._switch_remote_attach(SetRemoteAttach(enabled=True)))
+            refused = await self._switch_remote_attach(SetRemoteAttach(enabled=True))
             # TD-5419: a policy that keeps remote attach off is the reason,
             # not Tailscale (review round 3).
-            if refused.get("type") == "error" and refused.get("code") == "managed_by_policy":
-                return build_error("managed_by_policy", refused.get("message", ""))
+            why = json.loads(refused) if refused is not None else {}
+            if why.get("code") == "managed_by_policy":
+                return build_error("managed_by_policy", why.get("message", ""))
         host = self.ws_server.extra_host
         if host is None or is_loopback_host(host):
             if turned_on:
@@ -8998,6 +9094,7 @@ class Daemon:
                 )
             )
         summaries.sort(key=lambda s: (s.starred, s.updated_at), reverse=True)
+        self._lists_built += 1
         return SessionList(seq=1, sessions=summaries).model_dump_json()
 
     def _release_session(self, session_id: str) -> None:
@@ -9719,7 +9816,7 @@ class Daemon:
         first = edit is None
         loaded_changes, self._outside_untold = self._outside_untold, False
         try:
-            return ConfigEditor(
+            editor = ConfigEditor(
                 root=ROOT_MODEL,
                 defs=editor_defs() if first else {},
                 values=view.values,
@@ -9732,7 +9829,9 @@ class Daemon:
                 file=view.file,
                 edit=edit,
                 loaded_changes=loaded_changes,
-            ).model_dump_json()
+            )
+            # Not the event's own dump: that would show U+FFFD, and a save would keep it.
+            return BaseModel.model_dump_json(editor)
         except PydanticSerializationError:
             # A hand-written escape such as "\ud800" loads as a lone surrogate,
             # which JSON cannot carry. The page shows its error state, rather
@@ -10191,20 +10290,25 @@ class Daemon:
     def _store_recoveries(self) -> list[StoreRecovered]:
         """ERR2B-04: each store that could not be read at start, and what came back."""
         found = [self._session_store.recovery, jobs_recovery(self.data_dir), self._audit_recovery]
-        return [
-            StoreRecovered(
-                store=r.store,  # type: ignore[arg-type]
-                kept_as=r.kept_as,
-                from_backup=r.from_backup,
-                rebuilt=r.rebuilt,
-                memory_only=r.memory_only,
-            )
-            for r in found
-            if r is not None
-        ]
+        return [_store_recovered(r) for r in (*found, *self._kept_files()) if r is not None]
+
+    def _kept_files(self, since: int = 0) -> list[Recovery]:
+        """The small files kept aside, in the data folder and in the chats' projects."""
+        projects = {r.workspace_path for r in self._session_store.records()}
+        return kept_files(self.data_dir, projects, since)
+
+    async def _tell_kept_files(self, exclude: Any = None) -> None:
+        """Tell the open windows of each file found unreadable since the last time (TD-5569)."""
+        since, self._told_kept = self._told_kept, kept_count()
+        if since == self._told_kept:
+            return
+        for row in self._kept_files(since):
+            payload = scrub_wire_json(_store_recovered(row).model_dump_json())
+            await self.ws_server.broadcast(payload, loopback_only=True, exclude=exclude)
 
     async def _on_handshake(self, connection: Any) -> None:
         await self.hub.on_handshake(connection)
+        await self._tell_kept_files(exclude=connection)
         if self.ws_server.peer_view(connection).loopback:
             for event in self._store_recoveries():
                 with contextlib.suppress(Exception):

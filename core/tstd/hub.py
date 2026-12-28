@@ -245,31 +245,46 @@ class Hub:
         with contextlib.suppress(Exception):
             await self._ws.push(connection, payload)  # after any reply in hand (TD-5446)
 
-    async def _merged_list(self) -> str:
-        own = await self._own_session_list()
-        return scrub_wire_json(merge_session_list(own, self.bridge.cached_rows()))
+    async def _merged_list(self, own: str | None = None) -> tuple[str, str] | None:
+        """Every computer's rows as one list, before and after its scrub.
 
-    async def _on_rows(self, changed: bool, requester: Any, exclude: Any = None) -> None:
+        *own* is this computer's part when the caller has it already.
+        """
         try:
-            payload = await self._merged_list()
+            listing = own if own is not None else await self._own_session_list()
+            merged = merge_session_list(listing, self.bridge.cached_rows())
+            return merged, scrub_wire_json(merged)
         except Exception:
             log.exception("could not build the merged session list")
+            return None
+
+    async def _on_rows(self, changed: bool, requester: Any) -> None:
+        listed = await self._merged_list()
+        if listed is None:
             return
-        viewers = self._ws.viewer_connections() if changed else []
-        targets = [connection for connection in viewers if connection is not exclude]
+        targets = self._ws.viewer_connections() if changed else []
         if requester is not None and requester not in targets:
             targets.append(requester)
         # Every viewer at once (TD-5452): one that stopped reading never holds
         # up the next.
-        await self._deliver([(connection, payload) for connection in targets])
+        await self._deliver([(connection, listed[1]) for connection in targets])
 
-    async def push_rows(self, exclude: Any = None) -> None:
+    async def push_rows(
+        self, exclude: Any = None, own: str | None = None
+    ) -> tuple[str, str] | None:
         """Send every viewer the fresh list: a row changed that it cannot know of (TD-5523).
 
         Not *exclude*: the one that changed it, whose reply says it (TD-5568).
+        *own* is that reply's list, so that it is not built a second time.
+        Returns what was sent, before and after its scrub (TD-5569).
         """
-        if any(connection is not exclude for connection in self._ws.viewer_connections()):
-            await self._on_rows(True, None, exclude)
+        if all(connection is exclude for connection in self._ws.viewer_connections()):
+            return None
+        listed = await self._merged_list(own)
+        if listed is not None:
+            viewers = self._ws.viewer_connections()
+            await self._deliver([(c, listed[1]) for c in viewers if c is not exclude])
+        return listed
 
     async def _on_machines(self) -> None:
         frames = []

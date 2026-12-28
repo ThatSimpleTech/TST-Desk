@@ -145,9 +145,12 @@ async def delete_session(
         await runner.cancel()
     release(session_id)
     await registry.remove(session_id)
-    await store.remove(session_id)
+    # The folder before the row: after a stop between the two the chat is still
+    # listed and can be deleted again. The other way round nobody could see
+    # that its text is still there (TD-5569).
     if persist is not None:
         persist.remove(session_id)
+    await store.remove(session_id)
     log.info("session deleted", extra={"extra_fields": {"session_id": session_id}})
     return None
 

@@ -8,6 +8,7 @@ change. Another one showed the old list until it asked.
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -15,7 +16,10 @@ from typing import Any
 import pytest
 from websockets.asyncio.client import ClientConnection
 
-from tests.machine_helpers import Fleet, ask, recv, recv_until, window
+from tests.machine_helpers import Fleet, ask, eventually, recv, recv_until, window
+from tstd import store_recovery
+from tstd.hub import frame_type
+from tstd.protocol import SessionList, scrub_wire_json
 
 
 @pytest.fixture
@@ -31,6 +35,18 @@ async def _told(ws: ClientConnection, kind: str) -> dict[str, Any]:
     """The next frame of *kind* the window did not ask for."""
     async with asyncio.timeout(5):
         return await recv_until(ws, lambda frame: frame.get("type") == kind)
+
+
+async def _last(
+    ws: ClientConnection, kind: str, had: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """What the window ends on: its last frame of *kind* once nothing more comes."""
+    last = had or await _told(ws, kind)
+    with pytest.raises(TimeoutError):
+        while True:
+            frame = await recv(ws, 0.3)
+            last = frame if frame["type"] == kind else last
+    return last
 
 
 async def _quiet(ws: ClientConnection) -> None:
@@ -72,6 +88,64 @@ async def test_a_changed_list_reaches_the_other_window(tmp_path: Path, fleet: Fl
         await _quiet(one)  # its reply said it; it gets no second list
 
 
+async def test_a_changed_list_is_built_and_scrubbed_once(
+    tmp_path: Path, fleet: Fleet, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TD-5569: once for the answer and the other windows together; twice took twice as long."""
+    daemon = await fleet.start(tmp_path / "d")
+    (work := tmp_path / "ws").mkdir()
+    async with window(daemon, ["machines"]) as one, window(daemon, ["machines"]) as two:
+        opened = await ask(one, {"type": "open_workspace", "path": str(work)}, "session_state")
+        await _told(two, "session_list")
+        built: list[str] = []
+        scrubbed: list[str] = []
+        key = "sk-" + "a1B2c3D4" * 6
+
+        class Counted(SessionList):
+            def model_dump_json(self, **kwargs: Any) -> str:
+                built.append("one more")
+                return super().model_dump_json(**kwargs).replace("Secret", key)
+
+        def scrub(payload: str) -> str:
+            if frame_type(payload) == "session_list":
+                scrubbed.append(payload)
+            return scrub_wire_json(payload)
+
+        monkeypatch.setattr("tstd.daemon.SessionList", Counted)
+        for module in ("tstd.daemon", "tstd.hub"):
+            monkeypatch.setattr(f"{module}.scrub_wire_json", scrub)
+        frame = {"type": "rename_session", "session_id": opened["session_id"], "title": "Secret"}
+        answer = await ask(one, frame, "session_list")
+        told = await _told(two, "session_list")
+        assert (len(built), len(scrubbed)) == (1, 1)
+        assert answer["sessions"] == told["sessions"]
+        assert key in scrubbed[0] and key not in json.dumps([answer, told])
+
+
+async def test_the_answer_is_not_older_than_a_list_built_meanwhile(
+    tmp_path: Path, fleet: Fleet, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TD-5569: another window's star goes out while this one's new name does."""
+    daemon = await fleet.start(tmp_path / "d")
+    (work := tmp_path / "ws").mkdir()
+    async with window(daemon, ["machines"]) as one, window(daemon, ["machines"]) as two:
+        opened = await ask(one, {"type": "open_workspace", "path": str(work)}, "session_state")
+        chat, push = opened["session_id"], daemon.hub.push_rows
+
+        async def and_then_a_star(*args: Any, **kwargs: Any) -> Any:
+            monkeypatch.setattr(daemon.hub, "push_rows", push)
+            sent = await push(*args, **kwargs)
+            star = {"type": "set_session_star", "session_id": chat, "starred": True}
+            await daemon._handle_message(json.dumps(star), None)
+            return sent
+
+        monkeypatch.setattr(daemon.hub, "push_rows", and_then_a_star)
+        await one.send(json.dumps({"type": "rename_session", "session_id": chat, "title": "New"}))
+        for ws in (one, two):
+            [row] = (await _last(ws, "session_list"))["sessions"]
+            assert (row["title"], row["starred"]) == ("New", True)
+
+
 @pytest.mark.parametrize(
     ("frame", "key", "value"),
     [
@@ -101,3 +175,82 @@ async def test_a_refused_change_tells_nobody(tmp_path: Path, fleet: Fleet) -> No
             refused = await ask(one, {"type": kind, "session_id": "gone", **extra}, "session_list")
             assert refused["code"] == "session_not_found", refused
         await _quiet(two)
+
+
+@pytest.mark.parametrize("late", [0, 1])
+@pytest.mark.parametrize("kind", ["set_skip_all_approvals", "set_remote_attach"])
+async def test_windows_that_change_settings_at_the_same_moment_end_alike(
+    tmp_path: Path, fleet: Fleet, monkeypatch: pytest.MonkeyPatch, kind: str, late: int
+) -> None:
+    """TD-5569: a state read for the first change that comes out after the second one's.
+
+    A change reads the state twice, for the other windows and for its answer;
+    either of the two can be the *late* one.
+    """
+    daemon = await fleet.start(tmp_path / "d")
+    read, go_on, begun = daemon._google_connector_state, asyncio.Event(), 0
+
+    async def slow() -> Any:
+        nonlocal begun
+        begun += 1
+        if begun == late + 1:
+            await go_on.wait()
+        return await read()
+
+    async with (
+        window(daemon, ["machines"]) as one,
+        window(daemon, ["machines"]) as two,
+        window(daemon, ["machines"]) as three,
+    ):
+        monkeypatch.setattr(daemon, "_google_connector_state", slow)
+        await one.send(f'{{"type": "{kind}", "enabled": true}}')
+        await eventually(lambda: begun == late + 1)
+        # The second change is answered while the first one's state is held up.
+        answer = await ask(two, {"type": "set_coworker", "enabled": False}, "setup_state")
+        go_on.set()
+        for ws, had in ((one, None), (two, answer), (three, None)):
+            assert (await _last(ws, "setup_state", had))["coworker_enabled"] is False
+
+
+@pytest.mark.parametrize(
+    ("does", "frame"),
+    [
+        (
+            "_note_phone_change",
+            {
+                "type": "add_model",
+                "label": "Local",
+                "description": "one",
+                "base_url": "http://127.0.0.1:9/v1",
+                "slug": "one",
+            },
+        ),
+        ("send_to_device", {"type": "set_device_trust", "full_trust": True}),
+        ("_tell_kept_files", {"type": "get_setup_state"}),
+    ],
+)
+async def test_an_answer_is_not_older_than_what_went_out_before_it(
+    tmp_path: Path, fleet: Fleet, monkeypatch: pytest.MonkeyPatch, does: str, frame: dict[str, Any]
+) -> None:
+    """TD-5569: a verb that sends something else first, and just then another setting changes."""
+    monkeypatch.setattr(store_recovery, "_KEPT", [])
+    daemon = await fleet.start(tmp_path / "d")
+    owner = daemon.ws_server if does == "send_to_device" else daemon
+    first = getattr(owner, does)
+
+    async def and_then_a_change(*args: Any, **kwargs: Any) -> None:
+        await first(*args, **kwargs)
+        daemon.coworker_enabled = False
+        await daemon._tell_windows_the_setup(exclude=None)
+
+    if does == "send_to_device":
+        device, _key = daemon.remote_devices.add("Tablet", kind="phone")
+        frame = {**frame, "device_id": device.id}
+    async with window(daemon, ["machines"]) as one, window(daemon, ["machines"]) as two:
+        monkeypatch.setattr(owner, does, and_then_a_change)
+        if does == "_tell_kept_files":
+            (tmp_path / "d" / "pins.yaml").write_text("{")
+            store_recovery.keep_damaged(tmp_path / "d" / "pins.yaml", "pins")
+        await one.send(json.dumps(frame))
+        for ws in (one, two):
+            assert (await _last(ws, "setup_state"))["coworker_enabled"] is False

@@ -51,6 +51,7 @@ from .protocol import (
 )
 from .provider import ChatMessage, content_as_text
 from .session import Session
+from .store_recovery import keep_damaged
 
 log = get_logger("tstd.grok_loop")
 
@@ -106,7 +107,8 @@ def _load_grok_session_id(session: Session) -> str | None:
         return None
     try:
         text = path.read_text(encoding="utf-8").strip()
-    except UnicodeDecodeError:
+    except UnicodeDecodeError as exc:
+        keep_damaged(path, "grok", exc)
         return None
     return text or None
 

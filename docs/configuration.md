@@ -963,7 +963,11 @@ full-text index (file mode 0600). The rail's search box and the model's
 `events.jsonl`, never thinking or tool output, and nothing in it leaves the
 computer. Rows outlive `log_max_events`, so a trimmed event stays findable;
 deleting a session takes its words out of the file, not only out of the
-results (TD-5568). The daemon fills it as events are written
+results (TD-5568). For that the file is written anew beside the work, as
+`session_index.db.new`, so the words are gone a moment after the deletion, or
+when the app has quit. A stop in between is made good at the next start, and so
+is a file of an earlier version that still holds words of deleted sessions
+(TD-5569). The daemon fills it as events are written
 and, on start, catches up from each session's log, so sessions written before
 the index existed become searchable on the first start. It has no keys: delete
 the file to rebuild it from the logs that remain.

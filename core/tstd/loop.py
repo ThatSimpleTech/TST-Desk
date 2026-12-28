@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any, Literal, Protocol
 
 from . import cu_gate, folder_trust
-from .abortable import call_until_abort, until_abort
+from .abortable import call_until_abort, hang_up, until_abort
 from .audit_spend import SpendUnreadable
 from .audit_writer import ModelCallSink, forward_classifier_judgment
 from .autonomy import (
@@ -220,6 +220,7 @@ from .tools.typed_text import mask_typed_text
 from .turn_fold import FoldState, fold_long_turn
 from .turn_images import drop_unsendable_images
 from .turn_outcome import TurnEnding, turn_ending
+from .valid_text import valid_json_text
 from .worker_turn import inject_worker_notes, owes_the_turn, wait_for_workers
 from .workspace_trust import trusted_imports
 from .worktree_config import config_home, refresh_config
@@ -801,13 +802,6 @@ def _parse_tool_call_stream(
             entry["arguments"] = args + tc.function_arguments
 
 
-async def _close_stream(stream: AsyncIterator[StreamChunk | ProviderError]) -> None:
-    """Close *stream* now, if it can be closed (an async generator can)."""
-    close = getattr(stream, "aclose", None)
-    if close is not None:
-        await close()
-
-
 async def _stream_and_parse(
     provider: ProviderLike,
     model_slug: str,
@@ -1001,7 +995,7 @@ async def _stream_and_parse(
         # the connection stayed open until this function returned and a
         # task was scheduled to close it, and the server kept generating
         # meanwhile. Closing here hangs up before the turn moves on (TD-5158).
-        await _close_stream(stream)
+        await hang_up(stream)
 
     if not failed:
         await session.event_log.end_reply(response_id)
@@ -1017,6 +1011,11 @@ async def _stream_and_parse(
         await session.event_log.add(tracker.emit_cost_update(session.id))
         if on_usage is not None:
             on_usage(usage)
+
+    # TD-5569: arguments can spell half a character too, and every reader of
+    # them (a path, a file's text) would fail on it.
+    for call in tool_calls.values():
+        call["arguments"] = valid_json_text(str(call["arguments"]))
 
     return StreamResult(
         collected_content,

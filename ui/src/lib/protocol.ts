@@ -2987,13 +2987,27 @@ export interface EventUnreadable extends DaemonEvent {
 /** A store file could not be read at start and was kept aside (ERR2B-04).
  *
  *  Sent to each of this computer's windows when it connects, for as long as the daemon
- *  runs. `store` is `sessions` or `jobs`; `kept_as` the damaged file's new name beside it,
- *  never written again, and empty for a chat list that was gone (TD-5568); `from_backup`
- *  the rows read back from the last good copy; `rebuilt` the chats rebuilt from their own
- *  folders. */
+ *  runs. `store` says what the file held; `kept_as` is the damaged file's new name beside
+ *  it, never written again, and empty for a chat list that was gone (TD-5568);
+ *  `from_backup` the rows read back from the last good copy; `rebuilt` the chats rebuilt
+ *  from their own folders. Only the chat list and the jobs have either; a small file
+ *  (TD-5569) starts anew. */
 export interface StoreRecovered extends DaemonEvent {
   type: "store_recovered";
-  store: "sessions" | "jobs" | "audit";
+  store:
+    | "sessions"
+    | "jobs"
+    | "audit"
+    | "stars"
+    | "pins"
+    | "trust"
+    | "project_pins"
+    | "queue"
+    | "chat_files"
+    | "grok"
+    | "templates"
+    | "phone_key"
+    | "setting";
   kept_as: string;
   from_backup: number;
   rebuilt: number;

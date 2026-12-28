@@ -40,6 +40,7 @@ import yaml
 
 from .data_version import read_only
 from .logging import get_logger
+from .store_recovery import keep_damaged
 
 log = get_logger("tstd.folder_trust")
 
@@ -245,9 +246,27 @@ class FolderTrustStore:
             else {}
         )
 
+    def keep_damaged(self) -> None:
+        """Set a file that cannot be read aside: at the daemon's start and before a save (TD-5569).
+
+        Not in ``_load``: a chat reads it without the lock, and by the time
+        it had seen the damage a save could have put a good file there.
+        """
+        try:
+            raw = yaml.safe_load(self.path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return
+        except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+            keep_damaged(self.path, "trust", exc)
+            return
+        folders = raw.get("folders") if isinstance(raw, dict) else None
+        if raw is not None and not isinstance(folders, dict):
+            keep_damaged(self.path, "trust")
+
     def _save(self, records: dict[str, dict[str, object]]) -> None:
         if read_only() is not None:  # UPGRADE-02: a newer version's folder
             return
+        self.keep_damaged()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".folder_trust.", suffix=".tmp")
         try:
