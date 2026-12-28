@@ -90,6 +90,7 @@ if TYPE_CHECKING:
     from .compaction_model import CompactionSummarizer
     from .config import ModelConfig, SandboxDefaults
     from .context.memory_loader import MemoryLoad
+    from .context.tokens import TokenCounter
     from .cost import CostTracker, PriorSpend
     from .fallback import TurnBackups
     from .goal_steps import TurnGoalSteps
@@ -974,6 +975,11 @@ class Session:
         self.autonomy_last_good_sha: str | None = None
         self.autonomy_drift_streak: int = 0
         self.autonomy_ledger_seen = 0
+        # TD-5579: when the last check looked at the files, the token counter
+        # and budget its text is held to, and what the next step is told.
+        self.autonomy_checked_at: float = 0.0
+        self.autonomy_check_limit: tuple[TokenCounter, int] | None = None
+        self.autonomy_note = ""
         self.last_drift_check: Any = None
         self.validator_call: Callable[[str], Awaitable[str]] | None = None
 

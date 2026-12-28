@@ -43,13 +43,21 @@ def first_prompt(charter: Charter) -> str:
     )
 
 
-def continue_prompt(charter: Charter, finished_turns: int) -> str:
-    """The next iteration after a turn completes without a stop."""
+def continue_prompt(
+    charter: Charter, finished_turns: int, calls: int | None = None, note: str = ""
+) -> str:
+    """The next iteration after a turn completes without a stop.
+
+    ``caps.max_iterations`` counts model calls, so *calls* stands beside it
+    and not the turns (TD-5579). *note* is what happened to the work since.
+    """
     cap = charter.caps.max_iterations
-    of_cap = f" of {cap}" if cap is not None else ""
+    used = f", {calls} of {cap} model calls used" if cap is not None and calls is not None else ""
+    said = f"{note}\n\n" if note else ""
+    turns = "1 turn" if finished_turns == 1 else f"{finished_turns} turns"
     return (
-        f"{CONTINUE_PREFIX} Objective: {charter.objective}. "
-        f"Finished {finished_turns}{of_cap} iterations. "
+        f"{CONTINUE_PREFIX} {said}Objective: {charter.objective}. "
+        f"Finished {turns}{used}. "
         f"Keep working until a stop condition."
     )
 
@@ -153,7 +161,10 @@ async def advance_autonomy(session: Session) -> bool:
                 if not await apply_drift_result(session, result):
                     from ..session import QueuedUserMessage
 
-                    prompt = continue_prompt(charter, session.autonomy_turns)
+                    counted = session.delegate_runtime
+                    calls = counted.iterations + counted.child_calls if counted else None
+                    note, session.autonomy_note = session.autonomy_note, ""
+                    prompt = continue_prompt(charter, session.autonomy_turns, calls, note)
                     # Dated too: a run can go on for days after its first message.
                     sent = await asyncio.to_thread(sent_now, session.person_zone)
                     step = QueuedUserMessage(

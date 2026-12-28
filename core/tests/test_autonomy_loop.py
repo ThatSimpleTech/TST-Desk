@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -32,6 +33,7 @@ from tstd.autonomy.runner import (
     CONTINUE_PREFIX,
     DOD_MET,
     advance_autonomy,
+    continue_prompt,
     first_prompt,
     should_notify,
     stop_reason,
@@ -108,6 +110,19 @@ class TestScheduler:
         text = first_prompt(charter)
         assert "Ship the CSV importer" in text
         assert "Do not wait for a user" in text
+
+    def test_continue_prompt_counts_what_the_limit_counts(self) -> None:
+        """EN-73: it set the turns against a limit of model calls."""
+        charter = make_charter(max_iterations=40)
+        assert "Finished 3 turns, 17 of 40 model calls used." in continue_prompt(charter, 3, 17)
+        assert "Finished 1 turn. " in continue_prompt(charter, 1)
+
+    async def test_the_next_step_counts_the_model_calls(self, tmp_path: Path) -> None:
+        session = Session(str(tmp_path))
+        _wire_autonomy(session, make_charter(max_iterations=40))
+        session.delegate_runtime = SimpleNamespace(iterations=12, child_calls=5)
+        assert await advance_autonomy(session)
+        assert "17 of 40 model calls" in session._user_message_queue.get_nowait().provider
 
     def test_iteration_cap_is_a_stop(self) -> None:
         charter = make_charter(max_iterations=2)
