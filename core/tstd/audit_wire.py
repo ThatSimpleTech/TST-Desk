@@ -14,6 +14,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+#: TD-5421: the Audit view. Every row kind in one flat shape; what only one kind has is
+#: in ``detail``. TD-5423 adds ``worker_id`` and ``parent_call_id``.
 AuditKind = Literal[
     "tool_call", "approval", "decision", "judgment", "hook_run", "network_egress", "model_call"
 ]
@@ -56,6 +58,8 @@ class AuditFilters(BaseModel):
     until: float | None = None
 
 
+#: @always tool, decision_class, decision, allowed_by, approval_outcome, approver_kind,
+#: approver, approval_ts, tool_call_id, detail
 class AuditRow(BaseModel):
     """One audit record, of any kind, and the file it was read from."""
 
@@ -121,6 +125,8 @@ ROW_COLUMNS: tuple[str, ...] = (
 )
 
 
+#: @always first_bad, rows_checked, unsigned, unchecked, set_aside, checked_sources,
+#: unchecked_sources
 class AuditChainCheck(BaseModel):
     """What the hash chain check (TD-5420) found, for the view and an export's header.
 

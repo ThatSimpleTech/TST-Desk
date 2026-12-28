@@ -58,7 +58,7 @@ def load_cu_indicators(data_dir: str | Path) -> CuIndicatorPrefs:
         return _DEFAULTS
     try:
         raw: Any = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError):
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
         return _DEFAULTS
     if raw is None or not isinstance(raw, dict):
         return _DEFAULTS

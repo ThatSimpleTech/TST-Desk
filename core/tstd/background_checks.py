@@ -22,7 +22,7 @@ def background_checks_on(data_dir: Path) -> bool:
     """Whether the app may make its own background network calls."""
     try:
         raw = yaml.safe_load((data_dir / FILE_NAME).read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError):
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
         return True
     if not isinstance(raw, dict):
         return True

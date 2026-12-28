@@ -236,6 +236,16 @@ def _ends(event: DaemonEvent, stream: object) -> bool:
     return isinstance(event, ToolCall) and event.worker_id is None
 
 
+def _same_reply(stream: object, other: object) -> bool:
+    """Whether both are text of one reply: its thinking and its answer."""
+    return (
+        isinstance(stream, tuple)
+        and isinstance(other, tuple)
+        and "shell" not in (stream[0], other[0])
+        and stream[1] == other[1]
+    )
+
+
 def _stream_text(event: DaemonEvent) -> str:
     """A streamed chunk's text."""
     if isinstance(event, ShellOutput):
@@ -349,6 +359,23 @@ class SessionEventLog:
         await self._append(events)
         return events[-1]
 
+    async def end_reply(self, response_id: str | None = None) -> None:
+        """A model's reply is all there (TD-5568): what its thinking and its text
+        still hold goes out, as one more chunk each. Without this the last
+        letters of an answer that may be the start of a key ("...it asks")
+        came only with the turn's end. A note the app writes whole is a reply
+        without an id."""
+        events: list[DaemonEvent] = []
+        for kind in ("assistant_reasoning", "assistant_delta"):
+            stream = (kind, response_id, None)
+            text = self._key_streams.flush(stream)
+            self._key_streams.end(stream)
+            last = self._stream_events.pop(stream, None)
+            if text and last is not None:
+                events.append(_redact_event(_with_text(last, text)))
+        if events:
+            await self._append(events)
+
     async def _append(self, events: list[DaemonEvent]) -> None:
         async with self._lock:
             for event in events:
@@ -384,11 +411,13 @@ class SessionEventLog:
         showed the body: alone, a chunk is just text. Chat text and thinking
         are a stream per model response; a command's output, per stdout and
         stderr. Once a key's BEGIN line has come, a stream holds what follows
-        until the key's END line, the stream's end or 16 KB (KeyStreams). What
-        it holds when the stream ends goes out, as one more chunk of it, just
+        until the key's END line, the stream's end or 16 KB (KeyStreams). Of
+        any other text it holds an end that may be the start of a key, a word
+        at most, mostly until the next chunk (TD-5568). What it holds when the
+        stream ends goes out, as one more chunk of it (``end_reply``), or just
         before the event that ends it (the turn's end; a command's result for
-        its output; the reply's own tool call for its text). A response that
-        is withdrawn loses what it holds.
+        its output; the reply's own tool call for its text; its answer for its
+        thinking). A response that is withdrawn loses what it holds.
 
         Returns the held chunks to add first, and *event* as it is added:
         None when all of a chunk is held back.
@@ -408,10 +437,13 @@ class SessionEventLog:
         # the reply's text before it), read as the end of its text. Another
         # event (stderr between stdout's chunks, a parallel tool's) comes
         # between its chunks: it goes on holding, to be read with what comes
-        # next.
+        # next. So does a private key in a reply's thinking when the answer
+        # begins; the last word of the thinking goes out before the answer.
         flushed: list[DaemonEvent] = []
         for other in streams.holding():
-            if other != stream and _ends(event, other):
+            if other != stream and (
+                _ends(event, other) or (_same_reply(stream, other) and not streams.in_key(other))
+            ):
                 text = streams.flush(other)
                 last = self._stream_events[cast("tuple[str, str | None, str | None]", other)]
                 if text:

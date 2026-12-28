@@ -235,7 +235,7 @@ class FolderTrustStore:
             raw = yaml.safe_load(self.path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return {}
-        except (OSError, yaml.YAMLError) as exc:
+        except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
             log.warning("folder_trust.yaml unreadable", extra={"extra_fields": {"error": str(exc)}})
             return {}
         folders = raw.get("folders") if isinstance(raw, dict) else None

@@ -121,6 +121,7 @@ class ClientMessage(BaseModel):
     type: str
 
 
+#: @omits ts
 class DaemonEvent(BaseModel):
     """Base class for daemon→client events. Carries a session-scoped seq.
 
@@ -133,6 +134,8 @@ class DaemonEvent(BaseModel):
 
     type: str
     seq: int = Field(gt=0, description="Monotonic per-session event sequence")
+    #: When the session's event log took it, Unix seconds (TD-5457). Kept on disk and in
+    #: every replay; None or absent for an event logged before the daemon stamped them.
     ts: float | None = Field(default=None, description="When the session log took it, Unix seconds")
 
     @model_serializer(mode="wrap")
@@ -147,6 +150,7 @@ class DaemonEvent(BaseModel):
 # ── Client → Daemon ────────────────────────────────────────────────────
 
 
+#: @guide Opening handshake: auth token plus protocol version.
 class Hello(ClientMessage):
     """Opening handshake: token + protocol version.
 
@@ -163,9 +167,19 @@ class Hello(ClientMessage):
     type: Literal["hello"] = "hello"
     token: str = Field(min_length=1)
     version: int = Field(ge=0, description="Validated by validate_hello()")
+    #: Opt-ins (TD-5015, max 8). ``"machines"`` makes this connection a viewer: its
+    #: session_list also carries other computers' rows and it gets ``machine_list``.
+    #: ``"history"`` (TD-5201) asks attach for ``conversation_history`` after
+    #: ``log_trimmed``. An older daemon ignores the field.
     features: list[Annotated[str, Field(max_length=32)]] = Field(default_factory=list, max_length=8)
 
 
+#: @always device_name
+#: @guide First frame from a phone redeeming a pairing code, instead of `hello`: code,
+#: device name, protocol version. Remote peers only (loopback gets `bad_request`).
+#: Optional `replaces`: the phone's current key, whose entry is retired. Success is a
+#: bare `pair_ok` with the device's own key, then close 1000; failure is `pair_failed`
+#: or `pair_locked`, then close 1008 (TD-5014).
 class Pair(ClientMessage):
     """Redeem a pairing code as the first frame, instead of hello (TD-5014).
 
@@ -183,12 +197,15 @@ class Pair(ClientMessage):
     code: str = Field(min_length=1)
     device_name: str = ""
     version: int = Field(ge=0, description="Validated like hello's version")
+    #: This phone's current device key when it is re-pairing, so the daemon drops the
+    #: entry it replaces. Never a legacy remote-token.
     replaces: str | None = None
-    # TD-5015: another computer pairing as a hub sends "machine". It grants
-    # nothing: a machine-kind device gets fewer verbs than a phone.
+    #: TD-5015: another computer pairing as a hub sends "machine". It grants nothing: a
+    #: machine-kind device gets fewer verbs than a phone. Phones leave it out.
     kind: Literal["phone", "machine"] = "phone"
 
 
+#: @guide Open a workspace directory as a new session.
 class OpenWorkspace(ClientMessage):
     """Open a workspace directory for a new session."""
 
@@ -198,6 +215,7 @@ class OpenWorkspace(ClientMessage):
     worktree: bool | None = None
 
 
+#: @always content_b64
 class Attachment(BaseModel):
     """One text file riding along with a ``user_message`` (TD-1709).
 
@@ -213,6 +231,7 @@ class Attachment(BaseModel):
     content_b64: str = ""
 
 
+#: @always args
 class RunRule(BaseModel):
     """One ``tst run --allow`` or ``--deny`` rule (TD-5118).
 
@@ -227,6 +246,7 @@ class RunRule(BaseModel):
 OnAsk = Literal["prompt", "deny_and_continue"]
 
 
+#: @always allow, deny, on_ask
 class RunPermissions(BaseModel):
     """Permissions for the one turn a ``user_message`` starts (TD-5118).
 
@@ -237,6 +257,8 @@ class RunPermissions(BaseModel):
     ``deny_and_continue`` answers every approval the turn would ask for
     with a refusal the model reads, so nothing waits for a person.
     ``prompt`` (the default) asks as any turn does.
+
+    The window never sends these; it only sees them echoed on a ``user_turn``.
     """
 
     allow: list[RunRule] = Field(default_factory=list, max_length=100)
@@ -249,6 +271,37 @@ class RunPermissions(BaseModel):
 _UUID = r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
 
 
+#: @guide Queue a user turn for the session's loop. With `steer: true` (additive; the
+#: window's Send now mid-turn), sent while a native-engine turn runs, it joins that turn
+#: at its next tool-batch boundary instead (TD-5112). Sent into a turn the app paused
+#: because it was stuck (the todo loop's and the progress guard's pause), it joins that
+#: turn with or without `steer`, and resumes it; one that waits already when such a
+#: pause is due goes in instead of it. The same holds with `steer` or without while the
+#: turn waits for its model server. What waited before goes in first, so messages are
+#: read in the order they came. A pause at a cap waits for `resume`. The message is
+#: written to the session's `queued.json` before the handler returns and leaves it once
+#: its `user_turn` is saved, so a restart before the turn starts brings it back held
+#: (TD-5155). A message that cannot be written is refused with `message_not_saved` and
+#: not queued; a window from TD-5158 on puts its text back in the composer, and the
+#: daemon's text makes no such claim, since older windows and APKs do not (TD-5160).
+#: With `only_if_idle: true` (additive; `tst run` into an existing session sets it) a
+#: session that already owes a turn refuses it with `session_busy`, checked in the same
+#: step that queues it (TD-5160). With `wait_for_server: false` (additive; `tst run`
+#: sets it) the turn, its helpers included, waits for no model server that is down: it
+#: ends with the server's error once the normal tries are spent. Every refusal names
+#: `in_reply_to: user_message`, so the window can give back a Send now row still waiting
+#: for its turn (TD-5112). `message_id` (additive, a UUID the client makes, TD-5508) is
+#: answered with `user_message_accepted` once the message is saved, and becomes its
+#: `queued_id` and `turn_id`; the same id again is only confirmed, never queued twice,
+#: also after a restart (the session's `accepted_ids.txt`). A refusal names it too, and
+#: the id can then be sent again. `timezone` (additive, TD-5534) is the IANA zone of the
+#: device it was typed on: the model is told the day and time there, and a job it
+#: proposes without a zone is in it; omitted or unknown, the daemon's own computer
+#: decides. `run_permissions` (additive, `tst run`, TD-5118) are `{allow, deny, on_ask}`
+#: for the turn this message starts only; with `steer` the message is refused
+#: (`bad_request`), allow or deny rules for a Grok session are refused with
+#: `run_rules_unsupported`, and the field from a phone, another computer or for a
+#: bridged session is refused `loopback_only`.
 class UserMessage(ClientMessage):
     """A user message to the current session.
 
@@ -293,21 +346,44 @@ class UserMessage(ClientMessage):
     type: Literal["user_message"] = "user_message"
     session_id: str
     content: str
+    #: TD-1709: additive — a client that never sends one behaves as it did. The daemon
+    #: vets these against the workspace caps and refuses the whole message if any one
+    #: fails.
     attachments: list[Attachment] = Field(default_factory=list)
+    #: Send now mid-turn (TD-5112): join the running turn at its next tool-batch
+    #: boundary. Omitted, or with no turn running, the message waits for a turn of its
+    #: own. Additive: older daemons ignore it.
     steer: bool = False
     run_permissions: RunPermissions | None = None
+    #: TD-5160: refuse with ``session_busy`` instead of queueing when the session
+    #: already owes a turn (``tst run`` sets it; the window does not).
     only_if_idle: bool = False
+    #: False: end the turn with the server's error instead of waiting for a model server
+    #: that is down (``tst run`` sets it; the window does not).
     wait_for_server: bool = True
+    #: TD-5508: this message's id, a lower-case UUID the window makes. The daemon
+    #: answers ``user_message_accepted`` once the message is saved, and only confirms
+    #: again when the same id comes back. Older daemons ignore it and answer nothing.
     message_id: str | None = Field(default=None, pattern=_UUID)
+    #: TD-5534: this device's IANA time zone. The model is told the day and time the
+    #: message was sent there. Omitted, the daemon's own is used.
     timezone: str | None = None
 
     @model_validator(mode="after")
     def _own_turn(self) -> UserMessage:
+        """``run_permissions`` start a turn of their own, so they cannot come with ``steer``."""
         if self.steer and self.run_permissions is not None:
             raise ValueError("run_permissions start a turn of their own; they cannot steer")
         return self
 
 
+#: @guide Measure a staged PDF, DOCX or XLSX for the composer's chip (TD-5131):
+#: `request_id` (the composer's own, echoed) and one `attachment` (`name`,
+#: `content_b64`). The text is extracted on the daemon that owns the session, against
+#: that session's `attachments` caps, and answered on this connection with
+#: `attachment_extracted` once read, from a background task, so the connection's later
+#: frames are not held up behind it. Stores nothing and starts no turn; the same file on
+#: `user_message` is extracted again. Forwarded for a bridged id.
 class ExtractAttachment(ClientMessage):
     """Measure a staged PDF, DOCX or XLSX before it is sent (TD-5131).
 
@@ -321,10 +397,19 @@ class ExtractAttachment(ClientMessage):
 
     type: Literal["extract_attachment"] = "extract_attachment"
     session_id: str
+    #: The composer's own id, echoed on the answer.
     request_id: str = Field(min_length=1, max_length=64)
     attachment: Attachment
 
 
+#: @guide Send a message a restart left held, named by its `queued_id` from
+#: `queued_messages` (TD-5155). It joins the loop's queue as if just sent, so a drain
+#: hold refuses it with `daemon_draining`; a session that can no longer run turns
+#: refuses it with `session_not_running`; an id that is no longer held is
+#: `queued_not_found`; while the session restores files or closes its worktree it is
+#: `session_busy` (TD-5161). A row that kept `tst run` deny rules never steers into a
+#: running turn: it waits for a turn of its own, so its denies hold (TD-5161). Each
+#: refusal names `in_reply_to`.
 class SendQueued(ClientMessage):
     """Send a message a restart left held (TD-5155).
 
@@ -338,6 +423,8 @@ class SendQueued(ClientMessage):
     queued_id: str
 
 
+#: @guide Drop a message a restart left held, unsent (TD-5155). An id that is no longer
+#: held is `queued_not_found`.
 class RemoveQueued(ClientMessage):
     """Drop a message a restart left held, unsent (TD-5155)."""
 
@@ -380,6 +467,7 @@ class LineCommentAnchor(BaseModel):
 
     @model_validator(mode="after")
     def _ordered(self) -> LineCommentAnchor:
+        """The range runs forward over at most 200 lines, and ``body`` is not blank."""
         if self.end_line < self.start_line:
             raise ValueError("end_line comes before start_line")
         if self.end_line - self.start_line + 1 > LINE_COMMENT_MAX_LINES:
@@ -402,6 +490,7 @@ class LineComment(LineCommentAnchor):
 
     @model_validator(mode="after")
     def _one_per_line(self) -> LineComment:
+        """``lines`` holds one entry per line of the range, each at most 4000 characters."""
         if len(self.lines) != self.end_line - self.start_line + 1:
             raise ValueError("lines must hold one entry per line of the range")
         if any(len(line) > 4000 for line in self.lines):
@@ -409,6 +498,22 @@ class LineComment(LineCommentAnchor):
         return self
 
 
+#: @guide Send the Files pane's diff comments to the agent as one message (TD-5132).
+#: Each of `comments` (1 to 50) names a file by its absolute path, a range of lines in
+#: the file after its latest write (`start_line`..`end_line`, from 1, at most 200
+#: lines), the person's `body`, its window-made `id`, the commented `lines` as the diff
+#: showed them, and optionally `base_seq`, the seq of the `tool_result` whose diff the
+#: comment was made on (echoed as sent). Every path must be inside the session's
+#: workspace, or the whole submission is refused with `line_comment_outside_workspace`.
+#: The daemon reads each file: where the commented lines still match, the model gets
+#: them with three lines of code either side from disk; where the file has changed or
+#: cannot be read, or a policy rule makes reading it ask, it gets only the reviewed
+#: lines, marked as such. Text over 200,000 characters is refused with
+#: `line_comments_too_large`. The message is queued like `user_message`
+#: (`session_not_running`, `message_not_saved`, `daemon_draining`, and `session_busy`
+#: while the session restores files or closes its worktree, TD-5161), every refusal
+#: names `in_reply_to`, and its `user_turn` carries the comments in `line_comments`. Not
+#: forwarded for another computer's session.
 class SubmitLineComments(ClientMessage):
     """Send the diff view's comments to the agent as one message (TD-5132).
 
@@ -419,8 +524,8 @@ class SubmitLineComments(ClientMessage):
     Refused like ``user_message`` (``session_not_running``,
     ``message_not_saved``, ``daemon_draining``), and with
     ``line_comment_outside_workspace`` for a path outside the wall; every
-    refusal names ``in_reply_to``. Not forwarded for another computer's
-    session.
+    refusal names ``in_reply_to``. Refused whole, never in part. Not
+    forwarded for another computer's session.
     """
 
     type: Literal["submit_line_comments"] = "submit_line_comments"
@@ -428,6 +533,12 @@ class SubmitLineComments(ClientMessage):
     comments: list[LineComment] = Field(min_length=1, max_length=50)
 
 
+#: @guide Replace a past user turn and fork a sibling from there. `user_index` counts
+#: user turns from the start of the session and is mapped through compaction summaries;
+#: a turn inside one is refused with `user_turn_compacted` (TD-5147). Refused mid-turn,
+#: and with `session_busy` while the session restores files or closes its worktree
+#: (TD-5161). Every refusal names `in_reply_to`, so the window can give the edited text
+#: back to the composer (TD-5158).
 class ForkFrom(ClientMessage):
     """Replace a past user turn and fork the conversation from there (TD-1708).
 
@@ -441,6 +552,14 @@ class ForkFrom(ClientMessage):
     content: str
 
 
+#: @guide Run the last turn again after it failed (TD-5530), on the conversation as it
+#: stands: the message, its files and the work done before the failure are still there,
+#: so nothing is sent again. The answer is `turn_retried`. While the turn waits for its
+#: model server it is "Try now": the next try is made at once, with no answer of its
+#: own. Refused with `nothing_to_retry` when the last turn did not fail,
+#: `turn_in_progress` mid-turn, `retry_unsupported` on a Grok session, and with the
+#: refusals of `user_message`. A failure line an older version stored as assistant text
+#: is taken off the conversation first.
 class RetryTurn(ClientMessage):
     """Run the last turn again after it failed (TD-5530).
 
@@ -455,6 +574,10 @@ class RetryTurn(ClientMessage):
     session_id: str
 
 
+#: @guide Compact now: everything before the latest user turn, or from a given user turn
+#: on, with optional guidance (TD-5109). Refused mid-turn. The compacted conversation is
+#: saved before `context_compacted` goes out, so it survives a restart. Forwarded for
+#: bridged ids (TD-5154).
 class CompactContext(ClientMessage):
     """Compact the conversation now (TD-5109).
 
@@ -472,6 +595,9 @@ class CompactContext(ClientMessage):
     user_index: int | None = Field(default=None, ge=0)
 
 
+#: @guide Switch to another sibling at a forked user turn, numbered and refused like
+#: `fork_from` (`user_turn_compacted` once that turn is inside a summary, TD-5147).
+#: Refused mid-turn. Refusals name `in_reply_to` (TD-5158).
 class SetBranch(ClientMessage):
     """Switch to another sibling at a forked user turn (TD-1708)."""
 
@@ -481,6 +607,13 @@ class SetBranch(ClientMessage):
     sibling_index: int
 
 
+#: @guide What "Restore files to here" would undo for one user turn, named by its
+#: `user_turn` id (TD-5125). Answered on this connection with `files_restore_preview`;
+#: writes nothing. Refused mid-turn (`turn_in_progress`), for an unknown turn
+#: (`turn_not_found`), in an autonomous run (`rewind_autonomy`), on the Grok engine,
+#: which writes files with its own tools (`rewind_grok`), outside a git repository
+#: (`rewind_unavailable`) and for a session whose checkpoints predate `Log-Seq`
+#: (`rewind_predates`). Every refusal names `in_reply_to`. Forwarded for bridged ids.
 class PreviewRestoreFiles(ClientMessage):
     """Ask what "Restore files to here" would undo for one user turn (TD-5125).
 
@@ -493,6 +626,12 @@ class PreviewRestoreFiles(ClientMessage):
     turn_id: str = Field(min_length=1, max_length=200)
 
 
+#: @guide Restore what a preview showed (TD-5125). `plan_id` is the preview's: a changed
+#: file or branch since is `restore_stale` and nothing is written. Hand-edited files are
+#: left alone unless named in `include_hand_edited`. Writes the files from the session
+#: branch without filter drivers, commits the restore on `tst/session/<id>`, and logs
+#: `files_restored`. Never moves HEAD, the index or another ref. Refused like the
+#: preview. Forwarded for bridged ids.
 class RestoreFiles(ClientMessage):
     """Restore the files a ``files_restore_preview`` showed (TD-5125).
 
@@ -510,6 +649,9 @@ class RestoreFiles(ClientMessage):
     include_hand_edited: list[str] = Field(default_factory=list, max_length=10_000)
 
 
+#: @guide Approve a parked tool call. `via` (`card` or `os_notification`, optional) says
+#: where a window's answer came from, for the audit log's `approvals` row (TD-5421);
+#: believed only from this computer's window.
 class Approve(ClientMessage):
     """Approve a pending tool call.
 
@@ -522,9 +664,13 @@ class Approve(ClientMessage):
     type: Literal["approve"] = "approve"
     session_id: str
     tool_call_id: str
+    #: Where a window's Approve or Deny came from (TD-5421): the card, or the OS
+    #: notification's button. Recorded in the audit log; absent means the card.
+    #: @name ApprovalVia
     via: Literal["card", "os_notification"] | None = None
 
 
+#: @guide Deny a parked tool call, with an optional reason and `via`, as for `approve`.
 class Deny(ClientMessage):
     """Deny a pending tool call. ``via`` as for :class:`Approve`."""
 
@@ -532,9 +678,21 @@ class Deny(ClientMessage):
     session_id: str
     tool_call_id: str
     reason: str | None = None
+    #: @name ApprovalVia
     via: Literal["card", "os_notification"] | None = None
 
 
+#: @guide Approve and save the narrowest policy rule that would have allowed it, with
+#: glob characters made literal. Refused for class-C calls
+#: (`class_c_not_always_allowable`), and with `not_always_allowable` for a chained shell
+#: command or one policy cannot split with confidence (TD-5101). A delegate or workflow
+#: child's call is approved once and answered `not_always_allowable` too, with no rule
+#: saved: its card offers no Always allow (`proposed_always_allow` is null), because the
+#: rule is for the whole workspace (TD-5281). While the workspace config is not trusted
+#: (TD-5113) it approves the call once, saves nothing and replies
+#: `workspace_config_untrusted`. When an `ask` or `never` rule with the same tool and
+#: args is saved, it saves nothing, approves the call once (`ask`) or denies it
+#: (`never`), and replies `policy_rule_stricter` (TD-5149).
 class AlwaysAllow(ClientMessage):
     """Always-allow a pending tool call (TD-803).
 
@@ -553,6 +711,7 @@ class AlwaysAllow(ClientMessage):
     tool_call_id: str
 
 
+#: @always selected, text
 class QuestionAnswer(BaseModel):
     """The answer to one ``ask_user`` question (TD-5121).
 
@@ -565,6 +724,14 @@ class QuestionAnswer(BaseModel):
     text: str = Field(default="", max_length=4000)
 
 
+#: @always answers
+#: @guide Answer the questions an `ask_user` call parked (TD-5121): one answer per
+#: question, in order, each the option labels picked (one unless the question is
+#: `multi_select`) and/or the person's own `text`; or `declined: true` to skip them all.
+#: A bad answer is refused with `bad_answer` and the questions stay parked; none waiting
+#: is `no_pending_question`. Like `approve`, any attached client may answer, a phone
+#: included; it is forwarded for bridged ids and, like an approval, never queued while a
+#: lane connects. Skip-all never answers one.
 class AnswerQuestion(ClientMessage):
     """Answer the questions an ``ask_user`` call parked (TD-5121).
 
@@ -586,6 +753,13 @@ class AnswerQuestion(ClientMessage):
 PLAN_MAX_CHARS = 12_000
 
 
+#: @guide Review the plan an `exit_plan_mode` call parked (TD-5123): `decision`
+#: `approve` ends plan mode and pins the plan, with an optional `plan` (the person's
+#: edit, up to 12,000 characters) that replaces the model's; `reject` keeps plan mode
+#: on. Optional `feedback` goes to the model either way. An approval with an empty plan
+#: is `bad_plan`; none waiting is `no_pending_plan`. Like `approve`, any attached client
+#: may review, a phone included; it is forwarded for bridged ids and never queued while
+#: a lane connects. Skip-all never reviews one.
 class ReviewPlan(ClientMessage):
     """Approve, edit or reject the plan an ``exit_plan_mode`` call parked (TD-5123).
 
@@ -603,6 +777,7 @@ class ReviewPlan(ClientMessage):
     feedback: str = Field(default="", max_length=4000)
 
 
+#: @guide List the workspace's saved policy rules.
 class ListPolicyRules(ClientMessage):
     """List the workspace's saved policy rules (TD-803 settings)."""
 
@@ -610,6 +785,7 @@ class ListPolicyRules(ClientMessage):
     session_id: str
 
 
+#: @guide Remove one saved rule, identified by `(tool, args)`.
 class RevokePolicyRule(ClientMessage):
     """Remove a saved policy rule by ``(tool, args)`` (TD-803 settings)."""
 
@@ -619,6 +795,12 @@ class RevokePolicyRule(ClientMessage):
     args: str
 
 
+#: @guide Turn skip-all (dangerously skip permissions) on or off. Machine-wide; every
+#: ask including shell and Class C runs as auto; caps do not pause; `never` still
+#: refuses. Acked with `setup_state`. Turning it **on** from a paired phone is the phone
+#: permission `approval_switches`: refused with `phone_permission_off` unless the
+#: computer switched it on, and when a phone does, the computer's windows get
+#: `phone_change`. Turning it off is open to a phone (TD-5283).
 class SetSkipAllApprovals(ClientMessage):
     """Turn skip-all approvals on or off (TD-804).
 
@@ -634,6 +816,8 @@ class SetSkipAllApprovals(ClientMessage):
     enabled: bool
 
 
+#: @guide Pin or unpin a workspace on the Projects list. Machine-wide. Acked with
+#: `setup_state` (TD-2806).
 class SetWorkspacePin(ClientMessage):
     """Pin or unpin a workspace on the Projects list (TD-2806)."""
 
@@ -642,6 +826,8 @@ class SetWorkspacePin(ClientMessage):
     pinned: bool
 
 
+#: @guide Turn global memory on or off. Machine-wide; off never reads
+#: `~/.tstdesk/memory/`. Acked with `setup_state` (TD-2603).
 class SetLoadGlobalMemory(ClientMessage):
     """Turn global memory on or off (TD-2603).
 
@@ -653,6 +839,12 @@ class SetLoadGlobalMemory(ClientMessage):
     enabled: bool
 
 
+#: @always confidence_threshold, max_state_chars, backend
+#: @guide Judgment-seam toggles: actuation verification, semantic no-progress breaker,
+#: candidate selection, confidence threshold, state cap, and the connector (`worker` or
+#: `typesafe`). Machine-wide; persists the `judgments:` block of the user config. All
+#: default off; every judgment fails closed. Takes effect on the next session. Acked
+#: with `setup_state` (TD-708 dev).
 class SetJudgments(ClientMessage):
     """Judgment-seam feature toggles (TD-708/709/710/711, dev build).
 
@@ -670,14 +862,16 @@ class SetJudgments(ClientMessage):
     candidate_selection: bool
     confidence_threshold: float = Field(default=0.6, ge=0.0, le=1.0)
     max_state_chars: int = Field(default=2000, ge=100, le=50_000)
-    # TD-708: the connector. ``typesafe`` needs its keychain key; the
-    # daemon falls back to ``worker`` when no key is stored.
+    #: TD-708: the connector. ``typesafe`` needs its keychain key; the
+    #: daemon falls back to ``worker`` when no key is stored.
     backend: Literal["worker", "typesafe"] = "worker"
-    # Which stored credential feeds the TypeSafe connector. ``None``
-    # keeps the current binding.
+    #: Which stored credential feeds the TypeSafe connector. ``None``
+    #: keeps the current binding.
     typesafe_credential: str | None = None
 
 
+#: @guide Turn coworker mode on or off. Machine-wide; persists
+#: `{user_data_dir}/coworker.yaml`. Acked with `setup_state` (TD-2905).
 class SetCoworker(ClientMessage):
     """Turn coworker mode on or off (TD-2905).
 
@@ -689,6 +883,9 @@ class SetCoworker(ClientMessage):
     enabled: bool
 
 
+#: @guide Turn hold-to-talk dictation on or off. Machine-wide; writes `speech.enabled`
+#: in config.yaml, the setting the microphone reads (TD-5538). Default off. Acked with
+#: `setup_state` (TD-4701).
 class SetVoice(ClientMessage):
     """Turn hold-to-talk dictation on or off (TD-4701).
 
@@ -701,12 +898,15 @@ class SetVoice(ClientMessage):
     enabled: bool
 
 
+#: @guide Computer-use glow, agent cursor, and real-display overlay. Machine-wide;
+#: persists `{user_data_dir}/cu-indicators.yaml`. Acked with `setup_state` (TD-3402).
+#: From a paired phone, anything but every indicator on is the phone permission
+#: `computer_use` (TD-5297).
 class SetCuIndicators(ClientMessage):
     """Computer-use glow / agent cursor / real-display overlay (TD-3402).
 
     Machine-wide, no session. Persists ``{user_data_dir}/cu-indicators.yaml``.
-    The daemon answers with ``setup_state``. Glow and cursor default on;
-    the real-display overlay defaults off.
+    The daemon answers with ``setup_state``. All three default on.
     """
 
     type: Literal["set_cu_indicators"] = "set_cu_indicators"
@@ -715,6 +915,12 @@ class SetCuIndicators(ClientMessage):
     show_on_real_display: bool
 
 
+#: @guide Trust, or run without, the chat's project's own AGENTS.md or CLAUDE.md,
+#: `.tst/rules`, skills and workers (SECUX2-01). Trust is per folder by real path and
+#: covers edits to the kinds of file present; a new kind asks again. Loopback only.
+#: Every live chat in the folder re-sends `boundary_update`, whose `folder_trust` is the
+#: card. A turn that starts without the files names them in its `turn_complete`'s
+#: `not_loaded` (TD-5529).
 class DecideFolderTrust(ClientMessage):
     """Trust, or not, the project's own instructions for this chat's folder (SECUX2-01).
 
@@ -724,12 +930,14 @@ class DecideFolderTrust(ClientMessage):
     type: Literal["decide_folder_trust"] = "decide_folder_trust"
     session_id: str
     trust: bool
-    # The card's files and the hash of the text it showed for each. Only a
-    # file still holding that text is trusted (review of TD-5380). Absent
-    # (an older window): what is on disk now.
+    #: The card's files and the hash of the text it showed for each. Only a
+    #: file still holding that text is trusted (review of TD-5380). Absent
+    #: (an older window): what is on disk now.
     shown: dict[str, str] | None = None
 
 
+#: @guide Forget a folder's trust (Settings, Policy); its own files stop loading and its
+#: next chat asks again. Loopback only. Answered with `setup_state` (`trusted_folders`).
 class RevokeFolderTrust(ClientMessage):
     """Forget a folder's trust; its instructions stop loading (SECUX2-01).
 
@@ -740,6 +948,12 @@ class RevokeFolderTrust(ClientMessage):
     folder: str
 
 
+#: @guide Only while config.yaml does not load, at start (SETMODEL-04) or after a later
+#: edit outside the app (TD-5536): put `config.yaml.last-good`, the copy every good load
+#: and every landed write keeps, back as config.yaml, keeping the broken file as
+#: `config.yaml.damaged-<stamp>`, then reload. Every window gets a `setup_state` with
+#: `config_error` cleared, and the asker a full `config_editor`; `no_last_good_config`
+#: when there is no copy.
 class RestoreLastGoodConfig(ClientMessage):
     """Put config.yaml's last working copy back (SETMODEL-04).
 
@@ -750,6 +964,12 @@ class RestoreLastGoodConfig(ClientMessage):
     type: Literal["restore_last_good_config"] = "restore_last_good_config"
 
 
+#: @always denied_apps
+#: @guide Set machine-wide computer-use enable, background/full-control mode,
+#: unhide-on-finish and denied apps. Persists `~/.tst-cu-mcp/config.yaml`; the MCP
+#: server re-reads it on the next tool call. Acked with `setup_state` (TD-4830). From a
+#: paired phone, turning it on or any change while on is the phone permission
+#: `computer_use`; turning it off needs nothing (TD-5297).
 class SetCuPolicy(ClientMessage):
     """Background vs full-control computer use, denylist, master switch (TD-4830).
 
@@ -764,6 +984,9 @@ class SetCuPolicy(ClientMessage):
     denied_apps: list[str] = Field(default_factory=list)
 
 
+#: @guide Turn Tailscale remote attach on or off. Machine-wide; persists
+#: `{user_data_dir}/remote-attach.yaml`. On binds last-known / `tailscale0`; off drops
+#: the extra listener and deletes `remote-token`. Acked with `setup_state` (TD-3603).
 class SetRemoteAttach(ClientMessage):
     """Turn Tailscale remote attach on or off (TD-3603).
 
@@ -778,6 +1001,9 @@ class SetRemoteAttach(ClientMessage):
     enabled: bool
 
 
+#: @guide Replace `remote-token` and drop the remote clients that used it. Paired
+#: devices keep their own keys. Machine-wide; a no-op while remote attach is off. The
+#: token never crosses the wire. Acked with `setup_state` (TD-5005).
 class RotateRemoteToken(ClientMessage):
     """Replace the phone token and drop remote clients (TD-5005).
 
@@ -789,6 +1015,9 @@ class RotateRemoteToken(ClientMessage):
     type: Literal["rotate_remote_token"] = "rotate_remote_token"
 
 
+#: @guide Show a one-time pairing code for a new phone. Turns remote attach on first
+#: when it is off. Loopback only. Acked with `pairing_code`, or the error
+#: `pairing_unavailable` when no Tailscale address can be bound (TD-5014).
 class StartPairing(ClientMessage):
     """Show a pairing code for a new phone (TD-5014). Loopback only.
 
@@ -803,12 +1032,22 @@ class StartPairing(ClientMessage):
     type: Literal["start_pairing"] = "start_pairing"
 
 
+#: @guide Drop the active pairing code. Loopback only. Acked with `setup_state`
+#: (TD-5014).
 class CancelPairing(ClientMessage):
     """Drop the active pairing code (TD-5014). Loopback only; acked with ``setup_state``."""
 
     type: Literal["cancel_pairing"] = "cancel_pairing"
 
 
+#: @guide Forget one paired device and close only its connections. Loopback, or a phone
+#: removing its own entry; any other id from a remote peer gets `loopback_only`. An
+#: unknown id changes nothing; a file that cannot be written gets `remove_failed`. Acked
+#: with `setup_state` (TD-5014). A hub removing itself from another computer uses the
+#: same self-removal (TD-5015). With `remove_added: true` from the computer, the MCP
+#: servers that device added or changed (its `mcp_servers_added`) are removed first;
+#: from a phone the flag does nothing (TD-5279). The device's full trust goes with it,
+#: and pairing it again starts without it (TD-5441).
 class RemoveRemoteDevice(ClientMessage):
     """Forget one paired device and close its connections (TD-5014).
 
@@ -826,6 +1065,15 @@ class RemoveRemoteDevice(ClientMessage):
     remove_added: bool = False
 
 
+#: @guide Switch one phone permission on or off (`capability`, `enabled`, optional
+#: `expires_in_seconds` up to seven days). `mcp_servers` lets a paired phone send the
+#: four MCP server verbs. Persists `{user_data_dir}/phone-permissions.yaml`, which no
+#: config file or workspace can set; an absent or unreadable file means everything off.
+#: Loopback only: a phone, the legacy `remote-token` or another computer gets
+#: `loopback_only`, so a phone can never grant itself. An unknown capability or a longer
+#: expiry is `bad_request`; a file that cannot be written is `phone_permission_failed`.
+#: Acked with `setup_state`, which every other window and paired phone is sent too
+#: (TD-5279).
 class SetPhonePermission(ClientMessage):
     """Switch one phone permission on or off (TD-5279). Loopback only.
 
@@ -837,6 +1085,8 @@ class SetPhonePermission(ClientMessage):
     ``{user_data_dir}/phone-permissions.yaml``; acked with ``setup_state``.
     An unknown capability or an expiry over seven days is ``bad_request``.
     No phone, legacy-token client or other computer may send it.
+
+    A phone can never send it.
     """
 
     type: Literal["set_phone_permission"] = "set_phone_permission"
@@ -845,6 +1095,18 @@ class SetPhonePermission(ClientMessage):
     expires_in_seconds: int | None = Field(default=None, ge=1)
 
 
+#: @guide Give one paired device full trust (`full_trust: true`) or take it away
+#: (TD-5441): it is then treated like the window, but for the messages that give access
+#: (`peer_policy.GRANTING_VERBS`: this one, `set_phone_permission`, `add_machine`,
+#: `start_pairing`), which are refused from every device; it can still run anything
+#: here, so it can do whatever the window can, giving access included. In a newer
+#: version's read-only folder a grant is `device_trust_failed`, and a revoke applies
+#: until the next start after a `device_trust_not_saved` warning. Loopback only: refused
+#: with `loopback_only` from every remote peer, a device with full trust included, in
+#: the policy and again in the handler. An unknown device or another computer is
+#: `bad_request`; a file that cannot be written, or a newer version's, is
+#: `device_trust_failed`. Acked with `setup_state`; that device's own connections are
+#: sent a fresh `setup_state` at once. Persists `{user_data_dir}/device-trust.yaml`.
 class SetDeviceTrust(ClientMessage):
     """Give one paired device full trust, or take it away (TD-5441). Loopback only.
 
@@ -870,11 +1132,19 @@ class SetDeviceTrust(ClientMessage):
     full_trust: bool
 
 
+#: @shapes AddMachineByLink(link) | AddMachineByCode(host, port, code)
+#: @guide Pair another computer so its sessions show here: a `tstdesk://pair` `link`, or
+#: `host`, `port` and `code`. The host must be a Tailscale address or a `*.ts.net` name.
+#: Loopback only. Runs as a task; the answer is a pushed `machine_list`, or
+#: `pair_failed`, `pair_locked`, `machine_unreachable`, `not_tailscale`,
+#: `machine_limit`, `machine_busy` or `keychain_locked`. The code is never logged or
+#: echoed (TD-5015).
 class AddMachine(ClientMessage):
     """Pair another computer so its sessions show here (TD-5015). Loopback only.
 
     Either ``link`` (a ``tstdesk://pair`` link) or ``host``, ``port`` and
-    ``code``. The host must be a Tailscale address or a ``*.ts.net`` name.
+    ``code``. When both are there the link counts; a blank one is no link.
+    The host must be a Tailscale address or a ``*.ts.net`` name.
     Runs in the background; the answer is a pushed ``machine_list`` or an
     error: ``pair_failed``, ``pair_locked``, ``machine_unreachable``,
     ``not_tailscale``, ``machine_limit``, ``machine_busy`` or
@@ -888,6 +1158,9 @@ class AddMachine(ClientMessage):
     code: str | None = None
 
 
+#: @guide Forget a paired computer: first, best effort, remove this hub from that
+#: computer's paired devices, then drop its key and its `computers.yaml` entry. Loopback
+#: only. Acked with `machine_list`; an unknown id is `machine_not_found` (TD-5015).
 class RemoveMachine(ClientMessage):
     """Forget a paired computer (TD-5015). Loopback only. Answered with ``machine_list``.
 
@@ -899,12 +1172,16 @@ class RemoveMachine(ClientMessage):
     machine: str = Field(min_length=1)
 
 
+#: @guide The paired computers. Loopback or a viewer. Acked with `machine_list`
+#: (TD-5015).
 class ListMachines(ClientMessage):
     """The paired computers as ``machine_list`` (TD-5015). Loopback or a viewer."""
 
     type: Literal["list_machines"] = "list_machines"
 
 
+#: @guide Try a paired computer again now, resetting its backoff (and a `refused` or
+#: `locked` stop). Loopback only. Acked with `machine_list` (TD-5015).
 class ReconnectMachine(ClientMessage):
     """Try a paired computer again now, resetting the backoff (TD-5015). Loopback only."""
 
@@ -912,6 +1189,8 @@ class ReconnectMachine(ClientMessage):
     machine: str = Field(min_length=1)
 
 
+#: @guide Resume a paused session: at a declared cap, after the cap was raised, or one
+#: the app paused because the turn was stuck (a `user_message` resumes that one too).
 class Resume(ClientMessage):
     """Resume a session paused at a declared cap (TD-707).
 
@@ -924,6 +1203,7 @@ class Resume(ClientMessage):
     session_id: str
 
 
+#: @guide Cancel a running session.
 class Cancel(ClientMessage):
     """Cancel a running session."""
 
@@ -931,6 +1211,10 @@ class Cancel(ClientMessage):
     session_id: str
 
 
+#: @guide Stop the in-flight turn and leave the session open. Idle sessions ignore it. A
+#: running after-write review is not idle: Stop ends it and it reports `Verify stopped.`
+#: (TD-5151). The composer stop control sends this; `cancel` still ends the session
+#: (TD-5003).
 class StopTurn(ClientMessage):
     """Stop the in-flight turn and leave the session open (TD-5003).
 
@@ -942,6 +1226,7 @@ class StopTurn(ClientMessage):
     session_id: str
 
 
+#: @guide Confirm a pending interactive verify after a write (TD-4204 ask mode).
 class RunVerify(ClientMessage):
     """Confirm a pending interactive verify (TD-4204 ask mode)."""
 
@@ -949,6 +1234,7 @@ class RunVerify(ClientMessage):
     session_id: str
 
 
+#: @guide Skip a pending interactive verify (TD-4204 ask mode).
 class DenyVerify(ClientMessage):
     """Skip a pending interactive verify (TD-4204 ask mode)."""
 
@@ -956,6 +1242,8 @@ class DenyVerify(ClientMessage):
     session_id: str
 
 
+#: @always from_seq
+#: @guide Subscribe to a session, replaying from `from_seq`.
 class Attach(ClientMessage):
     """Attach to a session, replaying events from `from_seq`."""
 
@@ -964,6 +1252,7 @@ class Attach(ClientMessage):
     from_seq: int = Field(default=1, ge=1)
 
 
+#: @guide Unsubscribe from a session; the session is unaffected.
 class Detach(ClientMessage):
     """Detach from a session, stopping the live stream."""
 
@@ -971,6 +1260,7 @@ class Detach(ClientMessage):
     session_id: str
 
 
+#: @guide Pin the active model tier for the session.
 class SetTier(ClientMessage):
     """Override the active model tier for a session."""
 
@@ -979,6 +1269,14 @@ class SetTier(ClientMessage):
     tier: Literal["brain", "worker", "validator"]
 
 
+#: @guide Pick the session's reasoning effort (model picker): `low`, `medium`, `high`,
+#: `xhigh` (shown as Extra) or `max`. Sent as `reasoning_effort` on the turn's requests,
+#: and on its delegate and workflow children's, to any tier with `reasoning_effort:
+#: true`. Default `session.default_effort` (`medium`). Optional `ultracode` also sets
+#: the Ultracode switch; null leaves it alone. An older client's `ultracode` (it was a
+#: sixth level before TD-5195) is read as `max` with the switch on; its other levels
+#: leave the switch alone. Acked with `tier_state`; the session row's `effort` (`high`,
+#: or `high+ultracode` with the switch on) is read back on revive.
 class SetEffort(ClientMessage):
     """Pick the reasoning effort for a session (the model picker).
 
@@ -994,11 +1292,14 @@ class SetEffort(ClientMessage):
     type: Literal["set_effort"] = "set_effort"
     session_id: str
     effort: EffortLevel
+    #: Also set the Ultracode switch; null or omitted leaves it alone. This window sends
+    #: set_ultracode instead and never sets it.
     ultracode: bool | None = None
 
     @model_validator(mode="before")
     @classmethod
     def _legacy_ultracode(cls, data: Any) -> Any:
+        """An older peer's effort ``ultracode`` is ``max`` with ``ultracode`` on."""
         if isinstance(data, dict) and data.get("effort") == LEGACY_ULTRACODE:
             data = {**data, "effort": "max"}
             if data.get("ultracode") is None:
@@ -1006,6 +1307,11 @@ class SetEffort(ClientMessage):
         return data
 
 
+#: @guide Turn the model's Fast mode on or off (TD-5176). Only a preset with a `fast`
+#: block offers it. A local model's `fast.hook_url` (loopback) is called with `{model,
+#: on, by}` and may refuse (409 with `error`); an API model's `fast.extra_body` rides on
+#: requests while it is on. Acked with `tier_state` (`fast`, `fast_available`,
+#: `fast_note`); not kept across a restart.
 class SetFast(ClientMessage):
     """Turn the model's Fast mode on or off (TD-5176). Acked with ``tier_state``.
 
@@ -1018,6 +1324,13 @@ class SetFast(ClientMessage):
     on: bool
 
 
+#: @guide Turn the session's Ultracode switch on or off (TD-5195). Works with any
+#: effort. While it is on, the model may call the `workflow` tool and each turn's user
+#: message carries a note saying so. Allowed mid-turn: the note follows from the next
+#: turn, while the `workflow` tool follows the switch at once (turned off, the next call
+#: is refused). Acked with `tier_state` (`ultracode`). Kept across a restart in the
+#: session row's `effort` string (`max+ultracode`), not a key of its own. Default
+#: `session.default_ultracode` (`false`).
 class SetUltracode(ClientMessage):
     """Turn the session's Ultracode switch on or off (TD-5195). Acked with ``tier_state``.
 
@@ -1032,6 +1345,20 @@ class SetUltracode(ClientMessage):
     on: bool
 
 
+#: @guide Turn plan mode on or off. Refused `set_tier` to worker/validator while on
+#: (TD-4603). Plan mode is read-only (TD-5123): the classifier refuses, with
+#: `error_code` `plan_mode`, every call that could change something (`fs_write`,
+#: `fs_edit`, `shell` outside the read-only list, MCP tools not in their server's
+#: `read_only_tools`, plugin tools, actuation, GitHub writes, `propose_steering_edit`,
+#: `delegate` with `kind: worker`, and any other builtin not on
+#: `PLAN_READ_ONLY_BUILTINS`, except a `shell` command on the read-only list, the
+#: screenshot tools and `delegate` without `kind: worker`, which `plan_mode_allows` lets
+#: through first; TD-5161), ahead of policy rules and skip-all, and again after an
+#: approval a call waited on; `delegate` with no `kind` runs the research worker
+#: (TD-5117). A `workflow` call with any `kind: worker` task is refused whole the same
+#: way; a call of only research tasks runs (TD-5195). The model ends it with
+#: `exit_plan_mode`. A restart keeps it: the session row's `plan_mode` is read back on
+#: revive.
 class SetPlan(ClientMessage):
     """Turn plan mode (brain lock) on or off (TD-4603).
 
@@ -1044,6 +1371,10 @@ class SetPlan(ClientMessage):
     on: bool
 
 
+#: @guide Retarget this session at a catalog preset. Refused mid-turn. Refused with
+#: `engine_mismatch` when the preset names another engine than the session's, or has no
+#: tiers and the session runs TST Desk's own loop: a session keeps the engine it started
+#: on (TD-5239). Does not write Settings. Acked with `session_list` (TD-1721).
 class SetSessionPreset(ClientMessage):
     """Retarget this session at a catalog preset (TD-1721).
 
@@ -1059,6 +1390,9 @@ class SetSessionPreset(ClientMessage):
     name: str = Field(min_length=1)
 
 
+#: @guide Settings → Model (TD-5241): ask for one catalog preset's roles, `name`, so the
+#: page can edit a preset that is not the active one. Read-only; it switches nothing.
+#: Not a machine-peer verb. Answered with `preset_roles`.
 class GetPresetRoles(ClientMessage):
     """Ask for one catalog entry's roles, to edit it (TD-5241).
 
@@ -1071,6 +1405,13 @@ class GetPresetRoles(ClientMessage):
     name: str = Field(min_length=1)
 
 
+#: @guide Sent when the picker opens (TD-5240): ask whether each catalog preset can run
+#: right now. The daemon looks for each bound key in the keychain (presence only), asks
+#: each server on this computer whether anything answers at its `/models` (no key,
+#: loopback only), and looks for the Grok CLI for a preset on the Grok engine. No
+#: provider is contacted. From a remote peer (a paired phone) the servers on this
+#: computer are not asked either, and read as ready: asking them is for the person at
+#: the computer (TD-5242). Not a machine-peer verb. Answered with `preset_readiness`.
 class CheckPresets(ClientMessage):
     """Ask whether each model on the picker can run right now (TD-5240).
 
@@ -1084,6 +1425,16 @@ class CheckPresets(ClientMessage):
     type: Literal["check_presets"] = "check_presets"
 
 
+#: @guide The picker's click (TD-5235): `session_id` switches that chat to preset
+#: `name`, `make_default` also (or only) makes it the preset new chats use. Everything
+#: is checked before anything changes. An idle chat switches now, and so does one whose
+#: turn waits for its model server (the turn goes on with the new model); a chat with a
+#: turn running keeps the switch as pending and takes it when that turn completes
+#: (`tier_state.pending_preset` names it; a later switch replaces it, one back to the
+#: chat's own preset cancels it; it is not kept across a daemon restart); a chat with no
+#: live loop has the name recorded. Refused with `engine_mismatch` like
+#: `set_session_preset`. Not a machine-peer verb. Acked with `setup_state` when the
+#: default changed, else `session_list`.
 class SwitchPreset(ClientMessage):
     """One switch: this chat, the model new chats use, or both (TD-5235).
 
@@ -1110,6 +1461,7 @@ class SwitchPreset(ClientMessage):
     make_default: bool = False
 
 
+#: @guide Ask for the resolved steering stack, token counts, and skills (TD-4502).
 class GetInstructionStack(ClientMessage):
     """Request the current instruction stack for a session."""
 
@@ -1117,6 +1469,8 @@ class GetInstructionStack(ClientMessage):
     session_id: str
 
 
+#: @guide Ask for the session's active hooks (user config, and the workspace's once
+#: trusted) with each one's last run (TD-5134). Answered with `hooks_state`.
 class GetHooks(ClientMessage):
     """Request the session's active hooks and their last results (TD-5134)."""
 
@@ -1124,6 +1478,8 @@ class GetHooks(ClientMessage):
     session_id: str
 
 
+#: @guide List a workspace's Instructions files (`AGENTS.md` / `CLAUDE.md` fallback,
+#: then `.tst/rules/*`). Human path (TD-2802).
 class ListInstructions(ClientMessage):
     """List a workspace's Instructions files (TD-2802). Human path."""
 
@@ -1131,6 +1487,8 @@ class ListInstructions(ClientMessage):
     workspace_path: str
 
 
+#: @guide List a workspace's slash commands (`.tst/commands/*` and
+#: `~/.tstdesk/commands/*`, with `.claude/commands/` fallback). Human path (TD-4501).
 class ListCommands(ClientMessage):
     """List a workspace's slash commands (TD-4501). Human path."""
 
@@ -1138,6 +1496,7 @@ class ListCommands(ClientMessage):
     workspace_path: str
 
 
+#: @guide List a workspace's Memory files (`.tst/memory/*.md`). Human path (TD-2601).
 class ListMemory(ClientMessage):
     """List a workspace's Memory files (TD-2601). Human path."""
 
@@ -1145,6 +1504,8 @@ class ListMemory(ClientMessage):
     workspace_path: str
 
 
+#: @guide Save an edit from the Memory pane through the memory commit path. Never a tool
+#: (TD-2602).
 class SaveMemory(ClientMessage):
     """Save an edit from the Memory pane (TD-2602). Human path, never a tool."""
 
@@ -1154,6 +1515,7 @@ class SaveMemory(ClientMessage):
     content: str
 
 
+#: @guide Create a `.tst/rules/` file on the human path. Never a tool call (TD-2802).
 class CreateRule(ClientMessage):
     """Create a ``.tst/rules/`` file (TD-2802). Human path, never a tool."""
 
@@ -1162,6 +1524,8 @@ class CreateRule(ClientMessage):
     name: str = Field(min_length=1)
 
 
+#: @guide Load `.tst/autonomy/CHARTER.md` for the project home Charter column. Human
+#: path (TD-4002).
 class GetCharter(ClientMessage):
     """Load a workspace's signed charter (TD-4002). Human path."""
 
@@ -1169,6 +1533,8 @@ class GetCharter(ClientMessage):
     workspace_path: str
 
 
+#: @guide Write the charter as structured fields, as the human. Never a tool. Does not
+#: commit (TD-4002).
 class SaveCharter(ClientMessage):
     """Write the charter as the human (TD-4002). Never a tool.
 
@@ -1183,6 +1549,10 @@ class SaveCharter(ClientMessage):
     notes: str = ""
 
 
+#: @guide Sign the charter (commit), refuse unless the sandbox is live, then launch the
+#: unattended run. Human path. Does not open an interactive chat session (TD-4003,
+#: TD-4101). From a paired phone this is the phone permission `unattended_runs`
+#: (TD-5298).
 class StartAutonomy(ClientMessage):
     """Sign the charter and start an autonomous run (TD-4003). Human path.
 
@@ -1197,6 +1567,7 @@ class StartAutonomy(ClientMessage):
     notes: str = ""
 
 
+#: @guide List `.tst/context/pins.yaml` for the project home Context column (TD-2804).
 class ListPins(ClientMessage):
     """List a workspace's context pins (TD-2804). Human path."""
 
@@ -1204,6 +1575,7 @@ class ListPins(ClientMessage):
     workspace_path: str
 
 
+#: @guide Pin a workspace file or folder. Outside the wall is refused.
 class AddPin(ClientMessage):
     """Pin a workspace file or folder (TD-2804). Human path."""
 
@@ -1212,6 +1584,7 @@ class AddPin(ClientMessage):
     path: str = Field(min_length=1)
 
 
+#: @guide Unpin a path. The file stays.
 class RemovePin(ClientMessage):
     """Unpin a path without deleting the file (TD-2804)."""
 
@@ -1220,6 +1593,7 @@ class RemovePin(ClientMessage):
     path: str = Field(min_length=1)
 
 
+#: @guide Accept a distill proposal as proposed (TD-2401).
 class MemoryAccept(ClientMessage):
     """Accept a distill proposal as-is (TD-2401). Write is TD-2402."""
 
@@ -1235,6 +1609,7 @@ class MemoryFileEdit(BaseModel):
     content: str
 
 
+#: @guide Accept a distill proposal with edited file bytes (TD-2401).
 class MemoryEdit(ClientMessage):
     """Accept a distill proposal with edited bytes (TD-2401 / TD-2403)."""
 
@@ -1244,6 +1619,7 @@ class MemoryEdit(ClientMessage):
     files: list[MemoryFileEdit]
 
 
+#: @guide Reject a distill proposal. Writes nothing.
 class MemoryReject(ClientMessage):
     """Reject a distill proposal. Writes nothing (TD-2401)."""
 
@@ -1252,6 +1628,11 @@ class MemoryReject(ClientMessage):
     proposal_id: str
 
 
+#: @guide Write an agent-proposed steering edit as proposed (TD-5140). The daemon writes
+#: it, never a tool, after checking the path is still a proposable steering file in the
+#: workspace and the file still holds what the diff was built against; a changed file is
+#: refused with `steering_proposal_stale` and a fresh `steering_proposal` replaces the
+#: card. A closed or unknown id is `no_steering_proposal`. Loopback only.
 class SteeringAccept(ClientMessage):
     """Write a parked steering proposal as proposed (TD-5140).
 
@@ -1263,6 +1644,11 @@ class SteeringAccept(ClientMessage):
     proposal_id: str
 
 
+#: @guide Write an agent-proposed steering edit with the user's own `content` (Edit,
+#: then Save). Same checks as `steering_accept`; empty content is refused
+#: (`steering_edit_empty`), and so is content the session log's secret scrub would
+#: change (`steering_secret_shaped`), since the logged diff must show what was written.
+#: Loopback only (TD-5140).
 class SteeringEdit(ClientMessage):
     """Write a parked steering proposal with the user's edited text (TD-5140)."""
 
@@ -1272,6 +1658,8 @@ class SteeringEdit(ClientMessage):
     content: str
 
 
+#: @guide Reject an agent-proposed steering edit. Writes nothing; logged as a
+#: `steering_decision` (TD-5140). Not a machine-peer verb.
 class SteeringReject(ClientMessage):
     """Reject a steering proposal. Writes nothing; logged (TD-5140)."""
 
@@ -1280,6 +1668,7 @@ class SteeringReject(ClientMessage):
     proposal_id: str
 
 
+#: @guide Run distill for this session (TD-2302). Not a kill.
 class EndSession(ClientMessage):
     """Run distill for one session (TD-2302). Not a kill."""
 
@@ -1287,12 +1676,23 @@ class EndSession(ClientMessage):
     session_id: str
 
 
+#: @guide Ask the daemon to shut down cleanly. Sent by the supervising host.
+#: `loopback_only` from any phone, granted or not (TD-5301).
 class Shutdown(ClientMessage):
     """Ask the daemon to shut down cleanly (sent by the supervising host)."""
 
     type: Literal["shutdown"] = "shutdown"
 
 
+#: @guide Before a restart: wait up to `timeout_s` for open turns (not for one that
+#: waits for its model server: it goes on after the restart), then refuse every verb
+#: that starts a turn (`user_message`, `send_queued`, `submit_line_comments`,
+#: `fork_from`, `run_grok_command`, `approve_grok_plan`, `start_autonomy`, `run_job`)
+#: with `daemon_draining` (and `in_reply_to`, the refused verb) for `hold_s` more. Due
+#: jobs wait too; approve, deny, stop and resume still pass. `0`/`0` releases, and a
+#: release, a later drain or shutdown ends a drain's wait early. Loopback only
+#: (`loopback_only` for a phone or a paired computer). Answered with `drain_result`.
+#: Sent by `tst drain` (TD-5023).
 class Drain(ClientMessage):
     """Let open turns finish ahead of a restart (TD-5023). Loopback only.
 
@@ -1301,19 +1701,29 @@ class Drain(ClientMessage):
     open ones, and for ``hold_s`` after, so the restart that follows cuts
     nothing. The hold ends by itself. ``timeout_s=0, hold_s=0`` releases
     a hold at once. Answered with ``drain_result``.
+
+    Sent by ``tst drain``, not by the window.
     """
 
     type: Literal["drain"] = "drain"
+    #: 0..600, default 30.
     timeout_s: int = Field(default=30, ge=0, le=600)
+    #: 0..600, default 120.
     hold_s: int = Field(default=120, ge=0, le=600)
 
 
+#: @guide Ask for the current session list. A viewer's list also carries every paired
+#: computer's cached rows, answered from the cache without dialing (TD-5015).
 class ListSessions(ClientMessage):
     """Request the current session list (id, workspace, state, timestamps)."""
 
     type: Literal["list_sessions"] = "list_sessions"
 
 
+#: @guide Search what this computer's sessions said: `query` (up to 500 characters) and
+#: `limit` (1 to 200, default 50). Answered with `session_search_results` from the local
+#: full-text index, `session_index.db` in the data dir (TD-5129). Nothing leaves the
+#: computer.
 class SearchSessions(ClientMessage):
     """Search what this computer's sessions said (TD-5129). The rail's search box.
 
@@ -1322,10 +1732,18 @@ class SearchSessions(ClientMessage):
     """
 
     type: Literal["search_sessions"] = "search_sessions"
+    #: Up to 500 characters.
     query: str = Field(max_length=500)
+    #: 1..200, default 50.
     limit: int = Field(default=50, ge=1, le=200)
 
 
+#: @guide Create a fresh session in an existing session's workspace: the folder it was
+#: opened on, never its worktree, so a git folder gets another worktree (TD-5126). An
+#: optional `preset` opens the new session on that catalog preset, with its engine,
+#: instead of the active one (TD-5235); it changes neither the active preset nor the
+#: anchor session. Every refusal names `in_reply_to` (TD-5527), so the window gives the
+#: message box back to the chat in view at once.
 class NewSession(ClientMessage):
     """Create a fresh session in an existing session's workspace (TD-1701).
 
@@ -1338,11 +1756,13 @@ class NewSession(ClientMessage):
 
     type: Literal["new_session"] = "new_session"
     session_id: str
-    # TD-5235: the catalog entry the new chat opens on, with that entry's
-    # engine. None is the model new chats use, as before.
+    #: TD-5235: the catalog entry the new chat opens on, with that entry's
+    #: engine. None is the model new chats use, as before.
     preset: str | None = None
 
 
+#: @always archived
+#: @guide File a session away, or restore it. Never a kill.
 class ArchiveSession(ClientMessage):
     """File a session away, or restore it (TD-1715).
 
@@ -1356,6 +1776,8 @@ class ArchiveSession(ClientMessage):
     archived: bool = True
 
 
+#: @always starred
+#: @guide Star or unstar a session. Machine-wide. Acked with `session_list` (TD-3003).
 class SetSessionStar(ClientMessage):
     """Star or unstar a session on this machine (TD-3003).
 
@@ -1368,6 +1790,9 @@ class SetSessionStar(ClientMessage):
     starred: bool = True
 
 
+#: @guide Destroy a session and its event log. Refused mid-turn. Its worktree goes too
+#: when unchanged; one with changes, commits on any branch or none, or results git
+#: ignores stays on disk (TD-5126, TD-5532).
 class DeleteSession(ClientMessage):
     """Destroy a session and its event log (TD-1715).
 
@@ -1375,12 +1800,15 @@ class DeleteSession(ClientMessage):
     flight — the answer the user is waiting on would vanish mid-sentence.
     The append-only audit log is untouched: it is the forensic record
     (§2.2), not the session's history.  Answered with ``session_list``.
+
+    The refusal is ``session_busy``.
     """
 
     type: Literal["delete_session"] = "delete_session"
     session_id: str
 
 
+#: @guide Reassign a session to another workspace, keeping its id and log.
 class MoveSession(ClientMessage):
     """Reassign a session to another workspace (TD-1715 move to project).
 
@@ -1390,6 +1818,8 @@ class MoveSession(ClientMessage):
     policy from it.  Refused while a turn is in flight, because the running
     turn is already executing against the old root.  Answered with
     ``session_list``.
+
+    The refusal is ``session_busy``.
     """
 
     type: Literal["move_session"] = "move_session"
@@ -1397,6 +1827,8 @@ class MoveSession(ClientMessage):
     workspace_path: str = Field(min_length=1)
 
 
+#: @guide Set a session's display title, or restore the auto-title when empty. Metadata
+#: only.
 class RenameSession(ClientMessage):
     """Rename a session, or restore its auto-title (TD-3002).
 
@@ -1411,6 +1843,15 @@ class RenameSession(ClientMessage):
     title: str
 
 
+#: @guide Close a session's git worktree (TD-5126). `action` is `keep` (folder and
+#: branch stay on disk), `merge` (commit its changes, merge the branch or commit checked
+#: out there into the main checkout and copy the results git ignores there; refused with
+#: nothing changed on a conflict or a mid-merge checkout) or `remove`. An unchanged
+#: worktree is removed whatever `action` says; with no `action`, one with changes is
+#: refused with `worktree_has_changes`, whose message names what it holds a line each
+#: (TD-5532), so the window can ask. The session then works in the folder it was opened
+#: on. Refused mid-turn (`session_busy`) and while setup runs (`worktree_busy`). Acked
+#: with `session_list`. Not a machine-peer verb.
 class CloseWorktree(ClientMessage):
     """Close a session's git worktree (TD-5126).
 
@@ -1430,6 +1871,7 @@ class CloseWorktree(ClientMessage):
     action: Literal["keep", "merge", "remove"] | None = None
 
 
+#: @guide Ask for the onboarding state: key presence, presets, active preset.
 class GetSetupState(ClientMessage):
     """Request the onboarding setup state (TD-1101 first-run wizard).
 
@@ -1440,6 +1882,9 @@ class GetSetupState(ClientMessage):
     type: Literal["get_setup_state"] = "get_setup_state"
 
 
+#: @guide Store an API key in the OS keychain. Optional `base_url` is the host that key
+#: talks to (TD-1722). From a paired phone this is the phone permission
+#: `models_and_keys` (`phone_permission_off` without it, TD-5296).
 class SetApiKey(ClientMessage):
     """Store an API key in the OS keychain (TD-1101, TD-1717, TD-1722).
 
@@ -1454,11 +1899,16 @@ class SetApiKey(ClientMessage):
 
     type: Literal["set_api_key"] = "set_api_key"
     api_key: str = Field(min_length=1)
+    #: TD-1717: catalog id (default openrouter) and optional display name.
     credential: str | None = None
     name: str | None = None
+    #: TD-1722: OpenAI-compatible host this key talks to. Omitted leaves or inherits;
+    #: empty clears so the preset URL stays in charge.
     base_url: str | None = None
 
 
+#: @guide Probe a key with one cheap live call. A saved key is probed only at a model
+#: that uses it or at its own host (TD-5182).
 class ValidateApiKey(ClientMessage):
     """Probe a key with one cheap live call (TD-1101, TD-1106, TD-1717).
 
@@ -1471,22 +1921,32 @@ class ValidateApiKey(ClientMessage):
     """
 
     type: Literal["validate_api_key"] = "validate_api_key"
+    #: TD-1106: when present, the typed key is checked directly instead of the stored
+    #: one — validation never depends on keychain state.
     api_key: str | None = None
+    #: TD-1717: which named key to probe when more than one is stored.
     credential: str | None = None
 
 
+#: @guide Remove an API key from the OS keychain. Only an API key's id, never another
+#: keychain item (TD-5182).
 class DeleteApiKey(ClientMessage):
     """Remove an API key from the OS keychain (TD-1102, TD-1717).
 
     ``provider`` is the credential id (kept for the existing wire). The
     catalog row stays so the name can be re-keyed. The daemon answers
     with a refreshed ``setup_state``, same ack pattern as ``set_api_key``.
+
+    ``has_api_key`` flips false there.
     """
 
     type: Literal["delete_api_key"] = "delete_api_key"
     provider: str = "openrouter"
 
 
+#: @guide "Add a model": list a server's `/models`, with the typed key sent only to that
+#: URL (TD-5172). A saved `credential` must be a saved key, and is sent only to its own
+#: server (TD-5182).
 class ListEndpointModels(ClientMessage):
     """List the models an OpenAI-compatible server offers (TD-5172).
 
@@ -1494,6 +1954,8 @@ class ListEndpointModels(ClientMessage):
     with ``api_key`` (typed, not stored yet) or the stored ``credential``
     as the bearer token. User-initiated, to the URL the user typed. The key
     never appears in the reply. Answered with ``endpoint_models``.
+
+    A typed key is sent only to ``base_url`` and never stored by this call.
     """
 
     type: Literal["list_endpoint_models"] = "list_endpoint_models"
@@ -1502,6 +1964,8 @@ class ListEndpointModels(ClientMessage):
     credential: str | None = None
 
 
+#: @guide "Find models on this computer": ask each loopback `local_servers` entry for
+#: `/models`, no key, on the user's click only (TD-5180).
 class ScanLocalServers(ClientMessage):
     """Ask the configured loopback servers for their models (TD-5180).
 
@@ -1513,6 +1977,9 @@ class ScanLocalServers(ClientMessage):
     type: Literal["scan_local_servers"] = "scan_local_servers"
 
 
+#: @guide "Add a model": store the key, write a single-model preset, make it active.
+#: Acked with `setup_state`. From a paired phone this is the phone permission
+#: `models_and_keys` (`phone_permission_off` without it, TD-5296).
 class AddModel(ClientMessage):
     """Add a single-model entry to the picker and make it active (TD-5172).
 
@@ -1533,11 +2000,13 @@ class AddModel(ClientMessage):
     context_window: int | None = Field(default=None, gt=0)
     input_price: float | None = Field(default=None, ge=0)
     output_price: float | None = Field(default=None, ge=0)
-    # TD-5526: what the server's list says for its cache. Additive.
+    #: TD-5526: the server's prices for reading and storing cached input, as its list
+    #: gives them. Additive.
     cache_read_price: float | None = Field(default=None, ge=0)
     cache_write_price: float | None = Field(default=None, ge=0)
 
 
+#: @guide Send one short test message to a preset's model (default: the active one).
 class TestModel(ClientMessage):
     """Send one short test message to a preset's model (TD-5172).
 
@@ -1549,6 +2018,7 @@ class TestModel(ClientMessage):
     preset: str | None = None
 
 
+#: @guide Choose the active model preset.
 class SetPreset(ClientMessage):
     """Pick the active model preset (TD-1101); applied to new sessions."""
 
@@ -1556,6 +2026,10 @@ class SetPreset(ClientMessage):
     name: str = Field(min_length=1)
 
 
+#: @guide Settings → Model, "Duplicate": copy the `source` entry under a new `label`.
+#: The daemon derives the new key and writes every role out in full, so the copy shares
+#: no YAML anchor with the original. The active entry does not change. Acked with
+#: `setup_state` (TD-5237).
 class DuplicatePreset(ClientMessage):
     """Copy one catalog entry as a new one (TD-5237).
 
@@ -1570,6 +2044,8 @@ class DuplicatePreset(ClientMessage):
     label: str = Field(min_length=1, max_length=40)
 
 
+#: @guide Settings → Model, "Rename": a new `label` (and `description`, when sent) for
+#: one entry. The entry's key never changes. Acked with `setup_state` (TD-5237).
 class SetPresetLabel(ClientMessage):
     """Give one catalog entry a new label (TD-5237).
 
@@ -1584,6 +2060,11 @@ class SetPresetLabel(ClientMessage):
     description: str | None = Field(default=None, max_length=120)
 
 
+#: @guide Settings → Engine, "Add Grok to your models": write one catalog entry that is
+#: `engine: grok` and names no model or key (TD-5239), labelled `label` (default
+#: `Grok`). Refused with `grok_unavailable` when the Grok CLI is not found on this
+#: computer, and when an entry already names the Grok engine. The active entry does not
+#: change. Acked with `setup_state` (TD-5258).
 class AddGrokPreset(ClientMessage):
     """Put the Grok CLI on the model list (TD-5258).
 
@@ -1598,6 +2079,11 @@ class AddGrokPreset(ClientMessage):
     label: str = Field(default="Grok", min_length=1, max_length=40)
 
 
+#: @guide Settings → Model, "Remove": take one entry out of the catalog. This computer's
+#: window only. Refused while `computer_use.local_worker_preset` names it or another
+#: entry reuses part of it. Removing the active entry makes the first one left active;
+#: an open chat keeps the model it opened with. No key is deleted. Acked with
+#: `setup_state` (TD-5237).
 class DeletePreset(ClientMessage):
     """Remove one catalog entry (TD-5237).
 
@@ -1605,12 +2091,16 @@ class DeletePreset(ClientMessage):
     entry reuses part of it. Removing the active entry makes the first one
     left active. A chat already on it keeps the model it opened with until
     it is switched. No key is deleted. Acked with ``setup_state``.
+
+    This computer's window only.
     """
 
     type: Literal["delete_preset"] = "delete_preset"
     name: str = Field(min_length=1)
 
 
+#: @guide Choose the agent engine for new sessions (`native` or `grok`). Acked with
+#: `setup_state`.
 class SetEngine(ClientMessage):
     """Pick the agent engine for new sessions (native TST loop or Grok ACP)."""
 
@@ -1618,6 +2108,7 @@ class SetEngine(ClientMessage):
     kind: Literal["native", "grok"]
 
 
+#: @guide Switch the live Grok ACP session mode.
 class SetGrokMode(ClientMessage):
     """Switch the live Grok ACP session mode (plan / default / yolo)."""
 
@@ -1626,6 +2117,8 @@ class SetGrokMode(ClientMessage):
     mode: str = Field(min_length=1)
 
 
+#: @guide Enqueue `/{name} {argument}` as the next Grok prompt. Refused with
+#: `session_busy` while the session restores files or closes its worktree (TD-5161).
 class RunGrokCommand(ClientMessage):
     """Send a Grok slash command as the next prompt (``/{name} {argument}``)."""
 
@@ -1635,12 +2128,14 @@ class RunGrokCommand(ClientMessage):
     argument: str = ""
 
 
+#: @guide List TUI sessions on disk under `~/.grok/sessions`.
 class ListGrokSessions(ClientMessage):
     """Ask for TUI sessions stored under ``~/.grok/sessions``."""
 
     type: Literal["list_grok_sessions"] = "list_grok_sessions"
 
 
+#: @guide Open `grok --resume` in the user's terminal for this session's Grok id.
 class OpenInTerminal(ClientMessage):
     """Open the real Grok TUI on this session's Grok id (``grok --resume``)."""
 
@@ -1648,6 +2143,8 @@ class OpenInTerminal(ClientMessage):
     session_id: str
 
 
+#: @guide Tell Grok to approve the current plan and implement. Refused with
+#: `session_busy` while the session restores files or closes its worktree (TD-5161).
 class ApproveGrokPlan(ClientMessage):
     """Tell Grok to approve the current plan and start implementing."""
 
@@ -1656,12 +2153,17 @@ class ApproveGrokPlan(ClientMessage):
     comment: str = ""
 
 
+#: @guide List MCP / skills / plugins discovered in `~/.grok` (no secrets).
 class ListGrokExtensions(ClientMessage):
     """Ask for MCP / skills / plugins discovered in ``~/.grok`` (no secrets)."""
 
     type: Literal["list_grok_extensions"] = "list_grok_extensions"
 
 
+#: @always spend_usd
+#: @guide Set or clear the workspace's session spend budget (`caps.spend_usd` in
+#: `.tst/config.yaml`). Null removes it and the built-in $25 pause applies; a number
+#: replaces that pause. Acked with `boundary_update`.
 class SetSpendCap(ClientMessage):
     """Set or clear this workspace's session spend budget.
 
@@ -1678,11 +2180,19 @@ class SetSpendCap(ClientMessage):
     @field_validator("spend_usd")
     @classmethod
     def _spend_non_negative(cls, value: float | None) -> float | None:
+        """Not below 0."""
         if value is not None and value < 0:
             raise ValueError("spend_usd must be >= 0")
         return value
 
 
+#: @guide Trust or decline the workspace's `.tst/config.yaml` when it loosens anything,
+#: naming the `sha256` the card showed (TD-5113). A file that changed since is refused
+#: with `workspace_config_changed` and re-announced. The decision is stored per
+#: workspace in the data dir and applies to every live session there; acked with their
+#: `boundary_update`. It also covers the same bytes in the session's project folder and
+#: its worktrees, and a trust runs a `worktree.setup` it was holding in that session
+#: (TD-5126). Only this computer's own window may send it (`loopback_only` otherwise).
 class TrustWorkspaceConfig(ClientMessage):
     """Trust or decline the session's workspace config (TD-5113).
 
@@ -1700,6 +2210,8 @@ class TrustWorkspaceConfig(ClientMessage):
     trust: bool
 
 
+#: @guide Set the model slug for one tier of one preset, then refresh that tier's prices
+#: and limits from its model card (TD-5185).
 class SetTierSlug(ClientMessage):
     """Name the model one tier of one preset uses (TD-1703).
 
@@ -1719,6 +2231,9 @@ class SetTierSlug(ClientMessage):
     slug: str = Field(min_length=1)
 
 
+#: @guide Give one tier of one preset its own entry in config.yaml where it shares one
+#: through a YAML anchor; nothing the file means changes. Acked with `setup_state`
+#: (SETMODEL-02).
 class SplitSharedRole(ClientMessage):
     """Give one role its own entry where it shares one through a YAML anchor.
 
@@ -1733,6 +2248,9 @@ class SplitSharedRole(ClientMessage):
     tier: str = Field(min_length=1)
 
 
+#: @guide A team's "Brain opens every message" switch:
+#: `presets.<preset>.brain_every_message`, written through the config editor's checked
+#: write. Acked with `setup_state` (JOURNEY1-10).
 class SetBrainEveryMessage(ClientMessage):
     """A team's "Brain opens every message" switch (JOURNEY1-10).
 
@@ -1747,6 +2265,11 @@ class SetBrainEveryMessage(ClientMessage):
     on: bool
 
 
+#: @guide Create or rename a named API key without touching the secret (TD-1717).
+#: Optional `base_url` sets or clears the host that key talks to (TD-1722). From a
+#: paired phone this is the phone permission `models_and_keys` (`phone_permission_off`
+#: without it, TD-5296); changing or clearing an existing key's host so it would go to
+#: another server is `loopback_only` from a phone even with it (TD-5301).
 class SetCredential(ClientMessage):
     """Create or rename a named API key without touching the secret (TD-1717).
 
@@ -1759,9 +2282,12 @@ class SetCredential(ClientMessage):
     type: Literal["set_credential"] = "set_credential"
     name: str = Field(min_length=1, max_length=40)
     credential: str | None = None
+    #: TD-1722: host this key talks to. Omitted leaves an existing host; empty clears it
+    #: so the preset URL stays in charge.
     base_url: str | None = None
 
 
+#: @guide Remove a named key, its secret, and tier bindings (TD-1717).
 class DeleteCredential(ClientMessage):
     """Remove a named key: catalog row, secret, and tier bindings (TD-1717)."""
 
@@ -1769,6 +2295,12 @@ class DeleteCredential(ClientMessage):
     credential: str = Field(min_length=1)
 
 
+#: @always credential
+#: @guide Bind a named API key to one tier of one preset (TD-1717). That key's
+#: `base_url` is the host the tier calls when set (TD-1718). From a paired phone this is
+#: the phone permission `models_and_keys` (`phone_permission_off` without it, TD-5296);
+#: binding a key saved without a host to a model on a server it does not already go to
+#: is `loopback_only` from a phone even with it (TD-5301).
 class SetTierCredential(ClientMessage):
     """Bind a named key to one tier of one preset (TD-1717).
 
@@ -1782,6 +2314,11 @@ class SetTierCredential(ClientMessage):
     credential: str = ""
 
 
+#: @guide Settings' Refresh from servers: re-read each tier's (and backup's) model card
+#: from the server it calls, with the key it sends, and write the matched prices and
+#: limits to config.yaml (TD-5185). A served window (vLLM `max_model_len`, llama.cpp
+#: `meta.n_ctx`, LiteLLM `/model/info` `max_input_tokens`) is taken on loopback too
+#: (TD-5189). Acked with `setup_state`.
 class RefreshModelCards(ClientMessage):
     """Re-read prices and limits from each tier's host (TD-5185).
 
@@ -1798,6 +2335,9 @@ class RefreshModelCards(ClientMessage):
     tier: str | None = None
 
 
+#: @guide Settings' Context field: write one tier's `context_window` (more than twice
+#: its `max_output_tokens`, else `bad_request`) to config.yaml (TD-5189). Acked with
+#: `setup_state`.
 class SetTierContextWindow(ClientMessage):
     """Set the context window one tier of one preset is given (TD-5189).
 
@@ -1814,6 +2354,9 @@ class SetTierContextWindow(ClientMessage):
     context_window: int = Field(ge=1024, le=16_777_216)
 
 
+#: @guide Settings' Prompt caching switch: `presets.<preset>.<tier>.prompt_cache`,
+#: written through the config editor's checked write (TD-5526). Acked with
+#: `setup_state`.
 class SetPromptCache(ClientMessage):
     """A role's "Prompt caching" switch in Settings (TD-5526).
 
@@ -1840,6 +2383,19 @@ def _refuse_mcp_values(value: Any) -> Any:
     return value
 
 
+#: @guide Create or replace one listed MCP server (id, transport, command argv and/or
+#: url, enabled). No `env` or `headers` field; the server's existing ones are kept,
+#: unless the transport changes, which drops them and deletes their keychain items
+#: (TD-5110). A hand-set `allow_remote` is kept the same way, and dropped with a
+#: transport change (TD-5136). A url on another host or port drops the headers (deleting
+#: their items) and `allow_remote` too (TD-5161). Acked with `setup_state` (TD-4403). A
+#: stdio server is a command the computer runs from then on, so this and the three verbs
+#: below are a phone permission (TD-5279): a paired phone is refused with
+#: `phone_permission_off` unless the computer switched `mcp_servers` on with
+#: `set_phone_permission`, the legacy `remote-token` is always refused that way, and
+#: another computer gets `not_allowed`. A phone still sees the list in `setup_state`.
+#: When a phone does change a server, the computer's windows get `phone_change` and the
+#: server's `origin_device` / `origin_at` say which phone and when.
 class SetMcpServer(ClientMessage):
     """Create or replace one listed MCP server (TD-4403).
 
@@ -1864,11 +2420,16 @@ class SetMcpServer(ClientMessage):
     @model_validator(mode="before")
     @classmethod
     def _refuse_env(cls, value: Any) -> Any:
+        """An ``env``, ``environment`` or ``headers`` key is refused: its values are secrets."""
         return _refuse_mcp_values(value)
 
     @field_validator("command", mode="before")
     @classmethod
     def _command_is_argv(cls, value: Any) -> list[str]:
+        """A list of argv tokens, never one string; null is an empty list.
+
+        A token that is no text is made text, as Python's ``str`` does it.
+        """
         if value is None:
             return []
         if isinstance(value, str):
@@ -1878,6 +2439,9 @@ class SetMcpServer(ClientMessage):
         raise ValueError("command must be a list of argv tokens")
 
 
+#: @guide Remove one listed MCP server by id, and delete the keychain items its `env` /
+#: `headers` named (TD-5110). Unknown id is a typed error. Acked with `setup_state`
+#: (TD-4403).
 class DeleteMcpServer(ClientMessage):
     """Remove one listed MCP server (TD-4403). Unknown id is a typed error."""
 
@@ -1889,9 +2453,14 @@ class DeleteMcpServer(ClientMessage):
     @model_validator(mode="before")
     @classmethod
     def _refuse_env(cls, value: Any) -> Any:
+        """An ``env``, ``environment`` or ``headers`` key is refused: its values are secrets."""
         return _refuse_mcp_values(value)
 
 
+#: @guide Store one env var (stdio) or header (http) of a listed MCP server
+#: (`server_id`, `target`, `name`, `value`) in the keychain item
+#: `tst-mcp.<server_id>.<entry>`; `config.yaml` gets only `keychain:<entry>`. The value
+#: never appears in any event, log or audit record. Acked with `setup_state` (TD-5110).
 class SetMcpSecret(ClientMessage):
     """Store one env var or header of a listed MCP server in the keychain (TD-5110).
 
@@ -1911,6 +2480,8 @@ class SetMcpSecret(ClientMessage):
     value: str = Field(min_length=1, repr=False)
 
 
+#: @guide Remove one env var or header from a listed MCP server, and the keychain item
+#: it named. Acked with `setup_state` (TD-5110).
 class DeleteMcpSecret(ClientMessage):
     """Remove one env var or header from a listed MCP server (TD-5110).
 
@@ -1926,6 +2497,10 @@ class DeleteMcpSecret(ClientMessage):
     name: str = Field(min_length=1)
 
 
+#: @guide Read MCP servers out of pasted JSON (`text`: an `mcpServers` or `servers`
+#: block or one bare entry; `//` comments and trailing commas allowed) and say what
+#: importing would do. Saves and starts nothing. Answered with `mcp_import_preview`. A
+#: paired phone needs the `mcp_servers` phone permission (TD-5253).
 class PreviewMcpImport(ClientMessage):
     """Read MCP servers out of pasted JSON and say what importing would do (TD-5253).
 
@@ -1951,6 +2526,14 @@ class McpImportChoice(BaseModel):
     inputs: dict[str, str] = Field(default_factory=dict, repr=False)
 
 
+#: @guide Save the chosen servers from the same `text`: `servers` is a list of
+#: `{source_name, id, allow_remote, inputs}`. The daemon parses the text again and
+#: checks every choice; each token goes to the keychain and `config.yaml` gets
+#: `keychain:<entry>`; a server is saved whole or not at all. An id already listed, an
+#: off-box server without `allow_remote`, a value still to be typed, or a refused server
+#: (`sse`, `ws`, OAuth, `headersHelper`, a `${...}` placeholder in the command or url)
+#: is `bad_request` and nothing is written. No error quotes a value. Acked with
+#: `setup_state`. Same phone permission (TD-5253).
 class ImportMcpServers(ClientMessage):
     """Save the chosen servers from the same pasted JSON (TD-5253).
 
@@ -1967,6 +2550,7 @@ class ImportMcpServers(ClientMessage):
     servers: list[McpImportChoice] = Field(min_length=1, max_length=50)
 
 
+#: @guide Run the doctor checks.
 class RunDiagnostics(ClientMessage):
     """Ask the daemon to run the doctor checks (TD-1104 diagnostics).
 
@@ -1978,6 +2562,8 @@ class RunDiagnostics(ClientMessage):
     type: Literal["run_diagnostics"] = "run_diagnostics"
 
 
+#: @guide Ask what carrying on with a newer version's data folder would take (TD-5399):
+#: answered by `data_backup_plan`. Works in read-only mode.
 class PlanDataBackup(ClientMessage):
     """Ask what a backup of a newer version's data folder would take (TD-5399).
 
@@ -1987,6 +2573,9 @@ class PlanDataBackup(ClientMessage):
     type: Literal["plan_data_backup"] = "plan_data_backup"
 
 
+#: @guide Copy the whole data folder next to it, verify file count and bytes, then stamp
+#: it as this version's (TD-5399): answered by `data_backup_done`. Works in read-only
+#: mode; restart to carry on.
 class ContinueWithBackup(ClientMessage):
     """Copy the whole data folder, verify it, then carry on with this version (TD-5399).
 
@@ -1996,6 +2585,9 @@ class ContinueWithBackup(ClientMessage):
     type: Literal["continue_with_backup"] = "continue_with_backup"
 
 
+#: @guide Ask for token and cost rollups by session, day and week (TD-1706), from
+#: `audit.db` and every audit.db set aside in the data folder (TD-5420);
+#: `usage_unreadable` when one of them cannot be read.
 class GetUsage(ClientMessage):
     """Ask for the audit store's usage rollups (TD-1706).
 
@@ -2008,6 +2600,12 @@ class GetUsage(ClientMessage):
     type: Literal["get_usage"] = "get_usage"
 
 
+#: @always format
+#: @guide Write a usage export; the daemon chooses the path and reports it back, so the
+#: verb cannot write anywhere the client names (TD-1706). Each row is one model call; a
+#: `delegate`, `workflow` task or checker child's names its `worker_id` and
+#: `parent_call_id` (TD-5423), empty for the session's own, and for a classifier or
+#: judgment call made while classifying a child's call (recorded as the session's own).
 class ExportUsage(ClientMessage):
     """Write the audit store's model-call records to a file (TD-1706).
 
@@ -2022,6 +2620,16 @@ class ExportUsage(ClientMessage):
     format: Literal["jsonl", "csv"] = "jsonl"
 
 
+#: @guide One page of the audit log for Settings → Audit (TD-5421): `filters` (`kinds`,
+#: among them `approval`; `session_id`, `tool`, `decision_class`, `decision`;
+#: `approver`, part of an approver's device kind or name; `allowed_by`, part of the
+#: shell allow list entry that let a call run; `since` inclusive and `until` exclusive
+#: in Unix seconds), `cursor` (the last page's `next_cursor`, none for the first) and
+#: `page_size` (at most 200). Read-only, from `audit.db`, the writes kept in memory and
+#: every kept (set-aside) file, each row naming its file. Answered with `audit_rows`;
+#: `audit_unreadable` names a file that cannot be read; `bad_request` for a cursor the
+#: daemon did not make. Loopback-only (`peer_policy.LOOPBACK_VERBS`): a phone or another
+#: computer gets `loopback_only`. Works in read-only mode.
 class GetAuditRows(ClientMessage):
     """One page of the audit log for the Audit view (TD-5421).
 
@@ -2033,20 +2641,32 @@ class GetAuditRows(ClientMessage):
 
     type: Literal["get_audit_rows"] = "get_audit_rows"
     filters: AuditFilters = Field(default_factory=AuditFilters)
+    #: The previous page's ``next_cursor``; absent for the first page.
     cursor: str | None = Field(default=None, max_length=1000)
     page_size: int = Field(default=100, ge=1, le=MAX_PAGE_SIZE)
 
 
+#: @guide List the browser's saved logins: site, address, username, never a password
+#: (TD-5472). Loopback only (`LOOPBACK_VERBS`, checked again by the daemon); a refusal
+#: is an `error` with `in_reply_to`. Acked with `browser_logins`.
 class BrowserLoginsList(ClientMessage):
     """List the browser's saved logins: site, address, username (TD-5472).
 
     Loopback-only, like the import that fills it. Answered with ``browser_logins``.
     Never a password: those stay in the keychain.
+
+    Refused in read-only mode, like the other three.
     """
 
     type: Literal["browser_logins_list"] = "browser_logins_list"
 
 
+#: @guide Import a password manager's CSV export (Chrome, Apple Passwords, Firefox,
+#: Bitwarden, 1Password) at `path` on this computer: each login becomes its own keychain
+#: item, and `browser-logins.json` in the data dir indexes them without passwords
+#: (TD-5472). Rows without an address or password are skipped. Loopback only; refused in
+#: read-only mode. Acked with `browser_logins` carrying `imported`, `skipped` and
+#: `import_path`.
 class BrowserLoginsImport(ClientMessage):
     """Import a password manager's CSV export into the keychain (TD-5472).
 
@@ -2059,14 +2679,22 @@ class BrowserLoginsImport(ClientMessage):
     path: str = Field(min_length=1)
 
 
+#: @guide Forget one saved login (`site`, `username`): its keychain item and its index
+#: row (TD-5472). Loopback only. Acked with `browser_logins`.
 class BrowserLoginRemove(ClientMessage):
-    """Forget one saved login: its keychain item and its index row (TD-5472)."""
+    """Forget one saved login: its keychain item and its index row (TD-5472).
+
+    Answered with ``browser_logins``.
+    """
 
     type: Literal["browser_login_remove"] = "browser_login_remove"
     site: str = Field(min_length=1)
     username: str
 
 
+#: @guide Delete an export file a `browser_logins_import` read since the daemon started,
+#: since it holds passwords in plain text (TD-5472). Any other path is refused with
+#: `not_an_import`. Loopback only. Acked with `browser_import_file_deleted`.
 class BrowserImportFileDelete(ClientMessage):
     """Delete an export file this daemon imported: it holds passwords in plain text (TD-5472).
 
@@ -2078,6 +2706,12 @@ class BrowserImportFileDelete(ClientMessage):
     path: str = Field(min_length=1)
 
 
+#: @always format
+#: @guide Write every row the `filters` match, headed by the chain check, as `jsonl` or
+#: `csv` to the daemon's exports folder (0600), never a path the client names (TD-5421).
+#: A broken chain still exports, marked in the header. Answered with `audit_exported`;
+#: `export_failed` names a file that cannot be read. Loopback-only, like
+#: `get_audit_rows`; `tst audit export` uses it and copies the file out.
 class ExportAudit(ClientMessage):
     """Write the filtered audit rows, headed by the chain check, to a file (TD-5421).
 
@@ -2091,6 +2725,15 @@ class ExportAudit(ClientMessage):
     filters: AuditFilters = Field(default_factory=AuditFilters)
 
 
+#: @guide Build a support bundle and say what it holds before anything is saved
+#: (TD-5425): the Doctor report, versions, config.yaml as Settings → Configuration shows
+#: it, the policy file, the end of each log, the data stamp, the audit chain check and
+#: the data folder's file names and sizes, each scrubbed; no chats, audit rows, keys or
+#: memory. Doctor names no device and not the open workspace; the logs' pydantic
+#: `input_value=` quotes are hidden; a chat's artifacts, the browser profile and each
+#: worktree are a file count and a size, no names (worktrees numbered `worktrees/1`,
+#: `worktrees/2`, … in sorted order). The daemon keeps the bundle it built. Answered
+#: with `support_bundle_plan`. Loopback-only; works in read-only mode.
 class PlanSupportBundle(ClientMessage):
     """Ask what a support bundle will hold before it is saved (TD-5425).
 
@@ -2101,6 +2744,11 @@ class PlanSupportBundle(ClientMessage):
     type: Literal["plan_support_bundle"] = "plan_support_bundle"
 
 
+#: @guide Write the bundle `plan_id` names, exactly as planned, as a zip to the daemon's
+#: exports folder (0600), never a path the client names (TD-5425). Answered with
+#: `support_bundle_saved`; `support_bundle_not_planned` when that plan is not the one
+#: the daemon holds (none yet, or already saved). Loopback-only; `tst support-bundle`
+#: uses both verbs.
 class SaveSupportBundle(ClientMessage):
     """Save the support bundle a ``support_bundle_plan`` showed (TD-5425).
 
@@ -2113,6 +2761,8 @@ class SaveSupportBundle(ClientMessage):
     plan_id: str = Field(min_length=1, max_length=64)
 
 
+#: @guide List artifacts persisted with the session (TD-3201). Acked with
+#: `artifact_list`.
 class ListArtifacts(ClientMessage):
     """List artifacts persisted with a session (TD-3201).
 
@@ -2123,6 +2773,8 @@ class ListArtifacts(ClientMessage):
     session_id: str
 
 
+#: @guide Open one artifact by id. Acked with `artifact` (metadata and path, not bytes).
+#: Unknown id is a typed error.
 class OpenArtifact(ClientMessage):
     """Open one artifact by id (TD-3201).
 
@@ -2141,12 +2793,17 @@ class OpenArtifact(ClientMessage):
 CHUNK_MAX = 524_288
 
 
+#: @guide Read up to 512 KiB of a file the agent sent (TD-5143), by artifact id and byte
+#: offset. Answered with `artifact_chunk`. Only `send_file` artifacts can be read.
+#: Forwarded for bridged ids.
 class ReadArtifactChunk(ClientMessage):
     """Read part of a file the agent sent (TD-5143). Answered with ``artifact_chunk``.
 
     Only ``kind == "sent_file"`` artifacts, by id. No path is accepted, so
     this cannot become a "read anything" verb. ``length`` is capped at
     ``CHUNK_MAX`` so one reply fits a websockets frame on every hop.
+
+    ``artifact_id`` is 32 lowercase hex characters; ``length`` is 1 to 524288.
     """
 
     type: Literal["read_artifact_chunk"] = "read_artifact_chunk"
@@ -2156,6 +2813,8 @@ class ReadArtifactChunk(ClientMessage):
     length: int = Field(default=CHUNK_MAX, ge=1, le=CHUNK_MAX)
 
 
+#: @guide Ask the last computer-use surface (browser DOM or desktop AX) what is at a
+#: CSS-pixel point (TD-3403 / TD-3406). Observe only. Acked with `design_hit`.
 class DesignHitTest(ClientMessage):
     """Ask the last computer-use surface what is at a CSS-pixel point.
 
@@ -2170,6 +2829,8 @@ class DesignHitTest(ClientMessage):
     y: float
 
 
+#: @guide Re-probe computer-use OS permissions / integrity without raising a TCC prompt
+#: (TD-3302, TD-3303, TD-2001). Acked with `cu_permissions`.
 class CheckCuPermissions(ClientMessage):
     """Re-probe computer-use OS permissions / integrity (TD-3302, TD-3303).
 
@@ -2181,6 +2842,10 @@ class CheckCuPermissions(ClientMessage):
     type: Literal["check_cu_permissions"] = "check_cu_permissions"
 
 
+#: @guide Reset this app's macOS TCC grants (Screen Recording, Accessibility) with
+#: `tccutil reset`, forget the prompt stamps, and raise both prompts again (TD-4823). A
+#: window action only, never a tool; off macOS it is just a re-probe. Acked with
+#: `cu_permissions`.
 class ResetCuPermissions(ClientMessage):
     """Reset this app's macOS TCC grants and re-request them (TD-4823).
 
@@ -2194,6 +2859,9 @@ class ResetCuPermissions(ClientMessage):
     type: Literal["reset_cu_permissions"] = "reset_cu_permissions"
 
 
+#: @guide Engage or clear the process-wide computer-use kill-switch. Capture stops too
+#: (CU-07). Acked with `cu_kill_state` (TD-3404). A phone may engage the stop; releasing
+#: it (`killed: false`) is `loopback_only` from any phone, granted or not (TD-5297).
 class SetCuKill(ClientMessage):
     """Engage or clear the process-wide computer-use kill-switch (TD-3404).
 
@@ -2206,6 +2874,8 @@ class SetCuKill(ClientMessage):
     killed: bool
 
 
+#: @guide List persisted scheduled jobs. Acked with `job_list`. Does not run them
+#: (TD-3805).
 class ListJobs(ClientMessage):
     """List persisted scheduled jobs (TD-3805).
 
@@ -2216,6 +2886,8 @@ class ListJobs(ClientMessage):
     type: Literal["list_jobs"] = "list_jobs"
 
 
+#: @guide Ask for the Code feed. Answered with this computer's `code_feed`; a viewer
+#: then also gets each paired computer's copy. Reads only (TD-5440).
 class GetCodeFeed(ClientMessage):
     """Ask for the Code feed (TD-5440).
 
@@ -2226,12 +2898,43 @@ class GetCodeFeed(ClientMessage):
     """
 
     type: Literal["get_code_feed"] = "get_code_feed"
-    # TD-5442: the feed version (``rev``) the client already holds. The reply is then
-    # only what changed since it (``base`` set), or the whole feed when that version is
-    # no longer known. A daemon that predates versions ignores it and sends the whole feed.
+    #: TD-5442: the feed version (``rev``) the client already holds. The reply is then
+    #: only what changed since it (``base`` set), or the whole feed when that version is
+    #: no longer known. A daemon that predates versions ignores it and sends the whole feed.
     since: str | None = None
 
 
+#: @guide Create or replace a scheduled job from draft fields. A `next_run` without an
+#: offset is read in `timezone`, else in the stored job's zone, else in the daemon's own
+#: computer's, and a new job without a `timezone` gets the daemon's; a job already
+#: stored without one stays on UTC (TD-5534). With `proposal_id` and
+#: `proposal_session_id` it answers the agent's open proposal: the job is for that
+#: session's project whatever `workspace` says and is stored with `origin: agent`; a
+#: proposal that is not open, or an `id` of an existing job, is `proposal_not_found` and
+#: nothing is saved (TD-5263). Optional `allow_skip_all` is the person's tick that lets
+#: such a job run under skip-all; omitted keeps it. An edit never changes a job's
+#: origin, so pausing or editing an agent-proposed job does not make it the person's
+#: own. `job_list` rows carry `origin` and `allow_skip_all`. Optional `preset` (a
+#: catalog name) and `engine` (`native` or `grok`) pin that job's model; omitted uses
+#: the window's current choice. On an edit, omitted keeps the stored pin and `""` clears
+#: it (TD-3812). Optional `grace` is a duration phrase or a number of seconds (how late
+#: a slot may be and still run); the job stores seconds. On an edit, omitted keeps the
+#: stored grace and `""` clears it; omitted on create means a late slot still runs once
+#: (TD-3813). Optional `retries` (0 to 3) is extra tries after a transient scheduled
+#: failure, and `retry_delay` is a duration phrase or seconds (default 10 minutes when
+#: retries is at least 1). On an edit, omitted retries keeps the stored count, 0 clears
+#: it, omitted delay keeps the stored seconds, and `""` means the default; both are
+#: ignored by Run now (TD-3814). An existing `id` edits that job and keeps its run
+#: receipt; on that edit an omitted cadence or next run keeps the stored value and an
+#: empty string clears it (TD-3810). Pause is this verb with `paused` set. Optional
+#: `then` is another job's id, started once after this job ends ok; on an edit, omitted
+#: keeps it and `""` clears it, and a cycle is refused. The child's own schedule is not
+#: moved (TD-3817). Optional `max_run` is a duration phrase or seconds (1 to 60 minutes)
+#: for this job's turn; the job stores seconds. On an edit, omitted keeps it and `""`
+#: clears it so the job uses `scheduler.max_run_seconds`. Omitted on create means that
+#: too. Templates may carry it (TD-3819). Does not run the job. Acked with `job_list`
+#: (TD-3805). From a paired phone, every save but a pause of an existing job (`id` with
+#: `paused: true`) is the phone permission `unattended_runs` (TD-5298).
 class SaveJob(ClientMessage):
     """Create or replace a scheduled job (TD-3805, TD-3810).
 
@@ -2245,72 +2948,79 @@ class SaveJob(ClientMessage):
 
     type: Literal["save_job"] = "save_job"
     id: str | None = None
-    # TD-5263: this save answers the agent's proposal on a card. The daemon
-    # checks the proposal is open on that session, then marks the job as
-    # agent-proposed itself; a client cannot assert that. Both or neither.
+    #: TD-5263: this save answers the agent's proposal on a card. The daemon
+    #: checks the proposal is open on that session, then marks the job as
+    #: agent-proposed itself; a client cannot assert that. Both or neither.
     proposal_id: str | None = None
     proposal_session_id: str | None = None
-    # TD-5263: an agent-proposed job runs under skip-all only when the
-    # person ticks this on that job. None keeps the stored value.
+    #: TD-5263: an agent-proposed job runs under skip-all only when the
+    #: person ticks this on that job. None keeps the stored value.
     allow_skip_all: bool | None = None
     workspace: str | None = None
     instruction: str | None = None
-    # On an update, None keeps the stored value and "" clears it (TD-3810).
+    #: On an update, None keeps the stored value and "" clears it (TD-3810).
     cadence: str | None = None
+    #: On an update, omitted keeps the stored value and ``""`` clears it.
     next_run: str | None = None
     deliver_to: Literal["window", "slack", "ntfy", "email"] | None = None
     paused: bool = False
-    # IANA name ("America/Chicago") a cron cadence is read in. Omitted on an
-    # edit keeps the job's current zone; None on create means UTC. The pane
-    # sends one on edit only for a legacy job whose cadence text changed.
+    #: IANA name ("America/Chicago") a cron cadence is read in. Omitted on an
+    #: edit keeps the job's current zone; None on create means UTC. The pane
+    #: sends one on edit only for a legacy job whose cadence text changed.
     timezone: str | None = None
-    # Catalog preset name and engine kind (TD-3812). None on create uses
-    # whatever the window is using. On an edit, None keeps the stored pin
-    # and "" clears it back to that. The name only — never a slug, URL, or
-    # key. ``engine`` is ``native`` or ``grok``; "" clears and is not a kind,
-    # so the field stays a string until the job normalizes it.
+    #: Catalog preset name and engine kind (TD-3812). None on create uses
+    #: whatever the window is using. On an edit, None keeps the stored pin
+    #: and "" clears it back to that. The name only — never a slug, URL, or
+    #: key. ``engine`` is ``native`` or ``grok``; "" clears and is not a kind,
+    #: so the field stays a string until the job normalizes it.
     preset: str | None = None
+    #: ``native`` or ``grok``. Same omit / ``""`` rules as ``preset``. ``""`` clears; it
+    #: is not a kind.
+    #: @values "", "native", "grok"
     engine: str | None = None
-    # How late a slot may be and still run (TD-3813). A phrase the
-    # scheduler already understands ("2 hours", "30 minutes", "every 2
-    # hours") or a positive number of seconds. The job stores seconds.
-    # On an edit, None keeps the stored grace and "" clears it back to
-    # always running a late slot once. Omitted on create means that too.
+    #: How late a slot may be and still run (TD-3813). A phrase the
+    #: scheduler already understands ("2 hours", "30 minutes", "every 2
+    #: hours") or a positive number of seconds. The job stores seconds.
+    #: On an edit, None keeps the stored grace and "" clears it back to
+    #: always running a late slot once. Omitted on create means that too.
     grace: str | int | None = None
-    # Extra tries after a transient scheduled failure (TD-3814). 0-3.
-    # On an edit, None keeps the stored count. Omitted on create means
-    # never retry. Run now ignores this. 0 clears a count the way ""
-    # clears grace.
+    #: Extra tries after a transient scheduled failure (TD-3814). 0-3.
+    #: On an edit, None keeps the stored count. Omitted on create means
+    #: never retry. Run now ignores this. 0 clears a count the way ""
+    #: clears grace.
     retries: int | None = None
-    # Gap between those tries. A phrase ("10 minutes") or seconds. On an
-    # edit, None keeps the stored delay and "" means the 10-minute default
-    # when retries is at least 1. Omitted on create with retries set is
-    # that default. Ignored when retries is 0.
+    #: Gap between those tries. A phrase ("10 minutes") or seconds. On an
+    #: edit, None keeps the stored delay and "" means the 10-minute default
+    #: when retries is at least 1. Omitted on create with retries set is
+    #: that default. Ignored when retries is 0.
     retry_delay: str | int | None = None
-    # How long this job's turn may run (TD-3819). A phrase ("20 minutes")
-    # or a number of seconds, stored as seconds, from 1 to 60 minutes.
-    # On an edit, None keeps the stored limit and "" clears it so the
-    # job uses scheduler.max_run_seconds. Omitted on create means that too.
+    #: How long this job's turn may run (TD-3819). A phrase ("20 minutes")
+    #: or a number of seconds, stored as seconds, from 1 to 60 minutes.
+    #: On an edit, None keeps the stored limit and "" clears it so the
+    #: job uses scheduler.max_run_seconds. Omitted on create means that too.
     max_run: str | int | None = None
-    # Another job's id to start once after this one ends ok (TD-3817).
-    # On an edit, None keeps the stored id and "" clears it. Omitted on
-    # create means no follow-on. A cycle is refused at save. The child's
-    # own schedule is not moved when it is started this way.
+    #: Another job's id to start once after this one ends ok (TD-3817).
+    #: On an edit, None keeps the stored id and "" clears it. Omitted on
+    #: create means no follow-on. A cycle is refused at save. The child's
+    #: own schedule is not moved when it is started this way.
     then: str | None = None
-    # Absolute path of a local .ics file (TD-3818). On an edit, None keeps
-    # the stored path and "" clears it. Omitted on create means no calendar.
-    # The file must exist when the path is set or changed. Pause omits it.
+    #: Absolute path of a local .ics file (TD-3818). On an edit, None keeps
+    #: the stored path and "" clears it. Omitted on create means no calendar.
+    #: The file must exist when the path is set or changed. Pause omits it.
     skip_calendar: str | None = None
-    # Case-insensitive substring, or several joined by "|". Blank matches
-    # every event. On an edit, None keeps the stored list and "" clears it
-    # back to every event. Omitted on create means every event.
+    #: Case-insensitive substring, or several joined by "|". Blank matches
+    #: every event. On an edit, None keeps the stored list and "" clears it
+    #: back to every event. Omitted on create means every event.
     skip_match: str | None = None
-    # One address when ``deliver_to`` is email (TD-3820). On an edit, None
-    # keeps the stored address and "" clears it. Omitted on create with
-    # another channel means none. Pause omits it.
+    #: One address when ``deliver_to`` is email (TD-3820). On an edit, None
+    #: keeps the stored address and "" clears it. Omitted on create with
+    #: another channel means none. Pause omits it.
     email_to: str | None = None
 
 
+#: @guide Remove a scheduled job by id and its run history, and clear `then` on any job
+#: that pointed at this id. Acked with `job_list`. Unknown id is a typed error (TD-3805,
+#: TD-3811, TD-3817). `restore_job` undoes it.
 class DeleteJob(ClientMessage):
     """Remove a scheduled job by id (TD-3805).
 
@@ -2324,6 +3034,11 @@ class DeleteJob(ClientMessage):
     job_id: str = Field(min_length=1)
 
 
+#: @guide Bring a deleted job back to its place in the list, with its run history and
+#: the `then` links that named it. The daemon keeps deleted jobs in memory until it
+#: stops; nothing of them stays on disk. Acked with `job_list`. An id that is not in
+#: `job_list`'s `restorable` is `job_not_found`. From a paired phone this is the phone
+#: permission `unattended_runs` (TD-5533).
 class RestoreJob(ClientMessage):
     """Bring a deleted job back, with its place, links and history (TD-5533).
 
@@ -2335,6 +3050,9 @@ class RestoreJob(ClientMessage):
     job_id: str = Field(min_length=1)
 
 
+#: @always text
+#: @guide Turn natural language into a job draft. Does not persist. Acked with
+#: `job_draft`. Save is a second call (TD-3803).
 class ParseJob(ClientMessage):
     """Turn natural language into a job draft (TD-3803).
 
@@ -2347,6 +3065,13 @@ class ParseJob(ClientMessage):
     text: str = ""
 
 
+#: @guide Fire one job now. Acked at once with `job_list` (`running` set); a second
+#: `job_list` is pushed when the turn finishes. Does not move `next_run` or `paused`,
+#: does not consult `grace`, and does not retry a transient failure (TD-3809, TD-3813,
+#: TD-3814). A turn that stops on an approval card records `waiting` and does not move
+#: the schedule; the same receipt is updated when that session finishes (TD-3815).
+#: Unknown id is `job_not_found`; a job already in flight is `job_running`. From a
+#: paired phone this is the phone permission `unattended_runs` (TD-5298).
 class RunJob(ClientMessage):
     """Fire one scheduled job now (TD-3809).
 
@@ -2362,6 +3087,11 @@ class RunJob(ClientMessage):
     job_id: str = Field(min_length=1)
 
 
+#: @guide End the turn a job is running, whether the clock or `run_job` started it. The
+#: run's chat stays open. The run is recorded `failed` ("stopped before it finished"),
+#: is not retried and does not start `then`. Acked with `job_list` (`stopping` set until
+#: the turn has ended). A job that is not running is left as it is, with no error
+#: (TD-5533).
 class StopJob(ClientMessage):
     """End the turn a scheduled job is running, clock or Run now (TD-5533).
 
@@ -2374,6 +3104,15 @@ class StopJob(ClientMessage):
     job_id: str = Field(min_length=1)
 
 
+#: @guide List one job's run history, newest first. Acked with `job_runs`. A slot
+#: skipped for lateness is `status` `missed` with `trigger` `schedule`. A run parked on
+#: an approval card is `status` `waiting`; that same line becomes `ok` or `failed` when
+#: the session finishes. A slot skipped because the previous run is still parked is
+#: `missed`. A retried slot sets `attempt` and `attempts` on each try; both are null for
+#: Run now and for a job that does not retry. A fire started because another job ended
+#: ok is `trigger` `chained`, with `scheduled_for` null and `note` naming the parent.
+#: Unknown id is `job_not_found`. Does not run the job (TD-3811, TD-3813, TD-3814,
+#: TD-3815, TD-3817).
 class ListJobRuns(ClientMessage):
     """List one job's run history (TD-3811).
 
@@ -2387,6 +3126,8 @@ class ListJobRuns(ClientMessage):
     job_id: str = Field(min_length=1)
 
 
+#: @guide List built-in and user job templates. Acked with `job_templates`. Does not
+#: create a job or the template file (TD-3816).
 class ListJobTemplates(ClientMessage):
     """List built-in and user job templates (TD-3816).
 
@@ -2397,6 +3138,8 @@ class ListJobTemplates(ClientMessage):
     type: Literal["list_job_templates"] = "list_job_templates"
 
 
+#: @guide Stop one background `delegate` worker (`worker_id`) of the session; its
+#: siblings run on. One that is not running is `worker_not_found` (TD-5299).
 class WorkerStop(ClientMessage):
     """Stop one background worker of a session (TD-5299). Its siblings run on.
 
@@ -2408,6 +3151,9 @@ class WorkerStop(ClientMessage):
     worker_id: str = Field(min_length=1)
 
 
+#: @guide Dismiss the agent's schedule proposal (`proposal_id`); nothing is scheduled.
+#: Logged as `schedule_proposal_decision` (`dismissed`). An id that is not open is
+#: `proposal_not_found` (TD-5263).
 class DismissScheduleProposal(ClientMessage):
     """Dismiss the agent's schedule proposal; nothing is scheduled (TD-5263).
 
@@ -2420,6 +3166,10 @@ class DismissScheduleProposal(ClientMessage):
     proposal_id: str = Field(min_length=1)
 
 
+#: @always name
+#: @guide Store the current job form as a new template. Create only; the daemon assigns
+#: the id. An empty instruction is allowed. A secret-shaped field or an unknown preset
+#: is `template_invalid`. Acked with `job_templates`. Does not create a job (TD-3816).
 class SaveJobTemplate(ClientMessage):
     """Store the current job form as a new template (TD-3816).
 
@@ -2439,15 +3189,19 @@ class SaveJobTemplate(ClientMessage):
     grace: str | int | None = None
     retries: int | None = None
     retry_delay: str | int | None = None
-    # Same phrases as a job. Omitted means the config limit (TD-3819).
+    #: Same phrases as a job. Omitted means the config limit (TD-3819).
     max_run: str | int | None = None
     preset: str | None = None
+    #: @values "", "native", "grok"
     engine: str | None = None
     workspace: str | None = None
-    # One address when ``deliver_to`` is email (TD-3820). Omitted means none.
+    #: One address when ``deliver_to`` is email (TD-3820). Omitted means none.
     email_to: str | None = None
 
 
+#: @always template_id
+#: @guide Remove a user template by id. A built-in is `template_builtin` and is not
+#: removed. Unknown id is `template_not_found`. Acked with `job_templates` (TD-3816).
 class DeleteJobTemplate(ClientMessage):
     """Remove a user job template (TD-3816).
 
@@ -2459,6 +3213,10 @@ class DeleteJobTemplate(ClientMessage):
     template_id: str = ""
 
 
+#: @always session_id
+#: @guide Read one chat into a job draft: workspace, preset, engine, and the earliest
+#: remaining user message. Acked with `session_job_source`. Unknown id is
+#: `session_not_found`. Does not create a job (TD-3816).
 class GetSessionJobSource(ClientMessage):
     """Read one chat into a job draft (TD-3816).
 
@@ -2471,6 +3229,9 @@ class GetSessionJobSource(ClientMessage):
     session_id: str = ""
 
 
+#: @guide Hold-to-talk audio. POSTs a clip to `speech.base_url`, or to `voice.base_url`
+#: when that is empty. Refused when dictation is off or no endpoint is configured. Acked
+#: with `transcript`. Not a tool (TD-4701).
 class Transcribe(ClientMessage):
     """Hold-to-talk audio for speech-to-text (TD-4701).
 
@@ -2485,6 +3246,9 @@ class Transcribe(ClientMessage):
     mime: str = Field(default="audio/webm", min_length=1, max_length=128)
 
 
+#: @guide Download the read-aloud voice to this computer (TD-5509). Machine-wide. Acked
+#: with `read_aloud_state`, which then goes to every window and phone as the download
+#: moves.
 class InstallReadAloud(ClientMessage):
     """Download the read-aloud voice to this computer (TD-5509).
 
@@ -2495,6 +3259,8 @@ class InstallReadAloud(ClientMessage):
     type: Literal["install_read_aloud"] = "install_read_aloud"
 
 
+#: @guide Speak one sentence (TD-5509): the window's own `id` and the `text`. Answered
+#: with `read_aloud_audio`, in the order asked.
 class ReadAloudRequest(ClientMessage):
     """Speak one sentence (TD-5509). Answered with ``read_aloud_audio``.
 
@@ -2503,16 +3269,26 @@ class ReadAloudRequest(ClientMessage):
     """
 
     type: Literal["read_aloud"] = "read_aloud"
+    #: This window's own; it comes back with the audio.
     id: str = Field(min_length=1, max_length=128)
     text: str = Field(min_length=1, max_length=4_000)
 
 
+#: @guide Forget the sentences this window asked for and has not been sent (TD-5509). No
+#: reply.
 class StopReadAloud(ClientMessage):
     """Forget the sentences this window asked for and has not got (TD-5509). No reply."""
 
     type: Literal["stop_read_aloud"] = "stop_read_aloud"
 
 
+#: @guide Save email settings for scheduled-job email (TD-3820, TD-4853, TD-4854) and
+#: alerts (TD-5507). `method` is `smtp`, `microsoft`, or `google`. `password` is written
+#: to the keychain account `tst-smtp-password` and is not stored in config.
+#: `google_client_secret` is written to `tst-google-client-secret`. Empty or omitted
+#: leaves the stored secret alone. Acked with `setup_state`. From a phone, an SMTP
+#: `host` other than the saved one needs `password` typed with it, or it is
+#: `loopback_only` (TD-5301).
 class SetEmailNotify(ClientMessage):
     """Save email settings (TD-3820, TD-4854). Acked with ``setup_state``.
 
@@ -2523,18 +3299,23 @@ class SetEmailNotify(ClientMessage):
 
     type: Literal["set_email_notify"] = "set_email_notify"
     enabled: bool = False
+    #: smtp, microsoft, or google (TD-4853, TD-4854). Omitted means smtp.
     method: Literal["smtp", "microsoft", "google"] = "smtp"
     host: str = ""
     port: int = 587
     security: Literal["starttls", "tls"] = "starttls"
     username: str = ""
     from_address: str = ""
+    #: Written to the keychain. Null or "" leaves the stored password alone.
     password: str | None = None
-    # Desktop client secret (TD-4854). Written to the keychain. None or ""
-    # leaves the stored secret alone. Never echoed on setup_state.
+    #: Desktop client secret (TD-4854). Written to the keychain. None or ""
+    #: leaves the stored secret alone. Never echoed on setup_state.
     google_client_secret: str | None = None
 
 
+#: @guide Send one short sample report to `to` using the saved method, SMTP, Microsoft
+#: Graph, or Gmail (TD-3820, TD-3821, TD-4853, TD-4854). The sample uses the same
+#: newsletter renderer as a scheduled report. Acked with `email_test_result`.
 class TestEmail(ClientMessage):
     """Send one short test to ``to`` (TD-3820). Acked with ``email_test_result``."""
 
@@ -2570,6 +3351,15 @@ def _check_config_path(value: Any) -> Any:
     return value
 
 
+#: @guide Settings → Configuration (TD-5203): ask for every `config.yaml` key — the
+#: schema read off the config models, the effective values, which keys the file sets,
+#: and each fixed key's reset value. A file changed outside the app since the daemon
+#: last read it is loaded first (TD-5536): its own `active_preset` counts, the MCP
+#: servers it changed reconnect, every other window gets a `setup_state`, and the reply
+#: has `loaded_changes`. One that does not load, or is gone, is left alone and the
+#: running config stays: the answer is `config_invalid`, and every window gets a
+#: `setup_state` with `config_error`. Loopback only: a phone or another computer gets
+#: `loopback_only`.
 class GetConfigEditor(ClientMessage):
     """Settings → Configuration (TD-5203): every config.yaml key, as a schema and values.
 
@@ -2582,6 +3372,18 @@ class GetConfigEditor(ClientMessage):
     type: Literal["get_config_editor"] = "get_config_editor"
 
 
+#: @always value
+#: @guide Write one `config.yaml` value at `path` (mapping keys and list positions; one
+#: past a list's end appends). The whole would-be file is loaded as the daemon loads it,
+#: and checked like the dedicated Settings writers check theirs, before an atomic write
+#: that keeps every other byte. Acked with `config_editor`, refused with
+#: `config_value_rejected` and the file untouched. A path through a list position must
+#: carry the `version` it was made against. A `secrets` map (an MCP server's `env` and
+#: `headers`) and `credentials` are refused: their own pages keep tokens in the
+#: keychain. So is a value that looks like a key or token or holds URL user info, a new
+#: address or transport for an MCP server that holds a token or `allow_remote`, and a
+#: key written through a YAML anchor, alias or merge. `value` holds at most 64 KiB as
+#: JSON. Loopback only.
 class SetConfigValue(ClientMessage):
     """Write one config.yaml value (TD-5203).
 
@@ -2599,21 +3401,31 @@ class SetConfigValue(ClientMessage):
     type: Literal["set_config_value"] = "set_config_value"
     path: list[str | int] = Field(min_length=1, max_length=16)
     value: JsonValue = Field(default=None, repr=False)
+    #: The config_editor version the edit was made against.
     version: str = Field(default="", max_length=64)
 
     @field_validator("path", mode="before")
     @classmethod
     def _path_parts(cls, value: Any) -> Any:
+        """Key names of 1 to 200 characters, and list positions up to 10,000.
+
+        A position is a plain whole number here: 1.0 and true are refused.
+        """
         return _check_config_path(value)
 
     @field_validator("value")
     @classmethod
     def _value_size(cls, value: JsonValue) -> JsonValue:
+        """At most 64 KiB as JSON."""
         if len(json.dumps(value, ensure_ascii=False)) > CONFIG_VALUE_MAX_CHARS:
             raise ValueError(f"a value holds at most {CONFIG_VALUE_MAX_CHARS // 1024} KiB as JSON")
         return value
 
 
+#: @guide Put one key back: a key at a fixed place to what the packaged `config.yaml`
+#: has (else its built-in default), a key inside a list item or map entry to its
+#: built-in default by removing its line. A path that ends at a list item or map entry
+#: removes it. Acked and refused like `set_config_value`. Loopback only.
 class ResetConfigValue(ClientMessage):
     """Put one config.yaml key back to its default (TD-5203).
 
@@ -2633,9 +3445,16 @@ class ResetConfigValue(ClientMessage):
     @field_validator("path", mode="before")
     @classmethod
     def _path_parts(cls, value: Any) -> Any:
+        """Key names of 1 to 200 characters, and list positions up to 10,000.
+
+        A position is a plain whole number here: 1.0 and true are refused.
+        """
         return _check_config_path(value)
 
 
+#: @guide Start GitHub device-flow sign-in (TD-4852). Acked with `github_status`. The
+#: device code stays in the daemon; the reply carries the user code and verification URL
+#: only.
 class GithubConnect(ClientMessage):
     """Start GitHub device flow (TD-4852). Acked with ``github_status``.
 
@@ -2646,12 +3465,16 @@ class GithubConnect(ClientMessage):
     type: Literal["github_connect"] = "github_connect"
 
 
+#: @guide Delete the GitHub keychain item (TD-4852). Acked with `github_status`.
 class GithubDisconnect(ClientMessage):
     """Delete the GitHub keychain item (TD-4852). Acked with ``github_status``."""
 
     type: Literal["github_disconnect"] = "github_disconnect"
 
 
+#: @guide Start Microsoft authorization-code sign-in for email (TD-4853). Acked with
+#: `microsoft_status`. The daemon opens the browser and listens on 127.0.0.1. The code
+#: and the tokens stay in the daemon.
 class MicrosoftConnect(ClientMessage):
     """Start Microsoft sign-in (TD-4853). Acked with ``microsoft_status``.
 
@@ -2662,12 +3485,16 @@ class MicrosoftConnect(ClientMessage):
     type: Literal["microsoft_connect"] = "microsoft_connect"
 
 
+#: @guide Delete the Microsoft keychain item (TD-4853). Acked with `microsoft_status`.
 class MicrosoftDisconnect(ClientMessage):
     """Delete the Microsoft keychain item (TD-4853). Acked with ``microsoft_status``."""
 
     type: Literal["microsoft_disconnect"] = "microsoft_disconnect"
 
 
+#: @guide Start Google authorization-code sign-in for email (TD-4854). Acked with
+#: `google_status`. The daemon opens the browser and listens on 127.0.0.1. The code, the
+#: client secret, and the tokens stay in the daemon.
 class GoogleConnect(ClientMessage):
     """Start Google sign-in (TD-4854). Acked with ``google_status``.
 
@@ -2678,6 +3505,8 @@ class GoogleConnect(ClientMessage):
     type: Literal["google_connect"] = "google_connect"
 
 
+#: @guide Delete the Google token keychain item (TD-4854). Acked with `google_status`.
+#: The desktop client secret is left in place.
 class GoogleDisconnect(ClientMessage):
     """Delete the Google token keychain item (TD-4854). Acked with ``google_status``.
 
@@ -2690,6 +3519,72 @@ class GoogleDisconnect(ClientMessage):
 # ── Daemon → Client ────────────────────────────────────────────────────
 
 
+#: @reply
+#: @omits machine_id, desktop_name
+class HelloAck(BaseModel):
+    """Out-of-band handshake reply to ``hello``. Not a sequenced daemon event.
+
+    :func:`build_hello_ack` writes it. It is in neither union.
+    """
+
+    type: Literal["hello_ack"] = "hello_ack"
+    version: int
+    #: TD-5015: this daemon's identity (``mid_<16hex>``, not a secret) and its
+    #: computer's name, sent only after auth. Absent from an older daemon.
+    machine_id: str | None = None
+    desktop_name: str | None = None
+    #: TD-5508: this daemon confirms a ``user_message`` that carries an id and
+    #: drops a second copy. Absent from an older daemon.
+    message_ids: bool = False
+    #: TD-5530: this daemon takes ``retry_turn``. Absent from an older daemon.
+    retry_turn: bool = False
+
+
+#: @reply
+#: @omits machine_id
+class PairOk(BaseModel):
+    """Out-of-band reply to ``pair`` (TD-5014), like ``hello_ack``.
+
+    Not a sequenced event and in neither union. ``token`` is this device's own
+    key; it goes straight to the attach store and is never shown or logged.
+    :func:`build_pair_ok` writes it.
+    """
+
+    type: Literal["pair_ok"] = "pair_ok"
+    version: int
+    device_id: str
+    device_name: str
+    token: str = Field(repr=False)
+    desktop_name: str
+    #: TD-5015: the paired daemon's identity. Absent from an older daemon.
+    machine_id: str | None = None
+
+
+#: @reply
+#: @omits session_id, machine, in_reply_to, proposal_id, comment_ids, message_id, fields
+class ErrorReply(BaseModel):
+    """An ``error`` sent straight to one client, such as a refused message or handshake.
+
+    It never goes through a session's log, so it has no ``seq`` and no ``ts``,
+    and that is how a reader tells it from the event of the same ``type``. Its
+    other fields are those of :class:`Error`, which says what each one means.
+    The window reads both as :class:`Error`, and does without the ``seq``.
+    :func:`build_error` writes it.
+    """
+
+    type: Literal["error"] = "error"
+    session_id: str | None = None
+    code: str
+    message: str
+    machine: str | None = None
+    in_reply_to: str | None = None
+    proposal_id: str | None = None
+    comment_ids: list[str] | None = None
+    message_id: str | None = None
+    fields: dict[str, str] | None = None
+
+
+#: @guide Daemon and protocol versions. Declared and parseable, but not emitted in v0.1.
 class Ready(DaemonEvent):
     """Sent after a successful handshake."""
 
@@ -2699,6 +3594,10 @@ class Ready(DaemonEvent):
     protocol_version: int
 
 
+#: @guide A session state transition, with an optional reason. Additive `engine`
+#: (`native` | `grok`) names the loop this session started with. Additive `stuck` with
+#: `paused`: the app paused the turn because it was stuck, so a `user_message` goes on
+#: with it; the window then sends the first message that waits in its own queue.
 class SessionState(DaemonEvent):
     """Session state transition."""
 
@@ -2715,16 +3614,18 @@ class SessionState(DaemonEvent):
         "interrupted",
     ]
     reason: str | None = None
-    # Agent engine this session is running. Additive; older clients ignore
-    # it. None on a log event written before the field existed — the UI
-    # must not invent native/grok from that silence. New events always
-    # stamp the loop the session actually started with.
+    #: Agent engine this session is running. Additive; older clients ignore
+    #: it. None on a log event written before the field existed — the UI
+    #: must not invent native/grok from that silence. New events always
+    #: stamp the loop the session actually started with.
     engine: Literal["native", "grok"] | None = None
-    # With ``paused``: the app paused the turn because it was stuck, so the
-    # next message goes on with it. False for a pause at a cap. Additive.
+    #: With ``paused``: the app paused the turn because it was stuck, so the
+    #: next message goes on with it. False for a pause at a cap. Additive.
     stuck: bool = False
 
 
+#: @guide The conversation forked or a sibling was selected. The viewer drops rows after
+#: that user turn and replaces it.
 class ConversationReset(DaemonEvent):
     """The conversation forked or a sibling was selected (TD-1708).
 
@@ -2746,6 +3647,7 @@ class ConversationReset(DaemonEvent):
     user_turns: int | None = None
 
 
+#: @always hand_edited
 class RestoreFileEntry(BaseModel):
     """One file "Restore files to here" would change (TD-5125).
 
@@ -2760,6 +3662,12 @@ class RestoreFileEntry(BaseModel):
     hand_edited: bool = False
 
 
+#: @always files, diff, diff_truncated
+#: @guide Answer to `preview_restore_files` (TD-5125): `plan_id`, `files` (`path`
+#: relative to the repository, `change` `modify` | `delete` | `recreate`, `hand_edited`)
+#: and `diff`, each file from how it was before that turn to how it is now, cut at
+#: 200,000 characters when `diff_truncated`. Scrubbed for secrets like a logged event.
+#: No files means nothing to restore.
 class FilesRestorePreview(DaemonEvent):
     """What "Restore files to here" would undo (TD-5125). This connection only.
 
@@ -2779,6 +3687,12 @@ class FilesRestorePreview(DaemonEvent):
     diff_truncated: bool = False
 
 
+#: @always kind, units, text_bytes, tokens, error_code, message
+#: @guide Answer to `extract_attachment` (TD-5131): `request_id`, `name`, `kind` (`pdf`
+#: | `docx` | `xlsx`), `units` (pages or sheets; 0 for DOCX), `text_bytes` (what the
+#: caps measure) and `tokens` (an estimate at 4 characters a token). A refusal sets
+#: `error_code` (`attachment_too_large`, `attachment_unreadable`, `attachment_no_text`,
+#: `attachment_not_document`, ...) and `message`, with the counts 0.
 class AttachmentExtracted(DaemonEvent):
     """Answer to ``extract_attachment`` (TD-5131). This connection only.
 
@@ -2796,13 +3710,19 @@ class AttachmentExtracted(DaemonEvent):
     request_id: str
     name: str
     kind: Literal["pdf", "docx", "xlsx"] | None = None
+    #: Pages for a PDF, sheets for an XLSX, 0 for a DOCX.
     units: int = 0
+    #: UTF-8 size of the extracted text: what the caps measure.
     text_bytes: int = 0
     tokens: int = 0
     error_code: str | None = None
     message: str = ""
 
 
+#: @always restored, removed, left_alone, lfs_pointers
+#: @guide Files were put back as they were before a user turn (TD-5125): `restored`,
+#: `removed`, `left_alone` (hand-edited files nobody ticked) and `lfs_pointers` (written
+#: as a pointer because the object is not stored locally).
 class FilesRestored(DaemonEvent):
     """Files were put back as they were before a user turn (TD-5125).
 
@@ -2820,6 +3740,7 @@ class FilesRestored(DaemonEvent):
     lfs_pointers: list[str] = Field(default_factory=list)
 
 
+#: @always after_tool_call_ids
 class SteerPoint(BaseModel):
     """Where a message sent mid-turn joined the running turn (TD-5112).
 
@@ -2834,6 +3755,19 @@ class SteerPoint(BaseModel):
     after_tool_call_ids: list[str] = Field(default_factory=list)
 
 
+#: @guide A user message the loop accepted, so replay can show the user's side without
+#: inventing it. `turn_id` is the queued message's own id (TD-5155). `steer` is set when
+#: a message sent mid-turn joined the running turn at a tool-batch boundary, or while it
+#: waited for its model server, instead of starting one (TD-5112): `turn_id` (the
+#: running turn's), `step` (its model calls so far, 0 before the first) and
+#: `after_tool_call_ids` (the batch the model read just before it); the audit database
+#: records the same point in `steers`. Logging it moves the session's `updated_at`, so
+#: `session_list` orders by use (TD-5111). `run_permissions` echoes the `tst run` rules
+#: the turn runs under (TD-5118), `null` for a turn without them. `line_comments`
+#: (TD-5132) are the diff comments a `submit_line_comments` message carried (`id`,
+#: `path`, `start_line`, `end_line`, `body`, `base_seq`), so the window can mark each
+#: resolved once a later write touches its lines (writes between `base_seq` and the turn
+#: carry the range; one that touches it leaves it outdated); `null` for any other turn.
 class UserTurn(DaemonEvent):
     """A user message the loop has accepted (needed for honest replay).
 
@@ -2861,17 +3795,31 @@ class UserTurn(DaemonEvent):
     session_id: str
     turn_id: str
     content: str
+    #: Set when the message steered a running turn instead of starting one (TD-5112).
+    #: Additive: older daemons omit it, and null starts a turn.
     steer: SteerPoint | None = None
+    #: The ``tst run`` rules this turn runs under (TD-5118). Additive: older daemons
+    #: omit it, and null is a turn without them.
     run_permissions: RunPermissions | None = None
+    #: The diff comments this message carried (TD-5132), so the window can mark each
+    #: resolved once a later write touches its lines. Additive.
     line_comments: list[LineCommentAnchor] | None = None
-    # CHAT-02: ``content`` folds a text file's body in for the model. The
-    # window shows ``typed`` and a chip per ``attachments`` instead, and
-    # matches its own echo on ``typed``. Additive; None when there were no
-    # files or the daemon predates it.
+    #: CHAT-02: ``content`` folds a text file's body in for the model. The
+    #: window shows ``typed`` and a chip per ``attachments`` instead, and
+    #: matches its own echo on ``typed``. Additive; None when there were no
+    #: files or the daemon predates it.
     typed: str | None = None
     attachments: list[TurnAttachment] | None = None
 
 
+#: @guide The `user_message` with this `message_id` is saved, now or earlier (TD-5508).
+#: Written straight to the connection that sent it, never logged: the `user_turn` and
+#: `queued_messages` rows of a replay carry the same id, so a client that missed this
+#: one finds out there or by sending the message again. The window keeps each message it
+#: sends in browser storage until one of the three names its id, and sends it again with
+#: that id after a reconnect. A daemon that does not know ids sends none of this, so the
+#: window sends it nothing twice: a message whose turn never began goes back to the
+#: composer.
 class UserMessageAccepted(DaemonEvent):
     """The message with this id is saved on disk (TD-5508).
 
@@ -2882,6 +3830,8 @@ class UserMessageAccepted(DaemonEvent):
     turn later. A lost answer costs nothing: the window sends the message
     again and gets another, and a replay's ``user_turn`` or
     ``queued_messages`` with the id confirms it as well.
+
+    The ``user_turn`` it becomes carries the same id as its ``turn_id``.
     """
 
     type: Literal["user_message_accepted"] = "user_message_accepted"
@@ -2890,6 +3840,7 @@ class UserMessageAccepted(DaemonEvent):
     message_id: str
 
 
+#: @always images_dropped
 class QueuedMessageEntry(BaseModel):
     """One message a restart left held (TD-5155).
 
@@ -2903,6 +3854,13 @@ class QueuedMessageEntry(BaseModel):
     images_dropped: int = 0
 
 
+#: @always messages
+#: @guide The messages a restart left held, in order, whole each time (TD-5155):
+#: `queued_id`, `content` (what the `user_turn` will show) and `images_dropped`
+#: (attached images the queue file did not keep). Logged after a restart that left any
+#: and on every `send_queued` or `remove_queued`, and logged again when the log window
+#: trimmed the last one away, so the latest in a replay is the list. Nothing in it is
+#: sent until the person picks Send.
 class QueuedMessages(DaemonEvent):
     """The session's held messages, in order, whole each time (TD-5155).
 
@@ -2917,6 +3875,9 @@ class QueuedMessages(DaemonEvent):
     messages: list[QueuedMessageEntry] = Field(default_factory=list)
 
 
+#: @guide A streamed chunk of assistant output. Additive `response_id` names the model
+#: response it belongs to (TD-5159); text the daemon writes itself (a failure, a
+#: progress note) has none.
 class AssistantDelta(DaemonEvent):
     """A streamed chunk of assistant output.
 
@@ -2929,9 +3890,16 @@ class AssistantDelta(DaemonEvent):
     type: Literal["assistant_delta"] = "assistant_delta"
     session_id: str
     delta: str
+    #: The model response this text belongs to (TD-5159), so an ``assistant_retract``
+    #: can withdraw exactly it. Absent or null on text the daemon writes itself (a
+    #: failure, a progress note) and from older daemons; such text is never withdrawn.
     response_id: str | None = None
 
 
+#: @guide Which tier and model write the response `response_id`, sent before its text.
+#: The window labels each reply with it and shows a hand-over line when the tier changes
+#: (JOURNEY1-10). `continues` (additive) says that the response before it was cut at the
+#: output cap and this one goes on from it.
 class AssistantModel(DaemonEvent):
     """Which tier and model write the response ``response_id`` (JOURNEY1-10).
 
@@ -2948,9 +3916,18 @@ class AssistantModel(DaemonEvent):
     response_id: str
     tier: Literal["brain", "worker", "validator"]
     model: str
+    #: The response before it was cut at the output cap, and this one goes on from where
+    #: it stopped. Absent from older daemons.
     continues: bool = False
 
 
+#: @guide A streamed chunk of a reasoning model's thinking. Separate from
+#: `assistant_delta` because it is not part of the answer: the window folds it behind a
+#: disclosure, one per step in place among that reply's tool calls and text, so the live
+#: step's thinking sits under the earlier calls (TD-5470), and it is never replayed to
+#: the provider as assistant speech. OpenRouter `reasoning_details` flatten into this
+#: event for the UI; the raw array is echoed on the next assistant message after tools,
+#: not as speech. Carries the same `response_id` as the deltas (TD-5159).
 class AssistantReasoning(DaemonEvent):
     """A streamed chunk of a reasoning model's thinking (TD-1901).
 
@@ -2959,16 +3936,39 @@ class AssistantReasoning(DaemonEvent):
     ended — to fold one and not the other, and to keep reasoning out of
     what is replayed to the provider — and a flag on a shared type makes
     that a runtime check every consumer has to remember to perform.
+
+    It has the same shape as ``assistant_delta``, and only that one's content is
+    the answer.
     """
 
     type: Literal["assistant_reasoning"] = "assistant_reasoning"
     session_id: str
     delta: str
-    # The model response this thinking belongs to (TD-5159), as on
-    # ``AssistantDelta``.
+    #: The model response this thinking belongs to (TD-5159), as on
+    #: ``AssistantDelta``.
     response_id: str | None = None
 
 
+#: @guide Withdraw every `assistant_delta` and `assistant_reasoning` with this
+#: `response_id`, and the loop asks again under a new id. `reason` says why: the
+#: provider went quiet partway through that response (`stream_stalled`, TD-5159), the
+#: endpoint cut it off (`stream_interrupted`, TD-5183), the reply guard cut it
+#: (`reply_guarded`, TD-5175), or the response ended at the output cap with only
+#: thinking and is asked again with a larger `max_tokens` (`output_cap_thinking`,
+#: TD-5233), or ended there inside a tool call (`output_cap_tool_call`, TD-5461). With
+#: four reasons nothing is asked again: the response said nothing to the person, and the
+#: reply before it stands. `not_asked_for`: "Not asked for", the message does not want
+#: the older work (`todo_loop`, `older_asked`). `goal_met`: "Goal: met", the answer to a
+#: question about the goal. `nothing_to_do`: "Nothing to do now" (`todo_loop`,
+#: `promise_asked`). `nothing_new`: it said the same as the reply before it, or held
+#: only sentences of the app's own note; a goal line at its end is still read. Also for
+#: "Goal: needs the user, ..." alone once more, after the question whether the request
+#: is not the go-ahead already: the comparison (`goal_check`) and the ending say what it
+#: needs. Also for an answer to the app's question that broke off when the call failed.
+#: The turn can go on after a `goal_met`. Before a move to a backup it is the failed
+#: call's error code (TD-5120), or `insufficient_credits` or `quota_exhausted` when the
+#: account ran dry partway. Tool calls already run and earlier responses in the turn
+#: stay. An older client drops the event and keeps the withdrawn text above the retry.
 class AssistantRetract(DaemonEvent):
     """Withdraw one model response's shown text and thinking (TD-5159).
 
@@ -3001,6 +4001,18 @@ class AssistantRetract(DaemonEvent):
     reason: str
 
 
+#: @guide A tool call about to execute, with its decision class. The class is judged on
+#: the same workspace-joined paths dispatch uses, so a relative path shows the class the
+#: call runs with; `arguments` stay as the model sent them (TD-5148). `worker_id` and
+#: `parent_call_id` are set when a `delegate`, `workflow` task or checker child made the
+#: call (TD-5423): the child's run (`run-` and twelve hex digits, new for each run) and
+#: the `delegate` or `workflow` call that started it. A child's `tool_call_id` is
+#: `<worker_id>/<the child model's own id>`, unique to the run. The child's calls are
+#: relayed onto the parent's log, so the audit writer records them and a window nests
+#: them in Activity under the call `worker_run_started` named; the chat, the Files pane,
+#: its review comments' open/resolved status, `tst run`'s refusal count and the history
+#: before a window leave them out. Null for the session's own calls; an older client
+#: ignores both.
 class ToolCall(DaemonEvent):
     """A tool call about to be executed."""
 
@@ -3010,15 +4022,23 @@ class ToolCall(DaemonEvent):
     name: str
     arguments: dict[str, Any]
     decision_class: Literal["A", "B", "C"] | None = None
-    # TD-5423: set when a delegate, workflow task or checker child made the
-    # call: ``worker_id`` names that child's run, ``parent_call_id`` the
-    # ``delegate`` or ``workflow`` call that started it. The child's events
-    # are relayed onto the parent's log; a window nests them under the call
-    # its ``worker_run_started`` named, never by matching this id.
+    #: TD-5423: set when a delegate, workflow task or checker child made the
+    #: call: ``worker_id`` names that child's run, ``parent_call_id`` the
+    #: ``delegate`` or ``workflow`` call that started it. The child's events
+    #: are relayed onto the parent's log; a window nests them under the call
+    #: its ``worker_run_started`` named, never by matching this id.
     worker_id: str | None = None
+    #: TD-5423: the ``delegate`` or ``workflow`` call that started that child.
     parent_call_id: str | None = None
 
 
+#: @guide A `delegate` or `workflow` call started a child's run (TD-5423): its
+#: `worker_id` and the starting call's `parent_call_id`. Logged once per run, at spawn,
+#: while that call is being dispatched (for a background worker too), before any event
+#: of the run; so the call is the one waiting under that id. Activity nests the run
+#: under it, and the audit writer records the run on that call's own row
+#: (`spawned_runs`); when two calls wait under the id (one reply naming two calls alike)
+#: neither does, and the run stands alone.
 class WorkerRunStarted(DaemonEvent):
     """A ``delegate`` or ``workflow`` call started a child's run (TD-5423).
 
@@ -3053,11 +4073,13 @@ class WorkerStep(BaseModel):
     text: str
     tool: str | None = None
     status: Literal["success", "error"] | None = None
+    #: The step's text was cut to a few thousand characters.
     truncated: bool = False
 
 
+#: @always duration_ms
 class AfterWriteRun(BaseModel):
-    """One after-write hook that ran on a write's files (TD-5135).
+    """One after-write hook, a formatter or a linter, that ran on a write's files (TD-5135).
 
     ``status`` is ``passed`` (exit 0), ``failed`` (another exit code),
     ``timed_out`` (killed at its ``timeout_seconds``) or ``error`` (it
@@ -3070,9 +4092,31 @@ class AfterWriteRun(BaseModel):
     status: Literal["passed", "failed", "timed_out", "error"]
     exit_code: int | None = None
     duration_ms: int = 0
+    #: The hook rewrote a file, as a formatter does.
     changed: bool = False
 
 
+#: @always truncated
+#: @guide The outcome of a tool call, with an error code and diff when applicable.
+#: `allowed_by` names the read-only shell list entries that let the call run without
+#: asking, and is empty when a policy rule, an approval or any other class default
+#: decided (TD-5103). `transcript` holds a `delegate` child's steps (task, replies, tool
+#: calls and results, notes), for display only: the model gets the capped summary in
+#: `output`. A `workflow` call's holds each worker's and checker's steps under a header
+#: (TD-5195). It is empty for every other tool (TD-5117). `waits_for` is `goal` when the
+#: call was refused only because the chat has no goal yet: the window says "waiting for
+#: the goal first", not "failed" (TD-5536). A child's relayed result carries its
+#: `worker_id` and `parent_call_id`, as on its `tool_call` (TD-5423), and is sent as
+#: soon as that call ends; a child call its run never finished has `status` `error` and
+#: `error_code` `cancelled` (the run was stopped or cancelled) or `worker_failed` (a
+#: crash escaped dispatch), its output starting "Not finished", or `approval_stopped`
+#: (stopped while its approval card was still open; output "Not run"). An approval entry
+#: reads cancelled only when its call ends `approval_stopped`; one the person approved
+#: stays approved when the run is stopped after. `hooks` lists the after-write hooks (a
+#: formatter or linter from `hooks.after_write`) that ran on an `fs_write` or
+#: `fs_edit`'s files: each `name`, `status` (`passed`, `failed`, `timed_out`, `error`),
+#: `exit_code`, `duration_ms` and whether it `changed` a file. The step timeline shows
+#: their time; a failure's output is already in `output`, for the model (TD-5135).
 class ToolResult(DaemonEvent):
     """The result of a tool call."""
 
@@ -3082,30 +4126,31 @@ class ToolResult(DaemonEvent):
     status: Literal["success", "error"]
     output: str
     truncated: bool = False
-    # Machine-readable code for ``error`` status ("approval_denied",
-    # "policy_denied", "boundary_refusal", …).  Carried so the UI can
-    # distinguish "denied by user" from a generic handler error (TD-1007).
+    #: Machine-readable code for ``error`` status ("approval_denied",
+    #: "policy_denied", "boundary_refusal", …).  Carried so the UI can
+    #: distinguish "denied by user" from a generic handler error (TD-1007).
     error_code: str | None = None
-    # Unified diff of what a write changed (TD-604), for display.
+    #: Unified diff of what a write changed (TD-604), for display.
     diff: str | None = None
-    # The read-only shell list entries that let the call run without
-    # asking (TD-5103). Empty when anything else decided: a policy rule,
-    # an approval, or another class default. The audit row keeps them.
+    #: The read-only shell list entries that let the call run without
+    #: asking (TD-5103). Empty when anything else decided: a policy rule,
+    #: an approval, or another class default. The audit row keeps them.
     allowed_by: list[str] = Field(default_factory=list)
-    # A ``delegate`` call's worker transcript (TD-5117), for display.
-    # Empty for every other tool.
+    #: A ``delegate`` call's worker transcript (TD-5117), for display.
+    #: Empty for every other tool.
     transcript: list[WorkerStep] = Field(default_factory=list)
-    # The after-write hooks that ran on an fs_write or fs_edit's files
-    # (TD-5135), with how long each took. Empty for every other call.
+    #: The after-write hooks that ran on an fs_write or fs_edit's files
+    #: (TD-5135), with how long each took. Empty for every other call.
     hooks: list[AfterWriteRun] = Field(default_factory=list)
-    # TD-5423: a worker's call, as on its ``tool_call``.
+    #: TD-5423: a worker's call, as on its ``tool_call``.
     worker_id: str | None = None
     parent_call_id: str | None = None
-    # TD-5536: the call was held back, not broken: it runs once the agent has
-    # written its goal. ``None`` for every other result, and in older logs.
+    #: TD-5536: the call was held back, not broken: it runs once the agent has
+    #: written its goal. ``None`` for every other result, and in older logs.
     waits_for: Literal["goal"] | None = None
 
 
+#: @guide A streamed chunk of a shell command's stdout or stderr.
 class ShellOutput(DaemonEvent):
     """A streamed chunk of a shell command's stdout or stderr (TD-605).
 
@@ -3120,6 +4165,8 @@ class ShellOutput(DaemonEvent):
     chunk: str
 
 
+#: @guide Progress an MCP server reported for a running tool call: count, optional total
+#: and message (TD-5105). Thinned to two a second.
 class ToolProgress(DaemonEvent):
     """Progress a long tool reported while it runs (TD-5105).
 
@@ -3149,6 +4196,9 @@ class PolicyRuleSummary(BaseModel):
     tool: str
     args: str
     effect: Literal["auto", "ask", "never"]
+    #: The one text ``args`` matches when it has no wildcard, with Always allow's
+    #: escapes read back (``app/[[]id]/page.tsx`` → ``app/[id]/page.tsx``). Null for a
+    #: glob; absent from an older daemon (TD-5149).
     exact: str | None = None
 
 
@@ -3168,13 +4218,13 @@ class ApprovalWorker(BaseModel):
     via: Literal["delegate", "workflow"]
     kind: Literal["worker", "research", "check"]
     agent: str | None = None
-    # A workflow task's number, from 1. None for a ``delegate`` child.
+    #: A workflow task's number, from 1. None for a ``delegate`` child.
     index: int | None = None
     label: str = ""
     task: str = ""
     tier: str = ""
-    # Set when the child works in a worktree of its own: the paths on the
-    # card are in that copy, not in the session's folder.
+    #: Set when the child works in a worktree of its own: the paths on the
+    #: card are in that copy, not in the session's folder.
     worktree_branch: str | None = None
 
 
@@ -3194,6 +4244,17 @@ class ApprovalSandbox(BaseModel):
     line: str
 
 
+#: @guide A tool call parked for approval, with the summary, the reason, and the rule
+#: "always allow" would write (none for class C or a chained shell command, while the
+#: workspace config is not trusted, or when it would replace a saved `ask` or `never`
+#: rule for the same call, TD-5149). A shell call carries `sandbox`: the `level`
+#: (`full`, `partial` or `none`), `backend`, `gaps`, `outside` when it runs on the
+#: computer, and the card's `line` (TD-5294). A child's card carries `worker` (who is
+#: asking, TD-5268; its `id` is the run) and, as its relayed calls do, `worker_id` and
+#: `parent_call_id` (TD-5423): the window puts the card with that run, and takes it away
+#: with the card's own call's result. A browser action on a site where the person is
+#: signed in carries `always_allow_label` ("Always allow on <site>", TD-5471) instead of
+#: a rule: Always allow then adds the site to the global list in `browser-sites.json`.
 class ApprovalRequest(DaemonEvent):
     """A request for user approval of a tool call (TD-802).
 
@@ -3215,35 +4276,38 @@ class ApprovalRequest(DaemonEvent):
     tool_call_id: str
     tool_name: str
     arguments: dict[str, Any]
-    # APPROVE-03: for fs_write and fs_edit, the unified diff the call would
-    # write, computed before it is parked. None when it cannot be known.
+    #: APPROVE-03: for fs_write and fs_edit, the unified diff the call would
+    #: write, computed before it is parked. None when it cannot be known.
     diff: str | None = None
     decision_class: Literal["A", "B", "C"]
     summary: str
     reason: str
     proposed_always_allow: PolicyRuleSummary | None = None
-    # TD-5471: the card's own Always allow offer, when it is not a workspace
-    # rule: "Always allow on <site>" for a signed-in site, which Always
-    # allow adds to the browser's global site list.
+    #: TD-5471: the card's own Always allow offer, when it is not a workspace rule:
+    #: "Always allow on <site>" for a signed-in site, which Always allow adds to the
+    #: browser's global site list. Set: the card offers it, and ``always_allow`` takes
+    #: it. None: the workspace rule above.
     always_allow_label: str | None = None
-    # TD-5294: for a shell call, what it would run in. None: not a shell
-    # call, or an autonomy run (its own container).
+    #: TD-5294: for a shell call, what it would run in. None: not a shell
+    #: call, or an autonomy run (its own container).
     sandbox: ApprovalSandbox | None = None
-    # TD-5268: the child that is asking. None: the session's own agent.
-    # Additive; an older viewer reads the same thing in ``summary``.
+    #: TD-5268: the child that is asking. None: the session's own agent.
+    #: Additive; an older viewer reads the same thing in ``summary``.
     worker: ApprovalWorker | None = None
-    # TD-5423: the child's run and the call that started it, as on its
-    # relayed ``tool_call``: a window puts the card with that run.
+    #: TD-5423: the child's run and the call that started it, as on its
+    #: relayed ``tool_call``: a window puts the card with that run.
     worker_id: str | None = None
     parent_call_id: str | None = None
 
     @field_validator("summary")
     @classmethod
     def _summary_shows_what_runs(cls, value: str) -> str:
+        """Hidden and direction-changing characters are written out, so a reader sees what runs."""
         # RENDERSEC-02: every reader of an approval sees the logical order.
         return reveal(value)
 
 
+#: @always description
 class QuestionOption(BaseModel):
     """One choice on an ``ask_user`` question (TD-5121)."""
 
@@ -3251,6 +4315,7 @@ class QuestionOption(BaseModel):
     description: str = Field(default="", max_length=300)
 
 
+#: @always header, multi_select
 class Question(BaseModel):
     """One ``ask_user`` question: 2-4 options, plus the person's own words."""
 
@@ -3260,8 +4325,18 @@ class Question(BaseModel):
     multi_select: bool = False
 
 
+#: @guide An `ask_user` call parked its turn on one to four questions, each with 2-4
+#: options (`label`, optional `description`), an optional `header` and `multi_select`
+#: (TD-5121). The session goes to `awaiting_approval` with reason "waiting for your
+#: answer" until `answer_question`, Stop, cancel, or `policy.approval_timeout_seconds`.
+#: The window and the phone show the options as buttons; the call's `tool_result` clears
+#: the card. Not emitted in an unattended run or a `tst run --on-ask deny-and-continue`
+#: turn (TD-5118): the tool refuses there with `ask_user_unattended`. Nor for a question
+#: whose text (question, header, label or description) the event log's secret scrub
+#: would change: that is refused with `ask_user_secret_shaped`, so every client shows
+#: the very labels the daemon checks answers against.
 class QuestionRequest(DaemonEvent):
-    """An ``ask_user`` call parked its turn on questions (TD-5121).
+    """An ``ask_user`` call parked its turn on one to four questions (TD-5121).
 
     The turn waits like an approval (the session is ``awaiting_approval``)
     until ``answer_question`` answers or declines, Stop, cancel, or the
@@ -3278,6 +4353,11 @@ class QuestionRequest(DaemonEvent):
 QuestionOutcomeKind = Literal["answered", "declined", "stopped", "timed_out", "cancelled"]
 
 
+#: @always answers
+#: @guide How a parked `ask_user` call ended (TD-5121): `outcome` is `answered` (with
+#: `answers`), `declined`, `stopped`, `timed_out` or `cancelled`. Logged before the
+#: call's `tool_result`; the audit database records the questions and the answer in
+#: `questions`.
 class QuestionAnswered(DaemonEvent):
     """How a parked ``ask_user`` call ended, with the answers (TD-5121).
 
@@ -3293,6 +4373,14 @@ class QuestionAnswered(DaemonEvent):
     answers: list[QuestionAnswer] = Field(default_factory=list, max_length=4)
 
 
+#: @guide An `exit_plan_mode` call parked its turn on the model's plan, in Markdown
+#: (TD-5123). The session goes to `awaiting_approval` with reason "waiting for your plan
+#: review" until `review_plan`, Stop, cancel, or `policy.approval_timeout_seconds`. The
+#: window and the phone show the plan with Approve, Edit and Reject; the call's
+#: `tool_result` clears the card. Only in plan mode, never in an unattended run or a
+#: `tst run --on-ask deny-and-continue` turn (`exit_plan_unattended`), and not for a
+#: plan the secret scrub would change (`plan_secret_shaped`). `tst run` exits
+#: `approval_needed` on it in every mode.
 class PlanReview(DaemonEvent):
     """An ``exit_plan_mode`` call parked its turn on a plan (TD-5123).
 
@@ -3311,6 +4399,12 @@ class PlanReview(DaemonEvent):
 PlanOutcomeKind = Literal["approved", "rejected", "stopped", "timed_out", "cancelled"]
 
 
+#: @always plan, edited, feedback
+#: @guide How a parked plan review ended (TD-5123): `outcome` is `approved` (with the
+#: approved `plan`, `edited` when it is the person's edit), `rejected`, `stopped`,
+#: `timed_out` or `cancelled`, plus the person's `feedback`. On approval the
+#: `tier_state` with `plan: false` and the `plan_pinned` come first. Logged before the
+#: call's `tool_result`.
 class PlanReviewed(DaemonEvent):
     """How a parked plan review ended (TD-5123).
 
@@ -3328,6 +4422,15 @@ class PlanReviewed(DaemonEvent):
     feedback: str = Field(default="", max_length=4000)
 
 
+#: @guide The plan the person approved, pinned to the session (TD-5123). The newest one
+#: is the pinned plan: the Plan pane shows it, and every compaction carries it into its
+#: summary ahead of the task list. `open` says whether it still has to be carried out:
+#: `true` from the approval, `false` once a turn that carries it out has compared its
+#: work with the goal and found it met; without it (an older version's event) the plan
+#: counts as closed. The notes to the model quote an open plan only in the turns it
+#: belongs to: the one it was approved in, one told to go on, one tried again after a
+#: failure, and one that took it up when asked. Logged again as soon as the log window
+#: rotates the last one out, and on attach if it is missing; a restart reads it back.
 class PlanPinned(DaemonEvent):
     """The plan the person approved, pinned to the session (TD-5123).
 
@@ -3344,9 +4447,13 @@ class PlanPinned(DaemonEvent):
     type: Literal["plan_pinned"] = "plan_pinned"
     session_id: str
     plan: str = Field(min_length=1, max_length=PLAN_MAX_CHARS)
+    #: The job still has this plan to carry out. Null or absent: an older version logged
+    #: it, and it counts as closed.
     open: bool | None = None
 
 
+#: @guide A decision appended to the autonomy ledger. A child's carries its `worker_id`
+#: and `parent_call_id`, relayed onto the parent's log (TD-5423).
 class DecisionLogged(DaemonEvent):
     """A decision appended to the autonomy ledger."""
 
@@ -3355,14 +4462,15 @@ class DecisionLogged(DaemonEvent):
     decision_class: Literal["A", "B", "C"]
     what: str
     why: str
-    # The revertable commit SHA; ``None`` for an uncommitted Class B
-    # entry (Class A always names one — TD-704 AC 3).
+    #: The revertable commit SHA; ``None`` for an uncommitted Class B
+    #: entry (Class A always names one — TD-704 AC 3).
     commit: str | None = None
-    # TD-5423: a worker's decision, as on its ``tool_call``.
+    #: TD-5423: a worker's decision, as on its ``tool_call``.
     worker_id: str | None = None
     parent_call_id: str | None = None
 
 
+#: @guide A one-time notice that checkpointing is degraded.
 class CheckpointNotice(DaemonEvent):
     """A one-time checkpoint degradation notice (TD-705).
 
@@ -3376,6 +4484,11 @@ class CheckpointNotice(DaemonEvent):
     message: str
 
 
+#: @always kind
+#: @guide A line of a chat's saved `events.jsonl` could not be read, or names an event
+#: this build does not know (ERR2B-05). Made on load at the seq that line held, so a
+#: replay has no hole; `kind` is the event's type when the line still names one, else
+#: empty. The window says so once per chat.
 class EventUnreadable(DaemonEvent):
     """A line of a chat's saved log could not be read; it stands in its place (ERR2B-05).
 
@@ -3387,15 +4500,25 @@ class EventUnreadable(DaemonEvent):
 
     type: Literal["event_unreadable"] = "event_unreadable"
     session_id: str
+    #: The event's type when the line still names one (a newer build's event), else "".
     kind: str = ""
 
 
+#: @guide `sessions.json`, `scheduler/jobs.json` or `audit.db` could not be read at
+#: start (ERR2B-04, ERR2B-06), or `sessions.json` was gone: `store` (`sessions`, `jobs`
+#: or `audit`), `kept_as` (the damaged file's new name beside it, never written again;
+#: empty for a `sessions.json` that was gone, TD-5568), `from_backup` (rows read
+#: back from `<name>.bak`, which every save keeps) `rebuilt` (chats rebuilt from their
+#: own `sessions/<id>/` folders) and `memory_only` (the audit log could not be opened at
+#: all, so this run keeps it in memory). Sent to each of the computer's own windows when
+#: it connects, for as long as the daemon runs; Doctor shows a `store:<name>` row too.
 class StoreRecovered(DaemonEvent):
     """A store file could not be read at start and was kept aside (ERR2B-04).
 
     Sent to each of this computer's windows when it connects, for as long as
     the daemon runs. ``store`` is ``sessions`` or ``jobs``; ``kept_as`` the
-    damaged file's new name beside it, never written again; ``from_backup``
+    damaged file's new name beside it, never written again, and empty for a
+    chat list that was gone (TD-5568); ``from_backup``
     the rows read back from the last good copy; ``rebuilt`` the chats
     rebuilt from their own folders.
     """
@@ -3406,11 +4529,16 @@ class StoreRecovered(DaemonEvent):
     kept_as: str
     from_backup: int
     rebuilt: int
-    # ERR2B-06: the audit log could not be opened at all (a read-only data
-    # folder); this run's audit records are kept in memory only.
+    #: ERR2B-06: the audit log could not be opened at all (a read-only data
+    #: folder); this run's audit records are kept in memory only.
     memory_only: bool = False
 
 
+#: @guide An after-write review started running (TD-5158). It runs after `turn_complete`
+#: and holds the loop until its `verify_result`, so the window shows Stop in that span
+#: (Stop ends it, TD-5151). Not in the timeline. A review a restart cut off gets a
+#: `verify_result` (`error`, "Not reviewed: TST Desk restarted during the review.") on
+#: restore.
 class VerifyStarted(DaemonEvent):
     """An after-write review started running (TD-5158).
 
@@ -3423,6 +4551,10 @@ class VerifyStarted(DaemonEvent):
     session_id: str
 
 
+#: @guide Interactive validator review of a write turn. Timeline only; not a chat bubble
+#: (TD-4204). `verdict` is `pass`, `fail` or `error`; `error` means not reviewed: no
+#: answer, or one that states no verdict (TD-5520). An unattended run's drift check that
+#: gave no readable answer is reported the same way.
 class VerifyResult(DaemonEvent):
     """Interactive validator review of a write turn (TD-4204).
 
@@ -3438,32 +4570,45 @@ class VerifyResult(DaemonEvent):
     pending: bool = False
 
 
+#: @always classifier_cost, cost_by_tier
+#: @guide Accrued spend: this turn, this session, all time, by tier, and the classifier
+#: separately. A `consult` call (TD-5119) counts on the tier it asked, in the turn that
+#: made it; a delegate child's lands on its parent's session, and so does each
+#: `workflow` worker's and checker's (TD-5195). A host's own `usage.cost` wins over the
+#: tier's prices; `unpriced_calls` and `unpriced_models` count calls to a remote model
+#: with no prices whose host reported no cost, which the figures above count as 0, so
+#: the meter shows a floor (`$1.20+`) and says the spend cap cannot see them (TD-5458).
 class CostUpdate(DaemonEvent):
     """Accrued cost for the session."""
 
     type: Literal["cost_update"] = "cost_update"
     session_id: str
-    # Spend on the current turn so far, across every provider call it has
-    # made — a turn using a tool emits several of these, each carrying the
-    # running total, and the last agrees with turn_complete.cost (TD-1806).
+    #: Spend on the current turn so far, across every provider call it has
+    #: made — a turn using a tool emits several of these, each carrying the
+    #: running total, and the last agrees with turn_complete.cost (TD-1806).
     turn_cost: float = Field(ge=0)
     session_cost: float = Field(ge=0)
     total_cost: float = Field(ge=0)
-    # Decision-classifier worker calls (TD-703), tracked separately from
-    # main-loop cost.
+    #: Decision-classifier worker calls (TD-703), tracked separately from
+    #: main-loop cost.
     classifier_cost: float = Field(default=0.0, ge=0)
-    # Per-tier session spend (TD-1006) — keys are tier names that spent.
-    # Powers the title bar's hover breakdown. Classifier calls go to
-    # classifier_cost, not here.
+    #: Per-tier session spend (TD-1006) — keys are tier names that spent.
+    #: Powers the title bar's hover breakdown. Classifier calls go to
+    #: classifier_cost, not here.
     cost_by_tier: dict[str, float] = Field(default_factory=dict)
-    # TD-5458: calls whose cost is unknown (a remote model with no prices
-    # whose host reported no cost), and those models. The costs above count
-    # them as 0, so the window says the figure is a floor, not the spend,
-    # and that a spend cap cannot see them.
+    #: TD-5458: calls whose cost is unknown (a remote model with no prices whose host
+    #: reported no cost), and those models. The costs above count them as 0, so the
+    #: window says the figure is a floor, not the spend, and that a spend cap cannot see
+    #: them. Older daemons omit it, meaning 0.
     unpriced_calls: int = Field(default=0, ge=0)
+    #: The models those calls went to, sorted (TD-5458).
     unpriced_models: list[str] = Field(default_factory=list)
 
 
+#: TD-5435: what decided whether a tier takes images. "none": its server's list named
+#: the model and said nothing; "unlisted": its server was asked and its list does not
+#: name the model; "unreachable": asking failed; "unchecked": its server has not been
+#: asked yet.
 VisionSource = Literal["config", "host", "name", "none", "unlisted", "unreachable", "unchecked"]
 """What decided whether a tier takes images (TD-5435): ``model_vision.image_support``.
 
@@ -3474,6 +4619,17 @@ VisionSource = Literal["config", "host", "name", "none", "unlisted", "unreachabl
 """
 
 
+#: @always override, model_slugs
+#: @guide The active tier, any pinned override, slugs, preset, hosts (TD-1720),
+#: plan-mode lock (TD-4603; read-only since TD-5123), the picked `effort`, Fast (`fast`,
+#: `fast_available`, `fast_note`; TD-5176) and Ultracode (`ultracode`,
+#: `ultracode_available`; TD-5195). An older daemon omits `ultracode_available`, so a
+#: window hides the switch; a logged or bridged `tier_state` with effort `ultracode`
+#: reads as `max` with `ultracode` on. Native-engine sessions only. Additive `fallbacks`
+#: maps a tier that moved to a backup endpoint this turn to the backup's 1-based
+#: position in its list; `model_slugs` and `hosts` then name the backup (TD-5120), also
+#: in one the daemon sends mid-turn for `set_plan`, `set_tier` or `set_preset`
+#: (TD-5161).
 class TierState(DaemonEvent):
     """Active model tier and configured slugs (TD-1006, TD-1720).
 
@@ -3491,45 +4647,57 @@ class TierState(DaemonEvent):
     session_id: str
     tier: TierName
     override: TierName | None = None
-    # tier name → configured model slug, "brain"/"worker"/"validator".
+    #: tier name → configured model slug, "brain"/"worker"/"validator".
     model_slugs: dict[str, str] = Field(default_factory=dict)
+    #: Preset this session opened with. Omitted by older daemons.
     preset: str = ""
-    # TD-5235: a switch asked for while a turn was running. It applies when
-    # that turn completes. None when nothing is waiting. Additive.
+    #: TD-5235: a switch asked for while a turn was running. It applies when
+    #: that turn completes. None when nothing is waiting. Additive.
     pending_preset: str | None = None
-    # tier name → hostname:port the provider client will call.
+    #: tier name → hostname:port the provider client will call. Older daemons omit it.
     hosts: dict[str, str] = Field(default_factory=dict)
-    # Plan mode (TD-4603): when true, every completion is brain until
-    # cleared. Default false so older fixtures and emitters stay valid.
+    #: Plan mode (TD-4603): when true, every completion is brain until cleared. Default
+    #: false so older fixtures and emitters stay valid. Older daemons omit it: treat as
+    #: off.
     plan: bool = False
-    # Active tier accepts image attachments (TD-4705): its ``vision`` line,
-    # or, with none, what its model was found to take (TD-5435). Default false.
+    #: Active tier accepts image attachments (TD-4705): its ``vision`` line, or, with
+    #: none, what its model was found to take (TD-5435). Default false. Older daemons
+    #: omit it: treat as off.
     vision: bool = False
-    # TD-5435: what decided ``vision``: the tier's own line, its host's model
-    # list, its name in ``vision_models``, or nothing (off: said nothing, or
-    # not asked yet). The composer words its refusal by it, and leaves an
-    # unchecked one to the daemon, which asks. Additive.
+    #: TD-5435: what decided ``vision`` (see ``VisionSource``): the tier's own line
+    #: (``config``), its server's model list (``host``), its name in ``vision_models``
+    #: (``name``), or nothing: the list named it without a word (``none``), does not
+    #: name it (``unlisted``), could not be read (``unreachable``), or its server has
+    #: not been asked yet (``unchecked``). The composer words its refusal by it, and
+    #: leaves an unchecked one to the daemon, which asks. Additive.
     vision_source: VisionSource = "none"
-    # Tiers this turn moved to a backup endpoint (TD-5120): tier name →
-    # 1-based position in its ``fallbacks`` list. ``model_slugs`` and
-    # ``hosts`` already name the backup for those tiers. Empty when every
-    # tier is on its own model; the next turn starts there again.
+    #: Tiers this turn moved to a backup endpoint (TD-5120): tier name → 1-based
+    #: position in its ``fallbacks`` list. ``model_slugs`` and ``hosts`` already name
+    #: the backup for those tiers. Empty when every tier is on its own model; the next
+    #: turn starts there again. Older daemons omit it: treat as none.
     fallbacks: dict[str, int] = Field(default_factory=dict)
-    # Reasoning effort the session sends (the model picker). Additive.
+    #: Reasoning effort the session sends (the model picker). Additive. Older daemons
+    #: omit it: treat as ``medium``.
     effort: EffortLevel = "medium"
-    # Fast mode (TD-5176): on, offered by this preset, and one line of status
-    # ("Switching to fast, about 2 min", "Fast ended after 20 min idle"). Additive.
+    #: Fast mode (TD-5176): on, offered by this preset, and one line of status
+    #: ("Switching to fast, about 2 min", "Fast ended after 20 min idle"). Additive.
+    #: Older daemons omit it: treat as off.
     fast: bool = False
+    #: This model has a Fast mode. Omitted by older daemons — treat as no.
     fast_available: bool = False
+    #: One line of Fast status ("Switching to fast", "Fast ended (idle 20 min)").
     fast_note: str = ""
-    # Ultracode (TD-5195): the workflow switch, and whether this daemon has
-    # it (an older one omits both, so a newer window hides the row). Additive.
+    #: Ultracode (TD-5195): the workflow switch, and whether this daemon has it (an
+    #: older one omits both, so a newer window hides the row). Additive. Older daemons
+    #: omit it: treat as off.
     ultracode: bool = False
+    #: This daemon has the Ultracode switch. Omitted by older daemons — hide the row.
     ultracode_available: bool = False
 
     @model_validator(mode="before")
     @classmethod
     def _legacy_ultracode(cls, data: Any) -> Any:
+        """An older peer's effort ``ultracode`` is ``max`` with ``ultracode`` on."""
         # An older log line or peer says effort "ultracode": Max, switch on.
         if isinstance(data, dict) and data.get("effort") == LEGACY_ULTRACODE:
             data = {**data, "effort": "max", "ultracode": True}
@@ -3555,9 +4723,9 @@ class ConfigTrust(BaseModel):
     state: Literal["pending", "trusted", "declined"]
     sha256: str
     loosened: list[LoosenedSetting]
-    # STATES1-08: the repository's ``worktree.setup`` command, which trusting
-    # runs at once in this chat's worktree and again in every new chat in
-    # the project. None: the file names none.
+    #: STATES1-08: the repository's ``worktree.setup`` command, which trusting
+    #: runs at once in this chat's worktree and again in every new chat in
+    #: the project. None: the file names none.
     setup_command: str | None = None
 
 
@@ -3572,11 +4740,14 @@ class FolderTrustFile(BaseModel):
 
     kind: Literal["instructions", "rules", "skills", "workers", "memory", "commands"]
     path: str
+    #: The file's text as the agent would read it, up to a cap (audit of 0.5.8).
+    #: Additive: older daemons send paths only.
     text: str = ""
     truncated: bool = False
+    #: Trusted before, and new or changed since.
     changed: bool = False
-    # Hash of the file's bytes; sent back with Trust. Empty when the file is
-    # too long to show in full, and then Trust does not cover it.
+    #: Hash of the file's bytes; sent back with Trust. Empty when the file is
+    #: too long to show in full, and then Trust does not cover it.
     sha256: str = ""
 
 
@@ -3585,11 +4756,12 @@ class FolderTrustLocalFile(BaseModel):
 
     path: str
     text: str
-    # (start, end) in ``text`` of each value shown here that the log
-    # redactor would mask: marked "shown only on this computer".
+    #: (start, end) in ``text`` of each value shown here that the log redactor would
+    #: mask: marked "shown only on this computer". ``end`` is one past the last
+    #: character.
     marks: list[list[int]] = Field(default_factory=list)
-    # The hash of the bytes this text was made from: the window shows it
-    # only when it matches the card's ``sha256``, the bytes Trust covers.
+    #: The hash of the bytes this text was made from: the window shows it
+    #: only when it matches the card's ``sha256``, the bytes Trust covers.
     sha256: str = ""
 
 
@@ -3604,9 +4776,9 @@ class FolderTrust(BaseModel):
     folder: str
     state: Literal["pending", "declined"]
     files: list[FolderTrustFile]
-    # Files past the card's limit, not listed and so not trusted by this card.
+    #: Files past the card's limit, not listed and so not trusted by this card.
     more: int = 0
-    # Kinds already trusted here, which keep loading while new ones wait.
+    #: Kinds already trusted here, which keep loading while new ones wait.
     trusted_kinds: list[str] = Field(default_factory=list)
 
 
@@ -3617,6 +4789,11 @@ class TrustedFolder(BaseModel):
     kinds: list[str]
 
 
+#: @always spend_usd, wall_clock_hours, max_iterations
+#: @guide The resolved workspace boundary and caps, and where they came from. Additive
+#: `config_trust` (TD-5113) is set when the workspace config loosens anything: `state`
+#: (`pending`, `trusted` or `declined`), its `sha256`, and each loosened setting with
+#: its default. Pending and declined run on packaged defaults.
 class BoundaryUpdate(DaemonEvent):
     """The workspace boundary, emitted when a session opens (TD-706).
 
@@ -3632,27 +4809,28 @@ class BoundaryUpdate(DaemonEvent):
     spend_usd: float | None = Field(default=None, ge=0)
     wall_clock_hours: float | None = Field(default=None, ge=0)
     max_iterations: int | None = Field(default=None, ge=1)
-    # Config file path, "defaults", or "defaults — invalid config (…)". A path
-    # may be followed by why its approval rules are not in force (TD-5506).
+    #: Config file path, "defaults", or "defaults — invalid config (…)". A path
+    #: may be followed by why its approval rules are not in force (TD-5506).
     source: str
-    # True when this workspace's file sets caps.spend_usd, or a charter
-    # supplies the cap. False means the built-in pause, which the title
-    # bar does not present as the user's budget. Omitted by older daemons.
+    #: True when this workspace's file sets caps.spend_usd, or a charter
+    #: supplies the cap. False means the built-in pause, which the title
+    #: bar does not present as the user's budget. Omitted by older daemons.
     spend_configured: bool = False
-    # Attachment caps (TD-1709), so the composer refuses oversize files
-    # against this workspace's real numbers instead of a hardcoded guess.
-    # Additive with a default: a client that ignores it behaves as it did.
+    #: Attachment caps (TD-1709), so the composer refuses oversize files against this
+    #: workspace's real numbers instead of a hardcoded guess. Additive with a default: a
+    #: client that ignores it behaves as it did. An older daemon does not send it.
     attachments: AttachmentLimits = Field(default_factory=AttachmentLimits)
-    # TD-5113: set when the workspace config loosens anything, so the
-    # window can ask before it applies. None when there is nothing to ask.
+    #: TD-5113: set when the workspace config loosens anything, so the window can ask
+    #: before it applies. None when there is nothing to ask. Older daemons omit it.
     config_trust: ConfigTrust | None = None
-    # SECUX2-01: set while the project has instructions, rules, skills or
-    # workers that do not load because the folder is not trusted for them.
+    #: SECUX2-01: set while the project has instructions, rules, skills or
+    #: workers that do not load because the folder is not trusted for them.
     folder_trust: FolderTrust | None = None
 
 
-#: How a job ended (TD-5521): its last check passed, no check says so, or
-#: something is left that a person has to look at.
+#: How a job ended (TD-5521). ``checked``: its last check passed and ran after the last
+#: edit. ``unchecked``: nothing says so. ``needs_you``: something is left for the
+#: person, listed in ``needs``.
 TurnOutcome = Literal["checked", "unchecked", "needs_you"]
 
 
@@ -3697,6 +4875,7 @@ class TurnNeed(BaseModel):
     reason: str | None = Field(default=None, max_length=500)
 
 
+#: @always raw, model, host, credential
 class TurnFailure(BaseModel):
     """What went wrong at the model's provider, for the window's card (TD-5530).
 
@@ -3704,6 +4883,8 @@ class TurnFailure(BaseModel):
     cut short, when it had one. ``credential`` is the stored key the call
     uses, empty when it sends none, so the window can take a new one. The
     model never reads any of this.
+
+    ``credential`` and ``host`` are empty for a chat on another computer.
     """
 
     detail: str
@@ -3713,6 +4894,54 @@ class TurnFailure(BaseModel):
     credential: str = ""
 
 
+#: @always failed, error_code
+#: @guide A finished turn: tokens, cost, tier, duration, and any failure code. A turn a
+#: restart cut is sealed once at revive with `failed`, zeros and `error_code:
+#: interrupted_by_restart` (TD-5018), except one that was waiting for its model server:
+#: that one goes on. A turn whose loop raised ends once with `failed` and `error_code:
+#: loop_crashed`, before the `failed` state (TD-5507). A turn that was a job (it wrote a
+#: file, worked from a list, or was judged by a done-check) says how it ended in
+#: `outcome` (TD-5521): `checked` (its last check passed after the last edit, and none
+#: that failed is left), `unchecked` (no check says so), or `needs_you`, with `needs`
+#: listing the blocked and open items and the checks that still fail (nothing passed
+#: after them), or the goal the agent never wrote (TD-5524), each `{kind, text,
+#: reason}`. With `unchecked`, `needs` names each check that has not passed on the work
+#: as it is, because it failed and only another one passed after it, or gave no result:
+#: a pipe hid its exit code, it was stopped, or it was not found (`kind: unsettled`;
+#: beside a blocked or open item it is listed under `needs_you`, and once the review
+#: rounds are used up a test, build, lint or type check that failed makes it `needs_you`
+#: by itself). When files changed after the last check that passed and nothing else says
+#: why, one entry names them (`kind: changed`). A check the last ending named is listed
+#: again when this job goes on with it: the message says no job by itself or names the
+#: check, the job changes a file the earlier one changed, works on a step of its list,
+#: or runs the check. Otherwise it is in `before`, once, and changes no outcome. A step
+#: from before the message is read by the same rule: it is the job's own when "continue"
+#: or its list takes it up, `left` when the message seems to name it, it is still to do,
+#: and the agent, told of it, has not said that the goal is met, and otherwise in
+#: `before` (`open` or `blocked`), once, until a "continue". An older approved plan
+#: (`left`) and what an earlier job left without a clear end (`unclear`) are in `before`
+#: as well, until they are done. `before` may come with a turn that was no job.
+#: `not_run` is the line for calls that never ran because no goal was written ("Not run:
+#: npm run deploy", TD-5524), also on a turn that was no job, and null otherwise. `kind:
+#: short` names a step that stayed done though by the agent's own answer it fell short,
+#: with what fell short; it stands beside `unchecked` or `needs_you` and changes
+#: neither. `dropped`, a step the agent took off this job, with its reason, changes no
+#: outcome either, and comes with any or with none. Two more allow `unchecked` at best:
+#: `left`, a step that is open only because a later list left it out, or an approved
+#: plan with no step on the list, and `unclear`, when nothing clear was said about the
+#: goal, with what the reply named as not done in `text`, or with why no answer came in
+#: `reason` when a review of the finished list got none. A turn that was no job, a
+#: stopped one, plan mode, unattended steps and the grok engine send no outcome. A
+#: scheduled run whose model stops twice with items open ends this way instead of
+#: pausing. `failure` (TD-5530) says what went wrong when a model call failed: `detail`
+#: the sentence for it, `raw` the start of the provider's own reply, `model`, `host`,
+#: and `credential`, the stored key the call used. A key store that is locked ends the
+#: turn with `keychain_locked`, a model the managed policy does not allow with
+#: `managed_by_policy`, and only a key that is not there with `missing_api_key`; a turn
+#: on the Grok engine that could not start or was cut off has a `failure` too (TD-5536).
+#: None of it is assistant text and the model is never sent it; before TD-5530 the
+#: sentence was an `assistant_delta` starting "I encountered an error: " and part of the
+#: conversation. A machine peer gets `host` and `credential` empty.
 class TurnComplete(DaemonEvent):
     """Summary of a completed turn.
 
@@ -3757,16 +4986,28 @@ class TurnComplete(DaemonEvent):
     cost: float = Field(ge=0)
     tier: Literal["brain", "worker", "validator"]
     duration: float = Field(ge=0)
+    #: TD-1008: a failed turn (provider/keychain error) is machine-visible so
+    #: notifications can key tailored copy off the typed cause.
     failed: bool = False
     error_code: str | None = None
+    #: Null for a turn that was no job, and absent from an older daemon.
     outcome: TurnOutcome | None = None
     needs: list[TurnNeed] = Field(default_factory=list)
+    #: What an earlier job left and what says nothing of this one: checks, steps, a
+    #: plan, an unclear end. It may come with a turn that has no outcome.
     before: list[TurnNeed] = Field(default_factory=list)
+    #: The project files this turn started without (TD-5529): "AGENTS.md and 2 more".
     not_loaded: str | None = None
+    #: What never ran because no goal was written (TD-5524): "Not run: npm run deploy".
     not_run: str | None = None
+    #: TD-5530: what went wrong, when a model call failed. Absent on any other end, and
+    #: from a daemon before it, which wrote the sentence as a reply.
     failure: TurnFailure | None = None
 
 
+#: @guide The failed last turn runs again (TD-5530, `retry_turn`). It starts a turn as
+#: `user_turn` does, with no new message: `turn_id` is the `user_turn` it runs again,
+#: and a `turn_complete` ends it.
 class TurnRetried(DaemonEvent):
     """The failed last turn runs again (TD-5530, ``retry_turn``).
 
@@ -3788,12 +5029,29 @@ class ProviderWait(BaseModel):
     last gave a whole reply. 1 comes once per outage: that one is the alert.
     """
 
+    #: The server's last failure, in a sentence.
     failure: str
+    #: When the wait began (ISO 8601).
     since: datetime
+    #: When the server is asked again (ISO 8601).
     next_try: datetime
+    #: How often it failed the turn, or a helper it waits for, since it last gave a
+    #: whole reply. 1 comes once per outage: that one is the alert.
     tries: int = Field(ge=1)
 
 
+#: @guide A call to the model failed and is tried again after a wait (TD-5530):
+#: `attempt` is the try that comes next, `of` how many there are in all
+#: (`provider_retry.max_retries` plus the first), `code` the failure's error code.
+#: `waiting` is set once those tries are spent and the turn waits for its model server:
+#: `failure` (the sentence for it), `since` (when the outage began), `next_try` and
+#: `tries` (how often it failed the chat so far, this wait included: the turn and the
+#: helpers it waits for count together, so 1 comes once per outage, and that one sends
+#: the alert). `attempt` and `of` are then both the number of the next try. It is null
+#: for the short wait inside one call. The wait is over with the next model output, a
+#: `turn_complete`, or another `provider_retry`. The window shows it as a card in the
+#: failure card's place, "Waiting for the model server", with Try now (`retry_turn`) and
+#: Stop (`stop_turn`).
 class ProviderRetry(DaemonEvent):
     """A call to the model failed and is tried again after a wait (TD-5530).
 
@@ -3811,9 +5069,43 @@ class ProviderRetry(DaemonEvent):
     attempt: int = Field(ge=1)
     of: int = Field(ge=1)
     code: str
+    #: Those tries are spent and the turn waits for the server; ``attempt`` and ``of``
+    #: are then both the number of the next try. Null/absent: the short wait inside one
+    #: call, and an older engine.
     waiting: ProviderWait | None = None
 
 
+#: @guide Older turns were compacted to fit the context window. Never silent. Additive
+#: `trigger` (`auto` | `manual` | `from_here`) and `guidance` say who asked and what to
+#: keep (TD-5109). The trigger `inflight_trim` is not compaction: the loop trimmed the
+#: middles of this turn's tool results and no message left, so `dropped_messages` counts
+#: the results trimmed. The window shows it as a quieter "Trim" row that leads with the
+#: results trimmed and the tokens freed (TD-5150). The trigger `clear_stale` is not
+#: compaction either: before any turn is compacted, tool results from earlier turns were
+#: replaced with a one-line placeholder naming the tool, its target and the size that
+#: went (`clear_tool_results` in config.yaml), and no message left, so
+#: `dropped_messages` counts the results cleared. The window shows it as the same quiet
+#: "Trim" row, previewed "Cleared earlier tool results" (TD-5115). The trigger
+#: `size_refusal` is the shrink after the model's host refused the request as too big
+#: (HTTP 413, or a 400 naming its window): every image but the newest two and those the
+#: model has not answered yet was made smaller in one step, when that was not enough
+#: those as well, and then the oldest left the prompt (never the newest two; TD-5480,
+#: TD-5556), and/or the session lowered the window it budgets for, and the request was
+#: sent again, at most twice in a row; a call that goes through gives a later refusal
+#: its own two tries (TD-5465). `dropped_messages` counts the images removed (0 when
+#: images were only made smaller or only the window was lowered), and additive
+#: `images_shrunk` those made smaller and still sent (TD-5556). The window shows the
+#: same quiet row, titled with the images removed, else with the images made smaller,
+#: and previewed "The model refused the request as too big" (TD-5456). The trigger
+#: `fold` is a long turn's older steps folded into one note with the task list, the
+#: latest steps kept word for word (`compaction.fold_at_tokens`); `dropped_messages`
+#: counts the messages folded away. The window shows the same quiet row, titled with the
+#: messages folded and the tokens freed and previewed "Folded this turn's older steps"
+#: (TD-5460). Additive `fallback`: why the summary model wrote no summary, so that the
+#: last good one stayed whole with the newest messages under it, shortened; the window
+#: titles the row "Summary failed, messages shortened". Null when the summary was
+#: written or when `compaction.summary` is `extractive` (TD-5519). Whether recent files
+#: came back under the summary does not change the event (TD-5128).
 class ContextCompacted(DaemonEvent):
     """Emitted when older conversation turns are compacted to stay inside
     the tier's context window (TD-405). Never silent: the timeline shows
@@ -3847,25 +5139,39 @@ class ContextCompacted(DaemonEvent):
     kept_messages: int = Field(ge=0)
     tokens_before: int = Field(ge=0)
     tokens_after: int = Field(ge=0)
-    #: What compacted (TD-5109): the budget (``auto``), ``/compact`` or
-    #: the gauge (``manual``), or "Summarize from here" (``from_here``).
-    #: ``inflight_trim`` is the in-turn tool-result trim (TD-5150),
-    #: ``clear_stale`` the clearing of earlier turns' results (TD-5115),
-    #: ``size_refusal`` the shrink after a "too big" refusal (TD-5456),
-    #: and ``fold`` a long turn's older steps folded into one note (TD-5460).
+    #: What asked for it (TD-5109): the budget (``auto``), ``/compact`` or the gauge
+    #: (``manual``), or "Summarize from here" (``from_here``). Older daemons omit it,
+    #: meaning ``auto``. ``inflight_trim`` is not compaction: the loop trimmed this
+    #: turn's tool results, no message left, and ``dropped_messages`` counts the results
+    #: trimmed (TD-5150). ``clear_stale`` is not compaction either: tool results from
+    #: earlier turns became one-line placeholders, no message left, and
+    #: ``dropped_messages`` counts the results cleared (TD-5115). ``size_refusal``: the
+    #: model's host refused the request as too big, so the loop shrank it and sent it
+    #: again; ``dropped_messages`` counts the images removed and ``images_shrunk`` those
+    #: made smaller, both 0 when only the window was lowered (TD-5456, TD-5556).
+    #: ``fold``: a long turn passed its fold point, so its older steps became one note
+    #: with the task list; ``dropped_messages`` counts the messages folded away
+    #: (TD-5460).
     trigger: Literal[
         "auto", "manual", "from_here", "inflight_trim", "clear_stale", "size_refusal", "fold"
     ] = "auto"
     guidance: str | None = None
-    #: Why no new summary was written (TD-5519): the summary model failed, so
-    #: the last good summary stayed whole and the newest folded messages went
-    #: under it, shortened. None when the summary was written, or when the
-    #: person chose the plain extract.
+    #: Why no new summary was written (TD-5519): the summary model failed, so the last
+    #: good summary stayed whole and the newest folded messages went under it,
+    #: shortened. None when the summary was written, or when the person chose the plain
+    #: extract. An older daemon leaves it out.
     fallback: str | None = None
-    #: Images made smaller and still sent (TD-5556), with ``size_refusal``.
+    #: Images made smaller and still sent (TD-5556), with ``size_refusal``. An older
+    #: daemon leaves it out.
     images_shrunk: int = Field(default=0, ge=0)
 
 
+#: @guide The next request's estimated tokens against the tier's window and its
+#: compaction point, for the title-bar gauge. Sent before each model call and after a
+#: compaction (TD-5109). Additive `model` names the model the figures are for, and
+#: `fallback` its 1-based position in the tier's `fallbacks` (0 for the tier's own
+#: model): on a backup the window and the calibrated estimate are the backup's
+#: (TD-5120).
 class ContextUsage(DaemonEvent):
     """The prompt the next model call sends, against the tier's window
     (TD-5109).  ``used_tokens`` is the daemon's calibrated estimate
@@ -3880,17 +5186,22 @@ class ContextUsage(DaemonEvent):
     used_tokens: int = Field(ge=0)
     context_window: int = Field(gt=0)
     compact_at: int = Field(ge=0)
-    # The model the figures are for (TD-5120, additive). On a backup
-    # endpoint the window and the estimate are the backup's, and
-    # ``fallback`` is its 1-based position in the tier's list; 0 is the
-    # tier's own model. ``None`` from an older daemon.
+    #: The model the figures are for (TD-5120, additive). On a backup
+    #: endpoint the window and the estimate are the backup's, and
+    #: ``fallback`` is its 1-based position in the tier's list; 0 is the
+    #: tier's own model. ``None`` from an older daemon.
     model: str | None = None
+    #: 1-based position of the backup endpoint in use, 0 (or absent) for the tier's own
+    #: model (TD-5120).
     fallback: int = Field(default=0, ge=0)
 
 
+#: A task list item's state (TD-5122). ``blocked``: the model can't do it, and ``note``
+#: says why (TD-5459). ``dropped``: the job goes without it, and ``note`` says why.
 TaskStatus = Literal["pending", "in_progress", "done", "blocked", "dropped"]
 
 
+#: @always status
 class TaskListItem(BaseModel):
     """One item on the native loop's task list (TD-5122).
 
@@ -3905,9 +5216,14 @@ class TaskListItem(BaseModel):
 
     content: str = Field(min_length=1, max_length=200)
     status: TaskStatus = "pending"
+    #: The real check for the item (TD-5459). Absent or null from an older daemon.
     check: str | None = Field(default=None, max_length=300)
+    #: What was done or found; the reason for a blocked (TD-5459) or a dropped item.
     note: str | None = Field(default=None, max_length=500)
+    #: The app added the item, not the model. Absent from an older daemon.
     by_app: bool = False
+    #: The app opened the item again after the model had ticked it off, or kept it when
+    #: a later list left it out. Absent from an older daemon.
     kept_open: bool = False
 
 
@@ -3919,11 +5235,32 @@ class WorkGoal(BaseModel):
     When the model writes none, ``request`` is the user's own words (TD-5524).
     """
 
+    #: The user's request, in the agent's words, or in the user's own when the app wrote
+    #: it (TD-5524).
     request: str = Field(min_length=1, max_length=600)
+    #: What top quality means for this task.
     quality: str = Field(min_length=1, max_length=600)
+    #: How the work will be checked.
     check: str = Field(min_length=1, max_length=600)
 
 
+#: @always items
+#: @guide The session's whole task list after the native loop's `task_list` tool changed
+#: it: items, each with `content`, a `status` of `pending`, `in_progress`, `done`,
+#: `blocked` or `dropped`, an optional `check` (the real check for the item) and `note`
+#: (what was done or found; the reason for a blocked or dropped item) (TD-5122,
+#: TD-5459), and, until the model sends the item in a list of its own, `by_app` on one
+#: the app added from the comparison with the goal and `kept_open` on one the app opened
+#: again after the model had ticked it off, or kept when a later list left it out,
+#: headed by an optional `goal` (`request`, `quality`, `check`: the user's request in
+#: the model's words, or in the user's own when the app wrote the goal, TD-5524; what
+#: top quality means; how it will be checked; TD-5466). The newest one is the list; an
+#: empty list clears it. A list the model sends without a step that is still open keeps
+#: that step, and the call's result says so: a step leaves only as `done` or `dropped`.
+#: A goal the app wrote can come with an empty list. The Plan pane and the task strip
+#: above the composer (what the phone shows) read it. Logged again as soon as the log
+#: window rotates the last one out, and on attach if it is missing, so a restart and a
+#: late window always find it.
 class TaskList(DaemonEvent):
     """The session's whole task list, after a ``task_list`` call (TD-5122).
 
@@ -3937,9 +5274,17 @@ class TaskList(DaemonEvent):
     type: Literal["task_list"] = "task_list"
     session_id: str
     items: list[TaskListItem] = Field(default_factory=list, max_length=50)
+    #: TD-5466. Absent or null before a goal is written, and from an older daemon.
     goal: WorkGoal | None = None
 
 
+#: What the todo loop did (TD-5459): asked for a list, sent the model back to an open
+#: item, started or finished a review round, asked the setup's stronger model about a
+#: stuck job, or paused. ``older_asked``: it asked whether the message wants the work
+#: still open from before. ``compared``: the end of a turn without a list is compared
+#: with the request. ``promise_asked``: it asked about words that stood for work: a
+#: promise, or a call that never ran. The chat shows none of the three, nor the line
+#: that answers them (app-ask.ts).
 TodoLoopKind = Literal[
     "list_asked",
     "sent_back",
@@ -3960,6 +5305,45 @@ TodoLoopKind = Literal[
 ]
 
 
+#: @always round, open_items, next_item
+#: @guide The todo loop acted on the model's task list (TD-5459). `kind`: `list_asked`
+#: (work began with no list, so the model was asked for one), `sent_back` (the model
+#: ended the turn with `open_items` still pending or in progress and was sent back to
+#: `next_item`, or was asked by name about the steps the app keeps open, or that were
+#: blocked before the user wrote), `review_started` (every item was done or blocked, so
+#: review round `round` began), `review_clean` (that round changed nothing and its last
+#: check passed, so the turn ends), `review_failed` (it changed nothing and a check,
+#: named in `check`, failed with nothing passed after it), `review_unchecked` (no check
+#: gave a clear result in it: none ran to its end, its exit code was another command's,
+#: or the one named in `check` has not passed although another did), `review_limit`
+#: (round `round` was the last `loop.review_rounds` allows, and it changed the work or
+#: left `open_items`; a command line that ran in an earlier round is no change), each of
+#: these four naming the items left blocked in `blocked_items` (TD-5520), all five with
+#: how many rounds there can be in `round_limit` (TD-5522), `older_asked` (the turn only
+#: answered while `open_items` were still open from before its message, or an approved
+#: plan was, or a job had left something without a clear end, so the model was asked
+#: whether the message wants that work; `about` marks what the question named, and the
+#: same is not asked about twice, unless a message names a step of it; a client shows
+#: neither the question nor the "Not asked for" that answers it, which an
+#: `assistant_retract` withdraws), `compared` (the turn worked without a list of its
+#: own, so its end is compared with the request without a review round; a client shows
+#: no line for it), `promise_asked` (the turn changed nothing and its reply ends with
+#: what the agent will do next, so the model was asked once to do it now, if the message
+#: asks for it, or it ends in words while a call had come back unrun for want of a goal;
+#: a client shows neither the question nor the "Nothing to do now" that answers it),
+#: `advice_asked` (the job is still not right before its last review round, when the
+#: model gives up earlier while a check fails, or when the turn is about to pause, so
+#: the app asked the setup's stronger model, named in `model`, once a turn),
+#: `advice_given` (its answer is in `advice` and goes to the working model with the next
+#: round or the open item), `advice_failed` (it gave none), `paused` (the model ended
+#: twice with items open and no tool call in between, so the turn waits for Resume),
+#: `goal_set` or `goal_changed` (the model wrote or changed the goal heading its list,
+#: carried in `goal`, so a goal never changes unseen; TD-5466). On `goal_set`, `by_app`
+#: is true when the model wrote none and the app wrote it from the user's own message
+#: (TD-5524). `asks_goal` is true once a note of the turn has asked for the line that
+#: says how the goal stands: a report and `tst run` leave that line out of the replies
+#: after it. The window shows each as one line on the reply. Not emitted for plan mode,
+#: unattended runs or delegate children.
 class TodoLoop(DaemonEvent):
     """The todo loop acted on the model's task list (TD-5459).
 
@@ -4009,22 +5393,55 @@ class TodoLoop(DaemonEvent):
     session_id: str
     kind: TodoLoopKind
     round: int = Field(default=0, ge=0)
+    #: How many review rounds the turn may run (TD-5522); 0 when uncounted.
     round_limit: int = Field(default=0, ge=0)
     open_items: int = Field(default=0, ge=0)
     next_item: str | None = Field(default=None, max_length=200)
+    #: The new goal, on ``goal_set`` and ``goal_changed`` (TD-5466).
     goal: WorkGoal | None = None
+    #: On ``goal_set``: the agent wrote no goal, so the app wrote it from the user's own
+    #: message (TD-5524).
     by_app: bool = False
+    #: The items left blocked, on the events that end a review (TD-5520).
     blocked_items: list[str] = Field(default_factory=list, max_length=50)
+    #: The check that still fails, on ``review_failed``, or that has not passed, on
+    #: ``review_unchecked`` (TD-5520).
     check: str | None = Field(default=None, max_length=200)
+    #: On ``older_asked``: a mark of the work it named, for the daemon alone.
     about: str | None = None
+    #: A note of this turn asked for the goal line. Absent from an older daemon.
     asks_goal: bool = False
+    #: The stronger model, on the three advice kinds.
     model: str | None = None
+    #: What it answered, on ``advice_given``.
     advice: str | None = None
 
 
 GoalAnswer = Literal["closer", "not_closer", "not_sure", "needs_user", "unanswered"]
 
 
+#: @always reason, item, kept, undone, undo_note
+#: @guide The model answered whether its work brought the project closer to its goal
+#: (TD-5466). `scope` is `step` (after a step that changed the work: a write, an edit, a
+#: delegate, or a shell command the read-only list does not cover), `item` (after it
+#: marked items done, named in `item`) or `goal` (the whole work, before the turn ends).
+#: `answer` is `closer` (for an item: it does its own part of the goal; for the goal: it
+#: is met), `not_closer`, `not_sure`, `needs_user` (only for the goal: the rest cannot
+#: be done without the person), or `unanswered` (asked again twice with no answer).
+#: `reason` is the model's why; for the goal it is what is missing, or what a reply that
+#: called the goal met named as not done. `left`, for the goal, is what the chat's jobs
+#: have left missing without a clear end, until a question that named it is answered
+#: with "Goal: met". An item that is `not_closer` or `not_sure` is reopened, or, with
+#: `kept`, left as done because no change was seen since it was last reopened; one
+#: answer about several items logs one event for those reopened and one for those left.
+#: A `not_sure` step waits for its check, or, with `kept`, is left as it is because no
+#: change was seen since the last not sure. A `not_closer` step is undone from the
+#: session branch's checkpoints unless `kept`; in a workspace with no checkpoints (not a
+#: git repository) the file tools' writes are undone from copies of the step's files
+#: kept in the chat's data folder (TD-5478). `undone` lists the files put back,
+#: `undo_note` says why nothing was, or, from copies, what was not (a file edited by
+#: hand since, one over 5 MB, or what shell commands changed). The window shows each as
+#: one line on the reply. Only under `loop.enforcement: enforce`.
 class GoalCheck(DaemonEvent):
     """The model answered whether its work brought the project closer to its goal (TD-5466).
 
@@ -4056,15 +5473,20 @@ class GoalCheck(DaemonEvent):
     answer: GoalAnswer
     reason: str | None = Field(default=None, max_length=500)
     item: str | None = Field(default=None, max_length=200)
+    #: On a goal: what the chat's jobs left missing without a clear end. Absent from an
+    #: older daemon.
     left: str | None = None
     kept: bool = False
     undone: list[str] = Field(default_factory=list, max_length=200)
     undo_note: str | None = Field(default=None, max_length=300)
 
 
+#: A background shell job's state (TD-5137). ``lost``: the daemon restarted while it
+#: ran.
 ShellJobStatus = Literal["running", "exited", "stopped", "lost"]
 
 
+#: @always status, exit_code, ended_at
 class ShellJobInfo(BaseModel):
     """One background shell job, as the window lists it (TD-5137).
 
@@ -4079,10 +5501,20 @@ class ShellJobInfo(BaseModel):
     command: str = Field(max_length=500)
     status: ShellJobStatus = "running"
     exit_code: int | None = None
+    #: Unix seconds.
     started_at: float
     ended_at: float | None = None
 
 
+#: @always jobs
+#: @guide The session's background shell jobs after any of them changed (TD-5137): each
+#: with `job_id`, `command`, a `status` of `running`, `exited` (with `exit_code`),
+#: `stopped` (by `shell_stop`, or killed because the session ended) or `lost` (the
+#: daemon restarted while it ran), and `started_at` / `ended_at` in Unix seconds. The
+#: newest one is the list. The daemon owns the jobs; the Plan pane lists them. Logged
+#: when a job starts (`shell` with `background: true`, or `on_timeout: "background"` at
+#: a timeout), exits, or is stopped, and on revive when the old daemon's jobs are marked
+#: `lost`.
 class ShellJobs(DaemonEvent):
     """The session's background shell jobs, after any of them changed (TD-5137).
 
@@ -4100,6 +5532,7 @@ WorkerState = Literal[
 ]
 
 
+#: @always state, calls, cost_usd, last_step
 class WorkerJobInfo(BaseModel):
     """One background ``delegate`` worker, as the window lists it (TD-5299).
 
@@ -4124,6 +5557,14 @@ class WorkerJobInfo(BaseModel):
     last_step: str = Field(default="", max_length=200)
 
 
+#: @always workers
+#: @guide The session's background `delegate` workers after any changed (TD-5299): each
+#: with `worker_id` (`w-N`), `label`, `kind`, `agent`, `task` (cut to 300), a `state` of
+#: `queued`, `running`, `awaiting_approval`, `done`, `failed`, `stopped` (with why in
+#: `stopped`) or `interrupted` (a restart ended it), `calls`, `cost_usd`, `branch` and
+#: `worktree_path` when it has its own worktree, `last_step`, and `started_at` /
+#: `ended_at`. The newest one is the list; progress ticks are at most one a second per
+#: worker. A worker belongs to the turn that started it.
 class WorkerJobs(DaemonEvent):
     """The session's background workers, after any of them changed (TD-5299).
 
@@ -4135,6 +5576,10 @@ class WorkerJobs(DaemonEvent):
     workers: list[WorkerJobInfo] = Field(default_factory=list, max_length=64)
 
 
+#: @always transcript
+#: @guide A background worker settled (TD-5299): its `state`, `summary`, `branch`,
+#: `stopped`, and the `transcript` of its steps for the window. The parent model gets
+#: the summary as a note; the steps never reach it.
 class WorkerResult(DaemonEvent):
     """A background worker settled: its summary and its steps, for the window.
 
@@ -4152,6 +5597,12 @@ class WorkerResult(DaemonEvent):
     stopped: str | None = None
 
 
+#: @always worktree, note
+#: @guide The session's git worktree changed: made, set up, or closed (TD-5126).
+#: `worktree` is the state now (`branch`, `path`, `main_dirty`, `setup`, `setup_note`),
+#: null once the session works in the folder it was opened on; `note` says what happened
+#: in a sentence (a setup failure, a merge, or why no worktree could be made). The
+#: window refreshes the session list on it.
 class WorktreeState(DaemonEvent):
     """A session's worktree changed (TD-5126): made, set up, or closed.
 
@@ -4172,18 +5623,32 @@ StopCheckOutcome = Literal["passed", "retry", "failed", "unchecked"]
 class StopCheckItem(BaseModel):
     """One item of a done-check, after it ran (TD-5124)."""
 
-    # The check as configured (``$ ...`` or a statement), or the goal.
+    #: The check as configured (``$ ...`` or a statement), or the goal.
     item: str = Field(min_length=1, max_length=4000)
     source: Literal["workspace", "goal"]
     via: Literal["shell", "worker"]
     passed: bool
-    # False when the check could not be judged: the person declined the
-    # command, a policy refused it, or the worker gave no verdict.
+    #: False when the check could not be judged: the person declined the
+    #: command, a policy refused it, or the worker gave no verdict.
     decided: bool = True
-    # The shell output's start, or the worker's reply; capped.
+    #: The command output's start and tail, or the worker's reply; capped.
     detail: str = Field(default="", max_length=2000)
 
 
+#: @always items
+#: @guide The done-check ran because the model ended an interactive turn (TD-5124): the
+#: workspace's `stop_check.checks` and the session's `/goal`, each item with its
+#: `source` (`workspace` or `goal`), `via` (`shell` or `worker`), `passed`, `decided`
+#: and a capped `detail`. `outcome` is `passed` (the turn ends), `retry` (the failure
+#: went back to the model as a user message and the turn goes on; `attempt` counts from
+#: 1), `failed` (still failing after `max_retries` tries: the turn ends with
+#: `turn_complete.error_code` `stop_check_failed`) or `unchecked` (no item failed but
+#: one could not be judged, such as a declined command, so the turn ends and nothing
+#: went back; when one item failed and another could not be judged, the failure decides
+#: and only it goes back). A `$` check's command also logs its own `tool_call` and
+#: `tool_result`. The window shows the check on the assistant's reply. Not emitted for
+#: unattended runs, which poll their charter's definition of done, delegate children, or
+#: a turn that ends while read-only plan mode (TD-5123) is on.
 class StopCheck(DaemonEvent):
     """The done-check ran because the model ended an interactive turn (TD-5124).
 
@@ -4209,6 +5674,12 @@ HookEventName = Literal["session_start", "user_prompt", "before_tool", "after_to
 HookResult = Literal["ok", "context", "block", "ask", "error", "timeout"]
 
 
+#: @guide One hook ran (TD-5134): `hook_id` (`<source>:<event>:<n>`), `source` (`user`
+#: or `workspace`), `event` (`session_start`, `user_prompt`, `before_tool`,
+#: `after_tool`, `stop`), `command`, `result` (`ok`, `context`, `block`, `ask`, `error`,
+#: `timeout`), `exit_code`, `reason`, `context`, the start of its `output`,
+#: `duration_ms`, and the `tool_name` and `tool_call_id` for a tool hook. The audit
+#: writer stores every one in `hook_runs`.
 class HookRun(DaemonEvent):
     """One hook ran (TD-5134). Each run also lands in the audit DB.
 
@@ -4225,6 +5696,7 @@ class HookRun(DaemonEvent):
 
     type: Literal["hook_run"] = "hook_run"
     session_id: str
+    #: ``<source>:<event>:<index>``.
     hook_id: str
     source: Literal["user", "workspace"]
     event: HookEventName
@@ -4252,6 +5724,10 @@ class HookInfo(BaseModel):
     last: HookRun | None = None
 
 
+#: @always hooks
+#: @guide Response to `get_hooks`: each active hook with its command, `timeout_seconds`,
+#: `tools` globs and `last` run, plus the workspace config's trust state and why a
+#: workspace `hooks` block was set aside.
 class HooksState(DaemonEvent):
     """Response to ``get_hooks``: the session's active hooks (TD-5134).
 
@@ -4269,6 +5745,12 @@ class HooksState(DaemonEvent):
     workspace_error: str | None = None
 
 
+#: @always goal
+#: @guide The session's goal after `/goal <statement>` set it (`change: set`), `/goal
+#: clear` cleared it (`cleared`) or a passing done-check met it (`met`); `goal` is
+#: `null` once cleared (TD-5124). The newest one is the goal: a restart restores it, and
+#: the daemon logs it again when the log window rotates it out or an attach finds it
+#: missing.
 class SessionGoal(DaemonEvent):
     """The session's goal after ``/goal`` changed it, or a done-check met it (TD-5124).
 
@@ -4284,6 +5766,7 @@ class SessionGoal(DaemonEvent):
     change: Literal["set", "cleared", "met"]
 
 
+#: @guide Steering files were re-resolved after a detected change.
 class SteeringReloaded(DaemonEvent):
     """Emitted when steering files are re-resolved after a detected change.
 
@@ -4300,11 +5783,15 @@ class SteeringReloaded(DaemonEvent):
     type: Literal["steering_reloaded"] = "steering_reloaded"
     session_id: str
     prefix_hash: str
+    #: The whole cache prefix (base prompt + workspace root + steering), which is what
+    #: gets re-billed when the hash moves — not the cost of the user's steering files.
+    #: That is steering_tokens (TD-1810).
     prefix_tokens: int = Field(ge=0)
     steering_tokens: int = Field(ge=0)
     source_count: int = Field(ge=0)
 
 
+#: @guide A path-scoped rule entered the prompt because a matching file was touched.
 class RuleActivated(DaemonEvent):
     """A path-scoped rule entered the prompt because the session touched a
     matching file (TD-503).
@@ -4319,6 +5806,15 @@ class RuleActivated(DaemonEvent):
     rule_path: str  # workspace-relative path of the rule file
 
 
+#: @guide A tier's endpoint failed after its retry budget (`reason`: a refused or
+#: dropped connection, 5xx, rate limit, timeout or stalled stream; `stream_interrupted`
+#: for a reply the endpoint cut off partway by dropping or with an in-band 429 or 5xx),
+#: or its account is out of credit (`insufficient_credits` or `quota_exhausted`; no
+#: retry first), and the same request went to the next backup in the tier's `fallbacks`:
+#: `from_model`/`from_host` to `to_model`/`to_host`, `fallback` its 1-based position
+#: (TD-5120). Text the failed call showed was withdrawn first (`assistant_retract`).
+#: Later calls in the turn stay on the backup; the next turn starts on the tier's own
+#: model. For an account out of credit the chat shows the move as a line on the reply.
 class ModelFallback(DaemonEvent):
     """A tier's endpoint failed and the turn moved to a backup (TD-5120).
 
@@ -4345,6 +5841,7 @@ class ModelFallback(DaemonEvent):
     reason: str
 
 
+#: @guide The active tier was overridden, naming the previous tier.
 class TierSwitched(DaemonEvent):
     """Emitted when a session's active tier is overridden via ``set_tier``.
 
@@ -4373,6 +5870,7 @@ class ImportedFile(BaseModel):
     issue: str | None = None
 
 
+#: @always active, warnings, is_fallback
 class InstructionStackEntry(BaseModel):
     """One resolved steering source in the instruction stack."""
 
@@ -4384,11 +5882,11 @@ class InstructionStackEntry(BaseModel):
     warnings: list[str] = Field(default_factory=list)
     subtree: str | None = None
     is_fallback: bool = False
-    # Path of the ``CLAUDE.md`` this source shadows (it is an AGENTS.md at
-    # the same location), when applicable (TD-1201).
+    #: Path of the ``CLAUDE.md`` this source shadows (it is an AGENTS.md at
+    #: the same location), when applicable (TD-1201).
     shadowed_path: str | None = None
-    # ``appliesTo`` globs from rule-file frontmatter — what a path-scoped
-    # rule matched against (TD-1201).
+    #: ``appliesTo`` globs from rule-file frontmatter — what a path-scoped
+    #: rule matched against (TD-1201).
     applies_to: list[str] | None = None
     imports: list[ImportedFile] = Field(default_factory=list)
 
@@ -4411,8 +5909,9 @@ class MemoryFileDiff(BaseModel):
     after: str | None = None
 
 
+#: @guide Distill produced file diffs the user must accept, edit, or reject (TD-2401).
 class MemoryProposal(DaemonEvent):
-    """Distill produced a diff the user must accept, edit, or reject."""
+    """Distill produced diffs the user must accept, edit, or reject (TD-2401)."""
 
     type: Literal["memory_proposal"] = "memory_proposal"
     session_id: str
@@ -4434,6 +5933,14 @@ class SteeringFileDiff(BaseModel):
     after: str | None = None
 
 
+#: @guide The agent proposed a scheduled job with `schedule_propose`; nothing is
+#: scheduled. Carries `proposal_id`, the whole `instruction`, `cadence` or `next_run`,
+#: `timezone`, `next_runs` (the next few times, UTC) and `workspace`, which is the
+#: proposing session's project and never the model's choice. Without a zone from the
+#: model, `timezone` is the one the person's last message was sent from (TD-5534). Only
+#: the person's Save creates the job, by sending `save_job` with `proposal_id` and
+#: `proposal_session_id`; the daemon then marks the job `origin: agent` itself, and such
+#: a job does not run under skip-all (TD-5263).
 class ScheduleProposal(DaemonEvent):
     """The agent proposed a scheduled job; nothing is scheduled yet (TD-5263).
 
@@ -4456,6 +5963,8 @@ class ScheduleProposal(DaemonEvent):
     next_runs: list[str] = Field(default_factory=list)
 
 
+#: @guide How a schedule proposal ended: `saved` (with `job_id`), `dismissed`, or
+#: `expired` when a restart dropped it (TD-5263).
 class ScheduleProposalDecision(DaemonEvent):
     """How a schedule proposal ended (TD-5263).
 
@@ -4470,6 +5979,12 @@ class ScheduleProposalDecision(DaemonEvent):
     job_id: str | None = None
 
 
+#: @guide The agent proposed a steering edit with `propose_steering_edit`; nothing is
+#: written until the user decides (TD-5140). Shaped like `memory_proposal`: a proposal
+#: id, then action (`create` or `replace`), path, diff, before and after per file.
+#: `replaces` names a stale proposal this fresh diff supersedes; `autonomy` marks one an
+#: unattended run parked for its summary. Only emitted when the event's secret scrub
+#: leaves it unchanged, so the card shows exactly what Accept writes.
 class SteeringProposal(DaemonEvent):
     """The agent proposed a steering edit; nothing is written yet (TD-5140).
 
@@ -4483,10 +5998,16 @@ class SteeringProposal(DaemonEvent):
     proposal_id: str
     files: list[SteeringFileDiff]
     tool_call_id: str = ""
+    #: A stale proposal this fresh diff supersedes.
     replaces: str | None = None
+    #: Parked by an unattended run for its summary.
     autonomy: bool = False
 
 
+#: @guide The decision on a steering proposal, with its diff (TD-5140): the user's
+#: `accepted`, `edited` (the diff is what was written) or `rejected`, or the daemon's
+#: `expired`, logged when it restores a session whose proposal a restart dropped
+#: (nothing written).
 class SteeringDecision(DaemonEvent):
     """The user's decision on a steering proposal, with its diff (TD-5140).
 
@@ -4512,6 +6033,8 @@ class MemoryFileEntry(BaseModel):
     content: str
 
 
+#: @always files
+#: @guide The workspace's Memory column: `.tst/memory/*.md` with contents (TD-2601).
 class MemoryFiles(DaemonEvent):
     """Reply to ``list_memory``. Connection-scoped."""
 
@@ -4521,8 +6044,9 @@ class MemoryFiles(DaemonEvent):
     files: list[MemoryFileEntry] = Field(default_factory=list)
 
 
+#: @guide The workspace's Charter column: parsed §12.4 fields, or absent (TD-4002).
 class CharterDocument(DaemonEvent):
-    """Reply to ``get_charter`` / ``save_charter``. Connection-scoped.
+    """Reply to ``get_charter`` / ``save_charter`` (TD-4002). Connection-scoped.
 
     ``charter`` reuses :class:`tstd.autonomy.charter.Charter` — one
     schema.  Absent file: ``present`` is false and ``charter`` is null.
@@ -4536,8 +6060,10 @@ class CharterDocument(DaemonEvent):
     notes: str = ""
 
 
+#: @guide Reply to `start_autonomy`: signed, ready, optional `session_id` of the
+#: daemon-owned run, or the refusal (TD-4003, TD-4101).
 class AutonomyStart(DaemonEvent):
-    """Reply to ``start_autonomy``. Connection-scoped.
+    """Reply to ``start_autonomy`` (TD-4003). Connection-scoped.
 
     ``ready`` is true only when the charter is signed and the sandbox
     is live. When ready, ``session_id`` is the daemon-owned unattended
@@ -4554,6 +6080,10 @@ class AutonomyStart(DaemonEvent):
     session_id: str | None = None
 
 
+#: @always changed, refusals, ledger_excerpt
+#: @guide Unattended-run wrap-up: stop reason, turns, spend, refusals (TD-4303), and
+#: `steering_proposals`, the steering edits the run proposed that wait for the user
+#: (TD-5140).
 class AutonomySummary(DaemonEvent):
     """Wake-up card for an unattended run that stopped (TD-4303).
 
@@ -4569,8 +6099,8 @@ class AutonomySummary(DaemonEvent):
     changed: list[str] = Field(default_factory=list)
     refusals: list[str] = Field(default_factory=list)
     ledger_excerpt: str = ""
-    # TD-5140: steering edits the run proposed, waiting for the user's
-    # decision on the card. A run never accepts one by itself.
+    #: TD-5140: steering edits the run proposed, waiting for the user's
+    #: decision on the card. A run never accepts one by itself.
     steering_proposals: list[str] = Field(default_factory=list)
 
 
@@ -4583,6 +6113,8 @@ class ContextPinEntry(BaseModel):
     lines: int = Field(ge=0)
 
 
+#: @always pins
+#: @guide The workspace's Context column: pinned files and folders (TD-2804).
 class ContextPins(DaemonEvent):
     """Reply to ``list_pins`` / ``add_pin`` / ``remove_pin``."""
 
@@ -4597,6 +6129,9 @@ class ContextPins(DaemonEvent):
     dropped: list[str] = Field(default_factory=list)
 
 
+#: @always files
+#: @guide The workspace's Instructions column: root steering plus `.tst/rules/*`
+#: (TD-2802).
 class InstructionFiles(DaemonEvent):
     """Reply to ``list_instructions`` / ``create_rule``. Connection-scoped."""
 
@@ -4604,10 +6139,11 @@ class InstructionFiles(DaemonEvent):
     seq: int = 1
     workspace_path: str
     files: list[InstructionFileEntry] = Field(default_factory=list)
-    # Path just created by create_rule, when this is that reply.
+    #: Path just created by create_rule, when this is that reply.
     created: str | None = None
 
 
+#: @always description, body
 class CommandEntry(BaseModel):
     """One slash command the composer can insert (TD-4501)."""
 
@@ -4618,6 +6154,8 @@ class CommandEntry(BaseModel):
     too_large: bool = False
 
 
+#: @always commands
+#: @guide The workspace's slash commands: name, description, source, body (TD-4501).
 class CommandList(DaemonEvent):
     """Reply to ``list_commands``. Connection-scoped."""
 
@@ -4635,6 +6173,7 @@ class MemoryStackEntry(BaseModel):
     reason: Literal["always-index", "heading", "embedding"]
 
 
+#: @always description, loaded
 class SkillStackEntry(BaseModel):
     """One discovered skill on the instruction stack (TD-4502)."""
 
@@ -4643,14 +6182,18 @@ class SkillStackEntry(BaseModel):
     source: Literal["workspace", "user", "claude_workspace", "claude_user"]
     loaded: bool = False
     tokens: int = Field(ge=0)
-    # Frontmatter keys the skill carried that TST Desk did not act on;
-    # the skill loaded anyway (TD-5107). Additive, defaults empty.
+    #: Frontmatter keys the skill carried that TST Desk did not act on;
+    #: the skill loaded anyway (TD-5107). Additive, defaults empty.
     ignored_keys: list[str] = Field(default_factory=list)
-    # `disable-model-invocation`: kept out of the model's catalog, and
-    # only the user's `/name` loads it (TD-5107).
+    #: `disable-model-invocation`: kept out of the model's catalog, and
+    #: only the user's `/name` loads it (TD-5107).
     user_only: bool = False
 
 
+#: @always sources
+#: @guide The resolved steering stack: sources, tokens, imports, cache state, and skills
+#: (TD-4502), each with the frontmatter keys it ignored and whether only `/name` loads
+#: it (TD-5107).
 class InstructionStack(DaemonEvent):
     """Response to ``get_instruction_stack``: the resolved stack with counts."""
 
@@ -4659,29 +6202,30 @@ class InstructionStack(DaemonEvent):
     sources: list[InstructionStackEntry] = Field(default_factory=list)
     total_tokens: int = Field(ge=0)
     token_method: str
-    # Cached prompt tokens the provider reported on the most recent
-    # main-loop call (TD-1201's "is the block currently cached"). ``None``
-    # means no figure to report — either no turn has run yet, or the
-    # provider sent none. Never 0 on a missing field: an engine that says
-    # nothing about reuse has not reported a miss (TD-1811).
+    #: Cached prompt tokens the provider reported on the most recent
+    #: main-loop call (TD-1201's "is the block currently cached"). ``None``
+    #: means no figure to report — either no turn has run yet, or the
+    #: provider sent none. Never 0 on a missing field: an engine that says
+    #: nothing about reuse has not reported a miss (TD-1811).
     last_cached_tokens: int | None = None
-    # Whether a main-loop call has come back at all. Tells the two ``None``
-    # cases apart, so the viewer can say "no turn yet" and "this provider
-    # does not report cache reuse" instead of guessing between them
-    # (TD-1811). Additive with a safe default — no PROTOCOL_VERSION bump.
+    #: Whether a main-loop call has come back at all. Tells the two ``None``
+    #: cases apart, so the viewer can say "no turn yet" and "this provider
+    #: does not report cache reuse" instead of guessing between them
+    #: (TD-1811). Additive with a safe default — no PROTOCOL_VERSION bump.
     cache_observed: bool = False
-    # Last brain-turn memory selection (TD-2604). Empty + placeholder
-    # means none loaded — the prompt still carries MEMORY_PLACEHOLDER.
+    #: Last brain-turn memory selection (TD-2604). Empty + placeholder
+    #: means none loaded — the prompt still carries MEMORY_PLACEHOLDER.
     memory: list[MemoryStackEntry] = Field(default_factory=list)
     memory_dropped: list[MemoryStackEntry] = Field(default_factory=list)
     memory_placeholder: bool = False
-    # Discovered skills, separate from steering sources (TD-4502).
+    #: Discovered skills, separate from steering sources (TD-4502).
     skills: list[SkillStackEntry] = Field(default_factory=list)
 
 
 WorktreeSetup = Literal["none", "running", "ok", "failed", "skipped"]
 
 
+#: @always main_dirty, setup, setup_note
 class SessionWorktreeInfo(BaseModel):
     """The git worktree a session works in (TD-5126).
 
@@ -4692,7 +6236,9 @@ class SessionWorktreeInfo(BaseModel):
     """
 
     branch: str
+    #: Where the agent works: the worktree's copy of the folder.
     path: str
+    #: Uncommitted paths the main checkout had when the worktree was made.
     main_dirty: int = Field(default=0, ge=0)
     setup: WorktreeSetup = "none"
     setup_note: str = ""
@@ -4702,6 +6248,7 @@ SessionAttention = Literal["waiting", "failed", "cut_off", "needs_you"]
 SessionEnding = Literal["failed", "cut_off", "needs_you", "stopped"]
 
 
+#: @always archived, starred
 class SessionSummary(BaseModel):
     """One entry in a ``session_list`` response."""
 
@@ -4720,61 +6267,81 @@ class SessionSummary(BaseModel):
     created_at: str
     updated_at: str
     event_count: int = Field(ge=0)
-    # Filed away by the user (TD-1715). The list stays complete — one list
-    # keeps the rail, the recents menu, and the chat pane's auto-bind
-    # reading the same event — and this flag is what "hidden from the
-    # default list" is rendered from. Additive with a default, so a client
-    # that ignores it behaves exactly as it did.
+    #: Filed away by the user (TD-1715). The list stays complete — one list
+    #: keeps the rail, the recents menu, and the chat pane's auto-bind
+    #: reading the same event — and this flag is what "hidden from the
+    #: default list" is rendered from. Additive with a default, so a client
+    #: that ignores it behaves exactly as it did.
     archived: bool = False
-    # Pinned to the top of the rail (TD-3003). Machine-wide; not the
-    # workspace. Additive with a default, so a client that ignores it
-    # still sorts newest-first.
+    #: Pinned to the top of the rail (TD-3003). Machine-wide; not the
+    #: workspace. Additive with a default, so a client that ignores it
+    #: still sorts newest-first.
     starred: bool = False
-    # The paired computer this row lives on (TD-5015), as its ``mch_`` id;
-    # None is the answering daemon's own. Set by the hub, never trusted
-    # from upstream. Only viewers ever see a non-None value.
+    #: The paired computer this row lives on (TD-5015), as its ``mch_`` id; None is the
+    #: answering daemon's own. Set by the hub, never trusted from upstream. Only viewers
+    #: ever see a non-None value. Its ``id`` is then bridged: ``<raw>:<machine>``.
     machine: str | None = None
-    # Auto-title from the first non-empty user message (TD-3001). None
-    # until then — the rail says "New chat". Additive.
+    #: Auto-title from the first non-empty user message (TD-3001). None
+    #: until then — the rail says "New chat". Additive.
     title: str | None = None
-    # Catalog preset this session opened with, or last switched to
-    # (TD-1721). Empty on a store written before the field. Additive.
+    #: Catalog preset this session opened with, or last switched to
+    #: (TD-1721). Empty on a store written before the field. Additive.
     preset: str = ""
-    # A turn is in flight (TD-1720). Distinct from ``state: running``,
-    # which is loop liveness and spans the session's whole life
-    # (TD-1714). Additive with a default — a client that ignores it
-    # still reads the list it always did.
+    #: A turn is in flight (TD-1720). Distinct from ``state: running``,
+    #: which is loop liveness and spans the session's whole life
+    #: (TD-1714). Additive with a default — a client that ignores it
+    #: still reads the list it always did.
     busy: bool = False
-    # The git worktree this session works in (TD-5126); ``workspace_path``
-    # stays the folder it was opened on. Additive: None in that folder.
+    #: The git worktree this session works in (TD-5126); ``workspace_path``
+    #: stays the folder it was opened on. Additive: None in that folder.
     worktree: SessionWorktreeInfo | None = None
-    # Why the chat belongs on top of the list (TD-5523). ``waiting``: it
-    # cannot go on without the person (an approval, a question, a plan, a
-    # pause). ``failed`` / ``cut_off`` / ``needs_you`` (the turn's own
-    # ending, TD-5521): how its last turn ended, until the chat is opened or
-    # runs again. Additive: None is nothing to tell.
+    #: Why the chat belongs on top of the list (TD-5523). ``waiting``: it
+    #: cannot go on without the person (an approval, a question, a plan, a
+    #: pause). ``failed`` / ``cut_off`` / ``needs_you`` (the turn's own
+    #: ending, TD-5521): how its last turn ended, until the chat is opened or
+    #: runs again. Additive: None is nothing to tell.
     attention: SessionAttention | None = None
-    # How its last turn ended when that was not well, also once the chat was
-    # opened (TD-5522), until it runs again. Additive: None is no such ending.
+    #: How its last turn ended when that was not well, also once the chat was
+    #: opened (TD-5522), until it runs again. Additive: None is no such ending.
     ended: SessionEnding | None = None
-    # Its turn waits for the model server and goes on by itself when that
-    # answers (``provider_retry.waiting``): ``busy``, with nothing for the person
-    # to do. Additive: False in an older engine's list.
+    #: Its turn waits for the model server and goes on by itself when that
+    #: answers (``provider_retry.waiting``): ``busy``, with nothing for the person
+    #: to do. Additive: False in an older engine's list.
     waiting_for_server: bool = False
 
     @field_validator("ended", mode="before")
     @classmethod
     def _unknown_ending_is_none(cls, value: Any) -> Any:
-        """As for ``attention``: a newer build's word costs the word, not the row."""
+        """An unknown word is read as null: a newer build's word costs the word, not the row."""
         return value if value in get_args(SessionEnding) else None
 
     @field_validator("attention", mode="before")
     @classmethod
     def _unknown_attention_is_none(cls, value: Any) -> Any:
-        """A newer build's reason reads as none here instead of costing the whole row."""
+        """An unknown word is read as null: a newer build's reason costs the word, not the row."""
         return value if value in get_args(SessionAttention) else None
 
 
+#: @always sessions
+#: @guide The current session list. Each row carries the catalog `preset` (TD-1721).
+#: `busy` is a turn in flight; `state: running` is loop liveness (TD-1714, TD-1720).
+#: Each row carries `machine`: null for this computer, else the `mch_` id of the paired
+#: computer it lives on, whose rows use bridged ids. Only viewers get other computers'
+#: rows (TD-5015). `worktree` is the git worktree the session works in (`branch`,
+#: `path`, `main_dirty`, `setup`, `setup_note`), null in the folder itself;
+#: `workspace_path` stays the folder it was opened on, so the rail groups the row with
+#: its project (TD-5126). `attention` is why the chat stands on top of the list
+#: (TD-5523): `waiting` while it is parked on an approval, a question, a plan or a
+#: pause, `failed`, `cut_off` or `needs_you` (that `outcome`, TD-5521) for how its last
+#: turn ended, null for nothing. Those three are kept in `sessions.json` until the chat
+#: is opened (an `attach` from the first event) or runs again, and after a restart a
+#: turn that never ended reads as `cut_off` from the tail of its log, before any chat is
+#: opened. `ended` is the same for a chat that was opened, and `stopped` for a turn the
+#: person stopped, until it runs again (TD-5522): the mark is gone, and the row's word
+#: stays true. `waiting_for_server` is true while the turn waits for its model server
+#: and goes on by itself: the row says "Waiting for the model server", and it is no
+#: `attention`. When a mark or that wait comes or goes the windows get the list without
+#: asking.
 class SessionList(DaemonEvent):
     """Response to ``list_sessions``: the current session list.
 
@@ -4798,6 +6365,12 @@ class SessionSearchHit(BaseModel):
     snippet: str
 
 
+#: @always hits, available
+#: @guide Reply to `search_sessions` (TD-5129): at most one hit per session, best first,
+#: each with `session_id`, `turn` (the 1-based user turn), `role` (`user` or
+#: `assistant`) and a `snippet` around the match. `query` echoes the request so a window
+#: that typed on drops a stale reply. `available` is false when the index could not be
+#: opened; the rail then filters on titles alone.
 class SessionSearchResults(DaemonEvent):
     """Reply to ``search_sessions`` (TD-5129): one hit per session, best first.
 
@@ -4813,6 +6386,12 @@ class SessionSearchResults(DaemonEvent):
     available: bool = True
 
 
+#: @always rules
+#: @guide The workspace's saved policy rules. An `auto` rule with no wildcard carries
+#: `exact`, the one text its `args` matches (`app/[[]id]/page.tsx` →
+#: `app/[id]/page.tsx`; for `shell`, the command segment once wrappers such as `timeout
+#: 60` are stripped). `exact` is null for a glob, and for every `ask` and `never` rule,
+#: which also match in another case (TD-5149, TD-5158).
 class PolicyRules(DaemonEvent):
     """Response to ``list_policy_rules`` / ``revoke_policy_rule`` (TD-803).
 
@@ -4833,6 +6412,8 @@ class TierCard(BaseModel):
     refresh in this daemon's run, None when there was none. ``detail`` says
     why a refresh left the values alone or, after a background refresh
     (TD-5197), what it changed.
+
+    Prices are dollars per million tokens.
     """
 
     input_price: float
@@ -4840,21 +6421,23 @@ class TierCard(BaseModel):
     cache_read_price: float
     context_window: int
     max_output_tokens: int
+    #: TD-5185: the outcome of the last model-card refresh (None: none this run).
+    #: @name CardStatus
     card: (
         Literal["ok", "not_listed", "no_pricing", "fetch_failed", "no_slug", "write_failed"] | None
     ) = None
     detail: str | None = None
-    # SETMODEL-02: the other entries this role shares through a YAML anchor
-    # ("preset.role", or "preset" for a whole model). Additive.
+    #: SETMODEL-02: the other entries this role shares through a YAML anchor
+    #: ("preset.role", or "preset" for a whole model). Additive.
     shared_with: list[str] = Field(default_factory=list)
-    # TD-5435: whether this role takes images now, and what decided it, so
-    # Settings can say what an unset ``vision`` comes to. Additive.
+    #: TD-5435: whether this role takes images now, and what decided it, so
+    #: Settings can say what an unset ``vision`` comes to. Additive.
     vision: bool = False
     vision_source: VisionSource = "none"
-    # TD-5526: None is "the same as input". Additive.
+    #: TD-5526: what storing a cached token costs. None: the same as input. Additive.
     cache_write_price: float | None = None
-    # Whether this role's chats ask the server to keep them, for a model
-    # that caches only when asked to. None: nothing to switch. Additive.
+    #: TD-5526: whether this role's chats ask the server to keep them, for a model that
+    #: caches only when asked to. None: nothing to switch. Additive.
     prompt_cache: bool | None = None
 
 
@@ -4868,6 +6451,7 @@ class CredentialSummary(BaseModel):
     id: str
     name: str
     stored: bool
+    #: Host this key talks to (TD-1718). Null keeps the tier URL.
     base_url: str | None = None
 
 
@@ -4878,6 +6462,7 @@ class McpExcludedToolSummary(BaseModel):
     reason: str
 
 
+#: @always entry, stored
 class McpValueSummary(BaseModel):
     """One env var or header of a listed MCP server (TD-5110). Never its value.
 
@@ -4892,6 +6477,7 @@ class McpValueSummary(BaseModel):
     stored: bool = False
 
 
+#: @always command, url, enabled
 class McpServerSummary(BaseModel):
     """One listed MCP server as shown in settings (TD-4403). Never a secret."""
 
@@ -4900,9 +6486,11 @@ class McpServerSummary(BaseModel):
     command: list[str] = Field(default_factory=list)
     url: str = ""
     enabled: bool = True
-    #: Tools left out at the last load (TD-5104). Empty until the server loads.
+    #: Tools left out at the last load, with reasons (TD-5104). Empty until the server
+    #: loads.
     excluded_tools: list[McpExcludedToolSummary] = Field(default_factory=list)
-    #: Names only (TD-5110). Additive; an older client ignores them.
+    #: TD-5110: env vars (stdio) and headers (http), names only. Additive; an older
+    #: client ignores them.
     env: list[McpValueSummary] = Field(default_factory=list)
     headers: list[McpValueSummary] = Field(default_factory=list)
     #: The phone this server was last added or changed from, and when
@@ -4911,6 +6499,7 @@ class McpServerSummary(BaseModel):
     origin_at: str = ""
 
 
+#: @always last_seen, connected
 class RemoteDeviceSummary(BaseModel):
     """One paired device as the UI may see it (TD-5014). Never a key or hash.
 
@@ -4923,8 +6512,8 @@ class RemoteDeviceSummary(BaseModel):
     paired_at: str
     last_seen: str | None = None
     connected: bool = False
-    # TD-5015: "machine" is another computer's hub. A file entry written
-    # before the field reads as a phone.
+    #: TD-5015: "machine" is another computer's hub. A file entry written before the
+    #: field reads as a phone. Missing means a phone.
     kind: Literal["phone", "machine"] = "phone"
     #: MCP servers this device added or changed that are still listed
     #: (TD-5279): what removing it would leave behind.
@@ -4934,6 +6523,7 @@ class RemoteDeviceSummary(BaseModel):
     full_trust_since: str | None = None
 
 
+#: @always enabled
 class PhonePermissionState(BaseModel):
     """One phone permission as ``setup_state`` shows it (TD-5279).
 
@@ -4945,11 +6535,15 @@ class PhonePermissionState(BaseModel):
     expires_at: str | None = None
 
 
+#: Where an alert can go (TD-5507).
 AlertChannel = Literal["slack", "ntfy", "discord", "telegram", "email"]
 
 
 class EmailNotifyState(BaseModel):
-    """Email settings on ``setup_state``. Never a password or a token."""
+    """Email settings on ``setup_state``. Never a password or a token.
+
+    ``password_stored`` only says that there is one.
+    """
 
     enabled: bool = False
     method: Literal["smtp", "microsoft", "google"] = "smtp"
@@ -5003,6 +6597,7 @@ class GoogleConnectorState(BaseModel):
     phase: GooglePhase = "off"
     account: str | None = None
     message: str = ""
+    #: Presence probe for the desktop client secret.
     client_secret_stored: bool = False
 
 
@@ -5036,17 +6631,18 @@ class ManagedState(BaseModel):
     automatic_updates: bool | None = None
     channel_pin: str | None = None
     closed: list[str] = Field(default_factory=list)
-    # Remote attach cannot be turned on: pinned off, or the file is broken.
-    # A pin to an address leaves the switch to the person.
+    #: Remote attach cannot be turned on: pinned off, or the file is broken.
+    #: A pin to an address leaves the switch to the person.
     remote_attach_off: bool = False
-    # MCP servers in config.yaml the allow-list refuses (they never start).
+    #: MCP servers in config.yaml the allow-list refuses (they never start).
     blocked_mcp_servers: list[str] = Field(default_factory=list)
-    # Services model_hosts turned off at load (embeddings, TypeSafe), a sentence each.
+    #: Services model_hosts turned off at load (embeddings, TypeSafe), a sentence each.
     refused: list[str] = Field(default_factory=list)
-    # The model the policy pins as the default, if any.
+    #: The model the policy pins as the default, if any.
     active_preset: str | None = None
 
 
+#: @always status
 class ReadAloudInfo(BaseModel):
     """Whether this computer can read a reply aloud (TD-5509).
 
@@ -5054,12 +6650,53 @@ class ReadAloudInfo(BaseModel):
     failed, if it did. ``unavailable`` says why there is nothing to offer.
     """
 
+    #: absent: the download can be offered. unavailable: detail says why not.
     status: Literal["absent", "downloading", "ready", "unavailable"] = "unavailable"
     total_bytes: int = 0
     received_bytes: int = 0
     detail: str = ""
 
 
+#: @always key_required, presets
+#: @local remote_devices, remote_bind, remote_port
+#: @own this_device_full_trust
+#: @guide Onboarding state, and the ack for `set_api_key` / `set_preset` / `set_engine`
+#: / `set_tier_slug` / `refresh_model_cards` / `set_skip_all_approvals` /
+#: `set_load_global_memory` / `set_coworker` / `set_voice` / `set_cu_indicators` /
+#: `set_workspace_pin` / `set_remote_attach` / `rotate_remote_token` / `cancel_pairing`
+#: / `remove_remote_device` / `set_mcp_server` / `delete_mcp_server` / `set_mcp_secret`
+#: / `delete_mcp_secret` / `set_phone_permission` / `set_judgments` /
+#: `set_email_notify`. `in_reply_to` names the Settings form it answers and is null when
+#: it was pushed because something else changed: a key that replaces a stored one looks
+#: stored either way (TD-5537). `remote_bind` is the bound Tailscale address, never a
+#: token. `remote_devices` lists paired devices (id, name, paired_at, last_seen,
+#: connected), never a key or its hash (TD-5014), and whether each holds full trust and
+#: since when (`full_trust`, `full_trust_since`, TD-5441); `device_trust_newer` says
+#: device-trust.yaml is a newer version's. `this_device_full_trust` is set in a paired
+#: device's own reply (and in the `setup_state` pushed to it when its trust changes) to
+#: whether it holds full trust; a frame sent to every phone at once leaves it out, and
+#: the window reads `false`. `tier_cards` is the active preset's stored prices and
+#: limits per tier with the last card refresh's outcome (TD-5185). Carries `engine`,
+#: `grok_available`, `grok_binary`, `voice_enabled`, and `voice_has_endpoint`.
+#: `mcp_servers` is the listed MCP servers (id, transport, command, url, enabled, and
+#: `env` / `headers` as name, source, entry and stored presence, TD-5110) — never a
+#: secret or a literal value. `speech_enabled` / `speech_ready` are hold-to-talk flags
+#: (TD-4701); the speech URL never appears. `judgments_*` echoes the judgment-seam
+#: toggles (TD-708 dev). A remote peer (a phone or another computer) gets it without
+#: `remote_devices`, `remote_bind` and `remote_port` (TD-5015). `phone_permissions`
+#: lists every phone permission as `{enabled, expires_at}`, with an expired grant
+#: reading as off; a phone gets it too, so its pages can say why a control is
+#: unavailable (TD-5279). `email` is the mail form (enabled, method, host, port,
+#: security, username, from_address, password_stored) for TD-3820, TD-4853, and TD-4854;
+#: the password never appears. `github` is the connector snapshot (enabled, connected,
+#: phase, user code, verification URL, login, message) for TD-4852; tokens and the
+#: device code never appear. `microsoft` is the sign-in snapshot (enabled, connected,
+#: phase, account, message) for TD-4853; tokens and the authorization code never appear.
+#: `google` is the sign-in snapshot (enabled, connected, phase, account, message,
+#: client_secret_stored) for TD-4854; the secret, the tokens, and the authorization code
+#: never appear. `alert_channels` names the channels an alert would leave on now
+#: (`slack`, `ntfy`, `discord`, `telegram`, `email`); empty means none, and an engine
+#: that leaves the field out has not said (TD-5507).
 class SetupState(DaemonEvent):
     """Response to ``get_setup_state``; also the ack for ``set_api_key`` and
     ``set_preset`` (TD-1101).
@@ -5070,169 +6707,179 @@ class SetupState(DaemonEvent):
     runs entirely on loopback endpoints and will never send a key (TD-1801).
     Defaulting to True keeps a client that ignores the field behaving as it
     did before, so this is an additive field and not a version bump.
+
+    The key is probed in the keychain, never on disk.
     """
 
     type: Literal["setup_state"] = "setup_state"
     seq: int = 1
-    # The Settings form this answers, as on ``error``, or null: the same event
-    # is pushed when something else changed (TD-5537).
+    #: The Settings form this answers, as on ``error``, or null: the same event is
+    #: pushed when something else changed (TD-5537). An engine from before TD-5537
+    #: leaves it out.
     in_reply_to: str | None = None
     has_api_key: bool
     key_required: bool = True
     presets: list[str] = Field(default_factory=list)
     active_preset: str
-    # The active preset's slug per tier, for the settings screen's model
-    # section (TD-1703). ``None`` where a loopback tier leaves its model to
-    # discovery (TD-1805) — the UI shows that as discovered, not as blank.
-    # Additive with a default, like ``key_required``: an older client that
-    # ignores it behaves exactly as it did.
+    #: The active preset's slug per tier, for the settings screen's model section
+    #: (TD-1703). ``None`` where a loopback tier leaves its model to discovery (TD-1805)
+    #: — the UI shows that as discovered, not as blank. Additive with a default, like
+    #: ``key_required``: an older client that ignores it behaves exactly as it did. A
+    #: save then cannot pin a model the user left floating.
     tier_slugs: dict[str, str | None] = Field(default_factory=dict)
-    # Model picker: the display name per preset that sets a ``label``, and
-    # the presets that sit under "More models". Additive; an older client
-    # shows every preset by key on the main list.
+    #: Model picker: the display name per preset that sets a ``label``, and
+    #: the presets that sit under "More models". Additive; an older client
+    #: shows every preset by key on the main list.
     preset_labels: dict[str, str] = Field(default_factory=dict)
     more_presets: list[str] = Field(default_factory=list)
-    # TD-5172: the one-line subtitle per preset that sets a ``description``,
-    # the presets listed under "Teams" (tiers on different models), and
-    # whether any model is set up. ``has_model`` False is a first run: the
-    # wizard opens on "Add a model". Additive; an older client ignores them.
+    #: TD-5172: the one-line subtitle per preset that sets a ``description``,
+    #: the presets listed under "Teams" (tiers on different models), and
+    #: whether any model is set up. ``has_model`` False is a first run: the
+    #: wizard opens on "Add a model". Additive; an older client ignores them.
     preset_descriptions: dict[str, str] = Field(default_factory=dict)
     team_presets: list[str] = Field(default_factory=list)
-    # TD-5239: the engine of each preset that names one. A preset left out
-    # runs on ``engine``. Additive; an older client shows no mark.
+    #: TD-5239: the engine of each preset that names one. A preset left out
+    #: runs on ``engine``. Additive; an older client shows no mark.
     preset_engines: dict[str, Literal["native", "grok"]] = Field(default_factory=dict)
-    # TD-5236: the picker section of every preset (its own ``group``, else
-    # Grok, Local or API as the daemon reads the entry), the order the
-    # built-in sections come in, and each preset's quick-switch slot, 1 to
-    # 9, for those that have one. Additive; an older client shows one list.
+    #: TD-5236: the picker section of every preset (its own ``group``, else
+    #: Grok, Local or API as the daemon reads the entry), the order the
+    #: built-in sections come in, and each preset's quick-switch slot, 1 to
+    #: 9, for those that have one. Additive; an older client shows one list.
     preset_groups: dict[str, str] = Field(default_factory=dict)
     picker_groups: list[str] = Field(default_factory=list)
     preset_slots: dict[str, int] = Field(default_factory=dict)
     has_model: bool = True
-    # TD-804: skip-all approvals. Additive, default off — an older client
-    # that ignores the field keeps asking, which is the safe read.
+    #: TD-804: skip-all approvals. Additive, default off — an older client
+    #: that ignores the field keeps asking, which is the safe read.
     skip_all_approvals: bool = False
-    # TD-2603: load ``~/.tstdesk/memory/`` after workspace memory.
-    # Additive, default off — off means that directory is never read.
+    #: TD-2603: load ``~/.tstdesk/memory/`` after workspace memory.
+    #: Additive, default off — off means that directory is never read.
     load_global_memory: bool = False
-    # TD-2905: keep running when the window closes. Additive, default on —
-    # a missing file and an older client that ignores the field stay on.
+    #: TD-2905: keep running when the window closes. Additive, default on —
+    #: a missing file and an older client that ignores the field stay on.
     coworker_enabled: bool = True
-    # TD-3402: Screen-pane glow / agent cursor. Additive, default on.
+    #: TD-3402: Screen-pane glow / agent cursor. Additive, default on.
     cu_glow: bool = True
     cu_agent_cursor: bool = True
-    # TD-3402: sidecar glow on the real display. Additive, default on now
-    # that the ring exists. Hidden for the duration of every screenshot.
+    #: TD-3402: sidecar glow on the real display. Additive, default on now
+    #: that the ring exists. Hidden for the duration of every screenshot.
     cu_show_on_real_display: bool = True
-    # TD-2806: workspaces pinned on this machine. Not a workspace file.
+    #: TD-2806: workspaces pinned on this machine. Not a workspace file.
     pinned_workspaces: list[str] = Field(default_factory=list)
-    # TD-3603: Settings "Allow remote attach". Additive, default off.
-    # ``remote_bind`` is the bound Tailscale address, never a token.
+    #: TD-3603: Settings "Allow remote attach". Additive, default off.
+    #: ``remote_bind`` is the bound Tailscale address, never a token.
     remote_attach_enabled: bool = False
     remote_bind: str | None = None
-    # TD-5005: the listener port while remote attach is bound, else None.
+    #: TD-5005: the listener port while remote attach is bound, else None.
     remote_port: int | None = None
-    # TD-5014: paired devices. Additive; kept while remote attach is off.
+    #: TD-5014: paired devices. Additive; kept while remote attach is off. Never a token
+    #: or its hash.
     remote_devices: list[RemoteDeviceSummary] = Field(default_factory=list)
-    # TD-1717: named keys. Additive; an older client ignores them.
-    # ``stored`` is a keychain probe, never the secret. ``tier_credentials``
-    # is the configured binding (None = unbound). ``tier_loopback`` lets
-    # the model picker offer "no key" only on loopback tiers.
-    # ``credentials[].base_url`` is the key's host (TD-1718).
+    #: TD-1717: named keys. Additive; an older client ignores them.
+    #: ``stored`` is a keychain probe, never the secret. ``tier_credentials``
+    #: is the configured binding (None = unbound). ``tier_loopback`` lets
+    #: the model picker offer "no key" only on loopback tiers.
+    #: ``credentials[].base_url`` is the key's host (TD-1718).
     credentials: list[CredentialSummary] = Field(default_factory=list)
     tier_credentials: dict[str, str | None] = Field(default_factory=dict)
     tier_loopback: dict[str, bool] = Field(default_factory=dict)
-    # TD-5185: the active preset's stored prices and limits per tier, and
-    # the last model-card refresh. Additive; an older client ignores it.
+    #: TD-5185: the active preset's stored prices and limits per tier, and
+    #: the last model-card refresh. Additive; an older client ignores it.
     tier_cards: dict[str, TierCard] = Field(default_factory=dict)
-    # JOURNEY1-10: the entry's "Brain opens every message" switch.
+    #: JOURNEY1-10: the entry's "Brain opens every message" switch.
     brain_every_message: bool = False
-    # Agent engine for new sessions. Additive; older clients ignore it.
-    # grok_available is a PATH probe, never a credential.
+    #: Agent engine for new sessions. Additive; older clients ignore it.
+    #: grok_available is a PATH probe, never a credential.
     engine: Literal["native", "grok"] = "native"
     grok_available: bool = False
     grok_binary: str | None = None
-    # TD-4701: the dictation switch. Additive, default off. The same bit as
-    # ``speech_enabled`` below (TD-5538). voice_has_endpoint is whether
-    # config.yaml names a transcription URL, never the URL itself.
+    #: TD-4701: the dictation switch. Additive, default off. The same bit as
+    #: ``speech_enabled`` below (TD-5538). voice_has_endpoint is whether
+    #: config.yaml names a transcription URL, never the URL itself.
     voice_enabled: bool = False
+    #: Whether config.yaml names a transcription URL, never the URL.
     voice_has_endpoint: bool = False
-    # TD-5509: the speaker button. Additive; None from an older daemon.
+    #: TD-5509: the speaker button. Additive; None from an older daemon.
     read_aloud: ReadAloudInfo | None = None
-    # TD-4830: computer-use policy. Additive; older clients ignore them.
+    #: TD-4830: computer-use policy. Additive; older clients ignore them.
     cu_enabled: bool = True
     cu_mode: Literal["background", "full_control"] = "background"
     cu_unhide_on_finish: bool = True
     cu_denied_apps: list[str] = Field(default_factory=list)
-    # SECUX2-01: folders whose own instructions load, for Settings' Revoke.
+    #: SECUX2-01: folders whose own instructions load, for Settings' Revoke.
     trusted_folders: list[TrustedFolder] = Field(default_factory=list)
-    # UPGRADE-02: config.yaml keys this version does not know, ignored at load
-    # (a newer version's setting, or a typo). Dotted paths.
+    #: UPGRADE-02: config.yaml keys this version does not know, ignored at load
+    #: (a newer version's setting, or a typo). Dotted paths.
     config_unknown_keys: list[str] = Field(default_factory=list)
-    # TD-5399: a newer version's unknown safety setting closed a section;
-    # one sentence each, naming the key and the effect.
+    #: TD-5399: a newer version's unknown safety setting closed a section;
+    #: one sentence each, naming the key and the effect.
     config_fail_closed: list[str] = Field(default_factory=list)
-    # UPGRADE-02: a newer version wrote this data folder (its version), so
-    # this one runs read-only and changes nothing in it. None: not so.
+    #: UPGRADE-02: a newer version wrote this data folder (its version), so
+    #: this one runs read-only and changes nothing in it. None: not so.
     data_written_by: str | None = None
-    # TD-5419: the machine policy file, when there is one. None: none.
+    #: TD-5419: the machine policy file, when there is one. None: none.
     managed: ManagedState | None = None
-    # CU-20: why the policy file could not be trusted (it reads as Off), or None.
+    #: CU-20: why the policy file could not be trusted (it reads as Off), or None.
     cu_policy_damaged: str | None = None
 
-    # SETMODEL-04: config.yaml did not load at start. The loader's message,
-    # and what the daemon runs on instead ("last_good" or "defaults").
+    #: SETMODEL-04: config.yaml did not load at start. The loader's message,
+    #: and what the daemon runs on instead ("last_good" or "defaults").
     config_error: str | None = None
+    #: What the daemon runs on meanwhile.
     config_running_on: Literal["last_good", "defaults"] | None = None
-    # TD-708/709/710/711 (dev): judgment-seam toggles. Additive; the
-    # defaults match the shipped config (everything off), so an older
-    # client that ignores them reads the product as unchanged.
+    #: TD-708/709/710/711 (dev): judgment-seam toggles. Additive; the
+    #: defaults match the shipped config (everything off), so an older
+    #: client that ignores them reads the product as unchanged.
     judgments_verification: bool = False
     judgments_semantic_breaker: bool = False
     judgments_candidate_selection: bool = False
     judgments_confidence_threshold: float = 0.6
     judgments_max_state_chars: int = 2000
-    # The configured connector, its keychain credential id, and whether
-    # that key is actually stored — a presence probe, never the secret.
+    #: The configured connector, its keychain credential id, and whether
+    #: that key is actually stored — a presence probe, never the secret.
     judgments_backend: Literal["worker", "typesafe"] = "worker"
     judgments_typesafe_credential: str = "typesafe"
     judgments_typesafe_key_stored: bool = False
-    # TD-4403: listed MCP servers. Additive, default empty. Never a secret;
-    # env and headers are names only (TD-5110). An older client ignores it.
+    #: TD-4403: listed MCP servers. Additive, default empty. Never a secret;
+    #: env and headers are names only (TD-5110). An older client ignores it.
     mcp_servers: list[McpServerSummary] = Field(default_factory=list)
-    # TD-5279: what a paired phone may change, by capability. Every known
-    # capability is listed, on or off. A phone reads it too, so its pages
-    # can say why a control is unavailable. Additive, default empty.
+    #: TD-5279: what a paired phone may change, by capability. Every known
+    #: capability is listed, on or off. A phone reads it too, so its pages
+    #: can say why a control is unavailable. Additive, default empty.
     phone_permissions: dict[str, PhonePermissionState] = Field(default_factory=dict)
-    # UPGRADE-02: phone-permissions.yaml was saved by a newer TST Desk, so
-    # every permission reads as off and none can be changed here.
+    #: UPGRADE-02: phone-permissions.yaml was saved by a newer TST Desk, so
+    #: every permission reads as off and none can be changed here.
     phone_permissions_newer: bool = False
-    # TD-5441: device-trust.yaml was saved by a newer TST Desk, so no device
-    # holds full trust here and none can be given it.
+    #: TD-5441: device-trust.yaml was saved by a newer TST Desk, so no device
+    #: holds full trust here and none can be given it.
     device_trust_newer: bool = False
-    # TD-5441: whether the paired device reading this holds full trust, so
-    # its pages open what it may now change. Set for a remote peer's own
-    # reply only; the computer's window is no device and reads False.
+    #: TD-5441: whether the paired device reading this holds full trust, so its pages
+    #: open what it may now change. Set for a remote peer's own reply only; the
+    #: computer's window is no device and reads False. Absent from a frame sent to every
+    #: phone at once.
     this_device_full_trust: bool = False
-    # TD-4701: hold-to-talk. Additive, default off. ``speech_ready`` is
-    # enabled plus a configured base_url — the URL itself never leaves
-    # the daemon. An older client ignores both fields.
+    #: TD-4701: hold-to-talk. Additive, default off. ``speech_ready`` is
+    #: enabled plus a configured base_url — the URL itself never leaves
+    #: the daemon. An older client ignores both fields.
     speech_enabled: bool = False
     speech_ready: bool = False
-    # TD-3820: SMTP settings. Additive. ``password_stored`` is a presence
-    # probe — the password itself never leaves the keychain.
+    #: TD-3820: SMTP settings. Additive. ``password_stored`` is a presence
+    #: probe — the password itself never leaves the keychain.
     email: EmailNotifyState = Field(default_factory=EmailNotifyState)
-    # TD-4852: GitHub connector. Additive. No token, no device code.
+    #: TD-4852: GitHub connector. Additive. No token, no device code.
     github: GithubConnectorState = Field(default_factory=GithubConnectorState)
-    # TD-4853: Microsoft sign-in for email. Additive. No token, no auth code.
+    #: TD-4853: Microsoft sign-in for email. Additive. No token, no auth code.
     microsoft: MicrosoftConnectorState = Field(default_factory=MicrosoftConnectorState)
-    # TD-4854: Google sign-in for email. Additive. No token, no secret, no auth code.
+    #: TD-4854: Google sign-in for email. Additive. No token, no secret, no auth code.
     google: GoogleConnectorState = Field(default_factory=GoogleConnectorState)
-    # TD-5507: the channels an alert would leave on now. Additive: an engine
-    # that omits it said nothing, which is not the same as an empty list.
+    #: TD-5507: the channels an alert would leave on now. Additive: an engine
+    #: that omits it said nothing, which is not the same as an empty list.
     alert_channels: list[AlertChannel] = Field(default_factory=list)
 
 
+#: @guide Reply to `start_pairing`: the code (and `ABCD-2345` display form), host, port,
+#: desktop name, the `tstdesk://pair` link, a QR of it as standalone SVG, and when it
+#: expires (TD-5014).
 class PairingCode(DaemonEvent):
     """Reply to ``start_pairing`` (TD-5014). Connection-scoped; loopback only.
 
@@ -5240,6 +6887,9 @@ class PairingCode(DaemonEvent):
     as ``ABCD-2345``. ``link`` is ``tstdesk://pair?h=&p=&c=&n=`` and
     ``qr_svg`` a standalone black-on-white ``<svg>`` of that link.
     ``expires_at`` is ``YYYY-MM-DDTHH:MM:SSZ``, 10 minutes after the start.
+
+    Seq is fixed at 1. The code lives in the daemon's memory and the pairing
+    dialog only, and ``qr_svg`` is shown as an image, never as markup.
     """
 
     type: Literal["pairing_code"] = "pairing_code"
@@ -5255,7 +6905,7 @@ class PairingCode(DaemonEvent):
 
 
 class McpImportValue(BaseModel):
-    """One env var or header in an import preview. Never its value."""
+    """One env var or header in an import preview (TD-5253). Never its value."""
 
     name: str
     target: Literal["env", "header"]
@@ -5265,6 +6915,8 @@ class McpImportValue(BaseModel):
     reason: str = ""
 
 
+#: @always transport, command, url, off_box, exists, values, not_imported, notes,
+#: refused
 class McpImportServer(BaseModel):
     """One server an import preview found (TD-5253)."""
 
@@ -5285,6 +6937,12 @@ class McpImportServer(BaseModel):
     refused: str = ""
 
 
+#: @always servers, error
+#: @guide Reply to `preview_mcp_import`: per server its proposed `id`, `transport`,
+#: `command` or `url`, `off_box`, `exists`, `refused` (why it cannot be imported),
+#: `not_imported` keys, `notes`, and per value its `name`, `target` and `disposition`
+#: (`keychain`, `literal`, `needs_input`). Never a value. `error` is set when the text
+#: could not be read, with a position and not the text (TD-5253).
 class McpImportPreview(DaemonEvent):
     """Reply to ``preview_mcp_import`` (TD-5253). Connection-scoped, seq 1.
 
@@ -5298,14 +6956,23 @@ class McpImportPreview(DaemonEvent):
     error: str = ""
 
 
+#: @guide A phone redeemed the code. Carries that device's summary (never its key). Sent
+#: to the computer's own loopback windows only (TD-5014).
 class PairingCompleted(DaemonEvent):
-    """A phone redeemed the code (TD-5014). Broadcast to loopback clients only."""
+    """A phone redeemed the code (TD-5014). Broadcast to loopback clients only.
+
+    Seq is fixed at 1.
+    """
 
     type: Literal["pairing_completed"] = "pairing_completed"
     seq: int = 1
     device: RemoteDeviceSummary
 
 
+#: @guide A paired phone used a phone permission: `device_name`, `capability` and a
+#: one-sentence `summary` (for an MCP server the command or address; for a value its
+#: name, never the value). Sent to the computer's own loopback windows only, each time
+#: (TD-5279).
 class PhoneChange(DaemonEvent):
     """A paired phone used a phone permission (TD-5279).
 
@@ -5321,6 +6988,11 @@ class PhoneChange(DaemonEvent):
     summary: str
 
 
+#: @guide A timed phone permission ran out: `capability`, `label` (its Settings name)
+#: and `expired_at`. Sent once per grant when the daemon's expiry timer fires, to the
+#: computer's own windows only, never a phone or another computer; a grant switched off
+#: by hand sends none. The policy already refuses at the expiry instant; this is how the
+#: computer is told (TD-5302).
 class PhonePermissionLapsed(DaemonEvent):
     """A timed phone permission ran out (TD-5302).
 
@@ -5337,11 +7009,13 @@ class PhonePermissionLapsed(DaemonEvent):
     expired_at: str
 
 
+#: A paired computer's link, as the hub reports it (TD-5015).
 MachineStatus = Literal["connected", "connecting", "unreachable", "refused", "locked", "outdated"]
 
 
+#: @always host, port, last_seen, same_computer, detail
 class MachineSummary(BaseModel):
-    """One paired computer as a viewer may see it (TD-5015). Never a key.
+    """One paired computer as a viewer may see it (TD-5015). Never a key or a code.
 
     ``id`` is this hub's handle (``mch_`` + 12 hex), the suffix of every
     bridged session id. ``host`` and ``port`` are None for phones.
@@ -5356,10 +7030,17 @@ class MachineSummary(BaseModel):
     status: MachineStatus
     last_seen: str | None = None
     paired_at: str
+    #: The link reaches this daemon itself (machine_id equality): a self-pair.
     same_computer: bool = False
     detail: str | None = None
 
 
+#: @always machines
+#: @guide The paired computers: id, name, host, port, `status` (`connected`,
+#: `connecting`, `unreachable`, `refused`, `locked`, `outdated`), last seen, paired at,
+#: `same_computer` for a self-pair, and a `detail` line. Never a key. The reply to the
+#: four machine verbs, and pushed to viewers when one changes; never sent to a machine
+#: peer (TD-5015).
 class MachineList(DaemonEvent):
     """The paired computers (TD-5015). Connection-scoped.
 
@@ -5372,6 +7053,13 @@ class MachineList(DaemonEvent):
     machines: list[MachineSummary] = Field(default_factory=list)
 
 
+#: @window no
+#: @always running, paused, awaiting_approval, hold_until
+#: @guide Reply to `drain`, to that connection only: `drained` (no turn open at all),
+#: the session ids still `running`, `paused` for the person (the progress guard or a
+#: cap, TD-5155) or in `awaiting_approval` (ids only), and `hold_until` (null once
+#: released) (TD-5023). Only `running` turns can finish by themselves; `tst drain` exits
+#: 0 when none is left unless `--strict`.
 class DrainResult(DaemonEvent):
     """The answer to ``drain`` (TD-5023). Connection-scoped.
 
@@ -5382,12 +7070,17 @@ class DrainResult(DaemonEvent):
     approval is waiting on the user, so it is listed, not waited on.
     ``hold_until`` is when new turns are taken again (ISO 8601 UTC), or
     None when no hold is up.
+
+    Seq is fixed at 1. Absent from the window's ``DaemonEventUnion``: only the
+    connection that sent ``drain`` gets one, and the window never sends it.
     """
 
     type: Literal["drain_result"] = "drain_result"
     seq: int = 1
     drained: bool
     running: list[str] = Field(default_factory=list)
+    #: Turns paused for the person (progress guard, cap): waiting on the user, not
+    #: working (TD-5155).
     paused: list[str] = Field(default_factory=list)
     awaiting_approval: list[str] = Field(default_factory=list)
     hold_until: str | None = None
@@ -5400,6 +7093,8 @@ class GrokCommand(BaseModel):
     description: str = ""
 
 
+#: @always commands
+#: @guide Slash commands the Grok ACP agent advertised.
 class GrokCommands(DaemonEvent):
     """Slash commands the live Grok session advertised."""
 
@@ -5413,6 +7108,7 @@ class GrokPlanEntry(BaseModel):
     status: str = "pending"
 
 
+#: @guide Plan-mode markdown and entries from ACP `plan` updates.
 class GrokPlan(DaemonEvent):
     """Plan mode document / entries from ACP ``plan`` updates."""
 
@@ -5422,6 +7118,8 @@ class GrokPlan(DaemonEvent):
     entries: list[GrokPlanEntry] = Field(default_factory=list)
 
 
+#: @guide Current Grok ACP mode, the advertised set, and optional `model` the CLI is
+#: using.
 class GrokMode(DaemonEvent):
     """Current Grok ACP session mode and the advertised set."""
 
@@ -5429,12 +7127,13 @@ class GrokMode(DaemonEvent):
     session_id: str
     mode: str
     modes: list[str] = Field(default_factory=list)
-    # Model the Grok CLI is using for this session. Additive; older
-    # clients ignore it. None until ACP or Grok's config names one —
-    # never a guessed slug.
+    #: Model the Grok CLI is using for this session. Additive; older clients ignore it.
+    #: None until ACP or Grok's config names one — never a guessed slug. Older daemons
+    #: omit it.
     model: str | None = None
 
 
+#: @guide A workspace media file or loopback URL to show in Preview.
 class GrokPreview(DaemonEvent):
     """A media file or loopback URL the Grok engine wants shown."""
 
@@ -5453,6 +7152,8 @@ class GrokSessionEntry(BaseModel):
     updated_at: str = ""
 
 
+#: @always sessions
+#: @guide TUI sessions under `~/.grok/sessions`.
 class GrokSessionList(DaemonEvent):
     """TUI sessions on disk under ``~/.grok/sessions``."""
 
@@ -5467,6 +7168,8 @@ class GrokExtension(BaseModel):
     detail: str = ""
 
 
+#: @always items
+#: @guide Read-only MCP / skills / plugins from `~/.grok`. Never secrets.
 class GrokExtensions(DaemonEvent):
     """Read-only catalog of Grok CLI extensions. Never secrets."""
 
@@ -5475,6 +7178,12 @@ class GrokExtensions(DaemonEvent):
     items: list[GrokExtension] = Field(default_factory=list)
 
 
+#: @guide The result of a key probe. `credential` echoes the request's, so Settings →
+#: API keys shows the verdict on that key's row; null when the request named none
+#: (TD-5200). Sent within 20 s (`KEY_TEST_LIMIT_S`): a server that has not answered by
+#: then is reported as no answer. Replies come in request order, and the window ties
+#: each verdict to its request by that order, which also places an older daemon's
+#: unnamed verdict. Never carries the key.
 class ApiKeyValidated(DaemonEvent):
     """Response to ``validate_api_key`` (TD-1101).
 
@@ -5486,12 +7195,16 @@ class ApiKeyValidated(DaemonEvent):
     Settings shows the verdict on the row of the key that was tested and
     never on another. None when the request named no key, as the first-run
     check of a typed key does.
+
+    The check is a one-token live probe.
     """
 
     type: Literal["api_key_validated"] = "api_key_validated"
     seq: int = 1
     ok: bool
     detail: str
+    #: TD-5200: the request's credential, echoed so Settings shows the verdict on that
+    #: key's row. Null when the request named none (first-run check).
     credential: str | None = None
 
 
@@ -5517,17 +7230,28 @@ class EndpointModel(BaseModel):
 
     id: str
     context_window: int | None = None
+    #: TD-5189: the window the server was started with, when it says so.
     served_window: int | None = None
     input_price: float | None = None
     output_price: float | None = None
+    #: TD-5185: pricing.input_cache_read and top_provider.max_completion_tokens.
     cache_read_price: float | None = None
+    #: TD-5526: pricing.input_cache_write.
     cache_write_price: float | None = None
     max_output_tokens: int | None = None
+    #: TD-5435: whether the server says the model reads images; null when it does not
+    #: say.
     vision: bool | None = None
 
 
+#: @always models
+#: @guide A server's model list for "Add a model", or why it could not be read. Never
+#: carries the key.
 class EndpointModels(DaemonEvent):
-    """Reply to ``list_endpoint_models`` (TD-5172). ``error`` is set on failure."""
+    """Reply to ``list_endpoint_models`` (TD-5172).
+
+    ``error`` is set on failure, in plain text for the user. The key never appears.
+    """
 
     type: Literal["endpoint_models"] = "endpoint_models"
     seq: int = 1
@@ -5544,6 +7268,9 @@ class LocalServer(BaseModel):
     models: list[EndpointModel]
 
 
+#: @always servers, checked
+#: @guide The servers on this computer that answered `scan_local_servers` with models,
+#: in config order, and every URL asked.
 class LocalServers(DaemonEvent):
     """Reply to ``scan_local_servers`` (TD-5180).
 
@@ -5558,6 +7285,7 @@ class LocalServers(DaemonEvent):
     checked: list[str] = Field(default_factory=list)
 
 
+#: @always command
 class WindowFix(BaseModel):
     """One step that gives the model a larger window (TD-5518)."""
 
@@ -5565,6 +7293,7 @@ class WindowFix(BaseModel):
     command: str = ""
 
 
+#: @always note, warning, fixes
 class TestedWindow(BaseModel):
     """What Ollama says the tested model holds (TD-5518).
 
@@ -5581,6 +7310,11 @@ class TestedWindow(BaseModel):
     fixes: list[WindowFix] = Field(default_factory=list)
 
 
+#: @always reply, detail
+#: @guide The result of `test_model`: the reply, or what went wrong. `left_out` lists
+#: the settings the model's server refused, which are no longer sent to it. `window` is
+#: what Ollama says the model holds, what TST Desk changed to raise it, and, when it is
+#: too small, a warning with the steps that fix it; null for a server that does not say.
 class ModelTested(DaemonEvent):
     """Reply to ``test_model`` (TD-5172): the model's answer, or why it failed."""
 
@@ -5590,12 +7324,16 @@ class ModelTested(DaemonEvent):
     ok: bool
     reply: str = ""
     detail: str = ""
-    # TD-5516: settings the model's server refused, so requests go without them.
+    #: TD-5516: settings the model's server refused, so requests go without them.
     left_out: list[str] = Field(default_factory=list)
-    # TD-5518: null when the server does not say what it holds.
+    #: TD-5518: null when the server does not say what it holds.
     window: TestedWindow | None = None
 
 
+#: @guide Reply to `get_preset_roles` (TD-5241): for preset `preset`, the four maps
+#: `setup_state` carries for the active one: `tier_slugs`, `tier_credentials`,
+#: `tier_loopback` and `tier_cards`. All empty for a preset with no tiers (TD-5239).
+#: Never a key's value.
 class PresetRoles(DaemonEvent):
     """Reply to ``get_preset_roles`` (TD-5241): one entry's roles.
 
@@ -5612,7 +7350,7 @@ class PresetRoles(DaemonEvent):
     tier_credentials: dict[str, str | None] = Field(default_factory=dict)
     tier_loopback: dict[str, bool] = Field(default_factory=dict)
     tier_cards: dict[str, TierCard] = Field(default_factory=dict)
-    # JOURNEY1-10: the entry's "Brain opens every message" switch.
+    #: JOURNEY1-10: the entry's "Brain opens every message" switch.
     brain_every_message: bool = False
 
 
@@ -5620,15 +7358,20 @@ class PresetReady(BaseModel):
     """Whether one catalog entry can run right now (TD-5240)."""
 
     preset: str
-    # ``no_grok``: on the Grok engine and the CLI is not found. ``no_key``:
-    # a role's key is not in the keychain. ``server_down``: a role is served
-    # on this computer and nothing answers there.
+    #: ``no_grok``: on the Grok engine and the CLI is not found. ``no_key``:
+    #: a role's key is not in the keychain. ``server_down``: a role is served
+    #: on this computer and nothing answers there.
     status: Literal["ready", "no_key", "server_down", "no_grok"]
-    # One sentence for the picker's row. Empty when ready. Never a key, and
-    # of a URL only the host and port.
+    #: One sentence for the picker's row. Empty when ready. Never a key, and
+    #: of a URL only the host and port.
     detail: str = ""
 
 
+#: @always rows
+#: @guide Reply to `check_presets` (TD-5240): one row per catalog preset with `status`
+#: (`ready`, `no_key`, `server_down` or `no_grok`) and one sentence of `detail` for the
+#: picker's row. The detail names a key by its display name and a server by host and
+#: port only.
 class PresetReadiness(DaemonEvent):
     """Reply to ``check_presets`` (TD-5240): one row per catalog entry."""
 
@@ -5637,6 +7380,18 @@ class PresetReadiness(DaemonEvent):
     rows: list[PresetReady] = Field(default_factory=list)
 
 
+#: @always defs, values, set_paths, locked_paths, defaults, version, file, edit
+#: @guide Reply to `get_config_editor` and `restore_last_good_config`, and the ack of
+#: each config edit (TD-5203). `defs` (every config model and its fields: kind, bounds,
+#: choices, default, description, unit) and `defaults` (reset values by JSON-encoded
+#: path) come on those two replies only; an edit's ack leaves both empty.
+#: `loaded_changes`: changes made to the file outside the app were loaded for this
+#: answer (TD-5536). `values` is the effective config with each `secrets` map's values
+#: replaced by where they live (`keychain` or `config`), never the value, and a password
+#: in a URL masked. `set_paths` lists every key path the file sets, and `locked_paths`
+#: each one it writes through a YAML anchor, alias or merge (those, and the keys under
+#: them, are edited in the file by hand); `version` identifies its bytes; `edit` names
+#: the edit acknowledged.
 class ConfigEditor(DaemonEvent):
     """Settings → Configuration's view of config.yaml (TD-5203).
 
@@ -5651,6 +7406,9 @@ class ConfigEditor(DaemonEvent):
     the file's bytes; ``edit`` names the edit this event acknowledges.
     ``loaded_changes``: the file had been changed outside the app, and the
     daemon runs on those changes since this event (TD-5536).
+
+    ``defs`` and ``defaults`` come on the reply to ``get_config_editor`` only:
+    an edit's ack leaves both empty, and the window keeps what it has.
     """
 
     type: Literal["config_editor"] = "config_editor"
@@ -5658,16 +7416,22 @@ class ConfigEditor(DaemonEvent):
     root: str
     defs: dict[str, ConfigModelDef] = Field(default_factory=dict)
     values: dict[str, JsonValue] = Field(default_factory=dict)
+    #: Every key path the file itself sets.
     set_paths: list[list[str | int]] = Field(default_factory=list)
+    #: Paths written through a YAML anchor, alias or merge. They, and every key under
+    #: them, are edited in the file by hand.
     locked_paths: list[list[str | int]] = Field(default_factory=list)
-    # TD-5419: keys the machine policy pins (each with everything under it),
-    # shown disabled with ``managed_note``; an edit of one is refused.
+    #: TD-5419: keys the machine policy pins (each with everything under it),
+    #: shown disabled with ``managed_note``; an edit of one is refused.
     managed_paths: list[list[str | int]] = Field(default_factory=list)
     managed_note: str = ""
+    #: Reset value of each key at a fixed place, by JSON.stringify(path).
     defaults: dict[str, JsonValue] = Field(default_factory=dict)
     version: str = ""
     file: str = ""
     edit: ConfigEdit | None = None
+    #: The file had been changed outside the app; those changes are in use since this
+    #: event (TD-5536).
     loaded_changes: bool = False
 
 
@@ -5676,6 +7440,10 @@ ConfigRejectCode = Literal[
 ]
 
 
+#: @always path
+#: @guide A config edit that was not written: `code` (`invalid`, `not_editable`,
+#: `secret`, `stale`, `not_found`, `write_failed`) and a message for the field at
+#: `path`, never echoing the value. The file is untouched (TD-5203).
 class ConfigValueRejected(DaemonEvent):
     """A Settings → Configuration edit that was not written (TD-5203).
 
@@ -5707,6 +7475,19 @@ class DiagnosticCheck(BaseModel):
     fix: str | None = None
 
 
+#: @always checks
+#: @guide Doctor results: one row per check, with a fix when it failed. The `skills` row
+#: names each skill's ignored frontmatter keys (TD-5107). The `sandbox` row is the shell
+#: sandbox's backend and level, probed afresh: `ok` full, `warn` partial with its gaps,
+#: `skip` when it cannot run here (TD-5294). The `audit` row is the audit log's chain
+#: check (TD-5420): `ok` intact with the key in the OS keychain, `warn` when the key is
+#: the data folder's `audit.key` ("integrity key not in the OS keychain") or writes are
+#: waiting to be retried, `fail` naming the first bad table and row, when rows are
+#: unsigned or could not be checked (their key is not here, or `audit.db` could not be
+#: read for the check, as when another program holds it locked: they cannot be vouched
+#: for), when writes were lost, or when an `audit.db` was set aside because its
+#: structure changed or SQLite could not read it (naming each kept file, until
+#: `audit.tampered.json` is deleted).
 class DiagnosticsReport(DaemonEvent):
     """Doctor results (TD-1104), answering ``run_diagnostics``.
 
@@ -5719,6 +7500,7 @@ class DiagnosticsReport(DaemonEvent):
     checks: list[DiagnosticCheck] = Field(default_factory=list)
 
 
+#: @always classifier_cost
 class UsageRollup(BaseModel):
     """One bucket's spend on one tier (TD-1706).
 
@@ -5738,12 +7520,21 @@ class UsageRollup(BaseModel):
     classifier_cost: float = Field(default=0.0, ge=0)
 
 
+#: @always files
+#: @guide The folder trust card's own text, for this computer's window only (TD-5401):
+#: each file's raw text, unmasked (audit of 0.5.12), and `marks` where it has a value
+#: the log redactor would mask. Trust (`decide_folder_trust`) is accepted only from a
+#: window that asked for it with the `local_card` hello feature. Written straight to a
+#: loopback window's connection after the card's `boundary_update`; never logged, saved,
+#: or sent to a phone, another computer or a model.
 class FolderTrustLocal(DaemonEvent):
     """The folder trust card's own text, for this computer's window only (TD-5401).
 
     Sent straight to a loopback window's connection, never logged, saved, or
     sent to a phone or another computer. The card's ``boundary_update`` copy
     carries the log redactor's text everywhere else.
+
+    The window keeps it in memory only.
     """
 
     type: Literal["folder_trust_local"] = "folder_trust_local"
@@ -5752,6 +7543,12 @@ class FolderTrustLocal(DaemonEvent):
     files: list[FolderTrustLocalFile] = Field(default_factory=list)
 
 
+#: @guide An attach's replay is over and what follows is live (TD-5411); `seq` is the
+#: last event replayed. Written straight to an attaching connection that asked for it
+#: with the `replay_done` hello feature, never logged. The window announces "Reply
+#: ready" to a screen reader only for a turn that ends after it. `message_ids: true`
+#: says the daemon that owns the session knows message ids, which `hello_ack` can say
+#: only for the hub (TD-5508).
 class ReplayDone(DaemonEvent):
     """An attach's replay is over: what follows on this connection is live (TD-5411).
 
@@ -5769,9 +7566,13 @@ class ReplayDone(DaemonEvent):
 
     type: Literal["replay_done"] = "replay_done"
     session_id: str
+    #: TD-5508: the daemon that owns this chat knows message ids. It can be another
+    #: computer's, older than the one this window talks to.
     message_ids: bool = False
 
 
+#: @guide Where the backup would go, its size, the free space there, and which version
+#: wrote the data (TD-5399).
 class DataBackupPlan(DaemonEvent):
     """Where the backup would go, its size, and the free space there (TD-5399)."""
 
@@ -5785,6 +7586,8 @@ class DataBackupPlan(DaemonEvent):
     written_by: str
 
 
+#: @guide The backup's result: `ok`, where it went, files and bytes copied, and why it
+#: failed (TD-5399).
 class DataBackupDone(DaemonEvent):
     """The backup's result; on success, restart to carry on (TD-5399)."""
 
@@ -5797,6 +7600,8 @@ class DataBackupDone(DaemonEvent):
     error: str = ""
 
 
+#: @always rows
+#: @guide The rollups `get_usage` asked for, bucketed and broken out by tier (TD-1706).
 class UsageReport(DaemonEvent):
     """Response to ``get_usage`` (TD-1706): every bucket, split by tier.
 
@@ -5812,6 +7617,7 @@ class UsageReport(DaemonEvent):
     rows: list[UsageRollup] = Field(default_factory=list)
 
 
+#: @guide Where `export_usage` wrote, and how many rows (TD-1706).
 class UsageExported(DaemonEvent):
     """Response to ``export_usage`` (TD-1706): where the file landed.
 
@@ -5826,6 +7632,21 @@ class UsageExported(DaemonEvent):
     rows: int = Field(ge=0)
 
 
+#: @always rows, next_cursor, cursor, chain, sources
+#: @guide One page of `get_audit_rows`, newest first by (time, file, kind, id): `rows`,
+#: `next_cursor` (none on the last page), the request's `cursor` echoed, the files read
+#: (`sources`) and, on the first page only, `chain`: the hash chain check (`ok`,
+#: `broken` with `first_bad`, `unsigned`, `unchecked`) in Doctor's words, with
+#: `checked_sources` (audit.db) and `unchecked_sources` (every other file the rows came
+#: from; with any, never `ok`) (TD-5421). Each row: `source`, `kind` (`tool_call`,
+#: `approval`, `decision`, `judgment`, `hook_run`, `network_egress`, `model_call`),
+#: `id`, `ts`, `session_id`, `tool`, `decision_class`, `decision` (the outcome),
+#: `allowed_by` (the shell allow list entries that let a tool call run),
+#: `approval_outcome`, `approver_kind`, `approver` and `approval_ts` (a tool call's
+#: approval, the newest in its file written with that call and naming its row, or an
+#: approval row's own), `tool_call_id`, `summary` and `detail` (the table's other
+#: columns). Long text is cut at 2,000 characters, saying how much more there is; the
+#: export holds it whole.
 class AuditRows(DaemonEvent):
     """Response to ``get_audit_rows`` (TD-5421): one page, newest first.
 
@@ -5840,6 +7661,7 @@ class AuditRows(DaemonEvent):
     seq: int = 1
     rows: list[AuditRow] = Field(default_factory=list)
     next_cursor: str | None = None
+    #: The request's cursor, echoed: null for a first page.
     cursor: str | None = None
     chain: AuditChainCheck | None = None
     sources: list[str] = Field(default_factory=list)
@@ -5853,11 +7675,18 @@ class BrowserLoginRow(BaseModel):
     username: str
 
 
+#: @always logins
+#: @guide The saved logins (site, url, username; never a password), answering
+#: `browser_logins_list`, `browser_logins_import` and `browser_login_remove` (TD-5472).
+#: After an import, `imported`, `skipped` and `import_path`. Sent only to the connection
+#: that asked.
 class BrowserLogins(DaemonEvent):
     """The saved logins, answering the three login messages (TD-5472).
 
     After an import, ``imported`` and ``skipped`` count its rows and
     ``import_path`` names the file, so the window can offer to delete it.
+
+    ``error`` says why an import or a removal failed.
     """
 
     type: Literal["browser_logins"] = "browser_logins"
@@ -5869,6 +7698,8 @@ class BrowserLogins(DaemonEvent):
     error: str | None = None
 
 
+#: @guide Answer to `browser_import_file_delete`: `path`, `ok`, and `error` when it
+#: could not be deleted (TD-5472).
 class BrowserImportFileDeleted(DaemonEvent):
     """Answer to ``browser_import_file_delete`` (TD-5472)."""
 
@@ -5879,6 +7710,8 @@ class BrowserImportFileDeleted(DaemonEvent):
     error: str | None = None
 
 
+#: @guide Where `export_audit` wrote, how many rows, and the chain check its header
+#: carries (TD-5421).
 class AuditExported(DaemonEvent):
     """Response to ``export_audit`` (TD-5421): where the file landed and its chain check."""
 
@@ -5898,6 +7731,9 @@ class SupportBundleEntry(BaseModel):
     size_bytes: int = Field(ge=0)
 
 
+#: @always entries
+#: @guide What `plan_support_bundle` built: `plan_id` and each entry's `name` in the
+#: zip, `what` it is, and `size_bytes` (TD-5425).
 class SupportBundlePlan(DaemonEvent):
     """Response to ``plan_support_bundle`` (TD-5425): what the zip will hold."""
 
@@ -5907,6 +7743,7 @@ class SupportBundlePlan(DaemonEvent):
     entries: list[SupportBundleEntry] = Field(default_factory=list)
 
 
+#: @guide Where `save_support_bundle` wrote the zip, and its size (TD-5425).
 class SupportBundleSaved(DaemonEvent):
     """Response to ``save_support_bundle`` (TD-5425): where the zip landed and its size."""
 
@@ -5916,6 +7753,8 @@ class SupportBundleSaved(DaemonEvent):
     size_bytes: int = Field(ge=0)
 
 
+#: @guide Attach asked for a seq the on-disk window dropped. Replay continues from
+#: `earliest_seq` (TD-2901).
 class LogTrimmed(DaemonEvent):
     """Attach asked for a seq the on-disk window has dropped (TD-2901).
 
@@ -5932,6 +7771,7 @@ class LogTrimmed(DaemonEvent):
     earliest_seq: int = Field(ge=1)
 
 
+#: @always arguments
 class HistoryTool(BaseModel):
     """One tool call on a restored assistant message (TD-5201).
 
@@ -5946,6 +7786,7 @@ class HistoryTool(BaseModel):
     arguments: dict[str, Any] = Field(default_factory=dict)
 
 
+#: @always text, tools, user_index, folded_turns
 class HistoryMessage(BaseModel):
     """One message from before the replayed window, as the conversation keeps it (TD-5201).
 
@@ -5963,6 +7804,12 @@ class HistoryMessage(BaseModel):
     folded_turns: int = Field(default=0, ge=0)
 
 
+#: @always messages, user_turns, truncated
+#: @guide After `log_trimmed`, to a hello with `"history"`: the saved conversation's
+#: messages from before the window (user, assistant with its tool calls but not their
+#: results, compaction summaries), each string redacted and then capped, image bytes
+#: never sent; `user_turns` numbers the window's turns from the session's start, `null`
+#: with no messages when the two could not be lined up (TD-5201).
 class ConversationHistory(DaemonEvent):
     """The conversation from before the replayed window (TD-5201).
 
@@ -5996,6 +7843,8 @@ class ArtifactEntry(BaseModel):
     ``send_file``: it always carries ``name``, ``size``, ``sha256`` and
     ``tool_call_id``, and its ``path`` is the folder ``artifacts/<id>``,
     which clients never open. The bytes come from ``read_artifact_chunk``.
+
+    A daemon from before TD-5143 omits ``kind``.
     """
 
     artifact_id: str = Field(min_length=1)
@@ -6010,6 +7859,8 @@ class ArtifactEntry(BaseModel):
     tool_call_id: str | None = None
 
 
+#: @guide An artifact was recorded for this session (TD-3201; `kind: "sent_file"` with
+#: name, size, sha256, caption and tool call id for a sent file, TD-5143).
 class ArtifactReady(DaemonEvent):
     """An artifact was recorded for this session (TD-3201).
 
@@ -6032,6 +7883,8 @@ class ArtifactReady(DaemonEvent):
     tool_call_id: str | None = None
 
 
+#: @always artifacts
+#: @guide The artifacts `list_artifacts` asked for.
 class ArtifactList(DaemonEvent):
     """Response to ``list_artifacts`` (TD-3201). Connection-scoped."""
 
@@ -6041,6 +7894,7 @@ class ArtifactList(DaemonEvent):
     artifacts: list[ArtifactEntry] = Field(default_factory=list)
 
 
+#: @guide Metadata and path for `open_artifact`. Bytes stay on disk.
 class Artifact(DaemonEvent):
     """Response to ``open_artifact`` (TD-3201): metadata and path.
 
@@ -6063,11 +7917,16 @@ class Artifact(DaemonEvent):
     tool_call_id: str | None = None
 
 
+#: @always size, sha256, data_b64, eof, error_code
+#: @guide Bytes for `read_artifact_chunk` as base64, with the file's size and sha256, or
+#: a per-request `error_code`. Never logged; exempt from the wire scrub.
 class ArtifactChunk(DaemonEvent):
     """Bytes for ``read_artifact_chunk`` (TD-5143). Connection-scoped, never logged.
 
     ``data_b64`` is exempt from the wire scrub; ``error_code`` set means
     empty data. ``offset == size`` answers ``eof`` with no data.
+
+    Seq is fixed at 1.
     """
 
     type: Literal["artifact_chunk"] = "artifact_chunk"
@@ -6082,6 +7941,8 @@ class ArtifactChunk(DaemonEvent):
     error_code: str | None = None
 
 
+#: @window no
+#: @guide Application-level liveness. Belongs to no session; advances nothing.
 class Ping(BaseModel):
     """Application-level liveness frame (TD-1716).  No session, no seq.
 
@@ -6095,43 +7956,67 @@ class Ping(BaseModel):
     those while a suspended webview's JavaScript is frozen, so a pong
     proves the machine is alive, not the client.  Only a frame the
     client's own event loop must process proves that.
+
+    Out-of-band like ``hello_ack``, and for the same reason: it is a fact about
+    the connection. So it is absent from the window's ``DaemonEventUnion`` and
+    never reaches a store. The transport consumes it.
     """
 
     type: Literal["ping"] = "ping"
 
 
+#: @guide A typed error, usually in response to a bad message. One from another computer
+#: without a session id carries `machine` and a message starting "On <name>: "
+#: (TD-5015). A hub refusing a forwarded message sets `in_reply_to` to that message's
+#: type, so a download claims only its own refusals (TD-5144). A refused
+#: `steering_accept`, `steering_edit` or `steering_reject` also carries `proposal_id`,
+#: so the refusal lands on the card it is about (TD-5158). A refused `user_message` that
+#: carried a `message_id` gets it back (TD-5508). A refused form (a scheduled job or
+#: template, an API key, an MCP server or its value, the email settings, a model's name
+#: or window size, the budget) names itself in `in_reply_to` and, when a field is at
+#: fault, carries `fields`: `{field: reason}` in plain words, never the value typed
+#: (TD-5537). Sent straight to one client, as most are, it has no `seq`: `ErrorReply` in
+#: `protocol.schema.json` (TD-5566).
 class Error(DaemonEvent):
-    """A typed error, usually in response to a bad message."""
+    """A typed error, usually in response to a bad message.
+
+    This is the event of a session's log. Most errors go straight to one client
+    instead, without a ``seq``: :class:`ErrorReply`.
+    """
 
     type: Literal["error"] = "error"
     session_id: str | None = None
     code: str
     message: str
-    # TD-5015: the paired computer an error came from, or is about. A store
-    # that consumes unscoped errors ignores one that carries this.
+    #: TD-5015: the paired computer an error came from, or is about. A store that
+    #: consumes unscoped errors ignores one that carries this. When another computer
+    #: sent the error with no session id, ``message`` starts with "On <name>: ".
     machine: str | None = None
-    # TD-5144: the client message type this error answers, when the sender
-    # knows it (a hub refusing a forwarded verb). Lets a download claim only
-    # its own refusals. Absent from older daemons.
+    #: TD-5144: the client message type this error answers, when the sender
+    #: knows it (a hub refusing a forwarded verb). Lets a download claim only
+    #: its own refusals. Absent from older daemons.
     in_reply_to: str | None = None
-    # TD-5158: the steering proposal a refused accept, edit or reject named,
-    # so the window shows the refusal on that card even after the user has
-    # acted on another one. Absent from older daemons.
+    #: TD-5158: the steering proposal a refused accept, edit or reject named,
+    #: so the window shows the refusal on that card even after the user has
+    #: acted on another one. Absent from older daemons.
     proposal_id: str | None = None
-    # TD-5132: the line comments a refused ``submit_line_comments`` carried,
-    # so the window hands back only those, not comments an earlier send
-    # already queued. Absent from older daemons.
+    #: TD-5132: the line comments a refused ``submit_line_comments`` carried,
+    #: so the window hands back only those, not comments an earlier send
+    #: already queued. Absent from older daemons.
     comment_ids: list[str] | None = None
-    # TD-5508: the ``message_id`` of the user_message this error refuses, so
-    # the window gives back that one and not the newest it sent. Absent when
-    # the message had no id, and from older daemons.
+    #: TD-5508: the ``message_id`` of the user_message this error refuses, so
+    #: the window gives back that one and not the newest it sent. Absent when
+    #: the message had no id, and from older daemons.
     message_id: str | None = None
-    # TD-5537: why each field of a refused form was refused, by the form's
-    # field name, so the window can say it beside the field. Absent when no
-    # field is to blame, and from older daemons.
+    #: TD-5537: why each field of a refused form was refused, by the form's
+    #: field name, so the window can say it beside the field. Absent when no
+    #: field is to blame, and from older daemons.
     fields: dict[str, str] | None = None
 
 
+#: @always mime
+#: @guide A computer-use screenshot (browser or desktop) was written to the session dir
+#: (TD-1710, TD-3401). Path, not bytes.
 class ScreenFrame(DaemonEvent):
     """A computer-use screenshot written to the session dir (TD-1710, TD-3401).
 
@@ -6150,6 +8035,9 @@ class ScreenFrame(DaemonEvent):
     tool_call_id: str | None = None
 
 
+#: @guide Process-wide computer-use kill-switch. Seq is fixed at 1 and it is not written
+#: to a session log (TD-3404). `killed=true` clears Screen-pane glow and cursor
+#: (TD-3402).
 class CuKillState(DaemonEvent):
     """Current computer-use kill-switch (TD-3404).
 
@@ -6163,17 +8051,20 @@ class CuKillState(DaemonEvent):
     type: Literal["cu_kill_state"] = "cu_kill_state"
     seq: int = 1
     killed: bool
-    # CU-05: Stop held in TST Desk, but the machine-wide stop-file could not
-    # be written, so other agents on this computer may not have stopped. None
-    # when the file is in place (or the switch is off).
+    #: CU-05: Stop held in TST Desk, but the machine-wide stop-file could not
+    #: be written, so other agents on this computer may not have stopped. None
+    #: when the file is in place (or the switch is off).
     file_error: str | None = None
-    # Why it is stopped, when the stop-file holds a known takeover line:
-    # "paused" (the person used the mouse or keyboard while an agent drove
-    # the screen) or "stopped" (they pressed Escape twice). None is a plain
-    # stop. Never the file's own text.
+    #: Why it is stopped, when the stop-file holds a known takeover line:
+    #: "paused" (the person used the mouse or keyboard while an agent drove
+    #: the screen) or "stopped" (they pressed Escape twice). None is a plain
+    #: stop. Never the file's own text.
     reason: Literal["paused", "stopped"] | None = None
 
 
+#: @guide Computer-use episode open/close (TD-3407). `active=true` on the first
+#: `desktop_*` / `browser_*` tool of a turn; `false` on turn end, cancel, or
+#: kill-switch. The real-display ring and Screen-pane glow follow this tag.
 class CuSession(DaemonEvent):
     """Computer-use episode open/close (TD-3407).
 
@@ -6188,15 +8079,20 @@ class CuSession(DaemonEvent):
     active: bool
 
 
+#: @guide A `cu_session` closed and no other session still actuates — bring the local
+#: window forward (TD-4832). Live-only: never written to a session log, so attach replay
+#: cannot re-trigger it. The host shows, unminimizes, and focuses the window; a browser
+#: viewer no-ops; activation failures never fail the turn. Sent to loopback connections
+#: only (TD-5015).
 class FocusWindow(DaemonEvent):
     """Bring the local window forward after a computer-use turn (TD-4832).
 
     Emitted live when a ``cu_session`` closes and no other session still
     has an open episode — never between tool calls, and never written to
-    a session log, so attach replay cannot re-trigger it. Connection-
-    scoped; a remote (browser) viewer receives it and no-ops, because
-    only the Tauri host can raise the window. Window activation failures
-    are swallowed client-side: they must not fail the turn.
+    a session log, so attach replay cannot re-trigger it. Connection-scoped,
+    with seq fixed at 1; a remote (browser) viewer receives it and no-ops,
+    because only the Tauri host can raise the window. Window activation
+    failures are swallowed client-side: they must not fail the turn.
     """
 
     type: Literal["focus_window"] = "focus_window"
@@ -6213,6 +8109,9 @@ class DesignHitBox(BaseModel):
     height: float
 
 
+#: @always attributes, styles
+#: @guide Reply to `design_hit_test`: xpath, role, attributes, box, styles (TD-3403 /
+#: TD-3406). Not in the session log.
 class DesignHit(DaemonEvent):
     """Reply to ``design_hit_test`` (TD-3403 / TD-3406). Connection-scoped.
 
@@ -6232,6 +8131,12 @@ class DesignHit(DaemonEvent):
     styles: dict[str, str] = Field(default_factory=dict)
 
 
+#: @always first_run, platform, no_gate, uipi, secure_desktop, elevated, uipi_applies,
+#: secure_desktop_applies, session_type, wayland, wayland_applies, xtest, xtest_applies,
+#: no_display, no_display_applies
+#: @guide macOS Screen Recording / Accessibility plus System Settings deep links
+#: (TD-3302), Windows UIPI / secure-desktop integrity (TD-3303), or Linux X11 no-gate /
+#: Wayland session limits (TD-2001).
 class CuPermissions(DaemonEvent):
     """Computer-use OS permission / integrity report (TD-3302, TD-3303).
 
@@ -6269,10 +8174,10 @@ class CuPermissions(DaemonEvent):
     xtest_applies: bool = False
     no_display: str = ""
     no_display_applies: bool = False
-    # TD-4823: the host's own diagnosis. Defaults keep Windows / Linux /
-    # mock payloads unchanged. ``stale_*`` means System Settings shows
-    # TST Desk ON but the row belongs to an older build; only a reset
-    # repairs it. ``fix_*`` is the host's per-service repair copy.
+    #: TD-4823: the host's own diagnosis. Defaults keep Windows / Linux /
+    #: mock payloads unchanged. ``stale_*`` means System Settings shows
+    #: TST Desk ON but the row belongs to an older build; only a reset
+    #: repairs it. ``fix_*`` is the host's per-service repair copy.
     actuation_path: Literal["host", "daemon", "mock", "none", ""] = ""
     signing: Literal["identity", "adhoc", "unsigned", ""] = ""
     bundle_path: str = ""
@@ -6285,6 +8190,8 @@ class CuPermissions(DaemonEvent):
     reset_error: str = ""
 
 
+#: @always cadence, next_run, paused, last_run, last_status, last_summary,
+#: last_session_id, running
 class JobEntry(BaseModel):
     """One persisted job on ``job_list`` (TD-3805).
 
@@ -6300,59 +8207,87 @@ class JobEntry(BaseModel):
     next_run: str | None = None
     deliver_to: Literal["window", "slack", "ntfy", "email"]
     paused: bool = False
+    #: IANA zone the cadence is evaluated in. Absent or null is legacy UTC.
     timezone: str | None = None
-    # None means the run uses the window's current preset and engine.
+    #: Catalog preset name. None means the run uses the window's current preset and
+    #: engine.
     preset: str | None = None
+    #: Engine kind. Absent or null means use the window's current engine.
     engine: Literal["native", "grok"] | None = None
-    # Seconds a slot may be late and still run. None fires a missed slot
-    # once, however old it is (TD-3813). The phrase is not on this event.
+    #: Seconds a slot may be late and still run. None fires a missed slot
+    #: once, however old it is (TD-3813). The phrase is not on this event.
     grace: int | None = None
-    # Extra tries after the first scheduled fire, and the gap in seconds
-    # (TD-3814). ``retry_delay`` is null when retries is 0. ``attempt`` is
-    # how many tries this slot has already used. Above 0 the row is waiting
-    # on a retry, and a window notification waits for the slot to finish.
+    #: Extra tries after the first scheduled fire, and the gap in seconds
+    #: (TD-3814). ``retry_delay`` is null when retries is 0. ``attempt`` is
+    #: how many tries this slot has already used. Above 0 the row is waiting
+    #: on a retry, and a window notification waits for the slot to finish.
     retries: int = 0
+    #: Seconds between those tries. Absent or null when retries is 0.
     retry_delay: int | None = None
+    #: Tries already used for the slot in progress. Above 0, a retry is waiting and the
+    #: window does not notify until the slot finishes.
     attempt: int = 0
-    # Seconds this job's turn may run. None uses scheduler.max_run_seconds
-    # (TD-3819). The phrase is not on this event.
+    #: Seconds this job's turn may run. None uses scheduler.max_run_seconds
+    #: (TD-3819). The phrase is not on this event.
     max_run: int | None = None
-    # Another job's id, started once after this one ends ok (TD-3817).
-    # None means this job stands alone. The child's schedule is separate.
+    #: Another job's id, started once after this one ends ok (TD-3817).
+    #: None means this job stands alone. The child's schedule is separate.
     then: str | None = None
-    # Local .ics that can block a regular slot, and the match list
-    # (TD-3818). None means the slot is not blocked by a calendar.
+    #: Local .ics that can block a regular slot, and the match list
+    #: (TD-3818). None means the slot is not blocked by a calendar.
     skip_calendar: str | None = None
+    #: Substrings joined by ``|``. Null or blank matches every event.
     skip_match: str | None = None
+    #: The last fire's receipt (TD-3807). Null until the job has run once. ``missed`` is
+    #: a slot skipped for lateness, not a failed turn (TD-3813). ``waiting`` is a run
+    #: parked on an approval card (TD-3815). ``skipped`` is a regular slot blocked by a
+    #: local calendar (TD-3818).
     last_run: str | None = None
-    # ``waiting`` is a run parked on an approval card (TD-3815). It is
-    # not a failure and it is not retried. The same receipt becomes
-    # ``ok`` or ``failed`` when that session finishes.
-    # ``skipped`` is a regular slot blocked by a local calendar (TD-3818).
-    # It is not ``missed`` (that one was late) and nothing is delivered.
+    #: ``waiting`` is a run parked on an approval card (TD-3815). It is
+    #: not a failure and it is not retried. The same receipt becomes
+    #: ``ok`` or ``failed`` when that session finishes.
+    #: ``skipped`` is a regular slot blocked by a local calendar (TD-3818).
+    #: It is not ``missed`` (that one was late) and nothing is delivered.
     last_status: Literal["ok", "failed", "missed", "waiting", "skipped"] | None = None
-    # How the job of an ``ok`` run ended (TD-5521), as on ``turn_complete``.
-    # None when the turn was no job, and on every other status.
+    #: How the job of an ``ok`` run ended (TD-5521), as on ``turn_complete``.
+    #: None when the turn was no job, and on every other status.
     last_outcome: TurnOutcome | None = None
     last_summary: str | None = None
     last_session_id: str | None = None
-    # One address when ``deliver_to`` is email (TD-3820).
+    #: One address when ``deliver_to`` is email (TD-3820).
     email_to: str | None = None
-    # Mail outcome of the last fire. Null unless that fire was email.
-    # Separate from ``last_status``.
+    #: Mail outcome of the last fire. Null unless that fire was email.
+    #: Separate from ``last_status``.
     last_delivery: Literal["ok", "failed"] | None = None
     last_delivery_error: str | None = None
-    # TD-5263: ``agent`` is a job the person saved from the agent's
-    # proposal card. It ignores skip-all unless ``allow_skip_all``.
+    #: TD-5263: ``agent`` is a job the person saved from the agent's
+    #: proposal card. It ignores skip-all unless ``allow_skip_all``.
     origin: Literal["user", "agent"] = "user"
+    #: TD-5263: such a job ignores skip-all unless this is set.
     allow_skip_all: bool = False
-    # Not persisted. It mirrors the daemon's in-flight set, so a restart
-    # cannot show a turn that is no longer happening (TD-3809).
+    #: True while a turn for this job is in flight (TD-3809). Not persisted. It mirrors
+    #: the daemon's in-flight set, so a restart cannot show a turn that is no longer
+    #: happening.
     running: bool = False
-    # ``stop_job`` was asked for and the turn has not ended yet (TD-5533).
+    #: ``stop_job`` was asked for and the turn has not ended yet (TD-5533).
     stopping: bool = False
 
 
+#: @always jobs
+#: @guide The jobs `list_jobs` / `save_job` / `delete_job` / `run_job` asked for, and a
+#: push when a run starts and when it finishes. Each job may name a pinned `preset` and
+#: `engine`. `grace` is seconds or null. `retries` is extra tries, `retry_delay` is
+#: seconds or null, and `attempt` is tries already used this slot (above 0, a window
+#: notice waits). `last_status` may be `missed` or `waiting` (parked on an approval
+#: card). `last_outcome` says how the job of an `ok` run ended, as `outcome` on
+#: `turn_complete` does, and is null when its turn was no job (TD-5521). `running` is
+#: true while a turn is in flight, and `stopping` is true from `stop_job` until that
+#: turn has ended. `restorable` lists the ids of deleted jobs `restore_job` can bring
+#: back (TD-5533). `saved` is the id of the job on the direct reply to its `save_job`,
+#: and null on any other list (TD-5537). `then` is the follow-on job's id, or null.
+#: `max_run` is seconds or null (null uses `scheduler.max_run_seconds`) (TD-3805,
+#: TD-3809, TD-3812, TD-3813, TD-3814, TD-3815, TD-3817, TD-3819). These pushes go to
+#: viewers only, never to a machine peer (TD-5015).
 class JobList(DaemonEvent):
     """Response to every verb that lists or changes a scheduled job (TD-3805).
 
@@ -6363,20 +8298,23 @@ class JobList(DaemonEvent):
     type: Literal["job_list"] = "job_list"
     seq: int = 1
     jobs: list[JobEntry] = Field(default_factory=list)
-    # ARTSCHED-32: rows of jobs.json this build cannot read. They are kept
-    # in the file as they are; the list says so instead of hiding them.
+    #: ARTSCHED-32: rows of jobs.json this build cannot read. They are kept
+    #: in the file as they are; the list says so instead of hiding them.
     unreadable: int = 0
-    # Ids of deleted jobs ``restore_job`` can still bring back (TD-5533).
+    #: Ids of deleted jobs ``restore_job`` can still bring back (TD-5533).
     restorable: list[str] = Field(default_factory=list)
-    # The job whose ``save_job`` this list answers, or null. The same list is
-    # sent when a run starts or ends, and that says nothing of a save (TD-5537).
+    #: The job whose ``save_job`` this list answers, or null. The same list is sent when
+    #: a run starts or ends, and that says nothing of a save (TD-5537). An engine from
+    #: before TD-5537 leaves it out.
     saved: str | None = None
 
 
+#: @always scheduled_for, summary, session_id
 class JobRunEntry(BaseModel):
     """One fire on ``job_runs`` (TD-3811).
 
-    ``scheduled_for`` is the slot that fired, or null for Run now.
+    ``scheduled_for`` is the slot that fired, or null for Run now and for a
+    chained fire.
     ``summary`` is already redacted and capped the same way as
     ``JobEntry.last_summary``. ``missed`` is a slot skipped for lateness,
     not a turn that failed (TD-3813). ``waiting`` is a run parked on an
@@ -6387,26 +8325,37 @@ class JobRunEntry(BaseModel):
 
     started_at: str
     scheduled_for: str | None = None
-    # ``chained`` is a fire started because another job ended ok (TD-3817).
-    # ``scheduled_for`` is null, the same as Run now: this was not a slot.
+    #: ``chained`` is a fire started because another job ended ok (TD-3817).
+    #: ``scheduled_for`` is null, the same as Run now: this was not a slot.
     trigger: Literal["schedule", "manual", "chained"]
+    #: ``missed`` is a slot skipped for lateness (TD-3813). ``waiting`` is a run parked
+    #: on an approval card (TD-3815). ``skipped`` is a regular slot blocked by a local
+    #: calendar (TD-3818). Its summary is ``calendar``, not the event title.
     status: Literal["ok", "failed", "missed", "waiting", "skipped"]
-    # As ``JobEntry.last_outcome`` (TD-5521).
+    #: As ``JobEntry.last_outcome`` (TD-5521).
     outcome: TurnOutcome | None = None
     summary: str | None = None
     session_id: str | None = None
-    # 1-based try and the budget (retries + 1) when the job retries
-    # (TD-3814). Null on a job that does not retry, and on Run now.
+    #: 1-based try and the budget (retries + 1) when the job retries
+    #: (TD-3814). Null on a job that does not retry, and on Run now.
     attempt: int | None = None
+    #: Budget for the slot, ``retries + 1``. Null alongside ``attempt``.
     attempts: int | None = None
-    # Names the job whose ok run started a chained fire (TD-3817). Null
-    # on a scheduled slot and on Run now.
+    #: Names the job whose ok run started a chained fire (TD-3817). Null
+    #: on a scheduled slot and on Run now.
     note: str | None = None
-    # Mail outcome for this fire (TD-3820). Null unless the channel is email.
+    #: Mail outcome for this fire (TD-3820). Null unless the channel is email.
     delivery: Literal["ok", "failed"] | None = None
     delivery_error: str | None = None
 
 
+#: @always runs
+#: @guide Reply to `list_job_runs`: that job's runs, newest first. `scheduled_for` is
+#: null for Run now. `status` may be `missed` for a slot skipped for lateness, or
+#: `waiting` for a run parked on an approval card (that line is updated in place when
+#: the turn finishes). `outcome` is as `last_outcome` on a job (TD-5521). `attempt` and
+#: `attempts` are set when the job retries. `trigger` may be `chained`, and `note` names
+#: the parent job (TD-3811, TD-3813, TD-3814, TD-3815, TD-3817).
 class JobRuns(DaemonEvent):
     """Response to ``list_job_runs`` (TD-3811).
 
@@ -6420,6 +8369,8 @@ class JobRuns(DaemonEvent):
     runs: list[JobRunEntry] = Field(default_factory=list)
 
 
+#: @always ok
+#: @guide Reply to `parse_job`: draft fields or a typed refusal. Not saved (TD-3803).
 class JobDraftReply(DaemonEvent):
     """Response to ``parse_job`` (TD-3803). Connection-scoped. Not saved."""
 
@@ -6436,6 +8387,8 @@ class JobDraftReply(DaemonEvent):
     paused: bool = False
 
 
+#: @always builtin, instruction, cadence, next_run, grace, retries, retry_delay, preset,
+#: engine, workspace
 class JobTemplateEntry(BaseModel):
     """One template on ``job_templates`` (TD-3816).
 
@@ -6453,7 +8406,7 @@ class JobTemplateEntry(BaseModel):
     grace: int | None = None
     retries: int = 0
     retry_delay: int | None = None
-    # Seconds, or null to use scheduler.max_run_seconds (TD-3819).
+    #: Seconds, or null to use scheduler.max_run_seconds (TD-3819).
     max_run: int | None = None
     preset: str | None = None
     engine: Literal["native", "grok"] | None = None
@@ -6461,6 +8414,11 @@ class JobTemplateEntry(BaseModel):
     email_to: str | None = None
 
 
+#: @always templates
+#: @guide Reply to `list_job_templates`, `save_job_template`, and `delete_job_template`.
+#: Built-ins first. `cadence` is the phrase, not cron. `next_run` may be an ISO instant
+#: or `tomorrow at H:MM`. `max_run` is seconds or null. Seq is fixed at 1 (TD-3816,
+#: TD-3819).
 class JobTemplates(DaemonEvent):
     """Response to list / save / delete template (TD-3816).
 
@@ -6470,11 +8428,14 @@ class JobTemplates(DaemonEvent):
     type: Literal["job_templates"] = "job_templates"
     seq: int = 1
     templates: list[JobTemplateEntry] = Field(default_factory=list)
-    # UPGRADE-02: the user's templates were saved by a newer TST Desk. They
-    # are not listed and cannot be changed here; the pane says why.
+    #: UPGRADE-02: the user's templates were saved by a newer TST Desk. They
+    #: are not listed and cannot be changed here; the pane says why.
     saved_by_newer: bool = False
 
 
+#: @always preset, engine, instruction
+#: @guide Reply to `get_session_job_source`: workspace, preset, engine, and instruction
+#: for one chat. Seq is fixed at 1. Does not save a job (TD-3816).
 class SessionJobSource(DaemonEvent):
     """Response to ``get_session_job_source`` (TD-3816).
 
@@ -6491,6 +8452,8 @@ class SessionJobSource(DaemonEvent):
     instruction: str = ""
 
 
+#: @guide Reply to `transcribe`: `ok`, `text` on success, `error` copy or a short
+#: `detail` code on failure. Never a URL (TD-4701).
 class Transcript(DaemonEvent):
     """Reply to ``transcribe`` (TD-4701). Connection-scoped.
 
@@ -6506,14 +8469,24 @@ class Transcript(DaemonEvent):
     error: str | None = None
 
 
+#: @guide The read-aloud voice (TD-5509): `status` (`absent`, `downloading`, `ready`,
+#: `unavailable`), `total_bytes`, `received_bytes`, and `detail` when the last download
+#: failed or there is nothing to offer. `setup_state` carries the same object as
+#: `read_aloud`. Seq is fixed at 1.
 class ReadAloudState(DaemonEvent):
-    """The read-aloud voice's download, as it goes (TD-5509). Seq is fixed at 1."""
+    """The read-aloud voice's download, as it goes (TD-5509). Seq is fixed at 1.
+
+    Sent to every window and phone.
+    """
 
     type: Literal["read_aloud_state"] = "read_aloud_state"
     seq: int = 1
     read_aloud: ReadAloudInfo
 
 
+#: @guide Reply to `read_aloud`: the request's `id`, `ok`, `audio_b64` (a mono 16-bit
+#: WAV, empty when the text had nothing to say), and `detail` on failure (TD-5509). Seq
+#: is fixed at 1.
 class ReadAloudAudio(DaemonEvent):
     """Reply to ``read_aloud`` (TD-5509). Connection-scoped.
 
@@ -6529,6 +8502,8 @@ class ReadAloudAudio(DaemonEvent):
     detail: str = ""
 
 
+#: @guide Reply to `test_email`: `ok`, and on failure `error_class` plus `message`. The
+#: password and the message body are not included (TD-3820).
 class EmailTestResult(DaemonEvent):
     """Reply to ``test_email`` (TD-3820). Connection-scoped.
 
@@ -6543,11 +8518,17 @@ class EmailTestResult(DaemonEvent):
     message: str = ""
 
 
+#: @guide GitHub connector snapshot (TD-4852). `phase` is `off`, `idle`, `pending`,
+#: `connected`, `expired`, `denied`, or `error`. `user_code` and `verification_uri` are
+#: shown in Settings while pending. Tokens and the device code are not included. Seq is
+#: fixed at 1. The same public fields ride on `setup_state.github`.
 class GithubStatus(DaemonEvent):
     """GitHub connector snapshot (TD-4852). Connection-scoped.
 
     Seq is fixed at 1 so it cannot rewind a session attach. The same
     shape rides on ``setup_state.github`` for a window that opens later.
+
+    No token and no device code.
     """
 
     type: Literal["github_status"] = "github_status"
@@ -6561,12 +8542,18 @@ class GithubStatus(DaemonEvent):
     message: str = ""
 
 
+#: @guide Microsoft connector snapshot (TD-4853). `phase` is `off`, `idle`, `pending`,
+#: `connected`, `denied`, `error`, or `expired`. `account` is the mailbox once signed
+#: in. Tokens and the authorization code are not included. Seq is fixed at 1. The same
+#: public fields ride on `setup_state.microsoft`.
 class MicrosoftStatus(DaemonEvent):
     """Microsoft connector snapshot (TD-4853). Connection-scoped.
 
     Seq is fixed at 1 so it cannot rewind a session attach. The same
     shape rides on ``setup_state.microsoft``. ``account`` is the mailbox,
     not a token.
+
+    No token and no authorization code.
     """
 
     type: Literal["microsoft_status"] = "microsoft_status"
@@ -6578,6 +8565,11 @@ class MicrosoftStatus(DaemonEvent):
     message: str = ""
 
 
+#: @guide Google connector snapshot (TD-4854). `phase` is `off`, `idle`, `pending`,
+#: `connected`, `denied`, `error`, or `expired`. `account` is the mailbox once signed
+#: in. `client_secret_stored` is a presence probe. The secret, the tokens, and the
+#: authorization code are not included. Seq is fixed at 1. The same public fields ride
+#: on `setup_state.google`.
 class GoogleStatus(DaemonEvent):
     """Google connector snapshot (TD-4854). Connection-scoped.
 
@@ -6618,7 +8610,7 @@ class CodeFeedCard(BaseModel):
     next: str = ""
     needs_you: str = ""
     updated: str | None = None
-    # TD-5442: the feed version this card last changed at (the counter in its ``rev``).
+    #: TD-5442: the feed version this card last changed at (the counter in its ``rev``).
     rev: int | None = None
 
 
@@ -6639,6 +8631,12 @@ class CodeFeedProblem(BaseModel):
     reason: str
 
 
+#: @guide The Code feed: `cards` from `cards/*.json` and the newest 200 `events` from
+#: `events.jsonl` (newest first) in `code_feed.folder`, plus `problems` for files that
+#: could not be read. The reply to `get_code_feed`, and pushed to viewers within about 2
+#: s of a change in the folder. On a hub, a paired computer's copy carries `machine` and
+#: `machine_name`, refreshed every 30 s; `unsupported` says that computer's TST Desk has
+#: no Code feed. Seq is fixed at 1 (TD-5440).
 class CodeFeed(DaemonEvent):
     """The Code feed: project cards and recent events (TD-5440).
 
@@ -6666,6 +8664,8 @@ class CodeFeed(DaemonEvent):
 
     type: Literal["code_feed"] = "code_feed"
     seq: int = 1
+    #: Where the feed's files are. Only this computer's own window is told: it is empty for a
+    #: phone or another computer.
     folder: str = ""
     available: bool = False
     cards: list[CodeFeedCard] = Field(default_factory=list)
@@ -6675,10 +8675,15 @@ class CodeFeed(DaemonEvent):
     machine: str | None = None
     machine_name: str | None = None
     unsupported: bool = False
+    #: TD-5442: this feed's version (``<epoch>.<n>``).
     rev: str | None = None
     events_rev: int | None = None
+    #: TD-5442: set on a delta: only what changed since the feed ``base``.
     base: str | None = None
+    #: On a delta: every card's id in order; a card not named is gone.
     card_ids: list[str] | None = None
+    #: On a delta: keep the first ``events_total`` of (new events + held events); null:
+    #: ``events`` is whole.
     events_total: int | None = None
 
 

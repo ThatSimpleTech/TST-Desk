@@ -741,6 +741,10 @@ export function storeRecoveredNotice(event: {
   if (event.from_backup > 0) back.push(`${event.from_backup} from the last good copy`);
   if (event.rebuilt > 0) back.push(`${event.rebuilt} rebuilt from their folders`);
   const recovered = back.length > 0 ? `Recovered ${back.join(" and ")}.` : "Nothing could be recovered from it.";
+  if (!event.kept_as) {
+    // TD-5568: the file was gone, so there is nothing that was kept.
+    return { severity: "banner", title: `Your ${what} file was missing`, body: recovered };
+  }
   return {
     severity: "banner",
     title: `Your ${what} file could not be read`,

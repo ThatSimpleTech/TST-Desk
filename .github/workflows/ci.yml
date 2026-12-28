@@ -66,6 +66,11 @@ jobs:
         # errors accumulated). See DECISIONS.md 2026-08-14.
         run: uv run mypy tstd
 
+      # TD-5566: the window's types, the samples, the guide's tables and the
+      # JSON Schema are what the script writes from tstd/protocol.py.
+      - name: Copies of the messages are up to date
+        run: uv run python scripts/generate_protocol.py --check
+
       - name: Test (pytest)
         run: uv run pytest -q --tb=short
         env:
@@ -81,6 +86,51 @@ jobs:
         env:
           TST_RELEASE_DENYLIST_TEXT: ${{ secrets.RELEASE_DENYLIST }}
           REQUIRE: ${{ github.event.pull_request.head.repo.fork != true && github.event.pull_request.user.login != 'dependabot[bot]' && '--require' || '' }}
+
+  # ── Whole jobs ──────────────────────────────────────────────────────
+  # A real engine with the shipped settings, a stand-in model and a played
+  # person (TD-5565, core/wholejobs/README.md). Beside the Python tests, not
+  # after them: these take minutes, those half an hour.
+
+  whole-jobs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: core
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Let the jobs make their boxes
+        # Each job runs in Linux namespaces of its own, made without root.
+        # Ubuntu 24.04 lets only programs with a profile do that.
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Sync dependencies
+        run: uv sync --frozen
+
+      - name: Typecheck (mypy)
+        run: uv run mypy wholejobs
+
+      - name: Whole jobs (pytest)
+        run: uv run pytest wholejobs -q --tb=short
+        env:
+          PYTHONUTF8: "1"
+          WHOLE_JOBS_REQUIRED: "1"
+          WHOLE_JOBS_KEEP: ${{ runner.temp }}/whole-jobs
+
+      - name: Keep the recordings of a red run
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: whole-jobs
+          path: ${{ runner.temp }}/whole-jobs
 
   # ── Computer-use MCP server ─────────────────────────────────────────
   # The package every computer-use driver goes through (tst-cu-mcp): its

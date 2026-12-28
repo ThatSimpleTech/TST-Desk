@@ -35,6 +35,7 @@ from .config import (
     McpServerConfig,
     ModelConfig,
     config_from_data,
+    config_text,
     ensure_user_config,
     is_loopback_url,
     load_config,
@@ -63,7 +64,7 @@ def save_active_preset(name: str, path: Path | None = None) -> Path:
             f"Unknown preset {name!r}; declared presets: {', '.join(sorted(config.presets))}"
         )
 
-    old_text = config_path.read_text(encoding="utf-8")
+    old_text = config_text(config_path)
     text = old_text
     new_line = f"active_preset: {name}"
     pattern = re.compile(r"^active_preset:.*$", re.MULTILINE)
@@ -86,7 +87,7 @@ def save_engine_kind(kind: str, path: Path | None = None) -> Path:
     if cleaned not in {"native", "grok"}:
         raise ConfigError(f"Unknown engine {kind!r}; expected 'native' or 'grok'")
     config_path = ensure_user_config(path)
-    old_text = config_path.read_text(encoding="utf-8")
+    old_text = config_text(config_path)
     text = old_text
     engine_kind = re.compile(
         r"(^engine:\s*\n(?:[ \t].*\n)*?[ \t]+kind:\s*)\S+",
@@ -234,7 +235,7 @@ def save_tier_slug(preset: str, tier: str, slug: str, path: Path | None = None) 
     if tier not in TIER_NAMES:
         raise ConfigError(f"Unknown tier {tier!r}; tiers are: {', '.join(TIER_NAMES)}")
 
-    old_text = config_path.read_text(encoding="utf-8")
+    old_text = config_text(config_path)
     # A role shared through an anchor gets its own entry first (audit of 0.5.8).
     lines = unshare(old_text, ("presets", preset, tier)).split("\n")
     presets_at = _find_key(lines, 0, len(lines), "presets", 0)
@@ -291,7 +292,7 @@ def split_role(preset: str, tier: str, path: Path | None = None) -> Path:
     differ in the resolved tree.
     """
     config_path = ensure_user_config(path)
-    old_text = config_path.read_text(encoding="utf-8")
+    old_text = config_text(config_path)
     new_text = unshare(old_text, ("presets", preset, tier))
     if new_text != old_text:
         commit(config_path, old_text, new_text, [])
@@ -347,7 +348,7 @@ def save_credential(
         raise ConfigError("Use at most 40 characters.", "name")
 
     config_path = ensure_user_config(path)
-    old_text = config_path.read_text(encoding="utf-8")
+    old_text = config_text(config_path)
     lines = old_text.split("\n")
     cred_at, cred_end = _ensure_credentials_header(lines)
     id_at = _find_key(lines, cred_at + 1, cred_end, cleaned_id, 2)
@@ -399,7 +400,7 @@ def delete_credential_entry(credential_id: str, path: Path | None = None) -> Pat
     """Remove a catalog entry. The keychain secret is the caller's job."""
     cleaned_id = credential_id.strip()
     config_path = ensure_user_config(path)
-    old_text = config_path.read_text(encoding="utf-8")
+    old_text = config_text(config_path)
     new_text = _without_credential_entry(old_text, cleaned_id, config_path)
     commit(config_path, old_text, new_text, [("credentials", cleaned_id)])
     return config_path
@@ -417,7 +418,7 @@ def remove_credential(
     """
     cleaned_id = credential_id.strip()
     config_path = ensure_user_config(path)
-    old_text = config_path.read_text(encoding="utf-8")
+    old_text = config_text(config_path)
     text = old_text
     intended: list[tuple[str, ...]] = []
     for preset, tier in unbind:
@@ -468,7 +469,7 @@ def save_tier_credential(
             f"{', '.join(sorted(config.credentials)) or '(none)'}"
         )
 
-    old_text = config_path.read_text(encoding="utf-8")
+    old_text = config_text(config_path)
     new_text = _tier_credential_text(old_text, preset, tier, cleaned, config_path)
     commit(config_path, old_text, new_text, [("presets", preset, tier, "credential")])
     return config_path
@@ -530,7 +531,7 @@ def save_judgments(
     if not isinstance(judgments, JudgmentsConfig):
         raise ConfigError(f"save_judgments expects a JudgmentsConfig, got {type(judgments)!r}")
     config_path = ensure_user_config(path)
-    old_text = config_path.read_text(encoding="utf-8")
+    old_text = config_text(config_path)
     lines = old_text.split("\n")
     block = [
         "judgments:",
@@ -667,7 +668,7 @@ def save_mcp_server(server_id: str, spec: McpServerConfig, path: Path | None = N
         _assert_mcp_http_url(spec.url, allow_remote=spec.allow_remote)
 
     config_path = ensure_user_config(path)
-    old_text = config_path.read_text(encoding="utf-8")
+    old_text = config_text(config_path)
     lines = old_text.split("\n")
     servers_at, servers_end = _ensure_mcp_servers_header(lines)
     id_at = _find_key(lines, servers_at + 1, servers_end, cleaned_id, 4)
@@ -687,7 +688,7 @@ def delete_mcp_server_entry(server_id: str, path: Path | None = None) -> Path:
     """Remove one ``mcp.servers`` entry. Unknown id is an error."""
     cleaned_id = server_id.strip()
     config_path = ensure_user_config(path)
-    old_text = config_path.read_text(encoding="utf-8")
+    old_text = config_text(config_path)
     lines = old_text.split("\n")
     mcp_at = _find_key(lines, 0, len(lines), "mcp", 0)
     if mcp_at < 0:
@@ -791,7 +792,7 @@ def save_model_preset(
         block.append(f"    {tier}:")
         block += tier_lines
 
-    old_text = config_path.read_text(encoding="utf-8")
+    old_text = config_text(config_path)
     lines = old_text.split("\n")
     presets_at = _find_key(lines, 0, len(lines), "presets", 0)
     if presets_at < 0:

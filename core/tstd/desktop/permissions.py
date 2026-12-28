@@ -121,7 +121,7 @@ def load_shown(data_dir: str | Path, platform: str = "macos") -> bool:
         return False
     try:
         data: Any = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError):
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
         return False
     return isinstance(data, dict) and data.get("shown") is True
 

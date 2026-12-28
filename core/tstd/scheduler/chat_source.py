@@ -177,9 +177,9 @@ def _from_events_file(path: Path) -> str | None:
     """
     try:
         raw = path.read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return None
-    for line in raw.splitlines():
+    for line in raw.split("\n"):  # not splitlines(): a text may hold U+2028 (TD-5568)
         if not line.strip():
             continue
         try:
@@ -197,7 +197,7 @@ def _from_events_file(path: Path) -> str | None:
 def _from_conversation_file(path: Path) -> str | None:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
     if not isinstance(raw, list):
         return None

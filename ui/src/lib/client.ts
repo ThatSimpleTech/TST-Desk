@@ -524,6 +524,19 @@ export class ProtocolClient {
     }
   }
 
+  /**
+   * The host has the engine (TD-5568): connect now, not at the end of a wait
+   * that doubles with every try. A start spent 0.4 s in it, at times 2 s,
+   * beside an engine that was ready. A try under way asks the host anew.
+   */
+  wake(): void {
+    if (this.stopped || this.state === "connected") return;
+    if (this.retryTimer !== null) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    this.reconnectAttempt = 0;
+    void this.open();
+  }
+
   private sendAttach(sessionId: string, fromSeq: number): void {
     // Only meaningful on an open, handshaken socket.
     this.send({ type: "attach", session_id: sessionId, from_seq: fromSeq });

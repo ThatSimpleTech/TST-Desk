@@ -168,6 +168,14 @@ def test_the_log_keeps_the_newest_fifty(tmp_path: Path) -> None:
     assert _stamp(0) not in history_path(tmp_path, "inbox").read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize("mark", ["\u2028", "\u2029", "\u0085"])
+def test_a_summary_with_an_odd_line_break_is_kept(tmp_path: Path, mark: str) -> None:
+    # TD-5568: splitlines() cut the run's line there, and the run was dropped.
+    _append(tmp_path, summary=f"one{mark}two")
+    _append(tmp_path, started_at=_stamp(1), summary="next")
+    assert [run.summary for run in list_runs(tmp_path, "inbox")] == ["next", f"one{mark}two"]
+
+
 def test_a_missing_log_is_empty_and_creates_nothing(tmp_path: Path) -> None:
     assert list_runs(tmp_path, "inbox") == []
     assert not history_path(tmp_path, "inbox").exists()

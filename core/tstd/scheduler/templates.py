@@ -218,7 +218,7 @@ def _load_user(data_dir: str | Path) -> _UserRows:
         return _UserRows()
     try:
         raw: Any = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         # The message can quote the file. The file can hold a key.
         log.warning(
             "job templates unreadable, starting empty",

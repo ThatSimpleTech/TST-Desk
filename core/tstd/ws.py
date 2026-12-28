@@ -41,6 +41,7 @@ import websockets.exceptions
 from websockets.asyncio.server import Server, ServerConnection, serve
 
 from .attachments import WS_MAX_FRAME_BYTES
+from .data_version import read_only
 from .identity import load_or_mint_machine_id
 from .logging import get_logger
 from .net_log import host_class
@@ -630,18 +631,21 @@ class WebSocketServer:
         if extra is not None:
             try:
                 self._extra_server = await self._listen(extra, self._port)
-            except OSError:
-                loopback.close()
-                await loopback.wait_closed()
-                self._server = None
-                raise
-            self._extra_host = extra
+                self._extra_host = extra
+            except OSError as e:
+                # TD-5568: the network may not be up yet at login. The app
+                # starts without the address, as it does when the interface
+                # is not there; switching remote attach on tries it again.
+                log.warning(
+                    "remote attach is on but its address could not be opened",
+                    extra={"extra_fields": {"bind": extra, "error": e.strerror or str(e)}},
+                )
 
         write_port_file(self.data_dir, self._port, self._token)
         # A 127.0.0.1 extra is still loopback — no remote token. Tests may
         # inject is_remote_connection without binding a second host.
         if (
-            extra is not None and not is_loopback_host(extra)
+            self._extra_host is not None and not is_loopback_host(self._extra_host)
         ) or self._is_remote_connection is not None:
             self._issue_remote_token()
 
@@ -896,7 +900,8 @@ class WebSocketServer:
         while token == self._token:
             token = generate_token()
         self._remote_token = token
-        write_remote_token_file(self.data_dir, token)
+        if read_only() is None:  # UPGRADE-02: a newer version's folder
+            write_remote_token_file(self.data_dir, token)
 
     async def rotate_remote_token(self) -> bool:
         """Replace the remote token and drop its remote clients (TD-5005).
@@ -1159,7 +1164,7 @@ def read_port_file(data_dir: Path) -> dict[str, Any] | None:
         return None
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
     if not isinstance(data, dict):
         return None

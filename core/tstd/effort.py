@@ -18,6 +18,9 @@ from __future__ import annotations
 
 from typing import Any, Literal, TypeGuard, get_args
 
+#: Reasoning effort, as sent on the wire (``xhigh`` is the picker's "Extra"). Ultracode
+#: is a switch of its own (TD-5195), not a level; an older peer's effort "ultracode"
+#: means Max with the switch on.
 EffortLevel = Literal["low", "medium", "high", "xhigh", "max"]
 
 EFFORT_LEVELS: tuple[str, ...] = get_args(EffortLevel)

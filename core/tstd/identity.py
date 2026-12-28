@@ -15,7 +15,7 @@ import secrets
 import tempfile
 from pathlib import Path
 
-from .data_version import guard_write
+from .data_version import guard_write, read_only
 from .logging import get_logger
 
 log = get_logger("tstd.identity")
@@ -34,7 +34,7 @@ def load_or_mint_machine_id(data_dir: Path) -> str:
 
     A damaged file is replaced. A file that cannot be written still
     yields an id for this run (logged), so the daemon always starts;
-    the next run mints again.
+    the next run mints again. So does a newer version's folder (TD-5568).
     """
     path = Path(data_dir) / MACHINE_ID_FILE
     try:
@@ -44,6 +44,8 @@ def load_or_mint_machine_id(data_dir: Path) -> str:
     if MACHINE_ID_RE.match(current):
         return current
     minted = mint_machine_id()
+    if read_only() is not None:  # UPGRADE-02: a newer version's folder
+        return minted
     try:
         _write_atomic(path, minted)
     except OSError as e:

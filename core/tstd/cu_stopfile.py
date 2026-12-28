@@ -45,7 +45,7 @@ _REASONS: dict[str, StopReason] = {PAUSED_REASON: "paused", STOPPED_REASON: "sto
 def _configured_stop_file(config: Path) -> str | None:
     try:
         raw: Any = yaml.safe_load(config.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError):
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
         return None
     if not isinstance(raw, dict):
         return None

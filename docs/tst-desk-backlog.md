@@ -18093,3 +18093,124 @@ All three stand on the sunken ground (#f1eee6): the accent as text (#b4532a, 4.3
 a string in code (#3e7a4e, 4.42). They were so before there were looks, and Classic stays as it is.
 
 **Size:** 13 · **Depends on:** TD-5202, TD-5531 · **Status:** In progress
+
+### TD-5565 — Whole jobs from outside: the runner
+
+The engine's tests know it from inside. A part of it written in another language could not run them, and a fault
+between the parts, such as a message that a window drops, passes them. A whole job starts an engine as the app
+does, with the shipped settings, and checks what the person gets.
+
+- [x] The engine is a command. The jobs know it only by its socket, its files and its exit, and a test makes sure
+      that nothing in `core/wholejobs/` imports `tstd`
+- [x] Each job runs in a box of its own: an empty home, its own key store, a network with nothing but loopback.
+      Jobs run side by side, and beside a TST Desk that somebody uses
+- [x] The model is a stand-in whose answers stand in the job: pieces of a stream, tool calls, usage, errors, a cut
+      connection, slowness. An answer can check the request it answers
+- [x] The person is played: messages with files, approvals, answers to questions, Stop, a window that leaves and
+      comes back, a second window, a phone
+- [x] Everything is recorded in one folder a job: the requests as bytes, the messages both ways, the project and
+      the data folder before and after, the engine's own output, times, bytes written
+- [x] `compare` lists every difference between the recordings of two engines. What may differ is one short list with
+      a reason for each entry. The same engine twice gives none
+- [x] Every job also checks that others cannot read what the engine keeps, that it starts and ends in the time the
+      app gives it, and that nothing it started is left at work. A run that is stopped ends all of its boxes
+- [x] Six jobs: a small piece of work that ends as done; a question and an approval; Stop in the middle of an
+      answer; a window that leaves in the middle of an answer and comes back; a hard stop and a restart; a private
+      key in two pieces of a streamed answer
+- [x] Twenty jobs about the front, what stands between a window or a phone and the work: who is let in, a phone and
+      what it may do, the list and the search, two windows on one chat, a window that stops reading, a very long
+      chat, an answer that already runs, messages that are refused, files to fetch, keys, damaged files, data of
+      another version, a hard stop, the engine as a program. Each was red once with one wrong line in the engine
+- [x] A job that shows a fault of the engine is marked with it and does not fail the run: it is red, says which
+      fault it is, and turns the run red when it says anything else. The marks went when TD-5568 mended the faults; one
+      is left: the other windows are not told that work has come to a good end
+- [x] A check of its own on GitHub, beside the others
+- [x] Twenty jobs about the work: how a turn ends and what it names as left, a plan, a refusal, Stop and "continue",
+      a question in Spanish, a server that goes away, an empty account with and without a backup, a stuck job with
+      a stronger model, a helper, a scheduled and an unattended run, a chat that is shortened, a picture, a long
+      command. Each was red once with one wrong line in the engine; the one with a known fault was good with the
+      line at fault mended
+- [x] 23 faults were put back into the engine, one wrong line each: five from the work on jobs that ended too early,
+      ten in what the front does, eight in the work. All but one were chosen before the jobs were read. The 46 jobs
+      noticed six of the 22; `compare` noticed five more
+- [x] Fourteen jobs were added for the others: a failed check behind one that passed, a command line that cannot be
+      taken apart, a check that was written wrong and mended, a goal of which the model never says that it is met, a
+      step left out of the list, the start of a key without its end, a message changed later, undo, a project's own
+      instructions and memory, the files of a message, an edit that fits in two places, another model for one chat,
+      commands that ask again once their list is off, and what a deleted chat leaves behind, which showed a fault that
+      TD-5568 mended. Two jobs look at more: what a phone is sent at any time, and that a job for one hour runs
+      once. Now each of the 23 turns a job red
+- [x] Somebody who had built nothing of it put back 49 more faults. 12 turned a job red, `compare` told 11 more, and 26
+      were noticed by nothing. So there are 84 jobs now: a phone that is paired with what the screen shows, a leave
+      that ends, all kinds of keys, keys and copies outside the data folder, addresses in the log, a call in pieces, a
+      cut answer, thoughts, cached words, "Always allow", a message into a running turn, names in every script and of
+      sent files, the best find first, a chat begun with a chosen model, a slow start, and what other windows are told.
+      Each of the 26 turns a job red now
+- [x] The same check found right engines that were red or different. A window takes only the answer to its own question,
+      JSON counts by its content, times count by how they are written and when, and how a picture is drawn does not
+      count
+- [x] All jobs together take some five minutes, four side by side: the long ones begin first, and a wait ends when
+      what it waits for is there
+- [x] The 84 jobs three times on one commit: none red but for the one that is marked, and no difference between the
+      runs
+- [x] The README says how to run them
+
+**Size:** 8 · **Status:** In review
+
+### TD-5566 — A message is described once, and everything else is written from it
+
+A message was written by hand in four places: the model in Python, the window's type, a sample and a row in the
+guide. The copies had drifted. Fourteen comments in the window's file stood above the wrong type, one field was
+missing there, and 26 messages had no sample.
+
+- [x] `core/tstd/protocol.py` is the one place. `core/scripts/generate_protocol.py` writes from it the window's
+      `protocol.ts`, the samples, the two tables of `docs/architecture.md` and `docs/protocol.schema.json`
+- [x] `docs/protocol.schema.json` is a JSON Schema of every message, so that a part in another language can read
+      and write the same ones. It takes every sample
+- [x] No message changes. The window's code and its tests stay as they are, and so do the samples there were
+- [x] The comments and the narrower types of `protocol.ts` are kept. They are said in Python now, once
+- [x] Every message has a sample. One without a hand-written one gets it from its types
+- [x] CI and the suite fail when a copy is not what the script writes, and name the copy and the first difference
+- [x] The guide says step by step how a message is added
+- [x] A message whose union was forgotten stops the script, and is named
+- [x] The schema says what a new front has to know: a direct error has no `seq` (`ErrorReply`), which fields a phone
+      isn't sent, that the window counts on every event's `seq`, and all that the engine takes from a client
+- [x] "Sign and start" says "no limit" where a charter sets a limit to null
+
+**Size:** 5 · **Depends on:** TD-204 · **Status:** In review
+
+### TD-5568 — What the window shows is whole, and one bad file stops nothing
+
+A chat opened during an answer missed the letters that came while its past was being sent. A key that a model
+wrote a few letters at a time stood readable in the chat and in the search. One settings file with bytes that are
+no text ended every start. And what one window changed in the list, the others showed only after a restart.
+
+- [x] A window that opens a chat during an answer gets every message, once and in order
+- [x] A key in a streamed reply, in the model's thinking and in a command's output is hidden however it is cut
+      up. Letters wait only while the end of the text may still be the start of a key
+- [x] The key saved for a model's host is hidden wherever it is said, whatever its shape
+- [x] A key in a chat's name is hidden before the name is cut to 60 letters
+- [x] A message with a line separator (U+2028, U+2029, U+0085) comes back after a restart
+- [x] A file whose bytes are no text is treated like any other damaged file: the app starts, the chat opens
+- [x] A newer version's data folder without its machine id or remote token opens read-only
+- [x] The app starts when the saved remote address isn't there
+- [x] A missing chat list is put together again from its backup and the chats' folders, and the window says so
+- [x] New, renamed, starred, filed away, moved and deleted chats, pinned folders, coworker mode and remote attach
+      reach every open window
+- [x] A deleted chat's words are in no file of the search and in no copy of the list
+- [x] A save of the list that a hard stop cut short leaves no file behind after the next start
+- [x] The window connects as soon as the host has the engine, not at its next try
+
+**Size:** 8 · **Depends on:** TD-5129, TD-5160, TD-5201 · **Status:** In review
+
+### TD-5570 — Every window is told when a chat's work begins and when it is over
+
+A window hears only the chat it shows; for the others it has the list. The list went out when a chat got a mark
+(failed, needs you, cut off) or a name. Work that ends well gives none, so another window, or the phone, went on
+showing "Working" until something else in the list changed. The start of a second message went untold, too.
+
+- [x] A chat whose turn begins or ends sends the list to every window. What happens within 50 ms shares one list, as before
+- [x] A chat with another message waiting stays at work between the two
+- [x] A cancelled chat is no longer at work in any window
+
+**Size:** 1 · **Depends on:** TD-5523 · **Status:** Done

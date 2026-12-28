@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from ..config import EmailNotifyConfig, ensure_user_config
+from ..config import EmailNotifyConfig, config_text, ensure_user_config
 from ..config_txn import commit
 from ..config_write import _block_bounds, _find_key
 
@@ -18,7 +18,7 @@ from ..config_write import _block_bounds, _find_key
 def save_email_notify(email: EmailNotifyConfig, path: Path | None = None) -> Path:
     """Replace or append ``notify.email``. Never writes a password key."""
     config_path = ensure_user_config(path)
-    old_text = config_path.read_text(encoding="utf-8")
+    old_text = config_text(config_path)
     lines = old_text.split("\n")
     block = _email_block(email)
     notify_at = _find_key(lines, 0, len(lines), "notify", 0)

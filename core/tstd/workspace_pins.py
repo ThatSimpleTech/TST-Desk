@@ -27,7 +27,7 @@ def load_workspace_pins(data_dir: str | Path) -> list[str]:
         return []
     try:
         data: Any = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError):
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
         return []
     if not isinstance(data, dict):
         return []

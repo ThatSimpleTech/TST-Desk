@@ -49,7 +49,7 @@ def load_pins(workspace: Path) -> list[PinRecord]:
         return []
     try:
         data: Any = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as exc:
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
         log.warning(
             "pins.yaml unreadable",
             extra={"extra_fields": {"path": str(path), "error": str(exc)}},

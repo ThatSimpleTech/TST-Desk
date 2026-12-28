@@ -104,7 +104,10 @@ def _load_grok_session_id(session: Session) -> str | None:
     path = _session_id_path(session)
     if path is None or not path.is_file():
         return None
-    text = path.read_text(encoding="utf-8").strip()
+    try:
+        text = path.read_text(encoding="utf-8").strip()
+    except UnicodeDecodeError:
+        return None
     return text or None
 
 

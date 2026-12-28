@@ -374,6 +374,7 @@ async def _show_progress_note(session: Session, messages: list[ChatMessage], tex
     messages.append(ChatMessage(role="assistant", content=text))
     await session.conversation_changed()
     await session.event_log.add(AssistantDelta(session_id=session.id, delta=text, seq=1))
+    await session.event_log.end_reply()
 
 
 def _nobody_can_resume(session: Session) -> bool:
@@ -711,6 +712,7 @@ async def _refuse_prompt(
     await session.user_turn_logged(queued)
     note = f"{HOOK_BLOCKED_NOTE}{reason}"
     await session.event_log.add(AssistantDelta(session_id=session.id, delta=note, seq=1))
+    await session.event_log.end_reply()
     await _emit_turn_complete(session, tier, turn_start, tracker, error_code="hook_blocked")
 
 
@@ -1000,6 +1002,9 @@ async def _stream_and_parse(
         # task was scheduled to close it, and the server kept generating
         # meanwhile. Closing here hangs up before the turn moves on (TD-5158).
         await _close_stream(stream)
+
+    if not failed:
+        await session.event_log.end_reply(response_id)
 
     # Tokens the provider reported are recorded even when the call ended
     # badly — they were spent either way, and a cancelled or failed call
