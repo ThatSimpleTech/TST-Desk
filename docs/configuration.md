@@ -688,6 +688,9 @@ Resume, and a job the agent proposes. The start is not held back.
 | `telegram` | mapping | see below | Telegram Bot API `sendMessage`. |
 | `email` | mapping | see below | Report for a scheduled job (TD-3820), and alerts to your own mailbox (TD-5507). |
 
+A scheduled job that delivers its report to Slack or ntfy sends that channel one message about how it ended, the
+report; the alert about the same ending goes only to the other channels (TD-5579).
+
 #### `notify.slack`
 
 | Key | Type | Default | Effect |
@@ -771,7 +774,8 @@ the refresh token live in the OS keychain as `tst-github-oauth`, never
 in this file and never in a log. Pydantic leaves the hosts empty; the
 shipped `config.yaml` sets the public hosts `api.github.com` and
 `github.com`. A missing host keeps the connector off, the same as a
-missing client id.
+missing client id. The agent is offered the GitHub tools once somebody is signed
+in, from the next model call after the sign-in on (TD-5579).
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
@@ -3963,14 +3967,15 @@ load with `extra_body must be plain JSON`.
 the request again at once without it, or under the name the server asks for (TD-5516). That goes
 for the fields TST Desk sends itself and for the ones in `extra_body`, on every call to the model.
 When only the value was refused, another value is still sent. What it found is kept for that model
-on that server until the engine stops, so the first request after a restart may be refused once
-more. A field left out this way is named in the reply to **Test**, in Doctor's `provider` row and in the log
-(`model server refused a setting`). A refusal that names no setting is not sent again.
+on that server, also over a restart, in `refused-settings.json` in the data folder (TD-5579). After 30
+days it is left out, so a server that takes the setting by now is asked again, at the price of one
+refused request. Delete the file while TST Desk is stopped to ask at once. A field left out this way
+is named in the reply to **Test**, in Doctor's `provider` row and in the log (`model server refused a setting`). A refusal that names no setting is not sent again.
 
 **A model that needs the Responses API.** OpenAI's current models take tools only on
 `/v1/responses` and refuse them on Chat Completions with a message that says so. TST Desk then
 sends the request there and uses that API for every later call to that model on that server
-(TD-5517), also until the engine stops. `api: responses` in the model's entry goes there from the
+(TD-5517), kept the same way. `api: responses` in the model's entry goes there from the
 first call. Requests carry `store: false`, so the provider is asked not to keep the conversation;
 the model's sealed reasoning goes back to it between tool steps and is never shown. `extra_body`
 applies there too, in that API's own words: `reasoning_effort` becomes `reasoning.effort`, and
@@ -4224,6 +4229,13 @@ each one as `steering_decision` `expired` when it restores the session, its card
 come back, and the agent has to propose it again. A card the daemon no longer holds says
 that nothing was written and offers only Dismiss.
 
+**Text that steers later chats is named (TD-5579).** Project skills (`.tst/skills/`, `.claude/skills/`),
+slash commands (`.tst/commands/`, `.claude/commands/`), named workers (`.tst/agents/`) and memory
+(`.tst/memory/`) stay writable, and every later chat in the project reads them. When the agent has written
+one, with a file tool or a command, the chat has a line that names it: "This text will steer later chats in this
+project". A click opens the file. Nothing is asked or stopped. What a delegated worker writes in a worktree of
+its own, and what the Grok CLI writes, isn't named.
+
 **Paths that run code later ask first (TD-5108).** Some files run nothing when written, but
 git, a login shell, direnv or an editor runs what they say the next time it starts. A write to
 one of them is Class C, so it asks even though it is inside the workspace and inside this
@@ -4252,8 +4264,10 @@ into these paths (`echo … > .git/hooks/pre-commit`, `… >> ~/.bashrc`,
 count. On Windows, where a command runs through `cmd /c`, the line is
 also read the way cmd reads it (TD-5157): `\` separates folders, `^` escapes the next character,
 and `>`, `>>`, `1>` and `>&` redirect with or without a space, so `echo x > .git\hooks\pre-commit`
-and `type nul > "%USERPROFILE%\.gitconfig"` ask too. Other shell write forms (`cp`, `mv`,
-`sed -i`, `copy`) are not parsed; they ask through the shell floor below. Unlike a steering
+and `type nul > "%USERPROFILE%\.gitconfig"` ask too. The common ways to write a file are
+read as well (TD-5579): `cp`, `mv`, `install`, `ln`, `sed -i`, `perl -i`, a small `python -c`,
+also after a `cd`, on a second line, in `$( )` and in `bash -c '…'`. A form that is not read (cmd's
+`copy`, `git checkout … -- FILE`, a script) asks through the shell floor below. Unlike a steering
 file, you can approve the write. An `auto` policy rule cannot pre-approve it (§4.4), and
 "Always allow" is not offered. Reads are unaffected. Skip-all runs these writes without asking,
 like every other Class C ask (§4.4); an autonomous run stops on them.
@@ -4331,8 +4345,19 @@ classifier's say-so (TD-4805). The one exception is the fixed read-only list in
 rule table, never from a model's judgment. Settings → Policy **Dangerously skip permissions**
 promotes every ask to auto, including shell and Class C (TD-806) — that is skip
 everything; turning it on accepts that unparsed write forms and Class C steering
-redirects will run. "Always allow this in this workspace" still writes a rule for the
+writes will run. "Always allow this in this workspace" still writes a rule for the
 exact command, not a blanket `shell: **`. A `never` rule still refuses.
+
+**Dangerous commands are Class C (APPROVE-02, TD-5579).** The card shows such a command as dangerous and
+doesn't offer "Always allow", and an autonomous run stops on it. It is one that deletes, overwrites or
+moves something outside the workspace, deletes the workspace itself, runs as root (`sudo`), works on
+a disk, force-pushes (`git push --force`, `-f`, `+main`), deletes files git doesn't know
+(`git clean -f`), installs a system package (`apt install`, `brew install`), or shows or copies a stored
+key (`cat ~/.ssh/id_ed25519`). It counts in every spelling TST Desk can read: `~` and `$HOME`, git's own
+options in front (`git -C dir push -f`), braces, quotes, a `cd` before it, and the places named above.
+`pip install`, `npm ci` and `rm -rf build` in the project are ordinary commands. So is writing a file of its own
+under `/tmp` with `>`; deleting, moving or copying over one there (`rm -rf /tmp/x`) counts as
+dangerous. In an unattended run's container, the container's own packages, home and `/tmp` are not outside.
 
 **File contents change through `fs_edit` and `fs_write`, not the shell.** Only those two
 tools name the files they touch, so only their changes get a diff in the Files and Work panes,
@@ -4761,7 +4786,9 @@ build or a log tail: the command starts and the call returns a job id (`job-1`, 
 session) at once. Starting one is a `shell` call like any other, so it asks, runs from the
 read-only list, or is refused in plan mode exactly as the same command would in the foreground.
 `on_timeout: "background"` keeps a command that reaches `timeout_secs` running as a job instead of
-killing it; the result carries what it printed so far, with no exit code yet. The default,
+killing it; the result carries what it printed so far, with no exit code yet. An unattended run and a
+delegated task can't keep one: the command is killed, and the result says that the wish was not
+followed (TD-5579). The default,
 `"kill"`, kills the process group as before. `shell_job_output` returns what a job printed since
 the last read (stdout and stderr together, at most 20,000 characters a call, fewer on a small
 tier; `wait_secs` up to 30 waits for new output first; no `job_id` lists the jobs). When there is
@@ -4985,7 +5012,8 @@ delivers. Both are reported as defects; neither is fixed here.
   it meant: any command. The allowlist narrows a path that is already guarded, since no rule in
   the classifier's table matches on tool name, so a shell call defaults to class B and the user
   answers for it.
-- **`network` gates the web tools, not the shell.** Since TD-4808 the allowlist is enforced
+- **`network` gates the web tools, not a chat's shell.** (For an unattended run see
+  §4.1.) Since TD-4808 the allowlist is enforced
   where a host is visible to the classifier: `web_fetch` reduces its `url` argument to a bare
   host, and `web_search` answers for every host in its chain (`search.base_url` plus
   each fallback). A host outside the list is Class C (refused); an allowlisted host still
@@ -5297,12 +5325,9 @@ runs, so a saved edit counts on the next call.
   `agent` argument takes one of their names. With no definitions the tool is unchanged.
 - **`@name` in a message** points the turn at that worker: the model is told to hand the task to
   it with `delegate`. The approval card and the call are the usual ones.
-- **The agent cannot write them.** Both trees are refused like steering files (prime directive
-  4): `fs_write`, `fs_edit`, and a shell redirect or `tee` into them, are Class C, inside the
-  workspace or not. Other shell write forms (`cp`, `mv`, `sed -i`, `rm`, a `cd` first) are not
-  parsed and fall to the shell floor's Class B, as for `AGENTS.md` and `.tst/commands`
-  (TD-5161), so Skip all approvals or an autonomous run can run them. They are not proposable
-  with `propose_steering_edit` either, and the refusal says so; edit them yourself.
+- **The agent can write the workspace's own**, like a skill or a slash command, and the chat says so
+  (§4.1). `~/.tstdesk/agents/` is outside the workspace, so a write there is Class C. They are not
+  proposable with `propose_steering_edit`, and the refusal says so.
 - **Plan mode** runs only a worker with no `fs_write`, `fs_edit` or `shell`.
 - They load from a workspace you have not trusted (§4.8), so a definition can only narrow what a
   built-in delegated child already has: its tools fit inside one child kind, its policy only
