@@ -91,9 +91,11 @@ export function noticeFor(event: DaemonEventUnion, nameOf?: MachineNamer): OsNot
 	if (event.type === "turn_complete") {
 		// TD-5521: a job says how it ended, and what it leaves for the person.
 		const outcome = event.failed ? null : (event.outcome ?? null);
+		// TD-5579: what never ran, in the words of the line in the chat.
+		const notRun = event.failed ? "" : (event.not_run ?? "");
 		if (outcome !== null) {
 			const needs = event.needs ?? [];
-			const left = [failedFirst(needs).map(needLine).join("; "), beforeLine(event.before ?? [])];
+			const left = [failedFirst(needs).map(needLine).join("; "), beforeLine(event.before ?? []), notRun];
 			return {
 				title: onWhere(endingTitle({ outcome }), event.session_id, nameOf),
 				body: banner(left.filter((text) => text !== "").join(". ")) || "The agent finished the job",
@@ -102,7 +104,7 @@ export function noticeFor(event: DaemonEventUnion, nameOf?: MachineNamer): OsNot
 		}
 		return {
 			title: onWhere(event.failed ? "Turn failed" : "Turn complete", event.session_id, nameOf),
-			body: event.failed ? failedTurnBody(event.error_code) : "The agent finished a turn",
+			body: event.failed ? failedTurnBody(event.error_code) : banner(notRun) || "The agent finished a turn",
 			kind: "turn",
 		};
 	}

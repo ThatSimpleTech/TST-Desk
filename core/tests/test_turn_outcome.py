@@ -402,10 +402,13 @@ async def test_what_is_from_before_is_in_the_alert_and_on_the_command_line(
     assert done.as_json()["before"] == [need.model_dump() for need in before]
 
 
-async def test_the_command_line_says_what_never_ran(capsys: pytest.CaptureFixture[str]) -> None:
-    """The alert stays as it is for a turn that was no job."""
+async def test_the_alert_and_the_command_line_say_what_never_ran(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     event = _ended(None).model_copy(update={"not_run": NOT_RUN})
-    assert message_for(event) == "Turn complete: The agent finished a turn"
+    assert message_for(event) == NOT_RUN
+    done_job = _ended("checked").model_copy(update={"not_run": NOT_RUN})
+    assert message_for(done_job) == f"Done and checked. {NOT_RUN}"
     assert _visible_event_line(event.model_dump()) == NOT_RUN
     text = _Reader(session_id="s1", output="text", ours=True, content=None)
     done = await text.feed(None, event.model_dump())

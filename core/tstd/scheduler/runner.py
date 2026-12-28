@@ -227,15 +227,22 @@ async def channel_notify(config: ModelConfig, channel: DeliverTo, summary: str) 
     ``Daemon`` uses this when no test injects ``notify_send``. Operational
     failures stay inside ``notify.*.send`` (logged, never raised, URL redacted).
     """
+    if await _post(config, channel, summary) is False:
+        # TD-5579: it was to say the ending too, so no alert did. One line of it
+        # may still get through where the report does not.
+        await _post(config, channel, summary.partition("\n")[0])
+
+
+async def _post(config: ModelConfig, channel: DeliverTo, text: str) -> bool:
     if channel == "slack":
         from ..notify.slack import send as slack_send
 
-        await slack_send(config, summary)
-        return
+        return await slack_send(config, text)
     if channel == "ntfy":
         from ..notify.ntfy import send as ntfy_send
 
-        await ntfy_send(config, summary)
+        return await ntfy_send(config, text)
+    return True
 
 
 class RecordingDeliver:
@@ -746,6 +753,7 @@ async def run_turn_on_daemon(
     # TD-5137: nobody watches this turn, so it cannot start background
     # shell jobs that would outlive the run. Cleared on return.
     session.scheduled_run = True
+    session.reports_to = pin.deliver_to  # the alerts take it back at the turn's end
     # TD-5263: read by the daemon's skip-all hooks for this session.
     session.ignores_skip_all = pin.ignore_skip_all
     if (place := _TURN.get()) is not None:
@@ -757,6 +765,8 @@ async def run_turn_on_daemon(
         session.job_turn = session.waits_for = None
         if stop is not None:
             stop.cancel()
+    if not result.waiting and _finished_turn(session) is None:
+        session.reports_to = None  # cut off before its end: the next turn is a person's
     # SECUX2-01: a run nobody watches never waits on the trust card; it ran
     # without the project's own files, and its receipt says so in one line.
     if folder_trust.withheld(session.workspace_path):

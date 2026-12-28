@@ -38,7 +38,8 @@ def message_for(event: DaemonEvent) -> str | None:
         if event.failed:
             detail = event.error_code or "The turn did not finish"
             return f"Turn failed: {detail}"
-        # TD-5521: a job says how it ended, and what it leaves for the person.
+        # TD-5521: a job says how it ended, and what it leaves for the person;
+        # any turn says what never ran (TD-5579), in the words of the chat.
         ending = ending_of(event)
         return ending or "Turn complete: The agent finished a turn"
     if isinstance(event, ProviderRetry):

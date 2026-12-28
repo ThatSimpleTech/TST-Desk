@@ -48,6 +48,8 @@ class ScheduledPin:
     job_id: str | None = None
     # TD-5534: the job's own zone, which its message is dated in.
     timezone: str | None = None
+    # TD-5579: where its report goes.
+    deliver_to: str | None = None
 
 
 # None, not a shared ScheduledPin(): ContextVar defaults must not be a
@@ -65,6 +67,7 @@ def bind_scheduled_pin(job: Job) -> Token[ScheduledPin | None]:
             ignore_skip_all=job.origin == "agent" and not job.allow_skip_all,
             job_id=job.id,
             timezone=job.timezone,
+            deliver_to=job.deliver_to,
         )
     )
 

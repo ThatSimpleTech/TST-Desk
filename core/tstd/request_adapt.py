@@ -8,8 +8,8 @@ the calls the app makes for itself.
 
 A 400 (or 422) that names a setting of the request is answered here: the
 request goes out again without that setting, or under the name the server
-asks for. What worked is kept per server and model, for as long as the
-engine runs, so the next request is right the first time. A refusal that
+asks for. What worked is kept per server and model, over a restart too
+(refused_store.py), so the next request is right the first time. A refusal that
 names no setting is not touched: sending it again would only be refused
 again.
 
@@ -27,9 +27,11 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from dataclasses import asdict, dataclass, field, replace
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, get_args
 
+from . import refused_store
 from .logging import get_logger
 from .refusal_words import own_words
 from .wires import ModelApi
@@ -48,6 +50,7 @@ _PLAIN = frozenset({"temperature"})
 
 #: A server that names what the setting asks for instead of the setting.
 _NO_THINKING = re.compile(r"\bnot support (?:the )?(?:thinking|reasoning|effort)\b", re.IGNORECASE)
+_APIS: frozenset[str] = frozenset(get_args(ModelApi))
 _THINKING_SETTINGS = ("reasoning_effort", "reasoning.effort", "output_config.effort", "think")
 
 # ``"loc": ["body", "top_k"]`` in JSON, or the Python tuple some servers quote.
@@ -93,6 +96,8 @@ class Refusal:
     value: Any = None
     #: Another value of the same setting is still sent.
     value_only: bool = False
+    #: When it was learned (ISO 8601).
+    learned: str = field(default="", compare=False)
 
     def applies_to(self, body: dict[str, Any]) -> bool:
         found, value = _get(body, self.setting)
@@ -114,15 +119,19 @@ class RefusedSettings:
     """What each model on each server was found to refuse.
 
     One instance per engine, shared by every client it builds
-    (``Daemon._build_client``). It is not saved: a server that learns to
-    take a setting is asked again after a restart, at the price of one
-    refused request per model.
+    (``Daemon._build_client``). With a *path* it is kept there over a restart
+    (TD-5579), each entry for 30 days: a server that learns to take a setting is
+    asked again after that, at the price of one refused request per model.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, path: Path | None = None) -> None:
+        self._path = path
         # By API too: they name their settings differently.
         self._known: dict[tuple[str, str, ModelApi], list[Refusal]] = {}
         self._apis: dict[tuple[str, str], ModelApi] = {}
+        self._apis_learned: dict[tuple[str, str], str] = {}
+        for entry in refused_store.load(path) if path is not None else ():
+            self._take(entry)
 
     def open(
         self,
@@ -149,12 +158,42 @@ class RefusedSettings:
                 body = refusal.change(body)
         return body
 
+    def _take(self, entry: refused_store.Entry) -> None:
+        """One entry of the file; one that does not read as one is passed over."""
+        server, model, api = entry.get("server"), entry.get("model"), entry.get("api")
+        if not (isinstance(server, str) and isinstance(model, str) and api in _APIS):
+            return
+        learned = entry["learned"]
+        setting = entry.get("setting")
+        if setting is None:
+            self._apis[server, model], self._apis_learned[server, model] = api, learned
+        elif isinstance(setting, str) and isinstance(sent_as := entry.get("sent_as", ""), str):
+            value_only = entry.get("value_only") is True
+            refusal = Refusal(setting, sent_as, entry.get("value"), value_only, learned)
+            self._known.setdefault((server, model, api), []).append(refusal)
+
+    def _save(self) -> None:
+        if self._path is None:
+            return
+        entries: list[refused_store.Entry] = [
+            {"server": key[0], "model": key[1], "api": api, "learned": self._apis_learned[key]}
+            for key, api in self._apis.items()
+        ]
+        entries += [
+            {"server": server, "model": model, "api": api, **asdict(refusal)}
+            for (server, model, api), refusals in self._known.items()
+            for refusal in refusals
+        ]
+        refused_store.save(self._path, entries)
+
     def learn(self, server: str, model: str, api: ModelApi, refusals: Iterable[Refusal]) -> None:
         known = self._known.setdefault((server, model, api), [])
+        learned = refused_store.now()
+        before = len(known)
         for refusal in refusals:
             if refusal in known:
                 continue
-            known.append(refusal)
+            known.append(replace(refusal, learned=learned))
             # The one sign in the log: from here on it is left out in silence.
             log.warning(
                 "model server refused a setting",
@@ -167,11 +206,15 @@ class RefusedSettings:
                     }
                 },
             )
+        if len(known) > before:
+            self._save()
 
     def learn_api(self, server: str, model: str, api: ModelApi) -> None:
         if self.api(server, model) == api:
             return
         self._apis[server, model] = api
+        self._apis_learned[server, model] = refused_store.now()
+        self._save()
         log.info(
             "model server asked for another API",
             extra={"extra_fields": {"base_url": server, "model": model, "api": api}},

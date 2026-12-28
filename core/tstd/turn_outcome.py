@@ -339,4 +339,4 @@ def _in_brackets(need: Mapping[str, Any]) -> str:
 def ending_of(event: TurnComplete) -> str | None:
     """:func:`ending_line` for the event itself."""
     needs, before = ([need.model_dump() for need in left] for left in (event.needs, event.before))
-    return ending_line(event.outcome, needs, before)
+    return ending_line(event.outcome, needs, before, event.not_run)

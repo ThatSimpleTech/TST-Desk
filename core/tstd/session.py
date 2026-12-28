@@ -922,6 +922,9 @@ class Session:
         # it cannot start background shell jobs. Cleared when the run
         # returns, so a person who carries on in the window is not refused.
         self.scheduled_run = False
+        # TD-5579: the channel a scheduled job reports to, until its turn has
+        # ended: that report says the ending, so the channel gets no alert too.
+        self.reports_to: str | None = None
         # TD-5534: the zone of the person's last message. A job they ask for
         # without naming a zone is in this one.
         self.person_zone: str | None = None
