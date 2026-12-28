@@ -18062,5 +18062,20 @@ does, with the shipped settings, and checks what the person gets.
       a stronger model, a helper, a scheduled and an unattended run, a chat that is shortened, a picture, a long
       command. Each was red once with one wrong line in the engine; the one with a known fault was good with the
       line at fault mended
+- [x] 23 faults were put back into the engine, one wrong line each: five from the work on jobs that ended too early,
+      ten in what the front does, eight in the work. All but one were chosen before the jobs were read. The 46 jobs
+      noticed six of the 22; `compare` noticed five more
+- [x] Fourteen jobs were added for the others: a failed check behind one that passed, a command line that cannot be
+      taken apart, a check that was written wrong and mended, a goal of which the model never says that it is met, a
+      step left out of the list, the start of a key without its end, a message changed later, undo, a project's own
+      instructions and memory, the files of a message, an edit that fits in two places, another model for one chat,
+      commands that ask again once their list is off, and what a deleted chat leaves behind, which showed a fault and
+      is marked with it. Two jobs look at more: what a phone is sent at any time, and that a job for one hour runs
+      once. Now each of the 23 turns a job red
+- [x] All jobs together take some three minutes, five side by side: the long ones begin first, and a wait ends when
+      what it waits for is there
+- [x] The 60 jobs three times on one commit: none red but for the seven that are marked, and no difference between the
+      runs
+- [x] The README says how to run them
 
 **Size:** 8 · **Status:** In review

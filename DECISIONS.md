@@ -24200,3 +24200,10 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
   own, and every other job with a restart would be red by chance.
 - The job about a window that stops reading waits 15 s, the engine's own beat, and the one about strangers 10 s, the
   time they have for their first word. Other option: shorter times by a switch in the engine. It has none.
+- A job that takes long says so, and those begin before the others. Other option: the order of the files. The run then
+  waited at its end for one job of 73 s that had begun late.
+- Where only the clock decides whether a known fault shows, the job says that, too, and a run without the fault is
+  good. Other options: the check asks for the mark to be taken away, and is red in about one run of 47, or the job is
+  left out, and nobody would miss it.
+- Undo is tested on what the agent wrote with its own tools. What a shell command changed is not put back, as the
+  guide says, so no job asks for it.

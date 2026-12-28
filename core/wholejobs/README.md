@@ -175,6 +175,11 @@ recording without `--keep`, too.
 
 Look first at the last lines of `windows/1.jsonl` and at the end of the last request.
 
+`the engine ended with 1, 6.3 s after it was asked` can come from the computer: today's engine gives
+itself 5 s to quit, and a disk that is busy with something else can take longer. Its log, in
+`after/data/logs/`, then says `shutdown exceeded the 5s budget`, and other jobs of the same moment quit
+slowly, too.
+
 A job that finds a fault of today's engine: tell the fault, with the recording. Don't bend the check
 until it is green. Write the job as it should be and mark it with what it says when it meets the
 fault, and the fault with its proof:
