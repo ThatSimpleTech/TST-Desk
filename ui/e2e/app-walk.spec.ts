@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
 	controlNames,
+	holdReadiness,
 	installShell,
 	openPalette,
 	readCensus,
@@ -26,6 +27,8 @@ let info: Runtime;
 test.describe.configure({ mode: "serial" });
 
 let page: Page;
+/** Lets the daemon's word on which models can run through to the window. */
+let tellReadiness: () => void;
 
 test.beforeAll(async ({ browser }) => {
 	info = runtime();
@@ -35,6 +38,7 @@ test.beforeAll(async ({ browser }) => {
 		permissions: ["clipboard-read", "clipboard-write"],
 	});
 	page.on("pageerror", (err) => pageErrors.push(err.message));
+	tellReadiness = await holdReadiness(page, info);
 	await installShell(page, info);
 	await expect(page.getByRole("textbox", { name: "Filter sessions" })).toBeVisible();
 	await expect(page.getByRole("dialog", { name: "First-run setup" })).toHaveCount(0);
@@ -115,24 +119,13 @@ async function walkModelBar(): Promise<void> {
 	// labelled models with their descriptions, and the check mark is on the
 	// current one.
 	await expect(picker).toHaveText(/^Main Medium\s*$/);
-	// Opening the list makes the daemon try each model's server. Nothing
-	// answers at the walk's, so a moment later the row says that in place of
-	// the description. On a busy computer that moment is over before a
-	// locator looks, so the list's first words are kept as they are drawn.
-	const drawn = await page.evaluateHandle(() => {
-		const first = { words: "" };
-		new MutationObserver((_, watcher) => {
-			const list = document.querySelector('[role="menu"][aria-label="Model and effort"]');
-			if (list === null) return;
-			first.words = list.textContent ?? "";
-			watcher.disconnect();
-		}).observe(document.body, { childList: true, subtree: true });
-		return first;
-	});
 	await picker.click();
 	const menu = page.getByRole("menu", { name: "Model and effort" });
 	const models = menu.getByRole("menuitemradio");
-	await expect.poll(() => drawn.evaluate((first) => first.words)).toContain("General coding and chat");
+	// Nothing answers at the address of the walk's models, and the row says so in place of the
+	// description once the daemon has looked. So its word waits until the description was read.
+	await expect(menu.getByText("General coding and chat")).toBeVisible();
+	tellReadiness();
 	await expect(menu.getByRole("menuitem", { name: "How models work" })).toBeVisible();
 	await expect(menu.getByRole("menuitem", { name: "Add a model" })).toBeVisible();
 	await models.filter({ hasText: "Fast" }).first().click();

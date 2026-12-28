@@ -80,6 +80,7 @@ from .task_list import follow_branch
 from .turn_fold import FoldState
 from .turn_retry import ends_in_failure_line, last_turn, last_turn_failed
 from .turn_seal import crashed_turn
+from .valid_text import valid_structure
 from .worker_jobs import WorkerJobs, stopper
 from .workspace_trust import TrustStore, WorkspaceConfigView
 from .worktree import SessionWorktree
@@ -223,6 +224,13 @@ def _same_messages(a: list[ChatMessage], b: list[ChatMessage]) -> bool:
     return len(a) == len(b) and all(x is y for x, y in zip(a, b, strict=True))
 
 
+# How long a command prints nothing before what its output holds goes out
+# (TD-5569). The pieces of one line come at most 12 ms apart from one program
+# and 175 ms from many (each a new Python, on one crowded processor), so a key
+# that is still being written is not cut; and a person does not yet wonder.
+_QUIET_SECONDS = 0.5
+
+
 def _ends(event: DaemonEvent, stream: object) -> bool:
     """Whether *event* ends *stream* (a key in tuple form, its kind first)."""
     if isinstance(event, TurnComplete):
@@ -284,7 +292,7 @@ def _redact_event(event: DaemonEvent) -> DaemonEvent:
     a targeted exemption here, not a bypass of the scrub.
     """
     dumped = event.model_dump()
-    scrubbed = redact_structure(dumped)
+    scrubbed = redact_structure(valid_structure(dumped))
     if scrubbed == dumped:
         return event
     return type(event).model_validate(scrubbed)
@@ -329,6 +337,10 @@ class SessionEventLog:
         # Gives the pieces of an answer that wait to be joined (piece_join.py).
         # They came before the next event, whatever that is.
         self.waiting: Callable[[], DaemonEvent | None] | None = None
+        # A command's streams that hold text: when each has been quiet long
+        # enough for it to go out, and the sends of that text (TD-5569).
+        self._quiet: dict[tuple[str, str | None, str | None], asyncio.TimerHandle] = {}
+        self._quiet_sends: set[asyncio.Task[None]] = set()
 
     def subscribe(self, callback: EventSubscriber) -> None:
         """Register a callback to be notified of new events."""
@@ -357,6 +369,8 @@ class SessionEventLog:
         # of the lock: no other add() comes between them.
         if ahead or events:
             await self._append([*ahead, *events])
+        if isinstance(event, ShellOutput):
+            self._wait_for_quiet(event)
         # All of it held back: it goes out with a later chunk.
         return events[-1] if events else _redact_event(_with_text(event, ""))
 
@@ -367,6 +381,36 @@ class SessionEventLog:
         if scrubbed is not None:
             events.append(_redact_event(scrubbed))
         return events
+
+    def _wait_for_quiet(self, last: ShellOutput) -> None:
+        """A command that printed *last* may wait now, and what its stream holds
+        may be all it says: "open http://localhost:3000" showed without its end
+        until more came (TD-5569). It goes out once nothing came for a while."""
+        stream = ("shell", last.tool_call_id, last.stream)
+        if (waiting := self._quiet.pop(stream, None)) is not None:
+            waiting.cancel()
+        if stream not in self._key_streams.holding() or self._stream_events.get(stream) is not last:
+            return
+        loop = asyncio.get_running_loop()
+        due = loop.time() + _QUIET_SECONDS
+
+        async def send() -> None:
+            if self._stream_events.get(stream) is last:
+                text = self._key_streams.flush_quiet(stream)
+                if text:
+                    await self._append([_redact_event(_with_text(last, text))])
+
+        def quiet() -> None:
+            self._quiet.pop(stream, None)
+            if loop.time() - due > _QUIET_SECONDS / 2:
+                # The loop itself was held up: what came meanwhile is not read yet.
+                self._wait_for_quiet(last)
+                return
+            task = loop.create_task(send(), name="quiet-output")
+            self._quiet_sends.add(task)
+            task.add_done_callback(self._quiet_sends.discard)
+
+        self._quiet[stream] = loop.call_at(due, quiet)
 
     async def end_reply(self, response_id: str | None = None) -> None:
         """A model's reply is all there (TD-5568): what its thinking and its text
@@ -422,11 +466,12 @@ class SessionEventLog:
         stderr. Once a key's BEGIN line has come, a stream holds what follows
         until the key's END line, the stream's end or 16 KB (KeyStreams). Of
         any other text it holds an end that may be the start of a key, a word
-        at most, mostly until the next chunk (TD-5568). What it holds when the
-        stream ends goes out, as one more chunk of it (``end_reply``), or just
-        before the event that ends it (the turn's end; a command's result for
-        its output; the reply's own tool call for its text; its answer for its
-        thinking). A response that is withdrawn loses what it holds.
+        at most, mostly until the next chunk (TD-5568), or until a command has
+        printed nothing for a while (``_wait_for_quiet``). What it holds when
+        the stream ends goes out, as one more chunk of it (``end_reply``), or
+        just before the event that ends it (the turn's end; a command's result
+        for its output; the reply's own tool call for its text; its answer for
+        its thinking). A response that is withdrawn loses what it holds.
 
         Returns the held chunks to add first, and *event* as it is added:
         None when all of a chunk is held back.

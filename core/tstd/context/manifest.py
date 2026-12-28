@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..git_safe import git_command
+from ..valid_text import valid_text
 from .tokens import CHARS_PER_TOKEN
 
 # Entries deeper than this are excluded from the manifest.
@@ -234,7 +235,7 @@ class WorkspaceManifest:
             components = line.count("/") + 1
             if components > config.max_depth:
                 continue
-            filtered.append(line)
+            filtered.append(valid_text(line))
 
         # Apply entry cap
         truncated = False

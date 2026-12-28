@@ -46,6 +46,7 @@ class Result:
     def told(self) -> str:
         """The result in a line, or a few for one that failed."""
         numbers = f"{self.facts.get('seconds', 0):.1f} s, {self.facts.get('model_calls', 0)} calls"
+        numbers = "; ".join([numbers, *self.facts.get("told", [])])
         if self.good:
             gone = "\n      the fault it is marked with did not show" * bool(self.kind.known_fault)
             return f"good  {self.kind.name}  ({numbers}){gone}"

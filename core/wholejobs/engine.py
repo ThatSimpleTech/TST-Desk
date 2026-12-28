@@ -60,6 +60,8 @@ class Engine:
         trouble: Callable[[str], None],
     ) -> None:
         self.command = list(command)
+        #: The word the app gives it for its log; a job may change it before a start.
+        self.log_level = "INFO"
         self.port = 0
         self.token = ""
         #: How each start went, for the recording.
@@ -86,7 +88,7 @@ class Engine:
         return [
             *self.command,
             *("--data-dir", str(box.DATA), "--parent-pid", str(parent or os.getpid())),
-            *("--log-level", "INFO"),
+            *("--log-level", self.log_level),
         ]
 
     async def start(self, parent: int | None = None) -> None:

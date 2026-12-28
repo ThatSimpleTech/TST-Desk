@@ -53,7 +53,7 @@ async def stop_in_an_answer(j: Job) -> None:
 ```
 
 Check what a person or a window can see: how the turn ended, the answer, the files, how often
-the model was asked. Not how the engine is built, and not its log.
+the model was asked. Not how the engine is built, and not what its log says.
 
 A job that takes more than some 20 s says `long=True`. It is begun before the others, so that
 nobody waits for it at the end.
@@ -152,6 +152,9 @@ With `send` and `wait` a job has to say itself which message it means, with fiel
   `j.work` is the project, `j.data` the engine's data folder, `j.home` the home, and
   `j.files_with("a text")` names the engine's files in which a text can be read. A job about old
   or broken data writes it to `j.data` before the first window.
+- For something secret, `leaks.shown(j, key)` names the messages to any window or phone in which it can
+  be read, and `leaks.kept(key)` the files, in the home, the project and `/tmp`, too. Both read a
+  stream as a person does: in one piece, however it was cut.
 - `j.repository()` makes the project a git repository with one commit; `j.git("log")` is what git says.
 - `j.program("podman", "#!/bin/sh\n...")` gives the person's computer a program: a stand-in for one
   that cannot be in the box. See `jobs/alone.py`.
@@ -166,6 +169,9 @@ With `send` and `wait` a job has to say itself which message it means, with fiel
   Two of these messages change places, too, so such a job says `may_swap=WOKEN`.
 - A job that ends the engine in another way, by a signal or a message of the window, says
   `j.engine.will_end()` before and gets the exit code from `await j.engine.ended()`.
+- `j.engine.log_level = "ERROR"` before a start is the word the app gives the engine for its log.
+- `j.tell("the engine was there for 0.7 s after its app")` stands beside the job's result, in
+  `job.json`, too: for a time that is told. Whether it is too long the job has to say itself.
 - `await j.engine.ended()` waits until it has ended by itself and gives its exit code. A job that
   is about that starts it with `await j.engine.start(parent=...)` or with `j.engine.words()`.
 
@@ -176,9 +182,9 @@ With `send` and `wait` a job has to say itself which message it means, with fiel
 - The key the person typed stands in the key store and nowhere else: in no message, no request's
   text, no file of the engine's, none in the home, the project, `/tmp` or `/dev/shm`, and not in what
   was given to the browser (`leaks.py`).
-- No file the engine makes in its data folder can be read by others who use the computer. The one
-  that may is named in `always.py` with its reason. What the job put there before a start is left
-  out.
+- No file the engine makes in its data folder can be read by others who use the computer. Those that
+  may are named in `always.py` with their reason. What the job put there before a start is left out,
+  and the rights of folders are not looked at.
 - The app would not have given up on a start (`start_sign.py` has its numbers): there is a port
   file within 30 s, or signs in `starting.json` that are fresh and count on, for 300 s at most; and
   the count does not stand still for 30 s, after the port is open neither.
@@ -253,21 +259,35 @@ How files are compared:
 | the project | letter for letter | they are the person's own, and other programs read them |
 | requests to the model | letter for letter | a server finds what it has kept of a chat by the letters it begins with |
 
+**The form is today's, to the letter.** Another engine writes a time as today's does, with `+00:00`
+and not with `Z`, an id with its dashes, a whole number as `0.0` where today's writes `0.0`, and
+each piece of the model's answer as one message. `compare` tells every other form as a difference,
+though it may mean the same: older phone apps read these messages, and an older app has to read the
+files. The order of the fields and the blanks in a message or a `.json` file are all that is free.
+
 Some things come by the clock and not when somebody asks: pings, the list of chats when something in
-it has changed, the engine's own look at the models half a minute after a start. How many come is a
-matter of chance, so `compare` does not count them against each other. It tells when no chance
-explains it (`unasked.py`): when the times between them cannot be the same in both, when one has
-more than twice as many lists (and three), or when a window did not know something of a chat
-when all was over that it knew in the other run.
+it has changed, the settings (`setup_state`) when a phone comes or another window has changed them,
+the engine's own look at the models half a minute after a start. How many come is a matter of
+chance, so `compare` does not count them against each other. It tells when no chance explains it
+(`unasked.py`): when the times between them cannot be the same in both, or when one has more than
+twice as many lists or settings (and three).
+
+What such a list or such settings say is compared at the end. The runner asks for both once more
+when all is over: that answer has to be the same, and so has what it says that the last one before
+it did not, which is what the window still did not know. Settings that a window asked for with `ask`
+are compared at their place, too, each of them.
 
 `SLOWER` names the jobs that took more than twice as long in one run and at least two seconds
-longer. That is told, not judged, and `compare` still ends with 0: a busy computer does it, too.
+longer. That is told, not judged, and `compare` still ends with 0: a busy computer does it, too. So
+with an engine that stays longer after its app is gone: `engine-comes-and-goes` tells how long it was,
+and is red over 10 s.
 `by chance` is a job whose known fault only the clock brings out (see `by_chance` above) and that
 met it in one run only; what differs is told, and is no difference when it is that fault alone.
 With words after the job's name it says that in one run only the last list a window was sent
-unasked calls a chat at work that is not. On a busy computer today's engine does that now and
-then where it did not before. One such line in many jobs is chance; when most jobs have it, one of
-the engines tells the end of the work in another way.
+unasked calls a chat at work that is not. Today's engine sends a list a moment after the work is
+over, so a window that goes before that moment is left with the old one. One such line in many jobs
+is chance; when many jobs have it, one of the engines does not tell every window that the work is
+over.
 
 The same engine twice gives no difference. Where the place of a message among the others really
 changes from run to run, because two things go on at once, the job says which kind and why. It is
@@ -277,7 +297,9 @@ then compared apart from the others:
 @job("...", may_swap={"cost_update": "The helper's cost is told beside the answer."})
 ```
 
-`requests` stands for the calls to the model; they are then compared by the answer they got.
+`requests` stands for the calls to the model; they are then compared by the answer they got. With
+`worktree_state.note` the messages of a kind may change places among themselves, too: each note is
+compared apart.
 
 First look whether the job itself leaves something to the clock. A window that comes back while
 an answer flows gets a part of it as a replay and the rest as it is said, each time another part:

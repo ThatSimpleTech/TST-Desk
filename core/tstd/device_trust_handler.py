@@ -32,6 +32,7 @@ async def handle_set_device_trust(
     hub: Hub,
     trust: DeviceTrustStore,
     setup_state: Callable[[], Awaitable[SetupState]],
+    newest: Callable[[], str],
 ) -> str:
     """Give or remove full trust; acked with ``setup_state``."""
     if ws.peer_is_remote(connection) or ws.peer_view(connection).machine:
@@ -62,7 +63,9 @@ async def handle_set_device_trust(
             "device_trust_not_saved", READ_ONLY_REVOKE.format(name=name), in_reply_to=msg.type
         )
         await ws.send_to(connection, warning)
-    state = scrub_wire_json((await setup_state()).model_dump_json())
-    await ws.send_to_device(msg.device_id, lambda conn: scrub_wire_json(hub.finish(state, conn)))
-    await ws.broadcast(state, loopback_only=True, exclude=connection)
-    return state
+    await setup_state()
+    # Each send yields, and another window's change may go out meanwhile: what
+    # follows it is never older (TD-5569).
+    await ws.send_to_device(msg.device_id, lambda conn: scrub_wire_json(hub.finish(newest(), conn)))
+    await ws.broadcast(newest(), loopback_only=True, exclude=connection)
+    return newest()

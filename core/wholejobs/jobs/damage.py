@@ -5,7 +5,7 @@ import shutil
 from collections.abc import Sequence
 from itertools import groupby
 
-from wholejobs import WOKEN, Job, equal, holds, job, say, true, wait
+from wholejobs import KEY, WOKEN, Job, equal, holds, job, say, true, wait
 from wholejobs.engine import EngineError
 
 NO_TEXT = b"\xff\xfe\x00bad\x80"
@@ -81,8 +81,7 @@ async def damaged_files(j: Job) -> None:
         (chats / gate / name).write_bytes(NO_TEXT)
 
     await j.start_again(window, colours, beds, gate)
-    (told,) = window.all("store_recovered")
-    equal(told["store"], "sessions", "what was damaged")
+    (told,) = [m for m in window.all("store_recovered") if m["store"] == "sessions"]
     kept = (j.data / told["kept_as"]).read_bytes()
     equal(kept, rows[: len(rows) // 2], "the damaged list, which is kept beside the new one")
     listed = (await window.ask("list_sessions", "session_list"))["sessions"]
@@ -174,6 +173,90 @@ async def app_starts_with_any_file(j: Job) -> None:
     whole.rename(j.data)
     await j.start()
     true(not failed, f"the app cannot be used with: {', '.join(failed)}.")
+
+
+@job(
+    "Damaged settings are kept, and the app runs on the last good ones until they are taken back.",
+    may_swap=WOKEN,
+)
+async def damaged_settings_are_kept(j: Job) -> None:
+    window = await j.window()
+    await window.add_model(KEY)
+    await window.ask("set_voice", "setup_state", enabled=True)
+    await j.engine.end()
+    await window.closed()
+    # Undamaged first: a switch stands as the person has left it.
+    await j.start_again(window)
+    state = window.all("setup_state")[-1]
+    equal((state["voice_enabled"], state["config_error"]), (True, None), "the voice, once more")
+    await j.engine.end()
+    await window.closed()
+
+    settings = j.data / "config.yaml"
+    good = settings.read_bytes()
+    damaged = good + b"\nmy own note: [half\n"
+    settings.write_bytes(damaged)
+    await j.start_again(window)
+    state = window.all("setup_state")[-1]
+    runs_on = (state["config_running_on"], state["voice_enabled"])
+    equal(runs_on, ("last_good", True), "what the app runs on")
+    holds(str(state["config_error"]), "config.yaml", "what is told of the damage")
+    equal(settings.read_bytes(), damaged, "the damaged settings before the person has said a word")
+    state = await window.ask("restore_last_good_config", "setup_state")
+    equal(state["config_error"], None, "what is told when the last good ones are back")
+    equal(settings.read_bytes(), good, "the settings")
+    kept = [path.read_bytes() for path in j.data.glob("config.yaml.damaged-*")]
+    equal(kept, [damaged], "the damaged settings, kept beside them")
+
+
+@job(
+    "A small file that is damaged is kept beside the new one, and a window is told of it.",
+    may_swap=WOKEN,
+)
+async def damaged_small_files_are_kept(j: Job) -> None:
+    j.model.will(say("Yes."))
+    window = await j.open_chat()
+    await window.say("Is the gate shut?")
+    marks: dict[str, object] = {"glow": False, "agent_cursor": True, "show_on_real_display": False}
+    #: Each file, and the click that writes it.
+    clicks: dict[str, tuple[str, str, dict[str, object]]] = {
+        "session_stars.yaml": ("set_session_star", "session_list", {"session_id": window.chat}),
+        "workspace_pins.yaml": (
+            "set_workspace_pin", "setup_state", {"path": str(j.work), "pinned": True},
+        ),
+        "approvals.yaml": ("set_skip_all_approvals", "setup_state", {"enabled": True}),
+        "memory.yaml": ("set_load_global_memory", "setup_state", {"enabled": True}),
+        "coworker.yaml": ("set_coworker", "setup_state", {"enabled": False}),
+        "cu-indicators.yaml": ("set_cu_indicators", "setup_state", marks),
+    }  # fmt: skip
+
+    async def click_them_all() -> None:
+        for kind, answer, fields in clicks.values():
+            await window.ask(kind, answer, **fields)
+
+    await click_them_all()
+    await j.engine.end()
+    await window.closed()
+    damaged = {}
+    for name in clicks:
+        whole = (j.data / name).read_bytes()
+        # Between two lines: a chat's id with something in its middle is none for `compare`.
+        line = whole.index(b"\n") + 1
+        damaged[name] = whole[:line] + NO_TEXT + whole[line:]
+        (j.data / name).write_bytes(damaged[name])
+    await j.start_again(window)
+    await click_them_all()
+    # At the latest a window that comes now is told.
+    late = await j.window()
+    told = {m["kept_as"] for each in (window, late) for m in each.all("store_recovered")}
+    kept = {
+        name: [p.name for p in j.data.glob(f"{name}?*") if p.read_bytes() == bytes_]
+        for name, bytes_ in damaged.items()
+    }
+    lost = [name for name in clicks if len(kept[name]) != 1]
+    true(not lost, f"nothing is left of the damaged {', '.join(lost)}")
+    untold = [name for name in clicks if not told & set(kept[name])]
+    true(not untold, f"no window is told of the damaged {', '.join(untold)}")
 
 
 #: Three signs that end a line for some programs, and none in a chat's file.

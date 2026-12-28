@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from .context.tokens import heuristic_count
 from .logging import get_logger
+from .store_recovery import keep_damaged
 
 log = get_logger("tstd.context_pins")
 
@@ -71,8 +72,23 @@ def load_pins(workspace: Path) -> list[PinRecord]:
     return out
 
 
+def _keep_damaged(path: Path) -> None:
+    """Set a pins file that cannot be read aside before a save ends it (TD-5569)."""
+    if not path.is_file():
+        return
+    try:
+        data: Any = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        keep_damaged(path, "project_pins", exc)
+        return
+    pins = data.get("pins") if isinstance(data, dict) else None
+    if data is not None and not isinstance(pins, list):
+        keep_damaged(path, "project_pins")
+
+
 def save_pins(workspace: Path, pins: list[PinRecord]) -> None:
     path = pins_file(workspace)
+    _keep_damaged(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = {"pins": [p.model_dump() for p in pins]}
     path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")

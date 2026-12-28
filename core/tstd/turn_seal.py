@@ -41,6 +41,22 @@ LOOP_CRASHED = "loop_crashed"
 REVIEW_CUT_BY_RESTART = "Not reviewed: TST Desk restarted during the review."
 
 
+#: Events that only a running turn writes.
+_IN_A_TURN = frozenset(
+    {"assistant_delta", "assistant_reasoning", "tool_call", "tool_result", "shell_output"}
+)
+
+
+def began_before(rows: Sequence[tuple[int, str]]) -> bool:
+    """Whether a log that names no turn's start or end begins inside a turn (TD-5569).
+
+    A log keeps its newest events, so one long turn pushes its own start out
+    of it. What the turn wrote is still there, and no ``turn_complete`` after
+    it: the turn never ended. *rows* are the log's (seq, type), oldest first.
+    """
+    return bool(rows) and rows[0][0] > 1 and any(kind in _IN_A_TURN for _, kind in rows)
+
+
 def open_turn(events: Sequence[DaemonEvent]) -> bool:
     """True when the last turn to start has no ``turn_complete`` after it."""
     last_user = 0
@@ -50,6 +66,8 @@ def open_turn(events: Sequence[DaemonEvent]) -> bool:
             last_user = max(last_user, event.seq)
         elif isinstance(event, TurnComplete):
             last_complete = max(last_complete, event.seq)
+    if not last_user and not last_complete:
+        return began_before([(event.seq, event.type) for event in events])
     return last_user > last_complete
 
 

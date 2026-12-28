@@ -108,6 +108,23 @@ async def test_a_chat_with_a_message_waiting_stays_at_work(
         await recv_until(other, lambda f: _at_work(f) is False)
 
 
+async def test_another_window_sees_that_a_chat_is_complete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run left alone ends a moment after its last turn (TD-5569). By the clock the list
+    about the end of the work went out in between, and the row stayed "running"."""
+    async with _chat_and_other_window(tmp_path, monkeypatch) as (model, session, other):
+        await session.add_user_message("one")
+        await recv_until(other, lambda f: _at_work(f) is True)
+        model.answer()
+        await recv_until(other, lambda f: _at_work(f) is False)
+        await session.set_state("complete")
+        await recv_until(
+            other,
+            lambda f: f["type"] == "session_list" and f["sessions"][0]["state"] == "complete",
+        )
+
+
 async def test_another_window_sees_that_a_chat_was_cancelled(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -157,9 +157,9 @@ class Window:
         """Send one message as the window does."""
         await self.send_text(json.dumps({"type": kind, **fields}))
 
-    async def send_text(self, text: str | bytes) -> None:
+    async def send_text(self, text: str | bytes, asks_for: str = "") -> None:
         """Send these characters, whatever they are; bytes go as a binary message."""
-        self._log.note("window", text if isinstance(text, str) else repr(text))
+        self._log.note("window", text if isinstance(text, str) else repr(text), asks_for)
         await self._line.send(text)
 
     async def leave(self) -> None:
@@ -298,7 +298,7 @@ class Window:
         the last of its kind that has. *fits* tells it from what is sent about other chats.
         """
         self._mark = start = len(self.messages)
-        await self.send(kind, **fields)
+        await self.send_text(json.dumps({"type": kind, **fields}), asks_for=answer)
         with contextlib.suppress(ConnectionClosed):  # it may have ended with the answer
             await self.send(ASIDE, text="")
         aside: int | None = None
@@ -323,11 +323,21 @@ class Window:
             self._taken.add(chosen)
             return self.messages[chosen]
 
-        return await self.until(found, f"{answer} for its {kind}", errors=answer != "error")
+        try:
+            return await self.until(found, f"{answer} for its {kind}", errors=answer != "error")
+        except JobFailed:
+            # What was asked aside is waited for, too. Without it the window would leave with that
+            # answer on its way, and two recordings of one fault would differ by chance.
+            with contextlib.suppress(JobFailed):
+                await self.until(lambda: self._aside_after(start), "word", 5, errors=False)
+            raise
 
     def _from(self, start: int) -> Iterator[int]:
         """The places from *start* on of the messages that no wait has got yet."""
         return (i for i in range(start, len(self.messages)) if i not in self._taken)
+
+    def _aside_after(self, start: int) -> bool | None:
+        return any(self._is_aside(i) for i in range(start, len(self.messages))) or None
 
     def _is_aside(self, i: int) -> bool:
         message = self.messages[i]

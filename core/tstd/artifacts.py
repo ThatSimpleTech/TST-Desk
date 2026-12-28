@@ -35,6 +35,7 @@ from .data_version import guard_write
 from .logging import get_logger, redact_secrets
 from .protocol import ArtifactEntry, ArtifactReady
 from .session_persist import SessionPersist
+from .store_recovery import keep_damaged
 from .tools.boundary import PathGuard, RefusalError, windows_unsafe_reason
 
 log = get_logger("tstd.artifacts")
@@ -375,6 +376,8 @@ class ArtifactStore:
         )
         if first:
             self._swept.add(session_id)
+            # The files of an index that was kept aside stand in no other (TD-5569).
+            first = not any(path.parent.glob(f"{_META}.damaged-*"))
         if not path.is_file():
             if first:
                 self._sweep(session_id, [])
@@ -386,8 +389,10 @@ class ArtifactStore:
                 "artifacts index unreadable",
                 extra={"extra_fields": {"path": str(path), "error": str(exc)}},
             )
+            keep_damaged(path, "chat_files", exc)
             return []
         if not isinstance(raw, list):
+            keep_damaged(path, "chat_files")
             return []
         if first:
             self._sweep(session_id, raw)

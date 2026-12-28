@@ -42,4 +42,14 @@ describe("store_recovered", () => {
     expect(n.title).toBe("The audit log could not be opened");
     expect(n.body).toContain("in memory only");
   });
+
+  it("names a small file that starts anew (TD-5569)", () => {
+    const stars = storeRecoveredNotice({ store: "stars", kept_as: "session_stars.yaml.damaged-x", from_backup: 0, rebuilt: 0 });
+    expect(stars.title).toBe("The list of starred chats could not be read");
+    expect(stars.body).toContain("kept as session_stars.yaml.damaged-x in the data folder");
+    const setting = storeRecoveredNotice({ store: "setting", kept_as: "coworker.yaml.damaged-x", from_backup: 0, rebuilt: 0 });
+    expect(setting.title).toBe("coworker.yaml could not be read");
+    const pins = storeRecoveredNotice({ store: "project_pins", kept_as: "/w/.tst/context/pins.yaml.damaged-x", from_backup: 0, rebuilt: 0 });
+    expect(pins.body).toContain("kept as /w/.tst/context/pins.yaml.damaged-x and will not");
+  });
 });

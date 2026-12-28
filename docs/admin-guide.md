@@ -126,7 +126,7 @@ the project ([configuration.md §4](configuration.md#4-tstconfigyaml--the-worksp
 |---|---|
 | `config.yaml` | The person's settings, copied from the packaged seed on first run and never overwritten by an upgrade. |
 | `sessions.json`, `sessions/<id>/` | The chat list, and each chat's event log (`events.jsonl`) and files. Each save keeps a `.bak`. A `sessions.json` that is gone or damaged is put together again at the next start, from the `.bak` and the chats' folders. |
-| `session_index.db` | The chat search index. It can be deleted; it is rebuilt from the chat logs. |
+| `session_index.db` | The chat search index. It can be deleted; it is rebuilt from the chat logs. After a chat is deleted, `session_index.db.new` stands beside it for a moment: the index written anew without that chat's words. |
 | `audit.db` (with `-wal`, `-shm`) | The tamper-evident audit log. A copy that was set aside keeps its `audit.db.<reason>-<stamp>` name and is never deleted. |
 | `audit.key`, `audit.chain-begun` | Only on a computer whose keychain cannot be used: the audit integrity key and the chain's start record. |
 | `audit.jsonl`, `audit.jsonl.1` | Only with `audit.forward: jsonl` (§8). |
@@ -143,9 +143,10 @@ the project ([configuration.md §4](configuration.md#4-tstconfigyaml--the-worksp
 | `worktrees/` | Each chat's git worktree, one folder per worktree (`<repository>-<id>`) on a branch `tst/wt/<id>`, with any edits not yet merged back. `worktree.folder` can put them elsewhere ([configuration.md `worktree`](configuration.md#worktree)). |
 | `<folder>.backup-<version>-<date>`, `….incomplete` (beside the data folder) | Copies made by **Continue with a backup…** (§4), and a copy that failed its check. Each holds the chats and the audit log. |
 
-**Permissions.** On Linux and macOS, `sessions.json`, `port.json`, `remote-token`, `audit.db`
-with its WAL and SHM, `session_index.db`, audit exports, support bundles, `tstd.log` and
-`tstd.stderr.log` are owner-only (0600). On Windows those modes do nothing: the folder's own
+**Permissions.** On Linux and macOS, `config.yaml`, `sessions.json`, `port.json`, `remote-token`,
+`audit.db` with its WAL and SHM, `session_index.db`, audit exports, support bundles, `tstd.log` and
+`tstd.stderr.log` are owner-only (0600). A `config.yaml` that an earlier version made becomes
+owner-only with the first change in Settings. On Windows those modes do nothing: the folder's own
 permissions protect the files, and any local Administrator can read the port file's token
 ([windows.md §3](windows.md#3-file-permissions)).
 

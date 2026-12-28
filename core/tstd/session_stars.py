@@ -15,6 +15,7 @@ from typing import Any
 import yaml
 
 from .data_version import read_only
+from .store_recovery import keep_damaged
 
 
 def session_stars_path(data_dir: str | Path) -> Path:
@@ -22,18 +23,20 @@ def session_stars_path(data_dir: str | Path) -> Path:
 
 
 def load_session_stars(data_dir: str | Path) -> list[str]:
-    """Load starred session ids. Absent or junk is empty."""
+    """Load starred session ids. Absent or junk is empty; junk is kept aside (TD-5569)."""
     path = session_stars_path(data_dir)
     if not path.exists():
         return []
     try:
         data: Any = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        keep_damaged(path, "stars", exc)
         return []
-    if not isinstance(data, dict):
+    if data is None:
         return []
-    raw = data.get("ids")
+    raw = data.get("ids") if isinstance(data, dict) else None
     if not isinstance(raw, list):
+        keep_damaged(path, "stars")
         return []
     return [i for i in raw if isinstance(i, str) and i.strip()]
 

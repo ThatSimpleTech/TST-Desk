@@ -18122,8 +18122,8 @@ does, with the shipped settings, and checks what the person gets.
       chat, an answer that already runs, messages that are refused, files to fetch, keys, damaged files, data of
       another version, a hard stop, the engine as a program. Each was red once with one wrong line in the engine
 - [x] A job that shows a fault of the engine is marked with it and does not fail the run: it is red, says which
-      fault it is, and turns the run red when it says anything else. The marks went when TD-5568 mended the faults; one
-      is left: the other windows are not told that work has come to a good end
+      fault it is, and turns the run red when it says anything else. The marks went when TD-5568, TD-5569
+      and TD-5570 mended the faults
 - [x] A check of its own on GitHub, beside the others
 - [x] Twenty jobs about the work: how a turn ends and what it names as left, a plan, a refusal, Stop and "continue",
       a question in Spanish, a server that goes away, an empty account with and without a backup, a stuck job with
@@ -18202,6 +18202,42 @@ no text ended every start. And what one window changed in the list, the others s
 - [x] The window connects as soon as the host has the engine, not at its next try
 
 **Size:** 8 · **Depends on:** TD-5129, TD-5160, TD-5201 · **Status:** In review
+
+### TD-5569 — What the second check of the engine found
+
+A check of the engine from outside, after TD-5568, found more. A damaged file with the starred chats, the pinned
+folders or one of thirteen other small things was read as empty and written over at the next change. Two windows that
+changed a setting at the same moment could end on different ones. A command that printed a link and waited showed
+only "open http://". And a cancelled chat could leave its request to the model open.
+
+- [x] A small list or settings file that can't be read is kept beside the new one, and the window and `tstd doctor`
+      name it
+- [x] A turn whose beginning was dropped from its chat's log is still marked cut off after a hard stop
+- [x] Half of a character pair, from a model, a tool, a file name or a window, doesn't stop a chat
+- [x] The words of a chat deleted with an earlier version leave the search file at the first start after the update
+- [x] Clearing a deleted chat's words doesn't hold up another chat's answer or the search
+- [x] Two windows that change a setting at the same moment both end on the setting that holds
+- [x] Another window's list says that a chat is complete, not only that its work is over
+- [x] A name, a star or a deletion builds and scrubs the chat list once, for the window that asked and for the others
+- [x] What a command printed without a line end shows after half a second of quiet
+- [x] A long value after "token:" that has no digit in it, or that is a sentence in Chinese or Japanese, doesn't wait
+      for the next blank
+- [x] A cancelled chat's request to the model is closed at once, however often it is cancelled
+- [x] `config.yaml` is closed to other users from its first writing
+
+The whole jobs (TD-5565) did not notice eleven faults that the check put into the engine: a key in clear on a card, in
+thinking, in the settings editor or where an old message is cut, a deleted chat's worktree that stays, a phone without
+pings, an engine that outlives its app, damaged settings without a copy, a voice switch that is lost, a log without an
+end or a level.
+
+- [x] Fourteen more jobs, 98 in all, and more in some of the old ones: each of the eleven turns a job red. The new jobs
+      about a damaged small file, a long turn, half of a character pair and the rights of `config.yaml` were written
+      before the engine was mended, showed its faults, and are good now
+- [x] `compare` looks at settings that were pushed as it does at lists of chats: at the last answer, and at what the
+      window did not know before it
+- [x] The walk through the window (`ui/e2e`) does not depend any more on how fast the engine says which models can run
+
+**Size:** 5 · **Depends on:** TD-5568, TD-5570 · **Status:** In review
 
 ### TD-5570 — Every window is told when a chat's work begins and when it is over
 

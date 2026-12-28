@@ -1,9 +1,10 @@
 """The list of chats and the search in them."""
 
 import sqlite3
+from pathlib import Path
 from typing import Any
 
-from wholejobs import WOKEN, Job, Message, Window, equal, holds, job, say, true, wait
+from wholejobs import KEY, WOKEN, Job, Message, Window, equal, holds, job, say, true, wait
 
 
 async def _rows(window: Window) -> list[dict[str, Any]]:
@@ -135,6 +136,52 @@ async def deleted_chat_leaves_nothing(j: Job) -> None:
     for words in ("key to the shed", "Under the third pot."):
         equal([row for row in rows if words in row], [], "the rows with words of the deleted chat")
         equal(j.files_with(words), [], "the files with words of the deleted chat")
+
+
+@job(
+    "A chat with a copy of the project for itself takes it along when it is deleted, but no work.",
+    may_swap={
+        "worktree_state.note": "The copy is made ready while the chat is opened. That it is ready "
+        "is told before or after the word that the chat works in it."
+    },
+)
+async def deleted_chat_takes_its_copy(j: Job) -> None:
+    j.put("beds.txt", "tulips\n")
+    j.repository()
+    j.model.will(say("Tulips."), say("Roses."))
+    window = await j.window()
+    await window.add_model(KEY)
+
+    def copies() -> dict[str, str]:
+        """The project's own folder and its worktrees: the branch of each, as git knows them."""
+        told = j.git("worktree", "list", "--porcelain").strip().split("\n\n")
+        rows = [dict(line.partition(" ")[::2] for line in one.split("\n")) for one in told]
+        return {row["worktree"]: row["branch"] for row in rows}
+
+    async def chat_with_a_copy() -> tuple[str, Path, str]:
+        """A new chat with a worktree of its own: its id, the worktree's folder and its branch."""
+        before = copies()
+        await window.send("open_workspace", path=str(j.work), worktree=True)
+        await window.show(str((await window.wait("session_state"))["session_id"]))
+        ((folder, branch),) = copies().items() - before.items()
+        return window.chat, Path(folder), branch
+
+    chat, folder, branch = await chat_with_a_copy()
+    true(folder.is_relative_to(j.data), f"the copy is not in the app's folder but in {folder}")
+    await window.say("What grows here?")
+    changed, kept, its_branch = await chat_with_a_copy()
+    await window.say("And there?")
+    (kept / "beds.txt").write_text("roses\n")
+    for each in (chat, changed):
+        await window.ask("delete_session", "session_list", session_id=each)
+    # What is there to be lost stays, folder and branch. The other copy is gone without a trace.
+    equal((kept / "beds.txt").read_text(), "roses\n", "what was changed in the second copy")
+    true(not folder.exists(), "the folder of the deleted chat's copy is still there")
+    true(str(folder) not in copies(), "git still knows the copy of the deleted chat")
+    left = j.git("for-each-ref", "--format=%(refname)", "refs/heads").split()
+    equal(left, ["refs/heads/main", its_branch], "the branches that are left")
+    true(branch not in left, "the branch of the deleted chat's copy is still there")
+    equal(j.read("beds.txt"), "tulips\n", "the project")
 
 
 @job("Of the chats with a word the one that is about it stands first, not the newest or oldest.")

@@ -8,16 +8,24 @@ for 8 min 8 s and the cancelled request was sent three more times.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import itertools
 import time
 from collections.abc import AsyncIterator
 
+import pytest
+
+from tests.machine_helpers import eventually
 from tests.test_loop import make_config, start_loop, wait_for_turn
+from tstd.abortable import hang_up, until_abort
 from tstd.mock import MockProvider, Script
 from tstd.provider import (
     ChatCompletionRequest,
+    Delta,
     ProviderError,
     RetryConfig,
     StreamChunk,
+    aclose_stream,
     retry_stream,
 )
 from tstd.router import TierRouter
@@ -126,3 +134,93 @@ async def test_cancel_ends_a_hung_request_too() -> None:
         await asyncio.wait_for(provider.cancelled.wait(), 3)
     finally:
         await runner.cancel()
+
+
+async def _steps(count: int) -> None:
+    for _ in range(count):
+        await asyncio.sleep(0)
+
+
+class _Connection:
+    """A reply that has said one piece; hanging up takes a few steps, as over a socket."""
+
+    def __init__(self) -> None:
+        self.open = False
+        self.begun = asyncio.Event()
+
+    async def pieces(self) -> AsyncIterator[str]:
+        self.open = True
+        self.begun.set()
+        try:
+            yield "one"
+            await asyncio.sleep(3600)
+        finally:
+            await _steps(4)
+            self.open = False
+
+
+class _MidAnswerProvider(MockProvider):
+    """Says one piece of its answer, then nothing more."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.connection = _Connection()
+
+    async def chat_completion_stream(
+        self, request: ChatCompletionRequest
+    ) -> AsyncIterator[StreamChunk | ProviderError]:
+        pieces = self.connection.pieces()
+        try:
+            async for text in pieces:
+                yield StreamChunk(id="r", delta=Delta(content=text))
+        finally:
+            await aclose_stream(pieces)
+
+
+async def test_cancel_in_the_middle_of_an_answer_closes_the_request(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """TD-5569: the runner's own cancel can reach the loop before the session's signal."""
+    session = Session("/tmp/ws")
+    provider = _MidAnswerProvider()
+    runner = await start_loop(session, TierRouter(lead_turns=80), provider, make_config())
+    await session.add_user_message("first question")
+    await eventually(
+        lambda: any(event.type == "assistant_delta" for event in session.event_log.all_events)
+    )
+    assert provider.connection.open
+    await asyncio.wait_for(runner.cancel(), 3)
+    assert not provider.connection.open
+    assert session.state == "cancelled"
+    assert "session loop failed" not in caplog.text
+
+
+async def _read_until_cancelled(session: Session, connection: _Connection, busy: bool) -> None:
+    stream = connection.pieces()
+    try:
+        async for _piece in until_abort(stream, session):
+            if busy:
+                await asyncio.sleep(3600)
+    finally:
+        await hang_up(stream)
+
+
+@pytest.mark.parametrize("first", ["signal", "cancel"])
+@pytest.mark.parametrize("busy", [False, True], ids=["waiting", "between two pieces"])
+async def test_a_further_cancel_does_not_break_the_hanging_up_off(busy: bool, first: str) -> None:
+    """TD-5569: at any moment around a piece, and a second and third cancel (other windows)."""
+    for at, second, third in itertools.product((*range(8), 20), range(8), range(4)):
+        session, connection = Session("/tmp/ws"), _Connection()
+        task = asyncio.create_task(_read_until_cancelled(session, connection, busy))
+        await connection.begun.wait()
+        await _steps(at)
+        if first == "signal":
+            session._cancel_event.set()
+        else:
+            task.cancel()
+        for wait in (second, third):
+            await _steps(wait)
+            task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        assert not connection.open, (at, second, third)

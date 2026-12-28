@@ -24,6 +24,7 @@ from .steady import (
     MESSAGES_APART,
     MESSAGES_JOINED,
     MESSAGES_LEFT_OUT,
+    MESSAGES_PUSHED,
     PAST_JOINED,
     ROWS_LEFT_OUT,
     TIMES_AHEAD,
@@ -114,11 +115,15 @@ class _Reader:
         Those whose place is not compared stand on pages of their own.
         """
         found: dict[str, Page] = {}
-        for who in dict.fromkeys(row.who for row in rows):
-            of_one = [row for row in rows if row.who == who]
+        asked = {a for kind in MESSAGES_PUSHED for _, a in self._taken.answers(rows, kind)}
+        kept = [r for n, r in enumerate(rows) if r.kind not in MESSAGES_PUSHED or n in asked]
+        for who in dict.fromkeys(row.who for row in kept):
+            of_one = [row for row in kept if row.who == who]
             told = [self._ahead(row) for row in of_one]
             past = [row.replayed for row in of_one]
             found |= self._messages(f"{name}, from the {who}", told, past)
+        for kind in MESSAGES_PUSHED:
+            found[f"{name}, the last {kind}"] = self._last(rows, kind)
         return {**found, f"{name}, the list of chats": self._list(rows)}
 
     def _ahead(self, row: Row) -> Any:
@@ -142,13 +147,24 @@ class _Reader:
                     seq = message.pop("seq")  # it counts the messages before it: moves with them
                     if "ts" in message and "session_id" in message:
                         numbers.setdefault(message["session_id"], []).append(seq)
-            apart = kind in self._may_swap or kind in MESSAGES_APART
-            found.setdefault(f"{name}: {kind}" if apart else name, []).append(message)
+            apart = self._apart(message, kind)
+            found.setdefault(f"{name}: {apart}" if apart else name, []).append(message)
         if numbers:
             found[f"{name}, their numbers"] = [
                 {"session_id": chat, "seq": _runs(seqs)} for chat, seqs in numbers.items()
             ]
         return {page: [self._steady(one_line(m)) for m in lines] for page, lines in found.items()}
+
+    def _apart(self, message: Any, kind: str | None) -> str | None:
+        """What page of its own the message is on: its kind's, or that of one field's value."""
+        if kind in self._may_swap or kind in MESSAGES_APART:
+            return kind
+        for field in (swapped.partition(".") for swapped in self._may_swap):
+            if field[0] == kind and field[2]:
+                return (
+                    f"{kind} with {field[2]} {self._steady(one_line(message.get(field[2]))).text}"
+                )
+        return None
 
     def _joined(self, messages: Iterable[Any], past: Iterable[bool]) -> list[Any]:
         """The messages, with those that were cut by the clock in one piece again.
@@ -197,6 +213,22 @@ class _Reader:
         told = {"what the last list before it did not say yet": news}
         return [self._steady(one_line(self._counted(last))), self._steady(one_line(told))]
 
+    def _last(self, rows: list[Row], kind: str) -> Page:
+        """What the answer to the last question for this kind says that the one before did not."""
+        if not (asked := self._taken.answers(rows, kind)):
+            return []
+        question, answer = asked[-1]
+        earlier = [row for row in rows[:question] if row.kind == kind]
+        if not earlier:
+            return []
+        was, now = self._ahead(earlier[-1]), self._ahead(rows[answer])
+        news = []
+        for name in sorted({**was, **now}):
+            before, after = (self._steady(one_line(each.get(name))) for each in (was, now))
+            if before != after:  # a time that is another one of this run is no news
+                news.append({"field": name, "was": was.get(name), "is": now.get(name)})
+        return [self._steady(one_line({"what the last one before it did not say yet": news}))]
+
     # -- files ------------------------------------------------------------------------
 
     def _files(self, root: Path, told: str) -> dict[str, Page]:
@@ -226,7 +258,8 @@ class _Reader:
 
     def _named(self, inside: str) -> str:
         fixed = self._steady(inside)
-        for value in fixed.values:
+        # The whole id before its first letters, by which a chat's copy of the project is named.
+        for value in sorted(fixed.values, key=len, reverse=True):
             inside = inside.replace(value, f"<{self._names.get(value, 'unknown')}>")
         # A damaged file that was put aside has the time in its name.
         return self._steady(inside).text
@@ -238,7 +271,9 @@ class _Reader:
         try:
             text = data.decode("utf-8")
         except UnicodeDecodeError:
-            return {name: [Steady(repr(data), ())]}
+            # Its other bytes as \xff; the ids in it are paired as in every file.
+            shown = data.decode("utf-8", "backslashreplace")
+            return {name: [Steady("no text:", ()), *self._text(shown)]}
         # A copy that was put aside has more after it, as in ``list.json.bak``.
         if by_content and ".jsonl" in path.suffixes:
             return self._log(name, text)

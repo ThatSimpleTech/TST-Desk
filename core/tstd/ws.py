@@ -80,6 +80,7 @@ from .remote_devices import (
     RemoteDeviceRegistry,
     desktop_name,
 )
+from .store_recovery import keep_damaged
 from .tailscale_bind import InterfaceEnumerator, resolve_remote_bind
 
 log = get_logger("tstd.ws")
@@ -893,6 +894,8 @@ class WebSocketServer:
             self._remote_token = saved
             (self.data_dir / REMOTE_TOKEN_FILE).chmod(0o600)
             return
+        if saved is None and (self.data_dir / REMOTE_TOKEN_FILE).is_file():
+            keep_damaged(self.data_dir / REMOTE_TOKEN_FILE, "phone_key")
         self._mint_remote_token()
 
     def _mint_remote_token(self) -> None:

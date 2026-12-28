@@ -25,7 +25,10 @@ from .data_version import read_only
 from .logging import get_logger, redact_secrets
 from .protocol import DaemonEvent, EventUnreadable, HandshakeError, parse_daemon_event
 from .provider import ChatMessage, FunctionCall, MessageContent, ToolCall
+from .store_recovery import keep_damaged
 from .tools.typed_text import mask_typed_json
+from .turn_seal import began_before
+from .valid_text import valid_json, valid_json_text
 
 log = get_logger("tstd.session_persist")
 
@@ -209,7 +212,7 @@ def chat_message_from_dict(data: dict[str, Any]) -> ChatMessage:
                     id=str(item.get("id", "")),
                     function=FunctionCall(
                         name=str(fn.get("name", "")),
-                        arguments=str(fn.get("arguments", "")),
+                        arguments=valid_json_text(str(fn.get("arguments", ""))),
                     ),
                 )
             )
@@ -273,6 +276,18 @@ def _turn_edge(raw: bytes) -> str | None:
         return None
     kind = row.get("type") if isinstance(row, dict) else None
     return kind if kind in _TURN_EDGES else None
+
+
+def _seq_and_kind(raw: bytes) -> tuple[int, str] | None:
+    """The line's seq and type; None when it is no event."""
+    try:
+        row = json.loads(raw)
+    except ValueError:
+        return None
+    seq, kind = (row.get("seq"), row.get("type")) if isinstance(row, dict) else (None, None)
+    if isinstance(seq, int) and not isinstance(seq, bool) and isinstance(kind, str):
+        return seq, kind
+    return None
 
 
 class SessionPersist:
@@ -434,17 +449,19 @@ class SessionPersist:
         if not path.is_file():
             return []
         try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
+            raw = valid_json(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
             log.warning(
                 "queued messages unreadable",
                 extra={"extra_fields": {"session_id": session_id, "error": str(e)}},
             )
+            keep_damaged(path, "queue", e)
             return []
         if not isinstance(raw, list):
             log.warning(
                 "queued messages are not a list", extra={"extra_fields": {"session_id": session_id}}
             )
+            keep_damaged(path, "queue")
             return []
         return [row for row in raw if isinstance(row, dict)]
 
@@ -577,19 +594,21 @@ class SessionPersist:
 
         The newest line that starts or ends a turn says so, and *tail* mostly
         holds it. One long turn can fill the whole tail; only then is the log
-        read further back, up to that line and no further.
+        read further back, up to that line and no further. It can fill the
+        whole log, too: then what the log begins with says it (TD-5569).
         """
         if tail is not None:
             for _seq, kind in reversed(tail.events):
                 if kind in _TURN_EDGES:
                     return kind in _TURN_STARTS
             if tail.whole:
-                return False
+                return began_before(tail.events)
         path = self.dir_for(session_id) / _EVENTS
         try:
             with path.open("rb") as handle:
                 end = handle.seek(0, os.SEEK_END)
                 rest = b""  # the start of a line whose end was read before it
+                lines: list[bytes] = []
                 while end > 0:
                     start = max(0, end - _TAIL_BYTES)
                     handle.seek(start)
@@ -602,7 +621,7 @@ class SessionPersist:
                     end = start
         except OSError:
             return False
-        return False
+        return began_before([row for row in map(_seq_and_kind, lines) if row is not None])
 
     def has_conversation(self, session_id: str) -> bool:
         """Whether the chat has a saved conversation (a revive would start its loop)."""
@@ -672,7 +691,7 @@ class SessionPersist:
         if not path.is_file():
             return None
         try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
+            raw = valid_json(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
             log.warning(
                 "session conversation unreadable",

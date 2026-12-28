@@ -24,6 +24,7 @@ from typing import Any
 import yaml
 
 from .data_version import read_only
+from .store_recovery import keep_damaged
 
 
 @dataclass(frozen=True)
@@ -58,9 +59,13 @@ def load_cu_indicators(data_dir: str | Path) -> CuIndicatorPrefs:
         return _DEFAULTS
     try:
         raw: Any = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        keep_damaged(path, "setting", exc)
         return _DEFAULTS
-    if raw is None or not isinstance(raw, dict):
+    if raw is None:
+        return _DEFAULTS
+    if not isinstance(raw, dict):
+        keep_damaged(path, "setting")
         return _DEFAULTS
     return CuIndicatorPrefs(
         glow=_as_bool(raw, "glow", True),

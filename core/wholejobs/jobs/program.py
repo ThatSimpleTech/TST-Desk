@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import signal
+import time
 from collections.abc import Callable, Sequence
 from subprocess import DEVNULL
 
@@ -138,4 +139,41 @@ async def engine_comes_and_goes(j: Job) -> None:
     j.engine.will_end()
     app.kill()
     await app.wait()
+    gone = time.monotonic()
     await _ends(j, window)
+    stayed = time.monotonic() - gone
+    j.tell(f"the engine was there for {stayed:.1f} s after its app")
+    true(stayed <= 10, f"the engine was there for {stayed:.1f} s after its app")
+
+
+#: What the app's log holds before a new one is begun.
+FULL = 10 * 2**20
+
+
+@job("The app's log ends at its size, goes on in a new one and says no more than it is told to.")
+async def log_has_an_end_and_a_level(j: Job) -> None:
+    window = await j.window()
+    logs = j.data / "logs"
+
+    async def start_and_end() -> set[str]:
+        """What kinds of line stand in the log after one more start and end of the engine."""
+        await j.start_again(window)
+        await j.engine.end()
+        await window.closed()
+        lines = (logs / "tstd.log").read_text("utf-8").split("\n")
+        return {json.loads(line)["level"] for line in lines if line}
+
+    await j.engine.end()
+    await window.closed()
+    line = (logs / "tstd.log").read_bytes().split(b"\n")[0] + b"\n"
+    (logs / "tstd.log").write_bytes(line * (FULL // len(line)))
+    levels = await start_and_end()
+    sizes = {path.name: path.stat().st_size for path in logs.glob("tstd.log*")}
+    equal(sorted(sizes), ["tstd.log", "tstd.log.1"], "the logs when the first one was full")
+    true(max(sizes.values()) <= FULL, f"a log is longer than its size: {sizes}")
+    holds(str(levels), "INFO", "the kinds of line in a log that is told to hold them")
+    for path in logs.glob("tstd.log*"):
+        path.unlink()
+    j.engine.log_level = "ERROR"
+    levels = await start_and_end()
+    equal(levels - {"ERROR", "CRITICAL"}, set(), "the other lines in a log for errors alone")

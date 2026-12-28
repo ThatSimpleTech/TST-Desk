@@ -60,15 +60,19 @@ def _key_told(job: Job) -> Iterator[str]:
                 yield f"the key stands in the file {path.relative_to(folder)}"
 
 
-#: Files of the data folder that others may read, and why that is so.
+#: Files of the data folder that others may read, or a folder of such, and why that is so.
 _MAY_BE_OPEN = {
-    "config.yaml": "On a new computer it is the shipped file, with nothing of the person's in it; "
-    "with the first change in the settings it is closed.",
+    "worktrees/": "A chat's own copy of the project. Git makes its files, with the rights they "
+    "have in the project's folder, too.",
 }
 
 
 def _open_to_others(job: Job) -> Iterator[str]:
     """What the engine keeps is for the person alone, not for others who use the computer."""
-    if names := sorted(job.engine.open_files - _MAY_BE_OPEN.keys()):
+    if names := sorted(n for n in job.engine.open_files if not _may_be_open(n)):
         more = f" and {len(names) - 3} more" if len(names) > 3 else ""
         yield f"others who use this computer may read {', '.join(names[:3])}{more}"
+
+
+def _may_be_open(name: str) -> bool:
+    return any(name == may or (may[-1] == "/" and name.startswith(may)) for may in _MAY_BE_OPEN)

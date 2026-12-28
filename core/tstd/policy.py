@@ -37,6 +37,7 @@ from .config import ConfigError
 from .data_version import tolerated
 from .policy_shell import split_command
 from .protocol import PolicyRuleSummary, RunPermissions
+from .store_recovery import keep_damaged
 
 if TYPE_CHECKING:
     # Type hints only.  A runtime import would cycle: tools/__init__ →
@@ -883,9 +884,13 @@ def load_skip_all(data_dir: str | Path) -> bool:
         return False
     try:
         data: Any = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        keep_damaged(path, "setting", exc)
+        return False
+    if data is None:
         return False
     if not isinstance(data, dict):
+        keep_damaged(path, "setting")
         return False
     # Only YAML true counts. bool("false") is True, which is the wrong
     # read of a hand-edited file.
