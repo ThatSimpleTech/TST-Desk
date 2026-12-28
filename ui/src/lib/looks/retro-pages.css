@@ -2877,3 +2877,100 @@
 		padding: 6px;
 	}
 }
+
+/* ==== Colours the system sets (a contrast theme) =========================
+   It takes away shadows and grounds, which every edge in both files is made
+   of, and leaves drawings alone. So here the edges are lines, what is chosen
+   has a thick one, and the drawings are outlines in the colour of the text. */
+
+@media (forced-colors: active) {
+	:root[data-look="retro"][data-look] {
+		--color-ink:            CanvasText;
+		--retro-edge:           CanvasText;
+		--retro-radio:          var(--retro-radio-night);
+		--retro-radio-dot:      3px;
+
+		--retro-prompt:         none;
+		--retro-prompt-room:    10px;
+		--retro-block-room:     0;
+		--retro-caret:          auto;
+		--retro-caret-shape:    auto;
+
+		--retro-icon-paper:     none;
+		--retro-icon-bright:    none;
+		--retro-icon-shade:     none;
+		--retro-icon-on:        currentColor;
+		--retro-icon-mark:      currentColor;
+		--retro-icon-alarm:     none;
+		--retro-icon-cross:     currentColor;
+		--retro-sign-shade:     none;
+	}
+
+	:root[data-look="retro"] :is([data-part~="button"], button[data-part~="chip"], [data-part~="icon-button"], [data-part~="tab"], [data-part~="field"], [data-part~="composer-draft"], [data-part~="workspace-button"], [data-part~="usage-bucket"], [data-part~="rail-account"], [data-part~="rail-section-head"], [data-part~="file-card-more"], [data-part~="connection-pair-again"]),
+	:root[data-look="retro"] :is([data-part~="menu"], [data-part~="popover"], [data-part~="dialog"], [data-part~="toast"], [data-part~="card-box"], [data-part~="approval-card"], [data-part~="banner"], [data-part~="update"], [data-part~="safe-start"], [data-part~="trust-notice"], [data-part~="tasks"], [data-part~="goal"], [data-part~="queue-row"], [data-part~="held-row"], [data-part~="file-card"], [data-part~="attachment"], [data-part~="design-chip"], [data-part~="activity-turn"], [data-part~="config-form"]),
+	:root[data-look="retro"] [data-part~="side"] > :not([data-part~="side-tabs"]) {
+		outline: 1px solid ButtonBorder;
+		outline-offset: -1px;
+	}
+
+	:root[data-look="retro"] [data-part~="switch"]::before,
+	:root[data-look="retro"] [data-part~="question"][data-state~="several"] [data-part~="question-option"]::before,
+	:root[data-look="retro"] :is([data-part~="checkbox"], [data-part~="meter"]) {
+		outline: 1px solid ButtonBorder;
+	}
+
+	/* The plate around the chat is an edge too, and would be a thick line. */
+	:root[data-look="retro"] :is([data-part~="chat-column"], [data-part~="stack-totals"]) {
+		border-color: Canvas;
+	}
+
+	/* Lamps, and how full a bar is, are nothing but colour. */
+	:root[data-look="retro"] :is([data-part~="dot"], [data-part~="meter-fill"]) {
+		forced-color-adjust: none;
+	}
+
+	/* Small signs that are cut out of a ground. */
+	:root[data-look="retro"][data-look] :is([data-part~="chat-fold-chevron"], [data-part~="files-chevron-icon"], [data-part~="work-chevron-icon"], [data-part~="activity-entry-chevron"], [data-part~="activity-turn-fold-icon"])::before,
+	:root[data-look="retro"][data-look] :is([data-part~="chat-fold-chevron"], [data-part~="files-chevron-icon"], [data-part~="work-chevron-icon"], [data-part~="activity-entry-chevron"], [data-part~="activity-turn-fold-icon"])::after,
+	:root[data-look="retro"][data-look] :is([data-part~="wizard-step"][data-state~="done"], [data-part~="scheduled-card-name"])::before,
+	:root[data-look="retro"][data-look] [data-part~="model-caret"] {
+		forced-color-adjust: none;
+		background-color: CanvasText;
+	}
+
+	:root[data-look="retro"][data-look] :is([data-part~="fold-summary"], [data-part~="settings-disclosure"], [data-part~="connect-disclosure"], [data-part~="scheduled-history-disclosure"])::before,
+	:root[data-look="retro"][data-look] [data-part~="config-chevron"] {
+		forced-color-adjust: none;
+		background-color: Canvas;
+	}
+
+	:root[data-look="retro"] :is([data-part~="button-primary"], [data-part~="failure-fix"][data-state~="first"]) {
+		outline-width: 2px;
+	}
+
+	:root[data-look="retro"] :is([data-part~="rail-row"], [data-part~="rail-mini"], [data-part~="rail-fn"], [data-part~="option"], [data-part~="slash-row"], [data-part~="settings-nav-item"], [data-part~="tab"], [data-part~="tile"], [data-part~="usage-bucket"], [data-part~="activity-chip"], [data-part~="decisions-chip"], [data-part~="model-mode"])[data-state~="active"],
+	:root[data-look="retro"] :is([data-part~="header-button"], [data-part~="rail-shelf"], [data-part~="chip"])[aria-pressed="true"],
+	:root[data-look="retro"] [data-part~="menu-item"]:hover:not(:disabled) {
+		outline: 2px solid Highlight;
+		outline-offset: -2px;
+	}
+
+	:root[data-look="retro"][data-look] :focus-visible:not([data-part~="field-bare"]),
+	:root[data-look="retro"][data-look] :is([data-part~="field"], [data-part~="composer-draft"]):focus-within {
+		outline: 2px solid Highlight;
+		outline-offset: 1px;
+	}
+}
+
+/* The tick is a picture: the one that shows on the ground the system has. */
+@media (forced-colors: active) and (prefers-color-scheme: light) {
+	:root[data-look="retro"][data-look] {
+		--retro-tick:           var(--retro-tick-day);
+	}
+}
+
+@media (forced-colors: active) and (prefers-color-scheme: dark) {
+	:root[data-look="retro"][data-look] {
+		--retro-tick:           var(--retro-tick-night);
+	}
+}
