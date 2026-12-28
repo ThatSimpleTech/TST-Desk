@@ -2693,8 +2693,8 @@
 		white-space: nowrap;
 	}
 
-	/* The step has what the words leave; words that find no room either end in
-	   dots before a button, and never under it. */
+	/* The step has what the words leave, the gap between them included; words
+	   that find no room either end in dots before a button, never under it. */
 	:root[data-look="retro"] [data-part~="facts-status"] > :not([data-part]) {
 		flex: 0 1 auto;
 		min-width: 0;
@@ -2702,6 +2702,8 @@
 
 	:root[data-look="retro"] [data-part~="facts-status"] > [data-part~="facts-status-step"] {
 		flex: 1 1 0;
+		margin-left: -6px;
+		text-indent: 6px;
 		color: inherit;
 	}
 
