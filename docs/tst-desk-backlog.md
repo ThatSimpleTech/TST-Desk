@@ -18052,9 +18052,13 @@ Retro. Classic is the window as it was. Light, System and Dark work in each of t
       in amber on black
 - [x] The two looks that are not on do not slow the one that is: menus, Settings and a long chat are as fast in
       Classic as without them
-- [x] In Modern and Retro, of several requests for a yes each says which one it is, "1 of 3", and no answer is in
-      view without what it answers. Of several proposals one is open and the others are a line each that opens them;
-      while a request, a question or a plan waits, all of them are lines
+- [x] In Modern and Retro one kind of card is open at a time: requests for a yes first, then a question, then a plan,
+      then the proposals. Each of the others is a line that says what it is and its title, and a press on it opens that
+      card and folds the open one. What was typed stays, and a new card never folds the one the person is in, has typed
+      in or has opened. The open card has its answers in view, on the desktop and on the phone, upright and on its side.
+      Of several requests each says which one it is, "1 of 3"
+- [x] In Modern and Retro the line over the message box is one line. What is longer ends in dots, and its title says all
+      of it
 - [x] In Modern and Retro a window without a folder says what to do, and on the computer has the button that opens one.
       A question that opens under its row comes into view
 - [x] With a contrast theme of the system, both new looks still show switches, buttons, marks and what is chosen
@@ -18066,5 +18070,15 @@ Retro. Classic is the window as it was. Light, System and Dark work in each of t
 - [x] Nothing that can be clicked, read or reached by keyboard in Classic is missing in the other two. What Classic says
       twice may stand there once, and on a phone Scheduled and an open artifact show one column at a time, with a button
       to the other
+
+Two tests that were there before are looser now. The walk through the window used to ask that the words "General
+coding and chat" can be seen in the menu of the models. It now asks only that the menu had them when it was first drawn:
+opening the menu makes the engine try each model's server, none answers in the walk, and a moment later the row says
+that instead. The test of a chat message in its own shadow root has more time, 15 seconds for the whole and 10 for the
+first formula, because loading what draws formulas can take over a second on a busy computer.
+
+Three of Classic's own colours in light are excused from the contrast of 4.5 to 1 that every other pair has to reach.
+All three stand on the sunken ground (#f1eee6): the accent as text (#b4532a, 4.30), a number in code (#9a6a1b, 4.07) and
+a string in code (#3e7a4e, 4.42). They were so before there were looks, and Classic stays as it is.
 
 **Size:** 13 · **Depends on:** TD-5202, TD-5531 · **Status:** In progress
