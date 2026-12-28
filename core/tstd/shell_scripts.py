@@ -66,7 +66,7 @@ def _in_place(shell: Part, inner: Sequence[Part]) -> list[Part]:
     last = group[-1]
     group[-1] = replace(
         last,
-        targets=last.targets + shell.targets,
+        group_targets=last.group_targets + shell.targets + shell.group_targets,
         closes=f"{last.closes}){shell.closes}",
     )
     return before + group

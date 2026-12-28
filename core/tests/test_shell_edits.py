@@ -18,6 +18,7 @@ from tests.test_ending_table import TEST, project
 from tstd.job_checks import JobChecks
 from tstd.protocol import TodoLoop
 from tstd.session import Session
+from tstd.shell_edits import line_writes, shell_edits
 from tstd.tools.results import ToolResult
 from tstd.work_checks import WorkChecks, changed_files, changes_the_work
 
@@ -63,6 +64,13 @@ EDITS = [
     "cp /tmp/total.js {root}",
     "bash -c \"sed -i 's/119/107/' src/total.js\"",
     'echo x > "$OUT/total.js"',
+    # TD-5579: what a group prints, and what a test prints into a file of code.
+    "(cat a.js; echo x) > src/total.js",
+    "{ cat a.js; echo x; } > src/total.js",
+    "(cat a.js; echo x) >> src/total.js 2>/dev/null",
+    "npm test > src/total.js",
+    "(cd api && npm test) > src/total.js",
+    "npm test | tee src/total.js",
 ]
 #: These change nothing that a check looked at.
 NO_EDITS = [
@@ -90,6 +98,12 @@ NO_EDITS = [
     "cat > {root}/.tst/scratch/chat/try.js <<'JS'\nx\nJS",
     # What was printed is kept.
     "echo done >> build.log",
+    "npm test > test.txt 2>&1",
+    "(cd api && npm test) > result.txt",
+    "(npm test; npm run lint) 2>&1",
+    "npm run build > dist/total.js",
+    '(cat a.js; echo x) > "$TMPDIR/total.js"',
+    'echo x > ".tst/scratch/chat/$NAME.js"',
     "ls 2>/dev/null",
     # Nothing is written.
     "ls -la",
@@ -122,6 +136,13 @@ def _ran(command: str, code: int = 0) -> tuple[str, dict[str, str], ToolResult]:
 def test_a_command_that_changes_the_work(command: str, tmp_path: Path) -> None:
     command = command.replace("{root}", str(tmp_path))
     assert changes_the_work("shell", {"command": command}, tmp_path)
+
+
+def test_a_groups_file_is_named_from_the_folder_it_began_in(tmp_path: Path) -> None:
+    """TD-5579: the shell opens it before the `cd` in the group."""
+    for command in ("(cd api && cat x.js) > total.js", "bash -c 'cd api; cat x.js' > total.js"):
+        assert [w.file for w in line_writes(command, tmp_path).writes] == ["total.js"], command
+    assert shell_edits("cd api; (cd src; cat x.js) > total.js", tmp_path).after == ("api/total.js",)
 
 
 @pytest.mark.parametrize("command", NO_EDITS)

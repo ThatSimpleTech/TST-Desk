@@ -22,7 +22,7 @@ from pathlib import Path
 from .check_commands import CheckName, folders_of, read_line
 from .command_runners import bare
 from .look_only import answers_by_code, part_shows, places_shown
-from .scratch import SCRATCH_PARTS
+from .plain_checks import kinds_of
 from .shell_parts import Part, parts
 from .shell_scripts import with_scripts
 from .tools.shell_write_forms import (
@@ -46,6 +46,13 @@ _GIT_WRITES = frozenset({"am", "cherry-pick", "merge", "mv", "pull", "rebase", "
 _NEW_BRANCH = frozenset({"-b", "-B", "-c", "-C", "--create", "--force-create", "--orphan"})
 _STASH_KEEPS = frozenset({"clear", "create", "drop", "list", "show", "store"})
 _APPLY_KEEPS = frozenset({"--cached", "--check", "--numstat", "--stat", "--summary"})
+
+#: What a check prints is no such file, so `npm test > src/app.js` is an edit (TD-5579).
+_CODE = frozenset(
+    {".c", ".cc", ".cjs", ".cpp", ".cs", ".css", ".go", ".h", ".hpp", ".java", ".js", ".jsx"}
+    | {".kt", ".mjs", ".php", ".py", ".rb", ".rs", ".scss", ".sh", ".sql", ".svelte", ".swift"}
+    | {".ts", ".tsx", ".vue"}
+)
 
 #: What stands before a command that may not have run.
 _BRANCH = frozenset({"then", "elif", "else", "do"})
@@ -173,13 +180,20 @@ def line_writes(command: str, root: Path | None) -> LineWrites:
                 if work.has(name, printed=not gone):
                     writes.append(FileWrite(at, name, gone=gone, by_git=by_git))
 
-    for k, (part, folder) in enumerate(zip(found, folders_of(found, root), strict=True)):
+    folders = folders_of(found, root)
+    for k, (part, folder) in enumerate(zip(found, folders, strict=True)):
         if part_shows(part):
             places = tuple(_from(folder, place) for place in places_shown(part))
             looks.append(Look(k, places, answers_by_code(part)))
         note(k, folder, _by_code(part))
-        if any(place in checks for place in _pipe_to(found, k)):
-            continue  # `npm test | tee out.txt` keeps what the check printed
+        here = os.path.join(root or "", folder)
+        group = folders[_group_begins(found, k)] if part.group_targets else folder
+        if checked := [found[place] for place in _pipe_to(found, k) if place in checks]:
+            # `npm test | tee out.txt` keeps what the check printed.
+            if not any("build" in kinds_of(bare(check.words)) for check in checked):
+                note(k, folder, _over_code(_written(part, here)))
+                note(k, group, _over_code(part.group_targets))
+            continue
         at = len(writes)
         note(k, folder, _removed(part), gone=True)
         if _surely_removes(part):
@@ -188,7 +202,8 @@ def line_writes(command: str, root: Path | None) -> LineWrites:
             writes[:at] = [
                 replace(w, undone=w.undone or (not w.gone and w.file in taken)) for w in writes[:at]
             ]
-        note(k, folder, _written(part, os.path.join(root or "", folder)))
+        note(k, folder, _written(part, here))
+        note(k, group, part.group_targets)
     scripts = [k for k, name in checks.items() if name not in plain]
     script = max(scripts, default=-1 if checks else len(found))
     return LineWrites(tuple(writes), checks, script, bool(plain), tuple(looks), len(found))
@@ -219,10 +234,6 @@ class _Work:
             return False
         if self._scope is None:
             return True
-        for top in self._scope.roots:
-            path = os.path.normpath(os.path.join(top, file))
-            if path.startswith(os.path.join(top, *SCRATCH_PARTS) + os.sep):
-                return False
         # `git checkout .` names the workspace itself.
         return any(self._scope.inside(f, self._scope.roots[0]) for f in (file, f"{file}/*"))
 
@@ -246,6 +257,20 @@ def _pipe_to(found: Sequence[Part], k: int) -> list[int]:
         if found[at].depth == found[k].depth:
             places.append(at)
     return places
+
+
+def _group_begins(found: Sequence[Part], k: int) -> int:
+    """The place where the outermost group that ends with command *k* begins."""
+    at, open_ = k, len(found[k].closes)
+    while at and (open_ := open_ - len(found[at].opens)) > 0:
+        at -= 1
+        open_ += len(found[at].closes)
+    return at
+
+
+def _over_code(files: Iterable[str]) -> list[str]:
+    """Those of *files* that are code: `npm test > src/app.js` writes over it."""
+    return [file for file in files if os.path.splitext(file)[1].lower() in _CODE]
 
 
 def _by_code(part: Part) -> list[str]:

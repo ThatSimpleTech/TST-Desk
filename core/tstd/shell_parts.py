@@ -69,11 +69,14 @@ class Part:
     closes: str = ""
     #: How many ``$( … )`` it stands in. Those a command holds come right before it.
     depth: int = 0
+    #: The files that the output of the groups which end with it goes to, named from the
+    #: folder they began in: ``(cd api; npm test) > out.txt``.
+    group_targets: tuple[str, ...] = ()
 
     @property
     def writes(self) -> bool:
         """Its output goes to a file."""
-        return bool(self.targets)
+        return bool(self.targets or self.group_targets)
 
     @property
     def timed(self) -> bool:
@@ -105,7 +108,12 @@ def parts(command: str) -> list[Part] | None:
         if found and not part.words and (first == ["}"] or (found[-1].closes and _redirects(seg))):
             # The end of a group, `}` or the `2>&1` after a `)`, is no command.
             last, ends = found[-1], ("}" if first == ["}"] else "") + _brackets(")", gap)
-            found[-1] = replace(last, closes=last.closes + ends, background=part.background)
+            found[-1] = replace(
+                last,
+                closes=last.closes + ends,
+                background=part.background,
+                group_targets=last.group_targets + part.targets,
+            )
         else:
             begins = opens + ("{" if first == ["{"] else "")
             for start, end, text in scanner.inner:
@@ -248,13 +256,44 @@ def _to_a_file(sign: str, target: str) -> bool:
     return not (sign.endswith("&") and _DESCRIPTOR.match(target))  # `2>&1`
 
 
+def _past_quotes(word: str, i: int, posix: bool) -> int:
+    """Where the quoted text or the escape that begins at *i* ends, 0 when none does.
+
+    ``$( … )`` within double quotes begins quotes of its own (TD-5551):
+    ``"last: $(git log --format="%h > %s")"`` is one text.
+    """
+    found = _QUOTED[posix].match(word, i)
+    if found is None or not posix or word[i] != '"':
+        return found.end() if found is not None else 0
+    i += 1
+    while i < len(word) and word[i] != '"':
+        if word.startswith("$(", i):
+            i = _past_bracket(word, i + 2)
+        elif word[i] in "\\`":
+            i = _past_quotes(word, i, posix) or i + 1
+        else:
+            i += 1
+    return min(i + 1, len(word))
+
+
+def _past_bracket(word: str, i: int) -> int:
+    """Where the ``$( … )`` whose commands begin at *i* ends."""
+    depth = 1
+    while i < len(word) and depth:
+        if quoted := _past_quotes(word, i, True):
+            i = quoted
+        else:
+            depth, i = depth + (word[i] == "(") - (word[i] == ")"), i + 1
+    return i
+
+
 def _cut(word: str, posix: bool) -> list[str]:
     """*word* cut at its redirects, which need no space: ``hi>f`` is ``hi`` and ``>f``."""
     pieces: list[str] = []
     start = i = depth = 0
     while i < len(word):
-        if quoted := _QUOTED[posix].match(word, i):
-            i = quoted.end()
+        if quoted := _past_quotes(word, i, posix):
+            i = quoted
         elif word.startswith(("$(", "${", "<(", ">("), i):
             depth, i = depth + 1, i + 2
         elif depth:  # inside `$( … )`, whose commands are parts of their own
