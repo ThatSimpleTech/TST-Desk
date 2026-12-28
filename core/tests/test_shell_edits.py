@@ -7,6 +7,7 @@ checked".
 
 from __future__ import annotations
 
+import subprocess
 import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -248,6 +249,40 @@ async def test_a_command_that_leaves_the_work_alone_takes_nothing_back(
         "Fix the total.", *JOB, say("Fixed."), shell(TEST), after, say("Tidied up.")
     )
     assert (ended.outcome, _rounds(chat)) == ("checked", 1)
+
+
+@pytest.mark.parametrize(
+    ("command", "gone"),
+    [
+        ("rm notes.py", "notes.py"),
+        ("rm -r src", "src"),
+        ("git rm -q src/tax.py", "src/tax.py"),
+        ("mv notes.py /tmp/none/../", "notes.py"),
+        ("rm notes.py out.txt", "notes.py"),
+        # git does not keep these, or they are still there.
+        ("rm out.txt", None),
+        ("rm -r dist", None),
+        ("git rm -q --cached notes.py", None),
+        ("rm none.py", None),
+    ],
+)
+async def test_a_file_of_the_work_that_is_gone_after_the_last_pass(
+    project: Path, command: str, gone: str | None
+) -> None:
+    """What git keeps is work: the pass was one with it (TD-5580). Clearing up is no edit."""
+    for file in ("notes.py", "src/tax.py", "out.txt", "dist/app.js"):
+        (project / file).parent.mkdir(exist_ok=True)
+        (project / file).write_text("x", encoding="utf-8")
+    who = ["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+    for args in (["init"], ["add", "notes.py", "src"], ["commit", "-m", "x"]):
+        subprocess.run(["git", *who, *args], cwd=project, check=True, capture_output=True)
+    chat = Chat(project, mode="off")
+    write_and_test = [write("y", "page.py"), shell(TEST)]
+    command = command.replace("/tmp/none/../", str(project.parent))
+    ended = await chat.send("Fix the total.", *write_and_test, shell(command), say("Fixed."))
+    await chat.close()
+    expected = ("checked", []) if gone is None else ("unchecked", [("changed", gone)])
+    assert (ended.outcome, named(ended)) == expected
 
 
 @pytest.mark.parametrize(

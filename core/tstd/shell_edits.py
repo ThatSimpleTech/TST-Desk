@@ -6,7 +6,7 @@ programs that are known to write a file, and from inline Python or JavaScript
 that opens one. A command that writes outside the workspace or to the chat's
 scratch folder, or prints into a ``.log``, changes nothing a check looked at. One
 that only removes files wrote nothing that wants a check, but what passed before
-it may not pass now. Whether the files are others afterwards, and which ones a
+it may not pass now: a file that git keeps was work, and its going is an edit. Whether the files are others afterwards, and which ones a
 script wrote without saying so, is for :mod:`tstd.file_changes` to tell.
 """
 
@@ -298,8 +298,10 @@ def _removed(part: Part) -> list[str]:
     """What *part* takes away."""
     program, *args = bare(part.words) or [""]
     if program == "git":
-        folder, command, _ = _git_command(args)
-        return [_in(folder)] if command in ("clean", "rm") else []
+        folder, command, rest = _git_command(args)
+        if command == "rm":
+            return [os.path.normpath(os.path.join(folder, file)) for file in _operands(rest)]
+        return [_in(folder)] if command == "clean" else []
     if program == "mv":
         return _moved(args)[0]
     return _operands(args) if program == "rm" else []
