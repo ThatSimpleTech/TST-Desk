@@ -187,7 +187,7 @@ def line_writes(command: str, root: Path | None) -> LineWrites:
             looks.append(Look(k, places, answers_by_code(part)))
         note(k, folder, _by_code(part))
         here = os.path.join(root or "", folder)
-        group = folders[_group_begins(found, k)] if part.group_targets else folder
+        group = folders[group_begins(found, k)] if part.group_targets else folder
         if checked := [found[place] for place in _pipe_to(found, k) if place in checks]:
             # `npm test | tee out.txt` keeps what the check printed.
             if not any("build" in kinds_of(bare(check.words)) for check in checked):
@@ -207,6 +207,16 @@ def line_writes(command: str, root: Path | None) -> LineWrites:
     scripts = [k for k, name in checks.items() if name not in plain]
     script = max(scripts, default=-1 if checks else len(found))
     return LineWrites(tuple(writes), checks, script, bool(plain), tuple(looks), len(found))
+
+
+def named_files(part: Part, here: str) -> tuple[list[str], list[str]]:
+    """The files that *part*, run in the folder *here*, writes and those that it takes
+    away, wherever they are: for the check of dangerous commands (TD-5579)."""
+
+    def spelled(words: Iterable[str]) -> list[str]:
+        return [file for word in words for file in _spelled_out(word, here)]
+
+    return spelled([*_by_code(part), *_written(part, here)]), spelled(_removed(part))
 
 
 def _surely_removes(part: Part) -> bool:
@@ -259,7 +269,7 @@ def _pipe_to(found: Sequence[Part], k: int) -> list[int]:
     return places
 
 
-def _group_begins(found: Sequence[Part], k: int) -> int:
+def group_begins(found: Sequence[Part], k: int) -> int:
     """The place where the outermost group that ends with command *k* begins."""
     at, open_ = k, len(found[k].closes)
     while at and (open_ := open_ - len(found[at].opens)) > 0:

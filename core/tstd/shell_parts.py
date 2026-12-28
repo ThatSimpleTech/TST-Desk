@@ -72,6 +72,8 @@ class Part:
     #: The files that the output of the groups which end with it goes to, named from the
     #: folder they began in: ``(cd api; npm test) > out.txt``.
     group_targets: tuple[str, ...] = ()
+    #: The files that ``<`` feeds it.
+    sources: tuple[str, ...] = ()
 
     @property
     def writes(self) -> bool:
@@ -212,7 +214,7 @@ def _joint(gap: str) -> Joint:
 
 def _part(seg: Seg, joint: Joint, *, background: bool = False) -> Part:
     posix = host_dialects()[-1] == "posix"
-    words, targets = _without_redirects(seg.raw_words(), posix)
+    words, targets, sources = _without_redirects(seg.raw_words(), posix)
     start = peel_all(words)
     ran = words[start:]
     if not ran and any(word.startswith("-") for word in words):
@@ -227,13 +229,15 @@ def _part(seg: Seg, joint: Joint, *, background: bool = False) -> Part:
         background=background,
         fed=tuple(seg.bodies),
         led=tuple(words[:start]),
+        sources=tuple(sources),
     )
 
 
-def _without_redirects(raw: list[str], posix: bool) -> tuple[list[str], list[str]]:
-    """*raw* without its redirects and quotes, and the files the redirects write."""
+def _without_redirects(raw: list[str], posix: bool) -> tuple[list[str], list[str], list[str]]:
+    """*raw* without its redirects and quotes, and the files the redirects write and read."""
     words: list[str] = []
     targets: list[str] = []
+    sources: list[str] = []
     sign = ""  # of a redirect whose target comes next
     for piece in (piece for word in raw for piece in _cut(word, posix)):
         redirect = _REDIRECT.match(piece)
@@ -246,8 +250,9 @@ def _without_redirects(raw: list[str], posix: bool) -> tuple[list[str], list[str
         if target:
             target = unquote(target, posix)
             targets += [target] if _to_a_file(sign, target) else []
+            sources += [target] if sign == "<" else []
             sign = ""
-    return words, targets
+    return words, targets, sources
 
 
 def _to_a_file(sign: str, target: str) -> bool:

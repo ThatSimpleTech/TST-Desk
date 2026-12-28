@@ -5,8 +5,9 @@ module reads the words of one: which wrappers come off before an ``auto``
 rule is matched (only those that never change what runs), the readings
 ``ask`` and ``never`` rules are checked against (every wrapper, keyword,
 assignment and redirect peeled off in turn, the program without its
-folder, and git without its own options), and the strings the command runs as commands (``eval``, ``sh -c``,
-``cmd /c``, an ``alias`` value, a ``trap`` action).
+folder, and git without its own options), and the strings the command runs
+as commands (``eval``, ``sh -c``, ``cmd /c``, an ``alias`` value, a ``trap``
+action).
 """
 
 from __future__ import annotations
@@ -268,7 +269,7 @@ _GIT_VALUED = frozenset(
 )
 
 
-def git_command(args: list[str]) -> list[str]:
+def past_git_options(args: list[str]) -> list[str]:
     """*args* of git from its command on (TD-5579): ``-C . push x`` → ``push x``."""
     at = 0
     while at < len(args) and args[at].startswith("-"):
@@ -296,7 +297,7 @@ def deny_readings(words: list[str], *, braces: bool = True) -> list[str]:
         readings.append(" ".join(words[k:]))
         if k < len(words) and (name := program_name(words[k])) != words[k]:
             readings.append(" ".join([name, *words[k + 1 :]]))
-        if k < len(words) and name == "git" and (rest := git_command(words[k + 1 :])):
+        if k < len(words) and name == "git" and (rest := past_git_options(words[k + 1 :])):
             readings.append(" ".join([name, *rest]))
     if braces:
         expanded = [x for w in words for x in (brace_words(w) or [w])]

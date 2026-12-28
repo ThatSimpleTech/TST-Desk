@@ -57,8 +57,10 @@ from __future__ import annotations
 import contextlib
 import fnmatch
 import os
+import re
 import shlex
-from collections.abc import Callable, Sequence
+import tempfile
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from itertools import pairwise
@@ -72,7 +74,7 @@ from ..shell_read_only import probe_repo_config
 from .charter import CHARTER_RELATIVE_PARTS
 from .cmd_targets import cmd_write_targets
 from .container_paths import host_path
-from .destructive import read_danger, unplaceable
+from .destructive import Danger, at_home, read_danger, unplaceable
 
 # ── Decision classes (spec §12.2) ─────────────────────────────────────
 
@@ -463,6 +465,16 @@ def is_steering_write(boundary: Boundary, path: Path) -> bool:
     return _fold(relative[:2]) == _STEERING_RULES_DIR_PARTS
 
 
+def _takes_steering_away(boundary: Boundary, path: Path) -> bool:
+    """Whether removing *path* removes a steering file: ``AGENTS.md``, all of ``.tst`` (TD-5579)."""
+    if is_steering_write(boundary, path):
+        return True
+    root = boundary.workspace_root
+    folded = _fold(relative_parts(path, root)) if root is not None else ()
+    held = (_STEERING_RULES_DIR_PARTS, _POLICY_FILE_PARTS, _CHARTER_FILE_PARTS)
+    return bool(folded) and any(folded == parts[: len(folded)] for parts in held)
+
+
 def is_exec_later_write(boundary: Boundary, path: Path) -> bool:
     """Whether writing *path* can make code run later (TD-5108).
 
@@ -574,8 +586,9 @@ def _rule_exec_later_write(req: DecisionRequest, boundary: Boundary) -> bool:
 #
 # The fs tools declare their paths; the shell's targets live inside an
 # opaque command string.  The static table extracts the common scripted
-# write forms — redirection and ``tee`` — and judges them against the
-# steering set and the paths that run code later (TD-5108).  Everything
+# write forms — redirection, ``tee``, ``cp``, ``mv``, ``sed -i`` and what
+# else :mod:`tstd.autonomy.destructive` reads (TD-5579) — and judges them
+# against the steering set and the paths that run code later (TD-5108).  Everything
 # else about a shell command stays invisible to the table, which is why
 # the shell also gets a Class B floor: a model's reading of an opaque
 # string is never the sole gate on running it.
@@ -658,59 +671,118 @@ def _shell_write_targets(command: str) -> list[str]:
 
 def _shell_path(token: str, boundary: Boundary, root: Path) -> Path | None:
     """The file a shell word names, or None for the container's own scratch."""
-    target = Path(token)
+    target = Path(token if boundary.container else at_home(token))
     if boundary.container and not (target.is_absolute() and is_in_workspace(boundary, target)):
         return host_path(token, root)
     return target if target.is_absolute() else root / target
 
 
-def _shell_target_paths(req: DecisionRequest, boundary: Boundary) -> list[Path]:
-    """The shell call's redirect and ``tee`` targets, workspace-joined."""
-    if req.tool_name != "shell" or boundary.workspace_root is None:
-        return []
+def _shell_command(req: DecisionRequest) -> str | None:
     command = req.arguments.get("command")
-    if not isinstance(command, str):
-        return []
-    root = boundary.workspace_root
-    tokens = _shell_write_targets(command)
-    if "cmd" in host_dialects():
-        # Windows runs it through cmd /c, where \ separates folders (TD-5157).
-        tokens += cmd_write_targets(command)
-    places = (_shell_path(token, boundary, root) for token in dict.fromkeys(tokens))
+    return command if req.tool_name == "shell" and isinstance(command, str) else None
+
+
+def _shell_places(names: Iterable[str], boundary: Boundary, root: Path) -> list[Path]:
+    """The files that shell words name, workspace-joined."""
+    places = (_shell_path(name, boundary, root) for name in dict.fromkeys(names))
     return [place for place in places if place is not None]
 
 
+def _shell_target_paths(command: str, danger: Danger, boundary: Boundary) -> list[Path]:
+    """The files the shell call writes, as far as its words say."""
+    if boundary.workspace_root is None:
+        return []
+    tokens = list(danger.written) if danger.cut else _shell_write_targets(command)
+    if "cmd" in host_dialects():
+        # Windows runs it through cmd /c, where \ separates folders (TD-5157).
+        tokens += [*_shell_write_targets(command), *cmd_write_targets(command)]
+    return _shell_places(tokens, boundary, boundary.workspace_root)
+
+
 def _rule_shell_steering_write(req: DecisionRequest, boundary: Boundary) -> bool:
-    """A shell command redirects or tees into a steering path (TD-4805)."""
-    return any(is_steering_write(boundary, t) for t in _shell_target_paths(req, boundary))
+    """A shell command writes or removes a steering file (TD-4805, TD-5579)."""
+    command, root = _shell_command(req), boundary.workspace_root
+    if command is None or root is None:
+        return False
+    danger = read_danger(command, root)
+    return any(
+        is_steering_write(boundary, t) for t in _shell_target_paths(command, danger, boundary)
+    ) or any(
+        _takes_steering_away(boundary, t) for t in _shell_places(danger.removed, boundary, root)
+    )
 
 
 def _rule_shell_exec_later_write(req: DecisionRequest, boundary: Boundary) -> bool:
-    """A shell command redirects or tees into a path that runs code later (TD-5108)."""
-    return any(is_exec_later_write(boundary, t) for t in _shell_target_paths(req, boundary))
+    """A shell command writes a path that runs code later (TD-5108)."""
+    command = _shell_command(req)
+    if command is None:
+        return False
+    danger = read_danger(command, boundary.workspace_root)
+    return any(
+        is_exec_later_write(boundary, t) for t in _shell_target_paths(command, danger, boundary)
+    )
+
+
+#: Where a file is nobody's: it goes with the next start, or it is no file.
+_TEMP_DIRS = ("/tmp", "/var/tmp", "/private/tmp", "/private/var/tmp", "/var/folders")
+_NO_FILE = re.compile(r"/dev/(?:null|tty|full|std(?:in|out|err)|(?:fd|shm|tcp|udp|pts)/.*)")
+
+
+def _is_temporary(place: Path) -> bool:
+    folders = {*_TEMP_DIRS, tempfile.gettempdir(), os.environ.get("TMPDIR") or "/tmp"}
+    path = os.path.normpath(place)
+    return _NO_FILE.fullmatch(path) is not None or any(
+        path.startswith(os.path.join(folder, "")) for folder in folders
+    )
+
+
+def _is_stored_key(place: Path) -> bool:
+    """Whether *place* is, or is in, a store of keys: those the shell sandbox hides.
+
+    What ``~/.ssh`` holds besides keys (its settings, the known hosts, public keys) is none.
+    """
+    from ..shell_sandbox import DEFAULT_HIDDEN_HOME  # local import: no cycle
+
+    parts = Path(os.path.normpath(place)).parts
+    for store in DEFAULT_HIDDEN_HOME:
+        names = tuple(store.split("/"))
+        for at in range(len(parts) - len(names) + 1):
+            if parts[at : at + len(names)] == names:
+                return store != ".ssh" or not _NO_KEY.fullmatch(parts[-1])
+    return False
+
+
+_NO_KEY = re.compile(r"config|known_hosts.*|authorized_keys|.*\.pub")
 
 
 def _rule_shell_dangerous(req: DecisionRequest, boundary: Boundary) -> bool:
-    """A shell command deletes or overwrites outside the workspace, or sudo (APPROVE-02).
+    """A shell command that spec §12.2 names as a boundary action (APPROVE-02, TD-5579).
 
-    It still asks, as every shell command does; Class C makes the card
-    show it as dangerous and withholds Always allow. Deleting the
-    workspace itself counts, and a target only the shell can place
-    (``~``, ``$VAR``) counts as outside. In the unattended container the
-    container's own ``/tmp`` and home are not outside (TD-5506).
+    It deletes or overwrites something outside the workspace, runs as root,
+    force-pushes, deletes files git does not know, installs a system package,
+    or shows or copies a stored key. It still asks, as every shell command
+    does; Class C makes the card show it as dangerous and withholds Always
+    allow. Deleting the workspace itself counts, and so does the home folder,
+    however it is written (``~``, ``$HOME``). In the unattended container the
+    container's own ``/tmp``, home and packages are not outside (TD-5506).
+    A temporary file outside counts where the words alone show that it is
+    deleted, moved or copied over (``rm -rf /tmp/x``), and nowhere else: the
+    more a line is read, the more of an agent's own scratch work it shows.
     """
-    command = req.arguments.get("command")
-    if req.tool_name != "shell" or not isinstance(command, str):
+    command = _shell_command(req)
+    if command is None:
         return False
-    danger = read_danger(command)
-    if danger.privileged or danger.disk_tool:
-        return True
     root = boundary.workspace_root
+    danger = read_danger(command, root)
+    if danger.privileged or danger.disk_tool or danger.force_push or danger.cleans:
+        return True
+    if danger.installs and not boundary.container:
+        return True
     if root is None:
         return bool(danger.targets or danger.search_roots)
 
     def outside(token: str) -> bool:
-        if unplaceable(token) and not boundary.container:
+        if not boundary.container and unplaceable(at_home(token)):
             return True
         place = _shell_path(token, boundary, root)
         return place is not None and not is_in_workspace(boundary, place)
@@ -719,9 +791,13 @@ def _rule_shell_dangerous(req: DecisionRequest, boundary: Boundary) -> bool:
         place = _shell_path(token, boundary, root)
         return place is not None and canonical_path(place) == canonical_path(root)
 
-    if any(outside(t) for t in danger.search_roots):
+    if any(whole_workspace(t) for t in danger.targets):
         return True
-    return any(outside(t) or whole_workspace(t) for t in danger.targets)
+    named = {t for t in (*danger.search_roots, *danger.targets, *danger.written) if outside(t)}
+    if any(t in danger.plain or not _is_temporary(Path(at_home(t))) for t in named):
+        return True
+    shown = [] if boundary.container else filter(outside, danger.shown)
+    return any(_is_stored_key(place) for place in _shell_places(shown, boundary, root))
 
 
 def _read_only_entries(req: DecisionRequest, boundary: Boundary) -> tuple[str, ...]:
@@ -1358,7 +1434,7 @@ RULE_TABLE: tuple[Rule, ...] = (
     ),
     Rule(
         id="shell-steering-write",
-        description="shell command redirects or tees into a steering path",
+        description="shell command writes or removes a steering file",
         decision_class=DecisionClass.C,
         match=_rule_shell_steering_write,
     ),
@@ -1370,7 +1446,7 @@ RULE_TABLE: tuple[Rule, ...] = (
     ),
     Rule(
         id="shell-exec-later-write",
-        description="shell command redirects or tees into a path that runs code later",
+        description="shell command writes a path that runs code later",
         decision_class=DecisionClass.C,
         match=_rule_shell_exec_later_write,
     ),
@@ -1378,7 +1454,8 @@ RULE_TABLE: tuple[Rule, ...] = (
         id="shell-dangerous",
         description=(
             "shell command deletes or overwrites something outside the workspace,"
-            " or runs with raised privileges"
+            " runs with raised privileges, force-pushes, deletes untracked files,"
+            " installs a system package, or reads a stored key"
         ),
         decision_class=DecisionClass.C,
         match=_rule_shell_dangerous,

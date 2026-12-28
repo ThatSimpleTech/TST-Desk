@@ -101,10 +101,11 @@ class WriteScope:
         """Whether a write to *raw*, run from *cwd*, lands in the workspace.
 
         Scratch space (``/dev``, null devices, ``$TMPDIR``, a ``mktemp``
-        name, the chat's own ``.tst/scratch/``, TD-5579), git's own ``.git/`` files and absolute paths elsewhere do
-        not count.  An expansion this cannot follow (``"$out"``) and a
-        relative path after an unknown ``cd`` do count: a nudge on a real
-        write matters more than silence on a rare scratch one.
+        name, the chat's own ``.tst/scratch/``, TD-5579), git's own ``.git/``
+        files and absolute paths elsewhere do not count.  An expansion this
+        cannot follow (``"$out"``) and a relative path after an unknown
+        ``cd`` do count: a nudge on a real write matters more than silence
+        on a rare scratch one.
         """
         target = raw.strip().lstrip("!")  # zsh clobber mark: `>!file`
         if target.count(")") > target.count("("):

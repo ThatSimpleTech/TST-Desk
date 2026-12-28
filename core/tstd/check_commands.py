@@ -265,7 +265,8 @@ def folders_of(found: Sequence[Part], root: Path | None) -> list[str]:
 
 def _inside(here: str, to: str, root: Path | None) -> str:
     """*to* from *here*, relative to *root* when it is in there."""
-    path = os.path.normpath(os.path.join(here, to))
+    # `cd ~` is no folder of the one before it.
+    path = os.path.normpath(to if to[:1] == "~" else os.path.join(here, to))
     if root is not None and os.path.isabs(path):
         for top in (os.path.normpath(root), os.path.realpath(root)):
             if path == top or path.startswith(top + os.sep):
