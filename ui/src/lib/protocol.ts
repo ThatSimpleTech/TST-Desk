@@ -6206,6 +6206,8 @@ export interface CodeFeedProblem {
  *  client holding a different version than `base` asks `get_code_feed` again. */
 export interface CodeFeed extends DaemonEvent {
   type: "code_feed";
+  /** Where the feed's files are. Only this computer's own window is told: it is empty for a
+   *  phone or another computer. */
   folder?: string;
   available?: boolean;
   cards?: CodeFeedCard[];

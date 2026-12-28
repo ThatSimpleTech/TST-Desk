@@ -6647,6 +6647,8 @@ class ReadAloudInfo(BaseModel):
 
 
 #: @always key_required, presets
+#: @local remote_devices, remote_bind, remote_port
+#: @own this_device_full_trust
 #: @guide Onboarding state, and the ack for `set_api_key` / `set_preset` / `set_engine`
 #: / `set_tier_slug` / `refresh_model_cards` / `set_skip_all_approvals` /
 #: `set_load_global_memory` / `set_coworker` / `set_voice` / `set_cu_indicators` /
@@ -8651,6 +8653,8 @@ class CodeFeed(DaemonEvent):
 
     type: Literal["code_feed"] = "code_feed"
     seq: int = 1
+    #: Where the feed's files are. Only this computer's own window is told: it is empty for a
+    #: phone or another computer.
     folder: str = ""
     available: bool = False
     cards: list[CodeFeedCard] = Field(default_factory=list)

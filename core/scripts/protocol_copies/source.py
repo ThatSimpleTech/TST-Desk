@@ -76,10 +76,9 @@ class WireModel:
         values = get_args(info.annotation) if info else ()
         return values[0] if len(values) == 1 and isinstance(values[0], str) else None
 
-    @cached_property
-    def omits(self) -> tuple[str, ...]:
-        """``@omits``: the fields that are left out when they are null."""
-        return tuple(re.findall(r"\w+", self.tags.get("omits", "")))
+    def said(self, tag: str) -> tuple[str, ...]:
+        """The fields that ``@omits``, ``@local`` or ``@own`` names."""
+        return tuple(re.findall(r"\w+", self.tags.get(tag, "")))
 
     @cached_property
     def shapes(self) -> dict[str, tuple[str, ...]]:
@@ -185,7 +184,8 @@ class _Reader:
         model = WireModel(
             cls, named, docstring(cls.__dict__.get("__doc__")), comment.tags, fields, section
         )
-        said = {*model.omits, *(name for names in model.shapes.values() for name in names)}
+        said = {name for tag in ("omits", "local", "own") for name in model.said(tag)}
+        said |= {name for names in model.shapes.values() for name in names}
         if unknown := said - set(cls.model_fields):
             raise ValueError(f"{node.name}: its tags name {sorted(unknown)}: no such field")
         self.types[node.name] = model

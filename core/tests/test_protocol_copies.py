@@ -13,6 +13,7 @@ import pytest
 
 import tstd.protocol as protocol
 from tstd.daemon import _name_refused
+from tstd.hub import scrub_setup_state
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
@@ -131,6 +132,19 @@ def test_the_schema_says_that_the_window_counts_on_every_events_seq() -> None:
         fixed = not entry.cls.model_fields["seq"].is_required()
         assert ("seq" in shape["required"]) is not fixed, entry.name
         assert ("seq" in shape.get("x-counted-on", ())) is fixed, entry.name
+
+
+def test_the_schema_names_what_a_phone_is_not_sent() -> None:
+    state = SCHEMA["$defs"]["SetupState"]
+    hidden, own = state["x-left-out-for-a-phone"], state["x-own-value-for-a-phone"]
+    whole = json.loads(_dump(fixtures.FIXTURES["setup_state"]))
+    to_one = json.loads(scrub_setup_state(json.dumps(whole), full_trust=True))
+    to_all = json.loads(scrub_setup_state(json.dumps(whole)))
+    shown = {name: value for name, value in whole.items() if name not in hidden}
+    assert to_one == {**shown, **dict.fromkeys(own, True)}
+    assert to_all == {name: value for name, value in shown.items() if name not in own}
+    for frame in (whole, to_one, to_all):
+        assert _taken("SetupState", frame)
 
 
 def _taken(name: str, frame: dict[str, Any]) -> bool:

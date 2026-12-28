@@ -22,7 +22,11 @@ Above a class:
   count on. Every other field with a default is optional in the window's
   types, since an older peer may leave it out.
 - ``@omits a``: fields the engine leaves out when they are null. It writes
-  every other field, nulls too.
+  every other field, nulls too, but for the next two.
+- ``@local a, b``: fields only this computer's own window is sent. The engine
+  leaves them out for a phone or another computer.
+- ``@own a``: fields about the phone that reads them. Each phone is sent its own
+  value, and a frame for every phone at once goes without.
 - ``@name X``: the type's name in the window, when it is not the class's.
 - ``@window no``: left out of the window's union, because the window is
   never sent it (or its transport takes it before the stores).

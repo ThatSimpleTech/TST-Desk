@@ -36,14 +36,26 @@ not know. The engine ignores unknown fields too, except where `additionalPropert
 false: there it refuses the message.
 
 Writing: the engine writes every field of an event or a reply, its defaults and nulls too,
-except those in `x-left-out-when-null`. A client may leave out any field that is not
-required.
+with three exceptions. The fields in `x-left-out-when-null` are left out when they are
+null. The fields in `x-left-out-for-a-phone` are for the window on the engine's own
+computer: a phone or another computer is never sent them. The fields in
+`x-own-value-for-a-phone` are about the phone or computer that reads them: each is sent its
+own value, and a frame sent to all of them at once goes without the field. A client may
+leave out any field that is not required.
 
 `x-engine-checks` says what the engine checks or changes beyond this file. `x-values` are
 the only values a field holds whose type is a plain string. `x-shapes` are the forms a
 message may take, each with only the fields named; exactly one of them has to be used.
 `x-counted-on` are fields with a default that the window reads without expecting them to
 be missing."""
+
+
+#: When a field of an event is not written, and the tag that says so.
+LEFT_OUT = {
+    "x-left-out-when-null": "omits",
+    "x-left-out-for-a-phone": "local",
+    "x-own-value-for-a-phone": "own",
+}
 
 
 def write_schema(wire: Wire) -> str:
@@ -127,8 +139,9 @@ def _model(entry: WireModel, shape: dict[str, Any], wire: Wire) -> dict[str, Any
         out["required"] = ["type", *out.get("required", [])]
     if entry.shapes:
         out["x-shapes"] = {name: list(names) for name, names in entry.shapes.items()}
-    if left_out := _left_out(entry, wire):
-        out["x-left-out-when-null"] = left_out
+    for key, tag in LEFT_OUT.items():
+        if names := _said(entry, tag, wire):
+            out[key] = names
     counted = [field.name for field in comments.values() if field.always]
     if counted := [name for name in counted if name not in out.get("required", ())]:
         out["x-counted-on"] = counted
@@ -137,10 +150,11 @@ def _model(entry: WireModel, shape: dict[str, Any], wire: Wire) -> dict[str, Any
     return out
 
 
-def _left_out(entry: WireModel, wire: Wire) -> list[str]:
-    """``@omits``, with those of its base."""
+def _said(entry: WireModel, tag: str, wire: Wire) -> list[str]:
+    """The fields the tag names, with those of its base."""
     base = wire.by_name.get(entry.base or "")
-    return [*(_left_out(base, wire) if isinstance(base, WireModel) else []), *entry.omits]
+    above = _said(base, tag, wire) if isinstance(base, WireModel) else []
+    return [*above, *entry.said(tag)]
 
 
 def _fields(entry: WireModel, wire: Wire) -> dict[str, WireField]:

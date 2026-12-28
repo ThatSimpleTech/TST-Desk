@@ -1,7 +1,7 @@
 {
  "$schema": "https://json-schema.org/draft/2020-12/schema",
  "title": "TST Desk's messages",
- "description": "Every message between TST Desk's engine (the daemon) and a client. Written by core/scripts/generate_protocol.py from core/tstd/protocol.py; do not edit it.\n\nA message is one JSON object, told apart by its `type`. AnyClientMessage lists what a client sends, AnyDaemonEvent the events the engine sends, and AnyReply what it sends straight to one client and is no event: the answers to the first frame, and a refusal. Only `error` is in two lists: with a `seq` it is the event Error, without one it is ErrorReply. docs/architecture.md says when each is sent.\n\nReading: a field that is not in `required` may be missing, because an older peer does not know it; `default` is then its value. Ignore a field you do not know, and a `type` you do not know. The engine ignores unknown fields too, except where `additionalProperties` is false: there it refuses the message.\n\nWriting: the engine writes every field of an event or a reply, its defaults and nulls too, except those in `x-left-out-when-null`. A client may leave out any field that is not required.\n\n`x-engine-checks` says what the engine checks or changes beyond this file. `x-values` are the only values a field holds whose type is a plain string. `x-shapes` are the forms a message may take, each with only the fields named; exactly one of them has to be used. `x-counted-on` are fields with a default that the window reads without expecting them to be missing.",
+ "description": "Every message between TST Desk's engine (the daemon) and a client. Written by core/scripts/generate_protocol.py from core/tstd/protocol.py; do not edit it.\n\nA message is one JSON object, told apart by its `type`. AnyClientMessage lists what a client sends, AnyDaemonEvent the events the engine sends, and AnyReply what it sends straight to one client and is no event: the answers to the first frame, and a refusal. Only `error` is in two lists: with a `seq` it is the event Error, without one it is ErrorReply. docs/architecture.md says when each is sent.\n\nReading: a field that is not in `required` may be missing, because an older peer does not know it; `default` is then its value. Ignore a field you do not know, and a `type` you do not know. The engine ignores unknown fields too, except where `additionalProperties` is false: there it refuses the message.\n\nWriting: the engine writes every field of an event or a reply, its defaults and nulls too, with three exceptions. The fields in `x-left-out-when-null` are left out when they are null. The fields in `x-left-out-for-a-phone` are for the window on the engine's own computer: a phone or another computer is never sent them. The fields in `x-own-value-for-a-phone` are about the phone or computer that reads them: each is sent its own value, and a frame sent to all of them at once goes without the field. A client may leave out any field that is not required.\n\n`x-engine-checks` says what the engine checks or changes beyond this file. `x-values` are the only values a field holds whose type is a plain string. `x-shapes` are the forms a message may take, each with only the fields named; exactly one of them has to be used. `x-counted-on` are fields with a default that the window reads without expecting them to be missing.",
  "x-protocol-version": 1,
  "x-min-protocol-version": 1,
  "anyOf": [
@@ -13458,6 +13458,14 @@
    "x-left-out-when-null": [
     "ts"
    ],
+   "x-left-out-for-a-phone": [
+    "remote_devices",
+    "remote_bind",
+    "remote_port"
+   ],
+   "x-own-value-for-a-phone": [
+    "this_device_full_trust"
+   ],
    "x-counted-on": [
     "seq",
     "key_required",
@@ -19512,6 +19520,7 @@
      "default": null
     },
     "folder": {
+     "description": "Where the feed's files are. Only this computer's own window is told: it is empty for a phone or another computer.",
      "default": "",
      "type": "string"
     },
