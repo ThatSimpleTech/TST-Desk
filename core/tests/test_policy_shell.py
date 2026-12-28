@@ -231,6 +231,39 @@ class TestDenyFirst:
         )
         assert decision.reason == "policy rule `shell: curl *` → never (on `curl x`)"
 
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "git -C . push",
+            "git -C ../site push origin main",
+            "git -c user.name=me push",
+            "git --no-pager push",
+            "git --git-dir=.git --work-tree . push",
+            "git --git-dir .git push",
+            "/usr/bin/git -C . push",
+            "env X=1 git -C . push",
+            "bash -c 'git -C . push'",
+            "npm test && git -C . push",
+        ],
+    )
+    def test_a_rule_on_git_push_holds_with_gits_own_options(self, command: str) -> None:
+        """TD-5579: `git -C . push` is `git push`; it got past a rule that forbids it."""
+        push = _rule("shell", "git push*", "never")
+        assert _shell(command, push, _rule("shell", "*", "auto")) == "never"
+        assert _shell(command, _rule("shell", "git push*", "ask"), _rule("shell", "*", "auto")) == (
+            "ask"
+        )
+
+    @pytest.mark.parametrize("command", ["git -C push status", "git log --grep push", "git -c x=1"])
+    def test_a_rule_on_git_push_leaves_other_git_commands(self, command: str) -> None:
+        push = _rule("shell", "git push*", "never")
+        assert _shell(command, push, _rule("shell", "*", "auto")) == "auto"
+
+    def test_an_auto_rule_on_git_push_does_not_cover_gits_own_options(self) -> None:
+        # `-c` can name a program that git runs.
+        push = _rule("shell", "git push*", "auto")
+        assert _shell("git -c core.sshCommand=./x push", push) == "ask"
+
     def test_auto_reports_every_rule_it_needed(self) -> None:
         lint = _rule("shell", "npm run lint*", "auto")
         decision = resolve_explained(
