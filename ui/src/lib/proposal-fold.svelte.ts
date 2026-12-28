@@ -108,6 +108,13 @@ function onKey(event: KeyboardEvent): void {
 	answering = event.key === "Enter" || event.key === "Escape" || (event.key === " " && event.target instanceof HTMLButtonElement);
 }
 
+/** A phone's keyboard takes the lower half of the window after the field has the
+ *  focus: the field one types in comes back over the answers (W-JO1). */
+function onResize(): void {
+	const { activeElement: field } = document;
+	if (field?.matches("input, textarea") && cardOf(field) !== null) field.scrollIntoView?.({ block: "nearest" });
+}
+
 /** *place* went from the page. When a key answered it and nothing else waits, the
  *  focus, which went with it, goes to the message box: a keyboard would start at
  *  the top of the page again. With another card on the page the next Tab is in it. */
@@ -148,6 +155,7 @@ export function takePlace(place: Place, instead: string | null = null): void {
 	document.addEventListener("click", onPress, { capture: true });
 	document.addEventListener("focusin", onFocus, { capture: true });
 	document.addEventListener("keydown", onKey, { capture: true });
+	window.addEventListener("resize", onResize);
 	change(() => {
 		const open = openId();
 		waiting = [...waiting, place];

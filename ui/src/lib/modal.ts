@@ -12,6 +12,8 @@
 //   itself also where the first one is not drawn;
 // - keeps Tab and Shift+Tab cycling inside it, plus the one control that
 //   stays usable above it, marked `data-modal-control` (TD-5538);
+// - when a row of a list goes with the focus in it, gives it to the next row
+//   (TD-5575), and Tab from a control that can no longer hold it goes on there;
 // - on close gives focus back to the control that opened it, or to the
 //   composer when that control is gone.
 // Escape stays the shell's (shortcuts.ts): it closes the top modal.
@@ -69,6 +71,8 @@ interface Open {
 	/** The element raised above the modal under it, and its own z-index. */
 	layer: HTMLElement;
 	zIndex: string;
+	/** What had the focus last. */
+	last: HTMLElement | null;
 }
 const stack: Open[] = [];
 /** What the stack made inert, so only that is undone. */
@@ -131,6 +135,45 @@ function layerOf(node: HTMLElement): HTMLElement {
 	return position === "fixed" || position === "absolute" || node.parentElement === null ? node : node.parentElement;
 }
 
+/** The one of *items* that comes next to *from* on the page. */
+function after(items: HTMLElement[], from: HTMLElement | null, back: boolean): HTMLElement | undefined {
+	if (from === null || !from.isConnected) return undefined;
+	const side = back ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
+	const there = items.filter((item) => item !== from && from.compareDocumentPosition(item) & side);
+	return back ? there.at(-1) : there[0];
+}
+
+const ROW = "li, [data-part~='row']";
+
+/** The row that held the focus is gone: the last control of the next row takes
+ *  it, or of the one before, or else the heading over the list. */
+function rowGone(entry: Open, changes: MutationRecord[]): void {
+	const { last } = entry;
+	if (last === null || last.isConnected || (document.activeElement ?? document.body) !== document.body) return;
+	if (last.closest(ROW) === null) return;
+	const change = changes.find((each) => each.target.isConnected && [...each.removedNodes].some((gone) => gone.contains(last)));
+	if (change === undefined) return;
+	const beside = (at: Node | null, step: "nextSibling" | "previousSibling"): HTMLElement | undefined => {
+		for (; at !== null; at = at[step]) {
+			const found = at instanceof HTMLElement && at.matches(ROW) ? focusables(at).at(-1) : undefined;
+			if (found !== undefined) return found;
+		}
+		return undefined;
+	};
+	const heir = beside(change.nextSibling, "nextSibling") ?? beside(change.previousSibling, "previousSibling") ?? headingOver(change);
+	heir?.focus();
+}
+
+/** The last heading before the place where something was taken out. */
+function headingOver({ target, nextSibling }: MutationRecord): HTMLElement | undefined {
+	const before = Node.DOCUMENT_POSITION_PRECEDING | (nextSibling === null ? Node.DOCUMENT_POSITION_CONTAINED_BY : 0);
+	const heading = [...document.querySelectorAll<HTMLElement>("h1,h2,h3,[role='heading']")]
+		.filter((each) => live(each) && drawn(each) && (nextSibling ?? target).compareDocumentPosition(each) & before)
+		.at(-1);
+	if (heading !== undefined && !heading.hasAttribute("tabindex")) heading.tabIndex = -1;
+	return heading;
+}
+
 function onKeydown(event: KeyboardEvent): void {
 	const top = stack.at(-1);
 	if (event.key !== "Tab" || top === undefined) return;
@@ -147,6 +190,14 @@ function onKeydown(event: KeyboardEvent): void {
 	const last = items[items.length - 1];
 	const here = document.activeElement;
 	// The dialog itself comes before its first control and after its last.
+	if (here === null || here === document.body) {
+		const from = after(items, top.last, event.shiftKey);
+		if (from !== undefined) {
+			event.preventDefault();
+			from.focus();
+			return;
+		}
+	}
 	const outside = here === node || (!node.contains(here) && !(here instanceof HTMLElement && items.includes(here)));
 	if (event.shiftKey && (here === first || outside)) {
 		event.preventDefault();
@@ -161,7 +212,11 @@ export function modal(node: HTMLElement, options: ModalOptions = {}): { destroy(
 	const active = document.activeElement;
 	const opener = active instanceof HTMLElement && !node.contains(active) && active !== document.body ? active : null;
 	const layer = layerOf(node);
-	const entry: Open = { node, opener, layer, zIndex: layer.style.zIndex, onclose: options.onclose };
+	const entry: Open = { node, opener, layer, zIndex: layer.style.zIndex, onclose: options.onclose, last: null };
+	const held = (event: FocusEvent): void => void (entry.last = event.target as HTMLElement);
+	node.addEventListener("focusin", held);
+	const rows = new MutationObserver((changes) => rowGone(entry, changes));
+	rows.observe(node, { childList: true, subtree: true });
 	// A modal opened over another paints over it, wherever it sits in the DOM.
 	if (stack.length > 0) {
 		const below = Number.parseInt(getComputedStyle(stack.at(-1)!.layer).zIndex, 10);
@@ -179,6 +234,8 @@ export function modal(node: HTMLElement, options: ModalOptions = {}): { destroy(
 
 	return {
 		destroy() {
+			node.removeEventListener("focusin", held);
+			rows.disconnect();
 			const index = stack.indexOf(entry);
 			// Only the top modal's close moves focus: closing one underneath
 			// leaves the person where they are in the one on top (round 2).

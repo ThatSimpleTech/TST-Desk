@@ -1563,6 +1563,12 @@
 	:root[data-look="modern"] main:has(> [data-part~="bar-folded"]) [data-part~="approval-note"] {
 		flex: none;
 	}
+
+	/* The column is higher than the card is then, and what stands still in it does
+	   not come into view by scrolling. */
+	:root[data-look="modern"] main:has(> [data-part~="bar-folded"]) [data-part~="approval-card"] [data-part~="approval-actions"]:has([data-part~="approval-note"]:focus) {
+		position: static;
+	}
 }
 
 /* ══ The message box of a narrow chat: a phone, or beside the right pane in a

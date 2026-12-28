@@ -6,7 +6,7 @@
 	// it fires, every row action ignores input for ROW_QUIET_MS.
 	import { onDestroy } from 'svelte';
 	import { ARM_MS, clickDecides, newArming, notePress } from '../approval-arming';
-	import { intoView } from '../looks/into-view.svelte.js';
+	import { question as opened } from '../looks/into-view.svelte.js';
 	import { look } from '../looks/store.svelte.js';
 	import { rowActionFired, rowsQuiet } from '../row-guard';
 
@@ -82,7 +82,7 @@
 </script>
 
 {#if asking}
-	<span class="ask" data-part="confirm-ask" role="group" aria-label={question} onkeydowncapture={onKeydown} {@attach intoView}>
+	<span class="ask" data-part="confirm-ask" role="group" aria-label={question} onkeydowncapture={onKeydown} {@attach opened}>
 		<span class="question" data-part="confirm-question">{question}</span>
 		<button
 			class={buttonClass}
@@ -94,7 +94,7 @@
 			onpointerdown={press}
 			onclick={confirm}>{confirmLabel}</button
 		>
-		<button class="btn" data-part="confirm-cancel button" type="button" onclick={cancel}
+		<button class="btn" data-part="confirm-cancel button" data-autofocus type="button" onclick={cancel}
 			>{look.current === 'modern' ? 'Keep' : 'Cancel'}</button
 		>
 	</span>

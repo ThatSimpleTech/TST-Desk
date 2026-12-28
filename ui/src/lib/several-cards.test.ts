@@ -646,6 +646,21 @@ it("Classic: the second press does not answer a plan that came up under a reques
   expect(decided()).toEqual(["approve", "review_plan"]);
 });
 
+it("brings the field one types in into view when the keyboard has taken its place (W-JO1)", () => {
+  open("modern");
+  come(approval("a"));
+  const seen = vi.fn();
+  Element.prototype.scrollIntoView = seen;
+  window.dispatchEvent(new Event("resize"));
+  part("approval-approve")[0].focus();
+  window.dispatchEvent(new Event("resize"));
+  expect(seen).not.toHaveBeenCalled();
+  part("approval-note")[0].focus();
+  window.dispatchEvent(new Event("resize"));
+  expect(seen.mock.contexts).toEqual([part("approval-note")[0]]);
+  expect(seen).toHaveBeenCalledWith({ block: "nearest" });
+});
+
 /** W-FO2: the card that had the focus is gone with the answer. */
 describe.each<LookId>(["classic", "modern", "retro"])("the focus after an answer in %s", (look) => {
   let box: HTMLTextAreaElement;
