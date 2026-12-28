@@ -403,3 +403,72 @@ def test_a_failed_query_says_search_is_off_rather_than_raising_sqlite(
     monkeypatch.undo()
     # One failed search does not turn the index off for good.
     assert [hit.turn for hit in index.search("zoneinfo")] == [2]
+
+
+@pytest.mark.parametrize("damage", ["no database", "a page overwritten"])
+def test_a_damaged_index_is_made_anew(tmp_path: Path, damage: str) -> None:
+    """TD-5574: the search over all chats was off for good, at every start."""
+    log = Log()
+    index = SessionIndex(tmp_path)
+    _feed(index, _two_turns(log))
+    index.close()
+    file = tmp_path / INDEX_FILE
+    if damage == "no database":
+        file.write_bytes(b"not a database, and long enough to be read as one" * 100)
+    else:
+        whole = bytearray(file.read_bytes())
+        whole[100:4096] = b"\xff" * 3996  # the first page: what the tables are
+        file.write_bytes(whole)
+    index = SessionIndex(tmp_path)
+    assert index.available
+    assert index.indexed_seq(SID) == 0  # so the catch-up reads the chat's log again
+    index.catch_up(SID, log.events)
+    assert [hit.turn for hit in index.search("zoneinfo")] == [2]
+    index.close()
+    # Nothing of the damaged one stays: a chat deleted later would live on in it.
+    assert [path.name for path in tmp_path.iterdir()] == [INDEX_FILE]
+
+
+def test_damage_a_search_meets_is_mended_by_the_next_start(tmp_path: Path) -> None:
+    log = Log()
+    index = SessionIndex(tmp_path)
+    _feed(index, _two_turns(log))
+    index.close()
+    file = tmp_path / INDEX_FILE
+    whole = bytearray(file.read_bytes())
+    # All but the first page and the small tables a start reads: found by a search alone.
+    pages = [at for at in range(4096, len(whole), 4096) if b"zoneinfo" in whole[at : at + 4096]]
+    for at in pages:
+        whole[at : at + 4096] = b"\xff" * 4096
+    file.write_bytes(whole)
+    index = SessionIndex(tmp_path)
+    assert index.available
+    from tstd.session_index import IndexUnavailable
+
+    with pytest.raises(IndexUnavailable):
+        index.search("zoneinfo")
+    _feed(index, [log.user("goes on", "t9")])  # raises nothing
+    index.close()
+    index = SessionIndex(tmp_path)
+    assert index.indexed_seq(SID) == 0
+    index.catch_up(SID, log.events)
+    assert [hit.turn for hit in index.search("zoneinfo")] == [2]
+    index.close()
+
+
+def test_a_newer_versions_index_is_searched_and_nothing_is_written_beside_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TD-5574 (UPGRADE-02): the two side files of the search were written all the same."""
+    log = Log()
+    index = SessionIndex(tmp_path)
+    _feed(index, _two_turns(log))
+    index.close()
+    before = {path.name: path.stat().st_mtime_ns for path in tmp_path.iterdir()}
+    monkeypatch.setattr("tstd.session_index.read_only", lambda: object())
+    index = SessionIndex(tmp_path)
+    assert [hit.turn for hit in index.search("zoneinfo")] == [2]
+    _feed(index, [log.user("not written", "t9")])
+    now = {path.name: path.stat().st_mtime_ns for path in tmp_path.iterdir()}
+    assert now == before
+    index.close()
