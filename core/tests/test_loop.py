@@ -702,7 +702,7 @@ class TestCancellation:
 
         runner = await start_loop(session, router, mock, config)
         await session.add_user_message("Hi")
-        await asyncio.sleep(0.05)
+        await wait_for_turn(session, 1)
         await runner.cancel()
 
         # The session's runner task should be done
