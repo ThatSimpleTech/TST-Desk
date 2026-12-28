@@ -94,6 +94,12 @@ def test_redirect_words_are_not_targets() -> None:
 posix_only = pytest.mark.skipif(sys.platform == "win32", reason="POSIX command lines")
 
 SPELLED = [
+    # What bash makes of braces.
+    "rm -rf {/etc,/usr}",
+    "rm -rf {build,/etc}",
+    "rm -rf {,/}etc",
+    "{rm,-rf,/etc}",
+    "sudo{,} id",
     # On a later line, in a group, after `then`, in another shell's script.
     "ls\nsudo id",
     "cd src\nrm -rf ~/x",
@@ -166,6 +172,9 @@ SPELLED = [
 ]
 
 ORDINARY = [
+    "rm -rf ./{a,b}/{c,d}",
+    "rm -rf '{a,/etc}'",
+    'echo "{a,/etc}" | xargs echo',
     "ls\nrm -rf build",
     "cd src\nrm -f old.js && cd .. && rm -rf dist",
     "cd /work/proj && rm -rf build",
@@ -275,6 +284,7 @@ def test_the_containers_own_home_and_packages_are_not_outside() -> None:
 
 
 STEERING = [
+    "cp src/a.py {src/b.py,AGENTS.md}",
     "cp src/a.py AGENTS.md",
     "mv src/a.py AGENTS.md",
     "sed -i s/x/y/ AGENTS.md",

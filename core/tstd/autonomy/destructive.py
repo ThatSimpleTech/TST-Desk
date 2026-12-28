@@ -33,7 +33,7 @@ from itertools import pairwise
 from pathlib import Path, PurePath
 
 from ..policy_shell import host_dialects
-from ..policy_shell_words import SHELLS, past_git_options, program_name, run_strings
+from ..policy_shell_words import SHELLS, brace_words, past_git_options, program_name, run_strings
 from ..shell_parts import Part, parts
 
 _SEPARATORS = frozenset({"|", "&", ";", "||", "&&", "|&", ";;", "(", ")"})
@@ -349,7 +349,8 @@ def read_danger(command: str, root: Path | None = None) -> Danger:
     danger.cut = _read_parts(command, root, "", danger, 0)
     words = Danger()
     _read_words(command, words)
-    danger.plain = [*words.targets, *words.search_roots]
+    plain = [*words.targets, *words.search_roots]
+    danger.plain = [one for word in plain for one in (brace_words(word) or [word])]
     if not danger.cut or "cmd" in host_dialects():
         _read_words(command, danger)
     return danger

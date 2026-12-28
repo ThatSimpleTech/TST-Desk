@@ -15,7 +15,7 @@ from typing import Literal
 
 from .policy_shell import host_dialects
 from .policy_shell_scan import Scanner, Seg
-from .policy_shell_words import peel_all, program_name, unquote
+from .policy_shell_words import brace_words, peel_all, program_name, unquote
 
 #: What stands before a command: ``;`` is also a new line, ``""`` the start.
 Joint = Literal["", ";", "&", "&&", "||", "|"]
@@ -242,7 +242,7 @@ def _without_redirects(raw: list[str], posix: bool) -> tuple[list[str], list[str
     for piece in (piece for word in raw for piece in _cut(word, posix)):
         redirect = _REDIRECT.match(piece)
         if redirect is None and not sign:
-            words.append(unquote(piece, posix))
+            words += [unquote(word, posix) for word in _expanded(piece, posix)]
             continue
         target = piece
         if redirect is not None:
@@ -253,6 +253,20 @@ def _without_redirects(raw: list[str], posix: bool) -> tuple[list[str], list[str
             sources += [target] if sign == "<" else []
             sign = ""
     return words, targets, sources
+
+
+def _expanded(word: str, posix: bool) -> list[str]:
+    """The words bash makes of *word* (TD-5579): ``{/etc,/usr}`` is two. A quoted brace
+    or comma is text."""
+    if not posix or "{" not in word:
+        return [word]
+    i = 0
+    while i < len(word):
+        ends = _past_quotes(word, i, posix)
+        if ends and not {"{", ",", "}"}.isdisjoint(word[i:ends]):
+            return [word]
+        i = ends or i + 1
+    return brace_words(word) or [word]
 
 
 def _to_a_file(sign: str, target: str) -> bool:
