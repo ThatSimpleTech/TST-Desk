@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import type { LookId } from "./looks";
-import { BASE, LOOK_SHEETS, OWN_LOOKS, palette, sheetFiles, valueOf, type Tokens } from "./sheets.test-util";
+import { BASE, LOOK_SHEETS, OWN_LOOKS, contrast, palette, sheetFiles, valueOf, type Tokens } from "./sheets.test-util";
 
 const read = (path: string): string => readFileSync(resolve(process.cwd(), path), "utf-8");
 const bare = (css: string): string => css.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -127,6 +127,14 @@ describe.each(OWN_LOOKS)("the sheets of %s", (id) => {
 		expect(selectorsOf(css).filter((selector) => /\.[a-z]/i.test(selector.replace(/"[^"]*"/g, "")))).toEqual([]);
 	});
 
+	it("has a plain form before every word or sign it keeps from a screen reader", () => {
+		// A web view that does not know `content: x / ""` drops the whole line.
+		const alone = [...bare(css).matchAll(/([^;{}]*)[;{]\s*content:\s*([^;{}]+?)\s*\/\s*(?:''|"");/g)].filter(
+			([, before, drawn]) => before.trim() !== `content: ${drawn}`,
+		);
+		expect(alone.map(([, , drawn]) => drawn)).toEqual([]);
+	});
+
 	it("names only parts some component has", () => {
 		const named = [...bare(css).matchAll(/\[data-part~?="([^"]+)"\]/g)].map((m) => m[1]);
 		expect(named.filter((part) => !PARTS.has(part))).toEqual([]);
@@ -141,6 +149,16 @@ function selectorsOf(css: string): string[] {
 		.filter((selector) => !selector.startsWith("@"))
 		.flatMap((selector) => selector.split(/,(?![^(]*\))/).map((one) => one.trim()));
 }
+
+describe("Retro in the dark", () => {
+	it("draws an empty box to tick with a line that can be seen: 3 to 1 on every ground it stands on", () => {
+		const tokens = palette("retro", "dark");
+		const line = valueOf(tokens, "--retro-box").match(/#[0-9a-f]{6}/i)?.[0] ?? "";
+		for (const ground of ["--color-ground", "--color-lifted"]) {
+			expect(contrast(line, valueOf(tokens, ground)), ground).toBeGreaterThanOrEqual(3);
+		}
+	});
+});
 
 describe("message.css", () => {
 	it("starts every rule from the host's look, so Classic's messages stay as they are", () => {

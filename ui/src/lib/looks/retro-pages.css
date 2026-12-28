@@ -162,6 +162,7 @@
 }
 
 :root[data-look="retro"] [data-part~="settings-page-title"]::before {
+	content: 'Settings \2013  ';
 	content: 'Settings \2013  ' / '';
 }
 
@@ -351,6 +352,7 @@
 
 :root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="settings-field-name"], [data-part~="settings-label"])::after,
 :root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-row"]:not([data-part~="settings-tick"]) > [data-part~="title"]:not([data-part~="group-title"])::after {
+	content: ':';
 	content: ':' / '';
 }
 
@@ -615,10 +617,12 @@
 }
 
 :root[data-look="retro"] [data-part~="settings-content"] [data-part~="badge"]::before {
+	content: '(';
 	content: '(' / '';
 }
 
 :root[data-look="retro"] [data-part~="settings-content"] [data-part~="badge"]::after {
+	content: ')';
 	content: ')' / '';
 }
 
@@ -722,6 +726,7 @@
 }
 
 :root[data-look="retro"] [data-part~="settings-content"] [data-part~="actions"] > [data-part~="switch"]::after {
+	content: 'Enabled';
 	content: 'Enabled' / '';
 	font-size: var(--text-sm);
 	line-height: 24px;
@@ -1098,6 +1103,7 @@
 }
 
 :root[data-look="retro"] [data-part~="wizard"]::before {
+	content: 'TST Desk Setup';
 	content: 'TST Desk Setup' / '';
 	position: sticky;
 	top: 0;
@@ -1794,6 +1800,7 @@
 }
 
 :root[data-look="retro"] [data-part~="charter-field"] > [data-part~="charter-label"]::after {
+	content: ':';
 	content: ':' / '';
 }
 
@@ -2150,6 +2157,7 @@
 }
 
 :root[data-look="retro"] [data-part~="scheduled-field"] > [data-part~="field-label"]::after {
+	content: ':';
 	content: ':' / '';
 }
 
@@ -2371,6 +2379,7 @@
 }
 
 :root[data-look="retro"] [data-part~="code-page-fields"] > dt::after {
+	content: ':';
 	content: ':' / '';
 }
 

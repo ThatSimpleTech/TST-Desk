@@ -13,6 +13,10 @@
  * `:has()` stands only on the last part of a selector; modern.css says why, at
  * the top, and what to write instead.
  *
+ * Words and signs that are only drawn are written twice: plain, and with
+ * `/ ''`, which keeps them from a screen reader. A web view that does not know
+ * the second form takes the first.
+ *
  * How it is made
  *  - Every surface is the same grey plate, --color-lifted. What can be pressed
  *    stands out of it, what is read or filled in is a white sheet cut into it,
@@ -165,6 +169,7 @@
 	/* ---- Small things ---- */
 	--retro-weave:          repeating-conic-gradient(#ffffff 0 25%, #d4d0c7 0 50%) 0 0 / 2px 2px;  /* held down; under a scroll bar's grip */
 	--retro-grip:           #d4d0c7;  /* a scroll bar's grip */
+	--retro-box:            var(--retro-well);  /* a box to tick */
 	--retro-off:            #5b574f;  /* the words of what cannot be pressed now */
 	--retro-off-shine:      1px 1px 0 #ffffff;
 	--retro-lamp-edge:      #3f3c34;
@@ -286,6 +291,7 @@
 
 		--retro-weave:          repeating-conic-gradient(#3a2a0f 0 25%, #0f0b05 0 50%) 0 0 / 2px 2px;
 		--retro-grip:           #8a6124;
+		--retro-box:            inset 0 0 0 1px #a06f26;
 		--retro-off:            #a5762e;
 		--retro-off-shine:      none;
 		--retro-lamp-edge:      transparent;
@@ -397,6 +403,7 @@
 
 	--retro-weave:          repeating-conic-gradient(#3a2a0f 0 25%, #0f0b05 0 50%) 0 0 / 2px 2px;
 	--retro-grip:           #8a6124;
+	--retro-box:            inset 0 0 0 1px #a06f26;
 	--retro-off:            #a5762e;
 	--retro-off-shine:      none;
 	--retro-lamp-edge:      transparent;
@@ -603,7 +610,7 @@
 	width: 15px;
 	height: 15px;
 	background: var(--color-ground) no-repeat center;
-	box-shadow: var(--retro-well);
+	box-shadow: var(--retro-box);
 }
 
 :root[data-look="retro"] [data-part~="switch"]::before {
@@ -1119,6 +1126,7 @@
 }
 
 :root[data-look="retro"] [data-part~="question-chip"]::after {
+	content: ':';
 	content: ':' / '';
 }
 
@@ -1156,7 +1164,7 @@
 	width: 15px;
 	height: 15px;
 	background: var(--color-ground) no-repeat center;
-	box-shadow: var(--retro-well);
+	box-shadow: var(--retro-box);
 }
 
 :root[data-look="retro"] [data-part~="question"][data-state~="several"] [data-part~="question-option"][data-state~="active"]::before {
@@ -1244,10 +1252,12 @@
 
 :root[data-look="retro"] [data-part~="header-open"]::before {
 	content: '\2013';
+	content: '\2013' / '';
 	margin: 0 7px 0 5px;
 }
 
 :root[data-look="retro"] [data-part~="header-open"]::after {
+	content: attr(data-name);
 	content: attr(data-name) / '';
 }
 
@@ -2391,10 +2401,12 @@
 }
 
 :root[data-look="retro"] :is([data-part~="stack-chip"], [data-part~="hooks-chip"])::before {
+	content: '[';
 	content: '[' / '';
 }
 
 :root[data-look="retro"] :is([data-part~="stack-chip"], [data-part~="hooks-chip"])::after {
+	content: ']';
 	content: ']' / '';
 }
 
