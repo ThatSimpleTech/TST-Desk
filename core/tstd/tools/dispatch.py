@@ -360,6 +360,8 @@ class ToolDispatcher:
         # TD-5471: whether the browser tools may be offered this turn, set
         # with the browser handlers. None offers them.
         self.browser_available: Callable[[], Awaitable[bool]] | None = None
+        # TD-5579: the same for the GitHub tools, which need a sign-in.
+        self.github_available: Callable[[object], Awaitable[bool]] | None = None
         # TD-5471: the signed-in site a browser action would act on, when it
         # must ask; None when it may run as it would. Set with the handlers.
         self.browser_site_check: (
