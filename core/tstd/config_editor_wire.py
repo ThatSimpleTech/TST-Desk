@@ -31,6 +31,10 @@ ConfigKind = Literal[
 ConfigPathPart = str | int
 
 
+#: @always ref, nullable, title, description, unit, default, has_default, editable,
+#: resettable, multiline, note, minimum, maximum, exclusive_minimum, exclusive_maximum,
+#: min_length, max_length, choices, choices_from, items, entries, variants, addable,
+#: removable, add_note, remove_note
 class ConfigNode(BaseModel):
     """What one value is, and what may be done to it.
 
@@ -45,6 +49,7 @@ class ConfigNode(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     kind: ConfigKind
+    #: object: the model it holds, a key of ConfigEditor.defs.
     ref: str | None = None
     nullable: bool = False
     title: str = ""
@@ -76,6 +81,7 @@ class ConfigNode(BaseModel):
     remove_note: str = ""
 
 
+#: @always required
 class ConfigField(BaseModel):
     """One key of a model, in the model's own order."""
 
@@ -86,6 +92,7 @@ class ConfigField(BaseModel):
     node: ConfigNode
 
 
+#: @always fields, add_fields, empty_ok
 class ConfigModelDef(BaseModel):
     """A config model: its fields, and what a new entry's form asks for."""
 

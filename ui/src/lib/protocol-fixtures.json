@@ -4604,6 +4604,12 @@
       }
     ]
   },
+  "set_tier_context_window": {
+    "type": "set_tier_context_window",
+    "preset": "local",
+    "tier": "brain",
+    "context_window": 32768
+  },
   "hello_ack": {
     "type": "hello_ack",
     "version": 1,
@@ -4662,5 +4668,154 @@
     "set_ultracode",
     "stop_turn",
     "user_message"
-  ]
+  ],
+  "compact_context": {
+    "type": "compact_context",
+    "session_id": "session_id",
+    "guidance": "guidance",
+    "user_index": 1
+  },
+  "restore_last_good_config": {
+    "type": "restore_last_good_config"
+  },
+  "decide_folder_trust": {
+    "type": "decide_folder_trust",
+    "session_id": "session_id",
+    "trust": true,
+    "shown": {
+      "shown": "shown"
+    }
+  },
+  "revoke_folder_trust": {
+    "type": "revoke_folder_trust",
+    "folder": "folder"
+  },
+  "stop_turn": {
+    "type": "stop_turn",
+    "session_id": "session_id"
+  },
+  "set_fast": {
+    "type": "set_fast",
+    "session_id": "session_id",
+    "on": true
+  },
+  "new_session": {
+    "type": "new_session",
+    "session_id": "session_id",
+    "preset": "preset"
+  },
+  "set_spend_cap": {
+    "type": "set_spend_cap",
+    "session_id": "session_id",
+    "spend_usd": 1.0
+  },
+  "set_tier_slug": {
+    "type": "set_tier_slug",
+    "preset": "preset",
+    "tier": "tier",
+    "slug": "slug"
+  },
+  "split_shared_role": {
+    "type": "split_shared_role",
+    "preset": "preset",
+    "tier": "tier"
+  },
+  "set_brain_every_message": {
+    "type": "set_brain_every_message",
+    "preset": "preset",
+    "on": true
+  },
+  "refresh_model_cards": {
+    "type": "refresh_model_cards",
+    "preset": "preset",
+    "tier": "tier"
+  },
+  "set_prompt_cache": {
+    "type": "set_prompt_cache",
+    "preset": "preset",
+    "tier": "tier",
+    "on": true
+  },
+  "plan_data_backup": {
+    "type": "plan_data_backup"
+  },
+  "continue_with_backup": {
+    "type": "continue_with_backup"
+  },
+  "plan_support_bundle": {
+    "type": "plan_support_bundle"
+  },
+  "save_support_bundle": {
+    "type": "save_support_bundle",
+    "plan_id": "plan_id"
+  },
+  "reset_cu_permissions": {
+    "type": "reset_cu_permissions"
+  },
+  "rotate_remote_token": {
+    "type": "rotate_remote_token"
+  },
+  "assistant_model": {
+    "type": "assistant_model",
+    "seq": 1,
+    "session_id": "session_id",
+    "response_id": "response_id",
+    "tier": "brain",
+    "model": "model",
+    "continues": true
+  },
+  "folder_trust_local": {
+    "type": "folder_trust_local",
+    "seq": 1,
+    "session_id": "session_id",
+    "files": [
+      {
+        "path": "path",
+        "text": "text",
+        "marks": [
+          [
+            1
+          ]
+        ],
+        "sha256": "sha256"
+      }
+    ]
+  },
+  "data_backup_plan": {
+    "type": "data_backup_plan",
+    "seq": 1,
+    "target": "target",
+    "files": 1,
+    "size_bytes": 1,
+    "free_bytes": 1,
+    "enough_space": true,
+    "written_by": "written_by"
+  },
+  "data_backup_done": {
+    "type": "data_backup_done",
+    "seq": 1,
+    "ok": true,
+    "target": "target",
+    "files": 1,
+    "size_bytes": 1,
+    "error": "error"
+  },
+  "support_bundle_plan": {
+    "type": "support_bundle_plan",
+    "seq": 1,
+    "plan_id": "plan_id",
+    "entries": [
+      {
+        "name": "name",
+        "what": "what",
+        "size_bytes": 1
+      }
+    ]
+  },
+  "support_bundle_saved": {
+    "type": "support_bundle_saved",
+    "seq": 1,
+    "path": "path",
+    "size_bytes": 1
+  }
 }

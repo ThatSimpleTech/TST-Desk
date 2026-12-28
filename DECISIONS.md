@@ -24152,3 +24152,42 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
   comparison and the advice. The chat's text and its conversation are read whole. Someone who goes on with a
   backup finds the last list without a dropped step. Other option: a new format number. It would change nothing for
   them and stop two builds of one version from sharing a folder.
+
+### TD-5566 — A message is described once, and everything else is written from it
+
+- The window's types are written by a script now. This turns TD-204 §4 and TD-1003 §5 around, which kept them by
+  hand because a generator was more work than a few types. There are about 300 messages now, and the samples
+  can't see a comment above the wrong type or a type that is too narrow.
+- The script is our own, a few hundred lines. Other option: a package that turns JSON Schema into TypeScript. It
+  would be a new dependency, and it can't say which fields the window may count on, keep the names it uses, or
+  leave the comments where they are.
+- What the types can't say stands as a tag in a `#:` comment above the class or the field. Other option:
+  `Field(description=..., json_schema_extra=...)`. That is code the engine loads and runs, and it would make the
+  models hard to read. Comments can't change a message.
+- A plain `#` comment is a note about the engine and isn't copied. `#:` marks what every reader should know.
+- Where the window's comment and Python's said the same, Python's words stand. Where one said more, the two were
+  put together.
+- The window's type of a charter's three limits left out null, though a CHARTER.md may say it. The type has null
+  now, and "Sign and start" says "no limit" for it. Other option: a tag that keeps the type narrower than what
+  comes. It hid this fault, so there is no such tag.
+- The guide's rows keep their own text (`@guide`), word for word. Other option: the docstring for every row. Many
+  rows say things that the docstring doesn't.
+- The samples a test reads stay written by hand. Only the missing ones are made from the types.
+- The union, the list of known types beside it and `KNOWN_EVENT_TYPES` in the window stay by hand. Each is a
+  decision, not a copy: an event reaches the window only when somebody wrote the code that reads it. Tests hold
+  them equal.
+- What JSON Schema has no word for is still named in the file. A check that only Python code does stands under
+  `x-engine-checks`, so a part in another language knows that it is there.
+- An `error` sent straight to one client (`build_error`) has no `seq`, so it is a model of its own, `ErrorReply`,
+  beside `hello_ack` and `pair_ok`. Other option: `seq` optional on `Error`. Then nothing would say that an error
+  in a chat's log always has one. `build_error` still writes its frame itself, like the two others, so what the
+  engine sends stays as it was; a test holds it to the model.
+  In the window `ErrorReply` is declared but not in the union: its code reads both as `Error`.
+- A message in neither union stops the script, unless `@reply` says that it is meant. A test can't see it: the
+  window's file is written from the same models. Other option: only for a subclass of `ClientMessage` or
+  `DaemonEvent`. A message written from `BaseModel` would still slip through.
+- What a phone isn't sent stands in the schema by field (`x-left-out-for-a-phone`, `x-own-value-for-a-phone`).
+  A new front has to know it, and a sentence in a description is easy to miss.
+- The schema's types are what a client should write. That the engine takes more ("7" for 7, "yes" for true, an
+  older client's words) is one part of its text, not wider types: a wider type for every number would hide what
+  is meant.

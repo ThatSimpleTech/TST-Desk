@@ -56,6 +56,7 @@ MAX_DOCUMENT_FILE_BYTES = 10_000_000
 MAX_MESSAGE_FILE_BYTES = 12_000_000
 
 
+#: @always max_file_bytes, max_total_bytes, max_count
 class AttachmentLimits(BaseModel):
     """Caps on what one message may carry (`.tst/config.yaml` ``attachments``).
 

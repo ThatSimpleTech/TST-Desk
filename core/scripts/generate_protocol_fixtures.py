@@ -1,7 +1,9 @@
 """Generate JSON fixtures for all protocol message types.
 
 Used by the TypeScript cross-language test to verify type definitions match.
-Writes a JSON file with one sample per message type.
+Writes a JSON file with a sample of every message type: the ones below,
+whose values a test reads, and one made from the types for each message
+that has none (TD-5566).
 """
 
 from __future__ import annotations
@@ -12,8 +14,13 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-# Add core to path
+# Add core to path, and scripts: the tests load this file by its path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from protocol_copies.samples import missing_samples
+from protocol_copies.source import Wire, read_wire
+from pydantic import BaseModel
 
 from tstd.app_goal import APP_CHECK, APP_QUALITY
 from tstd.audit_wire import AuditChainCheck, AuditFilters, AuditRow
@@ -308,6 +315,7 @@ from tstd.protocol import (
     SetSessionStar,
     SetSkipAllApprovals,
     SetTier,
+    SetTierContextWindow,
     SetTierCredential,
     SetUltracode,
     SetupState,
@@ -2807,17 +2815,20 @@ FIXTURES = {
     "grok_extensions": GrokExtensions(
         items=[GrokExtension(kind="skill", name="review", detail="user")]
     ),
+    "set_tier_context_window": SetTierContextWindow(
+        preset="local", tier="brain", context_window=32_768
+    ),
 }
 
 
-def main() -> None:
-    output_path = (
-        Path(__file__).resolve().parent.parent.parent
-        / "ui"
-        / "src"
-        / "lib"
-        / "protocol-fixtures.json"
-    )
+def made_samples(wire: Wire) -> dict[str, BaseModel]:
+    """A sample of each message that has none in ``FIXTURES``, by its type."""
+    have = {getattr(sample, "type", None) for sample in FIXTURES.values()}
+    return missing_samples(wire, {name for name in have if name})
+
+
+def write_samples(wire: Wire) -> str:
+    """The text of ``ui/src/lib/protocol-fixtures.json``."""
     fixtures = {}
     for name, msg in FIXTURES.items():
         fixtures[name] = json.loads(msg.model_dump_json())
@@ -2833,8 +2844,24 @@ def main() -> None:
     # Not a message: the verbs a hub forwards for bridged ids (TD-5015). A
     # UI test pins its own list against this one.
     fixtures["forwarded_verbs"] = sorted(FORWARDED_VERBS)
-    output_path.write_text(json.dumps(fixtures, indent=2))
-    print(f"Wrote {len(fixtures)} fixtures to {output_path}")
+    for name, sample in made_samples(wire).items():
+        if name in fixtures:
+            raise ValueError(f"{name} is already the name of another sample")
+        fixtures[name] = json.loads(sample.model_dump_json())
+    return json.dumps(fixtures, indent=2)
+
+
+def main() -> None:
+    output_path = (
+        Path(__file__).resolve().parent.parent.parent
+        / "ui"
+        / "src"
+        / "lib"
+        / "protocol-fixtures.json"
+    )
+    text = write_samples(read_wire())
+    output_path.write_text(text, encoding="utf-8", newline="\n")
+    print(f"Wrote {len(json.loads(text))} fixtures to {output_path}")
 
 
 if __name__ == "__main__":

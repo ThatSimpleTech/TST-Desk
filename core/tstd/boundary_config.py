@@ -32,6 +32,8 @@ DEFAULT_MAX_ITERATIONS = 200
 DEFAULT_MEMORY_MAX_LINES = 200
 
 
+#: @name CharterBoundary
+#: @always writable_paths, allowed_commands, network
 class BoundarySection(BaseModel):
     """The workspace wall (spec §12.4 ``boundary``).
 
@@ -50,6 +52,8 @@ class BoundarySection(BaseModel):
         default_factory=list,
         description="Command allowlist for the shell tool (TD-605)",
     )
+    #: @name CharterNetwork
+    #: @values "deny"
     network: str | list[str] = Field(
         default="deny",
         description="'deny' or an explicit allowlist of hosts",
@@ -58,6 +62,7 @@ class BoundarySection(BaseModel):
     @field_validator("writable_paths")
     @classmethod
     def _writable_paths_non_empty(cls, v: list[str]) -> list[str]:
+        """No blank entries."""
         if any(not isinstance(p, str) or not p.strip() for p in v):
             raise ValueError("writable_paths entries must be non-empty glob strings")
         return v
@@ -65,6 +70,7 @@ class BoundarySection(BaseModel):
     @field_validator("network")
     @classmethod
     def _network_shape(cls, v: str | list[str]) -> str | list[str]:
+        """The word ``deny``, or a list of hosts that are not empty."""
         if isinstance(v, str):
             if v != "deny":
                 raise ValueError("network must be 'deny' or a list of allowed hosts")
@@ -92,6 +98,8 @@ class BoundarySection(BaseModel):
         return tuple(self.allowed_commands) or None
 
 
+#: @name CharterCaps
+#: @always spend_usd, wall_clock_hours, max_iterations
 class CapsSection(BaseModel):
     """Declared caps (spec §12.4 ``caps``); enforced by TD-707.
 
@@ -106,9 +114,14 @@ class CapsSection(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    #: US dollars. Null is no limit.
     spend_usd: float | None = Field(default=None, ge=0)
+    #: Null is no limit.
     wall_clock_hours: float | None = Field(default=None, ge=0)
+    #: Null is no limit.
     max_iterations: int | None = Field(default=None, ge=1)
+    #: MiB one shell command may use (TD-5116). Unset or null: the workspace's
+    #: ``caps.shell_memory_mb``, else half of the machine's RAM.
     shell_memory_mb: int | None = Field(default=None, ge=MIN_SHELL_MEMORY_MB)
 
     def shell_memory_cap(self) -> int | None:

@@ -7,6 +7,7 @@
 		charterEmptyCopy,
 		charterLedeCopy,
 		charterShellMemory,
+		limitCopy,
 		networkIsDeny,
 		previewCharterYaml,
 		shellMemoryCopy,
@@ -300,11 +301,11 @@
 							: charter.draft.boundary.network.join(", ")}</dd
 					>
 					<dt>Spend cap</dt>
-					<dd>${charter.draft.caps.spend_usd}</dd>
+					<dd>{limitCopy(charter.draft.caps.spend_usd, "$")}</dd>
 					<dt>Wall clock</dt>
-					<dd>{charter.draft.caps.wall_clock_hours} hours</dd>
+					<dd>{limitCopy(charter.draft.caps.wall_clock_hours, "", " hours")}</dd>
 					<dt>Max iterations</dt>
-					<dd>{charter.draft.caps.max_iterations}</dd>
+					<dd>{limitCopy(charter.draft.caps.max_iterations)}</dd>
 					<dt>Shell memory</dt>
 					<dd>{shellMemoryCopy(charter.draft.caps)}</dd>
 				</dl>
