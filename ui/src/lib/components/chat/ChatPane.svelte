@@ -52,7 +52,10 @@
 	import FolderTrustCard from "../FolderTrustCard.svelte";
 	import TaskStrip from "./TaskStrip.svelte";
 	import WorktreeNotice from "./WorktreeNotice.svelte";
-	import { sessions } from "../../sessions.svelte.js";
+	import { needsFolder, sessions } from "../../sessions.svelte.js";
+	import { firstFolderCopy } from "../../projects";
+	import { isTauri } from "../../open-file";
+	import OpenFolderButton from "../OpenFolderButton.svelte";
 	import { taskListFor } from "../../task-list-store.svelte.js";
 	import { showTaskStrip } from "../../task-list";
 	import { chatStatus } from "../../work-status.svelte.js";
@@ -232,7 +235,12 @@
 				{#if chat.sessionId === null}
 					<!-- TD-1711: auto-bind refuses dead sessions, so a restart can
 					     leave nothing live to bind. Point at the escape. -->
-					<p class="pointer" data-part="chat-pointer">Start a new session to begin.</p>
+					{#if look.current !== 'classic' && needsFolder()}
+						<p class="pointer" data-part="chat-pointer">{firstFolderCopy('home', isTauri())}</p>
+						{#if isTauri()}<div data-part="chat-open-folder"><OpenFolderButton /></div>{/if}
+					{:else}
+						<p class="pointer" data-part="chat-pointer">Start a new session to begin.</p>
+					{/if}
 				{:else}
 					{#if boundWorktree !== null}
 						<WorktreeNotice sessionId={chat.sessionId} worktree={boundWorktree} />

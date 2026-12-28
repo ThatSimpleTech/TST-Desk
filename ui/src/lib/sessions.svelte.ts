@@ -131,6 +131,8 @@ export interface SessionRow {
 
 export const sessions = $state({
 	rows: [] as SessionRow[],
+	/** The daemon has said what there is, so no rows means none (TD-5567). */
+	listed: false,
 	filter: "",
 	collapsed: false,
 	/** Which shelf the history section is showing (TD-1715). */
@@ -269,6 +271,7 @@ function reduce(event: DaemonEventUnion): void {
 	}
 	if (event.type === "session_list") {
 		listInFlight = false;
+		sessions.listed = true;
 		sessions.rows = event.sessions
 			.map((s) => ({
 				sessionId: s.session_id,
@@ -556,13 +559,7 @@ export function newSession(preset?: string): boolean {
 	// anchor is this computer's own newest row (TD-5015).
 	const anchor = chat.sessionId ?? sessions.rows.find((r) => !isBridged(r.sessionId))?.sessionId ?? null;
 	if (anchor === null) {
-		// Unwired (tests, or a shell that never mounts the picker): stay the
-		// old silent no-op rather than throw.
-		const pick = pickForNewSession;
-		if (pick === null) return false;
-		void pick().then((path) => {
-			if (path !== null) newSessionInWorkspace(path);
-		});
+		chooseFolder();
 		return false;
 	}
 	// A computer that isn't connected can't answer; the chat pane already
@@ -593,6 +590,23 @@ function awaitNewChat(anchor: string): void {
 /** Directory picker for the no-anchor fallback, wired by the shell.
  *  Null until then — the fallback just stays a no-op, same as before. */
 let pickForNewSession: (() => Promise<string | null>) | null = null;
+
+/** No chat, and no folder of this computer to start one in (TD-5567): "+" has
+ *  nothing to hold on to, and what is left to do is to open a folder. */
+export function needsFolder(): boolean {
+	return chat.sessionId === null && sessions.listed && !sessions.rows.some((r) => !isBridged(r.sessionId));
+}
+
+/** Ask for a folder and open a chat in it. False when there is no picker to
+ *  ask with (tests, or a shell that never mounts it). */
+export function chooseFolder(): boolean {
+	const pick = pickForNewSession;
+	if (pick === null) return false;
+	void pick().then((path) => {
+		if (path !== null) newSessionInWorkspace(path);
+	});
+	return true;
+}
 
 /** Wire the picker used when a new session has no workspace to anchor on.
  *  Mirrors TitleBar/WorkspacePicker's injectable pickDirectory so tests

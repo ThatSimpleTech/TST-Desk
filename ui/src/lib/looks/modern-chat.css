@@ -1635,3 +1635,15 @@
 		max-height: calc(32vh + 44px);
 	}
 }
+
+/* ══ No folder yet ══════════════════════════════════════════════════════ */
+
+@media (min-width: 640px) and (pointer: fine), (min-width: 640px) and (pointer: none), (min-width: 640px) and (min-device-height: 500px) {
+	/* The button begins where the words above it begin. */
+	:root[data-look="modern"] [data-part~="chat-empty"] > [data-part~="chat-open-folder"] {
+		box-sizing: border-box;
+		width: 100%;
+		margin-bottom: var(--space-3);
+		padding-inline: var(--space-4);
+	}
+}

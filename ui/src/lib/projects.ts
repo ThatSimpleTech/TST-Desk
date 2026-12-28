@@ -34,6 +34,14 @@ export function projectListEmptyCopy(): string {
 	return "Open a folder from the title bar to start a project.";
 }
 
+/** What there is to do without a folder (TD-5567, Modern and Retro): it names
+ *  no place in the window, for the button stands under it. A phone cannot
+ *  choose a folder, the computer it is paired with can. */
+export function firstFolderCopy(at: "home" | "projects", onComputer: boolean): string {
+	const open = onComputer ? "Open a folder" : "Open a folder in TST Desk on your computer";
+	return at === "home" ? `${open}, and the work starts there.` : `${open}, and it becomes your first project.`;
+}
+
 /** Empty-state copy for a project home with no chats on this shelf. */
 export function projectRecentsEmptyCopy(archived = false): string {
 	return archived ? "No archived chats in this project." : "No chats in this project yet.";
