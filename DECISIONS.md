@@ -24325,3 +24325,5 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
   are. An engine that stayed for a minute was then no more than "SLOWER".
 - The rights of the files in a chat's own copy of the project are not judged by the whole jobs: git makes them, with the
   rights they have in the project. Whether the app should close that folder to others is open.
+- A list goes to every window when a chat is complete, too, although its work was over a moment before. Other option:
+  leave it to the next list. By the clock another window then said "running" of a run that was over.
