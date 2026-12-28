@@ -77,7 +77,7 @@ async def two_windows_on_one_chat(j: Job) -> None:
     await first.say("Is anybody here?")
     await second.end()
     rows = first.of_chat(first.chat)
-    numbers = [row["seq"] for row in second.of_chat(first.chat)]
+    numbers = second.numbers(first.chat)
     equal(numbers, list(range(1, len(numbers) + 1)), "the numbers of the second window's messages")
     equal(rows[1:], second.of_chat(first.chat), "the messages of both windows")
 

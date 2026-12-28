@@ -1169,6 +1169,33 @@
     "session_id": "sess-1",
     "message_ids": true
   },
+  "replay_events": {
+    "type": "replay_events",
+    "seq": 12,
+    "session_id": "sess-1",
+    "first_seq": 10,
+    "events": [
+      {
+        "type": "user_turn",
+        "seq": 10,
+        "session_id": "sess-1",
+        "turn_id": "turn-3",
+        "content": "Hi",
+        "steer": null,
+        "run_permissions": null,
+        "line_comments": null,
+        "typed": null,
+        "attachments": null
+      },
+      {
+        "type": "assistant_delta",
+        "seq": 12,
+        "session_id": "sess-1",
+        "delta": "Hello there.",
+        "response_id": null
+      }
+    ]
+  },
   "queued_messages": {
     "type": "queued_messages",
     "seq": 4,

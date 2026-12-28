@@ -12,6 +12,7 @@ left out: some of it may be from the branch that was left.
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
+from functools import cache
 
 from .chat_history import blocked_turns
 from .chat_history_rows import typed_text
@@ -77,16 +78,29 @@ class _Branches:
         return [*self.turns[:at], [said], *([] for _ in range(after))]
 
 
+@cache
+def _names_helper(kind: type[DaemonEvent]) -> bool:
+    """Whether events of this *kind* can name the helper they are about."""
+    return "worker_id" in kind.model_fields
+
+
 def branch_events(events: Sequence[DaemonEvent]) -> list[DaemonEvent]:
     """What *events* hold of the branch the chat is on, oldest first.
 
     Without what helpers did, and without messages a hook kept from the model.
     """
     blocked = blocked_turns(events)
+    own = [
+        event
+        for at, event in enumerate(events)
+        if at not in blocked
+        and not (_names_helper(type(event)) and getattr(event, "worker_id", None) is not None)
+    ]
+    # Most chats have one branch: then that is all there is to it.
+    if not any(isinstance(event, ConversationReset) for event in own):
+        return own
     branches = _Branches(whole=not events or events[0].seq == 1)
-    for at, event in enumerate(events):
-        if at in blocked or getattr(event, "worker_id", None) is not None:
-            continue
+    for event in own:
         if isinstance(event, ConversationReset):
             branches.reset(event)
         else:

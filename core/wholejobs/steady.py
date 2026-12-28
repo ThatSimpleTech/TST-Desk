@@ -238,6 +238,14 @@ MESSAGES_JOINED = {
     ),
 }
 
+#: The same for the pieces of an answer, but only from one on that a window got as its chat's
+#: past: an engine may send that in one message. What is said while the window looks on comes in
+#: the pieces in which the model said it.
+PAST_JOINED = {
+    "assistant_delta": (("response_id",), "delta"),
+    "assistant_reasoning": (("response_id",), "delta"),
+}
+
 #: The question for the server's models that no window asked: so long after a start, in seconds,
 #: today's engine looks what has become of the models' cards. Whether a job is still going on
 #: then is up to the computer. The question is compared apart (``unasked.py``), and what it

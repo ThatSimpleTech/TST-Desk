@@ -98,7 +98,7 @@ async def damaged_files(j: Job) -> None:
     true(new.all("store_recovered"), "a second window is not told of the damage")
     gaps = [kind for kind, _ in groupby(m["kind"] for m in new.all("event_unreadable"))]
     equal(gaps, ["assistant_glow", ""], "what is told of the messages that cannot be read")
-    seqs = [m["seq"] for m in new.of_chat()]
+    seqs = new.numbers()
     equal(seqs, list(range(1, len(seqs) + 1)), "the numbers of the chat's messages")
     equal(new.answer(), "Red, white.", "what is left of the answer")
     await new.say("Which one is missing?")

@@ -24378,3 +24378,29 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - `compare` reads the picture for a phone's camera and compares what stands in it. Other option: the drawing, without
   where its black fields lie. An engine that draws the same code in another way was then different, and a picture that
   showed another code than the one to type was not.
+
+## 2026-12-28 — TD-5578: long chats open at once, and many answers come without delay (Class B)
+
+- Pieces of a finished answer are joined on the way to the window, not on the disk. Other option: write a finished
+  answer as one line. The log would hold 5 to 17 times as much of a chat, but an attach "since number N" from an
+  older window would fall into holes in the numbers, and an engine that died in the middle of rewriting would have to
+  put two halves together. The price of what was chosen: a chat's file is as big as before, and at its first opening
+  after a start it is still read line by line.
+- The window asks for joined messages (`"replay_events"` in its hello). Other option: joined pieces as an ordinary
+  `assistant_delta`. A window takes a message only when its number is the next one, so older phones would connect
+  again and again.
+- No text is joined across the number up to which this connection was sent before. A window that asks twice then
+  takes the rest and no letter twice.
+- A joined text and a message end at 128 K characters, about 5 ms of the engine's time. A command that wrote much
+  would otherwise make one message that all the others wait for.
+- Pieces of a running answer are joined from the 11th answer on: two messages of one answer are 3 ms apart for each
+  answer that comes, at most a tenth of a second. So their number in a second stays the same however many answers
+  there are. Measured at 50 pieces a second for each: on a busy computer 95 of 100 pieces are in the window within
+  30 ms with 8 answers and a tenth of a second or more with 12, on a quiet one that begins at 16; joining costs some
+  40 ms there. Other options: a tenth of a second from the 11th on, which made 16 answers slower on a quiet computer;
+  5 ms for each answer over 8, which with 12 answers held the pieces up and joined next to none; and to measure how
+  late the engine is. That would switch to and fro, and what a chat's log holds would depend on what else the
+  computer does at that moment.
+- Other events take the waiting pieces with them into the log. Other option: they wait too. A Stop or a question
+  would come a tenth of a second late.
+- Answers from the Grok CLI are not joined: it hands over its text in its own way, and that wasn't measured.

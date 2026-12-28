@@ -5335,6 +5335,24 @@ export interface FolderTrustLocal extends DaemonEvent {
   files: FolderTrustLocalFile[];
 }
 
+/** A stretch of an attach's replay in one message (TD-5578).
+ *
+ *  A chat's log holds thousands of events, nearly all of them pieces of answers. One frame
+ *  for each took the engine half a second, in which every other chat waited. Sent straight
+ *  to an attaching connection whose hello asked for `"replay_events"`, never logged; anyone
+ *  else gets the events one by one.
+ *
+ *  `first_seq` is the first number the message stands for and `seq` the last. There is no
+ *  hole in between: where the log has one, a new message begins, so the client sees it as
+ *  it always did. */
+export interface ReplayEvents extends DaemonEvent {
+  type: "replay_events";
+  session_id: string;
+  first_seq: number;
+  /** Session events (any of them), in the order of the log. */
+  events: Record<string, unknown>[];
+}
+
 /** An attach's replay is over: what follows on this connection is live (TD-5411).
  *
  *  Sent straight to the attaching connection after the replayed events, never logged. `seq`
@@ -6322,6 +6340,7 @@ export type DaemonEventUnion =
   | DiagnosticsReport
   | UsageReport
   | FolderTrustLocal
+  | ReplayEvents
   | ReplayDone
   | UserMessageAccepted
   | DataBackupPlan

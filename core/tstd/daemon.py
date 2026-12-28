@@ -674,6 +674,7 @@ from .remote_devices import (
     RemoteDeviceRegistry,
     pairing_code_event,
 )
+from .replay_frames import replay_parts
 from .request_adapt import RefusedSettings
 from .rewind_handlers import preview_restore, restore_files
 from .router import TierRouter
@@ -833,6 +834,9 @@ _WAITS_FOR_PERSON = frozenset({"awaiting_approval", "paused"})
 _RUNS_HELPERS = frozenset({"delegate", "workflow"})
 # How long a pushed session list waits for more changes to join it.
 _LIST_PUSH_SECONDS = 0.05
+# A replay sent event by event lets the other chats have their turn after this
+# many (TD-5578): some 5 ms of the engine's time.
+_REPLAY_TURN = 100
 
 log = get_logger("tstd.daemon")
 
@@ -1775,6 +1779,8 @@ class Daemon:
         self._attached_clients: dict[str, set[Any]] = {}
         # (connection, session_id) -> streaming task
         self._streaming_tasks: dict[tuple[int, str], asyncio.Task[None]] = {}
+        # The last seq each connection was sent of each chat (TD-5578).
+        self._sent_seq: dict[tuple[int, str], int] = {}
         # TD-5131: chip measurements, off the connection's message pump.
         self._extractions = Extractions()
         # TD-804: machine-wide skip-all.  Loaded from the user data dir so
@@ -8733,11 +8739,22 @@ class Daemon:
         # while the replay is sent, and what came meanwhile reached no window.
         # A client that asks past the end gets what comes from now on.
         followed = min(replayed, session.event_log.last_seq)
-        for event in session.event_log.events_from(replay_from):
-            await self.ws_server.push(
-                connection, outbound_event(event, peer, hosts).model_dump_json()
-            )
-            replayed = followed = event.seq
+        events = session.event_log.events_from(replay_from)
+        if peer.replay_events:
+            known = self._sent_seq.get(conn_key)
+            shown = [outbound_event(event, peer, hosts) for event in events]
+            for part, last in replay_parts(session_id, shown, known):
+                await self.ws_server.push(connection, part)
+                replayed = followed = self._sent_seq[conn_key] = last
+                await asyncio.sleep(0)  # the other chats' turn
+        else:
+            for sent, event in enumerate(events, start=1):
+                await self.ws_server.push(
+                    connection, outbound_event(event, peer, hosts).model_dump_json()
+                )
+                replayed = followed = self._sent_seq[conn_key] = event.seq
+                if sent % _REPLAY_TURN == 0:
+                    await asyncio.sleep(0)
         # What follows is live (TD-5411): the window announces only turns
         # that end after this. Only to a client that asked.
         if peer.replay_done:
@@ -8766,6 +8783,7 @@ class Daemon:
                         await self.ws_server.push(
                             connection, outbound_event(event, peer, live).model_dump_json()
                         )
+                        self._sent_seq[conn_key] = event.seq
                         if isinstance(event, BoundaryUpdateMsg) and event.folder_trust:
                             await self._send_local_card(connection, peer, session)
                     seen_seq = new_seq
@@ -10238,6 +10256,8 @@ class Daemon:
         for session_id in list(self._attached_clients.keys()):
             conn_key = (id(connection), session_id)
             self._cleanup_attach(connection, session_id, conn_key)
+        for conn_key in [key for key in self._sent_seq if key[0] == id(connection)]:
+            del self._sent_seq[conn_key]
 
     def health(self) -> dict[str, Any]:
         """Return a health/diagnostics snapshot."""

@@ -9,13 +9,14 @@ from __future__ import annotations
 import json
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import cached_property
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
+from .replay import opened
 from .steady import CLOCK_ASKS_AFTER_S, MESSAGES_JOINED, Span
 
 #: The questions of a window for which the engine asks the server which models it has.
@@ -34,6 +35,8 @@ class Row:
     at: float
     who: str
     message: Any
+    #: Whether it told a window what had been in its chat before.
+    replayed: bool = False
 
     @property
     def kind(self) -> str:
@@ -50,7 +53,7 @@ class Taken:
         self.calls = list(_rows(folder / "model/calls.jsonl"))
         #: By the window's number.
         self.windows: dict[str, list[Row]] = {
-            path.stem: [Row(float(r["at"]), str(r["from"]), r["message"]) for r in _rows(path)]
+            path.stem: list(_one_by_one(_rows(path)))
             for path in sorted((folder / "windows").glob("*.jsonl"))
         }
 
@@ -165,12 +168,31 @@ class Taken:
         return _with_cards(row.message, max(before, key=lambda r: r.at).message if before else None)
 
 
-def goes_on(before: Mapping[str, Any], message: Mapping[str, Any]) -> bool:
+def goes_on(
+    before: Mapping[str, Any],
+    message: Mapping[str, Any],
+    joined: Mapping[str, tuple[Any, ...]] = MESSAGES_JOINED,
+) -> bool:
     """Whether the message is the next piece of the one before it in its chat."""
     kind = message.get("type")
-    if kind not in MESSAGES_JOINED or before.get("type") != kind:
+    if kind not in joined or before.get("type") != kind:
         return False
-    return all(before.get(name) == message.get(name) for name in MESSAGES_JOINED[str(kind)][0])
+    return all(before.get(name) == message.get(name) for name in joined[str(kind)][0])
+
+
+def _one_by_one(lines: Iterator[Any]) -> Iterator[Row]:
+    """A window's rows, with those apart that came as a chat's past."""
+    opening: set[object] = set()
+    for line in lines:
+        at, who = float(line["at"]), str(line["from"])
+        for _, message in opened(line["message"]):
+            row = Row(at, who, message)
+            chat = message.get("session_id") if isinstance(message, dict) else None
+            if (who, row.kind) == ("window", "attach"):
+                opening.add(chat)
+            elif row.kind == "replay_done":
+                opening.discard(chat)
+            yield replace(row, replayed=who == "engine" and chat in opening)
 
 
 def _with_cards(now: Any, before: Any) -> Any:

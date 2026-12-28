@@ -130,6 +130,7 @@ from .output_cap import (
     raised_output_cap,
     stub_call,
 )
+from .piece_join import PieceWriter
 from .plan_mode import drop_stored_notes
 from .plan_review import carry_for
 from .policy import read_guards, save_approved_imports, with_run_rules
@@ -903,6 +904,7 @@ async def _stream_and_parse(
         on_retry=on_retry,
         one_try=session.server_wait.one_try,
     )
+    pieces = PieceWriter(session.event_log)
     try:
         # ERR2A-05: Stop and Cancel end the wait for the next chunk too,
         # including a hung request or a retry's sleep inside the provider.
@@ -941,7 +943,7 @@ async def _stream_and_parse(
             if thinking is None and chunk.delta.reasoning_details:
                 thinking = flatten_reasoning_details(chunk.delta.reasoning_details)
             if thinking and emit_events:
-                await session.event_log.add(
+                await pieces.write(
                     AssistantReasoning(
                         session_id=session.id,
                         delta=thinking,
@@ -955,7 +957,7 @@ async def _stream_and_parse(
             if chunk.delta.content:
                 collected_content += chunk.delta.content
                 if emit_events:
-                    await session.event_log.add(
+                    await pieces.write(
                         AssistantDelta(
                             session_id=session.id,
                             delta=chunk.delta.content,
@@ -1001,7 +1003,10 @@ async def _stream_and_parse(
         # the connection stayed open until this function returned and a
         # task was scheduled to close it, and the server kept generating
         # meanwhile. Closing here hangs up before the turn moves on (TD-5158).
-        await _close_stream(stream)
+        try:
+            await pieces.close()
+        finally:
+            await _close_stream(stream)
 
     if not failed:
         await session.event_log.end_reply(response_id)

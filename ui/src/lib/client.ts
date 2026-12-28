@@ -14,7 +14,7 @@
 // vitest's node environment with a fake transport, and in the webview with
 // the browser's WebSocket. No Tauri APIs are imported here.
 
-import type { ClientMessageUnion, DaemonEventUnion, EffortLevel, HelloAck } from "./protocol";
+import type { ClientMessageUnion, DaemonEventUnion, EffortLevel, HelloAck, ReplayEvents } from "./protocol";
 import { daemonWsUrl } from "./remote-connect";
 
 /**
@@ -145,6 +145,7 @@ const KNOWN_EVENT_TYPES = new Set([
   "usage_report", // TD-1706: was missing; the usage panel never loaded
   "folder_trust_local", // TD-5401
   "replay_done", // TD-5411
+  "replay_events", // TD-5578
   "user_message_accepted", // TD-5508
   "data_backup_plan", // TD-5399
   "data_backup_done", // TD-5399
@@ -252,7 +253,7 @@ export interface ClientOptions {
  *  session_list and sends machine_list. `"history"` (TD-5201) asks attach for
  *  an older chat's earlier messages when its log no longer reaches them. An
  *  older daemon ignores both. */
-export const HELLO_FEATURES: readonly string[] = ["machines", "history", "local_card", "replay_done", "code_feed_delta"];
+export const HELLO_FEATURES: readonly string[] = ["machines", "history", "local_card", "replay_done", "code_feed_delta", "replay_events"];
 
 /** Sink for all events including connection-state transitions. */
 export interface ClientSink {
@@ -683,11 +684,34 @@ export class ProtocolClient {
     // could reduce. Its whole payload was the timestamp taken above.
     if (type === "ping") return;
 
+    // A stretch of a replay in one frame (TD-5578): each event in it as if it
+    // had come by itself, standing for every number after the one before it.
+    if (type === "replay_events") {
+      const { first_seq, events } = msg as ReplayEvents;
+      const socket = this.socket;
+      let first = first_seq;
+      for (const event of events as { type: string; seq: number }[]) {
+        this.receive(event, first);
+        if (this.socket !== socket) return; // a gap: the rest is asked for again
+        first = event.seq + 1;
+      }
+      return;
+    }
+
+    this.receive(msg as { type: string });
+  }
+
+  /** One event. `from` is the first number it stands for when that is not its
+   *  own: a replay joins the pieces of a text that follow each other. */
+  private receive(msg: { type: string }, from?: number): void {
+    const type = msg.type;
+
     // Sequenced daemon events carry `seq` and (for session-scoped events) a
     // session_id. Accept returns false for a duplicate or an out-of-order
     // (gapped) seq; those are dropped and must not reach the sink.
     const seq = typeof (msg as Record<string, unknown>).seq === "number" ? ((msg as Record<string, unknown>).seq as number) : undefined;
     const sessionId = (msg as Record<string, unknown>).session_id as string | undefined;
+    const first = from ?? seq;
 
     // TD-1204: get_instruction_stack answers with a snapshot stamped
     // seq=1 that is not in the session log. After attach has advanced
@@ -753,7 +777,7 @@ export class ProtocolClient {
     // replay ends the wait: its log_trimmed, or its first event. The old
     // replay's head, should it come first, is the same log, so it may.
     if (sessionId !== undefined && seq !== undefined && this.awaitingReplay.has(sessionId)) {
-      if (type !== "log_trimmed" && seq !== this.lastSeq(sessionId) + 1) {
+      if (type !== "log_trimmed" && first !== this.lastSeq(sessionId) + 1) {
         this.sink.onLeftover?.();
         return;
       }
@@ -777,7 +801,7 @@ export class ProtocolClient {
     }
 
     if (seq !== undefined) {
-      if (sessionId !== undefined && !this.acceptSequenced(sessionId, seq)) {
+      if (sessionId !== undefined && !this.acceptSequenced(sessionId, seq, first)) {
         return;
       }
     }
@@ -791,15 +815,17 @@ export class ProtocolClient {
    *   - seq <= lastSeq  -> duplicate already seen, drop.
    *   - seq > lastSeq+1 -> we missed events; re-attach with from_seq=last+1
    *     so the daemon replays the gap, then we reconnect for a fresh stream.
+   * An event that stands for several numbers begins at `first`; one that was
+   * seen in part cannot be taken in part, so that is a gap, too.
    */
-  private acceptSequenced(sessionId: string, seq: number): boolean {
+  private acceptSequenced(sessionId: string, seq: number, first = seq): boolean {
     const last = this.lastSeq(sessionId);
     if (seq <= last) {
       console.warn(`[tstd client] dropped duplicate/old seq ${seq} for ${sessionId} (last ${last})`);
       return false; // do not forward — already seen.
     }
-    if (seq > last + 1) {
-      console.warn(`[tstd client] gap detected for ${sessionId}: expected ${last + 1}, got ${seq}; re-attaching`);
+    if (first !== last + 1) {
+      console.warn(`[tstd client] gap detected for ${sessionId}: expected ${last + 1}, got ${first}; re-attaching`);
       this.reconnectAttempt = 0; // force an immediate, fresh attach
       void this.forceReconnect();
       return false; // do not forward the out-of-order event.

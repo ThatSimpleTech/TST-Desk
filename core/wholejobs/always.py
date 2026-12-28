@@ -33,7 +33,7 @@ def _gap(window: Window) -> str:
         if not chat or not in_log(message, chat):
             continue
         before, now = last.get(chat), int(message["seq"])
-        if before is not None and now > before + 1:
+        if before is not None and (message.first or now) > before + 1:
             return (
                 f"window {window.number} got message {now} ({message['type']}) of its chat "
                 f"after {before}: what lies between never came"

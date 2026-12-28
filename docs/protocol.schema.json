@@ -15736,6 +15736,57 @@
     "files"
    ]
   },
+  "ReplayEvents": {
+   "description": "A stretch of an attach's replay in one message (TD-5578).\n\nA chat's log holds thousands of events, nearly all of them pieces of answers. One frame for each took the engine half a second, in which every other chat waited. Sent straight to an attaching connection whose hello asked for `\"replay_events\"`, never logged; anyone else gets the events one by one.\n\n`first_seq` is the first number the message stands for and `seq` the last. There is no hole in between: where the log has one, a new message begins, so the client sees it as it always did.",
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "replay_events"
+    },
+    "seq": {
+     "description": "Monotonic per-session event sequence",
+     "exclusiveMinimum": 0,
+     "type": "integer"
+    },
+    "ts": {
+     "description": "When the session's event log took it, Unix seconds (TD-5457). Kept on disk and in every replay; null or absent for an event logged before the daemon stamped them.",
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "session_id": {
+     "type": "string"
+    },
+    "first_seq": {
+     "exclusiveMinimum": 0,
+     "type": "integer"
+    },
+    "events": {
+     "description": "Session events (any of them), in the order of the log.",
+     "items": {
+      "additionalProperties": true,
+      "type": "object"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "type",
+    "seq",
+    "session_id",
+    "first_seq",
+    "events"
+   ],
+   "x-left-out-when-null": [
+    "ts"
+   ]
+  },
   "ReplayDone": {
    "description": "An attach's replay is over: what follows on this connection is live (TD-5411).\n\nSent straight to the attaching connection after the replayed events, never logged. `seq` is the last one replayed. The window tells a screen reader that a reply is ready only for a turn that ends after it, so opening an old chat says nothing.\n\n`message_ids` (TD-5508): the daemon that runs this chat knows a message it already has by its `message_id`, so a window may now send again what this replay did not confirm. On this event because the chat may be on another computer, whose version is its own. False (absent) from an older daemon, which would run a second copy as a new message.",
    "type": "object",
@@ -20654,6 +20705,9 @@
      "$ref": "#/$defs/FolderTrustLocal"
     },
     {
+     "$ref": "#/$defs/ReplayEvents"
+    },
+    {
      "$ref": "#/$defs/ReplayDone"
     },
     {
@@ -20872,6 +20926,7 @@
      "diagnostics_report": "#/$defs/DiagnosticsReport",
      "usage_report": "#/$defs/UsageReport",
      "folder_trust_local": "#/$defs/FolderTrustLocal",
+     "replay_events": "#/$defs/ReplayEvents",
      "replay_done": "#/$defs/ReplayDone",
      "user_message_accepted": "#/$defs/UserMessageAccepted",
      "data_backup_plan": "#/$defs/DataBackupPlan",
