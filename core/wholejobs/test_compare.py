@@ -12,10 +12,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import segno
 
 from .__main__ import main
 from .compare import compare
 from .job import _KINDS, every
+from .test_picture import in_squares
 
 CHATS = ("11111111-aaaa-4bbb-8ccc-000000000001", "22222222-aaaa-4bbb-8ccc-000000000002")
 OTHERS = ("33333333-aaaa-4bbb-8ccc-000000000003", "44444444-aaaa-4bbb-8ccc-000000000004")
@@ -203,6 +205,22 @@ def test_a_code_is_the_same_wherever_it_stands(two: Pair, change: Message, same:
         }
         made.says({**told, **(change if made is two[1] else {})})
     assert (_differ(two) == "") is same
+
+
+def test_a_picture_counts_by_what_a_phone_reads_in_it(two: Pair) -> None:
+    def shows(*codes: str, draw: Callable[[segno.QRCode], str] = segno.QRCode.svg_inline) -> str:
+        for made, code, shown in zip(two, ("ABCD2345", "EFGH4567"), codes, strict=True):
+            picture = segno.make(f"tstdesk://pair?p=3000&c={shown}")
+            svg = (draw if made is two[1] else segno.QRCode.svg_inline)(picture)
+            chat = {"type": "session_state", "session_id": made.chats[0]}
+            made.says({"type": "pairing_code", "code": code, "qr_svg": svg}, chat)
+            (made.data / "sessions" / made.chats[0]).mkdir(parents=True, exist_ok=True)
+        return _differ(two)
+
+    assert shows("ABCD2345", "EFGH4567") == ""
+    assert shows("ABCD2345", "EFGH4567", draw=in_squares) == ""
+    assert "is not the one it was before" in shows("ABCD2345", "EFGH4568")
+    assert "what qr_svg says" in shows("ABCD2345", "")
 
 
 def test_a_code_may_be_typed_with_its_dash(two: Pair) -> None:

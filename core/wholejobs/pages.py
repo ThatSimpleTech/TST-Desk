@@ -13,7 +13,10 @@ from contextlib import closing
 from fnmatch import fnmatch
 from pathlib import Path
 from typing import Any
+from xml.etree import ElementTree
 
+from .checks import JobFailed
+from .picture import read
 from .steady import (
     FILES_BY_THEIR_LETTERS,
     FILES_LEFT_OUT,
@@ -73,7 +76,7 @@ class _Reader:
         found: dict[str, int] = {}
         for rows in self._taken.windows.values():
             for row in rows:
-                for value in self._steady(one_line(row.message)).values:
+                for value in self._steady(one_line(_scanned(row.message))).values:
                     found.setdefault(value, len(found) + 1)
         return found
 
@@ -115,8 +118,8 @@ class _Reader:
         return {**found, f"{name}, the list of chats": self._list(rows)}
 
     def _ahead(self, row: Row) -> Any:
-        """The message, with the times that lie ahead told by how far."""
-        message = self._taken.before_the_clock(row)
+        """The message, with the times that lie ahead told by how far, and a picture by its text."""
+        message = _scanned(self._taken.before_the_clock(row))
         return _by_how_far(message, span.began + row.at) if (span := self._taken.span) else message
 
     def _messages(self, name: str, messages: Iterable[Any]) -> dict[str, Page]:
@@ -275,6 +278,21 @@ class _Reader:
             order = [self._steady(f"rows {_runs([row['id'] for row in rows])}")]
             order += [Steady("not in the order of their time", ())] * (times != sorted(times))
         return [*sorted(told, key=lambda s: s.text), *order]
+
+
+def _scanned(message: Any) -> Any:
+    """The message, with what stands in the picture for a phone's camera in the picture's place.
+
+    How it is drawn is the engine's own affair, and the code and the port in it are paired like
+    those beside it. One that cannot be read stays: ``steady.py`` has its form.
+    """
+    if not (isinstance(message, dict) and isinstance(svg := message.get("qr_svg"), str)):
+        return message
+    try:
+        said = read(svg)
+    except (JobFailed, ElementTree.ParseError, ValueError, IndexError):
+        return message
+    return {**{n: v for n, v in message.items() if n != "qr_svg"}, "what qr_svg says": said}
 
 
 def _by_how_far(value: Any, now: float) -> Any:

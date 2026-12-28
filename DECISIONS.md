@@ -24286,3 +24286,6 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
   ask more often and still be late.
 - The whole jobs lose the marks of the faults that are mended here. One keeps its mark: the other windows are not told
   that work has come to a good end.
+- `compare` reads the picture for a phone's camera and compares what stands in it. Other option: the drawing, without
+  where its black fields lie. An engine that draws the same code in another way was then different, and a picture that
+  showed another code than the one to type was not.

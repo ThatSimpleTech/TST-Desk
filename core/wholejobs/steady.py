@@ -156,7 +156,8 @@ IN_TEXT = (
     MayDiffer(
         "picture",
         r'(?<="qr_svg":)\s*"(?:[^"\\]|\\.)*"',
-        "The picture for a phone's camera shows the code and the port.",
+        "The picture for a phone's camera shows the code and the port. This is for one that cannot "
+        "be read; of any other ``pages.py`` compares what stands in it.",
         paired=True,
         form=_picture,
     ),

@@ -235,7 +235,8 @@ its whole sentence: then it is red, too, when one of them is mended or another i
 by their content, files, names and rights of the files, how the engine ended. What two good runs
 need not share is put into a fixed form first. That list is `steady.py`, the only one, each entry
 with its reason. Ids that are made up may differ, but they have to be used alike: a message under
-the wrong chat's id is told. A time may differ within the run, written in the same way.
+the wrong chat's id is told. A time may differ within the run, written in the same way. The picture for
+a phone's camera counts by what stands in it, not by how it is drawn.
 
 How files are compared:
 

@@ -21,7 +21,7 @@ def _lines(code: segno.QRCode, **more: object) -> str:
     return out.getvalue().decode()
 
 
-def _drawn(code: segno.QRCode) -> str:
+def in_squares(code: segno.QRCode) -> str:
     """Drawn in another way: a square for each dark place, on a ground given in per cent."""
     dark = [(x, y) for y, row in enumerate(code.matrix) for x, so in enumerate(row) if so]
     path = "".join(f"M{x + 4},{y + 4}h1v1h-1z" for x, y in dark)
@@ -41,15 +41,15 @@ def test_a_code_of_every_kind_is_read(version: int, error: str) -> None:
 
 
 @pytest.mark.parametrize("text", [LINK, LINK * 6])
-def test_it_does_not_matter_how_it_is_drawn(text: str) -> None:
+def test_it_does_not_matter_how_it_isin_squares(text: str) -> None:
     code = segno.make(text)
     assert read(_lines(code, border=0)) == text
     assert read(_lines(code, border=4, scale=3, dark="black", light="white")) == text
-    assert read(_drawn(code)) == text
+    assert read(in_squares(code)) == text
 
 
 def test_a_picture_that_no_phone_could_read_is_told() -> None:
-    whole = _drawn(segno.make(LINK))
+    whole = in_squares(segno.make(LINK))
     with pytest.raises(JobFailed, match=r"damaged|how it is made|no QR code"):
         read(whole.replace("M20,", "M21,"))
     with pytest.raises(JobFailed, match="empty"):
