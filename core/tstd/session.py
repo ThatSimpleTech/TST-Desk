@@ -1099,7 +1099,7 @@ class Session:
                     self._workspace_root = Path(self.workspace_path).resolve()
                 try:
                     p = p.resolve().relative_to(self._workspace_root)
-                except ValueError:
+                except (ValueError, RuntimeError):  # RuntimeError: a link to itself
                     continue
             self.touched_paths.add(p.as_posix())
 

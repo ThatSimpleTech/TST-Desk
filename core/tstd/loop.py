@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
-from . import cu_gate, folder_trust
+from . import cu_gate, folder_trust, steers_later
 from .abortable import call_until_abort, hang_up, until_abort
 from .audit_spend import SpendUnreadable
 from .audit_writer import ModelCallSink, forward_classifier_judgment
@@ -781,7 +781,7 @@ def _rule_rel_path(session: Session, path: Path) -> str:
     except ValueError:
         try:
             return path.resolve().relative_to(Path(session.workspace_path).resolve()).as_posix()
-        except ValueError:
+        except (ValueError, RuntimeError):  # RuntimeError: a link to itself
             return path.name
 
 
@@ -1686,6 +1686,9 @@ async def _dispatch_and_append_results(
     # Dispatch (parallel-safe tools run concurrently). A refused call never
     # reaches the dispatcher; its result says why (TD-5466).
     refused = refused or {}
+    # A helper's files are told in the chat of whoever sent it (TD-5579).
+    top = session.delegate_depth == 0
+    steering = await asyncio.to_thread(steers_later.look, session.workspace_path) if top else {}
     ran = await dispatcher.dispatch_many(
         [item for item in dispatch_items if item[0] not in refused], session
     )
@@ -1770,6 +1773,11 @@ async def _dispatch_and_append_results(
                 waiting=r.status == "success" and polls_running(session, r.name, args),
             )
         )
+    if top:
+        root = session.workspace_path
+        told = await asyncio.to_thread(steers_later.written, session.id, root, steering)
+        if told is not None:
+            await session.event_log.add(told)
     record_autonomy_round(session, dispatch_items, results)
     await session.conversation_changed()
     return notes

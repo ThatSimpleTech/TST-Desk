@@ -102,7 +102,7 @@ def resolve_inside(workspace: Path, raw: str) -> Path:
     target = candidate if candidate.is_absolute() else root / candidate
     try:
         resolved = target.resolve()
-    except OSError as exc:
+    except (OSError, RuntimeError) as exc:
         raise PinOutsideError(f"path outside the workspace: {raw}") from exc
     if resolved != root and root not in resolved.parents:
         raise PinOutsideError(f"path outside the workspace: {raw}")

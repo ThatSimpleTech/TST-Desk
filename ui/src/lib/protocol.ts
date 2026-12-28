@@ -3917,6 +3917,25 @@ export interface RuleActivated extends DaemonEvent {
   rule_path: string;
 }
 
+/** One file in a `steering_written` event. */
+export interface SteeringFileWritten {
+  /** Relative to `workspace_path`. */
+  path: string;
+  kind: "skill" | "worker" | "memory" | "command";
+  /** Made now; False for one that was changed. */
+  new?: boolean;
+}
+
+/** The agent wrote files that steer later chats in this project (TD-5579). */
+export interface SteeringWritten extends DaemonEvent {
+  type: "steering_written";
+  session_id: string;
+  /** The folder the files are in: the chat's, which may be a worktree. */
+  workspace_path: string;
+  files: SteeringFileWritten[];
+  more?: number;
+}
+
 /** A tier's endpoint failed and the turn moved to a backup (TD-5120).
  *
  *  Sent once the retry budget for `from_model` on `from_host` is spent and the failure is
@@ -6313,6 +6332,7 @@ export type DaemonEventUnion =
   | SessionGoal
   | SteeringReloaded
   | RuleActivated
+  | SteeringWritten
   | TierSwitched
   | ModelFallback
   | InstructionStack

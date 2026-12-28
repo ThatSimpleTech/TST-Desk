@@ -268,6 +268,13 @@ def retract_notice(event: dict[str, Any]) -> str | None:
     return SPENT_NOTICE if event.get("reason") in CREDIT_CODES else RETRACT_NOTICE
 
 
+def steering_written_notice(event: dict[str, Any]) -> str:
+    """The files the agent wrote that steer later chats, in one line (TD-5579)."""
+    names = ", ".join(str(file.get("path")) for file in event.get("files") or [])
+    more = f" and {event['more']} more" if event.get("more") else ""
+    return f"(this text will steer later chats in this project: {names}{more})"
+
+
 def fallback_notice(event: dict[str, Any]) -> str:
     """One line for a turn that moved to a backup endpoint (TD-5120)."""
     tier = event.get("tier") or "tier"
@@ -314,6 +321,8 @@ def _visible_event_line(event: dict[str, Any]) -> str | None:
         return fallback_notice(event)
     if typ == "stop_check":
         return stop_check_notice(event)
+    if typ == "steering_written":
+        return steering_written_notice(event)
     if typ == "plan_review":
         # TD-5123: a plan is reviewed (approved, edited or rejected) on the card.
         return PLAN_WAITING

@@ -103,6 +103,7 @@ const KNOWN_EVENT_TYPES = new Set([
   "session_goal", // TD-5124
   "steering_reloaded",
   "rule_activated",
+  "steering_written", // TD-5579
   "tier_switched",
   "model_fallback", // TD-5120
   "instruction_stack",

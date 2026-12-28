@@ -26,6 +26,7 @@
 	import FileCards from "./FileCards.svelte";
 	import Markdown from "./Markdown.svelte";
 	import ReasoningBlock from "./ReasoningBlock.svelte";
+	import SteeringWrittenRow from "./SteeringWrittenRow.svelte";
 	import ThinkingFold from "./ThinkingFold.svelte";
 	import ToolFold from "./ToolFold.svelte";
 	import ToolRunFold from "./ToolRunFold.svelte";
@@ -179,6 +180,8 @@
 						<TodoNoteRow goal={part.goal} />
 					{:else if part.kind === "moved"}
 						<p class="moved" data-part="message-moved" role="note">{part.line}</p>
+					{:else if part.kind === "steers"}
+						<SteeringWrittenRow written={part.written} />
 					{:else if part.kind === "text" && part.text !== ""}
 						<Markdown text={part.text} live={!message.complete && i === lastTextIndex} />
 						<!-- The caret marks the answer being written. Over an

@@ -10288,6 +10288,92 @@
     "ts"
    ]
   },
+  "SteeringFileWritten": {
+   "description": "One file in a `steering_written` event.",
+   "type": "object",
+   "properties": {
+    "path": {
+     "description": "Relative to `workspace_path`.",
+     "minLength": 1,
+     "type": "string"
+    },
+    "kind": {
+     "enum": [
+      "skill",
+      "worker",
+      "memory",
+      "command"
+     ],
+     "type": "string"
+    },
+    "new": {
+     "description": "Made now; False for one that was changed.",
+     "default": false,
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "path",
+    "kind"
+   ]
+  },
+  "SteeringWritten": {
+   "description": "The agent wrote files that steer later chats in this project (TD-5579).",
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "steering_written"
+    },
+    "seq": {
+     "description": "Monotonic per-session event sequence",
+     "exclusiveMinimum": 0,
+     "type": "integer"
+    },
+    "ts": {
+     "description": "When the session's event log took it, Unix seconds (TD-5457). Kept on disk and in every replay; null or absent for an event logged before the daemon stamped them.",
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "session_id": {
+     "type": "string"
+    },
+    "workspace_path": {
+     "description": "The folder the files are in: the chat's, which may be a worktree.",
+     "type": "string"
+    },
+    "files": {
+     "items": {
+      "$ref": "#/$defs/SteeringFileWritten"
+     },
+     "type": "array",
+     "default": []
+    },
+    "more": {
+     "default": 0,
+     "minimum": 0,
+     "type": "integer"
+    }
+   },
+   "required": [
+    "type",
+    "seq",
+    "session_id",
+    "workspace_path"
+   ],
+   "x-left-out-when-null": [
+    "ts"
+   ],
+   "x-counted-on": [
+    "files"
+   ]
+  },
   "ModelFallback": {
    "description": "A tier's endpoint failed and the turn moved to a backup (TD-5120).\n\nSent once the retry budget for `from_model` on `from_host` is spent and the failure is one a backup can help with (`reason` is its error code: a refused connection, a 5xx, a rate limit, a timeout or a stalled stream). An account with nothing left to pay with is not asked again: the turn moves at once, and `reason` is `insufficient_credits` or `quota_exhausted`. The same request goes to `to_model` on `to_host`, which is `fallback` (1-based) in the tier's `fallbacks` list. Hosts are hostname:port, as on `TierState`. Text the failed call had shown was withdrawn first with an `assistant_retract`. Every later call in the turn stays on the backup; the next turn starts on the tier's own model.",
    "type": "object",
@@ -20589,6 +20675,9 @@
      "$ref": "#/$defs/RuleActivated"
     },
     {
+     "$ref": "#/$defs/SteeringWritten"
+    },
+    {
      "$ref": "#/$defs/TierSwitched"
     },
     {
@@ -20894,6 +20983,7 @@
      "session_goal": "#/$defs/SessionGoal",
      "steering_reloaded": "#/$defs/SteeringReloaded",
      "rule_activated": "#/$defs/RuleActivated",
+     "steering_written": "#/$defs/SteeringWritten",
      "tier_switched": "#/$defs/TierSwitched",
      "model_fallback": "#/$defs/ModelFallback",
      "instruction_stack": "#/$defs/InstructionStack",
