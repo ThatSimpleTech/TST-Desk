@@ -86,7 +86,7 @@ async def slow_start_gives_signs(j: Job) -> None:
     await window.connect()
     await window.greet()
     await window.show(window.chat, window.last_seq() + 1)
-    # The engine can leave out what is said the moment a chat opens; after a question it is there.
+    # When this is answered the chat is open, so what is said then is news in every run.
     await window.ask("list_sessions", "session_list")
     j.model.go_on("the window is there")
     await window.end()

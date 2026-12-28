@@ -266,8 +266,8 @@ class Job:
         """Start the engine anew; *window* connects and shows no chat yet.
 
         The engine wakes a chat when it is first named, and writes in it then. A window that
-        opens a chat in that moment can miss a message, which is a fault with a job of its own.
-        So the chat of the window (or *chats*) is woken by a small question first.
+        opens a chat in that moment gets it as the past or as news, as the clock has it. So the
+        chat of the window (or *chats*) is woken by a small question first.
         """
         await self.engine.start(parent=parent)
         await window.connect()

@@ -115,14 +115,7 @@ async def names_in_every_script(j: Job) -> None:
     equal(_titles(await _rows(window)), names, "the names of the chats")
 
 
-@job(
-    "Nothing that was said in a deleted chat is left in the data folder.",
-    known_fault={
-        "with words of the deleted chat: ['session_index.db'] instead of []": "The search forgets "
-        "the chat, but its words stay in the free places of the search's file until something else "
-        "is written there. In every run."
-    },
-)
+@job("Nothing that was said in a deleted chat is left in the data folder.")
 async def deleted_chat_leaves_nothing(j: Job) -> None:
     j.model.will(say("Under the third pot."), say("Yes."))
     window = await j.open_chat()

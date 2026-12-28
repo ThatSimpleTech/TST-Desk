@@ -101,21 +101,7 @@ async def long_chat_opens(j: Job) -> None:
     await opens(await j.window())
 
 
-_BETWEEN = (
-    "What comes while the engine still sends the chat's past to a window is never sent to it: the "
-    "news begins with the number of the moment, and not with the one after the past. In every "
-    "run, because here the window reads its past slowly. A fast one meets it, too: 1 of 3 "
-    "openings right after a start."
-)
-
-
-@job(
-    "A window that opens a chat while the model is answering gets every message of it.",
-    known_fault={
-        "'One. Three.' instead of 'One. Two. Three.'": _BETWEEN,
-        "window 2 got message 110 (assistant_delta) of its chat after 108: ": _BETWEEN,
-    },
-)
+@job("A window that opens a chat while the model is answering gets every message of it.")
 async def window_comes_into_an_answer(j: Job) -> None:
     past = [f"{number} " + "z" * 60_000 for number in range(100)]
     j.model.will(
@@ -138,5 +124,5 @@ async def window_comes_into_an_answer(j: Job) -> None:
     j.model.go_on("in the present")
     await window.end()
     await late.end()
-    if equal(late.answer().split("\n")[-1], "One. Two. Three.", "the end of the answer in it"):
-        equal(late.answer(), window.answer(), "the answers in both windows")
+    equal(late.answer().split("\n")[-1], "One. Two. Three.", "the end of the answer in it")
+    equal(late.answer(), window.answer(), "the answers in both windows")

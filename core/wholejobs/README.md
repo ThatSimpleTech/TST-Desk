@@ -280,7 +280,7 @@ First look whether the job itself leaves something to the clock. A window that c
 an answer flows gets a part of it as a replay and the rest as it is said, each time another part:
 give the answer two `wait`s, one for what is said while the window is away and one for the rest.
 Ask for something (`await window.ask("list_sessions", "session_list")`) before the second goes on:
-the engine can leave out what is said in the moment in which a window opens a chat.
+when that is answered the chat is open, and what is said then is news in every run.
 A stop needs a `wait` too, and a kill `j.saved(...)`. A command that writes twice is told in one
 message or in two, as the clock has it; `compare` puts such pieces together.
 

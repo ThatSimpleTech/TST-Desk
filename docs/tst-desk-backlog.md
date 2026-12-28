@@ -18057,7 +18057,8 @@ does, with the shipped settings, and checks what the person gets.
       chat, an answer that already runs, messages that are refused, files to fetch, keys, damaged files, data of
       another version, a hard stop, the engine as a program. Each was red once with one wrong line in the engine
 - [x] A job that shows a fault of the engine is marked with it and does not fail the run: it is red, says which
-      fault it is, and turns the run red when it says anything else. Five jobs of the front have such a mark
+      fault it is, and turns the run red when it says anything else. The marks went when TD-5568 mended the faults; one
+      is left: the other windows are not told that work has come to a good end
 - [x] A check of its own on GitHub, beside the others
 - [x] Twenty jobs about the work: how a turn ends and what it names as left, a plan, a refusal, Stop and "continue",
       a question in Spanish, a server that goes away, an empty account with and without a backup, a stuck job with
@@ -18071,12 +18072,21 @@ does, with the shipped settings, and checks what the person gets.
       taken apart, a check that was written wrong and mended, a goal of which the model never says that it is met, a
       step left out of the list, the start of a key without its end, a message changed later, undo, a project's own
       instructions and memory, the files of a message, an edit that fits in two places, another model for one chat,
-      commands that ask again once their list is off, and what a deleted chat leaves behind, which showed a fault and
-      is marked with it. Two jobs look at more: what a phone is sent at any time, and that a job for one hour runs
+      commands that ask again once their list is off, and what a deleted chat leaves behind, which showed a fault that
+      TD-5568 mended. Two jobs look at more: what a phone is sent at any time, and that a job for one hour runs
       once. Now each of the 23 turns a job red
-- [x] All jobs together take some three minutes, five side by side: the long ones begin first, and a wait ends when
+- [x] Somebody who had built nothing of it put back 49 more faults. 12 turned a job red, `compare` told 11 more, and 26
+      were noticed by nothing. So there are 84 jobs now: a phone that is paired with what the screen shows, a leave
+      that ends, all kinds of keys, keys and copies outside the data folder, addresses in the log, a call in pieces, a
+      cut answer, thoughts, cached words, "Always allow", a message into a running turn, names in every script and of
+      sent files, the best find first, a chat begun with a chosen model, a slow start, and what other windows are told.
+      Each of the 26 turns a job red now
+- [x] The same check found right engines that were red or different. A window takes only the answer to its own question,
+      JSON counts by its content, times count by how they are written and when, and how a picture is drawn does not
+      count
+- [x] All jobs together take some five minutes, four side by side: the long ones begin first, and a wait ends when
       what it waits for is there
-- [x] The 60 jobs three times on one commit: none red but for the seven that are marked, and no difference between the
+- [x] The 84 jobs three times on one commit: none red but for the one that is marked, and no difference between the
       runs
 - [x] The README says how to run them
 

@@ -124,16 +124,6 @@ async def damaged_files(j: Job) -> None:
 
 @job(
     "Whatever one of its files holds, the app starts and lists its chats.",
-    known_fault={
-        "the app cannot be used with: bytes in the list of chats, bytes in the stars, bytes in the "
-        "pinned folders, bytes in the phone's address, bytes in the settings, a phone's address "
-        "that is not there, newer data and no name, no list of chats.": "One file of the "
-        "settings with bytes that are no text ends the start, and the next one, too: the person "
-        "has no app until somebody takes the file away. So does a saved address for the phone that "
-        "this computer does not have at the moment, and a newer version's folder without a name "
-        "for the computer. Without the list the chats are gone from it, though their folders are "
-        "there. In every run."
-    },
     long=True,
 )
 async def app_starts_with_any_file(j: Job) -> None:
@@ -193,11 +183,6 @@ LINES = "one\u2028two\u2029three\u0085four"
 @job(
     "What was said comes back letter for letter after a restart, with every sign for a new line.",
     may_swap=WOKEN,
-    known_fault={
-        "messages cannot be read after a restart": "The engine cuts the chat's file into "
-        "lines at three signs that stand in the text (U+2028, U+2029, U+0085). Each message with "
-        "one of them is lost at the next start, the person's and the model's. In every run."
-    },
 )
 async def every_letter_comes_back(j: Job) -> None:
     asked = ["Mind\tevery \u00f1 and \u5b57.", f"Keep my lines: {LINES}"]
@@ -216,5 +201,5 @@ async def every_letter_comes_back(j: Job) -> None:
     said = [([question], answer) for question, answer in zip(asked, told, strict=True)]
     equal(came[0], said[0], "the first turn after a restart")
     lost = new.all("event_unreadable")
-    if true(not lost, "messages cannot be read after a restart"):
-        equal(came, said, "every turn after a restart")
+    true(not lost, "messages cannot be read after a restart")
+    equal(came, said, "every turn after a restart")

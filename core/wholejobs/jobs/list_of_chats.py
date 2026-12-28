@@ -8,15 +8,6 @@ from wholejobs import Job, JobFailed, Message, equal, job, say
 Fits = Callable[[Message], bool]
 
 
-def _not_told(what: str) -> dict[str, str]:
-    """The mark of one of the six jobs below: each is mended, and its mark taken away, alone."""
-    return {
-        f"the other window is not told of {what}": "Only the window that made the change gets the "
-        "new list, so another one shows an old name, a chat that is gone, or none for a new one, "
-        "until it asks. Seen for all six changes in every run."
-    }
-
-
 async def _changed(j: Job, what: str, kind: str, answer: str, fits: Fits, **fields: Any) -> None:
     """One window makes this change, and another one, which asks for nothing, shows it, too."""
     j.model.will(say("Hello."))
@@ -24,8 +15,7 @@ async def _changed(j: Job, what: str, kind: str, answer: str, fits: Fits, **fiel
     await first.say("Hello.")
     second = await j.window()
     await second.show(first.chat)
-    # What happens the moment a chat opens may be lost, which is not what these jobs are about:
-    # see plan-switch-at-opening.
+    # When this is answered the chat is open, so what comes later is news in every run.
     await second.ask("list_sessions", "session_list")
     if kind != "set_workspace_pin":
         fields["session_id"] = first.chat
@@ -40,10 +30,7 @@ async def _changed(j: Job, what: str, kind: str, answer: str, fits: Fits, **fiel
         raise JobFailed(f"the other window is not told of {what}: {e}") from e
 
 
-@job(
-    "A new name given to a chat in one window stands in the others.",
-    known_fault=_not_told("a new name"),
-)
+@job("A new name given to a chat in one window stands in the others.")
 async def new_name_reaches_all_windows(j: Job) -> None:
     await _changed(
         j,
@@ -55,17 +42,14 @@ async def new_name_reaches_all_windows(j: Job) -> None:
     )
 
 
-@job("A star given to a chat in one window stands in the others.", known_fault=_not_told("a star"))
+@job("A star given to a chat in one window stands in the others.")
 async def star_reaches_all_windows(j: Job) -> None:
     await _changed(
         j, "a star", "set_session_star", "session_list", lambda m: bool(m["sessions"][0]["starred"])
     )
 
 
-@job(
-    "A chat filed away in one window is filed away in the others.",
-    known_fault=_not_told("a chat filed away"),
-)
+@job("A chat filed away in one window is filed away in the others.")
 async def chat_filed_away_reaches_all_windows(j: Job) -> None:
     await _changed(
         j,
@@ -76,10 +60,7 @@ async def chat_filed_away_reaches_all_windows(j: Job) -> None:
     )
 
 
-@job(
-    "A folder pinned in one window is pinned in the others.",
-    known_fault=_not_told("a pinned folder"),
-)
+@job("A folder pinned in one window is pinned in the others.")
 async def pinned_folder_reaches_all_windows(j: Job) -> None:
     folder = str(j.work)
     await _changed(
@@ -93,20 +74,14 @@ async def pinned_folder_reaches_all_windows(j: Job) -> None:
     )
 
 
-@job(
-    "A chat begun in one window stands in the lists of the others.",
-    known_fault=_not_told("a new chat"),
-)
+@job("A chat begun in one window stands in the lists of the others.")
 async def new_chat_reaches_all_windows(j: Job) -> None:
     await _changed(
         j, "a new chat", "new_session", "session_list", lambda m: len(m["sessions"]) == 2
     )
 
 
-@job(
-    "A chat thrown away in one window is gone in the others.",
-    known_fault=_not_told("a chat thrown away"),
-)
+@job("A chat thrown away in one window is gone in the others.")
 async def chat_thrown_away_reaches_all_windows(j: Job) -> None:
     await _changed(
         j, "a chat thrown away", "delete_session", "session_list", lambda m: not m["sessions"]

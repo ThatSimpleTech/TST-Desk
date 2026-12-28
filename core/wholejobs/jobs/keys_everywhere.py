@@ -12,18 +12,7 @@ SAVED = "Zq7Rt2Lm9Xw4.Bv6Nc3Hk8Pd5"
 LINK = "https://ann:open-sesame-77@example.org/plan"
 
 
-@job(
-    "A key shows in no message, title, search or file, whoever wrote it; only the model is told.",
-    known_fault={
-        "can still be read: the key in pieces, the key that was saved, most of the typed key, in "
-        "the chat's name.": "A key that the model says in small pieces, as models "
-        "do, is not hidden: each piece is looked at alone. It can be read whole on the screen, and "
-        "stands whole in the search index. Nor is the key that the person saved for the model, "
-        "when its form is none of those that are known. And the chat's name is cut to 60 letters "
-        "before keys are looked for: on the disk it keeps the first 50 of a typed key's 73. All "
-        "three in every run."
-    },
-)
+@job("A key shows in no message, title, search or file, whoever wrote it; only the model is told.")
 async def key_shows_nowhere(j: Job) -> None:
     j.put("notes.txt", f"door: green\nkey: {READ}\n")
     j.model.will(
@@ -71,6 +60,6 @@ async def key_shows_nowhere(j: Job) -> None:
         "most of the typed key, in the chat's name": "sessions.json" in j.files_with(TYPED[:40]),
     }
     told = ", ".join(what for what, so in open_ones.items() if so)
-    if true(not told, f"can still be read: {told}."):
-        for key in (IN_PIECES, SAVED):
-            equal(j.files_with(key), ["conversation.json"], f"the files with {key[:12]}...")
+    true(not told, f"can still be read: {told}.")
+    for key in (IN_PIECES, SAVED):
+        equal(j.files_with(key), ["conversation.json"], f"the files with {key[:12]}...")

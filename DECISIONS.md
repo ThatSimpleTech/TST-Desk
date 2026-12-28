@@ -24145,6 +24145,14 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - The report is the last reply before the app's first question at the end of the turn, with what came later and
   says something new below it. Other option: only the last reply. After a review that is often one line.
 
+### Going back to an older version
+
+- The data format keeps its number. A version that is older by its number opens the folder read-only already
+  (UPGRADE-02), and there it leaves out the few entries of a chat it can't read: a list with a dropped step, the
+  comparison and the advice. The chat's text and its conversation are read whole. Someone who goes on with a
+  backup finds the last list without a dropped step. Other option: a new format number. It would change nothing for
+  them and stop two builds of one version from sharing a folder.
+
 ## 2026-12-27 — TD-5565: whole jobs from outside (Class B)
 
 - The jobs live in `core/wholejobs/`, apart from `core/tests/`, whose `conftest.py` switches parts of the engine
@@ -24276,11 +24284,5 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - The audit log keeps what it wrote about a deleted chat, as before: it is the record of what was done.
 - The host's word that the engine is there ends the window's wait. Other option: shorter waits. The window would
   ask more often and still be late.
-
-### Going back to an older version
-
-- The data format keeps its number. A version that is older by its number opens the folder read-only already
-  (UPGRADE-02), and there it leaves out the few entries of a chat it can't read: a list with a dropped step, the
-  comparison and the advice. The chat's text and its conversation are read whole. Someone who goes on with a
-  backup finds the last list without a dropped step. Other option: a new format number. It would change nothing for
-  them and stop two builds of one version from sharing a folder.
+- The whole jobs lose the marks of the faults that are mended here. One keeps its mark: the other windows are not told
+  that work has come to a good end.

@@ -6,6 +6,7 @@ import json
 import sqlite3
 from collections.abc import Callable, Iterable
 from contextlib import closing
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,7 @@ import pytest
 
 from .__main__ import main
 from .compare import compare
+from .job import _KINDS, every
 
 CHATS = ("11111111-aaaa-4bbb-8ccc-000000000001", "22222222-aaaa-4bbb-8ccc-000000000002")
 OTHERS = ("33333333-aaaa-4bbb-8ccc-000000000003", "44444444-aaaa-4bbb-8ccc-000000000004")
@@ -394,18 +396,20 @@ def test_a_slow_job_is_told_and_not_judged(two: Pair, capsys: pytest.CaptureFixt
 
 
 def test_a_fault_that_only_the_clock_brings_out(
-    two: Pair, capsys: pytest.CaptureFixture[str]
+    two: Pair, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    runs = _as_job(two, "plan-switch-at-opening")
+    marked = replace(every()["stop-in-an-answer"], by_chance=True)
+    monkeypatch.setitem(_KINDS, marked.name, marked)
+    runs = _as_job(two, marked.name)
     row = {"type": "tier_state", "plan": True}
     two[0].says({"type": "a"}, row)
     two[1].says({"type": "a"})
     two[1].job(good=False, why="a gap", known_fault="The switch is lost.")
     assert main(["compare", *runs]) == 0
     told = capsys.readouterr().out
-    assert "by chance  plan-switch-at-opening" in told
+    assert "by chance  stop-in-an-answer" in told
     assert "tier_state" in told
     # Another difference is not explained by it.
     two[1].says({"type": "b"})
     assert main(["compare", *runs]) == 1
-    assert "DIFFERENT  plan-switch-at-opening" in capsys.readouterr().out
+    assert "DIFFERENT  stop-in-an-answer" in capsys.readouterr().out

@@ -13,8 +13,8 @@ async def window_leaves_and_comes_back(j: Job) -> None:
     j.model.go_on("it is away")
     await j.saved("Three. ")
     await window.come_back()
-    # The engine can leave out for this window what is said before it follows the chat again.
-    # Once it has answered a question that came after, it does.
+    # When this is answered the window follows the chat again, so what is said then is news in
+    # every run.
     await window.ask("list_sessions", "session_list")
     j.model.go_on("it is back")
     await window.end()
