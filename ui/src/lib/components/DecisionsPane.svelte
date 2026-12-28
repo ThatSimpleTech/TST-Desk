@@ -85,6 +85,7 @@
 							data-part="decisions-chip chip"
 							class:chip--on={decisions.classFilter === f.key}
 							data-state={decisions.classFilter === f.key ? 'active' : undefined}
+							aria-pressed={decisions.classFilter === f.key}
 							type="button"
 							onclick={() => setClassFilter(f.key)}>{f.label}</button
 						>
