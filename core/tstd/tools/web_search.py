@@ -41,7 +41,7 @@ from ..logging import redact_secrets
 from ..net import direct_transport
 from ..net_log import REQUEST_HOOKS
 from .results import HandlerRefusal
-from .search_bind import bind_search, current_search, hosts_of, reset_search, search_urls
+from .search_bind import bind_search, current_search, reset_search
 from .unpack import ACCEPTED, PIECE, Unpacker
 from .web_extract import STOPPED_BEFORE_ANSWER, extract_answer
 from .web_page import PAGE_CACHE, FetchedPage, render_page, strip_hidden, window_size
@@ -101,7 +101,12 @@ def search_hosts(search: SearchConfig | None = None) -> tuple[str, ...]:
     """
     token = bind_search(search)
     try:
-        return hosts_of(_search_urls())
+        hosts: list[str] = []
+        for url in _search_urls():
+            host = urlsplit(url).hostname
+            if host and host.lower() not in hosts:
+                hosts.append(host.lower())
+        return tuple(hosts)
     finally:
         reset_search(token)
 
@@ -179,7 +184,9 @@ def _search_urls() -> list[str]:
     the chain keeps its own.  Empty only when search is unconfigured.
     A bound session block wins over the library cache (TD-4843).
     """
-    return search_urls(current_search(_library_search))
+    cfg = current_search(_library_search)
+    urls = [cfg.base_url.strip(), *(u.strip() for u in cfg.fallback_base_urls)]
+    return [u for u in urls if u]
 
 
 def _describe_error(exc: BaseException) -> str:

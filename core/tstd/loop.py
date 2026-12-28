@@ -1844,10 +1844,12 @@ def session_boundary(session: Session) -> Boundary:
     allowed = session.boundary_config.allowed_hosts
     interactive_web = False
     if not session.contained:
-        from .tools.search_bind import hosts_of, search_urls
+        # Brings httpx in while a chat opens, as a turn needs it: loaded by the
+        # first turn itself it held up the first answer by 70 ms (TD-5572).
+        from .tools.web_search import search_hosts
 
         if session.config is not None:
-            allowed = allowed | frozenset(hosts_of(search_urls(session.config.search)))
+            allowed = allowed | frozenset(search_hosts(session.config.search))
         # In interactive mode with the default ``network: deny`` (no explicit
         # workspace allowlist), web_search/web_fetch should classify as Class B
         # (ask once, Always allow works, skip-all works) instead of Class C.
