@@ -249,23 +249,27 @@ class Hub:
         own = await self._own_session_list()
         return scrub_wire_json(merge_session_list(own, self.bridge.cached_rows()))
 
-    async def _on_rows(self, changed: bool, requester: Any) -> None:
+    async def _on_rows(self, changed: bool, requester: Any, exclude: Any = None) -> None:
         try:
             payload = await self._merged_list()
         except Exception:
             log.exception("could not build the merged session list")
             return
-        targets = self._ws.viewer_connections() if changed else []
+        viewers = self._ws.viewer_connections() if changed else []
+        targets = [connection for connection in viewers if connection is not exclude]
         if requester is not None and requester not in targets:
             targets.append(requester)
         # Every viewer at once (TD-5452): one that stopped reading never holds
         # up the next.
         await self._deliver([(connection, payload) for connection in targets])
 
-    async def push_rows(self) -> None:
-        """Send every viewer the fresh list: a row changed that it cannot know of (TD-5523)."""
-        if self._ws.viewer_connections():
-            await self._on_rows(True, None)
+    async def push_rows(self, exclude: Any = None) -> None:
+        """Send every viewer the fresh list: a row changed that it cannot know of (TD-5523).
+
+        Not *exclude*: the one that changed it, whose reply says it (TD-5568).
+        """
+        if any(connection is not exclude for connection in self._ws.viewer_connections()):
+            await self._on_rows(True, None, exclude)
 
     async def _on_machines(self) -> None:
         frames = []
