@@ -159,7 +159,7 @@
 
 /* Sixteen pages in six groups: the window and what it connects to, what
    thinks, what is allowed, what is plugged in, the rest. */
-:root[data-look="modern"] [data-part~="settings-nav-group"] {
+:root[data-look="modern"] [data-part~="settings-nav-item"][data-part~="settings-nav-group"] {
 	margin-top: 10px;
 }
 
@@ -847,11 +847,11 @@
 }
 
 /* Each role starts with its model. */
-:root[data-look="modern"] [data-part~="settings-roles-fold"] > [data-part~="settings-role-model"] {
+:root[data-look="modern"] [data-part~="settings-roles-fold"] > [data-part~="settings-field"][data-part~="settings-role-model"] {
 	margin-top: var(--space-6);
 }
 
-:root[data-look="modern"] [data-part~="settings-roles-fold"] > [data-part~="settings-role-model"] > [data-part~="settings-field-name"] {
+:root[data-look="modern"] [data-part~="settings-roles-fold"] > [data-part~="settings-field"][data-part~="settings-role-model"] > [data-part~="settings-field-name"] {
 	color: var(--color-ink);
 	font-weight: var(--weight-medium);
 }
