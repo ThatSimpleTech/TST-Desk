@@ -1700,9 +1700,9 @@ editing it.
 
 **How a command runs (TD-5503).** Each call starts a fresh shell in the session's workspace
 folder, so `cd` and exported variables do not carry over to the next call. On Linux and macOS the
-shell is `/bin/sh` (dash on Debian and Ubuntu, so `[[ ]]`, `source`, arrays and `set -o pipefail`
-need `bash -c '…'`), also in the sandbox and in an unattended run's container; on Windows it is
-`cmd /c`. A command gets no input, however TST Desk was started: `read` and a "Proceed? [y/N]"
+shell is `bash` where it is installed, also in the sandbox, started as `bash -c` without your login
+files; without bash it is `/bin/sh`, where `[[ ]]`, `source`, arrays and `set -o pipefail` do not
+work (TD-5579). An unattended run's container has its image's `/bin/sh`; on Windows it is `cmd /c`. A command gets no input, however TST Desk was started: `read` and a "Proceed? [y/N]"
 read end of file at once instead of waiting for the timeout. The tool's text tells the model all
 of this.
 
@@ -2085,7 +2085,9 @@ How long one scheduled turn may run before the daemon cancels it (TD-3819). The 
 
 Stop on a running job's card ends the turn by hand (TD-5533). The receipt says `stopped before it finished`; it is not retried and starts no follow-on job. A job changed or deleted while it runs keeps the change: the run adds only its own result.
 
-What a finished job sends, in the window, to Slack and by email, is its report, once: the agent's last reply before the app asks it to check or compare its work and, below it, its last later reply that says something else. A repeat is left out, and when one of the two holds the other, only the longer one is sent. What it says next to a tool call is not a reply, except next to the one that ticks off the last open step. The lines that say whether the goal is met, and the line that answers the app's question about a step (§2 `loop`), are left out; when the agent said nothing else, that answer is sent. `tst run` gives the same report as the `reply` of `--output json`; its text output shows what the agent says as it comes, up to that point, and then the rest of the report.
+The time a run is for is written down before the run begins (TD-5579). When that cannot be saved, as on a full disk, the job does not run and says why once; it runs when there is room again. When TST Desk is killed or cannot save before a run ends, the job goes on to its next time instead of running again, and its card says `cut off`. Quitting TST Desk during a run leaves the job due at the next start.
+
+What a finished job sends, in the window, to Slack and by email, is its report, once: the agent's last reply before the app asks it to check or compare its work and, below it, its last later reply that says something else. A repeat is left out, and when one of the two holds the other, only the longer one is sent. What it says next to a tool call is not a reply, except next to the one that ticks off the last open step. The lines that say whether the goal is met, and the line that answers the app's question about a step (§2 `loop`), are left out; when the agent said nothing else, that answer is sent. A text that the done-check sent back says so, and a job whose done-check still fails at the end opens with that (TD-5579). `tst run` gives the same report as the `reply` of `--output json`; its text output shows what the agent says as it comes, up to that point, and then the rest of the report.
 
 `tst run --timeout SECONDS` replaces this base for one command. The provider retry allowance is still added when the config can be read, the same as before. When it runs out the command fails with `timeout` and the turn goes on in its chat, unless its model server is failing just then: such a turn is stopped, so that nothing is done after the command gave up. The command does not wait for a model server that is down ("When the model server stays away"). The wait is the same when `tst run --session` or `--continue` sends into an existing session (TD-5111); see architecture.md for its output modes and exit codes.
 

@@ -226,6 +226,11 @@ class Job(BaseModel):
     # retry instant and ``resume_at`` is the regular slot to restore.
     attempt: int = 0
     resume_at: str | None = None
+    # The ``next_run`` the last scheduled run was for, written before it
+    # began (TD-5579, slot.py), and whether that run is still to end.
+    # Disk only.
+    used_slot: str | None = None
+    run_open: bool = False
     # The job to start once after this one ends ok (TD-3817). None means
     # the run stands alone. The id is not checked against the other rows
     # here: a receipt stamp must still save when the follow-on was deleted

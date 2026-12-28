@@ -8,6 +8,7 @@ spawn a nested process. Caps and the classifier stay on that session.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
@@ -56,6 +57,7 @@ from .pin import (
 )
 from .retry import ScheduledSettle, failure_reason, settle_scheduled
 from .schedule import arm_cadence_job, as_utc, due_jobs, record_run, same_schedule
+from .slot import began, give_back, take_slot
 from .store import get_job, list_jobs, save_job, transform_job
 
 log = get_logger("tstd.scheduler.runner")
@@ -140,6 +142,8 @@ class InFlight:
     def __init__(self, on_change: Callable[[], Awaitable[None]] | None = None) -> None:
         self.line = JobLine()
         self._runs: dict[str, _Run] = {}
+        #: Slots whose person heard that the engine cannot save (slot.py).
+        self.told: set[tuple[str, str | None]] = set()
         self._on_change = on_change
 
     def __contains__(self, job_id: object) -> bool:
@@ -317,6 +321,7 @@ async def run_due_jobs(
                     deliver,
                     on_parked=on_parked,
                     in_flight=in_flight,
+                    told=guard.told,
                 )
             finally:
                 guard.release(job.id)
@@ -432,7 +437,9 @@ async def stamp_run(
     def mutate(current: Job) -> Job:
         settled = None if settle is None else settle(current)
         return record_run(
-            current if settled is None else current.model_copy(update=settled.updates),
+            current
+            if settled is None
+            else current.model_copy(update={**settled.updates, "run_open": False}),
             now,
             status="ok" if result.ok else "failed",
             summary=result.summary if settled is None else settled.receipt,
@@ -452,6 +459,7 @@ async def _run_one(
     *,
     on_parked: ParkHook | None = None,
     in_flight: InFlight | None = None,
+    told: set[tuple[str, str | None]],
 ) -> None:
     # A parked approval still owns the previous session. The next slot
     # is missed before grace, which would otherwise describe the same
@@ -461,7 +469,8 @@ async def _run_one(
     # Grace is the regular slot only. A retry is already that slot's
     # second chance; skipping it would drop the try the user asked for.
     # Run now never enters this function, so asking for a run cannot skip.
-    if job.attempt == 0 and await skip_if_late(data_dir, job, now, deliver):
+    # A slot a run already began is not late: ``take_slot`` closes it.
+    if job.attempt == 0 and not began(job) and await skip_if_late(data_dir, job, now, deliver):
         return
     # The calendar is the regular slot only. A retry is that slot's later
     # try, and Run now never enters this function. A blocked day is not an
@@ -471,7 +480,14 @@ async def _run_one(
     if job.attempt == 0 and verdict == "skip":
         await skip_for_calendar(data_dir, job, now)
         return
-    result = await _turn_result(job, run_turn, in_flight)
+    if not await take_slot(data_dir, job, now, deliver, told):
+        return
+    try:
+        result = await _turn_result(job, run_turn, in_flight)
+    except asyncio.CancelledError:
+        with contextlib.suppress(OSError):
+            await give_back(data_dir, job)
+        raise
     if verdict == "unreadable":
         result = replace(result, summary=note_unreadable(result.summary))
     if result.waiting and result.session_id:

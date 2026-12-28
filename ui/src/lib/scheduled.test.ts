@@ -118,7 +118,9 @@ describe("copy and draft", () => {
 		});
 	});
 
-	it("pause is save_job with paused flipped", () => {
+	it("pause is save_job with paused flipped, and leaves the next run to the engine", () => {
+		// TD-5543: the row can show a time a run has used since, and sending
+		// it back ran the job a second time.
 		const row = job({ id: "j1", paused: false, next_run: "2026-08-21T18:00:00+00:00" });
 		expect(saveFromJob(row, true)).toEqual({
 			type: "save_job",
@@ -126,7 +128,6 @@ describe("copy and draft", () => {
 			workspace: "/ws/proj",
 			instruction: "summarize the inbox",
 			cadence: "every 1 hour",
-			next_run: "2026-08-21T18:00:00+00:00",
 			deliver_to: "window",
 			paused: true,
 			timezone: undefined,

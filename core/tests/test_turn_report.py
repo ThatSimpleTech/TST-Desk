@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 
@@ -16,7 +16,18 @@ from tstd.cli_turn import _TurnReader
 from tstd.config import ProviderRetryConfig
 from tstd.mock import MockProvider, Script
 from tstd.output_cap import cut_text_note
-from tstd.protocol import AssistantDelta, TaskList, TaskListItem, TaskStatus, TodoLoop, ToolCall
+from tstd.protocol import (
+    AssistantDelta,
+    DaemonEvent,
+    StopCheck,
+    StopCheckItem,
+    TaskList,
+    TaskListItem,
+    TaskStatus,
+    TodoLoop,
+    ToolCall,
+    UserTurn,
+)
 from tstd.router import TierRouter
 from tstd.scheduler.email_delivery import final_assistant_text
 from tstd.session import Session
@@ -371,6 +382,36 @@ def test_a_report_goes_out_once(events: Sequence[Event], said: str) -> None:
 
 def _ticked(status: TaskStatus) -> TaskList:
     return TaskList(session_id="s", seq=1, items=[TaskListItem(content="Report", status=status)])
+
+
+def test_a_message_says_which_text_the_done_check_sent_back() -> None:
+    """TD-5579: the mail held the refused report beside the new one, as if both had passed."""
+
+    def check(outcome: Literal["retry", "passed"], *, passed: bool) -> StopCheck:
+        item = StopCheckItem(item="name the sources", source="goal", via="worker", passed=passed)
+        return StopCheck(
+            session_id="s", outcome=outcome, attempt=1, max_retries=3, items=[item], seq=1
+        )
+
+    events: list[DaemonEvent] = [
+        _ticked("in_progress"),
+        AssistantDelta(session_id="s", seq=1, delta=REPORT, response_id="r1"),
+        TodoLoop(session_id="s", seq=2, kind="review_started", round=1),
+        AssistantDelta(session_id="s", seq=3, delta=NOTHING, response_id="r2"),
+        check("retry", passed=False),
+        AssistantDelta(session_id="s", seq=4, delta="Sources: the two pages.", response_id="r3"),
+        check("passed", passed=True),
+    ]
+    assert final_assistant_text(events) == (
+        f"The done-check sent this text back (name the sources):\n\n{REPORT}\n\n"
+        "Written after that:\n\nSources: the two pages."
+    )
+    # The next message begins anew.
+    events += [
+        UserTurn(session_id="s", seq=5, turn_id="t", content="and tomorrow?"),
+        AssistantDelta(session_id="s", seq=6, delta=REPORT, response_id="r4"),
+    ]
+    assert final_assistant_text(events) == REPORT
 
 
 def test_the_daemons_own_events_read_the_same() -> None:

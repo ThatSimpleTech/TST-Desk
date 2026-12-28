@@ -186,6 +186,7 @@ async def park_run(
                 "last_run": stamp,
                 "parked_session_id": session_id,
                 "parked_started_at": stamp,
+                "run_open": current.run_open and not advance,
             }
         )
 

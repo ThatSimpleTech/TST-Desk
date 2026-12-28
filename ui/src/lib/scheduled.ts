@@ -400,6 +400,8 @@ function retryCount(raw: string): number | undefined {
  * a catalog name that has since been removed would fail the save, and
  * the job could not be paused. The calendar path is omitted for the
  * same reason: Pause must not clear it or demand the file still exist.
+ * The next run is the engine's: the row may show a time that a run has
+ * used since, and sending it back ran the job twice (TD-5543).
  */
 export function saveFromJob(job: JobEntry, paused: boolean): SaveJob {
 	return {
@@ -408,7 +410,6 @@ export function saveFromJob(job: JobEntry, paused: boolean): SaveJob {
 		workspace: job.workspace,
 		instruction: job.instruction,
 		cadence: job.cadence,
-		next_run: job.next_run,
 		deliver_to: job.deliver_to,
 		paused,
 		timezone: job.timezone,

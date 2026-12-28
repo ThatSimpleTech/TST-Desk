@@ -39,6 +39,7 @@ from tstd.protocol import ToolCall as ToolCallEvent
 from tstd.protocol import ToolResult as ToolResultEvent
 from tstd.provider import ChatMessage, content_as_text
 from tstd.router import TierRouter
+from tstd.scheduler.email_delivery import final_assistant_text
 from tstd.session import Session
 from tstd.session_goal import (
     MAX_GOAL_CHARS,
@@ -661,6 +662,33 @@ class TestWorkerCheckAndGoal:
         assert turn.error_code == "stop_check_failed"
         assert session.goal == "ship it"
         assert session.goal_checks == 2
+        await runner.cancel()
+
+    @pytest.mark.parametrize(
+        ("verdicts", "message"),
+        [
+            (["RED", "GREEN"], "Sources: the two pages."),
+            (
+                ["RED", "RED"],
+                "The done-check still fails: name the sources.\n\nSources: the two pages.",
+            ),
+            (["GREEN"], "Prices rose."),
+        ],
+        ids=["met later", "never met", "met at once"],
+    )
+    async def test_what_a_job_sends_says_that_a_text_was_refused(
+        self, tmp_path: Path, verdicts: list[str], message: str
+    ) -> None:
+        """TD-5579: the mail held the refused report as if it had passed."""
+        session, _mock, runner = await _text_run(
+            tmp_path,
+            [_say("Prices rose."), _say("Sources: the two pages.")],
+            verdicts,
+            _boundary(max_retries=1),
+            messages=("/goal name the sources",),
+        )
+        await wait_for_turn(session, 1, 10.0)
+        assert final_assistant_text(session.event_log.all_events) == message
         await runner.cancel()
 
     async def test_goal_status_and_clear_need_no_model(self, tmp_path: Path) -> None:
