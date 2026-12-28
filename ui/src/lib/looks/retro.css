@@ -946,6 +946,17 @@
 	--retro-icon-shade: var(--retro-sign-shade);
 }
 
+/* In a title bar it hangs below it, however high the bar is: from the place it
+   would have at the foot of the bar. The bar itself is not positioned, or it
+   would cover the dotted line of a box that has the focus. */
+:root[data-look="retro"] [data-part~="card-head"]:not([data-part~="approval-head"]) > [data-part~="card-sign"] {
+	left: auto;
+	top: auto;
+	align-self: flex-end;
+	height: 0;
+	margin: 0 0 -11px 3px;
+}
+
 :root[data-look="retro"] [data-part~="card-sign"] > * {
 	display: block;
 	width: 32px;
@@ -1016,7 +1027,7 @@
 	min-height: 0;
 }
 
-:root[data-look="retro"] [data-part~="shell-body"] ~ [data-part~="bar"] > [data-part~="card"] {
+:root[data-look="retro"] :is([data-part~="shell-body"] ~ [data-part~="bar"], [data-part~="trust-bar"]) > [data-part~="card"] {
 	flex-shrink: 0;
 }
 
@@ -2576,16 +2587,19 @@
 	}
 
 	/* How things stand is said in the title bar, under the name: the state of
-	   the chat, or that there is no connection. */
+	   the chat, or that there is no connection. Both lines are as high as their
+	   letters, which a phone set to larger text makes taller, and the bar with
+	   them. */
 
-	:root[data-look="retro"] [data-part~="header-title"] {
+	:root[data-look="retro"] [data-part~="header"] > [data-part~="header-title"] {
 		align-self: var(--retro-name-place, center);
-		height: 18px;
+		margin-bottom: var(--retro-name-below, 0);
 		line-height: 18px;
 	}
 
 	:root[data-look="retro"] [data-part~="header"]:has([data-part~="facts-status"], [data-part~="connection-pill"]) {
 		--retro-name-place: flex-start;
+		--retro-name-below: calc(1lh - 4px);
 
 		position: relative;
 	}
@@ -2595,8 +2609,9 @@
 		position: absolute;
 		left: 10px;
 		right: 208px;
-		top: 21px;
-		height: 16px;
+		top: calc(4px + 1lh);
+		height: 1lh;
+		line-height: 17px;
 		padding: 0 0 0 1px;
 		gap: 6px;
 		color: var(--retro-title-ink);
@@ -2682,6 +2697,12 @@
 		flex-wrap: wrap;
 		justify-content: space-between;
 		gap: 0 8px;
+	}
+
+	/* A title bar is as high as its letters, which the phone may make larger. */
+	:root[data-look="retro"] :is([data-part~="question-head"], [data-part~="plan-review-head"], [data-part~="memory-card-head"], [data-part~="schedule-card-head"], [data-part~="steering-card-head"], [data-part~="trust-card-head"]),
+	:root[data-look="retro"] :is([data-part~="card-sign"] + [data-part~="failure-title"], [data-part~="wait-title"], [data-part~="wakeup-title"], [data-part~="restore-title"], [data-part~="device-trust-title"]) {
+		flex-shrink: 0;
 		height: auto;
 		min-height: 26px;
 	}
@@ -2814,8 +2835,25 @@
 		left: 11px;
 	}
 
-	:root[data-look="retro"] [data-part~="card"][data-part~="card-box"] [data-part~="button"] {
-		height: 36px;
+	:root[data-look="retro"] [data-part~="card-head"]:not([data-part~="approval-head"]) > [data-part~="card-sign"] {
+		margin-left: 0;
+	}
+
+	:root[data-look="retro"] [data-part~="card"][data-part~="card-box"] [data-part~="button"],
+	:root[data-look="retro"] :is([data-part~="question-own"], [data-part~="plan-review-note"]) {
+		height: auto;
+		min-height: 36px;
+	}
+
+	/* With larger letters these keep their words inside, and apart. */
+	:root[data-look="retro"] [data-part~="card-head"] > [data-part~="link-button"] {
+		height: auto;
+		margin: 3px 0;
+		line-height: 20px;
+	}
+
+	:root[data-look="retro"] [data-part~="trust-rule"] {
+		grid-template-columns: minmax(min-content, 1fr) minmax(0, 2fr) minmax(0, 1fr);
 	}
 
 	/* The plan is as high as leaves the answers in the window: the yes over the
@@ -2845,7 +2883,7 @@
 	}
 
 	:root[data-look="retro"] [data-part~="approval-head"] {
-		grid-template-columns: 48px minmax(0, 1fr);
+		grid-template: minmax(26px, auto) auto / 48px minmax(0, 1fr);
 	}
 
 	:root[data-look="retro"] [data-part~="approval-title"] {
@@ -2911,7 +2949,7 @@
 }
 
 /* On an upright phone the note of a proposed job never fits beside the name of
-   its box: it has the second row, and the sign stands under both. */
+   its box: it has the second row. */
 @media (max-width: 639px) {
 	:root[data-look="retro"] [data-part~="schedule-card-title"] {
 		flex: 1 0 100%;
@@ -2919,10 +2957,6 @@
 
 	:root[data-look="retro"] [data-part~="schedule-card-head"] {
 		padding-bottom: 2px;
-	}
-
-	:root[data-look="retro"] [data-part~="schedule-card"] [data-part~="card-sign"] {
-		top: 58px;
 	}
 }
 
@@ -2934,13 +2968,14 @@
 		padding-block: 0;
 	}
 
-	/* The state stands under the name, so the name keeps that much room. */
+	/* The state stands under the name, so the name keeps that much room, counted
+	   in the height of a line, which larger letters make larger too. */
 	:root[data-look="retro"] [data-part~="header"]:has([data-part~="facts-status"]) {
-		--retro-name-room: 112px;
+		--retro-name-room: calc(112 / 18 * 1lh);
 	}
 
 	:root[data-look="retro"] [data-part~="header"]:has([data-part~="connection-pill"]) {
-		--retro-name-room: 176px;
+		--retro-name-room: calc(176 / 18 * 1lh);
 	}
 
 	:root[data-look="retro"] [data-part~="header"] > [data-part~="header-title"] {
@@ -2949,12 +2984,12 @@
 
 	:root[data-look="retro"] [data-part~="facts"] > [data-part~="facts-status"] {
 		right: auto;
-		max-width: 114px;
+		max-width: calc(114 / 17 * 1lh);
 	}
 
 	:root[data-look="retro"] [data-part~="header"] > [data-part~="connection"]:has(> [data-part~="connection-pill"]) {
 		right: auto;
-		max-width: 180px;
+		max-width: calc(180 / 17 * 1lh);
 	}
 
 	/* What is asked needs the height: the sheet gives some of its own, and the

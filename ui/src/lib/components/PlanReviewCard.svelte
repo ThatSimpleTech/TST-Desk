@@ -66,8 +66,8 @@
 	onkeydown={onKeydown}
 >
 	<p class="announce" data-part="plan-review-announce" role="status">{#if announced}The agent has a plan for you to review{/if}</p>
-	<CardSign name="ask" />
 	<header class="head" data-part="plan-review-head card-head">
+		<CardSign name="ask" />
 		<span class="head-icon" data-part="plan-review-head-icon" aria-hidden="true"><Icon name="layers" size={16} /></span>
 		<span class="title" data-part="plan-review-title card-title title">The agent's plan</span>
 		<span class="hint" data-part="plan-review-hint hint">Plan mode: nothing has changed yet</span>
