@@ -1742,6 +1742,8 @@ class Daemon:
         self._waiting_rows: dict[str, tuple[str, int, bool, bool]] = {}
         # Chats whose row says that they wait for their model server.
         self._server_waits: set[str] = set()
+        # Chats the windows' lists show at work (TD-5570).
+        self._at_work: set[str] = set()
         # TD-5523: the session list on its way to every window, and whether a
         # row changed since it was built.
         self._list_push: asyncio.Task[None] | None = None
@@ -4919,6 +4921,16 @@ class Daemon:
         if await self._session_store.set_ended(session_id, ended):
             self._announce_list()
 
+    def _tell_work(self, sess: Session) -> None:
+        """Tell every window when a chat's work begins or is over (TD-5570).
+
+        Work that ends well leaves no mark, and a second message changes none,
+        so neither told a window that looks at another chat.
+        """
+        if sess.turn_in_flight != (sess.id in self._at_work):
+            self._at_work.symmetric_difference_update({sess.id})
+            self._announce_list()
+
     async def _scheduled_run_turn(self, workspace: Path, message: str) -> TurnResult:
         """In-process ``tst run``: one session, one message, no nested daemon."""
         result = await run_turn_on_daemon(self, workspace, message, self._in_flight)
@@ -5033,6 +5045,8 @@ class Daemon:
             await self._session_store.set_effort(
                 event.session_id, effort_record(event.effort, event.ultracode)
             )
+        if live is not None:
+            self._tell_work(live)
         if live is not None and not isinstance(event, ProviderRetry):
             await self._keep_server_wait(live, event)
         if live is not None and isinstance(event, GoalCheck | TaskList | TurnComplete):
