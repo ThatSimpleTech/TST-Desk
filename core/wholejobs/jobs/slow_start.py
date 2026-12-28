@@ -6,7 +6,7 @@ import json
 import time
 from pathlib import Path
 
-from wholejobs import Job, equal, job, say, true
+from wholejobs import Job, equal, job, say, true, wait
 
 #: So long the outer app waits for a count that stands still; then it ends the engine.
 PATIENCE_S = 30.0
@@ -60,7 +60,7 @@ async def _longest_still(sign: Path) -> float:
 )
 async def slow_start_gives_signs(j: Job) -> None:
     j.program("tools", TOOLS)
-    j.model.will(say("Hello."))
+    j.model.will(say(wait("the window is there"), "Hello."))
     window = await j.open_chat()
     for name in ("one", "two"):  # one alone would be given up before the app loses its patience
         server = {"id": name, "transport": "stdio", "command": ["tools"]}
@@ -81,8 +81,13 @@ async def slow_start_gives_signs(j: Job) -> None:
     await j.engine.start()
     still = await _longest_still(j.data / "starting.json")
     true(still < PATIENCE_S, f"the count in starting.json stood still for {still:.0f} s")
+    await j.model.waits("the window is there")
+    await j.saved()
     await window.connect()
     await window.greet()
     await window.show(window.chat, window.last_seq() + 1)
+    # The engine can leave out what is said the moment a chat opens; after a question it is there.
+    await window.ask("list_sessions", "session_list")
+    j.model.go_on("the window is there")
     await window.end()
     equal(window.answer(), "Hello.", "the answer after the long start")

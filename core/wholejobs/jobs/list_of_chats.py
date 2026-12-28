@@ -24,6 +24,9 @@ async def _changed(j: Job, what: str, kind: str, answer: str, fits: Fits, **fiel
     await first.say("Hello.")
     second = await j.window()
     await second.show(first.chat)
+    # What happens the moment a chat opens may be lost, which is not what these jobs are about:
+    # see plan-switch-at-opening.
+    await second.ask("list_sessions", "session_list")
     if kind != "set_workspace_pin":
         fields["session_id"] = first.chat
     await first.send(kind, **fields)
@@ -117,8 +120,6 @@ async def chat_thrown_away_ends_everywhere(j: Job) -> None:
     await first.say("Hello.")
     second = await j.window()
     await second.show(first.chat)
-    # What happens the moment a chat opens may be lost, which is not what this job is about: see
-    # plan-switch-at-opening.
     await second.ask("list_sessions", "session_list")
     await first.send("delete_session", session_id=first.chat)
     await second.wait("session_state", state="cancelled")

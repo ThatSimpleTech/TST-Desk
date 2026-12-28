@@ -115,6 +115,7 @@ async def log_names_no_address(j: Job) -> None:
     phone = await j.phone(window)
     await phone.show(window.chat)
     await phone.say("Hello again.")
+    await j.saved()  # and at rest: the list of chats comes a moment after the turn
     await j.engine.end()
     addresses = ("192.0.2.", "example.org", "tulip", "127.0.0.1", box.PHONE_ADDRESS)
     logs = [path for path in j.data.rglob("*") if path.is_file() and "logs" in path.parts]
