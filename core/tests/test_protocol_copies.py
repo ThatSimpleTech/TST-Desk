@@ -203,6 +203,8 @@ def test_the_engine_takes_the_forms_the_schemas_text_names(raw: str, field: str,
         '{"type": "set_voice", "enabled": " true"}',
         '{"type": "set_voice", "enabled": null}',
         '{"type": "end_session", "session_id": 7}',
+        '{"type": "reset_config_value", "path": ["tiers", 1.0]}',
+        '{"type": "set_config_value", "path": ["tiers", true], "value": 1}',
     ],
 )
 def test_the_engine_takes_no_more_than_that(raw: str) -> None:

@@ -3407,7 +3407,10 @@ class SetConfigValue(ClientMessage):
     @field_validator("path", mode="before")
     @classmethod
     def _path_parts(cls, value: Any) -> Any:
-        """Key names of 1 to 200 characters, and list positions up to 10,000."""
+        """Key names of 1 to 200 characters, and list positions up to 10,000.
+
+        A position is a plain whole number here: 1.0 and true are refused.
+        """
         return _check_config_path(value)
 
     @field_validator("value")
@@ -3442,7 +3445,10 @@ class ResetConfigValue(ClientMessage):
     @field_validator("path", mode="before")
     @classmethod
     def _path_parts(cls, value: Any) -> Any:
-        """Key names of 1 to 200 characters, and list positions up to 10,000."""
+        """Key names of 1 to 200 characters, and list positions up to 10,000.
+
+        A position is a plain whole number here: 1.0 and true are refused.
+        """
         return _check_config_path(value)
 
 
