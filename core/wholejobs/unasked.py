@@ -52,11 +52,10 @@ def _times(
 def still_at_work(one: Taken, other: Taken) -> Iterator[str]:
     """Windows to which only one of the two left a chat at work that was not.
 
-    Told and not judged. Today's engine sends no list when a turn ends well, so in most jobs the
-    last one is from the middle of the turn and says "at work", in every run. When it does send
-    one at the end, it looks a moment later whether the chat is at work, and on a busy computer
-    the turn's last steps take longer than that. In a job here and there that is chance. In most
-    of them it is an engine that tells the end of the work in another way.
+    Told and not judged. Today's engine sends a list when a chat's work begins and when it is
+    over (TD-5570), a moment after it. A window that goes before that moment is left with "at
+    work", so in a job here and there it can be chance. In many of them it is an engine that does
+    not tell every window that the work is over.
     """
     for name in sorted(one.windows.keys() & other.windows.keys()):
         first, second = (_left_at_work(taken, name) for taken in (one, other))

@@ -282,9 +282,10 @@ and is red over 10 s.
 `by chance` is a job whose known fault only the clock brings out (see `by_chance` above) and that
 met it in one run only; what differs is told, and is no difference when it is that fault alone.
 With words after the job's name it says that in one run only the last list a window was sent
-unasked calls a chat at work that is not. On a busy computer today's engine does that now and
-then where it did not before. One such line in many jobs is chance; when most jobs have it, one of
-the engines tells the end of the work in another way.
+unasked calls a chat at work that is not. Today's engine sends a list a moment after the work is
+over, so a window that goes before that moment is left with the old one. One such line in many jobs
+is chance; when many jobs have it, one of the engines does not tell every window that the work is
+over.
 
 The same engine twice gives no difference. Where the place of a message among the others really
 changes from run to run, because two things go on at once, the job says which kind and why. It is
