@@ -175,3 +175,12 @@ describe("the parts", () => {
 		expect(needed.filter((part) => !PARTS.has(part))).toEqual([]);
 	});
 });
+
+describe.each(OWN_LOOKS)("a region that a screen reader listens to, in %s", (id) => {
+	it("stays on the page while it is empty: taken off, the first message in it goes unread", () => {
+		const rules = sheetFiles(id).map((file) => readFileSync(resolve(process.cwd(), file), "utf8").replace(/\/\*[\s\S]*?\*\//g, "")).join("\n");
+		const undo = [...rules.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, selector]) => /scheduled-undo"\]/.test(selector));
+		expect(undo.length).toBeGreaterThan(0);
+		expect(undo.filter(([, , body]) => /display:\s*none|visibility:\s*hidden/.test(body))).toEqual([]);
+	});
+});
