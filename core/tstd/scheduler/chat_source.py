@@ -179,7 +179,7 @@ def _from_events_file(path: Path) -> str | None:
         raw = path.read_text(encoding="utf-8")
     except OSError:
         return None
-    for line in raw.splitlines():
+    for line in raw.split("\n"):  # not splitlines(): a text may hold U+2028 (TD-5568)
         if not line.strip():
             continue
         try:

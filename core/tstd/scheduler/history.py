@@ -396,7 +396,7 @@ def _read_runs(path: Path) -> list[JobRun]:
         )
         return []
     runs: list[JobRun] = []
-    for line in text.splitlines():
+    for line in text.split("\n"):  # not splitlines(): a text may hold U+2028 (TD-5568)
         if not line.strip():
             continue
         try:

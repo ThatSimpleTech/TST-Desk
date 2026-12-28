@@ -640,7 +640,9 @@ class SessionPersist:
             )
             return None
         dropped: list[tuple[int | None, str]] = []  # (seq if known, kind) since the last event
-        for i, line in enumerate(text.splitlines(), start=1):
+        # Only "\n" ends a line here: JSON leaves U+2028, U+2029 and U+0085 as
+        # they are inside a text, and splitlines() cut the event there (TD-5568).
+        for i, line in enumerate(text.split("\n"), start=1):
             if not line.strip():
                 continue
             try:
