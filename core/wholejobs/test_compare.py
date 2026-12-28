@@ -144,6 +144,11 @@ def test_a_time_ahead_counts_by_how_far(two: Pair) -> None:
 
     assert ends(600, 603) == ""
     assert "600 s ahead" in ends(600, 60)
+    # A leave that was given for a while stands deeper in the message.
+    for made, seconds in zip(two, (3600, 3603), strict=True):
+        leave = {"enabled": True, "expires_at": _iso(made.began + seconds)}
+        made.says({"type": "setup_state", "phone_permissions": {"approval_switches": leave}})
+    assert _differ(two) == ""
 
 
 @pytest.mark.parametrize(
@@ -194,7 +199,9 @@ def test_a_code_is_the_same_wherever_it_stands(two: Pair, change: Message, same:
             "link": f"tstdesk://pair?c=1&c={code}",
             "qr_svg": f'<svg><path d="M2 2.5{fields * 5}{more}"/></svg>',
         }
-        made.says({**told, **(change if made is two[1] else {})})
+        typed = {"type": "hello", "code": told["display_code"]}
+        shown = {**told, **(change if made is two[1] else {})}
+        made.window([(0.0, "engine", shown), (1.0, "window", typed)])
     assert (_differ(two) == "") is same
 
 
@@ -280,6 +287,11 @@ def test_a_window_that_was_not_told_of_a_change(two: Pair) -> None:
     assert _differ(two) == ""
     two[1].window(_lists(two[1], ["", "Seeds"], "Beds"))
     assert "did not say yet" in _differ(two)
+    # A window that is there for a moment is sent a list or none.
+    two[0].window(_lists(two[0], [], "Beds"))
+    two[1].window(_lists(two[1], ["Beds"], "Beds"))
+    assert _differ(two) == ""
+    two[0].window(_lists(two[0], ["", "Seeds", "Beds"], "Beds"))
     two[1].window(_lists(two[1], ["Beds"] * 12, "Beds"))
     assert "came 3 times without a question in the first, 12 times" in _differ(two)
 

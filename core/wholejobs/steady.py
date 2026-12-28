@@ -147,7 +147,7 @@ IN_TEXT = (
     ),
     MayDiffer(
         "code",
-        r'(?<="code":)\s*"[0-9A-Z]{8}"|(?<="display_code":)\s*"[0-9A-Z]{4}-[0-9A-Z]{4}"'
+        r'(?:(?<="code":)|(?<="display_code":))\s*"[0-9A-Z]{4}-?[0-9A-Z]{4}"'
         r"|(?<=&c=)[0-9A-Z]{8}",
         "Each phone is paired with a new code. The one to type, the one in the link and the one "
         "with a dash are the same one.",

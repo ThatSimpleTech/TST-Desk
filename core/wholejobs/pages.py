@@ -117,14 +117,7 @@ class _Reader:
     def _ahead(self, row: Row) -> Any:
         """The message, with the times that lie ahead told by how far."""
         message = self._taken.before_the_clock(row)
-        if not (isinstance(message, dict) and self._taken.span):
-            return message
-        told = dict(message)
-        for name in TIMES_AHEAD.keys() & message.keys():
-            if isinstance(message[name], str) and (then := moment(message[name])):
-                ahead = then[0] - self._taken.span.began - row.at
-                told[name] = f"{steady(message[name]).text}, {round(ahead, -1):.0f} s ahead"
-        return told
+        return _by_how_far(message, span.began + row.at) if (span := self._taken.span) else message
 
     def _messages(self, name: str, messages: Iterable[Any]) -> dict[str, Page]:
         """Messages in their order; those that may swap on a page for each kind."""
@@ -180,7 +173,8 @@ class _Reader:
         before, last = self._taken.lists(rows)
         if last is None:
             return []
-        news = _news(before, last) if before else "it had none"
+        # Whether a window that is there for a moment is sent one at all is a matter of chance.
+        news = _news(before, last) if before else []
         told = {"what the last list before it did not say yet": news}
         return [self._steady(one_line(self._counted(last))), self._steady(one_line(told))]
 
@@ -281,6 +275,20 @@ class _Reader:
             order = [self._steady(f"rows {_runs([row['id'] for row in rows])}")]
             order += [Steady("not in the order of their time", ())] * (times != sorted(times))
         return [*sorted(told, key=lambda s: s.text), *order]
+
+
+def _by_how_far(value: Any, now: float) -> Any:
+    """The value, and in it the times that lie ahead told by how far from *now*."""
+    if isinstance(value, list):
+        return [_by_how_far(each, now) for each in value]
+    if not isinstance(value, dict):
+        return value
+    told = {}
+    for name, each in value.items():
+        if name in TIMES_AHEAD and isinstance(each, str) and (then := moment(each)):
+            each = f"{steady(each).text}, {round(then[0] - now, -1):.0f} s ahead"
+        told[name] = _by_how_far(each, now)
+    return told
 
 
 def _news(before: dict[str, Any], now: dict[str, Any]) -> list[dict[str, Any]]:
