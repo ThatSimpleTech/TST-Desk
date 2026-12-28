@@ -210,6 +210,12 @@ class TestGrep:
         assert not marker.exists()
 
     @pytest.mark.skipif(os.name == "nt", reason="symlinks need privileges on Windows")
+    def test_a_link_to_itself_does_not_end_the_search(self, tmp_path: Path) -> None:
+        _tree(tmp_path, {"a.txt": "hit\n", "z.txt": "hit\n"})
+        (tmp_path / "b.txt").symlink_to(tmp_path / "b.txt")
+        assert grep(tmp_path, "hit").splitlines()[:2] == ["a.txt", "z.txt"]
+
+    @pytest.mark.skipif(os.name == "nt", reason="symlinks need privileges on Windows")
     def test_link_out_of_the_root_is_not_followed(self, tmp_path: Path) -> None:
         ws = tmp_path / "ws"
         ws.mkdir()
@@ -233,6 +239,15 @@ class TestGrep:
 # "a" and "aa" is tried before the "!" fails the match.
 _BACKTRACKS = r"(a|aa)+$"
 _BAD_LINE = "a" * 60 + "!"
+
+
+def _looking(
+    pattern: str, *, stop: threading.Event | None = None, seconds: float = 60.0
+) -> search._Search:
+    across = across_lines(pattern, 0)
+    assert across is not None
+    deadline = time.monotonic() + seconds
+    return search._Search(across.compiled, across, deadline, stop, context=0, first_only=False)
 
 
 class TestSlowPatterns:
@@ -298,6 +313,25 @@ class TestSlowPatterns:
         out = await fs_grep(session, _BACKTRACKS, str(tmp_path))
         assert time.monotonic() - started < 1.0
         assert out.startswith("Search stopped")
+
+    @pytest.mark.parametrize("why", ["stop", "limit"])
+    def test_a_file_without_the_word_ends_early_too(self, why: str) -> None:
+        # No line can match, so the pattern itself is never run on a block.
+        stop = threading.Event()
+        looking = _looking("cherry", stop=stop, seconds=0.0 if why == "limit" else 60.0)
+        if why == "stop":
+            stop.set()
+        hits, judged, halt = looking.judge(["pear"] * 100, "big.log", 201)
+        assert (hits, judged) == ([], 0)
+        said = search.STOPPED if why == "stop" else "stopped after 30 s at big.log:201;"
+        assert halt is not None and said in halt
+
+    def test_looking_for_very_many_words_counts_as_time_spent(self) -> None:
+        # Longer than line by line: the search has to notice and go back to that.
+        looking = _looking("|".join(f"cherry{n}" for n in range(5_000)))
+        before = looking.ahead
+        assert looking.at_once(["pear"] * 12_000, []) == 12_000
+        assert looking.ahead < before
 
 
 # ── many lines at once ───────────────────────────────────────────────────

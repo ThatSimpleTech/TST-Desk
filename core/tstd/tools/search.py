@@ -184,13 +184,14 @@ class _Search:
         Returns how many lines are settled: all, up to the first hit when one
         is enough, or fewer when the block takes too long or the search must end.
         """
-        if self.across is None or self.ahead < 0:
-            return 0
+        if self.across is None or self.ahead < 0 or self.halted() is not None:
+            return 0  # the next line's own look says why
         text = "\n".join(lines)
-        if not self.across.may_match(text):
-            return len(lines)
         started = time.thread_time()  # not the time spent waiting for others
-        settled, begin = self._look(self.across.compiled, text, len(lines), hits)
+        if self.across.may_match(text):
+            settled, begin = self._look(self.across.compiled, text, len(lines), hits)
+        else:
+            settled, begin = len(lines), len(text)
         self.ahead += settled * _LINE_SECONDS + begin * _CHAR_SECONDS
         self.ahead -= time.thread_time() - started
         return settled
@@ -346,13 +347,13 @@ def grep(
         path = base / rel
         # A link may point out of the walled folder; the guard only judged
         # the search root, so follow nothing that leaves it.
-        if not _inside(path.resolve(), walled):
-            left_out.add(OUTSIDE, rel)
-            continue
         try:
+            if not _inside(path.resolve(), walled):
+                left_out.add(OUTSIDE, rel)
+                continue
             if not path.is_file():
                 continue
-        except OSError:  # in a folder that can't be entered
+        except (OSError, RuntimeError):  # in a shut folder, or links in a circle
             left_out.add(UNREADABLE, rel)
             continue
         scanned += 1
