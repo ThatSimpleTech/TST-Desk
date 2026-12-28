@@ -103,12 +103,12 @@ def test_json_files_count_by_their_content(two: Pair) -> None:
     assert "starred: true / false" in _differ(two)
 
 
-@pytest.mark.parametrize("name", ["config.yaml", "sessions/a/artifacts/b/table.json", "taken.txt"])
-def test_other_files_count_by_their_letters(two: Pair, name: str) -> None:
+@pytest.mark.parametrize("file", ["config.yaml", "sessions/a/artifacts/b/table.json", "taken.txt"])
+def test_other_files_count_by_their_letters(two: Pair, file: str) -> None:
     for made, text in zip(two, ('{"a": 1}', '{"a":  1}'), strict=True):
-        (made.data / name).parent.mkdir(parents=True, exist_ok=True)
-        (made.data / name).write_text(text)
-    assert name in _differ(two)
+        (made.data / file).parent.mkdir(parents=True, exist_ok=True)
+        (made.data / file).write_text(text)
+    assert file in _differ(two)
 
 
 # -- times and values ----------------------------------------------------------------
