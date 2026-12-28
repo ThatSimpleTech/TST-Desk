@@ -38,6 +38,7 @@ import fetch_agent_desktop
 CORE = Path(__file__).resolve().parent.parent
 REPO = CORE.parent
 ENTRY = CORE / "scripts" / "tstd_sidecar_entry.py"
+PACK = CORE / "scripts" / "pack_tstd.py"
 BINARIES = REPO / "shell" / "binaries"
 CU_SRC = REPO / "mcp" / "tst-cu-mcp" / "src"
 STARTUP_BUDGET_S = 5.0
@@ -79,7 +80,8 @@ def build(triple: str) -> Path:
             "run",
             "--group",
             "sidecar",
-            "pyinstaller",
+            "python",
+            str(PACK),
             "--onefile",
             "--name",
             "tstd",
@@ -103,6 +105,21 @@ def build(triple: str) -> Path:
             "mcp.types",
             "--exclude-module",
             "mcp.cli",
+            # The command lines of httpx and httpx2, and with them pygments; both
+            # do without. The others come from the development environment
+            # by way of plugins for mypy and pytest (TD-5572).
+            "--exclude-module",
+            "httpx._main",
+            "--exclude-module",
+            "httpx2._main",
+            "--exclude-module",
+            "pydantic.mypy",
+            "--exclude-module",
+            "mypy",
+            "--exclude-module",
+            "_pytest",
+            "--exclude-module",
+            "setuptools",
             "--collect-all",
             "PIL",
             # PDF text for attachments and fs_read (TD-5131, TD-5130). Imported
@@ -127,7 +144,8 @@ def build(triple: str) -> Path:
         for src, dest in DATAS:
             cmd += ["--add-data", f"{src}{os.pathsep}{dest}"]
         cmd.append(str(ENTRY))
-        subprocess.run(cmd, check=True, cwd=CORE)
+        env = {**os.environ, "PYTHONNODEBUGRANGES": "1"}  # read by pack_tstd.py's compiler
+        subprocess.run(cmd, check=True, cwd=CORE, env=env)
         # PyInstaller appends .exe on Windows, and Tauri's externalBin
         # lookup expects the suffix on the triplet file name too.
         built = Path(work) / f"tstd{'.exe' if sys.platform == 'win32' else ''}"
