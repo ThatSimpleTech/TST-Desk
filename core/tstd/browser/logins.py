@@ -20,9 +20,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, ValidationError
+from pydantic import ValidationError
 
 from .. import keychain
+from ..late_model import BaseModel
 from ..logging import get_logger
 from .sites import site_of_url
 

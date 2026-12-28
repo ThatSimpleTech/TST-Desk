@@ -28,10 +28,11 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import Field, ValidationError
 
 from .autonomy.classifier import Boundary, canonical_path
 from .data_version import guard_write
+from .late_model import BaseModel
 from .logging import get_logger, redact_secrets
 from .protocol import ArtifactEntry, ArtifactReady
 from .session_persist import SessionPersist

@@ -15,10 +15,9 @@ import json
 import secrets
 import string
 from datetime import datetime
-from typing import Annotated, Any, Literal, get_args
+from typing import Annotated, Any, Generic, Literal, TypeVar, cast, get_args
 
 from pydantic import (
-    BaseModel,
     ConfigDict,
     Field,
     JsonValue,
@@ -29,6 +28,7 @@ from pydantic import (
     model_serializer,
     model_validator,
 )
+from pydantic_core import SchemaValidator, core_schema
 
 from .attachments import AttachmentLimits
 from .audit_wire import MAX_PAGE_SIZE, AuditChainCheck, AuditFilters, AuditRow
@@ -36,6 +36,7 @@ from .autonomy.charter import Charter
 from .config_editor_wire import ConfigEdit, ConfigModelDef
 from .effort import LEGACY_ULTRACODE, EffortLevel
 from .form_refusal import field_reasons
+from .late_model import BaseModel
 from .logging import redact_secrets, redact_structure
 from .reveal import reveal
 from .router import TierName
@@ -9005,8 +9006,59 @@ DaemonEventT = Annotated[
     Field(discriminator="type"),
 ]
 
-_client_message_adapter: TypeAdapter[ClientMessageT] = TypeAdapter(ClientMessageT)
-_daemon_event_adapter: TypeAdapter[DaemonEventT] = TypeAdapter(DaemonEventT)
+
+_MessageT = TypeVar("_MessageT")
+
+
+def _name_in_union(model: type[BaseModel]) -> str:
+    """What pydantic calls *model* when it lists the members of a union."""
+    name = model.__name__
+    for check in model.__pydantic_decorators__.model_validators.values():
+        if check.info.mode != "before":
+            name = f"function-{check.info.mode}[{check.func.__name__}(), {name}]"
+    return name
+
+
+class _MessageReader(Generic[_MessageT]):
+    """Reads one of a union's messages with the one model its type names.
+
+    A model is built when the first message of its type comes (TD-5572), so
+    the union as a whole is never built. A refusal is worded as the union's
+    own: it begins with the names of all its models, and every place in it
+    begins with the message's type.
+    """
+
+    def __init__(self, union: Any) -> None:
+        self._union = union
+        self._models: dict[str, type[BaseModel]] = {
+            name: model
+            for model in get_args(get_args(union)[0])
+            for name in get_args(model.model_fields["type"].annotation)
+        }
+
+    def read(self, data: dict[str, Any]) -> _MessageT:
+        """*data* as a message, or pydantic's ``ValidationError``."""
+        model = self._models.get(data["type"])
+        if model is None:
+            whole: TypeAdapter[_MessageT] = TypeAdapter(self._union)
+            return whole.validate_python(data)
+        try:
+            return cast("_MessageT", model.model_validate(data))
+        except ValidationError:
+            return cast("_MessageT", self._refuse(model, data))
+
+    def _refuse(self, model: type[BaseModel], data: dict[str, Any]) -> Any:
+        """Read *data* once more as the union of this one model."""
+        names = ",".join(map(_name_in_union, get_args(get_args(self._union)[0])))
+        schema = core_schema.tagged_union_schema(
+            {data["type"]: model.__pydantic_core_schema__}, discriminator="type"
+        )
+        title = core_schema.CoreConfig(title=f"tagged-union[{names}]")
+        return SchemaValidator(schema, title).validate_python(data)
+
+
+_client_messages: _MessageReader[ClientMessageT] = _MessageReader(ClientMessageT)
+_daemon_events: _MessageReader[DaemonEventT] = _MessageReader(DaemonEventT)
 
 # Known message types for explicit unknown-type detection
 _KNOWN_CLIENT_TYPES = frozenset(
@@ -9379,7 +9431,7 @@ def parse_client_message(raw: str) -> ClientMessageT:
     _check_known_type(data, _KNOWN_CLIENT_TYPES)
 
     try:
-        return _client_message_adapter.validate_python(data)
+        return _client_messages.read(data)
     except ValueError as e:
         if data["type"] == "add_machine":
             # A validation message quotes its input, so it would echo a code.
@@ -9428,7 +9480,7 @@ def parse_daemon_event(raw: str) -> DaemonEventT:
     _check_known_type(data, _KNOWN_EVENT_TYPES)
 
     try:
-        return _daemon_event_adapter.validate_python(data)
+        return _daemon_events.read(data)
     except ValueError as e:
         raise HandshakeError("bad_request", str(e)) from e
 

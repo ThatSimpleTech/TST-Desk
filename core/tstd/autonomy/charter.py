@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import ConfigDict, Field, ValidationError, field_validator
 
 from ..boundary_config import (
     DEFAULT_MAX_ITERATIONS,
@@ -44,6 +44,7 @@ from ..config import ConfigError
 from ..git_raw import GitRawError
 from ..git_safe import git_command
 from ..git_stage import commit_on_head, worktree_blob_id
+from ..late_model import BaseModel
 from ..proc_lifecycle import finish_subprocess
 
 _GIT_TIMEOUT = 30.0

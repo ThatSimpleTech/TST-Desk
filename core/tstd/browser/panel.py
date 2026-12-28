@@ -24,8 +24,9 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, TypeVar
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import ConfigDict, Field, ValidationError
 
+from ..late_model import BaseModel
 from .page_read import SCRIPT_LIMITS, PageRead, parse_page_read
 from .page_scripts import (
     CANDIDATES_FN,

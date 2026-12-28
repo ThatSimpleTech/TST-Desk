@@ -18,6 +18,7 @@ import sys
 import tempfile
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -424,8 +425,36 @@ _PEM_BODY_CUT_SHORT = (
     rf"(?={_PEM_HSPACE}*+(?:{_PEM_NEWLINE}|\(|\\+[\"']|{_PEM_CUT}))))*+)?"
 )
 
+
+class _KeyBlock:
+    """The pattern of a private key's block, compiled when a text has one (TD-5572).
+
+    *body* describes every way a key's lines are written and takes longer to
+    compile than the rest of the engine's patterns together. Nothing matches
+    without the BEGIN line that *begin* finds, so a text without that line is
+    read with the small pattern alone.
+    """
+
+    def __init__(self, begin: str, body: str) -> None:
+        self.pattern = begin + body
+        self._begin = re.compile(begin)
+
+    @cached_property
+    def _whole(self) -> re.Pattern[str]:
+        return re.compile(self.pattern)
+
+    def finditer(self, text: str) -> Iterator[re.Match[str]]:
+        return self._whole.finditer(text) if self._begin.search(text) else iter(())
+
+    def search(self, text: str) -> re.Match[str] | None:
+        return self._whole.search(text) if self._begin.search(text) else None
+
+    def sub(self, repl: str | Callable[[re.Match[str]], str], text: str) -> str:
+        return self._whole.sub(repl, text) if self._begin.search(text) else text
+
+
 # Patterns that must be redacted in log output (from tst-cua policy.py).
-SECRET_PATTERNS: list[re.Pattern[str] | _SkKeys] = [
+SECRET_PATTERNS: list[re.Pattern[str] | _SkKeys | _KeyBlock] = [
     # OpenAI / OpenRouter / Anthropic key. Dashed forms (sk-or-v1-…,
     # sk-proj-…, sk-ant-…) are the shapes the shipped presets actually
     # hold. Straight after a lowercase letter (TD-5160) a match is let go
@@ -450,13 +479,11 @@ SECRET_PATTERNS: list[re.Pattern[str] | _SkKeys] = [
     # that reads as key text (TD-5447, see _PEM_BODY_CUT_SHORT). The search
     # for the END line stops at the next BEGIN line, so a text with many
     # BEGIN lines and no END line is read once, not once per BEGIN line.
-    re.compile(
-        rf"{_PEM_BEGIN}"
-        rf"(?:(?:(?!{_PEM_NEXT_BEGIN})[\s\S])*?{_PEM_END}|{_PEM_BODY_CUT_SHORT})"
+    _KeyBlock(
+        _PEM_BEGIN, rf"(?:(?:(?!{_PEM_NEXT_BEGIN})[\s\S])*?{_PEM_END}|{_PEM_BODY_CUT_SHORT})"
     ),
-    re.compile(
-        rf"{_SSH2_BEGIN}"
-        rf"(?:(?:(?!{_PEM_NEXT_BEGIN})[\s\S])*?{_SSH2_END}|{_PEM_BODY_CUT_SHORT})"
+    _KeyBlock(
+        _SSH2_BEGIN, rf"(?:(?:(?!{_PEM_NEXT_BEGIN})[\s\S])*?{_SSH2_END}|{_PEM_BODY_CUT_SHORT})"
     ),
     re.compile(r"(-----BEGIN\s+(RSA |EC |DSA |OPENSSH )?PRIVATE KEY)"),  # a header alone
     re.compile(r"\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}"),  # Stripe secret / restricted

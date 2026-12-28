@@ -19,6 +19,7 @@ from typing import get_args
 from pydantic import BaseModel
 
 import tstd.protocol as protocol
+from tstd import late_model
 
 from .comments import CLASS_TAGS, FIELD_TAGS, Comment, comment_above, docstring, plain
 from .types import WireType, read_type, refs
@@ -174,7 +175,7 @@ class _Reader:
         cls: type[BaseModel] = getattr(module.module, node.name)
         comment = comment_above(module.lines, node.lineno, CLASS_TAGS, node.name)
         base = cls.__base__
-        named = base.__name__ if base not in (BaseModel, None) else None
+        named = base.__name__ if base not in (BaseModel, late_model.BaseModel, None) else None
         if named:
             self.add(named, module, section)
         own = [entry for entry in node.body if isinstance(entry, ast.AnnAssign)]

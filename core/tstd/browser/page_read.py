@@ -10,8 +10,9 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import ConfigDict, Field, ValidationError
 
+from ..late_model import BaseModel
 from .protocol import BrowserError
 
 #: Characters of page text one read returns.

@@ -12,7 +12,9 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import Field
+
+from .late_model import BaseModel
 
 #: TD-5421: the Audit view. Every row kind in one flat shape; what only one kind has is
 #: in ``detail``. TD-5423 adds ``worker_id`` and ``parent_call_id``.
