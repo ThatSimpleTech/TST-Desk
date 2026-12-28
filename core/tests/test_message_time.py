@@ -7,9 +7,12 @@ text is the same bytes on two days and earlier turns stay as they were sent.
 from __future__ import annotations
 
 import asyncio
+import ctypes
+import sys
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -259,4 +262,56 @@ def test_the_computers_zone_comes_from_the_system(
     link.unlink()
     assert local_zone() == "Europe/London"
     named.unlink()
+    assert local_zone() is None
+
+
+def _icu(answer: str, error: int = 0) -> Any:
+    """A stand-in for one of ICU's two functions, called as the real one is."""
+
+    @ctypes.CFUNCTYPE(
+        ctypes.c_int32,
+        ctypes.POINTER(ctypes.c_uint16),
+        ctypes.c_int32,
+        ctypes.POINTER(ctypes.c_int),
+    )
+    def ask(name: Any, room: int, failed: Any) -> int:
+        units = answer.encode("utf-16-le")
+        if len(units) // 2 <= room:
+            ctypes.memmove(name, units, len(units))
+        failed[0] = error
+        return len(units) // 2
+
+    return ask
+
+
+def test_windows_names_the_zone_through_its_icu(monkeypatch: pytest.MonkeyPatch) -> None:
+    """r-win-zone: "tst run" on Windows knew the distance from UTC only."""
+    here = SimpleNamespace(ucal_getDefaultTimeZone=_icu("Asia/Tokyo"))
+    opened: list[str] = []
+
+    def library(path: str) -> Any:
+        opened.append(path)
+        return here
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(ctypes, "CDLL", library)
+    monkeypatch.setenv("SYSTEMROOT", r"D:\Windows")
+    monkeypatch.delenv("TZ", raising=False)
+    assert local_zone() == "Asia/Tokyo"
+    assert opened == [r"D:\Windows\System32\icu.dll"]
+    # The computer's setting as it is now, where ICU can read it.
+    here.ucal_getHostTimeZone = _icu(CHICAGO)
+    assert local_zone() == CHICAGO
+    assert f"{CHICAGO} (UTC-06:00)" in SentAt(WED, local_zone()).note()
+    # No name, a failure, or an older Windows: as before, without a zone.
+    for silent in (_icu("Etc/Unknown"), _icu(CHICAGO, error=7), _icu("x" * 200), _icu("")):
+        here.ucal_getHostTimeZone = silent
+        assert local_zone() is None
+    monkeypatch.setattr(ctypes, "CDLL", lambda path: SimpleNamespace())
+    assert local_zone() is None
+
+    def missing(path: str) -> Any:
+        raise OSError(path)
+
+    monkeypatch.setattr(ctypes, "CDLL", missing)
     assert local_zone() is None
