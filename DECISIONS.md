@@ -24167,8 +24167,9 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - A plain `#` comment is a note about the engine and isn't copied. `#:` marks what every reader should know.
 - Where the window's comment and Python's said the same, Python's words stand. Where one said more, the two were
   put together.
-- Where the window's type was narrower than what the engine may send, the window's code would have to change for
-  the true type. Those few stay narrow with the tag `@notnull`, so that this story changes no code of the window.
+- The window's type of a charter's three limits left out null, though a CHARTER.md may say it. The type has null
+  now, and "Sign and start" says "no limit" for it. Other option: a tag that keeps the type narrower than what
+  comes. It hid this fault, so there is no such tag.
 - The guide's rows keep their own text (`@guide`), word for word. Other option: the docstring for every row. Many
   rows say things that the docstring doesn't.
 - The samples a test reads stay written by hand. Only the missing ones are made from the types.
@@ -24177,5 +24178,16 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
   them equal.
 - What JSON Schema has no word for is still named in the file. A check that only Python code does stands under
   `x-engine-checks`, so a part in another language knows that it is there.
-- `error` is the one event that also goes out without a `seq`, as a direct reply (`build_error`). The schema says so.
-  The window's type keeps `seq: number`, as it was.
+- An `error` sent straight to one client (`build_error`) has no `seq`, so it is a model of its own, `ErrorReply`,
+  beside `hello_ack` and `pair_ok`. Other option: `seq` optional on `Error`. Then nothing would say that an error
+  in a chat's log always has one. `build_error` still writes its frame itself, like the two others, so what the
+  engine sends stays as it was; a test holds it to the model.
+  In the window `ErrorReply` is declared but not in the union: its code reads both as `Error`.
+- A message in neither union stops the script, unless `@reply` says that it is meant. A test can't see it: the
+  window's file is written from the same models. Other option: only for a subclass of `ClientMessage` or
+  `DaemonEvent`. A message written from `BaseModel` would still slip through.
+- What a phone isn't sent stands in the schema by field (`x-left-out-for-a-phone`, `x-own-value-for-a-phone`).
+  A new front has to know it, and a sentence in a description is easy to miss.
+- The schema's types are what a client should write. That the engine takes more ("7" for 7, "yes" for true, an
+  older client's words) is one part of its text, not wider types: a wider type for every number would hide what
+  is meant.

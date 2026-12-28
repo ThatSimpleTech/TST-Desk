@@ -18044,5 +18044,9 @@ missing there, and 26 messages had no sample.
 - [x] Every message has a sample. One without a hand-written one gets it from its types
 - [x] CI and the suite fail when a copy is not what the script writes, and name the copy and the first difference
 - [x] The guide says step by step how a message is added
+- [x] A message whose union was forgotten stops the script, and is named
+- [x] The schema says what a new front has to know: a direct error has no `seq` (`ErrorReply`), which fields a phone
+      isn't sent, that the window counts on every event's `seq`, and all that the engine takes from a client
+- [x] "Sign and start" says "no limit" where a charter sets a limit to null
 
 **Size:** 5 · **Depends on:** TD-204 · **Status:** In review
