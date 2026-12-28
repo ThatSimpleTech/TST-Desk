@@ -18252,3 +18252,19 @@ the rest of the window held. So the model fetched the result again, and it was c
 - [x] Nothing judges or ends a turn, and no limit was added
 
 **Size:** 3 · **Depends on:** TD-5010, TD-5178, TD-5460 · **Status:** In review
+
+### TD-5577 — A search of the project takes a fraction of the time
+
+`fs_grep` handed the pattern engine one line at a time, at about 3 µs a line. In a project of 2,500 files that is
+three seconds a search, and a very big project ran into the limit of 30 s with half an answer.
+
+- [x] A file is searched a block of lines at a time, with the pattern rewritten so that nothing in it can match a
+      line break. Before that, a plain look for the words a hit must have
+- [x] The answer is the same to the letter: hits, order, context lines, cuts, notes and errors, for every kind of
+      line end, for anchors and lookarounds, and for patterns that match nothing at all or a line break
+- [x] A pattern whose meaning in a block isn't certain is tried line by line, as before
+- [x] A pattern that backtracks still ends the search on the same line, in the same words
+- [x] A pattern that is slower on blocks than on lines goes back to lines by itself
+- [x] `fs_list` and the search's own walk work out a folder's path once, not again for every name in it
+
+**Size:** 3 · **Depends on:** TD-5102, TD-5501 · **Status:** In review
