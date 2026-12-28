@@ -650,12 +650,15 @@ _EXPRESSION = re.compile(
 _NUMBER_OPERAND = re.compile(r"(?:^|[-+*/%?|^<>!])[0-9]")
 
 
-def _looks_like_code(value: str, annotation: bool = False, quoted: bool = False) -> bool:
+def _looks_like_code(
+    value: str, annotation: bool = False, quoted: bool = False, flag: bool = False
+) -> bool:
     """Does *value*, assigned to a credential name, read as code rather than a secret?
 
     *annotation*: it follows ":" after a name with no quote, where code names a
     type (``private_key: Ed25519PrivateKey``) or a field's value. *quoted*: it
     is a string, which holds no code's assignments, conditionals or module paths.
+    *flag*: it is a command-line flag's value, which is no arithmetic (TD-5581).
     """
     if not any(c.isdigit() or c in "/+=" for c in value):
         return True
@@ -691,7 +694,8 @@ def _looks_like_code(value: str, annotation: bool = False, quoted: bool = False)
     # alone counts only with a number in it, as a key's "/" joins random runs.
     # e.data.token+ (the rest is a quoted string) counts too.
     return (
-        _EXPRESSION.fullmatch(value) is not None
+        not flag
+        and _EXPRESSION.fullmatch(value) is not None
         and (
             any(c in _OPERATORS and c != "/" for c in value)
             or _NUMBER_OPERAND.search(value) is not None
@@ -891,7 +895,8 @@ def _any_case_assignments(text: str) -> list[tuple[int, int]]:
         if arn_at < len(arns) and arns[arn_at][0] <= start:  # a word inside an ARN
             continue
         match = _ANY_CASE_VALUE.match(text, end)
-        if match is None and text.endswith("--", 0, start):  # --password X
+        flag = match is None and text.endswith("--", 0, start)  # --password X
+        if flag:
             match = _FLAG_VALUE.match(text, end)
         if match is None:
             continue
@@ -924,7 +929,7 @@ def _any_case_assignments(text: str) -> list[tuple[int, int]]:
             continue
         lead = text[end:value_at]
         annotation = lead.lstrip(" \t").startswith(":") and not quoted
-        if not _looks_like_code(value, annotation, quoted):
+        if not _looks_like_code(value, annotation, quoted, flag):
             found.append((value_at, read_to))
     return found
 
@@ -1182,6 +1187,12 @@ def _find_all(text: str, word: str) -> list[int]:
     return found
 
 
+# What a local server that wants no key is given for one, by its own manual. A
+# word like these protects nothing, and hidden it is missing from every chat (TD-5581).
+_NO_KEYS = frozenset(
+    {"lm-studio", "not-needed", "not-required", "no-key", "no-key-required"}
+    | {"sk-no-key-required", "empty"}
+)
 _AUTH_SCHEMES = frozenset({"bearer", "token", "basic", "apikey", "api-key", "digest"})
 
 
@@ -1205,6 +1216,7 @@ def register_secret_value(value: str) -> None:
         and tokens[1].casefold() in _AUTH_SCHEMES
     ):
         parts.add(tokens[2])
+    parts = {p for p in parts if p.split()[-1:] and p.split()[-1].casefold() not in _NO_KEYS}
     fresh = {p for p in parts if len(p) >= MIN_KNOWN_SECRET_CHARS} - set(_KNOWN_SECRETS)
     if fresh:
         _KNOWN_SECRETS = tuple(sorted({*_KNOWN_SECRETS, *fresh}, key=len, reverse=True))

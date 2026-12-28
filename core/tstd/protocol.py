@@ -3828,6 +3828,9 @@ class UserTurn(DaemonEvent):
     #: files or the daemon predates it.
     typed: str | None = None
     attachments: list[TurnAttachment] | None = None
+    #: Additive (TD-5581): ``[REDACTED]`` in this row hides a value on the screen that
+    #: the model did read. Set by the log's scrub; None when it hid nothing.
+    masked: bool | None = None
 
 
 #: @guide The `user_message` with this `message_id` is saved, now or earlier (TD-5508).
@@ -4166,6 +4169,9 @@ class ToolResult(DaemonEvent):
     #: TD-5536: the call was held back, not broken: it runs once the agent has
     #: written its goal. ``None`` for every other result, and in older logs.
     waits_for: Literal["goal"] | None = None
+    #: Additive (TD-5581): ``[REDACTED]`` in ``output`` hides a value on the screen that
+    #: the model did read. Set by the log's scrub; None when it hid nothing.
+    masked: bool | None = None
 
 
 #: @guide A streamed chunk of a shell command's stdout or stderr.

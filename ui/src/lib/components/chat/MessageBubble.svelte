@@ -15,6 +15,7 @@
 	// stay when the fold collapses (TD-5144).
 	import { tierLabel } from '../../chat-events';
 	import type { ChatMessage } from "../../chat-store";
+	import { MASKED_NOTE } from "../../chat-message";
 	import { composing } from '../../ime';
 	import { readAloud } from "../../read-aloud.svelte.js";
 	import { forkFrom, requestCompact, setBranch } from "../../chat-store.svelte.js";
@@ -290,6 +291,7 @@
 					     markdown: Vec<String>, a leading #, __init__.py and line breaks
 					     all stay as they are. Svelte escapes it, so nothing in it runs. -->
 					<p class="user-text" data-part="message-text">{message.text}</p>
+					{#if message.masked}<p class="masked" data-part="message-note" role="note">{MASKED_NOTE}</p>{/if}
 				{/if}
 				{#if message.attachments !== undefined}
 					<!-- TD-1709: the row shows what went with it. No remove control —
@@ -571,7 +573,14 @@
 		overflow-wrap: anywhere;
 	}
 
-	.user-text + .sent-attachments {
+	.masked {
+		margin: var(--space-1) 0 0;
+		font-size: var(--text-xs);
+		color: var(--color-ink-muted);
+	}
+
+	.user-text + .sent-attachments,
+	.masked + .sent-attachments {
 		margin-top: var(--space-2);
 	}
 

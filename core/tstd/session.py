@@ -296,6 +296,10 @@ def _redact_event(event: DaemonEvent) -> DaemonEvent:
     scrubbed = redact_structure(valid_structure(dumped))
     if scrubbed == dumped:
         return event
+    # The mask is only on the screen: the model reads the value (TD-5581).
+    for shown in ("output", "content"):
+        if scrubbed.get("masked", ...) is None and scrubbed.get(shown) != dumped.get(shown):
+            scrubbed["masked"] = True
     return type(event).model_validate(scrubbed)
 
 

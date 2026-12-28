@@ -39,6 +39,7 @@ import { bindQuestions } from "./question-store.svelte.js";
 import type { LookId } from "./looks/looks";
 import { setLook } from "./looks/store.svelte.js";
 import { resetDisclosures } from "./reasoning-disclosure.svelte.js";
+import { eventToEntry } from "./timeline";
 
 const SID = "sess-fold";
 
@@ -228,5 +229,49 @@ describe("a step whose card asks", () => {
     begin("classic");
     emit(ask);
     expect(open()).toBe("true");
+  });
+});
+
+// TD-5581: the screen hides a key the model did read, and says so beside it.
+describe("a hidden key", () => {
+  const NOTE = "The model did read it.";
+  const result = (output: string, masked?: boolean) =>
+    ({
+      type: "tool_result",
+      seq: 21,
+      session_id: SID,
+      tool_call_id: "call_cut",
+      status: "success",
+      output,
+      truncated: false,
+      masked,
+    }) as DaemonEventUnion;
+
+  function bodyOf(event: DaemonEventUnion): string {
+    for (const e of [userTurn, call("fs_read"), event, cutByRestart]) emit(e);
+    mountBubble("parts");
+    summary().click();
+    flushSync();
+    return document.querySelector(".fold .body")?.textContent ?? "";
+  }
+
+  it("is told below the tool's answer", () => {
+    expect(bodyOf(result("KEY=[REDACTED]", true))).toContain(NOTE);
+  });
+
+  it("is not told where the model read the mask itself, or by an older engine", () => {
+    expect(bodyOf(result("KEY=[REDACTED]"))).not.toContain(NOTE);
+  });
+
+  it("is told below the person's own message once that shows the mask", () => {
+    emit({ ...userTurn, content: "use [REDACTED]", masked: true } as DaemonEventUnion);
+    app = mount(MessageBubble, { target: document.body, props: { message: chat.messages[0] } });
+    flushSync();
+    expect(document.querySelector('[data-part="message-note"]')?.textContent).toContain(NOTE);
+  });
+
+  it("is told in Activity", () => {
+    const entry = eventToEntry(result("KEY=[REDACTED]", true));
+    expect(entry?.details.hidden).toContain(NOTE);
   });
 });

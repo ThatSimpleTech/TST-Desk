@@ -89,6 +89,8 @@ export interface ChatMessage {
   /** Daemon-issued id for this user turn. Stamps a local echo so replay
    *  of `user_turn` does not duplicate the row. */
   turnId?: string;
+  /** [REDACTED] in a user row's text hides a value the model did read (TD-5581). */
+  masked?: boolean;
   /** The `message_id` this window sent the row with (TD-5508). The daemon's
    *  `user_turn` for it carries the same id as its `turn_id`. */
   sentId?: string;
@@ -99,6 +101,10 @@ export interface ChatMessage {
    *  under this row says why and offers the fix. Nobody said it. */
   failure?: FailedTurn;
 }
+
+/** Said beside a [REDACTED] that only the screen shows (TD-5581). */
+export const MASKED_NOTE =
+  "[REDACTED] hides a key or a password on this screen only. The model did read it.";
 
 /** A failed turn as its card needs it (TD-5530), from `turn_complete`. */
 export interface FailedTurn extends TurnFailure {
@@ -215,4 +221,6 @@ export interface ToolBlock {
   files?: SentFileRef[];
   /** A `delegate` call's worker transcript (TD-5117), from its result. */
   transcript?: WorkerStep[];
+  /** [REDACTED] in `output` hides a value the model did read (TD-5581). */
+  masked?: boolean;
 }

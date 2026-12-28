@@ -2534,6 +2534,9 @@ export interface UserTurn extends DaemonEvent {
    *  null when there were no files or the daemon predates it. */
   typed?: string | null;
   attachments?: TurnAttachment[] | null;
+  /** Additive (TD-5581): `[REDACTED]` in this row hides a value on the screen that the
+   *  model did read. Set by the log's scrub; null when it hid nothing. */
+  masked?: boolean | null;
 }
 
 /** The message with this id is saved on disk (TD-5508).
@@ -2744,6 +2747,9 @@ export interface ToolResult extends DaemonEvent {
   /** TD-5536: the call was held back, not broken: it runs once the agent has written its
    *  goal. `null` for every other result, and in older logs. */
   waits_for?: "goal" | null;
+  /** Additive (TD-5581): `[REDACTED]` in `output` hides a value on the screen that the
+   *  model did read. Set by the log's scrub; null when it hid nothing. */
+  masked?: boolean | null;
 }
 
 /** A streamed chunk of a shell command's stdout or stderr (TD-605).

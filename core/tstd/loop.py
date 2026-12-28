@@ -715,6 +715,7 @@ async def _refuse_prompt(
             line_comments=queued.line_comments,
             typed=queued.typed,
             attachments=queued.attachments,
+            masked=False,
             seq=1,
         )
     )

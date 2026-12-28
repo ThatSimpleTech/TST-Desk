@@ -179,7 +179,7 @@ async def write_secret(account: str, secret: str, service: str = _SERVICE) -> No
     await _delete_in_process(service, account)
     await _cli_delete_missing_ok(account, service)
     proc = await _spawn_cli("security", "-i", stdin=True)
-    _stdout, stderr = await _await_cli(proc, stdin=payload)
+    _stdout, stderr = await _await_cli(proc, stdin=payload, writing=True)
     _raise_if_add_failed(proc.returncode, stderr, secret, payload)
 
 
