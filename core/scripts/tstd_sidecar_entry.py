@@ -6,54 +6,35 @@ Kept as a file because PyInstaller analyzes a script path, not a
 
 import os
 import sys
-from typing import Any
 
 
-class _Held:
-    """The engine's own file as ``open(path, "rb")`` gives it, read through one
-    descriptor that stays open. ``pread`` leaves no position to share."""
+def hold_files() -> None:
+    """Keep the two files open that later imports are read from (TD-5572).
 
-    def __init__(self, descriptor: int) -> None:
-        self._descriptor = descriptor
-        self._at = 0
-
-    def __enter__(self) -> "_Held":
-        return self
-
-    def __exit__(self, *_: object) -> None:
-        pass
-
-    def seek(self, at: int) -> None:
-        self._at = at
-
-    def read(self, size: int) -> bytes:
-        return os.pread(self._descriptor, size, self._at)
-
-
-def hold_archive() -> None:
-    """Keep the file open that every later import is read from (TD-5572).
-
-    PyInstaller opens it by its path for each import. A package manager that
-    put a newer version there meanwhile made the next one read another
-    archive's bytes, and a file that was moved away ended the engine. Windows
-    lets nobody replace a program that runs.
+    Both are opened by their path for each import: the program itself by
+    PyInstaller, and ``base_library.zip`` by Python. A package manager that put
+    a newer version there made the next import read another file's bytes. Linux
+    opens a file that is held here by its number, whatever lies at its path.
     """
-    if sys.platform == "win32" or not getattr(sys, "frozen", False):
+    if sys.platform != "linux" or not getattr(sys, "frozen", False):
         return
-    import pyimod01_archive  # PyInstaller's, there in the packed engine only
-    import pyimod02_importers
+    import zipimport
 
-    own = pyimod02_importers.pyz_archive._filename
-    held = os.open(own, os.O_RDONLY)
+    import pyimod02_importers  # PyInstaller's, there in the packed engine only
 
-    def open_archive(name: str, mode: str) -> Any:
-        return _Held(held) if name == own else open(name, mode)
+    def held(path: str) -> str:
+        still = f"/proc/self/fd/{os.open(path, os.O_RDONLY)}"
+        return still if os.path.exists(still) else path
 
-    pyimod01_archive.open = open_archive
+    program = pyimod02_importers.pyz_archive
+    program._filename = held(program._filename)
+    for importer in sys.path_importer_cache.values():
+        if isinstance(importer, zipimport.zipimporter):
+            importer.archive = held(importer.archive)
 
 
 if __name__ == "__main__":
-    hold_archive()
+    hold_files()
     if sys.argv[1:2] == ["--read-aloud"]:
         # TD-5509: the voice's own process. It needs none of the daemon, and
         # whoever tapped the speaker waits for this start.

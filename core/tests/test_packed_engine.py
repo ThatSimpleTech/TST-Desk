@@ -1,4 +1,4 @@
-"""The packed engine outlives its own file (TD-5572)."""
+"""The packed engine outlives its own files (TD-5572)."""
 
 from __future__ import annotations
 
@@ -10,10 +10,10 @@ import pytest
 
 ENTRY = Path(__file__).resolve().parent.parent / "scripts" / "tstd_sidecar_entry.py"
 
-#: What PyInstaller's start leaves behind, with an archive of two modules, and
-#: then what an update does to the file the engine runs from.
+#: What PyInstaller's start leaves behind, with two modules in the program's
+#: archive and two in Python's own, and then what an update does to the files.
 _PROGRAM = """
-import os, runpy, sys
+import os, runpy, sys, zipfile
 from pathlib import Path
 import PyInstaller
 from PyInstaller.archive.writers import ZlibArchiveWriter
@@ -21,42 +21,53 @@ sys.path.insert(0, str(Path(PyInstaller.__file__).parent / "loader"))
 sys._MEIPASS = sys.argv[1]
 import pyimod01_archive, pyimod02_importers
 
-here = Path(sys.argv[1])
+here, how, entry, fate = Path(sys.argv[1]), *sys.argv[2:]
 def pack(name, says):
     code = {m: compile(f"text = {says + m!r}", m, "exec") for m in ("early", "later")}
-    ZlibArchiveWriter(str(here / name), [(m, f"{m}.py", "PYMODULE") for m in code], code_dict=code)
-    return pyimod01_archive.ZlibArchiveReader(str(here / name))
+    files = [(m, f"{m}.py", "PYMODULE") for m in code]
+    ZlibArchiveWriter(str(here / name), files, code_dict=code)
+    with zipfile.ZipFile(here / f"{name}.zip", "w") as z:
+        for m in code:
+            z.writestr(f"zip_{m}.py", f"text = {says + 'zip ' + m!r}")
 
-def text(name):
+def show(name):
     names = {}
-    exec(archive.extract(name), names)
-    return names["text"]
+    exec(pyimod02_importers.pyz_archive.extract(name), names)
+    print(names["text"])
+    print(__import__(f"zip_{name}").text)
 
-archive = pyimod02_importers.pyz_archive = pack("engine", "the engine's own ")
+pack("engine", "own ")
+pyimod02_importers.pyz_archive = pyimod01_archive.ZlibArchiveReader(str(here / "engine"))
+sys.path.insert(0, str(here / "engine.zip"))
+show("early")
 sys.frozen = True
-if sys.argv[2] == "held":
-    runpy.run_path(sys.argv[3])["hold_archive"]()
-print(text("early"))
-if sys.argv[4] == "replaced":
+if how == "held":
+    runpy.run_path(entry)["hold_files"]()
+if fate == "replaced":
     pack("newer", "another " * 200)
-    os.replace(here / "newer", here / "engine")
-else:
-    os.rename(here / "engine", here / "aside")
-print(text("later"))
+for name in ("engine", "engine.zip"):
+    if fate == "replaced":
+        os.replace(here / name.replace("engine", "newer"), here / name)
+    else:
+        os.unlink(here / name)
+show("later")
 """
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="Windows locks a program that runs")
-@pytest.mark.parametrize("fate", ["replaced", "moved"])
-def test_an_import_after_an_update_is_read_from_the_old_file(tmp_path: Path, fate: str) -> None:
+@pytest.mark.skipif(sys.platform != "linux", reason="only there is the engine a folder")
+@pytest.mark.parametrize("fate", ["replaced", "removed"])
+def test_an_import_after_an_update_is_read_from_the_old_files(tmp_path: Path, fate: str) -> None:
     pytest.importorskip("PyInstaller", reason="the packing tools are not installed")
 
-    def run(how: str) -> subprocess.CompletedProcess[str]:
+    def run(how: str) -> list[str]:
         folder = tmp_path / how
         folder.mkdir()
         argv = [sys.executable, "-c", _PROGRAM, str(folder), how, str(ENTRY), fate]
-        return subprocess.run(argv, capture_output=True, text=True)
+        done = subprocess.run(argv, capture_output=True, text=True)
+        return [*done.stdout.splitlines(), *done.stderr.splitlines()[-1:]]
 
-    assert run("held").stdout.splitlines() == ["the engine's own early", "the engine's own later"]
-    # What this is for: PyInstaller alone opens the file by its path again.
-    assert "the engine's own later" not in run("alone").stdout
+    early = ["own early", "own zip early"]
+    assert run("held") == [*early, "own later", "own zip later"]
+    # What this is for: by its path alone the file is another one, or gone.
+    alone = run("alone")
+    assert alone[:2] == early and "own later" not in alone
