@@ -15,6 +15,7 @@
 		setRemoteAttach,
 		rotateRemoteToken,
 		loadRules,
+		SETTINGS_GROUP_STARTS,
 		SETTINGS_SECTIONS,
 		THEMES,
 		type SettingsSection,
@@ -119,7 +120,7 @@
 				{#each SETTINGS_SECTIONS as name (name)}
 					<button
 						class="nav-item"
-						data-part="settings-nav-item row-button"
+						data-part={SETTINGS_GROUP_STARTS.includes(name) ? 'settings-nav-item settings-nav-group row-button' : 'settings-nav-item row-button'}
 						class:nav-item--active={settings.section === name}
 						data-state={settings.section === name ? 'active' : undefined}
 						type="button"

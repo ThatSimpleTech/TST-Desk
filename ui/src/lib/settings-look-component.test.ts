@@ -105,3 +105,15 @@ describe("the page", () => {
 		expect(chosen("Background")).toEqual(["Galaxy"]);
 	});
 });
+
+// The looks find these by their part, not by their place or their name.
+describe("what the looks set apart in Settings", () => {
+	const part = (name: string): HTMLElement[] => [...document.querySelectorAll<HTMLElement>(`[data-part~="${name}"]`)];
+
+	it("marks the first page of every group in the menu after the first", () => {
+		expect(part("settings-nav-item").length).toBeGreaterThan(10);
+		expect(part("settings-nav-group").map((item) => item.textContent)).toEqual([
+			"Phones and devices", "Engine", "Audit", "MCP servers", "Configuration",
+		]);
+	});
+});

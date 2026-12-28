@@ -200,7 +200,7 @@
 			{@const slugRefused = refusalOf(`model:${tier}:slug`)}
 			{@const windowRefused = refusalOf(`model:${tier}:window`)}
 			<SheetGroup title={ROLE[tier].name}>
-			<label class="field" data-part="settings-field form-field">
+			<label class="field" data-part="settings-field settings-role-model form-field">
 				<span class="field-name" data-part="settings-field-name field-label">{look.current === "retro" ? "Model" : ROLE[tier].name}</span>
 				<input
 					class="input"

@@ -68,6 +68,10 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
 	"config",
 	"about",
 ] as const;
+/** The pages that begin a group in the menu: what it connects to, what thinks,
+ *  what is allowed, what is plugged in, the rest. The first group, the window,
+ *  is the top of the menu. */
+export const SETTINGS_GROUP_STARTS: readonly SettingsSection[] = ["devices", "engine", "audit", "mcp", "config"];
 
 export type CuMode = "background" | "full_control";
 

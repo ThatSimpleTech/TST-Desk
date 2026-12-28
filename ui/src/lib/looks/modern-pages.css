@@ -159,11 +159,7 @@
 
 /* Sixteen pages in six groups: the window and what it connects to, what
    thinks, what is allowed, what is plugged in, the rest. */
-:root[data-look="modern"] [data-part~="settings-nav-item"]:nth-child(2),
-:root[data-look="modern"] [data-part~="settings-nav-item"]:nth-child(6),
-:root[data-look="modern"] [data-part~="settings-nav-item"]:nth-child(9),
-:root[data-look="modern"] [data-part~="settings-nav-item"]:nth-child(11),
-:root[data-look="modern"] [data-part~="settings-nav-item"]:nth-child(15) {
+:root[data-look="modern"] [data-part~="settings-nav-group"] {
 	margin-top: 10px;
 }
 
@@ -851,11 +847,11 @@
 }
 
 /* Each role starts with its model. */
-:root[data-look="modern"] [data-part~="settings-roles-fold"] > [data-part~="settings-field"]:has(> [aria-label$=" model"]) {
+:root[data-look="modern"] [data-part~="settings-roles-fold"] > [data-part~="settings-role-model"] {
 	margin-top: var(--space-6);
 }
 
-:root[data-look="modern"] [data-part~="settings-roles-fold"] > [data-part~="settings-field"] > [data-part~="settings-field-name"]:has(~ [aria-label$=" model"]) {
+:root[data-look="modern"] [data-part~="settings-roles-fold"] > [data-part~="settings-role-model"] > [data-part~="settings-field-name"] {
 	color: var(--color-ink);
 	font-weight: var(--weight-medium);
 }

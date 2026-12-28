@@ -207,6 +207,16 @@ describe("Settings → Model", () => {
 		flushSync();
 	}
 
+	// TD-5567: the looks set each role apart by its first field, and find it by its part.
+	it("marks the model field of each role for the looks, and no other field", () => {
+		const root = open();
+		const fields = [...root.querySelectorAll('[data-part~="settings-role-model"]')];
+		expect(fields.map((field) => field.querySelector("input")?.getAttribute("aria-label"))).toEqual(
+			[...root.querySelectorAll('[aria-label$=" model"]')].map((input) => input.getAttribute("aria-label")),
+		);
+		expect(fields).toHaveLength(3);
+	});
+
 	it("offers every model to edit, starting on the one new chats use", () => {
 		const root = open();
 		const select = root.querySelector<HTMLSelectElement>('select[aria-label="Model to edit"]')!;
