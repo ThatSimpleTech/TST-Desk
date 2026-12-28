@@ -18,10 +18,12 @@ def hold_files() -> None:
     """
     if sys.platform != "linux" or not getattr(sys, "frozen", False):
         return
+    import functools
     import zipimport
 
     import pyimod02_importers  # PyInstaller's, there in the packed engine only
 
+    @functools.cache  # one importer for each folder in the library, one file
     def held(path: str) -> str:
         still = f"/proc/self/fd/{os.open(path, os.O_RDONLY)}"
         return still if os.path.exists(still) else path

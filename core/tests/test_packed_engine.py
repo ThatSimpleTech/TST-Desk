@@ -29,6 +29,8 @@ def pack(name, says):
     with zipfile.ZipFile(here / f"{name}.zip", "w") as z:
         for m in code:
             z.writestr(f"zip_{m}.py", f"text = {says + 'zip ' + m!r}")
+            z.writestr(f"folder_{m}/__init__.py", "")
+            z.writestr(f"folder_{m}/zip_inner.py", "")
 
 def show(name):
     names = {}
@@ -40,9 +42,12 @@ pack("engine", "own ")
 pyimod02_importers.pyz_archive = pyimod01_archive.ZlibArchiveReader(str(here / "engine"))
 sys.path.insert(0, str(here / "engine.zip"))
 show("early")
+import folder_early.zip_inner
 sys.frozen = True
+opened = len(os.listdir("/proc/self/fd"))
 if how == "held":
     runpy.run_path(entry)["hold_files"]()
+    assert len(os.listdir("/proc/self/fd")) == opened + 2
 if fate == "replaced":
     pack("newer", "another " * 200)
 for name in ("engine", "engine.zip"):

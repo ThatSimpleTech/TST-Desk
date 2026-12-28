@@ -24378,3 +24378,31 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - `compare` reads the picture for a phone's camera and compares what stands in it. Other option: the drawing, without
   where its black fields lie. An engine that draws the same code in another way was then different, and a picture that
   showed another code than the one to type was not.
+
+## 2026-12-28 — TD-5572: the engine starts sooner and takes less memory (Class B)
+
+- A message is read by the model of its `type`, built when the first one comes, and no longer by a union of all of
+  them. The refusals are put together to read as the union's did. Other option: only pydantic's own `defer_build`. The
+  union then builds all its models with the first message.
+- `late.py` names each library that comes late, and the modules import it from there. Other option: import inside each
+  function that uses one. The names at the top of a module, which the tests replace, would be gone.
+- `late_re` holds back only patterns whose files say so. Swapping `re.compile` for the whole program would do it to
+  the libraries too.
+- The events of one shape share one `model_fields_set`. The price: a field that is set on a logged event is noted for
+  all events of its shape. Nothing asks a logged event for that set.
+- A finished chat stays in memory as before. Its own text is nearly all it holds, about 1 MB after 25 turns. Taking it
+  out would end its approvals "for this session" and its undo, and the next message would wait for the file.
+- Freed memory goes back 2 seconds after the last start, opened chat or turn. Other option: after every one. A chat
+  at work would pay the few milliseconds again and again for memory it needs at once.
+- Two heaps for all threads. Other option: one. Threads would wait for each other; glibc's own number is 8 for each
+  processor, and each heap keeps its own leftovers.
+- The folder is put there by the packages' `files`, not as a resource: a resource lands in `/usr/lib/TST Desk`, and
+  the tool that makes the AppImage rewrites every library below `usr/lib`.
+- `usr/bin/tstd` is a few lines of shell. Other option: the host looks for the folder. A terminal, the package tests
+  and an older host would then not find the engine where it has always been.
+- macOS and Windows keep the one file. On macOS each library in a folder has to be signed and notarised on its own; on
+  Windows the installer has to replace libraries that a running engine has open. Neither can be tried on Linux.
+- The price of the folder: the installed `.deb` takes 121 MB instead of 79. The download is smaller, 52 MB instead of
+  61, and `/tmp` gets nothing.
+- An update over a running one-file version still leaves that one unable to load what it has not loaded yet, until
+  the app is started again. The same goes for a step back to the one-file version, or a removal, under a running folder.
