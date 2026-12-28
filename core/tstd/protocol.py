@@ -3596,16 +3596,6 @@ class ErrorReply(BaseModel):
     fields: dict[str, str] | None = None
 
 
-#: @guide Daemon and protocol versions. Declared and parseable, but not emitted in v0.1.
-class Ready(DaemonEvent):
-    """Sent after a successful handshake."""
-
-    type: Literal["ready"] = "ready"
-    seq: int = 1  # `ready` is connection-scoped, not session-scoped
-    version: str
-    protocol_version: int
-
-
 #: @guide A session state transition, with an optional reason. Additive `engine`
 #: (`native` | `grok`) names the loop this session started with. Additive `stuck` with
 #: `paused`: the app paused the turn because it was stuck, so a `user_message` goes on
@@ -5982,6 +5972,19 @@ class MemoryProposal(DaemonEvent):
     files: list[MemoryFileDiff]
 
 
+#: @guide The proposal of that id is decided, so its card does not come back with the log
+#: (TD-5574): the user's `accepted`, `edited` or `rejected`, or the daemon's `expired`, for
+#: one the user decided after a restart had dropped it (nothing written). What was written
+#: is not in it. The log of a chat from before TD-5574 has none.
+class MemoryDecision(DaemonEvent):
+    """What became of a ``memory_proposal`` (TD-5574)."""
+
+    type: Literal["memory_decision"] = "memory_decision"
+    session_id: str
+    proposal_id: str
+    decision: Literal["accepted", "edited", "rejected", "expired"]
+
+
 class SteeringFileDiff(BaseModel):
     """One file in a ``steering_proposal`` or ``steering_decision`` (TD-5140).
 
@@ -6408,8 +6411,8 @@ class SessionSummary(BaseModel):
 class SessionList(DaemonEvent):
     """Response to ``list_sessions``: the current session list.
 
-    Connection-scoped (like ``ready``), so its seq is fixed at 1 rather than
-    riding the session log.
+    Connection-scoped, so its seq is fixed at 1 rather than riding the
+    session log.
     """
 
     type: Literal["session_list"] = "session_list"
@@ -8961,8 +8964,7 @@ ClientMessageT = Annotated[
 ]
 
 DaemonEventT = Annotated[
-    Ready
-    | BrowserLogins
+    BrowserLogins
     | BrowserImportFileDeleted
     | SessionState
     | ConversationReset
@@ -9020,6 +9022,7 @@ DaemonEventT = Annotated[
     | AutonomyStart
     | AutonomySummary
     | MemoryProposal
+    | MemoryDecision
     | SteeringProposal
     | ScheduleProposal
     | ScheduleProposalDecision
@@ -9335,7 +9338,7 @@ _KNOWN_CLIENT_TYPES = frozenset(
 )
 _KNOWN_EVENT_TYPES = frozenset(
     {
-        "ready",
+        "chat_recovered",
         "browser_logins",
         "browser_import_file_deleted",
         "session_state",
@@ -9394,6 +9397,7 @@ _KNOWN_EVENT_TYPES = frozenset(
         "autonomy_start",
         "autonomy_summary",
         "memory_proposal",
+        "memory_decision",
         "steering_proposal",
         "schedule_proposal",
         "schedule_proposal_decision",
@@ -9518,6 +9522,8 @@ def parse_client_message(raw: str, *, loads: Callable[[str], Any] = valid_json) 
         data = loads(raw)
     except json.JSONDecodeError as e:
         raise HandshakeError("bad_request", f"Invalid JSON: {e}") from e
+    except RecursionError:  # json nests deeper than Python's stack (TD-5574)
+        raise HandshakeError("bad_request", "Invalid JSON: nested too deeply") from None
     if not isinstance(data, dict):
         raise HandshakeError("bad_request", "Message must be a JSON object")
     if "type" not in data or not isinstance(data["type"], str):
@@ -9649,7 +9655,7 @@ def handshake_type(raw: str) -> str | None:
     """
     try:
         data = json.loads(raw)
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, RecursionError):
         return None
     if not isinstance(data, dict):
         return None

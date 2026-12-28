@@ -12,12 +12,13 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
+from websockets.asyncio.server import ServerConnection, serve
 
 from tests.machine_helpers import Fleet, ask, recv_until, window
 from tests.test_queued_restart import _same_read, paused_session
 from tstd import cli
 from tstd.cli import CliError
-from tstd.cli_drain import drain_frame, exit_code
+from tstd.cli_drain import _ask_daemon, drain_frame, exit_code
 from tstd.mock import MockProvider, Script
 from tstd.ws import create_port_file_path
 
@@ -146,3 +147,20 @@ async def test_a_guard_paused_turn_does_not_hold_up_a_deploy(
         out = capsys.readouterr().out
         assert out.startswith("Still open:")
         assert f"{sid}  paused, waiting on the user" in out
+
+
+async def test_a_long_message_before_the_answer_does_not_end_the_wait() -> None:
+    """TD-5574: over 1 MiB the command's own end closed the connection, and it said that
+    the daemon had."""
+
+    async def engine(ws: ServerConnection) -> None:
+        await ws.recv()
+        await ws.send(json.dumps({"type": "hello_ack"}))
+        await ws.recv()
+        await ws.send(json.dumps({"type": "setup_state", "words": "w" * 2_000_000}))
+        await ws.send(json.dumps({"type": "drain_result", "drained": True}))
+
+    async with serve(engine, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        answer = await _ask_daemon({"port": port, "token": "t"}, {"type": "drain", "timeout_s": 1})
+    assert answer == {"type": "drain_result", "drained": True}

@@ -960,12 +960,6 @@
     "type": "reconnect_machine",
     "machine": "mch_0123456789ab"
   },
-  "ready": {
-    "type": "ready",
-    "seq": 1,
-    "version": "0.1.0",
-    "protocol_version": 1
-  },
   "session_state": {
     "type": "session_state",
     "seq": 2,
@@ -3819,6 +3813,13 @@
         "classifier_cost": 0.0
       }
     ]
+  },
+  "memory_decision": {
+    "type": "memory_decision",
+    "seq": 1,
+    "session_id": "session-1",
+    "proposal_id": "mp-1",
+    "decision": "accepted"
   },
   "memory_proposal": {
     "type": "memory_proposal",

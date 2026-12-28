@@ -5264,48 +5264,6 @@
     "fields"
    ]
   },
-  "Ready": {
-   "description": "Sent after a successful handshake.",
-   "type": "object",
-   "properties": {
-    "type": {
-     "const": "ready"
-    },
-    "seq": {
-     "default": 1,
-     "type": "integer"
-    },
-    "ts": {
-     "description": "When the session's event log took it, Unix seconds (TD-5457). Kept on disk and in every replay; null or absent for an event logged before the daemon stamped them.",
-     "anyOf": [
-      {
-       "type": "number"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null
-    },
-    "version": {
-     "type": "string"
-    },
-    "protocol_version": {
-     "type": "integer"
-    }
-   },
-   "required": [
-    "type",
-    "version",
-    "protocol_version"
-   ],
-   "x-left-out-when-null": [
-    "ts"
-   ],
-   "x-counted-on": [
-    "seq"
-   ]
-  },
   "SessionState": {
    "description": "Session state transition.",
    "type": "object",
@@ -10712,6 +10670,57 @@
     "ts"
    ]
   },
+  "MemoryDecision": {
+   "description": "What became of a `memory_proposal` (TD-5574).",
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "memory_decision"
+    },
+    "seq": {
+     "description": "Monotonic per-session event sequence",
+     "exclusiveMinimum": 0,
+     "type": "integer"
+    },
+    "ts": {
+     "description": "When the session's event log took it, Unix seconds (TD-5457). Kept on disk and in every replay; null or absent for an event logged before the daemon stamped them.",
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "session_id": {
+     "type": "string"
+    },
+    "proposal_id": {
+     "type": "string"
+    },
+    "decision": {
+     "enum": [
+      "accepted",
+      "edited",
+      "rejected",
+      "expired"
+     ],
+     "type": "string"
+    }
+   },
+   "required": [
+    "type",
+    "seq",
+    "session_id",
+    "proposal_id",
+    "decision"
+   ],
+   "x-left-out-when-null": [
+    "ts"
+   ]
+  },
   "SteeringFileDiff": {
    "description": "One file in a `steering_proposal` or `steering_decision` (TD-5140).\n\n`path` is workspace-relative. `before` is null when the file does not exist yet (`create`).",
    "type": "object",
@@ -12057,7 +12066,7 @@
    ]
   },
   "SessionList": {
-   "description": "Response to `list_sessions`: the current session list.\n\nConnection-scoped (like `ready`), so its seq is fixed at 1 rather than riding the session log.",
+   "description": "Response to `list_sessions`: the current session list.\n\nConnection-scoped, so its seq is fixed at 1 rather than riding the session log.",
    "type": "object",
    "properties": {
     "type": {
@@ -20506,9 +20515,6 @@
    "description": "What the engine sends.",
    "oneOf": [
     {
-     "$ref": "#/$defs/Ready"
-    },
-    {
      "$ref": "#/$defs/BrowserLogins"
     },
     {
@@ -20681,6 +20687,9 @@
     },
     {
      "$ref": "#/$defs/MemoryProposal"
+    },
+    {
+     "$ref": "#/$defs/MemoryDecision"
     },
     {
      "$ref": "#/$defs/SteeringProposal"
@@ -20908,7 +20917,6 @@
    "discriminator": {
     "propertyName": "type",
     "mapping": {
-     "ready": "#/$defs/Ready",
      "browser_logins": "#/$defs/BrowserLogins",
      "browser_import_file_deleted": "#/$defs/BrowserImportFileDeleted",
      "session_state": "#/$defs/SessionState",
@@ -20967,6 +20975,7 @@
      "autonomy_start": "#/$defs/AutonomyStart",
      "autonomy_summary": "#/$defs/AutonomySummary",
      "memory_proposal": "#/$defs/MemoryProposal",
+     "memory_decision": "#/$defs/MemoryDecision",
      "steering_proposal": "#/$defs/SteeringProposal",
      "schedule_proposal": "#/$defs/ScheduleProposal",
      "schedule_proposal_decision": "#/$defs/ScheduleProposalDecision",

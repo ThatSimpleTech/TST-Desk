@@ -150,7 +150,8 @@ function reduce(event: DaemonEventUnion): void {
 			onboarding.presets = event.presets;
 			onboarding.activePreset = event.active_preset;
 			// setup_state is add_model's ack: the new preset is now active.
-			if (onboarding.model.adding) {
+			// One pushed for a change in another window is not (TD-5574).
+			if (onboarding.model.adding && (event.in_reply_to === undefined || event.in_reply_to === "add_model")) {
 				onboarding.model.adding = false;
 				onboarding.model.added = event.active_preset;
 				onboarding.model.apiKey = "";

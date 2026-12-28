@@ -235,7 +235,7 @@ from .grok_home import (
     open_in_terminal,
 )
 from .grok_loop import grok_loop
-from .hub import NOT_HANDLED, Hub, scrub_setup_state
+from .hub import NOT_HANDLED, Hub, frame_type, scrub_setup_state
 from .key_hosts import KeyProbe, is_key_id, key_got_past_sign_in, key_probe, key_refusal
 from .keychain import (
     KeychainError,
@@ -492,9 +492,11 @@ from .protocol import (
     McpImportValue,
     McpServerSummary,
     MemoryAccept,
+    MemoryDecision,
     MemoryEdit,
     MemoryFileEntry,
     MemoryFiles,
+    MemoryProposal,
     MemoryReject,
     MicrosoftConnect,
     MicrosoftConnectorState,
@@ -999,7 +1001,7 @@ def _refused_frame(raw: str) -> tuple[str | None, list[str] | None]:
     """Best effort: the type, and any line comment ids, of a frame that failed to parse."""
     try:
         frame = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None, None
     if not isinstance(frame, dict) or not isinstance(frame.get("type"), str):
         return None, None
@@ -1389,6 +1391,9 @@ _ANSWERING: ContextVar[object | None] = ContextVar("tstd_answering", default=Non
 #: A list the reply shares with the other windows, before and after its scrub:
 #: with many chats the scrub is nearly all a list costs (TD-5569).
 _SCRUBBED: ContextVar[tuple[str, str] | None] = ContextVar("tstd_scrubbed", default=None)
+#: The settings the other windows need not be told after this message: they were
+#: during it, or it changed nothing (TD-5574).
+_SETUP_TOLD: ContextVar[SetupState | None] = ContextVar("tstd_setup_told", default=None)
 
 #: A reply at least this long is scrubbed on a worker thread (TD-5446). A
 #: reply under it holds the event loop for about 3 ms at most; a thread's
@@ -2032,6 +2037,15 @@ class Daemon:
             if record.session_id == session_id:
                 return record.title or record.auto_title
         return None
+
+    def _cu_kill_frame(self) -> str:
+        """The switch as it is now, which another window may just have turned."""
+        killed = self._cu_killed
+        return CuKillState(
+            killed=killed,
+            file_error=self._cu_file_error if killed else None,
+            reason=self._cu_reason if killed else None,
+        ).model_dump_json()
 
     async def _apply_cu_kill(self, killed: bool, *, write_file: bool) -> None:
         """Set the switch and close what an engaged switch closes."""
@@ -5307,12 +5321,14 @@ class Daemon:
         # runs in its connection's own task, so this is that task's value.
         token = _ANSWERING.set(_connection)
         shared = _SCRUBBED.set(None)
+        setup = _SETUP_TOLD.set(None)
         try:
             reply = await self._dispatch_message(raw, _connection)
             scrubbed = _SCRUBBED.get()
         finally:
             _ANSWERING.reset(token)
             _SCRUBBED.reset(shared)
+            _SETUP_TOLD.reset(setup)
         if self._told_kept != kept_count():
             # On its own: the reply in hand takes its place before anything newer (TD-5569).
             self._tasks.append(asyncio.create_task(self._tell_kept_files(), name="kept-files"))
@@ -5401,6 +5417,8 @@ class Daemon:
                     ).model_dump_json()
                 return _name_refused(await self._dispatch_parsed(msg, _connection), msg.message_id)
         reply = await self._dispatch_parsed(msg, _connection)
+        if reply is not None and frame_type(reply) == "setup_state":
+            reply = await self._share_the_setup(reply)
         return _name_form(reply, msg.type) if msg.type in _FORMS else reply
 
     async def _dispatch_parsed(self, msg: ClientMessageT, _connection: Any) -> str | None:
@@ -6372,7 +6390,7 @@ class Daemon:
         if isinstance(msg, SetPhonePermission):
             return await self._handle_set_phone_permission(msg, _connection)
         if isinstance(msg, SetDeviceTrust):
-            return await handle_set_device_trust(
+            answer = await handle_set_device_trust(
                 msg,
                 _connection,
                 ws=self.ws_server,
@@ -6381,6 +6399,9 @@ class Daemon:
                 setup_state=self._setup_state_event,
                 newest=self._newest_setup_frame,
             )
+            if self._newest_setup is not None:  # told there, to the device it is about too
+                _SETUP_TOLD.set(self._newest_setup[1])
+            return answer
         if isinstance(msg, RotateRemoteToken):
             return await self._handle_rotate_remote_token()
         if isinstance(msg, StartPairing | CancelPairing | RemoveRemoteDevice):
@@ -6719,10 +6740,9 @@ class Daemon:
 
         # ── Onboarding (TD-1101 first-run wizard) ────────────────────
         if isinstance(msg, GetSetupState):
-            return (await self._setup_state_event()).model_dump_json()
-
-        if isinstance(msg, Transcribe):
-            return (await transcribe_audio(self.config, msg.audio_b64, msg.mime)).model_dump_json()
+            state = await self._setup_state_event()
+            _SETUP_TOLD.set(state)  # asked, not changed
+            return state.model_dump_json()
 
         if isinstance(msg, SetApiKey):
             try:
@@ -7218,6 +7238,7 @@ class Daemon:
                 )
             parked = self._pending_memory.get(msg.session_id)
             if parked is None or parked.proposal_id != msg.proposal_id:
+                await self._expire_memory_proposal(found, msg.proposal_id)
                 return build_error(
                     "no_memory_proposal",
                     "No live memory proposal to accept, edit, or reject.",
@@ -7225,6 +7246,11 @@ class Daemon:
                 )
             if isinstance(msg, MemoryReject):
                 del self._pending_memory[msg.session_id]
+                await found.event_log.add(
+                    MemoryDecision(
+                        session_id=found.id, proposal_id=msg.proposal_id, decision="rejected", seq=1
+                    )
+                )
                 return None
             if isinstance(msg, MemoryEdit):
                 paths = await apply_edits(found.workspace_path, parked.proposal, msg.files, found)
@@ -7232,6 +7258,14 @@ class Daemon:
                 paths = await apply_proposal(found.workspace_path, parked.proposal, found)
             await MemoryCommitter(Path(found.workspace_path)).commit(paths)
             del self._pending_memory[msg.session_id]
+            await found.event_log.add(
+                MemoryDecision(
+                    session_id=found.id,
+                    proposal_id=msg.proposal_id,
+                    decision="edited" if isinstance(msg, MemoryEdit) else "accepted",
+                    seq=1,
+                )
+            )
             return await self._memory_files_reply(found.workspace_path)
 
         if isinstance(msg, SteeringAccept | SteeringEdit | SteeringReject):
@@ -7260,12 +7294,10 @@ class Daemon:
             if killed:
                 self._cu_reason = await asyncio.to_thread(cu_stopfile.stop_reason)
             # Connection-scoped: the switch is process-wide, so this is
-            # not written to any session log (TD-3404).
-            return CuKillState(
-                killed=killed,
-                file_error=self._cu_file_error if killed else None,
-                reason=self._cu_reason if killed else None,
-            ).model_dump_json()
+            # not written to any session log (TD-3404). Every other window and
+            # phone shows it too (TD-5574); the watch sees no change to tell.
+            await self.ws_server.broadcast(self._cu_kill_frame(), exclude=_connection)
+            return self._cu_kill_frame()
 
         return None
 
@@ -7658,6 +7690,23 @@ class Daemon:
             },
         )
         return None
+
+    async def _expire_memory_proposal(self, session: Session, proposal_id: str) -> None:
+        """Close a card in the log that cannot be decided any more (TD-5574).
+
+        A restart drops the parked proposal, and the log brings its card back at
+        every opening. Only one that is there and not closed yet is closed.
+        """
+        events = session.event_log.all_events
+        shown = any(isinstance(e, MemoryProposal) and e.proposal_id == proposal_id for e in events)
+        if shown and not any(
+            isinstance(e, MemoryDecision) and e.proposal_id == proposal_id for e in events
+        ):
+            await session.event_log.add(
+                MemoryDecision(
+                    session_id=session.id, proposal_id=proposal_id, decision="expired", seq=1
+                )
+            )
 
     async def _run_distill(
         self,
@@ -8801,9 +8850,29 @@ class Daemon:
         """
         await self._tell_windows_the_setup(exclude=_ANSWERING.get())
 
+    async def _share_the_setup(self, reply: str) -> str:
+        """The answer to a change of a setting is news to every other window (TD-5574).
+
+        About 25 switches told only the window that turned them. Asked here, where
+        every answer passes, so a new switch cannot forget it.
+        """
+        if self._newest_setup is None or self._newest_setup[1] == _SETUP_TOLD.get():
+            return reply
+        await self._send_the_setup(self._newest_setup_frame(), exclude=_ANSWERING.get())
+        # What came meanwhile is in the answer too: it is the last word this window gets.
+        return self._newest_setup[1].model_dump_json()
+
     async def _tell_windows_the_setup(self, *, exclude: object | None, phones: bool = True) -> None:
         """Send ``setup_state`` to every window and, with *phones*, phone but *exclude*."""
-        state = scrub_wire_json((await self._setup_state_event()).model_dump_json())
+        event = await self._setup_state_event()
+        _SETUP_TOLD.set(event)
+        await self._send_the_setup(
+            scrub_wire_json(event.model_dump_json()), exclude=exclude, phones=phones
+        )
+
+    async def _send_the_setup(
+        self, state: str, *, exclude: object | None, phones: bool = True
+    ) -> None:
         await self.ws_server.broadcast(
             state,
             loopback_only=True,

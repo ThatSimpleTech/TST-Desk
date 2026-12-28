@@ -28,7 +28,6 @@ from tstd.config_editor_wire import ConfigEdit, ConfigField, ConfigModelDef, Con
 from tstd.peer_policy import FORWARDED_VERBS
 from tstd.protocol import (
     CHUNK_MAX,
-    PROTOCOL_VERSION,
     AddGrokPreset,
     AddMachine,
     AddModel,
@@ -201,6 +200,7 @@ from tstd.protocol import (
     McpServerSummary,
     McpValueSummary,
     MemoryAccept,
+    MemoryDecision,
     MemoryEdit,
     MemoryFileDiff,
     MemoryFileEdit,
@@ -248,7 +248,6 @@ from tstd.protocol import (
     ReadAloudRequest,
     ReadAloudState,
     ReadArtifactChunk,
-    Ready,
     ReconnectMachine,
     RemoteDeviceSummary,
     RemoveMachine,
@@ -771,7 +770,6 @@ FIXTURES = {
     "list_machines": ListMachines(),
     "reconnect_machine": ReconnectMachine(machine="mch_0123456789ab"),
     # Daemon events
-    "ready": Ready(version="0.1.0", protocol_version=PROTOCOL_VERSION),
     "session_state": SessionState(session_id="sess-1", state="running", engine="native", seq=2),
     "conversation_reset": ConversationReset(
         session_id="sess-1",
@@ -2323,6 +2321,9 @@ FIXTURES = {
                 cost=0.0031,
             ),
         ]
+    ),
+    "memory_decision": MemoryDecision(
+        session_id="session-1", proposal_id="mp-1", decision="accepted", seq=1
     ),
     "memory_proposal": MemoryProposal(
         session_id="sess-1",

@@ -726,11 +726,6 @@ its current key as `replaces`, and the entry it verifies is removed once the new
 When `remote-devices.yaml` cannot be read, a device-key hello gets `devices_unavailable`, which
 the phone treats as "retry", not as a refusal; only `auth_failed` means the key is gone.
 
-`ready` is declared in `DaemonEventT` and carries the daemon and protocol versions, but **no code
-in `core/tstd` constructs it**, so it is not on the wire in v0.1. It is documented below because
-it is part of the parseable surface every client must handle; do not write a client that waits
-for it. The version information a client actually needs came back in `hello_ack`.
-
 ### Sequence numbers and replay
 
 Every `DaemonEvent` carries a `seq`. Session-scoped events take theirs from the session's event
@@ -1105,7 +1100,6 @@ are stamped by a session's event log, `connection` events fix it at 1, and `ping
 
 | Event | Seq | Purpose |
 |---|---|---|
-| `ready` | connection | Daemon and protocol versions. Declared and parseable, but not emitted in v0.1. |
 | `browser_logins` | connection | The saved logins (site, url, username; never a password), answering `browser_logins_list`, `browser_logins_import` and `browser_login_remove` (TD-5472). After an import, `imported`, `skipped` and `import_path`. Sent only to the connection that asked. |
 | `browser_import_file_deleted` | connection | Answer to `browser_import_file_delete`: `path`, `ok`, and `error` when it could not be deleted (TD-5472). |
 | `session_state` | session | A session state transition, with an optional reason. Additive `engine` (`native` \| `grok`) names the loop this session started with. Additive `stuck` with `paused`: the app paused the turn because it was stuck, so a `user_message` goes on with it; the window then sends the first message that waits in its own queue. |
@@ -1164,6 +1158,7 @@ are stamped by a session's event log, `connection` events fix it at 1, and `ping
 | `autonomy_start` | connection | Reply to `start_autonomy`: signed, ready, optional `session_id` of the daemon-owned run, or the refusal (TD-4003, TD-4101). |
 | `autonomy_summary` | session | Unattended-run wrap-up: stop reason, turns, spend, refusals (TD-4303), and `steering_proposals`, the steering edits the run proposed that wait for the user (TD-5140). |
 | `memory_proposal` | session | Distill produced file diffs the user must accept, edit, or reject (TD-2401). |
+| `memory_decision` | session | The proposal of that id is decided, so its card does not come back with the log (TD-5574): the user's `accepted`, `edited` or `rejected`, or the daemon's `expired`, for one the user decided after a restart had dropped it (nothing written). What was written is not in it. The log of a chat from before TD-5574 has none. |
 | `steering_proposal` | session | The agent proposed a steering edit with `propose_steering_edit`; nothing is written until the user decides (TD-5140). Shaped like `memory_proposal`: a proposal id, then action (`create` or `replace`), path, diff, before and after per file. `replaces` names a stale proposal this fresh diff supersedes; `autonomy` marks one an unattended run parked for its summary. Only emitted when the event's secret scrub leaves it unchanged, so the card shows exactly what Accept writes. |
 | `schedule_proposal` | session | The agent proposed a scheduled job with `schedule_propose`; nothing is scheduled. Carries `proposal_id`, the whole `instruction`, `cadence` or `next_run`, `timezone`, `next_runs` (the next few times, UTC) and `workspace`, which is the proposing session's project and never the model's choice. Without a zone from the model, `timezone` is the one the person's last message was sent from (TD-5534). Only the person's Save creates the job, by sending `save_job` with `proposal_id` and `proposal_session_id`; the daemon then marks the job `origin: agent` itself, and such a job does not run under skip-all (TD-5263). |
 | `schedule_proposal_decision` | session | How a schedule proposal ended: `saved` (with `job_id`), `dismissed`, or `expired` when a restart dropped it (TD-5263). |

@@ -1178,7 +1178,7 @@ def _message_type(raw: str) -> str | None:
     """The request's ``type``, when it is a JSON object that names one."""
     try:
         data = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     kind = data.get("type") if isinstance(data, dict) else None
     return kind if isinstance(kind, str) else None

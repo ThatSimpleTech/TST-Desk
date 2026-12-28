@@ -254,3 +254,54 @@ async def test_an_answer_is_not_older_than_what_went_out_before_it(
         await one.send(json.dumps(frame))
         for ws in (one, two):
             assert (await _last(ws, "setup_state"))["coworker_enabled"] is False
+
+
+async def test_a_switch_turned_in_one_window_shows_in_the_others(
+    tmp_path: Path, fleet: Fleet
+) -> None:
+    """TD-5574: about 25 of them answered only the window that turned them."""
+    daemon = await fleet.start(tmp_path / "d")
+    glow = {"glow": False, "agent_cursor": True, "show_on_real_display": True}
+    policy = {"enabled": False, "mode": "background", "unhide_on_finish": True}
+    async with window(daemon) as one, window(daemon) as two:
+        for frame, key in (
+            ({"type": "set_load_global_memory", "enabled": True}, "load_global_memory"),
+            ({"type": "set_cu_indicators", **glow}, "cu_glow"),
+            ({"type": "set_cu_policy", **policy}, "cu_enabled"),
+            ({"type": "set_coworker", "enabled": False}, "coworker_enabled"),
+        ):
+            before = await ask(one, {"type": "get_setup_state"}, "setup_state")
+            answer = await ask(one, frame, "setup_state")
+            assert answer[key] != before[key], frame
+            assert (await _told(two, "setup_state"))[key] == answer[key]
+            await _quiet(one)
+            await _quiet(two)  # once, and not at all for the question before it
+
+
+async def test_a_phone_gets_its_cut_down_form_of_a_switch(tmp_path: Path, fleet: Fleet) -> None:
+    daemon = await fleet.start(tmp_path / "d")
+    key = daemon.remote_devices.add("Pixel")[1]
+    async with window(daemon) as one, window(daemon, token=key, path="/phone") as phone:
+        full = await ask(one, {"type": "set_load_global_memory", "enabled": True}, "setup_state")
+        cut = await _told(phone, "setup_state")
+    assert cut["load_global_memory"] is True
+    assert "remote_devices" in full and "remote_devices" not in cut
+
+
+async def test_computer_use_stopped_in_one_window_shows_in_the_others(
+    tmp_path: Path, fleet: Fleet
+) -> None:
+    """TD-5574: the watch of the stop file sees no change, so nobody told them."""
+    daemon = await fleet.start(tmp_path / "d")
+    async with window(daemon) as one, window(daemon) as two:
+        for killed in (True, False):
+            answer = await ask(one, {"type": "set_cu_kill", "killed": killed}, "cu_kill_state")
+            told = await _told(two, "cu_kill_state")
+            assert (answer["killed"], told["killed"]) == (killed, killed)
+        # Both at once: whatever each is told last is how it is.
+        await asyncio.gather(
+            one.send(json.dumps({"type": "set_cu_kill", "killed": True})),
+            two.send(json.dumps({"type": "set_cu_kill", "killed": False})),
+        )
+        ends = [(await _last(ws, "cu_kill_state"))["killed"] for ws in (one, two)]
+        assert ends == [daemon._cu_killed] * 2

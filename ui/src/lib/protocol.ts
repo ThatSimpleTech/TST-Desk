@@ -2368,13 +2368,6 @@ export interface ErrorReply {
   fields?: Record<string, string> | null;
 }
 
-/** Sent after a successful handshake. */
-export interface Ready extends DaemonEvent {
-  type: "ready";
-  version: string;
-  protocol_version: number;
-}
-
 /** Session state transition. */
 export interface SessionState extends DaemonEvent {
   type: "session_state";
@@ -4024,6 +4017,14 @@ export interface MemoryProposal extends DaemonEvent {
   files: MemoryFileDiff[];
 }
 
+/** What became of a `memory_proposal` (TD-5574). */
+export interface MemoryDecision extends DaemonEvent {
+  type: "memory_decision";
+  session_id: string;
+  proposal_id: string;
+  decision: "accepted" | "edited" | "rejected" | "expired";
+}
+
 /** One file in a `steering_proposal` or `steering_decision` (TD-5140).
  *
  *  `path` is workspace-relative. `before` is null when the file does not exist yet
@@ -4371,8 +4372,7 @@ export interface SessionSummary {
 
 /** Response to `list_sessions`: the current session list.
  *
- *  Connection-scoped (like `ready`), so its seq is fixed at 1 rather than riding the
- *  session log. */
+ *  Connection-scoped, so its seq is fixed at 1 rather than riding the session log. */
 export interface SessionList extends DaemonEvent {
   type: "session_list";
   sessions: SessionSummary[];
@@ -6283,7 +6283,6 @@ export interface CodeFeed extends DaemonEvent {
 }
 
 export type DaemonEventUnion =
-  | Ready
   | BrowserLogins
   | BrowserImportFileDeleted
   | SessionState
@@ -6342,6 +6341,7 @@ export type DaemonEventUnion =
   | AutonomyStart
   | AutonomySummary
   | MemoryProposal
+  | MemoryDecision
   | SteeringProposal
   | ScheduleProposal
   | ScheduleProposalDecision

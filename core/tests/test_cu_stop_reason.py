@@ -253,11 +253,12 @@ class TestWindow:
         daemon, _, server = _daemon(tmp_path)
         stopped = await _set_kill(daemon, True)
         assert (stopped.killed, stopped.reason) == (True, None)
+        assert (await _nth(server, 1)).reason is None  # what the other windows are told
 
         watch = asyncio.create_task(daemon._cu_stop_watch(interval=0.01))
         try:
             _replace(f"{cu_stopfile.PAUSED_REASON}\n")
-            assert (await _nth(server, 1)).reason == "paused"
+            assert (await _nth(server, 2)).reason == "paused"
         finally:
             watch.cancel()
 
