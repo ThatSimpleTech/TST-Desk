@@ -74,9 +74,14 @@ const decisions = () => connection.sent.filter((m) => m.type === "approve" || m.
 const approveButton = () => target.querySelector<HTMLButtonElement>(".btn--approve")!;
 const card = () => target.querySelector<HTMLElement>("[data-approval-card]")!;
 
+/** Each on a spot of its own, as two buttons on a page are: a second press on the
+ *  same spot at once is a double press (several-cards.test.ts). */
+let spot = 0;
+
 function realClick(button: HTMLElement, detail = 1): void {
+  spot += 100;
   button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-  button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail }));
+  button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail, clientY: spot }));
   flushSync();
 }
 

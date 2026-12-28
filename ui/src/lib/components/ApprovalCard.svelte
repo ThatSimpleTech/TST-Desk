@@ -34,6 +34,8 @@
 	import { states } from '../looks/parts';
 	import { look } from '../looks/store.svelte.js';
 	import { APPROVALS, isFolded, takePlace, unfold } from '../proposal-fold.svelte.js';
+	import { REDACTED } from '../redact';
+	import { UnseenLines } from '../unseen-lines.svelte.js';
 	import CardSign from './CardSign.svelte';
 	import ProposalLine from './ProposalLine.svelte';
 
@@ -140,7 +142,12 @@
 	});
 	// RENDERSEC-02: shown as it will run, with nothing hidden or reordered.
 	let summary = $derived(reveal(approval.summary));
-	let hidden = $derived(hasHidden(JSON.stringify(approval.arguments ?? null) + approval.summary));
+	let raw = $derived(JSON.stringify(approval.arguments ?? null) + approval.summary);
+	let hidden = $derived(hasHidden(raw));
+	// The daemon took it out of what is shown, not out of what runs.
+	let secret = $derived((raw + (diff ?? '')).includes(REDACTED));
+	let named = $derived(diff === null && (lead?.key === 'command' || lead?.key === 'cmd') ? 'command' : 'call');
+	const unseen = new UnseenLines();
 
 	function decide(): void {
 		if (remember && alwaysAllowable) alwaysAllow(approval);
@@ -215,12 +222,12 @@
 		<div class="body" data-part="approval-body">
 			{#if diff !== null}
 				<p class="diff-head" data-part="approval-diff-head">{diffHeadline(diff)}</p>
-				<pre class="code diff" data-part="approval-code code" aria-label="Proposed change">{#each diffLines(diff) as line}<span class="diff-line diff-line--{classifyDiffLine(line)}" data-part="approval-diff-line" data-state={classifyDiffLine(line)}>{reveal(line)}</span>{'\n'}{/each}</pre>
+				<pre class="code diff" data-part="approval-code code" aria-label="Proposed change" {@attach unseen.watch}>{#each diffLines(diff) as line}<span class="diff-line diff-line--{classifyDiffLine(line)}" data-part="approval-diff-line" data-state={classifyDiffLine(line)}>{reveal(line)}</span>{'\n'}{/each}</pre>
 			{/if}
 			{#if lead !== null}
 				<div class="lead" data-part="approval-lead">
 					<span class="key" data-part="approval-key">{lead.key}</span>
-					<pre class="code" data-part="approval-code code">{reveal(lead.value)}</pre>
+					<pre class="code" data-part="approval-code code" {@attach diff === null && unseen.watch}>{reveal(lead.value)}</pre>
 				</div>
 			{/if}
 			{#if rest !== null}
@@ -232,6 +239,11 @@
 			{#if hidden}
 				<p class="hidden-warn" data-part="approval-hidden-warn">
 					This call contains hidden or reordering characters. They are shown as ⟨…⟩ markers.
+				</p>
+			{/if}
+			{#if secret}
+				<p class="hidden-warn" data-part="approval-hidden-warn">
+					This {named} contains a key or password. It is shown as {REDACTED}.
 				</p>
 			{/if}
 			<p class="reason" data-part="approval-reason">{approval.reason}</p>
@@ -249,6 +261,11 @@
 		</div>
 
 		<footer class="actions" data-part="approval-actions card-actions actions">
+			{#if unseen.long}
+				<p class="more" class:more--seen={unseen.count === 0} data-part="approval-more" data-state={unseen.count === 0 ? 'seen' : undefined}>
+					{unseen.count} more {unseen.count === 1 ? 'line' : 'lines'} to scroll to
+				</p>
+			{/if}
 			{#if alwaysAllowable}
 				<label class="remember" data-part="approval-remember check-label" title={ruleLabel}>
 					<input
@@ -518,6 +535,17 @@
 		padding: var(--space-2) var(--space-4) var(--space-4);
 		background: var(--color-lifted);
 		border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+	}
+
+	/* Once the end was in view it keeps its place, so the answers keep theirs. */
+	.more {
+		margin: 0;
+		font-size: var(--text-xs);
+		color: var(--color-warn);
+	}
+
+	.more--seen {
+		visibility: hidden;
 	}
 
 	.remember {

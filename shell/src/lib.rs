@@ -181,8 +181,9 @@ fn approval_notice(
     body: String,
     session_id: String,
     tool_call_id: String,
+    open_only: bool,
 ) {
-    approval_notice::spawn(app, title, body, session_id, tool_call_id);
+    approval_notice::spawn(app, title, body, session_id, tool_call_id, open_only);
 }
 
 fn open_desk_window(app: &tauri::AppHandle) -> tauri::Result<()> {

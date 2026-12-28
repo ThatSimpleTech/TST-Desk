@@ -131,6 +131,36 @@ describe("decisions", () => {
     expect(pending).toHaveLength(0);
   });
 
+  it("a double click sends one answer; after a refusal, or a connection that came back, it can be sent again", () => {
+    emit(proposal());
+    emit(proposal({ proposal_id: "sp-2", files: [{ ...proposal().files[0]!, path: "CLAUDE.md" }] }));
+    accept(pending[0]!);
+    accept(pending[0]!);
+    reject(pending[0]!);
+    expect(connection.send).toHaveBeenCalledTimes(1);
+    reject(pending[1]!); // another card is not held back
+    expect(connection.send).toHaveBeenCalledTimes(2);
+    emit({ ...refusal("steering_write_failed", "Couldn't write AGENTS.md"), proposal_id: "sp-1" });
+    accept(pending[0]!);
+    reject(pending[1]!);
+    expect(connection.send).toHaveBeenCalledTimes(3);
+    // The connection broke before the daemon had them: the chat's past brings no decision.
+    for (const handler of connection.handlers) handler({ type: "replay_done", seq: 40, session_id: "s1" });
+    accept(pending[0]!);
+    reject(pending[1]!);
+    expect(connection.send).toHaveBeenCalledTimes(5);
+  });
+
+  it("an answer that could not go out can be sent again at once", () => {
+    emit(proposal());
+    connection.send.mockReturnValue(false);
+    accept(pending[0]!);
+    connection.send.mockReturnValue(true);
+    accept(pending[0]!);
+    expect(connection.send).toHaveBeenCalledTimes(2);
+    expect(pending[0]?.notice).toBeNull();
+  });
+
   it("Save sends the edited text as steering_edit", () => {
     emit(proposal());
     saveEdit(pending[0]!, "# Mine\n");

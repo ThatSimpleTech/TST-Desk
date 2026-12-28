@@ -22,6 +22,9 @@ let boundSessionId: string | null = null;
 const closed = new Set<string>();
 /** The card the last Save or Dismiss came from; errors carry no proposal id. */
 let lastSent: string | null = null;
+/** Answered here, and the daemon has neither decided nor refused yet. The second
+ *  click of a double click is for the same card and says nothing new. */
+const answered = new Set<string>();
 
 const NOT_SENT =
   "Not sent: the daemon is not connected, or this session runs on another computer.";
@@ -40,9 +43,16 @@ onDaemonEvent((event) => {
     if (lastSent === event.proposal_id) lastSent = null;
     return;
   }
+  // A new connection has caught up: an answer the old one lost can go out again.
+  if (event.type === "replay_done") {
+    if (event.session_id === boundSessionId) answered.clear();
+    return;
+  }
   if (event.type === "error" && lastSent !== null && !event.machine) {
     const ours = SCHEDULE_VERBS.has(event.in_reply_to ?? "") || event.code === "job_invalid";
     if (!ours) return;
+    // It names no card, so each may be sent again.
+    answered.clear();
     const card = pending.find((p) => p.proposalId === lastSent);
     lastSent = null;
     if (card === undefined) return;
@@ -56,6 +66,7 @@ export function bindScheduleProposal(sessionId: string | null): void {
   if (sessionId === boundSessionId) return;
   boundSessionId = sessionId;
   closed.clear();
+  answered.clear();
   lastSent = null;
   pending.splice(0, pending.length);
 }
@@ -66,16 +77,21 @@ function indexOf(proposalId: string): number {
 
 function close(proposalId: string): void {
   closed.add(proposalId);
+  answered.delete(proposalId);
   const idx = indexOf(proposalId);
   if (idx !== -1) pending.splice(idx, 1);
 }
 
 function send(proposal: PendingScheduleProposal, msg: Parameters<typeof sendToDaemon>[0]): void {
   const card = pending.find((p) => p.proposalId === proposal.proposalId);
-  if (card === undefined || !card.open) return;
+  if (card === undefined || !card.open || answered.has(proposal.proposalId)) return;
   card.notice = null;
-  if (sendToDaemon(msg)) lastSent = proposal.proposalId;
-  else card.notice = NOT_SENT;
+  if (!sendToDaemon(msg)) {
+    card.notice = NOT_SENT;
+    return;
+  }
+  lastSent = proposal.proposalId;
+  answered.add(proposal.proposalId);
 }
 
 /** Save: the daemon creates the job. The card leaves on the decision. */

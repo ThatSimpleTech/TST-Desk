@@ -25,7 +25,7 @@ export interface OsNotifyBridge {
 		body: string;
 		sessionId?: string;
 		toolCallId?: string;
-		actions?: ReadonlyArray<{ id: "approve" | "deny"; title: string }>;
+		actions?: OsNotice["actions"];
 	}): Promise<void>;
 }
 
@@ -138,6 +138,7 @@ export function createTauriOsNotifyBridge(): OsNotifyBridge {
 						body: notice.body,
 						sessionId: notice.sessionId,
 						toolCallId: notice.toolCallId,
+						openOnly: notice.actions.every((action) => action.id !== "approve"),
 					});
 					return;
 				} catch {

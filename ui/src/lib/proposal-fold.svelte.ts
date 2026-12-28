@@ -23,9 +23,10 @@
 // the finger that pressed there. The second press of a double press is for the
 // first card and never answers the next one: see `onPress`.
 //
-// Classic shows every card whole, as ever.
+// Classic shows every card whole, as ever. A double press counts once there too.
 
 import { onDestroy, tick } from "svelte";
+import { focusComposer } from "./composer-focus";
 import { look } from "./looks/store.svelte.js";
 
 const ORDER = ["approval", "question", "plan", "proposal"] as const;
@@ -54,25 +55,24 @@ const SAME_SPOT_PX = { finger: 40, mouse: 8 };
 
 /** The last press: when and where, whether it was in a card or on the line of
  *  one, and the open card it was in. */
-let last = { at: -Infinity, x: 0, y: 0, onCard: false, card: null as string | null };
+let last = { at: -Infinity, x: 0, y: 0, onCard: false, card: null as Place | null };
 /** Since then a card gave up its place, to another or to none. */
 let changed = false;
 
 /** The second press of a double press, when the first one, on a card, took that
- *  card away from under it: another card's answers lie there now, or Stop. No
- *  press on another spot is held back, none by key, none after a press anywhere
- *  else in the window, and none on a request that follows a request, as those
- *  are one card here. */
+ *  card away from under it: another card's answers lie there now, or Stop. The
+ *  next request is another card too. No press on another spot is held back, none
+ *  by key, and none after a press anywhere else in the window. */
 function onPress(event: MouseEvent): void {
 	if (event.detail === 0) return;
+	answering = false;
 	// When it was pressed: a busy page comes to it later.
 	const at = event.timeStamp;
 	const { clientX: x, clientY: y, target } = event;
-	const place = waiting.find((each) => target instanceof Node && each.card()?.contains(target));
-	const card = place === undefined || isFolded(place.id) ? null : place.id;
+	const place = cardOf(target);
+	const card = place === null || isFolded(place.id) ? null : place;
 	const spot = "pointerType" in event && event.pointerType === "touch" ? SAME_SPOT_PX.finger : SAME_SPOT_PX.mouse;
 	const again =
-		look.current !== "classic" &&
 		last.onCard &&
 		changed &&
 		at - last.at < DOUBLE_PRESS_MS &&
@@ -81,12 +81,41 @@ function onPress(event: MouseEvent): void {
 	if (again) {
 		event.preventDefault();
 		event.stopPropagation();
-		// Who goes on tapping has still not read what is there.
-		last.at = at;
+		// Who goes on tapping has still not read what is there. Of requests there
+		// may be ten to answer: half a second after the last answer each press counts.
+		if (card === null || card.id !== last.card?.id) last.at = at;
 	} else {
-		last = { at, x, y, onCard: place !== undefined, card };
+		last = { at, x, y, onCard: place !== null, card };
 		changed = false;
 	}
+}
+
+/** The card on the page that *target* is in. */
+function cardOf(target: EventTarget | null): Place | null {
+	return waiting.find((each) => target instanceof Node && each.card()?.contains(target)) ?? null;
+}
+
+/** The card that the focus was in last, and whether the last thing done was a
+ *  key that answers. */
+let focused: Place | null = null;
+let answering = false;
+
+function onFocus(event: FocusEvent): void {
+	focused = cardOf(event.target);
+}
+
+function onKey(event: KeyboardEvent): void {
+	answering = event.key === "Enter" || event.key === "Escape" || (event.key === " " && event.target instanceof HTMLButtonElement);
+}
+
+/** *place* went from the page. When a key answered it and nothing else waits, the
+ *  focus, which went with it, goes to the message box: a keyboard would start at
+ *  the top of the page again. With another card on the page the next Tab is in it. */
+function giveBackFocus(place: Place): void {
+	const mine = focused === place && answering;
+	if (focused === place) focused = null;
+	const free = document.activeElement === null || document.activeElement === document.body;
+	if (mine && free && waiting.length === 0) focusComposer();
 }
 
 /** Do what may open another card, and note when it did. */
@@ -117,18 +146,22 @@ export function isFolded(id: string): boolean {
  *  old one stood open. */
 export function takePlace(place: Place, instead: string | null = null): void {
 	document.addEventListener("click", onPress, { capture: true });
+	document.addEventListener("focusin", onFocus, { capture: true });
+	document.addEventListener("keydown", onKey, { capture: true });
 	change(() => {
 		const open = openId();
 		waiting = [...waiting, place];
 		if (instead !== null && open === instead) picked = place.id;
 		else if (open !== null && openId() !== open && personIsIn(open)) picked = open;
 	});
-	onDestroy(() =>
+	onDestroy(() => {
 		change(() => {
 			waiting = waiting.filter((other) => other !== place);
 			if (picked === place.id && !waiting.some((other) => other.id === place.id)) picked = null;
-		}),
-	);
+		});
+		if (last.card === place) changed = true;
+		giveBackFocus(place);
+	});
 }
 
 /** Open a folded card. Its line, which had the focus, is gone then, so the
