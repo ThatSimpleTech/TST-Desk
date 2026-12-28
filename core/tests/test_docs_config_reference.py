@@ -598,3 +598,12 @@ def test_absent_workspace_file_means_the_documented_defaults() -> None:
         assert load_workspace_boundary(workspace) == BoundaryConfig()
         assert load_policy(workspace) == PolicyConfig()
         assert load_approved_imports(workspace) == frozenset()
+
+
+def test_the_reference_says_for_whom_the_cap_defaults_hold() -> None:
+    """TD-5581: it promised a chat a $25 pause that only an autonomy run has."""
+    caps = BoundaryConfig().caps
+    assert (caps.spend_usd, caps.wall_clock_hours, caps.max_iterations) == (None, None, None)
+    section = _doc_text().partition("### 4.2 `caps`")[2].partition("\n### ")[0]
+    assert "An ordinary chat has none of the three" in section
+    assert "built-in $25 pause" not in section

@@ -418,6 +418,16 @@ describe("a turn that failed at the provider", () => {
     });
   });
 
+  it("a picture the model can't see: the app says why, on the card, with nothing to press (TD-5581)", async () => {
+    await open();
+    ask();
+    fail("attachment_no_vision", { detail: "The 1 attached image was not sent. Then attach it again.", raw: "", model: "", host: "", credential: "" });
+    expect(card()!.textContent).toContain("This model can't see pictures");
+    expect(card()!.querySelector(".body")!.textContent).toContain("Then attach it again.");
+    expect(buttons()).toEqual([]);
+    expect(chat.messages.filter((m) => m.role === "assistant" && m.text !== "")).toEqual([]);
+  });
+
   it("no credit: another model or the same one again", async () => {
     await open();
     ask();

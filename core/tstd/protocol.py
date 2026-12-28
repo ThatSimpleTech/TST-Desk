@@ -2179,15 +2179,15 @@ class ListGrokExtensions(ClientMessage):
 
 #: @always spend_usd
 #: @guide Set or clear the workspace's session spend budget (`caps.spend_usd` in
-#: `.tst/config.yaml`). Null removes it and the built-in $25 pause applies; a number
-#: replaces that pause. Acked with `boundary_update`.
+#: `.tst/config.yaml`). Null removes it: no spend limit. A number pauses the chat
+#: there. Acked with `boundary_update`.
 class SetSpendCap(ClientMessage):
     """Set or clear this workspace's session spend budget.
 
     ``spend_usd`` omitted or null removes ``caps.spend_usd`` from
-    ``.tst/config.yaml``. The built-in $25 pause still applies and the
-    title bar does not show a budget. A number replaces that pause and
-    is what the title bar prints. Acked with ``boundary_update``.
+    ``.tst/config.yaml``: the chat has no spend limit and the title bar
+    shows no budget. A number pauses the chat there and is what the title
+    bar prints. Acked with ``boundary_update``.
     """
 
     type: Literal["set_spend_cap"] = "set_spend_cap"

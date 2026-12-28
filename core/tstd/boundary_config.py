@@ -371,9 +371,9 @@ def configured_spend_from_mapping(data: Any) -> float | None:
     """The ``caps.spend_usd`` in a parsed ``.tst/config.yaml``, or None.
 
     A missing file (``None``), a comment-only scaffold, and a ``caps``
-    section that omits ``spend_usd`` are unset. The built-in pause still
-    uses ``DEFAULT_SPEND_USD``; this only says whether the user assigned
-    one. Callers pass the trust gate's ``view.effective`` (TD-5113).
+    section that omits ``spend_usd`` are unset: a chat then has no limit,
+    and an autonomy charter fills in ``DEFAULT_SPEND_USD``. Callers pass the
+    trust gate's ``view.effective`` (TD-5113).
     """
     if not isinstance(data, dict):
         return None

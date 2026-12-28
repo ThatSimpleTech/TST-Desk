@@ -102,6 +102,7 @@ from .config import (
     DEFAULT_CREDENTIAL_ID,
     PICKER_GROUPS,
     STRICT_SECTIONS,
+    TIER_NAMES,
     ConfigError,
     CredentialConfig,
     JudgmentsConfig,
@@ -362,7 +363,7 @@ from .preset_write import (
     duplicate_preset,
     save_preset_label,
 )
-from .prompt_caching import as_asked, cache_prices, caching, find_rule
+from .prompt_caching import as_asked, cache_prices, caching, find_rule, list_api
 from .protocol import (
     AddGrokPreset,
     AddModel,
@@ -2501,6 +2502,7 @@ class Daemon:
         self._slug_snapshot = _snapshot_slugs(self.config)
         self._drop_provider_clients()
         self._reprice_open_sessions()
+        self._open_sessions_follow_vision()
 
     def _write_config(self, write: Callable[[], object]) -> None:
         """Run a writer of config.yaml that no reload follows.
@@ -2562,6 +2564,29 @@ class Daemon:
                 continue
             name = sess.preset if sess.preset in self.config.presets else self.config.active_preset
             tracker.bind_prices(effective_config(self.config, name))
+
+    def _open_sessions_follow_vision(self) -> None:
+        """Open chats take a new ``vision`` line of the model they are on (TD-5581).
+
+        The refusal of a picture says to set it, and who did was refused again
+        in the same chat. The model, its endpoint and all else stay (TD-5468).
+        """
+        for sess in self.session_registry.all_sessions():
+            name = sess.config.active_preset if sess.config is not None else ""
+            entry = self.config.presets.get(name)
+            if sess.config is None or sess.router is None or entry is None or not entry.has_tiers:
+                continue
+            now = effective_config(self.config, name)
+            sess.config.vision_models = now.vision_models
+            for tier in TIER_NAMES:
+                mine, new = sess.config.tier(tier), now.tier(tier)
+                if mine.base_url == new.base_url and new.slug in (None, mine.slug):
+                    mine.vision = new.vision
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return  # no loop yet, so no chat's window to tell
+        self._tasks.append(loop.create_task(self._announce_vision(), name="vision-setting"))
 
     def _reconnect_mcp(self) -> None:
         """Reload MCP servers in the background, if any were started."""
@@ -3174,7 +3199,9 @@ class Daemon:
                 api_key = await get_api_key(credential)
             except (KeychainError, NotImplementedError) as e:
                 return EndpointModels(base_url=msg.base_url, error=str(e))
-        return await list_endpoint_models(msg.base_url, api_key)
+        return await list_endpoint_models(
+            msg.base_url, api_key, api=list_api(self.config, msg.base_url)
+        )
 
     async def _handle_add_model(self, msg: AddModel) -> str:
         """Write a single-model preset, make it active, ack with setup_state."""

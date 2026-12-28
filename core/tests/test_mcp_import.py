@@ -174,9 +174,9 @@ def test_values_that_must_be_typed() -> None:
     assert [v.disposition for v in header.values] == ["needs_input"]
 
 
-_STAND_INS = """YOUR_API_KEY_HERE|your-api-key|your_client_id|<your-token>|<API KEY>|yourtoken|My-Token|changeme
-change-me|CHANGE_ME_PLEASE|changeme-changeme|replace_me|replace-with-your-key|change this
-sk-xxxxxxxxxxxxxxxx|ghp_xxxxxxxxxxxx|sk-proj-xxxx-xxxx|XXXXXXXX
+_STAND_INS = """YOUR_API_KEY_HERE|your-api-key|your_client_id|<your-token>|<API KEY>|yourtoken
+My-Token|changeme|change-me|CHANGE_ME_PLEASE|changeme-changeme|replace_me|replace-with-your-key
+change this|sk-xxxxxxxxxxxxxxxx|ghp_xxxxxxxxxxxx|sk-proj-xxxx-xxxx|XXXXXXXX
 xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx|sk-...|...|********|\u2026|Bearer YOUR_TOKEN|Bearer <token>
 token ghp_xxxxxxxx|[your token]|{{API_KEY}}|{token}|INSERT_TOKEN_HERE|insert your key here
 paste-your-key-here|enter_password_here|TOKEN_HERE|api key goes here"""

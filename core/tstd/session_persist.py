@@ -718,10 +718,18 @@ class SessionPersist:
     def _rewrite_events(path: Path, events: list[DaemonEvent]) -> bool:
         """Replace ``events.jsonl`` with ``events``. Unique temp + replace, 0o600.
 
-        Returns False, after a warning, when the file could not be replaced.
+        A line that a newer version wrote and this one cannot read stays the
+        line it is, for that version to read again (TD-5581). Returns False,
+        after a warning, when the file could not be replaced.
         """
         try:
-            _replace_with(path, "".join(event.model_dump_json() + "\n" for event in events))
+            as_written = _unknown_lines(path, events)
+            _replace_with(
+                path,
+                "".join(
+                    as_written.get(event.seq) or event.model_dump_json() + "\n" for event in events
+                ),
+            )
             path.chmod(0o600)
         except OSError as e:
             log.warning(
@@ -756,6 +764,24 @@ def _salvage(line: str) -> tuple[int | None, str]:
         seq if isinstance(seq, int) and not isinstance(seq, bool) and seq > 0 else None,
         kind if isinstance(kind, str) else "",
     )
+
+
+def _unknown_lines(path: Path, events: list[DaemonEvent]) -> dict[int, str]:
+    """The whole lines in *path* that *events* only has a placeholder for, by seq."""
+    wanted = {event.seq for event in events if isinstance(event, EventUnreadable)}
+    found: dict[int, str] = {}
+    if not wanted:
+        return found
+    with path.open("rb") as file:
+        for raw in file:
+            try:
+                line = raw.removesuffix(b"\n").decode("utf-8")
+            except UnicodeDecodeError:
+                continue
+            seq, kind = _salvage(line)
+            if seq in wanted and kind and kind != "event_unreadable":
+                found[seq] = line + "\n"
+    return found
 
 
 def _placeholders(

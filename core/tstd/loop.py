@@ -2993,7 +2993,8 @@ async def agent_loop(
             effective_tier(config, router.active_tier, cu_heavy=session_is_cu_heavy(session)),
         )
         if unsent is not None:
-            await _show_progress_note(session, messages, unsent)
+            # The app's own words, on the turn's card: said in the agent's
+            # voice they read, to the model too, as its reply (TD-5581).
             await _emit_turn_complete(
                 session,
                 router.active_tier,
@@ -3001,6 +3002,7 @@ async def agent_loop(
                 tracker,
                 failed=True,
                 error_code="attachment_no_vision",
+                failure=TurnFailure(detail=f"{unsent} Then attach it again."),
             )
             if session.autonomy:
                 return

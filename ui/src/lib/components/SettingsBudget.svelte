@@ -1,6 +1,6 @@
 <script lang="ts">
-	// Workspace spend budget. The built-in $25 pause is not shown on the
-	// title bar. Saving a number here writes caps.spend_usd and is what
+	// Workspace spend budget. Without one a chat has no limit, and the title
+	// bar shows none. Saving a number here writes caps.spend_usd and is what
 	// the title bar prints as "of $…".
 	import { sendToDaemon } from "../connection-status.svelte.js";
 	import { session } from "../session-status.svelte.js";

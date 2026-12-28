@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 
 from .config import ModelConfig, PromptCachingRule, TierConfig, resolve_base_url
 from .model_vision import name_matches
+from .wires import ModelApi
 
 
 def find_rule(config: ModelConfig, base_url: str, slug: str) -> PromptCachingRule | None:
@@ -51,6 +52,15 @@ def as_asked(config: ModelConfig, tier: TierConfig) -> TierConfig:
     if rule is None or rule.api is None or rule.api == tier.api:
         return tier
     return tier.model_copy(update={"api": rule.api})
+
+
+def list_api(config: ModelConfig, base_url: str, tier: TierConfig | None = None) -> ModelApi:
+    """The API whose headers *base_url*'s model list is asked for with (TD-5581)."""
+    if tier is not None and tier.api is not None:
+        return tier.api
+    host = urlsplit(base_url).hostname
+    apis = (r.api for r in config.prompt_caching if r.host.strip().casefold() == host)
+    return next((api for api in apis if api is not None), "chat")
 
 
 def cache_prices(rule: PromptCachingRule | None, input_price: float) -> dict[str, float]:

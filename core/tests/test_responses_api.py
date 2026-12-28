@@ -273,6 +273,14 @@ _TOOL_USE_FAILED = {
         {"error": {"message": f"Error code: 400 - { ({'error': _TOOL_USE_FAILED}) }"}},
         {"message": f"1 validation error: { ({'loc': ('body', 0), 'input': [_QUOTED]}) }"},
         {"error": {"message": "In {{x}}: " + json.dumps({"error": _TOOL_USE_FAILED})}},
+        {
+            "error": {
+                "message": "1 validation error for Request\nmessages.0\n  Input should be a valid "
+                "string [type=string_type, input_value='move it to /v1/responses', input_type=str]"
+            }
+        },
+        {"error": {"message": "Invalid value: 'It's done: use /v1/responses instead'."}},
+        {"error": {"message": 'The content "please use /v1/responses instead" was blocked.'}},
     ],
     ids=[
         "the server",
@@ -281,6 +289,9 @@ _TOOL_USE_FAILED = {
         "a gateway, the way Python prints it",
         "a check, the way Python prints it",
         "after a brace of another kind",
+        "a check, in its own sentence",
+        "a value in quotes",
+        "a content in quotes",
     ],
 )
 @BOTH
@@ -317,6 +328,10 @@ async def test_a_refusal_that_quotes_the_chat_is_not_sent_elsewhere(
         },
         {"error": {"message": f"400 - { ({'error': {'message': _POINTER.format(model='m')}}) }"}},
         {"error": {"message": "{code: 400} " + _POINTER.format(model="m")}},
+        {"error": {"message": f"upstream said '{_POINTER.format(model='m')}'"}},
+        {"error": {"message": "Unsupported parameter: 'tools'. Use '/v1/responses' instead."}},
+        {"error": {"message": "Invalid value: 'tools'. It's only supported in v1/responses."}},
+        {"error": {"message": "This model is only available through the Responses API."}},
     ],
     ids=[
         "detail",
@@ -324,6 +339,10 @@ async def test_a_refusal_that_quotes_the_chat_is_not_sent_elsewhere(
         "a gateway in front of it",
         "a gateway, the way Python prints it",
         "after a brace of another kind",
+        "a whole sentence in quotes",
+        "the path in quotes",
+        "after a value in quotes",
+        "by its name",
     ],
 )
 async def test_the_advice_is_found_where_servers_put_it(body: dict[str, Any]) -> None:

@@ -819,11 +819,44 @@ class TestDaemon:
             user = next(m for m in sess.conversation if m.role == "user")
             assert isinstance(user.content, list)
             assert all(part.get("type") != "image_url" for part in user.content)
-            said = [m for m in sess.conversation if m.role == "assistant"][-1]
-            assert "not sent" in str(said.content)
-            assert "local-text" in str(said.content)
+            # TD-5581: in the app's voice on the turn's card, never the agent's.
+            assert not [m for m in sess.conversation if m.role == "assistant"]
+            assert not [e for e in sess.event_log.all_events if e.type == "assistant_delta"]
+            assert turn.failure is not None
+            assert "not sent" in turn.failure.detail and "local-text" in turn.failure.detail
         finally:
             await daemon._shutdown()
+
+    async def test_the_vision_line_counts_in_the_chat_that_is_open(
+        self, tmp_path: Path, server: tuple[str, type[_Server]]
+    ) -> None:
+        """TD-5581: who did what the refusal says was refused again in that chat."""
+        base_url, handler = server
+        handler.body = {"data": [{"id": "acme-text"}]}
+        off = "      vision: false\n"
+        data, workspace = _setup(tmp_path, _config_text(base_url, "acme-text", off))
+        chat = await _Chat.open(data, workspace)
+        try:
+            reply = await chat.send_image()
+            assert reply is not None and reply["code"] == "attachment_no_vision"
+            assert "it counts in this chat too" in reply["message"]
+            on = _config_text(base_url, "acme-text", "      vision: true\n")
+            (data / "config.yaml").write_text(on, encoding="utf-8")
+            chat.daemon._reload_user_config()  # what Settings → Configuration does on Save
+            assert await chat.send_image() is None
+            assert len(chat.sent) == 1
+            # The composer hears of it, and the model stays the one it was.
+            await _until(lambda: chat.last_tier_state().vision is True)
+            sess = chat.daemon.session_registry.get(chat.session_id)
+            assert sess is not None and sess.config is not None
+            assert sess.config is not chat.daemon.config
+            other = _config_text(base_url, "acme-other", off)
+            (data / "config.yaml").write_text(other, encoding="utf-8")
+            chat.daemon._reload_user_config()
+            assert sess.config.tier("brain").slug == "acme-text"
+            assert sess.config.tier("brain").vision is True
+        finally:
+            await chat.daemon._shutdown()
 
     async def test_a_model_its_server_says_nothing_about_is_not_asked_again(
         self, tmp_path: Path, server: tuple[str, type[_Server]]

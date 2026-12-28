@@ -1338,9 +1338,9 @@ export interface ListGrokExtensions extends ClientMessage {
 
 /** Set or clear this workspace's session spend budget.
  *
- *  `spend_usd` omitted or null removes `caps.spend_usd` from `.tst/config.yaml`. The
- *  built-in $25 pause still applies and the title bar does not show a budget. A number
- *  replaces that pause and is what the title bar prints. Acked with `boundary_update`. */
+ *  `spend_usd` omitted or null removes `caps.spend_usd` from `.tst/config.yaml`: the chat
+ *  has no spend limit and the title bar shows no budget. A number pauses the chat there and
+ *  is what the title bar prints. Acked with `boundary_update`. */
 export interface SetSpendCap extends ClientMessage {
   type: "set_spend_cap";
   session_id: string;

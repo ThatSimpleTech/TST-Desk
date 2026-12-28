@@ -256,12 +256,23 @@ class McpSupervisor:
     async def _connect_all(self) -> None:
         self._live = {}
         self._statuses = []
-        for server_id in sorted(self._config.servers):
-            spec = self._config.servers[server_id]
+
+        async def connect(server_id: str, spec: McpServerConfig) -> None:
             status, live = await self._connect_one(server_id, spec)
             self._statuses.append(status)
             if live is not None:
                 self._live[server_id] = live
+
+        # Side by side: a new chat waits for the slowest, not for the sum of
+        # all (TD-5581). In the order of their names whichever came first, so
+        # the tools stand in the same order in every request.
+        try:
+            await asyncio.gather(*(connect(*item) for item in self._config.servers.items()))
+        except asyncio.CancelledError:
+            await self._reset_unlocked()
+            raise
+        self._statuses.sort(key=lambda row: row.server_id)
+        self._live = dict(sorted(self._live.items()))
 
     async def _connect_one(
         self, server_id: str, spec: McpServerConfig
@@ -313,6 +324,10 @@ class McpSupervisor:
                 use_proxy=spec.use_proxy,
             )
             return await self._handshake(server_id, client, spec)
+        except asyncio.CancelledError:
+            if client is not None:
+                await client.aclose()
+            raise
         except Exception as e:
             if client is not None:
                 await client.aclose()
@@ -374,6 +389,10 @@ class McpSupervisor:
                 use_proxy=spec.use_proxy,
             )
             return await self._handshake(server_id, client, spec)
+        except asyncio.CancelledError:
+            if client is not None:
+                await client.aclose()
+            raise
         except Exception as e:
             if client is not None:
                 await client.aclose()

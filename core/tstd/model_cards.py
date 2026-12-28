@@ -56,8 +56,9 @@ from .keychain import KeychainError
 from .late import httpx
 from .model_setup import default_max_output, list_endpoint_models
 from .model_vision import process_vision_store
-from .prompt_caching import cache_prices, find_rule
+from .prompt_caching import cache_prices, find_rule, list_api
 from .protocol import EndpointModel, EndpointModels
+from .wires import ModelApi
 
 CardStatus = Literal["ok", "not_listed", "no_pricing", "fetch_failed", "no_slug", "write_failed"]
 
@@ -258,7 +259,7 @@ async def refresh_cards(
     does not name it, is remembered as such, so an image refused for it does
     not ask again.
     """
-    listings: dict[tuple[str, str | None], EndpointModels] = {}
+    listings: dict[tuple[str, str | None, ModelApi], EndpointModels] = {}
     results: list[CardResult] = []
     for target in wanted:
         host = resolve_base_url(config, target.config).rstrip("/")
@@ -266,9 +267,10 @@ async def refresh_cards(
             results.append(match(target, host, EndpointModels(base_url=host)))
             continue
         credential = resolve_credential_id(target.config, config)
-        key = (host, credential)
+        api = list_api(config, host, target.config)
+        key = (host, credential, api)
         if key not in listings:
-            listings[key] = await _fetch(config, host, credential, read_key, client)
+            listings[key] = await _fetch(config, host, credential, read_key, client, api)
             process_vision_store().learn(host, listings[key].models, forget_silent=forget_silent)
         rule = find_rule(config, host, target.config.slug)
         result = match(target, host, listings[key], rule)
@@ -303,7 +305,14 @@ async def check_vision(
     tier with no slug: not exactly one model), is remembered.
     """
     host = resolve_base_url(config, tier).rstrip("/")
-    listing = await _fetch(config, host, resolve_credential_id(tier, config), read_key, client)
+    listing = await _fetch(
+        config,
+        host,
+        resolve_credential_id(tier, config),
+        read_key,
+        client,
+        list_api(config, host, tier),
+    )
     store = process_vision_store()
     if listing.error is not None:
         store.mark_missing(host, tier.slug, "unreachable")
@@ -326,6 +335,7 @@ async def _fetch(
     credential: str | None,
     read_key: KeyReader,
     client: httpx.AsyncClient | None,
+    api: ModelApi,
 ) -> EndpointModels:
     api_key: str | None = None
     if credential is not None:
@@ -336,4 +346,4 @@ async def _fetch(
             api_key = await read_key(credential)
         except (KeychainError, NotImplementedError) as e:
             return EndpointModels(base_url=host, error=str(e))
-    return await list_endpoint_models(host, api_key, client=client)
+    return await list_endpoint_models(host, api_key, client=client, api=api)

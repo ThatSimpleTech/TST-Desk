@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -542,3 +543,74 @@ async def test_disabled_and_missing_are_skip_or_fail(tmp_path: Path) -> None:
         assert registry.get("fs_read") is not None
     finally:
         await supervisor.aclose()
+
+
+# Says it is up, then answers only once *others* are up too (TD-5581).
+_WAITS_FOR = (
+    r"""
+import os, pathlib, sys, time
+here, name, pause, *others = sys.argv[2:]
+here = pathlib.Path(here)
+(here / name).write_text(str(os.getpid()))
+until = time.monotonic() + 8
+while time.monotonic() < until and not all((here / o).exists() for o in others):
+    time.sleep(0.02)
+time.sleep(float(pause))
+sys.argv = [sys.argv[0], name]
+"""
+    + _FAKE_STDIO
+)
+
+
+def _waiting(tmp_path: Path, name: str, *others: str, pause: float = 0.0) -> McpServerConfig:
+    script = tmp_path / "waits.py"
+    script.write_text(_WAITS_FOR, encoding="utf-8")
+    up = tmp_path / "up"
+    up.mkdir(exist_ok=True)
+    argv = [sys.executable, str(script), "-", str(up), name, str(pause), *others]
+    return McpServerConfig(transport="stdio", command=argv)
+
+
+async def test_servers_start_side_by_side_and_keep_their_order(tmp_path: Path) -> None:
+    """One after another, the first here waits for a second that is never started."""
+    servers = {
+        "c": _waiting(tmp_path, "c", "a", "b"),
+        "a": _waiting(tmp_path, "a", "b", "c", pause=0.5),  # the last to answer
+        "b": McpServerConfig(transport="stdio", command=[str(tmp_path / "missing")]),
+        "d": _waiting(tmp_path, "d", "a"),
+    }
+    (tmp_path / "up").mkdir(exist_ok=True)
+    (tmp_path / "up" / "b").touch()
+    supervisor, registry, _dispatcher = await _load(_mcp(servers), handshake_timeout=6.0)
+    try:
+        rows = supervisor.doctor_rows()
+        assert [(r.server_id, r.status) for r in rows] == [
+            ("a", "ok"),
+            ("b", "fail"),
+            ("c", "ok"),
+            ("d", "ok"),
+        ]
+        names = [t.name for t in registry.list_tools() if t.provenance is not None]
+        assert names == ["a__a", "c__c", "d__d"]
+    finally:
+        await supervisor.aclose()
+
+
+async def test_a_start_that_is_given_up_leaves_no_server_running(tmp_path: Path) -> None:
+    servers = {
+        "a": _waiting(tmp_path, "a"),
+        "b": _waiting(tmp_path, "b", "never"),
+    }
+    supervisor = McpSupervisor(_mcp(servers), handshake_timeout=8.0, call_timeout=8.0)
+    start = asyncio.create_task(supervisor.ensure_loaded())
+    for _ in range(400):
+        if supervisor.doctor_rows() and (tmp_path / "up" / "b").exists():
+            break
+        await asyncio.sleep(0.02)
+    start.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await start
+    for name in "ab":
+        pid = int((tmp_path / "up" / name).read_text())
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)

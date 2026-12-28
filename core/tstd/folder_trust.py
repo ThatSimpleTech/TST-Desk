@@ -39,6 +39,7 @@ from typing import Literal
 import yaml
 
 from .data_version import read_only
+from .instruction_text import read_instructions
 from .logging import get_logger
 from .store_recovery import keep_damaged
 
@@ -174,7 +175,7 @@ def _imported(root: Path, sources: list[Path]) -> list[Path]:
         nxt: list[Path] = []
         for source in frontier:
             try:
-                text = source.read_text(encoding="utf-8")
+                text = read_instructions(source)
             except (OSError, UnicodeDecodeError):
                 continue
             fenced = False
