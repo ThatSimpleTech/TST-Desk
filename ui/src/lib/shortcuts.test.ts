@@ -46,6 +46,16 @@ describe("resolveShortcut — Escape", () => {
 		expect(resolveShortcut(esc(), { ...LIVE, moreOpen: true })).toBe("close-more");
 	});
 
+	it("stops the reading aloud when there is nothing to close and no turn to cancel", () => {
+		const reading: ShortcutContext = { ...IDLE, readingAloud: true };
+		expect(resolveShortcut(esc(), reading)).toBe("stop-reading");
+		expect(resolveShortcut(esc(), { ...reading, turnLive: true })).toBe("stop-reading");
+		expect(resolveShortcut(esc(), { ...reading, ...LIVE })).toBe("cancel-turn");
+		expect(resolveShortcut(esc(), { ...reading, modalOpen: true })).toBe("close-modal");
+		expect(resolveShortcut(esc(), { ...reading, moreOpen: true })).toBe("close-more");
+		expect(resolveShortcut({ ...esc(), repeat: true }, reading)).toBeNull();
+	});
+
 	it("closes the workspace menu before touching the turn", () => {
 		expect(resolveShortcut(esc(), { ...LIVE, workspaceMenuOpen: true })).toBe("close-menu");
 	});

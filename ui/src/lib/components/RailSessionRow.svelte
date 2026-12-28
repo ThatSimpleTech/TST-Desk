@@ -429,24 +429,6 @@
 		background: var(--color-ink-muted);
 	}
 
-	/* A session waiting on an approval breathes (navigation round, 2026-09);
-	   without motion the amber and the subtitle's state word carry it. */
-	@media (prefers-reduced-motion: no-preference) {
-		.dot--attention {
-			animation: attention-pulse 1.8s var(--ease-out) infinite;
-		}
-	}
-
-	@keyframes attention-pulse {
-		0%,
-		100% {
-			box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-warn) 45%, transparent);
-		}
-		60% {
-			box-shadow: 0 0 0 5px transparent;
-		}
-	}
-
 	.row-text {
 		display: flex;
 		flex-direction: column;
@@ -478,17 +460,7 @@
 	}
 
 	.dot-live {
-		animation: dot-pulse 1.4s ease-in-out infinite;
-	}
-
-	@keyframes dot-pulse {
-		0%,
-		100% {
-			opacity: 1;
-		}
-		50% {
-			opacity: 0.4;
-		}
+		animation: dot-pulse 1.4s step-end infinite; /* keyframes in app.css */
 	}
 
 	@media (prefers-reduced-motion: reduce) {

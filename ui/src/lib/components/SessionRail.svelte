@@ -790,41 +790,12 @@
 	}
 
 	.dot-live {
-		animation: dot-pulse 1.4s ease-in-out infinite;
-	}
-
-	@keyframes dot-pulse {
-		0%,
-		100% {
-			opacity: 1;
-		}
-		50% {
-			opacity: 0.4;
-		}
+		animation: dot-pulse 1.4s step-end infinite; /* keyframes in app.css */
 	}
 
 	@media (prefers-reduced-motion: reduce) {
 		.dot-live {
 			animation: none;
-		}
-	}
-
-	/* A waiting session's dot breathes. The strip has no words, so the
-	   motion is what says "this one needs you"; without motion the amber
-	   and the count above carry it. */
-	@media (prefers-reduced-motion: no-preference) {
-		.dot--attention {
-			animation: attention-pulse 1.8s var(--ease-out) infinite;
-		}
-	}
-
-	@keyframes attention-pulse {
-		0%,
-		100% {
-			box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-warn) 45%, transparent);
-		}
-		60% {
-			box-shadow: 0 0 0 5px transparent;
 		}
 	}
 </style>

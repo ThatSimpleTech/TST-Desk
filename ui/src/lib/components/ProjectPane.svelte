@@ -451,17 +451,7 @@
 	}
 
 	.dot-live {
-		animation: dot-pulse 1.4s ease-in-out infinite;
-	}
-
-	@keyframes dot-pulse {
-		0%,
-		100% {
-			opacity: 1;
-		}
-		50% {
-			opacity: 0.4;
-		}
+		animation: dot-pulse 1.4s step-end infinite; /* keyframes in app.css */
 	}
 
 	@media (prefers-reduced-motion: reduce) {

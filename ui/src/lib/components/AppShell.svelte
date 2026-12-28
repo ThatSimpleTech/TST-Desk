@@ -106,7 +106,7 @@
 	import { startGoals } from '../goal-store.svelte.js';
 	import { startBrowserPanel, tabIdFor } from '../browser-panel.svelte.js';
 	import { startVoice } from '../voice.svelte.js';
-	import { startReadAloud } from '../read-aloud.svelte.js';
+	import { readAloud, startReadAloud, stopReadAloud } from '../read-aloud.svelte.js';
 	import { modelSlot, resolveShortcut, sessionSlot, swallowEscapeRepeats } from '../shortcuts';
 	import { pickSlot } from '../model-pick';
 	import { sessionIdAtSlot, stepSessionId } from '../rail';
@@ -200,6 +200,8 @@
 					!isBackPress(event) &&
 					document.activeElement instanceof Element &&
 					document.activeElement.closest('.composer') !== null,
+				// The phone's Back comes as an Escape too, and goes back.
+				readingAloud: !isBackPress(event) && readAloud.messageId !== null,
 			},
 		);
 		if (action === null) return;
@@ -213,6 +215,7 @@
 		else if (action === 'close-row-menu') closeRowMenus();
 		else if (action === 'close-more') moreOpen = false;
 		else if (action === 'cancel-turn') cancelTurn();
+		else if (action === 'stop-reading') stopReadAloud();
 		else if (action === 'open-palette') openPalette();
 		else if (action === 'toggle-design') {
 			if (toggleDesign()) showRightPane('screen');

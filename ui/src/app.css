@@ -146,3 +146,21 @@ body {
   white-space: nowrap;
   border: 0;
 }
+
+/* The pulse of a dot that means "working" (list, narrow strip, project page):
+   1 to 0.4 and back, eased in and out, in sixteen held steps. As a smooth
+   curve it drew the window 60 times a second for as long as a chat worked,
+   which without a graphics card costs a tenth of a core and more, the more
+   the larger the window. WebKit draws a held step once and sleeps until the
+   next one. The dot sets `step-end` in its `animation`. */
+@keyframes dot-pulse {
+  0%, 100% { opacity: 1; }
+  6.25%, 93.75% { opacity: 0.981; }
+  12.5%, 87.5% { opacity: 0.923; }
+  18.75%, 81.25% { opacity: 0.824; }
+  25%, 75% { opacity: 0.7; }
+  31.25%, 68.75% { opacity: 0.576; }
+  37.5%, 62.5% { opacity: 0.477; }
+  43.75%, 56.25% { opacity: 0.419; }
+  50% { opacity: 0.4; }
+}

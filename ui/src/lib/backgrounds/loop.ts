@@ -4,8 +4,8 @@
 // paints at most `fps` times a second (30 is plenty for slow drift) and
 // skips the frames in between. It schedules nothing while it is stopped or
 // while it rests: the document is hidden (another tab, a minimised window)
-// or, for an ambient background, another window has the focus. It keeps its
-// own clock that only advances while frames run. A scene drawn from that
+// or, for an ambient background, another window has the focus or nobody has
+// touched this one for a while. It keeps its own clock that only advances while frames run. A scene drawn from that
 // clock freezes where it was on a pause and carries on from the same spot
 // afterwards, instead of jumping ahead by the time it was away.
 //
@@ -203,7 +203,19 @@ export interface WindowHostOptions {
 	 *  costs a repaint of it. The click ripples (a ring finishes in under a
 	 *  second) and the Settings previews (alive under the pointer) do not. */
 	restUnfocused?: boolean;
+	/** Rest once nobody has moved the pointer, scrolled or typed in the window
+	 *  for this long, and go on at the next sign of somebody. A window on a
+	 *  remote desktop keeps the focus when the person has gone, and drew its
+	 *  background for hours for nobody. Null never does; the default is
+	 *  REST_AFTER_MS for a host that rests out of focus. */
+	restAfterMs?: number | null;
 }
+
+/** How long an ambient background goes on after the last sign of somebody. */
+export const REST_AFTER_MS = 5 * 60_000;
+
+/** What counts as a sign of somebody at the window. */
+const SIGNS = ["pointermove", "pointerdown", "wheel", "keydown"] as const;
 
 /** How often to ask whether the page still has the focus while that focus
  *  is inside one of its iframes, where the window's own events are silent. */
@@ -212,7 +224,10 @@ export const FRAME_FOCUS_POLL_MS = 500;
 /** The real browser behind a loop. A window without animation frames (some
  *  test environments) gets a host that never schedules, so the scene just
  *  shows its still frame. */
-export function windowFrameHost(win: Window, { restUnfocused = true }: WindowHostOptions = {}): FrameHost {
+export function windowFrameHost(
+	win: Window,
+	{ restUnfocused = true, restAfterMs = restUnfocused ? REST_AFTER_MS : null }: WindowHostOptions = {},
+): FrameHost {
 	const doc = win.document;
 	const hasFrames = typeof win.requestAnimationFrame === "function";
 	const pageFocused = (): boolean => (typeof doc.hasFocus === "function" ? doc.hasFocus() : true);
@@ -229,15 +244,39 @@ export function windowFrameHost(win: Window, { restUnfocused = true }: WindowHos
 	// scheduled.
 	let focused = pageFocused();
 	const unfocused = (): boolean => !(focusInFrame() ? pageFocused() : focused);
+	/** Nobody has touched the window for restAfterMs. */
+	let alone = false;
 	return {
 		request: (run) => (hasFrames ? win.requestAnimationFrame(run) : 0),
 		cancel: (id) => {
 			if (hasFrames) win.cancelAnimationFrame(id);
 		},
-		resting: () => doc.hidden === true || (restUnfocused && unfocused()),
+		resting: () => doc.hidden === true || alone || (restUnfocused && unfocused()),
 		onRestChange(run) {
 			let recheck = 0;
 			let poll = 0;
+			let aloneTimer = 0;
+			let lastSign = 0;
+			// One timer that looks back at the last sign, not one set anew by
+			// every pointer move.
+			const watchAlone = (inMs: number): void => {
+				aloneTimer = win.setTimeout(() => {
+					aloneTimer = 0;
+					const left = (restAfterMs ?? 0) - (Date.now() - lastSign);
+					if (left > 0) watchAlone(left);
+					else {
+						alone = true;
+						run();
+					}
+				}, inMs);
+			};
+			const onSign = (): void => {
+				lastSign = Date.now();
+				if (!alone) return;
+				alone = false;
+				watchAlone(restAfterMs ?? 0);
+				run();
+			};
 			const stopPolling = (): void => {
 				if (poll !== 0) win.clearInterval(poll);
 				poll = 0;
@@ -261,6 +300,7 @@ export function windowFrameHost(win: Window, { restUnfocused = true }: WindowHos
 			};
 			const onFocus = (): void => {
 				focused = true;
+				if (restAfterMs !== null) onSign();
 				if (!focusInFrame()) stopPolling();
 				run();
 			};
@@ -278,6 +318,11 @@ export function windowFrameHost(win: Window, { restUnfocused = true }: WindowHos
 				}, 0);
 			};
 			doc.addEventListener("visibilitychange", run);
+			if (restAfterMs !== null) {
+				for (const sign of SIGNS) win.addEventListener(sign, onSign, { capture: true, passive: true });
+				lastSign = Date.now();
+				watchAlone(restAfterMs);
+			}
 			if (restUnfocused) {
 				win.addEventListener("focus", onFocus);
 				win.addEventListener("blur", onBlur);
@@ -287,6 +332,10 @@ export function windowFrameHost(win: Window, { restUnfocused = true }: WindowHos
 			}
 			return () => {
 				doc.removeEventListener("visibilitychange", run);
+				if (restAfterMs !== null) for (const sign of SIGNS) win.removeEventListener(sign, onSign, { capture: true });
+				if (aloneTimer !== 0) win.clearTimeout(aloneTimer);
+				aloneTimer = 0;
+				alone = false;
 				if (restUnfocused) {
 					win.removeEventListener("focus", onFocus);
 					win.removeEventListener("blur", onBlur);
