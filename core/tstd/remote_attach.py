@@ -20,6 +20,7 @@ from typing import Any
 import yaml
 
 from .data_version import read_only
+from .store_recovery import keep_damaged
 
 DEFAULT_REMOTE_BIND = "tailscale0"
 
@@ -31,15 +32,7 @@ def remote_attach_path(data_dir: str | Path) -> Path:
 
 def load_remote_attach(data_dir: str | Path) -> tuple[bool, str]:
     """Load ``(enabled, last_bind)``. Absent or unreadable is off."""
-    path = remote_attach_path(data_dir)
-    if not path.exists():
-        return False, DEFAULT_REMOTE_BIND
-    try:
-        data: Any = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, yaml.YAMLError):
-        return False, DEFAULT_REMOTE_BIND
-    if not isinstance(data, dict):
-        return False, DEFAULT_REMOTE_BIND
+    data = _read_fields(remote_attach_path(data_dir))
     enabled = data.get("enabled") is True
     raw = data.get("last_bind", DEFAULT_REMOTE_BIND)
     last_bind = raw.strip() if isinstance(raw, str) and raw.strip() else DEFAULT_REMOTE_BIND
@@ -50,9 +43,17 @@ def _read_fields(path: Path) -> dict[str, Any]:
     """The file's mapping, or empty when absent, unreadable or not a mapping."""
     try:
         data: Any = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+    except FileNotFoundError:
         return {}
-    return data if isinstance(data, dict) else {}
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        keep_damaged(path, "setting", exc)
+        return {}
+    if data is None:
+        return {}
+    if not isinstance(data, dict):
+        keep_damaged(path, "setting")
+        return {}
+    return data
 
 
 def _write_fields(path: Path, fields: dict[str, Any]) -> None:

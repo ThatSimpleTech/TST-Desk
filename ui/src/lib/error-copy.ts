@@ -17,6 +17,8 @@
 //     the next message compacts. context_overflow is a banner — the loop
 //     already retried once and this tier's window still does not fit.
 
+import type { StoreRecovered } from "./protocol";
+
 export type NoticeSeverity = "toast" | "banner";
 
 export interface NoticeSpec {
@@ -713,8 +715,24 @@ export function failClosedNotice(effect: string): NoticeSpec {
   };
 }
 
+/** What a store file held, as the title says it. */
+const STORES: Record<Exclude<StoreRecovered["store"], "audit" | "setting">, string> = {
+  sessions: "Your chat list file",
+  jobs: "Your scheduled jobs file",
+  // TD-5569: small files, which start anew.
+  stars: "The list of starred chats",
+  pins: "The list of pinned folders",
+  trust: "The list of trusted folders",
+  project_pins: "The list of a project's pinned files",
+  queue: "A chat's waiting messages",
+  chat_files: "The list of a chat's files",
+  grok: "A chat's link to its Grok conversation",
+  templates: "Your job templates file",
+  phone_key: "The key for phones",
+};
+
 export function storeRecoveredNotice(event: {
-  store: "sessions" | "jobs" | "audit";
+  store: StoreRecovered["store"];
   kept_as: string;
   from_backup: number;
   rebuilt: number;
@@ -736,18 +754,19 @@ export function storeRecoveredNotice(event: {
       body: `It was kept as ${event.kept_as} in the data folder and a new audit log was started. Your chats, settings and schedules are not affected.`,
     };
   }
-  const what = event.store === "sessions" ? "chat list" : "scheduled jobs";
+  const what = event.store === "setting" ? event.kept_as.split(".damaged-")[0] : STORES[event.store];
   const back: string[] = [];
   if (event.from_backup > 0) back.push(`${event.from_backup} from the last good copy`);
   if (event.rebuilt > 0) back.push(`${event.rebuilt} rebuilt from their folders`);
   const recovered = back.length > 0 ? `Recovered ${back.join(" and ")}.` : "Nothing could be recovered from it.";
   if (!event.kept_as) {
     // TD-5568: the file was gone, so there is nothing that was kept.
-    return { severity: "banner", title: `Your ${what} file was missing`, body: recovered };
+    return { severity: "banner", title: `${what} was missing`, body: recovered };
   }
   return {
     severity: "banner",
-    title: `Your ${what} file could not be read`,
-    body: `${recovered} The unreadable file was kept as ${event.kept_as} in the data folder and will not be written over.`,
+    title: `${what} could not be read`,
+    // A project's file is named by its whole path; it is not in the data folder.
+    body: `${recovered} The unreadable file was kept as ${event.kept_as}${event.store === "project_pins" ? "" : " in the data folder"} and will not be written over.`,
   };
 }

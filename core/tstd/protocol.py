@@ -4510,22 +4510,42 @@ class EventUnreadable(DaemonEvent):
 #: empty for a `sessions.json` that was gone, TD-5568), `from_backup` (rows read
 #: back from `<name>.bak`, which every save keeps) `rebuilt` (chats rebuilt from their
 #: own `sessions/<id>/` folders) and `memory_only` (the audit log could not be opened at
-#: all, so this run keeps it in memory). Sent to each of the computer's own windows when
-#: it connects, for as long as the daemon runs; Doctor shows a `store:<name>` row too.
+#: all, so this run keeps it in memory). A small file is told the same way (TD-5569): the
+#: `stars`, `pins`, folder `trust`, a `project_pins` file, a chat's `queue`, `chat_files`
+#: or `grok` conversation, the job `templates`, the `phone_key` or a `setting`. It starts
+#: anew, and `kept_as` is its path in the data folder, for `project_pins` the whole path.
+#: Sent to each of the computer's own windows when it connects, for as long as the daemon
+#: runs, and to the open ones when a file is found damaged later; Doctor shows a
+#: `store:<name>` row too.
 class StoreRecovered(DaemonEvent):
     """A store file could not be read at start and was kept aside (ERR2B-04).
 
     Sent to each of this computer's windows when it connects, for as long as
-    the daemon runs. ``store`` is ``sessions`` or ``jobs``; ``kept_as`` the
+    the daemon runs. ``store`` says what the file held; ``kept_as`` is the
     damaged file's new name beside it, never written again, and empty for a
     chat list that was gone (TD-5568); ``from_backup``
     the rows read back from the last good copy; ``rebuilt`` the chats
-    rebuilt from their own folders.
+    rebuilt from their own folders. Only the chat list and the jobs have
+    either; a small file (TD-5569) starts anew.
     """
 
     type: Literal["store_recovered"] = "store_recovered"
     seq: int = 1
-    store: Literal["sessions", "jobs", "audit"]
+    store: Literal[
+        "sessions",
+        "jobs",
+        "audit",
+        "stars",
+        "pins",
+        "trust",
+        "project_pins",
+        "queue",
+        "chat_files",
+        "grok",
+        "templates",
+        "phone_key",
+        "setting",
+    ]
     kept_as: str
     from_backup: int
     rebuilt: int

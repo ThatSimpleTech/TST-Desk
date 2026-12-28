@@ -25,6 +25,7 @@ from .data_version import read_only
 from .logging import get_logger, redact_secrets
 from .protocol import DaemonEvent, EventUnreadable, HandshakeError, parse_daemon_event
 from .provider import ChatMessage, FunctionCall, MessageContent, ToolCall
+from .store_recovery import keep_damaged
 from .tools.typed_text import mask_typed_json
 
 log = get_logger("tstd.session_persist")
@@ -440,11 +441,13 @@ class SessionPersist:
                 "queued messages unreadable",
                 extra={"extra_fields": {"session_id": session_id, "error": str(e)}},
             )
+            keep_damaged(path, "queue", e)
             return []
         if not isinstance(raw, list):
             log.warning(
                 "queued messages are not a list", extra={"extra_fields": {"session_id": session_id}}
             )
+            keep_damaged(path, "queue")
             return []
         return [row for row in raw if isinstance(row, dict)]
 

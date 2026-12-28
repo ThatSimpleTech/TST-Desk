@@ -27,6 +27,7 @@ from typing import Any
 
 from ..data_version import read_only
 from ..logging import get_logger, redact_secrets
+from ..store_recovery import note_kept
 from .grace import parse_grace
 from .models import JobValidationError, normalize_cadence
 from .retry import DEFAULT_RETRY_DELAY_SECONDS
@@ -264,6 +265,7 @@ def _keep_unreadable(path: Path) -> None:
     try:
         shutil.copy2(path, copy)
         os.chmod(copy, 0o600)
+        note_kept(copy, "templates")
     except OSError as exc:
         log.warning(
             "could not keep a copy of the job templates",

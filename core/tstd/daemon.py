@@ -776,7 +776,7 @@ from .speech import transcribe as transcribe_speech
 from .start_heartbeat import StartHeartbeat
 from .steering_proposals import decide as decide_steering
 from .steering_proposals import expire_restored as expire_restored_steering
-from .store_recovery import Recovery
+from .store_recovery import Recovery, kept_count, kept_files
 from .tailscale_bind import InterfaceEnumerator, resolve_remote_bind
 from .task_list import keep_task_list_visible, restore_task_list
 from .tools import ToolDispatcher, create_registry, register_builtin_handlers
@@ -1593,6 +1593,16 @@ def _job_templates_event(views: list[TemplateView], *, saved_by_newer: bool = Fa
     ).model_dump_json()
 
 
+def _store_recovered(row: Recovery) -> StoreRecovered:
+    return StoreRecovered(
+        store=row.store,  # type: ignore[arg-type]
+        kept_as=row.kept_as,
+        from_backup=row.from_backup,
+        rebuilt=row.rebuilt,
+        memory_only=row.memory_only,
+    )
+
+
 def _recovery_detail(event: StoreRecovered) -> str:
     """The Doctor row for one store that could not be read at start."""
     if event.store == "audit":
@@ -1602,6 +1612,9 @@ def _recovery_detail(event: StoreRecovered) -> str:
                 "this run keeps its audit records in memory only."
             )
         return f"audit.db was damaged and kept as {event.kept_as}; a new audit log was started."
+    if event.store not in ("sessions", "jobs"):  # TD-5569: a small file, which has no backup
+        what = event.kept_as.split(".damaged-")[0].split(".unread-")[0]
+        return f"{what} could not be read and was kept as {event.kept_as}; it starts anew."
     name = "sessions.json" if event.store == "sessions" else "jobs.json"
     found = f"could not be read and was kept as {event.kept_as}" if event.kept_as else "was missing"
     return (
@@ -1762,10 +1775,13 @@ class Daemon:
         # SECUX2-01: which folders' own instructions load. A chat's worktree
         # reads its project's decision.
         self.folder_trust = FolderTrustStore(self.data_dir)
+        self.folder_trust.keep_damaged()
         self._start_step("opened folder trust")
         self.folder_trust.set_project_lookup(self._project_of_workspace)
         bind_folder_trust(self.folder_trust)
         self._audit_recovery: Recovery | None = None
+        # TD-5569: how many of the kept small files the open windows know of.
+        self._told_kept = 0
         # When set, a watchdog task shuts the daemon down if this host dies.
         self._parent_pid = parent_pid
         self._parent_poll_interval = 1.0
@@ -3580,11 +3596,11 @@ class Daemon:
 
         # ERR2B-04: a store that could not be read stays visible here too.
         for event in self._store_recoveries():
-            checks.append(
-                DiagnosticCheck(
-                    name=f"store:{event.store}", status="warn", detail=_recovery_detail(event)
-                )
-            )
+            # Two of one kind (two switches, two chats' files) are two rows (TD-5569).
+            name = f"store:{event.store}"
+            if any(check.name == name for check in checks):
+                name = f"{name}:{event.kept_as}"
+            checks.append(DiagnosticCheck(name=name, status="warn", detail=_recovery_detail(event)))
 
         # TD-5279: a phone permission left on is worth seeing outside Settings.
         phone_row = self.phone_store.doctor_row()
@@ -5169,6 +5185,7 @@ class Daemon:
             reply = await self._dispatch_message(raw, _connection)
         finally:
             _ANSWERING.reset(token)
+        await self._tell_kept_files()
         if reply is None:
             return None
         # TD-5015: a viewer's session_list carries every computer's rows;
@@ -10191,20 +10208,25 @@ class Daemon:
     def _store_recoveries(self) -> list[StoreRecovered]:
         """ERR2B-04: each store that could not be read at start, and what came back."""
         found = [self._session_store.recovery, jobs_recovery(self.data_dir), self._audit_recovery]
-        return [
-            StoreRecovered(
-                store=r.store,  # type: ignore[arg-type]
-                kept_as=r.kept_as,
-                from_backup=r.from_backup,
-                rebuilt=r.rebuilt,
-                memory_only=r.memory_only,
-            )
-            for r in found
-            if r is not None
-        ]
+        return [_store_recovered(r) for r in (*found, *self._kept_files()) if r is not None]
+
+    def _kept_files(self, since: int = 0) -> list[Recovery]:
+        """The small files kept aside, in the data folder and in the chats' projects."""
+        projects = {r.workspace_path for r in self._session_store.records()}
+        return kept_files(self.data_dir, projects, since)
+
+    async def _tell_kept_files(self, exclude: Any = None) -> None:
+        """Tell the open windows of each file found unreadable since the last time (TD-5569)."""
+        since, self._told_kept = self._told_kept, kept_count()
+        if since == self._told_kept:
+            return
+        for row in self._kept_files(since):
+            payload = scrub_wire_json(_store_recovered(row).model_dump_json())
+            await self.ws_server.broadcast(payload, loopback_only=True, exclude=exclude)
 
     async def _on_handshake(self, connection: Any) -> None:
         await self.hub.on_handshake(connection)
+        await self._tell_kept_files(exclude=connection)
         if self.ws_server.peer_view(connection).loopback:
             for event in self._store_recoveries():
                 with contextlib.suppress(Exception):

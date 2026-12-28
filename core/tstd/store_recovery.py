@@ -11,7 +11,9 @@ said nothing, and the next save overwrote the file for good. Now:
 - the chat list is rebuilt from the session folders it does not name
   (``sessions/<id>/``), as far as their own files say where they belong, and
   one that is gone is recovered the same way (TD-5568);
-- what happened is kept as a ``Recovery`` for the daemon to tell the windows.
+- what happened is kept as a ``Recovery`` for the daemon to tell the windows;
+- a small file, such as the stars or a switch, is kept aside the same way and
+  starts anew (``keep_damaged``, TD-5569).
 """
 
 from __future__ import annotations
@@ -20,7 +22,8 @@ import contextlib
 import json
 import os
 import shutil
-from dataclasses import dataclass
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -35,7 +38,7 @@ log = get_logger("tstd.store_recovery")
 class Recovery:
     """One store that could not be read, and what came back."""
 
-    store: str  # "sessions", "jobs" or "audit"
+    store: str  # "sessions", "jobs", "audit" or a small file's (``keep_damaged``)
     kept_as: str  # the damaged file's new name, beside the store; "" when it was gone
     from_backup: int  # rows read back from <name>.bak
     rebuilt: int  # session rows rebuilt from their folders
@@ -85,6 +88,49 @@ def set_aside(path: Path) -> Path | None:
         return None
     log.warning("store file unreadable; kept aside", extra={"extra_fields": {"path": str(target)}})
     return target
+
+
+#: The small files this process found unreadable: where each is now, and what is told.
+_KEPT: list[tuple[Path, Recovery]] = []
+
+
+def keep_damaged(path: Path, store: str, error: object = "not what this version writes") -> None:
+    """Keep a small file that cannot be read, before anything is written in its place (TD-5569).
+
+    It reads as empty, or as the default, so the next save would have ended
+    what stood in it. In a newer version's folder it stays where it is, and
+    nothing is written over it there.
+    """
+    note_kept(set_aside(path) or path, store, error)
+
+
+def note_kept(kept: Path, store: str, error: object = "") -> None:
+    """A damaged file is kept as *kept*: the windows are told of it."""
+    if not any(known == kept for known, _ in _KEPT):
+        _KEPT.append((kept, Recovery(store, kept.name, from_backup=0, rebuilt=0, error=str(error))))
+
+
+def kept_count() -> int:
+    """How many small files this process has kept so far."""
+    return len(_KEPT)
+
+
+def kept_files(data_dir: Path, workspaces: Iterable[str], since: int = 0) -> list[Recovery]:
+    """The small files kept in *data_dir* and *workspaces* that are still there.
+
+    One in the data folder is named from there, one in a project by its whole
+    path. With *since*, a ``kept_count`` from before, only the ones after it.
+    """
+    homes = [Path(w) for w in workspaces]
+    found = []
+    for kept, row in _KEPT[since:]:
+        if not kept.exists():
+            continue
+        if kept.is_relative_to(data_dir):
+            found.append(replace(row, kept_as=kept.relative_to(data_dir).as_posix()))
+        elif any(kept.is_relative_to(home) for home in homes):
+            found.append(replace(row, kept_as=str(kept)))
+    return found
 
 
 def _free_name(path: Path, name: str) -> Path:
