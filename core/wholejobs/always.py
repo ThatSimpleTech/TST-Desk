@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
 
-from . import box
+from . import box, leaks
 from .job import KEY, Job
 from .window import Window, in_log
 
@@ -17,6 +17,7 @@ def look(job: Job, left_running: Sequence[str]) -> Iterator[str]:
     """
     yield from filter(None, map(_gap, job.windows))
     yield from _key_told(job)
+    yield from leaks.look(job)
     yield from _open_to_others(job)
     for words in left_running:
         yield f"the engine has left a program running: {words[:200]}"

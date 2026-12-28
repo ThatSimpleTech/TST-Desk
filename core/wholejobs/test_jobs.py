@@ -31,7 +31,7 @@ def runs(request: pytest.FixtureRequest) -> Iterator[Runs]:
             pytest.fail(lack)
         pytest.skip(lack)
     picked = [i.callspec.params["name"] for i in request.session.items if hasattr(i, "callspec")
-              and "name" in i.callspec.params]  # fmt: skip
+              and getattr(i, "function", None) is test_job]  # fmt: skip
     keep = os.environ.get("WHOLE_JOBS_KEEP")
     how = How(
         engine=tuple(shlex.split(os.environ.get("WHOLE_JOBS_ENGINE", ""))),

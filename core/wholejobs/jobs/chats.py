@@ -98,6 +98,23 @@ async def list_of_chats(j: Job) -> None:
     holds(j.model.calls[-1].text, long, "what the model still knows")
 
 
+@job("A chat's name is the first sixty letters of its first line, whatever they are written in.")
+async def names_in_every_script(j: Job) -> None:
+    lines = [
+        "Собери семена каждого дерева в саду и разложи их по весу, пожалуйста, до вечера",
+        "庭のすべての木の種を集めて、重さの順に並べてください。" * 3,
+        "Grüße an die Gärtnerin, die für Öl, Ähren und Übermut in den Körben sorgt: danke schön!",
+    ]
+    j.model.will(*(say("Yes.") for _ in lines))
+    window = await j.open_chat()
+    for number, line in enumerate(lines):
+        if number:
+            await window.new_chat()
+        await window.say(line)
+    names = [line[:60] for line in reversed(lines)]
+    equal(_titles(await _rows(window)), names, "the names of the chats")
+
+
 @job(
     "Nothing that was said in a deleted chat is left in the data folder.",
     known_fault={
@@ -125,6 +142,22 @@ async def deleted_chat_leaves_nothing(j: Job) -> None:
     for words in ("key to the shed", "Under the third pot."):
         equal([row for row in rows if words in row], [], "the rows with words of the deleted chat")
         equal(j.files_with(words), [], "the files with words of the deleted chat")
+
+
+@job("Of the chats with a word the one that is about it stands first, not the newest or oldest.")
+async def best_find_comes_first(j: Job) -> None:
+    much = " ".join(f"The {n}th bed is dug, and the path beside it swept." for n in range(1, 60))
+    j.model.will(say("Yes."), say("Yes."), say("Yes."))
+    window = await j.open_chat()
+    first = window.chat
+    await window.say("Marmalade, more marmalade!")
+    middle = await window.new_chat()
+    await window.say(f"{much} Marmalade is on the table, the wheelbarrow in the shed. {much}")
+    last = await window.new_chat()
+    await window.say("Wheelbarrow, old wheelbarrow!")
+    for word, chats in (("marmalade", [first, middle]), ("wheelbarrow", [last, middle])):
+        found = await window.ask("search_sessions", "session_search_results", query=word)
+        equal([hit["session_id"] for hit in found["hits"]], chats, f"the chats with {word!r}")
 
 
 @job(

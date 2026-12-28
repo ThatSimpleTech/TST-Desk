@@ -94,3 +94,24 @@ async def files_can_be_fetched(j: Job) -> None:
     copy.unlink()
     gone = await _piece(late, chat, report, 0)
     equal(gone["error_code"], "artifact_not_found", "a copy that is gone")
+
+
+@job("A file is offered under a name that says what it is and that every computer can take.")
+async def names_of_sent_files(j: Job) -> None:
+    # Turned round in the middle, the first looks like a text and is a program.
+    names = {
+        "plan\u202etxt.exe": "plantxt.exe",
+        "a\u2066b\u2069\u200f.txt": "ab.txt",
+        "two\nlines\x07.txt": "twolines.txt",
+        "what?<is>|this*.txt": "what__is__this_.txt",
+        "con.txt": "_con.txt",
+        "é" * 100 + ".txt": "é" * 58 + ".txt",
+    }
+    for number, name in enumerate(names):
+        j.put(name, f"{number}\n")
+    j.model.will(call("send_file", files=list(names)), say("Here they are."))
+    window = await j.open_chat()
+    await window.say("Send me all of them.", approving=True)
+    listed = await window.ask("list_artifacts", "artifact_list", session_id=window.chat)
+    given = [file["name"] for file in listed["artifacts"]]
+    equal(sorted(given), sorted(names.values()), "the names of the files")

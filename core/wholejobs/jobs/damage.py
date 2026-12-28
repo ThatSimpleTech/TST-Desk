@@ -1,11 +1,26 @@
 """Files of the data folder that are damaged when the engine starts."""
 
+import json
 import shutil
+from collections.abc import Sequence
+from itertools import groupby
 
-from wholejobs import WOKEN, Job, equal, holds, job, say, true
+from wholejobs import WOKEN, Job, equal, holds, job, say, true, wait
 from wholejobs.engine import EngineError
 
 NO_TEXT = b"\xff\xfe\x00bad\x80"
+
+
+def _lines_of(lines: Sequence[str], text: str) -> list[int]:
+    """Which lines of a chat's file hold this text of an answer, in as many pieces as it came."""
+    pieces = [json.loads(line).get("delta") or "" for line in lines]
+    begins = "".join(pieces).index(text)
+    found, at = [], 0
+    for number, piece in enumerate(pieces):
+        if piece and at < begins + len(text) and at + len(piece) > begins:
+            found.append(number)
+        at += len(piece)
+    return found
 
 
 @job(
@@ -14,7 +29,8 @@ NO_TEXT = b"\xff\xfe\x00bad\x80"
 )
 async def damaged_files(j: Job) -> None:
     j.model.will(
-        say("Red, ", "green, ", "blue, ", "white."),
+        # The window has each word before the next one is said, so no two are one message.
+        say("Red, ", wait("Red, "), "green, ", wait("green, "), "blue, ", wait("blue, "), "white."),
         say("The beds are ready."),
         say("It is open."),
         say("And black.", asked="Which one is missing?"),
@@ -22,7 +38,11 @@ async def damaged_files(j: Job) -> None:
     )
     window = await j.open_chat()
     colours = window.chat
-    await window.say("Which colours?")
+    await window.write("Which colours?")
+    for word in ("Red, ", "green, ", "blue, "):
+        await window.sees(word)
+        j.model.go_on(word)
+    await window.end()
     beds = await window.new_chat()
     await window.say("Are the beds ready?")
     gate = await window.new_chat()
@@ -47,10 +67,11 @@ async def damaged_files(j: Job) -> None:
     chats = j.data / "sessions"
     log = chats / colours / "events.jsonl"
     lines = log.read_text().splitlines(keepends=True)
-    (green,) = [i for i, line in enumerate(lines) if '"green, "' in line]
-    (blue,) = [i for i, line in enumerate(lines) if '"blue, "' in line]
-    lines[green] = lines[green].replace('"assistant_delta"', '"assistant_glow"')
-    lines[blue] = ""
+    green, blue = _lines_of(lines, "green, "), _lines_of(lines, "blue, ")
+    for number in green:
+        lines[number] = lines[number].replace('"assistant_delta"', '"assistant_glow"')
+    for number in blue:
+        lines[number] = ""
     log.write_text("".join(lines) + '{"type": "assistant_del')
     # What the model knows of the second chat is cut off; the third one's small files are junk.
     memory = chats / beds / "conversation.json"
@@ -75,7 +96,7 @@ async def damaged_files(j: Job) -> None:
     new = await j.window()
     await new.show(colours)
     true(new.all("store_recovered"), "a second window is not told of the damage")
-    gaps = [m["kind"] for m in new.all("event_unreadable")]
+    gaps = [kind for kind, _ in groupby(m["kind"] for m in new.all("event_unreadable"))]
     equal(gaps, ["assistant_glow", ""], "what is told of the messages that cannot be read")
     seqs = [m["seq"] for m in new.of_chat()]
     equal(seqs, list(range(1, len(seqs) + 1)), "the numbers of the chat's messages")
@@ -173,7 +194,7 @@ LINES = "one\u2028two\u2029three\u0085four"
     "What was said comes back letter for letter after a restart, with every sign for a new line.",
     may_swap=WOKEN,
     known_fault={
-        "messages that cannot be read after a restart: 2": "The engine cuts the chat's file into "
+        "messages cannot be read after a restart": "The engine cuts the chat's file into "
         "lines at three signs that stand in the text (U+2028, U+2029, U+0085). Each message with "
         "one of them is lost at the next start, the person's and the model's. In every run."
     },
@@ -191,11 +212,9 @@ async def every_letter_comes_back(j: Job) -> None:
     await j.start_again(window)
     new = await j.window()
     await new.show(window.chat)
-    came = (
-        [m["content"] for m in new.all("user_turn")],
-        [m["delta"] for m in new.all("assistant_delta")],
-    )
-    equal((came[0][0], came[1][0]), (asked[0], told[0]), "the first turn after a restart")
+    came = new.turns()
+    said = [([question], answer) for question, answer in zip(asked, told, strict=True)]
+    equal(came[0], said[0], "the first turn after a restart")
     lost = new.all("event_unreadable")
-    if equal(len(lost), 0, "messages that cannot be read after a restart"):
-        equal(came, (asked, told), "every turn after a restart")
+    if true(not lost, "messages cannot be read after a restart"):
+        equal(came, said, "every turn after a restart")

@@ -105,6 +105,19 @@ def every() -> dict[str, Kind]:
     return dict(sorted(_KINDS.items(), key=lambda k: (k[1].subject, k[0])))
 
 
+def _tells(path: Path, text: str) -> bool:
+    """Whether a chat's file holds this text, as one thing or as pieces of an answer."""
+    data = path.read_bytes()
+    if text.encode() in data:
+        return True
+    if path.name != "events.jsonl":
+        return False
+    with contextlib.suppress(ValueError):  # a line is being written
+        lines = [json.loads(line) for line in data.split(b"\n") if line]
+        return text in "".join(line.get("delta") or "" for line in lines)
+    return False
+
+
 class Job:
     """One job while it runs: the engine, the model, the windows, the folders."""
 
@@ -235,16 +248,15 @@ class Job:
     async def saved(self, text: str = "", seconds: float = 60) -> None:
         """Until *text*, if any, stands in a chat's file and the engine has stopped writing.
 
+        A text of the model's may stand there in any number of pieces.
         A window can have a text a moment before the disk, and the list of chats is written
         again a quarter of a second later. A kill in between would leave it to the clock what
         is there afterwards. That the engine writes no more only a clock can tell: one second.
         """
-        wanted = text.encode()
         async with asyncio.timeout(seconds):
             before, since = self._written(), time.monotonic()
             while time.monotonic() - since < 1 or not (
-                not wanted
-                or any(wanted in path.read_bytes() for path in before if "sessions" in path.parts)
+                not text or any(_tells(path, text) for path in before if "sessions" in path.parts)
             ):
                 await asyncio.sleep(0.05)
                 if (now := self._written()) != before:

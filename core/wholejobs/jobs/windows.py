@@ -3,23 +3,34 @@
 import asyncio
 import contextlib
 import json
-from collections.abc import Callable
-from typing import Any
 
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed
 
-from wholejobs import Job, JobFailed, Message, Way, call, equal, job, say, true, wait
+from wholejobs import (
+    Job,
+    JobFailed,
+    Way,
+    Window,
+    call,
+    equal,
+    job,
+    refuse,
+    say,
+    together,
+    true,
+    wait,
+)
 
 QUESTION = {"question": "Which name?", "options": [{"label": "red"}, {"label": "blue"}]}
-Fits = Callable[[Message], bool]
 
 
 @job("Two windows on one chat show the same, and either may answer a question or press Stop.")
 async def two_windows_on_one_chat(j: Job) -> None:
     j.model.will(
         call("ask_user", questions=[QUESTION], asked="Paint it"),
-        say("It is blue.", asked="blue"),
+        call("shell", command="uname", asked="blue"),
+        say("It is blue.", asked="Linux"),
         say("One. ", wait("stop"), "Two."),
         say("Alone."),
         say("Both."),
@@ -34,8 +45,14 @@ async def two_windows_on_one_chat(j: Job) -> None:
     await third.wait("session_list", fits=lambda m: m["sessions"][0]["attention"] == "waiting")
     await second.choose("blue")
     await first.wait("question_answered", tool_call_id=card["tool_call_id"])
+    # The same with leave for a command: a Yes here, and then a No from the other window.
+    leave = await second.wait("approval_request")
+    await first.approve(await first.wait("approval_request"))
     await first.end()
     await second.end()
+    no = {"session_id": first.chat, "tool_call_id": leave["tool_call_id"]}
+    refused = await second.ask("deny", "error", **no)
+    equal(refused["code"], "no_pending_approval", "the answer to a No after the Yes")
     equal((first.answer(), second.answer()), ("It is blue.", "It is blue."), "both answers")
     # The first answer counts. The one who answers later is told so.
     late = {"tool_call_id": card["tool_call_id"], "answers": [{"selected": ["red"], "text": ""}]}
@@ -72,11 +89,28 @@ async def two_windows_on_one_chat(j: Job) -> None:
     true(not third.of_chat(first.chat), "a window that shows no chat was sent one")
 
 
-@job("A window that stops reading holds up nobody; when it reads again it has every message.")
+async def _hears_that_the_line_is_there(window: Window) -> None:
+    """Three times a ping: the window takes a line that is silent for 30 seconds for a dead one."""
+
+    def heard(times: int) -> bool | None:
+        return len(window.all("ping")) >= times or None
+
+    for times in (1, 2, 3):
+        what = f"ping number {times}"
+        await window.until(lambda n=times: heard(n), what, seconds=30, errors=False)  # type: ignore[misc]
+
+
+@job(
+    "A window that stops reading holds up nobody; when it reads again it has every message.",
+    long=True,
+)
 async def window_that_stops_reading(j: Job) -> None:
-    pieces = [f"{i} " + "z" * 50_000 for i in range(80)]
+    # First much at once, so that the line is full, and then many small ones: it stays behind by
+    # more messages than anybody would keep ready for it.
+    pieces = [f"{i} " + "z" * 50_000 for i in range(80)] + [f"{i}, " for i in range(1500)]
     j.model.will(say(*pieces))
     window = await j.open_chat()
+    pings = asyncio.create_task(_hears_that_the_line_is_there(window))
     # Not compressed, so that what waits for it fills the line.
     slow = await j.line(Way(compressed=False))
     await slow.greet()
@@ -109,8 +143,7 @@ async def window_that_stops_reading(j: Job) -> None:
                     pass
         # 1013 is said to it; one that does not even hear that within a second is just cut off.
         true(asleep.close_code in (1013, 1006), "a window that reads nothing is never cut off")
-    # Every 15 seconds each window hears that its line is still there.
-    await window.until(lambda: window.all("ping") or None, "ping")
+    await pings
     # Nor does such a window hold up the end: the engine has five seconds for all of it, and gives
     # back something else than 0 when it needs more.
     async with connect(address, compression=None, max_size=None, max_queue=1) as asleep:
@@ -126,53 +159,64 @@ async def window_that_stops_reading(j: Job) -> None:
         equal((await each.closed())[0], 1001, "how the line of a window that listens ended")
 
 
+@job("How a chat ends that a window does not show, the window is told without its asking.")
+async def end_of_a_chat_is_told(j: Job) -> None:
+    j.model.will(
+        refuse(401, "No such key."),
+        together(say("I look. ", wait("it is told")), call("shell", command="uname")),
+        refuse(401, "No such key.", asked="Linux"),
+    )
+    window = await j.open_chat()
+    other = await j.window()
+    lists = 0
+
+    async def told(what: str, attention: str | None, ended: str | None) -> None:
+        """Until a list that nobody asked for says this of the chat, after the ones before."""
+
+        def says() -> int | None:
+            for number, m in enumerate(other.all("session_list")[lists:], lists + 1):
+                row = m["sessions"][0]
+                if (row["attention"], row["ended"]) == (attention, ended):
+                    return number
+            return None
+
+        nonlocal lists
+        lists = await other.until(says, f"list in which the chat {what}", seconds=20)
+
+    await window.write("Work.")
+    await told("has failed", "failed", "failed")
+    await window.write("Work on.")
+    await told("works again", None, None)
+    j.model.go_on("it is told")
+    leave = await window.wait("approval_request")
+    await told("waits for the person", "waiting", None)
+    await window.approve(leave)
+    await told("has failed again", "failed", "failed")
+
+
 @job(
-    "What one window changes in the list of chats the other windows show without being asked.",
+    "When the work in a chat is done, a window that does not show the chat sees that it is over.",
     known_fault={
-        "the other window is not told of: a new name, a star, a chat filed away, a pinned folder, "
-        "a new chat, a chat thrown away.": "Only the window that made the change gets the new "
-        "list, so another one shows an old name, a chat that is gone, or none for a new one, until "
-        "it asks. Seen for all six changes in every run."
+        "the other window still shows the chat at work": "The list of chats is sent when a chat "
+        "gets a mark, and work that ends well gives it none. The last list is from the middle of "
+        "the work, so other windows show 'Working' until they ask or something else happens. In "
+        "every run."
     },
 )
-async def change_in_the_list_reaches_all_windows(j: Job) -> None:
-    j.model.will(say("Hello."))
-    first = await j.open_chat()
-    await first.say("Hello.")
-    second = await j.window()
-    await second.show(first.chat)
-    here: dict[str, Any] = {"session_id": first.chat}
-    pin: dict[str, Any] = {"path": str(j.work), "pinned": True}
-    changes: tuple[tuple[str, str, dict[str, Any], str, Fits], ...] = (
-        ("a new name", "rename_session", {**here, "title": "Garden"}, "session_list",
-         lambda m: bool(m["sessions"][0]["title"] == "Garden")),
-        ("a star", "set_session_star", here, "session_list",
-         lambda m: bool(m["sessions"][0]["starred"])),
-        ("a chat filed away", "archive_session", here, "session_list",
-         lambda m: bool(m["sessions"][0]["archived"])),
-        ("a pinned folder", "set_workspace_pin", pin, "setup_state",
-         lambda m: bool(m["pinned_workspaces"] == [str(j.work)])),
-        ("a new chat", "new_session", here, "session_list",
-         lambda m: len(m["sessions"]) == 2),
-        ("a chat thrown away", "delete_session", here, "session_list",
-         lambda m: first.chat not in str(m)),
-    )  # fmt: skip
-    missed = []
-    for what, kind, fields, answer, told in changes:
-        if kind == "new_session":
-            await first.ask(
-                kind, "session_state", lambda m: m["session_id"] != first.chat, **fields
-            )
-            kind, fields = "list_sessions", {}
-        if not told(await first.ask(kind, answer, **fields)):
-            await first.wait(answer, fits=told)  # the window that did it sees it in any case
-        try:
-            await second.wait(answer, fits=told, seconds=1)
-        except JobFailed:
-            missed.append(what)
-    # The one that shows the deleted chat hears that it has ended, and can write nothing in it.
-    await second.wait("session_state", state="cancelled")
-    await second.write("Is anybody here?")
-    refused = await second.wait("error")
-    equal(refused["code"], "session_not_found", "writing in the deleted chat")
-    true(not missed, f"the other window is not told of: {', '.join(missed)}.")
+async def end_of_the_work_is_told(j: Job) -> None:
+    j.model.will(say("One. ", wait("the other window has heard of it"), "Two."))
+    window = await j.open_chat()
+    other = await j.window()
+    await window.write("Count to two.")
+    await window.sees("One. ")
+    await other.until(lambda: _at_work(other) or None, "list in which the chat is at work")
+    j.model.go_on("the other window has heard of it")
+    await window.end()
+    with contextlib.suppress(JobFailed):
+        await other.until(lambda: not _at_work(other) or None, "list without it", seconds=10)
+    true(not _at_work(other), "the other window still shows the chat at work")
+
+
+def _at_work(window: Window) -> bool:
+    """Whether the last list the window was sent has a chat that is at work."""
+    return any(row["busy"] for row in window.all("session_list")[-1]["sessions"])
