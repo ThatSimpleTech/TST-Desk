@@ -1782,6 +1782,10 @@ class Daemon:
         self._audit_recovery: Recovery | None = None
         # TD-5569: how many of the kept small files the open windows know of.
         self._told_kept = 0
+        # TD-5569: how many reads of the settings' state have begun, and of the
+        # finished ones the state of the one that began last.
+        self._setup_reads = 0
+        self._newest_setup: tuple[int, SetupState] | None = None
         # When set, a watchdog task shuts the daemon down if this host dies.
         self._parent_pid = parent_pid
         self._parent_poll_interval = 1.0
@@ -2157,6 +2161,27 @@ class Daemon:
         return await self._client_for((config or self.config).tier("brain"))
 
     async def _setup_state_event(self) -> SetupState:
+        """The settings as they are now, never older than what a caller already got.
+
+        A read waits for the key store and the connectors, so of two that run at
+        once the older may finish last: two windows that changed a setting at the
+        same moment could then end on the setting before (TD-5569). It gets what
+        the newer one read, which holds its own change too. Nobody waits for
+        another read. The caller sends it without yielding first.
+        """
+        self._setup_reads += 1
+        begun = self._setup_reads
+        state = await self._read_setup_state()
+        if self._newest_setup is None or begun > self._newest_setup[0]:
+            self._newest_setup = (begun, state)
+        return self._newest_setup[1]
+
+    def _newest_setup_frame(self) -> str:
+        """The newest state read, for a caller that sent something since its own read (TD-5569)."""
+        assert self._newest_setup is not None
+        return scrub_wire_json(self._newest_setup[1].model_dump_json())
+
+    async def _read_setup_state(self) -> SetupState:
         """Current onboarding state (TD-1101): key presence + preset choice.
 
         ``has_api_key`` is the wizard's first-run signal; presence is probed
@@ -3176,6 +3201,9 @@ class Daemon:
         self._slug_snapshot = _snapshot_slugs(self.config)
         log.info("model added", extra={"extra_fields": {"preset": name}})
         await self._tell_other_windows_the_catalog()
+        await self._note_phone_change(
+            MODELS_AND_KEYS, f"added the model '{msg.label}' ({msg.slug})."
+        )
         return (await self._setup_state_event()).model_dump_json()
 
     async def _handle_catalog_edit(
@@ -5202,7 +5230,9 @@ class Daemon:
             reply = await self._dispatch_message(raw, _connection)
         finally:
             _ANSWERING.reset(token)
-        await self._tell_kept_files()
+        if self._told_kept != kept_count():
+            # On its own: the reply in hand takes its place before anything newer (TD-5569).
+            self._tasks.append(asyncio.create_task(self._tell_kept_files(), name="kept-files"))
         if reply is None:
             return None
         # TD-5015: a viewer's session_list carries every computer's rows;
@@ -6262,6 +6292,7 @@ class Daemon:
                 hub=self.hub,
                 trust=self.device_trust,
                 setup_state=self._setup_state_event,
+                newest=self._newest_setup_frame,
             )
         if isinstance(msg, RotateRemoteToken):
             return await self._handle_rotate_remote_token()
@@ -6652,12 +6683,7 @@ class Daemon:
             return scanned.model_dump_json()
 
         if isinstance(msg, AddModel):
-            added = await self._handle_add_model(msg)
-            if json.loads(added).get("type") == "setup_state":
-                await self._note_phone_change(
-                    MODELS_AND_KEYS, f"added the model '{msg.label}' ({msg.slug})."
-                )
-            return added
+            return await self._handle_add_model(msg)
 
         if isinstance(msg, TestModel):
             return (await self._test_model(msg.preset)).model_dump_json()
@@ -8330,13 +8356,14 @@ class Daemon:
 
     async def _handle_set_remote_attach(self, msg: SetRemoteAttach) -> str:
         """The Settings toggle; the other windows and the phones show it too."""
-        reply = await self._switch_remote_attach(msg)
-        if json.loads(reply)["type"] != "error":
-            await self._tell_other_windows_the_catalog()
-        return reply
+        refused = await self._switch_remote_attach(msg)
+        if refused is not None:
+            return refused
+        await self._tell_other_windows_the_catalog()
+        return (await self._setup_state_event()).model_dump_json()
 
-    async def _switch_remote_attach(self, msg: SetRemoteAttach) -> str:
-        """Persist the switch and rebind the extra listener only."""
+    async def _switch_remote_attach(self, msg: SetRemoteAttach) -> str | None:
+        """Persist the switch and rebind the extra listener only. An error frame when refused."""
         # TD-5419: checked here, not only at dispatch: pairing turns remote
         # attach on through this handler (review round 2).
         if msg.enabled and managed_guard.remote_off(self.config):
@@ -8376,7 +8403,7 @@ class Daemon:
             await self.ws_server.apply_bind("")
         self.remote_attach_enabled = msg.enabled
         save_remote_attach(self.data_dir, msg.enabled, self.remote_attach_last_bind)
-        return (await self._setup_state_event()).model_dump_json()
+        return None
 
     async def _handle_rotate_remote_token(self) -> str:
         """New phone token from Settings (TD-5005); answers with setup_state."""
@@ -8618,11 +8645,12 @@ class Daemon:
         turned_on = False
         if self.ws_server.extra_host is None:
             turned_on = not self.remote_attach_enabled
-            refused = json.loads(await self._switch_remote_attach(SetRemoteAttach(enabled=True)))
+            refused = await self._switch_remote_attach(SetRemoteAttach(enabled=True))
             # TD-5419: a policy that keeps remote attach off is the reason,
             # not Tailscale (review round 3).
-            if refused.get("type") == "error" and refused.get("code") == "managed_by_policy":
-                return build_error("managed_by_policy", refused.get("message", ""))
+            why = json.loads(refused) if refused is not None else {}
+            if why.get("code") == "managed_by_policy":
+                return build_error("managed_by_policy", why.get("message", ""))
         host = self.ws_server.extra_host
         if host is None or is_loopback_host(host):
             if turned_on:
