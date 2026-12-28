@@ -501,8 +501,7 @@ export interface SetVoice extends ClientMessage {
 /** Computer-use glow / agent cursor / real-display overlay (TD-3402).
  *
  *  Machine-wide, no session. Persists `{user_data_dir}/cu-indicators.yaml`. The daemon
- *  answers with `setup_state`. Glow and cursor default on; the real-display overlay
- *  defaults off. */
+ *  answers with `setup_state`. All three default on. */
 export interface SetCuIndicators extends ClientMessage {
   type: "set_cu_indicators";
   glow: boolean;
