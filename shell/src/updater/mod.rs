@@ -182,9 +182,9 @@ impl Updater {
     /// went (TD-5583).
     fn tell_failure(&self, app: &AppHandle, failure: Option<stage::Failure>) {
         let current = self.snapshot().current;
-        let Some(failure) = failure.filter(|f| {
-            plan::compare_versions(&current, &f.version) == std::cmp::Ordering::Less
-        }) else {
+        let Some(failure) = failure
+            .filter(|f| plan::compare_versions(&current, &f.version) == std::cmp::Ordering::Less)
+        else {
             return;
         };
         let detail = plan::install_failed_detail(&failure.version, &current, &failure.why);

@@ -372,8 +372,8 @@ mod copy;
 
 pub use copy::{
     checksum_failed_detail, downloading_detail, held_detail, install_failed_detail,
-    last_try_detail, managed_toggle_detail, manual_detail, no_release_detail, off_line_detail, policy_broken_detail, ready_detail, unpackaged_detail,
-    up_to_date_detail,
+    last_try_detail, managed_toggle_detail, manual_detail, no_release_detail, off_line_detail,
+    policy_broken_detail, ready_detail, unpackaged_detail, up_to_date_detail,
 };
 
 /// Absent or unreadable means on — the same default as Claude Desktop.
