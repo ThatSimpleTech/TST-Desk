@@ -24196,11 +24196,12 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
   the proposals are lines, except one the person has opened. Other option: all of them open, as in Classic. Three
   open cards leave no room to read any of them, and an answer stands in view without what it answers.
 - So the next card opens where the last one was answered, and Stop comes to lie there after the last. The second press
-  of a double press (within 500 ms, at most 40 px from the first) does not count there: it approved a plan nobody had
-  read, or stopped the turn. This is not the pause TD-5307 had, which was taken out because it dropped clicks: a press
-  on another spot, a key, a single press, and request after request all count at once, and Classic holds nothing back.
-  Other options: the next card opens a moment later, and then jumps under a finger that is on its way; or it waits as
-  a line, which costs a press for each card.
+  of a double press on a card (within 500 ms and on the same spot: 40 px for a finger, 8 for a mouse) does not count
+  when the first took the card away: it approved a plan nobody had read, or stopped the turn. Whoever goes on tapping
+  has not read it either. This is not the pause TD-5307 had, which was taken out because it dropped clicks: a press on
+  another spot, one after a press anywhere else in the window, a key, and request after request all count at once, and
+  Classic holds nothing back. Other options: the next card opens a moment later, and then jumps under a finger that is
+  on its way; or it waits as a line, which costs a press for each card.
 - The keys on a request for a yes, Esc and Ctrl+Enter, are named in Modern and Retro only while the keyboard is in
   that card, because they do nothing elsewhere. Classic names them always, as before.
 - The question of a row in Settings has two answers. In Modern the way back says "Keep", because the other one takes

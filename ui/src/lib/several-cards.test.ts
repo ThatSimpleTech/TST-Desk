@@ -476,9 +476,10 @@ describe.each<LookId>(["modern", "retro"])("one kind of card open at a time in %
 });
 
 /** A press of the pointer on whatever lies at that place; the page has no layout here. */
-function tap(target: Element, more: MouseEventInit = {}): void {
+function tap(target: Element, more: MouseEventInit = {}, by = "touch"): void {
   const event = new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1, clientX: 300, clientY: 560, ...more });
-  Object.defineProperty(event, "timeStamp", { value: performance.now() });
+  Object.defineProperty(event, "timeStamp", { value: now });
+  Object.defineProperty(event, "pointerType", { value: by });
   target.dispatchEvent(event);
   flushSync();
 }
@@ -489,11 +490,7 @@ let now = 10_000;
 const decided = (): unknown[] => connection.sent.map((msg) => (msg as { type: string }).type);
 
 describe.each<LookId>(["modern", "retro"])("a double press in %s", (look) => {
-  beforeEach(() => {
-    now += 60_000;
-    vi.spyOn(performance, "now").mockImplementation(() => now);
-  });
-  afterEach(() => void vi.mocked(performance.now).mockRestore());
+  beforeEach(() => void (now += 60_000));
 
   it("on a request answers the request, not the plan that opens in its place", () => {
     open(look);
@@ -504,8 +501,11 @@ describe.each<LookId>(["modern", "retro"])("a double press in %s", (look) => {
     tap(part("plan-review-go")[0], { clientX: 306, clientY: 552 });
     now += 130;
     tap(part("plan-review-go")[0]);
+    // Whoever goes on tapping has not read it either.
+    now += 300;
+    tap(part("plan-review-go")[0]);
     expect(decided()).toEqual(["approve"]);
-    now += 400;
+    now += 510;
     tap(part("plan-review-go")[0]);
     expect(decided()).toEqual(["approve", "review_plan"]);
   });
@@ -530,7 +530,7 @@ describe.each<LookId>(["modern", "retro"])("a double press in %s", (look) => {
     now += 200;
     tap(stop);
     expect(stopped).not.toHaveBeenCalled();
-    now += 400;
+    now += 510;
     tap(stop);
     expect(stopped).toHaveBeenCalledOnce();
   });
@@ -545,6 +545,33 @@ describe.each<LookId>(["modern", "retro"])("a double press in %s", (look) => {
     now += 100;
     part("plan-review-go")[0].click();
     expect(decided()).toEqual(["approve", "answer_question", "review_plan"]);
+  });
+
+  it("holds back no press after one that was not on a card: two chats or pages, one after the other", () => {
+    open(look);
+    come(memory);
+    const [first, second] = [0, 1].map(() => page.appendChild(document.createElement("button")));
+    const went = vi.fn();
+    // The first page has no place for the card, so it goes.
+    first.addEventListener("click", () => (bindMemoryProposal(null), flushSync()));
+    second.addEventListener("click", went);
+    tap(first);
+    expect(part("memory-card")).toEqual([]);
+    now += 200;
+    tap(second, { clientY: 578 });
+    expect(went).toHaveBeenCalledOnce();
+  });
+
+  it("holds a mouse to the spot: the next line down is another one", () => {
+    open(look);
+    come(question("q1"), plan, steering("sp-1"));
+    tap(line("The agent's plan"), {}, "mouse");
+    now += 300;
+    tap(line("steering edit"), { clientY: 594 }, "mouse");
+    expect(part("steering-accept")).toHaveLength(1);
+    now += 300;
+    tap(part("steering-accept")[0], { clientY: 596 }, "mouse");
+    expect(decided()).toEqual([]);
   });
 
   it("answers request after request as fast as they are pressed", () => {
@@ -564,6 +591,7 @@ describe.each<LookId>(["modern", "retro"])("a double press in %s", (look) => {
 it("Classic counts every press, as before", () => {
   open("classic");
   come(approval("a"), plan);
+  now += 60_000;
   tap(part("approval-approve")[0]);
   tap(part("plan-review-go")[0]);
   expect(decided()).toEqual(["approve", "review_plan"]);

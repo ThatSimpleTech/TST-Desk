@@ -18055,6 +18055,8 @@ Retro. Classic is the window as it was. Light, System and Dark work in each of t
       in amber on black
 - [x] The two looks that are not on do not slow the one that is: menus, Settings and a long chat are as fast in
       Classic as without them
+- [x] The message box has its height when the chat comes back into view. On a phone the list and Settings hide the chat,
+      and a box measured then was 16 px high until the next letter; that was so before this story too, in every look
 - [x] In Modern and Retro one kind of card is open at a time: requests for a yes first, then a question, then a plan,
       then the proposals. Each of the others is a line that says what it is and its title, and a press on it opens that
       card and folds the open one. What was typed stays, and a new card never folds the one the person is in, has typed

@@ -3163,8 +3163,9 @@
 	background: var(--color-lifted);
 }
 
-/* The field one types in stops above them. A plan has two rows of answers. */
-:root[data-look="retro"] main > [data-part~="bar"],
+/* The field one types in stops above them. A plan has two rows of answers. The
+   note of a request is beside its answers, so its bar needs none. */
+:root[data-look="retro"] main > [data-part~="bar"]:not([data-part~="approval-bar"]),
 :root[data-look="retro"] main > [data-part~="bar"] > [data-part~="card-box"] {
 	scroll-padding-bottom: 56px;
 }

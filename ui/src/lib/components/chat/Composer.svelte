@@ -165,12 +165,29 @@
 	let tallIn: string | null = $state(null);
 	const tall = $derived(tallIn === (session.sessionId ?? ""));
 
+	/** Counts how often the box came into view again. On a phone the list and the
+	    Settings opened from it hide the chat, and a box that is not on the page
+	    has no height to measure. */
+	let shown = $state(0);
+	$effect(() => {
+		const box = textarea;
+		if (box === null || typeof ResizeObserver === "undefined") return;
+		let width = box.offsetWidth;
+		const watch = new ResizeObserver(() => {
+			if (width === 0 && box.offsetWidth > 0) shown += 1;
+			width = box.offsetWidth;
+		});
+		watch.observe(box);
+		return () => watch.disconnect();
+	});
+
 	// Re-measure on every edit; cap growth at MAX_ROWS lines. A look has its own
 	// letters, so the same text can take another height in it (TD-5567).
 	$effect(() => {
 		void value;
 		void tall;
 		void look.current;
+		void shown;
 		const box = textarea;
 		if (box === null) return;
 		const computed = parseFloat(getComputedStyle(box).lineHeight);
@@ -178,7 +195,7 @@
 		const maxHeight = lineHeight * MAX_ROWS + COMPOSER_LINE_PADDING;
 		box.style.height = "auto";
 		const needed = box.scrollHeight;
-		box.style.height = `${Math.min(needed, maxHeight)}px`;
+		if (needed > 0) box.style.height = `${Math.min(needed, maxHeight)}px`;
 		if (value === "") tallIn = null;
 		else if (needed > lineHeight * 2) tallIn = session.sessionId ?? "";
 	});

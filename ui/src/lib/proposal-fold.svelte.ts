@@ -49,46 +49,51 @@ let picked = $state<string | null>(null);
 
 /** A desktop's time for a double click; two taps of a finger are closer. */
 const DOUBLE_PRESS_MS = 500;
-/** How far apart a finger puts them. */
-const SAME_SPOT_PX = 40;
+/** How far apart a finger and a mouse put them. */
+const SAME_SPOT_PX = { finger: 40, mouse: 8 };
 
-/** The last press that counted and the open card it was in, and when a card last
- *  gave up its place to another or to none. */
-let last = { at: -Infinity, x: 0, y: 0, card: null as string | null };
-let changedAt = -Infinity;
+/** The last press: when and where, whether it was in a card or on the line of
+ *  one, and the open card it was in. */
+let last = { at: -Infinity, x: 0, y: 0, onCard: false, card: null as string | null };
+/** Since then a card gave up its place, to another or to none. */
+let changed = false;
 
-/** The open card that holds this element; a line is not open. */
-function cardOf(target: EventTarget | null): string | null {
-	const at = waiting.find((place) => target instanceof Node && place.card()?.contains(target));
-	return at === undefined || isFolded(at.id) ? null : at.id;
-}
-
-/** The second press of a double press, when the first one took the card away
- *  from under it: another card's answers lie there now, or Stop. No press on
- *  another spot is held back, none by key, and none on a request that follows a
- *  request, as those are one card here. */
+/** The second press of a double press, when the first one, on a card, took that
+ *  card away from under it: another card's answers lie there now, or Stop. No
+ *  press on another spot is held back, none by key, none after a press anywhere
+ *  else in the window, and none on a request that follows a request, as those
+ *  are one card here. */
 function onPress(event: MouseEvent): void {
 	if (event.detail === 0) return;
 	// When it was pressed: a busy page comes to it later.
-	const now = event.timeStamp;
-	const card = cardOf(event.target);
+	const at = event.timeStamp;
+	const { clientX: x, clientY: y, target } = event;
+	const place = waiting.find((each) => target instanceof Node && each.card()?.contains(target));
+	const card = place === undefined || isFolded(place.id) ? null : place.id;
+	const spot = "pointerType" in event && event.pointerType === "touch" ? SAME_SPOT_PX.finger : SAME_SPOT_PX.mouse;
 	const again =
 		look.current !== "classic" &&
-		now - last.at < DOUBLE_PRESS_MS &&
-		changedAt >= last.at &&
+		last.onCard &&
+		changed &&
+		at - last.at < DOUBLE_PRESS_MS &&
 		(card === null || card !== last.card) &&
-		Math.hypot(event.clientX - last.x, event.clientY - last.y) < SAME_SPOT_PX;
+		Math.hypot(x - last.x, y - last.y) < spot;
 	if (again) {
 		event.preventDefault();
 		event.stopPropagation();
-	} else last = { at: now, x: event.clientX, y: event.clientY, card };
+		// Who goes on tapping has still not read what is there.
+		last.at = at;
+	} else {
+		last = { at, x, y, onCard: place !== undefined, card };
+		changed = false;
+	}
 }
 
 /** Do what may open another card, and note when it did. */
 function change(what: () => void): void {
 	const before = openId();
 	what();
-	if (before !== null && openId() !== before) changedAt = performance.now();
+	if (before !== null && openId() !== before) changed = true;
 }
 
 function openId(): string | null {
