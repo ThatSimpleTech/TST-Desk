@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.TstDesk" parent="android:Theme.Material.Light.NoActionBar">
+    <!-- Light by day, dark by night (values-night). The page asks for "the phone's own" colours, and the web view
+         answers with those of this theme, not of the phone (TD-5575). -->
+    <style name="Theme.TstDeskBase" parent="android:Theme.Material.Light.NoActionBar" />
+
+    <style name="Theme.TstDesk" parent="Theme.TstDeskBase">
         <!-- The UI is charcoal. Light system icons stay readable on that strip. -->
         <item name="android:statusBarColor">@color/ink</item>
         <item name="android:navigationBarColor">@color/ink</item>

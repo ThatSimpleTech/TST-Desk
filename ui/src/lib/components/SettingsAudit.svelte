@@ -136,7 +136,7 @@
 					<input
 						data-part="field"
 						value={audit.filters.approver ?? ''}
-						placeholder="phone, window, a device name…"
+						placeholder="phone, window…"
 						onchange={(e) => text('approver', e)}
 					/>
 				</label>

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
-// TD-5567: where the list and the form (or the preview) do not fit beside each
-// other, every look but Classic shows one of them at a time, with a way there
+// TD-5567, TD-5575: where the list and the form (or the preview) do not fit beside
+// each other, every look shows one of them at a time, with a way there
 // and a way back. Which of the two fits is a matter for the styles; here it is
 // the page the pane says it is on, and who turns it.
 
@@ -106,13 +106,7 @@ afterEach(async () => {
 });
 
 describe("Scheduled", () => {
-	it("stays as it was in Classic: two columns and no button more", async () => {
-		const pane = await show(ScheduledPane, "classic", "scheduled-pane");
-		expect(pane.hasAttribute("data-page")).toBe(false);
-		expect(document.querySelector("[data-page-turn]")).toBeNull();
-	});
-
-	it.each(["modern", "retro"] as const)("%s starts with the jobs, and goes to the form and back", async (look) => {
+	it.each(["classic", "modern", "retro"] as const)("%s starts with the jobs, and goes to the form and back", async (look) => {
 		narrow(true);
 		const pane = await show(ScheduledPane, look, "scheduled-pane");
 		expect(pane.dataset.page).toBe("list");
@@ -156,16 +150,9 @@ describe("Scheduled", () => {
 });
 
 describe("Artifacts", () => {
-	it("stays as it was in Classic", async () => {
-		const pane = await show(ArtifactPane, "classic", "artifacts-pane");
-		expect(pane.hasAttribute("data-page")).toBe(false);
-		await press("First");
-		expect(document.querySelector("[data-page-turn]")).toBeNull();
-	});
-
-	it("shows the preview in the list's place, and goes back to the row it came from", async () => {
+	it.each(["classic", "modern", "retro"] as const)("%s shows the preview in the list's place, and goes back to the row it came from", async (look) => {
 		narrow(true);
-		const pane = await show(ArtifactPane, "retro", "artifacts-pane");
+		const pane = await show(ArtifactPane, look, "artifacts-pane");
 		expect(pane.dataset.page).toBe("list");
 		await press("Second");
 		expect(pane.dataset.page).toBe("preview");

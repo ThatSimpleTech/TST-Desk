@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 //
 // TD-5575: on a phone the list of chats is a panel over the chat. It goes when
-// it is told to and when a chat was tapped, the open one too. And what only the
-// computer can do, to choose a folder, is not offered there.
+// it is told to and when a chat was tapped, the open one too. What only the
+// computer can do, to choose a folder, is not offered there. And a notice says
+// how high it is, so that a look can end the chat above it.
 
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync, mount, unmount, type Component } from "svelte";
 
@@ -17,9 +19,10 @@ const dialog = vi.hoisted(() => ({ open: vi.fn(async () => "/home/sam/projects/s
 vi.mock("@tauri-apps/plugin-dialog", () => dialog);
 
 import SessionRail from "./components/SessionRail.svelte";
+import ToastStack from "./ToastStack.svelte";
 import WorkspacePicker from "./components/WorkspacePicker.svelte";
 import { chat } from "./chat-store.svelte.js";
-import { clearNotifications, toasts } from "./notifications.svelte.js";
+import { clearNotifications, notify, toasts } from "./notifications.svelte.js";
 import { pickFolder } from "./pick-folder";
 import { resetSessions, sessions, type SessionRow } from "./sessions.svelte.js";
 import { workspaces } from "./workspaces.svelte.js";
@@ -109,5 +112,27 @@ describe("to choose a folder", () => {
 		vi.stubGlobal("__TAURI_INTERNALS__", {});
 		expect(await pickFolder()).toBe("/home/sam/projects/shop");
 		expect(toasts).toEqual([]);
+	});
+});
+
+describe("a notice", () => {
+	it("says how high it is while it stands, and takes its word back", () => {
+		vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+		vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(85);
+		const room = (): string => document.documentElement.style.getPropertyValue("--toasts-height");
+		show(ToastStack as Component<never>);
+		expect(room()).toBe("");
+		notify("checkpoint", { severity: "toast", title: "Checkpoints skip your own changes", body: "Undo leaves them alone." });
+		flushSync();
+		expect(room()).toBe("85px");
+		clearNotifications();
+		flushSync();
+		expect(room()).toBe("");
+		vi.restoreAllMocks();
+	});
+
+	it("has a row of its own under the chat on a phone in Modern", () => {
+		const sheet = readFileSync("src/lib/looks/modern-chat.css", "utf8");
+		expect(sheet).toMatch(/\[data-part~="chat-list"\]:not\(:has\(\[data-part~="chat-jump"\]\)\) \{\s*margin-bottom: calc\(var\(--toasts-height,/);
 	});
 });

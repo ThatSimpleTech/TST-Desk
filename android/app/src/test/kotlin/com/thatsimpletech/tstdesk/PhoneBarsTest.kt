@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 /**
  * TD-5567: the phone's bars follow the look. The page answers with its own
@@ -131,6 +132,15 @@ class PhoneBarsTest {
         assertEquals(other or below, signFlags(other or above, darkAbove = false, darkBelow = true))
         assertEquals(other or above, signFlags(other or below, darkAbove = true, darkBelow = false))
         assertEquals(other, signFlags(other or above or below, darkAbove = false, darkBelow = false))
+    }
+
+    /** The page's "System" colours are those the web view gives it, and that goes by the app's theme (TD-5575). */
+    @Test
+    fun theThemeIsLightByDayAndDarkByNight() {
+        fun base(folder: String) = Regex("name=\"Theme.TstDeskBase\" parent=\"([^\"]+)\"")
+            .find(File("src/main/res/$folder/themes.xml").readText())?.groupValues?.get(1)
+        assertEquals("android:Theme.Material.Light.NoActionBar", base("values"))
+        assertEquals("android:Theme.Material.NoActionBar", base("values-night"))
     }
 
     @Test

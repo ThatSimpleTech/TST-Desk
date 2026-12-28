@@ -98,7 +98,7 @@ describe("before the first paint", () => {
 		return theme();
 	};
 
-	it.each(["modern", "retro", null, "nonsense"])("look.js stamps the stored theme as the app does, look %s", (stored) => {
+	it.each(["modern", "retro", "classic", null, "nonsense"])("look.js stamps the stored theme as the app does, look %s", (stored) => {
 		for (const picked of [null, "light", "dark", "system", "Dark", "", "null"]) {
 			localStorage.clear();
 			if (stored !== null) localStorage.setItem(LOOK_KEY, stored);
@@ -108,16 +108,6 @@ describe("before the first paint", () => {
 			const first = theme();
 			expect(first, String(picked)).toBe(picked === "light" || picked === "dark" ? picked : null);
 			expect(appsTheme(), String(picked)).toBe(first);
-		}
-	});
-
-	it("look.js leaves the theme to the app in Classic, which starts as it always did", () => {
-		for (const picked of ["light", "dark", "system"]) {
-			localStorage.setItem(LOOK_KEY, "classic");
-			localStorage.setItem("tst-desk:theme", picked);
-			run();
-			expect(stamped()).toBe("classic");
-			expect(theme()).toBeNull();
 		}
 	});
 

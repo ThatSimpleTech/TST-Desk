@@ -88,7 +88,8 @@
 			background var(--transition-fast);
 	}
 
-	.mic:hover:not(:disabled) {
+	/* The mouse is on it while it is held, too. */
+	.mic:hover:not(:disabled, .holding) {
 		color: var(--color-ink);
 		background: var(--color-sunken);
 	}

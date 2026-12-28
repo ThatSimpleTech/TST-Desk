@@ -1595,6 +1595,14 @@
 	container: composer / inline-size;
 }
 
+/* While the text is one line the choices stand in the middle of the box: their
+   menus open over the box, not across its edge. */
+@container composer (min-width: 476px) {
+	:root[data-look="modern"] [data-part~="composer-entry"]:not([data-state~="tall"]) :is([data-part~="model-menu"], [data-part~="composer-attach-menu"]) {
+		bottom: calc(100% + 25px);
+	}
+}
+
 @container composer (max-width: 475px) {
 	:root[data-look="modern"] [data-part~="model-controls"] {
 		flex-wrap: nowrap;

@@ -60,7 +60,6 @@
 	import ScheduledPinFields from './ScheduledPinFields.svelte';
 	import ScheduledTemplateFields from './ScheduledTemplateFields.svelte';
 	import { states } from '../looks/parts';
-	import { look } from '../looks/store.svelte.js';
 
 	let empty = $derived(jobsEmptyCopy());
 	let editing = $derived(scheduled.editingId !== null);
@@ -134,9 +133,8 @@
 	let formCopy = $derived(jobFormCopy(editing));
 
 	// The jobs and the form need room to stand beside each other. Where there is
-	// none, every look but Classic shows one of them at a time (TD-5567): the jobs
-	// first, the form with a way back. The size decides, in the styles below.
-	let paged = $derived(look.current !== 'classic');
+	// none, one of them shows at a time (TD-5567, in Classic too since TD-5575):
+	// the jobs first, the form with a way back. The size decides, in the styles.
 	let pane = $state<HTMLElement | null>(null);
 	let turned = false;
 	$effect(() => {
@@ -259,15 +257,13 @@
 	</div>
 {/snippet}
 
-<div class="pane" data-part="scheduled-pane" data-page={paged ? scheduled.page : undefined} bind:this={pane}>
+<div class="pane" data-part="scheduled-pane" data-page={scheduled.page} bind:this={pane}>
 	<section class="list-col" data-part="scheduled-list-col" aria-label="Scheduled">
 		<h1 class="title" data-part="scheduled-title title">Scheduled</h1>
 		<p class="lede" data-part="scheduled-lede hint">Jobs run on a schedule.</p>
-		{#if paged}
-			<button class="action turn" data-part="scheduled-action page-turn button button-primary" data-page-turn="list" type="button" onclick={() => (scheduled.page = 'form')}>
-				{formCopy.title}
-			</button>
-		{/if}
+		<button class="action turn" data-part="scheduled-action page-turn button button-primary" data-page-turn="list" type="button" onclick={() => (scheduled.page = 'form')}>
+			{formCopy.title}
+		</button>
 		{#if scheduled.unreadable > 0}
 			<p class="unreadable" data-part="scheduled-unreadable notice" role="status">
 				{scheduled.unreadable === 1 ? '1 scheduled job' : `${scheduled.unreadable} scheduled jobs`}
@@ -315,12 +311,10 @@
 		{/if}
 	</section>
 	<section class="form-col" data-part="scheduled-form-col" bind:this={form} aria-label={editing ? 'Edit scheduled job' : 'New scheduled job'}>
-		{#if paged}
-			<button class="action turn" data-part="scheduled-action page-back button" data-page-turn="form" type="button" onclick={() => (scheduled.page = 'list')}>
-				<Icon name="chevron-left" size={14} />
-				All jobs
-			</button>
-		{/if}
+		<button class="action turn" data-part="scheduled-action page-back button" data-page-turn="form" type="button" onclick={() => (scheduled.page = 'list')}>
+			<Icon name="chevron-left" size={14} />
+			All jobs
+		</button>
 		<h2 class="form-title" data-part="scheduled-form-title">{formCopy.title}</h2>
 		<p class="lede" data-part="scheduled-lede hint">{formCopy.lede}</p>
 		<SheetGroup>
@@ -486,8 +480,8 @@
 		display: none;
 	}
 
-	/* One column at a time where two do not fit. Only a pane with pages turns. */
-	.pane[data-page] {
+	/* One column at a time where two do not fit. */
+	.pane {
 		container: columns / inline-size;
 	}
 
