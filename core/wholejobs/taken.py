@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from .steady import CLOCK_ASKS_AFTER_S, MESSAGES_JOINED, Span
+from .window import ASIDE, ASIDE_ANSWER
 
 #: The questions of a window for which the engine asks the server which models it has.
 _FOR_MODELS = {
@@ -34,6 +35,8 @@ class Row:
     at: float
     who: str
     message: Any
+    #: Of a question of the window's: the kind of message that answers it.
+    asks_for: str = ""
 
     @property
     def kind(self) -> str:
@@ -50,7 +53,10 @@ class Taken:
         self.calls = list(_rows(folder / "model/calls.jsonl"))
         #: By the window's number.
         self.windows: dict[str, list[Row]] = {
-            path.stem: [Row(float(r["at"]), str(r["from"]), r["message"]) for r in _rows(path)]
+            path.stem: [
+                Row(float(r["at"]), str(r["from"]), r["message"], r.get("asks_for", ""))
+                for r in _rows(path)
+            ]
             for path in sorted((folder / "windows").glob("*.jsonl"))
         }
 
@@ -141,6 +147,22 @@ class Taken:
                 before = earlier[-1] if earlier else None
         return before, last
 
+    @staticmethod
+    def answers(rows: Sequence[Row], kind: str) -> list[tuple[int, int]]:
+        """Each question of the window's for this kind, and its answer, by their places.
+
+        They are told from what came unasked as ``Window.ask`` does it: the answer is the last of
+        its kind before that to the question aside.
+        """
+        found = []
+        for i in [i for i, row in enumerate(rows) if row.asks_for == kind]:
+            after = range(i + 1, len(rows))
+            aside = next((n for n in after if _is_aside(rows[n])), len(rows))
+            fit = [n for n in after if rows[n].kind == kind]
+            if fit:
+                found.append((i, max((n for n in fit if n < aside), default=fit[0])))
+        return found
+
     def by_the_clock(self, call: Mapping[str, Any]) -> bool:
         """Whether no window's question led to this call for the list of models."""
         if "get" not in call or call["at"] - self._start(call["at"]) < CLOCK_ASKS_AFTER_S:
@@ -171,6 +193,11 @@ def goes_on(before: Mapping[str, Any], message: Mapping[str, Any]) -> bool:
     if kind not in MESSAGES_JOINED or before.get("type") != kind:
         return False
     return all(before.get(name) == message.get(name) for name in MESSAGES_JOINED[str(kind)][0])
+
+
+def _is_aside(row: Row) -> bool:
+    refused = row.kind == "error" and row.message.get("in_reply_to") == ASIDE
+    return refused or row.kind == ASIDE_ANSWER
 
 
 def _with_cards(now: Any, before: Any) -> Any:

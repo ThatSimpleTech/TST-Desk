@@ -26,8 +26,8 @@ FIRST, SECOND = 1798383500.0, 1798390000.0
 SWAP = {"cost_update": "told beside the answer"}
 
 Message = dict[str, Any]
-#: Seconds after the start, ``engine`` or ``window``, the message.
-Rows = Iterable[tuple[float, str, Message]]
+#: Seconds after the start, ``engine`` or ``window``, the message; what kind a question asks for.
+Rows = Iterable[tuple[float, str, Message] | tuple[float, str, Message, str]]
 
 
 def _iso(at: float) -> str:
@@ -58,12 +58,25 @@ class Made:
         (self.folder / "model/calls.jsonl").write_text(text)
 
     def window(self, rows: Rows) -> None:
-        lines = [json.dumps({"at": at, "from": who, "message": m}) for at, who, m in rows]
+        lines = []
+        for at, who, message, *asks_for in rows:
+            more = {"asks_for": asks_for[0]} if asks_for else {}
+            lines.append(json.dumps({"at": at, "from": who, **more, "message": message}))
         (self.folder / "windows/1.jsonl").write_text("\n".join(lines) + "\n")
 
     def says(self, *messages: Message) -> None:
         """The engine's messages, one each second."""
         self.window([(float(i), "engine", m) for i, m in enumerate(messages)])
+
+
+def _asked(at: float, answer: Message) -> list[tuple[float, str, Message, str]]:
+    """The window asks for the settings, and something aside, and is answered."""
+    return [
+        (at, "window", {"type": "get_setup_state"}, "setup_state"),
+        (at, "window", {"type": "parse_job"}, "job_draft"),
+        (at, "engine", answer, ""),
+        (at, "engine", {"type": "job_draft"}, ""),
+    ]
 
 
 Pair = tuple[Made, Made]
@@ -105,6 +118,14 @@ def test_json_files_count_by_their_content(two: Pair) -> None:
     assert _differ(two) == ""
     (two[1].data / "sessions.json").write_text(json.dumps({**kept, "starred": False}))
     assert "starred: true / false" in _differ(two)
+
+
+def test_a_folder_named_by_the_first_letters_of_a_chat(two: Pair) -> None:
+    for made in two:
+        chat = made.chats[0]
+        made.says({"type": "session_state", "session_id": chat})
+        (made.data / f"worktrees/work-{chat[:8]}/scratch/{chat}").mkdir(parents=True)
+    assert _differ(two) == ""
 
 
 @pytest.mark.parametrize("file", ["config.yaml", "sessions/a/artifacts/b/table.json", "taken.txt"])
@@ -151,8 +172,11 @@ def test_a_time_ahead_counts_by_how_far(two: Pair) -> None:
     # A leave that was given for a while stands deeper in the message.
     for made, seconds in zip(two, (3600, 3603), strict=True):
         leave = {"enabled": True, "expires_at": _iso(made.began + seconds)}
-        made.says({"type": "setup_state", "phone_permissions": {"approval_switches": leave}})
+        told = {"type": "setup_state", "phone_permissions": {"approval_switches": leave}}
+        made.window(_asked(1.0, told))
     assert _differ(two) == ""
+    two[1].window(_asked(1.0, {**told, "phone_permissions": {}}))
+    assert "phone_permissions" in _differ(two)
 
 
 @pytest.mark.parametrize(
@@ -257,6 +281,18 @@ def test_where_messages_may_swap_their_numbers_still_count(two: Pair) -> None:
     assert "1-4" in _differ(two, SWAP)
 
 
+def test_messages_of_one_kind_may_swap_by_what_stands_in_a_field(two: Pair) -> None:
+    ready: Message = {"type": "worktree_state", "note": ""}
+    opened: Message = {"type": "worktree_state", "note": "Working in a new worktree."}
+    may_swap = {"worktree_state.note": "told by two at once"}
+    two[0].says(ready, {"type": "tier_state"}, opened)
+    two[1].says({"type": "tier_state"}, opened, ready)
+    assert _differ(two, may_swap) == ""
+    assert _differ(two, {"worktree_state": "told by two at once"}) != ""
+    two[1].says({"type": "tier_state"}, opened)
+    assert "worktree_state with note" in _differ(two, may_swap)
+
+
 def test_where_messages_may_swap_the_rows_keep_their_order(two: Pair) -> None:
     def rows(made: Made, seconds: Iterable[int]) -> None:
         path = made.data / "audit.db"
@@ -278,7 +314,7 @@ def test_where_messages_may_swap_the_rows_keep_their_order(two: Pair) -> None:
 # -- what comes unasked --------------------------------------------------------------
 
 
-def _pings(every: float, long: float, first: float) -> Rows:
+def _pings(every: float, long: float, first: float) -> list[tuple[float, str, Message]]:
     rows: list[tuple[float, str, Message]] = [(0.0, "engine", {"type": "hello_ack"})]
     at = first
     while at < long:
@@ -325,6 +361,30 @@ def test_a_window_that_was_not_told_of_a_change(two: Pair) -> None:
     assert "came 3 times without a question in the first, 12 times" in _differ(two)
 
 
+def test_settings_that_come_unasked_count_like_lists(two: Pair) -> None:
+    def told(made: Made, *devices: int, pin: str = "/a") -> Message:
+        seen = {"last_seen": _iso(made.began + len(devices))}
+        return {"type": "setup_state", "devices": list(devices), "pin": pin, **seen}
+
+    def story(made: Made, *pushed: Message, first: str = "/a") -> None:
+        came: Rows = [(2.0 + i, "engine", message) for i, message in enumerate(pushed)]
+        made.window([*_asked(1.0, told(made, pin=first)), *came, *_asked(90.0, told(made, 1, 2))])
+
+    one, other = two
+    # How many come, and what those in the middle hold, is up to the clock.
+    story(one, told(one, 1), told(one, 1, 2))
+    story(other, told(other, 1, 2))
+    assert _differ(two) == ""
+    # A window that still did not know something when all was over.
+    story(other, told(other, 1))
+    assert "the last setup_state" in _differ(two)
+    # What it had asked for is compared where it stands.
+    story(other, told(other, 1, 2), first="/b")
+    assert "from the engine" in _differ(two)
+    story(other, *[told(other, 1, 2)] * 12)
+    assert "came 2 times without a question in the first, 12 times" in _differ(two)
+
+
 def test_a_list_that_leaves_a_chat_at_work_is_told_and_not_judged(
     two: Pair, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -348,9 +408,9 @@ def test_the_engines_own_look_at_the_models(two: Pair) -> None:
     def state(card: str | None) -> Message:
         return {"type": "setup_state", "models": [{"card": card, "detail": None, "slug": "m"}]}
 
-    asked: Rows = [(1.0, "window", {"type": "test_model"}), (2.0, "engine", state(None))]
-    two[0].window([*asked, (40.0, "engine", state(None))])
-    two[1].window([*asked, (40.0, "engine", state("no_pricing"))])
+    asked = [(1.0, "window", {"type": "test_model"}, ""), *_asked(2.0, state(None))]
+    two[0].window([*asked, *_asked(40.0, state(None))])
+    two[1].window([*asked, *_asked(40.0, state("no_pricing"))])
     two[0].calls([1.0])
     two[1].calls([1.0, 31.0])
     two[0].job(seconds=29.0)

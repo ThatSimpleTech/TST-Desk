@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
 	controlNames,
+	holdReadiness,
 	installShell,
 	openPalette,
 	readCensus,
@@ -26,6 +27,8 @@ let info: Runtime;
 test.describe.configure({ mode: "serial" });
 
 let page: Page;
+/** Lets the daemon's word on which models can run through to the window. */
+let tellReadiness: () => void;
 
 test.beforeAll(async ({ browser }) => {
 	info = runtime();
@@ -35,6 +38,7 @@ test.beforeAll(async ({ browser }) => {
 		permissions: ["clipboard-read", "clipboard-write"],
 	});
 	page.on("pageerror", (err) => pageErrors.push(err.message));
+	tellReadiness = await holdReadiness(page, info);
 	await installShell(page, info);
 	await expect(page.getByRole("textbox", { name: "Filter sessions" })).toBeVisible();
 	await expect(page.getByRole("dialog", { name: "First-run setup" })).toHaveCount(0);
@@ -118,7 +122,10 @@ async function walkModelBar(): Promise<void> {
 	await picker.click();
 	const menu = page.getByRole("menu", { name: "Model and effort" });
 	const models = menu.getByRole("menuitemradio");
+	// Nothing answers at the address of the walk's models, and the row says so in place of the
+	// description once the daemon has looked. So its word waits until the description was read.
 	await expect(menu.getByText("General coding and chat")).toBeVisible();
+	tellReadiness();
 	await expect(menu.getByRole("menuitem", { name: "How models work" })).toBeVisible();
 	await expect(menu.getByRole("menuitem", { name: "Add a model" })).toBeVisible();
 	await models.filter({ hasText: "Fast" }).first().click();

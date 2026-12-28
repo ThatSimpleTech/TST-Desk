@@ -83,3 +83,33 @@ async def waiting_messages_after_a_hard_stop(j: Job) -> None:
     await _once_more(window, "Cut the hedge.", waiting[1])
     await window.say("Really?")
     equal(_turns(window), [*asked, "Really?"], "what the person said, after another stop")
+
+
+@job(
+    "A hard stop in an answer longer than what the chat's file keeps leaves the chat cut off, too.",
+    may_swap=WOKEN,
+    known_fault={
+        "nothing says that the long answer was cut off": "The file keeps the newest 10,000 "
+        "messages. One long answer pushes out the one with which its turn began, and without it "
+        "the engine takes the turn for one that is over. In every run."
+    },
+)
+async def long_answer_is_cut_off(j: Job) -> None:
+    numbers = [f"{number} " for number in range(11_000)]
+    j.model.will(say(*numbers, wait("never"), "never said"), say("Here.", asked="Go on."))
+    window = await j.open_chat()
+    await window.write("Count very far.")
+    await window.sees(numbers[-1])
+    await j.saved(numbers[-1])
+    await j.engine.kill()
+    kept = (j.data / "sessions" / window.chat / "events.jsonl").read_text("utf-8")
+    lacks(kept, "Count very far.", "the chat's file, so the answer was too short for this job")
+    (row,) = await _again(j, window)
+    await window.show(window.chat, window.last_seq() + 1)
+    told = row["attention"], [end["error_code"] for end in window.all("turn_complete")]
+    if true(told != (None, []), "nothing says that the long answer was cut off"):
+        right = "cut_off", ["interrupted_by_restart"]
+        equal(told, right, "the chat's mark in the list, and how its turn ended")
+    equal(row["busy"], False, "whether the chat is at work")
+    await window.say("Go on.")
+    equal(window.answer(), "Here.", "the next answer")
