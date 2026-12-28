@@ -494,8 +494,9 @@
 }
 
 /* The same note wherever something is asked before it is done: under a key,
-   under a computer, over an export file that should go. */
-:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="actions"] > [data-part~="confirm-ask"], li > [data-part~="settings-confirm"], [data-part~="settings-offer"]) {
+   under a computer, a model, over an export file that should go. */
+:root[data-look="retro"] [data-part~="settings-content"] :is([data-part~="actions"] > [data-part~="confirm-ask"], li > [data-part~="settings-confirm"], [data-part~="settings-offer"]),
+:root[data-look="retro"] [data-part~="settings-content"] li > [data-part~="settings-actions"][data-state~="asking"] {
 	display: flex;
 	flex-flow: row wrap;
 	flex: 1 0 100%;
@@ -512,6 +513,15 @@
 
 :root[data-look="retro"] [data-part~="settings-content"] :is(li > [data-part~="confirm-ask"] > [data-part~="confirm-question"], [data-part~="actions"] > [data-part~="confirm-ask"] > [data-part~="confirm-question"], li > [data-part~="settings-confirm"] > [data-part~="settings-confirm-text"], [data-part~="settings-offer-text"]) {
 	flex: 1 1 12rem;
+	min-width: 0;
+	padding-left: 4px;
+	font-size: var(--text-sm);
+	color: var(--color-ink);
+}
+
+/* A model's name is short: beside it both answers have room on a phone. */
+:root[data-look="retro"] [data-part~="settings-content"] [data-part~="settings-ask"] {
+	flex: 1 1 8rem;
 	min-width: 0;
 	padding-left: 4px;
 	font-size: var(--text-sm);
@@ -1050,6 +1060,14 @@
 	background: var(--color-lifted);
 	border: 0;
 	box-shadow: var(--retro-raised-thin);
+}
+
+/* A drawing stands in the middle of its button. */
+:root[data-look="retro"] [data-part~="config-button"] {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
 }
 
 /* ---- About ---- */
@@ -2348,6 +2366,7 @@
 }
 
 :root[data-look="retro"] [data-part~="code-page-fields"] > dt {
+	margin-top: 0;
 	color: var(--color-ink-secondary);
 }
 
