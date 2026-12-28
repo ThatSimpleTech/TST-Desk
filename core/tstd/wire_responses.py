@@ -28,7 +28,7 @@ from .provider import (
     folded,
     reported_cost,
 )
-from .wires import Reader, call_id, carried, carried_back, error_event
+from .wires import Reader, call_id, carried, carried_back, error_event, error_object
 
 #: The API refuses a lower ``max_output_tokens``.
 MIN_OUTPUT_TOKENS = 16
@@ -85,8 +85,8 @@ class ResponsesWire:
         return {"store": False, **extras, **body}
 
     def error(self, data: object) -> tuple[str, int] | None:
-        error = data.get("error") if isinstance(data, dict) else None
-        return error_event(error) if isinstance(error, dict) else None
+        error = error_object(data) if isinstance(data, dict) else None
+        return None if error is None else error_event(error)
 
     def whole(
         self, data: dict[str, Any], request: ChatCompletionRequest, server: str
@@ -212,12 +212,12 @@ class _ResponsesReader:
             return None  # ``read`` says so
         if not isinstance(event, dict):
             return None
-        if event.get("type") == "error" and not isinstance(event.get("error"), dict):
+        if event.get("type") == "error" and not event.get("error"):
             return error_event({k: event.get(k) for k in ("code", "message", "param")})
         response = event.get("response")
         # A gateway's own error has the shape it has on Chat Completions.
-        found = event.get("error") or (isinstance(response, dict) and response.get("error"))
-        return error_event(found) if isinstance(found, dict) else None
+        found = error_object(event) or (isinstance(response, dict) and error_object(response))
+        return error_event(found) if found else None
 
     def read(self, raw: str) -> list[StreamChunk] | None:
         if not raw.strip():

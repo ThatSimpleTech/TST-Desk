@@ -3770,7 +3770,7 @@ async def agent_loop(
                             "session_id": session.id,
                             "tier": tier,
                             "turn": router.turn_count,
-                            "error": error_msg[:200],
+                            "error": redact_secrets(error_msg)[:200],
                         }
                     },
                 )

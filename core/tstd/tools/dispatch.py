@@ -865,7 +865,7 @@ class ToolDispatcher:
                 # so it still gets its checkpoint, or rewind cannot undo it.
                 if tool.mutates and self.checkpointer is not None:
                     with contextlib.suppress(Exception):
-                        await asyncio.shield(
+                        kept = await asyncio.shield(
                             self.checkpointer.checkpoint(
                                 list(canonical_writes.values()),
                                 tool_name=name,
@@ -876,6 +876,8 @@ class ToolDispatcher:
                                 ),
                             )
                         )
+                        # No result comes out of a stopped call to carry it.
+                        self.checkpointer.not_told(kept.notice)
                 raise
             if hook_note:
                 output = f"{output}\n\n{hook_note}"

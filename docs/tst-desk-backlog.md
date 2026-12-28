@@ -18214,3 +18214,25 @@ showing "Working" until something else in the list changed. The start of a secon
 - [x] A cancelled chat is no longer at work in any window
 
 **Size:** 1 · **Depends on:** TD-5523 · **Status:** Done
+
+### TD-5573 — The provider's own reason, whole and without a key, and a notice that is not used up
+
+TD-5462 words a failure by its status and keeps the provider's sentence. Several forms still lost it. An answer
+that was JSON without `error.message` was cut after 300 letters before it was read, so a reason further back was
+gone. A sentence that quotes a list was taken for raw JSON. A 413 whose reason was such a sentence, or whose JSON
+had no words, lost the advice what to do. A LiteLLM answer with a failed fallback behind it could show the
+fallback's reason instead of the request's own. An error that is a plain string, or has `"object": "error"`, was
+no error at all inside a 200. And a saved key of no known shape that stood where the sentence is cut kept its first
+half, in the chat too. The notice about uncommitted changes, said once per chat, came with a write of files git
+ignores, for which no checkpoint is made, and was missing at the first real one. A helper's write used it up with
+no word in the chat.
+
+- [x] `refusal_words.reason_in` finds the sentence in the forms OpenAI, Anthropic, OpenRouter, LiteLLM, vLLM, llama.cpp, Ollama, Google and FastAPI send, as JSON or the way Python prints it. What a sentence quotes from the request is left out
+- [x] `ProviderError.message` is that sentence for everyone who shows it: the chat, a helper, a key test, compaction. Keys are hidden before anything is cut, in the log lines too. `heard` keeps the message as it came for the rules that look for a setting in it
+- [x] Too big (413) says what to do whatever the body looks like. A body without a reason says so, with its status
+- [x] An error under a 200, whole or in a stream, is one in all these forms on all three APIs
+- [x] The notice about uncommitted changes comes with the first checkpoint that is made. A skipped or failed one leaves it for the next, and so does a write stopped in its hooks
+- [x] A one-time notice that a helper's write brings up is told in the chat
+- [x] Tests: `test_provider_reason.py`, `test_checkpoint_ignored.py`, `test_checkpoint_wiring.py`
+
+**Size:** 2 · **Depends on:** TD-5462, TD-5463 · **Status:** Done

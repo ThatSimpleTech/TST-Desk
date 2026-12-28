@@ -7,6 +7,7 @@ by default and emits one-time ``checkpoint_notice`` events.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 
@@ -14,6 +15,7 @@ import pytest
 
 from tests.test_checkpoint import _git, _tree_files, make_repo
 from tests.test_dispatch import attach_auto_approver, make_config, start_loop, wait_for_turn
+from tests.test_worker_audit import DONE, _call, _delegate_parent
 from tstd.autonomy import AmbiguousClassifier, Boundary, Checkpointer, DecisionClassifier
 from tstd.autonomy.checkpoint import NO_GIT
 from tstd.mock import MockProvider, Script
@@ -23,6 +25,7 @@ from tstd.router import TierRouter
 from tstd.session import Session
 from tstd.tools import Tool, ToolDispatcher, ToolRegistry
 from tstd.tools.boundary import PathGuard
+from tstd.tools.delegate import ChildTask, run_child_task
 
 # ── Helpers ─────────────────────────────────────────────────────────────
 
@@ -319,3 +322,47 @@ class TestLoopIntegration:
         assert (tmp_path / "two.txt").read_text() == "2"
 
         await runner.cancel()
+
+    async def test_a_workers_write_tells_the_chat(self, tmp_path: Path) -> None:
+        """TD-5573: a worker uses the chat's checkpointer, so its first write used the
+        one-time notice up and the chat never showed it."""
+        parent, dispatcher = _delegate_parent(
+            tmp_path,
+            _call("fs_write", json.dumps({"path": "one.txt", "content": "1"})),
+            _call("fs_write", json.dumps({"path": "two.txt", "content": "2"})),
+            DONE,
+        )
+        workspace = Path(parent.workspace_path)
+        dispatcher.checkpointer = Checkpointer(workspace, parent.id)
+
+        await run_child_task(parent, ChildTask(task="write two files", call_id="call_d1"))
+
+        assert (workspace / "two.txt").read_text() == "2"
+        notices = [e for e in parent.event_log.all_events if isinstance(e, CheckpointNotice)]
+        assert [(n.code, n.session_id) for n in notices] == [(NO_GIT, parent.id)]
+
+    async def test_a_write_stopped_in_its_hooks_leaves_the_notice(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """TD-5573: a stopped call has no result to carry the notice."""
+        session = Session(str(tmp_path))
+        dispatcher = make_dispatcher(tmp_path, make_write_registry())
+        dispatcher.register_handler("fs_write", _write_handler)
+        dispatcher.checkpointer = Checkpointer(tmp_path, session.id)
+        monkeypatch.chdir(tmp_path)
+
+        async def stopped(*_args: object) -> object:
+            raise asyncio.CancelledError
+
+        with monkeypatch.context() as patched:
+            patched.setattr("tstd.tools.dispatch.run_after_write", stopped)
+            with pytest.raises(asyncio.CancelledError):
+                await dispatcher.dispatch(
+                    "c1", "fs_write", {"path": "b.txt", "content": "x"}, session=session
+                )
+        result = await dispatcher.dispatch(
+            "c2", "fs_write", {"path": "b.txt", "content": "y"}, session=session
+        )
+
+        assert result.checkpoint_notice is not None
+        assert result.checkpoint_notice.code == NO_GIT
