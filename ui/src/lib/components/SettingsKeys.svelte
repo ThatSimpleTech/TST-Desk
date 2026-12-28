@@ -193,7 +193,7 @@
 		<p class="status" data-part="settings-status">{cred.stored
 			? "Stored in the OS keychain."
 			: settings.keyStoreLocked
-				? "The key store is locked, so TST Desk cannot see whether a key is there. Unlock it and try again."
+				? "The key store is locked, so TST Desk cannot see whether a key is there. Unlock it, then press Test."
 				: "No key stored."}</p>
 		<p class="uses" data-part="settings-uses">{usesFor(cred.id)}</p>
 		{#if managed(cred.id)}<ManagedNote text={managedNote(settings.managed)} />{/if}
@@ -211,7 +211,7 @@
 				class="btn"
 				data-part="settings-button button"
 				type="button"
-				disabled={!cred.stored || testing(cred.id)}
+				disabled={!(cred.stored || settings.keyStoreLocked) || testing(cred.id)}
 				onclick={() => testKey(cred.id)}>{testing(cred.id) ? "Testing…" : "Test"}</button
 			>
 			<ConfirmButton

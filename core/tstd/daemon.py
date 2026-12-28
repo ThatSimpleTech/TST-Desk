@@ -2433,7 +2433,7 @@ class Daemon:
         self._key_store_locked = False
 
     async def _key_store_opened(self) -> None:
-        """A key was read: what was noted while the store was locked holds no longer."""
+        """The store answered: what was noted while it was locked holds no longer."""
         if self._key_store_locked:
             self._invalidate_stored_probe()
             await self._tell_windows_the_setup(exclude=None)
@@ -3096,6 +3096,7 @@ class Daemon:
             client = await ProviderClient.from_keychain(
                 tier_cfg.base_url, provider_name=credential, timeout_config=tier_cfg.timeouts()
             )
+            await self._key_store_opened()
         else:
             client = await self._build_client(tier_cfg)
         client.refused = self._refused_settings
@@ -3151,7 +3152,10 @@ class Daemon:
                 extra={"extra_fields": {"credential": credential, "limit_s": KEY_TEST_LIMIT_S}},
             )
             return verdict(False, f"No answer from {where} within {KEY_TEST_LIMIT_S:g} seconds.")
+        except KeychainLockedError as e:
+            return verdict(False, str(e))
         except KeychainError as e:
+            await self._key_store_opened()  # it could look, and there is no such key
             return verdict(False, str(e))
         except ModelDiscoveryError as e:
             return verdict(False, str(e))
