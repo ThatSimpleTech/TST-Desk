@@ -745,7 +745,7 @@ def nothing_to_do(reply: str) -> bool:
 
 #: A whole message that plainly says to go on with the work the chat has. "ok", "yes"
 #: and "do it" may answer something else, also in front of "continue", so they are not
-#: here: the agent is asked.
+#: here: the agent is asked. Nor is "adelante" alone, which is "go ahead".
 _WORK = r"(?:it|this|that|(?:the|your)\s+(?:plan|work|rest|job|task|list|(?:next\s+)?steps?))"
 _GO_ON = re.compile(
     r"\W*(?:(?:yes|please|and|now|just|then|thanks|thank\s+you)\W+)*"
@@ -758,6 +758,25 @@ _GO_ON = re.compile(
 )
 
 
+_TRABAJO = (
+    r"(?:ell[oa]|es[oa]|est[oa]|l[oa]\s+dem[a\u00e1]s|lo\s+que\s+(?:falta|queda)|"
+    r"(?:el|la|los|las|tu|tus)\s+"
+    r"(?:plan|trabajo|resto|tarea|lista|(?:siguientes?\s+)?pasos?(?:\s+siguientes?)?))"
+)
+#: The same in Spanish (TD-5580).
+_SIGUE = re.compile(
+    r"\W*(?:(?:s[i\u00ed]|por\s+favor|y|ahora|entonces|(?:muchas\s+)?gracias)\W+)*"
+    r"(?:(?:sig[au]e?|contin[u\u00fa][ae]|pros[i\u00ed]g(?:ue|a)|reanuda)(?:\s+adelante)?"
+    rf"(?:\s+(?:con|en)\s+{_TRABAJO}|\s+(?:por\s+|desde\s+)?donde\s+"
+    r"(?:lo\s+dejaste|te\s+quedaste|ibas|paraste))?"
+    rf"|adelante\s+con\s+{_TRABAJO}"
+    r"|(?:termina|acaba)\s+(?:el\s+resto|la\s+lista|lo\s+que\s+(?:falta|queda))"
+    r"|term[i\u00ed]nal[oa]|ac[a\u00e1]bal[oa])"
+    r"(?:\W+(?:por\s+favor|ahora|entonces|(?:muchas\s+)?gracias))*\W*",
+    re.IGNORECASE,
+)
+
+
 def says_go_on(message: str) -> bool:
     """Whether the whole of *message* tells the agent to go on with the open work."""
-    return _GO_ON.fullmatch(message) is not None
+    return any(words.fullmatch(message) is not None for words in (_GO_ON, _SIGUE))
