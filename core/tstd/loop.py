@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any, Literal, Protocol
 
 from . import cu_gate, folder_trust
-from .abortable import call_until_abort, until_abort
+from .abortable import call_until_abort, hang_up, until_abort
 from .audit_spend import SpendUnreadable
 from .audit_writer import ModelCallSink, forward_classifier_judgment
 from .autonomy import (
@@ -802,13 +802,6 @@ def _parse_tool_call_stream(
             entry["arguments"] = args + tc.function_arguments
 
 
-async def _close_stream(stream: AsyncIterator[StreamChunk | ProviderError]) -> None:
-    """Close *stream* now, if it can be closed (an async generator can)."""
-    close = getattr(stream, "aclose", None)
-    if close is not None:
-        await close()
-
-
 async def _stream_and_parse(
     provider: ProviderLike,
     model_slug: str,
@@ -1002,7 +995,7 @@ async def _stream_and_parse(
         # the connection stayed open until this function returned and a
         # task was scheduled to close it, and the server kept generating
         # meanwhile. Closing here hangs up before the turn moves on (TD-5158).
-        await _close_stream(stream)
+        await hang_up(stream)
 
     if not failed:
         await session.event_log.end_reply(response_id)
