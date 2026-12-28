@@ -18063,6 +18063,8 @@ Retro. Classic is the window as it was. Light, System and Dark work in each of t
       eye is no lower to the thumb than in Classic
 - [ ] The phone's own bars above and below the page have the colours of the look. The page's part and the choice of
       dark or light signs are tested; to be seen on a real phone
-- [ ] Nothing that can be clicked, read or reached by keyboard in Classic is missing in the other two
+- [x] Nothing that can be clicked, read or reached by keyboard in Classic is missing in the other two. What Classic says
+      twice may stand there once, and on a phone Scheduled and an open artifact show one column at a time, with a button
+      to the other
 
 **Size:** 13 · **Depends on:** TD-5202, TD-5531 · **Status:** In progress
