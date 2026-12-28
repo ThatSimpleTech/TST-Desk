@@ -291,7 +291,9 @@ def started(tmp_path: Path) -> Iterator[subprocess.Popen[str]]:
     silent.write_text("#!/bin/sh\nexec sleep 987\n")
     silent.chmod(0o755)
     (tmp_path / "tmp").mkdir()
-    words = [sys.executable, "-m", "wholejobs", "--engine", str(silent), "stop-in-an-answer"]
+    # Who starts the tests with ``nohup`` or in the background passes on that signals are ignored.
+    words = ["env", "--default-signal", sys.executable, "-m", "wholejobs"]
+    words += ["--engine", str(silent), "stop-in-an-answer"]
     process = subprocess.Popen(
         words, cwd=box.CORE, env={**os.environ, "TMPDIR": str(tmp_path / "tmp")},
         stdout=subprocess.PIPE, text=True, start_new_session=True,
