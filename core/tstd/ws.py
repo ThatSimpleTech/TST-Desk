@@ -41,6 +41,7 @@ import websockets.exceptions
 from websockets.asyncio.server import Server, ServerConnection, serve
 
 from .attachments import WS_MAX_FRAME_BYTES
+from .data_version import read_only
 from .identity import load_or_mint_machine_id
 from .logging import get_logger
 from .net_log import host_class
@@ -896,7 +897,8 @@ class WebSocketServer:
         while token == self._token:
             token = generate_token()
         self._remote_token = token
-        write_remote_token_file(self.data_dir, token)
+        if read_only() is None:  # UPGRADE-02: a newer version's folder
+            write_remote_token_file(self.data_dir, token)
 
     async def rotate_remote_token(self) -> bool:
         """Replace the remote token and drop its remote clients (TD-5005).

@@ -44,6 +44,27 @@ def _snapshot(root: Path) -> dict[str, tuple[int, bytes]]:
     return found
 
 
+@pytest.mark.parametrize("missing", ["machine-id", "remote-token"])
+async def test_a_newer_folder_without_one_of_its_files_starts_read_only(
+    tmp_path: Path, fleet: Fleet, missing: str
+) -> None:
+    # TD-5568: the file was to be made again, that write was refused, and the
+    # refusal ended the start.
+    data = tmp_path / "d"
+    await fleet.stop(await fleet.start(data))
+    (data / STAMP_NAME).write_text(
+        json.dumps({"format": DATA_FORMAT + 1, "written_by": "9.9.9"}), encoding="utf-8"
+    )
+    (data / missing).unlink()
+
+    second = await fleet.start(data)
+    async with window(second) as ws:
+        state = await ask(ws, {"type": "get_setup_state"}, "setup_state")
+        assert state["data_written_by"] == "9.9.9"
+    await fleet.stop(second)
+    assert not (data / missing).exists()
+
+
 async def test_nothing_in_a_newer_folder_changes(tmp_path: Path, fleet: Fleet) -> None:
     data = tmp_path / "d"
     work = tmp_path / "ws"
