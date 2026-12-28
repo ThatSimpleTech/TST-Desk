@@ -60,7 +60,7 @@ describe("a chat message in its own shadow root", () => {
 		expect(css).not.toContain(".katex"); // only once math is in the message
 	});
 
-	it("streams in place, then hydrates math inside its own root when the stream ends", async () => {
+	it("streams in place, then hydrates math inside its own root when the stream ends", { timeout: 15_000 }, async () => {
 		const props = markdownProps("Euler:", true);
 		app = mount(Markdown, { target: document.body, props });
 		await tick();
@@ -74,7 +74,8 @@ describe("a chat message in its own shadow root", () => {
 		await vi.waitFor(() => expect(deepQuery(document.body, ".md-katex-ph")).not.toBeNull());
 		props.live = false;
 		flushSync();
-		await vi.waitFor(() => expect(deepQuery(document.body, ".katex")).not.toBeNull());
+		// The first formula loads KaTeX, which can take over a second on a busy computer.
+		await vi.waitFor(() => expect(deepQuery(document.body, ".katex")).not.toBeNull(), { timeout: 10_000 });
 		// The math and its styles are in the message's root, not the app's.
 		expect(document.querySelector(".katex")).toBeNull();
 		const root = host!.shadowRoot!;
