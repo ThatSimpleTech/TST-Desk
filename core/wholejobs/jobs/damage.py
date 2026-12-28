@@ -34,6 +34,7 @@ async def damaged_files(j: Job) -> None:
         say("The beds are ready."),
         say("It is open."),
         say("And black.", asked="Which one is missing?"),
+        say("Quite sure.", asked="Are you sure?"),
         say("I shut it.", asked="Shut it."),
     )
     window = await j.open_chat()
@@ -103,12 +104,15 @@ async def damaged_files(j: Job) -> None:
     await new.say("Which one is missing?")
     holds(j.model.calls[-1].text, "Red, green, blue, white.", "what the model still knows")
 
-    # Without its memory a chat can be read, and says why it takes no message.
+    # What the model knew is made again from the chat's log, and the chat says so.
     await new.show(beds)
     equal(new.answer(), "The beds are ready.", "the answer in the chat without its memory")
-    await new.write("Are you sure?")
-    refused = await new.wait("error")
-    equal(refused["code"], "session_not_running", "writing in a chat without its memory")
+    (made,) = new.all("chat_recovered")
+    kept = (chats / beds / made["kept_as"]).read_bytes()
+    equal((made["lost"], len(kept)), ("conversation", 200), "what the chat says of its memory")
+    await new.say("Are you sure?")
+    for words in ("Are the beds ready?", "The beds are ready."):
+        holds(j.model.calls[-1].text, words, "what the model is told of the chat again")
     await new.show(gate)
     equal(new.answer(), "It is open.", "the answer in the third chat")
     await new.say("Shut it.")

@@ -15,7 +15,7 @@ from collections.abc import Awaitable, Callable, Iterable, Iterator
 from contextlib import AbstractAsyncContextManager
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
-from itertools import pairwise
+from itertools import chain, pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, cast
 
@@ -334,6 +334,7 @@ class SessionEventLog:
         # (TD-5574). What comes after one waits with it: a window reads the
         # log in order.
         self._unsaved: set[int] = set()
+        self._first: list[EventSubscriber] = []
         self._subscribers: list[EventSubscriber] = []
         # A key split across a stream's chunks (TD-5451): each chunk is read
         # after what came before it in its stream.
@@ -349,13 +350,18 @@ class SessionEventLog:
         self._quiet_sends: set[asyncio.Task[None]] = set()
 
     def subscribe(self, callback: EventSubscriber, *, first: bool = False) -> None:
-        """Register a callback to be notified of new events, *first* before the others."""
-        self._subscribers.insert(0 if first else len(self._subscribers), callback)
+        """Register a callback to be notified of new events, *first* before the others.
+
+        A list of its own for those: put at the front of the others while they are
+        being told of an event, it would have one of them told twice.
+        """
+        (self._first if first else self._subscribers).append(callback)
 
     def unsubscribe(self, callback: EventSubscriber) -> None:
         """Remove a previously registered callback."""
-        with contextlib.suppress(ValueError):
-            self._subscribers.remove(callback)
+        for told in (self._first, self._subscribers):
+            with contextlib.suppress(ValueError):
+                told.remove(callback)
 
     async def add(self, event: DaemonEvent) -> DaemonEvent:
         """Append an event, stamping it with the next monotonic seq.
@@ -443,7 +449,7 @@ class SessionEventLog:
         # Notify subscribers outside the lock so they can read the log
         try:
             for event in events:
-                for sub in self._subscribers:
+                for sub in chain(self._first, self._subscribers):
                     try:
                         await sub(event, self)
                     except Exception:

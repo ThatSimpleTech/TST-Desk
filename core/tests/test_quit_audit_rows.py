@@ -53,6 +53,29 @@ async def test_a_turn_whose_end_is_cut_off_has_its_row(tmp_path: Path) -> None:
     assert _count(tmp_path / "audit.db", "turns") == 1
 
 
+async def test_the_audit_log_joining_in_the_middle_tells_nobody_twice(tmp_path: Path) -> None:
+    """A chat's first event stood twice in its file: the audit log came in while the disk
+    was still being told of it."""
+    session = Session(str(tmp_path))
+    begun, go_on, saved = asyncio.Event(), asyncio.Event(), list[int]()
+
+    async def disk(event: DaemonEvent, log: SessionEventLog) -> None:
+        saved.append(event.seq)
+        begun.set()
+        await go_on.wait()
+
+    session.event_log.subscribe(disk)
+    end = TurnComplete(session_id=session.id, tokens=7, cost=0.0, tier="brain", duration=1.0, seq=1)
+    telling = asyncio.create_task(session.event_log.add(end))
+    await begun.wait()
+    writer = AuditWriter(AuditStore(tmp_path / "audit.db"))
+    writer.attach_session(session)
+    go_on.set()
+    await telling
+    await writer.close()
+    assert saved == [1]
+
+
 async def test_the_model_call_of_the_quit_has_its_row(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
