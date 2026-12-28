@@ -197,5 +197,5 @@ async def every_letter_comes_back(j: Job) -> None:
     )
     equal((came[0][0], came[1][0]), (asked[0], told[0]), "the first turn after a restart")
     lost = new.all("event_unreadable")
-    equal(len(lost), 0, "messages that cannot be read after a restart")
-    equal(came, (asked, told), "every turn after a restart")
+    if equal(len(lost), 0, "messages that cannot be read after a restart"):
+        equal(came, (asked, told), "every turn after a restart")

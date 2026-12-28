@@ -11,6 +11,7 @@ import contextlib
 import json
 import os
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -22,11 +23,11 @@ from websockets.asyncio.client import connect
 
 from . import box
 from .record import Recording
+from .start_sign import STILL_S, StartSign
 
-#: Seconds the engine has to write its port file. A start takes one or two; a
-#: busy computer makes it longer, and a job is not about that.
-START_S = 90.0
-#: Seconds it has to end after it was asked to.
+#: Seconds it has to end after the app has asked it to; then the app ends it.
+QUIT_S = 10.0
+#: Seconds a job waits for an end it has brought about in another way.
 END_S = 30.0
 
 
@@ -56,6 +57,7 @@ class Engine:
         recording: Recording,
         watch: bool,
         quits: Callable[[bool], None],
+        trouble: Callable[[str], None],
     ) -> None:
         self.command = list(command)
         self.port = 0
@@ -66,7 +68,13 @@ class Engine:
         self._watch = watch
         #: Told True when the engine is asked to end, False when it starts.
         self._quits = quits
+        #: Told what goes wrong while the job does something else.
+        self._trouble = trouble
         self._process: asyncio.subprocess.Process | None = None
+        self._reading: asyncio.Task[None] | None = None
+        #: Files of the data folder that others may read and that the engine has made.
+        self.open_files: set[str] = set()
+        self._given: set[int] = set()
 
     @property
     def running(self) -> bool:
@@ -91,7 +99,9 @@ class Engine:
         box.DATA.mkdir(parents=True, exist_ok=True)
         command = [*self._watcher(number), *self.words(parent)]
         self._quits(False)
-        began = time.monotonic()
+        # What lies there with its rights by now is the job's doing, not this start's.
+        self._given |= {inode for inode, _ in _open_files()}
+        began, sign = time.monotonic(), StartSign(box.DATA / "starting.json")
         with self._recording.engine_output(number) as errors:
             self._process = await asyncio.create_subprocess_exec(
                 *command,
@@ -102,11 +112,13 @@ class Engine:
                 start_new_session=True,
             )
         self.runs.append({"started_at": self._recording.at()})
+        self.runs[-1]["signs"] = sign.signs
         while True:
             if self._process.returncode is not None:
                 raise EngineError(f"the engine ended at once, with {self._process.returncode}")
-            if time.monotonic() - began > START_S:
-                raise EngineError(f"no port file after {START_S:.0f} s")
+            sign.look()
+            if why := sign.given_up():
+                raise EngineError(why)
             with contextlib.suppress(OSError, ValueError, KeyError):
                 raw = port_file.read_bytes()
                 found = json.loads(raw)
@@ -116,6 +128,26 @@ class Engine:
                     break
             await asyncio.sleep(0.02)
         self.runs[-1]["ready_after"] = round(time.monotonic() - began, 3)
+        self._reading = asyncio.create_task(self._read_signs(sign))
+
+    async def _read_signs(self, sign: StartSign) -> None:
+        """After its port is open the engine wakes the chats; until then the sign stays."""
+        while sign.file.exists() and self.running:
+            sign.look()
+            if sign.stands_still:
+                self._trouble(f"the count in starting.json stood still for {STILL_S:.0f} s")
+                return
+            await asyncio.sleep(0.02)
+        self.runs[-1]["all_awake_after"] = round(time.time() - sign.began, 3)
+
+    async def _over(self) -> None:
+        """The engine has ended: nothing more to read, and what it made can be looked at."""
+        if self._reading:
+            self._reading.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._reading
+            self._reading = None
+        self.open_files |= {name for inode, name in _open_files() if inode not in self._given}
 
     def _watcher(self, number: int) -> list[str]:
         if not self._watch:
@@ -135,15 +167,19 @@ class Engine:
             await ws.send(json.dumps({"type": "hello", "token": self.token, "version": 1}))
             await ws.send(json.dumps({"type": "shutdown"}))
             with contextlib.suppress(Exception):  # whatever ends the line, the exit counts
-                async with asyncio.timeout(END_S):
+                async with asyncio.timeout(QUIT_S):
                     async for _message in ws:
                         pass
+        left = max(0.0, QUIT_S - (time.monotonic() - began))
         try:
-            code = await asyncio.wait_for(self._process.wait(), END_S)
+            code = await asyncio.wait_for(self._process.wait(), left)
         except TimeoutError as e:
-            raise EngineError(f"the engine did not end within {END_S:.0f} s of being asked") from e
+            raise EngineError(
+                f"the engine still ran {QUIT_S:.0f} s after it was asked to end"
+            ) from e
         took = round(time.monotonic() - began, 3)
         self.runs[-1] |= {"exit": code, "ended_after": took}
+        await self._over()
         if code != 0:
             raise EngineError(f"the engine ended with {code}, {took:.1f} s after it was asked")
 
@@ -163,6 +199,7 @@ class Engine:
         self._quits(True)
         code = await asyncio.wait_for(self._process.wait(), seconds)
         self.runs[-1]["exit"] = code
+        await self._over()
         return code
 
     async def kill(self) -> None:
@@ -175,6 +212,7 @@ class Engine:
                 os.kill(pid, signal.SIGKILL)
         await self._process.wait()
         self.runs[-1]["exit"] = "killed"
+        await self._over()
 
     def _count(self) -> None:
         """What the engine has written so far, its helpers' bytes included."""
@@ -184,6 +222,17 @@ class Engine:
             told = dict(line.split(": ") for line in text.splitlines())
             run["bytes_written"] = int(told["wchar"])
             run["bytes_to_disk"] = int(told["write_bytes"])
+
+
+def _open_files() -> list[tuple[int, str]]:
+    """The files of the data folder that others may read or write: what they are, their names."""
+    found = []
+    for path in sorted(box.DATA.rglob("*")):
+        with contextlib.suppress(FileNotFoundError):
+            about = path.lstat()
+            if stat.S_ISREG(about.st_mode) and about.st_mode & 0o077:
+                found.append((about.st_ino, str(path.relative_to(box.DATA))))
+    return found
 
 
 def _alive(pid: int) -> bool:
@@ -196,8 +245,15 @@ def _others() -> list[int]:
     return [pid for pid in pids if pid not in (1, os.getpid())]
 
 
-def left_running() -> list[str]:
-    """What still runs in the box after the engine's end."""
+def left_running(seconds: float = 1.0) -> list[str]:
+    """What still runs in the box after the engine's end, and goes on for so long."""
+    until = time.monotonic() + seconds
+    while (found := _running()) and time.monotonic() < until:
+        time.sleep(0.02)
+    return found
+
+
+def _running() -> list[str]:
     found = []
     for pid in _others():
         with contextlib.suppress(OSError):

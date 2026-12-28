@@ -21,6 +21,21 @@ async def _until(so: Callable[[], bool]) -> None:
         await asyncio.sleep(0.005)
 
 
+async def _with_little_time(j: Job) -> None:
+    """Let the engine work a fiftieth of each second while it starts, as on a busy computer.
+
+    So its start takes long enough for a few signs. After five it gets all of the time again.
+    """
+    sign = j.data / "starting.json"
+    await _until(sign.exists)
+    pid = json.loads(sign.read_text())["pid"]
+    while sign.exists() and len(j.engine.runs[-1]["signs"]) < 5:
+        os.kill(pid, signal.SIGSTOP)
+        await asyncio.sleep(1)
+        os.kill(pid, signal.SIGCONT)
+        await asyncio.sleep(0.02)
+
+
 async def _exit(words: Sequence[str], folder: str, seconds: float) -> int:
     """Run it beside the engine of the job until it ends; its exit code."""
     process = await asyncio.create_subprocess_exec(
@@ -94,8 +109,13 @@ async def engine_comes_and_goes(j: Job) -> None:
     await window.send("shutdown")
     await _ends(j, window)
 
-    # The next start has another token, and the chat goes on.
-    await j.start_again(window)
+    # The next start has another token, and the chat goes on. While it works at its start the
+    # count in the sign grows: the app takes one that stands still for an engine that hangs.
+    start = asyncio.create_task(j.start_again(window))
+    await _with_little_time(j)
+    await start
+    counts = [count for _, count, _ in j.engine.runs[-1]["signs"]]
+    true(len(counts) < 3 or counts[-1] > counts[0], f"the count of its start stood still: {counts}")
     stranger = await j.line(Way(token=old))
     await stranger.send("hello", token=old, version=1)
     equal((await stranger.wait("error"))["code"], "auth_failed", "the token of the last start")

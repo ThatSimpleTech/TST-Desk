@@ -3,16 +3,50 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import shlex
 import shutil
+import signal
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from concurrent.futures import as_completed
+from contextlib import contextmanager
 from pathlib import Path
 
 from .compare import compare_all, recorded
 from .job import Kind, every
-from .run import PARTS, How, running
+from .run import PARTS, How, left_behind, running
+
+
+class _Stopped(BaseException):
+    """Somebody wants the run to end: like ``KeyboardInterrupt``, for each way to say so."""
+
+    def __init__(self, signal: signal.Signals) -> None:
+        super().__init__(signal)
+        self.signal = signal
+
+
+@contextmanager
+def _stoppable() -> Iterator[None]:
+    """End in order at Ctrl-C, when told to, and when the terminal is closed.
+
+    Whoever says it twice does not wait for that: the kernel ends the boxes then.
+    """
+    before = {n: signal.getsignal(n) for n in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+
+    def stop(number: int, _frame: object) -> None:
+        for each in before:
+            signal.signal(each, signal.SIG_DFL)
+        raise _Stopped(signal.Signals(number))
+
+    for number, held in before.items():
+        if held is not signal.SIG_IGN:  # as with nohup
+            signal.signal(number, stop)
+    try:
+        yield
+    finally:
+        for number, held in before.items():
+            signal.signal(number, held)
 
 
 def _chosen(names: Sequence[str]) -> list[Kind]:
@@ -45,6 +79,20 @@ def _run(args: argparse.Namespace) -> int:
         return 0
     keep = Path(args.keep).absolute() if args.keep else None
     how = How(_engine(args.engine), args.parts, keep, args.watch, tuple(Path(s) for s in args.show))
+    try:
+        with _stoppable():
+            return _results(kinds, how)
+    except _Stopped as stop:
+        with contextlib.suppress(OSError):  # the terminal may be gone
+            print(f"stopped by {stop.signal.name}; what was still at work has ended", flush=True)
+        return 128 + stop.signal
+    finally:
+        for folder in left_behind():
+            with contextlib.suppress(OSError):
+                print(f"left by a run that was killed: {folder}", flush=True)
+
+
+def _results(kinds: Sequence[Kind], how: How) -> int:
     bad = known = 0
     with running(kinds, how) as runs:
         for done in as_completed(runs.results.values()):

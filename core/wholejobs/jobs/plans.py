@@ -13,7 +13,9 @@ async def planning(j: Job) -> Window:
     window = await j.open_chat()
     # Without a pause the answer to a switch can be lost: see opening.py.
     await window.ask("list_sessions", "session_list")
-    await window.ask("set_plan", "tier_state", session_id=window.chat, on=True)
+    await window.ask(
+        "set_plan", "tier_state", lambda m: bool(m["plan"]), session_id=window.chat, on=True
+    )
     return window
 
 

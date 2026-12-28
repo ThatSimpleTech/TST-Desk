@@ -1,0 +1,367 @@
+"""What ``compare`` must see, and what it must leave to chance, on small recordings made here."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from collections.abc import Callable, Iterable
+from contextlib import closing
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from .__main__ import main
+from .compare import compare
+
+CHATS = ("11111111-aaaa-4bbb-8ccc-000000000001", "22222222-aaaa-4bbb-8ccc-000000000002")
+OTHERS = ("33333333-aaaa-4bbb-8ccc-000000000003", "44444444-aaaa-4bbb-8ccc-000000000004")
+#: When the two runs began; each took a hundred seconds.
+FIRST, SECOND = 1798383500.0, 1798390000.0
+SWAP = {"cost_update": "told beside the answer"}
+
+Message = dict[str, Any]
+#: Seconds after the start, ``engine`` or ``window``, the message.
+Rows = Iterable[tuple[float, str, Message]]
+
+
+def _iso(at: float) -> str:
+    return datetime.fromtimestamp(at, UTC).isoformat()
+
+
+class Made:
+    """A recording as a job leaves it, made by hand; the same story at another time."""
+
+    def __init__(self, folder: Path, began: float, chats: tuple[str, str]) -> None:
+        self.folder, self.began, self.chats = folder, began, chats
+        self.data = folder / "after/data"
+        for name in ("model", "windows", "after/data"):
+            (folder / name).mkdir(parents=True)
+        self.job()
+        self.calls([])
+
+    def job(self, **facts: Any) -> None:
+        runs = [{"exit": 0, "started_at": 0.0}]
+        told = {"good": True, "why": "", "began": _iso(self.began), "seconds": 100.0}
+        whole = {**told, "engine_runs": runs, **facts}
+        (self.folder / "job.json").write_text(json.dumps(whole))
+
+    def calls(self, seconds: Iterable[float]) -> None:
+        """The engine's questions for the server's models."""
+        notes = [{"at": at, "get": "/v1/models", "headers": {"host": "h"}} for at in seconds]
+        text = "".join(json.dumps(note) + "\n" for note in notes)
+        (self.folder / "model/calls.jsonl").write_text(text)
+
+    def window(self, rows: Rows) -> None:
+        lines = [json.dumps({"at": at, "from": who, "message": m}) for at, who, m in rows]
+        (self.folder / "windows/1.jsonl").write_text("\n".join(lines) + "\n")
+
+    def says(self, *messages: Message) -> None:
+        """The engine's messages, one each second."""
+        self.window([(float(i), "engine", m) for i, m in enumerate(messages)])
+
+
+Pair = tuple[Made, Made]
+
+
+@pytest.fixture
+def two(tmp_path: Path) -> Pair:
+    return Made(tmp_path / "one", FIRST, CHATS), Made(tmp_path / "other", SECOND, OTHERS)
+
+
+def _differ(two: Pair, may_swap: dict[str, str] | None = None) -> str:
+    """What compare tells, in one text; empty when there is no difference."""
+    found = compare(two[0].folder, two[1].folder, may_swap or {})
+    return "\n".join(map(": ".join, found))
+
+
+# -- by content ----------------------------------------------------------------------
+
+
+def test_the_order_of_the_fields_does_not_count(two: Pair) -> None:
+    """Not in the messages, nor in the names of folders: the ids are numbered as they come."""
+    for made, turned in zip(two, (False, True), strict=True):
+        old, new = made.chats
+        fields = [("type", "moved"), ("a_from", old), ("b_to", new)]
+        made.says(dict(reversed(fields) if turned else fields))
+        for chat, text in ((old, "old"), (new, "new")):
+            (made.data / "sessions" / chat).mkdir(parents=True)
+            (made.data / "sessions" / chat / "note.txt").write_text(text)
+    assert _differ(two) == ""
+
+
+def test_json_files_count_by_their_content(two: Pair) -> None:
+    kept = {"title": "Garden", "starred": True}
+    for made, blanks in zip(two, (None, 2), strict=True):
+        (made.data / "sessions.json").write_text(json.dumps(kept, indent=blanks))
+        turned = dict(reversed(kept.items())) if blanks else kept
+        (made.data / "list.json.bak").write_text(json.dumps(turned))
+        (made.data / "log.jsonl").write_text(json.dumps(turned, indent=None) + "\n{oops")
+    assert _differ(two) == ""
+    (two[1].data / "sessions.json").write_text(json.dumps({**kept, "starred": False}))
+    assert "starred: true / false" in _differ(two)
+
+
+@pytest.mark.parametrize("name", ["config.yaml", "sessions/a/artifacts/b/table.json", "taken.txt"])
+def test_other_files_count_by_their_letters(two: Pair, name: str) -> None:
+    for made, text in zip(two, ('{"a": 1}', '{"a":  1}'), strict=True):
+        (made.data / name).parent.mkdir(parents=True, exist_ok=True)
+        (made.data / name).write_text(text)
+    assert name in _differ(two)
+
+
+# -- times and values ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("write", "same"),
+    [
+        (lambda made, _: _iso(made.began + 5), True),
+        (lambda made, _: made.began + 5.25, True),
+        (lambda made, other: _iso(made.began + 5).replace("+00:00", "" if other else "+00:00"),
+         False),
+        (lambda made, other: _iso(made.began + (-1e9 if other else 5)), False),
+        (lambda made, other: made.began + (-1e8 if other else 5), False),
+        # A person's own words are the same in every run, or they are another text.
+        (lambda _, other: f"Meet me on {'2031-11-30' if other else '2026-03-04'} 10:00.", False),
+        (lambda _, other: f"the number is {1800000000 if other else 1700000000}", False),
+    ],
+)  # fmt: skip
+def test_a_time_is_one_of_the_run_and_written_alike(
+    two: Pair, write: Callable[[Made, bool], object], same: bool
+) -> None:
+    for made, other in zip(two, (False, True), strict=True):
+        made.says({"type": "news", "text": write(made, other)})
+    assert (_differ(two) == "") is same
+
+
+def test_a_time_ahead_counts_by_how_far(two: Pair) -> None:
+    def ends(*after: float) -> str:
+        for made, seconds in zip(two, after, strict=True):
+            made.says({"type": "code", "expires_at": _iso(made.began + seconds)})
+        return _differ(two)
+
+    assert ends(600, 603) == ""
+    assert "600 s ahead" in ends(600, 60)
+
+
+@pytest.mark.parametrize(
+    ("field", "values", "same"),
+    [
+        ("duration", (0.03, 1.5), True),
+        ("duration", (0.03, 0), False),
+        ("duration", (0.03, 30_000.0), False),
+        ("free_bytes", (10, 11), True),
+        ("free_bytes", (10, 0), False),
+    ],
+)
+def test_what_is_measured_must_be_possible(
+    two: Pair, field: str, values: tuple[float, float], same: bool
+) -> None:
+    for made, value in zip(two, values, strict=True):
+        made.says({"type": "told", field: value})
+    assert (_differ(two) == "") is same
+
+
+def test_a_turn_is_not_longer_than_the_chat_had_for_it(two: Pair) -> None:
+    for made, took in zip(two, (3.0, 60.0), strict=True):
+        chat = {"session_id": made.chats[0]}
+        made.says(
+            {"type": "user_turn", **chat, "seq": 1, "ts": made.began + 1},
+            {"type": "turn_complete", **chat, "seq": 2, "ts": made.began + 5, "duration": took},
+        )
+    assert "more than there were since the turn before" in _differ(two)
+
+
+@pytest.mark.parametrize(
+    ("change", "same"),
+    [
+        ({}, True),
+        ({"display_code": "WXYZ-6789"}, False),
+        ({"link": "tstdesk://pair?c=1&c=WXYZ6789"}, False),
+        ({"qr_svg": ""}, False),
+        ({"qr_svg": "<svg></svg>"}, False),
+    ],
+)
+def test_a_code_is_the_same_wherever_it_stands(two: Pair, change: Message, same: bool) -> None:
+    fields = "m1 0h7m1 0h2m-33 1h1"
+    for made, code, more in zip(two, ("ABCD2345", "EFGH4567"), ("h1", "h3m1 0h2"), strict=True):
+        told = {
+            "type": "pairing_code",
+            "code": code,
+            "display_code": f"{code[:4]}-{code[4:]}",
+            "link": f"tstdesk://pair?c=1&c={code}",
+            "qr_svg": f'<svg><path d="M2 2.5{fields * 5}{more}"/></svg>',
+        }
+        made.says({**told, **(change if made is two[1] else {})})
+    assert (_differ(two) == "") is same
+
+
+# -- messages that may swap ----------------------------------------------------------
+
+
+def _chat(made: Made, seqs: Iterable[int]) -> list[Message]:
+    kinds = ("user_turn", "cost_update", "assistant_delta", "turn_complete")
+    chat = {"session_id": made.chats[0]}
+    return [
+        {"type": kind, **chat, "seq": seq, "ts": made.began + i}
+        for i, (kind, seq) in enumerate(zip(kinds, seqs, strict=True))
+    ]
+
+
+def test_where_messages_may_swap_their_numbers_still_count(two: Pair) -> None:
+    first = _chat(two[0], [1, 2, 3, 4])
+    second = _chat(two[1], [1, 2, 3, 4])
+    second[1], second[2] = {**second[2], "seq": 2}, {**second[1], "seq": 3}
+    two[0].says(*first)
+    two[1].says(*second)
+    assert _differ(two, SWAP) == ""
+    two[1].says(*({**message, "seq": 1} for message in second))
+    assert "1-4" in _differ(two, SWAP)
+
+
+def test_where_messages_may_swap_the_rows_keep_their_order(two: Pair) -> None:
+    def rows(made: Made, seconds: Iterable[int]) -> None:
+        path = made.data / "audit.db"
+        path.unlink(missing_ok=True)
+        with closing(sqlite3.connect(path)) as base, base:
+            base.execute("create table calls (id integer primary key, ts real)")
+            base.executemany(
+                "insert into calls values (?, ?)",
+                [(i + 1, made.began + s) for i, s in enumerate(seconds)],
+            )
+
+    rows(two[0], [1, 2, 3])
+    rows(two[1], [1, 2, 3])
+    assert _differ(two, SWAP) == ""
+    rows(two[1], [3, 2, 1])
+    assert "not in the order of their time" in _differ(two, SWAP)
+
+
+# -- what comes unasked --------------------------------------------------------------
+
+
+def _pings(every: float, long: float, first: float) -> Rows:
+    rows: list[tuple[float, str, Message]] = [(0.0, "engine", {"type": "hello_ack"})]
+    at = first
+    while at < long:
+        rows.append((at, "engine", {"type": "ping"}))
+        at += every
+    return [*rows, (long, "connection", {"closed": 1000})]
+
+
+def test_how_often_pings_come_is_told_but_not_how_many(two: Pair) -> None:
+    two[0].window(_pings(15, 70, 15))
+    two[1].window(_pings(15, 70, 9))
+    assert _differ(two) == ""
+    two[1].window(_pings(45, 70, 45))
+    assert "the pings" in _differ(two)
+    # In a short job nobody can say it.
+    two[0].window(_pings(15, 14, 15))
+    assert _differ(two) == ""
+
+
+def _lists(made: Made, titles: Iterable[str], last: str) -> Rows:
+    def told(title: str) -> Message:
+        return {"type": "session_list", "sessions": [{"session_id": made.chats[0], "t": title}]}
+
+    unasked = [(float(i), "engine", told(title)) for i, title in enumerate(titles)]
+    return [*unasked, (50.0, "window", {"type": "list_sessions"}), (51.0, "engine", told(last))]
+
+
+def test_a_window_that_was_not_told_of_a_change(two: Pair) -> None:
+    two[0].window(_lists(two[0], ["", "Seeds", "Beds"], "Beds"))
+    two[1].window(_lists(two[1], ["", "Beds"], "Beds"))
+    assert _differ(two) == ""
+    two[1].window(_lists(two[1], ["", "Seeds"], "Beds"))
+    assert "did not say yet" in _differ(two)
+    two[1].window(_lists(two[1], ["Beds"] * 12, "Beds"))
+    assert "came 3 times without a question in the first, 12 times" in _differ(two)
+
+
+def test_the_engines_own_look_at_the_models(two: Pair) -> None:
+    def state(card: str | None) -> Message:
+        return {"type": "setup_state", "models": [{"card": card, "detail": None, "slug": "m"}]}
+
+    asked: Rows = [(1.0, "window", {"type": "test_model"}), (2.0, "engine", state(None))]
+    two[0].window([*asked, (40.0, "engine", state(None))])
+    two[1].window([*asked, (40.0, "engine", state("no_pricing"))])
+    two[0].calls([1.0])
+    two[1].calls([1.0, 31.0])
+    two[0].job(seconds=29.0)
+    assert _differ(two) == ""
+    # Asked by a window, or a long time without: that is no matter of the clock.
+    two[1].calls([1.0, 1.5])
+    assert "other calls to the model's server" in _differ(two)
+    two[1].calls([1.0, 31.0])
+    two[0].job(seconds=100.0)
+    assert "the clock's look at the models" in _differ(two)
+
+
+def test_output_in_two_pieces_is_the_same_output(two: Pair) -> None:
+    def story(made: Made, *pieces: str) -> None:
+        chat = {"session_id": made.chats[0]}
+        output = {"type": "shell_output", "tool_call_id": "c", "stream": "stdout"}
+        told = [
+            {"type": "user_turn"},
+            *({**output, "chunk": piece} for piece in pieces),
+            {"type": "turn_complete"},
+        ]
+        numbered = [
+            {**m, **chat, "seq": i + 1, "ts": made.began + i / 10} for i, m in enumerate(told)
+        ]
+        made.says(*numbered, {"type": "replay_done", **chat, "seq": len(numbered)})
+        folder = made.data / "sessions" / made.chats[0]
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "events.jsonl").write_text("".join(json.dumps(m) + "\n" for m in numbered))
+
+    story(two[0], "one\ntwo\n")
+    story(two[1], "one\n", "two\n")
+    assert _differ(two) == ""
+    story(two[1], "one\n", "too\n")
+    assert "too" in _differ(two)
+
+
+# -- the verdict ---------------------------------------------------------------------
+
+
+def _as_job(two: Pair, name: str) -> list[str]:
+    folders = []
+    for made in two:
+        run = made.folder.parent / f"runs-{made.folder.name}"
+        run.mkdir()
+        made.folder.rename(run / name)
+        made.folder, made.data = run / name, run / name / "after/data"
+        folders.append(str(run))
+    return folders
+
+
+def test_a_slow_job_is_told_and_not_judged(two: Pair, capsys: pytest.CaptureFixture[str]) -> None:
+    runs = _as_job(two, "stop-in-an-answer")
+    for seconds, told in ((201.0, True), (199.0, False)):
+        two[1].job(seconds=seconds)
+        assert main(["compare", *runs]) == 0
+        assert ("SLOWER  stop-in-an-answer: 100.0 s" in capsys.readouterr().out) is told
+    two[0].job(seconds=0.5)
+    two[1].job(seconds=2.4)
+    main(["compare", *runs])
+    assert "SLOWER" not in capsys.readouterr().out
+
+
+def test_a_fault_that_only_the_clock_brings_out(
+    two: Pair, capsys: pytest.CaptureFixture[str]
+) -> None:
+    runs = _as_job(two, "plan-switch-at-opening")
+    row = {"type": "tier_state", "plan": True}
+    two[0].says({"type": "a"}, row)
+    two[1].says({"type": "a"})
+    two[1].job(good=False, why="a gap", known_fault="The switch is lost.")
+    assert main(["compare", *runs]) == 0
+    told = capsys.readouterr().out
+    assert "by chance  plan-switch-at-opening" in told
+    assert "tier_state" in told
+    # Another difference is not explained by it.
+    two[1].says({"type": "b"})
+    assert main(["compare", *runs]) == 1
+    assert "DIFFERENT  plan-switch-at-opening" in capsys.readouterr().out

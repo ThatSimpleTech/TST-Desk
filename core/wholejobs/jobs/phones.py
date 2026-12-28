@@ -236,7 +236,12 @@ async def phone_is_paired_and_removed(j: Job) -> None:
     await old.greet()
 
     # Switched off, the address is closed and the phones' keys stay as they are.
-    await window.ask("set_remote_attach", "setup_state", enabled=False)
+    await window.ask(
+        "set_remote_attach",
+        "setup_state",
+        lambda m: m["remote_attach_enabled"] is False,
+        enabled=False,
+    )
     try:
         await asyncio.open_connection(code["host"], code["port"])
     except OSError:
@@ -355,8 +360,10 @@ async def phone_may_do_what_it_was_allowed(j: Job) -> None:
     second = await j.phone(window, "Tablet")
     await _shows(window, ("Phone", True), ("Tablet", True))
     await refused("remove_remote_device", "loopback_only", by=second, device_id=device["id"])
-    await phone.ask("remove_remote_device", "setup_state", device_id=device["id"])
+    await phone.send("remove_remote_device", device_id=device["id"])
     equal(await phone.closed(), (1008, "device removed"), "how its line ended")
+    kinds = [m["type"] for m in phone.messages if m["type"] != "ping"]
+    equal(kinds[-1], "setup_state", "the last thing it was told")
     await _shows(window, ("Tablet", True))
 
     # Another computer sees the chats and may work in them. It gets no settings, asked for or not.

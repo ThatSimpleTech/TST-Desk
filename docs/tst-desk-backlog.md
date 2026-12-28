@@ -18047,6 +18047,8 @@ does, with the shipped settings, and checks what the person gets.
       the data folder before and after, the engine's own output, times, bytes written
 - [x] `compare` lists every difference between the recordings of two engines. What may differ is one short list with
       a reason for each entry. The same engine twice gives none
+- [x] Every job also checks that others cannot read what the engine keeps, that it starts and ends in the time the
+      app gives it, and that nothing it started is left at work. A run that is stopped ends all of its boxes
 - [x] Six jobs: a small piece of work that ends as done; a question and an approval; Stop in the middle of an
       answer; a window that leaves in the middle of an answer and comes back; a hard stop and a restart; a private
       key in two pieces of a streamed answer

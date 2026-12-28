@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import difflib
 import json
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
+from typing import Any
 
 from .job import Kind
 from .pages import Page, pages
 from .run import PARTS
 from .steady import Steady
+from .taken import Taken
+from .unasked import unasked
 
 #: Where, and what.
 Difference = tuple[str, str]
@@ -37,7 +40,10 @@ def compare_all(one: Path, other: Path, kinds: Mapping[str, Kind]) -> int:
                 print(f"DIFFERENT  {name}: {f'only in {there[0]}' if there else 'in neither'}")
                 differ += 1
                 continue
-            differ += _tell(name, kind, jobs[name].result())
+            differ += _tell(name, kind, jobs[name].result(), _facts(one, other, name))
+    for name in jobs:
+        if told := _slower(_facts(one, other, name)):
+            print(f"SLOWER  {name}: {told}")
     return 1 if differ else 0
 
 
@@ -46,15 +52,52 @@ def _found(first: Path, second: Path, may_swap: Mapping[str, str]) -> list[Diffe
     return list(compare(first, second, may_swap))
 
 
-def _tell(name: str, kind: Kind, found: list[Difference]) -> bool:
-    """Print what differs in one job."""
-    print(f"{'DIFFERENT' if found else 'same'}  {name}")
+def _facts(one: Path, other: Path, name: str) -> list[dict[str, Any]]:
+    """How the job ended in both runs."""
+    return [json.loads((folder / name / "job.json").read_text("utf-8")) for folder in (one, other)]
+
+
+def _slower(facts: Sequence[Mapping[str, Any]]) -> str:
+    """The job's times when one is more than twice the other and at least two seconds longer.
+
+    They are told and not judged: a busy computer makes a job longer, too.
+    """
+    first, second = (float(f.get("seconds", 0)) for f in facts)
+    low, high = sorted((first, second))
+    if high <= 2 * low or high < low + 2:
+        return ""
+    return f"{first:.1f} s in the first, {second:.1f} s in the second"
+
+
+def _tell(
+    name: str, kind: Kind, found: list[Difference], facts: Sequence[Mapping[str, Any]]
+) -> bool:
+    """Print what differs in one job; whether anything does that is not up to the clock."""
+    shown = [bool(f.get("known_fault")) for f in facts]
+    chance = kind.by_chance and shown[0] != shown[1] and _of_the_fault(found, shown[0])
+    print(f"{'by chance' if chance else 'DIFFERENT' if found else 'same'}  {name}")
+    if chance:
+        run = "the first" if shown[0] else "the second"
+        print(f"    (only in {run} the clock brought out the fault the job is marked with)")
     for told, places in _together(found).items():
         others = f" (also in {', '.join(places[1:])})" if places[1:] else ""
         print(f"    {places[0]}: {told}{others}")
     for swapped, why in kind.may_swap.items() if found else ():
         print(f"    (the place of {swapped} is not compared: {why})")
-    return bool(found)
+    return bool(found) and not chance
+
+
+def _of_the_fault(found: Iterable[Difference], first: bool) -> bool:
+    """Whether nothing differs but the verdict and what one window did not get.
+
+    More than that a fault that the clock decides must not explain.
+    """
+    whole = f"only in {'the second' if first else 'the first'}: "
+    return all(
+        (place == "the end" and told.startswith(("good: ", "why: ")))
+        or (place.startswith("window ") and told.startswith(whole))
+        for place, told in found
+    )
 
 
 def recorded(*folders: Path) -> list[str]:
@@ -72,7 +115,8 @@ def _together(found: Iterable[Difference]) -> dict[str, list[str]]:
 
 def compare(one: Path, other: Path, may_swap: Mapping[str, str]) -> Iterator[Difference]:
     """Every difference between two recordings of one job."""
-    left, right = pages(one, may_swap), pages(other, may_swap)
+    first, second = Taken(one), Taken(other)
+    left, right = pages(first, may_swap), pages(second, may_swap)
     pairs = _Pairs()
     for name in [*left, *(n for n in right if n not in left)]:
         if name not in right or name not in left:
@@ -80,6 +124,7 @@ def compare(one: Path, other: Path, may_swap: Mapping[str, str]) -> Iterator[Dif
                 yield name, f"only in {'the first' if name in left else 'the second'}"
             continue
         yield from ((name, told) for told in _page(left[name], right[name], pairs))
+    yield from unasked(first, second)
 
 
 class _Pairs:

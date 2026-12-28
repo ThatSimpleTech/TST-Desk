@@ -5,6 +5,11 @@ what the person gets. An engine is a command; the jobs know it only by its socke
 and its exit. So the same jobs say whether an engine in another language does what this one
 does, and `compare` lists every difference between two of them.
 
+**An engine is as good as today's when no job is red and `compare` against today's engine shows no
+difference.** The one without the other is not enough: a job looks at what it is about, and much
+that a person would notice, such as a chat's file that others can read or a time without its zone,
+stands in no job of its own. So make two recordings, one of each engine, and compare them:
+
     cd core
     uv run python -m wholejobs                       # all jobs, some side by side
     uv run python -m wholejobs stopping              # one file of jobs, or one job by its name
@@ -129,6 +134,14 @@ the whole way, and write `approving=True` where the leave is not the point.
 wait ends as soon as the message is there, and fails after a minute, or at once when the engine
 tells an error (`wait("error")` for a job that expects one).
 
+Many kinds of message also come when nobody asked: the settings when a phone has connected, the
+list of chats when a turn is over. `ask` does not take such a one for its answer. Right after the
+question it asks something aside that changes nothing (`parse_job`); the engine answers a window in
+turn, so the answer is the last of its kind before the one to that. What is about another chat is
+told from the answer by a function:
+`await window.ask("cancel", "session_state", lambda m: m["state"] == "cancelled", session_id=chat)`.
+With `send` and `wait` a job has to say itself which message it means, with fields or `fits=`.
+
 ### Files and the engine
 
 - `j.put("notes.txt", "hello\n")` before the start, `j.read("notes.txt")` and `j.files()` after.
@@ -154,9 +167,24 @@ tells an error (`wait("error")` for a job that expects one).
 
 ### What every job checks by itself
 
-The model was asked for all its answers and for no more. No window missed a message of its chat.
-The key the person typed stands in the key store and nowhere else: in no message, no file of the
-engine's and no request's text. The engine ends with 0 when it is quit.
+- The model was asked for all its answers and for no more.
+- No window missed a message of its chat.
+- The key the person typed stands in the key store and nowhere else: in no message, no file of the
+  engine's and no request's text.
+- No file the engine makes in its data folder can be read by others who use the computer. The one
+  that may is named in `always.py` with its reason. What the job put there before a start is left
+  out.
+- The app would not have given up on a start (`start_sign.py` has its numbers): there is a port
+  file within 30 s, or signs in `starting.json` that are fresh and count on, for 300 s at most; and
+  the count does not stand still for 30 s, after the port is open neither.
+- The engine ends with 0, within 10 s of being asked to. That is the most the app takes for all of
+  its own end. For the engine alone it has only 5 s: after that it kills it, and what was not on
+  the disk by then is lost. How long each took is in `job.json`, as `ended_after`.
+- When it has ended, nothing it started is still at work a second later.
+
+A check that is to hold for every job is called from `look` in `always.py`, whatever file it is
+in. It gets the finished job, with the box still there, and gives a sentence for each thing that
+is wrong.
 
 ## When a job is red
 
@@ -188,20 +216,48 @@ fault, and the fault with its proof:
 @job("...", known_fault={"'Two. ' is not in": "A window that ... loses ...: 20 of 20 runs."})
 ```
 
-It is then told as `known`, beside the good ones, and the run is not red for it. Red with any other
-words it is `BAD` like every job. When the fault is mended `pytest wholejobs` asks for the mark to be
-taken away; with another engine it does not. Make the fault show in every run, or the mark says nothing.
-Where only the clock decides whether it shows, add `by_chance=True`: a run without it is good, too.
-A job that finds several at once is marked with its whole sentence: then it is red, too, when one of
-them is mended or another is added.
+It is then told as `known`, beside the good ones, and the run is not red for it. The job goes on
+after the check that met the fault, to its other checks and to those of every job, and when one of
+them fails, too, it is `BAD`, with the words of that one. Red with any other words it is `BAD` like
+every job. `equal`, `true` and the others give back whether they held; use that for a check that
+can only say the same fault once more: `if equal(...):`. When the fault is mended `pytest
+wholejobs` asks for the mark to be taken away; with another engine it does not. Make the fault show
+in every run, or the mark says nothing. Where only the clock decides whether it shows, add
+`by_chance=True`: a run without it is good, too. A job that finds several at once is marked with
+its whole sentence: then it is red, too, when one of them is mended or another is added.
 
 ## Two engines side by side
 
 `compare` reads two `--keep` folders and lists what differs: requests letter for letter, messages
-by their content, files by their bytes (databases by their rows), names and rights of the files,
-how the engine ended. What two good runs need not share is put into a fixed form first. That
-list is `steady.py`, the only one, each entry with its reason. Ids that are made up may differ, but
-they have to be used alike: a message under the wrong chat's id is told.
+by their content, files, names and rights of the files, how the engine ended. What two good runs
+need not share is put into a fixed form first. That list is `steady.py`, the only one, each entry
+with its reason. Ids that are made up may differ, but they have to be used alike: a message under
+the wrong chat's id is told. A time may differ within the run, written in the same way.
+
+How files are compared:
+
+| file | how | why |
+| --- | --- | --- |
+| `.json` in the data folder | by its content | the order of the fields, blanks and line breaks are the engine's own affair |
+| `.jsonl` in the data folder | line by line, each by its content | so are they here, but not which message comes after which |
+| databases | table by table, by their rows | the bytes also hold free room and what was deleted |
+| `.yaml` in the data folder | letter for letter | settings a person opens and changes by hand: the order and the remarks are theirs |
+| `sessions/*/artifacts/*` | letter for letter | files the work has given out; the person gets this copy back |
+| all others there | letter for letter | the key of the phones, the list of messages already taken: another program or the next start reads them as they are |
+| the project | letter for letter | they are the person's own, and other programs read them |
+| requests to the model | letter for letter | a server finds what it has kept of a chat by the letters it begins with |
+
+Some things come by the clock and not when somebody asks: pings, the list of chats when something in
+it has changed, the engine's own look at the models half a minute after a start. How many come is a
+matter of chance, so `compare` does not count them against each other. It tells when no chance
+explains it (`unasked.py`): when the times between them cannot be the same in both, when one has
+more than twice as many lists (and three), or when a window did not know something of a chat
+when all was over that it knew in the other run.
+
+`SLOWER` names the jobs that took more than twice as long in one run and at least two seconds
+longer. That is told, not judged, and `compare` still ends with 0: a busy computer does it, too.
+`by chance` is a job whose known fault only the clock brings out (see `by_chance` above) and that
+met it in one run only; what differs is told, and is no difference when it is that fault alone.
 
 The same engine twice gives no difference. Where the place of a message among the others really
 changes from run to run, because two things go on at once, the job says which kind and why. It is
@@ -219,8 +275,7 @@ give the answer two `wait`s, one for what is said while the window is away and o
 Ask for something (`await window.ask("list_sessions", "session_list")`) before the second goes on:
 the engine can leave out what is said in the moment in which a window opens a chat.
 A stop needs a `wait` too, and a kill `j.saved(...)`. A command that writes twice is told in one
-message or in two, as the clock has it: let it write once, or wait for a file the job makes between
-the two (`jobs/long_commands.py`).
+message or in two, as the clock has it; `compare` puts such pieces together.
 
 Run a new job thirty times and compare before you say it is steady. What two runs differ in can be
 rare: the first six jobs had such places, seen in one run of ten, of thirty, of seventy.
@@ -231,10 +286,15 @@ rare: the first six jobs had such places, seen in one run of ten, of thirty, of 
 ## The box
 
 Each job runs in a box of its own (`box.py`): an empty home, its own key store, its own network with
-nothing but loopback, its own processes. Of the computer it sees programs, the engine and this
-folder, all read-only. It cannot reach the real app, its data or any server, so jobs run beside
+nothing but loopback, its own processes, its own keyring in the kernel. Of the computer it sees
+programs, the engine and this folder, all read-only. It cannot reach the real app, its data or any server, so jobs run beside
 a TST Desk somebody is using, and beside each other. The home is `/home/person` in every
 run, the model's server is `127.0.0.1:4141`, the time zone is UTC.
+
+Ctrl-C, `kill` and a closed terminal end a run at once, with everything in its boxes; so does
+`kill -9`. The run's folder in `/tmp` goes, too, but for the jobs that were red and are named with
+their recording. Only after `kill -9` it stays: the next run names it at its end, and you can
+remove it.
 
 `--watch` writes down every file the engine opens and every address it calls (`engine/files-1.txt`,
 with `strace`).

@@ -24178,8 +24178,24 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - In the jobs a window that has come back asks for the list of chats before the model goes on. Other option: let
   the model go on at once. The engine can then leave out a message for that window, in 12 of 60 tries, and the job
   would be red by chance. That fault is the engine's and has to be mended there.
-- The pushed list of chats is not compared, only the answer when a window asks for it. The engine waits 50 ms for
-  more changes before it sends one, so the clock decides how many come.
+- An engine is as good as today's when no job is red and `compare` against today's engine shows no difference. Other
+  option: the jobs alone. A check of 49 faults found eleven that only `compare` sees.
+- The pushed lists of chats are not compared one by one. The engine waits 50 ms for more changes before it sends one,
+  so the clock decides how many come. Told are the last answer, what a window did not know before it, and a count that
+  is more than twice the other. So with pings: the times between them, not how many there were.
+- A window that asks something asks for something aside right after it, whose answer is never sent unasked, and takes
+  the last message of the kind before that. Other options: the next message of the kind, which on a busy computer was
+  an older one that nobody had asked for, or a list of what each answer has to say, in some thirty places.
+- JSON files of the data folder are compared by their content, line files line by line. Other option: letter for
+  letter. An engine that writes the same with other blanks was then different in all sixty jobs, and a real difference
+  would have drowned in it. Settings in YAML and files given to the person stay letter for letter.
+- A start is judged by the outer app's own patience, and an end by the ten seconds in which the app is gone at the
+  latest. The app gives the engine alone only five of them; how long it took stands in the recording.
+- A job goes on past the fault it is marked with. Other option: it ends there. A second fault then hid behind the
+  first one.
+- A job that took more than twice as long is told and not judged: the computer may have been busy.
+- The kernel ends a box when the runner is gone. Other option: the box looks for its runner itself, which needs one
+  more process in every box.
 - The engine's log is recorded and not compared. It is for its makers, and another engine words it in its own way.
 - The key store and the programs that open a browser are stand-ins on `PATH`, as the engine finds the real ones.
   Other option: a switch in the engine. Then not the shipped way would be tested.

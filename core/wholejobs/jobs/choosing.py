@@ -1,9 +1,23 @@
 """The person chooses another model for a chat."""
 
-from wholejobs import KEY, Job, call, equal, holds, job, say
+from wholejobs import KEY, WOKEN, Job, Window, call, equal, holds, job, say
 
 
-@job("A chat answers with the model that was chosen for it, and other chats keep theirs.")
+async def _to_the_second(window: Window) -> None:
+    """Choose the second model for the chat the window shows."""
+    await window.ask(
+        "switch_preset",
+        "tier_state",
+        lambda m: m["session_id"] == window.chat and m["preset"] == "second",
+        name="second",
+        session_id=window.chat,
+    )
+
+
+@job(
+    "A chat answers with the model that was chosen for it, and other chats keep theirs.",
+    may_swap=WOKEN,
+)
 async def chat_changes_its_model(j: Job) -> None:
     second = await j.another_model()
     second.models[0]["id"] = "second-1"
@@ -19,7 +33,7 @@ async def chat_changes_its_model(j: Job) -> None:
     await window.show(window.chat)
     first = window.chat
     await window.say("Count to one.")
-    await window.ask("switch_preset", "tier_state", name="second", session_id=first)
+    await _to_the_second(window)
     await window.say("Who are you now?")
     equal(window.answer(), "I am the second.", "the answer after the change")
     slugs = [m["model"] for m in window.all("assistant_model")]
@@ -61,7 +75,7 @@ async def list_that_is_off_asks(j: Job) -> None:
     await window.end(approving=True)
     equal(window.answer(), "Still a plan.", "the answer in a new chat")
     await window.show(first)
-    await window.ask("switch_preset", "tier_state", name="second", session_id=first)
+    await _to_the_second(window)
     await window.write("What does it say now?")
     await window.approve(await window.wait("approval_request"))
     await window.end(approving=True)

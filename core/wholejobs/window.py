@@ -14,7 +14,7 @@ import fcntl
 import json
 import termios
 from array import array
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -42,6 +42,9 @@ class Message(dict[str, Any]):
 FEATURES = ("machines", "history", "local_card", "replay_done", "code_feed_delta")
 #: Seconds a job waits for a message before it says that it did not come.
 WAIT_S = 60.0
+#: A question that changes nothing and is answered at once, to the window that asked and to no
+#: other: what a job for the calendar would be. Another computer is refused it, by name.
+ASIDE, ASIDE_ANSWER = "parse_job", "job_draft"
 
 
 @dataclass
@@ -269,11 +272,57 @@ class Window:
 
     # -- the person -----------------------------------------------------
 
-    async def ask(self, kind: str, answer: str, /, **fields: Any) -> Message:
-        """Send a question of the window's and wait for the message that answers it."""
-        self._mark = len(self.messages)
+    async def ask(
+        self,
+        kind: str,
+        answer: str,
+        fits: Callable[[Message], bool] | None = None,
+        /,
+        **fields: Any,
+    ) -> Message:
+        """Send a question of the window's and wait for the message that answers it.
+
+        Most kinds of answer are also sent when nobody asked, and such a message may be on its
+        way already. So the window asks something aside right after its question. The engine
+        answers a window in turn: the answer has come before that to the question aside, and it is
+        the last of its kind that has. *fits* tells it from what is sent about other chats.
+        """
+        self._mark = start = len(self.messages)
         await self.send(kind, **fields)
-        return await self.wait(answer)
+        with contextlib.suppress(ConnectionClosed):  # it may have ended with the answer
+            await self.send(ASIDE, text="")
+        aside: int | None = None
+
+        def found() -> Message | None:
+            nonlocal aside
+            if aside is None:
+                aside = next((i for i in self._from(start) if self._is_aside(i)), None)
+                if aside is None:
+                    return None
+                self._taken.add(aside)
+            fit = [
+                i
+                for i in self._from(start)
+                if self.messages[i].get("type") == answer
+                and (fits is None or fits(self.messages[i]))
+            ]
+            if not fit:
+                return None
+            # An answer that is one of the chat's own messages may come after it.
+            chosen = max((i for i in fit if i < aside), default=fit[0])
+            self._taken.add(chosen)
+            return self.messages[chosen]
+
+        return await self.until(found, f"{answer} for its {kind}", errors=answer != "error")
+
+    def _from(self, start: int) -> Iterator[int]:
+        """The places from *start* on of the messages that no wait has got yet."""
+        return (i for i in range(start, len(self.messages)) if i not in self._taken)
+
+    def _is_aside(self, i: int) -> bool:
+        message = self.messages[i]
+        refused = message.get("type") == "error" and message.get("in_reply_to") == ASIDE
+        return refused or message.get("type") == ASIDE_ANSWER
 
     async def add_model(
         self, key: str | None = None, model: StandIn | None = None, label: str = "Stand-in"
@@ -312,7 +361,13 @@ class Window:
 
     async def new_chat(self) -> str:
         """Press New chat: one more in the same folder, which this window then shows."""
-        chat = await self.ask("new_session", "session_state", session_id=self.chat)
+        known = {m.get("session_id") for m in self.messages}
+        chat = await self.ask(
+            "new_session",
+            "session_state",
+            lambda m: m["session_id"] not in known,
+            session_id=self.chat,
+        )
         await self.show(chat["session_id"])
         return self.chat
 

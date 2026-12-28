@@ -9,7 +9,9 @@ A job sees a computer of its own, made with ``unshare`` (util-linux, no root):
 - a network of its own with nothing but loopback and an address like Tailscale's,
   for the job's phone. No server of this computer can be reached, and none of the
   job's can be reached from outside.
-- processes of its own: when the job is over, whatever it left running ends too.
+- processes of its own: when the job is over, whatever it left running ends too, and all of
+  it ends with the runner, however that one ends.
+- a session keyring of its own, the kernel's store for keys, which no namespace parts.
 """
 
 from __future__ import annotations
@@ -138,7 +140,9 @@ def command(job: Path, show: Sequence[Path], inner: Sequence[str], byte_code: Pa
     (job / "hostname").write_text("desk\n")
     (job / "box.sh").write_text(_script(job, show, inner, byte_code))
     start = ("sh", "-eu", str(job / "box.sh"))
-    return ["unshare", *_NAMESPACES, "--fork", "--kill-child", "--", *start]
+    # The kernel ends the box when the runner is gone without a word.
+    with_us = ("setpriv", "--pdeathsig", "KILL")
+    return [*with_us, "unshare", *_NAMESPACES, "--fork", "--kill-child", "--", *start]
 
 
 def _script(job: Path, show: Sequence[Path], inner: Sequence[str], byte_code: Path) -> str:
@@ -209,11 +213,25 @@ def _script(job: Path, show: Sequence[Path], inner: Sequence[str], byte_code: Pa
         # Not `exec`: this shell stays as the box's first process, and with
         # its end everything in the box ends.
         "result=0",
-        f"{drop} {clean} {shlex.join(inner)} || result=$?",
+        f"{drop} {clean} {shlex.join([sys.executable, '-I', '-S', '-c', _KEYRING, *inner])} "
+        "|| result=$?",
         'exit "$result"',
     ]
     return "\n".join(lines) + "\n"
 
+
+#: Begins a session keyring and goes on as the program it is given. A kernel without keyrings, or
+#: a computer that forbids them to everybody, has none to share.
+_KEYRING = """\
+import ctypes, errno, os, platform, sys
+calls = {"x86_64": 250, "aarch64": 219, "riscv64": 219, "ppc64le": 271, "s390x": 280}
+join = 1
+libc = ctypes.CDLL(None, use_errno=True)
+if libc.syscall(calls[platform.machine()], join, None) < 0:
+    if ctypes.get_errno() not in (errno.ENOSYS, errno.EPERM):
+        sys.exit("no session keyring for the box: " + os.strerror(ctypes.get_errno()))
+os.execvp(sys.argv[1], sys.argv[1:])
+"""
 
 #: Keeps what the engine puts in the key store as lines of a file; never the real store.
 _SECRET_TOOL = f"""#!/usr/bin/python3

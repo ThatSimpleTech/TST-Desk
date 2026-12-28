@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import json
 import os
 import shutil
@@ -90,6 +92,7 @@ class Runs:
             _compile(self._byte_code)
         self._pool = ThreadPoolExecutor(max_workers=how.parts)
         self._running: set[subprocess.Popen[bytes]] = set()
+        self._stopped = False
         self.results: dict[str, Future[Result]] = {
             kind.name: self._pool.submit(self._one, kind)
             for kind in sorted(kinds, key=lambda k: not k.long)
@@ -97,6 +100,7 @@ class Runs:
 
     def stop(self) -> None:
         """Begin no more jobs and end those that run; with a box ends all that is in it."""
+        self._stopped = True
         self._pool.shutdown(wait=False, cancel_futures=True)
         for process in list(self._running):
             process.kill()
@@ -122,7 +126,13 @@ class Runs:
             self._running.discard(process)
         return self._result(kind, job, code)
 
+    def over(self) -> list[Result]:
+        """The results so far."""
+        return [f.result() for f in self.results.values() if f.done() and not f.cancelled()]
+
     def _result(self, kind: Kind, job: Path, code: int) -> Result:
+        if self._stopped:  # half a recording is none, and does not take the place of a whole one
+            return Result(kind, {"good": False, "why": "the run was stopped"}, job)
         record = job / "record"
         ending = record / "job.json"
         said = (job / "box.txt").read_text("utf-8", "replace")
@@ -152,13 +162,46 @@ def _compile(folder: Path) -> None:
 
 @contextmanager
 def running(kinds: Sequence[Kind], how: How) -> Iterator[Runs]:
-    """The jobs, started; their temporary folder goes at the end unless a job failed."""
-    folder = Path(tempfile.mkdtemp(prefix="whole-jobs-"))
-    runs = Runs(kinds, how, folder)
+    """The jobs, started; at the end only the folders of jobs that failed stay."""
+    folder = Path(tempfile.mkdtemp(prefix=_FOLDERS))
+    red: list[Result] = []
     try:
-        yield runs
+        with _marked(folder):
+            runs = Runs(kinds, how, folder)
+            try:
+                yield runs
+            finally:
+                red = [r for r in runs.over() if not (r.good or r.known)]
+                runs.stop()
     finally:
-        runs.stop()
-        done = [f.result() for f in runs.results.values() if f.done() and not f.cancelled()]
-        if how.keep is not None or all(r.good or r.known for r in done):
-            shutil.rmtree(folder, ignore_errors=True)
+        failed = set() if how.keep else {r.kind.name for r in red}
+        for job in (folder / "jobs").glob("*") if failed else [folder]:
+            if job.name not in failed:
+                shutil.rmtree(job, ignore_errors=True)
+        shutil.rmtree(folder / "byte-code", ignore_errors=True)
+
+
+#: How the temporary folder of a run is called, and the file in it that a run holds a lock on.
+_FOLDERS, _MARK = "whole-jobs-", "a-run-is-at-work"
+
+
+@contextmanager
+def _marked(folder: Path) -> Iterator[None]:
+    """Mark the folder as one that somebody works in, for as long as this process is there."""
+    with open(folder / "new-mark", "w", encoding="utf-8") as mark:
+        fcntl.flock(mark, fcntl.LOCK_EX)
+        (folder / "new-mark").rename(folder / _MARK)
+        try:
+            yield
+        finally:
+            (folder / _MARK).unlink()
+
+
+def left_behind() -> list[Path]:
+    """The folders of runs that were killed before they could remove them."""
+    found = []
+    for mark in sorted(Path(tempfile.gettempdir()).glob(f"{_FOLDERS}*/{_MARK}")):
+        with contextlib.suppress(OSError), open(mark, encoding="utf-8") as held:
+            fcntl.flock(held, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            found.append(mark.parent)
+    return found

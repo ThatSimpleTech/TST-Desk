@@ -110,13 +110,13 @@ class Job:
 
     def __init__(self, recording: Recording, engine: Sequence[str], watch: bool) -> None:
         self.recording = recording
-        self.engine = Engine(engine, recording, watch, self._quits)
         self.windows: list[Window] = []
         self.work = box.WORK
         self.data = box.DATA
         self.home = box.HOME
         self._ids = 0
         self._trouble: list[str] = []
+        self.engine = Engine(engine, recording, watch, self._quits, self._trouble.append)
         self._before = False
         self.model = StandIn(recording, self._trouble.append)
         #: ``model`` and those the job added with ``another_model``.

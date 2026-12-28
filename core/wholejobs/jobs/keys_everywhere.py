@@ -71,6 +71,6 @@ async def key_shows_nowhere(j: Job) -> None:
         "most of the typed key, in the chat's name": "sessions.json" in j.files_with(TYPED[:40]),
     }
     told = ", ".join(what for what, so in open_ones.items() if so)
-    true(not told, f"can still be read: {told}.")
-    for key in (IN_PIECES, SAVED):
-        equal(j.files_with(key), ["conversation.json"], f"the files with {key[:12]}...")
+    if true(not told, f"can still be read: {told}."):
+        for key in (IN_PIECES, SAVED):
+            equal(j.files_with(key), ["conversation.json"], f"the files with {key[:12]}...")

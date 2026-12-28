@@ -13,7 +13,7 @@ from typing import Any
 
 from . import box
 from .always import look
-from .checks import JobFailed
+from .checks import JobFailed, known
 from .engine import EngineError, left_running
 from .job import Job, Kind, every
 from .record import Recording
@@ -69,13 +69,14 @@ def _why(error: BaseException) -> str:
 def play(name: str, engine: Sequence[str], watch: bool) -> int:
     """Play the job and write its recording; 0 when all is as it should be."""
     kind = every()[name]
+    known.fault = kind.fault
     recording = Recording(box.RECORD)
     job = Job(recording, engine, watch)
     facts: dict[str, Any] = {
         "job": name,
         "protects": kind.protects,
         "engine": list(engine),
-        "began": datetime.now(UTC).isoformat(timespec="seconds"),
+        "began": datetime.now(UTC).isoformat(timespec="milliseconds"),
     }
     why = where = ""
     try:
@@ -84,19 +85,22 @@ def play(name: str, engine: Sequence[str], watch: bool) -> int:
         why, where = _why(e), traceback.format_exc()
     facts["left_running"] = left_running()
     recording.folders("after", {"project": job.work, "data": job.data})
-    if not why:
-        why = look(job)
+    found = [*known.met, *filter(None, [why])]
+    if not why or kind.fault(why):  # else it is not over, and its folders are as they are
+        found += look(job, facts["left_running"])
+    # A fault the job is not marked with does not hide behind one it is marked with.
+    new = [each for each in found if not kind.fault(each)]
     facts |= {
-        "good": not why,
-        "why": why,
-        "known_fault": kind.fault(why),
+        "good": not found,
+        "why": "; ".join(dict.fromkeys(new or found)),
+        "known_fault": kind.fault(found[0]) if found and not new else "",
         "seconds": recording.at(),
         **job.note(),
     }
     if where:
         (recording.folder / "why.txt").write_text(where, encoding="utf-8")
     recording.finish(facts)
-    return 1 if why else 0
+    return 1 if found else 0
 
 
 if __name__ == "__main__":

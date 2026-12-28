@@ -78,5 +78,7 @@ async def refused_messages(j: Job) -> None:
     equal(row["title"], "Count to two.", "the chat's name")
 
     # A chat that was ended for good says so, and takes nothing more.
-    await window.ask("cancel", "session_state", session_id=chat)
+    await window.ask(
+        "cancel", "session_state", lambda m: m["state"] == "cancelled", session_id=chat
+    )
     await refused("session_not_running")
