@@ -499,6 +499,7 @@ class SessionStore:
         the backup and the chats' folders still say (TD-5568: a missing one
         too), and a new data folder with an empty list.
         """
+        self._drop_unfinished()
         if not self._path.exists():
             self._recover("the file is missing")
             return
@@ -512,6 +513,18 @@ class SessionStore:
             self._recover(error or "the file is not a list of sessions")
             return
         self._load_rows(raw)
+
+    def _drop_unfinished(self) -> None:
+        """Delete the temp file of a save that a hard stop cut short (TD-5568).
+
+        One daemon at a time holds the data folder, so none here is being
+        written. The save it was for never landed; the list is the one before.
+        """
+        if read_only() is not None:  # UPGRADE-02: a newer version's folder
+            return
+        for left in self._path.parent.glob(f".{_STORE_FILE}.*.tmp"):
+            with contextlib.suppress(OSError):
+                left.unlink()
 
     def _recover(self, error: str) -> None:
         """ERR2B-04: keep the unreadable file, then load the backup and the folders."""

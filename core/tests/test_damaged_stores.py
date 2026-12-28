@@ -93,6 +93,18 @@ async def test_a_deleted_chat_is_in_no_copy_of_the_list(tmp_path: Path) -> None:
         assert [row["session_id"] for row in rows] == ["s1"], name
 
 
+def test_a_save_that_was_cut_short_leaves_nothing(tmp_path: Path) -> None:
+    # TD-5568: every hard stop during a save left one more, for good.
+    (tmp_path / "sessions.json").write_text(json.dumps(ROWS), encoding="utf-8")
+    (tmp_path / ".sessions.json.jwjzb8hw.tmp").write_text('[{"session_id": "s1", "wo')
+    (tmp_path / ".sessions.json.bak.tmp").write_text("[")
+    (tmp_path / ".session_stars.x1.tmp").write_text("not the list's")
+    store = SessionStore(tmp_path)
+    assert len(store.records()) == 2 and store.recovery is None
+    names = {path.name for path in tmp_path.iterdir()}
+    assert names == {"sessions.json", ".session_stars.x1.tmp"}
+
+
 def test_with_nothing_to_recover_from_it_says_so(tmp_path: Path) -> None:
     _damaged(tmp_path / "sessions.json", "not json at all")
     store = SessionStore(tmp_path)
