@@ -46,7 +46,6 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_notification::NotificationExt;
-use tauri_plugin_opener::OpenerExt;
 
 /// Set at the start of [`request_quit`] so CloseRequested during Quit
 /// does not hide, and a second ExitRequested is allowed to finish.
@@ -78,14 +77,13 @@ fn get_daemon_info(state: tauri::State<DaemonHandle>) -> Option<serde_json::Valu
 /// pane links out to the workspace ledger file). Goes through the opener
 /// plugin already registered on the app (TD-4809): its per-platform
 /// implementation never routes the path through a shell, so a path is
-/// always one argv element — nothing to inject, no quoting to get right.
+/// always one argv element. A file that the system would run is shown in
+/// an editor or its folder (TD-5583).
 #[tauri::command]
 fn open_path(app: tauri::AppHandle, path: String) -> Result<(), String> {
     // PKG-12: checked here, at call time; the window has no open-path grant.
-    let real = open_check::openable(&path)?;
-    app.opener()
-        .open_path(real.to_string_lossy(), None::<&str>)
-        .map_err(|e| format!("Could not open {}: {e}", real.display()))
+    let real = sent_files::for_opener(open_check::openable(&path)?);
+    open_check::open(&app, &real).map_err(|e| format!("Could not open {}: {e}", real.display()))
 }
 
 /// Palette / menu **Quit TST Desk** (TD-2903). Same path as Cmd+Q.
