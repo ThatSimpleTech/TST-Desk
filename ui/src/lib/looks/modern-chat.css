@@ -1,9 +1,9 @@
 /* Modern, the chat's own details (TD-5567).
  *
  * modern.css has the values, the shared parts and the plan of the window.
- * Here is what stands on the sheet of the chat, and beside it: the cards that
- * ask, the strips over the message box, the menus that open from it, notices,
- * and the tabs of the right pane. The rules for writing a rule are in
+ * Here is what stands on the sheet of the chat, and over it: the cards that
+ * ask, one or several at once, the strips over the message box, the menus that
+ * open from it, notices and the palette. The rules for writing a rule are in
  * modern.css, at the top.
  */
 
