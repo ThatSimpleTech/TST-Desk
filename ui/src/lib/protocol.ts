@@ -4013,6 +4013,17 @@ export interface MemoryProposal extends DaemonEvent {
   files: MemoryFileDiff[];
 }
 
+/** How a distill proposal ended (TD-5581).
+ *
+ *  A proposal in the log with no decision after it is still open, also after a restart. A
+ *  log from before this event has none. */
+export interface MemoryProposalDecision extends DaemonEvent {
+  type: "memory_proposal_decision";
+  session_id: string;
+  proposal_id: string;
+  decision: "saved" | "dismissed";
+}
+
 /** One file in a `steering_proposal` or `steering_decision` (TD-5140).
  *
  *  `path` is workspace-relative. `before` is null when the file does not exist yet
@@ -6336,6 +6347,7 @@ export type DaemonEventUnion =
   | AutonomyStart
   | AutonomySummary
   | MemoryProposal
+  | MemoryProposalDecision
   | SteeringProposal
   | ScheduleProposal
   | ScheduleProposalDecision

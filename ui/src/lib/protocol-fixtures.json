@@ -3819,6 +3819,13 @@
       }
     ]
   },
+  "memory_proposal_decision": {
+    "type": "memory_proposal_decision",
+    "seq": 9,
+    "session_id": "sess-1",
+    "proposal_id": "prop-1",
+    "decision": "saved"
+  },
   "memory_proposal": {
     "type": "memory_proposal",
     "seq": 21,

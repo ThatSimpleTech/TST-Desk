@@ -10683,6 +10683,55 @@
     "ts"
    ]
   },
+  "MemoryProposalDecision": {
+   "description": "How a distill proposal ended (TD-5581).\n\nA proposal in the log with no decision after it is still open, also after a restart. A log from before this event has none.",
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "memory_proposal_decision"
+    },
+    "seq": {
+     "description": "Monotonic per-session event sequence",
+     "exclusiveMinimum": 0,
+     "type": "integer"
+    },
+    "ts": {
+     "description": "When the session's event log took it, Unix seconds (TD-5457). Kept on disk and in every replay; null or absent for an event logged before the daemon stamped them.",
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "session_id": {
+     "type": "string"
+    },
+    "proposal_id": {
+     "type": "string"
+    },
+    "decision": {
+     "enum": [
+      "saved",
+      "dismissed"
+     ],
+     "type": "string"
+    }
+   },
+   "required": [
+    "type",
+    "seq",
+    "session_id",
+    "proposal_id",
+    "decision"
+   ],
+   "x-left-out-when-null": [
+    "ts"
+   ]
+  },
   "SteeringFileDiff": {
    "description": "One file in a `steering_proposal` or `steering_decision` (TD-5140).\n\n`path` is workspace-relative. `before` is null when the file does not exist yet (`create`).",
    "type": "object",
@@ -20674,6 +20723,9 @@
      "$ref": "#/$defs/MemoryProposal"
     },
     {
+     "$ref": "#/$defs/MemoryProposalDecision"
+    },
+    {
      "$ref": "#/$defs/SteeringProposal"
     },
     {
@@ -20955,6 +21007,7 @@
      "autonomy_start": "#/$defs/AutonomyStart",
      "autonomy_summary": "#/$defs/AutonomySummary",
      "memory_proposal": "#/$defs/MemoryProposal",
+     "memory_proposal_decision": "#/$defs/MemoryProposalDecision",
      "steering_proposal": "#/$defs/SteeringProposal",
      "schedule_proposal": "#/$defs/ScheduleProposal",
      "schedule_proposal_decision": "#/$defs/ScheduleProposalDecision",

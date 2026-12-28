@@ -290,6 +290,8 @@ from .memory_trigger import (
     apply_proposal,
     completed_turn_count,
     distill_if_due,
+    notes_home,
+    open_proposal,
 )
 from .model_cards import CardResult, changed_values, check_vision, refresh_cards, targets
 from .model_setup import (
@@ -493,6 +495,7 @@ from .protocol import (
     MemoryEdit,
     MemoryFileEntry,
     MemoryFiles,
+    MemoryProposalDecision,
     MemoryReject,
     MicrosoftConnect,
     MicrosoftConnectorState,
@@ -770,12 +773,7 @@ from .shutdown_budget import (
     install_posix_shutdown_signals,
     remove_posix_shutdown_signals,
 )
-from .shutdown_phases import (
-    ProviderFlight,
-    ShutdownPhases,
-    SignalingProvider,
-    reap_shutdown_distill,
-)
+from .shutdown_phases import ShutdownPhases
 from .speech import transcribe as transcribe_speech
 from .start_heartbeat import StartHeartbeat
 from .steering_proposals import decide as decide_steering
@@ -858,6 +856,8 @@ _R = TypeVar("_R")
 CU_STOP_POLL_SECONDS = 1.0
 
 CARD_REFRESH_FIRST_DELAY = 30.0
+#: How long a chat has had no new turn when its notes are proposed (TD-5581).
+MEMORY_QUIET_SECONDS = 30 * 60.0
 #: Seconds in an hour, a name so a test can shrink ``every_hours``.
 CARD_REFRESH_HOUR = 3600.0
 #: Seconds one key test may take (TD-5200). The daemon answers a window's
@@ -1751,6 +1751,9 @@ class Daemon:
         self._provider = provider
         self._clients: dict[tuple[str, str, tuple[float | str | None, ...]], ProviderLike] = {}
         self._pending_memory: dict[str, DistillEmit] = {}
+        self._notes_lock = asyncio.Lock()
+        # TD-5581: per chat, the wait after its last turn for the summary of it.
+        self._quiet_chats: dict[str, asyncio.TimerHandle] = {}
         # Built when the daemon starts serving — the audit database only
         # appears on disk once the daemon actually runs (TD-902).
         self._audit_writer: AuditWriter | None = None
@@ -4251,15 +4254,10 @@ class Daemon:
         await self._shutdown_event.wait()
 
     async def _shutdown(self) -> None:
-        """Graceful shutdown: distill, cancel tasks, close sockets, flush.
+        """Graceful shutdown: cancel tasks, close sockets, flush.
 
-        Distill runs beside the rest of the close. A provider read that
-        is still open when those steps return is cancelled: that read's
-        timeout is longer than the shutdown budget, and waiting on it
-        was the SIGTERM that exited through the budget after one
-        finished turn (TD-4844). Local prep and an in-process provider
-        are awaited so a ready mock still proposes (TD-4851). A distill
-        that has already returned is kept.
+        No model is asked for anything here (TD-5581): a chat's memory
+        summary is made while the app runs, once the chat has been quiet.
 
         The port file is released before the log line. ``emit`` takes
         the logging lock, and a callback that logs first never reaches
@@ -4283,19 +4281,9 @@ class Daemon:
         log.info("shutting down", extra={"extra_fields": fields})
         await self._wait_for_open_turns(SHUTDOWN_SETTLE_SECONDS)
         phases = ShutdownPhases()
-        flight = ProviderFlight()
-
-        async def _distill() -> None:
-            # UPGRADE-02: nothing is distilled into a newer version's folder.
-            if read_only() is not None:
-                return
-            await phases.run("distill", self._distill_live_sessions(flight))
-
-        distill = asyncio.create_task(_distill(), name="shutdown-distill")
         try:
             await self._shutdown_subsystems(phases)
         finally:
-            await reap_shutdown_distill(distill, flight)
             await phases.run("provider", self._close_provider_clients())
             # Last: every step above may still log an event or change a chat's
             # row, and no write into the data folder may land after run()
@@ -4339,6 +4327,8 @@ class Daemon:
 
         await self._extractions.stop()
         self._memory_back.stop()
+        for wait in self._quiet_chats.values():
+            wait.cancel()
 
         # Cancel streaming tasks
         for task in list(self._streaming_tasks.values()):
@@ -5119,6 +5109,8 @@ class Daemon:
             ran = self.session_registry.get(session_id)
             if ran is not None and not event.failed:
                 self._turn_entries.setdefault(session_id, set()).add(ran.preset)
+                if not (ran.scheduled_run or ran.autonomy):
+                    self._distill_when_quiet(session_id)
             await self._apply_pending_preset(session_id)
             await self._mark(session_id, _turn_mark(event))
             await self._keep_ending(session_id, _turn_ending(event))
@@ -7190,23 +7182,42 @@ class Daemon:
                     "session_not_found",
                     f"Session {msg.session_id!r} not found",
                 )
-            parked = self._pending_memory.get(msg.session_id)
+            # After a restart it is only in the chat's log (TD-5581).
+            parked = self._pending_memory.get(msg.session_id) or open_proposal(
+                found.event_log.all_events
+            )
             if parked is None or parked.proposal_id != msg.proposal_id:
                 return build_error(
                     "no_memory_proposal",
                     "No live memory proposal to accept, edit, or reject.",
                     session_id=msg.session_id,
                 )
-            if isinstance(msg, MemoryReject):
-                del self._pending_memory[msg.session_id]
-                return None
-            if isinstance(msg, MemoryEdit):
-                paths = await apply_edits(found.workspace_path, parked.proposal, msg.files, found)
-            else:
-                paths = await apply_proposal(found.workspace_path, parked.proposal, found)
-            await MemoryCommitter(Path(found.workspace_path)).commit(paths)
-            del self._pending_memory[msg.session_id]
-            return await self._memory_files_reply(found.workspace_path)
+            home = notes_home(found)
+            if not isinstance(msg, MemoryReject):
+                if not await asyncio.to_thread(Path(home).is_dir):
+                    return build_error(
+                        "workspace_not_found", f"Workspace path is not a directory: {home}"
+                    )
+                try:
+                    # One at a time: two chats of a project write the same files.
+                    async with self._notes_lock:
+                        if isinstance(msg, MemoryEdit):
+                            paths = await apply_edits(home, parked.proposal, msg.files, found)
+                        else:
+                            paths = await apply_proposal(home, parked.proposal, found)
+                        await MemoryCommitter(Path(home)).commit(paths)
+                except MemoryCapError as e:
+                    return build_error("memory_cap", str(e), session_id=msg.session_id)
+            self._pending_memory.pop(msg.session_id, None)
+            await found.event_log.add(
+                MemoryProposalDecision(
+                    session_id=msg.session_id,
+                    proposal_id=msg.proposal_id,
+                    decision="dismissed" if isinstance(msg, MemoryReject) else "saved",
+                    seq=1,
+                )
+            )
+            return None if isinstance(msg, MemoryReject) else await self._memory_files_reply(home)
 
         if isinstance(msg, SteeringAccept | SteeringEdit | SteeringReject):
             # TD-5140: the only path that writes an agent-proposed steering
@@ -7617,18 +7628,31 @@ class Daemon:
         )
         return None
 
-    async def _run_distill(
-        self,
-        session: Session,
-        flight: ProviderFlight | None = None,
-    ) -> None:
+    def _distill_when_quiet(self, session_id: str) -> None:
+        """Summarize the chat once nothing has happened in it for a while (TD-5581)."""
+        if (wait := self._quiet_chats.pop(session_id, None)) is not None:
+            wait.cancel()
+
+        def quiet() -> None:
+            self._quiet_chats.pop(session_id, None)
+            sess = self.session_registry.get(session_id)
+            # UPGRADE-02: nothing is distilled into a newer version's folder.
+            if sess is None or sess.state in TERMINAL_STATES or read_only() is not None:
+                return
+            self._tasks.append(
+                asyncio.create_task(self._run_distill(sess), name=f"distill {session_id[:8]}")
+            )
+
+        loop = asyncio.get_running_loop()
+        self._quiet_chats[session_id] = loop.call_later(MEMORY_QUIET_SECONDS, quiet)
+
+    async def _run_distill(self, session: Session) -> None:
         """Park a proposal and emit ``memory_proposal`` when memory changed."""
         done = completed_turn_count(session)
         if session.turn_in_flight or done < 1:
             return
         # LIVE2-08: only a chat with a turn since its last distill, counted
-        # from this run's start, so a quit after a run with no turns sends
-        # nothing, and a distill cut short at quit is not tried at every quit.
+        # from this run's start.
         distilled_before = self._distilled_turns.get(session.id, 0)
         if done <= distilled_before:
             return
@@ -7645,16 +7669,10 @@ class Daemon:
             config = config.model_copy(update={"active_preset": native})
         try:
             provider = await self._ensure_provider(config)
-            distill_provider = provider if flight is None else SignalingProvider(provider, flight)
-            work = distill_if_due(session, distill_provider, config)
-            if flight is None:
-                # Stop and Cancel end it at once (audit of 0.5.10, ERR2A-05).
-                # Not at quit: shutdown cancels every session, and the quit
-                # distill has a budget of its own (``reap_shutdown_distill``).
-                with session.side_work_open():
-                    emitted = await call_until_abort(work, session)
-            else:
-                emitted = await work
+            work = distill_if_due(session, provider, config)
+            # Stop and Cancel end it at once (audit of 0.5.10, ERR2A-05).
+            with session.side_work_open():
+                emitted = await call_until_abort(work, session)
         except TurnAborted:
             # Not done: the next completed turn tries these turns again.
             self._distilled_turns[session.id] = distilled_before
@@ -7704,14 +7722,6 @@ class Daemon:
         ):
             return session.preset
         return self.config.local_default()
-
-    async def _distill_live_sessions(self, flight: ProviderFlight | None = None) -> None:
-        """Graceful quit: distill every live idle session that had a turn."""
-        sessions = await self.session_registry.list_sessions()
-        for session in sessions:
-            if session.state in TERMINAL_STATES:
-                continue
-            await self._run_distill(session, flight)
 
     async def _attach_session_runtime(self, sess: Session) -> None:
         """Boundary, tools, persist hooks, and a running loop for *sess*."""

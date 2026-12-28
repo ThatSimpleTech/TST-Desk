@@ -206,6 +206,7 @@ from tstd.protocol import (
     MemoryFileEntry,
     MemoryFiles,
     MemoryProposal,
+    MemoryProposalDecision,
     MemoryReject,
     MicrosoftConnect,
     MicrosoftDisconnect,
@@ -2316,6 +2317,12 @@ FIXTURES = {
                 cost=0.0031,
             ),
         ]
+    ),
+    "memory_proposal_decision": MemoryProposalDecision(
+        session_id="sess-1",
+        proposal_id="prop-1",
+        decision="saved",
+        seq=9,
     ),
     "memory_proposal": MemoryProposal(
         session_id="sess-1",

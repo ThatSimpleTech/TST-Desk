@@ -5957,6 +5957,21 @@ class MemoryProposal(DaemonEvent):
     files: list[MemoryFileDiff]
 
 
+#: @guide How a distill proposal ended: `saved` or `dismissed` (TD-5581). One without it
+#: is still open, also after a restart.
+class MemoryProposalDecision(DaemonEvent):
+    """How a distill proposal ended (TD-5581).
+
+    A proposal in the log with no decision after it is still open, also after
+    a restart. A log from before this event has none.
+    """
+
+    type: Literal["memory_proposal_decision"] = "memory_proposal_decision"
+    session_id: str
+    proposal_id: str
+    decision: Literal["saved", "dismissed"]
+
+
 class SteeringFileDiff(BaseModel):
     """One file in a ``steering_proposal`` or ``steering_decision`` (TD-5140).
 
@@ -9000,6 +9015,7 @@ DaemonEventT = Annotated[
     | AutonomyStart
     | AutonomySummary
     | MemoryProposal
+    | MemoryProposalDecision
     | SteeringProposal
     | ScheduleProposal
     | ScheduleProposalDecision
@@ -9373,6 +9389,7 @@ _KNOWN_EVENT_TYPES = frozenset(
         "autonomy_start",
         "autonomy_summary",
         "memory_proposal",
+        "memory_proposal_decision",
         "steering_proposal",
         "schedule_proposal",
         "schedule_proposal_decision",

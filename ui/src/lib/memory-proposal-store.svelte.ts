@@ -4,7 +4,8 @@
 // drops what the previous session left, and the bind's attach replay
 // rebuilds a still-parked proposal. The daemon parks one proposal per
 // session, so a newer event replaces the card. Accept/reject dismiss
-// on send — there is no resolving event in the log.
+// on send, and the decision in the log keeps a replay from asking again
+// (TD-5581).
 
 import {
   acceptMessage,
@@ -28,6 +29,10 @@ onDaemonEvent((event) => {
     if (pending.some((p) => p.proposalId === event.proposal_id)) return;
     pending.splice(0, pending.length);
     pending.push(proposalFromEvent(event));
+    return;
+  }
+  if (event.type === "memory_proposal_decision") {
+    if (event.session_id === boundSessionId) dismiss(event.proposal_id);
     return;
   }
   if (event.type === "error" && event.code === "no_memory_proposal") {
