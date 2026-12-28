@@ -51,6 +51,7 @@ fn picks_the_host_asset_and_refuses_a_foreign_url() {
         os: "macos",
         arch: "aarch64",
         appimage: false,
+        setup_exe: false,
     };
     let rel = release(
         "0.2.0",
@@ -68,6 +69,7 @@ fn picks_the_host_asset_and_refuses_a_foreign_url() {
         os: "linux",
         arch: "x86_64",
         appimage: false,
+        setup_exe: false,
     };
     let lin = release(
         "0.2.0",
@@ -78,11 +80,35 @@ fn picks_the_host_asset_and_refuses_a_foreign_url() {
         os: "linux",
         arch: "x86_64",
         appimage: true,
+        setup_exe: false,
     };
     assert_eq!(
         choose_asset(&lin, &image).unwrap().kind,
         PackageKind::AppImage
     );
+}
+
+/// m-win-msi: an app from `setup.exe` was "updated" with the .msi, which
+/// installs a second one for every user of the computer.
+#[test]
+fn windows_updates_with_the_installer_it_came_from() {
+    let names = [
+        "TST.Desk_0.2.0_x64_en-US.msi",
+        "TST.Desk_0.2.0_x64-setup.exe",
+    ];
+    let windows = |setup_exe| Platform {
+        os: "windows",
+        arch: "x86_64",
+        appimage: false,
+        setup_exe,
+    };
+    let chosen = |setup_exe| choose_asset(&release("0.2.0", &names), &windows(setup_exe)).unwrap();
+    assert_eq!(chosen(false).kind, PackageKind::Msi);
+    assert_eq!(chosen(false).name, names[0]);
+    assert_eq!(chosen(true).kind, PackageKind::Nsis);
+    assert_eq!(chosen(true).name, names[1]);
+    // Never the other kind in its place.
+    assert!(choose_asset(&release("0.2.0", &names[..1]), &windows(true)).is_none());
 }
 
 #[test]

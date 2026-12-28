@@ -5,9 +5,9 @@ use tauri::AppHandle;
 use super::apply::{assess, current_exe, extract_macos_app};
 use super::fetch;
 use super::plan::{
-    self, choose_asset, compare_versions, downloading_detail, held_detail, manual_detail, newest,
-    no_release_detail, parse_sha256sums, ready_detail, unpackaged_detail, up_to_date_detail,
-    PackageKind,
+    self, choose_asset, compare_versions, downloading_detail, held_detail, last_try_detail,
+    manual_detail, newest, no_release_detail, parse_sha256sums, ready_detail, unpackaged_detail,
+    up_to_date_detail, PackageKind,
 };
 use super::{stage, Pending, Staged, UpdateStatus, Updater};
 
@@ -281,11 +281,17 @@ impl Updater {
         Ok(())
     }
 
+    /// What a person should know with an offer: a release the policy kept
+    /// back, and that the last install failed.
     fn with_hold(&self, detail: String) -> String {
-        match &self.lock().held {
-            Some(note) => format!("{detail} {note}"),
-            None => detail,
-        }
+        let guard = self.lock();
+        let failed = guard.failed.as_ref();
+        let failed = failed.map(|f| last_try_detail(&f.version, &f.why));
+        [Some(detail), guard.held.clone(), failed]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     fn publish_ready(&self, app: &AppHandle, staged: &Staged) {
