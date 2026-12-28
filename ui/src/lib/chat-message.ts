@@ -196,6 +196,9 @@ export interface CheckBlock {
  *  written, or before a question or a check is answered (GATE_CODE in
  *  core/tstd/goal_steps.py). Nothing broke, so it is not shown as a failure. */
 export const HELD_BACK = "goal_gate";
+/** The error code of a call that never ran because Stop came first (TURN_STOPPED in
+ *  core/tstd/tools/results.py, TD-5574). Nothing broke here either. */
+export const NOT_RUN = "turn_stopped";
 
 /** One tool call on an assistant row (TD-1902). `status` is unset while
  *  the call is still running — that is what keeps the disclosure open. */

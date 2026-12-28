@@ -676,18 +676,20 @@ class TestCancellation:
                 s, router, factory, config, tool_registry=registry, tool_dispatcher=dispatcher
             ),
         )
+        # Cancel the moment the tool call is announced, before the tool executes
+        cancelled = asyncio.Event()
+
+        async def on_event(event: object, _log: object) -> None:
+            if isinstance(event, ToolCallEvent):
+                tasks.append(asyncio.create_task(runner.cancel()))
+                cancelled.set()
+
+        tasks: list[asyncio.Task[None]] = []
+        session.event_log.subscribe(on_event)
         await runner.start()
         await session.add_user_message("Run slow tool")
-
-        # Wait for the tool call event to be emitted
-        for _ in range(50):
-            tool_events = [e for e in session.event_log.all_events if isinstance(e, ToolCallEvent)]
-            if tool_events:
-                break
-            await asyncio.sleep(0.02)
-
-        # Cancel before the tool executes
-        await runner.cancel()
+        await asyncio.wait_for(cancelled.wait(), timeout=3)
+        await asyncio.gather(*tasks)
         assert session.state == "cancelled"
 
         # The tool handler should not have been called

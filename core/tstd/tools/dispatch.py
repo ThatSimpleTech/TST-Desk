@@ -62,6 +62,7 @@ from .diff import render_diff, snapshot_text
 from .registry import Tool, ToolRegistry, path_values
 from .results import (
     DEFAULT_MAX_RESULT_CHARS,
+    TURN_STOPPED,
     HandlerFailed,
     HandlerOutput,
     HandlerRefusal,
@@ -756,6 +757,13 @@ class ToolDispatcher:
                     decision_class=decision_class,
                 )
 
+        # Stop came while the call was judged, asked about or held by a hook:
+        # what would change something is not begun any more.
+        if tool.mutates or tool.actuates or tool.provenance is not None:
+            stopped = _stopped(tool_call_id, name, session, decision_class)
+            if stopped is not None:
+                return stopped
+
         # What let the call run without asking, for the audit (TD-5103):
         # the read-only list, only when no policy rule or approval decided.
         allowed_by = classification.allowed_by if effect == "auto" and decision.rule is None else ()
@@ -1154,9 +1162,16 @@ class ToolDispatcher:
                 )
                 continue
             for tc_id, name, args, _ in group:
-                call = self.dispatch(tc_id, name, args, session)
+                call = self._unless_stopped(tc_id, name, args, session)
                 results.append(await _reported(call, on_result))
         return results
+
+    async def _unless_stopped(
+        self, tc_id: str, name: str, args: dict[str, Any], session: Any
+    ) -> ToolResult:
+        """One call of a batch; after a Stop only the answer that it did not run."""
+        stopped = _stopped(tc_id, name, session)
+        return stopped or await self.dispatch(tc_id, name, args, session)
 
     async def _run_together(
         self,
@@ -1175,7 +1190,8 @@ class ToolDispatcher:
             async with (
                 session.beside() if isinstance(session, Session) else contextlib.nullcontext()
             ):
-                return await _reported(self.dispatch(tc_id, name, args, session), on_result)
+                call = self._unless_stopped(tc_id, name, args, session)
+                return await _reported(call, on_result)
 
         outcomes: list[ToolResult | BaseException] = await asyncio.gather(
             *(one(*call) for call in calls), return_exceptions=True
@@ -1256,6 +1272,34 @@ class ToolDispatcher:
                 f"Expected schema: {json.dumps(tool.parameters, indent=2)}"
             )
         return None
+
+
+def _stopped(
+    tool_call_id: str, name: str, session: object, decision_class: DecisionClass | None = None
+) -> ToolResult | None:
+    """The answer to a call that comes after Stop, or after the chat was closed (TD-5574).
+
+    A reply's calls run one after the other, and only the shell looked for
+    itself: a file change behind a long command was still written after the
+    person had pressed Stop. The shell goes on answering in its own words.
+    None: nobody stopped, the call goes on.
+    """
+    if name == "shell" or not isinstance(session, Session):
+        return None
+    if session.cancel_requested:
+        why = "Not run: the chat was closed."
+    elif session.stop_turn_requested:
+        why = "Not run: the person pressed Stop."
+    else:
+        return None
+    return ToolResult(
+        tool_call_id=tool_call_id,
+        name=name,
+        status="error",
+        output=why,
+        error_code=TURN_STOPPED,
+        decision_class=decision_class,
+    )
 
 
 async def _reported(

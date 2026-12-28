@@ -505,8 +505,9 @@ async def grok_loop(
             queued = await session.wait_for_user_message()
             if queued is None:
                 break
-            # A stop from the previous turn must not abort this one.
-            session.acknowledge_stop_turn()
+            # A stop from the previous turn must not abort this one; one that
+            # came while this message was on its way does.
+            session.take_up_turn()
             # TD-5118: only --on-ask reaches a Grok turn; the daemon refuses
             # rules there, since Grok's own tools never meet TST Desk's policy.
             session.run_permissions = queued.run_permissions

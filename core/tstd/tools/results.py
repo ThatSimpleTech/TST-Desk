@@ -19,6 +19,9 @@ from ..valid_text import valid_text
 
 # ── Result types ────────────────────────────────────────────────────────
 
+#: The code of a call that never ran, because Stop came before it (TD-5574).
+TURN_STOPPED = "turn_stopped"
+
 
 @dataclass(frozen=True)
 class ToolImage:

@@ -1509,7 +1509,7 @@ def _turn_mark(event: TurnComplete) -> Literal["failed", "cut_off", "needs_you"]
 
 def _turn_ending(event: TurnComplete) -> SessionEnding | None:
     """How the turn ended, for the row's word; None when it ended well (TD-5522)."""
-    if event.failed and event.error_code == "stopped":
+    if event.error_code == "stopped":  # never ``failed``: the person ended it (TD-5574)
         return "stopped"
     return _turn_mark(event)
 

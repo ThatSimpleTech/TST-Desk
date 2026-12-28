@@ -62,6 +62,7 @@ from .provider import (
     tool_definition_payload,
     turn_start_index,
 )
+from .worker_jobs import is_worker_note
 
 __all__ = [
     "KEEP_USER_TURNS",
@@ -78,6 +79,7 @@ __all__ = [
     "estimate_tokens",
     "find_compaction_point",
     "guidance_terms",
+    "is_window_turn",
     "manual_span",
     "maybe_compact",
     "summary_user_turns",
@@ -216,6 +218,18 @@ def summary_user_turns(message: ChatMessage) -> int | None:
     return sum(1 for line in text.splitlines() if line.startswith("User: "))
 
 
+def is_window_turn(message: ChatMessage) -> bool:
+    """Whether *message* is a user message the window shows and numbers.
+
+    Not a done-check's feedback (TD-5124), and not the note a background
+    helper leaves (TD-5574): neither has a ``user_turn`` in the log. Counted
+    as one, a helper's note moved the place where an edit cuts the chat.
+    """
+    if message.role != "user" or message.check:
+        return False
+    return not (message.steer and is_worker_note(content_as_text(message.content)))
+
+
 def window_user_turns(messages: Sequence[ChatMessage]) -> list[int | None]:
     """Where each of the window's user turns is in *messages* (TD-5109).
 
@@ -230,8 +244,7 @@ def window_user_turns(messages: Sequence[ChatMessage]) -> list[int | None]:
         if index == 0 and message.role == "system":
             continue  # the system prompt
         if message.role == "user":
-            # A done-check's feedback (TD-5124) is no turn the window shows.
-            if not message.check:
+            if is_window_turn(message):
                 turns.append(index)
             continue
         folded = summary_user_turns(message)
@@ -245,7 +258,7 @@ def _user_turns(messages: Sequence[ChatMessage]) -> int:
     total = 0
     for message in messages:
         if message.role == "user":
-            total += 0 if message.check else 1
+            total += is_window_turn(message)
         else:
             total += summary_user_turns(message) or 0
     return total

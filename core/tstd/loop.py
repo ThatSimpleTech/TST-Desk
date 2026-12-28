@@ -2731,8 +2731,8 @@ async def agent_loop(
         if queued is None:
             break  # session was cancelled
         # A stop that landed as the previous turn sealed must not abort
-        # this one. A stop after this line belongs to this turn.
-        session.acknowledge_stop_turn()
+        # this one. One that came while this message was on its way does.
+        session.take_up_turn()
         # TD-5460: a turn folds its own older steps; nothing carries over.
         session.turn_fold = FoldState()
         # TD-5118: this turn's ``tst run`` rules, None for any other turn.
@@ -3980,10 +3980,9 @@ async def agent_loop(
                     )
                     session.tool_vision = takes_images(config, next_cfg)
                     session.tool_max_images = config.computer_use.max_prompt_images
-                    # Yield control so the event loop can process cancellation
-                    # between the ToolCall event emission and the dispatch.
-                    # 0.05s is enough for the test to detect the event and cancel.
-                    await asyncio.sleep(0.05)
+                    # What came in meanwhile gets its turn first, a Stop too:
+                    # the dispatcher asks for it before each call (TD-5574).
+                    await asyncio.sleep(0)
                     # TD-5466: the reply's first line answers the last step's
                     # question; then the gate decides which calls run.
                     batch = _batch_calls(tool_calls)

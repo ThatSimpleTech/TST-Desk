@@ -643,6 +643,10 @@ class Session:
         self._cancel_event = asyncio.Event()
         # Stop the in-flight turn without ending the session (TD-5003).
         self._stop_turn_event = asyncio.Event()
+        # Whether the loop is at a turn now, and whether the Stop that is set
+        # came before it took up a message on its way (TD-5574).
+        self._at_turn = False
+        self._stop_next_turn = False
         self._user_message_queue: asyncio.Queue[QueuedUserMessage] = asyncio.Queue()
         # TD-5155: what the daemon accepted and no turn has logged yet
         # (``_waiting``, in queue order), and what a restart brought back
@@ -1021,6 +1025,7 @@ class Session:
 
         if isinstance(event, TurnComplete):
             self._open_turns = max(0, self._open_turns - 1)
+            self._at_turn = False
             self._steer_turn = None
             self.run_permissions = None
             self.server_wait.over()
@@ -1185,7 +1190,9 @@ class Session:
 
         ``cancel`` ends the session. This does not. An idle session ignores
         it, so a click that lands as the turn finishes cannot kill the next
-        one. A paused turn returns to ``running``; the loop then seals the
+        one. A message sent and not taken up yet is not idle: the Stop is for
+        its turn, also in a chat whose loop is only starting (TD-5574). A
+        paused turn returns to ``running``; the loop then seals the
         turn instead of continuing it. A running after-write review is not
         idle: Stop ends it (TD-5151).
         """
@@ -1194,8 +1201,11 @@ class Session:
         side = self.side_work_in_flight
         if self._state == "running" and not (self.turn_in_flight or self.review_in_flight or side):
             return
-        if self._state not in ("running", "awaiting_approval", "paused") and not side:
+        starting = self._state == "idle" and self.turn_in_flight
+        if self._state not in ("running", "awaiting_approval", "paused") and not (side or starting):
             return
+        if self.turn_in_flight and not self._at_turn and not self.review_in_flight:
+            self._stop_next_turn = True
         self._stop_turn_event.set()
         for pending in self._pending_approvals.values():
             if not pending.future.done():
@@ -1211,7 +1221,21 @@ class Session:
 
     def acknowledge_stop_turn(self) -> None:
         """Drop the stop flag once the loop has finished that turn."""
+        self._stop_next_turn = False
         self._stop_turn_event.clear()
+
+    def take_up_turn(self) -> None:
+        """The loop took a message off the queue: its turn begins (TD-5574).
+
+        A Stop still set is the last turn's, landed as that ended, and is
+        dropped. One that came with no turn running, while this message was
+        on its way, was pressed to stop this one and stays.
+        """
+        self._at_turn = True
+        if self._stop_next_turn:
+            self._stop_next_turn = False
+        else:
+            self._stop_turn_event.clear()
 
     @property
     def stop_turn_requested(self) -> bool:

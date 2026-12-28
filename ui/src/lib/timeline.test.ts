@@ -151,6 +151,23 @@ describe("eventToEntry", () => {
     expect(held(null).title).toBe("Not run yet"); // held for a question or a check
   });
 
+  it("a call that Stop came before is not run, and no error (TD-5574)", () => {
+    const entry = eventToEntry(
+      evt({
+        type: "tool_result",
+        session_id: "s1",
+        tool_call_id: "tc1",
+        status: "error",
+        output: "Not run: the person pressed Stop.",
+        truncated: false,
+        error_code: "turn_stopped",
+        seq: 6,
+      }),
+    )!;
+    expect(entry.title).toBe("Not run");
+    expect(entryTone(entry)).toBe("warning");
+  });
+
   it("maps a verify_result to a timeline row, not a chat bubble", () => {
     const entry = eventToEntry(
       evt({

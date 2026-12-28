@@ -20,6 +20,7 @@ import json
 from collections.abc import Sequence
 from typing import Any
 
+from .compaction import is_window_turn
 from .hooks import HOOK_NOTE_HEADER
 from .local_time import SENT_NOTE_PREFIX
 from .logging import redact_secrets
@@ -39,7 +40,7 @@ def newest_rows(
 ) -> tuple[list[HistoryMessage], bool]:
     """The chat's messages, in order, and whether older ones were left out.
 
-    No system prompt, no done-check feedback, no tool results. *owners*
+    No system prompt, no done-check feedback, no helper's note, no tool results. *owners*
     holds the message of each user turn (a summary once per turn it
     stands for); *first* is the window's first turn.
     """
@@ -70,7 +71,7 @@ def _row(
     if index == 0 and message.role == "system":
         return None
     if message.role == "user":
-        if message.check:
+        if not is_window_turn(message):
             return None
         text = _cap(_user_text(message.content), TEXT_CAP)
         return HistoryMessage(role="user", text=text, user_index=turn_of.get(index))
