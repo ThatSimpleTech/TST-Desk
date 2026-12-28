@@ -2599,6 +2599,8 @@ def ensure_user_config(path: Path | None = None) -> Path:
             raise ConfigError(CONFIG_GONE)
         config_path.parent.mkdir(parents=True, exist_ok=True)
         source = _seed_source()
+        # Closed to others from the start, as every later write leaves it (TD-5569).
+        config_path.touch(mode=0o600)
         with source.open("rb") as src, config_path.open("wb") as dst:
             shutil.copyfileobj(src, dst)
     return config_path
