@@ -381,7 +381,7 @@ class ArtifactStore:
             return []
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             log.warning(
                 "artifacts index unreadable",
                 extra={"extra_fields": {"path": str(path), "error": str(exc)}},

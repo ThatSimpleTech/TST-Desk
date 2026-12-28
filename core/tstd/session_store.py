@@ -496,7 +496,7 @@ class SessionStore:
         error = ""
         try:
             raw = json.loads(self._path.read_text())
-        except (OSError, json.JSONDecodeError) as e:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
             error = str(e)
             raw = None
         if not isinstance(raw, list):

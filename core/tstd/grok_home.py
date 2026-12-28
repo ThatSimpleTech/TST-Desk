@@ -64,7 +64,7 @@ def grok_configured_model() -> str | None:
         return None
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
         return None
     models = data.get("models")
     if not isinstance(models, dict):
@@ -107,7 +107,7 @@ def list_grok_sessions(limit: int = 40) -> list[dict[str, str]]:
 def _read_summary(path: Path, session_dir: Path) -> tuple[float, dict[str, str]] | None:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
     if not isinstance(data, dict):
         return None
@@ -196,7 +196,7 @@ def mcp_servers_for_acp() -> list[dict[str, Any]]:
         return []
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
         return []
     raw = data.get("mcp_servers")
     if not isinstance(raw, dict):
@@ -320,7 +320,7 @@ def _mcp_from_toml(path: Path) -> list[dict[str, str]]:
         return []
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
         return []
     servers = data.get("mcp_servers")
     if not isinstance(servers, dict):

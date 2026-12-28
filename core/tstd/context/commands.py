@@ -105,7 +105,7 @@ class CommandDiscoverer:
             return None
         try:
             raw = path.read_text(encoding="utf-8")
-        except OSError:
+        except (OSError, UnicodeDecodeError):
             return None
         metadata, body = parse_frontmatter(raw)
         description = ""

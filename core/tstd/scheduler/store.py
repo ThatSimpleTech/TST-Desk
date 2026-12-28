@@ -223,7 +223,7 @@ def _read_jobs(data_dir: str | Path) -> list[Job]:
     error = ""
     try:
         raw: Any = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         error, raw = str(exc), None
     rows = None if error else _rows_from_envelope(raw)
     if rows is None:

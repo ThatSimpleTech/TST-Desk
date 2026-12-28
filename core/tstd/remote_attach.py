@@ -36,7 +36,7 @@ def load_remote_attach(data_dir: str | Path) -> tuple[bool, str]:
         return False, DEFAULT_REMOTE_BIND
     try:
         data: Any = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError):
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
         return False, DEFAULT_REMOTE_BIND
     if not isinstance(data, dict):
         return False, DEFAULT_REMOTE_BIND
@@ -50,7 +50,7 @@ def _read_fields(path: Path) -> dict[str, Any]:
     """The file's mapping, or empty when absent, unreadable or not a mapping."""
     try:
         data: Any = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError):
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
         return {}
     return data if isinstance(data, dict) else {}
 

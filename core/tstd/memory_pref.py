@@ -32,7 +32,7 @@ def load_global_memory(data_dir: str | Path) -> bool:
         return False
     try:
         data: Any = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError):
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
         return False
     if not isinstance(data, dict):
         return False

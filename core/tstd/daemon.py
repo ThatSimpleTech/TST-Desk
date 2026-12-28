@@ -112,6 +112,7 @@ from .config import (
     allocate_credential_id,
     apply_credential_host,
     cached_config,
+    config_text,
     config_yaml_path,
     credential_base_url,
     is_loopback_url,
@@ -2766,8 +2767,8 @@ class Daemon:
         owner = self.config.active_preset if preset is None else preset
         cards: dict[str, TierCard] = {}
         try:
-            text = self.config_path.read_text(encoding="utf-8")
-        except OSError:
+            text = config_text(self.config_path)
+        except ConfigError:
             text = ""
         for name, tier in tiers.items():
             last = self._card_results.get((owner, name))

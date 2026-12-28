@@ -330,7 +330,7 @@ def _read_sources_sync(workspace: str, paths: list[str]) -> str:
             continue
         try:
             parts.append(f"### {raw}\n{target.read_text(encoding='utf-8')}")
-        except OSError:
+        except (OSError, UnicodeDecodeError):
             continue
     return "\n\n".join(parts) if parts else "(none readable)"
 

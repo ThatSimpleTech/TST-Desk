@@ -2520,13 +2520,17 @@ def _merge_shipped_credential_hosts(data: dict[str, Any], shipped: dict[str, Any
             existing["base_url"] = row["base_url"]
 
 
-def _load_yaml(path: Path) -> dict[str, Any]:
-    """Load and parse a YAML file, raising ConfigError on failure."""
+def config_text(path: Path) -> str:
+    """The text of a config file, raising ConfigError when it cannot be read as text."""
     try:
-        text = path.read_text(encoding="utf-8")
-    except OSError as e:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
         raise ConfigError(f"Failed to read config file {path}: {e}") from e
 
+
+def _load_yaml(path: Path) -> dict[str, Any]:
+    """Load and parse a YAML file, raising ConfigError on failure."""
+    text = config_text(path)
     try:
         data = yaml.safe_load(text)
     except yaml.YAMLError as e:

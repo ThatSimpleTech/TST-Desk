@@ -320,7 +320,7 @@ def load_workspace_boundary(workspace: str | Path) -> BoundaryConfig:
 
     try:
         text = path.read_text(encoding="utf-8")
-    except OSError as e:
+    except (OSError, UnicodeDecodeError) as e:
         raise ConfigError(f"Failed to read {path}: {e}") from e
 
     try:
@@ -386,7 +386,7 @@ def save_spend_cap(workspace: str | Path, amount: float | None) -> None:
     if path.exists():
         try:
             loaded: Any = yaml.safe_load(path.read_text(encoding="utf-8"))
-        except yaml.YAMLError as e:
+        except (UnicodeDecodeError, yaml.YAMLError) as e:
             raise ConfigError(f"Invalid YAML in {path}: {e}") from e
         if loaded is None:
             loaded = {}

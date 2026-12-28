@@ -30,6 +30,7 @@ from .config import (
     ConfigError,
     ModelConfig,
     config_from_data,
+    config_text,
     ensure_user_config,
     load_config,
 )
@@ -148,7 +149,7 @@ def duplicate_preset(source: str, name: str, label: str, path: Path | None = Non
     if name in config.presets:
         raise ConfigError(f"A preset named {name!r} already exists")
 
-    old_text = config_path.read_text(encoding="utf-8")
+    old_text = config_text(config_path)
     lines = old_text.split("\n")
     header, end, entry_indent = _presets_block(lines, config_path)
     body = config.presets[source].model_dump(mode="json", exclude_unset=True)
@@ -186,7 +187,7 @@ def save_preset_label(
     config_path = ensure_user_config(path)
     _require(load_config(config_path), name)
 
-    old_text = config_path.read_text(encoding="utf-8")
+    old_text = config_text(config_path)
     lines = unshare(old_text, ("presets", name, "label")).split("\n")
     start, end, entry_indent, _ = _entry_bounds(lines, name, config_path)
     key_indent = entry_indent * 2
@@ -246,7 +247,7 @@ def delete_preset(name: str, path: Path | None = None) -> Path:
             "Point that at another model first"
         )
 
-    old_text = config_path.read_text(encoding="utf-8")
+    old_text = config_text(config_path)
     lines = unshare(old_text, ("presets", name), whole=True).split("\n")
     start, end, _entry_indent, (header, _presets_end) = _entry_bounds(lines, name, config_path)
     del lines[start:end]
@@ -297,7 +298,7 @@ def add_grok_preset(name: str, label: str, description: str, path: Path | None =
         shown = config.presets[existing].label or existing
         raise ConfigError(f"Grok is already one of your models ({shown})")
 
-    old_text = config_path.read_text(encoding="utf-8")
+    old_text = config_text(config_path)
     lines = old_text.split("\n")
     header = _find_key(lines, 0, len(lines), "presets", 0)
     block = [f"  {name}:", f"    label: {json.dumps(cleaned)}"]

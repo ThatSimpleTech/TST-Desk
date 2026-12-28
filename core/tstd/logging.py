@@ -1875,7 +1875,7 @@ def scrub_old_logs(log_dir: Path) -> None:
     marker = log_dir / _SCRUB_MARKER
     try:
         state = marker.read_text(encoding="utf-8").strip()
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         state = ""
     if state == _SCRUB_VERSION:
         return

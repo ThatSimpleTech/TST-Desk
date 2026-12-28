@@ -435,7 +435,7 @@ class SessionPersist:
             return []
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as e:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
             log.warning(
                 "queued messages unreadable",
                 extra={"extra_fields": {"session_id": session_id, "error": str(e)}},
@@ -673,7 +673,7 @@ class SessionPersist:
             return None
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as e:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
             log.warning(
                 "session conversation unreadable",
                 extra={"extra_fields": {"path": str(path), "error": str(e)}},
