@@ -131,6 +131,8 @@ export const settings = $state({
 	savingTier: null as string | null,
 	/** Key section, from setup_state. */
 	hasApiKey: false,
+	/** The key store is locked: whether it holds a key cannot be known. */
+	keyStoreLocked: false,
 	keyRequired: true,
 	/** Named keys (TD-1717). Presence only — never the secret. */
 	credentials: [] as { id: string; name: string; stored: boolean; base_url?: string | null }[],
@@ -298,6 +300,7 @@ export function resetSettings(): void {
 	settings.tierSlugs = {};
 	settings.savingTier = null;
 	settings.hasApiKey = false;
+	settings.keyStoreLocked = false;
 	settings.keyRequired = true;
 	settings.credentials = [];
 	settings.tierCredentials = {};
@@ -511,6 +514,7 @@ function reduce(event: DaemonEventUnion): void {
 		// rather than inventing slugs it was never given.
 		settings.tierSlugs = event.tier_slugs ?? {};
 		settings.hasApiKey = event.has_api_key;
+		settings.keyStoreLocked = event.key_store_locked ?? false;
 		settings.keyRequired = event.key_required;
 		settings.credentials = event.credentials ?? [];
 		settings.tierCredentials = event.tier_credentials ?? {};

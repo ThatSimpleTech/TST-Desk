@@ -33,7 +33,11 @@
 		off ? 'Computer use is off' : cuKill.killed ? 'Resume computer use' : 'Stop computer use',
 	);
 	let word = $derived(
-		!cuKill.killed ? 'Stop CU' : foot && cuKill.reason === 'paused' && onePane() ? 'CU paused' : 'CU stopped',
+		!cuKill.killed
+			? 'Stop computer use'
+			: foot && cuKill.reason === 'paused' && onePane()
+				? 'Computer use paused'
+				: 'Computer use stopped',
 	);
 	let title = $derived(
 		remote

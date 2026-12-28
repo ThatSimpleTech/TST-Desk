@@ -11801,6 +11801,18 @@
      ],
      "default": null
     },
+    "last_prompt_tokens": {
+     "description": "All prompt tokens of that same call, which `last_cached_tokens` is a part of (TD-5582). `null` before the first call and from older daemons.",
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
     "cache_observed": {
      "description": "Whether a main-loop call has come back at all. Tells the two `null` cases apart, so the viewer can say \"no turn yet\" and \"this provider does not report cache reuse\" instead of guessing between them (TD-1811). Additive with a safe default — no PROTOCOL_VERSION bump.",
      "default": false,
@@ -12958,6 +12970,11 @@
      "default": null
     },
     "has_api_key": {
+     "type": "boolean"
+    },
+    "key_store_locked": {
+     "description": "The key store is locked, so whether it holds a key cannot be known: `has_api_key` is False then, and the key may well be there (TD-5582). Additive, default False.",
+     "default": false,
      "type": "boolean"
     },
     "key_required": {

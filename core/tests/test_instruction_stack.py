@@ -411,3 +411,6 @@ class TestReloadEmission:
         stacks = [e for e in session.event_log.all_events if isinstance(e, InstructionStack)]
         assert len(stacks) >= 1
         assert stacks[-1].last_cached_tokens == 321
+        # Of how many: "cached 321" alone read as if the whole prompt was (TD-5582).
+        whole = session.cost_tracker.last_prompt_tokens if session.cost_tracker else None
+        assert stacks[-1].last_prompt_tokens and whole and stacks[-1].last_prompt_tokens >= 321

@@ -22,6 +22,7 @@
 import { onEvent, onConnectionState, sendToDaemon } from "./connection-status.svelte.js";
 import { sendKeyCheck, takeVerdict } from "./key-tests.svelte.js";
 import { openWorkspace } from "./session-status.svelte.js";
+import { claimInline } from "./inline-errors";
 import type { DaemonEventUnion, EndpointModel, LocalServer, TestedWindow } from "./protocol";
 
 export type WizardStep = "welcome" | "model" | "workspace" | "done";
@@ -114,6 +115,7 @@ export function start(): () => void {
 		// Probing after every handshake keeps the answer fresh across
 		// reconnects without a new daemon round-trip elsewhere.
 		if (state === "connected") sendToDaemon({ type: "get_setup_state" });
+		else answersLost();
 	});
 	return () => {
 		started = false;
@@ -140,6 +142,49 @@ export function resetOnboarding(): void {
 	onboarding.addOnly = false;
 	autoOpened = false;
 	validateWasTyped = false;
+}
+
+const LOST = "The connection was lost before the answer came.";
+
+/** What was asked over a connection that ended is never answered: each step
+ *  waited for good, with its buttons off (TD-5582). */
+function answersLost(): void {
+	const form = onboarding.model;
+	if (form.listing || form.scanning) form.listError = `${LOST} Try again.`;
+	form.listing = false;
+	form.scanning = false;
+	if (form.adding) {
+		// It may have been saved: the state asked for after a reconnect is no answer to it.
+		form.adding = false;
+		form.addError = `${LOST} The model may be saved already: look in the list of models first.`;
+	}
+	if (form.testing) testFailed(`${LOST} Try again.`);
+	onboarding.validating = false;
+}
+
+function testFailed(detail: string): void {
+	onboarding.model.testing = false;
+	onboarding.model.test = { ok: false, reply: "", detail };
+}
+
+/** A refused request of this window, said in the step that asked (TD-5582).
+ *  Only a save was; the others went on saying "Loading models…" for good. */
+function refused(event: Extract<DaemonEventUnion, { type: "error" }>): void {
+	const form = onboarding.model;
+	if (event.machine || event.session_id) return;
+	if (form.adding && (event.in_reply_to ?? "add_model") === "add_model") {
+		form.adding = false;
+		form.addError = event.message;
+	} else if (form.listing && event.in_reply_to === "list_endpoint_models") {
+		form.listing = false;
+		form.listError = event.message;
+	} else if (form.scanning && event.in_reply_to === "scan_local_servers") {
+		form.scanning = false;
+		form.listError = event.message;
+	} else if (form.testing && event.in_reply_to === "test_model") {
+		testFailed(event.message);
+	} else return;
+	if (onboarding.open) claimInline(event);
 }
 
 function reduce(event: DaemonEventUnion): void {
@@ -188,14 +233,7 @@ function reduce(event: DaemonEventUnion): void {
 			};
 			break;
 		case "error":
-			if (onboarding.model.adding) {
-				onboarding.model.adding = false;
-				onboarding.model.addError = event.message;
-			}
-			if (onboarding.model.scanning && event.in_reply_to === "scan_local_servers") {
-				onboarding.model.scanning = false;
-				onboarding.model.listError = event.message;
-			}
+			refused(event);
 			break;
 		case "api_key_validated":
 			// A Settings row's verdict (TD-5200) must not settle this check or flip
@@ -374,7 +412,7 @@ export function testModel(): void {
 	const sent = sendToDaemon(
 		form.added ? { type: "test_model", preset: form.added } : { type: "test_model" },
 	);
-	if (!sent) form.testing = false;
+	if (!sent) testFailed("TST Desk is not connected. Try again in a moment.");
 }
 
 /** Back one part of the "Add a model" step; from the first, leave it. */

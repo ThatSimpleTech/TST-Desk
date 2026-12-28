@@ -39,7 +39,7 @@ def test_a_closed_gate_offers_no_desktop_tool() -> None:
 
 
 async def test_a_closed_gate_refuses_a_desktop_call_capture_included(tmp_path: Path) -> None:
-    cu_gate.bind(lambda: "computer use is stopped (Stop CU)")
+    cu_gate.bind(lambda: "computer use is stopped (Stop computer use)")
     dispatcher = make_dispatcher(tmp_path)
     for name, args in (("desktop_screenshot", {}), ("desktop_click", {"x": 1, "y": 1})):
         result = await dispatcher.dispatch("tc", name, args)
@@ -84,4 +84,4 @@ async def test_settings_off_and_stop_close_the_gate(
         await ask(ws, {**off, "enabled": True}, "setup_state")
         assert cu_gate.closed_reason() is None
         await ask(ws, {"type": "set_cu_kill", "killed": True}, "cu_kill_state")
-        assert cu_gate.closed_reason() == "computer use is stopped (Stop CU)"
+        assert cu_gate.closed_reason() == "computer use is stopped (Stop computer use)"

@@ -556,10 +556,11 @@ export function accountRow(
 	options: {
 		labels?: Readonly<Record<string, string>>;
 		keyRequired?: boolean;
+		keyStoreLocked?: boolean;
 		hasModel?: boolean;
 	} = {},
 ): AccountRow {
-	const { labels = {}, keyRequired = true, hasModel = true } = options;
+	const { labels = {}, keyRequired = true, keyStoreLocked = false, hasModel = true } = options;
 	if (!hasModel || activePreset === "") {
 		return { initial: null, label: "No model yet", note: "Add a model" };
 	}
@@ -568,7 +569,13 @@ export function accountRow(
 	return {
 		initial: first === null ? null : first.toUpperCase(),
 		label,
-		note: hasApiKey ? "Key stored" : keyRequired ? "No key" : "No key needed",
+		note: hasApiKey
+			? "Key stored"
+			: !keyRequired
+				? "No key needed"
+				: keyStoreLocked
+					? "Key store locked"
+					: "No key",
 	};
 }
 

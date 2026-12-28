@@ -68,7 +68,7 @@ describe("stop engaged outside TST Desk", () => {
 		expect(cuKill.killed).toBe(true);
 		expect(button().getAttribute("aria-pressed")).toBe("true");
 		expect(button().getAttribute("aria-label")).toBe("Resume computer use");
-		expect(button().textContent).toContain("CU stopped");
+		expect(button().textContent).toContain("Computer use stopped");
 	});
 
 	it("resume from the button clears an outside stop", () => {
@@ -81,7 +81,7 @@ describe("stop engaged outside TST Desk", () => {
 		outside(true);
 		outside(false);
 		expect(button().getAttribute("aria-pressed")).toBe("false");
-		expect(button().textContent).toContain("Stop CU");
+		expect(button().textContent).toContain("Stop computer use");
 	});
 
 	it("⌘. while stopped from outside keeps it stopped (engage only)", () => {

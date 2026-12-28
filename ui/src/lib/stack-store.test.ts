@@ -52,13 +52,14 @@ function harness(): { state: StackState; sent: ClientMessageUnion[]; store: Retu
 describe("applyEvent", () => {
 	it("replaces state on instruction_stack for the attached session", () => {
 		const { state, store } = harness();
-		const event = stackEvent({ last_cached_tokens: 512 });
+		const event = stackEvent({ last_cached_tokens: 512, last_prompt_tokens: 2048 });
 		expect(store.applyEvent(event, "s1")).toBe(true);
 		expect(state.sessionId).toBe("s1");
 		expect(state.sources).toEqual(event.sources);
 		expect(state.totalTokens).toBe(120);
 		expect(state.tokenMethod).toBe("exact");
 		expect(state.lastCachedTokens).toBe(512);
+		expect(state.lastPromptTokens).toBe(2048);
 		expect(state.loaded).toBe(true);
 	});
 
@@ -283,7 +284,8 @@ describe("labels", () => {
 		expect(cacheLabel(0, true)).toBe("cache miss");
 	});
 
-	it("cacheLabel reports a hit with the token count", () => {
+	it("cacheLabel reports a hit with the token count, and of how many when the daemon says it", () => {
+		expect(cacheLabel(3840, true, 240000)).toBe("cached 3,840 of 240,000 tokens");
 		expect(cacheLabel(4200, true)).toBe("cached 4,200 tok");
 	});
 

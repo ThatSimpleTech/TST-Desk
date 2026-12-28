@@ -4281,6 +4281,9 @@ export interface InstructionStack extends DaemonEvent {
    *  no turn has run yet, or the provider sent none. Never 0 on a missing field: an engine
    *  that says nothing about reuse has not reported a miss (TD-1811). */
   last_cached_tokens?: number | null;
+  /** All prompt tokens of that same call, which `last_cached_tokens` is a part of
+   *  (TD-5582). `null` before the first call and from older daemons. */
+  last_prompt_tokens?: number | null;
   /** Whether a main-loop call has come back at all. Tells the two `null` cases apart, so
    *  the viewer can say "no turn yet" and "this provider does not report cache reuse"
    *  instead of guessing between them (TD-1811). Additive with a safe default — no
@@ -4639,6 +4642,9 @@ export interface SetupState extends DaemonEvent {
    *  something else changed (TD-5537). An engine from before TD-5537 leaves it out. */
   in_reply_to?: string | null;
   has_api_key: boolean;
+  /** The key store is locked, so whether it holds a key cannot be known: `has_api_key` is
+   *  False then, and the key may well be there (TD-5582). Additive, default False. */
+  key_store_locked?: boolean;
   key_required: boolean;
   presets: string[];
   active_preset: string;

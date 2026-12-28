@@ -22,6 +22,8 @@ export interface StackState {
 	/** Cached prompt tokens the provider reported on the last main-loop
 	 *  call. null = no figure was reported — unknown, not zero. */
 	lastCachedTokens: number | null;
+	/** All prompt tokens of that call, or null when the daemon does not say. */
+	lastPromptTokens: number | null;
 	/** Whether a main-loop call has come back at all. Separates the two
 	 *  reasons lastCachedTokens is null: no turn yet, versus a provider
 	 *  that reports no cache figure (TD-1811). */
@@ -42,6 +44,7 @@ export function createStackState(): StackState {
 		totalTokens: 0,
 		tokenMethod: "",
 		lastCachedTokens: null,
+		lastPromptTokens: null,
 		cacheObserved: false,
 		loaded: false,
 		memory: [],
@@ -57,6 +60,7 @@ export function clearStack(state: StackState): void {
 	state.totalTokens = 0;
 	state.tokenMethod = "";
 	state.lastCachedTokens = null;
+	state.lastPromptTokens = null;
 	state.cacheObserved = false;
 	state.loaded = false;
 	state.memory = [];
@@ -85,6 +89,7 @@ export function createStackStore(deps: StackStoreDeps, state: StackState) {
 			state.totalTokens = event.total_tokens;
 			state.tokenMethod = event.token_method;
 			state.lastCachedTokens = event.last_cached_tokens ?? null;
+			state.lastPromptTokens = event.last_prompt_tokens ?? null;
 			// An older daemon omits the field; false is the honest read of
 			// "we were not told that a call has landed".
 			state.cacheObserved = event.cache_observed ?? false;
@@ -170,15 +175,22 @@ export function cacheBadge(
 
 /** Cache badge text. Never implies a hit or miss the provider didn't
  *  report: before the first turn, and on a provider that reports no cache
- *  figure, the honest answer says so instead of naming a number. */
-export function cacheLabel(lastCachedTokens: number | null, cacheObserved: boolean): string {
+ *  figure, the honest answer says so instead of naming a number. "Cached" and a
+ *  small number alone read as if the whole prompt was: it says of how many. */
+export function cacheLabel(
+	lastCachedTokens: number | null,
+	cacheObserved: boolean,
+	lastPromptTokens: number | null = null,
+): string {
 	switch (cacheBadge(lastCachedTokens, cacheObserved)) {
 		case "unobserved":
 			return "cache: —";
 		case "unreported":
 			return "cache: n/a";
 		case "hit":
-			return `cached ${formatTokens(lastCachedTokens as number)} tok`;
+			return lastPromptTokens === null
+				? `cached ${formatTokens(lastCachedTokens as number)} tok`
+				: `cached ${formatTokens(lastCachedTokens as number)} of ${formatTokens(lastPromptTokens)} tokens`;
 		case "miss":
 			return "cache miss";
 	}

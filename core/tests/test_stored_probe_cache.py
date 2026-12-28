@@ -7,11 +7,15 @@ The probe must not read the secret.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 from tstd.daemon import Daemon
+from tstd.keychain import KeychainLockedError
 
 
 class TestStoredProbeCache:
@@ -47,6 +51,52 @@ class TestStoredProbeCache:
         daemon._invalidate_stored_probe()
         assert await daemon._credential_is_stored("typesafe") is False
         assert calls == 2
+
+
+class TestLockedKeyStore:
+    """A locked key store was shown as "No key", for as long as the engine ran (TD-5582)."""
+
+    async def test_is_said_as_such_until_a_key_was_read(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        locked = True
+
+        async def probe(_credential: str) -> bool:
+            if locked:
+                raise KeychainLockedError("locked")
+            return True
+
+        async def client(base_url: str, **_: Any) -> Any:
+            return SimpleNamespace(base_url=base_url)
+
+        monkeypatch.setattr("tstd.daemon.api_key_is_stored", probe)
+        monkeypatch.setattr("tstd.daemon.ProviderClient.from_keychain", client)
+        daemon = Daemon(data_dir=tmp_path / "data")
+        told: list[dict[str, Any]] = []
+
+        async def broadcast(payload: str, **_: Any) -> None:
+            told.append(json.loads(payload))
+
+        monkeypatch.setattr(daemon.ws_server, "broadcast", broadcast)
+        before = await daemon._setup_state_event()
+        assert (before.has_api_key, before.key_store_locked) == (False, True)
+
+        # Unlocked meanwhile: the next turn reads its key, and every window hears of it.
+        locked = False
+        await daemon._brain_client()
+        assert [(s["has_api_key"], s["key_store_locked"]) for s in told] == [(True, False)]
+        await daemon._brain_client()
+        assert len(told) == 1
+
+    async def test_a_store_without_a_key_is_not_called_locked(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        async def probe(_credential: str) -> bool:
+            return False
+
+        monkeypatch.setattr("tstd.daemon.api_key_is_stored", probe)
+        state = await Daemon(data_dir=tmp_path / "data")._setup_state_event()
+        assert (state.has_api_key, state.key_store_locked) == (False, False)
 
 
 class TestSetJudgmentsCredential:

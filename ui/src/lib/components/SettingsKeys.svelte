@@ -190,7 +190,11 @@
 			<FieldError id="{uid}-{cred.id}-key" words={refused.fields.api_key} />
 		{/if}
 		<FieldError id="{uid}-{cred.id}-refused" words={refused.message || undefined} />
-		<p class="status" data-part="settings-status">{cred.stored ? "Stored in the OS keychain." : "No key stored."}</p>
+		<p class="status" data-part="settings-status">{cred.stored
+			? "Stored in the OS keychain."
+			: settings.keyStoreLocked
+				? "The key store is locked, so TST Desk cannot see whether a key is there. Unlock it and try again."
+				: "No key stored."}</p>
 		<p class="uses" data-part="settings-uses">{usesFor(cred.id)}</p>
 		{#if managed(cred.id)}<ManagedNote text={managedNote(settings.managed)} />{/if}
 		<div class="actions" data-part="settings-actions actions">

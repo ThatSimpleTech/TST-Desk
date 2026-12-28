@@ -560,7 +560,7 @@
 	color: var(--color-ink-secondary);
 }
 
-/* The words of the status and Stop CU sit on the line of the numbers. */
+/* The words of the status and Stop computer use sit on the line of the numbers. */
 :root[data-look="modern"] [data-part~="foot"] :is([data-part~="facts-status"], [data-part~="screen-stop"], [data-part~="reading-stop"], [data-part~="facts-chip"]) {
 	position: relative;
 	top: 1px;

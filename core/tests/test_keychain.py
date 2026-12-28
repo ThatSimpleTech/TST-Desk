@@ -180,6 +180,16 @@ class TestKeychainCRUD:
         await store_api_key("sk-test-key-12345")
         assert await api_key_is_stored() is True
 
+    async def test_a_locked_store_is_not_an_empty_one(
+        self, _patch_keychain: MockKeychain, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        async def locked(*_: object) -> str:
+            raise KeychainLockedError("locked")
+
+        monkeypatch.setattr(_patch_keychain, "get_secret", locked)
+        with pytest.raises(KeychainLockedError):
+            await api_key_is_stored()
+
     async def test_printable_ascii_round_trips(self) -> None:
         secret = "k" * 48
         await store_api_key("tick`tick $")

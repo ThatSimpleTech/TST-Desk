@@ -9,6 +9,7 @@ declare module "node:fs" {
 		path: string,
 		options: { withFileTypes: true },
 	): { name: string; isDirectory(): boolean; isFile(): boolean }[];
+	export function readdirSync(path: string, options: { recursive: true; encoding: "utf8" }): string[];
 }
 
 declare module "node:path" {

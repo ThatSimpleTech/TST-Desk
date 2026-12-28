@@ -5,14 +5,14 @@
 // a step once and sleeps until the next (dot-pulse in app.css).
 
 import { readFileSync, readdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-const SRC = join(dirname(fileURLToPath(import.meta.url)), "..");
+const SRC = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const sources = readdirSync(SRC, { recursive: true, encoding: "utf8" })
 	.filter((file) => /\.(css|svelte)$/.test(file))
-	.map((file) => [file, readFileSync(join(SRC, file), "utf8")]);
+	.map((file) => [file, readFileSync(resolve(SRC, file), "utf8")]);
 
 /** Every animation without an end, as "file: value". */
 const endless = sources.flatMap(([file, text]) =>

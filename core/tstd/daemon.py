@@ -1901,6 +1901,8 @@ class Daemon:
         )
         # TD-4835: keychain presence cache — see _credential_is_stored.
         self._stored_probe_cache: dict[str, bool] = {}
+        # The last look at the credentials found the key store locked (TD-5582).
+        self._key_store_locked = False
         # Shared across sessions so the kill-switch is process-wide.
         # Empty computer_use.command is the mock; a command is stdio MCP.
         self.desktop_driver: DesktopDriver = desktop_driver_from_config(
@@ -1991,7 +1993,7 @@ class Daemon:
     def _cu_closed_reason(self) -> str | None:
         """Why the daemon's own desktop and browser tools may not run now, or None."""
         if self._cu_killed:
-            return "computer use is stopped (Stop CU)"
+            return "computer use is stopped (Stop computer use)"
         if not self.cu_policy.enabled:
             return "computer use is switched off in Settings"
         return None
@@ -2086,6 +2088,7 @@ class Daemon:
             client = await ProviderClient.from_keychain(
                 base_url, provider_name=cred_id, timeout_config=timeouts, retry_config=retry_cfg
             )
+            await self._key_store_opened()
         # TD-5269: every client for one server shares that server's count.
         self._gates.configure(self.config.model_concurrency)
         client.gate = self._gates.for_url(base_url)
@@ -2223,6 +2226,7 @@ class Daemon:
         return SetupState(
             seq=1,
             has_api_key=has_api_key,
+            key_store_locked=self._key_store_locked and not has_api_key,
             key_required=key_required,
             presets=sorted(self.config.presets),
             active_preset=self.config.active_preset,
@@ -2416,6 +2420,9 @@ class Daemon:
             return cached
         try:
             stored = await api_key_is_stored(credential_id)
+        except KeychainLockedError:
+            stored = False
+            self._key_store_locked = True
         except (KeychainError, FileNotFoundError):
             stored = False
         self._stored_probe_cache[credential_id] = stored
@@ -2423,6 +2430,13 @@ class Daemon:
 
     def _invalidate_stored_probe(self) -> None:
         self._stored_probe_cache.clear()
+        self._key_store_locked = False
+
+    async def _key_store_opened(self) -> None:
+        """A key was read: what was noted while the store was locked holds no longer."""
+        if self._key_store_locked:
+            self._invalidate_stored_probe()
+            await self._tell_windows_the_setup(exclude=None)
 
     async def _mcp_secret_is_stored(self, server_id: str, entry: str) -> bool:
         """Presence of one MCP value's item (TD-5110), cached like a credential's.
@@ -9188,6 +9202,7 @@ class Daemon:
             assembled.steering,
             seq=1,
             last_cached_tokens=(tracker.last_cached_prompt_tokens if tracker is not None else None),
+            last_prompt_tokens=(tracker.last_prompt_tokens if tracker is not None else None),
             # No tracker means no call has been made, which is the same
             # "nothing observed yet" the tracker itself reports (TD-1811).
             cache_observed=(tracker.cache_observed if tracker is not None else False),

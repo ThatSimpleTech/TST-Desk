@@ -28,6 +28,8 @@ export type NoticeKind = "trimmed" | "truncated" | "summarized" | "handover";
 export interface ReplyAuthor {
   tier: "brain" | "worker" | "validator";
   model: string;
+  /** It goes on from where the response before it was cut (TD-5502). */
+  continues?: boolean;
 }
 
 export interface ChatMessage {

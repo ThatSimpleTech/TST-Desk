@@ -1,5 +1,5 @@
 <script lang="ts">
-	// What the window says about the open chat (TD-1006): Stop CU, reading
+	// What the window says about the open chat (TD-1006): Stop computer use, reading
 	// aloud, grok identity, context, cost, the boundary ("the wall") and the
 	// one status. TitleBar shows it in the header; Modern shows it at the foot
 	// of the window (FootLine, TD-5567).
@@ -17,7 +17,7 @@
 	import ReadAloudStop from './ReadAloudStop.svelte';
 
 	interface Props {
-		/** In a line at the foot: the status first and Stop CU last, in the order
+		/** In a line at the foot: the status first and Stop computer use last, in the order
 		 *  the eye and the Tab key go through it. */
 		foot?: boolean;
 	}

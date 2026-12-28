@@ -2230,6 +2230,7 @@
     "total_tokens": 500,
     "token_method": "cl100k_base",
     "last_cached_tokens": null,
+    "last_prompt_tokens": null,
     "cache_observed": false,
     "memory": [],
     "memory_dropped": [],
@@ -3032,6 +3033,7 @@
     "seq": 1,
     "in_reply_to": null,
     "has_api_key": false,
+    "key_store_locked": false,
     "key_required": true,
     "presets": [
       "budget",

@@ -6243,6 +6243,9 @@ class InstructionStack(DaemonEvent):
     #: provider sent none. Never 0 on a missing field: an engine that says
     #: nothing about reuse has not reported a miss (TD-1811).
     last_cached_tokens: int | None = None
+    #: All prompt tokens of that same call, which ``last_cached_tokens`` is a part of
+    #: (TD-5582). ``None`` before the first call and from older daemons.
+    last_prompt_tokens: int | None = None
     #: Whether a main-loop call has come back at all. Tells the two ``None``
     #: cases apart, so the viewer can say "no turn yet" and "this provider
     #: does not report cache reuse" instead of guessing between them
@@ -6753,6 +6756,9 @@ class SetupState(DaemonEvent):
     #: leaves it out.
     in_reply_to: str | None = None
     has_api_key: bool
+    #: The key store is locked, so whether it holds a key cannot be known: ``has_api_key``
+    #: is False then, and the key may well be there (TD-5582). Additive, default False.
+    key_store_locked: bool = False
     key_required: bool = True
     presets: list[str] = Field(default_factory=list)
     active_preset: str

@@ -110,7 +110,7 @@ function resize(width: number): string {
 }
 
 describe("the order in which things give way", () => {
-	it("is the bar, the folder's name, the window's size, Done, the word of Stop CU, then other words", () => {
+	it("is the bar, the folder's name, the window's size, Done, the word of Stop computer use, then other words", () => {
 		expect(FOOT_STEPS).toEqual(["no-bar", "short-folder", "no-window", "no-done", "no-word", "short-words", "two-rows"]);
 		expect(footState(0)).toBe("");
 		expect(footState(3)).toBe("no-bar short-folder no-window");
@@ -128,7 +128,7 @@ describe("the line on a phone", () => {
 	it("gives way step by step as it gets narrower, and takes it all back", () => {
 		render(900);
 		expect(part("foot").dataset.state).toBe("");
-		const seen = [900, 440, 360, 260, 240, 200].map(resize);
+		const seen = [900, 500, 420, 320, 300, 200].map(resize);
 		expect(seen).toEqual([
 			"",
 			"no-bar",
@@ -141,7 +141,7 @@ describe("the line on a phone", () => {
 	});
 
 	it("looks again when a word changes that is out of sight", async () => {
-		render(240);
+		render(300);
 		expect(has("no-window")).toBe(true);
 		session.context = { ...session.context!, used_tokens: 1_000, context_window: 1_000_000 };
 		cuKill.killed = false;
@@ -166,7 +166,7 @@ describe("the line on a phone", () => {
 		expect(part("context-button").getAttribute("aria-label")).toBe("184k / 256k");
 		expect(part("screen-stop").getAttribute("aria-label")).toBe("Resume computer use");
 		expect(part("screen-stop").querySelector("svg")).not.toBeNull();
-		expect(part("screen-stop-word").textContent).toBe("CU stopped");
+		expect(part("screen-stop-word").textContent).toBe("Computer use stopped");
 	});
 
 	it("is measured before it is drawn when the phone is turned, and by nobody once it is gone", () => {
@@ -189,12 +189,12 @@ describe("the line on a phone", () => {
 	it("says that computer use paused by itself, where the sentence has no room", () => {
 		cuKill.reason = "paused";
 		render(200);
-		expect(part("screen-stop-word").textContent).toBe("CU paused");
+		expect(part("screen-stop-word").textContent).toBe("Computer use paused");
 		expect(part("screen-stop-reason").textContent).toBe("Paused: you used the mouse or keyboard");
 		void unmount(app!);
 		phone = false;
 		render(900);
-		expect(part("screen-stop-word").textContent).toBe("CU stopped");
+		expect(part("screen-stop-word").textContent).toBe("Computer use stopped");
 	});
 
 	it("does nothing to a line without its two halves", () => {

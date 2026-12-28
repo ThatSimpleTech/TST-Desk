@@ -186,7 +186,7 @@
 				class:cache-miss={badge === 'miss'}
 				data-state={states({ hit: badge === 'hit', miss: badge === 'miss' })}
 			>
-				{cacheLabel(stack.lastCachedTokens, stack.cacheObserved)}
+				{cacheLabel(stack.lastCachedTokens, stack.cacheObserved, stack.lastPromptTokens)}
 			</span>
 		</footer>
 	{/if}
