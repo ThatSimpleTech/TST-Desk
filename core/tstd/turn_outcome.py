@@ -15,10 +15,13 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from .goal_end import NEVER_MADE, NO_ANSWER
 from .protocol import TaskListItem, TurnComplete, TurnNeed, TurnOutcome
+from .unmerged import UNMERGED
+from .work_checks import named_files, shown_file
 
 if TYPE_CHECKING:
     from .goal_steps import TurnGoalSteps
@@ -82,7 +85,8 @@ def turn_ending(
     work = todo.work
     never_made = _never_made(todo)
     asked = stop_check.outcome or steps.gave_up_on_goal
-    if not (work.edited or never_made or todo.touched or asked):
+    unmerged = _unmerged(todo)
+    if not (work.edited or never_made or todo.touched or asked or unmerged):
         # It only answered, and did not say whether the older work was asked for; or it
         # worked where the app sees no file change, and ended without a clear answer.
         only = [*_unclear(todo), *_own_plan(todo)]
@@ -94,7 +98,7 @@ def turn_ending(
     open_checks = [] if settled else work.unsettled
     unsettled = _left("unsettled", open_checks)
     counts = todo.left_named()
-    left = [*_unclear(todo), *never_made, *_let_go(todo), *_still_open(counts)]
+    left = [*_unclear(todo), *never_made, *unmerged, *_let_go(todo), *_still_open(counts)]
     dropped = _dropped(todo)
     short = _short(steps, [*needs, *dropped])
     named = [*needs, *unsettled, *short, *left, *dropped]
@@ -187,6 +191,14 @@ def _never_made(todo: TurnTodoLoop) -> list[TurnNeed]:
         TurnNeed(kind="left", text=file[:NEED_TEXT_CHARS], reason=NEVER_MADE)
         for file in todo.never_made
     ]
+
+
+def _unmerged(todo: TurnTodoLoop) -> list[TurnNeed]:
+    """The files that a git command of this turn left with a conflict in them."""
+    root = Path(todo.session.workspace_path) if todo.session.workspace_path else None
+    files = [shown_file(str(file), root) for file in todo.unmerged.left]
+    text = named_files(files, NEED_TEXT_CHARS)
+    return [TurnNeed(kind="left", text=text, reason=UNMERGED)] if text else []
 
 
 def _first_line(plan: str) -> str:

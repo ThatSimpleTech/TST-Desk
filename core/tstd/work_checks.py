@@ -286,15 +286,7 @@ class WorkChecks:
     @property
     def changed_since_pass(self) -> str | None:
         """The files edited after the last check that passed, or None when there are none."""
-        files = list(self._since_pass or ())
-        if not files:
-            return None
-        for shown in range(min(len(files), _FILES_NAMED), 0, -1):
-            more = f" and {len(files) - shown} more" if len(files) > shown else ""
-            text = ", ".join(files[:shown]) + more
-            if len(text) <= _COMMAND_CHARS:
-                return text
-        return f"…{text[1 - _COMMAND_CHARS :]}"
+        return named_files(list(self._since_pass or ()), _COMMAND_CHARS)
 
     def track(
         self,
@@ -447,6 +439,18 @@ class WorkChecks:
             # something else (None) still counts: that needs a real check.
             if self._docs is not None:
                 self._docs = set()
+
+
+def named_files(files: Sequence[str], chars: int) -> str | None:
+    """The first of *files* by name and the rest by number, in *chars* at most."""
+    if not files:
+        return None
+    for shown in range(min(len(files), _FILES_NAMED), 0, -1):
+        more = f" and {len(files) - shown} more" if len(files) > shown else ""
+        text = ", ".join(files[:shown]) + more
+        if len(text) <= chars:
+            return text
+    return f"…{text[1 - chars :]}"
 
 
 def _command(name: str, arguments: Mapping[str, Any]) -> str:

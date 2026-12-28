@@ -215,6 +215,7 @@ from .todo_notes import CHECK_GUIDE as CHECK_GUIDE
 from .todo_notes import NOTE_PREFIX as NOTE_PREFIX
 from .turn_end import Left, Move, Reply, Turn, left_on, met_closes, next_move
 from .turn_retry import calls_of_last_turn, last_turn
+from .unmerged import UnmergedFiles
 from .work_checks import (
     EDIT_TOOLS,
     GATE_CODE,
@@ -540,6 +541,7 @@ class TurnTodoLoop:
         # The whole turn's edits and checks: how a round, and the job, end. What the last
         # ending named stays until it is settled (TD-5521).
         self.work = JobChecks(session)
+        self.unmerged = UnmergedFiles()
         last = LastEnding(session)
         last.carry_into(self.work)
         # A stronger model was asked for advice, once a turn.
@@ -754,6 +756,7 @@ class TurnTodoLoop:
             **{name: sorted(getattr(self, f"_{name}")) for name in _PLACE_SETS},
             "older_note": bool(self._older_note),
             "ended": self.work.ended - self._ended_before,
+            "unmerged": self.unmerged.place(),
             "question": self._question.place() if self._question is not None else None,
             "steps": steps.place() if steps is not None else {},
         }
@@ -766,6 +769,7 @@ class TurnTodoLoop:
             setattr(self, f"_{name}", dict(place.get(name, getattr(self, f"_{name}"))))
         for name in _PLACE_SETS:
             setattr(self, f"_{name}", set(place.get(name, getattr(self, f"_{name}"))))
+        self.unmerged.go_on(place.get("unmerged") or {})
         if place.get("older_note"):
             self._older_note = self._older_question()
         if place.get("question"):
@@ -1105,6 +1109,7 @@ class TurnTodoLoop:
         root = self._root()
         if root is not None and not self.session.autonomy and self.session.delegate_depth < 1:
             await self.work.files.before(calls, root, self.never_made)
+            await self.unmerged.before(calls, root)
 
     async def after_batch(
         self,
@@ -1123,6 +1128,8 @@ class TurnTodoLoop:
                 if (change or name == "shell_job_output") and took_effect(result)
             ]
         )
+        if root is not None:
+            await self.unmerged.after(calls, root)
         edits, new_edits = self.work.edits, 0
         for name, arguments, result in ran:
             before = self.work.edits
