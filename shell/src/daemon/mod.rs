@@ -2,15 +2,16 @@
 //!
 //! The Tauri host spawns the `tstd` Python daemon on launch, discovers it
 //! through its port file (`{port, token, pid}`), completes a WebSocket
-//! `hello` handshake, watches for crash, and restarts it with a bounded
-//! backoff. The matching side of each contract lives in `core/tstd`:
+//! `hello` handshake, watches for crash, and starts it again ([`again`]).
+//! The matching side of each contract lives in `core/tstd`:
 //!
 //! - port file: `core/tstd/ws.py` (`create_port_file_path`, `write_port_file`)
 //! - handshake + shutdown messages: `core/tstd/protocol.py`
 //! - orphan watchdog: `core/tstd/daemon.py` (`--parent-pid`)
 //! - coworker flag: `{data_dir}/coworker.yaml` (TD-2902)
 //!
-//! Quit sends `shutdown`, holds that socket until the daemon closes it or
+//! Quit does not touch an engine that another window started (TD-5583). Its own
+//! gets `shutdown`: the host holds that socket until the daemon closes it or
 //! the grace expires, and waits until the process-group leader is reaped.
 //! SIGKILL is only that grace fallback. An in-app quit's `RunEvent::Exit`
 //! does not kill a leader that has already exited, and waits out the
@@ -27,6 +28,7 @@
 //! the real daemon as a child. Port-file matching and group-kill live in
 //! [`daemon_pid`] (TD-1304).
 
+pub(crate) mod again;
 pub mod close_hint;
 pub mod coworker;
 mod daemon_pid;
@@ -37,6 +39,7 @@ pub(crate) mod log_files;
 mod shutdown;
 mod start;
 mod system_exit;
+mod working;
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -46,7 +49,7 @@ use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
 use tokio::sync::{watch, Notify};
 use tokio_tungstenite::tungstenite::Message;
 
@@ -62,7 +65,7 @@ pub(crate) use system_exit::on_host_exit;
 
 /// Protocol version advertised in the `hello` handshake.
 pub const PROTOCOL_VERSION: u32 = 1;
-/// Hard cap on automatic restarts after crashes before giving up.
+/// Quick restarts after a crash; from then on with a growing pause ([`again`]).
 pub const MAX_RESTARTS: u32 = 3;
 /// How long the host waits for a port file from a daemon that never beats.
 const PORT_FILE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -120,16 +123,25 @@ pub struct PortFile {
     pub pid: u32,
 }
 
+/// Hands a status to the windows; the tests keep a list instead.
+type Tell = Arc<dyn Fn(&serde_json::Value) + Send + Sync>;
+type Spawn = Arc<dyn Fn(&Path) -> Result<tokio::process::Child, String> + Send + Sync>;
+
 /// Handle the rest of the app uses to read status and request shutdown.
 /// Every field is copyable/`Clone`, and the supervision task is the owner.
 #[derive(Clone)]
 pub struct DaemonHandle {
-    app: AppHandle,
+    tell: Tell,
+    /// The last thing told ([`again::daemon_status`]).
+    said: Arc<Mutex<serde_json::Value>>,
+    spawn: Spawn,
     data_dir: PathBuf,
     status_tx: watch::Sender<DaemonStatus>,
     status_rx: watch::Receiver<DaemonStatus>,
     shutdown: Arc<AtomicBool>,
     shutdown_notify: Arc<Notify>,
+    /// The person asked for a new start ([`DaemonHandle::start_again`]).
+    again: Arc<Notify>,
     /// Set on the first [`Self::request_shutdown`]. Distinguishes an
     /// in-app quit (wait out [`SHUTDOWN_GRACE`]) from a system quit.
     shutdown_started: Arc<Mutex<Option<Instant>>>,
@@ -137,6 +149,8 @@ pub struct DaemonHandle {
     /// send a second frame on the same socket.
     system_exit: Arc<AtomicBool>,
     conn: Arc<Mutex<Option<ConnInfo>>>,
+    /// The engine this host started. Empty for one it only attached to: that
+    /// belongs to another window, and leaving must not end it (TD-5583).
     child_pid: Arc<AtomicI32>,
     exit_socket: Arc<system_exit::ExitSocketSlot>,
     finished: Arc<AtomicBool>,
@@ -223,14 +237,31 @@ fn mark_done(h: &DaemonHandle) {
 /// Spawn the supervision loop for the given app handle and data dir.
 pub fn start(app: AppHandle, data_dir: PathBuf) -> DaemonHandle {
     coworker::ensure_coworker_file(&data_dir);
+    let handle = new_handle(again::tell_windows(app), Arc::new(spawn_daemon), data_dir);
+    let loop_handle = handle.clone();
+    tauri::async_runtime::spawn(async move {
+        run_supervision(loop_handle).await;
+    });
+    handle
+}
+
+fn new_handle(tell: Tell, spawn: Spawn, data_dir: PathBuf) -> DaemonHandle {
     let (status_tx, status_rx) = watch::channel(DaemonStatus::Starting);
-    let handle = DaemonHandle {
-        app,
+    DaemonHandle {
+        tell,
+        said: Arc::new(Mutex::new(status_of(
+            "starting",
+            None,
+            0,
+            DaemonStatus::Starting,
+        ))),
+        spawn,
         data_dir,
         status_tx,
         status_rx,
         shutdown: Arc::new(AtomicBool::new(false)),
         shutdown_notify: Arc::new(Notify::new()),
+        again: Arc::new(Notify::new()),
         shutdown_started: Arc::new(Mutex::new(None)),
         system_exit: Arc::new(AtomicBool::new(false)),
         conn: Arc::new(Mutex::new(None)),
@@ -238,12 +269,7 @@ pub fn start(app: AppHandle, data_dir: PathBuf) -> DaemonHandle {
         exit_socket: Arc::new(system_exit::ExitSocketSlot::new()),
         finished: Arc::new(AtomicBool::new(false)),
         done: Arc::new(Notify::new()),
-    };
-    let loop_handle = handle.clone();
-    tauri::async_runtime::spawn(async move {
-        run_supervision(loop_handle).await;
-    });
-    handle
+    }
 }
 
 /// Default platform data directory, matching `core/tstd/logging.user_data_dir`.
@@ -334,27 +360,29 @@ async fn run_supervision(h: DaemonHandle) {
             break;
         }
 
-        emit(&h, "starting", None, 0);
+        emit(&h, "starting", None, restart);
 
-        let (mut watch, mut ws, port_file, pid) = match acquire_daemon(&h.data_dir).await {
-            Ok(acquired) => acquired,
-            Err(e) => {
-                log::error!("{e}");
-                if !bump_restart(&h, &mut restart).await {
-                    break;
+        let spawn = h.spawn.clone();
+        let (mut watch, mut ws, port_file, pid) =
+            match acquire_daemon_with(&h.data_dir, move |dir| spawn(dir)).await {
+                Ok(acquired) => acquired,
+                Err(e) => {
+                    log::error!("{e}");
+                    again::pause(&h, &mut restart).await;
+                    continue;
                 }
-                continue;
-            }
-        };
-        h.child_pid.store(pid as i32, Ordering::Relaxed);
+            };
         log::info!("connected to tstd (pid {pid}, port {})", port_file.port);
+        let ours = matches!(watch, ChildWatch::Spawned { .. });
+        h.child_pid
+            .store(if ours { pid as i32 } else { -1 }, Ordering::Relaxed);
         // Dup of the live socket. System quit writes the shutdown frame
         // on it from the main thread; this task keeps `ws`.
-        h.exit_socket
-            .store(system_exit::duplicate_client_socket(&ws));
+        let dup = ours.then(|| system_exit::duplicate_client_socket(&ws));
+        h.exit_socket.store(dup.flatten());
 
         // Success: the daemon is up and we are connected.
-        restart = 0;
+        let connected = tokio::time::Instant::now();
         if !h.data_dir.join("starting.json").exists() {
             stalls = 0;
         }
@@ -365,21 +393,14 @@ async fn run_supervision(h: DaemonHandle) {
         h.set_status(DaemonStatus::Connected {
             port: port_file.port,
         });
-        emit(&h, "connected", Some(port_file.port), 0);
+        emit(&h, "connected", Some(port_file.port), restart);
         // Cleared when the daemon closes the socket while still running.
         // Quit then asks with SIGTERM instead of a frame nobody reads.
         let mut socket_open = true;
 
         // Supervise: the listener exits, or a shutdown request from the host.
-        let shutdown_req = h.shutdown_notify.clone();
-        let shutdown_wait = async {
-            while !h.shutdown.load(Ordering::SeqCst) {
-                shutdown_req.notified().await;
-            }
-        };
-        tokio::pin!(shutdown_wait);
         // Judged only for a daemon this host spawned (TD-5383 review).
-        let judge_start = matches!(watch, ChildWatch::Spawned { .. }) && stalls < MAX_RESTARTS;
+        let judge_start = ours && stalls < MAX_RESTARTS;
         // Set once this start completes: the stall budget is then fresh again.
         let started = AtomicBool::new(false);
         tokio::select! {
@@ -394,11 +415,18 @@ async fn run_supervision(h: DaemonHandle) {
                 }
                 // Bootloader may have exited while the grandchild still
                 // listens — reap the group before we spawn another.
-                if matches!(watch, ChildWatch::Spawned { .. }) {
+                if ours {
                     daemon_pid::kill_spawned_group(pid);
                 }
             }
-            _ = &mut shutdown_wait => {
+            () = h.asked_to_stop() => {
+                if !ours {
+                    // Another window's engine, and maybe its agents at work.
+                    log::info!("leaving tstd (pid {pid}) to the window that started it");
+                    let _ = tokio::time::timeout(Duration::from_secs(1), ws.close(None)).await;
+                    finish_stopped(&h);
+                    return;
+                }
                 if h.system_exit.load(Ordering::SeqCst) {
                     // The main thread is writing the shutdown frame on the
                     // duplicated fd. A second write here interleaves masks.
@@ -416,6 +444,17 @@ async fn run_supervision(h: DaemonHandle) {
                 graceful_shutdown(&h, socket_open.then_some(ws), &mut watch, pid).await;
                 finish_stopped(&h);
                 return;
+            }
+            () = h.again.notified() => {
+                // The window heard nothing from it for a while and the person
+                // pressed the button (EN-88). It gets the usual time to stop.
+                emit(&h, "starting", None, 0);
+                h.set_conn(None);
+                graceful_shutdown(&h, socket_open.then_some(ws), &mut watch, pid).await;
+                h.exit_socket.store(None);
+                restart = 0;
+                stalls = 0;
+                continue;
             }
             count = async {
                 // Only a daemon this host spawned is judged; one it attached
@@ -440,7 +479,7 @@ async fn run_supervision(h: DaemonHandle) {
                     log::error!("tstd stalled {stalls} times while starting; it is left to run unjudged next time");
                 }
                 emit(&h, "crashed", None, stalls);
-                tokio::time::sleep(crash_backoff(stalls)).await;
+                tokio::time::sleep(again::crash_backoff(stalls)).await;
                 continue;
             }
             never = async {
@@ -457,10 +496,12 @@ async fn run_supervision(h: DaemonHandle) {
             stalls = 0;
         }
         // The child exited. If the host is quitting we are done already;
-        // otherwise it crashed and we restart, up to MAX_RESTARTS times.
-        if !bump_restart(&h, &mut restart).await {
-            break;
+        // otherwise it crashed and we start it again.
+        h.child_pid.store(-1, Ordering::Relaxed);
+        if connected.elapsed() >= again::LIVED {
+            restart = 0;
         }
+        again::pause(&h, &mut restart).await;
     }
 
     h.exit_socket.store(None);
@@ -477,28 +518,6 @@ fn finish_stopped(h: &DaemonHandle) {
     h.set_status(DaemonStatus::Stopped);
     emit(h, "stopped", None, 0);
     mark_done(h);
-}
-
-/// Run one backoff step after a crash. Returns false when retries are spent.
-async fn bump_restart(h: &DaemonHandle, restart: &mut u32) -> bool {
-    *restart += 1;
-    h.set_conn(None);
-    if *restart > MAX_RESTARTS {
-        log::error!("tstd kept crashing; giving up after {MAX_RESTARTS} restarts");
-        h.set_status(DaemonStatus::Stopped);
-        emit(h, "stopped", None, *restart);
-        return false;
-    }
-    log::warn!("restarting tstd ({} of {MAX_RESTARTS})", *restart);
-    h.set_status(DaemonStatus::Crashed { restart: *restart });
-    emit(h, "crashed", None, *restart);
-    // 500 ms · attempt → 500 ms, 1 s, 1.5 s before the first three restarts.
-    tokio::time::sleep(crash_backoff(*restart)).await;
-    true
-}
-
-fn crash_backoff(restart: u32) -> Duration {
-    Duration::from_millis(500 * restart as u64)
 }
 
 /// Resolve the `tstd` command.
@@ -593,10 +612,6 @@ impl ChildWatch {
 }
 
 /// Attach when `port.json` names a live listener; otherwise spawn.
-async fn acquire_daemon(data_dir: &Path) -> Result<(ChildWatch, ClientWs, PortFile, u32), String> {
-    acquire_daemon_with(data_dir, spawn_daemon).await
-}
-
 async fn acquire_daemon_with(
     data_dir: &Path,
     spawn: impl FnOnce(&Path) -> Result<tokio::process::Child, String>,
@@ -921,10 +936,11 @@ async fn graceful_shutdown(
     }
 }
 
-/// SIGKILL the spawned process group, then wait on the leader.
+/// End an engine whose start came to nothing. Asked with a signal first: a
+/// killed one leaves the files that a packaged engine unpacked, about 90 MB,
+/// and starts are now tried for as long as the app is open (TD-5583).
 async fn reap_tree(child: &mut tokio::process::Child, spawned_pid: u32) {
-    daemon_pid::kill_spawned_group(spawned_pid);
-    let _ = child.wait().await;
+    shutdown::shutdown_and_reap(None, child, spawned_pid, SHUTDOWN_GRACE).await;
 }
 
 /// In-app quit's `RunEvent::Exit` backstop. [`DaemonHandle::request_shutdown`]
@@ -950,27 +966,28 @@ pub fn best_effort_kill(handle: &DaemonHandle) {
 }
 
 fn emit(h: &DaemonHandle, state: &str, port: Option<u16>, restart: u32) {
-    let _ = h.app.emit(
-        "daemon-status",
-        serde_json::json!({
-            "state": state,
-            "port": port,
-            "restart": restart,
-            "status": h.status().state_str(),
-        }),
-    );
+    let status = status_of(state, port, restart, h.status());
+    *h.said.lock().unwrap() = status.clone();
+    (h.tell)(&status);
+}
+
+fn status_of(
+    state: &str,
+    port: Option<u16>,
+    restart: u32,
+    status: DaemonStatus,
+) -> serde_json::Value {
+    serde_json::json!({
+        "state": state,
+        "port": port,
+        "restart": restart,
+        "status": status.state_str(),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn backoff_scales_linearly() {
-        assert_eq!(crash_backoff(1), Duration::from_millis(500));
-        assert_eq!(crash_backoff(2), Duration::from_millis(1000));
-        assert_eq!(crash_backoff(3), Duration::from_millis(1500));
-    }
 
     #[test]
     fn parses_port_file_with_pid() {
@@ -1289,3 +1306,7 @@ mod heartbeat_tests {
         assert!(waited < Duration::from_secs(40), "waited {waited:?}");
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "supervision_tests.rs"]
+mod supervision_tests;

@@ -1,0 +1,86 @@
+//! How many agents would lose their work if this host quit now (TD-5583).
+
+use std::time::Duration;
+
+use futures_util::{SinkExt, StreamExt};
+use tokio_tungstenite::tungstenite::Message;
+
+use super::{connect_handshake, DaemonHandle};
+
+/// A person who quits waits no longer than this for an engine that is silent.
+const ANSWER_TIME: Duration = Duration::from_secs(3);
+
+impl DaemonHandle {
+    /// Agents in the middle of a turn that end with this host. `None` when
+    /// none can be lost (the engine is another window's) or it did not say.
+    pub(crate) async fn work_at_stake(&self) -> Option<usize> {
+        self.child_pid()?;
+        let conn = self.conn_info()?;
+        let working = tokio::time::timeout(ANSWER_TIME, ask(conn.port, &conn.token)).await;
+        match working {
+            Ok(Ok(count)) => Some(count),
+            Ok(Err(e)) => {
+                log::warn!("quit: tstd did not say what is running: {e}");
+                None
+            }
+            Err(_) => {
+                log::warn!("quit: tstd did not say in {ANSWER_TIME:?} what is running");
+                None
+            }
+        }
+    }
+}
+
+async fn ask(port: u16, token: &str) -> Result<usize, String> {
+    let mut ws = connect_handshake(port, token).await?;
+    ws.send(Message::Text(r#"{"type":"list_sessions"}"#.into()))
+        .await
+        .map_err(|e| e.to_string())?;
+    while let Some(frame) = ws.next().await {
+        let Message::Text(text) = frame.map_err(|e| e.to_string())? else {
+            continue;
+        };
+        let Ok(event) = serde_json::from_str::<serde_json::Value>(text.as_str()) else {
+            continue;
+        };
+        if event["type"] == "session_list" {
+            return Ok(count_working(&event));
+        }
+    }
+    Err("the connection closed".into())
+}
+
+/// `busy` is a turn in flight. Not counted: another computer's chats, which
+/// go on there, and a chat that waits for its model server, which goes on by
+/// itself after the next start.
+fn count_working(list: &serde_json::Value) -> usize {
+    let Some(rows) = list["sessions"].as_array() else {
+        return 0;
+    };
+    rows.iter()
+        .filter(|row| {
+            row["busy"] == true && row["machine"].is_null() && row["waiting_for_server"] != true
+        })
+        .count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts_the_turns_that_would_be_cut_off() {
+        let list = serde_json::json!({"type": "session_list", "sessions": [
+            {"session_id": "a", "state": "running", "busy": true, "machine": null},
+            {"session_id": "b", "state": "running", "busy": false},
+            {"session_id": "c", "state": "awaiting_approval", "busy": true},
+            {"session_id": "d:tower", "state": "running", "busy": true, "machine": "tower"},
+            {"session_id": "e", "state": "running", "busy": true, "waiting_for_server": true},
+        ]});
+        assert_eq!(count_working(&list), 2);
+        assert_eq!(
+            count_working(&serde_json::json!({"type": "session_list"})),
+            0
+        );
+    }
+}

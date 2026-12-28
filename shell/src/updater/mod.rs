@@ -196,6 +196,9 @@ impl Updater {
             return Err("this update opens in the system installer".into());
         }
         self.allow_install(app, &staged.version)?;
+        if !crate::quit_question::may_leave(app, crate::quit_question::Leaving::Update).await {
+            return Ok(self.snapshot());
+        }
         let payload = staged.payload.clone();
         let expected = staged.sha256.clone();
         let actual = tokio::task::spawn_blocking(move || file_sha256(&payload))

@@ -13,6 +13,7 @@ mod edit_menu;
 mod nav_guard;
 mod open_check;
 mod quick_entry;
+mod quit_question;
 mod read_text;
 mod received_files;
 mod sent_files;
@@ -90,7 +91,7 @@ fn open_path(app: tauri::AppHandle, path: String) -> Result<(), String> {
 /// Palette / menu **Quit TST Desk** (TD-2903). Same path as Cmd+Q.
 #[tauri::command]
 fn quit_app(app: tauri::AppHandle) {
-    request_quit(&app);
+    quit_question::quit(&app);
 }
 
 /// Dock / taskbar badge while a hidden session is still working (TD-2904).
@@ -217,7 +218,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
             "tray-new-window" => {
                 let _ = open_desk_window(app);
             }
-            "tray-quit" => request_quit(app),
+            "tray-quit" => quit_question::quit(app),
             _ => {}
         })
         .on_tray_icon_event(|tray_icon, event| {
@@ -234,6 +235,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Quits without a question; a person's Quit is [`quit_question::quit`].
 pub(crate) fn request_quit(app: &tauri::AppHandle) {
     if !begin_quit() {
         // A relaunch may be waiting for tstd to stop: Quit then means quit,
@@ -449,6 +451,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_daemon_info,
+            daemon::again::daemon_status,
+            daemon::again::start_engine_again,
             open_path,
             read_text_file,
             sent_files::sent_file_status,
@@ -485,7 +489,7 @@ pub fn run() {
             browser::browser_tabs,
         ])
         .on_menu_event(|app, event| match event.id().as_ref() {
-            "quit-tst-desk" => request_quit(app),
+            "quit-tst-desk" => quit_question::quit(app),
             "check-for-updates" => updater::on_menu(app),
             id => {
                 if let Some(command) = edit_menu::command_for(id) {
@@ -526,7 +530,7 @@ pub fn run() {
                     }
                     CloseAction::Shutdown => {
                         api.prevent_close();
-                        request_quit(window.app_handle());
+                        quit_question::quit(window.app_handle());
                     }
                 }
             }
@@ -550,7 +554,7 @@ pub fn run() {
                         }
                         ExitAction::Shutdown => {
                             api.prevent_exit();
-                            request_quit(app_handle);
+                            quit_question::quit(app_handle);
                         }
                     }
                 }
