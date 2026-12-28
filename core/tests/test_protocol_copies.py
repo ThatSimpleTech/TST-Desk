@@ -123,6 +123,16 @@ def test_a_direct_error_has_the_fields_of_the_event() -> None:
         assert (reply[name].annotation, reply[name].default) == (field.annotation, field.default)
 
 
+def test_the_schema_says_that_the_window_counts_on_every_events_seq() -> None:
+    for entry in generate_protocol.read_wire().daemon:
+        if "seq" not in entry.cls.model_fields:
+            continue  # ``ping``, which is no DaemonEvent
+        shape = SCHEMA["$defs"][entry.name]
+        fixed = not entry.cls.model_fields["seq"].is_required()
+        assert ("seq" in shape["required"]) is not fixed, entry.name
+        assert ("seq" in shape.get("x-counted-on", ())) is fixed, entry.name
+
+
 def _taken(name: str, frame: dict[str, Any]) -> bool:
     """Whether the schema's *name* takes *frame*."""
     one = {"$ref": f"#/$defs/{name}", "$defs": SCHEMA["$defs"]}

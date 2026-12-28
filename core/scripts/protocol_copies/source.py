@@ -180,7 +180,7 @@ class _Reader:
         if named:
             self.add(named, module, section)
         own = [entry for entry in node.body if isinstance(entry, ast.AnnAssign)]
-        always = self.always(comment, cls)
+        always = self.always(comment, cls) | self.promised(named)
         fields = tuple(self.field(entry, cls, module, section, always) for entry in own)
         model = WireModel(
             cls, named, docstring(cls.__dict__.get("__doc__")), comment.tags, fields, section
@@ -198,6 +198,13 @@ class _Reader:
         if stale := named - defaulted:
             raise ValueError(f"{cls.__name__}: @always names {sorted(stale)}: no default there")
         return named
+
+    def promised(self, base: str | None) -> set[str]:
+        """What the base says is always there: a default here (``seq: int = 1``) keeps that."""
+        entry = self.types.get(base or "")
+        if not isinstance(entry, WireModel):
+            return set()
+        return {field.name for field in entry.fields if field.required}
 
     def field(
         self,

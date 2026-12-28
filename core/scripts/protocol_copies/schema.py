@@ -129,7 +129,8 @@ def _model(entry: WireModel, shape: dict[str, Any], wire: Wire) -> dict[str, Any
         out["x-shapes"] = {name: list(names) for name, names in entry.shapes.items()}
     if left_out := _left_out(entry, wire):
         out["x-left-out-when-null"] = left_out
-    if counted := [field.name for field in comments.values() if field.always]:
+    counted = [field.name for field in comments.values() if field.always]
+    if counted := [name for name in counted if name not in out.get("required", ())]:
         out["x-counted-on"] = counted
     if checks := _checks(entry):
         out["x-engine-checks"] = checks

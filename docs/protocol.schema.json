@@ -5301,6 +5301,9 @@
    ],
    "x-left-out-when-null": [
     "ts"
+   ],
+   "x-counted-on": [
+    "seq"
    ]
   },
   "SessionState": {
@@ -5537,6 +5540,7 @@
     "ts"
    ],
    "x-counted-on": [
+    "seq",
     "files",
     "diff",
     "diff_truncated"
@@ -5630,6 +5634,7 @@
     "ts"
    ],
    "x-counted-on": [
+    "seq",
     "kind",
     "units",
     "text_bytes",
@@ -5887,6 +5892,9 @@
    ],
    "x-left-out-when-null": [
     "ts"
+   ],
+   "x-counted-on": [
+    "seq"
    ]
   },
   "QueuedMessageEntry": {
@@ -7556,6 +7564,9 @@
    ],
    "x-left-out-when-null": [
     "ts"
+   ],
+   "x-counted-on": [
+    "seq"
    ]
   },
   "VerifyStarted": {
@@ -10104,6 +10115,7 @@
     "ts"
    ],
    "x-counted-on": [
+    "seq",
     "hooks"
    ]
   },
@@ -11023,6 +11035,7 @@
     "ts"
    ],
    "x-counted-on": [
+    "seq",
     "files"
    ]
   },
@@ -11243,6 +11256,9 @@
    ],
    "x-left-out-when-null": [
     "ts"
+   ],
+   "x-counted-on": [
+    "seq"
    ]
   },
   "AutonomyStart": {
@@ -11308,6 +11324,9 @@
    ],
    "x-left-out-when-null": [
     "ts"
+   ],
+   "x-counted-on": [
+    "seq"
    ]
   },
   "AutonomySummary": {
@@ -11488,6 +11507,7 @@
     "ts"
    ],
    "x-counted-on": [
+    "seq",
     "pins"
    ]
   },
@@ -11545,6 +11565,7 @@
     "ts"
    ],
    "x-counted-on": [
+    "seq",
     "files"
    ]
   },
@@ -11628,6 +11649,7 @@
     "ts"
    ],
    "x-counted-on": [
+    "seq",
     "commands"
    ]
   },
@@ -12001,6 +12023,7 @@
     "ts"
    ],
    "x-counted-on": [
+    "seq",
     "sessions"
    ]
   },
@@ -12081,6 +12104,7 @@
     "ts"
    ],
    "x-counted-on": [
+    "seq",
     "hits",
     "available"
    ]
@@ -12123,6 +12147,7 @@
     "ts"
    ],
    "x-counted-on": [
+    "seq",
     "rules"
    ]
   },
@@ -13434,6 +13459,7 @@
     "ts"
    ],
    "x-counted-on": [
+    "seq",
     "key_required",
     "presets"
    ]
@@ -13499,6 +13525,9 @@
    ],
    "x-left-out-when-null": [
     "ts"
+   ],
+   "x-counted-on": [
+    "seq"
    ]
   },
   "McpImportValue": {
@@ -13660,6 +13689,7 @@
     "ts"
    ],
    "x-counted-on": [
+    "seq",
     "servers",
     "error"
    ]
@@ -13697,6 +13727,9 @@
    ],
    "x-left-out-when-null": [
     "ts"
+   ],
+   "x-counted-on": [
+    "seq"
    ]
   },
   "PhoneChange": {
@@ -13740,6 +13773,9 @@
    ],
    "x-left-out-when-null": [
     "ts"
+   ],
+   "x-counted-on": [
+    "seq"
    ]
   },
   "PhonePermissionLapsed": {
@@ -13783,6 +13819,9 @@
    ],
    "x-left-out-when-null": [
     "ts"
+   ],
+   "x-counted-on": [
+    "seq"
    ]
   },
   "MachineStatus": {
@@ -13915,6 +13954,7 @@
     "ts"
    ],
    "x-counted-on": [
+    "seq",
     "machines"
    ]
   },
@@ -13986,6 +14026,7 @@
     "ts"
    ],
    "x-counted-on": [
+    "seq",
     "running",
     "paused",
     "awaiting_approval",
@@ -14313,6 +14354,7 @@
     "ts"
    ],
    "x-counted-on": [
+    "seq",
     "sessions"
    ]
   },
@@ -14378,6 +14420,7 @@
     "ts"
    ],
    "x-counted-on": [
+    "seq",
     "items"
    ]
   },
@@ -14430,6 +14473,9 @@
    ],
    "x-left-out-when-null": [
     "ts"
+   ],
+   "x-counted-on": [
+    "seq"
    ]
   },
   "EndpointModel": {
@@ -14589,6 +14635,7 @@
     "ts"
    ],
    "x-counted-on": [
+    "seq",
     "models"
    ]
   },
@@ -14660,6 +14707,7 @@
     "ts"
    ],
    "x-counted-on": [
+    "seq",
     "servers",
     "checked"
    ]
@@ -14782,6 +14830,7 @@
     "ts"
    ],
    "x-counted-on": [
+    "seq",
     "reply",
     "detail"
    ]
@@ -14866,6 +14915,9 @@
    ],
    "x-left-out-when-null": [
     "ts"
+   ],
+   "x-counted-on": [
+    "seq"
    ]
   },
   "PresetReady": {
@@ -14934,6 +14986,7 @@
     "ts"
    ],
    "x-counted-on": [
+    "seq",
     "rows"
    ]
   },
@@ -15406,6 +15459,7 @@
     "ts"
    ],
    "x-counted-on": [
+    "seq",
     "defs",
     "values",
     "set_paths",
@@ -15489,6 +15543,7 @@
     "ts"
    ],
    "x-counted-on": [
+    "seq",
     "path"
    ]
   },
@@ -15567,6 +15622,7 @@
     "ts"
    ],
    "x-counted-on": [
+    "seq",
     "checks"
    ]
   },
@@ -15665,6 +15721,7 @@
     "ts"
    ],
    "x-counted-on": [
+    "seq",
     "files"
    ]
   },
@@ -15763,6 +15820,9 @@
    ],
    "x-left-out-when-null": [
     "ts"
+   ],
+   "x-counted-on": [
+    "seq"
    ]
   },
   "DataBackupDone": {
@@ -15814,6 +15874,9 @@
    ],
    "x-left-out-when-null": [
     "ts"
+   ],
+   "x-counted-on": [
+    "seq"
    ]
   },
   "UsageReport": {
@@ -15854,6 +15917,7 @@
     "ts"
    ],
    "x-counted-on": [
+    "seq",
     "rows"
    ]
   },
@@ -15903,6 +15967,9 @@
    ],
    "x-left-out-when-null": [
     "ts"
+   ],
+   "x-counted-on": [
+    "seq"
    ]
   },
   "DetailValue": {
@@ -16281,6 +16348,7 @@
     "ts"
    ],
    "x-counted-on": [
+    "seq",
     "rows",
     "next_cursor",
     "cursor",
@@ -16390,6 +16458,7 @@
     "ts"
    ],
    "x-counted-on": [
+    "seq",
     "logins"
    ]
   },
@@ -16441,6 +16510,9 @@
    ],
    "x-left-out-when-null": [
     "ts"
+   ],
+   "x-counted-on": [
+    "seq"
    ]
   },
   "AuditExported": {
@@ -16493,6 +16565,9 @@
    ],
    "x-left-out-when-null": [
     "ts"
+   ],
+   "x-counted-on": [
+    "seq"
    ]
   },
   "SupportBundleEntry": {
@@ -16558,6 +16633,7 @@
     "ts"
    ],
    "x-counted-on": [
+    "seq",
     "entries"
    ]
   },
@@ -16599,6 +16675,9 @@
    ],
    "x-left-out-when-null": [
     "ts"
+   ],
+   "x-counted-on": [
+    "seq"
    ]
   },
   "LogTrimmed": {
@@ -16644,6 +16723,9 @@
    ],
    "x-left-out-when-null": [
     "ts"
+   ],
+   "x-counted-on": [
+    "seq"
    ]
   },
   "HistoryTool": {
@@ -16778,6 +16860,7 @@
     "ts"
    ],
    "x-counted-on": [
+    "seq",
     "messages",
     "user_turns",
     "truncated"
@@ -17032,6 +17115,7 @@
     "ts"
    ],
    "x-counted-on": [
+    "seq",
     "artifacts"
    ]
   },
@@ -17149,6 +17233,9 @@
    ],
    "x-left-out-when-null": [
     "ts"
+   ],
+   "x-counted-on": [
+    "seq"
    ]
   },
   "ArtifactChunk": {
@@ -17223,6 +17310,7 @@
     "ts"
    ],
    "x-counted-on": [
+    "seq",
     "size",
     "sha256",
     "data_b64",
@@ -17514,6 +17602,9 @@
    ],
    "x-left-out-when-null": [
     "ts"
+   ],
+   "x-counted-on": [
+    "seq"
    ]
   },
   "CuSession": {
@@ -17590,6 +17681,9 @@
    ],
    "x-left-out-when-null": [
     "ts"
+   ],
+   "x-counted-on": [
+    "seq"
    ]
   },
   "DesignHitBox": {
@@ -17706,6 +17800,7 @@
     "ts"
    ],
    "x-counted-on": [
+    "seq",
     "attributes",
     "styles"
    ]
@@ -17880,6 +17975,7 @@
     "ts"
    ],
    "x-counted-on": [
+    "seq",
     "first_run",
     "platform",
     "no_gate",
@@ -18276,6 +18372,7 @@
     "ts"
    ],
    "x-counted-on": [
+    "seq",
     "jobs"
    ]
   },
@@ -18468,6 +18565,7 @@
     "ts"
    ],
    "x-counted-on": [
+    "seq",
     "runs"
    ]
   },
@@ -18586,6 +18684,7 @@
     "ts"
    ],
    "x-counted-on": [
+    "seq",
     "ok"
    ]
   },
@@ -18786,6 +18885,7 @@
     "ts"
    ],
    "x-counted-on": [
+    "seq",
     "templates"
    ]
   },
@@ -18858,6 +18958,7 @@
     "ts"
    ],
    "x-counted-on": [
+    "seq",
     "preset",
     "engine",
     "instruction"
@@ -18915,6 +19016,9 @@
    ],
    "x-left-out-when-null": [
     "ts"
+   ],
+   "x-counted-on": [
+    "seq"
    ]
   },
   "ReadAloudState": {
@@ -18950,6 +19054,9 @@
    ],
    "x-left-out-when-null": [
     "ts"
+   ],
+   "x-counted-on": [
+    "seq"
    ]
   },
   "ReadAloudAudio": {
@@ -18997,6 +19104,9 @@
    ],
    "x-left-out-when-null": [
     "ts"
+   ],
+   "x-counted-on": [
+    "seq"
    ]
   },
   "EmailTestResult": {
@@ -19040,6 +19150,9 @@
    ],
    "x-left-out-when-null": [
     "ts"
+   ],
+   "x-counted-on": [
+    "seq"
    ]
   },
   "GithubStatus": {
@@ -19106,6 +19219,9 @@
    ],
    "x-left-out-when-null": [
     "ts"
+   ],
+   "x-counted-on": [
+    "seq"
    ]
   },
   "MicrosoftStatus": {
@@ -19164,6 +19280,9 @@
    ],
    "x-left-out-when-null": [
     "ts"
+   ],
+   "x-counted-on": [
+    "seq"
    ]
   },
   "GoogleStatus": {
@@ -19226,6 +19345,9 @@
    ],
    "x-left-out-when-null": [
     "ts"
+   ],
+   "x-counted-on": [
+    "seq"
    ]
   },
   "CodeFeedState": {
@@ -19523,6 +19645,9 @@
    ],
    "x-left-out-when-null": [
     "ts"
+   ],
+   "x-counted-on": [
+    "seq"
    ]
   },
   "JsonValue": {
