@@ -348,9 +348,9 @@ class SessionEventLog:
         self._quiet: dict[tuple[str, str | None, str | None], asyncio.TimerHandle] = {}
         self._quiet_sends: set[asyncio.Task[None]] = set()
 
-    def subscribe(self, callback: EventSubscriber) -> None:
-        """Register a callback to be notified of new events."""
-        self._subscribers.append(callback)
+    def subscribe(self, callback: EventSubscriber, *, first: bool = False) -> None:
+        """Register a callback to be notified of new events, *first* before the others."""
+        self._subscribers.insert(0 if first else len(self._subscribers), callback)
 
     def unsubscribe(self, callback: EventSubscriber) -> None:
         """Remove a previously registered callback."""

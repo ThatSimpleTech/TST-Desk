@@ -182,16 +182,25 @@ class AuditWriter:
         if self._drain_task is None:
             self._drain_task = asyncio.create_task(self._drain())
 
-    async def close(self) -> None:
-        """Flush pending work, drain the queue, stop the drain task, and close
-        the store."""
+    async def settle(self, *, held: bool) -> None:
+        """At a quit: what is queued now is in the file when this returns (TD-5574).
+
+        *held* writes the approvals that wait for their call's row, too; without it
+        they still wait, for a chat that is not stopped yet.
+        """
         # From here a lock is waited on briefly, so draining the queue and
         # closing stay inside the shutdown budget (TD-5420, review round 8).
         self._store.begin_closing()
-        for sid in list(self._pending_calls):
+        for sid in list(self._pending_calls) if held else ():
             self._flush_held_approvals(sid)
         if self._drain_task is not None:
             await self._queue.join()
+
+    async def close(self) -> None:
+        """Flush pending work, drain the queue, stop the drain task, and close
+        the store."""
+        await self.settle(held=True)
+        if self._drain_task is not None:
             self._drain_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await self._drain_task
@@ -288,7 +297,9 @@ class AuditWriter:
             sid,
             lambda: self._store.record_session_attach(sid, workspace, time.time()),
         )
-        session.event_log.subscribe(self._make_subscriber(session))
+        # Before the others (TD-5574): it only queues the row, and they wait for the
+        # disk. A quit just then ended the chat's loop there, and the turn's row with it.
+        session.event_log.subscribe(self._make_subscriber(session), first=True)
         session.approval_recorder = lambda decision: self.record_approval(sid, decision)
 
     def record_judgment(self, session_id: str, record: JudgmentAudit) -> None:

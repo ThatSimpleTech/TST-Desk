@@ -4300,6 +4300,9 @@ class Daemon:
         log.info("shutting down", extra={"extra_fields": fields})
         await self._wait_for_open_turns(SHUTDOWN_SETTLE_SECONDS)
         phases = ShutdownPhases()
+        # TD-5574: the turns' own rows first, before anything else takes of the 5 s.
+        if self._audit_writer is not None:
+            await phases.run("audit_turns", self._audit_writer.settle(held=False))
         flight = ProviderFlight()
 
         async def _distill() -> None:
@@ -4313,6 +4316,12 @@ class Daemon:
             await self._shutdown_subsystems(phases)
         finally:
             await reap_shutdown_distill(distill, flight)
+            # After it: its model call has a row, which went missing when the log was
+            # closed beside it (TD-5574).
+            if self._audit_writer is not None:
+                await phases.run("audit", self._audit_writer.close())
+                self._audit_writer = None
+            self._audit_forward.close()
             await phases.run("provider", self._close_provider_clients())
             # Last: every step above may still log an event or change a chat's
             # row, and no write into the data folder may land after run()
@@ -4380,11 +4389,10 @@ class Daemon:
             )
             self._tasks.clear()
 
-        # Drain audit writes before closing the store (state flushed)
+        # What the stopped chats still had to write, before the slower steps below.
+        # ``_shutdown`` closes the log itself.
         if self._audit_writer is not None:
-            await phases.run("audit", self._audit_writer.close())
-            self._audit_writer = None
-        self._audit_forward.close()
+            await phases.run("audit_drain", self._audit_writer.settle(held=True))
 
         await phases.run("desktop", self.desktop_driver.aclose())
         if self.ax_driver is not None:
