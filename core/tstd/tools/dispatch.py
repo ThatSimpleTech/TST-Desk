@@ -30,6 +30,7 @@ from ..autonomy import (
     DecisionRequest,
     LedgerEntry,
 )
+from ..autonomy.classifier import NETWORK_OFF
 from ..browser.sites import chat_sites, site_cards, site_reason
 from ..cu_verify import ActuationVerifier, StateProbe, Verification
 from ..desktop.protocol import DesktopError
@@ -495,6 +496,16 @@ class ToolDispatcher:
         # 3.15 Plan mode (TD-5123): a call that could change something is
         # refused here, before the policy gate, so no rule, approval or
         # skip-all runs it, and the model is told it is planning.
+        rule = classification.rule
+        if rule is not None and rule.id == "network-off":
+            return ToolResult(
+                tool_call_id=tool_call_id,
+                name=name,
+                status="error",
+                output=NETWORK_OFF.format(name=name),
+                error_code="policy_denied",
+                decision_class=decision_class,
+            )
         if classification.refused:
             log.info(
                 "plan mode refusal",

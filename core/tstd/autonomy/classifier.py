@@ -11,6 +11,8 @@ the *obvious* cases — the ones that must never reach the model:
 
 - any path outside the workspace → C, always
 - a network call to a host outside the allowlist → C
+- a GitHub or browser call of an unattended run whose charter keeps the
+  network off → refused, and the run goes on (TD-5579)
 - a write to a steering file (``AGENTS.md`` / ``CLAUDE.md`` /
   ``.tst/rules/**``, slash-command trees ``.tst/commands/**`` /
   ``.claude/commands/**`` — TD-4501, any ``SKILL.md`` — TD-4502, named
@@ -565,6 +567,29 @@ def _rule_network_new_host(req: DecisionRequest, boundary: Boundary) -> bool:
     if boundary.interactive_web and req.provenance is None and req.tool_name in _BUILTIN_WEB_TOOLS:
         return False
     return any(host not in boundary.allowed_hosts for host in req.hosts)
+
+
+#: What an unattended call is told when its tool needs the network (TD-5579).
+NETWORK_OFF = (
+    "Refused: this run's charter keeps the network off (`network: deny`), and that covers "
+    "GitHub, the browser and the web tools. Go on without {name}. If the work cannot be done "
+    "without it, say so in your report."
+)
+
+
+def _rule_network_off(req: DecisionRequest, boundary: Boundary) -> bool:
+    """An unattended call to a built-in tool that works over the network, with it off (TD-5579).
+
+    The container has no network then, but GitHub and the agent's browser run
+    beside it. ``web_search`` and ``web_fetch`` name their hosts, so
+    ``network-new-host`` has them. Controlling the desktop is no network.
+    """
+    return (
+        boundary.container
+        and not boundary.allowed_hosts
+        and req.provenance is None
+        and req.tool_name.startswith(("github_", "browser_"))
+    )
 
 
 def _rule_steering_write(req: DecisionRequest, boundary: Boundary) -> bool:
@@ -1406,6 +1431,14 @@ RULE_TABLE: tuple[Rule, ...] = (
         description="plan mode is on: only calls that read run while planning",
         decision_class=DecisionClass.C,
         match=_rule_plan_mode,
+        refuses=True,
+    ),
+    # Refused, not a stop: the run can go on without the tool.
+    Rule(
+        id="network-off",
+        description="the charter keeps the network off: GitHub and the browser need it",
+        decision_class=DecisionClass.C,
+        match=_rule_network_off,
         refuses=True,
     ),
     Rule(

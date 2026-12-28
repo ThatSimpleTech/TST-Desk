@@ -4179,7 +4179,7 @@ cap, an external import) is shown to you first and does not apply until you trus
 |---|---|---|---|
 | `writable_paths` | list of glob strings | `["**"]` | Workspace-relative globs the agent may **write** to. A write outside them is refused as `outside_writable_paths` and classified Class C. |
 | `allowed_commands` | list of strings | `[]` | Allowlist for the shell tool, matched on the basename of the resolved binary. **Empty or omitted means any command** — the list narrows a path the classifier and approval gate already guard (TD-606). |
-| `network` | `deny` or a list of hosts | `deny` | Hosts the agent may reach, matched as bare lowercase hostnames. Enforced against the web tools: `web_fetch` classifies its URL's host, `web_search` the configured `search.base_url` (TD-4808). Any other string is a load error. Does not gate shell egress — see §4.6. |
+| `network` | `deny` or a list of hosts | `deny` | Hosts the agent may reach, matched as bare lowercase hostnames. Enforced against the web tools: `web_fetch` classifies its URL's host, `web_search` the configured `search.base_url` (TD-4808). Any other string is a load error. Does not gate shell egress in a chat — see §4.6. In an unattended run, `deny` covers its commands (the container has no network), the web tools, the GitHub tools and the agent's browser: a GitHub or browser call is refused, and the run goes on without it (TD-5579). Controlling the desktop is no network and is not covered. |
 
 **Glob semantics for `writable_paths`.** Patterns are relative to the workspace root, and the
 target is resolved (symlinks followed) before matching:

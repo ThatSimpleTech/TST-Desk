@@ -64,6 +64,14 @@ export function shellMemoryCopy(caps: CharterFields["caps"]): string {
 		: `${mb} MB per command`;
 }
 
+/** Beside the network switch: what deny covers, and what it does not (TD-5579). */
+export function networkDenyCopy(): string {
+	return (
+		"Deny covers commands, GitHub, the browser and the web tools. " +
+		"It does not cover controlling the desktop."
+	);
+}
+
 export function networkIsDeny(network: CharterNetwork): network is "deny" {
 	return network === "deny";
 }
