@@ -7,7 +7,7 @@
 // window's resolver respects) and closes; the turn is left alone.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { flushSync, mount, unmount } from "svelte";
+import { flushSync, mount, unmount, type Component } from "svelte";
 import type { DaemonEventUnion } from "./protocol";
 
 vi.mock("./chat-store.svelte.js", async (orig) => ({
@@ -72,7 +72,7 @@ describe("Escape closes the layer it was pressed in", () => {
 		["cost meter", CostMeter, ".meter", "button.cost"],
 	] as const) {
 		it(`closes the ${name}'s popover and leaves the turn running`, () => {
-			app = mount(component, { target });
+			app = mount(component as Component, { target });
 			flushSync();
 			const root = target.querySelector(wrap)!;
 			const button = target.querySelector(trigger) as HTMLElement;
@@ -100,7 +100,7 @@ describe("Escape closes the layer it was pressed in", () => {
 				atWindow = windowAction(e);
 			};
 			window.addEventListener("keydown", shell);
-			app = mount(component, { target });
+			app = mount(component as Component, { target });
 			flushSync();
 			const root = target.querySelector(wrap)!;
 			// jsdom has no pointer: say the pointer is over it.

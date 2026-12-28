@@ -81,8 +81,8 @@
 		{/if}
 	{/if}
 
-	<ContextGauge />
-	<CostMeter limit={capShown ? capTone : 'ok'} />
+	<ContextGauge {foot} />
+	<CostMeter limit={foot && capShown ? capTone : 'ok'} />
 
 	<!-- Spend against the boundary's cap (the "wall") -->
 	{#if session.boundary !== null && session.spendConfigured && session.boundary.spend_usd !== null}
