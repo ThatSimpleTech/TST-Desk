@@ -26,6 +26,7 @@
 	--retro-side-on-ink:    #1f3f6e;
 	--retro-names:          7.5rem;   /* the column of names in a form */
 	--retro-sheet-pad:      12px;
+	--retro-lamp-done:      var(--color-live);  /* a project that is done */
 	--retro-log:            8.75rem 5rem 3.9rem minmax(0, 1fr) 8.1rem;  /* the columns of the audit log */
 }
 
@@ -42,6 +43,7 @@
 		--retro-side-ink:       #f6b34a;
 		--retro-side-on:        #cf8f35;
 		--retro-side-on-ink:    #0f0b05;
+		--retro-lamp-done:      linear-gradient(#bd842f, #bd842f) center / 4px 4px no-repeat;
 	}
 }
 
@@ -56,6 +58,7 @@
 	--retro-side-ink:       #f6b34a;
 	--retro-side-on:        #cf8f35;
 	--retro-side-on-ink:    #0f0b05;
+	--retro-lamp-done:      linear-gradient(#bd842f, #bd842f) center / 4px 4px no-repeat;
 }
 
 /* ==== What the pages share =============================================== */
@@ -2319,7 +2322,7 @@
 }
 
 :root[data-look="retro"] [data-part~="code-page-chip"][data-state~="info"]::before {
-	background: var(--color-live);
+	background: var(--retro-lamp-done);
 }
 
 :root[data-look="retro"] [data-part~="code-page-meta"] {

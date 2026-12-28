@@ -168,6 +168,8 @@
 	--retro-off:            #5b574f;  /* the words of what cannot be pressed now */
 	--retro-off-shine:      1px 1px 0 #ffffff;
 	--retro-lamp-edge:      #3f3c34;
+	--retro-lamp-live:      var(--color-live);  /* at work, or on its way */
+	--retro-icon-on:        #f5c944;  /* a star that filters the list */
 	--retro-note:           #fffce0;
 	--retro-cast:           rgb(22 21 15 / 0.25);
 	--retro-prompt:         none;     /* a terminal's prompt in the message box: block, or none */
@@ -287,6 +289,8 @@
 		--retro-off:            #a5762e;
 		--retro-off-shine:      none;
 		--retro-lamp-edge:      transparent;
+		--retro-lamp-live:      linear-gradient(#0f0b05, #0f0b05) center / 4px 4px no-repeat #ffe08c;
+		--retro-icon-on:        #f6b34a;
 		--retro-note:           #3a2a0f;
 		--retro-cast:           transparent;
 		--retro-prompt:         block;
@@ -396,6 +400,8 @@
 	--retro-off:            #a5762e;
 	--retro-off-shine:      none;
 	--retro-lamp-edge:      transparent;
+	--retro-lamp-live:      linear-gradient(#0f0b05, #0f0b05) center / 4px 4px no-repeat #ffe08c;
+	--retro-icon-on:        #f6b34a;
 	--retro-note:           #3a2a0f;
 	--retro-cast:           transparent;
 	--retro-prompt:         block;
@@ -501,20 +507,24 @@
 	outline-offset: -5px;
 }
 
-/* The one that Enter presses has a line around it. */
-:root[data-look="retro"] [data-part~="button-primary"] {
+/* The one that Enter presses has a line around it, and so has what helps first
+   after a failure. */
+:root[data-look="retro"] [data-part~="button-primary"],
+:root[data-look="retro"] [data-part~="failure-fix"][data-state~="first"] {
 	font-weight: var(--weight-semibold);
 	outline: 1px solid var(--color-ink);
 	outline-offset: 0;
 }
 
-:root[data-look="retro"] [data-part~="button-primary"]:focus-visible {
+:root[data-look="retro"] [data-part~="button-primary"]:focus-visible,
+:root[data-look="retro"] [data-part~="failure-fix"][data-state~="first"]:focus-visible {
 	outline: var(--focus-ring);
 	outline-offset: -5px;
 	box-shadow: var(--retro-raised), 0 0 0 1px var(--color-ink);
 }
 
-:root[data-look="retro"] [data-part~="button-primary"]:hover:not(:disabled) {
+:root[data-look="retro"] [data-part~="button-primary"]:hover:not(:disabled),
+:root[data-look="retro"] [data-part~="failure-fix"][data-state~="first"]:hover:not(:disabled) {
 	color: var(--color-on-primary);
 	background: var(--color-primary-hover);
 }
@@ -526,7 +536,7 @@
 }
 
 /* Held down as long as it holds: a mode, a filter. */
-:root[data-look="retro"] :is([data-part~="model-mode"], [data-part~="choices"] > [data-part~="chip"], [data-part~="activity-chip"]):is([aria-pressed="true"], [data-state~="active"]) {
+:root[data-look="retro"] :is([data-part~="model-mode"], [data-part~="choices"] > [data-part~="chip"], [data-part~="activity-chip"], [data-part~="decisions-chip"]):is([aria-pressed="true"], [data-state~="active"]) {
 	background: var(--retro-weave);
 	box-shadow: var(--retro-pressed);
 }
@@ -696,6 +706,13 @@
 :root[data-look="retro"] [data-part~="dot"] {
 	flex: none;
 	box-shadow: 0 0 0 1px var(--retro-lamp-edge);
+}
+
+/* In the terminal what is at work has the colour of what waits for a person,
+   so its lamp is hollow there. */
+:root[data-look="retro"] [data-part~="dot"]:is([data-state~="working"], [data-state~="info"]),
+:root[data-look="retro"] :is([data-part~="facts-status"][data-state~="working"], [data-part~="connection-pill"][data-state~="info"]) > [data-part~="dot"] {
+	background: var(--retro-lamp-live);
 }
 
 :root[data-look="retro"] [data-part~="meter"] {
@@ -1601,6 +1618,10 @@
 	box-shadow: var(--retro-pressed-thin);
 }
 
+:root[data-look="retro"] [data-part~="rail-shelf"][aria-pressed="true"] {
+	--retro-icon-bright: var(--retro-icon-on);
+}
+
 :root[data-look="retro"] [data-part~="rail-list"] {
 	padding: 0 0 8px;
 }
@@ -1620,6 +1641,11 @@
 
 :root[data-look="retro"] [data-part~="rail-row-open"]:focus-visible {
 	outline-color: currentColor;
+}
+
+/* The word that says what a chat needs is never the one that is cut. */
+:root[data-look="retro"] [data-part~="rail-row-state"] {
+	flex-shrink: 0;
 }
 
 /* A quiet chat has no lamp, only its place. */
