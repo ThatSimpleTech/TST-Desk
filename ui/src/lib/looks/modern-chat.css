@@ -1441,3 +1441,216 @@
 		right: 6px;
 	}
 }
+
+/* ══ Several cards at once ══════════════════════════════════════════════
+   No answer is in view without what it answers. Of several requests the first
+   keeps its answers in view, as one alone does; those of the next come after
+   what they are about. Of several proposals one is open, the others are a line
+   each: a name on a button, and no answers (proposal-fold.svelte.ts). A bar of
+   lines alone is `bar-folded` and no `bar`, so it is no share of the window. */
+
+:root[data-look="modern"] main > [data-part~="approval-bar"] > [data-part~="approval-card"] ~ [data-part~="approval-card"] [data-part~="approval-actions"] {
+	position: static;
+}
+
+:root[data-look="modern"] main > [data-part~="bar-folded"] {
+	flex: none;
+	gap: 0;
+	max-height: none;
+	padding: 0;
+	border: 0;
+	background: var(--color-ground);
+}
+
+:root[data-look="modern"] main > [data-part~="bar-folded"] > [data-part~="card"] ~ [data-part~="card"] {
+	border-top: 1px solid var(--color-hairline);
+}
+
+:root[data-look="modern"] [data-part~="card"][data-part~="card-box"][data-state~="folded"] {
+	display: block;
+	flex: none;
+	padding: 0;
+}
+
+:root[data-look="modern"] [data-part~="proposal-line"] {
+	min-height: 54px;
+	padding: 0 var(--space-4);
+	border-radius: 11px;
+}
+
+:root[data-look="modern"] [data-part~="proposal-line"]:focus-visible {
+	outline-offset: -4px;
+}
+
+:root[data-look="modern"] [data-part~="proposal-line-title"] {
+	font-weight: var(--weight-semibold);
+}
+
+:root[data-look="modern"] [data-part~="proposal-line-about"] {
+	font-size: var(--text-xs);
+	color: var(--color-ink-muted);
+}
+
+:root[data-look="modern"] [data-part~="proposal-line-caret"] {
+	color: var(--color-ink-muted);
+}
+
+:root[data-look="modern"] [data-part~="proposal-line"]:hover [data-part~="proposal-line-caret"] {
+	color: var(--color-ink);
+}
+
+/* Two of one kind share a bar: the open one scrolls, and the lines keep their
+   place beside it. */
+:root[data-look="modern"] main > [data-part~="bar"]:has(> [data-state~="folded"]) {
+	overflow: hidden;
+}
+
+:root[data-look="modern"] main > [data-part~="bar"] > [data-part~="card-box"]:not([data-state~="folded"]):has(~ [data-state~="folded"]),
+:root[data-look="modern"] main > [data-part~="bar"] > [data-state~="folded"] ~ [data-part~="card-box"]:not([data-state~="folded"]) {
+	min-height: 0;
+	overflow-y: auto;
+	scrollbar-width: thin;
+	scroll-padding-bottom: 72px;
+	--modern-answers-foot: calc(-1 * var(--space-4));
+}
+
+/* What scrolls has a padding of its own, and the answers stand on its edge. */
+:root[data-look="modern"] main > [data-part~="bar"] > [data-part~="card-box"] > [data-part~="card-actions"] {
+	bottom: var(--modern-answers-foot, 0);
+}
+
+/* The focus of a card that a press has opened is for the keyboard to see. */
+:root[data-look="modern"] :is([data-part~="memory-card"], [data-part~="steering-card"], [data-part~="schedule-card"]):focus:not(:focus-visible) {
+	outline: none;
+}
+
+/* ── A wide window: the answers stand beside what they are about. Of the
+   next requests they stand at its end ── */
+
+@media (min-width: 640px) and (pointer: fine), (min-width: 640px) and (pointer: none), (min-width: 640px) and (min-device-height: 500px) {
+	:root[data-look="modern"] main > [data-part~="bar-folded"] {
+		margin: 8px 8px 0 0;
+		border: 1px solid var(--modern-sheet-edge);
+		border-radius: 12px;
+	}
+
+	/* The share of the window is the open card's; its line comes on top. */
+	:root[data-look="modern"] main > :where([data-part~="bar"]):has(> [data-state~="folded"]) {
+		max-height: calc(46vh + 56px);
+	}
+
+	:root[data-look="modern"] main > [data-part~="bar"] ~ [data-part~="bar"]:has(> [data-state~="folded"]) {
+		max-height: calc(30vh + 56px);
+	}
+
+	@container request (min-width: 600px) {
+		:root[data-look="modern"] main > [data-part~="approval-bar"] > [data-part~="approval-card"] ~ [data-part~="approval-card"] [data-part~="approval-actions"] {
+			align-self: end;
+		}
+	}
+}
+
+/* ── A phone: what it is about has a line of its own under the name ── */
+
+@media (max-width: 639px), (pointer: coarse) and (max-device-height: 499px) {
+	:root[data-look="modern"] main > [data-part~="bar-folded"] {
+		margin-top: 8px;
+		border-radius: 14px;
+	}
+
+	:root[data-look="modern"] main > :where([data-part~="bar"]):has(> [data-state~="folded"]) {
+		max-height: calc(60vh + 60px);
+	}
+
+	:root[data-look="modern"] main > [data-part~="bar"] ~ [data-part~="bar"]:has(> [data-state~="folded"]) {
+		max-height: calc(32vh + 60px);
+	}
+
+	:root[data-look="modern"] main[data-state~="backdrop"] > [data-part~="bar-folded"] {
+		position: relative;
+		z-index: 1;
+	}
+
+	:root[data-look="modern"] [data-part~="proposal-line"] {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr) auto;
+		align-content: center;
+		row-gap: 0;
+		min-height: 60px;
+	}
+
+	:root[data-look="modern"] [data-part~="proposal-line"] > :is([data-part~="card-sign"], [data-part~="proposal-line-caret"]) {
+		grid-row: 1 / 3;
+	}
+
+	:root[data-look="modern"] [data-part~="proposal-line-caret"] {
+		grid-column: 3;
+	}
+
+	:root[data-look="modern"] [data-part~="proposal-line"] > :is([data-part~="proposal-line-title"], [data-part~="proposal-line-about"]) {
+		grid-column: 2;
+	}
+}
+
+/* Upright, a request that shares the window with another open card has no room
+   for both: its answers come after what they are about. */
+@media (max-width: 639px) {
+	:root[data-look="modern"] main > [data-part~="approval-bar"]:has(~ [data-part~="bar"]) {
+		--modern-answers: static;
+	}
+
+	:root[data-look="modern"] main > [data-part~="approval-bar"] > [data-part~="approval-card"]:first-child [data-part~="approval-actions"] {
+		position: var(--modern-answers, sticky);
+	}
+}
+
+/* On its side the answers stand beside the name, as in a wide window, and a line
+   is one line. The height is short: the lines come off the open card, and the
+   message box stays; only where two cards are open does it give way. */
+@media (pointer: coarse) and (max-device-height: 499px) {
+	:root[data-look="modern"] main > [data-part~="approval-bar"] > [data-part~="approval-card"] ~ [data-part~="approval-card"] [data-part~="approval-actions"] {
+		align-self: end;
+	}
+
+	:root[data-look="modern"] [data-part~="proposal-line"] {
+		display: flex;
+		min-height: 44px;
+	}
+
+	:root[data-look="modern"] main > [data-part~="shell-body"]:has(~ [data-part~="bar-folded"]) {
+		flex: 1 1 76px;
+	}
+
+	:root[data-look="modern"] main > [data-part~="bar"]:has(~ [data-part~="bar-folded"]),
+	:root[data-look="modern"] main > [data-part~="bar-folded"] ~ [data-part~="bar"] {
+		flex: 0 100 auto;
+		min-height: 24vh;
+	}
+
+	:root[data-look="modern"] main > :where([data-part~="bar"]):has(> [data-state~="folded"]) {
+		max-height: 60vh;
+	}
+
+	:root[data-look="modern"] main > [data-part~="bar"] ~ [data-part~="bar"]:has(> [data-state~="folded"]) {
+		max-height: calc(32vh + 44px);
+	}
+}
+
+/* ══ No folder yet ══════════════════════════════════════════════════════ */
+
+@media (min-width: 640px) and (pointer: fine), (min-width: 640px) and (pointer: none), (min-width: 640px) and (min-device-height: 500px) {
+	/* The button begins where the words above it begin. */
+	:root[data-look="modern"] [data-part~="chat-empty"] > [data-part~="chat-open-folder"] {
+		box-sizing: border-box;
+		width: 100%;
+		margin-bottom: var(--space-3);
+		padding-inline: var(--space-4);
+	}
+}
+
+/* ══ A question that opens in its row ════════════════════════════════════ */
+
+/* It is brought into view (into-view.svelte.ts), and not onto the very edge. */
+:root[data-look="modern"] :is([data-part~="settings-confirm"], [data-part~="settings-skip-confirm"], [data-part~="settings-actions"], [data-part~="confirm-ask"], [data-part~="charter-confirm"]) {
+	scroll-margin-block: var(--space-4);
+}

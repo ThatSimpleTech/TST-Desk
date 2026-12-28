@@ -80,9 +80,11 @@
 	let wrap: HTMLDivElement | undefined = $state();
 
 	// What a row opens stands under it. On the last row in view that is below
-	// the edge, and the press seems to do nothing: Modern brings it into view.
+	// the edge, and the press seems to do nothing: Modern and Retro bring it into
+	// view, and again when the next step is higher than the one before.
 	$effect(() => {
-		if (open && look.current === 'modern') wrap?.scrollIntoView?.({ block: 'nearest' });
+		void [menuOpen, confirming, moving, renaming, closingTree, sessions.worktreeAsk];
+		if (open && look.current !== 'classic') wrap?.scrollIntoView?.({ block: 'nearest' });
 	});
 	let activity = $derived(liveActivity(row));
 	// TD-5129: the message the search box found in this session, if any.

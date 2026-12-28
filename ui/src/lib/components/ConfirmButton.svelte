@@ -6,6 +6,7 @@
 	// it fires, every row action ignores input for ROW_QUIET_MS.
 	import { onDestroy } from 'svelte';
 	import { ARM_MS, clickDecides, newArming, notePress } from '../approval-arming';
+	import { intoView } from '../looks/into-view.svelte.js';
 	import { rowActionFired, rowsQuiet } from '../row-guard';
 
 	interface Props {
@@ -80,7 +81,7 @@
 </script>
 
 {#if asking}
-	<span class="ask" data-part="confirm-ask" role="group" aria-label={question} onkeydowncapture={onKeydown}>
+	<span class="ask" data-part="confirm-ask" role="group" aria-label={question} onkeydowncapture={onKeydown} {@attach intoView}>
 		<span class="question" data-part="confirm-question">{question}</span>
 		<button
 			class={buttonClass}

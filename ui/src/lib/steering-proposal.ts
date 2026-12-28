@@ -34,6 +34,8 @@ export interface PendingSteeringProposal {
   autonomy: boolean;
   /** The daemon's last word on this card (a refusal, or a fresh diff). */
   notice: string | null;
+  /** The stale proposal this fresh diff stands in for. */
+  replaces: string | null;
   /** False once the daemon says it no longer holds the proposal: the card
    *  then only says so, and Dismiss is its one control. */
   open: boolean;
@@ -49,6 +51,7 @@ export function proposalFromEvent(event: SteeringProposal): PendingSteeringPropo
     file,
     autonomy: event.autonomy === true,
     notice: event.replaces ? FRESH_DIFF_NOTICE : null,
+    replaces: event.replaces ?? null,
     open: true,
   };
 }

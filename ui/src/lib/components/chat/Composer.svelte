@@ -53,6 +53,7 @@
 		type SlashItem,
 	} from "../../slash-commands";
 	import { stack } from "../../stack-store.svelte.js";
+	import { look } from "../../looks/store.svelte.js";
 	import Icon from "../Icon.svelte";
 	import AttachmentChips from "./AttachmentChips.svelte";
 	import DesignChips from "./DesignChips.svelte";
@@ -158,9 +159,11 @@
 		}
 	});
 
-	// Re-measure on every edit; cap growth at MAX_ROWS lines.
+	// Re-measure on every edit; cap growth at MAX_ROWS lines. A look has its own
+	// letters, so the same text can take another height in it (TD-5567).
 	$effect(() => {
 		void value;
+		void look.current;
 		const box = textarea;
 		if (box === null) return;
 		const computed = parseFloat(getComputedStyle(box).lineHeight);

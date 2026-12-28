@@ -3002,3 +3002,162 @@
 		align-self: center;
 	}
 }
+
+/* ---- Several cards at once ----
+   No answer is in view without what it answers. Of several requests the first
+   keeps its answers in view, as one alone does; those of the next come after
+   what they are about. Of several proposals one is open, the others are a line
+   each: a name on a button, and no answers (proposal-fold.svelte.ts). A bar of
+   lines alone is `bar-folded` and no `bar`, so it gives up none of its height. */
+
+:root[data-look="retro"] [data-part~="approval-card"] ~ [data-part~="approval-card"] [data-part~="approval-actions"] {
+	position: static;
+}
+
+/* However long the change is, its answers stay in view under it. The offset
+   covers the bar's own bottom padding. */
+:root[data-look="retro"] :is([data-part~="memory-card-actions"], [data-part~="steering-card-actions"], [data-part~="schedule-card-actions"]) {
+	position: sticky;
+	z-index: 1;
+	bottom: -6px;
+	margin-block: -4px;
+	padding-block: 4px;
+	background: var(--color-lifted);
+}
+
+:root[data-look="retro"] main > [data-part~="bar-folded"] {
+	flex: none;
+	gap: 0;
+	max-height: none;
+	padding: 0 6px 4px;
+	border: 0;
+}
+
+/* A window put away: its name on a button at the foot of the desk. */
+:root[data-look="retro"] [data-part~="card"][data-part~="card-box"][data-state~="folded"] {
+	display: block;
+	flex: none;
+	min-height: 0;
+	padding: 0;
+	box-shadow: none;
+}
+
+:root[data-look="retro"] [data-part~="proposal-line"] {
+	min-height: 30px;
+	padding: 0 12px;
+	background: var(--color-lifted);
+	box-shadow: var(--retro-raised);
+}
+
+:root[data-look="retro"] [data-part~="proposal-line"]:active {
+	box-shadow: var(--retro-pressed);
+}
+
+:root[data-look="retro"] [data-part~="proposal-line"]:focus-visible {
+	outline-offset: -5px;
+}
+
+:root[data-look="retro"] [data-part~="proposal-line-title"] {
+	font: 700 16px/24px var(--font-display);
+}
+
+:root[data-look="retro"] [data-part~="proposal-line-about"] {
+	font-size: var(--text-xs);
+}
+
+/* Two of one kind share a bar: the open one scrolls, and the lines keep their
+   place beside it. */
+:root[data-look="retro"] main > [data-part~="bar"]:has(> [data-state~="folded"]) {
+	gap: 4px;
+	overflow: hidden;
+}
+
+:root[data-look="retro"] main > [data-part~="bar"] > [data-part~="card-box"]:not([data-state~="folded"]):has(~ [data-state~="folded"]),
+:root[data-look="retro"] main > [data-part~="bar"] > [data-state~="folded"] ~ [data-part~="card-box"]:not([data-state~="folded"]) {
+	flex-shrink: 1;
+	overflow-y: auto;
+}
+
+@media (max-width: 639px), (pointer: coarse) and (max-device-height: 499px) {
+	:root[data-look="retro"] :is([data-part~="memory-card-actions"], [data-part~="steering-card-actions"], [data-part~="schedule-card-actions"]) {
+		bottom: -4px;
+	}
+
+	:root[data-look="retro"] main > [data-part~="bar-folded"] {
+		padding: 0 4px 4px;
+	}
+
+	/* What it is about has a line of its own under the name. */
+	:root[data-look="retro"] [data-part~="proposal-line"] {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		align-content: center;
+		row-gap: 0;
+		min-height: 48px;
+	}
+
+	:root[data-look="retro"] [data-part~="proposal-line"] > :is([data-part~="proposal-line-title"], [data-part~="proposal-line-about"]) {
+		grid-column: 1;
+	}
+
+	:root[data-look="retro"] [data-part~="proposal-line-caret"] {
+		grid-row: 1 / 3;
+		grid-column: 2;
+	}
+}
+
+/* Upright, a request that shares the window with another open card has no room
+   for both: its answers come after what they are about. */
+@media (max-width: 639px) {
+	:root[data-look="retro"] main > [data-part~="approval-bar"]:has(~ [data-part~="bar"]) {
+		--retro-answers: static;
+	}
+
+	:root[data-look="retro"] main > [data-part~="approval-bar"] > [data-part~="approval-card"]:first-child [data-part~="approval-actions"] {
+		position: var(--retro-answers, sticky);
+	}
+
+	/* "From an unattended run" has the second row of its bar, as the note of a
+	   proposed job has, and the sign stands under both. */
+	:root[data-look="retro"] [data-part~="steering-card-title"]:has(+ [data-part~="steering-badge"]) {
+		flex: 1 0 100%;
+	}
+
+	:root[data-look="retro"] [data-part~="steering-card"]:has([data-part~="steering-badge"]) {
+		--retro-sign-top: 58px;
+	}
+
+	:root[data-look="retro"] [data-part~="steering-card"] [data-part~="card-sign"] {
+		top: var(--retro-sign-top, 40px);
+	}
+}
+
+/* On its side a line is one line, two of one kind have the height a request has,
+   and of two open cards neither keeps its answers over what they are about. */
+@media (pointer: coarse) and (max-device-height: 499px) {
+	:root[data-look="retro"] [data-part~="proposal-line"] {
+		display: flex;
+		min-height: 36px;
+	}
+
+	:root[data-look="retro"] main > [data-part~="bar"]:has(> [data-state~="folded"]) {
+		max-height: 72%;
+	}
+
+	:root[data-look="retro"] main > [data-part~="approval-bar"]:has(~ [data-part~="bar"]),
+	:root[data-look="retro"] main > [data-part~="approval-bar"] ~ [data-part~="bar"] {
+		--retro-answers: static;
+	}
+
+	:root[data-look="retro"] main > [data-part~="approval-bar"] > [data-part~="approval-card"]:first-child [data-part~="approval-actions"],
+	:root[data-look="retro"] main > [data-part~="bar"] :is([data-part~="memory-card-actions"], [data-part~="steering-card-actions"], [data-part~="schedule-card-actions"]) {
+		position: var(--retro-answers, sticky);
+	}
+}
+
+/* ---- A question that opens in its row ---- */
+
+/* It is brought into view (into-view.svelte.ts), and not onto the very edge. */
+:root[data-look="retro"] :is([data-part~="settings-confirm"], [data-part~="settings-skip-confirm"], [data-part~="settings-actions"], [data-part~="confirm-ask"], [data-part~="charter-confirm"]) {
+	scroll-margin-block: var(--space-4);
+}

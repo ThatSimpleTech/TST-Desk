@@ -1,0 +1,65 @@
+<script lang="ts">
+	// A proposal that waits behind the open one, as one line (TD-5567): what it
+	// is, what it is about, and nothing to answer it with. The whole line is the
+	// button that opens it. See proposal-fold.svelte.ts.
+	import CardSign from './CardSign.svelte';
+	import Icon from './Icon.svelte';
+	import type { IconName } from '../icons';
+	import { look } from '../looks/store.svelte.js';
+
+	interface Props {
+		title: string;
+		/** What tells it from another of its kind: the file, the job. */
+		about: string;
+		icon: IconName;
+		onopen: () => void;
+	}
+
+	let { title, about, icon, onopen }: Props = $props();
+</script>
+
+<button class="line" data-part="proposal-line row-button" type="button" aria-expanded="false" onclick={onopen}>
+	<!-- Retro's sign is as high as three lines; a rolled up box has only its bar. -->
+	{#if look.current === 'modern'}<CardSign name="ask" {icon} />{/if}
+	<span class="title" data-part="proposal-line-title title">{title}</span>
+	<span class="about" data-part="proposal-line-about hint">{about}</span>
+	<span class="caret" data-part="proposal-line-caret" aria-hidden="true"><Icon name="chevron-down" size={14} /></span>
+</button>
+
+<style>
+	.line {
+		display: flex;
+		align-items: center;
+		gap: var(--space-3);
+		width: 100%;
+		min-width: 0;
+		padding: 0;
+		border: 0;
+		background: transparent;
+		color: var(--color-ink);
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+	}
+
+	.title {
+		flex: none;
+		font-size: var(--text-base);
+		font-weight: var(--weight-medium);
+	}
+
+	.about {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		font-size: var(--text-sm);
+		color: var(--color-ink-secondary);
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.caret {
+		display: inline-flex;
+		flex: none;
+	}
+</style>

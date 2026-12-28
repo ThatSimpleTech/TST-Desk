@@ -12,6 +12,7 @@
 	import { pairedWords, relativeWords } from '../pairing';
 	import { canHoldFullTrust, fullTrustWords } from '../device-trust';
 	import DeviceTrustDialog from './DeviceTrustDialog.svelte';
+	import { intoView } from '../looks/into-view.svelte.js';
 	import type { RemoteDeviceSummary } from '../protocol';
 
 	let { canManage }: { canManage: boolean } = $props();
@@ -106,7 +107,7 @@
 				{/if}
 				{#if canManage}
 					{#if confirming === device.id}
-						<span class="confirm" data-part="settings-confirm">
+						<span class="confirm" data-part="settings-confirm" {@attach intoView}>
 							<span class="confirm-text" data-part="settings-confirm-text">It will need to pair again.</span>
 							{#if added(device).length > 0}
 								<span class="confirm-text review" data-part="settings-confirm-text">

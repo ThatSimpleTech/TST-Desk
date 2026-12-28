@@ -18,6 +18,7 @@
 	import { permissionCopy } from '../phone-permissions';
 	import { isManaged, managedNote } from '../managed';
 	import ManagedNote from './ManagedNote.svelte';
+	import { intoView } from '../looks/into-view.svelte.js';
 	import { look } from '../looks/store.svelte.js';
 	import SheetGroup from './SheetGroup.svelte';
 	// Each switch is named by its title, not its On/Off text (TD-5412, A11Y-06).
@@ -81,7 +82,7 @@
 {#if confirmingSkipAll}
 	<!-- APPROVE-05: turning approvals off is one deliberate step, not one
 	     click; turning them back on needs no confirmation. -->
-	<div class="skip-confirm" data-part="settings-skip-confirm" role="alertdialog" aria-label="Turn off approvals?">
+	<div class="skip-confirm" data-part="settings-skip-confirm" role="alertdialog" aria-label="Turn off approvals?" {@attach intoView}>
 		<p class="skip-question" data-part="settings-skip-question">
 			Turn off approvals for every session on this computer? Commands and file
 			changes then run without anyone confirming them, including Class C and ones

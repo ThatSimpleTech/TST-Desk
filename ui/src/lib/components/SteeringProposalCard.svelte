@@ -1,12 +1,14 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	// Steering proposal card (TD-5140): the agent's proposed edit to a
 	// steering file as a diff. Accept, or Edit then Save, is the only thing
 	// that writes it, and the daemon does the write; Reject writes nothing.
 	import { classifyDiffLine, diffLines } from '../entry-view';
 	import { accept, dismiss, reject, saveEdit } from '../steering-proposal-store.svelte.js';
 	import { actionTitle, type PendingSteeringProposal } from '../steering-proposal';
+	import { isFolded, takePlace, unfold, wentInto } from '../proposal-fold.svelte.js';
 	import CardSign from './CardSign.svelte';
+	import ProposalLine from './ProposalLine.svelte';
 
 	interface Props {
 		proposal: PendingSteeringProposal;
@@ -14,6 +16,11 @@
 
 	let { proposal }: Props = $props();
 
+	// Several proposals share one place: this one may be a line for now. A
+	// component stays with its proposal, the bar keys them by it.
+	untrack(() => takePlace(proposal.proposalId, proposal.replaces));
+	const folded = $derived(isFolded(proposal.proposalId));
+	let card: HTMLElement | undefined = $state();
 
 	// The draft belongs to the proposal it was opened on: a fresh diff after
 	// a stale Accept is a different proposal and starts from its own text.
@@ -41,50 +48,59 @@
 	}
 </script>
 
-<article class="card" data-part="steering-card card card-box" tabindex="-1" aria-label="Steering edit proposal">
+<article class="card" data-part="steering-card card card-box" data-state={folded ? 'folded' : undefined} tabindex="-1" aria-label="Steering edit proposal" bind:this={card} onfocusin={() => wentInto(proposal.proposalId)}>
 	<p class="announce" data-part="steering-announce" role="status">{#if announced}The agent proposes an edit to an instructions file{/if}</p>
-	<header class="card-head" data-part="steering-card-head card-head">
-		<CardSign name="ask" icon="pencil" />
-		<span class="card-title" data-part="steering-card-title card-title title">The agent proposes a steering edit</span>
-		{#if proposal.autonomy}
-			<span class="badge" data-part="steering-badge badge">From an unattended run</span>
-		{/if}
-	</header>
-
-	<p class="file-head" data-part="steering-file-head">
-		<span class="file-action file-action--{proposal.file.action}" data-part="steering-file-action badge" data-state={proposal.file.action}>{actionTitle(proposal.file)}</span>
-	</p>
-
-	{#if draft === null}
-		<pre class="code diff" data-part="steering-code code" aria-label={`Diff for ${proposal.file.path}`}>{#each diffLines(proposal.file.diff) as line}<span class="diff-line diff-line--{classifyDiffLine(line)}" data-part="steering-diff-line" data-state={classifyDiffLine(line)}>{line}</span>{'\n'}{/each}</pre>
+	{#if folded}
+		<ProposalLine
+			title="The agent proposes a steering edit"
+			about={actionTitle(proposal.file)}
+			icon="pencil"
+			onopen={() => unfold(proposal.proposalId, card)}
+		/>
 	{:else}
-		<label class="editor-label" data-part="steering-editor-label title field-label" for="steering-edit-{proposal.proposalId}">Edit {proposal.file.path}</label>
-		<textarea
-			id="steering-edit-{proposal.proposalId}"
-			class="editor"
-			data-part="steering-editor field"
-			aria-label={`Edit ${proposal.file.path}`}
-			value={draft.text}
-			oninput={(e) => (editing = { id: proposal.proposalId, text: e.currentTarget.value })}
-		></textarea>
-	{/if}
+		<header class="card-head" data-part="steering-card-head card-head">
+			<CardSign name="ask" icon="pencil" />
+			<span class="card-title" data-part="steering-card-title card-title title">The agent proposes a steering edit</span>
+			{#if proposal.autonomy}
+				<span class="badge" data-part="steering-badge badge">From an unattended run</span>
+			{/if}
+		</header>
 
-	{#if proposal.notice}
-		<p class="notice" data-part="steering-notice notice" role="status">{proposal.notice}</p>
-	{/if}
+		<p class="file-head" data-part="steering-file-head">
+			<span class="file-action file-action--{proposal.file.action}" data-part="steering-file-action badge" data-state={proposal.file.action}>{actionTitle(proposal.file)}</span>
+		</p>
 
-	<footer class="card-actions" data-part="steering-card-actions card-actions actions">
-		{#if !proposal.open}
-			<button class="btn btn--quiet" data-part="steering-button button button-quiet" type="button" onclick={() => dismiss(proposal)}>Dismiss</button>
-		{:else if draft === null}
-			<button class="btn btn--accept" data-part="steering-accept button button-primary" type="button" onclick={() => accept(proposal)}>Accept</button>
-			<button class="btn btn--quiet" data-part="steering-button button button-quiet" type="button" onclick={startEdit}>Edit</button>
-			<button class="btn btn--reject" data-part="steering-reject button" type="button" onclick={() => reject(proposal)}>Reject</button>
+		{#if draft === null}
+			<pre class="code diff" data-part="steering-code code" aria-label={`Diff for ${proposal.file.path}`}>{#each diffLines(proposal.file.diff) as line}<span class="diff-line diff-line--{classifyDiffLine(line)}" data-part="steering-diff-line" data-state={classifyDiffLine(line)}>{line}</span>{'\n'}{/each}</pre>
 		{:else}
-			<button class="btn btn--accept" data-part="steering-accept button button-primary" type="button" onclick={save}>Save</button>
-			<button class="btn btn--quiet" data-part="steering-button button button-quiet" type="button" onclick={() => (editing = null)}>Cancel</button>
+			<label class="editor-label" data-part="steering-editor-label title field-label" for="steering-edit-{proposal.proposalId}">Edit {proposal.file.path}</label>
+			<textarea
+				id="steering-edit-{proposal.proposalId}"
+				class="editor"
+				data-part="steering-editor field"
+				aria-label={`Edit ${proposal.file.path}`}
+				value={draft.text}
+				oninput={(e) => (editing = { id: proposal.proposalId, text: e.currentTarget.value })}
+			></textarea>
 		{/if}
-	</footer>
+
+		{#if proposal.notice}
+			<p class="notice" data-part="steering-notice notice" role="status">{proposal.notice}</p>
+		{/if}
+
+		<footer class="card-actions" data-part="steering-card-actions card-actions actions">
+			{#if !proposal.open}
+				<button class="btn btn--quiet" data-part="steering-button button button-quiet" type="button" onclick={() => dismiss(proposal)}>Dismiss</button>
+			{:else if draft === null}
+				<button class="btn btn--accept" data-part="steering-accept button button-primary" type="button" onclick={() => accept(proposal)}>Accept</button>
+				<button class="btn btn--quiet" data-part="steering-button button button-quiet" type="button" onclick={startEdit}>Edit</button>
+				<button class="btn btn--reject" data-part="steering-reject button" type="button" onclick={() => reject(proposal)}>Reject</button>
+			{:else}
+				<button class="btn btn--accept" data-part="steering-accept button button-primary" type="button" onclick={save}>Save</button>
+				<button class="btn btn--quiet" data-part="steering-button button button-quiet" type="button" onclick={() => (editing = null)}>Cancel</button>
+			{/if}
+		</footer>
+	{/if}
 </article>
 
 <style>

@@ -7,6 +7,8 @@
 		toggleTool,
 		toolLabel,
 	} from '../../reasoning-disclosure.svelte.js';
+	import { cardAsksAbout } from '../../asking.svelte.js';
+	import { look } from '../../looks/store.svelte.js';
 	import Disclosure from './Disclosure.svelte';
 	import { formatWorkerTranscript } from '../../worker-transcript';
 
@@ -19,7 +21,8 @@
 	}: { messageId: string; block: ToolBlock; complete: boolean } = $props();
 
 	const live = $derived(isToolLive(block, complete));
-	const expanded = $derived(isToolExpanded(messageId, block, complete));
+	const asked = $derived(look.current !== 'classic' && cardAsksAbout(block.toolCallId));
+	const expanded = $derived(isToolExpanded(messageId, block, complete, asked));
 	const label = $derived(toolLabel(block));
 	// A delegate's worker steps, kept out of the model's context (TD-5117).
 	const transcript = $derived(
@@ -37,7 +40,7 @@
 	}
 </script>
 
-<Disclosure part="chat-tool" {expanded} {live} {label} ontoggle={() => toggleTool(messageId, block, complete)}>
+<Disclosure part="chat-tool" {expanded} {live} {label} ontoggle={() => toggleTool(messageId, block, complete, asked)}>
 	{argsText()}{#if block.output}
 		{'\n\n'}{block.output}{/if}{#if transcript}
 		{'\n\n── Worker transcript ──\n\n'}{transcript}{/if}

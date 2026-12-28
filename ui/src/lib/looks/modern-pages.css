@@ -2505,8 +2505,15 @@
 	margin-inline: auto;
 }
 
+/* Empty it takes no room, and stays on the page for a screen reader: it reads
+   what comes into a region it knows. */
 :root[data-look="modern"] [data-part~="scheduled-undo"]:not(:has(*)) {
-	display: none;
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	margin: 0;
+	overflow: hidden;
+	clip-path: inset(50%);
 }
 
 :root[data-look="modern"] [data-part~="scheduled-list-col"] > [data-part~="empty"] {

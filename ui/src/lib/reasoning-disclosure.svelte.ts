@@ -170,18 +170,26 @@ export function isToolLive(block: ToolFoldState, rowComplete: boolean): boolean 
   return !rowComplete && block.status === undefined;
 }
 
+/** `asked`: a card on the page asks about this very call and says what it
+ *  says, so the step rests folded though it is live (TD-5567). */
 export function isToolExpanded(
   messageId: string,
   block: ToolFoldState,
   rowComplete: boolean,
+  asked = false,
 ): boolean {
   const explicit = toggles[toolKey(messageId, block.toolCallId)];
   if (explicit !== undefined) return explicit;
-  return isToolLive(block, rowComplete);
+  return !asked && isToolLive(block, rowComplete);
 }
 
-export function toggleTool(messageId: string, block: ToolFoldState, rowComplete: boolean): boolean {
-  const next = !isToolExpanded(messageId, block, rowComplete);
+export function toggleTool(
+  messageId: string,
+  block: ToolFoldState,
+  rowComplete: boolean,
+  asked = false,
+): boolean {
+  const next = !isToolExpanded(messageId, block, rowComplete, asked);
   toggles[toolKey(messageId, block.toolCallId)] = next;
   return next;
 }
