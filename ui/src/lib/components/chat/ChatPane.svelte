@@ -27,7 +27,7 @@
 		teardownChat,
 	} from "../../chat-store.svelte.js";
 	import { undeliveredLine } from "../../chat-delivery";
-	import { isChatOpening } from "../../chat-opening.svelte.js";
+	import { isChatOpening, isChatUnheard } from "../../chat-opening.svelte.js";
 	import { boxText, isNewChatBox, sendOnceOpen, setBoxText } from "../../new-chat-box.svelte.js";
 	import { loadCommands, startCommands } from "../../commands.svelte.js";
 	import { ws } from "../../connection-status.svelte.js";
@@ -40,7 +40,7 @@
 	import type { AttachmentDraft } from "../../attachments";
 	import { parseCompactCommand } from "../../context-gauge";
 	import { parsePlanCommand, type PlanCommand } from "../../plan-review";
-	import { greetingForHour, SUGGESTIONS } from "../../greeting";
+	import { greetingForHour, SUGGESTIONS, withSuggestion } from "../../greeting";
 	import { workingVerb } from "../../working-flavor";
 	import { createAnnouncer } from "../../reply-announce";
 	import Composer from "./Composer.svelte";
@@ -136,6 +136,10 @@
 		return () => clearInterval(tick);
 	});
 	const waitElapsedMs = $derived(chat.awaitingSince === null ? 0 : Math.max(0, now - chat.awaitingSince));
+
+	// A chat picked from the list says which engine it runs on with its first
+	// event. Until then nobody knows whose command a "/plan" is (TD-5553).
+	const engineUnknown = $derived(session.engine === null && isChatUnheard(chat.sessionId) && !isNewChatBox());
 
 	// `/compact [what to keep]` compacts instead of reaching the model
 	// (TD-5109), and `/plan` turns read-only plan mode on or off (TD-5123).
@@ -251,7 +255,7 @@
 					{/if}
 					<div class="chips" data-part="chat-suggestions" role="group" aria-label="Suggestions">
 						{#each SUGGESTIONS as suggestion (suggestion)}
-							<button class="chip" data-part="chat-suggestion chip" type="button" onclick={() => (chat.draft = suggestion)}>
+							<button class="chip" data-part="chat-suggestion chip" type="button" onclick={() => setBoxText(withSuggestion(boxText(), suggestion))}>
 								{suggestion}
 							</button>
 						{/each}
@@ -361,6 +365,7 @@
 			limits={session.attachmentLimits}
 			allowImages={session.vision}
 			imagesSource={session.visionSource}
+			commandsWait={engineUnknown}
 			onsubmit={submitDraft}
 			oncancel={cancelTurn}
 		/>

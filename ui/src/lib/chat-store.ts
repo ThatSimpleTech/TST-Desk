@@ -18,7 +18,7 @@ import { applyChatEvent, type BindHold } from "./chat-events";
 import { createBranchSnaps } from "./chat-fork";
 import { clearHeldPending, type HeldMessage } from "./chat-held";
 import { createMessageQueue, type QueuedMessage, type SendMode } from "./chat-queue";
-import { createDraftStore, noteSent, type DraftStore } from "./draft-store";
+import { appendWords, createDraftStore, noteSent, type DraftStore } from "./draft-store";
 import type { SentFiles } from "./sent-files-held";
 import { createFirstTokenWait } from "./first-token-wait";
 import { createAppAsk } from "./app-ask";
@@ -161,6 +161,9 @@ export interface ChatStore {
   continueTurn(): boolean;
   /** The draft or the queue changed: save them once typing settles. */
   keepDraft(): void;
+  /** Words that came late, such as dictated ones, for the chat they were
+   *  spoken in, in view or not (TD-5552). */
+  addToDraft(sessionId: string, words: string): void;
   /** Replace a past user turn and fork from there (TD-1708). */
   forkFrom(userIndex: number, content: string): boolean;
   /** Switch to another sibling at a forked user turn (TD-1708). */
@@ -513,6 +516,17 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
 
     keepDraft(): void {
       if (state.sessionId !== null) drafts.schedule(state.sessionId, state.draft, state.queued);
+    },
+
+    addToDraft(sessionId: string, words: string): void {
+      if (sessionId === state.sessionId) {
+        state.draft = appendWords(state.draft, words);
+        return;
+      }
+      // What a switch to it would bring back, saved again with the words.
+      const rows = parked.get(sessionId)?.rows;
+      drafts.schedule(sessionId, appendWords(drafts.restore(sessionId, rows === undefined), words), rows ?? []);
+      drafts.flush(sessionId);
     },
 
     forkFrom,

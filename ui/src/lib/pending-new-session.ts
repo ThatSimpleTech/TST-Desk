@@ -1,4 +1,5 @@
-// The new_session in flight (TD-1701, TD-5015).
+// The new_session in flight (TD-1701, TD-5015), or the open_workspace of a
+// folder (TD-5547), which the daemon answers with a chat of its own as well.
 //
 // While an anchor id sits here, the first session_state of a session the list
 // did not have when New was sent is the daemon's new_session reply, and the
@@ -21,6 +22,7 @@ import type { Error as ErrorEvent } from "./protocol";
 export const NEW_SESSION_REPLY_MS = 15_000;
 
 let anchor: string | null = null;
+let folder: string | null = null;
 let known: ReadonlySet<string> = new Set();
 let carried: CarriedMessage | null = null;
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -51,32 +53,59 @@ export function pendingNewAnchor(): string | null {
   return anchor;
 }
 
+/** The folder being opened, or null (TD-5547). */
+export function pendingFolder(): string | null {
+  return folder;
+}
+
+/** Whether a chat is on its way, however it was asked for. */
+export function newChatPending(): boolean {
+  return anchor !== null || folder !== null;
+}
+
+/** The computer the chat being opened is on. A folder is opened on this one. */
+function pendingMachine(): string | null {
+  return anchor === null ? null : machineOf(anchor);
+}
+
 /** Whether *sessionId* can be the chat being opened: on the anchor's own
  *  computer (TD-5015), and not one that was there before. A chat at work
  *  reports its state too, and a carried message must not go to it. */
 export function answersPendingNew(sessionId: string): boolean {
-  return anchor !== null && !known.has(sessionId) && machineOf(sessionId) === machineOf(anchor);
+  return newChatPending() && !known.has(sessionId) && machineOf(sessionId) === pendingMachine();
 }
 
 /** Every write goes through here, so the release timer always matches.
  *  *there* are the sessions that exist already. */
 export function setPendingNew(next: string | null, there: Iterable<string> = []): void {
+  setPending(next, null, there);
+}
+
+/** The same for an open_workspace of *path*. */
+export function setPendingFolder(path: string, there: Iterable<string>): void {
+  setPending(null, path, there);
+}
+
+function setPending(nextAnchor: string | null, nextFolder: string | null, there: Iterable<string>): void {
   if (timer !== null) clearTimeout(timer);
   timer = null;
-  anchor = next;
+  anchor = nextAnchor;
+  folder = nextFolder;
   known = new Set(there);
   carried = null;
   // Whatever the new chat did not take (TD-5527).
   giveBackNewChatBox();
-  if (next === null) return;
+  if (!newChatPending()) return;
   timer = setTimeout(() => setPendingNew(null), NEW_SESSION_REPLY_MS);
 }
 
 /** True for an error that answers the pending new_session: one naming the
  *  anchor (the hub's machine_unreachable), one that says so (TD-5527), and
  *  from an older engine one the anchor's computer sent without a session, or
- *  this daemon's own unknown-anchor refusal. */
+ *  this daemon's own unknown-anchor refusal. A folder's refusal says so too;
+ *  an older engine's does not, and there the timer above ends the wait. */
 export function failsPendingNew(event: ErrorEvent): boolean {
+  if (folder !== null) return event.in_reply_to === "open_workspace" && !event.machine;
   if (anchor === null) return false;
   if (event.session_id === anchor) return true;
   const mch = machineOf(anchor);

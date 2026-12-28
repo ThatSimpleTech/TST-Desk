@@ -37,11 +37,14 @@
 	import { detectPlatform } from "../../sent-files";
 	import { COMPOSER_LINE_PADDING, keyboardInsetPx } from "../../composer-layout";
 	import { commands, loadCommands } from "../../commands.svelte.js";
+	import { appendWords } from "../../draft-store";
+	import { dictation } from "../../dictation.svelte.js";
 	import { acceptPickDrafts } from "../../design";
 	import { clearPicks, design, removePick } from "../../design.svelte.js";
 	import type { AttachmentLimits, VisionSource } from "../../protocol";
 	import { grok, matchingGrokCommands, runGrokCommand } from "../../grok.svelte.js";
-	import { isNewChatBox, newChatOpens } from "../../new-chat-box.svelte.js";
+	import { addWordsTo, isNewChatBox, NEW_CHAT, newChatOpens, sendOnceOpen } from "../../new-chat-box.svelte.js";
+	import { pastedText } from "../../paste";
 	import { localWorkspacePath, session } from "../../session-status.svelte.js";
 	import { onConnectionState, onDaemonEvent, sendToDaemon } from "../../connection-status.svelte.js";
 	import {
@@ -69,6 +72,7 @@
 		limits,
 		allowImages = false,
 		imagesSource = 'none',
+		commandsWait = false,
 		onsubmit,
 		oncancel,
 		returned = $bindable(null),
@@ -88,6 +92,9 @@
 		allowImages?: boolean;
 		/** What decided `allowImages` (TD-5435), from `tier_state.vision_source`. */
 		imagesSource?: VisionSource;
+		/** The chat has not said yet which engine it runs on, so what a "/"
+		    means here is not known (TD-5553). */
+		commandsWait?: boolean;
 		onsubmit: (text: string, attachments: readonly AttachmentDraft[]) => void;
 		oncancel?: () => void;
 		/** COMPOSER-04: a refused send's files and reason, given back by the
@@ -205,32 +212,43 @@
 	    The first refusal stops the batch and is what the user is told: naming
 	    one file and its fix beats a list nobody reads. */
 	async function addFiles(files: readonly File[]): Promise<void> {
-		const read: { name: string; bytes: Uint8Array }[] = [];
-		for (const file of files) read.push({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) });
-		await addBytes(read);
+		pastedPicture = null;
+		await forThisBox(async (box) => {
+			const read: { name: string; bytes: Uint8Array }[] = [];
+			for (const file of files) read.push({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) });
+			addBytes(read, box);
+		});
 	}
 
 	/** The same gate as addFiles, for bytes that never were a File — a camera
 	    frame arrives as bytes already (a File is just bytes with a name). */
-	async function addBytes(files: readonly { name: string; bytes: Uint8Array }[]): Promise<void> {
-		if (disabled) return;
-		refusal = null;
+	function addBytes(files: readonly { name: string; bytes: Uint8Array }[], box: StagingBox): void {
+		const here = box.id === stagedFor;
+		if (disabled && here) return;
+		const caps = here ? { limits, allowImages, imagesSource } : box.caps;
+		let staged: AttachmentDraft[] = here ? attachments : (stagedByChat.get(box.id)?.files ?? []);
+		let refused: AttachmentRefusal | null = null;
 		for (const file of files) {
-			const outcome = acceptAttachment(file.name, file.bytes, limits, attachments, allowImages, imagesSource);
+			const outcome = acceptAttachment(file.name, file.bytes, caps.limits, staged, caps.allowImages, caps.imagesSource);
 			if (!outcome.ok) {
-				refusal = outcome.refusal;
-				return;
+				refused = outcome.refusal;
+				break;
 			}
 			nextAttachmentId += 1;
 			const draft: AttachmentDraft = { ...outcome.draft, id: `a${nextAttachmentId}` };
 			if (draft.document !== undefined) {
-				const sessionId = session.sessionId;
-				// No session or no connection: the send measures it instead.
+				const sessionId = here ? session.sessionId : null;
+				// No session or no connection: the send measures it instead. So it
+				// does for a chat that is not in view, where nobody takes the answer.
 				const asked = sessionId !== null && sendToDaemon(extractRequest(sessionId, draft));
 				if (!asked) draft.measure = { state: "unmeasured" };
 			}
-			attachments = [...attachments, draft];
+			staged = [...staged, draft];
 		}
+		if (here) {
+			attachments = staged;
+			refusal = refused;
+		} else stagedByChat.set(box.id, { files: staged, refusal: refused });
 	}
 
 	// The daemon's answer for a staged document (TD-5131), matched by the
@@ -265,9 +283,29 @@
 	// model is never sent to the next chat, which may be a hosted one.
 	// While a new chat opens the box is that chat's (TD-5527): what is staged
 	// then goes where its words go, to the new chat or back to the box in view.
-	const NEW_CHAT = "new chat";
 	const stagedByChat = new Map<string | null, { files: AttachmentDraft[]; refusal: AttachmentRefusal | null }>();
 	let stagedFor: string | null = untrack(() => session.sessionId);
+
+	/** The box a file was picked in, a photo taken in or words spoken in, held
+	    until they are there (TD-5552): another chat may be in view by then. */
+	interface StagingBox {
+		id: string | null;
+		/** What its chat takes, for when it is no longer in view. */
+		caps: { limits: AttachmentLimits; allowImages: boolean; imagesSource: VisionSource };
+	}
+	const awaited = new Set<StagingBox>();
+	function thisBox(): StagingBox {
+		return { id: stagedFor, caps: { limits, allowImages, imagesSource } };
+	}
+	async function forThisBox(work: (box: StagingBox) => Promise<void>): Promise<void> {
+		const box = thisBox();
+		awaited.add(box);
+		try {
+			await work(box);
+		} finally {
+			awaited.delete(box);
+		}
+	}
 	function unpark(id: string | null): { files: AttachmentDraft[]; refusal: AttachmentRefusal | null } {
 		const back = stagedByChat.get(id);
 		stagedByChat.delete(id);
@@ -286,7 +324,10 @@
 				({ files: attachments, refusal } = unpark(id));
 				stagedFor = id;
 			}
-			if (opens || !stagedByChat.has(NEW_CHAT)) return;
+			if (opens) return;
+			// The new chat's box is this one now, or it gave everything to it.
+			for (const box of awaited) if (box.id === NEW_CHAT) box.id = id;
+			if (!stagedByChat.has(NEW_CHAT)) return;
 			const late = unpark(NEW_CHAT);
 			attachments = [...attachments, ...late.files];
 			refusal = late.refusal ?? refusal;
@@ -358,12 +399,13 @@
 		}
 		cameraBusy = true;
 		try {
-			const outcome = await capturePhoto();
-			if (!outcome.ok) {
-				refusal = { name: photoName(), code: outcome.failure.code, message: outcome.failure.message };
-				return;
-			}
-			await addBytes([{ name: photoName(), bytes: outcome.bytes }]);
+			await forThisBox(async (box) => {
+				const outcome = await capturePhoto();
+				if (outcome.ok) addBytes([{ name: photoName(), bytes: outcome.bytes }], box);
+				else if (box.id === stagedFor) {
+					refusal = { name: photoName(), code: outcome.failure.code, message: outcome.failure.message };
+				}
+			});
 		} finally {
 			cameraBusy = false;
 		}
@@ -379,8 +421,15 @@
 
 	function handlePaste(event: ClipboardEvent): void {
 		const files = [...(event.clipboardData?.files ?? [])];
+		pastedPicture = null;
 		// No files on the clipboard means an ordinary text paste; leave it be.
 		if (files.length === 0) return;
+		// Cells of a sheet come as text and as a picture of themselves: the
+		// text is pasted, as anywhere, and the picture is offered.
+		if (pastedText(event.clipboardData?.getData("text/plain") ?? "", files) !== null) {
+			if (allowImages) pastedPicture = files;
+			return;
+		}
 		event.preventDefault();
 		void addFiles(files);
 	}
@@ -402,12 +451,34 @@
 		];
 		// TD-1709: attached files alone are a message worth sending.
 		if ((text === "" && outgoing.length === 0) || disabled || held !== null) return;
+		if (commandsWait && text.startsWith("/")) {
+			commandOnTheWay = { text, box: stagedFor };
+			return;
+		}
+		pastedPicture = null;
+		dictation.error = null;
 		onsubmit(text, outgoing);
 		value = "";
 		attachments = [];
 		clearPicks();
 		refusal = null;
 	}
+
+	/** A command given before its chat said which engine reads it. It stays in
+	    the box with its files and goes out by itself, unless it is changed or
+	    the chat is left meanwhile. */
+	let commandOnTheWay: { text: string; box: string | null } | null = $state(null);
+	$effect(() => {
+		if (commandOnTheWay === null) return;
+		if (value.trim() !== commandOnTheWay.text || session.sessionId !== commandOnTheWay.box) commandOnTheWay = null;
+		else if (!commandsWait) {
+			commandOnTheWay = null;
+			untrack(submit);
+		}
+	});
+
+	/** The picture beside a text that was just pasted. */
+	let pastedPicture: File[] | null = $state(null);
 
 	let slashHits = $derived(value.startsWith("/") ? matchingGrokCommands(value, session.sessionId) : []);
 
@@ -417,6 +488,15 @@
 			return;
 		}
 		const rest = value.replace(/^\/\S*\s*/, "");
+		// The list is the chat's before it: the new one runs the command if it
+		// is Grok's too, and else has the words in its box (TD-5547).
+		if (isNewChatBox()) {
+			const run = (): boolean =>
+				session.engine === "grok" && session.sessionId !== null && runGrokCommand(session.sessionId, name, rest);
+			sendOnceOpen({ text: `/${name} ${rest}`, files: [], send: run });
+			value = "";
+			return;
+		}
 		// The draft stays when nothing was sent.
 		if (!runGrokCommand(session.sessionId, name, rest)) return;
 		value = "";
@@ -488,16 +568,24 @@
 		}
 	}
 
+	// Dictated words come back seconds later: they are for the box they were
+	// spoken in (TD-5552).
+	let spokenIn: StagingBox | null = null;
+	$effect(() => {
+		if (!dictation.holding) return;
+		untrack(() => {
+			if (spokenIn !== null) awaited.delete(spokenIn);
+			spokenIn = thisBox();
+			awaited.add(spokenIn);
+		});
+	});
+
 	function appendDictation(text: string): void {
-		const piece = text.trim();
-		if (!piece) return;
-		const cur = value;
-		if (!cur) {
-			value = piece;
-			return;
-		}
-		const sep = /[\s\n]$/.test(cur) ? "" : " ";
-		value = `${cur}${sep}${piece}`;
+		const box = spokenIn;
+		spokenIn = null;
+		if (box !== null) awaited.delete(box);
+		if (box === null || box.id === null || box.id === stagedFor) value = appendWords(value, text);
+		else addWordsTo(box.id, text);
 	}
 </script>
 
@@ -671,8 +759,20 @@
 			</div>
 		</div>
 	</div>
+	{#if pastedPicture !== null}
+		<p class="offer" data-part="composer-offer">
+			<button type="button" data-part="composer-offer-attach link-button" onclick={() => void addFiles(pastedPicture ?? [])}>
+				Attach it as a picture too
+			</button>
+		</p>
+	{/if}
 	{#if refusal !== null}
 		<p class="refusal" data-part="composer-refusal error" role="alert">{refusal.message}</p>
+	{/if}
+	{#if dictation.error !== null}
+		<!-- The button's own words are a tooltip, which nobody sees who does not
+		     look for one. -->
+		<p class="refusal" data-part="composer-refusal error" role="status">{dictation.error}</p>
 	{/if}
 </div>
 
@@ -929,6 +1029,22 @@
 	.send:disabled {
 		opacity: 0.5;
 		cursor: not-allowed;
+	}
+
+	.offer {
+		margin: 0;
+		padding-top: var(--space-2);
+		text-align: center;
+	}
+
+	.offer button {
+		padding: 0;
+		font-size: var(--text-xs);
+		color: var(--color-link);
+		background: transparent;
+		border: 0;
+		text-decoration: underline;
+		cursor: pointer;
 	}
 
 	.refusal {

@@ -25,6 +25,13 @@ export function draftKey(sessionId: string): string {
   return `${DRAFT_KEY_PREFIX}${sessionId}`;
 }
 
+/** *words* behind what a message box holds: on the same line, a space apart. */
+export function appendWords(text: string, words: string): string {
+  const piece = words.trim();
+  if (piece === "" || text === "") return piece === "" ? text : piece;
+  return `${text}${/\s$/.test(text) ? "" : " "}${piece}`;
+}
+
 /** What one session keeps: the draft verbatim, and the text-only queued rows. */
 interface SavedDraft {
   text: string;

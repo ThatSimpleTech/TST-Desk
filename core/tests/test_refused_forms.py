@@ -276,3 +276,19 @@ async def test_a_refused_new_chat_says_what_it_answers(
 
     monkeypatch.setattr("tstd.daemon.managed_guard.folder_refusal", outside)
     assert (await _refused(daemon, new_chat))["code"] == "managed_by_policy"
+
+
+async def test_a_folder_that_cannot_be_opened_says_what_it_answers(
+    daemon: Daemon, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What was typed for the folder's chat goes back to the one in view (TD-5547)."""
+    gone = {"type": "open_workspace", "path": str(tmp_path / "gone")}
+    assert (await _refused(daemon, gone))["code"] == "workspace_not_found"
+    here = {"type": "open_workspace", "path": str(tmp_path)}
+    assert (await _refused(daemon, {**here, "preset": "nope"}))["code"] == "unknown_preset"
+
+    async def outside(*_: object) -> str:
+        return "This folder is outside the ones this computer's policy allows."
+
+    monkeypatch.setattr("tstd.daemon.managed_guard.folder_refusal", outside)
+    assert (await _refused(daemon, here))["code"] == "managed_by_policy"
