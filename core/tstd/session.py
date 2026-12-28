@@ -2525,7 +2525,10 @@ class SessionRunner:
         """
         session = self.session
         try:
+            from .worker_turn import inject_worker_notes
+
             await session.workers.stop_all("the turn failed")
+            await inject_worker_notes(session, session.conversation)
             sealed = crashed_turn(
                 session.event_log.all_events,
                 session_id=session.id,

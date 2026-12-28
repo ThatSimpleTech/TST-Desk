@@ -13,6 +13,7 @@ import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -320,3 +321,91 @@ async def test_stop_ends_every_worker_and_leaves_no_worktree_folder(tmp_path: Pa
     assert job.state == "stopped" and job.stopped == "the turn was stopped"
     assert not await asyncio.to_thread(folder.exists)
     assert len(git(repo, "worktree", "list").splitlines()) == 1
+
+
+class _HelperThenFailure(MockProvider):
+    """The helper reads and then thinks for good; only then does the chat's model fail."""
+
+    def __init__(self, **scripts: Any) -> None:
+        super().__init__(**scripts)
+        self.thinks = asyncio.Event()
+
+    async def chat_completion_stream(self, request: ChatCompletionRequest):  # type: ignore[no-untyped-def]
+        answered = request.messages[-1].role == "tool"
+        if request.model == "test-worker" and answered:
+            self.thinks.set()
+            await asyncio.Event().wait()
+        if request.model == "test-brain" and answered:
+            await asyncio.wait_for(self.thinks.wait(), 5)
+        async for chunk in super().chat_completion_stream(request):
+            yield chunk
+
+
+async def test_a_failed_turn_keeps_what_its_helpers_had(tmp_path: Path) -> None:
+    """TD-5574: the helper is stopped with the turn, and its work goes into the chat."""
+    ws = _workspace(tmp_path)
+    (ws / "notes.md").write_text("the port is 7431")
+    session = Session(str(ws))
+    dispatcher = _parent_dispatcher(ws)
+    spawn = json.dumps({"task": "Read notes.md", "kind": "research", "background": True})
+    read = json.dumps({"path": "notes.md"})
+    mock = _HelperThenFailure(
+        sequences={
+            "test-brain": [
+                Script(kind="tool_call", tool_name="delegate", tool_arguments=spawn),
+                Script(kind="error", status_code=400, error_code="bad_request"),
+                Script(kind="stream", content="It had found the port."),
+                Script(kind="stream", content="Goal: met"),
+            ],
+            "test-worker": [Script(kind="tool_call", tool_name="fs_read", tool_arguments=read)],
+        }
+    )
+    runner = await start_loop(
+        session,
+        TierRouter(lead_turns=80),
+        mock,
+        make_config(),
+        registry=dispatcher.registry,
+        dispatcher=dispatcher,
+    )
+    try:
+        await session.add_user_message("Look in the background")
+        failed = await wait_for_turn(session, 1, _timeout=8.0)
+        assert failed.failed
+        [job] = session.workers.all()
+        assert (job.state, job.stopped) == ("stopped", "the turn failed")
+        # Shown: the window's own event says what it had.
+        [told] = [e for e in session.event_log.all_events if isinstance(e, WorkerResult)]
+        assert "the port is 7431" in told.summary
+        # Kept: in the chat, before the next message, and no turn is owed for it.
+        note = session.conversation[-1]
+        assert note.role == "user" and "[Worker w-1" in str(note.content)
+        assert "the port is 7431" in str(note.content)
+        assert not session.workers.owed()
+
+        await session.add_user_message("Go on")
+        assert not (await wait_for_turn(session, 2, _timeout=8.0)).failed
+        first = next(c for c in mock.calls if "Go on" in str(c.messages))
+        assert "the port is 7431" in str(first.messages)
+    finally:
+        await runner.cancel()
+
+
+async def test_a_stopped_writer_names_the_branch_with_its_files(tmp_path: Path) -> None:
+    """TD-5574: its files are on a branch, and nobody was told which."""
+
+    def slow_after_writing(request: ChatCompletionRequest) -> float:
+        return 60 if request.messages[-1].role == "tool" else 0
+
+    provider = _Provider(_writer, delay=slow_after_writing)
+    repo, parent = _repo_parent(tmp_path, provider)
+    await _bg(parent, "write a.txt")
+    async with asyncio.timeout(10):
+        while len(provider.calls) < 2:
+            await asyncio.sleep(0.01)
+    await parent.workers.stop_all("the turn failed")
+    [job] = parent.workers.all()
+    assert git(repo, "show", f"{job.branch}:a.txt") == "a body\n"
+    assert f"`git merge {job.branch}`" in job.summary
+    [note] = parent.workers.take_notes()
+    assert f"`git merge {job.branch}`" in note

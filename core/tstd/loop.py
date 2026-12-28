@@ -608,7 +608,10 @@ async def _emit_turn_complete(
     ``failure`` is what the window's card says about it (TD-5530).
     ``not_run`` names the calls that never ran for want of a goal (TD-5524).
     """
-    await session.workers.stop_all("the turn ended")
+    await session.workers.stop_all("the turn failed" if failed else "the turn ended")
+    # What they had goes into the chat now (TD-5574): the next message starts with
+    # it, also after a restart, which forgets what no turn was told yet.
+    await inject_worker_notes(session, session.conversation)
     # TD-5476: thinking held for the running turn goes with it.
     session.reasoning_echo.end_turn()
     duration = time.time() - turn_start
