@@ -561,7 +561,7 @@
 }
 
 /* The words of the status and Stop CU sit on the line of the numbers. */
-:root[data-look="modern"] [data-part~="foot"] :is([data-part~="facts-status"], [data-part~="screen-stop"], [data-part~="reading-stop"], [data-part~="facts-approvals-off"], [data-part~="facts-chip"]) {
+:root[data-look="modern"] [data-part~="foot"] :is([data-part~="facts-status"], [data-part~="screen-stop"], [data-part~="reading-stop"], [data-part~="facts-chip"]) {
 	position: relative;
 	top: 1px;
 }
@@ -572,7 +572,7 @@
 
 /* Said in the line, each on a soft tone of what it means: it reads aloud,
    nothing asks first. */
-:root[data-look="modern"] :is([data-part~="reading-stop"], [data-part~="facts-approvals-off"], [data-part~="facts-chip"]) {
+:root[data-look="modern"] :is([data-part~="reading-stop"], [data-part~="facts-chip"]) {
 	gap: 6px;
 	min-height: 22px;
 	padding: 0 var(--space-2);
@@ -586,15 +586,6 @@
 
 :root[data-look="modern"] [data-part~="reading-stop"]:hover {
 	background: color-mix(in srgb, var(--color-ink) 9%, var(--modern-press));
-}
-
-:root[data-look="modern"] [data-part~="facts-approvals-off"] {
-	background: color-mix(in srgb, var(--color-err) 13%, transparent);
-	color: var(--color-err);
-}
-
-:root[data-look="modern"] [data-part~="facts-approvals-off"]:hover {
-	background: color-mix(in srgb, var(--color-err) 16%, transparent);
 }
 
 /* In a tight place the step is cut first, then the word before it. The step
@@ -1680,7 +1671,7 @@
 			gap: 1px;
 		}
 
-		:root[data-look="modern"] [data-part~="foot"] :is([data-part~="facts-status"], [data-part~="reading-stop"], [data-part~="facts-approvals-off"], [data-part~="facts-chip"], [data-part~="context-button"], [data-part~="cost-button"], [data-part~="screen-stop"]) {
+		:root[data-look="modern"] [data-part~="foot"] :is([data-part~="facts-status"], [data-part~="reading-stop"], [data-part~="facts-chip"], [data-part~="context-button"], [data-part~="cost-button"], [data-part~="screen-stop"]) {
 			padding-inline: 6px;
 		}
 	}
@@ -1963,7 +1954,7 @@
 
 	/* A finger gets the whole height of the line. The words stay in place:
 	   what the button grows by, its margin takes back. */
-	:root[data-look="modern"] [data-part~="foot"] :is([data-part~="workspace-button"], [data-part~="screen-stop"], [data-part~="facts-approvals-off"]) {
+	:root[data-look="modern"] [data-part~="foot"] :is([data-part~="workspace-button"], [data-part~="screen-stop"]) {
 		min-height: 30px;
 		margin-block: -3px;
 	}
@@ -1975,7 +1966,7 @@
 
 	/* Two that show a colour: the thumb has the height, the colour stays
 	   inside the line. */
-	:root[data-look="modern"] [data-part~="foot"] :is([data-part~="reading-stop"], [data-part~="facts-approvals-off"], [data-part~="screen-stop"]) {
+	:root[data-look="modern"] [data-part~="foot"] :is([data-part~="reading-stop"], [data-part~="screen-stop"]) {
 		border: solid transparent;
 		border-width: 3px 0;
 		border-radius: 8px;

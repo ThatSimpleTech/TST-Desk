@@ -1,14 +1,14 @@
 <script lang="ts">
 	// What the window says about the open chat (TD-1006): Stop CU, reading
-	// aloud, approvals off, grok identity, context, cost, the boundary ("the
-	// wall") and the one status. TitleBar shows it in the header; Modern shows
-	// it at the foot of the window (FootLine, TD-5567).
+	// aloud, grok identity, context, cost, the boundary ("the wall") and the
+	// one status. TitleBar shows it in the header; Modern shows it at the foot
+	// of the window (FootLine, TD-5567).
 	// Presentational only — everything shown is reduced from daemon events
 	// via session-status; the UI never derives a host from a slug. The model
 	// name lives in the composer dropdown.
 	import { session } from '../session-status.svelte.js';
 	import { chatStatus } from '../work-status.svelte.js';
-	import { openSettings, settings } from '../settings.svelte.js';
+	import { settings } from '../settings.svelte.js';
 	import { grok } from '../grok.svelte.js';
 	import { formatUsd } from '../cost-format.js';
 	import ContextGauge from './ContextGauge.svelte';
@@ -69,16 +69,6 @@
 
 {#if foot}{@render state()}{:else}<CuKillSwitch />{/if}
 <ReadAloudStop />
-{#if settings.skipAllApprovals}
-	<!-- APPROVE-05: while approvals are off it says so, everywhere. -->
-	<button
-		class="approvals-off"
-		data-part="facts-approvals-off button"
-		type="button"
-		title="Every command and file change runs without asking. Open the setting."
-		onclick={() => openSettings('policy')}>Approvals are off</button
-	>
-{/if}
 
 {#if session.sessionId !== null}
 	{#if (session.engine ?? settings.engine) === 'grok'}
@@ -104,17 +94,6 @@
 {#if foot}<CuKillSwitch />{:else}{@render state()}{/if}
 
 <style>
-	.approvals-off {
-		font-size: var(--text-xs);
-		font-weight: var(--weight-medium);
-		color: var(--color-err);
-		background: transparent;
-		border: 1px solid var(--color-err);
-		border-radius: var(--radius-pill);
-		padding: var(--space-1) var(--space-3);
-		cursor: pointer;
-	}
-
 	.chip {
 		display: inline-flex;
 		align-items: center;

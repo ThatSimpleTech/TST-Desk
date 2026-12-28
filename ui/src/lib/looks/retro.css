@@ -1424,7 +1424,7 @@
 	width: 58px;
 }
 
-:root[data-look="retro"] [data-part~="facts"] :is([data-part~="workspace-button"], [data-part~="screen-stop"], [data-part~="facts-approvals-off"], [data-part~="reading-stop"]) {
+:root[data-look="retro"] [data-part~="facts"] :is([data-part~="workspace-button"], [data-part~="screen-stop"], [data-part~="reading-stop"]) {
 	height: 22px;
 	padding: 0 7px;
 	border: 0;
@@ -1439,11 +1439,6 @@
 
 :root[data-look="retro"] [data-part~="facts"] [data-part~="screen-stop"]:is(:hover:not(:disabled), [data-state~="engaged"]) {
 	color: var(--color-err);
-}
-
-:root[data-look="retro"] [data-part~="facts"] [data-part~="facts-approvals-off"] {
-	color: var(--color-err);
-	font-weight: 700;
 }
 
 @media (min-width: 640px) and (pointer: fine), (min-width: 640px) and (min-device-height: 500px) {
@@ -2599,12 +2594,12 @@
 
 	/* A finger also finds what stands close together a little above and below
 	   where it is drawn. */
-	:root[data-look="retro"] :is([data-part~="header-button"], [data-part~="workspace-button"], [data-part~="context-button"], [data-part~="cost-button"], [data-part~="screen-stop"], [data-part~="reading-stop"], [data-part~="facts-approvals-off"], [data-part~="trust-accept"], [data-part~="trust-reject"], [data-part~="trust-button"]),
+	:root[data-look="retro"] :is([data-part~="header-button"], [data-part~="workspace-button"], [data-part~="context-button"], [data-part~="cost-button"], [data-part~="screen-stop"], [data-part~="reading-stop"], [data-part~="trust-accept"], [data-part~="trust-reject"], [data-part~="trust-button"]),
 	:root[data-look="retro"] [data-part~="card"][data-part~="card-box"] [data-part~="button"] {
 		position: relative;
 	}
 
-	:root[data-look="retro"] :is([data-part~="header-button"], [data-part~="workspace-button"], [data-part~="context-button"], [data-part~="cost-button"], [data-part~="screen-stop"], [data-part~="reading-stop"], [data-part~="facts-approvals-off"], [data-part~="trust-accept"], [data-part~="trust-reject"], [data-part~="trust-button"])::after,
+	:root[data-look="retro"] :is([data-part~="header-button"], [data-part~="workspace-button"], [data-part~="context-button"], [data-part~="cost-button"], [data-part~="screen-stop"], [data-part~="reading-stop"], [data-part~="trust-accept"], [data-part~="trust-reject"], [data-part~="trust-button"])::after,
 	:root[data-look="retro"] [data-part~="card"][data-part~="card-box"] [data-part~="button"]::after {
 		content: '';
 		position: absolute;
@@ -2723,14 +2718,14 @@
 	}
 
 	:root[data-look="retro"] [data-part~="facts"] > :is([data-part~="context-gauge"], [data-part~="cost-meter"], [data-part~="facts-cap"], [data-part~="facts-chip"]),
-	:root[data-look="retro"] [data-part~="facts"] :is([data-part~="workspace-button"], [data-part~="screen-stop"], [data-part~="facts-approvals-off"], [data-part~="reading-stop"]) {
+	:root[data-look="retro"] [data-part~="facts"] :is([data-part~="workspace-button"], [data-part~="screen-stop"], [data-part~="reading-stop"]) {
 		height: 28px;
 		padding: 0 var(--retro-fact-pad);
 		font-size: 12px;
 		letter-spacing: var(--retro-fact-tight);
 	}
 
-	:root[data-look="retro"] [data-part~="facts"] > :is([data-part~="reading-stop"], [data-part~="facts-approvals-off"], [data-part~="facts-cap"], [data-part~="facts-chip"]) {
+	:root[data-look="retro"] [data-part~="facts"] > :is([data-part~="reading-stop"], [data-part~="facts-cap"], [data-part~="facts-chip"]) {
 		order: 1;
 		flex: 1 0 auto;
 		justify-content: center;

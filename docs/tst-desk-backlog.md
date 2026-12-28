@@ -15262,6 +15262,9 @@ showed nowhere outside Settings.
 - [x] A title-bar "Approvals are off" chip opens the policy settings; every
       window learns of the change (`test_skip_all_broadcast.py`).
 
+Changed on 2026-12-28 (TD-5567): the owner had the chip removed. Settings →
+Policy says that approvals are off, and one click there turns them on again.
+
 **Size:** 2 · **Status:** Done
 
 ### TD-5327 — A write's approval card shows the change it would make
