@@ -271,6 +271,21 @@ class TestResolveBinary:
         monkeypatch.setattr(sys, "frozen", False, raising=False)
         assert bundled_binary() is None
 
+    @pytest.mark.parametrize("installed", [True, False])
+    def test_the_engines_folder_finds_the_copy_in_bin(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, installed: bool
+    ) -> None:
+        """TD-5572: on Linux the daemon runs from ``usr/libexec/tst-desk/engine``."""
+        self._layout(tmp_path, monkeypatch, frozen=True)
+        usr = tmp_path / "usr"
+        engine = usr / ("libexec/tst-desk/engine" if installed else "share/some/engine")
+        for folder in (engine, usr / "bin"):
+            folder.mkdir(parents=True)
+        (usr / "bin" / self.NAME).write_bytes(b"cli")
+        monkeypatch.setattr(sys, "executable", str(engine / "tstd"))
+        expected = (usr / "bin" / self.NAME).resolve() if installed else None
+        assert bundled_binary() == expected
+
     def test_none_when_missing_everywhere(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
