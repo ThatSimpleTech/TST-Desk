@@ -27,10 +27,10 @@ def job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
 
 
 @pytest.mark.parametrize(
-    "name", ["home/.history", "home/projects/work/notes.txt", "home/.config/a/b", "scratch/x.tmp"]
+    "where", ["home/.history", "home/projects/work/notes.txt", "home/.config/a/b", "scratch/x.tmp"]
 )
-def test_a_key_outside_the_folder_is_told(job: Any, tmp_path: Path, name: str) -> None:
-    path = tmp_path / name
+def test_a_key_outside_the_folder_is_told(job: Any, tmp_path: Path, where: str) -> None:
+    path = tmp_path / where
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b"\xff\x00" + KEY.encode() + b"\n")
     assert list(leaks.look(job)) == [
