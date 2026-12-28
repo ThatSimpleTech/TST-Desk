@@ -305,7 +305,7 @@ export class ProtocolClient {
   // Read-only after construction, through the `unknownEventCount` getter.
   private unknownEventsDropped = 0;
   // Epoch ms of the last frame this socket delivered — any frame, event or
-  // ping. Read only by `resume()` (TD-1716); 0 until the socket opens.
+  // ping. Read by `resume()` (TD-1716) and `heardAt`; 0 until the socket opens.
   private lastFrameAt = 0;
   // Bumped by every open() and by stop(): an open() whose daemon-info await
   // was overtaken by either must not create a socket (TD-5015).
@@ -319,6 +319,11 @@ export class ProtocolClient {
   /** Current connection state. */
   get connectionState(): ConnectionState {
     return this.state;
+  }
+
+  /** When the engine was last heard, in epoch ms; 0 before the first socket. */
+  get heardAt(): number {
+    return this.lastFrameAt;
   }
 
   /** Highest accepted seq for a session (or 0 if unattached). */

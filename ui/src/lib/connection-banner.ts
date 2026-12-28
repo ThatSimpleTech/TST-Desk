@@ -19,6 +19,25 @@ export interface BannerRemote {
 	note?: string | null;
 }
 
+/** This computer's engine (TD-5583). `restart` is how often in a row it
+ *  stopped or did not start; `quiet`: it runs but has not been heard. */
+export interface BannerEngine {
+	restart?: number;
+	quiet?: boolean;
+}
+
+/** After these the host waits longer and longer between two starts. */
+const QUICK_RESTARTS = 3;
+
+function engineTrouble(daemon: BannerDaemon, engine: BannerEngine): string | null {
+	const restart = engine.restart ?? 0;
+	if (engine.quiet) return "The engine isn’t answering";
+	if (restart > QUICK_RESTARTS && (daemon === "crashed" || daemon === "starting")) {
+		return "The engine isn’t running. Trying again…";
+	}
+	return restart > 0 && daemon === "crashed" ? "Daemon crashed — reconnecting" : null;
+}
+
 /** `desktopName` is the paired computer a phone is retrying (TD-5014): a
  *  network failure keeps the saved target and says who it is waiting for. */
 export function bannerLabel(
@@ -26,8 +45,11 @@ export function bannerLabel(
 	daemon: BannerDaemon,
 	desktopName: string | null = null,
 	remote: BannerRemote = {},
+	engine: BannerEngine = {},
 ): string {
-	if (ws === "connected") return "Connected";
+	if (ws === "connected" && !engine.quiet) return "Connected";
+	const trouble = engineTrouble(daemon, engine);
+	if (trouble !== null) return trouble;
 	// Host gave up (or is stopping) while the socket never attached.
 	if (
 		(daemon === "stopped" || daemon === "stopping") &&
@@ -56,12 +78,20 @@ export function bannerOffersPairAgain(ws: BannerWs, remote: BannerRemote): boole
 	return ws !== "connected" && ws !== "stopped" && remote.unreachable === true && !remote.note;
 }
 
+/** True when the banner should offer "Start the engine again": it does not
+ *  answer, or the host waits before the next try. */
+export function bannerOffersEngineStart(daemon: BannerDaemon, engine: BannerEngine): boolean {
+	return engine.quiet === true || (daemon === "crashed" && (engine.restart ?? 0) > QUICK_RESTARTS);
+}
+
 export function bannerTone(
 	ws: BannerWs,
 	daemon: BannerDaemon,
 	remote: BannerRemote = {},
+	engine: BannerEngine = {},
 ): "success" | "info" | "warning" {
-	if (ws === "connected") return "success";
+	if (ws === "connected" && !engine.quiet) return "success";
+	if (engineTrouble(daemon, engine) !== null) return "warning";
 	if (bannerLabel(ws, daemon) === "Couldn’t start the daemon") return "warning";
 	if (ws !== "stopped" && (remote.note || remote.unreachable)) return "warning";
 	if (ws === "connecting" || ws === "reconnecting") return "info";
