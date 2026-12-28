@@ -67,6 +67,7 @@ from tstd.protocol import (
     Cancel,
     CancelPairing,
     CharterDocument,
+    ChatRecovered,
     CheckCuPermissions,
     CheckpointNotice,
     CheckPresets,
@@ -2094,6 +2095,12 @@ FIXTURES = {
         session_id="sess-1", seq=10, worker_id="run-0123456789ab", parent_call_id="call_0"
     ),
     "event_unreadable": EventUnreadable(session_id="s1", seq=10, kind="a_newer_event"),
+    "chat_recovered": ChatRecovered(
+        session_id="s1",
+        seq=10,
+        lost="conversation",
+        kept_as="conversation.json.damaged-20261228T040000Z",
+    ),
     "store_recovered": StoreRecovered(
         store="sessions", kept_as="sessions.json.damaged-20261128T040000Z", from_backup=3, rebuilt=1
     ),

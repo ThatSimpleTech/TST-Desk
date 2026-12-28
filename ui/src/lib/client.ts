@@ -125,6 +125,7 @@ const KNOWN_EVENT_TYPES = new Set([
   "phone_change", // TD-5279
   "store_recovered", // ERR2B-04
   "event_unreadable", // ERR2B-05
+  "chat_recovered", // TD-5574
   "phone_permission_lapsed", // TD-5302
   "schedule_proposal", // TD-5263
   "schedule_proposal_decision",

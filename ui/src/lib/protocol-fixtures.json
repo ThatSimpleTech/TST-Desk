@@ -3336,6 +3336,13 @@
     "session_id": "s1",
     "kind": "a_newer_event"
   },
+  "chat_recovered": {
+    "type": "chat_recovered",
+    "seq": 10,
+    "session_id": "s1",
+    "lost": "conversation",
+    "kept_as": "conversation.json.damaged-20261228T040000Z"
+  },
   "store_recovered": {
     "type": "store_recovered",
     "seq": 1,

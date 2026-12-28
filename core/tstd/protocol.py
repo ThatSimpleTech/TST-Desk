@@ -4516,6 +4516,30 @@ class EventUnreadable(DaemonEvent):
     kind: str = ""
 
 
+#: @always kept_as
+#: @guide One of a chat's two files could not be read, and the chat goes on with what the
+#: other one has (TD-5574). `lost` says which: `conversation` (what the model knows of the
+#: chat; made again from the log, so results of older steps may be shortened and pictures
+#: are gone) or `log` (what a window shows; it was empty, and what the conversation has
+#: comes as `conversation_history`). `kept_as` is the damaged file's new name in the
+#: chat's folder, empty when it was gone. Session-scoped, in the log, once per loss; the
+#: window shows it as a line of the chat.
+class ChatRecovered(DaemonEvent):
+    """A chat goes on with what was left of its files (TD-5574).
+
+    Logged when the chat is first used after the loss, so the chat itself
+    says from where on the model may know less, or the window show less,
+    than was there.
+    """
+
+    type: Literal["chat_recovered"] = "chat_recovered"
+    session_id: str
+    #: Which of the two was damaged or gone.
+    lost: Literal["conversation", "log"]
+    #: The damaged file's new name in the chat's folder; empty when it was gone.
+    kept_as: str = ""
+
+
 #: @guide `sessions.json`, `scheduler/jobs.json` or `audit.db` could not be read at
 #: start (ERR2B-04, ERR2B-06), or `sessions.json` was gone: `store` (`sessions`, `jobs`
 #: or `audit`), `kept_as` (the damaged file's new name beside it, never written again;
@@ -4526,6 +4550,9 @@ class EventUnreadable(DaemonEvent):
 #: `stars`, `pins`, folder `trust`, a `project_pins` file, a chat's `queue`, `chat_files`
 #: or `grok` conversation, the job `templates`, the `phone_key` or a `setting`. It starts
 #: anew, and `kept_as` is its path in the data folder, for `project_pins` the whole path.
+#: So are the paired `phones` and `computers`, a chat's `conversation` (made again from
+#: its log, see `chat_recovered`) and its `earlier` messages, those from before its log
+#: (TD-5574).
 #: Sent to each of the computer's own windows when it connects, for as long as the daemon
 #: runs, and to the open ones when a file is found damaged later; Doctor shows a
 #: `store:<name>` row too.
@@ -4557,6 +4584,10 @@ class StoreRecovered(DaemonEvent):
         "templates",
         "phone_key",
         "setting",
+        "phones",
+        "computers",
+        "conversation",
+        "earlier",
     ]
     kept_as: str
     from_backup: int
@@ -9004,6 +9035,7 @@ DaemonEventT = Annotated[
     | PhoneChange
     | StoreRecovered
     | EventUnreadable
+    | ChatRecovered
     | PhonePermissionLapsed
     | McpImportPreview
     | MachineList

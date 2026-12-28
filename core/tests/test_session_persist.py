@@ -199,6 +199,24 @@ class TestSessionPersist:
         assert persist.load("s1") is None
         persist.remove("already-gone")
 
+    def test_a_write_after_the_deletion_makes_no_folder_again(self, tmp_path: Path) -> None:
+        """TD-5574: a last line written late left a folder that nobody could see or delete."""
+        persist = _persist(tmp_path)
+        persist.prepare("s1")
+        persist.remove("s1")
+        persist.append_event("s1", UserTurn(session_id="s1", turn_id="t", content="hi", seq=9))
+        persist.save_conversation("s1", [ChatMessage(role="user", content="hi")])
+        persist.append_accepted("s1", "00000000-0000-4000-8000-000000000000")
+        persist.save_queue("s1", [])
+        with pytest.raises(OSError):  # the sender is told it was not saved
+            persist.save_queue("s1", [{"id": "q"}])
+        persist.save_loaded_tools("s1", ["a"])
+        assert not persist.dir_for("s1").exists()
+        persist.prepare("s1")  # made on purpose, it is a chat again
+        persist.append_event("s1", UserTurn(session_id="s1", turn_id="t", content="hi", seq=1))
+        loaded = persist.load("s1")
+        assert loaded is not None and len(loaded.events) == 1
+
     def test_tool_message_round_trip(self, tmp_path: Path) -> None:
         persist = _persist(tmp_path)
         persist.prepare("s1")

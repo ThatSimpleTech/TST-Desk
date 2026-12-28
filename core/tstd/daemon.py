@@ -12,6 +12,7 @@ import base64
 import contextlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -97,6 +98,7 @@ from .browser_login_handlers import LoginMessage, handle_login_message
 from .card_write import save_tier_values
 from .chat_history import restorable_history
 from .code_feed import FeedWatcher, resolve_folder, wire_frame
+from .compaction import window_user_turns
 from .config import (
     CONFIG_GONE,
     DEFAULT_CREDENTIAL_ID,
@@ -216,6 +218,7 @@ from .dictation import (
     write_switch,
 )
 from .discovery import resolve_tier_slugs
+from .earlier_messages import with_earlier
 from .effort import effort_record, read_effort_record
 from .endpoint_gate import EndpointGates
 from .folder_trust import FolderTrustStore
@@ -381,6 +384,7 @@ from .protocol import (
     Cancel,
     CancelPairing,
     CharterDocument,
+    ChatRecovered,
     CheckCuPermissions,
     CheckPresets,
     ClientMessageT,
@@ -758,7 +762,13 @@ from .session_lifecycle import (
     reload_session_policy,
     rename_session,
 )
-from .session_persist import AppendResult, LoadedSession, LogTail, SessionPersist
+from .session_persist import (
+    AppendResult,
+    LoadedSession,
+    LogTail,
+    RebuiltConversation,
+    SessionPersist,
+)
 from .session_search_handler import search_sessions_reply
 from .session_stars import load_session_stars, save_session_stars
 from .session_store import SessionRecord, SessionStore
@@ -778,7 +788,7 @@ from .speech import transcribe as transcribe_speech
 from .start_heartbeat import StartHeartbeat
 from .steering_proposals import decide as decide_steering
 from .steering_proposals import expire_restored as expire_restored_steering
-from .store_recovery import Recovery, kept_count, kept_files
+from .store_recovery import Recovery, keep_untold, kept_count, kept_files, load_untold
 from .tailscale_bind import InterfaceEnumerator, resolve_remote_bind
 from .task_list import keep_task_list_visible, restore_task_list
 from .tools import ToolDispatcher, create_registry, register_builtin_handlers
@@ -1621,8 +1631,11 @@ def _recovery_detail(event: StoreRecovered) -> str:
             )
         return f"audit.db was damaged and kept as {event.kept_as}; a new audit log was started."
     if event.store not in ("sessions", "jobs"):  # TD-5569: a small file, which has no backup
-        what = event.kept_as.split(".damaged-")[0].split(".unread-")[0]
-        return f"{what} could not be read and was kept as {event.kept_as}; it starts anew."
+        what = re.split(r"\.(?:damaged|unread|corrupt)-", event.kept_as)[0]
+        then = "it starts anew"
+        if event.store == "conversation":  # TD-5574
+            then = "it was made again from the chat's log"
+        return f"{what} could not be read and was kept as {event.kept_as}; {then}."
     name = "sessions.json" if event.store == "sessions" else "jobs.json"
     found = f"could not be read and was kept as {event.kept_as}" if event.kept_as else "was missing"
     return (
@@ -1795,6 +1808,11 @@ class Daemon:
         # Before the first one opens, there is none to tell; each is told all
         # when it opens.
         self._told_kept = kept_count()
+        # TD-5574: what earlier runs found while no window was open, and which
+        # recoveries (their store and kept file) a window of this run was told.
+        self._untold = load_untold(self.data_dir)
+        self._told_recoveries: set[tuple[str, str]] = set()
+        self._untold_lock = asyncio.Lock()
         # TD-5569: how many reads of the settings' state have begun, and of the
         # finished ones the state of the one that began last.
         self._setup_reads = 0
@@ -4208,6 +4226,16 @@ class Daemon:
             self._audit_writer = AuditWriter(self._open_audit())
             self._audit_writer.start()
             self._record_sandbox_egress()
+        if self._recoveries():
+            await self._note_told(shown=False)
+        # TD-5223: a stop-file left from before (or made by another tool)
+        # stops this daemon too, and later changes to it are followed. Read
+        # before the door opens (TD-5574): a window that came in between was
+        # told nothing of it, and the watch below then saw no change to tell.
+        engaged, reason = await asyncio.to_thread(cu_stopfile.stop_state)
+        if engaged:
+            self.set_computer_use_killed(True, write_file=False)
+            self._cu_reason = reason
         await self.ws_server.start()
         self._remember_remote_port()
         if self.start_heartbeat is not None:
@@ -4227,12 +4255,6 @@ class Daemon:
         self._tasks.append(
             asyncio.create_task(self._card_refresh_loop(), name="model-card-refresh")
         )
-        # TD-5223: a stop-file left from before (or made by another tool)
-        # stops this daemon too, and later changes to it are followed.
-        engaged, reason = await asyncio.to_thread(cu_stopfile.stop_state)
-        if engaged:
-            self.set_computer_use_killed(True, write_file=False)
-            self._cu_reason = reason
         self._tasks.append(asyncio.create_task(self._cu_stop_watch(), name="cu-stop-watch"))
         self._tasks.append(
             asyncio.create_task(self._code_feed.run(self._shutdown_event), name="code-feed")
@@ -4722,8 +4744,16 @@ class Daemon:
             async with self._start_within("checking out a worktree", CHECK_OUT_LIMIT):
                 await finish_checkout(worktree)
             await self._session_store.set_worktree(record.session_id, worktree.to_record())
+        rebuilt = None
+        if loaded is not None and loaded.conversation is None and loaded.events:
+            # TD-5574: it could be read but never continued.
+            rebuilt = await asyncio.to_thread(
+                self._session_persist.rebuild_conversation, record.session_id, loaded.events
+            )
+            if rebuilt is not None:
+                loaded = LoadedSession(events=loaded.events, conversation=rebuilt.messages)
         if loaded is not None and loaded.conversation is not None:
-            await self._revive_session(record.session_id, root, loaded)
+            await self._revive_session(record.session_id, root, loaded, rebuilt)
             return
         final_state = "interrupted"
         if record.state in {"complete", "failed", "cancelled"} and (
@@ -5086,6 +5116,7 @@ class Daemon:
             # must not let the lock go, or the stop return, before the thread
             # has finished writing into the data folder.
             result = await tracked(self._persist_event(session_id, event))
+            event_log.saved(event)
             if result.trimmed:
                 await event_log.drop_before(result.earliest_seq)
                 await self._keep_task_list_on_disk(session_id, event_log)
@@ -7104,6 +7135,8 @@ class Daemon:
                 or self.hub.holds_full_trust(_connection)
             )
             report = await self._diagnostics_report(devices_named=devices_named)
+            if self._recoveries():  # its rows name them, so somebody was told
+                await self._note_told(shown=True)
             return report.model_dump_json()
 
         # ── Carry on with a newer version's data (TD-5399) ─────────────
@@ -7229,7 +7262,11 @@ class Daemon:
         return None
 
     async def _revive_session(
-        self, session_id: str, workspace_path: str, loaded: LoadedSession
+        self,
+        session_id: str,
+        workspace_path: str,
+        loaded: LoadedSession,
+        rebuilt: RebuiltConversation | None = None,
     ) -> None:
         """Start a loop on a persisted conversation.
 
@@ -7262,6 +7299,10 @@ class Daemon:
             conversation = loaded.conversation
             goes_on = cut and await self._goes_on_waiting(sess, record, conversation)
             sess.conversation[:] = repair_cut_conversation(conversation) if cut else conversation
+        # A chat that was talked in has a log: it is damaged or gone (TD-5574).
+        no_log = not loaded.events and bool(window_user_turns(sess.conversation))
+        if no_log:
+            sess.event_log.begins_later()
         # TD-5123: plan mode is read-only, so a restart keeps it. Set before
         # the loop starts, so no turn and no tier_state sees it off.
         if restored_plan_mode(record.plan_mode if record is not None else None, loaded.events):
@@ -7289,6 +7330,14 @@ class Daemon:
         await self._attach_session_runtime(sess)
         if cut and not goes_on:
             await self._seal_cut_turn(sess)
+        if rebuilt is not None:
+            await sess.event_log.add(
+                ChatRecovered(
+                    session_id=session_id, lost="conversation", kept_as=rebuilt.kept_as, seq=1
+                )
+            )
+        elif no_log:
+            await sess.event_log.add(ChatRecovered(session_id=session_id, lost="log", seq=1))
         # TD-5155: messages accepted before the stop come back held.
         rows = await asyncio.to_thread(self._session_persist.load_queue, session_id)
         await restore_queue(sess, rows, loaded.events)
@@ -8767,6 +8816,32 @@ class Daemon:
             return
         save_remote_port(self.data_dir, self.ws_server.port)
 
+    async def _send_trimmed(
+        self, connection: Any, peer: PeerView, session: Session, wanted: int, earliest: int
+    ) -> None:
+        """Tell a window that the log now begins at *earliest*, after the *wanted* event."""
+        await self.ws_server.push(
+            connection,
+            LogTrimmed(
+                session_id=session.id, requested_from_seq=wanted, earliest_seq=earliest
+            ).model_dump_json(),
+        )
+        # TD-5201: and, for a window, what the saved conversation still
+        # has of it. Built off the loop from copies: a long conversation
+        # takes a while to walk and redact.
+        if peer.history:
+            window = session.event_log.all_events
+            history = await asyncio.to_thread(
+                restorable_history, session.id, list(session.conversation), window
+            )
+            # TD-5574: with the messages it no longer has.
+            earlier = await asyncio.to_thread(self._session_persist.load_earlier, session.id)
+            history = await asyncio.to_thread(with_earlier, history, earlier, window)
+            hosts = service_hosts(self.config.model_dump()) if peer.machine else frozenset()
+            await self.ws_server.push(
+                connection, outbound_event(history, peer, hosts).model_dump_json()
+            )
+
     async def _handle_attach(self, msg: Attach, session: Session, connection: Any) -> str | None:
         """Handle an attach: replay events from from_seq, then stream live."""
         session_id = session.id
@@ -8802,35 +8877,17 @@ class Daemon:
         # the same gap/dup rules over whatever is still in the window.
         earliest = session.event_log.earliest_seq
         if msg.from_seq < earliest:
-            await self.ws_server.push(
-                connection,
-                LogTrimmed(
-                    session_id=session_id,
-                    requested_from_seq=msg.from_seq,
-                    earliest_seq=earliest,
-                ).model_dump_json(),
-            )
-            # TD-5201: and, for a window, what the saved conversation still
-            # has of it. Built off the loop from copies: a long conversation
-            # takes a while to walk and redact.
-            if peer.history:
-                history = await asyncio.to_thread(
-                    restorable_history,
-                    session_id,
-                    list(session.conversation),
-                    session.event_log.all_events,
-                )
-                await self.ws_server.push(
-                    connection, outbound_event(history, peer, hosts).model_dump_json()
-                )
+            await self._send_trimmed(connection, peer, session, msg.from_seq, earliest)
         replay_from = max(msg.from_seq, earliest)
         replayed = replay_from - 1
         # TD-5568: what the live stream goes on from is the last event sent
         # here, not the last one there is when it starts: the log goes on
         # while the replay is sent, and what came meanwhile reached no window.
         # A client that asks past the end gets what comes from now on.
-        followed = min(replayed, session.event_log.last_seq)
-        events = session.event_log.events_from(replay_from)
+        # What is not saved yet comes with the live stream (TD-5574).
+        shown_seq = session.event_log.shown_seq
+        followed = min(replayed, shown_seq)
+        events = [e for e in session.event_log.events_from(replay_from) if e.seq <= shown_seq]
         if peer.replay_events:
             known = self._sent_seq.get(conn_key)
             shown = [outbound_event(event, peer, hosts) for event in events]
@@ -8870,7 +8927,16 @@ class Daemon:
                     new_seq = await session.event_log.wait_for_new_event(seen_seq)
                     # Read each wake: the config may have changed since attach.
                     live = service_hosts(self.config.model_dump()) if peer.machine else ()
-                    for event in session.event_log.events_from(seen_seq + 1):
+                    new = session.event_log.events_from(seen_seq + 1)
+                    if new and new[0].seq > seen_seq + 1:
+                        # TD-5574: the log let go of events this slow window had yet
+                        # to be sent: told as when it asks for them itself.
+                        await self._send_trimmed(
+                            connection, peer, session, seen_seq + 1, new[0].seq
+                        )
+                    for event in new:
+                        if event.seq > new_seq:
+                            break  # not saved yet
                         await self.ws_server.push(
                             connection, outbound_event(event, peer, live).model_dump_json()
                         )
@@ -10316,8 +10382,27 @@ class Daemon:
 
     def _store_recoveries(self) -> list[StoreRecovered]:
         """ERR2B-04: each store that could not be read at start, and what came back."""
+        return [_store_recovered(row) for row in self._recoveries()]
+
+    def _recoveries(self) -> list[Recovery]:
         found = [self._session_store.recovery, jobs_recovery(self.data_dir), self._audit_recovery]
-        return [_store_recovered(r) for r in (*found, *self._kept_files()) if r is not None]
+        rows = [row for row in (*found, *self._kept_files()) if row is not None]
+        known = {(row.store, row.kept_as) for row in rows}
+        return [*(row for row in self._untold if (row.store, row.kept_as) not in known), *rows]
+
+    async def _note_told(self, *, shown: bool) -> None:
+        """What nobody was shown is kept for a later run's window too (TD-5574)."""
+        async with self._untold_lock:
+            rows = self._recoveries()
+            if shown:
+                self._told_recoveries.update((row.store, row.kept_as) for row in rows)
+            left = [row for row in rows if (row.store, row.kept_as) not in self._told_recoveries]
+            await write_off_loop(keep_untold, self.data_dir, left)
+
+    def _shows_recoveries(self, connection: Any) -> bool:
+        """A window on this computer; ``tst`` here reads past them, a phone gets none."""
+        peer = self.ws_server.peer_view(connection)
+        return peer.loopback and peer.history
 
     def _kept_files(self, since: int = 0) -> list[Recovery]:
         """The small files kept aside, in the data folder and in the chats' projects."""
@@ -10332,14 +10417,19 @@ class Daemon:
         for row in self._kept_files(since):
             payload = scrub_wire_json(_store_recovered(row).model_dump_json())
             await self.ws_server.broadcast(payload, loopback_only=True, exclude=exclude)
+        open_ones = self.ws_server.viewer_connections()
+        await self._note_told(shown=any(map(self._shows_recoveries, open_ones)))
 
     async def _on_handshake(self, connection: Any) -> None:
         await self.hub.on_handshake(connection)
         await self._tell_kept_files(exclude=connection)
         if self.ws_server.peer_view(connection).loopback:
-            for event in self._store_recoveries():
+            found = self._store_recoveries()
+            for event in found:
                 with contextlib.suppress(Exception):
                     await self.ws_server.push(connection, event.model_dump_json())
+            if found and self._shows_recoveries(connection):
+                await self._note_told(shown=True)
         if self._cu_killed:
             # TD-5223: a window that opens while stopped shows it at once.
             with contextlib.suppress(Exception):

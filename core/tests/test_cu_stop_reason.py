@@ -15,6 +15,7 @@ import asyncio
 import json
 import os
 import sys
+import time
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -282,3 +283,25 @@ async def test_a_reason_left_from_before_start_shows_at_once(tmp_path: Path, fle
         state = await recv_until(ws, lambda f: f.get("type") == "cu_kill_state")
     assert state["killed"] is True
     assert state["reason"] == "paused"
+
+
+async def test_a_window_that_comes_first_is_told_of_a_stop_from_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TD-5574: the file was read after the door opened. A window that came in between was
+    told nothing, and the watch saw no change to tell it later."""
+    _write(f"{cu_stopfile.STOPPED_REASON}\n")
+    real = cu_stopfile.stop_state
+
+    def slowly() -> Any:
+        time.sleep(1.0)
+        return real()
+
+    monkeypatch.setattr(cu_stopfile, "stop_state", slowly)
+    fleet = Fleet(monkeypatch)
+    try:
+        async with window(await fleet.start(tmp_path / "data")) as ws:
+            told = await recv_until(ws, lambda f: f["type"] == "cu_kill_state")
+    finally:
+        await fleet.close()
+    assert (told["killed"], told["reason"]) == (True, "stopped")

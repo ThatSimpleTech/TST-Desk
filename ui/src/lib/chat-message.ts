@@ -22,7 +22,7 @@ import type {
 /** What a "notice" row tells the reader about messages it cannot show
  *  (TD-5201): gone from the log with nothing saved, left out to keep the
  *  history small, or folded into a compaction summary. */
-export type NoticeKind = "trimmed" | "truncated" | "summarized" | "handover";
+export type NoticeKind = "trimmed" | "truncated" | "summarized" | "handover" | "gap" | "recovered";
 
 /** The tier and model that wrote a reply (JOURNEY1-10), from `assistant_model`. */
 export interface ReplyAuthor {

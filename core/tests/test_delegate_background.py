@@ -394,15 +394,18 @@ async def test_a_failed_turn_keeps_what_its_helpers_had(tmp_path: Path) -> None:
 async def test_a_stopped_writer_names_the_branch_with_its_files(tmp_path: Path) -> None:
     """TD-5574: its files are on a branch, and nobody was told which."""
 
+    wrote = asyncio.Event()
+
     def slow_after_writing(request: ChatCompletionRequest) -> float:
-        return 60 if request.messages[-1].role == "tool" else 0
+        if request.messages[-1].role != "tool":
+            return 0
+        wrote.set()
+        return 60
 
     provider = _Provider(_writer, delay=slow_after_writing)
     repo, parent = _repo_parent(tmp_path, provider)
     await _bg(parent, "write a.txt")
-    async with asyncio.timeout(10):
-        while len(provider.calls) < 2:
-            await asyncio.sleep(0.01)
+    await asyncio.wait_for(wrote.wait(), 10)
     await parent.workers.stop_all("the turn failed")
     [job] = parent.workers.all()
     assert git(repo, "show", f"{job.branch}:a.txt") == "a body\n"

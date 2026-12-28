@@ -2984,6 +2984,19 @@ export interface EventUnreadable extends DaemonEvent {
   kind: string;
 }
 
+/** A chat goes on with what was left of its files (TD-5574).
+ *
+ *  Logged when the chat is first used after the loss, so the chat itself says from where on
+ *  the model may know less, or the window show less, than was there. */
+export interface ChatRecovered extends DaemonEvent {
+  type: "chat_recovered";
+  session_id: string;
+  /** Which of the two was damaged or gone. */
+  lost: "conversation" | "log";
+  /** The damaged file's new name in the chat's folder; empty when it was gone. */
+  kept_as: string;
+}
+
 /** A store file could not be read at start and was kept aside (ERR2B-04).
  *
  *  Sent to each of this computer's windows when it connects, for as long as the daemon
@@ -3007,7 +3020,11 @@ export interface StoreRecovered extends DaemonEvent {
     | "grok"
     | "templates"
     | "phone_key"
-    | "setting";
+    | "setting"
+    | "phones"
+    | "computers"
+    | "conversation"
+    | "earlier";
   kept_as: string;
   from_backup: number;
   rebuilt: number;
@@ -6340,6 +6357,7 @@ export type DaemonEventUnion =
   | PhoneChange
   | StoreRecovered
   | EventUnreadable
+  | ChatRecovered
   | PhonePermissionLapsed
   | McpImportPreview
   | MachineList

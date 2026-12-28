@@ -197,9 +197,7 @@ async def test_a_stop_in_an_idle_chat_is_still_nothing() -> None:
 
 
 def _ended(**fields: Any) -> TurnComplete:
-    return TurnComplete(
-        session_id="s", tokens=0, cost=0, tier="brain", duration=0, seq=1, **fields
-    )
+    return TurnComplete(session_id="s", tokens=0, cost=0, tier="brain", duration=0, seq=1, **fields)
 
 
 def test_a_stopped_turn_is_kept_as_stopped() -> None:

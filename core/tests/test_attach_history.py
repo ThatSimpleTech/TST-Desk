@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +21,7 @@ from tstd.protocol import (
     ToolCall,
     ToolResult,
     TurnComplete,
+    UserTurn,
 )
 from tstd.provider import ChatMessage, FunctionCall
 from tstd.provider import ToolCall as WireCall
@@ -63,13 +66,8 @@ async def _recv(ws: Any) -> dict[str, Any]:
     return dict(json.loads(await asyncio.wait_for(ws.recv(), timeout=5)))
 
 
-async def _attach(tmp_path: Path, from_seq: int, features: list[str], count: int) -> list[Any]:
-    """Seed, start a daemon, attach from *from_seq*, and take *count* frames."""
-    data_dir = tmp_path / "data"
-    workspace = tmp_path / "ws"
-    data_dir.mkdir()
-    workspace.mkdir()
-    await _seed(data_dir, workspace)
+@asynccontextmanager
+async def _daemon(data_dir: Path) -> AsyncIterator[Daemon]:
     daemon = Daemon(data_dir=data_dir)
     task = asyncio.create_task(daemon.run())
     try:
@@ -77,16 +75,31 @@ async def _attach(tmp_path: Path, from_seq: int, features: list[str], count: int
             if daemon.ws_server.port:
                 break
             await asyncio.sleep(0.05)
-        ws = await connect(f"ws://127.0.0.1:{daemon.ws_server.port}")
-        hello = {"type": "hello", "token": daemon.ws_server.token, "version": PROTOCOL_VERSION}
-        await ws.send(json.dumps({**hello, "features": features}))
-        assert (await _recv(ws))["type"] == "hello_ack"
-        await ws.send(json.dumps({"type": "attach", "session_id": SID, "from_seq": from_seq}))
-        frames = [await _recv(ws) for _ in range(count)]
-        await ws.close()
+        yield daemon
     finally:
         daemon._shutdown_event.set()
         await asyncio.gather(task, return_exceptions=True)
+
+
+@asynccontextmanager
+async def _client(daemon: Daemon, features: list[str]) -> AsyncIterator[Any]:
+    async with connect(f"ws://127.0.0.1:{daemon.ws_server.port}") as ws:
+        hello = {"type": "hello", "token": daemon.ws_server.token, "version": PROTOCOL_VERSION}
+        await ws.send(json.dumps({**hello, "features": features}))
+        assert (await _recv(ws))["type"] == "hello_ack"
+        yield ws
+
+
+async def _attach(tmp_path: Path, from_seq: int, features: list[str], count: int) -> list[Any]:
+    """Seed, start a daemon, attach from *from_seq*, and take *count* frames."""
+    data_dir = tmp_path / "data"
+    workspace = tmp_path / "ws"
+    data_dir.mkdir()
+    workspace.mkdir()
+    await _seed(data_dir, workspace)
+    async with _daemon(data_dir) as daemon, _client(daemon, features) as ws:
+        await ws.send(json.dumps({"type": "attach", "session_id": SID, "from_seq": from_seq}))
+        frames = [await _recv(ws) for _ in range(count)]
     return [f for f in frames if f["type"] != "ready"]
 
 
@@ -145,3 +158,61 @@ async def test_the_replay_ends_with_replay_done(tmp_path: Path) -> None:
 async def test_a_client_that_did_not_ask_gets_no_replay_done(tmp_path: Path) -> None:
     frames = await _attach(tmp_path, 503, [], 3)
     assert all(f["type"] != "replay_done" for f in frames)
+
+
+@pytest.mark.asyncio
+async def test_a_long_chats_first_messages_outlive_its_log_and_a_compaction(tmp_path: Path) -> None:
+    """TD-5574: the log had let go of them and the conversation holds a summary, so the
+    person's own messages were gone from the screen for good."""
+    data_dir, workspace = tmp_path / "data", tmp_path / "ws"
+    data_dir.mkdir()
+    workspace.mkdir()
+    await SessionStore(data_dir).upsert(SID, str(workspace), "idle")
+    persist = SessionPersist(data_dir, log_max_events=20)
+    persist.prepare(SID)
+    seq = 0
+    for n in range(12):
+        call = ToolCall(session_id=SID, tool_call_id=f"c{n}", name="fs_read", arguments={}, seq=1)
+        for event in (
+            UserTurn(session_id=SID, turn_id=f"t{n}", content=f"question {n}", seq=1),
+            AssistantDelta(session_id=SID, delta="I look.", response_id=f"a{n}", seq=1),
+            call,
+            AssistantDelta(session_id=SID, delta=f"answer {n}", response_id=f"b{n}", seq=1),
+            TurnComplete(session_id=SID, tokens=1, cost=0.0, tier="brain", duration=1.0, seq=1),
+        ):
+            seq += 1
+            event.seq = seq
+            persist.append_event(SID, event)
+    summary = "[Earlier conversation compacted] (11 user turns)\nWhat was done."
+    persist.save_conversation(
+        SID,
+        [
+            ChatMessage(role="system", content="You are an agent."),
+            ChatMessage(role="system", content=summary),
+            ChatMessage(role="user", content="question 11"),
+            ChatMessage(role="assistant", content="answer 11"),
+        ],
+    )
+    async with _daemon(data_dir) as daemon, _client(daemon, ["history"]) as ws:
+        await ws.send(json.dumps({"type": "attach", "session_id": SID, "from_seq": 1}))
+        while (frame := await _recv(ws))["type"] != "conversation_history":
+            pass
+    rows = [(m["role"], m["text"]) for m in frame["messages"]]
+    assert rows[:4] == [
+        *(("user", "question 0"), ("assistant", "answer 0")),
+        *(("user", "question 1"), ("assistant", "answer 1")),
+    ]
+    # Up to the turn the log now begins in, whose question it no longer has.
+    first = await _first_question(data_dir)
+    mine = [text for role, text in rows if role == "user"]
+    assert mine == [f"question {n}" for n in range(first)]
+
+
+async def _first_question(data_dir: Path) -> int:
+    """The number of the first question that is still in the log."""
+    log = await asyncio.to_thread((data_dir / "sessions" / SID / "events.jsonl").read_text)
+    return min(
+        int(event["content"].split()[1])
+        for event in map(json.loads, log.splitlines())
+        if event["type"] == "user_turn"
+    )

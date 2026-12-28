@@ -62,6 +62,7 @@ from .protocol import (
     ToolResult,
     TurnAttachment,
     TurnComplete,
+    UserTurn,
     WorkerJobInfo,
     WorkerResult,
     WorkGoal,
@@ -329,6 +330,10 @@ class SessionEventLog:
         self._seq = 0
         self._lock = asyncio.Lock()
         self._new_event = asyncio.Event()
+        # The numbers of the events a window is told only once they are saved
+        # (TD-5574). What comes after one waits with it: a window reads the
+        # log in order.
+        self._unsaved: set[int] = set()
         self._subscribers: list[EventSubscriber] = []
         # A key split across a stream's chunks (TD-5451): each chunk is read
         # after what came before it in its stream.
@@ -434,13 +439,36 @@ class SessionEventLog:
         async with self._lock:
             for event in events:
                 self._stamp(event)
+            seqs = [event.seq for event in events]
         # Notify subscribers outside the lock so they can read the log
-        for event in events:
-            for sub in self._subscribers:
-                try:
-                    await sub(event, self)
-                except Exception:
-                    log.exception("event subscriber failed")
+        try:
+            for event in events:
+                for sub in self._subscribers:
+                    try:
+                        await sub(event, self)
+                    except Exception:
+                        log.exception("event subscriber failed")
+                self.saved(event)
+        finally:
+            # Also when nothing saves this log, or the write was given up.
+            if not self._unsaved.isdisjoint(seqs):
+                self._unsaved.difference_update(seqs)
+                self._wake()
+
+    def saved(self, event: DaemonEvent) -> None:
+        """*event* is on disk, so the windows may be told (TD-5574)."""
+        if event.seq in self._unsaved:
+            self._unsaved.discard(event.seq)
+            self._wake()
+
+    @property
+    def shown_seq(self) -> int:
+        """The last number a window may be told: all before it that has to be saved is."""
+        return min(self._unsaved) - 1 if self._unsaved else self._seq
+
+    def _wake(self) -> None:
+        self._new_event.set()
+        self._new_event = asyncio.Event()
 
     def _stamp(self, event: DaemonEvent) -> None:
         """Give *event* the next seq and store it (the lock held)."""
@@ -456,8 +484,9 @@ class SessionEventLog:
             event.ts = time.time()
         share_repeated(event)
         self._events.append(event)
-        self._new_event.set()
-        self._new_event = asyncio.Event()
+        if self._subscribers and _saved_first(event):
+            self._unsaved.add(event.seq)
+        self._wake()
 
     def _scrub_stream(self, event: DaemonEvent) -> tuple[list[DaemonEvent], DaemonEvent | None]:
         """A streamed chunk, scrubbed after the rest of its stream (TD-5451).
@@ -553,14 +582,13 @@ class SessionEventLog:
         return False
 
     async def wait_for_new_event(self, seen_seq: int) -> int:
-        """Wait until a new event beyond `seen_seq` is available.
+        """Wait until a window may be told an event beyond `seen_seq`.
 
-        Returns the new last_seq.
+        Returns the last such number (``shown_seq``).
         """
-        if self._seq > seen_seq:
-            return self._seq
-        await self._new_event.wait()
-        return self._seq
+        while self.shown_seq <= seen_seq:
+            await self._new_event.wait()
+        return self.shown_seq
 
     @property
     def last_seq(self) -> int:
@@ -568,8 +596,8 @@ class SessionEventLog:
 
     @property
     def earliest_seq(self) -> int:
-        """Smallest seq still in the window. ``1`` when the log is empty."""
-        return self._events[0].seq if self._events else 1
+        """Smallest seq still in the window; the next one's when the log is empty."""
+        return self._events[0].seq if self._events else self._seq + 1
 
     @property
     def all_events(self) -> list[DaemonEvent]:
@@ -592,6 +620,21 @@ class SessionEventLog:
         self._events = ordered
         self._ordered = True
         self._seq = max(event.seq for event in ordered) if ordered else 0
+
+    def begins_later(self) -> None:
+        """This empty log had events once (TD-5574): what comes now is not its first, so a
+        window that opens the chat is told so and sent what the conversation has."""
+        if not self._events and self._seq == 0:
+            self._seq = 1
+
+
+def _saved_first(event: DaemonEvent) -> bool:
+    """Whether *event* goes to disk before any window is told (TD-5574): the person's own
+    messages and how a turn or a chat ended. A kill between the two lost a message the
+    person had seen in the chat. An answer's pieces are shown at once, as they come."""
+    if isinstance(event, SessionStateEvent):
+        return event.state in ("complete", "failed", "cancelled")
+    return isinstance(event, UserTurn | ConversationReset | TurnComplete)
 
 
 def _seq_of(event: DaemonEvent) -> int:
