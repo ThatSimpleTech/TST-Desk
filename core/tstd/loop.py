@@ -1855,6 +1855,8 @@ def session_boundary(session: Session) -> Boundary:
     allowed = session.boundary_config.allowed_hosts
     interactive_web = False
     if not session.contained:
+        # Brings httpx in while a chat opens, as a turn needs it: loaded by the
+        # first turn itself it held up the first answer by 70 ms (TD-5572).
         from .tools.web_search import search_hosts
 
         if session.config is not None:

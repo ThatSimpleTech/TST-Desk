@@ -39,8 +39,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import ConfigDict, Field, ValidationError, field_validator
 
+from .late_model import BaseModel
 from .logging import get_logger, known_secrets_count, redact_secrets, redact_structure
 from .protocol import (
     CodeFeed,

@@ -14,10 +14,9 @@ import asyncio
 from typing import TYPE_CHECKING
 from urllib.parse import parse_qs, urlsplit, urlunsplit
 
-import httpx
-
 from ..alert_text import message_for
 from ..keychain import KeychainError, get_telegram_bot_url
+from ..late import httpx
 from ..logging import get_logger
 from ..protocol import DaemonEvent
 

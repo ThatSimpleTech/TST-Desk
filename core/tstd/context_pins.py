@@ -12,9 +12,10 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from .context.tokens import heuristic_count
+from .late_model import BaseModel
 from .logging import get_logger
 from .store_recovery import keep_damaged
 

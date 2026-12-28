@@ -308,11 +308,12 @@ def _register_builtins(registry: ToolRegistry, *, search: SearchConfig | None = 
     These are the filesystem and shell tools that the agent loop needs
     to function.  Extensions (MCP, etc.) are registered separately.
     """
-    # Local import: the web module pulls in httpx, and the registry is
-    # imported by code that never searches (TD-4808).
-    from .web_search import search_hosts
 
     def _search_hosts() -> tuple[str, ...]:
+        # Local import: the web module pulls in httpx, and a registry is made
+        # for every chat that is shown (TD-4808, TD-5572).
+        from .web_search import search_hosts
+
         # Closed over at registry build so a daemon session does not
         # classify against the no-arg library cache (TD-4843).
         return search_hosts(search)

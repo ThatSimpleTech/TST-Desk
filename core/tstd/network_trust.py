@@ -28,8 +28,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-import httpx
-
+from .late import httpx
 from .logging import get_logger
 
 log = get_logger("tstd.network_trust")

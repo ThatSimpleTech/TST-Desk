@@ -30,11 +30,9 @@ from email.utils import parsedate_to_datetime
 from typing import Any, Literal, Protocol
 from urllib.parse import urlsplit
 
-import httpx
-from httpx_sse import aconnect_sse
-
 from .credit import QUOTA_EXHAUSTED, names_quota, spent_code, spent_status
 from .keychain import invalid_key_message, unsendable_key_position
+from .late import httpx, httpx_sse
 from .logging import get_logger, redact_secrets
 from .net import direct_transport
 from .net_log import REQUEST_HOOKS
@@ -1725,7 +1723,7 @@ class ProviderClient:
             wire = wire_for(call.api)
             reader = wire.reader(request, self.base_url)
             try:
-                async with aconnect_sse(
+                async with httpx_sse.aconnect_sse(
                     self._client,
                     "POST",
                     f"{self.base_url}{wire.path}",

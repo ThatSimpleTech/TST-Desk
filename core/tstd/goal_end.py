@@ -37,11 +37,11 @@ module holds the words and how the answer is read.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
+from .late import late_re as re
 from .protocol import TaskListItem
 from .todo_notes import NOTE_PREFIX
 from .verdict import SIGNS

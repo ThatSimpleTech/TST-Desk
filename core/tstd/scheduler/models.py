@@ -17,7 +17,6 @@ from typing import Annotated, Literal, cast, get_args
 from zoneinfo import ZoneInfo
 
 from pydantic import (
-    BaseModel,
     BeforeValidator,
     ConfigDict,
     Field,
@@ -27,6 +26,7 @@ from pydantic import (
 )
 
 from ..form_refusal import sentence
+from ..late_model import BaseModel
 from ..logging import redact_secrets
 from ..protocol import TurnOutcome
 from .calendar_path import CalendarPathError, normalize_skip_calendar, normalize_skip_match

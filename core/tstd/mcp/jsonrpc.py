@@ -13,8 +13,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
-from jsonschema import SchemaError
-from jsonschema.validators import validator_for
+from ..late import jsonschema
 
 # Handshake / tools/list — allow slow npx/uvx cold starts while still bounding hung servers.
 HANDSHAKE_TIMEOUT = 30.0
@@ -216,11 +215,11 @@ def check_remote_tool(server_id: str, tool: McpRemoteTool) -> McpRemoteTool | Ex
     try:
         schema = normalize_input_schema(flatten_root_combinators(tool.parameters))
         refuse_outside_refs(schema)
-        validator_for(schema).check_schema(schema)
+        jsonschema.validators.validator_for(schema).check_schema(schema)
         json.dumps(schema)
     except UnusableSchema as e:
         return ExcludedTool(name=tool.name, reason=f"input schema: {e}")
-    except SchemaError as e:
+    except jsonschema.SchemaError as e:
         return ExcludedTool(name=tool.name, reason=f"input schema is invalid: {e.message}")
     except (TypeError, ValueError) as e:
         return ExcludedTool(name=tool.name, reason=f"input schema is not JSON: {e}")

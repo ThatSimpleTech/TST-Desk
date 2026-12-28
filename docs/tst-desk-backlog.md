@@ -18251,6 +18251,26 @@ showing "Working" until something else in the list changed. The start of a secon
 
 **Size:** 1 · **Depends on:** TD-5523 · **Status:** Done
 
+### TD-5572 — The engine starts sooner and takes less memory
+
+At rest, with no chat in it, the packed engine took 93 MB, and with a very long chat 127 MB. It built a reader and a
+writer for each of its 230 messages, loaded every library any of its tools could need, and kept what a start or a turn
+had needed for a moment. As one file it also unpacked itself at every start: half a second, and 82 MB in `/tmp`, which
+many systems keep in memory.
+
+- [x] A message model, a long key pattern and a library that only some work needs come with their first use. A broken
+      message is refused in the same words, and the same keys are hidden
+- [x] A long chat's log takes less than half: events of one shape share what pydantic notes for each
+- [x] The packed engine carries no docstrings but the ones that describe tools, and nothing of the packing tools
+- [x] What a start, an opened chat or a turn needed goes back to the system soon after (Linux with glibc)
+- [x] The AppImage, the `.deb` and the `.rpm` carry the engine as a folder, and `tstd` in `usr/bin` starts it. An
+      installed one-file version is updated to it, and back
+- [x] An engine that runs while a newer version is installed over it goes on reading its own files
+- [x] Tests: `test_late_model.py`, `test_late.py`, `test_event_log_memory.py`, `test_memory_back.py`,
+      `test_pack_tstd.py`, `test_packed_engine.py`, `test_build_sidecar.py`
+
+**Size:** 8 · **Depends on:** TD-1301, TD-5199 · **Status:** In review
+
 ### TD-5573 — The provider's own reason, whole and without a key, and a notice that is not used up
 
 TD-5462 words a failure by its status and keeps the provider's sentence. Several forms still lost it. An answer

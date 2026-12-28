@@ -16,7 +16,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-import regex
+from ..late import regex
 
 #: The parts of a pattern whose meaning inside a block is certain. A pattern
 #: with any other part (``(?x)``, ``\\G``, ``\\p{…}``, fuzzy ``{e<=1}``, nested

@@ -36,10 +36,10 @@ from pathlib import Path
 from typing import Any, Literal, TextIO
 from urllib.parse import quote
 
-import segno
 import yaml
 
 from .data_version import read_only
+from .late import segno
 from .logging import get_logger
 from .protocol import PairingCode, RemoteDeviceSummary
 

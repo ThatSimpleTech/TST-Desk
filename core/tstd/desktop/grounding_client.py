@@ -19,10 +19,9 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
-import httpx
-
 from ..config import ModelDiscoveryError, is_loopback_url
 from ..discovery import discover_model
+from ..late import httpx
 from ..logging import get_logger
 from ..net import direct_transport
 

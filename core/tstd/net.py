@@ -19,7 +19,7 @@ from __future__ import annotations
 from ipaddress import ip_address, ip_network
 from urllib.parse import urlsplit
 
-import httpx
+from .late import httpx
 
 _PRIVATE_NETS = (
     ip_network("10.0.0.0/8"),

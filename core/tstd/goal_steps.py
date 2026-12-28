@@ -103,13 +103,12 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
-from jsonschema import Draft202012Validator
-
 from .after_write import WRITE_TOOLS
 from .app_goal import APP_WROTE, app_goal
 from .config import GoalCheckMode, LoopEnforcement, LoopReview
 from .file_rewind import apply_rewind, plan_rewind
 from .file_rewind_log import RewindError
+from .late import jsonschema
 from .logging import get_logger
 from .protocol import GoalAnswer, GoalCheck, TaskListItem, WorkGoal
 from .provider import ChatMessage, ToolDefinition
@@ -389,7 +388,7 @@ def sets_goal(calls: Sequence[tuple[str, Mapping[str, Any]]]) -> bool:
 
 def _saves_goal(arguments: Mapping[str, Any]) -> bool:
     """The two checks a ``task_list`` call meets before it is saved, in their order."""
-    if not Draft202012Validator(TASK_LIST_TOOL.parameters).is_valid(dict(arguments)):
+    if not jsonschema.Draft202012Validator(TASK_LIST_TOOL.parameters).is_valid(dict(arguments)):
         return False
     try:
         _, goal = read_call(arguments["tasks"], arguments["goal"])

@@ -3,7 +3,14 @@
   "bundle": {
     "linux": {
       "appimage": {
-        "bundleMediaFramework": true
+        "bundleMediaFramework": true,
+        "files": { "/usr/libexec/tst-desk/engine": "binaries/engine" }
+      },
+      "deb": {
+        "files": { "/usr/libexec/tst-desk/engine": "binaries/engine" }
+      },
+      "rpm": {
+        "files": { "/usr/libexec/tst-desk/engine": "binaries/engine" }
       }
     },
     "externalBin": [

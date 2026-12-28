@@ -7,6 +7,12 @@ the Tauri ``externalBin`` convention — then launches it against a scratch
 data dir to prove the bundle serves without a system Python, and reports
 binary size and cold-start time (acceptance: startup under 3 s).
 
+On Linux the engine is a folder, ``shell/binaries/engine`` (TD-5572), which
+tauri.linux.conf.json puts into the packages; ``tstd-<host triple>`` is then a
+few lines of shell that start it. One file unpacks itself at every start: half
+a second, and 82 MB in ``/tmp``, which many systems keep in memory. macOS and
+Windows stay with the one file.
+
 ``--if-missing`` skips the build when this host's sidecar already exists;
 tauri.conf.json's beforeDevCommand uses it so `tauri dev` pays the build
 once instead of on every start.
@@ -38,7 +44,10 @@ import fetch_agent_desktop
 CORE = Path(__file__).resolve().parent.parent
 REPO = CORE.parent
 ENTRY = CORE / "scripts" / "tstd_sidecar_entry.py"
+PACK = CORE / "scripts" / "pack_tstd.py"
 BINARIES = REPO / "shell" / "binaries"
+#: The engine as a folder, on the hosts that ship it so.
+ENGINE = BINARIES / "engine"
 CU_SRC = REPO / "mcp" / "tst-cu-mcp" / "src"
 STARTUP_BUDGET_S = 5.0
 #: Launches the budget is judged on (TD-5199). The first launch of a new
@@ -49,6 +58,27 @@ SMOKE_RUNS = 3
 
 # Data files importlib.resources must find inside the frozen bundle.
 DATAS = [(CORE / "tstd" / "config.yaml", "tstd")]
+
+
+#: Starts the engine's folder under the name the host, the terminal and the
+#: package tests know; ``exec`` keeps the process id. The folder is where the
+#: packages have it, or in ``shell/binaries``: beside this file there, and two
+#: levels up from the app that Tauri built and has not packed.
+LAUNCHER = """\
+#!/bin/sh
+me=$0
+case $me in */*) ;; *) me=./$me ;; esac
+while [ -L "$me" ]; do
+  to=$(readlink "$me")
+  case $to in /*) me=$to ;; *) me=${me%/*}/$to ;; esac
+done
+here=${me%/*}
+for folder in "$here/../libexec/tst-desk" "$here" "$here/../../binaries"; do
+  [ -x "$folder/engine/tstd" ] && exec "$folder/engine/tstd" "$@"
+done
+echo "tstd: its folder \\"engine\\" is missing" >&2
+exit 127
+"""
 
 
 def host_triple() -> str:
@@ -62,6 +92,35 @@ def host_triple() -> str:
 def bundles_agent_desktop() -> bool:
     """True on the hosts whose package carries the agent-desktop CLI."""
     return sys.platform.startswith("linux") or sys.platform == "darwin"
+
+
+def as_folder() -> bool:
+    """True on the hosts whose package carries the engine as a folder."""
+    return sys.platform.startswith("linux")
+
+
+def is_built(triple: str) -> bool:
+    """Whether everything the bundle needs of the engine is there."""
+    return target_path(triple).is_file() and (not as_folder() or (ENGINE / "tstd").is_file())
+
+
+def write_launcher(path: Path) -> None:
+    """The small program that starts the engine's folder (``LAUNCHER``)."""
+    path.write_text(LAUNCHER, encoding="utf-8")
+    path.chmod(0o755)
+
+
+def drop_links(folder: Path) -> None:
+    """Take out the links from one place in *folder* to another.
+
+    PyInstaller links a library that lies beside its package into the folder's
+    top. The ``.deb`` and the ``.rpm`` get a copy of what a link points to, so
+    each came twice: 14 MB. Those libraries name the place they are in, and
+    find each other without the links.
+    """
+    for path in sorted(folder.rglob("*")):
+        if path.is_symlink() and path.resolve().is_relative_to(folder.resolve()):
+            path.unlink()
 
 
 def target_path(triple: str) -> Path:
@@ -79,8 +138,9 @@ def build(triple: str) -> Path:
             "run",
             "--group",
             "sidecar",
-            "pyinstaller",
-            "--onefile",
+            "python",
+            str(PACK),
+            "--onedir" if as_folder() else "--onefile",
             "--name",
             "tstd",
             "--distpath",
@@ -103,6 +163,21 @@ def build(triple: str) -> Path:
             "mcp.types",
             "--exclude-module",
             "mcp.cli",
+            # The command lines of httpx and httpx2, and with them pygments; both
+            # do without. The others come from the development environment
+            # by way of plugins for mypy and pytest (TD-5572).
+            "--exclude-module",
+            "httpx._main",
+            "--exclude-module",
+            "httpx2._main",
+            "--exclude-module",
+            "pydantic.mypy",
+            "--exclude-module",
+            "mypy",
+            "--exclude-module",
+            "_pytest",
+            "--exclude-module",
+            "setuptools",
             "--collect-all",
             "PIL",
             # PDF text for attachments and fs_read (TD-5131, TD-5130). Imported
@@ -127,12 +202,19 @@ def build(triple: str) -> Path:
         for src, dest in DATAS:
             cmd += ["--add-data", f"{src}{os.pathsep}{dest}"]
         cmd.append(str(ENTRY))
-        subprocess.run(cmd, check=True, cwd=CORE)
+        env = {**os.environ, "PYTHONNODEBUGRANGES": "1"}  # read by pack_tstd.py's compiler
+        subprocess.run(cmd, check=True, cwd=CORE, env=env)
         # PyInstaller appends .exe on Windows, and Tauri's externalBin
         # lookup expects the suffix on the triplet file name too.
         built = Path(work) / f"tstd{'.exe' if sys.platform == 'win32' else ''}"
         BINARIES.mkdir(parents=True, exist_ok=True)
         target = target_path(triple)
+        if as_folder():
+            drop_links(built)
+            shutil.rmtree(ENGINE, ignore_errors=True)
+            shutil.move(str(built), ENGINE)
+            write_launcher(target)
+            return target
         shutil.move(str(built), target)
         target.chmod(0o755)
         if sys.platform == "darwin":
@@ -360,12 +442,13 @@ def main() -> int:
         except fetch_agent_desktop.FetchError as exc:
             print(f"agent-desktop: {exc}", file=sys.stderr)
             return 1
-    if args.if_missing and target_path(triple).is_file():
+    if args.if_missing and is_built(triple):
         print(f"sidecar up to date: {target_path(triple)}")
         return 0
     print(f"building tstd-{triple} ...")
     binary = build(triple)
-    size_mb = binary.stat().st_size / (1024 * 1024)
+    parts = [p for p in ENGINE.rglob("*") if p.is_file()] if as_folder() else [binary]
+    size_mb = sum(p.stat().st_size for p in parts) / (1024 * 1024)
     startup, times = best_startup(binary)
     print(f"binary:  {binary}")
     print(f"size:    {size_mb:.1f} MB")

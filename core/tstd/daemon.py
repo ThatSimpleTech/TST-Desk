@@ -274,6 +274,7 @@ from .mcp_settings import (
     value_summaries,
 )
 from .mcp_values import url_host
+from .memory_back import MemoryBack, share_heaps
 from .memory_commit import MemoryCommitter
 from .memory_pref import load_global_memory, save_global_memory
 from .memory_store import (
@@ -1809,6 +1810,7 @@ class Daemon:
         self._sent_seq: dict[tuple[int, str], int] = {}
         # TD-5131: chip measurements, off the connection's message pump.
         self._extractions = Extractions()
+        self._memory_back = MemoryBack()
         # TD-804: machine-wide skip-all.  Loaded from the user data dir so
         # a workspace file cannot carry it into someone else's clone.
         self._skip_all_saved = load_skip_all(self.data_dir)
@@ -4331,6 +4333,7 @@ class Daemon:
                 await phases.run(f"cancel {session.id[:8]}", runner.cancel(reason=SHUTDOWN_REASON))
 
         await self._extractions.stop()
+        self._memory_back.stop()
 
         # Cancel streaming tasks
         for task in list(self._streaming_tasks.values()):
@@ -4573,6 +4576,7 @@ class Daemon:
             self._restore_done.set()
             if self.start_heartbeat is not None:
                 self.start_heartbeat.stop()
+            self._memory_back.soon()
         log.info(
             "waiting chats surveyed",
             extra={"extra_fields": {"chats": len(self._restore_pending), "caught_up": caught}},
@@ -4692,6 +4696,7 @@ class Daemon:
                 if self._restore_pending.pop(record.session_id, None) is None:
                     return
                 await self._restore_record(record)
+                self._memory_back.soon()
         finally:
             # A waiter still queued keeps its own reference and only waits;
             # nothing makes a second lock, since the chat is no longer pending.
@@ -5112,6 +5117,7 @@ class Daemon:
             await self._apply_pending_preset(session_id)
             await self._mark(session_id, _turn_mark(event))
             await self._keep_ending(session_id, _turn_ending(event))
+            self._memory_back.soon()
         elif isinstance(event, UserTurn | TurnRetried):
             # A turn is use: the rail's newest-first order, quick entry and
             # `tst run --continue` all read updated_at as "used last", and a
@@ -10372,6 +10378,7 @@ def main() -> None:
     from .launch_env import restore_user_environment
 
     restore_user_environment()
+    share_heaps()
     if "--cu-mcp" in sys.argv:
         from .cu_host import run_cu_mcp
 

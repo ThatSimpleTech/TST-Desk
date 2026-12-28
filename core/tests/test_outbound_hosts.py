@@ -252,6 +252,10 @@ _ASYNCIO_NETWORK_CALLS = frozenset(
 
 # Every module allowed to reach the network, and the reason it may.
 _OUTBOUND_CAPABLE = {
+    "late.py": (
+        "TD-5572: hands the libraries out and opens nothing; a module that takes one from "
+        "here is found, and has to be in this list, as if it imported the library"
+    ),
     "fast_switch.py": (
         "Fast toggle (TD-5176): POST/GET a preset's fast.hook_url, which FastConfig "
         "refuses unless it is loopback; only on the person's set_fast or their next turn"
@@ -394,6 +398,9 @@ def _imported_roots(tree: ast.Module) -> set[str]:
         elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
             roots.update(f"{node.module}.{alias.name}" for alias in node.names)
             roots.add(node.module)
+        elif isinstance(node, ast.ImportFrom) and node.module == "late":
+            # TD-5572: ``from .late import httpx`` is that library, loaded later.
+            roots.update(alias.name for alias in node.names)
     return roots
 
 
@@ -406,6 +413,17 @@ def _opens_transport(path: Path) -> bool:
         isinstance(node, ast.Attribute) and node.attr in _ASYNCIO_NETWORK_CALLS
         for node in ast.walk(tree)
     )
+
+
+@pytest.mark.parametrize(
+    "line", ["import httpx", "from .late import httpx", "from ..late import re, smtplib"]
+)
+def test_a_module_that_can_reach_the_network_is_found(tmp_path: Path, line: str) -> None:
+    planted = tmp_path / "planted.py"
+    planted.write_text(f"{line}\n", encoding="utf-8")
+    assert _opens_transport(planted)
+    planted.write_text("from .late import jsonschema\nfrom .late_model import BaseModel\n")
+    assert not _opens_transport(planted)
 
 
 def test_outbound_capable_modules_are_confined() -> None:

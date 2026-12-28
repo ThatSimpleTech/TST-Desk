@@ -26,7 +26,6 @@ import zipfile
 from dataclasses import dataclass
 from typing import Literal
 
-from .attachment_office import MAX_ZIP_MEMBERS, read_docx, read_xlsx
 from .attachment_text import DocumentError, Sink, TooLong, fmt, unreadable
 from .pdfium_lock import PDFIUM_LOCK
 
@@ -65,6 +64,8 @@ def sniff_document(raw: bytes) -> DocumentKind | None:
     if not raw.startswith(b"PK\x03\x04"):
         return None
     try:
+        from .attachment_office import MAX_ZIP_MEMBERS  # and the XML reader with it
+
         with zipfile.ZipFile(io.BytesIO(raw)) as zf:
             names = set(zf.namelist()[:MAX_ZIP_MEMBERS])
     except (zipfile.BadZipFile, NotImplementedError, ValueError, OSError):
@@ -91,9 +92,13 @@ def extract_document(
         if kind == "pdf":
             units = _pdf(name, raw, sink)
         elif kind == "docx":
+            from .attachment_office import read_docx
+
             read_docx(name, raw, sink)
             units = 0
         else:
+            from .attachment_office import read_xlsx
+
             units = read_xlsx(name, raw, sink)
     except TooLong:
         raise DocumentError(

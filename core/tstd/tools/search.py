@@ -32,8 +32,7 @@ from collections.abc import Generator, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-import regex
-
+from ..late import regex
 from .results import HandlerRefusal
 from .search_files import glob_matcher, iter_files
 from .search_pattern import BlockPattern, across_lines

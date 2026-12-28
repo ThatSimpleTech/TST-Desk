@@ -19,9 +19,9 @@ it is waited out like any rate limit.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterator
 
+from .late import late_re as re
 from .refusal_words import complains_of_a_part, own_words
 
 INSUFFICIENT_CREDITS = "insufficient_credits"

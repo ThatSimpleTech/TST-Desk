@@ -9,8 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-import httpx
-
+from ..late import httpx
 from ..logging import get_logger
 from .google_models import FAILED_MESSAGE, GoogleError, scrub
 

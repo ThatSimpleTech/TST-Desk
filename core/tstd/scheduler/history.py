@@ -22,9 +22,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
+from pydantic import ConfigDict, ValidationError, field_validator
 
 from ..data_version import read_only
+from ..late_model import BaseModel
 from ..logging import get_logger
 from ..protocol import TurnOutcome
 from .models import (

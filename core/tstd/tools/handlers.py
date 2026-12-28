@@ -33,6 +33,7 @@ from ..context.skills import register_skill_handlers
 from ..cu_verify import DriverStateProbe
 from ..desktop import AccessibilityDriver, DesktopDriver, MockDesktopDriver
 from ..desktop.grounding_client import GroundingLocator
+from ..late import late_function
 from .ask_user import ask_user
 from .browser import register_browser_handlers
 from .consult import handle_consult
@@ -56,7 +57,6 @@ from .steering_edit import propose_steering_edit
 from .stoppable import run_stoppable
 from .task_list import task_list
 from .tool_search import register_tool_search_handler
-from .web_search import web_fetch, web_search
 from .workflow import register_workflow_handler
 from .write import fs_edit, fs_write
 
@@ -65,6 +65,10 @@ if TYPE_CHECKING:
     from ..sent_files import SentFiles
     from ..session import Session
     from ..shown_artifacts import ShownArtifacts
+    from .web_search import web_fetch, web_search
+else:
+    web_fetch = late_function("tstd.tools.web_search", "web_fetch")
+    web_search = late_function("tstd.tools.web_search", "web_search")
 
 # Handler-level cap on formatted lines.  Dispatch additionally caps the
 # returned string's byte length with its own truncation marker.
