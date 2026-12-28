@@ -18028,3 +18028,27 @@ agent, and again after each question of the app's.
 - [x] A done-check in words is judged from the report. After a "no" the agent writes it again, and that one counts
 
 **Size:** 5 · **Depends on:** TD-5002, TD-5112, TD-5521, TD-5560 · **Status:** In review
+
+### TD-5568 — What the window shows is whole, and one bad file stops nothing
+
+A chat opened during an answer missed the letters that came while its past was being sent. A key that a model
+wrote a few letters at a time stood readable in the chat and in the search. One settings file with bytes that are
+no text ended every start. And what one window changed in the list, the others showed only after a restart.
+
+- [x] A window that opens a chat during an answer gets every message, once and in order
+- [x] A key in a streamed reply, in the model's thinking and in a command's output is hidden however it is cut
+      up. Letters wait only while the end of the text may still be the start of a key
+- [x] The key saved for a model's host is hidden wherever it is said, whatever its shape
+- [x] A key in a chat's name is hidden before the name is cut to 60 letters
+- [x] A message with a line separator (U+2028, U+2029, U+0085) comes back after a restart
+- [x] A file whose bytes are no text is treated like any other damaged file: the app starts, the chat opens
+- [x] A newer version's data folder without its machine id or remote token opens read-only
+- [x] The app starts when the saved remote address isn't there
+- [x] A missing chat list is put together again from its backup and the chats' folders, and the window says so
+- [x] New, renamed, starred, filed away, moved and deleted chats, pinned folders, coworker mode and remote attach
+      reach every open window
+- [x] A deleted chat's words are in no file of the search and in no copy of the list
+- [x] A save of the list that a hard stop cut short leaves no file behind after the next start
+- [x] The window connects as soon as the host has the engine, not at its next try
+
+**Size:** 8 · **Depends on:** TD-5129, TD-5160, TD-5201 · **Status:** In review

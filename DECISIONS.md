@@ -24145,6 +24145,30 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - The report is the last reply before the app's first question at the end of the turn, with what came later and
   says something new below it. Other option: only the last reply. After a review that is often one line.
 
+### TD-5568 — What the window shows is whole, and one bad file stops nothing
+
+- A stream holds back its last letters only while they may be the start of a key, and lets them go with the next
+  word. Other option: hold every line until it ends. No key could slip through, but the text would come in jumps.
+  The price: a word that could begin a key, such as "ask", stands there one piece later.
+- The scrub of the whole text says what is masked in a stream. Other option: rules of their own for pieces. Two
+  sets of rules would drift apart, and a chat would read differently after a restart.
+- A saved key is hidden by its exact text. The price: the word a person saved as a placeholder for a server that
+  wants no key, when it has 8 letters or more, is hidden in the chats as well.
+- A chat list that is gone is read as one that is damaged. The price: someone who deletes `sessions.json` by hand
+  to empty the list gets the chats back. Deleting them in the window is the way to do that.
+- When the saved remote address isn't there, the app starts without it and doesn't try again by itself. Other
+  option: keep trying. That needs a rule for how often and when to stop.
+- The other windows get the list and the settings the way they get them already. Other option: a message for each
+  kind of change. Every window would have to know each of them.
+- Deleting a chat writes the search file anew. Other options: SQLite's own switch for overwriting deleted rows
+  (`secure-delete`), which left some of the words in the file and was slower for a long chat; and only merging the
+  search's parts, which was up to twice as quick and once left a few words. The price grows with the whole search
+  file, and an answer that runs in another chat pauses for that long. Measured on a busy computer: with 30,000
+  messages in the index just under a second, with 150,000 three to five seconds.
+- The audit log keeps what it wrote about a deleted chat, as before: it is the record of what was done.
+- The host's word that the engine is there ends the window's wait. Other option: shorter waits. The window would
+  ask more often and still be late.
+
 ### Going back to an older version
 
 - The data format keeps its number. A version that is older by its number opens the folder read-only already

@@ -173,7 +173,9 @@ many as you need — OpenRouter, a keyed local server, a second remote. A tier's
 printable ASCII (space through `~`) and cannot end in a space: an HTTP
 header takes nothing else, and on macOS `security -w` prints anything else
 as hex. Save refuses it and names the character's position, never the key
-(TD-5507). A key already stored with such a character is not sent: the
+(TD-5507). Where a stored key is said, in a message, a reply or a command's
+output, the chat shows `[REDACTED]`, whatever the key's shape (TD-5568). A key
+already stored with such a character is not sent: the
 turn fails with `invalid_api_key` and says the key isn't valid and which
 character to look at. An empty or whitespace-only item is treated as
 missing.
@@ -960,7 +962,8 @@ full-text index (file mode 0600). The rail's search box and the model's
 `session_search` tool read it. It holds the same redacted text as
 `events.jsonl`, never thinking or tool output, and nothing in it leaves the
 computer. Rows outlive `log_max_events`, so a trimmed event stays findable;
-deleting a session removes its rows. The daemon fills it as events are written
+deleting a session takes its words out of the file, not only out of the
+results (TD-5568). The daemon fills it as events are written
 and, on start, catches up from each session's log, so sessions written before
 the index existed become searchable on the first start. It has no keys: delete
 the file to rebuild it from the logs that remain.
@@ -2720,6 +2723,11 @@ reads local interface addresses, not `tailscale status`.
 |---|---|---|---|
 | `bind` | string | *empty* | Interface name or Tailscale IP. Empty / omitted is loopback only. |
 | `port` | int | `0` | Listener port while remote attach is on (TD-5005). `0` reuses the port the listener last used, else picks a random one. A pinned port that is busy at start falls back to a random one. Must be `0` or 1024–65535. |
+
+If the saved address isn't there when the app starts, for example because
+Tailscale is off, the app starts without remote attach and says so in the log
+(TD-5568). Turn remote attach on again, or start the app again, once the
+address is back.
 
 **Pair a phone (TD-5014).** This is the usual way. On the computer, choose
 pair in Settings or run `tst pair`. It shows the computer's name, its
