@@ -567,6 +567,22 @@ cd core && uv run pytest        # Python core
 cd ui && npm test               # frontend
 ```
 
+Whole jobs look at the engine from outside, as the window does. Each one starts a real engine with the
+shipped settings, plays the person and the model, and checks what the person gets. They need Linux, but
+no model server and no key, and they leave a TST Desk that is running alone.
+
+```bash
+cd core
+uv run python -m wholejobs              # all of them, some side by side: a few minutes
+uv run python -m wholejobs stopping     # one file of them, or one job by its name
+uv run python -m wholejobs --list       # what there is, and what each one protects
+```
+
+`BAD` is a job that went wrong, with what was expected, what came and where its recording lies. `known`
+is one that shows a fault the engine is known to have; it does not fail the run. GitHub runs them for
+every pull request. How to write one, and how to compare two engines with them, stands in
+[`core/wholejobs/README.md`](core/wholejobs/README.md).
+
 ### Pre-commit hooks
 
 This repository uses [pre-commit](https://pre-commit.com) to run linting, formatting, and

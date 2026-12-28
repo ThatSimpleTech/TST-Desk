@@ -24145,39 +24145,76 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - The report is the last reply before the app's first question at the end of the turn, with what came later and
   says something new below it. Other option: only the last reply. After a review that is often one line.
 
-### TD-5568 — What the window shows is whole, and one bad file stops nothing
+## 2026-12-27 — TD-5565: whole jobs from outside (Class B)
 
-- A stream holds back its last letters only while they may be the start of a key, and lets them go with the next
-  word. Other option: hold every line until it ends. No key could slip through, but the text would come in jumps.
-  The price: a word that could begin a key, such as "ask", stands there one piece later.
-- The scrub of the whole text says what is masked in a stream. Other option: rules of their own for pieces. Two
-  sets of rules would drift apart, and a chat would read differently after a restart.
-- A saved key is hidden by its exact text. The price: the word a person saved as a placeholder for a server that
-  wants no key, when it has 8 letters or more, is hidden in the chats as well.
-- A chat list that is gone is read as one that is damaged. The price: someone who deletes `sessions.json` by hand
-  to empty the list gets the chats back. Deleting them in the window is the way to do that.
-- When the saved remote address isn't there, the app starts without it and doesn't try again by itself. Other
-  option: keep trying. That needs a rule for how often and when to stop.
-- The other windows get the list and the settings the way they get them already. Other option: a message for each
-  kind of change. Every window would have to know each of them.
-- Deleting a chat writes the search file anew. Other options: SQLite's own switch for overwriting deleted rows
-  (`secure-delete`), which left some of the words in the file and was slower for a long chat; and only merging the
-  search's parts, which was up to twice as quick and once left a few words. The price grows with the whole search
-  file, and an answer that runs in another chat pauses for that long. Measured on a busy computer: with 30,000
-  messages in the index just under a second, with 150,000 three to five seconds.
-- The audit log keeps what it wrote about a deleted chat, as before: it is the record of what was done.
-- The host's word that the engine is there ends the window's wait. Other option: shorter waits. The window would
-  ask more often and still be late.
+- The jobs live in `core/wholejobs/`, apart from `core/tests/`, whose `conftest.py` switches parts of the engine
+  off. Other option: a mark on ordinary tests. One of those switches would then hold for a job sooner or later.
+- Each job runs in Linux namespaces made with `unshare`. Other options: only a `HOME` of its own, or a container.
+  With only a `HOME` the engine still looks for model servers at the computer's usual ports, and two jobs would
+  share them. A container needs a service and an image. The price: whole jobs run on Linux only.
+- Paths, the model's port and the ids of a person's messages are the same in every run. Other option: put them into
+  a fixed form afterwards. What does not differ needs no entry in the list of what may.
+- The engine's made-up ids may differ between two runs, but one has to stand where the other stood. Other option:
+  write the same word for each. A message under the wrong chat's id would then pass.
+- The window's messages and the engine's are compared each in their own order. How they lie between each other is
+  chance: both travel at once.
+- The receipt for a person's message is compared apart from the chat's messages. The engine gives the message to
+  the chat first, so the chat may begin with it before the receipt is sent.
+- A hard stop in a job waits until the engine has written nothing for a second. Other option: leave out what a stop
+  in the middle of a save leaves behind. `compare` would then be blind to it for every job.
+- While the engine is quit, the stand-in leaves the question what to remember of the chat open. Other option: an
+  answer at once. The clock then decides whether the engine still books the call: its audit log is closed at the
+  same time.
+- In the jobs a window that has come back asks for the list of chats before the model goes on. Other option: let
+  the model go on at once. The engine can then leave out a message for that window, in 12 of 60 tries, and the job
+  would be red by chance. That fault is the engine's and has to be mended there.
+- An engine is as good as today's when no job is red and `compare` against today's engine shows no difference. Other
+  option: the jobs alone. A check of 49 faults found eleven that only `compare` sees.
+- The pushed lists of chats are not compared one by one. The engine waits 50 ms for more changes before it sends one,
+  so the clock decides how many come. Told are the last answer, what a window did not know before it, and a count that
+  is more than twice the other. So with pings: the times between them, not how many there were.
+- A window that asks something asks for something aside right after it, whose answer is never sent unasked, and takes
+  the last message of the kind before that. Other options: the next message of the kind, which on a busy computer was
+  an older one that nobody had asked for, or a list of what each answer has to say, in some thirty places.
+- JSON files of the data folder are compared by their content, line files line by line. Other option: letter for
+  letter. An engine that writes the same with other blanks was then different in all sixty jobs, and a real difference
+  would have drowned in it. Settings in YAML and files given to the person stay letter for letter.
+- A start is judged by the outer app's own patience, and an end by the ten seconds in which the app is gone at the
+  latest. The app gives the engine alone only five of them; how long it took stands in the recording.
+- A job goes on past the fault it is marked with. Other option: it ends there. A second fault then hid behind the
+  first one.
+- A job that took more than twice as long is told and not judged: the computer may have been busy.
+- The kernel ends a box when the runner is gone. Other option: the box looks for its runner itself, which needs one
+  more process in every box.
+- The engine's log is recorded and not compared. It is for its makers, and another engine words it in its own way.
+- The key store and the programs that open a browser are stand-ins on `PATH`, as the engine finds the real ones.
+  Other option: a switch in the engine. Then not the shipped way would be tested.
+- A hard stop is a kill of the engine and all it started. The disk's cache stays, so it is not quite a power cut.
+- The container of an unattended run is a stand-in in the job: a script called `podman` that writes down how it was
+  called and runs the command in the project's folder. Other option: the real one. It needs an image from the
+  internet and a service, and the box has neither. What the real one keeps out is therefore not tested here, only
+  that the engine asks for it: no network, no download, nothing but the project.
+- The scheduled job's hour lies in the past. Other option: an hour some seconds ahead. The engine looks every so
+  many seconds, so the clock would decide in which look it is found.
+- The job about a server that goes away waits as long as a person would, some 70 s: the usual tries, then half a
+  minute. Other option: shorter waits by a setting. The job would then not be about the engine as shipped.
+- A job says what the app should do, also where the engine has a fault. The fault is then written beside the job, by
+  the words with which the job fails. Other options: a job that expects the fault, which would hold another engine
+  to it, or a job that is left out until the fault is mended, which nobody would miss.
+- In a job with a restart the chat is woken before a window opens it. Other option: open it at once, as a quick
+  person does. A message of the waking is then lost to the window now and then, which is a fault with a job of its
+  own, and every other job with a restart would be red by chance.
+- The job about a window that stops reading waits 15 s, the engine's own beat, and the one about strangers 10 s, the
+  time they have for their first word. Other option: shorter times by a switch in the engine. It has none.
+- A job that takes long says so, and those begin before the others. Other option: the order of the files. The run then
+  waited at its end for one job of 73 s that had begun late.
+- Where only the clock decides whether a known fault shows, the job says that, too, and a run without the fault is
+  good. Other options: the check asks for the mark to be taken away, and is red in about one run of 47, or the job is
+  left out, and nobody would miss it.
+- Undo is tested on what the agent wrote with its own tools. What a shell command changed is not put back, as the
+  guide says, so no job asks for it.
 
-### Going back to an older version
-
-- The data format keeps its number. A version that is older by its number opens the folder read-only already
-  (UPGRADE-02), and there it leaves out the few entries of a chat it can't read: a list with a dropped step, the
-  comparison and the advice. The chat's text and its conversation are read whole. Someone who goes on with a
-  backup finds the last list without a dropped step. Other option: a new format number. It would change nothing for
-  them and stop two builds of one version from sharing a folder.
-
-### TD-5566 — A message is described once, and everything else is written from it
+## 2026-12-27 — TD-5566: a message is described once, and everything else is written from it (Class B)
 
 - The window's types are written by a script now. This turns TD-204 §4 and TD-1003 §5 around, which kept them by
   hand because a generator was more work than a few types. There are about 300 messages now, and the samples
@@ -24215,3 +24252,35 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - The schema's types are what a client should write. That the engine takes more ("7" for 7, "yes" for true, an
   older client's words) is one part of its text, not wider types: a wider type for every number would hide what
   is meant.
+
+## 2026-12-28 — TD-5568: what the window shows is whole, and one bad file stops nothing (Class B)
+
+- A stream holds back its last letters only while they may be the start of a key, and lets them go with the next
+  word. Other option: hold every line until it ends. No key could slip through, but the text would come in jumps.
+  The price: a word that could begin a key, such as "ask", stands there one piece later.
+- The scrub of the whole text says what is masked in a stream. Other option: rules of their own for pieces. Two
+  sets of rules would drift apart, and a chat would read differently after a restart.
+- A saved key is hidden by its exact text. The price: the word a person saved as a placeholder for a server that
+  wants no key, when it has 8 letters or more, is hidden in the chats as well.
+- A chat list that is gone is read as one that is damaged. The price: someone who deletes `sessions.json` by hand
+  to empty the list gets the chats back. Deleting them in the window is the way to do that.
+- When the saved remote address isn't there, the app starts without it and doesn't try again by itself. Other
+  option: keep trying. That needs a rule for how often and when to stop.
+- The other windows get the list and the settings the way they get them already. Other option: a message for each
+  kind of change. Every window would have to know each of them.
+- Deleting a chat writes the search file anew. Other options: SQLite's own switch for overwriting deleted rows
+  (`secure-delete`), which left some of the words in the file and was slower for a long chat; and only merging the
+  search's parts, which was up to twice as quick and once left a few words. The price grows with the whole search
+  file, and an answer that runs in another chat pauses for that long. Measured on a busy computer: with 30,000
+  messages in the index just under a second, with 150,000 three to five seconds.
+- The audit log keeps what it wrote about a deleted chat, as before: it is the record of what was done.
+- The host's word that the engine is there ends the window's wait. Other option: shorter waits. The window would
+  ask more often and still be late.
+
+### Going back to an older version
+
+- The data format keeps its number. A version that is older by its number opens the folder read-only already
+  (UPGRADE-02), and there it leaves out the few entries of a chat it can't read: a list with a dropped step, the
+  comparison and the advice. The chat's text and its conversation are read whole. Someone who goes on with a
+  backup finds the last list without a dropped step. Other option: a new format number. It would change nothing for
+  them and stop two builds of one version from sharing a folder.

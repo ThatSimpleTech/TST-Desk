@@ -18029,6 +18029,59 @@ agent, and again after each question of the app's.
 
 **Size:** 5 · **Depends on:** TD-5002, TD-5112, TD-5521, TD-5560 · **Status:** In review
 
+### TD-5565 — Whole jobs from outside: the runner
+
+The engine's tests know it from inside. A part of it written in another language could not run them, and a fault
+between the parts, such as a message that a window drops, passes them. A whole job starts an engine as the app
+does, with the shipped settings, and checks what the person gets.
+
+- [x] The engine is a command. The jobs know it only by its socket, its files and its exit, and a test makes sure
+      that nothing in `core/wholejobs/` imports `tstd`
+- [x] Each job runs in a box of its own: an empty home, its own key store, a network with nothing but loopback.
+      Jobs run side by side, and beside a TST Desk that somebody uses
+- [x] The model is a stand-in whose answers stand in the job: pieces of a stream, tool calls, usage, errors, a cut
+      connection, slowness. An answer can check the request it answers
+- [x] The person is played: messages with files, approvals, answers to questions, Stop, a window that leaves and
+      comes back, a second window, a phone
+- [x] Everything is recorded in one folder a job: the requests as bytes, the messages both ways, the project and
+      the data folder before and after, the engine's own output, times, bytes written
+- [x] `compare` lists every difference between the recordings of two engines. What may differ is one short list with
+      a reason for each entry. The same engine twice gives none
+- [x] Every job also checks that others cannot read what the engine keeps, that it starts and ends in the time the
+      app gives it, and that nothing it started is left at work. A run that is stopped ends all of its boxes
+- [x] Six jobs: a small piece of work that ends as done; a question and an approval; Stop in the middle of an
+      answer; a window that leaves in the middle of an answer and comes back; a hard stop and a restart; a private
+      key in two pieces of a streamed answer
+- [x] Twenty jobs about the front, what stands between a window or a phone and the work: who is let in, a phone and
+      what it may do, the list and the search, two windows on one chat, a window that stops reading, a very long
+      chat, an answer that already runs, messages that are refused, files to fetch, keys, damaged files, data of
+      another version, a hard stop, the engine as a program. Each was red once with one wrong line in the engine
+- [x] A job that shows a fault of the engine is marked with it and does not fail the run: it is red, says which
+      fault it is, and turns the run red when it says anything else. Five jobs of the front have such a mark
+- [x] A check of its own on GitHub, beside the others
+- [x] Twenty jobs about the work: how a turn ends and what it names as left, a plan, a refusal, Stop and "continue",
+      a question in Spanish, a server that goes away, an empty account with and without a backup, a stuck job with
+      a stronger model, a helper, a scheduled and an unattended run, a chat that is shortened, a picture, a long
+      command. Each was red once with one wrong line in the engine; the one with a known fault was good with the
+      line at fault mended
+- [x] 23 faults were put back into the engine, one wrong line each: five from the work on jobs that ended too early,
+      ten in what the front does, eight in the work. All but one were chosen before the jobs were read. The 46 jobs
+      noticed six of the 22; `compare` noticed five more
+- [x] Fourteen jobs were added for the others: a failed check behind one that passed, a command line that cannot be
+      taken apart, a check that was written wrong and mended, a goal of which the model never says that it is met, a
+      step left out of the list, the start of a key without its end, a message changed later, undo, a project's own
+      instructions and memory, the files of a message, an edit that fits in two places, another model for one chat,
+      commands that ask again once their list is off, and what a deleted chat leaves behind, which showed a fault and
+      is marked with it. Two jobs look at more: what a phone is sent at any time, and that a job for one hour runs
+      once. Now each of the 23 turns a job red
+- [x] All jobs together take some three minutes, five side by side: the long ones begin first, and a wait ends when
+      what it waits for is there
+- [x] The 60 jobs three times on one commit: none red but for the seven that are marked, and no difference between the
+      runs
+- [x] The README says how to run them
+
+**Size:** 8 · **Status:** In review
+
 ### TD-5566 — A message is described once, and everything else is written from it
 
 A message was written by hand in four places: the model in Python, the window's type, a sample and a row in the
