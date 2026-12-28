@@ -59,6 +59,7 @@
 	import { startCodeFeed, refreshCodeFeed } from '../code-feed.svelte.js';
 	import TitleBar from './TitleBar.svelte';
 	import FootLine from './FootLine.svelte';
+	import HeaderMore from './HeaderMore.svelte';
 	import NotificationBanner from '../NotificationBanner.svelte';
 	import UpdateBanner from '../UpdateBanner.svelte';
 	import { startUpdates } from '../update.svelte';
@@ -556,24 +557,34 @@
 		aria-label="Open command palette"
 		onclick={openPalette}><Icon name="search" size={16} /></button
 	>
-	<!-- Review the session's decisions (TD-1202) at any time. -->
-	<button
-		class="shell-gear"
-		data-part="header-decisions header-button icon-button"
-		type="button"
-		title="Decisions"
-		aria-label="Open decisions ledger"
-		onclick={openDecisions}><Icon name="scroll" size={16} /></button
-	>
-	<!-- Run the doctor (TD-1104) at any time. -->
-	<button
-		class="shell-gear"
-		data-part="header-doctor header-button icon-button"
-		type="button"
-		title="Doctor"
-		aria-label="Run doctor diagnostics"
-		onclick={runDoctor}><Icon name="stethoscope" size={16} /></button
-	>
+	{#if narrow && look.current === 'modern'}
+		<!-- One button for both, so the chat's name has the room (TD-5567). -->
+		<HeaderMore
+			entries={[
+				{ label: 'Decisions', icon: 'scroll', run: openDecisions },
+				{ label: 'Doctor', icon: 'stethoscope', run: runDoctor },
+			]}
+		/>
+	{:else}
+		<!-- Review the session's decisions (TD-1202) at any time. -->
+		<button
+			class="shell-gear"
+			data-part="header-decisions header-button icon-button"
+			type="button"
+			title="Decisions"
+			aria-label="Open decisions ledger"
+			onclick={openDecisions}><Icon name="scroll" size={16} /></button
+		>
+		<!-- Run the doctor (TD-1104) at any time. -->
+		<button
+			class="shell-gear"
+			data-part="header-doctor header-button icon-button"
+			type="button"
+			title="Doctor"
+			aria-label="Run doctor diagnostics"
+			onclick={runDoctor}><Icon name="stethoscope" size={16} /></button
+		>
+	{/if}
 	{#if narrow && look.current !== 'modern'}{@render sessionsButton()}{/if}
 	<button
 		class="shell-gear"

@@ -17,7 +17,7 @@ test.use({ viewport: UPRIGHT, isMobile: true, hasTouch: true, deviceScaleFactor:
 async function textSize(page: Page, share: number): Promise<void> {
 	const cdp = await page.context().newCDPSession(page);
 	await cdp.send("Page.setFontSizes", {
-		fontSizes: { standard: 16 * share, fixed: Math.round(13 * share) },
+		fontSizes: { standard: Math.round(16 * share), fixed: Math.round(13 * share) },
 	});
 }
 
@@ -148,3 +148,81 @@ for (const [name, share] of [
 		expect(await tappable(page.getByRole("button", { name: /^(Pin|Unpin) project$/ }).first())).toBe(true);
 	});
 }
+
+/** The parts of Modern's foot line that are drawn, each with where it stands. */
+function footParts(page: Page): Promise<{ part: string; middle: number; left: number; right: number; height: number }[]> {
+	return page.locator('[data-part~="foot"]').evaluate((foot) =>
+		["workspace-button", "facts-status", "reading-stop", "facts-chip", "context-button", "cost-button", "facts-cap", "screen-stop"].flatMap((part) =>
+			[...foot.querySelectorAll(`[data-part~="${part}"]`)].flatMap((el) => {
+				const box = el.getBoundingClientRect();
+				return box.width < 2 ? [] : [{ part, middle: box.y + box.height / 2, left: box.left, right: box.right, height: box.height }];
+			}),
+		),
+	);
+}
+
+test("Modern: one row at the foot, two lines on the card of the work, and More at the top", async ({ page }) => {
+	await installShell(page, runtime());
+	await expect(page.locator("html")).toHaveAttribute("data-look", "modern");
+	await page.getByRole("button", { name: "Show sessions" }).click();
+	await page.getByRole("button", { name: "New session" }).first().click();
+	const composer = page.getByRole("textbox", { name: "Message composer" });
+	await expect(composer).toBeVisible();
+	await askAgain(page);
+	await composer.fill(runtime().job);
+	await page.getByRole("button", { name: "Send message" }).click();
+	const card = page.locator("[data-approval-card]");
+	await expect(card).toBeVisible();
+
+	// What happens now with the count at its end, and under it the task.
+	const place = async (part: string) => (await page.locator(`[data-part~="${part}"]`).boundingBox())!;
+	const [now, count, task] = [await place("tasks-now"), await place("tasks-count"), await place("tasks-current")];
+	expect(count.x).toBeGreaterThanOrEqual(now.x + now.width);
+	expect(Math.abs(count.y + count.height / 2 - now.y - now.height / 2)).toBeLessThan(6);
+	expect(task.y).toBeGreaterThanOrEqual(now.y + now.height - 2);
+	expect(task.x).toBeLessThanOrEqual(now.x + 1);
+	await expect(page.locator('[data-part~="tasks-count"]')).toHaveText(/^\d+ of \d+$/);
+	await card.getByRole("button", { name: /^Deny/ }).click();
+	await expect(card).toHaveCount(0);
+
+	for (const share of [1, 1.15]) {
+		await textSize(page, share);
+		for (const width of [344, 360, 384, 412, 430]) {
+			await page.setViewportSize({ width, height: UPRIGHT.height });
+			const where = `${width} px, letters ${share}`;
+			// The line is measured again when its size has changed.
+			await expect.poll(async () => Math.max(...(await footParts(page)).map((p) => p.right)), where).toBeLessThanOrEqual(width);
+			const parts = await footParts(page);
+			expect(parts.map((p) => p.part), where).toEqual(expect.arrayContaining(["workspace-button", "cost-button"]));
+			for (const p of parts) {
+				expect(Math.abs(p.middle - parts[0].middle), `${p.part}, ${where}`).toBeLessThan(5);
+				expect(p.left, `${p.part}, ${where}`).toBeGreaterThanOrEqual(0);
+			}
+			for (const button of await page.locator('[data-part~="foot"] :is([data-part~="context-button"], [data-part~="cost-button"])').all()) {
+				expect(await button.evaluate((el) => el.scrollWidth - el.clientWidth), where).toBeLessThanOrEqual(0);
+			}
+		}
+	}
+	await textSize(page, 1);
+	await page.setViewportSize(UPRIGHT);
+
+	// Decisions and Doctor, one tap further; the focus comes back to More.
+	const more = page.locator('[data-part~="header"]').getByRole("button", { name: "More", exact: true });
+	await expect(page.getByRole("button", { name: "Open decisions ledger" })).toHaveCount(0);
+	await expect(page.getByRole("button", { name: "Run doctor diagnostics" })).toHaveCount(0);
+	for (const name of ["Decisions", "Doctor"]) {
+		await more.tap();
+		const item = page.getByRole("menu", { name: "More" }).getByRole("menuitem", { name });
+		expect(await tappable(item)).toBe(true);
+		await item.tap();
+		await expect(page.getByRole("dialog", { name })).toBeVisible();
+		expect(await back(page)).toBe(true);
+		await expect(page.getByRole("dialog", { name })).toHaveCount(0);
+		await expect(more).toBeFocused();
+	}
+	await more.tap();
+	await expect(page.getByRole("menu", { name: "More" })).toBeVisible();
+	expect(await back(page)).toBe(true);
+	await expect(page.getByRole("menu", { name: "More" })).toHaveCount(0);
+	expect(await back(page)).toBe(false);
+});

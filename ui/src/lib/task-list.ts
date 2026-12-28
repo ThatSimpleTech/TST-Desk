@@ -32,6 +32,12 @@ export function progressLabel(items: readonly TaskListItem[]): string {
 	].join(", ");
 }
 
+/** "4 of 24": how far along, where the line has no room for more. What is
+ *  blocked or dropped stands in `progressLabel`. */
+export function progressCount(items: readonly TaskListItem[]): string {
+	return `${items.filter((item) => item.status === "done").length} of ${items.length}`;
+}
+
 /** The item the strip names: the one in progress, else the next pending. */
 export function currentTask(items: readonly TaskListItem[]): TaskListItem | null {
 	return (

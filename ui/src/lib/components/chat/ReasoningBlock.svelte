@@ -10,6 +10,7 @@
 		toggle,
 	} from '../../reasoning-disclosure.svelte.js';
 	import Disclosure from './Disclosure.svelte';
+	import SpacedText from './SpacedText.svelte';
 
 	let { message }: { message: ChatMessage } = $props();
 
@@ -19,6 +20,6 @@
 </script>
 
 <Disclosure part="chat-thinking" {expanded} {live} {label} ontoggle={() => toggle(message)}>
-	{message.reasoning}
+	<SpacedText text={message.reasoning ?? ''} />
 </Disclosure>
 

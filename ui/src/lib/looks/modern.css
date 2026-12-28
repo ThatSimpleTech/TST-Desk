@@ -570,8 +570,7 @@
 	flex: none;
 }
 
-/* Said in the line, each on a soft tone of what it means: it reads aloud,
-   nothing asks first. */
+/* Said in the line on a soft tone: it reads aloud, and Grok with its model. */
 :root[data-look="modern"] :is([data-part~="reading-stop"], [data-part~="facts-chip"]) {
 	gap: 6px;
 	min-height: 22px;
@@ -1853,7 +1852,7 @@
 
 	:root[data-look="modern"] [data-part~="header"] {
 		display: grid;
-		grid-template-columns: 44px minmax(0, 1fr) repeat(4, 40px);
+		grid-template-columns: 44px minmax(0, 1fr) repeat(3, 40px);
 		grid-template-rows: var(--header-height);
 		align-items: center;
 		gap: 0;
@@ -1890,9 +1889,20 @@
 
 	:root[data-look="modern"] [data-part~="header-sessions"] { grid-column: 1; }
 	:root[data-look="modern"] [data-part~="header-search"] { grid-column: 3; }
-	:root[data-look="modern"] [data-part~="header-decisions"] { grid-column: 4; }
-	:root[data-look="modern"] [data-part~="header-doctor"] { grid-column: 5; }
-	:root[data-look="modern"] [data-part~="header-side"] { grid-column: 6; }
+	:root[data-look="modern"] [data-part~="header-more"] {
+		grid-row: 1;
+		grid-column: 4;
+	}
+
+	:root[data-look="modern"] [data-part~="header-side"] { grid-column: 5; }
+
+	:root[data-look="modern"] [data-part~="header-menu"] {
+		padding: 6px;
+	}
+
+	:root[data-look="modern"] [data-part~="header-menu"] [data-part~="menu-item"]:is(:hover, :focus-visible) {
+		background: var(--modern-soft-hover);
+	}
 
 	:root[data-look="modern"] [data-part~="header"] > :is([data-part~="connection"], [data-part~="connection-pair-again"], [data-part~="safe-start"]) {
 		grid-row: 2;
@@ -1919,22 +1929,18 @@
 		justify-self: end;
 	}
 
-	/* ── Foot line: folder left, numbers right; more facts than fit go to a
-	   second line ── */
+	/* ── Foot line: folder left, facts right, one row. What gives way when it
+	   gets narrow, and in which order, is in foot-fit.ts; its steps stand in
+	   the line's data-state ── */
 
 	:root[data-look="modern"] [data-part~="foot"] {
 		min-height: 30px;
 		padding: 0 6px;
+		column-gap: var(--space-3);
 	}
 
 	:root[data-look="modern"] [data-part~="foot"] > [data-part~="workspace-picker"] {
-		align-self: flex-start;
-		max-width: var(--modern-folder-room, 108px);
-		margin-top: 1px;
-	}
-
-	:root[data-look="modern"] [data-part~="foot"]:not(:has([data-part~="cost-button"])) {
-		--modern-folder-room: 50vw;
+		flex: none;
 	}
 
 	:root[data-look="modern"] [data-part~="workspace-folder"] {
@@ -1942,30 +1948,49 @@
 	}
 
 	:root[data-look="modern"] [data-part~="foot"] > [data-part~="facts"] {
-		flex-wrap: wrap;
 		justify-content: flex-end;
 		gap: 0;
-		max-width: calc(100vw - 116px);
+	}
+
+	:root[data-look="modern"] [data-part~="foot"] > [data-part~="facts"] > :where([data-part]) {
+		flex: none;
 	}
 
 	:root[data-look="modern"] [data-part~="foot"] > [data-part~="facts"] :is([data-part~="facts-status"], [data-part~="context-button"], [data-part~="cost-button"], [data-part~="screen-stop"]) {
 		padding-inline: 6px;
 	}
 
+	/* All words and numbers on one line, whatever stands beside them. */
+	:root[data-look="modern"] [data-part~="foot"] :is([data-part~="workspace-picker"], [data-part~="context-gauge"], [data-part~="cost-meter"]) {
+		display: flex;
+	}
+
+	:root[data-look="modern"] [data-part~="foot"] :is([data-part~="workspace-button"], [data-part~="facts-status"], [data-part~="screen-stop"], [data-part~="reading-stop"], [data-part~="facts-chip"]) {
+		top: 0;
+		line-height: normal;
+	}
+
+	/* Two with a ground of their own do not touch. */
+	:root[data-look="modern"] [data-part~="foot"] :is([data-part~="reading-stop"], [data-part~="facts-chip"]) {
+		margin-right: var(--space-1);
+	}
+
 	/* A finger gets the whole height of the line. The words stay in place:
-	   what the button grows by, its margin takes back. */
+	   what the button grows by, its margin takes back. A number or a sign that
+	   stands alone keeps the width of a thumb. */
 	:root[data-look="modern"] [data-part~="foot"] :is([data-part~="workspace-button"], [data-part~="screen-stop"]) {
 		min-height: 30px;
 		margin-block: -3px;
 	}
 
 	:root[data-look="modern"] [data-part~="foot"] :is([data-part~="context-button"], [data-part~="cost-button"]) {
+		min-width: 44px;
 		min-height: 28px;
 		margin-block: -3px;
 	}
 
-	/* Two that show a colour: the thumb has the height, the colour stays
-	   inside the line. */
+	/* It shows a colour: the thumb has the height, the colour stays inside the
+	   line. */
 	:root[data-look="modern"] [data-part~="foot"] :is([data-part~="reading-stop"], [data-part~="screen-stop"]) {
 		border: solid transparent;
 		border-width: 3px 0;
@@ -1978,12 +2003,102 @@
 		margin-block: -3px;
 	}
 
-	/* It stands a pixel lower than the others. With all of its border it would
-	   reach out of the window, and the page could be pushed up by that pixel. */
 	:root[data-look="modern"] [data-part~="foot"] [data-part~="screen-stop"] {
-		min-height: 29px;
-		margin-bottom: -2px;
-		border-bottom-width: 2px;
+		justify-content: flex-end;
+		min-width: 44px;
+	}
+
+	/* The person stopped it, so it is no alarm: quiet words, the sign filled. */
+	:root[data-look="modern"] [data-part~="foot"] [data-part~="screen-stop"][data-state~="engaged"],
+	:root[data-look="modern"] [data-part~="foot"] [data-part~="screen-stop"][data-state~="engaged"]:hover:not(:disabled) {
+		background: transparent;
+		font-weight: var(--weight-normal);
+		color: var(--color-ink-muted);
+	}
+
+	:root[data-look="modern"] [data-part~="foot"] [data-part~="screen-stop"][data-state~="engaged"] svg {
+		fill: currentColor;
+	}
+
+	/* The bars go. What a bar said in its colour, its number says now. */
+	:root[data-look="modern"] [data-part~="foot"][data-state~="no-bar"] :is([data-part~="context-button"] [data-part~="context-bar"], [data-part~="facts-cap-bar"]) {
+		display: none;
+	}
+
+	:root[data-look="modern"] [data-part~="foot"][data-state~="no-bar"] :is([data-part~="context-gauge"][data-state~="near"] [data-part~="context-button"], [data-part~="facts-cap"][data-state~="warning"], [data-part~="cost-button"][data-state~="warning"]) {
+		color: var(--color-warn);
+	}
+
+	:root[data-look="modern"] [data-part~="foot"][data-state~="no-bar"] :is([data-part~="context-gauge"][data-state~="over"] [data-part~="context-button"], [data-part~="facts-cap"][data-state~="danger"], [data-part~="cost-button"][data-state~="danger"]) {
+		color: var(--color-err);
+	}
+
+	:root[data-look="modern"] [data-part~="foot"][data-state~="short-folder"] > [data-part~="workspace-picker"] {
+		flex: 0 1 auto;
+	}
+
+	:root[data-look="modern"] [data-part~="foot"][data-state~="no-window"] :is([data-part~="context-window"], [data-part~="facts-cap"]) {
+		display: none;
+	}
+
+	:root[data-look="modern"] [data-part~="foot"][data-state~="no-word"] [data-part~="screen-stop-word"] {
+		display: none;
+	}
+
+	/* Out of sight, and still there for a screen reader: with the bars the
+	   sentence why computer use stopped; later that the chat is at rest, and
+	   the word "grok" where the model's name follows. */
+	:root[data-look="modern"] [data-part~="foot"][data-state~="no-bar"] [data-part~="screen-stop-reason"],
+	:root[data-look="modern"] [data-part~="foot"][data-state~="short-words"] [data-part~="facts-chip"]:has(+ [data-part~="facts-chip"]),
+	:root[data-look="modern"] [data-part~="foot"][data-state~="short-words"] [data-part~="facts-status"]:is([data-state~="done"], [data-state~="stopped"]) {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		min-height: 0;
+		padding: 0;
+		overflow: hidden;
+		clip-path: inset(50%);
+	}
+
+	/* One after the other: the folder has what the facts leave, then the model's
+	   name gives way, last the button's word. The numbers and the signs give
+	   nothing. */
+	:root[data-look="modern"] [data-part~="foot"][data-state~="short-words"] > [data-part~="workspace-picker"] {
+		flex: 1 1 0;
+		min-width: 4rem;
+	}
+
+	:root[data-look="modern"] [data-part~="foot"][data-state~="short-words"] > [data-part~="facts"] {
+		flex: 0 1 auto;
+		/* What does not fit stands out on the right, where it is measured. */
+		justify-content: flex-start;
+	}
+
+	:root[data-look="modern"] [data-part~="foot"][data-state~="short-words"] > [data-part~="facts"] > :is([data-part~="facts-status"]:not([data-state~="done"], [data-state~="stopped"]), [data-part~="reading-stop"], [data-part~="facts-chip"] + [data-part~="facts-chip"]) {
+		flex: 0 1 auto;
+		min-width: 2.5rem;
+	}
+
+	:root[data-look="modern"] [data-part~="foot"][data-state~="short-words"] > [data-part~="facts"] > [data-part~="facts-chip"] + [data-part~="facts-chip"] {
+		flex-shrink: 9999;
+	}
+
+	:root[data-look="modern"] [data-part~="foot"][data-state~="short-words"] :is([data-part~="facts-chip-word"], [data-part~="reading-stop-word"]) {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	/* Very large letters: sooner a second row than a number cut. */
+	:root[data-look="modern"] [data-part~="foot"][data-state~="two-rows"] > [data-part~="workspace-picker"] {
+		align-self: flex-start;
+		min-width: 4rem;
+	}
+
+	:root[data-look="modern"] [data-part~="foot"][data-state~="two-rows"] > [data-part~="facts"] {
+		flex: 0 1 auto;
+		flex-wrap: wrap;
 	}
 
 	/* While the line over the message box says the state, once is enough. */
@@ -1991,8 +2106,8 @@
 		display: var(--modern-step, inline-flex);
 	}
 
-	/* What opens from the line stands over all of it: on a narrow phone, or
-	   with larger letters, it has two rows. */
+	/* What opens from the line stands over all of it, also when very large
+	   letters give it two rows. */
 	:root[data-look="modern"] [data-part~="foot"] {
 		position: relative;
 	}

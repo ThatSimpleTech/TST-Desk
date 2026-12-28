@@ -27,9 +27,10 @@ vi.mock("./connection-status.svelte.js", () => ({
 import PlanPane from "./components/PlanPane.svelte";
 import TaskStrip from "./components/chat/TaskStrip.svelte";
 import { narrowMediaQuery } from "./layout-mode";
+import { setLook } from "./looks/store.svelte.js";
 import { resetRightPane, rightPane } from "./right-pane.svelte.js";
 import { ingestEvent, resetSession } from "./session-status.svelte.js";
-import { currentTask, progressLabel, showTaskStrip, statusLabel } from "./task-list";
+import { currentTask, progressCount, progressLabel, showTaskStrip, statusLabel } from "./task-list";
 import { deepQuery, deepText } from "./shadow-query.test-util";
 import {
 	pinnedPlanFor,
@@ -82,6 +83,7 @@ describe("helpers", () => {
 	it("say how far along the list is", () => {
 		expect(progressLabel(PLAN)).toBe("1 of 3 done");
 		expect(progressLabel(PLAN.map((t) => ({ ...t, status: "done" as const })))).toBe("All 3 done");
+		expect(progressCount(PLAN)).toBe("1 of 3");
 	});
 
 	it("count what is blocked and what was dropped apart", () => {
@@ -284,6 +286,37 @@ describe("task strip", () => {
 		const describedBy = head?.getAttribute("aria-describedby") ?? "";
 		expect(document.getElementById(describedBy)?.textContent).toContain("1 of 3 done");
 	});
+
+	it("Modern has a short count at the end of the line, and a reader hears what it always heard", () => {
+		setLook("classic");
+		render(PLAN);
+		expect(target.querySelector('[data-part~="tasks-count"]')).toBeNull();
+		const classic = heard();
+		unmount(component!);
+
+		setLook("modern");
+		render([...PLAN, { content: "Ask Sam", status: "blocked" }, { content: "Rename it", status: "dropped" }]);
+		const count = target.querySelector('[data-part~="tasks-count"]');
+		expect(count?.textContent).toBe("1 of 5");
+		expect(count?.getAttribute("aria-hidden")).toBe("true");
+		// What the button is described with: the long count and the task.
+		expect(heard()).toBe("Tasks · 1 of 5 done, 1 blocked, 1 dropped Fix the date parser");
+		expect(classic).toBe("Tasks · 1 of 3 done Fix the date parser");
+
+		// Open, the long count is on the screen: the short one would say it twice.
+		target.querySelector<HTMLButtonElement>('button[aria-label="Task list"]')!.click();
+		flushSync();
+		expect(target.querySelector('[data-part~="tasks-count"]')).toBeNull();
+		expect(target.querySelector('[data-part~="tasks-progress"]')?.textContent).toBe("Tasks · 1 of 5 done, 1 blocked, 1 dropped");
+	});
+
+	/** The words the strip's button is described with, without what is hidden from a reader. */
+	function heard(): string {
+		const id = target.querySelector('button[aria-label="Task list"]')?.getAttribute("aria-describedby") ?? "";
+		const words = document.getElementById(id)!.cloneNode(true) as HTMLElement;
+		for (const hidden of words.querySelectorAll('[aria-hidden="true"]')) hidden.remove();
+		return (words.textContent ?? "").replace(/\s+/g, " ").trim();
+	}
 
 	it("renders nothing without an unfinished list", () => {
 		render([]);

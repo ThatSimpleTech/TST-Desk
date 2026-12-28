@@ -39,7 +39,10 @@
 	// nobody watches turn by turn.
 	let capUsd = $derived(session.boundary?.spend_usd ?? 0);
 	let capRatio = $derived(capUsd > 0 ? Math.min(1, session.cost.session / capUsd) : 0);
-	let capTone = $derived(capRatio >= 1 ? 'danger' : capRatio >= 0.8 ? 'warning' : 'ok');
+	let capTone: 'ok' | 'warning' | 'danger' = $derived(capRatio >= 1 ? 'danger' : capRatio >= 0.8 ? 'warning' : 'ok');
+
+	/** The limit is the person's own, so it is shown. */
+	let capShown = $derived(session.boundary !== null && session.spendConfigured && session.boundary.spend_usd !== null);
 
 	let boundaryTip = $derived(
 		session.boundary === null
@@ -72,14 +75,14 @@
 
 {#if session.sessionId !== null}
 	{#if (session.engine ?? settings.engine) === 'grok'}
-		<span class="chip chip--active" data-part="facts-chip chip" title={settings.grokBinary ?? 'Grok Build CLI'}>grok</span>
+		<span class="chip chip--active" data-part="facts-chip chip" title={settings.grokBinary ?? 'Grok Build CLI'}><span data-part="facts-chip-word">grok</span></span>
 		{#if grok.model && grok.sessionId === session.sessionId}
-			<span class="chip" data-part="facts-chip chip" title="Grok model">{grok.model}</span>
+			<span class="chip" data-part="facts-chip chip" title="Grok model"><span data-part="facts-chip-word">{grok.model}</span></span>
 		{/if}
 	{/if}
 
 	<ContextGauge />
-	<CostMeter />
+	<CostMeter limit={capShown ? capTone : 'ok'} />
 
 	<!-- Spend against the boundary's cap (the "wall") -->
 	{#if session.boundary !== null && session.spendConfigured && session.boundary.spend_usd !== null}

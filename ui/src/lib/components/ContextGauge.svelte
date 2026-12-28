@@ -8,7 +8,7 @@
 	import { session } from '../session-status.svelte.js';
 	import { chat, requestCompact } from '../chat-store.svelte.js';
 	import { showCancel } from '../chat-store';
-	import { formatTokens, gaugeLabel, gaugeLevel, gaugePercent, gaugeTierLine } from '../context-gauge';
+	import { formatTokens, gaugeLabel, gaugeLevel, gaugePercent, gaugeTierLine, gaugeWindow } from '../context-gauge';
 	import { narrowMediaQuery } from '../layout-mode';
 	import { states } from '../looks/parts';
 
@@ -81,11 +81,12 @@
 {#if reading !== null}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div class="gauge gauge--{level}" data-part="context-gauge" class:gauge--backup={onBackup} bind:this={root} class:gauge--dismissed={dismissed} data-state={states({ [level]: true, backup: onBackup, dismissed })} onkeydown={onKeydown} onfocusout={onFocusout} onmouseleave={() => (dismissed = false)} onpointerenter={place} onfocusin={place}>
-		<button class="label" data-part="context-button button" type="button" title="Context window" aria-haspopup="true">
+		<button class="label" data-part="context-button button" type="button" title="Context window" aria-label={gaugeLabel(reading)} aria-haspopup="true">
 			<span class="bar" data-part="context-bar meter" aria-hidden="true">
 				<span class="fill" data-part="context-fill meter-fill" style={`width: ${percent}%`}></span>
 			</span>
-			{gaugeLabel(reading)}
+			<!-- The window's size is a part of its own: a phone may have no room for it (foot-fit.ts). -->
+			<span data-part="context-number">{formatTokens(reading.used_tokens)}<span data-part="context-window">{gaugeWindow(reading)}</span></span>
 		</button>
 		<div class="popover" data-part="context-popover popover" role="group" aria-label="Context window" style={popTop === null ? undefined : `top: ${popTop}px`}>
 			<p class="hero" data-part="context-hero">

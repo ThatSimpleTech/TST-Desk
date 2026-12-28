@@ -18068,6 +18068,11 @@ Retro. Classic is the window as it was. Light, System and Dark work in each of t
       (seen in Chromium's imitation of one)
 - [x] On the phone, Retro's title bars, buttons and fields grow with the phone's larger text, and what is small to the
       eye is no lower to the thumb than in Classic
+- [x] On the phone, Modern has air. The line at the foot is one row at every width from 344 to 430 px and with letters
+      up to 130 %; what gives way does so in a fixed order, and no number is cut. The card of the work says what happens
+      now with a short count, and under it the task. The header has the list, the chat's name, search, the side panel
+      and More, a menu with Decisions and Doctor. The chat's words stand 20 px from the edges and clear of the header
+- [x] Nothing in the head or the foot of the window says that approvals are off. Settings → Policy says it
 - [ ] The phone's own bars above and below the page have the colours of the look. The page's part and the choice of
       dark or light signs are tested; to be seen on a real phone
 - [x] Nothing that can be clicked, read or reached by keyboard in Classic is missing in the other two. What Classic says

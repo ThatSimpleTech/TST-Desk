@@ -45,7 +45,7 @@
 		onclick={stopReadAloud}
 	>
 		<Icon name="stop" size={12} filled />
-		Stop reading
+		<span data-part="reading-stop-word">Stop reading</span>
 	</button>
 {/if}
 

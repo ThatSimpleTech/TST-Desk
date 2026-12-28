@@ -7,6 +7,14 @@
 	import { session } from '../session-status.svelte.js';
 	import { formatUsd } from '../cost-format.js';
 	import { openUsage } from '../usage.svelte.js';
+	import { states } from '../looks/parts';
+
+	interface Props {
+		/** How near the spend is to a limit the person set. The bar beside the
+		 *  number shows it; where the bar has no room, the number does. */
+		limit?: 'ok' | 'warning' | 'danger';
+	}
+	let { limit = 'ok' }: Props = $props();
 
 	let costBreakdown = $derived(
 		Object.entries(session.cost.byTier).sort((a, b) => b[1] - a[1]),
@@ -60,7 +68,7 @@
 		class="cost"
 		data-part="cost-button button"
 		class:cost--unpriced={unpriced > 0}
-		data-state={unpriced > 0 ? 'unpriced' : undefined}
+		data-state={states({ unpriced: unpriced > 0, [limit]: limit !== 'ok' })}
 		type="button"
 		title={unpriced > 0 ? `Cost breakdown. Not all spend is counted: ${unpricedNote}` : 'Cost breakdown'}
 		aria-haspopup="true"

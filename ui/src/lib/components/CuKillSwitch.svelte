@@ -49,7 +49,7 @@
 		onclick={() => setCuKill(!cuKill.killed)}
 	>
 		<Icon name="stop" size={12} />
-		{cuKill.killed ? 'CU stopped' : 'Stop CU'}
+		<span data-part="screen-stop-word">{cuKill.killed ? 'CU stopped' : 'Stop CU'}</span>
 	</button>
 	{#if reasonText}
 		<span class="kill-reason" data-part="screen-stop-reason" role="status" title={reasonText}>{reasonText}</span>

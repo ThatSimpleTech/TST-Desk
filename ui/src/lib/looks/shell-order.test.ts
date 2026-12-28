@@ -79,11 +79,17 @@ describe("the order of the window", () => {
 		]);
 	});
 
-	const HEADER = ["header-title", "header-sessions", "header-search", "header-decisions", "header-doctor", "header-side"];
+	const HEADER = ["header-title", "header-sessions", "header-chat", "header-search", "header-decisions", "header-doctor", "header-more-button", "header-side"];
 
-	it("on a phone the list's button is first in Modern", () => {
+	it("on a phone the list's button is first in Modern, and Decisions and Doctor are behind More", () => {
 		expect(order(open("modern", true), HEADER)).toEqual([
-			"header-title", "header-sessions", "header-search", "header-decisions", "header-doctor", "header-side",
+			"header-title", "header-sessions", "header-search", "header-more-button", "header-side",
+		]);
+	});
+
+	it("on a computer Modern shows both, and no More", () => {
+		expect(order(open("modern"), HEADER)).toEqual([
+			"header-title", "header-search", "header-decisions", "header-doctor", "header-side",
 		]);
 	});
 

@@ -1323,6 +1323,71 @@
 	:root[data-look="modern"] [data-part~="chat-pointer"] {
 		padding-inline: 0;
 	}
+
+	/* ── Air round the words of the chat ── */
+
+	/* The words stand further in than the boxes under them, whose own words
+	   stand further in again. */
+	:root[data-look="modern"] [data-part~="chat-scroll"] {
+		padding-left: var(--space-5);
+		scroll-padding-top: var(--space-5);
+		/* A line that goes up under the head fades, it is not cut there. */
+		mask-image: linear-gradient(transparent 4px, #000 24px);
+	}
+
+	:root[data-look="modern"] [data-part~="chat-turns"] {
+		width: calc(100cqw - 2 * var(--space-5));
+		margin-top: var(--space-6);
+	}
+
+	/* A step and the thinking stand apart from the sentences. */
+	:root[data-look="modern"] [data-part~="message-body"] + :is([data-part~="chat-fold"], [data-part~="chat-check"], [data-part~="todo-note"]),
+	:root[data-look="modern"] :is([data-part~="chat-fold"], [data-part~="chat-check"], [data-part~="todo-note"]) + [data-part~="message-body"] {
+		margin-top: var(--space-3);
+	}
+
+	/* An empty line in the thinking is as high as the space between two
+	   paragraphs of an answer. */
+	:root[data-look="modern"] [data-part~="chat-gap"] {
+		display: block;
+		height: 10px;
+		overflow: hidden;
+	}
+
+	/* ── The card of the work: what happens now and how far, then the task ── */
+
+	:root[data-look="modern"] [data-part~="tasks-summary"] {
+		position: relative;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		align-items: baseline;
+		column-gap: var(--space-3);
+	}
+
+	:root[data-look="modern"] [data-part~="tasks-count"] {
+		display: block;
+		grid-area: 1 / 2;
+		font-size: var(--text-xs);
+		font-variant-numeric: tabular-nums;
+		color: var(--color-ink-muted);
+	}
+
+	:root[data-look="modern"] [data-part~="tasks-now"] {
+		grid-area: 1 / 1;
+	}
+
+	:root[data-look="modern"] [data-part~="tasks-now"] ~ [data-part~="tasks-list"] {
+		grid-area: 2 / 1 / auto / -1;
+	}
+
+	/* Closed, the long count is for a screen reader alone. */
+	:root[data-look="modern"] [data-part~="tasks-head"][aria-expanded="false"] [data-part~="tasks-progress"] {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+	}
 }
 
 /* A phone on its side has no line for the status while nothing is said, so
@@ -1330,6 +1395,11 @@
 @media (pointer: coarse) and (max-device-height: 499px) {
 	:root[data-look="modern"] [data-part~="chat-turns"] {
 		margin-block: var(--space-2) 0;
+	}
+
+	/* The first line stands close under the head, so what fades is less. */
+	:root[data-look="modern"] [data-part~="chat-scroll"] {
+		mask-image: linear-gradient(transparent, #000 8px);
 	}
 
 	:root[data-look="modern"] [data-part~="chat-jump"] {
@@ -1360,8 +1430,17 @@
 		padding-block: 5px;
 	}
 
+	/* All in one line here: what happens now, the task, how far. */
 	:root[data-look="modern"] [data-part~="tasks-summary"] {
-		align-items: baseline;
+		display: flex;
+	}
+
+	:root[data-look="modern"] [data-part~="tasks-list"] {
+		flex: 1;
+	}
+
+	:root[data-look="modern"] [data-part~="tasks-count"] {
+		order: 1;
 	}
 
 	/* The messages that wait scroll by themselves: the chat and the message box
