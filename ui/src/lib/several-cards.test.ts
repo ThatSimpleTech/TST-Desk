@@ -269,7 +269,7 @@ describe.each<LookId>(["modern", "retro"])("several requests for a yes in %s", (
 });
 
 describe.each<LookId>(["modern", "retro"])("one kind of card open at a time in %s", (look) => {
-  const REQUEST = "Approval needed Run a";
+  const REQUEST = "Approval needed · dangerous Run a";
   const QUESTION = "The agent has 2 questions Which database? Which features first?";
   const PLAN = "The agent's plan Add greet() to src/app.py.";
   const MEMORY = "Remember this? .tst/memory/MEMORY.md";
@@ -337,7 +337,7 @@ describe.each<LookId>(["modern", "retro"])("one kind of card open at a time in %
     come(approval("a"), approval("b"), plan);
     expect(part("approval-approve")).toHaveLength(2);
     await press(line("The agent's plan"));
-    expect(lines()).toEqual(["Approval needed · 1 of 2 Run a", "Approval needed · 2 of 2 Run b"]);
+    expect(lines()).toEqual(["Approval needed · 1 of 2 · dangerous Run a", "Approval needed · 2 of 2 · dangerous Run b"]);
     await press(line("2 of 2"));
     expect(part("approval-approve")).toHaveLength(2);
     expect(document.activeElement).toBe(part("approval-card")[1]);
@@ -473,4 +473,105 @@ describe.each<LookId>(["modern", "retro"])("one kind of card open at a time in %
     expect(whole()).toEqual(["approval-card"]);
     expect(lines()).toEqual([PLAN]);
   });
+});
+
+/** A press of the pointer on whatever lies at that place; the page has no layout here. */
+function tap(target: Element, more: MouseEventInit = {}): void {
+  const event = new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1, clientX: 300, clientY: 560, ...more });
+  Object.defineProperty(event, "timeStamp", { value: performance.now() });
+  target.dispatchEvent(event);
+  flushSync();
+}
+
+/** One clock for both looks: it never goes back. */
+let now = 10_000;
+
+const decided = (): unknown[] => connection.sent.map((msg) => (msg as { type: string }).type);
+
+describe.each<LookId>(["modern", "retro"])("a double press in %s", (look) => {
+  beforeEach(() => {
+    now += 60_000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+  });
+  afterEach(() => void vi.mocked(performance.now).mockRestore());
+
+  it("on a request answers the request, not the plan that opens in its place", () => {
+    open(look);
+    come(approval("a"), plan);
+    tap(part("approval-approve")[0]);
+    expect(part("plan-review-go")).toHaveLength(1);
+    now += 130;
+    tap(part("plan-review-go")[0], { clientX: 306, clientY: 552 });
+    now += 130;
+    tap(part("plan-review-go")[0]);
+    expect(decided()).toEqual(["approve"]);
+    now += 400;
+    tap(part("plan-review-go")[0]);
+    expect(decided()).toEqual(["approve", "review_plan"]);
+  });
+
+  it("on a line opens the card and gives no answer in it", () => {
+    open(look);
+    come(approval("a"), plan);
+    tap(line("The agent's plan"));
+    now += 200;
+    tap(part("plan-review-go")[0], { detail: 2 });
+    expect(decided()).toEqual([]);
+  });
+
+  it("on the last card does not press what lies under it, such as Stop", () => {
+    open(look);
+    come(approval("a"));
+    const stop = document.createElement("button");
+    const stopped = vi.fn();
+    stop.addEventListener("click", stopped);
+    page.append(stop);
+    tap(part("approval-approve")[0]);
+    now += 200;
+    tap(stop);
+    expect(stopped).not.toHaveBeenCalled();
+    now += 400;
+    tap(stop);
+    expect(stopped).toHaveBeenCalledOnce();
+  });
+
+  it("holds back no press on another spot, and none by key", () => {
+    open(look);
+    come(approval("a"), question("q1"), plan);
+    tap(part("approval-approve")[0]);
+    now += 100;
+    tap(part("question-skip")[0], { clientX: 90 });
+    come(questionDone("q1"));
+    now += 100;
+    part("plan-review-go")[0].click();
+    expect(decided()).toEqual(["approve", "answer_question", "review_plan"]);
+  });
+
+  it("answers request after request as fast as they are pressed", () => {
+    open(look);
+    come(approval("a"), approval("b"), approval("c"));
+    for (let i = 0; i < 3; i++) {
+      tap(part("approval-approve")[0]);
+      now += 80;
+    }
+    // The next one may come only when the last is through.
+    come(approval("d"));
+    tap(part("approval-approve")[0]);
+    expect(decided()).toEqual(["approve", "approve", "approve", "approve"]);
+  });
+});
+
+it("Classic counts every press, as before", () => {
+  open("classic");
+  come(approval("a"), plan);
+  tap(part("approval-approve")[0]);
+  tap(part("plan-review-go")[0]);
+  expect(decided()).toEqual(["approve", "review_plan"]);
+});
+
+it.each<LookId>(["modern", "retro"])("a dangerous request says so on its line in %s, for the ear too", async (look) => {
+  open(look);
+  come({ ...approval("a"), decision_class: "C" }, { ...approval("b"), decision_class: "B" }, plan);
+  await press(line("The agent's plan"));
+  expect(lines()).toEqual(["Approval needed · 1 of 2 · dangerous Run a", "Approval needed · 2 of 2 Run b"]);
 });

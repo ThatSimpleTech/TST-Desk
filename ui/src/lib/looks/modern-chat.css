@@ -1549,6 +1549,20 @@
 		margin: 0;
 		padding: 0;
 	}
+
+	/* The lines of other cards take the foot of this column, so its answers come
+	   before the tick box and the note. */
+	:root[data-look="modern"] main:has(> [data-part~="bar-folded"]) [data-part~="approval-decide"] {
+		display: contents;
+	}
+
+	:root[data-look="modern"] main:has(> [data-part~="bar-folded"]) [data-part~="approval-buttons"] {
+		order: -1;
+	}
+
+	:root[data-look="modern"] main:has(> [data-part~="bar-folded"]) [data-part~="approval-note"] {
+		flex: none;
+	}
 }
 
 /* ══ The message box of a narrow chat: a phone, or beside the right pane in a

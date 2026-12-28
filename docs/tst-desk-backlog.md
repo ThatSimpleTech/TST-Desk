@@ -18059,6 +18059,7 @@ Retro. Classic is the window as it was. Light, System and Dark work in each of t
       then the proposals. Each of the others is a line that says what it is and its title, and a press on it opens that
       card and folds the open one. What was typed stays, and a new card never folds the one the person is in, has typed
       in or has opened. The open card has its answers in view, on the desktop and on the phone, upright and on its side.
+      The second press of a double press answers no card that opened under it, and does not stop the turn.
       Of several requests each says which one it is, "1 of 3"
 - [x] In Modern and Retro the line over the message box is one line. What is longer ends in dots, and its title says all
       of it

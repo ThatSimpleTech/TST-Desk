@@ -190,6 +190,7 @@
 			about={summary}
 			icon="alert"
 			signed
+			spoken={dangerous ? 'dangerous' : undefined}
 			onopen={() => unfold(APPROVALS, cardEl)}
 		/>
 	{:else}

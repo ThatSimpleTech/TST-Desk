@@ -3163,6 +3163,17 @@
 	background: var(--color-lifted);
 }
 
+/* The field one types in stops above them. A plan has two rows of answers. */
+:root[data-look="retro"] main > [data-part~="bar"],
+:root[data-look="retro"] main > [data-part~="bar"] > [data-part~="card-box"] {
+	scroll-padding-bottom: 56px;
+}
+
+:root[data-look="retro"] main > [data-part~="plan-review-bar"],
+:root[data-look="retro"] main > [data-part~="plan-review-bar"] > [data-part~="card-box"] {
+	scroll-padding-bottom: 100px;
+}
+
 :root[data-look="retro"] main > [data-part~="bar-folded"] {
 	flex: none;
 	gap: 0;

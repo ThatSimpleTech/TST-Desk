@@ -19,6 +19,10 @@
 // A card takes its place when it comes on the page and gives it up when it
 // goes, so this needs no word from the stores.
 //
+// The card that opens stands where the last one stood, so its answers lie under
+// the finger that pressed there. The second press of a double press is for the
+// first card and never answers the next one: see `onPress`.
+//
 // Classic shows every card whole, as ever.
 
 import { onDestroy, tick } from "svelte";
@@ -43,6 +47,50 @@ let waiting = $state.raw<readonly Place[]>([]);
 /** The one the person opened, or was in when another came. */
 let picked = $state<string | null>(null);
 
+/** A desktop's time for a double click; two taps of a finger are closer. */
+const DOUBLE_PRESS_MS = 500;
+/** How far apart a finger puts them. */
+const SAME_SPOT_PX = 40;
+
+/** The last press that counted and the open card it was in, and when a card last
+ *  gave up its place to another or to none. */
+let last = { at: -Infinity, x: 0, y: 0, card: null as string | null };
+let changedAt = -Infinity;
+
+/** The open card that holds this element; a line is not open. */
+function cardOf(target: EventTarget | null): string | null {
+	const at = waiting.find((place) => target instanceof Node && place.card()?.contains(target));
+	return at === undefined || isFolded(at.id) ? null : at.id;
+}
+
+/** The second press of a double press, when the first one took the card away
+ *  from under it: another card's answers lie there now, or Stop. No press on
+ *  another spot is held back, none by key, and none on a request that follows a
+ *  request, as those are one card here. */
+function onPress(event: MouseEvent): void {
+	if (event.detail === 0) return;
+	// When it was pressed: a busy page comes to it later.
+	const now = event.timeStamp;
+	const card = cardOf(event.target);
+	const again =
+		look.current !== "classic" &&
+		now - last.at < DOUBLE_PRESS_MS &&
+		changedAt >= last.at &&
+		(card === null || card !== last.card) &&
+		Math.hypot(event.clientX - last.x, event.clientY - last.y) < SAME_SPOT_PX;
+	if (again) {
+		event.preventDefault();
+		event.stopPropagation();
+	} else last = { at: now, x: event.clientX, y: event.clientY, card };
+}
+
+/** Do what may open another card, and note when it did. */
+function change(what: () => void): void {
+	const before = openId();
+	what();
+	if (before !== null && openId() !== before) changedAt = performance.now();
+}
+
 function openId(): string | null {
 	const [first] = ORDER.flatMap((kind) => waiting.filter((place) => place.kind === kind));
 	return picked ?? first?.id ?? null;
@@ -63,20 +111,25 @@ export function isFolded(id: string): boolean {
  *  *instead* names the proposal that a fresh diff replaces: it opens where the
  *  old one stood open. */
 export function takePlace(place: Place, instead: string | null = null): void {
-	const open = openId();
-	waiting = [...waiting, place];
-	if (instead !== null && open === instead) picked = place.id;
-	else if (open !== null && openId() !== open && personIsIn(open)) picked = open;
-	onDestroy(() => {
-		waiting = waiting.filter((other) => other !== place);
-		if (picked === place.id && !waiting.some((other) => other.id === place.id)) picked = null;
+	document.addEventListener("click", onPress, { capture: true });
+	change(() => {
+		const open = openId();
+		waiting = [...waiting, place];
+		if (instead !== null && open === instead) picked = place.id;
+		else if (open !== null && openId() !== open && personIsIn(open)) picked = open;
 	});
+	onDestroy(() =>
+		change(() => {
+			waiting = waiting.filter((other) => other !== place);
+			if (picked === place.id && !waiting.some((other) => other.id === place.id)) picked = null;
+		}),
+	);
 }
 
 /** Open a folded card. Its line, which had the focus, is gone then, so the
  *  focus goes to the card. */
 export async function unfold(id: string, card: HTMLElement | undefined): Promise<void> {
-	picked = id;
+	change(() => (picked = id));
 	await tick();
 	card?.focus();
 }

@@ -14,17 +14,19 @@
 		icon: IconName;
 		/** In Retro too the line keeps the card's sign, small: a request for a yes. */
 		signed?: boolean;
+		/** What the sign says only to the eye. */
+		spoken?: string;
 		onopen: () => void;
 	}
 
-	let { title, about, icon, signed = false, onopen }: Props = $props();
+	let { title, about, icon, signed = false, spoken, onopen }: Props = $props();
 </script>
 
 <button class="line" data-part="proposal-line row-button" type="button" aria-expanded="false" onclick={onopen}>
 	<!-- Retro's sign is as high as three lines; a rolled up box has only its bar. -->
 	{#if look.current === 'modern'}<CardSign name="ask" {icon} />{/if}
 	<span class="title" data-part="proposal-line-title title"
-		>{#if signed && look.current === 'retro'}<span class="sign" data-part="proposal-line-sign" aria-hidden="true"><Icon name={icon} /></span>{/if}{title}</span
+		>{#if signed && look.current === 'retro'}<span class="sign" data-part="proposal-line-sign" aria-hidden="true"><Icon name={icon} /></span>{/if}{title}{#if spoken}<span class="spoken" data-part="proposal-line-spoken">{` · ${spoken}`}</span>{/if}</span
 	>
 	<span class="about" data-part="proposal-line-about hint">{about}</span>
 	<span class="caret" data-part="proposal-line-caret" aria-hidden="true"><Icon name="chevron-down" size={14} /></span>
@@ -50,6 +52,15 @@
 		flex: none;
 		font-size: var(--text-base);
 		font-weight: var(--weight-medium);
+	}
+
+	.spoken {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
 	}
 
 	.sign {
