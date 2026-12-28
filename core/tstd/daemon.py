@@ -8696,11 +8696,16 @@ class Daemon:
                 )
         replay_from = max(msg.from_seq, earliest)
         replayed = replay_from - 1
+        # TD-5568: what the live stream goes on from is the last event sent
+        # here, not the last one there is when it starts: the log goes on
+        # while the replay is sent, and what came meanwhile reached no window.
+        # A client that asks past the end gets what comes from now on.
+        followed = min(replayed, session.event_log.last_seq)
         for event in session.event_log.events_from(replay_from):
             await self.ws_server.push(
                 connection, outbound_event(event, peer, hosts).model_dump_json()
             )
-            replayed = event.seq
+            replayed = followed = event.seq
         # What follows is live (TD-5411): the window announces only turns
         # that end after this. Only to a client that asked.
         if peer.replay_done:
@@ -8719,7 +8724,7 @@ class Daemon:
         self._attached_clients[session_id].add(connection)
 
         async def _stream() -> None:
-            seen_seq = session.event_log.last_seq
+            seen_seq = followed
             try:
                 while True:
                     new_seq = await session.event_log.wait_for_new_event(seen_seq)
