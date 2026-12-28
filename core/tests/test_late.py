@@ -44,6 +44,23 @@ def test_a_chats_tools_load_none_of_them() -> None:
     assert loaded & set(LATE) == set()
 
 
+def test_the_wall_around_a_shown_chat_loads_none_of_them() -> None:
+    """It names the hosts of the web search, and made every shown chat load httpx."""
+    loaded = _loaded_by(
+        "from tstd.config import ModelConfig, Preset, SearchConfig, TierConfig\n"
+        "from tstd.loop import session_boundary\n"
+        "from tstd.session import Session\n"
+        "tier = TierConfig(slug='m', base_url='http://127.0.0.1:1/v1', input_price=0,"
+        " output_price=0, cache_read_price=0, context_window=9000, max_output_tokens=100)\n"
+        "session = Session('.')\n"
+        "session.config = ModelConfig(active_preset='p',"
+        " presets={'p': Preset(brain=tier, worker=tier, validator=tier)},"
+        " search=SearchConfig(base_url='https://Find.example/s'))\n"
+        "assert 'find.example' in session_boundary(session).allowed_hosts"
+    )
+    assert loaded & set(LATE) == set()
+
+
 def test_a_late_library_is_the_library() -> None:
     import httpx
 
