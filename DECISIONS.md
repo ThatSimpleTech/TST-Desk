@@ -24520,8 +24520,9 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 ## 2026-12-28 — TD-5579: dangerous commands in every spelling, and runs left alone (Class B)
 
 - Only what the specification's list (§12.2) already names counts, in more spellings. A new web address in a command
-  is on that list and is left out: ordinary work would be asked about all the time. Over 10,613 recorded commands the
-  dangerous ones went from 78 to 39 in a chat (2 new, 41 fewer) and from 41 to 2 in a container.
+  is on that list and is left out: ordinary work would be asked about all the time. Of 8,275
+  different recorded commands, 78 were dangerous in a chat and 39 are now (2 new, 41 fewer); in a container it was 41
+  and is 2.
 - A file under `/tmp` counts where it did before (`rm`, `mv`, `cp` by name) and in none of the new readings. Other
   option: count it everywhere. Agents write their own scratch files there in every second job.
 - The command is cut by the reader that the goal rules already use (`shell_parts.py`), not by a second one. A line it
