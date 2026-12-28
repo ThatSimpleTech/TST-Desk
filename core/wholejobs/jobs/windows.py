@@ -97,7 +97,9 @@ async def window_that_stops_reading(j: Job) -> None:
         await asleep.send(json.dumps({"type": "hello", "token": j.engine.token, "version": 1}))
         await asleep.recv()
         await window.ask("set_workspace_pin", "setup_state", path="/" + "z" * 2**21, pinned=True)
-        for i in range(12):
+        # The first 4 to 10 MB wait where the engine does not see them, in the kernel, so there has
+        # to be much more than the engine lets wait itself.
+        for i in range(20):
             on = i % 2 == 0
             await window.ask("set_skip_all_approvals", "setup_state", enabled=on)
         await window.ask("set_workspace_pin", "setup_state", path="/" + "z" * 2**21, pinned=False)
