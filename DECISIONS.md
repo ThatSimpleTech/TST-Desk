@@ -24219,9 +24219,10 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
   before they are turned off stays, and so does what a card asks.
 - On a phone Modern's foot line is one row. Where it does not all fit, things give way in this order: the bars, the
   folder's name (dots), the size of the window after the number in use, the word beside the sign of Stop CU. After that
-  "Done" goes and the word "grok" before its model's name, and that name and "Stop reading" end in dots. No number is ever cut: with very large letters
-  there is a second row sooner than that. Style rules cannot keep such an order, so the line is measured
-  (`foot-fit.ts`). Other option: rules by width. The words in the line differ too much from chat to chat for that.
+  "Done" goes and the word "grok" before its model's name, and that name and "Stop reading" end in dots. No number is
+  ever cut: with very large letters there is a second row sooner than that. Style rules cannot keep such an order, so
+  the line is measured (`foot-fit.ts`). Other option: rules by width. The words in the line differ too much from chat
+  to chat for that.
 - The bar goes first, so a number near its limit has the bar's colour once the bar is gone. The same for the cost and a
   limit the person has set.
 - "CU stopped" is quiet in Modern on the phone, with its sign filled: the person stopped it, so it is no alarm.
