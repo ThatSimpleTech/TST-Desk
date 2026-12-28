@@ -123,9 +123,11 @@ the whole way, and write `approving=True` where the leave is not the point.
 | `await j.phone(window)` | a phone, paired with the code the window shows |
 | `await window.ask("rename_session", "session_list", ...)` | any other message, and the kind that answers it |
 | `await window.wait("todo_loop", kind="goal_set")` | the next message of a kind with these fields |
+| `read(svg)` of `wholejobs.picture` | scans the square code the window shows; what stands in it |
 | `await j.line(Way(headers={"Origin": "http://..."}))` | a connection that has said nothing yet; `.over` says how it ended |
 
-`window.answer()` is the answer on the screen, `window.messages` everything the window got. A
+`window.answer()` is the answer on the screen, `window.messages` everything the window got. Take
+the answer and not one message: an engine may join the model's pieces or cut them otherwise. A
 wait ends as soon as the message is there, and fails after a minute, or at once when the engine
 tells an error (`wait("error")` for a job that expects one).
 
@@ -141,8 +143,8 @@ tells an error (`wait("error")` for a job that expects one).
 - `j.keys()` is what stands in the key store.
 - `await j.engine.end()` quits the engine as the app does, `await j.engine.kill()` stops it and
   all it started at once, `await j.start()` starts it again. Then `await window.come_back()`.
-  Before a kill, `await j.saved("Two. ")` waits until a chat's file has the text and the engine
-  has written nothing for a second. Without it the clock decides what is there after the restart,
+  Before a kill, `await j.saved("Two. ")` waits until a chat's file has the text, in however many
+  pieces, and the engine has written nothing for a second. Without it the clock decides what is there after the restart,
   and two runs differ. `await j.start_again(window)` starts the engine and
   connects the window, which shows no chat yet, but the engine has woken it: a chat is woken by the
   first message that names it, and what is written then comes as the past or as news by chance.

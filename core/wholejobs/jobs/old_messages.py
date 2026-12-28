@@ -97,6 +97,8 @@ async def long_chat_opens(j: Job) -> None:
     await again.say("Are you there?")
     equal(again.answer(), "Here.", "the next answer")
     holds(j.model.calls[-1].text, "Tulips, near the gate.", "what the model still knows")
+    # Now the rest begins in the middle of an answer and has a question after it.
+    await opens(await j.window())
 
 
 @job(

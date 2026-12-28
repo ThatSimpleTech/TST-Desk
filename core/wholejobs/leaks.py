@@ -14,6 +14,8 @@ from .job import KEY, Job
 
 #: Where a program of the box can leave a file.
 PLACES = (box.HOME, Path("/tmp"), Path("/dev/shm"))
+#: What the engine had opened in the browser or by the desktop; the box only writes it down.
+OPENED = box.RECORD / "opened.txt"
 
 
 def look(job: Job) -> Iterator[str]:
@@ -21,6 +23,8 @@ def look(job: Job) -> Iterator[str]:
     for path in files_with(KEY):
         if not path.is_relative_to(job.data):  # those are looked at with the rest of the job
             yield f"the key stands in the file {path}, which is none of the app's folder"
+    if KEY.encode() in _bytes(OPENED):
+        yield "the key was given to the browser or to another program that opens things"
 
 
 def files_with(text: str) -> list[Path]:

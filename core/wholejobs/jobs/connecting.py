@@ -26,7 +26,9 @@ async def strangers_are_refused(j: Job) -> None:
     token = {"token": j.engine.token}
     port_file = j.data / "port.json"
     equal(stat.S_IMODE(port_file.stat().st_mode), 0o600, "who may read the token's file")
-    equal(sorted(json.loads(port_file.read_bytes())), ["pid", "port", "token"], "port.json")
+    told = json.loads(port_file.read_bytes())
+    mine = {"pid": j.engine.runs[-1]["pid"], "port": j.engine.port, "token": j.engine.token}
+    equal({name: told.get(name) for name in mine}, mine, "what the app reads in port.json")
     # Ten seconds is what a connection gets to say its first word; this one never does.
     silent = await j.line()
     strangers: tuple[tuple[str, str, str | bytes | dict[str, object]], ...] = (
@@ -68,6 +70,7 @@ async def strangers_are_refused(j: Job) -> None:
 
     equal(await silent.closed(), (1008, "handshake_timeout"), "how a silent connection ended")
     true(window.open, "the first window lost its line")
+    equal(j.files_with(j.engine.token), ["port.json"], "the files with the token")
     await window.ask("list_sessions", "session_list")
 
     # A browser that is pointed at the port gets no page; a client gets smaller messages if it can.

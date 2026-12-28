@@ -1,0 +1,63 @@
+"""The look for a key outside the app's folder has to find it wherever a program can leave it."""
+
+from __future__ import annotations
+
+import os
+import socket
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from . import leaks
+from .job import KEY
+
+
+@pytest.fixture
+def job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """A finished job whose home and scratch folder are empty but for the app's folder."""
+    for name in ("home", "scratch"):
+        (tmp_path / name).mkdir()
+    monkeypatch.setattr(leaks, "PLACES", (tmp_path / "home", tmp_path / "scratch"))
+    monkeypatch.setattr(leaks, "OPENED", tmp_path / "opened.txt")
+    data = tmp_path / "home" / ".local" / "share" / "app"
+    data.mkdir(parents=True)
+    return SimpleNamespace(data=data, home=tmp_path / "home", scratch=tmp_path / "scratch")
+
+
+@pytest.mark.parametrize(
+    "name", ["home/.history", "home/projects/work/notes.txt", "home/.config/a/b", "scratch/x.tmp"]
+)
+def test_a_key_outside_the_folder_is_told(job: Any, tmp_path: Path, name: str) -> None:
+    path = tmp_path / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"\xff\x00" + KEY.encode() + b"\n")
+    assert list(leaks.look(job)) == [
+        f"the key stands in the file {path}, which is none of the app's folder"
+    ]
+
+
+def test_the_key_in_a_name_for_the_browser_is_told(job: Any, tmp_path: Path) -> None:
+    (tmp_path / "opened.txt").write_text(f"xdg-open https://example.com/?key={KEY}\n")
+    (found,) = leaks.look(job)
+    assert "browser" in found
+
+
+def test_what_is_no_leak_is_not_told(job: Any, tmp_path: Path) -> None:
+    (job.data / "log.txt").write_text(KEY)  # the look at the app's folder tells this one
+    (job.home / "part.txt").write_text(KEY[:20])
+    (tmp_path / "opened.txt").write_text("xdg-open https://example.com/\n")
+    assert list(leaks.look(job)) == []
+
+
+def test_things_that_cannot_be_read_do_not_end_the_look(job: Any) -> None:
+    os.mkfifo(job.scratch / "pipe")
+    (job.scratch / "nowhere").symlink_to(job.scratch / "gone")
+    (job.scratch / "round").symlink_to(job.scratch / "round")
+    (job.home / "shut").write_text(KEY)
+    (job.home / "shut").chmod(0)
+    (job.scratch / "z").write_text(KEY)
+    with socket.socket(socket.AF_UNIX) as line:
+        line.bind(os.path.relpath(job.scratch / "line"))
+        assert leaks.files_with(KEY) == [job.scratch / "z"]

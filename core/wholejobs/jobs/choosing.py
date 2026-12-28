@@ -37,6 +37,28 @@ async def chat_changes_its_model(j: Job) -> None:
     equal(window.answer(), "The second.", "the answer after a restart")
 
 
+@job("A chat that is begun with a chosen model answers with it; the next one with the usual one.")
+async def chat_begins_with_its_model(j: Job) -> None:
+    second = await j.another_model()
+    second.models[0]["id"] = "second-1"
+    j.model.will(say("I am the usual one."))
+    second.will(say("I am the second."), say("The second again."))
+    window = await j.window()
+    await window.add_model(KEY, second, "Second")
+    await window.add_model(KEY)  # the last one is the usual one from now on
+    chosen: tuple[tuple[str, dict[str, str], str], ...] = (
+        ("open_workspace", {"path": str(j.work), "preset": "second"}, "I am the second."),
+        ("new_session", {"preset": "second"}, "The second again."),
+        ("new_session", {}, "I am the usual one."),
+    )
+    for kind, fields, answer in chosen:
+        here = {"session_id": window.chat} if kind == "new_session" else {}
+        state = await window.ask(kind, "session_state", **here, **fields)
+        await window.show(state["session_id"])
+        await window.say("Who are you?")
+        equal(window.answer(), answer, f"the answer after {kind} with {fields.get('preset')}")
+
+
 @job("Once the list of harmless commands is off, they ask: in a new chat, and in one that moves.")
 async def list_that_is_off_asks(j: Job) -> None:
     j.put("plan.txt", "a plan\n")
