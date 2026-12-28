@@ -66,6 +66,24 @@ class TestSessionPersist:
         assert_owner_only_oct_suffix(events_path)
         assert_owner_only_oct_suffix(convo_path)
 
+    @pytest.mark.parametrize("mark", ["\u2028", "\u2029", "\u0085", "\x0b", "\x1e", "\r\n"])
+    def test_a_text_with_an_odd_line_break_comes_back_whole(
+        self, tmp_path: Path, mark: str
+    ) -> None:
+        # TD-5568: splitlines() cut the event at U+2028, U+2029 and U+0085,
+        # which JSON leaves as they are, and the message was gone.
+        persist = _persist(tmp_path)
+        text = f"one{mark}two"
+        persist.append_event("s1", UserTurn(session_id="s1", turn_id="t1", content=text, seq=1))
+        persist.append_event("s1", AssistantDelta(session_id="s1", delta=text, seq=2))
+
+        loaded = persist.load("s1")
+        assert loaded is not None
+        assert [type(event) for event in loaded.events] == [UserTurn, AssistantDelta]
+        assert isinstance(loaded.events[0], UserTurn)
+        assert isinstance(loaded.events[1], AssistantDelta)
+        assert loaded.events[0].content == loaded.events[1].delta == text
+
     @skip_posix_file_modes
     def test_events_file_is_owner_only_from_the_first_write(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

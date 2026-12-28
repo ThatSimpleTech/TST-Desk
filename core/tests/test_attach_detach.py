@@ -240,6 +240,70 @@ class TestAttachDetachIntegration:
             await asyncio.gather(daemon_task, return_exceptions=True)
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("from_seq", [1, 3, 4, 50])
+    async def test_what_is_written_during_the_replay_reaches_the_window(
+        self, tmp_path: Path, from_seq: int
+    ) -> None:
+        """TD-5568: an answer goes on while the replay is sent. The live stream began at the
+        log's last event then, so what came between the two reached no window."""
+        with tempfile.TemporaryDirectory() as tmp:
+            daemon = Daemon(data_dir=Path(tmp))
+            daemon_task = asyncio.create_task(daemon.run())
+            for _ in range(50):
+                if daemon.ws_server.port:
+                    break
+                await asyncio.sleep(0.05)
+            uri = f"ws://127.0.0.1:{daemon.ws_server.port}"
+            ws = await _connect_and_handshake(uri, daemon.ws_server.token)
+            session_id = (await _open_workspace(ws, str(tmp_path)))["session_id"]
+            session = daemon.session_registry.get(session_id)
+            assert session is not None
+            for seen in range(3):  # state, boundary, tier
+                await asyncio.wait_for(session.event_log.wait_for_new_event(seen), 5)
+
+            # The replay takes its events, then three more are written, and
+            # only then does it come to its end.
+            events_from, written = session.event_log.events_from, asyncio.Event()
+
+            async def write() -> None:
+                for i in range(3):
+                    await session.event_log.add(
+                        AssistantDelta(session_id=session_id, delta=f"during {i} ", seq=1)
+                    )
+                written.set()
+
+            tasks: list[asyncio.Task[None]] = []
+
+            def replaying(seq: int) -> Any:
+                if not tasks:
+                    tasks.append(asyncio.create_task(write()))
+                return events_from(seq)
+
+            send_card = daemon._send_local_card
+
+            async def card(*args: Any) -> None:
+                await asyncio.wait_for(written.wait(), 5)
+                await send_card(*args)
+
+            session.event_log.events_from = replaying  # type: ignore[method-assign]
+            daemon._send_local_card = card  # type: ignore[method-assign]
+            await ws.send(
+                json.dumps({"type": "attach", "session_id": session_id, "from_seq": from_seq})
+            )
+            await asyncio.wait_for(written.wait(), 5)
+            await session.event_log.add(AssistantDelta(session_id=session_id, delta="after", seq=1))
+
+            expected = [*range(from_seq, 4), 4, 5, 6, 7]
+            received = [
+                json.loads(await asyncio.wait_for(ws.recv(), timeout=5))["seq"] for _ in expected
+            ]
+            assert received == expected
+
+            await ws.close()
+            daemon._shutdown_event.set()
+            await asyncio.gather(daemon_task, return_exceptions=True)
+
+    @pytest.mark.asyncio
     async def test_detach_stops_streaming(self, tmp_path: Path) -> None:
         """detach stops the live stream without affecting the session."""
         with tempfile.TemporaryDirectory() as tmp:

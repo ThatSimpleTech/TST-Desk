@@ -292,7 +292,7 @@ async def load_charter(workspace: str | Path) -> Charter:
         # the very start of a stream, and frontmatter parsing feeds it a
         # slice that may begin mid-stream.
         text = path.read_text(encoding="utf-8-sig")
-    except OSError as e:
+    except (OSError, UnicodeDecodeError) as e:
         raise CharterError(f"Failed to read {path}: {e}") from e
     # Parse off the event loop: yaml on an unexpected multi-hundred-KB
     # file is blocking work.

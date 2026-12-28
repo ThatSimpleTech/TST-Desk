@@ -25,6 +25,12 @@ describe("store_recovered", () => {
     expect(notice.body.startsWith("Nothing could be recovered from it.")).toBe(true);
   });
 
+  it("names no kept file when the chat list was gone (TD-5568)", () => {
+    const notice = storeRecoveredNotice({ store: "sessions", kept_as: "", from_backup: 2, rebuilt: 1 });
+    expect(notice.title).toBe("Your chat list file was missing");
+    expect(notice.body).toBe("Recovered 2 from the last good copy and 1 rebuilt from their folders.");
+  });
+
   it("names a damaged audit log and where it was kept (ERR2B-06)", () => {
     const n = storeRecoveredNotice({ store: "audit", kept_as: "audit.db.damaged-x", from_backup: 0, rebuilt: 0 });
     expect(n.title).toBe("The audit log was damaged");

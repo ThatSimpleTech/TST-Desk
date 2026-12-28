@@ -7510,7 +7510,7 @@
    ]
   },
   "StoreRecovered": {
-   "description": "A store file could not be read at start and was kept aside (ERR2B-04).\n\nSent to each of this computer's windows when it connects, for as long as the daemon runs. `store` is `sessions` or `jobs`; `kept_as` the damaged file's new name beside it, never written again; `from_backup` the rows read back from the last good copy; `rebuilt` the chats rebuilt from their own folders.",
+   "description": "A store file could not be read at start and was kept aside (ERR2B-04).\n\nSent to each of this computer's windows when it connects, for as long as the daemon runs. `store` is `sessions` or `jobs`; `kept_as` the damaged file's new name beside it, never written again, and empty for a chat list that was gone (TD-5568); `from_backup` the rows read back from the last good copy; `rebuilt` the chats rebuilt from their own folders.",
    "type": "object",
    "properties": {
     "type": {

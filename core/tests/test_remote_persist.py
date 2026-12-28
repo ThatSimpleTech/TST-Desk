@@ -19,6 +19,7 @@ import pytest
 from websockets.asyncio.client import connect
 
 from tests.test_remote_attach import _ask, _connect_and_handshake, _fake_serve
+from tstd import ws as ws_module
 from tstd.config import RemoteConfig
 from tstd.daemon import Daemon
 from tstd.protocol import (
@@ -81,6 +82,39 @@ async def test_a_busy_preferred_port_falls_back_to_a_random_one(tmp_path: Path) 
             assert server.port not in (0, busy)
         finally:
             await server.stop()
+
+
+async def test_a_saved_address_that_is_not_there_is_no_reason_not_to_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # TD-5568: the network is not up yet at login. The start ended there.
+    real_serve = ws_module.serve
+    recorded: list[tuple[str, int]] = []
+    network_up = False
+
+    async def serve(handler: Any, host: str, port: int, **kwargs: Any) -> Any:
+        if host == "127.0.0.1":
+            return await real_serve(handler, host, port, **kwargs)
+        if not network_up:
+            raise OSError(99, "Cannot assign requested address")
+        return await _fake_serve(recorded)(handler, host, port, **kwargs)
+
+    monkeypatch.setattr("tstd.ws.serve", serve)
+    (tmp_path / "remote-token").write_text("kept for the phone", encoding="utf-8")
+    server = WebSocketServer(tmp_path, bind="100.64.1.2", ping_interval=0)
+    await server.start()
+    try:
+        assert (await _hello(server.port, server.token))["type"] == "hello_ack"
+        assert server.extra_host is None
+        assert set(server.bound_hosts) == {"127.0.0.1"}
+        assert (tmp_path / "remote-token").read_text(encoding="utf-8") == "kept for the phone"
+
+        network_up = True  # the switch in Settings, once the network is there
+        await server.apply_bind("100.64.1.2")
+        assert server.extra_host == "100.64.1.2"
+        assert recorded == [("100.64.1.2", server.port)]
+    finally:
+        await server.stop()
 
 
 def test_the_port_is_remembered_beside_the_switch(tmp_path: Path) -> None:

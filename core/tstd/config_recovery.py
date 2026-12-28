@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from .config import ConfigError, ModelConfig, default_config_yaml, runs_on
+from .config import ConfigError, ModelConfig, config_text, default_config_yaml, runs_on
 from .config_bind import call_config_loader
 from .data_version import read_only
 from .logging import get_logger
@@ -102,7 +102,7 @@ def load_with_recovery(
         try:
             text = good.read_text(encoding="utf-8")
             config = check_config_text(text, config_path)
-        except (OSError, ConfigError) as exc:
+        except (OSError, UnicodeDecodeError, ConfigError) as exc:
             _warn("the last-good copy does not load either", exc)
         else:
             runs_on(config_path)
@@ -120,7 +120,7 @@ def restore_last_good(config_path: Path) -> str | None:
     good = last_good_path(config_path)
     if not good.is_file():
         return None
-    text = good.read_text(encoding="utf-8")
+    text = config_text(good)
     check_config_text(text, config_path, "The last working copy does not load either")
     kept = set_aside(config_path) if config_path.exists() else None
     fd, tmp = tempfile.mkstemp(dir=config_path.parent, prefix=config_path.name, suffix=".tmp")

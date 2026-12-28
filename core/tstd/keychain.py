@@ -22,6 +22,7 @@ import sys
 from abc import ABC, abstractmethod
 from typing import ClassVar
 
+from .logging import register_secret_value
 from .proc_lifecycle import finish_subprocess
 
 
@@ -398,7 +399,9 @@ async def get_api_key(provider_name: str = "openrouter") -> str:
     """Retrieve an API key from the OS keychain.
 
     The key is stored with account name ``tst-{provider_name}``
-    under the service ``com.thatsimpletech.tstdesk``.
+    under the service ``com.thatsimpletech.tstdesk``. Its exact text is
+    hidden in chats, logs and the audit trail from then on, whatever its
+    shape: a host of one's own gives keys no pattern knows (TD-5568).
 
     Args:
         provider_name: The provider name (e.g. ``openrouter``, ``openai``).
@@ -412,8 +415,9 @@ async def get_api_key(provider_name: str = "openrouter") -> str:
             is never returned as a bearer token.
     """
     backend = _get_backend()
-    value = await backend.get_secret(f"tst-{provider_name}")
-    return _require_api_key_value(value, provider_name)
+    value = _require_api_key_value(await backend.get_secret(f"tst-{provider_name}"), provider_name)
+    register_secret_value(value)
+    return value
 
 
 def check_api_key(api_key: str) -> None:
@@ -434,7 +438,8 @@ async def store_api_key(api_key: str, provider_name: str = "openrouter") -> None
     """Store an API key in the OS keychain.
 
     The key is stored with account name ``tst-{provider_name}``
-    under the service ``com.thatsimpletech.tstdesk``.
+    under the service ``com.thatsimpletech.tstdesk``, and hidden wherever
+    it is said, as one that is read is.
 
     Args:
         api_key: The API key to store.
@@ -445,6 +450,7 @@ async def store_api_key(api_key: str, provider_name: str = "openrouter") -> None
             cannot carry, or storage fails. The message does not include the secret.
     """
     check_api_key(api_key)
+    register_secret_value(api_key)
     backend = _get_backend()
     await backend.set_secret(f"tst-{provider_name}", api_key)
 

@@ -4505,8 +4505,9 @@ class EventUnreadable(DaemonEvent):
 
 
 #: @guide `sessions.json`, `scheduler/jobs.json` or `audit.db` could not be read at
-#: start (ERR2B-04, ERR2B-06): `store` (`sessions`, `jobs` or `audit`), `kept_as` (the
-#: damaged file's new name beside it, never written again), `from_backup` (rows read
+#: start (ERR2B-04, ERR2B-06), or `sessions.json` was gone: `store` (`sessions`, `jobs`
+#: or `audit`), `kept_as` (the damaged file's new name beside it, never written again;
+#: empty for a `sessions.json` that was gone, TD-5568), `from_backup` (rows read
 #: back from `<name>.bak`, which every save keeps) `rebuilt` (chats rebuilt from their
 #: own `sessions/<id>/` folders) and `memory_only` (the audit log could not be opened at
 #: all, so this run keeps it in memory). Sent to each of the computer's own windows when
@@ -4516,7 +4517,8 @@ class StoreRecovered(DaemonEvent):
 
     Sent to each of this computer's windows when it connects, for as long as
     the daemon runs. ``store`` is ``sessions`` or ``jobs``; ``kept_as`` the
-    damaged file's new name beside it, never written again; ``from_backup``
+    damaged file's new name beside it, never written again, and empty for a
+    chat list that was gone (TD-5568); ``from_backup``
     the rows read back from the last good copy; ``rebuilt`` the chats
     rebuilt from their own folders.
     """

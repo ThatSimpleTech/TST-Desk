@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from .data_version import read_only
-from .logging import get_logger
+from .logging import get_logger, redact_secrets
 from .store_recovery import (
     Recovery,
     apply_meta,
@@ -51,15 +51,19 @@ def _now_iso() -> str:
 def title_from_user_message(content: str) -> str | None:
     """One-line title from a user message, or None if there is no text.
 
-    First line only, whitespace collapsed, then length-capped. Empty,
-    whitespace-only, and attachment-only (no text) stay untitled so the
-    rail keeps "New chat".
+    First line only, whitespace collapsed, length-capped, and keys hidden.
+    Empty, whitespace-only, and attachment-only (no text) stay untitled so
+    the rail keeps "New chat".
     """
     first = content.splitlines()[0] if content else ""
     collapsed = " ".join(first.split())
     if not collapsed:
         return None
-    return collapsed[:SESSION_TITLE_MAX_LEN]
+    title = redact_secrets(collapsed[:SESSION_TITLE_MAX_LEN])
+    # What the cut leaves of a key may have no known shape any more, and the
+    # title goes to the disk as it is (TD-5568): hide first, then cut.
+    whole = redact_secrets(collapsed)
+    return title if whole.startswith(title) else whole[:SESSION_TITLE_MAX_LEN]
 
 
 @dataclass
@@ -452,6 +456,9 @@ class SessionStore:
         if session_id in self._records:
             del self._records[session_id]
             await self._persist()
+            # Once more: the .bak is one save behind, and would keep the
+            # deleted chat's name, the first words said in it (TD-5568).
+            await self._persist()
 
     async def _keep_meta(self, record: SessionRecord) -> None:
         """ERR2B-04: the session folder keeps what a rebuild would lose.
@@ -488,15 +495,18 @@ class SessionStore:
     def _load(self) -> None:
         """Load existing records from disk (called once at construction).
 
-        A missing or corrupt store is non-fatal: the daemon starts with an
-        empty list rather than crashing on a bad snapshot.
+        A missing or corrupt store is non-fatal: the daemon starts with what
+        the backup and the chats' folders still say (TD-5568: a missing one
+        too), and a new data folder with an empty list.
         """
+        self._drop_unfinished()
         if not self._path.exists():
+            self._recover("the file is missing")
             return
         error = ""
         try:
             raw = json.loads(self._path.read_text())
-        except (OSError, json.JSONDecodeError) as e:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
             error = str(e)
             raw = None
         if not isinstance(raw, list):
@@ -504,9 +514,22 @@ class SessionStore:
             return
         self._load_rows(raw)
 
+    def _drop_unfinished(self) -> None:
+        """Delete the temp file of a save that a hard stop cut short (TD-5568).
+
+        One daemon at a time holds the data folder, so none here is being
+        written. The save it was for never landed; the list is the one before.
+        """
+        if read_only() is not None:  # UPGRADE-02: a newer version's folder
+            return
+        for left in self._path.parent.glob(f".{_STORE_FILE}.*.tmp"):
+            with contextlib.suppress(OSError):
+                left.unlink()
+
     def _recover(self, error: str) -> None:
         """ERR2B-04: keep the unreadable file, then load the backup and the folders."""
-        kept = set_aside(self._path)
+        missing = not self._path.exists()
+        kept = None if missing else set_aside(self._path)
         backup = read_backup(self._path)
         from_backup = 0
         if isinstance(backup, list):
@@ -525,6 +548,8 @@ class SessionStore:
         for row in rebuilt:
             record = SessionRecord.from_row(row)
             self._records[record.session_id] = record
+        if missing and not self._records:
+            return  # a new data folder: nothing was lost, so nothing is said
         # Written back at once (review of TD-5387): kept only in memory, a
         # stop before the next save left no list at all, and the start after
         # that found nothing to recover from.
@@ -532,7 +557,7 @@ class SessionStore:
             self._persist_sync([r.to_row() for r in self._records.values()])
         self.recovery = Recovery(
             store="sessions",
-            kept_as=kept.name if kept is not None else self._path.name,
+            kept_as="" if missing else (kept.name if kept is not None else self._path.name),
             from_backup=from_backup,
             rebuilt=len(rebuilt),
             error=error,

@@ -435,7 +435,7 @@ class SessionPersist:
             return []
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as e:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
             log.warning(
                 "queued messages unreadable",
                 extra={"extra_fields": {"session_id": session_id, "error": str(e)}},
@@ -640,7 +640,9 @@ class SessionPersist:
             )
             return None
         dropped: list[tuple[int | None, str]] = []  # (seq if known, kind) since the last event
-        for i, line in enumerate(text.splitlines(), start=1):
+        # Only "\n" ends a line here: JSON leaves U+2028, U+2029 and U+0085 as
+        # they are inside a text, and splitlines() cut the event there (TD-5568).
+        for i, line in enumerate(text.split("\n"), start=1):
             if not line.strip():
                 continue
             try:
@@ -671,7 +673,7 @@ class SessionPersist:
             return None
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as e:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
             log.warning(
                 "session conversation unreadable",
                 extra={"extra_fields": {"path": str(path), "error": str(e)}},

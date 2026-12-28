@@ -542,6 +542,7 @@ export async function connect(): Promise<void> {
         daemon.state = payload.state;
         daemon.port = payload.port;
         daemon.restart = payload.restart;
+        if (payload.state === "connected") client?.wake();
       });
     }
   } else {

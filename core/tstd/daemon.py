@@ -112,6 +112,7 @@ from .config import (
     allocate_credential_id,
     apply_credential_host,
     cached_config,
+    config_text,
     config_yaml_path,
     credential_base_url,
     is_loopback_url,
@@ -1602,8 +1603,9 @@ def _recovery_detail(event: StoreRecovered) -> str:
             )
         return f"audit.db was damaged and kept as {event.kept_as}; a new audit log was started."
     name = "sessions.json" if event.store == "sessions" else "jobs.json"
+    found = f"could not be read and was kept as {event.kept_as}" if event.kept_as else "was missing"
     return (
-        f"{name} could not be read and was kept as {event.kept_as}. Read back from the "
+        f"{name} {found}. Read back from the "
         f"backup: {event.from_backup}; rebuilt from their folders: {event.rebuilt}."
     )
 
@@ -2766,8 +2768,8 @@ class Daemon:
         owner = self.config.active_preset if preset is None else preset
         cards: dict[str, TierCard] = {}
         try:
-            text = self.config_path.read_text(encoding="utf-8")
-        except OSError:
+            text = config_text(self.config_path)
+        except ConfigError:
             text = ""
         for name, tier in tiers.items():
             last = self._card_results.get((owner, name))
@@ -4896,6 +4898,11 @@ class Daemon:
         if self._list_push is None or self._list_push.done():
             self._list_push = asyncio.create_task(self._push_list(), name="session-list")
 
+    async def _changed_list(self) -> str:
+        """The reply to a verb that changed the list; every other window gets it too (TD-5568)."""
+        await self.hub.push_rows(exclude=_ANSWERING.get())
+        return await self._handle_list_sessions()
+
     async def _push_list(self) -> None:
         while self._list_changed:
             await asyncio.sleep(_LIST_PUSH_SECONDS)
@@ -6154,6 +6161,7 @@ class Daemon:
         if isinstance(msg, SetCoworker):
             self.coworker_enabled = msg.enabled
             save_coworker(self.data_dir, msg.enabled)
+            await self._tell_other_windows_the_catalog()
             return (await self._setup_state_event()).model_dump_json()
 
         if isinstance(msg, SetVoice):
@@ -6337,6 +6345,7 @@ class Daemon:
                 pins.append(msg.path)
             self.workspace_pins = pins
             save_workspace_pins(self.data_dir, pins)
+            await self._tell_other_windows_the_catalog()
             return (await self._setup_state_event()).model_dump_json()
 
         if isinstance(msg, Attach):
@@ -6360,7 +6369,7 @@ class Daemon:
         # the session it was following just left the default view.
         if isinstance(msg, ArchiveSession):
             refusal = await archive_session(self._session_store, msg.session_id, msg.archived)
-            return refusal if refusal is not None else await self._handle_list_sessions()
+            return refusal if refusal is not None else await self._changed_list()
 
         if isinstance(msg, SetSessionStar):
             if self._session_store.get(msg.session_id) is None:
@@ -6374,7 +6383,7 @@ class Daemon:
                 stars.append(msg.session_id)
             self.session_stars = stars
             save_session_stars(self.data_dir, stars)
-            return await self._handle_list_sessions()
+            return await self._changed_list()
 
         if isinstance(msg, CloseWorktree):
             return await self._handle_close_worktree(msg)
@@ -6412,7 +6421,7 @@ class Daemon:
                 # with changes stays on disk, on its branch.
                 if doomed is not None:
                     await settle(doomed)
-            return refusal if refusal is not None else await self._handle_list_sessions()
+            return refusal if refusal is not None else await self._changed_list()
 
         if isinstance(msg, MoveSession):
             outside = await managed_guard.folder_refusal(self.config.managed, msg.workspace_path)
@@ -6431,11 +6440,11 @@ class Daemon:
                 msg.session_id,
                 msg.workspace_path,
             )
-            return refusal if refusal is not None else await self._handle_list_sessions()
+            return refusal if refusal is not None else await self._changed_list()
 
         if isinstance(msg, RenameSession):
             refusal = await rename_session(self._session_store, msg.session_id, msg.title)
-            return refusal if refusal is not None else await self._handle_list_sessions()
+            return refusal if refusal is not None else await self._changed_list()
 
         if isinstance(msg, GetInstructionStack):
             return await self._handle_get_instruction_stack(msg)
@@ -7883,6 +7892,7 @@ class Daemon:
         if opened is not None and (opened.worktree is not None or opened.note):
             await sess.event_log.add(state_event(sess, opened.note))
 
+        await self.hub.push_rows(exclude=_ANSWERING.get())  # the other windows' lists (TD-5568)
         # Return the session_state event (seq=1, "running")
         events = sess.event_log.events_from(1)
         if events:
@@ -8025,7 +8035,7 @@ class Daemon:
         if refusal is not None:
             return build_error("engine_mismatch", refusal, session_id=found.id)
         await self._apply_session_preset(found, msg.name)
-        return await self._handle_list_sessions()
+        return await self._changed_list()
 
     async def _apply_session_preset(self, found: Session, name: str) -> None:
         """Point a live, idle-or-between-turns chat at entry *name* and say so.
@@ -8091,7 +8101,7 @@ class Daemon:
         if msg.make_default:
             await self._tell_other_windows_the_catalog()
             return (await self._setup_state_event()).model_dump_json()
-        return await self._handle_list_sessions()
+        return await self._changed_list()
 
     async def _switch_chat(self, found: Session, name: str) -> None:
         """Switch one chat now, hold the switch for its turn's end, or record it."""
@@ -8284,7 +8294,14 @@ class Daemon:
         return None
 
     async def _handle_set_remote_attach(self, msg: SetRemoteAttach) -> str:
-        """Persist the Settings toggle and rebind the extra listener only."""
+        """The Settings toggle; the other windows and the phones show it too."""
+        reply = await self._switch_remote_attach(msg)
+        if json.loads(reply)["type"] != "error":
+            await self._tell_other_windows_the_catalog()
+        return reply
+
+    async def _switch_remote_attach(self, msg: SetRemoteAttach) -> str:
+        """Persist the switch and rebind the extra listener only."""
         # TD-5419: checked here, not only at dispatch: pairing turns remote
         # attach on through this handler (review round 2).
         if msg.enabled and managed_guard.remote_off(self.config):
@@ -8566,9 +8583,7 @@ class Daemon:
         turned_on = False
         if self.ws_server.extra_host is None:
             turned_on = not self.remote_attach_enabled
-            refused = json.loads(
-                await self._handle_set_remote_attach(SetRemoteAttach(enabled=True))
-            )
+            refused = json.loads(await self._switch_remote_attach(SetRemoteAttach(enabled=True)))
             # TD-5419: a policy that keeps remote attach off is the reason,
             # not Tailscale (review round 3).
             if refused.get("type") == "error" and refused.get("code") == "managed_by_policy":
@@ -8576,11 +8591,13 @@ class Daemon:
         host = self.ws_server.extra_host
         if host is None or is_loopback_host(host):
             if turned_on:
-                await self._handle_set_remote_attach(SetRemoteAttach(enabled=False))
+                await self._switch_remote_attach(SetRemoteAttach(enabled=False))
             return build_error(
                 "pairing_unavailable",
                 "Tailscale isn't running on this computer, so a phone can't reach it.",
             )
+        if turned_on:  # the computer's other windows show the switch (TD-5568)
+            await self._tell_windows_the_setup(exclude=_ANSWERING.get(), phones=False)
         code, expires_at = self.pairing.start()
         log.info("pairing started", extra={"extra_fields": {"host": host}})
         return pairing_code_event(code, expires_at, host, self.ws_server.port).model_dump_json()
@@ -8611,18 +8628,19 @@ class Daemon:
         it reopened Settings. A paired phone shows the same picker, so it
         is told too (TD-5242), with what a remote peer's ``setup_state``
         always leaves out left out. Not the connection being answered: its
-        reply already says it.
+        reply already says it. A pinned folder, coworker mode and remote
+        attach are told the same way (TD-5568).
         """
         await self._tell_windows_the_setup(exclude=_ANSWERING.get())
 
-    async def _tell_windows_the_setup(self, *, exclude: object | None) -> None:
-        """Send ``setup_state`` to every window and paired phone but *exclude*."""
+    async def _tell_windows_the_setup(self, *, exclude: object | None, phones: bool = True) -> None:
+        """Send ``setup_state`` to every window and, with *phones*, phone but *exclude*."""
         state = scrub_wire_json((await self._setup_state_event()).model_dump_json())
         await self.ws_server.broadcast(
             state,
             loopback_only=True,
             exclude=exclude,
-            remote_payload=scrub_setup_state(state),
+            remote_payload=scrub_setup_state(state) if phones else None,
         )
 
     def _remember_remote_port(self) -> None:
@@ -8696,11 +8714,16 @@ class Daemon:
                 )
         replay_from = max(msg.from_seq, earliest)
         replayed = replay_from - 1
+        # TD-5568: what the live stream goes on from is the last event sent
+        # here, not the last one there is when it starts: the log goes on
+        # while the replay is sent, and what came meanwhile reached no window.
+        # A client that asks past the end gets what comes from now on.
+        followed = min(replayed, session.event_log.last_seq)
         for event in session.event_log.events_from(replay_from):
             await self.ws_server.push(
                 connection, outbound_event(event, peer, hosts).model_dump_json()
             )
-            replayed = event.seq
+            replayed = followed = event.seq
         # What follows is live (TD-5411): the window announces only turns
         # that end after this. Only to a client that asked.
         if peer.replay_done:
@@ -8719,7 +8742,7 @@ class Daemon:
         self._attached_clients[session_id].add(connection)
 
         async def _stream() -> None:
-            seen_seq = session.event_log.last_seq
+            seen_seq = followed
             try:
                 while True:
                     new_seq = await session.event_log.wait_for_new_event(seen_seq)
@@ -8919,7 +8942,7 @@ class Daemon:
             "worktree closed",
             extra={"extra_fields": {"session_id": sid, "action": msg.action or "auto"}},
         )
-        return await self._handle_list_sessions()
+        return await self._changed_list()
 
     async def _handle_list_sessions(self) -> str:
         """Build the durable session list as a ``session_list`` event."""

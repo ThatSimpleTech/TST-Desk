@@ -69,6 +69,21 @@ async def test_live_pin_wins_and_skips_a_blank_first_turn(daemon: Daemon, tmp_pa
     assert daemon.session_registry.count == 1
 
 
+@pytest.mark.parametrize("mark", ["\u2028", "\u2029", "\u0085"])
+async def test_a_first_message_with_an_odd_line_break_is_read_whole(
+    daemon: Daemon, mark: str
+) -> None:
+    # TD-5568: splitlines() cut the event there, and the second message was taken.
+    sid = "sess-break"
+    await daemon._session_store.upsert(sid, "/tmp/reports", "idle", engine=None, preset="budget")
+    persist = SessionPersist(daemon.data_dir)
+    persist.append_event(sid, _turn(sid, "t1", f"one{mark}two", 1))
+    persist.append_event(sid, _turn(sid, "t2", "second", 2))
+
+    source = _source(await _handle(daemon, {"type": "get_session_job_source", "session_id": sid}))
+    assert source.instruction == f"one{mark}two"
+
+
 async def test_disk_user_turn_does_not_invent_an_engine(daemon: Daemon) -> None:
     sid = "sess-disk"
     workspace = "/tmp/reports"

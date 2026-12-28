@@ -321,7 +321,11 @@ class SessionIndex:
                     )
 
     def remove(self, session_id: str) -> None:
-        """Forget a deleted session: its rows and its state."""
+        """Forget a deleted session: its rows, its state and its words in the file.
+
+        A deleted row stays readable in the file until something is written
+        over it, so the file is written anew without it (TD-5568).
+        """
         with self._lock:
             self._live.pop(session_id, None)
             try:
@@ -329,6 +333,12 @@ class SessionIndex:
                 with conn:
                     conn.execute("DELETE FROM messages WHERE session_id = ?", (session_id,))
                     conn.execute("DELETE FROM indexed_sessions WHERE session_id = ?", (session_id,))
+                    # The words themselves: a deleted row is only marked in
+                    # the FTS index until its parts are merged.
+                    conn.execute("INSERT INTO messages_fts(messages_fts) VALUES ('optimize')")
+                conn.execute("VACUUM")
+                # And out of the -wal, which still holds the pages as written.
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
             except IndexUnavailable:
                 return
             except sqlite3.Error as e:

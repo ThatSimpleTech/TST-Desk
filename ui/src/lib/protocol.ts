@@ -2988,8 +2988,9 @@ export interface EventUnreadable extends DaemonEvent {
  *
  *  Sent to each of this computer's windows when it connects, for as long as the daemon
  *  runs. `store` is `sessions` or `jobs`; `kept_as` the damaged file's new name beside it,
- *  never written again; `from_backup` the rows read back from the last good copy; `rebuilt`
- *  the chats rebuilt from their own folders. */
+ *  never written again, and empty for a chat list that was gone (TD-5568); `from_backup`
+ *  the rows read back from the last good copy; `rebuilt` the chats rebuilt from their own
+ *  folders. */
 export interface StoreRecovered extends DaemonEvent {
   type: "store_recovered";
   store: "sessions" | "jobs" | "audit";

@@ -125,7 +125,7 @@ the project ([configuration.md §4](configuration.md#4-tstconfigyaml--the-worksp
 | Name | What it is |
 |---|---|
 | `config.yaml` | The person's settings, copied from the packaged seed on first run and never overwritten by an upgrade. |
-| `sessions.json`, `sessions/<id>/` | The chat list, and each chat's event log (`events.jsonl`) and files. Each save keeps a `.bak`. |
+| `sessions.json`, `sessions/<id>/` | The chat list, and each chat's event log (`events.jsonl`) and files. Each save keeps a `.bak`. A `sessions.json` that is gone or damaged is put together again at the next start, from the `.bak` and the chats' folders. |
 | `session_index.db` | The chat search index. It can be deleted; it is rebuilt from the chat logs. |
 | `audit.db` (with `-wal`, `-shm`) | The tamper-evident audit log. A copy that was set aside keeps its `audit.db.<reason>-<stamp>` name and is never deleted. |
 | `audit.key`, `audit.chain-begun` | Only on a computer whose keychain cannot be used: the audit integrity key and the chain's start record. |

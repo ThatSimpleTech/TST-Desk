@@ -519,7 +519,7 @@ def load_policy(workspace: str | Path) -> PolicyConfig:
 
     try:
         text = path.read_text(encoding="utf-8")
-    except OSError as e:
+    except (OSError, UnicodeDecodeError) as e:
         raise ConfigError(f"Failed to read {path}: {e}") from e
 
     try:
@@ -608,7 +608,7 @@ def save_policy(workspace: str | Path, config: PolicyConfig) -> None:
     if path.exists():
         try:
             loaded: Any = yaml.safe_load(path.read_text(encoding="utf-8"))
-        except yaml.YAMLError as e:
+        except (UnicodeDecodeError, yaml.YAMLError) as e:
             raise ConfigError(f"Invalid YAML in {path}: {e}") from e
         if loaded is None:
             loaded = {}  # empty or comment-only file — start sections fresh
@@ -649,7 +649,7 @@ def load_approved_imports(workspace: str | Path) -> frozenset[Path]:
         return frozenset()
     try:
         data: Any = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except yaml.YAMLError as e:
+    except (UnicodeDecodeError, yaml.YAMLError) as e:
         raise ConfigError(f"Invalid YAML in {path}: {e}") from e
     # An empty or comment-only file (the TD-1103 scaffold) means no approvals.
     if data is not None and not isinstance(data, dict):
@@ -689,7 +689,7 @@ def save_approved_imports(workspace: str | Path, paths: Iterable[Path]) -> None:
     if path.exists():
         try:
             loaded: Any = yaml.safe_load(path.read_text(encoding="utf-8"))
-        except yaml.YAMLError as e:
+        except (UnicodeDecodeError, yaml.YAMLError) as e:
             raise ConfigError(f"Invalid YAML in {path}: {e}") from e
         if loaded is None:
             loaded = {}  # empty or comment-only file — start sections fresh
@@ -883,7 +883,7 @@ def load_skip_all(data_dir: str | Path) -> bool:
         return False
     try:
         data: Any = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError):
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
         return False
     if not isinstance(data, dict):
         return False

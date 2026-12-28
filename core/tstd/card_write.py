@@ -13,7 +13,7 @@ import json
 import re
 from pathlib import Path
 
-from .config import ConfigError, ensure_user_config
+from .config import ConfigError, config_text, ensure_user_config
 from .config_txn import commit, unshare
 from .config_write import _block_bounds, _find_key
 
@@ -56,7 +56,7 @@ def save_tier_values(
     reported instead of guessed at.
     """
     config_path = ensure_user_config(path)
-    old_text = config_path.read_text(encoding="utf-8")
+    old_text = config_text(config_path)
     # A role shared through an anchor gets its own entry first, so a refresh
     # never changes a sibling or is refused (audit of 0.5.8).
     lines = unshare(old_text, ("presets", preset, tier)).split("\n")
