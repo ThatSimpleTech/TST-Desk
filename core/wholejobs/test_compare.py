@@ -120,6 +120,19 @@ def test_json_files_count_by_their_content(two: Pair) -> None:
     assert "starred: true / false" in _differ(two)
 
 
+def test_a_file_that_is_no_text_names_its_chat_too(two: Pair) -> None:
+    """A damaged file that was put aside: an id in it is the chat's, the other bytes count."""
+    for made in two:
+        chat = made.chats[0]
+        made.says({"type": "session_state", "session_id": chat})
+        (made.data / "stars.yaml.damaged").write_bytes(b"\xff\x80\n- " + chat.encode())
+    assert _differ(two) == ""
+    (two[1].data / "stars.yaml.damaged").write_bytes(b"\xfe\x80\n- " + two[1].chats[0].encode())
+    assert "stars.yaml.damaged: at letter" in _differ(two)
+    (two[1].data / "stars.yaml.damaged").write_text(f"\\xff\\x80\n- {two[1].chats[0]}")
+    assert "stars.yaml.damaged" in _differ(two)  # letters, not the bytes
+
+
 def test_a_folder_named_by_the_first_letters_of_a_chat(two: Pair) -> None:
     for made in two:
         chat = made.chats[0]

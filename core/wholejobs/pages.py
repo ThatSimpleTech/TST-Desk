@@ -255,7 +255,9 @@ class _Reader:
         try:
             text = data.decode("utf-8")
         except UnicodeDecodeError:
-            return {name: [Steady(repr(data), ())]}
+            # Its other bytes as \xff; the ids in it are paired as in every file.
+            shown = data.decode("utf-8", "backslashreplace")
+            return {name: [Steady("no text:", ()), *self._text(shown)]}
         # A copy that was put aside has more after it, as in ``list.json.bak``.
         if by_content and ".jsonl" in path.suffixes:
             return self._log(name, text)
