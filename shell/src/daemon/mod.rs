@@ -648,7 +648,11 @@ async fn start_or_join(
     };
     log::info!("spawned tstd (pid {pid})");
     let connect = |pf: PortFile| async move { connect_handshake(pf.port, &pf.token).await };
-    let port_file = match start::wait_for_daemon(data_dir, pid, PORT_FILE_TIMEOUT, connect).await {
+    let start = tokio::select! {
+        start = start::wait_for_daemon(data_dir, pid, PORT_FILE_TIMEOUT, connect) => start,
+        why = start::ended(data_dir, &mut child) => Err(why),
+    };
+    let port_file = match start {
         Ok(start::Start::Ours(pf)) => pf,
         Ok(start::Start::Another(pf, ws)) => {
             log::info!(

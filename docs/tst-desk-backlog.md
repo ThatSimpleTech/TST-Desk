@@ -18356,6 +18356,7 @@ app at all.
       agents work
 - [x] An engine that ends or doesn't start is tried for as long as the app is open: three times quickly, then after
       30 s and with pauses that double up to half an hour. The window says so and has a button "Start the engine again"
+- [x] An engine that ends while it starts is noticed at once, not after half a minute
 - [x] An engine that runs and answers nothing for a minute is said to do so, with the same button. Nothing restarts
       it by itself
 - [x] The window asks the host how the engine is when it opens, and no longer begins with "Couldn't start the daemon"
