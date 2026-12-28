@@ -24218,16 +24218,19 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
   permissions" is On, and one click there turns approvals on again. Nothing else about approvals changes: the question
   before they are turned off stays, and so does what a card asks.
 - On a phone Modern's foot line is one row. Where it does not all fit, things give way in this order: the bars, the
-  folder's name (dots), the size of the window after the number in use, the word beside the sign of Stop CU. After that
-  "Done" goes and the word "grok" before its model's name, and that name and "Stop reading" end in dots. No number is
+  folder's name (dots), the size of the window after the number in use, "Done", the word beside the sign of Stop CU.
+  After that the word "grok" before its model's name goes, and that name and "Stop reading" end in dots. No number is
   ever cut: with very large letters there is a second row sooner than that. Style rules cannot keep such an order, so
   the line is measured (`foot-fit.ts`). Other option: rules by width. The words in the line differ too much from chat
   to chat for that.
 - The bar goes first, so a number near its limit has the bar's colour once the bar is gone. The same for the cost and a
   limit the person has set.
-- "CU stopped" is quiet in Modern on the phone, with its sign filled: the person stopped it, so it is no alarm.
+- "CU stopped" is quiet in Modern on the phone, with its sign filled: the person stopped it, so it is no alarm. Where
+  the app paused by itself, because the mouse or keyboard was used, the word there is "CU paused": the sentence beside
+  it has no room on a phone. Other option: a notice that comes and goes. The line is there to be calm.
 - "Decisions" and "Doctor" are behind "More" there, one tap further, and the chat's name has their room. On the desktop
   and in the other looks they stay where they were.
-- What is blocked or dropped is told when the card of the work is opened. A screen reader hears it as before.
+- What is blocked or dropped is told when the card of the work is opened, and on its second line where no task is left
+  to name. A screen reader hears it as before.
 - An empty line in the thinking is a part of its own (`SpacedText.svelte`), so that a look can say how high it is.
   Other option: cut the text into paragraphs. Copied text would then differ from what the model wrote.

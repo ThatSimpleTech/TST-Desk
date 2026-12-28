@@ -204,25 +204,55 @@ test("Modern: one row at the foot, two lines on the card of the work, and More a
 		}
 	}
 	await textSize(page, 1);
+
+	// A folder's name that has no room: it gives way, the row and the numbers stay.
+	await page.setViewportSize({ width: 344, height: UPRIGHT.height });
+	const foot = page.locator('[data-part~="foot"]');
+	await foot.locator('[data-part~="workspace-button"] > span:not([data-part])').evaluate((el) => {
+		el.firstChild!.nodeValue = "a-folder-with-a-name-that-is-longer-than-any-phone-is-wide";
+	});
+	await expect(foot).toHaveAttribute("data-state", /short-folder/);
+	const long = await footParts(page);
+	expect(Math.max(...long.map((p) => p.right))).toBeLessThanOrEqual(344);
+	for (const p of long) expect(Math.abs(p.middle - long[0].middle), p.part).toBeLessThan(5);
 	await page.setViewportSize(UPRIGHT);
 
 	// Decisions and Doctor, one tap further; the focus comes back to More.
 	const more = page.locator('[data-part~="header"]').getByRole("button", { name: "More", exact: true });
 	await expect(page.getByRole("button", { name: "Open decisions ledger" })).toHaveCount(0);
 	await expect(page.getByRole("button", { name: "Run doctor diagnostics" })).toHaveCount(0);
-	for (const name of ["Decisions", "Doctor"]) {
-		await more.tap();
-		const item = page.getByRole("menu", { name: "More" }).getByRole("menuitem", { name });
-		expect(await tappable(item)).toBe(true);
-		await item.tap();
-		await expect(page.getByRole("dialog", { name })).toBeVisible();
-		expect(await back(page)).toBe(true);
-		await expect(page.getByRole("dialog", { name })).toHaveCount(0);
-		await expect(more).toBeFocused();
-	}
+	const bothOpen = async (): Promise<void> => {
+		for (const name of ["Decisions", "Doctor"]) {
+			await more.tap();
+			const item = page.getByRole("menu", { name: "More" }).getByRole("menuitem", { name });
+			expect(await tappable(item)).toBe(true);
+			await item.tap();
+			await expect(page.getByRole("dialog", { name })).toBeVisible();
+			expect(await back(page)).toBe(true);
+			await expect(page.getByRole("dialog", { name })).toHaveCount(0);
+			await expect(more).toBeFocused();
+		}
+	};
+	await bothOpen();
 	await more.tap();
 	await expect(page.getByRole("menu", { name: "More" })).toBeVisible();
 	expect(await back(page)).toBe(true);
 	await expect(page.getByRole("menu", { name: "More" })).toHaveCount(0);
 	expect(await back(page)).toBe(false);
+
+	// With a background the sheet of the chat stands higher than the page: the
+	// menu opens over it, and a tap goes to the menu, not to the chat.
+	await page.keyboard.press("ControlOrMeta+,");
+	const settings = page.getByRole("dialog", { name: "Settings" });
+	await settings.getByRole("combobox", { name: "Settings page" }).selectOption({ label: "Appearance" });
+	await settings.getByRole("radiogroup", { name: "Background", exact: true }).getByRole("radio", { name: "Deep space" }).tap();
+	await page.keyboard.press("Escape");
+	await expect(settings).toHaveCount(0);
+	const notice = page.getByRole("button", { name: /^Dismiss / });
+	for (let left = await notice.count(); left > 0; left -= 1) await notice.first().tap();
+	await page.getByRole("button", { name: "Show sessions" }).click();
+	await page.getByRole("button", { name: "New session" }).first().click();
+	await expect(composer).toBeVisible();
+	await expect(page.locator('main[data-state~="backdrop"]')).toBeVisible();
+	await bothOpen();
 });

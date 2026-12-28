@@ -29,5 +29,9 @@ it.each([
 	expect(document.body.textContent).toBe(text);
 	const found = [...document.body.querySelectorAll('[data-part="chat-gap"]')];
 	expect(found).toHaveLength(gaps);
-	for (const gap of found) expect(gap.textContent).toMatch(/^\n\s*\n$/);
+	for (const gap of found) {
+		expect(gap.textContent).toMatch(/^\s*\n$/);
+		// The line break before it is outside: as a box the gap adds one itself.
+		expect(gap.previousSibling?.textContent?.endsWith("\n")).toBe(true);
+	}
 });

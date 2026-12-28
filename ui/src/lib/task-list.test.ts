@@ -31,6 +31,7 @@ import { setLook } from "./looks/store.svelte.js";
 import { resetRightPane, rightPane } from "./right-pane.svelte.js";
 import { ingestEvent, resetSession } from "./session-status.svelte.js";
 import { currentTask, progressCount, progressLabel, showTaskStrip, statusLabel } from "./task-list";
+import type { WorkStatus } from "./work-status";
 import { deepQuery, deepText } from "./shadow-query.test-util";
 import {
 	pinnedPlanFor,
@@ -265,8 +266,8 @@ describe("pinned plan (TD-5123)", () => {
 });
 
 describe("task strip", () => {
-	function render(items: TaskListItem[]): void {
-		component = mount(TaskStrip, { target, props: { items } });
+	function render(items: TaskListItem[], status: WorkStatus | null = null): void {
+		component = mount(TaskStrip, { target, props: { items, status } });
 		flushSync();
 	}
 
@@ -308,6 +309,15 @@ describe("task strip", () => {
 		flushSync();
 		expect(target.querySelector('[data-part~="tasks-count"]')).toBeNull();
 		expect(target.querySelector('[data-part~="tasks-progress"]')?.textContent).toBe("Tasks · 1 of 5 done, 1 blocked, 1 dropped");
+	});
+
+	it("in Modern the long count is the second line where no task is left to name, and there is no short one", () => {
+		setLook("modern");
+		const status: WorkStatus = { state: "working", label: "Working", step: "Thinking", line: "Working · Thinking", tone: "info", live: true };
+		render([{ content: "Fix the date parser", status: "done" }, { content: "Ask Sam", status: "blocked" }], status);
+		expect(target.querySelector('[data-part~="tasks-count"]')).toBeNull();
+		expect(target.querySelector('[data-part~="tasks-current"]')).toBeNull();
+		expect(target.querySelector('[data-part~="tasks-progress"]')?.textContent).toBe("Tasks · 1 of 2 done, 1 blocked");
 	});
 
 	/** The words the strip's button is described with, without what is hidden from a reader. */

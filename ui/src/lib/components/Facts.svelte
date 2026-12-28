@@ -94,7 +94,7 @@
 		</span>
 	{/if}
 {/if}
-{#if foot}<CuKillSwitch />{:else}{@render state()}{/if}
+{#if foot}<CuKillSwitch foot />{:else}{@render state()}{/if}
 
 <style>
 	.chip {

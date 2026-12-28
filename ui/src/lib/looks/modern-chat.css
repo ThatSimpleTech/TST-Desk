@@ -1331,8 +1331,9 @@
 	:root[data-look="modern"] [data-part~="chat-scroll"] {
 		padding-left: var(--space-5);
 		scroll-padding-top: var(--space-5);
-		/* A line that goes up under the head fades, it is not cut there. */
-		mask-image: linear-gradient(transparent 4px, #000 24px);
+		/* A line that goes up under the head fades, it is not cut there. Over a
+		   card that asks the chat is low, and the fade with it. */
+		mask-image: linear-gradient(transparent, #000 min(24px, 8%));
 	}
 
 	:root[data-look="modern"] [data-part~="chat-turns"] {
@@ -1344,6 +1345,11 @@
 	:root[data-look="modern"] [data-part~="message-body"] + :is([data-part~="chat-fold"], [data-part~="chat-check"], [data-part~="todo-note"]),
 	:root[data-look="modern"] :is([data-part~="chat-fold"], [data-part~="chat-check"], [data-part~="todo-note"]) + [data-part~="message-body"] {
 		margin-top: var(--space-3);
+	}
+
+	/* The line over the message box begins where the words begin. */
+	:root[data-look="modern"] [data-part~="chat-status"] {
+		padding-left: var(--space-5);
 	}
 
 	/* An empty line in the thinking is as high as the space between two
@@ -1380,8 +1386,14 @@
 		grid-area: 2 / 1 / auto / -1;
 	}
 
-	/* Closed, the long count is for a screen reader alone. */
-	:root[data-look="modern"] [data-part~="tasks-head"][aria-expanded="false"] [data-part~="tasks-progress"] {
+	/* Opened, the long count may take two lines beside the arrow. */
+	:root[data-look="modern"] [data-part~="tasks-progress"] {
+		flex: 0 1 auto;
+	}
+
+	/* Beside a task it is for a screen reader alone. With no task left to name
+	   it is the second line, and the card keeps its height. */
+	:root[data-look="modern"] [data-part~="tasks-progress"]:has(+ [data-part~="tasks-current"]) {
 		position: absolute;
 		width: 1px;
 		height: 1px;

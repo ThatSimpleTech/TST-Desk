@@ -109,6 +109,37 @@ describe("More", () => {
 		expect(menu()).toBeNull();
 	});
 
+	it("a click without a finger and a focus that goes elsewhere close it, and leave the focus there", async () => {
+		const search = document.createElement("button");
+		document.body.append(search);
+		await open();
+		search.click();
+		flushSync();
+		expect(menu()).toBeNull();
+		await open();
+		search.focus();
+		flushSync();
+		expect(menu()).toBeNull();
+		expect(document.activeElement).toBe(search);
+	});
+
+	it("Escape and Back close it when nothing has the focus", async () => {
+		const shell = vi.fn();
+		window.addEventListener("keydown", shell);
+		await open();
+		(document.activeElement as HTMLElement).blur();
+		press("Escape");
+		flushSync();
+		expect(menu()).toBeNull();
+		await open();
+		(document.activeElement as HTMLElement).blur();
+		expect(goBack([])).toBe(true);
+		flushSync();
+		window.removeEventListener("keydown", shell);
+		expect(menu()).toBeNull();
+		expect(shell).not.toHaveBeenCalled();
+	});
+
 	it("a choice runs once, with the menu closed and the focus on the button it returns to", async () => {
 		doctor.mockImplementation(() => expect(at()).toBe("More"));
 		await open();

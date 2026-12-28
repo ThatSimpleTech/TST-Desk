@@ -7,9 +7,10 @@
 //                 sentence why computer use stopped is for a screen reader only
 //   short-folder  the folder's name ends in dots
 //   no-window     "/ 256k" goes, and "of $10.00" after the cost
+//   no-done       "Done" goes: the end of the chat says it too
 //   no-word       the word beside the sign of Stop CU goes, the sign stays
-//   short-words   "Done" goes, and "grok" before the name of its model; that name
-//                 and "Stop reading" end in dots
+//   short-words   "grok" goes before the name of its model; that name and "Stop
+//                 reading" end in dots
 //   two-rows      very large letters only: a second row, sooner than cut a number
 //
 // The steps stand in the line's `data-state`, all that apply; what each one
@@ -17,7 +18,7 @@
 // order, so the line is measured whenever a size or a word in it changes.
 import { narrowMediaQuery } from "./layout-mode";
 
-export const FOOT_STEPS = ["no-bar", "short-folder", "no-window", "no-word", "short-words", "two-rows"] as const;
+export const FOOT_STEPS = ["no-bar", "short-folder", "no-window", "no-done", "no-word", "short-words", "two-rows"] as const;
 
 /** The folder's button is never narrower than this many of its letters' size
  *  before the next thing gives way: an arrow and some five letters. */
@@ -27,11 +28,11 @@ const FOLDER_EM = 6;
  *  where it stays loose: this much between the folder and the facts. */
 const LOOSE_EM = 5;
 
-/** What `data-state` says after so many steps. The last one gives the words back
- *  their length: with a second row there is room for them. */
+/** What `data-state` says after so many steps. The last one gives "Done" back,
+ *  and the words their length: with a second row there is room for them. */
 export function footState(steps: number): string {
 	const taken = FOOT_STEPS.slice(0, steps);
-	return (steps === FOOT_STEPS.length ? taken.filter((step) => step !== "short-words") : taken).join(" ");
+	return (steps === FOOT_STEPS.length ? taken.filter((step) => step !== "no-done" && step !== "short-words") : taken).join(" ");
 }
 
 /** The least number of steps after which everything fits; all of them if it never does. */
@@ -63,7 +64,7 @@ export function fitFoot(foot: HTMLElement): void {
 		// Half a pixel is the browser's rounding, not a letter.
 		if (taken === 0) return whole + wide(facts) + (barred(facts) ? LOOSE_EM * em : 0) <= room + 0.5;
 		if (taken === 1) return whole + wide(facts) <= room + 0.5;
-		if (taken < 5) return Math.min(whole, FOLDER_EM * em) + wide(facts) <= room + 0.5;
+		if (taken <= FOOT_STEPS.indexOf("short-words")) return Math.min(whole, FOLDER_EM * em) + wide(facts) <= room + 0.5;
 		return facts.scrollWidth <= facts.clientWidth + 1;
 	});
 	foot.dataset.state = footState(steps);
@@ -78,9 +79,10 @@ export function footFit(foot: HTMLElement): (() => void) | undefined {
 		else delete foot.dataset.state;
 	};
 	// Words and facts that come and go are measured before they are drawn, those
-	// too that are out of sight at this step and may fit again. A size (the
-	// window, the letters) is looked at in the next frame: what fits changes
-	// sizes itself, and a browser reports that as an error inside the observer.
+	// too that are out of sight at this step and may fit again. So is the window
+	// when the phone is turned. Any other size (the letters) is looked at in the
+	// next frame: what fits changes sizes itself, and a browser reports that as
+	// an error inside the observer.
 	let frame = 0;
 	const sizes = new ResizeObserver(() => {
 		cancelAnimationFrame(frame);
@@ -90,11 +92,13 @@ export function footFit(foot: HTMLElement): (() => void) | undefined {
 	const words = new MutationObserver(fit);
 	words.observe(foot, { subtree: true, childList: true, characterData: true });
 	phone.addEventListener("change", fit);
+	window.addEventListener("resize", fit);
 	fit();
 	return () => {
 		cancelAnimationFrame(frame);
 		sizes.disconnect();
 		words.disconnect();
 		phone.removeEventListener("change", fit);
+		window.removeEventListener("resize", fit);
 	};
 }

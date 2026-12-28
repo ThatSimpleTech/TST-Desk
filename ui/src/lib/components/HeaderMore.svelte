@@ -62,12 +62,22 @@
 		event.stopPropagation();
 	}
 
-	function onPointerDown(event: PointerEvent): void {
-		if (open && root !== undefined && !root.contains(event.target as Node)) open = false;
+	/** A finger, a click without one (a screen reader sends it), or the focus
+	 *  that went elsewhere. */
+	function onOutside(event: Event): void {
+		if (open && root !== undefined && event.target instanceof Node && !root.contains(event.target)) open = false;
+	}
+
+	/** Escape, or Android's Back, while nothing has the focus. */
+	function onEscape(event: KeyboardEvent): void {
+		if (!open || event.key !== 'Escape') return;
+		close();
+		event.preventDefault();
+		event.stopPropagation();
 	}
 </script>
 
-<svelte:document onpointerdown={onPointerDown} />
+<svelte:document onpointerdown={onOutside} onclick={onOutside} onfocusin={onOutside} onkeydown={onEscape} />
 
 <div class="more" data-part="header-more" bind:this={root}>
 	<button

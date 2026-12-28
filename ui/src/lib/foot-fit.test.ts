@@ -27,6 +27,7 @@ let app: ReturnType<typeof mount> | null = null;
 let room = 0;
 let phone = true;
 let resized: (() => void)[] = [];
+let watching = 0;
 
 const part = (name: string): HTMLElement => document.querySelector<HTMLElement>(`[data-part~="${name}"]`)!;
 const has = (step: string): boolean => (part("foot").dataset.state ?? "").split(" ").includes(step);
@@ -47,12 +48,13 @@ function factsWidth(): number {
 
 beforeEach(() => {
 	resized = [];
+	watching = 0;
 	phone = true;
 	vi.stubGlobal("ResizeObserver", class {
-		constructor(run: () => void) { resized.push(run); }
+		constructor(run: () => void) { resized.push(run); watching += 1; }
 		observe(): void {}
 		unobserve(): void {}
-		disconnect(): void {}
+		disconnect(): void { watching -= 1; }
 	});
 	vi.stubGlobal("matchMedia", (media: string) => ({
 		media,
@@ -90,6 +92,7 @@ afterEach(() => {
 	document.body.replaceChildren();
 	resetSession();
 	cuKill.killed = false;
+	cuKill.reason = null;
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
 });
@@ -107,8 +110,8 @@ function resize(width: number): string {
 }
 
 describe("the order in which things give way", () => {
-	it("is the bar, the folder's name, the window's size, the word of Stop CU, then other words", () => {
-		expect(FOOT_STEPS).toEqual(["no-bar", "short-folder", "no-window", "no-word", "short-words", "two-rows"]);
+	it("is the bar, the folder's name, the window's size, Done, the word of Stop CU, then other words", () => {
+		expect(FOOT_STEPS).toEqual(["no-bar", "short-folder", "no-window", "no-done", "no-word", "short-words", "two-rows"]);
 		expect(footState(0)).toBe("");
 		expect(footState(3)).toBe("no-bar short-folder no-window");
 	});
@@ -132,7 +135,7 @@ describe("the line on a phone", () => {
 			"no-bar short-folder",
 			"no-bar short-folder",
 			"no-bar short-folder no-window",
-			"no-bar short-folder no-window no-word",
+			"no-bar short-folder no-window no-done no-word",
 		]);
 		expect(resize(900)).toBe("");
 	});
@@ -163,6 +166,34 @@ describe("the line on a phone", () => {
 		expect(part("context-button").getAttribute("aria-label")).toBe("184k / 256k");
 		expect(part("screen-stop").getAttribute("aria-label")).toBe("Resume computer use");
 		expect(part("screen-stop").querySelector("svg")).not.toBeNull();
+		expect(part("screen-stop-word").textContent).toBe("CU stopped");
+	});
+
+	it("is measured before it is drawn when the phone is turned, and by nobody once it is gone", () => {
+		const removed = vi.spyOn(MutationObserver.prototype, "disconnect");
+		render(900);
+		room = 240;
+		window.dispatchEvent(new Event("resize"));
+		expect(has("no-window")).toBe(true);
+		const foot = part("foot");
+		expect(watching).toBe(1);
+		void unmount(app!);
+		app = null;
+		expect(watching).toBe(0);
+		expect(removed).toHaveBeenCalled();
+		room = 900;
+		window.dispatchEvent(new Event("resize"));
+		expect(foot.dataset.state).toContain("no-window");
+	});
+
+	it("says that computer use paused by itself, where the sentence has no room", () => {
+		cuKill.reason = "paused";
+		render(200);
+		expect(part("screen-stop-word").textContent).toBe("CU paused");
+		expect(part("screen-stop-reason").textContent).toBe("Paused: you used the mouse or keyboard");
+		void unmount(app!);
+		phone = false;
+		render(900);
 		expect(part("screen-stop-word").textContent).toBe("CU stopped");
 	});
 

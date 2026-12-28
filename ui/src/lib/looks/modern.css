@@ -1843,6 +1843,11 @@
 		z-index: 1;
 	}
 
+	/* The header's menu opens over the sheet, which stands at the same height. */
+	:root[data-look="modern"] main[data-state~="backdrop"] > [data-part~="header"]:has([data-part~="header-menu"]) {
+		z-index: 2;
+	}
+
 	:root[data-look="modern"] main[data-state~="backdrop"] > [data-part~="foot"] {
 		background: var(--modern-desk);
 	}
@@ -1936,7 +1941,7 @@
 	:root[data-look="modern"] [data-part~="foot"] {
 		min-height: 30px;
 		padding: 0 6px;
-		column-gap: var(--space-3);
+		column-gap: var(--space-2);
 	}
 
 	:root[data-look="modern"] [data-part~="foot"] > [data-part~="workspace-picker"] {
@@ -2046,11 +2051,11 @@
 	}
 
 	/* Out of sight, and still there for a screen reader: with the bars the
-	   sentence why computer use stopped; later that the chat is at rest, and
+	   sentence why computer use stopped; later that the chat is at rest, last
 	   the word "grok" where the model's name follows. */
 	:root[data-look="modern"] [data-part~="foot"][data-state~="no-bar"] [data-part~="screen-stop-reason"],
 	:root[data-look="modern"] [data-part~="foot"][data-state~="short-words"] [data-part~="facts-chip"]:has(+ [data-part~="facts-chip"]),
-	:root[data-look="modern"] [data-part~="foot"][data-state~="short-words"] [data-part~="facts-status"]:is([data-state~="done"], [data-state~="stopped"]) {
+	:root[data-look="modern"] [data-part~="foot"][data-state~="no-done"] [data-part~="facts-status"]:is([data-state~="done"], [data-state~="stopped"]) {
 		position: absolute;
 		width: 1px;
 		height: 1px;

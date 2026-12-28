@@ -8,8 +8,8 @@
 	//
 	// Modern on a phone says two things, a line each (TD-5567): what happens now
 	// with the short count at its end, and the task. The long count, with what is
-	// blocked and dropped, is on the screen once the strip is open; a screen
-	// reader has it always.
+	// blocked and dropped, is on the screen once the strip is open, or where no
+	// task is left to name; a screen reader has it always.
 	import type { TaskListItem } from '../../protocol';
 	import type { WorkStatus } from '../../work-status';
 	import { look } from '../../looks/store.svelte.js';
@@ -42,7 +42,7 @@
 				{#if live && status !== null}
 					<span class="now" data-part="tasks-now" data-state={status.state} title={status.line}>{status.line}</span>
 				{/if}
-				{#if look.current === 'modern' && !open}
+				{#if look.current === 'modern' && !open && current !== null}
 					<span class="count" data-part="tasks-count" aria-hidden="true">{progressCount(items)}</span>
 				{/if}
 				<span class="list" data-part="tasks-list">

@@ -15,14 +15,25 @@
 	// Escape twice), one short line beside the button says so.
 	import { cuKill, setCuKill, stopReasonText } from '../cu-kill.svelte.js';
 	import { followingRemoteSession } from '../session-status.svelte.js';
+	import { onePane } from '../layout-mode';
 	import { settings } from '../settings.svelte.js';
 	import Icon from './Icon.svelte';
+
+	interface Props {
+		/** In the line at the foot. A phone has no room there for the sentence, so
+		 *  the word itself says that the app paused by itself (TD-5567). */
+		foot?: boolean;
+	}
+	let { foot = false }: Props = $props();
 
 	let remote = $derived(followingRemoteSession());
 	let off = $derived(!remote && !cuKill.killed && (!settings.cuEnabled || !!settings.cuPolicyDamaged));
 	let reasonText = $derived(cuKill.killed ? stopReasonText(cuKill.reason) : null);
 	let label = $derived(
 		off ? 'Computer use is off' : cuKill.killed ? 'Resume computer use' : 'Stop computer use',
+	);
+	let word = $derived(
+		!cuKill.killed ? 'Stop CU' : foot && cuKill.reason === 'paused' && onePane() ? 'CU paused' : 'CU stopped',
 	);
 	let title = $derived(
 		remote
@@ -49,7 +60,7 @@
 		onclick={() => setCuKill(!cuKill.killed)}
 	>
 		<Icon name="stop" size={12} />
-		<span data-part="screen-stop-word">{cuKill.killed ? 'CU stopped' : 'Stop CU'}</span>
+		<span data-part="screen-stop-word">{word}</span>
 	</button>
 	{#if reasonText}
 		<span class="kill-reason" data-part="screen-stop-reason" role="status" title={reasonText}>{reasonText}</span>
