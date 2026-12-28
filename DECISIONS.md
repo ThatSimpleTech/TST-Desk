@@ -24289,3 +24289,32 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - `compare` reads the picture for a phone's camera and compares what stands in it. Other option: the drawing, without
   where its black fields lie. An engine that draws the same code in another way was then different, and a picture that
   showed another code than the one to type was not.
+
+## 2026-12-28 — TD-5569: what the second check of the engine found (Class B)
+
+- A small file that can't be read is kept under another name and starts anew, as `config.yaml` and the schedules
+  do. Other option: refuse to save until someone repairs it. A chat could then not be starred because of an old
+  slip in a file.
+- Half of a character pair is replaced by the sign for a broken letter (U+FFFD) where text comes in. Other option:
+  refuse the message, as before. One such letter in a reply ended the chat for good.
+- The search file without a deleted chat's words is written beside the work and put in place when it is ready. Other
+  option: write it before the answer, as TD-5568 did; other chats waited for up to four seconds. The price: the
+  words are gone a moment after the answer (about a second with 30,000 messages, five with 150,000), and the disk
+  needs room for a second copy that long. A stop in between is made good at the next start.
+- Each window gets the newest state that was read, never one read before it. Other option: let the changes wait for
+  one another. A slow one, such as a key store that asks for its password, would hold up the others.
+- The list that goes to the other windows is the answer too. When another list was built while it went out, the
+  window that asked gets a new one: a list that is older than what it has would take a change back.
+- What a command's output holds goes out after half a second in which nothing came. Measured: the pieces of one line
+  come at most 12 ms apart from one program, and 175 ms from many, each a new Python on one crowded processor. A
+  shorter time could cut a key that is still being written. A longer one leaves a person looking at half a line.
+- A quiet stream goes on holding a private key, a key of which twelve letters came, four letters of a saved secret,
+  and `name:password` in a link that doesn't read as a host and its port. Other option: let everything go. A stop
+  right before a key's last letters would have shown nearly all of it. The price: a stop earlier than that shows the
+  key's first letters, and a password of up to five digits alone in a link reads as a port.
+- A value after "token:" stops waiting after 128 letters without a digit, "/", "+" or "=", or at a Chinese or
+  Japanese sentence mark. Such a value reads as words to the scrub of the whole text; of a billion random keys, less
+  than one begins so. The price: when a digit comes later, the letters before it have been seen, and only the rest
+  is hidden.
+- A cancelled request is waited for until it is hung up, however often it is cancelled meanwhile. Other option: hand
+  each cancel on. The second one broke off the hanging up, and the request stayed open until the model's next word.
