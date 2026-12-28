@@ -9,6 +9,7 @@ from websockets.exceptions import ConnectionClosed
 
 from wholejobs import (
     Job,
+    JobFailed,
     Way,
     Window,
     call,
@@ -16,6 +17,7 @@ from wholejobs import (
     job,
     refuse,
     say,
+    together,
     true,
     wait,
 )
@@ -159,7 +161,7 @@ async def window_that_stops_reading(j: Job) -> None:
 async def end_of_a_chat_is_told(j: Job) -> None:
     j.model.will(
         refuse(401, "No such key."),
-        call("shell", command="uname"),
+        together(say("I look. ", wait("it is told")), call("shell", command="uname")),
         refuse(401, "No such key.", asked="Linux"),
     )
     window = await j.open_chat()
@@ -183,7 +185,36 @@ async def end_of_a_chat_is_told(j: Job) -> None:
     await told("has failed", "failed", "failed")
     await window.write("Work on.")
     await told("works again", None, None)
+    j.model.go_on("it is told")
     leave = await window.wait("approval_request")
     await told("waits for the person", "waiting", None)
     await window.approve(leave)
     await told("has failed again", "failed", "failed")
+
+
+@job(
+    "When the work in a chat is done, a window that does not show the chat sees that it is over.",
+    known_fault={
+        "the other window still shows the chat at work": "The list of chats is sent when a chat "
+        "gets a mark, and work that ends well gives it none. The last list is from the middle of "
+        "the work, so other windows show 'Working' until they ask or something else happens. In "
+        "every run."
+    },
+)
+async def end_of_the_work_is_told(j: Job) -> None:
+    j.model.will(say("One. ", wait("the other window has heard of it"), "Two."))
+    window = await j.open_chat()
+    other = await j.window()
+    await window.write("Count to two.")
+    await window.sees("One. ")
+    await other.until(lambda: _at_work(other) or None, "list in which the chat is at work")
+    j.model.go_on("the other window has heard of it")
+    await window.end()
+    with contextlib.suppress(JobFailed):
+        await other.until(lambda: not _at_work(other) or None, "list without it", seconds=10)
+    true(not _at_work(other), "the other window still shows the chat at work")
+
+
+def _at_work(window: Window) -> bool:
+    """Whether the last list the window was sent has a chat that is at work."""
+    return any(row["busy"] for row in window.all("session_list")[-1]["sessions"])
