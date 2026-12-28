@@ -258,21 +258,21 @@ How files are compared:
 | requests to the model | letter for letter | a server finds what it has kept of a chat by the letters it begins with |
 
 **The form is today's, to the letter.** Another engine writes a time as today's does, with `+00:00`
-and not with `Z`, an id with its dashes, a whole number without `.0`, and each piece of the model's
-answer as one message. `compare` tells every other form as a difference, though it may mean the same:
-older phone apps read these messages, and an older app has to read the files. The order of the
-fields and the blanks in a message or a `.json` file are all that is free.
+and not with `Z`, an id with its dashes, a whole number as `0.0` where today's writes `0.0`, and
+each piece of the model's answer as one message. `compare` tells every other form as a difference,
+though it may mean the same: older phone apps read these messages, and an older app has to read the
+files. The order of the fields and the blanks in a message or a `.json` file are all that is free.
 
 Some things come by the clock and not when somebody asks: pings, the list of chats when something in
 it has changed, the settings (`setup_state`) when a phone comes or another window has changed them,
-the engine's own look at the models half a minute after a start. How many come is a
-matter of chance, so `compare` does not count them against each other. It tells when no chance
-explains it (`unasked.py`): when the times between them cannot be the same in both, or when one has
-more than twice as many lists or settings (and three).
+the engine's own look at the models half a minute after a start. How many come is a matter of
+chance, so `compare` does not count them against each other. It tells when no chance explains it
+(`unasked.py`): when the times between them cannot be the same in both, or when one has more than
+twice as many lists or settings (and three).
 
-What such a list or such settings say is compared at the end. The runner asks for both once more when
-all is over: that answer has to be the same, and so has what it says that the last one before it did
-not, which is what the window still did not know. Settings that a window asked for with `ask`
+What such a list or such settings say is compared at the end. The runner asks for both once more
+when all is over: that answer has to be the same, and so has what it says that the last one before
+it did not, which is what the window still did not know. Settings that a window asked for with `ask`
 are compared at their place, too, each of them.
 
 `SLOWER` names the jobs that took more than twice as long in one run and at least two seconds
