@@ -205,7 +205,14 @@ from .size_recovery import (
 )
 from .steer import inject_steers
 from .stop_check import TurnStopCheck
-from .todo_loop import TodoEnd, TurnTodoLoop, add_note, request_messages, worded_for
+from .todo_loop import (
+    TodoEnd,
+    TurnTodoLoop,
+    add_note,
+    pinned_tokens,
+    request_messages,
+    worded_for,
+)
 from .tools import ToolDispatcher, ToolRegistry
 from .tools.aliases import rename_calls
 from .tools.arguments import parse_arguments
@@ -2070,6 +2077,8 @@ async def _fit_prompt(
 
     # A long turn folds its older steps into one note with its task list
     # (TD-5460), long before the in-turn trim below would start.
+    # The todo list joins the request after this, so its size is told apart.
+    pinned = pinned_tokens(session, messages, counter)
     await fold_long_turn(
         session,
         messages,
@@ -2078,6 +2087,7 @@ async def _fit_prompt(
         counter,
         tool_definitions,
         fold_at_tokens=fold_at_tokens,
+        pinned_tokens=pinned,
     )
 
     # In-flight tool results sit past the compaction cut (TD-4839).
@@ -2088,10 +2098,16 @@ async def _fit_prompt(
     # group is never split.
     elide_budget = max(1, budget_threshold(tier_cfg) // 2) if overflow_retried else None
     fitted, fit = fit_inflight_turn(
-        messages, tier_cfg, counter, budget=elide_budget, tools=tool_definitions
+        messages,
+        tier_cfg,
+        counter,
+        budget=elide_budget,
+        tools=tool_definitions,
+        pinned_tokens=pinned,
     )
     if fit is not None:
         messages[:] = fitted
+        session.turn_fold.trimmed = True
         await session.event_log.add(
             ContextCompacted(
                 session_id=session.id,

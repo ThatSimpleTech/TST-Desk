@@ -473,7 +473,12 @@ fold point; a step runs from one assistant message to the next, so a call keeps 
 The person's own mid-turn messages never fold: they move up, in order, between the request and
 the note, because history and fork number the person's messages. A done-check's feedback folds.
 A fold needs four older steps worth a quarter of the fold point, so it is never repeated for a
-small gain. On the call that first reaches 90% of the fold point the newest tool result gets a
+small gain. Once the in-turn trim had to cut in a turn, these measures are taken from the room the
+steps really have (`turn_fold.steps_room`: the budget less everything around them, the pinned todo
+list included) when that is less than the fold point, so on a small, nearly full window a fold
+leaves room for the next result. The trim cuts the results the model has read first. Those of the
+latest step, which it has not, are cut only if that is not enough, and then keep 4,500 characters
+while the request stays within 90% of the window less the reply (TD-5576). On the call that first reaches 90% of the fold point the newest tool result gets a
 note telling the model a fold is coming, so it can put what it needs into its task list first.
 A later fold of the same turn replaces the note, keeping what the first one held. On the wire the
 note joins the first system message (`wire_messages`, TD-5142), so the host reads the prompt once

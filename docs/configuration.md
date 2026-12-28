@@ -1156,7 +1156,9 @@ message; `/compact` and "Summarize from here" do the same on request
   steps stay word for word, and so does every message you sent during
   the turn. A little before the fold the model is told it is coming, so
   it can note what it needs in its task list. Each fold shows in the
-  activity pane as "N messages folded". `0` turns folding off. It is in
+  activity pane as "N messages folded". On a small window that a long
+  chat has nearly filled, a turn folds earlier and keeps fewer steps, so
+  the next result still fits (TD-5576). `0` turns folding off. It is in
   Settings → Configuration → Compaction, and a model can set its own in
   `overrides.compaction`.
 - **Skills.** A skill loaded with `load_skill` or `/name` lives in the

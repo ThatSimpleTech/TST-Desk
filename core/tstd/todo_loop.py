@@ -104,7 +104,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 from .branch_log import branch_events
+from .compaction import estimate_tokens
 from .config import DEFAULT_REVIEW_ROUNDS, LoopEnforcement, LoopReview
+from .context.tokens import TokenCounter
 from .file_changes import files_of, not_there
 from .goal_end import (
     AN_ANSWER,
@@ -436,6 +438,17 @@ def _with_list(
         dropped = pinned_dropped(gone) if gone else None
     lines = "\n".join(part for part in (text, left, unclear, dropped, pending) if part)
     return _pinned(messages, lines) if lines else messages
+
+
+def pinned_tokens(session: Session, messages: list[ChatMessage], counter: TokenCounter) -> int:
+    """What :func:`request_messages` adds to the estimate of *messages* (TD-5576)."""
+    request = request_messages(session, messages)
+    if request is messages:
+        return 0
+    # The list is a message of its own, or joins the last one.
+    start = len(messages) - (len(request) == len(messages))
+    added, _ = estimate_tokens(request[start:], counter)
+    return max(0, added - estimate_tokens(messages[start:], counter)[0])
 
 
 async def add_note(session: Session, messages: list[ChatMessage], text: str) -> None:
