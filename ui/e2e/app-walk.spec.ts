@@ -115,10 +115,24 @@ async function walkModelBar(): Promise<void> {
 	// labelled models with their descriptions, and the check mark is on the
 	// current one.
 	await expect(picker).toHaveText(/^Main Medium\s*$/);
+	// Opening the list makes the daemon try each model's server. Nothing
+	// answers at the walk's, so a moment later the row says that in place of
+	// the description. On a busy computer that moment is over before a
+	// locator looks, so the list's first words are kept as they are drawn.
+	const drawn = await page.evaluateHandle(() => {
+		const first = { words: "" };
+		new MutationObserver((_, watcher) => {
+			const list = document.querySelector('[role="menu"][aria-label="Model and effort"]');
+			if (list === null) return;
+			first.words = list.textContent ?? "";
+			watcher.disconnect();
+		}).observe(document.body, { childList: true, subtree: true });
+		return first;
+	});
 	await picker.click();
 	const menu = page.getByRole("menu", { name: "Model and effort" });
 	const models = menu.getByRole("menuitemradio");
-	await expect(menu.getByText("General coding and chat")).toBeVisible();
+	await expect.poll(() => drawn.evaluate((first) => first.words)).toContain("General coding and chat");
 	await expect(menu.getByRole("menuitem", { name: "How models work" })).toBeVisible();
 	await expect(menu.getByRole("menuitem", { name: "Add a model" })).toBeVisible();
 	await models.filter({ hasText: "Fast" }).first().click();
