@@ -326,6 +326,9 @@ class SessionEventLog:
         self._key_streams = KeyStreams()
         # Each stream's last chunk: what its held text goes out as.
         self._stream_events: dict[tuple[str, str | None, str | None], DaemonEvent] = {}
+        # Gives the pieces of an answer that wait to be joined (piece_join.py).
+        # They came before the next event, whatever that is.
+        self.waiting: Callable[[], DaemonEvent | None] | None = None
 
     def subscribe(self, callback: EventSubscriber) -> None:
         """Register a callback to be notified of new events."""
@@ -347,17 +350,23 @@ class SessionEventLog:
         """
         # Before the first await, so a stream's chunks are read in the order
         # they are added.
+        waiting = self.waiting() if self.waiting is not None else None
+        ahead = self._scrubbed(waiting) if waiting is not None else []
+        events = self._scrubbed(event)
+        # A stream's held text and the event go in together, under one hold
+        # of the lock: no other add() comes between them.
+        if ahead or events:
+            await self._append([*ahead, *events])
+        # All of it held back: it goes out with a later chunk.
+        return events[-1] if events else _redact_event(_with_text(event, ""))
+
+    def _scrubbed(self, event: DaemonEvent) -> list[DaemonEvent]:
+        """What goes into the log for *event*: what its stream lets go, and itself."""
         flushed, scrubbed = self._scrub_stream(event)
         events = [_redact_event(held) for held in flushed]
         if scrubbed is not None:
             events.append(_redact_event(scrubbed))
-        if not events:
-            # All of it held back: it goes out with a later chunk.
-            return _redact_event(_with_text(event, ""))
-        # A stream's held text and the event go in together, under one hold
-        # of the lock: no other add() comes between them.
-        await self._append(events)
-        return events[-1]
+        return events
 
     async def end_reply(self, response_id: str | None = None) -> None:
         """A model's reply is all there (TD-5568): what its thinking and its text

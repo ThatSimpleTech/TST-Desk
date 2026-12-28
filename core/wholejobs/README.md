@@ -131,8 +131,10 @@ the whole way, and write `approving=True` where the leave is not the point.
 | `read(svg)` of `wholejobs.picture` | scans the square code the window shows; what stands in it |
 | `await j.line(Way(headers={"Origin": "http://..."}))` | a connection that has said nothing yet; `.over` says how it ended |
 
-`window.answer()` is the answer on the screen, `window.messages` everything the window got. Take
-the answer and not one message: an engine may join the model's pieces or cut them otherwise. A
+`window.answer()` is the answer on the screen, `window.messages` everything the window got, with
+the events of a `replay_events` one by one. Take the answer and not one message: an engine may join
+the model's pieces or cut them otherwise. `window.numbers()` has every number of the chat, also those
+that a joined piece stands for. A
 wait ends as soon as the message is there, and fails after a minute, or at once when the engine
 tells an error (`wait("error")` for a job that expects one).
 

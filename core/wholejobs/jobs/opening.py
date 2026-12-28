@@ -18,7 +18,7 @@ async def plan_switch_at_opening(j: Job) -> None:
     # Another window opens the chat when all is quiet, and so gets all of it.
     other = await j.window()
     await other.show(window.chat)
-    came = {m["seq"] for m in window.of_chat()}
+    came = set(window.numbers())
     lost = [m["type"] for m in other.of_chat() if m["seq"] not in came]
     equal(lost, [], "what never reached the window")
     plan = [m["plan"] for m in window.all("tier_state")]

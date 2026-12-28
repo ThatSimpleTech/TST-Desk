@@ -23,6 +23,7 @@ from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
 from .checks import JobFailed
+from .replay import opened
 
 if TYPE_CHECKING:
     from .job import Job
@@ -34,12 +35,18 @@ T = TypeVar("T")
 class Message(dict[str, Any]):
     """A message as the window got it; a field it does not have fails the job by its name."""
 
+    #: The first number it stands for, when a replay had several pieces of a text in one.
+    first: int | None = None
+
     def __missing__(self, name: str) -> Any:
         raise JobFailed(f"a {self.get('type')} has no field {name!r}: {str(self)[:300]}")
 
 
 #: What the app's own window asks for in its hello.
-FEATURES = ("machines", "history", "local_card", "replay_done", "code_feed_delta")
+FEATURES = (
+    *("machines", "history", "local_card", "replay_done"),
+    *("code_feed_delta", "replay_events"),
+)
 #: Seconds a job waits for a message before it says that it did not come.
 WAIT_S = 60.0
 #: A question that changes nothing and is answered at once, to the window that asked and to no
@@ -133,9 +140,12 @@ class Window:
             async for frame in line:
                 text = frame if isinstance(frame, str) else frame.decode("utf-8", "replace")
                 self._log.note("engine", text)
-                message = Message(json.loads(text))
+                messages = []
+                for first, event in opened(json.loads(text)):
+                    messages.append(message := Message(event))
+                    message.first = first
                 async with self._news:
-                    self.messages.append(message)
+                    self.messages.extend(messages)
                     self._news.notify_all()
         code, why = line.close_code, line.close_reason
         self._closed = f"closed with {code} {why}".strip()
@@ -381,6 +391,13 @@ class Window:
     def of_chat(self, chat: str = "") -> list[Message]:
         """The numbered messages this window has of its chat, or of another."""
         return [m for m in self.messages if in_log(m, chat or self.chat)]
+
+    def numbers(self, chat: str = "") -> list[int]:
+        """The numbers of those messages, with every one that a joined message stands for."""
+        found: list[int] = []
+        for m in self.of_chat(chat):
+            found.extend(range(m.first or m["seq"], m["seq"] + 1))
+        return found
 
     def last_seq(self) -> int:
         """The number of the last message this window has of its chat."""

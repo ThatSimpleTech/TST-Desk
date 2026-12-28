@@ -256,6 +256,7 @@ from tstd.protocol import (
     RemoveRemoteDevice,
     RenameSession,
     ReplayDone,
+    ReplayEvents,
     ResetConfigValue,
     RestoreFileEntry,
     RestoreFiles,
@@ -876,6 +877,20 @@ FIXTURES = {
         session_id="sess-1", message_id="3f2b8c1e-6a4d-4f7b-9c2e-1d5a7b9e0f13"
     ),
     "replay_done": ReplayDone(session_id="sess-1", seq=12, message_ids=True),
+    # TD-5578: the second event is the pieces 11 and 12 of one answer.
+    "replay_events": ReplayEvents(
+        session_id="sess-1",
+        first_seq=10,
+        seq=12,
+        events=[
+            UserTurn(session_id="sess-1", turn_id="turn-3", content="Hi", seq=10).model_dump(
+                mode="json"
+            ),
+            AssistantDelta(session_id="sess-1", delta="Hello there.", seq=12).model_dump(
+                mode="json"
+            ),
+        ],
+    ),
     # TD-5155: messages a restart left held, whole each time.
     "queued_messages": QueuedMessages(
         session_id="sess-1",

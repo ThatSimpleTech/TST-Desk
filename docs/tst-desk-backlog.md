@@ -18268,3 +18268,23 @@ three seconds a search, and a very big project ran into the limit of 30 s with h
 - [x] `fs_list` and the search's own walk work out a folder's path once, not again for every name in it
 
 **Size:** 3 · **Depends on:** TD-5102, TD-5501 · **Status:** In review
+
+### TD-5578 — Long chats open at once, and many answers come without delay
+
+Opening a chat of 10,000 events took the engine most of a second, and in that time no other chat got on: every piece
+of every old answer went out as a message of its own. And with 30 chats answering at once the pieces came more than
+a second late.
+
+- [x] The window gets a chat's past in a few messages, the pieces of one text joined. The text is the same letter for
+      letter: answers, thinking, command output, an answer that was cut off
+- [x] The log on the disk stays as it is: chats of older versions open, and an older version reads the new ones
+- [x] A client that doesn't ask for it gets one message for each event, as before
+- [x] While a chat's past goes out, the other chats have their turn, for older phones too
+- [x] A window that comes back "since number N" gets every event once and in order, also when it comes during an
+      answer
+- [x] With up to 10 answers at once each piece goes out as it comes. With more, the pieces of one answer that follow
+      each other closely go out as one: a piece waits a little longer for each further answer, at most a tenth of a
+      second
+- [x] What happens during an answer (a message, Stop, a tool) stands in the log after the pieces that came before it
+
+**Size:** 5 · **Depends on:** TD-5411, TD-5568 · **Status:** In review

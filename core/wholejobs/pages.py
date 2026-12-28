@@ -11,6 +11,7 @@ import tempfile
 from collections.abc import Iterable, Mapping
 from contextlib import closing
 from fnmatch import fnmatch
+from itertools import zip_longest
 from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree
@@ -23,6 +24,7 @@ from .steady import (
     MESSAGES_APART,
     MESSAGES_JOINED,
     MESSAGES_LEFT_OUT,
+    PAST_JOINED,
     ROWS_LEFT_OUT,
     TIMES_AHEAD,
     Steady,
@@ -113,8 +115,10 @@ class _Reader:
         """
         found: dict[str, Page] = {}
         for who in dict.fromkeys(row.who for row in rows):
-            told = [self._ahead(row) for row in rows if row.who == who]
-            found |= self._messages(f"{name}, from the {who}", told)
+            of_one = [row for row in rows if row.who == who]
+            told = [self._ahead(row) for row in of_one]
+            past = [row.replayed for row in of_one]
+            found |= self._messages(f"{name}, from the {who}", told, past)
         return {**found, f"{name}, the list of chats": self._list(rows)}
 
     def _ahead(self, row: Row) -> Any:
@@ -122,11 +126,13 @@ class _Reader:
         message = _scanned(self._taken.before_the_clock(row))
         return _by_how_far(message, span.began + row.at) if (span := self._taken.span) else message
 
-    def _messages(self, name: str, messages: Iterable[Any]) -> dict[str, Page]:
+    def _messages(
+        self, name: str, messages: Iterable[Any], past: Iterable[bool] = ()
+    ) -> dict[str, Page]:
         """Messages in their order; those that may swap on a page for each kind."""
         found: dict[str, list[Any]] = {}
         numbers: dict[str, list[int]] = {}
-        for message in self._joined(messages):
+        for message in self._joined(messages, past):
             kind = message.get("type") if isinstance(message, dict) else None
             if kind in MESSAGES_LEFT_OUT:
                 continue
@@ -144,11 +150,15 @@ class _Reader:
             ]
         return {page: [self._steady(one_line(m)) for m in lines] for page, lines in found.items()}
 
-    def _joined(self, messages: Iterable[Any]) -> list[Any]:
-        """The messages, with those that were cut by the clock in one piece again."""
+    def _joined(self, messages: Iterable[Any], past: Iterable[bool]) -> list[Any]:
+        """The messages, with those that were cut by the clock in one piece again.
+
+        And with a chat's past as one engine sends it, piece by piece, and another in one.
+        """
         told: list[Any] = []
         last: dict[object, dict[str, Any]] = {}
-        for message in messages:
+        in_one: dict[object, bool] = {}  # whether the last one came as the past, or goes on so
+        for message, replayed in zip_longest(messages, past, fillvalue=False):
             if not (isinstance(message, dict) and "ts" in message):
                 told.append(message)
                 continue
@@ -157,6 +167,12 @@ class _Reader:
                 text = MESSAGES_JOINED[message["type"]][1]
                 before[text] += message[text]
                 continue
+            if before and in_one[chat] and goes_on(before, message, PAST_JOINED):
+                text = PAST_JOINED[message["type"]][1]
+                before[text] += message[text]
+                before["seq"] = message["seq"]
+                continue
+            in_one[chat] = replayed
             last[chat] = message = dict(message)
             told.append(message)
         return told

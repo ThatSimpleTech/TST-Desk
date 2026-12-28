@@ -10,12 +10,13 @@ Field naming is snake_case on the wire in both Python and TypeScript
 
 from __future__ import annotations
 
+import contextlib
 import hmac
 import json
 import secrets
 import string
 from datetime import datetime
-from typing import Annotated, Any, Literal, get_args
+from typing import Annotated, Any, Literal, cast, get_args
 
 from pydantic import (
     BaseModel,
@@ -7543,6 +7544,33 @@ class FolderTrustLocal(DaemonEvent):
     files: list[FolderTrustLocalFile] = Field(default_factory=list)
 
 
+#: @guide A stretch of an attach's replay in one message (TD-5578), to a hello with
+#: `"replay_events"`: `events` in the log's order, each as the log has it, except that
+#: pieces of one text that follow each other (an answer's, its thinking's, a command's
+#: output) are one event with the whole text, the first piece's `ts` and the last one's
+#: `seq`. So an event stands for every number after the one before it, and the message
+#: for all from `first_seq` to `seq`. Any other client gets each event by itself.
+class ReplayEvents(DaemonEvent):
+    """A stretch of an attach's replay in one message (TD-5578).
+
+    A chat's log holds thousands of events, nearly all of them pieces of
+    answers. One frame for each took the engine half a second, in which every
+    other chat waited. Sent straight to an attaching connection whose hello
+    asked for ``"replay_events"``, never logged; anyone else gets the events
+    one by one.
+
+    ``first_seq`` is the first number the message stands for and ``seq`` the
+    last. There is no hole in between: where the log has one, a new message
+    begins, so the client sees it as it always did.
+    """
+
+    type: Literal["replay_events"] = "replay_events"
+    session_id: str
+    first_seq: int = Field(gt=0)
+    #: Session events (any of them), in the order of the log.
+    events: list[dict[str, Any]]
+
+
 #: @guide An attach's replay is over and what follows is live (TD-5411); `seq` is the
 #: last event replayed. Written straight to an attaching connection that asked for it
 #: with the `replay_done` hello feature, never logged. The window announces "Reply
@@ -8960,6 +8988,7 @@ DaemonEventT = Annotated[
     | DiagnosticsReport
     | UsageReport
     | FolderTrustLocal
+    | ReplayEvents
     | ReplayDone
     | UserMessageAccepted
     | DataBackupPlan
@@ -9280,6 +9309,7 @@ _KNOWN_EVENT_TYPES = frozenset(
         "config_value_rejected",
         "diagnostics_report",
         "folder_trust_local",
+        "replay_events",
         "replay_done",
         "user_message_accepted",
         "data_backup_plan",
@@ -9410,12 +9440,29 @@ def _refused_fields(error: ValueError) -> dict[str, str] | None:
     return (field_reasons(error, under=1) or None) if isinstance(error, ValidationError) else None
 
 
+#: How the log writes an event: its type first.
+_TYPE_FIRST = '{"type":"'
+_EVENT_MODELS: dict[str, type[DaemonEvent]] = {
+    name: model
+    for model in get_args(get_args(DaemonEventT)[0])
+    for name in get_args(model.model_fields["type"].annotation)
+}
+
+
 def parse_daemon_event(raw: str) -> DaemonEventT:
     """Parse a raw JSON string into a typed daemon event.
 
     Raises:
         HandshakeError: If the event is malformed or has an unknown type.
     """
+    # Straight from the text, in two thirds of the time: a chat's log is thousands of
+    # these (TD-5578). What it does not take is read again below, which says why
+    # or takes it after all (half of a character pair, a deeply nested value).
+    if raw.startswith(_TYPE_FIRST):
+        model = _EVENT_MODELS.get(raw[len(_TYPE_FIRST) : raw.find('"', len(_TYPE_FIRST))])
+        if model is not None:
+            with contextlib.suppress(ValueError):
+                return cast("DaemonEventT", model.model_validate_json(raw))
     try:
         data = json.loads(raw)
     except json.JSONDecodeError as e:

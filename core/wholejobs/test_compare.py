@@ -387,6 +387,42 @@ def test_output_in_two_pieces_is_the_same_output(two: Pair) -> None:
     assert "too" in _differ(two)
 
 
+def _opens(made: Made, *replay: Message, live: Iterable[Message] = ()) -> None:
+    """A window asks for the chat and gets this, and the rest while it looks on."""
+    chat = {"session_id": made.chats[0]}
+    done = {"type": "replay_done", **chat, "seq": 9}
+    told = [{**m, **chat} for m in (*replay, done, *live)]
+    asks = (0.0, "window", {"type": "attach", **chat, "from_seq": 1})
+    made.window([asks, *((float(i), "engine", m) for i, m in enumerate(told, start=1))])
+
+
+def test_a_chats_past_is_the_same_piece_by_piece_and_in_one(two: Pair) -> None:
+    def past(made: Made) -> list[Message]:
+        texts = [("assistant_reasoning", "Hm. "), ("assistant_delta", "One. ")]
+        texts += [("assistant_delta", "Two."), ("assistant_delta", " Three.")]
+        chat = {"session_id": made.chats[0], "response_id": "r"}
+        return [
+            {"type": kind, **chat, "seq": i, "ts": made.began + i, "delta": text}
+            for i, (kind, text) in enumerate(texts, start=1)
+        ]
+
+    def in_one(made: Made, text: str) -> Message:
+        first, second, *_ = past(made)
+        events = [first, {**second, "seq": 4, "delta": text}]
+        return {"type": "replay_events", "first_seq": 1, "seq": 4, "events": events}
+
+    _opens(two[0], *past(two[0]))
+    _opens(two[1], in_one(two[1], "One. Two. Three."))
+    assert _differ(two) == ""
+    _opens(two[1], in_one(two[1], "One. Two. Tree."))
+    assert "Tree" in _differ(two)
+    # What is said while the window looks on comes in the model's pieces.
+    first = in_one(two[1], "One. Two. Three.")["events"][1]
+    _opens(two[0], live=past(two[0])[1:])
+    _opens(two[1], live=[first])
+    assert "Two" in _differ(two)
+
+
 # -- the verdict ---------------------------------------------------------------------
 
 

@@ -58,7 +58,7 @@ async def long_chat_opens(j: Job) -> None:
         kinds = [m["type"] for m in late.messages if m.get("session_id") == chat]
         equal(kinds[:2], ["log_trimmed", "conversation_history"], "what comes first")
         (cut,) = late.all("log_trimmed")
-        first = late.of_chat()[0]["seq"]
+        first = late.numbers()[0]
         equal((cut["requested_from_seq"], cut["earliest_seq"]), (1, first), "what is told")
         true(first > 1_000, "nothing has left the messages: the chat was too short")
         (past,) = late.all("conversation_history")
@@ -74,7 +74,7 @@ async def long_chat_opens(j: Job) -> None:
     # From the middle on: the rest and no more. A client that knows of no extras gets none.
     middle = await j.window()
     await middle.show(chat, last - 4)
-    equal([m["seq"] for m in middle.of_chat()], list(range(last - 4, last + 1)), "the rest")
+    equal(middle.numbers(), list(range(last - 4, last + 1)), "the rest")
     equal(middle.all("log_trimmed"), [], "what is told when nothing is missing")
     plain = await j.line(Way(features=()))
     await plain.greet()

@@ -392,6 +392,13 @@ stamps every event with a monotonic per-session `seq`. Clients subscribe to it; 
 it. An attached client is a subscriber that replays from a `seq` and then follows. Detaching
 unsubscribes. Nothing about that touches the loop.
 
+A piece of the model's answer is one event, on the disk too. Two things join pieces (TD-5578). A
+replay to a client that asked for `replay_events` joins them on the wire only
+(`core/tstd/replay_frames.py`); the log keeps them. While more than ten answers come at once, the
+pieces of one answer that follow each other closely go into the log as one event
+(`core/tstd/piece_join.py`): within 3 ms for each answer that comes, at most a tenth of a second. An
+event that comes meanwhile takes the waiting pieces in ahead of it.
+
 **Approvals are parked on the session, not the connection.** `Session._pending_approvals` holds
 an `asyncio.Future` per parked tool call. The comment in the code says why: *"owned by the
 session — NOT by any websocket — so a client disconnect leaves them parked and resumable."* Close
@@ -705,7 +712,8 @@ is me" (TD-5015). `hello.features` is what the client opts into: `"machines"` as
 viewer, `"bridge"` says this is another computer's hub, and `"history"` asks attach for
 `conversation_history` (TD-5201: the window asks, `tst attach` does not; a hub's lanes ask and the
 hub passes it on only to a viewer that asked), and `"replay_done"` asks attach to mark the end of
-its replay with `replay_done` (TD-5411, the window). Unknown names are ignored. `message_ids: true`
+its replay with `replay_done` (TD-5411, the window), and `"replay_events"` asks for that replay in `replay_events`, many events
+to a frame (TD-5578, the window). Unknown names are ignored. `message_ids: true`
 in the ack says this daemon confirms a `user_message` by its id and drops a copy (TD-5508), and
 `retry_turn: true` that it can run a failed turn again (TD-5530).
 
@@ -1186,6 +1194,7 @@ are stamped by a session's event log, `connection` events fix it at 1, and `ping
 | `diagnostics_report` | connection | Doctor results: one row per check, with a fix when it failed. The `skills` row names each skill's ignored frontmatter keys (TD-5107). The `sandbox` row is the shell sandbox's backend and level, probed afresh: `ok` full, `warn` partial with its gaps, `skip` when it cannot run here (TD-5294). The `audit` row is the audit log's chain check (TD-5420): `ok` intact with the key in the OS keychain, `warn` when the key is the data folder's `audit.key` ("integrity key not in the OS keychain") or writes are waiting to be retried, `fail` naming the first bad table and row, when rows are unsigned or could not be checked (their key is not here, or `audit.db` could not be read for the check, as when another program holds it locked: they cannot be vouched for), when writes were lost, or when an `audit.db` was set aside because its structure changed or SQLite could not read it (naming each kept file, until `audit.tampered.json` is deleted). |
 | `usage_report` | connection | The rollups `get_usage` asked for, bucketed and broken out by tier (TD-1706). |
 | `folder_trust_local` | connection | The folder trust card's own text, for this computer's window only (TD-5401): each file's raw text, unmasked (audit of 0.5.12), and `marks` where it has a value the log redactor would mask. Trust (`decide_folder_trust`) is accepted only from a window that asked for it with the `local_card` hello feature. Written straight to a loopback window's connection after the card's `boundary_update`; never logged, saved, or sent to a phone, another computer or a model. |
+| `replay_events` | session | A stretch of an attach's replay in one message (TD-5578), to a hello with `"replay_events"`: `events` in the log's order, each as the log has it, except that pieces of one text that follow each other (an answer's, its thinking's, a command's output) are one event with the whole text, the first piece's `ts` and the last one's `seq`. So an event stands for every number after the one before it, and the message for all from `first_seq` to `seq`. Any other client gets each event by itself. |
 | `replay_done` | session | An attach's replay is over and what follows is live (TD-5411); `seq` is the last event replayed. Written straight to an attaching connection that asked for it with the `replay_done` hello feature, never logged. The window announces "Reply ready" to a screen reader only for a turn that ends after it. `message_ids: true` says the daemon that owns the session knows message ids, which `hello_ack` can say only for the hub (TD-5508). |
 | `user_message_accepted` | connection | The `user_message` with this `message_id` is saved, now or earlier (TD-5508). Written straight to the connection that sent it, never logged: the `user_turn` and `queued_messages` rows of a replay carry the same id, so a client that missed this one finds out there or by sending the message again. The window keeps each message it sends in browser storage until one of the three names its id, and sends it again with that id after a reconnect. A daemon that does not know ids sends none of this, so the window sends it nothing twice: a message whose turn never began goes back to the composer. |
 | `data_backup_plan` | connection | Where the backup would go, its size, the free space there, and which version wrote the data (TD-5399). |
