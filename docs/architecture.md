@@ -1234,7 +1234,8 @@ repeats it (TD-5566). In this order:
    says what the field means. Both are copied to every reader of the wire. A plain `#` comment
    is a note about the engine and is not.
 2. Name it in its union, `ClientMessageT` or `DaemonEventT`, and put its `type` in the frozenset
-   beside it, `_KNOWN_CLIENT_TYPES` or `_KNOWN_EVENT_TYPES`. A test holds the two equal.
+   beside it, `_KNOWN_CLIENT_TYPES` or `_KNOWN_EVENT_TYPES`. A test holds the two equal, and
+   the script stops at a message that is in neither union.
 3. For an event, put its `type` in `KNOWN_EVENT_TYPES` in `ui/src/lib/client.ts`, or the window
    drops it, and write the code that reads it. A UI test names an event that is missing there or
    that nothing in the window reads.

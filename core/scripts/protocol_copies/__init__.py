@@ -27,7 +27,8 @@ Above a class:
 - ``@window no``: left out of the window's union, because the window is
   never sent it (or its transport takes it before the stores).
 - ``@reply``: in neither union on purpose. The engine sends it straight to one
-  client, outside a session's log, and it has no ``seq``.
+  client, outside a session's log, and it has no ``seq``. Any other message in
+  neither union stops the script.
 - ``@shapes A(x) | B(y, z)``: the message is one of these, each with only
   the fields named.
 

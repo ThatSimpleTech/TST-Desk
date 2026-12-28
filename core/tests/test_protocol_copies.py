@@ -6,7 +6,7 @@ import inspect
 import json
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any, Union, get_args
 
 import jsonschema
 import pytest
@@ -49,6 +49,22 @@ def test_check_says_which_copy_is_old_and_writes_nothing(
     assert schema.read_text(encoding="utf-8") == old
     assert generate_protocol.main([]) == 0
     assert generate_protocol.main(["--check"]) == 0
+
+
+@pytest.mark.parametrize(
+    ("union", "forgotten"),
+    [("ClientMessageT", protocol.SetVoice), ("DaemonEventT", protocol.TurnComplete)],
+)
+def test_a_message_left_out_of_its_union_stops_the_script(
+    union: str, forgotten: type[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The window's file is written from the models, so a test that compares the two
+    # finds the message there. Only the union says that nobody can send or read it.
+    members, tag = get_args(getattr(protocol, union))
+    left = Union[tuple(cls for cls in get_args(members) if cls is not forgotten)]  # noqa: UP007
+    monkeypatch.setattr(protocol, union, Annotated[left, tag])
+    with pytest.raises(ValueError, match=rf"^{forgotten.__name__}: .*ClientMessageT.*@reply"):
+        generate_protocol.main(["--check"])
 
 
 def test_every_message_has_a_sample_and_the_schema_takes_it() -> None:

@@ -270,4 +270,11 @@ def read_wire() -> Wire:
     inside = {entry.name for entry in (*client, *daemon)}
     outside = [e for e in found.values() if isinstance(e, WireModel) and e.message_type]
     replies = tuple(entry for entry in outside if entry.name not in inside)
+    # Nobody else would notice: every copy is written from the models, so they agree.
+    if forgotten := [entry.name for entry in replies if "reply" not in entry.tags]:
+        raise ValueError(
+            f"{', '.join(forgotten)}: in neither union. Name a message in ClientMessageT or "
+            "DaemonEventT and in the list of types beside it; one that the engine answers a "
+            "client with outside both takes a `#: @reply` above its class"
+        )
     return Wire(tuple(found.values()), client, daemon, replies)
