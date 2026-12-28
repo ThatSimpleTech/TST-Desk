@@ -199,10 +199,19 @@ def test_a_code_is_the_same_wherever_it_stands(two: Pair, change: Message, same:
             "link": f"tstdesk://pair?c=1&c={code}",
             "qr_svg": f'<svg><path d="M2 2.5{fields * 5}{more}"/></svg>',
         }
-        typed = {"type": "hello", "code": told["display_code"]}
-        shown = {**told, **(change if made is two[1] else {})}
-        made.window([(0.0, "engine", shown), (1.0, "window", typed)])
+        made.says({**told, **(change if made is two[1] else {})})
     assert (_differ(two) == "") is same
+
+
+def test_a_code_may_be_typed_with_its_dash(two: Pair) -> None:
+    def types(*codes: str) -> str:
+        for made, shown, typed in zip(two, ("ABCD2345", "EFGH4567"), codes, strict=True):
+            told, asks = {"type": "pairing_code", "code": shown}, {"type": "hello", "code": typed}
+            made.window([(0.0, "engine", told), (1.0, "window", asks)])
+        return _differ(two)
+
+    assert types("ABCD-2345", "EFGH-4567") == ""
+    assert "is not the one it was before" in types("ABCD-2345", "EFGH-4568")
 
 
 # -- messages that may swap ----------------------------------------------------------
