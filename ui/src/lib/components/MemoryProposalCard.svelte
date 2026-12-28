@@ -1,11 +1,13 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	// Memory proposal card (TD-2402 / TD-2403): unified diff per file,
 	// editable markdown, Accept writes via the store, Reject writes nothing.
 	import { classifyDiffLine, diffLines } from '../entry-view';
 	import { accept, reject } from '../memory-proposal-store.svelte.js';
 	import type { PendingMemoryProposal } from '../memory-proposal';
+	import { isFolded, takePlace, unfold, wentInto } from '../proposal-fold.svelte.js';
 	import CardSign from './CardSign.svelte';
+	import ProposalLine from './ProposalLine.svelte';
 
 	interface Props {
 		proposal: PendingMemoryProposal;
@@ -13,6 +15,11 @@
 
 	let { proposal }: Props = $props();
 
+	// Several proposals share one place: this one may be a line for now. A
+	// component stays with its proposal, the bar keys them by it.
+	untrack(() => takePlace(proposal.proposalId));
+	const folded = $derived(isFolded(proposal.proposalId));
+	let card: HTMLElement | undefined = $state();
 
 	// What the user has typed, per file path — not the whole draft. The
 	// proposal supplies the rest, so a card handed a different proposal
@@ -60,44 +67,56 @@
 <article
 	class="card"
 	data-part="memory-card card card-box"
+	data-state={folded ? 'folded' : undefined}
 	tabindex="-1"
 	aria-label="Memory proposal"
+	bind:this={card}
+	onfocusin={() => wentInto(proposal.proposalId)}
 >
 	<p class="announce" data-part="memory-card-announce" role="status">{#if announced}The agent proposes a change to memory{/if}</p>
-	<header class="card-head" data-part="memory-card-head card-head">
-		<CardSign name="ask" icon="file" />
-		<span class="card-title" data-part="memory-card-title card-title title">Remember this?</span>
-		<span class="badge" data-part="memory-card-badge badge">{proposal.files.length} file{proposal.files.length === 1 ? '' : 's'}</span>
-	</header>
+	{#if folded}
+		<ProposalLine
+			title="Remember this?"
+			about={proposal.files.map((file) => file.path).join(', ')}
+			icon="file"
+			onopen={() => unfold(proposal.proposalId, card)}
+		/>
+	{:else}
+		<header class="card-head" data-part="memory-card-head card-head">
+			<CardSign name="ask" icon="file" />
+			<span class="card-title" data-part="memory-card-title card-title title">Remember this?</span>
+			<span class="badge" data-part="memory-card-badge badge">{proposal.files.length} file{proposal.files.length === 1 ? '' : 's'}</span>
+		</header>
 
-	<div class="files" data-part="memory-card-files">
-		{#each proposal.files as file (file.path)}
-			<section class="file" data-part="memory-card-file">
-				<header class="file-head" data-part="memory-card-file-head">
-					<span class="file-action file-action--{file.action}" data-part="memory-card-file-action badge" data-state={file.action}>{actionLabel(file.action)}</span>
-					<span class="file-path" data-part="memory-card-file-path">{file.path}</span>
-				</header>
-				<pre class="code diff" data-part="memory-card-code code" aria-label={`Diff for ${file.path}`}>{#each diffLines(file.diff) as line}<span class="diff-line diff-line--{classifyDiffLine(line)}" data-part="memory-card-diff-line" data-state={classifyDiffLine(line)}>{line}</span>{'\n'}{/each}</pre>
-				<label class="editor-label" data-part="memory-card-editor-label title field-label" for="memory-edit-{file.path}">
-					Edit {file.path}
-					<span class="editor-hint" data-part="memory-card-editor-hint hint">Empty deletes the file</span>
-				</label>
-				<textarea
-					id="memory-edit-{file.path}"
-					class="editor"
-					data-part="memory-card-editor field"
-					aria-label={`Edit ${file.path}`}
-					value={drafts[file.path] ?? ''}
-					oninput={(e) => editDraft(file.path, e.currentTarget.value)}
-				></textarea>
-			</section>
-		{/each}
-	</div>
+		<div class="files" data-part="memory-card-files">
+			{#each proposal.files as file (file.path)}
+				<section class="file" data-part="memory-card-file">
+					<header class="file-head" data-part="memory-card-file-head">
+						<span class="file-action file-action--{file.action}" data-part="memory-card-file-action badge" data-state={file.action}>{actionLabel(file.action)}</span>
+						<span class="file-path" data-part="memory-card-file-path">{file.path}</span>
+					</header>
+					<pre class="code diff" data-part="memory-card-code code" aria-label={`Diff for ${file.path}`}>{#each diffLines(file.diff) as line}<span class="diff-line diff-line--{classifyDiffLine(line)}" data-part="memory-card-diff-line" data-state={classifyDiffLine(line)}>{line}</span>{'\n'}{/each}</pre>
+					<label class="editor-label" data-part="memory-card-editor-label title field-label" for="memory-edit-{file.path}">
+						Edit {file.path}
+						<span class="editor-hint" data-part="memory-card-editor-hint hint">Empty deletes the file</span>
+					</label>
+					<textarea
+						id="memory-edit-{file.path}"
+						class="editor"
+						data-part="memory-card-editor field"
+						aria-label={`Edit ${file.path}`}
+						value={drafts[file.path] ?? ''}
+						oninput={(e) => editDraft(file.path, e.currentTarget.value)}
+					></textarea>
+				</section>
+			{/each}
+		</div>
 
-	<footer class="card-actions" data-part="memory-card-actions card-actions actions">
-		<button class="btn btn--accept" data-part="memory-card-accept button button-primary" type="button" onclick={acceptDrafts}>Accept</button>
-		<button class="btn btn--reject" data-part="memory-card-reject button" type="button" onclick={() => reject(proposal)}>Reject</button>
-	</footer>
+		<footer class="card-actions" data-part="memory-card-actions card-actions actions">
+			<button class="btn btn--accept" data-part="memory-card-accept button button-primary" type="button" onclick={acceptDrafts}>Accept</button>
+			<button class="btn btn--reject" data-part="memory-card-reject button" type="button" onclick={() => reject(proposal)}>Reject</button>
+		</footer>
+	{/if}
 </article>
 
 <style>

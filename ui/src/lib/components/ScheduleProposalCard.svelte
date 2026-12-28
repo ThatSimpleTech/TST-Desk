@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	// Schedule proposal card (TD-5263): a job the agent proposed. Save, or
 	// Edit then Save, is the only thing that creates it, and the daemon does
 	// the write; Dismiss schedules nothing.
@@ -11,13 +11,21 @@
 		type PendingScheduleProposal,
 		type ScheduleEdit,
 	} from '../schedule-proposal';
+	import { isFolded, takePlace, unfold, wentInto } from '../proposal-fold.svelte.js';
 	import CardSign from './CardSign.svelte';
+	import ProposalLine from './ProposalLine.svelte';
 
 	interface Props {
 		proposal: PendingScheduleProposal;
 	}
 
 	let { proposal }: Props = $props();
+
+	// Several proposals share one place: this one may be a line for now. A
+	// component stays with its proposal, the bar keys them by it.
+	untrack(() => takePlace(proposal.proposalId));
+	const folded = $derived(isFolded(proposal.proposalId));
+	let card: HTMLElement | undefined = $state();
 
 	let editing = $state<ScheduleEdit | null>(null);
 	const draft = $derived(proposal.open ? editing : null);
@@ -36,69 +44,78 @@
 	}
 </script>
 
-<article class="card" data-part="schedule-card card card-box" tabindex="-1" aria-label="Scheduled job proposal">
+<article class="card" data-part="schedule-card card card-box" data-state={folded ? 'folded' : undefined} tabindex="-1" aria-label="Scheduled job proposal" bind:this={card} onfocusin={() => wentInto(proposal.proposalId)}>
 	<p class="announce" data-part="schedule-card-announce" role="status">{#if announced}The agent proposes a scheduled job{/if}</p>
-	<header class="card-head" data-part="schedule-card-head card-head">
-		<CardSign name="ask" icon="clock" />
-		<span class="card-title" data-part="schedule-card-title card-title title">The agent proposes a scheduled job</span>
-		<span class="badge" data-part="schedule-card-badge badge">Proposed by the agent in this chat</span>
-	</header>
-
-	{#if draft === null}
-		<p class="instruction" data-part="schedule-card-instruction">{proposal.instruction}</p>
-		<dl class="facts" data-part="schedule-card-facts pairs">
-			<dt>When</dt>
-			<dd>{whenCopy(proposal)}</dd>
-			{#if !oneOff && proposal.nextRuns.length > 0}
-				<dt>Next runs</dt>
-				<dd>{nextRunsCopy(proposal).join(' · ')}</dd>
-			{/if}
-			<dt>Workspace</dt>
-			<dd class="path" data-part="schedule-card-path">{proposal.workspace}</dd>
-		</dl>
+	{#if folded}
+		<ProposalLine
+			title="The agent proposes a scheduled job"
+			about={proposal.instruction}
+			icon="clock"
+			onopen={() => unfold(proposal.proposalId, card)}
+		/>
 	{:else}
-		<label class="field" data-part="schedule-card-field form-field">
-			<span data-part="field-label">What it should do</span>
-			<textarea
-				data-part="field"
-				rows="4"
-				value={draft.instruction}
-				oninput={(e) => (editing = { ...draft, instruction: e.currentTarget.value })}
-			></textarea>
-		</label>
-		{#if !oneOff}
-			<label class="field" data-part="schedule-card-field form-field">
-				<span data-part="field-label">Cadence</span>
-				<input
-					data-part="field"
-					type="text"
-					value={draft.cadence}
-					oninput={(e) => (editing = { ...draft, cadence: e.currentTarget.value })}
-				/>
-			</label>
-		{/if}
-	{/if}
+		<header class="card-head" data-part="schedule-card-head card-head">
+			<CardSign name="ask" icon="clock" />
+			<span class="card-title" data-part="schedule-card-title card-title title">The agent proposes a scheduled job</span>
+			<span class="badge" data-part="schedule-card-badge badge">Proposed by the agent in this chat</span>
+		</header>
 
-	{#if proposal.notice}
-		<p class="notice" data-part="schedule-card-notice notice" role="status">{proposal.notice}</p>
-	{/if}
-
-	<footer class="card-actions" data-part="schedule-card-actions card-actions actions">
-		{#if !proposal.open}
-			<button class="btn btn--quiet" data-part="schedule-card-button button button-quiet" type="button" onclick={() => forget(proposal)}>Dismiss</button>
-		{:else if draft === null}
-			<button class="btn btn--accept" data-part="schedule-card-accept button button-primary" type="button" onclick={() => save(proposal)}>Save</button>
-			<button class="btn btn--quiet" data-part="schedule-card-button button button-quiet" type="button" onclick={startEdit}>Edit</button>
-			<button class="btn btn--reject" data-part="schedule-card-reject button" type="button" onclick={() => dismissProposal(proposal)}>
-				Dismiss
-			</button>
+		{#if draft === null}
+			<p class="instruction" data-part="schedule-card-instruction">{proposal.instruction}</p>
+			<dl class="facts" data-part="schedule-card-facts pairs">
+				<dt>When</dt>
+				<dd>{whenCopy(proposal)}</dd>
+				{#if !oneOff && proposal.nextRuns.length > 0}
+					<dt>Next runs</dt>
+					<dd>{nextRunsCopy(proposal).join(' · ')}</dd>
+				{/if}
+				<dt>Workspace</dt>
+				<dd class="path" data-part="schedule-card-path">{proposal.workspace}</dd>
+			</dl>
 		{:else}
-			<button class="btn btn--accept" data-part="schedule-card-accept button button-primary" type="button" onclick={() => save(proposal, draft)}>Save</button>
-			<button class="btn btn--quiet" data-part="schedule-card-button button button-quiet" type="button" onclick={() => (editing = null)}>Cancel</button>
+			<label class="field" data-part="schedule-card-field form-field">
+				<span data-part="field-label">What it should do</span>
+				<textarea
+					data-part="field"
+					rows="4"
+					value={draft.instruction}
+					oninput={(e) => (editing = { ...draft, instruction: e.currentTarget.value })}
+				></textarea>
+			</label>
+			{#if !oneOff}
+				<label class="field" data-part="schedule-card-field form-field">
+					<span data-part="field-label">Cadence</span>
+					<input
+						data-part="field"
+						type="text"
+						value={draft.cadence}
+						oninput={(e) => (editing = { ...draft, cadence: e.currentTarget.value })}
+					/>
+				</label>
+			{/if}
 		{/if}
-	</footer>
-	{#if proposal.open}
-		<AlertChannelNote />
+
+		{#if proposal.notice}
+			<p class="notice" data-part="schedule-card-notice notice" role="status">{proposal.notice}</p>
+		{/if}
+
+		<footer class="card-actions" data-part="schedule-card-actions card-actions actions">
+			{#if !proposal.open}
+				<button class="btn btn--quiet" data-part="schedule-card-button button button-quiet" type="button" onclick={() => forget(proposal)}>Dismiss</button>
+			{:else if draft === null}
+				<button class="btn btn--accept" data-part="schedule-card-accept button button-primary" type="button" onclick={() => save(proposal)}>Save</button>
+				<button class="btn btn--quiet" data-part="schedule-card-button button button-quiet" type="button" onclick={startEdit}>Edit</button>
+				<button class="btn btn--reject" data-part="schedule-card-reject button" type="button" onclick={() => dismissProposal(proposal)}>
+					Dismiss
+				</button>
+			{:else}
+				<button class="btn btn--accept" data-part="schedule-card-accept button button-primary" type="button" onclick={() => save(proposal, draft)}>Save</button>
+				<button class="btn btn--quiet" data-part="schedule-card-button button button-quiet" type="button" onclick={() => (editing = null)}>Cancel</button>
+			{/if}
+		</footer>
+		{#if proposal.open}
+			<AlertChannelNote />
+		{/if}
 	{/if}
 </article>
 

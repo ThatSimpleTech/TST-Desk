@@ -19,8 +19,12 @@
 {#if pending.length > 0}
 	{#if inView}
 		<footer class="approval-bar" data-part="approval-bar bar" aria-label="Pending approvals">
-			{#each pending as approval (approval.toolCallId)}
-				<ApprovalCard {approval} chat={chatLabel(approval.sessionId, sessions.rows)} />
+			{#each pending as approval, index (approval.toolCallId)}
+				<ApprovalCard
+					{approval}
+					chat={chatLabel(approval.sessionId, sessions.rows)}
+					count={pending.length > 1 ? `${index + 1} of ${pending.length}` : ''}
+				/>
 			{/each}
 		</footer>
 	{:else}

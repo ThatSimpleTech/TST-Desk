@@ -30,15 +30,20 @@
 	import { machineNameFor } from '../machines.svelte.js';
 	import { classifyDiffLine, diffLines } from '../entry-view';
 	import type { PendingApproval } from '../approval';
+	import { look } from '../looks/store.svelte.js';
 	import CardSign from './CardSign.svelte';
 
 	interface Props {
 		approval: PendingApproval;
 		/** Whose chat this is, "title · folder" (JOURNEY2-10). */
 		chat?: string;
+		/** Which one it is when several wait, "1 of 3". Classic does not say it. */
+		count?: string;
 	}
 
-	let { approval, chat = '' }: Props = $props();
+	let { approval, chat = '', count = '' }: Props = $props();
+
+	let where = $derived(look.current === 'classic' ? chat : [count, chat].filter(Boolean).join(' · '));
 
 	let dangerous = $derived(isDangerous(approval));
 	let alwaysAllowable = $derived(isAlwaysAllowable(approval));
@@ -52,6 +57,12 @@
 	let remember = $state(false);
 	let cardEl: HTMLElement | null = null;
 	let arming = $state(newArming());
+	// The keys below act only from inside the card, and a new card never takes
+	// the focus: Modern and Retro name them on a card only while they work there.
+	// A press on a button does not count, or the button would grow under it; what
+	// is named stays so until the focus leaves the card, for the same reason.
+	let keysWork = $state(false);
+	let keysNamed = $derived(look.current === 'classic' || keysWork);
 	const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 	const chord = mac ? '⌘⏎' : 'Ctrl ⏎';
 
@@ -130,6 +141,14 @@
 		else approve(approval);
 	}
 
+	function onFocusin(event: FocusEvent): void {
+		if (event.target === cardEl || (event.target as Element).matches(':focus-visible')) keysWork = true;
+	}
+
+	function onFocusout(event: FocusEvent): void {
+		if (!cardEl?.contains(event.relatedTarget as Node | null)) keysWork = false;
+	}
+
 	function onKeydown(event: KeyboardEvent): void {
 		if (event.defaultPrevented) return;
 		const action = cardKey(arming, event);
@@ -156,13 +175,15 @@
 	data-approval-card={approval.toolCallId}
 	aria-label={`Approval required${chat ? ` in ${chat}` : ''}: ${summary}`}
 	onkeydowncapture={onKeydown}
+	onfocusin={onFocusin}
+	onfocusout={onFocusout}
 >
 	<p class="announce" data-part="approval-announce" role="status">{#if announced}Approval needed{chat ? ` in ${chat}` : ''}: {summary}{/if}</p>
 	<header class="head" data-part="approval-head card-head">
 		<span class="head-icon" data-part="approval-head-icon" aria-hidden="true"><Icon name="alert" size={16} /></span>
 		<CardSign name="warn" />
 		<div class="head-text" data-part="approval-head-text">
-			{#if chat}<span class="chat" data-part="approval-chat">{chat}</span>{/if}
+			{#if where}<span class="chat" data-part="approval-chat">{where}</span>{/if}
 			<span class="title" data-part="approval-title card-title title">{summary}</span>
 			{#if workerLine(approval)}
 				<span class="who" data-part="approval-who" title={approval.worker?.task ?? ''}>{workerLine(approval)}</span>
@@ -248,7 +269,7 @@
 					onpointerdown={press}
 					onclick={(e) => clicked(e, () => deny(approval, note))}
 				>
-					Deny <kbd data-part="kbd" aria-hidden="true">Esc</kbd>
+					Deny {#if keysNamed}<kbd data-part="kbd" aria-hidden="true">Esc</kbd>{/if}
 				</button>
 				<button
 					class="btn btn--approve"
@@ -261,7 +282,7 @@
 					onpointerdown={press}
 					onclick={(e) => clicked(e, decide)}
 				>
-					{remember && alwaysAllowable ? 'Always allow' : 'Approve'} <kbd data-part="kbd" aria-hidden="true">{chord}</kbd>
+					{remember && alwaysAllowable ? 'Always allow' : 'Approve'} {#if keysNamed}<kbd data-part="kbd" aria-hidden="true">{chord}</kbd>{/if}
 				</button>
 			</div>
 		</div>
