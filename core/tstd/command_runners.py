@@ -93,6 +93,8 @@ _TAKE_A_COMMAND = (
 #: What stands behind their `--` is a file, a word to look for, or for the task.
 _NAMES_AFTER_DASHES = TASK_RUNNERS | CHECK_PROGRAMS | {"git", "grep", "rg"}
 _PYTHON = re.compile(r"^python[0-9.]*$")
+#: Python's one-letter options that stand alone, then its ``-m`` and perhaps the module.
+_GLUED_MODULE = re.compile(r"^-([bBdEhiIOPqsSuvVx]*)m([\w.]*)$")
 _ASSIGNS = re.compile(r"^[A-Za-z_]\w*=")
 #: Their short names for ``test``.
 _SHORT_TEST = {
@@ -108,7 +110,7 @@ def bare(words: Sequence[str]) -> list[str]:
         return left
     left[0] = program_name(left[0])
     if _PYTHON.match(left[0]):
-        left[0] = "python"
+        left = ["python", *_module_apart(left[1:])]
     elif left[0] in ("docker-compose", "podman-compose"):
         left[:1] = ["docker", "compose"]
     elif left[0] == "podman":
@@ -119,6 +121,19 @@ def bare(words: Sequence[str]) -> list[str]:
     if taken := _taken(left):
         return bare(taken)
     return _test_in_full(left)
+
+
+def _module_apart(arguments: Sequence[str]) -> list[str]:
+    """``-munittest`` and ``-um unittest`` as ``-m unittest``."""
+    for k, word in enumerate(arguments):
+        glued = _GLUED_MODULE.match(word)
+        if glued is not None:
+            flags, module = glued.groups()
+            apart = [*([f"-{flags}"] if flags else []), "-m", *([module] if module else [])]
+            return [*arguments[:k], *apart, *arguments[k + 1 :]]
+        if not word.startswith("-") or word in ("-", "-W", "-X"):
+            break
+    return list(arguments)
 
 
 def _taken(words: Sequence[str]) -> list[str]:

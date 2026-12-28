@@ -24,8 +24,8 @@ from __future__ import annotations
 import os
 import re
 import shlex
-from collections.abc import Collection, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .command_runners import bare
@@ -69,6 +69,9 @@ _PRINT_FLAGS = re.compile(
     r"^(-q+|-v+|-x|-s|-r[a-zA-Z]+|--quiet|--silent|--verbose|--exitfirst|--no-header"
     r"|--tb=.*|--colou?r(=.*)?|--no-colou?r)$"
 )
+_FOR_A_FILE = (("-d",), ("-e",), ("-f",), ("-r",), ("-s",), ("-x",))
+#: What only the shell can spell out.
+_UNREAD = re.compile(r"[$`*?[~]")
 #: Where the commands of a line that cannot be cut may begin.
 _PIECES = re.compile(r"[;&|\n(){}]+|\b(?:do|then|else)\b")
 _SHELL_SCRIPT = re.compile(r"\s-\w*c\s+['\"]")
@@ -92,6 +95,8 @@ class Reading:
     failed: frozenset[CheckName] = frozenset()
     #: These may have failed, and the code does not say.
     hidden: frozenset[CheckName] = frozenset()
+    #: Those of them that did fail: ``! npm test`` that ended with 0.
+    surely: frozenset[CheckName] = frozenset()
     #: These never ran to an end of their own, and why.
     unended: frozenset[CheckName] = frozenset()
     why: str = ""
@@ -108,6 +113,8 @@ class CheckLine:
     found: tuple[Part, ...] = ()
     #: Those that plainly test, build, lint or type-check.
     plain: frozenset[CheckName] = frozenset()
+    #: Whether a command ended with 0, by its place, where the folder says it.
+    known: Mapping[int, bool] = field(default_factory=dict)
 
     @property
     def names(self) -> frozenset[CheckName]:
@@ -121,11 +128,11 @@ class CheckLine:
             return Reading(unended=self.names & self.plain, why=WAS_STOPPED)
         if not self.found:  # a line that cannot be cut: nobody knows whose code it is
             return Reading(failed=self.names) if code else Reading(hidden=self.names)
-        end = line_end(self.found, self.checks, code)
+        end = line_end(self.found, self.checks, code, known=self.known)
         unended, why = self._unended(end.failed, code)
         if why:
             sure = end.failed - unended
-            end = line_end(self.found, self.checks, code, sure=sure)
+            end = line_end(self.found, self.checks, code, sure=sure, known=self.known)
         passed, failed = self._names(end.passed), self._names(end.failed - unended)
         hidden, guessed = self._names(end.hidden), False
         asked, own = self._questions(end.passed), self._leaves_by_itself()
@@ -146,6 +153,7 @@ class CheckLine:
             passed=passed,
             failed=failed,
             hidden=hidden - passed - failed,
+            surely=(self._names(end.surely) & self.plain) - passed - failed,
             unended=self._names(unended) & (self.plain if why == WAS_STOPPED else self.names),
             why=why,
             guessed=guessed,
@@ -193,12 +201,34 @@ def read_line(command: str, root: Path | None = None) -> CheckLine | None:
             plain |= {checks[k]} if plainly else set()
     if not checks:
         return None
-    return CheckLine(checks, tuple(found), frozenset(plain))
+    known = _known(found, folders, root) if root is not None else {}
+    return CheckLine(checks, tuple(found), frozenset(plain), known)
 
 
-def _uncut(command: str) -> CheckLine:
+def _known(found: Sequence[Part], folders: Sequence[str], root: Path) -> dict[int, bool]:
+    """The commands of a line that has run whose end the folder tells: a ``cd`` to one that
+    is there, and the question of an ``if`` for a file that is not and that no other
+    command names."""
+    known: dict[int, bool] = {}
+    for k, part in enumerate(found):
+        words = part.words
+        if words[:1] == ("cd",) and len(words) == 2:
+            to = _inside(folders[k], words[1], root)
+            if not _UNREAD.search(to) and (root / to).is_dir():
+                known[k] = True
+        elif part.condition and words[:1] in (("[",), ("test",)) and words[1:2] in _FOR_A_FILE:
+            file = words[2] if len(words) > 2 else ""
+            alone = not any(file in w for n, p in enumerate(found) if n != k for w in p.words)
+            path = root / folders[k] / file
+            if file and alone and not _UNREAD.search(str(path)) and not path.exists():
+                known[k] = False
+    return known
+
+
+def _uncut(command: str) -> CheckLine | None:
     """A line with a ``case`` or a function, say: the checks that can be made out in
-    it, so that they can pass by themselves later, or the line when there are none."""
+    it, so that they can pass by themselves later, or the line when there are none.
+    None when what stands before its first quote says that it is no check."""
     texts = [command]
     if _SHELL_SCRIPT.search(command):  # `bash -c "…"`
         texts.append(re.sub("['\"]", ";", command))
@@ -207,6 +237,11 @@ def _uncut(command: str) -> CheckLine:
         checks = (part for part in pieces if plainly_a_check(bare(part.words)))
         if names := {_name(part, "") for part in checks if _is_check(part)}:
             return CheckLine(dict(enumerate(sorted(names))), plain=frozenset(names))
+    # `git commit -m 'Don't cut'`: only the quote is wrong.
+    begins = (parts(piece) or () for piece in _PIECES.split(re.split("['\"]", command)[0]))
+    first = [part for piece in begins for part in piece if part.words]
+    if first and not any(_is_check(part) for part in first):
+        return None
     return CheckLine({0: (" ".join(command.split()),)})
 
 
@@ -288,7 +323,9 @@ def _installs(words: Sequence[str]) -> bool:
     first = next((w for w in words[1:] if not w.startswith("-")), "")
     if words[0] not in _INSTALLERS or words[1:2] == ["run"]:
         return False
-    return first in _INSTALLS or (words[0] == "yarn" and not first)
+    if words[0] == "yarn" and first in ("", "ci"):
+        return not first  # yarn has no `ci`: it runs the script of that name
+    return first in _INSTALLS
 
 
 def _name(part: Part, folder: str) -> CheckName:

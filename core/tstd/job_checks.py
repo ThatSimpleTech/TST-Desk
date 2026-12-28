@@ -240,6 +240,7 @@ class JobChecks(WorkChecks):
         ran = line.names - {name for name in found.hidden if inline_program(name)}
         for check in list(self.before):
             self.count(check, ran)
+        self._passed -= found.surely  # `! npm test` that ended with 0
         if found.failed:
             super()._checked(code, command)
         elif found.passed:
@@ -251,7 +252,8 @@ class JobChecks(WorkChecks):
             self.ended += 1  # it passed before, with nothing edited since: that stands
         shown = shown_command(command)
         self._pass(found.passed)
-        if code == 0 and line.read(1).guessed:
+        # (What the folder says is true of this run, not of the one that ended with 1.)
+        if code == 0 and replace(line, known={}).read(1).guessed:
             # Its question said that something was wrong. The same line says now that it is not.
             self._forget(command)
         hidden = found.hidden - self._passed

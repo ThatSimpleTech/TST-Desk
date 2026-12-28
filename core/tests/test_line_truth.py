@@ -1,0 +1,250 @@
+"""What a line's code says of its checks, held against what bash did with it (TD-5580)."""
+
+from __future__ import annotations
+
+import itertools
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from tstd.check_commands import read_line
+from tstd.checks_gone import checks_gone
+from tstd.job_checks import JobChecks
+from tstd.look_only import looks_only
+from tstd.session import Session
+from tstd.tools.results import ToolResult
+
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX command lines")
+
+#: Two stand-ins for checks: each writes its name and ends with the code it is given.
+CHECKS = {"pytest": ("pytest",), "npm test": ("npm", "test")}
+
+#: Lines whose code tells of both checks, or of the one they run, whatever each ended with.
+TOLD = [
+    # A script that the shell reads from the text below it.
+    "bash <<'EOF'\nnpm test\nEOF",
+    "bash -s <<'EOF'\nset -e\nnpm test\necho ok\nEOF",
+    "bash -e <<EOF\nnpm test\necho ok\nEOF",
+    "bash <<'EOF'\nnpm test\nexit $?\nEOF",
+    "bash <<EOF && pytest\nnpm test\nEOF",
+    "sh <<-EOF\n\tnpm test\n\tEOF",
+    # A code that is asked for, at once or from the name it was kept in.
+    "npm test; if [ $? -ne 0 ]; then exit 1; fi",
+    "npm test\nif [ $? -ne 0 ]; then echo bad; exit 1; fi\npytest",
+    "npm test; if [ $? -eq 0 ]; then echo good; else exit 1; fi",
+    "npm test; [ $? -eq 0 ] || exit 1",
+    "npm test; rc=$?; echo done; [ $rc -eq 0 ]",
+    "npm test; a=$?; pytest; b=$?; [ $a -eq 0 ] && [ $b -eq 0 ]",
+    "npm test | cat; [ ${PIPESTATUS[0]} -eq 0 ]",
+    "npm test; rc=$?; if ((rc != 0)); then exit $rc; fi; pytest",
+    "if ! npm test; then exit 1; fi; pytest",
+    # `set -e` ends the line, but not for what stands before `&&`.
+    "set -e; npm test; pytest",
+    "set -e\nfor d in a b; do npm test; done",
+    "until npm test; do exit 1; done",
+    "files=(a b); npm test ${files[@]}",
+]
+#: Lines that hide something: what is said must be true, whatever each check ended with.
+HIDING = [
+    "bash <<'EOF'\nnpm test\nexit 0\nEOF",
+    "bash <<'EOF'\npytest\nnpm test\nEOF",
+    "bash <<EOF\nnpm test\nexit $?\nEOF",
+    "bash -c 'npm test; exit 0' && pytest",
+    "npm test; if [ $? -ne 0 ]; then echo bad; fi",
+    "npm test; pytest; if [ $? -ne 0 ]; then exit 1; fi",
+    "npm test; echo done; if [ $? -ne 0 ]; then exit 1; fi",
+    "npm test; rc=$?; rc=0; exit $rc",
+    "set -e; npm test && pytest; echo ok",
+    "set -e; { npm test; pytest; } && echo ok",
+    "set -e; (npm test; pytest) || exit 1",
+    "set -e; for d in a b; do npm test; pytest; done && echo ok",
+    "(set -e; npm test; pytest); echo ok",
+    "(set -e; true); npm test; pytest",
+    "set -e; for i in 1 2; do npm test && break; done",
+    "set -e; ! npm test; pytest",
+    "! npm test",
+    "npm test; ! npm test",
+    "npm test | cat; [ $? -eq 0 ]",
+    "n=0; until npm test; do n=1; break; done",
+]
+
+
+@pytest.fixture(scope="module")
+def bash(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A folder of programs in front of the PATH."""
+    programs = tmp_path_factory.mktemp("bin")
+    for name in ("npm", "pytest"):
+        file = programs / name
+        file.write_text(f'#!/bin/sh\necho {name} >> "$RAN"\nexit "${name}"\n', encoding="utf-8")
+        file.chmod(0o755)
+    return programs
+
+
+def _ends(bash: Path, folder: Path, line: str) -> list[tuple[int, dict[str, bool]]]:
+    """Each way *line* can end: its code, and whether each check that ran passed."""
+    ways = []
+    for npm, pytest_ in itertools.product(("0", "1"), repeat=2):
+        ran = folder / "ran"
+        ran.write_text("", encoding="utf-8")
+        env = {**os.environ, "npm": npm, "pytest": pytest_, "RAN": str(ran)}
+        env["PATH"] = f"{bash}{os.pathsep}{env['PATH']}"
+        done = subprocess.run(["bash", "-c", line], cwd=folder, env=env, capture_output=True)
+        names = set(ran.read_text(encoding="utf-8").split())
+        ended = {"npm test": npm == "0", "pytest": pytest_ == "0"}
+        ways.append((done.returncode, {k: v for k, v in ended.items() if k.split()[0] in names}))
+    return ways
+
+
+def _read(line: str, code: int) -> dict[str, set[str]]:
+    found = read_line(line)
+    assert found is not None
+    said = found.read(code)
+    ids = {word: name for name, word in CHECKS.items()}
+    return {
+        kind: {ids[name[:2]] for name in names if name[:2] in ids}
+        for kind, names in (("passed", said.passed), ("failed", said.failed))
+    }
+
+
+@pytest.mark.parametrize("line", [*TOLD, *HIDING])
+def test_nothing_is_said_of_a_check_that_bash_did_not_do(
+    bash: Path, tmp_path: Path, line: str
+) -> None:
+    for code, did in _ends(bash, tmp_path, line):
+        said = _read(line, code)
+        assert all(did.get(name, False) for name in said["passed"]), (code, did, said)
+        # The code is that of one of these.
+        assert not said["failed"] or any(not did.get(name, True) for name in said["failed"])
+
+
+@pytest.mark.parametrize("line", TOLD)
+def test_a_code_that_tells_is_read(bash: Path, tmp_path: Path, line: str) -> None:
+    for code, did in _ends(bash, tmp_path, line):
+        if code == 0:
+            assert _read(line, 0)["passed"] == set(did)
+        else:
+            assert _read(line, code)["failed"] & {
+                name for name, passed in did.items() if not passed
+            }
+
+
+def test_a_file_that_is_not_there_was_not_asked_for_nothing(tmp_path: Path) -> None:
+    """``if [ -f package.json ]; then npm test; fi`` ran no tests where there is none."""
+    line = "if [ -f package.json ]; then npm test; fi"
+    there = read_line(line, tmp_path)
+    assert there is not None
+    assert not there.read(0).passed
+    (tmp_path / "package.json").write_text("{}", encoding="utf-8")
+    there = read_line(line, tmp_path)
+    assert there is not None
+    assert there.read(0).passed == {("npm", "test")}
+
+
+def test_a_file_the_line_makes_itself_may_have_been_there(tmp_path: Path) -> None:
+    line = "touch lock; if [ -f lock ]; then npm test; fi; rm lock"
+    found = read_line(line, tmp_path)
+    assert found is not None
+    assert not found.known
+
+
+def test_the_folder_of_a_question_is_there(tmp_path: Path) -> None:
+    """The ``cd`` of ``if cd web && ! npm test`` could have failed too, unless web is there."""
+    line = "if cd web && ! npm test; then exit 1; fi"
+    (tmp_path / "web").mkdir()
+    found = read_line(line, tmp_path)
+    assert found is not None
+    assert found.read(0).passed == {("cd", "web", "npm", "test")}
+
+
+@pytest.mark.parametrize("command", ["git commit -m 'Don't cut'", "echo it's done"])
+def test_a_wrong_quote_does_not_make_a_check(command: str) -> None:
+    assert read_line(command) is None
+
+
+def test_a_script_named_ci_is_no_install() -> None:
+    found = read_line("yarn ci")
+    assert found is not None
+    assert found.read(1).failed == {("yarn", "ci")}
+    assert read_line("npm ci") is None
+    assert read_line("yarn install --immutable") is None
+
+
+@pytest.mark.parametrize(
+    ("command", "name"),
+    [
+        ("python3 -munittest", ("unittest",)),
+        ("python3 -um unittest shop.tests", ("unittest", "shop.tests")),
+        ("python3 < check.py", ("python", "check.py")),
+        ("python3 -mpytest tests", ("pytest", "tests")),
+    ],
+)
+def test_other_spellings_of_a_check(command: str, name: tuple[str, ...]) -> None:
+    found = read_line(command)
+    assert found is not None
+    assert found.names == {name}
+
+
+def test_names_that_only_the_program_reads_are_no_lost_files(tmp_path: Path) -> None:
+    """A module and ``{a,b}`` are not files that somebody took away."""
+    for command in ("python3 -m unittest shop.tests", "pytest tests/test_{a,b}.py"):
+        assert not checks_gone(command, "exit code 1", "", tmp_path)
+    assert checks_gone("pytest tests/test_gone.py", "exit code 1", "", tmp_path)
+
+
+def _job(root: Path, *lines: tuple[str, int]) -> JobChecks:
+    work = JobChecks(Session(str(root)))
+    write = {"path": "page.py", "content": "x"}
+    work.track([("fs_write", write, ToolResult("0", "fs_write", "success", "ok"))], root)
+    for command, code in lines:
+        result = ToolResult("1", "shell", "success", f"exit code: {code}")
+        work.track([("shell", {"command": command}, result)], root)
+    return work
+
+
+def test_a_check_that_fails_behind_a_bang_takes_its_pass_back(tmp_path: Path) -> None:
+    """``! npm test`` that ends with 0 says that the tests failed, which passed before."""
+    assert _job(tmp_path, ("npm test", 0)).last == "passed"
+    work = _job(tmp_path, ("npm test", 0), ("! npm test", 0))
+    assert [check.command for check in work.unsettled] == ["! npm test"]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "awk -F, '$3 > 5 {print $1}' a.csv",
+        "sed -n '/foo/,/bar/p' a.txt",
+        "sed 's/a/b/g' a.txt | head",
+        "uniq -c a.txt",
+        "top -bn1 | head -20",
+        "ip -br addr show",
+        "ip route get 1.1.1.1",
+        "dmesg -T | tail",
+    ],
+)
+def test_a_command_that_only_shows_is_a_look(command: str) -> None:
+    assert looks_only(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "awk '{print > \"x\"}' a.csv",
+        "awk 'BEGIN{system(\"rm x\")}'",
+        "gawk -i inplace '{print}' a",
+        "sed -i s/a/b/ a.txt",
+        "sed 's/a/b/w out' a",
+        "sed -n 'w out' a",
+        "sed 's/a/b/e' a",
+        "sed -f x.sed a",
+        "uniq a.txt b.txt",
+        "ip addr add 10.0.0.1/8 dev lo",
+        "ip netns exec x rm y",
+        "ip -b file",
+        "dmesg -C",
+    ],
+)
+def test_the_same_programs_can_do_more_than_show(command: str) -> None:
+    assert not looks_only(command)
