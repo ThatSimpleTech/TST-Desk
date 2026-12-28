@@ -1659,6 +1659,13 @@
 		max-height: calc(32vh + 60px);
 	}
 
+	/* On a small phone the lines come off the open card once the chat has given
+	   its height: the last line and the foot stay in the window. */
+	:root[data-look="modern"] main > [data-part~="bar"]:has(~ [data-part~="bar-folded"]),
+	:root[data-look="modern"] main > [data-part~="bar-folded"] ~ [data-part~="bar"] {
+		flex-shrink: 1;
+	}
+
 	:root[data-look="modern"] main[data-state~="backdrop"] > [data-part~="bar-folded"] {
 		position: relative;
 		z-index: 1;
