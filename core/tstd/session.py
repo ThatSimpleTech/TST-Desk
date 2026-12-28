@@ -80,6 +80,7 @@ from .task_list import follow_branch
 from .turn_fold import FoldState
 from .turn_retry import ends_in_failure_line, last_turn, last_turn_failed
 from .turn_seal import crashed_turn
+from .valid_text import valid_structure
 from .worker_jobs import WorkerJobs, stopper
 from .workspace_trust import TrustStore, WorkspaceConfigView
 from .worktree import SessionWorktree
@@ -284,7 +285,7 @@ def _redact_event(event: DaemonEvent) -> DaemonEvent:
     a targeted exemption here, not a bypass of the scrub.
     """
     dumped = event.model_dump()
-    scrubbed = redact_structure(dumped)
+    scrubbed = redact_structure(valid_structure(dumped))
     if scrubbed == dumped:
         return event
     return type(event).model_validate(scrubbed)

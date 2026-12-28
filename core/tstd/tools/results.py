@@ -15,6 +15,7 @@ from typing import Literal
 
 from ..autonomy import DecisionClass, Notice
 from ..protocol import AfterWriteRun, WorkerStep
+from ..valid_text import valid_text
 
 # ── Result types ────────────────────────────────────────────────────────
 
@@ -86,6 +87,11 @@ class ToolResult:
     allowed_by: tuple[str, ...] = ()
     transcript: tuple[WorkerStep, ...] = ()
     hooks: tuple[AfterWriteRun, ...] = ()
+
+    def __post_init__(self) -> None:
+        # A file name or a server's answer can hold half a character, which
+        # neither the model's request nor the chat's files can (TD-5569).
+        self.output = valid_text(self.output)
 
 
 @dataclass(frozen=True)

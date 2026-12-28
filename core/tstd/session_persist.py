@@ -28,6 +28,7 @@ from .provider import ChatMessage, FunctionCall, MessageContent, ToolCall
 from .store_recovery import keep_damaged
 from .tools.typed_text import mask_typed_json
 from .turn_seal import began_before
+from .valid_text import valid_json, valid_json_text
 
 log = get_logger("tstd.session_persist")
 
@@ -211,7 +212,7 @@ def chat_message_from_dict(data: dict[str, Any]) -> ChatMessage:
                     id=str(item.get("id", "")),
                     function=FunctionCall(
                         name=str(fn.get("name", "")),
-                        arguments=str(fn.get("arguments", "")),
+                        arguments=valid_json_text(str(fn.get("arguments", ""))),
                     ),
                 )
             )
@@ -448,7 +449,7 @@ class SessionPersist:
         if not path.is_file():
             return []
         try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
+            raw = valid_json(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
             log.warning(
                 "queued messages unreadable",
@@ -690,7 +691,7 @@ class SessionPersist:
         if not path.is_file():
             return None
         try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
+            raw = valid_json(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
             log.warning(
                 "session conversation unreadable",

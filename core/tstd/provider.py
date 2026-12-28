@@ -39,6 +39,7 @@ from .logging import get_logger
 from .net import direct_transport
 from .net_log import REQUEST_HOOKS
 from .request_adapt import Adapting, RefusedSettings
+from .valid_text import TextPieces, valid_structure, valid_text
 from .wires import CARRIED, ModelApi, wire_for
 
 log = get_logger("tstd.provider")
@@ -1253,6 +1254,35 @@ def _is_prompt_progress(raw: str) -> bool:
     return isinstance(data, dict) and isinstance(data.get("prompt_progress"), dict)
 
 
+def _whole_characters(chunk: StreamChunk, pieces: TextPieces) -> None:
+    """Make the chunk's texts valid, each read after the piece before it (TD-5569).
+
+    Some servers cut a reply between the two halves of an emoji: alone, neither
+    can be stored or shown. A half that nothing completes is U+FFFD, at the
+    latest in the chunk that ends the reply.
+    """
+    delta = chunk.delta
+    ends = chunk.finish_reason is not None
+
+    def whole(text_id: tuple[object, ...], text: str) -> str:
+        return pieces.add(text_id, text) + (pieces.end(text_id) if ends else "")
+
+    if delta.content or ends:
+        text = whole(("content",), delta.content or "")
+        delta.content = text or ("" if delta.content else delta.content)
+    if delta.reasoning or ends:
+        delta.reasoning = whole(("reasoning",), delta.reasoning or "") or None
+    for detail in delta.reasoning_details or ():
+        for key, value in detail.items():
+            if isinstance(value, str):
+                detail[key] = whole(("detail", detail.get("index"), key), value)
+    for call in delta.tool_calls or ():
+        if call.function_name:
+            call.function_name = valid_text(call.function_name)
+        if call.function_arguments:
+            call.function_arguments = whole(("call", call.index), call.function_arguments)
+
+
 def _shows_nothing(chunk: StreamChunk) -> bool:
     """A chunk with no text, reasoning, tool call, finish or usage (TD-5158)."""
     delta = chunk.delta
@@ -1537,7 +1567,7 @@ class ProviderClient:
                     wire = wire_for(call.api)
                     response = await self._client.post(
                         f"{self.base_url}{wire.path}",
-                        json=call.body,
+                        json=valid_structure(call.body),
                         headers=wire.headers(self._headers()),
                     )
             except TimeoutError:
@@ -1584,7 +1614,7 @@ class ProviderClient:
 
             if response.is_success:
                 try:
-                    data = response.json()
+                    data = valid_structure(response.json())
                     embedded = wire.error(data)
                     if embedded is not None:
                         return self._parse_error(response, *embedded)
@@ -1691,7 +1721,7 @@ class ProviderClient:
                     self._client,
                     "POST",
                     f"{self.base_url}{wire.path}",
-                    json=call.body,
+                    json=valid_structure(call.body),
                     headers=wire.headers(self._headers()),
                 ) as sse:
                     # Check for error responses
@@ -1730,6 +1760,7 @@ class ProviderClient:
                     # error event is the status it names and retried as
                     # one (TD-5158), and ``retry_stream`` sees it first.
                     held: list[StreamChunk] = []
+                    pieces = TextPieces()
                     events = sse.aiter_sse()
                     loop = asyncio.get_running_loop()
                     total_deadline = (
@@ -1799,6 +1830,7 @@ class ProviderClient:
                             if idle_deadline is not None and self.timeout.stream_idle:
                                 idle_deadline = loop.time() + self.timeout.stream_idle
                             for chunk in chunks:
+                                _whole_characters(chunk, pieces)
                                 if not yielded_any and _shows_nothing(chunk):
                                     # llama.cpp's ``prompt_progress`` while it reads
                                     # a long prompt (TD-5183): a sign of life for

@@ -29,6 +29,7 @@ from pydantic import (
     model_serializer,
     model_validator,
 )
+from pydantic_core import PydanticSerializationError
 
 from .attachments import AttachmentLimits
 from .audit_wire import MAX_PAGE_SIZE, AuditChainCheck, AuditFilters, AuditRow
@@ -39,6 +40,7 @@ from .form_refusal import field_reasons
 from .logging import redact_secrets, redact_structure
 from .reveal import reveal
 from .router import TierName
+from .valid_text import valid_json, valid_structure
 
 # Current protocol version
 PROTOCOL_VERSION = 1
@@ -145,6 +147,14 @@ class DaemonEvent(BaseModel):
         if isinstance(data, dict) and data.get("ts") is None:
             data.pop("ts", None)
         return data
+
+    def model_dump_json(self, **kwargs: Any) -> str:
+        """The event as JSON text. A half character in it (a file's name, a title
+        of an earlier version) goes out as U+FFFD, not as an error (TD-5569)."""
+        try:
+            return super().model_dump_json(**kwargs)
+        except PydanticSerializationError:
+            return json.dumps(valid_structure(self.model_dump(mode="json")), ensure_ascii=False)
 
 
 # ── Client → Daemon ────────────────────────────────────────────────────
@@ -9388,7 +9398,7 @@ def parse_client_message(raw: str) -> ClientMessageT:
         HandshakeError: If the message is malformed or has an unknown type.
     """
     try:
-        data = json.loads(raw)
+        data = valid_json(raw)
     except json.JSONDecodeError as e:
         raise HandshakeError("bad_request", f"Invalid JSON: {e}") from e
     if not isinstance(data, dict):
@@ -9437,7 +9447,7 @@ def parse_daemon_event(raw: str) -> DaemonEventT:
         HandshakeError: If the event is malformed or has an unknown type.
     """
     try:
-        data = json.loads(raw)
+        data = valid_json(raw)
     except json.JSONDecodeError as e:
         raise HandshakeError("bad_request", f"Invalid JSON: {e}") from e
     if not isinstance(data, dict):

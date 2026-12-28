@@ -9736,7 +9736,7 @@ class Daemon:
         first = edit is None
         loaded_changes, self._outside_untold = self._outside_untold, False
         try:
-            return ConfigEditor(
+            editor = ConfigEditor(
                 root=ROOT_MODEL,
                 defs=editor_defs() if first else {},
                 values=view.values,
@@ -9749,7 +9749,9 @@ class Daemon:
                 file=view.file,
                 edit=edit,
                 loaded_changes=loaded_changes,
-            ).model_dump_json()
+            )
+            # Not the event's own dump: that would show U+FFFD, and a save would keep it.
+            return BaseModel.model_dump_json(editor)
         except PydanticSerializationError:
             # A hand-written escape such as "\ud800" loads as a lone surrogate,
             # which JSON cannot carry. The page shows its error state, rather

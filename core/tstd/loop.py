@@ -220,6 +220,7 @@ from .tools.typed_text import mask_typed_text
 from .turn_fold import FoldState, fold_long_turn
 from .turn_images import drop_unsendable_images
 from .turn_outcome import TurnEnding, turn_ending
+from .valid_text import valid_json_text
 from .worker_turn import inject_worker_notes, owes_the_turn, wait_for_workers
 from .workspace_trust import trusted_imports
 from .worktree_config import config_home, refresh_config
@@ -1017,6 +1018,11 @@ async def _stream_and_parse(
         await session.event_log.add(tracker.emit_cost_update(session.id))
         if on_usage is not None:
             on_usage(usage)
+
+    # TD-5569: arguments can spell half a character too, and every reader of
+    # them (a path, a file's text) would fail on it.
+    for call in tool_calls.values():
+        call["arguments"] = valid_json_text(str(call["arguments"]))
 
     return StreamResult(
         collected_content,

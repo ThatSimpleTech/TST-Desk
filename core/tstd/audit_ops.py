@@ -17,11 +17,12 @@ and the row hash cannot encode it, and it made a write and close() raise
 
 from __future__ import annotations
 
-import re
 import sqlite3
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
+
+from .valid_text import valid_text
 
 #: The columns of a ``model_calls`` row, read back for a spend read of kept ops.
 MODEL_CALL_COLUMNS = (
@@ -83,14 +84,6 @@ class RowsOp:
 
 
 WriteOp = SessionOp | RowsOp
-
-
-_SURROGATE = re.compile("[\ud800-\udfff]")
-
-
-def valid_text(value: str) -> str:
-    """``value`` with every lone surrogate replaced by U+FFFD, so it encodes as UTF-8."""
-    return _SURROGATE.sub("\ufffd", value)
 
 
 def valid_values(values: Mapping[str, Any]) -> dict[str, Any]:
