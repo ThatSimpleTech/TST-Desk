@@ -202,3 +202,33 @@ describe.each(OWN_LOOKS)("a region that a screen reader listens to, in %s", (id)
 		expect(undo.filter(([, , body]) => /display:\s*none|visibility:\s*hidden/.test(body))).toEqual([]);
 	});
 });
+
+describe.each(OWN_LOOKS)("what the sheets of %s say", (id) => {
+	const css = sheetFiles(id).map((file) => bare(read(file))).join("\n");
+	const bodies = (selector: string): string[] =>
+		[...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, of]) => of.trim() === selector).map(([, , body]) => body);
+
+	it("has no value of its own that nothing reads", () => {
+		const everywhere = [css, bare(read("src/lib/looks/message.css")), ...svelteSources()].join("\n");
+		const own = new Set([...css.matchAll(new RegExp(`(--${id}-[a-z0-9-]+)\\s*:`, "g"))].map(([, name]) => name));
+		expect(own.size).toBeGreaterThan(5);
+		expect([...own].filter((name) => !everywhere.includes(`var(${name}`))).toEqual([]);
+	});
+
+	it("keeps the line over the message box to one line that ends in dots", () => {
+		const [body, ...more] = bodies(`:root[data-look="${id}"] [data-part~="chat-status"] > *`);
+		expect(more).toEqual([]);
+		for (const rule of ["overflow: hidden", "text-overflow: ellipsis", "white-space: nowrap"]) expect(body).toContain(rule);
+	});
+});
+
+describe("the title bar of Retro on a phone", () => {
+	it("lets the words of the state give way: they end in dots, and never run under a button", () => {
+		const css = bare(read("src/lib/looks/retro.css"));
+		const [body] = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+			.filter(([, of]) => of.trim() === ':root[data-look="retro"] [data-part~="facts-status"] > :not([data-part])')
+			.map(([, , rules]) => rules);
+		expect(body).toContain("flex: 0 1 auto");
+		expect(body).toContain("min-width: 0");
+	});
+});

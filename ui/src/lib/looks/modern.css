@@ -1318,6 +1318,8 @@
 
 :root[data-look="modern"] [data-part~="approval-note"] {
 	height: 34px;
+	/* Never wider than its card, however large the letters are. */
+	min-width: min(12rem, 100%);
 	padding: 0 12px;
 	border-color: var(--modern-edge);
 	background: var(--color-lifted);
@@ -1906,6 +1908,20 @@
 		grid-column: 1 / -1;
 		justify-self: start;
 		margin: 0 var(--space-3) var(--space-2);
+	}
+
+	/* A name longer than the window ends in dots; its title says all of it. */
+	:root[data-look="modern"] [data-part~="connection"] {
+		max-width: calc(100% - 2 * var(--space-3));
+	}
+
+	:root[data-look="modern"] [data-part~="connection-pill"] {
+		min-width: 0;
+	}
+
+	:root[data-look="modern"] [data-part~="connection-label"] {
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 
 	:root[data-look="modern"] [data-part~="header"] > :is([data-part~="connection-pair-again"], [data-part~="safe-start"]) {

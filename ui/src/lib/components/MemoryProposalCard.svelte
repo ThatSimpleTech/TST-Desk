@@ -5,7 +5,7 @@
 	import { classifyDiffLine, diffLines } from '../entry-view';
 	import { accept, reject } from '../memory-proposal-store.svelte.js';
 	import type { PendingMemoryProposal } from '../memory-proposal';
-	import { isFolded, takePlace, unfold, wentInto } from '../proposal-fold.svelte.js';
+	import { isFolded, takePlace, unfold } from '../proposal-fold.svelte.js';
 	import CardSign from './CardSign.svelte';
 	import ProposalLine from './ProposalLine.svelte';
 
@@ -15,9 +15,11 @@
 
 	let { proposal }: Props = $props();
 
-	// Several proposals share one place: this one may be a line for now. A
+	// Several cards share one place: this one may be a line for now. A
 	// component stays with its proposal, the bar keys them by it.
-	untrack(() => takePlace(proposal.proposalId));
+	untrack(() =>
+		takePlace({ kind: 'proposal', id: proposal.proposalId, card: () => card, touched: () => edits !== null }),
+	);
 	const folded = $derived(isFolded(proposal.proposalId));
 	let card: HTMLElement | undefined = $state();
 
@@ -71,7 +73,6 @@
 	tabindex="-1"
 	aria-label="Memory proposal"
 	bind:this={card}
-	onfocusin={() => wentInto(proposal.proposalId)}
 >
 	<p class="announce" data-part="memory-card-announce" role="status">{#if announced}The agent proposes a change to memory{/if}</p>
 	{#if folded}

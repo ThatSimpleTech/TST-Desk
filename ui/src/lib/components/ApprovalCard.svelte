@@ -6,7 +6,7 @@
 	// A new card never takes focus and never decides on the tail of the last
 	// gesture (INTERACT-02, APPROVE-01): it is announced, it is inert for
 	// ARM_MS, Ctrl/⌘+Enter approves and Esc denies from inside it.
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import {
 		ARM_MS,
 		armAt,
@@ -30,8 +30,12 @@
 	import { machineNameFor } from '../machines.svelte.js';
 	import { classifyDiffLine, diffLines } from '../entry-view';
 	import type { PendingApproval } from '../approval';
+	import { KeyHints } from '../key-hints.svelte.js';
+	import { states } from '../looks/parts';
 	import { look } from '../looks/store.svelte.js';
+	import { APPROVALS, isFolded, takePlace, unfold } from '../proposal-fold.svelte.js';
 	import CardSign from './CardSign.svelte';
+	import ProposalLine from './ProposalLine.svelte';
 
 	interface Props {
 		approval: PendingApproval;
@@ -55,16 +59,18 @@
 	// "Always allow" is a scope on the approval, not a third verb: ticking it
 	// turns Approve into the rule-writing form of itself.
 	let remember = $state(false);
-	let cardEl: HTMLElement | null = null;
+	let cardEl: HTMLElement | undefined;
 	let arming = $state(newArming());
-	// The keys below act only from inside the card, and a new card never takes
-	// the focus: Modern and Retro name them on a card only while they work there.
-	// A press on a button does not count, or the button would grow under it; what
-	// is named stays so until the focus leaves the card, for the same reason.
-	let keysWork = $state(false);
-	let keysNamed = $derived(look.current === 'classic' || keysWork);
+	const keys = new KeyHints();
 	const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 	const chord = mac ? '⌘⏎' : 'Ctrl ⏎';
+
+	// Several cards share one place: while another kind is open, every request is
+	// a line with its mark and its title.
+	untrack(() =>
+		takePlace({ kind: 'approval', id: APPROVALS, card: () => cardEl, touched: () => note !== '' || remember }),
+	);
+	let folded = $derived(isFolded(APPROVALS));
 
 	let armTimer: ReturnType<typeof setTimeout> | null = null;
 	// The live region is on the page before its text, so it is read.
@@ -141,16 +147,15 @@
 		else approve(approval);
 	}
 
-	function onFocusin(event: FocusEvent): void {
-		if (event.target === cardEl || (event.target as Element).matches(':focus-visible')) keysWork = true;
-	}
-
-	function onFocusout(event: FocusEvent): void {
-		if (!cardEl?.contains(event.relatedTarget as Node | null)) keysWork = false;
+	function onFocusin(event: FocusEvent & { currentTarget: HTMLElement }): void {
+		keys.focusin(event);
+		// "Review" and the tray bring the person to the card itself, not to its line.
+		if (folded && event.target === cardEl) void unfold(APPROVALS, cardEl);
 	}
 
 	function onKeydown(event: KeyboardEvent): void {
-		if (event.defaultPrevented) return;
+		// A line has no answers, and no key for one.
+		if (event.defaultPrevented || folded) return;
 		const action = cardKey(arming, event);
 		if (action === null) return;
 		// Captured, so a repeat never reaches a focused button's own Enter.
@@ -169,124 +174,134 @@
 	class="card"
 	data-part="approval-card card"
 	class:card--danger={dangerous}
-	data-state={dangerous ? 'danger' : undefined}
+	data-state={states({ danger: dangerous, folded })}
 	tabindex="-1"
 	bind:this={cardEl}
 	data-approval-card={approval.toolCallId}
 	aria-label={`Approval required${chat ? ` in ${chat}` : ''}: ${summary}`}
 	onkeydowncapture={onKeydown}
 	onfocusin={onFocusin}
-	onfocusout={onFocusout}
+	onfocusout={keys.focusout}
 >
 	<p class="announce" data-part="approval-announce" role="status">{#if announced}Approval needed{chat ? ` in ${chat}` : ''}: {summary}{/if}</p>
-	<header class="head" data-part="approval-head card-head">
-		<span class="head-icon" data-part="approval-head-icon" aria-hidden="true"><Icon name="alert" size={16} /></span>
-		<CardSign name="warn" />
-		<div class="head-text" data-part="approval-head-text">
-			{#if where}<span class="chat" data-part="approval-chat">{where}</span>{/if}
-			<span class="title" data-part="approval-title card-title title">{summary}</span>
-			{#if workerLine(approval)}
-				<span class="who" data-part="approval-who" title={approval.worker?.task ?? ''}>{workerLine(approval)}</span>
-			{/if}
-			<span class="meta" data-part="approval-meta">
-				<code class="tool" data-part="approval-tool code">{approval.toolName}</code>
-				<span class="badge badge--{approval.decisionClass}" data-part="approval-badge badge" data-state={approval.decisionClass}>
-					Class {approval.decisionClass}{dangerous ? ' · dangerous' : ''}
+	{#if folded}
+		<ProposalLine
+			title={['Approval needed', count].filter(Boolean).join(' · ')}
+			about={summary}
+			icon="alert"
+			signed
+			onopen={() => unfold(APPROVALS, cardEl)}
+		/>
+	{:else}
+		<header class="head" data-part="approval-head card-head">
+			<span class="head-icon" data-part="approval-head-icon" aria-hidden="true"><Icon name="alert" size={16} /></span>
+			<CardSign name="warn" />
+			<div class="head-text" data-part="approval-head-text">
+				{#if where}<span class="chat" data-part="approval-chat">{where}</span>{/if}
+				<span class="title" data-part="approval-title card-title title">{summary}</span>
+				{#if workerLine(approval)}
+					<span class="who" data-part="approval-who" title={approval.worker?.task ?? ''}>{workerLine(approval)}</span>
+				{/if}
+				<span class="meta" data-part="approval-meta">
+					<code class="tool" data-part="approval-tool code">{approval.toolName}</code>
+					<span class="badge badge--{approval.decisionClass}" data-part="approval-badge badge" data-state={approval.decisionClass}>
+						Class {approval.decisionClass}{dangerous ? ' · dangerous' : ''}
+					</span>
 				</span>
-			</span>
-		</div>
-	</header>
-
-	<div class="body" data-part="approval-body">
-		{#if diff !== null}
-			<p class="diff-head" data-part="approval-diff-head">{diffHeadline(diff)}</p>
-			<pre class="code diff" data-part="approval-code code" aria-label="Proposed change">{#each diffLines(diff) as line}<span class="diff-line diff-line--{classifyDiffLine(line)}" data-part="approval-diff-line" data-state={classifyDiffLine(line)}>{reveal(line)}</span>{'\n'}{/each}</pre>
-		{/if}
-		{#if lead !== null}
-			<div class="lead" data-part="approval-lead">
-				<span class="key" data-part="approval-key">{lead.key}</span>
-				<pre class="code" data-part="approval-code code">{reveal(lead.value)}</pre>
 			</div>
-		{/if}
-		{#if rest !== null}
-			<details class="rest" data-part="approval-rest fold">
-				<summary data-part="fold-summary">{lead === null && diff === null ? 'Arguments' : 'All arguments'}</summary>
-				<pre class="code" data-part="approval-code code">{reveal(rest)}</pre>
-			</details>
-		{/if}
-		{#if hidden}
-			<p class="hidden-warn" data-part="approval-hidden-warn">
-				This call contains hidden or reordering characters. They are shown as ⟨…⟩ markers.
-			</p>
-		{/if}
-		<p class="reason" data-part="approval-reason">{approval.reason}</p>
-		{#if approval.sandbox}
-			<p
-				class="sandbox"
-				data-part="approval-sandbox"
-				class:sandbox--weak={approval.sandbox.level !== 'full'}
-				data-state={approval.sandbox.level !== 'full' ? 'weak' : undefined}
-				title={(approval.sandbox.gaps ?? []).join('\n')}
-			>
-				{approval.sandbox.line}
-			</p>
-		{/if}
-	</div>
+		</header>
 
-	<footer class="actions" data-part="approval-actions card-actions actions">
-		{#if alwaysAllowable}
-			<label class="remember" data-part="approval-remember check-label" title={ruleLabel}>
+		<div class="body" data-part="approval-body">
+			{#if diff !== null}
+				<p class="diff-head" data-part="approval-diff-head">{diffHeadline(diff)}</p>
+				<pre class="code diff" data-part="approval-code code" aria-label="Proposed change">{#each diffLines(diff) as line}<span class="diff-line diff-line--{classifyDiffLine(line)}" data-part="approval-diff-line" data-state={classifyDiffLine(line)}>{reveal(line)}</span>{'\n'}{/each}</pre>
+			{/if}
+			{#if lead !== null}
+				<div class="lead" data-part="approval-lead">
+					<span class="key" data-part="approval-key">{lead.key}</span>
+					<pre class="code" data-part="approval-code code">{reveal(lead.value)}</pre>
+				</div>
+			{/if}
+			{#if rest !== null}
+				<details class="rest" data-part="approval-rest fold">
+					<summary data-part="fold-summary">{lead === null && diff === null ? 'Arguments' : 'All arguments'}</summary>
+					<pre class="code" data-part="approval-code code">{reveal(rest)}</pre>
+				</details>
+			{/if}
+			{#if hidden}
+				<p class="hidden-warn" data-part="approval-hidden-warn">
+					This call contains hidden or reordering characters. They are shown as ⟨…⟩ markers.
+				</p>
+			{/if}
+			<p class="reason" data-part="approval-reason">{approval.reason}</p>
+			{#if approval.sandbox}
+				<p
+					class="sandbox"
+					data-part="approval-sandbox"
+					class:sandbox--weak={approval.sandbox.level !== 'full'}
+					data-state={approval.sandbox.level !== 'full' ? 'weak' : undefined}
+					title={(approval.sandbox.gaps ?? []).join('\n')}
+				>
+					{approval.sandbox.line}
+				</p>
+			{/if}
+		</div>
+
+		<footer class="actions" data-part="approval-actions card-actions actions">
+			{#if alwaysAllowable}
+				<label class="remember" data-part="approval-remember check-label" title={ruleLabel}>
+					<input
+						data-part="checkbox"
+						type="checkbox"
+						bind:checked={remember}
+						aria-label={approval.alwaysAllowText ?? `Always allow in this workspace: ${ruleLabel}`}
+					/>
+					<!-- TD-5281: never on a child's card; the daemon proposes no rule for one.
+					     TD-5471: a signed-in site's offer is the daemon's own words. -->
+					<span>{offer}</span>
+				</label>
+			{/if}
+			<div class="decide" data-part="approval-decide">
 				<input
-					data-part="checkbox"
-					type="checkbox"
-					bind:checked={remember}
-					aria-label={approval.alwaysAllowText ?? `Always allow in this workspace: ${ruleLabel}`}
+					class="note"
+					data-part="approval-note field"
+					type="text"
+					placeholder="Note for the model (optional)"
+					bind:value={note}
+					aria-label="Optional denial note"
 				/>
-				<!-- TD-5281: never on a child's card; the daemon proposes no rule for one.
-				     TD-5471: a signed-in site's offer is the daemon's own words. -->
-				<span>{offer}</span>
-			</label>
-		{/if}
-		<div class="decide" data-part="approval-decide">
-			<input
-				class="note"
-				data-part="approval-note field"
-				type="text"
-				placeholder="Note for the model (optional)"
-				bind:value={note}
-				aria-label="Optional denial note"
-			/>
-			{#if waiting !== null}<p class="waiting" data-part="approval-waiting" role="status">{waiting}</p>{/if}
-			<div class="buttons" data-part="approval-buttons actions">
-				<button
-					class="btn btn--deny"
-					data-part="approval-deny button button-danger"
-					class:btn--arming={!arming.armed}
-					data-state={!arming.armed ? 'arming' : undefined}
-					type="button"
-					disabled={waiting !== null}
-					aria-disabled={!arming.armed}
-					onpointerdown={press}
-					onclick={(e) => clicked(e, () => deny(approval, note))}
-				>
-					Deny {#if keysNamed}<kbd data-part="kbd" aria-hidden="true">Esc</kbd>{/if}
-				</button>
-				<button
-					class="btn btn--approve"
-					data-part="approval-approve button button-primary"
-					class:btn--arming={!arming.armed}
-					data-state={!arming.armed ? 'arming' : undefined}
-					type="button"
-					disabled={waiting !== null}
-					aria-disabled={!arming.armed}
-					onpointerdown={press}
-					onclick={(e) => clicked(e, decide)}
-				>
-					{remember && alwaysAllowable ? 'Always allow' : 'Approve'} {#if keysNamed}<kbd data-part="kbd" aria-hidden="true">{chord}</kbd>{/if}
-				</button>
+				{#if waiting !== null}<p class="waiting" data-part="approval-waiting" role="status">{waiting}</p>{/if}
+				<div class="buttons" data-part="approval-buttons actions">
+					<button
+						class="btn btn--deny"
+						data-part="approval-deny button button-danger"
+						class:btn--arming={!arming.armed}
+						data-state={!arming.armed ? 'arming' : undefined}
+						type="button"
+						disabled={waiting !== null}
+						aria-disabled={!arming.armed}
+						onpointerdown={press}
+						onclick={(e) => clicked(e, () => deny(approval, note))}
+					>
+						Deny {#if keys.named}<kbd data-part="kbd" aria-hidden="true">Esc</kbd>{/if}
+					</button>
+					<button
+						class="btn btn--approve"
+						data-part="approval-approve button button-primary"
+						class:btn--arming={!arming.armed}
+						data-state={!arming.armed ? 'arming' : undefined}
+						type="button"
+						disabled={waiting !== null}
+						aria-disabled={!arming.armed}
+						onpointerdown={press}
+						onclick={(e) => clicked(e, decide)}
+					>
+						{remember && alwaysAllowable ? 'Always allow' : 'Approve'} {#if keys.named}<kbd data-part="kbd" aria-hidden="true">{chord}</kbd>{/if}
+					</button>
+				</div>
 			</div>
-		</div>
-	</footer>
+		</footer>
+	{/if}
 </article>
 
 <style>

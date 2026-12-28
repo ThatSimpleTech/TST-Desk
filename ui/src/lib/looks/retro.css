@@ -162,7 +162,6 @@
 	--retro-well:           inset 1px 1px 0 #948e82, inset -1px -1px 0 #ffffff, inset 2px 2px 0 #3f3c34, inset -2px -2px 0 #d4d0c7;
 	--retro-tab:            inset 1px 1px 0 #ffffff, inset -1px 0 0 #3f3c34, inset -2px 0 0 #948e82;
 	--retro-rim:            -1px -1px 0 #827d73, 1px 1px 0 #ffffff;  /* a well drawn around a box that fills itself */
-	--retro-line:           1px 1px 0 #ffffff;  /* the light below an etched line */
 	--retro-frame-line:     2px solid #827d73;
 	--retro-frame:          url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='6' shape-rendering='crispEdges'%3E%3Cpath fill='%23fff' d='M0 0h6v6H0z'/%3E%3Cpath fill='%23948e82' d='M0 0h5v1H1v4H0z'/%3E%3Cpath fill='%23d4d0c7' d='M1 1h4v4H1z'/%3E%3Cpath fill='%233f3c34' d='M1 1h3v1H2v2H1z'/%3E%3Cpath fill='%23fff' d='M2 2h2v2H2z'/%3E%3C/svg%3E") 2;
 
@@ -285,7 +284,6 @@
 		--retro-well:           inset 0 0 0 1px #6b4a18;
 		--retro-tab:            inset 1px 1px 0 #6b4a18, inset -1px 0 0 #6b4a18;
 		--retro-rim:            0 0 0 1px #6b4a18;
-		--retro-line:           none;
 		--retro-frame-line:     1px solid #6b4a18;
 		--retro-frame:          none;
 
@@ -397,7 +395,6 @@
 	--retro-well:           inset 0 0 0 1px #6b4a18;
 	--retro-tab:            inset 1px 1px 0 #6b4a18, inset -1px 0 0 #6b4a18;
 	--retro-rim:            0 0 0 1px #6b4a18;
-	--retro-line:           none;
 	--retro-frame-line:     1px solid #6b4a18;
 	--retro-frame:          none;
 
@@ -1332,6 +1329,11 @@
 	margin-top: 5px;
 }
 
+/* A paused chat has one colour: here, in the list and at the foot. */
+:root[data-look="retro"] [data-part~="banner"][data-state~="paused"] [data-part~="banner-dot"] {
+	background: var(--color-warn);
+}
+
 :root[data-look="retro"] :is([data-part~="banner-text"], [data-part~="update-text"]) {
 	gap: 0;
 }
@@ -2168,6 +2170,8 @@
 }
 
 :root[data-look="retro"] [data-part~="approval-note"] {
+	/* Never wider than its card, however large the letters are. */
+	min-width: min(12rem, 100%);
 	height: 28px;
 	padding: 0 8px;
 }
@@ -2689,11 +2693,15 @@
 		white-space: nowrap;
 	}
 
+	/* The step has what the words leave; words that find no room either end in
+	   dots before a button, and never under it. */
 	:root[data-look="retro"] [data-part~="facts-status"] > :not([data-part]) {
-		flex: none;
+		flex: 0 1 auto;
+		min-width: 0;
 	}
 
 	:root[data-look="retro"] [data-part~="facts-status"] > [data-part~="facts-status-step"] {
+		flex: 1 1 0;
 		color: inherit;
 	}
 
@@ -2769,6 +2777,14 @@
 	:root[data-look="retro"] [data-part~="card-head"] > :is([data-part~="badge"], [data-part~="hint"]) {
 		margin-left: 0;
 		line-height: 20px;
+	}
+
+	/* What the bar of a plan says goes on below, before it is cut. */
+	:root[data-look="retro"] [data-part~="plan-review-head"] > [data-part~="hint"] {
+		flex: 0 1 auto;
+		min-width: 0;
+		white-space: normal;
+		overflow-wrap: anywhere;
 	}
 
 	:root[data-look="retro"] [data-part~="context-button"] [data-part~="meter"] {
@@ -2933,6 +2949,8 @@
 	   whole width, the other two in one line. */
 	:root[data-look="retro"] [data-part~="plan-review-plan"] {
 		max-height: 37vh;
+		/* Its numbers hang to the left of the text, and grow with the letters. */
+		padding-left: max(12px, 2.25em - 24px);
 	}
 
 	:root[data-look="retro"] [data-part~="plan-review-buttons"] {
@@ -3044,7 +3062,7 @@
 	/* The state stands under the name, so the name keeps that much room, counted
 	   in the height of a line, which larger letters make larger too. */
 	:root[data-look="retro"] [data-part~="header"]:has([data-part~="facts-status"]) {
-		--retro-name-room: calc(112 / 18 * 1lh);
+		--retro-name-room: calc(122 / 18 * 1lh);
 	}
 
 	:root[data-look="retro"] [data-part~="header"]:has([data-part~="connection-pill"]) {
@@ -3057,7 +3075,7 @@
 
 	:root[data-look="retro"] [data-part~="facts"] > [data-part~="facts-status"] {
 		right: auto;
-		max-width: calc(114 / 17 * 1lh);
+		max-width: calc(124 / 17 * 1lh);
 	}
 
 	:root[data-look="retro"] [data-part~="header"] > [data-part~="connection"]:has(> [data-part~="connection-pill"]) {
@@ -3121,19 +3139,25 @@
 }
 
 /* ---- Several cards at once ----
-   No answer is in view without what it answers. Of several requests the first
+   No answer is in view without what it answers. One kind of card is open, the
+   others are a line each: a name on a button, and no answers
+   (proposal-fold.svelte.ts). Several requests are open together: the first
    keeps its answers in view, as one alone does; those of the next come after
-   what they are about. Of several proposals one is open, the others are a line
-   each: a name on a button, and no answers (proposal-fold.svelte.ts). A bar of
-   lines alone is `bar-folded` and no `bar`, so it gives up none of its height. */
+   what they are about. A bar of lines alone is `bar-folded` and no `bar`, so it
+   gives up none of its height. */
 
 :root[data-look="retro"] [data-part~="approval-card"] ~ [data-part~="approval-card"] [data-part~="approval-actions"] {
 	position: static;
 }
 
+/* The one a person has opened, or is in, keeps its own in view too. */
+:root[data-look="retro"] [data-part~="approval-card"] ~ [data-part~="approval-card"]:focus-within [data-part~="approval-actions"] {
+	position: sticky;
+}
+
 /* However long the change is, its answers stay in view under it. The offset
    covers the bar's own bottom padding. */
-:root[data-look="retro"] :is([data-part~="memory-card-actions"], [data-part~="steering-card-actions"], [data-part~="schedule-card-actions"]) {
+:root[data-look="retro"] :is([data-part~="question-actions"], [data-part~="plan-review-actions"], [data-part~="memory-card-actions"], [data-part~="steering-card-actions"], [data-part~="schedule-card-actions"]) {
 	position: sticky;
 	z-index: 1;
 	bottom: -6px;
@@ -3151,7 +3175,7 @@
 }
 
 /* A window put away: its name on a button at the foot of the desk. */
-:root[data-look="retro"] [data-part~="card"][data-part~="card-box"][data-state~="folded"] {
+:root[data-look="retro"] [data-part~="card"][data-state~="folded"] {
 	display: block;
 	flex: none;
 	min-height: 0;
@@ -3196,7 +3220,7 @@
 }
 
 @media (max-width: 639px), (pointer: coarse) and (max-device-height: 499px) {
-	:root[data-look="retro"] :is([data-part~="memory-card-actions"], [data-part~="steering-card-actions"], [data-part~="schedule-card-actions"]) {
+	:root[data-look="retro"] :is([data-part~="question-actions"], [data-part~="plan-review-actions"], [data-part~="memory-card-actions"], [data-part~="steering-card-actions"], [data-part~="schedule-card-actions"]) {
 		bottom: -4px;
 	}
 
@@ -3224,17 +3248,7 @@
 	}
 }
 
-/* Upright, a request that shares the window with another open card has no room
-   for both: its answers come after what they are about. */
 @media (max-width: 639px) {
-	:root[data-look="retro"] main > [data-part~="approval-bar"]:has(~ [data-part~="bar"]) {
-		--retro-answers: static;
-	}
-
-	:root[data-look="retro"] main > [data-part~="approval-bar"] > [data-part~="approval-card"]:first-child [data-part~="approval-actions"] {
-		position: var(--retro-answers, sticky);
-	}
-
 	/* "From an unattended run" has the second row of its bar, as the note of a
 	   proposed job has. */
 	:root[data-look="retro"] [data-part~="steering-card-title"]:has(+ [data-part~="steering-badge"]) {
@@ -3243,7 +3257,7 @@
 }
 
 /* On its side a line is one line, two of one kind have the height a request has,
-   and of two open cards neither keeps its answers over what they are about. */
+   and the lines come off the chat: the message box stays. */
 @media (pointer: coarse) and (max-device-height: 499px) {
 	:root[data-look="retro"] [data-part~="proposal-line"] {
 		display: flex;
@@ -3254,14 +3268,18 @@
 		max-height: 72%;
 	}
 
-	:root[data-look="retro"] main > [data-part~="approval-bar"]:has(~ [data-part~="bar"]),
-	:root[data-look="retro"] main > [data-part~="approval-bar"] ~ [data-part~="bar"] {
-		--retro-answers: static;
+	/* The width has room for the three answers to a plan, the height not for two
+	   rows of them. */
+	:root[data-look="retro"] [data-part~="plan-review-buttons"] {
+		grid-template-columns: repeat(3, 1fr);
 	}
 
-	:root[data-look="retro"] main > [data-part~="approval-bar"] > [data-part~="approval-card"]:first-child [data-part~="approval-actions"],
-	:root[data-look="retro"] main > [data-part~="bar"] :is([data-part~="memory-card-actions"], [data-part~="steering-card-actions"], [data-part~="schedule-card-actions"]) {
-		position: var(--retro-answers, sticky);
+	:root[data-look="retro"] [data-part~="plan-review-go"] {
+		grid-area: auto;
+	}
+
+	:root[data-look="retro"] main > [data-part~="shell-body"]:has(~ [data-part~="bar-folded"]) {
+		min-height: 80px;
 	}
 }
 

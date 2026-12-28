@@ -4,9 +4,11 @@
 	// panes keep the full height; a card appearing reserves the footer space.
 	// JOURNEY2-10: off the chat surface the bar is a named chip that opens
 	// the chat, never live Approve and Deny for a chat not on screen.
+	import { tick } from 'svelte';
 	import { pending } from '../approval-store.svelte.js';
 	import { chatInView, chatLabel } from '../approval-context';
 	import { projects, showHome } from '../projects.svelte.js';
+	import { APPROVALS, isFolded, unfold } from '../proposal-fold.svelte.js';
 	import { sessions } from '../sessions.svelte.js';
 	import ApprovalCard from './ApprovalCard.svelte';
 
@@ -14,11 +16,20 @@
 	let waitingIn = $derived(
 		pending.length > 0 ? chatLabel(pending[0].sessionId, sessions.rows) : ''
 	);
+	// Lines only: the bar is no share of the window then, just as high as they are.
+	const folded = $derived(isFolded(APPROVALS));
+
+	async function review(): Promise<void> {
+		showHome();
+		await tick();
+		// The person asked for this card, whichever was open.
+		if (pending.length > 0) await unfold(APPROVALS, undefined);
+	}
 </script>
 
 {#if pending.length > 0}
 	{#if inView}
-		<footer class="approval-bar" data-part="approval-bar bar" aria-label="Pending approvals">
+		<footer class="approval-bar" data-part={folded ? 'approval-bar bar-folded' : 'approval-bar bar'} aria-label="Pending approvals">
 			{#each pending as approval, index (approval.toolCallId)}
 				<ApprovalCard
 					{approval}
@@ -32,7 +43,7 @@
 			<p class="chip-text" data-part="approval-strip-text" role="status">
 				{waitingIn} is waiting for approval{pending.length > 1 ? ` (${pending.length})` : ''}
 			</p>
-			<button class="chip-review" data-part="approval-strip-review button" type="button" onclick={showHome}>Review</button>
+			<button class="chip-review" data-part="approval-strip-review button" type="button" onclick={() => void review()}>Review</button>
 		</footer>
 	{/if}
 {/if}

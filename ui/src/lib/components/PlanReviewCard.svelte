@@ -7,11 +7,13 @@
 	import { onMount, untrack } from 'svelte';
 	import Icon from './Icon.svelte';
 	import Markdown from './chat/Markdown.svelte';
-	import { PLAN_MAX_CHARS } from '../plan-review';
+	import { PLAN_MAX_CHARS, planTitle } from '../plan-review';
 	import { approvePlan, canReview, rejectPlan, type PlanCard } from '../plan-review-store.svelte.js';
 	import { approvalWaitCopy } from '../machines';
 	import { machineNameFor } from '../machines.svelte.js';
+	import { isFolded, takePlace, unfold } from '../proposal-fold.svelte.js';
 	import CardSign from './CardSign.svelte';
+	import ProposalLine from './ProposalLine.svelte';
 
 	interface Props {
 		card: PlanCard;
@@ -28,6 +30,13 @@
 	let locked = $derived(card.sent || waiting !== null);
 	let edited = $derived(draft.trim() !== card.plan.trim());
 	let empty = $derived(draft.trim() === '');
+
+	// Several cards share one place: this one may be a line for now.
+	let el: HTMLElement | undefined = $state();
+	untrack(() =>
+		takePlace({ kind: 'plan', id: card.toolCallId, card: () => el, touched: () => editing || edited || feedback !== '' }),
+	);
+	let folded = $derived(isFolded(card.toolCallId));
 
 	// The live region is on the page before its text, so it is read.
 	let announced = $state(false);
@@ -47,7 +56,7 @@
 	}
 
 	function onKeydown(event: KeyboardEvent): void {
-		if (event.defaultPrevented || event.key !== 'Escape') return;
+		if (event.defaultPrevented || folded || event.key !== 'Escape') return;
 		// Stops short of the shell's global handler, which would cancel the
 		// turn behind the plan. Esc only closes the editor.
 		event.preventDefault();
@@ -60,65 +69,71 @@
 <article
 	class="card"
 	data-part="plan-review-card card card-box"
+	data-state={folded ? 'folded' : undefined}
 	tabindex="-1"
 	data-plan-card={card.toolCallId}
 	aria-label="The agent's plan"
+	bind:this={el}
 	onkeydown={onKeydown}
 >
 	<p class="announce" data-part="plan-review-announce" role="status">{#if announced}The agent has a plan for you to review{/if}</p>
-	<header class="head" data-part="plan-review-head card-head">
-		<CardSign name="ask" />
-		<span class="head-icon" data-part="plan-review-head-icon" aria-hidden="true"><Icon name="layers" size={16} /></span>
-		<span class="title" data-part="plan-review-title card-title title">The agent's plan</span>
-		<span class="hint" data-part="plan-review-hint hint">Plan mode: nothing has changed yet</span>
-	</header>
-
-	{#if editing}
-		<textarea
-			class="editor"
-			data-part="plan-review-editor field"
-			aria-label="Edit the plan"
-			maxlength={PLAN_MAX_CHARS}
-			disabled={locked}
-			bind:value={draft}
-		></textarea>
+	{#if folded}
+		<ProposalLine title="The agent's plan" about={planTitle(draft)} icon="layers" onopen={() => unfold(card.toolCallId, el)} />
 	{:else}
-		<div class="plan" data-part="plan-review-plan"><Markdown text={draft} /></div>
-	{/if}
+		<header class="head" data-part="plan-review-head card-head">
+			<CardSign name="ask" />
+			<span class="head-icon" data-part="plan-review-head-icon" aria-hidden="true"><Icon name="layers" size={16} /></span>
+			<span class="title" data-part="plan-review-title card-title title">The agent's plan</span>
+			<span class="hint" data-part="plan-review-hint hint">Plan mode: nothing has changed yet</span>
+		</header>
 
-	<input
-		class="note"
-		data-part="plan-review-note field"
-		type="text"
-		placeholder="Note for the agent (optional)"
-		aria-label="Note for the agent"
-		maxlength="4000"
-		disabled={locked}
-		bind:value={feedback}
-	/>
-
-	<footer class="actions" data-part="plan-review-actions card-actions actions">
-		{#if card.notice !== null}<p class="notice" data-part="plan-review-notice notice" role="alert">{card.notice}</p>{/if}
-		{#if waiting !== null}<p class="waiting" data-part="plan-review-waiting" role="status">{waiting}</p>{/if}
-		{#if card.sent}<p class="waiting" data-part="plan-review-waiting" role="status">Sending your review…</p>{/if}
-		<div class="buttons" data-part="plan-review-buttons actions">
-			<button class="btn btn--quiet" data-part="plan-review-button button button-quiet" type="button" disabled={locked} onclick={reject}>Reject plan</button>
-			<button
-				class="btn btn--quiet"
-				data-part="plan-review-button button button-quiet"
-				type="button"
-				aria-pressed={editing}
+		{#if editing}
+			<textarea
+				class="editor"
+				data-part="plan-review-editor field"
+				aria-label="Edit the plan"
+				maxlength={PLAN_MAX_CHARS}
 				disabled={locked}
-				onclick={() => (editing = !editing)}
-			>
-				<Icon name="pencil" size={14} />
-				{editing ? 'Show plan' : 'Edit plan'}
-			</button>
-			<button class="btn btn--go" data-part="plan-review-go button button-primary" type="button" disabled={locked || empty} onclick={approve}>
-				{edited ? 'Approve edited plan' : 'Approve plan'}
-			</button>
-		</div>
-	</footer>
+				bind:value={draft}
+			></textarea>
+		{:else}
+			<div class="plan" data-part="plan-review-plan"><Markdown text={draft} /></div>
+		{/if}
+
+		<input
+			class="note"
+			data-part="plan-review-note field"
+			type="text"
+			placeholder="Note for the agent (optional)"
+			aria-label="Note for the agent"
+			maxlength="4000"
+			disabled={locked}
+			bind:value={feedback}
+		/>
+
+		<footer class="actions" data-part="plan-review-actions card-actions actions">
+			{#if card.notice !== null}<p class="notice" data-part="plan-review-notice notice" role="alert">{card.notice}</p>{/if}
+			{#if waiting !== null}<p class="waiting" data-part="plan-review-waiting" role="status">{waiting}</p>{/if}
+			{#if card.sent}<p class="waiting" data-part="plan-review-waiting" role="status">Sending your review…</p>{/if}
+			<div class="buttons" data-part="plan-review-buttons actions">
+				<button class="btn btn--quiet" data-part="plan-review-button button button-quiet" type="button" disabled={locked} onclick={reject}>Reject plan</button>
+				<button
+					class="btn btn--quiet"
+					data-part="plan-review-button button button-quiet"
+					type="button"
+					aria-pressed={editing}
+					disabled={locked}
+					onclick={() => (editing = !editing)}
+				>
+					<Icon name="pencil" size={14} />
+					{editing ? 'Show plan' : 'Edit plan'}
+				</button>
+				<button class="btn btn--go" data-part="plan-review-go button button-primary" type="button" disabled={locked || empty} onclick={approve}>
+					{edited ? 'Approve edited plan' : 'Approve plan'}
+				</button>
+			</div>
+		</footer>
+	{/if}
 </article>
 
 <style>

@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import fixtures from "./protocol-fixtures.json";
-import { approveMessage, parsePlanCommand, planFromEvent, rejectMessage } from "./plan-review";
+import { approveMessage, parsePlanCommand, planFromEvent, planTitle, rejectMessage } from "./plan-review";
 import type { PlanReview } from "./protocol";
 import { BUILTIN_SLASH_ITEMS, filterCommands } from "./slash-commands";
 
@@ -64,5 +64,19 @@ describe("/plan", () => {
 		const [item] = filterCommands(BUILTIN_SLASH_ITEMS, "pl");
 		expect(item?.name).toBe("plan");
 		expect(item?.body).toBe("/plan ");
+	});
+});
+
+// TD-5567: a plan that waits behind another card is one line, and has a name there.
+describe("the name of a plan", () => {
+	it.each([
+		["# Move the shop pages\n1. Copy the template.", "Move the shop pages"],
+		["## Plan\n1. Add `greet()` to src/app.py.\n2. Test it.", "Add greet() to src/app.py."],
+		["**The plan:**\n\n- **First** the header", "First the header"],
+		["Just one line", "Just one line"],
+		["Plan", "Plan"],
+		["  \n", ""],
+	])("of %j is %j", (plan, name) => {
+		expect(planTitle(plan)).toBe(name);
 	});
 });

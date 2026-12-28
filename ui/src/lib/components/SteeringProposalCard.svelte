@@ -6,7 +6,7 @@
 	import { classifyDiffLine, diffLines } from '../entry-view';
 	import { accept, dismiss, reject, saveEdit } from '../steering-proposal-store.svelte.js';
 	import { actionTitle, type PendingSteeringProposal } from '../steering-proposal';
-	import { isFolded, takePlace, unfold, wentInto } from '../proposal-fold.svelte.js';
+	import { isFolded, takePlace, unfold } from '../proposal-fold.svelte.js';
 	import CardSign from './CardSign.svelte';
 	import ProposalLine from './ProposalLine.svelte';
 
@@ -16,9 +16,11 @@
 
 	let { proposal }: Props = $props();
 
-	// Several proposals share one place: this one may be a line for now. A
+	// Several cards share one place: this one may be a line for now. A
 	// component stays with its proposal, the bar keys them by it.
-	untrack(() => takePlace(proposal.proposalId, proposal.replaces));
+	untrack(() =>
+		takePlace({ kind: 'proposal', id: proposal.proposalId, card: () => card, touched: () => draft !== null }, proposal.replaces),
+	);
 	const folded = $derived(isFolded(proposal.proposalId));
 	let card: HTMLElement | undefined = $state();
 
@@ -48,7 +50,7 @@
 	}
 </script>
 
-<article class="card" data-part="steering-card card card-box" data-state={folded ? 'folded' : undefined} tabindex="-1" aria-label="Steering edit proposal" bind:this={card} onfocusin={() => wentInto(proposal.proposalId)}>
+<article class="card" data-part="steering-card card card-box" data-state={folded ? 'folded' : undefined} tabindex="-1" aria-label="Steering edit proposal" bind:this={card}>
 	<p class="announce" data-part="steering-announce" role="status">{#if announced}The agent proposes an edit to an instructions file{/if}</p>
 	{#if folded}
 		<ProposalLine

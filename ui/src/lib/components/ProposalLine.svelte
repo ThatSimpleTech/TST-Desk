@@ -1,6 +1,6 @@
 <script lang="ts">
-	// A proposal that waits behind the open one, as one line (TD-5567): what it
-	// is, what it is about, and nothing to answer it with. The whole line is the
+	// A card that waits behind the open one, as one line (TD-5567): what it is,
+	// what it is about, and nothing to answer it with. The whole line is the
 	// button that opens it. See proposal-fold.svelte.ts.
 	import CardSign from './CardSign.svelte';
 	import Icon from './Icon.svelte';
@@ -12,16 +12,20 @@
 		/** What tells it from another of its kind: the file, the job. */
 		about: string;
 		icon: IconName;
+		/** In Retro too the line keeps the card's sign, small: a request for a yes. */
+		signed?: boolean;
 		onopen: () => void;
 	}
 
-	let { title, about, icon, onopen }: Props = $props();
+	let { title, about, icon, signed = false, onopen }: Props = $props();
 </script>
 
 <button class="line" data-part="proposal-line row-button" type="button" aria-expanded="false" onclick={onopen}>
 	<!-- Retro's sign is as high as three lines; a rolled up box has only its bar. -->
 	{#if look.current === 'modern'}<CardSign name="ask" {icon} />{/if}
-	<span class="title" data-part="proposal-line-title title">{title}</span>
+	<span class="title" data-part="proposal-line-title title"
+		>{#if signed && look.current === 'retro'}<span class="sign" data-part="proposal-line-sign" aria-hidden="true"><Icon name={icon} /></span>{/if}{title}</span
+	>
 	<span class="about" data-part="proposal-line-about hint">{about}</span>
 	<span class="caret" data-part="proposal-line-caret" aria-hidden="true"><Icon name="chevron-down" size={14} /></span>
 </button>
@@ -46,6 +50,10 @@
 		flex: none;
 		font-size: var(--text-base);
 		font-weight: var(--weight-medium);
+	}
+
+	.sign {
+		margin-right: var(--space-2);
 	}
 
 	.about {

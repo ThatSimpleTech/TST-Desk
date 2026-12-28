@@ -182,6 +182,10 @@
 	// says it with the to-do list; without a list, the line above it does.
 	const status = $derived(chatStatus());
 	const tasks = $derived(taskListFor(session.sessionId));
+	/** A line of the status that is too long ends in dots in Modern and Retro;
+	 *  its title says all of it (TD-5567). Classic lets it wrap. */
+	const whole = (line: string): string | undefined => (look.current === "classic" ? undefined : line);
+	const NO_ANSWER_YET = "No response yet — the model may be slow or unreachable.";
 	const stepLine = $derived(
 		// A turn that waits for its server has a card, which says it better.
 		status !== null && status.live && chat.serverWait === null && !showTaskStrip(tasks, true)
@@ -278,25 +282,26 @@
 			{#if undelivered !== null}
 				<!-- TD-5508: the engine does not have the message, so nothing is
 				     working on it. It goes out again on the reconnect. -->
-				<span class="stalled" data-part="chat-status-stalled">{undelivered}</span>
+				<span class="stalled" data-part="chat-status-stalled" title={whole(undelivered)}>{undelivered}</span>
 			{:else if ws.state !== "connected" && sendHeld !== null}
-				<span class="stalled" data-part="chat-status-stalled">{sendHeld}</span>
+				<span class="stalled" data-part="chat-status-stalled" title={whole(sendHeld)}>{sendHeld}</span>
 			{:else if chat.turnStalled}
 				<!-- TD-1713: 25s with no first token — stop shimmering, say what
 				     we know. Cancel stays live below; the first delta recovers this. -->
-				<span class="stalled" data-part="chat-status-stalled">No response yet — the model may be slow or unreachable.</span>
+				<span class="stalled" data-part="chat-status-stalled" title={whole(NO_ANSWER_YET)}>{NO_ANSWER_YET}</span>
 			{:else if chat.awaitingFirstToken}
 				<!-- TD-5159/TD-5183/TD-5233: the provider went quiet or cut the
 				     reply off partway, or thinking used the output limit; the
 				     daemon withdrew it and is asking again. -->
 				<!-- TD-5530: the call failed and the engine waits before the next try. -->
-				<span class="shimmer" data-part="chat-status-working"
-					>{chat.tryingAgain
+				{@const doing = `${
+					chat.tryingAgain
 						? `Trying again (${chat.tryingAgain.attempt} of ${chat.tryingAgain.of})`
 						: chat.retryingReply
 							? retryLine(chat.retryReason)
-							: workingVerb(waitElapsedMs)}…</span
-				>
+							: workingVerb(waitElapsedMs)
+				}…`}
+				<span class="shimmer" data-part="chat-status-working" title={whole(doing)}>{doing}</span>
 				{#if waitElapsedMs >= 2000}
 					<span class="elapsed" data-part="chat-status-time">for {formatTurnDuration(waitElapsedMs / 1000)}</span>
 				{/if}

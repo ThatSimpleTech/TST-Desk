@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 //
 // Several cards at once (TD-5567). In Modern and Retro no answer is in view
-// without what it answers: of several proposals one is open and the others are
-// a line each, a button and no answers; a request for a yes says which one it
-// is, and names its keys only where they work. Classic shows every card whole,
-// as before there were looks.
+// without what it answers: one kind of card is open, a request for a yes before
+// a question before a plan before a proposal, and the others are a line each, a
+// button and no answers; a request for a yes says which one it is, and names its
+// keys only where they work. Classic shows every card whole, as before there
+// were looks.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync, mount, tick, unmount } from "svelte";
@@ -25,14 +26,18 @@ vi.mock("./connection-status.svelte.js", async (orig) => ({
 
 import ApprovalBar from "./components/ApprovalBar.svelte";
 import MemoryProposalBar from "./components/MemoryProposalBar.svelte";
+import PlanReviewBar from "./components/PlanReviewBar.svelte";
+import QuestionBar from "./components/QuestionBar.svelte";
 import ScheduleProposalBar from "./components/ScheduleProposalBar.svelte";
 import SteeringProposalBar from "./components/SteeringProposalBar.svelte";
 import { bindApprovals, pending as approvals } from "./approval-store.svelte.js";
 import type { LookId } from "./looks/looks";
 import { setLook } from "./looks/store.svelte.js";
 import { bindMemoryProposal } from "./memory-proposal-store.svelte.js";
+import { bindPlanReviews } from "./plan-review-store.svelte.js";
 import fixtures from "./protocol-fixtures.json";
 import { projects } from "./projects.svelte.js";
+import { bindQuestions } from "./question-store.svelte.js";
 import { bindScheduleProposal } from "./schedule-proposal-store.svelte.js";
 import { bindSteeringProposal } from "./steering-proposal-store.svelte.js";
 
@@ -40,6 +45,10 @@ const S = { session_id: "s1" };
 const steering = (id: string, more = {}) => ({ ...fixtures.steering_proposal, ...S, proposal_id: id, ...more });
 const schedule = { ...fixtures.schedule_proposal, ...S, proposal_id: "job-1" };
 const memory = { ...fixtures.memory_proposal, ...S, proposal_id: "mem-1" };
+const question = (id: string) => ({ ...fixtures.question_request, ...S, tool_call_id: id });
+const questionDone = (id: string) => ({ ...fixtures.question_answered, ...S, tool_call_id: id });
+const plan = { ...fixtures.plan_review, ...S, tool_call_id: "p1" };
+const planDone = { ...fixtures.plan_reviewed, ...S, tool_call_id: "p1" };
 const approval = (id: string) => ({ ...fixtures.approval_request, ...S, tool_call_id: id, summary: `Run ${id}` });
 
 let page: HTMLElement;
@@ -48,7 +57,7 @@ let apps: ReturnType<typeof mount>[] = [];
 /** The bars that hold cards, in the order of the shell. */
 function open(look: LookId): void {
   setLook(look);
-  apps = [ApprovalBar, SteeringProposalBar, ScheduleProposalBar, MemoryProposalBar].map((bar) => mount(bar, { target: page }));
+  apps = [ApprovalBar, QuestionBar, PlanReviewBar, SteeringProposalBar, ScheduleProposalBar, MemoryProposalBar].map((bar) => mount(bar, { target: page }));
   flushSync();
 }
 
@@ -72,7 +81,7 @@ async function press(target: HTMLElement): Promise<void> {
 }
 
 beforeEach(() => {
-  for (const bind of [bindApprovals, bindSteeringProposal, bindScheduleProposal, bindMemoryProposal]) {
+  for (const bind of [bindApprovals, bindQuestions, bindPlanReviews, bindSteeringProposal, bindScheduleProposal, bindMemoryProposal]) {
     bind(null);
     bind("s1");
   }
@@ -97,6 +106,15 @@ describe("Classic", () => {
     expect(lines()).toEqual([]);
     expect(answers()).toEqual(["Accept", "Edit", "Reject", "Save", "Edit", "Dismiss", "Accept", "Reject"]);
     expect(part("bar-folded")).toEqual([]);
+  });
+
+  it("shows a request, a question and a plan whole beside them, and names the key of Skip at all times", () => {
+    open("classic");
+    come(approval("a"), question("q1"), plan, memory);
+    expect(lines()).toEqual([]);
+    expect(part("bar-folded")).toEqual([]);
+    for (const name of ["approval-approve", "question-send", "plan-review-go", "memory-card-accept"]) expect(part(name), name).toHaveLength(1);
+    expect(part("kbd", part("question-card")[0]).map((key) => key.textContent)).toEqual(["Esc"]);
   });
 
   it("says neither how many requests wait nor anything else new on them", () => {
@@ -247,5 +265,212 @@ describe.each<LookId>(["modern", "retro"])("several requests for a yes in %s", (
     part("approval-card")[1].focus();
     flushSync();
     expect(hints()).toEqual([0, 2]);
+  });
+});
+
+describe.each<LookId>(["modern", "retro"])("one kind of card open at a time in %s", (look) => {
+  const REQUEST = "Approval needed Run a";
+  const QUESTION = "The agent has 2 questions Which database? Which features first?";
+  const PLAN = "The agent's plan Add greet() to src/app.py.";
+  const MEMORY = "Remember this? .tst/memory/MEMORY.md";
+  const own = (): HTMLInputElement => part("question-own")[0] as HTMLInputElement;
+  /** The cards that show their answers. */
+  const whole = (): string[] =>
+    ["approval-card", "question-card", "plan-review-card", "steering-card", "schedule-card", "memory-card"].filter((name) =>
+      part(name).some((card) => card.dataset.state?.includes("folded") !== true),
+    );
+  const type = (field: HTMLElement, words: string): void => {
+    (field as HTMLInputElement).value = words;
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    flushSync();
+  };
+  const key = (target: Element, name: string, more = {}): void => {
+    target.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true, ...more }));
+    flushSync();
+  };
+
+  it("a request goes first, then a question, then a plan, then a proposal, whatever came first", () => {
+    open(look);
+    come(memory, plan, question("q1"), approval("a"));
+    expect(whole()).toEqual(["approval-card"]);
+    expect(lines()).toEqual([QUESTION, PLAN, MEMORY]);
+    approvals.splice(0, approvals.length);
+    flushSync();
+    expect(whole()).toEqual(["question-card"]);
+    expect(lines()).toEqual([PLAN, MEMORY]);
+    come(questionDone("q1"));
+    expect(whole()).toEqual(["plan-review-card"]);
+    expect(lines()).toEqual([MEMORY]);
+    come(planDone);
+    expect(whole()).toEqual(["memory-card"]);
+    expect(lines()).toEqual([]);
+    expect(connection.sent).toEqual([]);
+  });
+
+  it("a bar of lines alone is no share of the window, for a request, a question and a plan too", async () => {
+    open(look);
+    come(approval("a"), question("q1"), plan);
+    const bars = (): (string | undefined)[] => ["approval-bar", "question-bar", "plan-review-bar"].map((name) => part(name)[0].dataset.part);
+    expect(bars()).toEqual(["approval-bar bar", "question-bar bar-folded", "plan-review-bar bar-folded"]);
+    await press(line("The agent has 2 questions"));
+    expect(bars()).toEqual(["approval-bar bar-folded", "question-bar bar", "plan-review-bar bar-folded"]);
+  });
+
+  it("a press on a line opens that card and folds the open one; a folded request keeps its mark and its title, and has no answers", async () => {
+    open(look);
+    come(approval("a"), question("q1"), plan);
+    await press(line("The agent has 2 questions"));
+    expect(whole()).toEqual(["question-card"]);
+    expect(document.activeElement).toBe(part("question-card")[0]);
+    expect(lines()).toEqual([REQUEST, PLAN]);
+    const request = part("approval-card")[0];
+    expect(part("button", request).filter((button) => !button.matches("[aria-expanded]"))).toEqual([]);
+    expect(part(look === "retro" ? "proposal-line-sign" : "card-sign", request)).toHaveLength(1);
+    await press(line("Approval needed"));
+    expect(whole()).toEqual(["approval-card"]);
+    expect(lines()).toEqual([QUESTION, PLAN]);
+    expect(connection.sent).toEqual([]);
+  });
+
+  it("several requests open and fold together, and each line says which one it is", async () => {
+    open(look);
+    come(approval("a"), approval("b"), plan);
+    expect(part("approval-approve")).toHaveLength(2);
+    await press(line("The agent's plan"));
+    expect(lines()).toEqual(["Approval needed · 1 of 2 Run a", "Approval needed · 2 of 2 Run b"]);
+    await press(line("2 of 2"));
+    expect(part("approval-approve")).toHaveLength(2);
+    expect(document.activeElement).toBe(part("approval-card")[1]);
+    expect(lines()).toEqual([PLAN]);
+  });
+
+  it("of two questions the one that waits longer is open, and the next opens when it is through", () => {
+    open(look);
+    come(question("q1"), question("q2"));
+    expect(part("question-card").map((card) => card.dataset.state)).toEqual([undefined, "folded"]);
+    come(questionDone("q1"));
+    expect(part("question-card").map((card) => card.dataset.state)).toEqual([undefined]);
+    expect(lines()).toEqual([]);
+  });
+
+  it("a request takes the place of a card nobody is in", () => {
+    open(look);
+    come(question("q1"));
+    come(approval("a"));
+    expect(whole()).toEqual(["approval-card"]);
+    expect(lines()).toEqual([QUESTION]);
+  });
+
+  it.each<[string, () => void]>([
+    ["with the keyboard in it", () => part("question-option")[1].focus()],
+    ["with something typed in it", () => type(own(), "my own words")],
+    ["with something picked in it", () => (part("question-option")[1].click(), flushSync())],
+  ])("a card %s stays open, and a request that comes is a line", (_how, act) => {
+    open(look);
+    come(question("q1"));
+    act();
+    come(approval("a"));
+    expect(whole()).toEqual(["question-card"]);
+    expect(lines()).toEqual([REQUEST]);
+  });
+
+  it("a card that a press opened stays open when another comes, also when the focus has left it", async () => {
+    open(look);
+    come(question("q1"), plan);
+    await press(line("The agent's plan"));
+    (document.activeElement as HTMLElement).blur();
+    come(approval("a"));
+    expect(whole()).toEqual(["plan-review-card"]);
+    expect(lines()).toEqual([REQUEST, QUESTION]);
+  });
+
+  it("keeps what was typed and picked in a request, a question and a plan while they are lines", async () => {
+    open(look);
+    come(approval("a"), question("q1"), plan);
+    type(part("approval-note")[0], "not on a Friday");
+    await press(line("The agent has 2 questions"));
+    part("question-option")[0].click();
+    type(own(), "and an index");
+    await press(line("The agent's plan"));
+    type(part("plan-review-note")[0], "keep it small");
+    await press(line("Approval needed"));
+    expect((part("approval-note")[0] as HTMLInputElement).value).toBe("not on a Friday");
+    await press(line("The agent has 2 questions"));
+    expect(part("question-option")[0].getAttribute("aria-pressed")).toBe("true");
+    expect(own().value).toBe("and an index");
+    await press(line("The agent's plan"));
+    expect((part("plan-review-note")[0] as HTMLInputElement).value).toBe("keep it small");
+    expect(connection.sent).toEqual([]);
+  });
+
+  it("an answer goes out once, with what was typed before the card was folded", async () => {
+    open(look);
+    come(approval("a"), plan);
+    type(part("approval-note")[0], "not on a Friday");
+    await press(line("The agent's plan"));
+    await press(line("Approval needed"));
+    part("approval-deny")[0].click();
+    part("approval-deny")[0]?.click();
+    flushSync();
+    expect(connection.sent).toMatchObject([{ type: "deny", tool_call_id: "a", reason: "not on a Friday" }]);
+    expect(whole()).toEqual(["plan-review-card"]);
+    part("plan-review-go")[0].click();
+    part("plan-review-go")[0].click();
+    flushSync();
+    expect(connection.sent.slice(1)).toMatchObject([{ type: "review_plan", tool_call_id: "p1", decision: "approve" }]);
+  });
+
+  it("no key decides anything on a line", async () => {
+    open(look);
+    come(approval("a"), question("q1"), plan);
+    for (const words of ["The agent has 2 questions", "The agent's plan"]) {
+      const folded = line(words);
+      folded.focus();
+      key(folded, "Escape");
+      key(folded, "Enter", { ctrlKey: true });
+    }
+    await press(line("The agent's plan"));
+    const folded = line("Approval needed");
+    folded.focus();
+    key(folded, "Escape");
+    key(folded, "Enter", { ctrlKey: true });
+    expect(connection.sent).toEqual([]);
+  });
+
+  it("names Esc at Skip only while the keyboard is in the question, and there it skips", () => {
+    open(look);
+    come(question("q1"));
+    const card = part("question-card")[0];
+    expect(part("kbd", card)).toEqual([]);
+    card.focus();
+    flushSync();
+    expect(part("kbd", card).map((hint) => hint.textContent)).toEqual(["Esc"]);
+    card.blur();
+    flushSync();
+    expect(part("kbd", card)).toEqual([]);
+    key(document.body, "Escape");
+    expect(connection.sent).toEqual([]);
+    card.focus();
+    key(card, "Escape");
+    expect(connection.sent).toMatchObject([{ type: "answer_question", tool_call_id: "q1", declined: true }]);
+    // It is sent: the key does nothing more, so it is no longer named.
+    expect(part("kbd", card)).toEqual([]);
+    key(card, "Escape");
+    expect(connection.sent).toHaveLength(1);
+  });
+
+  it("Review on another page brings the requests, whichever card was open", async () => {
+    open(look);
+    come(approval("a"), plan);
+    await press(line("The agent's plan"));
+    projects.surface = "projects";
+    flushSync();
+    expect(part("approval-card")).toEqual([]);
+    part("approval-strip-review")[0].click();
+    await tick();
+    await tick();
+    flushSync();
+    expect(whole()).toEqual(["approval-card"]);
+    expect(lines()).toEqual([PLAN]);
   });
 });

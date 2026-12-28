@@ -153,6 +153,8 @@ describe("QuestionCard", () => {
     expect(connection.sent).toEqual([
       { type: "answer_question", session_id: "s1", tool_call_id: "tc-q", answers: [], declined: true },
     ]);
+    // Modern and Retro open the next question when this one is through.
+    emit({ type: "question_answered", session_id: "s1", tool_call_id: "tc-q", outcome: "declined", answers: [], seq: 9 });
     emit({ ...ONE });
     const card = target.querySelector<HTMLElement>('[data-question-card="tc-one"]')!;
     card.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
