@@ -18293,6 +18293,25 @@ no word in the chat.
 
 **Size:** 2 · **Depends on:** TD-5462, TD-5463 · **Status:** Done
 
+### TD-5574 — The chat itself: stop, order, what is kept and what every window is told
+
+After Stop the rest of a batch of calls went on, and a Stop just before a turn began was lost. A message could be
+seen in the chat and be gone after a crash. In a long chat the person's own messages went with the oldest part of
+the log. A damaged file left a chat that could only be read, a search that found nothing, or a loss that nobody was
+told of.
+
+- [x] After Stop no further call begins, and a Stop before the turn's start stops that turn
+- [x] The person's messages and the endings are saved before a window shows them
+- [x] The messages of the part of the log that was let go are kept and shown
+- [x] A chat whose saved conversation is damaged goes on from its log, and says so; a damaged search index is made anew
+- [x] What a run without a window found damaged is told by the next one, the lists of phones and computers too
+- [x] When a turn fails, its helpers are stopped, and what they had is kept and shown
+- [x] A change of a setting, and the switch that stops computer use, reach every window at once
+- [x] A memory note that was decided doesn't come back when the chat is opened
+- [x] A quit right after an answer keeps the audit log's last rows
+
+**Size:** 8 · **Depends on:** TD-5568, TD-5569 · **Status:** In review
+
 ### TD-5576 — A turn in a nearly full window doesn't fetch the same things again and again
 
 In a chat much longer than the model's window, one question could run for hours and end without an answer. The

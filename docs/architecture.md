@@ -526,10 +526,16 @@ drift.
 | `interrupted` | *(terminal)* |
 
 `interrupted` is a tombstone for a session whose **model conversation was not
-saved**. The registry still knows the id and workspace. Events that reached
-disk can be replayed so the window shows what we actually have. The loop does
-not start, and a new message is refused — continuing without the conversation
-would be inventing context. A session that has both `events.jsonl` and
+saved** and cannot be made again. The registry still knows the id and workspace.
+Events that reached disk can be replayed so the window shows what we actually have.
+The loop does not start, and a new message is refused — continuing without the
+conversation would be inventing context.
+
+When `conversation.json` is damaged or gone and the log has messages of the person,
+the daemon makes the conversation again from them, the replies and `earlier.json`
+(the messages of the part of the log that was let go), keeps the damaged file beside
+it, and says so in the chat with `chat_recovered` (TD-5574). What the tools gave back
+is not in it. A session that has both `events.jsonl` and
 `conversation.json` is revived as `running` instead. When its last
 `user_turn` has no `turn_complete` (a restart cut the turn), revive seals it
 once: each unanswered tool call gets a "Not finished" tool reply, and the log

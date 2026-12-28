@@ -125,8 +125,9 @@ the project ([configuration.md §4](configuration.md#4-tstconfigyaml--the-worksp
 | Name | What it is |
 |---|---|
 | `config.yaml` | The person's settings, copied from the packaged seed on first run and never overwritten by an upgrade. |
-| `sessions.json`, `sessions/<id>/` | The chat list, and each chat's event log (`events.jsonl`) and files. Each save keeps a `.bak`. A `sessions.json` that is gone or damaged is put together again at the next start, from the `.bak` and the chats' folders. |
-| `session_index.db` | The chat search index. It can be deleted; it is rebuilt from the chat logs. After a chat is deleted, `session_index.db.new` stands beside it for a moment: the index written anew without that chat's words. |
+| `sessions.json`, `sessions/<id>/` | The chat list, and each chat's event log (`events.jsonl`) and files. Each save keeps a `.bak`. A `sessions.json` that is gone or damaged is put together again at the next start, from the `.bak` and the chats' folders. In a chat's folder `conversation.json` is what the model reads and `earlier.json` the messages that `events.jsonl` no longer has. A damaged `conversation.json` is made again from those two. |
+| `recoveries.json` | Files that a run found damaged while no window was open. The next window is told, and the file goes. |
+| `session_index.db` | The chat search index. It can be deleted; it is rebuilt from the chat logs, also when it is damaged. After a chat is deleted, `session_index.db.new` stands beside it for a moment: the index written anew without that chat's words. |
 | `audit.db` (with `-wal`, `-shm`) | The tamper-evident audit log. A copy that was set aside keeps its `audit.db.<reason>-<stamp>` name and is never deleted. |
 | `audit.key`, `audit.chain-begun` | Only on a computer whose keychain cannot be used: the audit integrity key and the chain's start record. |
 | `audit.jsonl`, `audit.jsonl.1` | Only with `audit.forward: jsonl` (§8). |
