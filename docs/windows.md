@@ -158,9 +158,11 @@ Closing the window is not quitting the app (TD-2902).
   on, closing every window in any order leaves the host in the tray (TD-5020); tray
   **Show** or a second launch opens a new window.
 - **Quit** (menu / palette **Quit TST Desk**, or Cmd+Q) sends `shutdown`,
-  reaps the process group, and leaves no listener. That is the TD-1002
+  reaps the process group, and leaves no listener. While agents work it asks
+  first, and an engine that another copy of the app started is left alone
+  (TD-5583). That is the TD-1002
   v0.1 contract, kept for Quit. Dock, AppleScript, logout, and restart
-  arrive as `RunEvent::Exit` with no `ExitRequested` and send that same
+  arrive as `RunEvent::Exit` with no `ExitRequested`, ask nothing, and send that same
   message on the thread that is leaving. The daemon and the embeddings
   sidecar share one 3 second bound (TD-4850).
 

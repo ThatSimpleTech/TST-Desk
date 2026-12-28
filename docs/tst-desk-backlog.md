@@ -18344,3 +18344,28 @@ a second late.
 - [x] What happens during an answer (a message, Stop, a tool) stands in the log after the pieces that came before it
 
 **Size:** 5 · **Depends on:** TD-5411, TD-5568 · **Status:** In review
+
+### TD-5583 — The outer app: start, quit, restart and update
+
+A second copy of the app stopped the engine of the first when it quit, and Quit and "Restart to update" stopped
+agents at work without a word. An engine that didn't start was given up after three tries. A failed update left no
+app at all.
+
+- [x] A window that only attached to a running engine closes its own connection when it quits and leaves the engine
+- [x] Quit (menu, tray, the command, the last window without Keep running) and "Restart to update" ask first while
+      agents work
+- [x] An engine that ends or doesn't start is tried for as long as the app is open: three times quickly, then after
+      30 s and with pauses that double up to half an hour. The window says so and has a button "Start the engine again"
+- [x] An engine that runs and answers nothing for a minute is said to do so, with the same button. Nothing restarts
+      it by itself
+- [x] The window asks the host how the engine is when it opens, and no longer begins with "Couldn't start the daemon"
+- [x] A click on a file name never runs the file. On Windows and macOS a script opens in the text editor and another
+      program is shown in its folder
+- [x] An update that fails opens the app from before again, and it says why. The Windows installer gets its path in
+      quotes
+- [x] An app from `setup.exe` is updated with `setup.exe`, one from the `.msi` with the `.msi`
+- [x] On Windows the engine knows the name of the computer's time zone
+- [ ] Seen on Windows and on a Mac. The parts for them are tested as far as Linux can: rules, scripts with stand-ins,
+      and the PowerShell script by reading
+
+**Size:** 5 · **Depends on:** TD-1002, TD-4837, TD-5411 · **Status:** In review

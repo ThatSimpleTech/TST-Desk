@@ -79,7 +79,7 @@ this guide (`tst support-bundle`, `tst audit export`, `tst drain`) run from a so
 | `.AppImage` | Copy the file where it should live and `chmod +x` it. Nothing is installed. | The updater can replace it only when the person can write its folder (see §6). |
 | `.deb` | `sudo apt install ./<file>.deb` (the README's command). It installs `/usr/bin/tst-desk`, `/usr/bin/tstd`, `/usr/bin/agent-desktop` and `/usr/bin/agent-desktop-linux-clipboard-owner`, the engine that `/usr/bin/tstd` starts in `/usr/libexec/tst-desk/engine/`, and `LICENSE` and `NOTICE` under `/usr/lib/…/licenses/`. | The project's own clean-machine test uses `dpkg -i` then `apt-get install -f` ([linux.md §8](linux.md#8-clean-guest-smoke)). |
 | `.msi` | The in-app updater runs `msiexec /i <file>.msi /passive /norestart` (a progress bar, no questions). | A fully quiet `/qn` install, an install folder of your choice and other MSI properties are not documented or tested by the project yet. CI only unpacks the MSI with an administrative image (`msiexec /a <file>.msi /qn TARGETDIR=<dir>`), which registers nothing and is not an install. |
-| NSIS `…-setup.exe` | `<file>-setup.exe /S /D=<folder>`, with `/D` last and unquoted. CI installs it this way. | The in-app updater on Windows always downloads the `.msi`, whichever package was installed. |
+| NSIS `…-setup.exe` | `<file>-setup.exe /S /D=<folder>`, with `/D` last and unquoted. CI installs it this way. | An app installed this way is updated with the next `…-setup.exe`, one from the `.msi` with the next `.msi`. |
 
 The project documents no install-time options for settings or keys. Settings go in the person's
 `config.yaml` (created on first run) and in the machine policy file (§6); keys go in the OS
@@ -253,8 +253,13 @@ installs depends on the package:
 | `.dmg` | Replaces `TST Desk.app` in place, if the person can write its folder; otherwise it opens the downloaded installer. |
 | AppImage | Replaces the AppImage in place, if the person can write its folder; otherwise it opens the download. |
 | `.deb` | Opens the download in the system installer. |
-| `.msi` (and NSIS installs) | Quits, then runs `msiexec /i <file>.msi /passive /norestart`. |
+| `.msi` | Quits, then runs `msiexec /i <file>.msi /passive /norestart`. |
+| NSIS `…-setup.exe` | Quits, then runs `<file>-setup.exe /P /UPDATE` (a progress bar, no questions). |
 | Run from a source checkout | Reports the release; never replaces itself. |
+
+When an install fails after the app has quit, the app opens again in the version from before and
+says why. Until then the reason stands in `updates/failed.txt`. While agents work, **Restart to
+update** and **Quit TST Desk** ask first.
 
 Downloads are staged in `updates/stage-<process id>/` in the data folder, one folder per open
 window, and the installer's output is appended to `updates/apply.log`. When a window opens,
