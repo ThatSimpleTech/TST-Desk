@@ -5093,10 +5093,10 @@ class Daemon:
             row = self._session_store.get(event.session_id)
             waited = row is not None and row.state in _WAITS_FOR_PERSON
             await self._session_store.update_state(event.session_id, event.state, touch=used)
-            # An ended chat is another row too (TD-5569): the list that said its
-            # work is over (TD-5570) may have gone out a moment before.
-            over = used and event.state in TERMINAL_STATES
-            if over or waited != (event.state in _WAITS_FOR_PERSON):
+            # A chat that ends well leaves no mark either (TD-5569), and the list
+            # that said its work is over (TD-5570) may be a moment older.
+            complete = event.state == "complete"
+            if complete or waited != (event.state in _WAITS_FOR_PERSON):
                 self._announce_list()
         elif isinstance(event, TurnComplete) and isinstance(session_id, str):
             # LIVE2-08: the entry this turn ran on has seen the conversation.
