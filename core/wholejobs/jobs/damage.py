@@ -5,7 +5,7 @@ import shutil
 from collections.abc import Sequence
 from itertools import groupby
 
-from wholejobs import WOKEN, Job, Window, equal, holds, job, say, true, wait
+from wholejobs import WOKEN, Job, equal, holds, job, say, true, wait
 from wholejobs.engine import EngineError
 
 NO_TEXT = b"\xff\xfe\x00bad\x80"
@@ -190,20 +190,6 @@ async def app_starts_with_any_file(j: Job) -> None:
 LINES = "one\u2028two\u2029three\u0085four"
 
 
-def _turns(window: Window) -> list[tuple[str, str]]:
-    """Each turn of the chat as the window has it: what the person said, what the model said."""
-    turns, asked, told = [], "", ""
-    for message in window.of_chat():
-        if message["type"] == "user_turn":
-            asked += message["content"]
-        elif message["type"] == "assistant_delta":
-            told += message["delta"]
-        elif message["type"] == "turn_complete":
-            turns.append((asked, told))
-            asked = told = ""
-    return turns
-
-
 @job(
     "What was said comes back letter for letter after a restart, with every sign for a new line.",
     may_swap=WOKEN,
@@ -226,8 +212,9 @@ async def every_letter_comes_back(j: Job) -> None:
     await j.start_again(window)
     new = await j.window()
     await new.show(window.chat)
-    came = _turns(new)
-    equal(came[0], (asked[0], told[0]), "the first turn after a restart")
+    came = new.turns()
+    said = [([question], answer) for question, answer in zip(asked, told, strict=True)]
+    equal(came[0], said[0], "the first turn after a restart")
     lost = new.all("event_unreadable")
     true(not lost, "messages cannot be read after a restart")
-    equal(came, list(zip(asked, told, strict=True)), "every turn after a restart")
+    equal(came, said, "every turn after a restart")

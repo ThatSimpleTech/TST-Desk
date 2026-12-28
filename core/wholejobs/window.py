@@ -423,6 +423,25 @@ class Window:
                 parts = [p for p in parts if p[0] != gone]
         return "".join(p[1] for p in parts)
 
+    def turns(self) -> list[tuple[list[str], str]]:
+        """Each finished turn of the chat: what the person said in it, and what the model did.
+
+        When a message waits, the next turn begins the moment this one is over, and ``answer`` is
+        about that one then.
+        """
+        turns: list[tuple[list[str], str]] = []
+        asked: list[str] = []
+        told = ""
+        for message in self.of_chat():
+            if message["type"] == "user_turn":
+                asked.append(message["content"])
+            elif message["type"] == "assistant_delta":
+                told += message["delta"]
+            elif message["type"] == "turn_complete":
+                turns.append((asked, told))
+                asked, told = [], ""
+        return turns
+
 
 def in_log(message: Message, chat: str) -> bool:
     """Whether the message is one of the chat's own numbered ones.

@@ -11,8 +11,9 @@ async def message_into_a_running_turn(j: Job) -> None:
         say("I took the red one.", asked=["Linux", now]),
         say("Knock, knock.", asked=later),
     )
+    first = "Take one of them."
     window = await j.open_chat()
-    await window.write("Take one of them.")
+    await window.write(first)
     card = await window.wait("approval_request")
     # The command has not run yet: the agent is in the middle of its turn.
     await window.write(later)
@@ -21,10 +22,8 @@ async def message_into_a_running_turn(j: Job) -> None:
     await window.wait("user_message_accepted")
     await window.approve(card)
     await window.end()
-    equal(window.answer(), "I took the red one.", "the answer of the running turn")
-    lacks(j.model.calls[1].text, later, "what the model is told in the running turn")
     await window.end()
-    equal(window.answer(), "Knock, knock.", "the answer to the message that waited")
+    lacks(j.model.calls[1].text, later, "what the model is told in the running turn")
     # On the screen each stands where the model heard of it.
-    wrote = [m["content"] for m in window.of_chat() if m["type"] == "user_turn"]
-    equal(wrote, ["Take one of them.", now, later], "the person's messages in the chat")
+    turns = [([first, now], "I took the red one."), ([later], "Knock, knock.")]
+    equal(window.turns(), turns, "the turns of the chat")
