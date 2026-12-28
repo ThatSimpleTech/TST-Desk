@@ -4253,10 +4253,11 @@ class Daemon:
             # returns. A loop or task cancelled above may have left one in its
             # thread (see data_writes).
             await phases.run("data_writes", settle_data_writes())
-            # TD-5129: write any reply text still buffered, then let go of the
-            # file. After the last event write, so none opens it again.
-            await phases.run("session_index", asyncio.to_thread(self._close_session_index))
             await phases.run("session_store", self._session_store.flush())
+            # TD-5129: write any reply text still buffered, then let go of the
+            # file. After the last event write, so none opens it again; and
+            # after the list, since a deleted chat's words may take a moment.
+            await phases.run("session_index", asyncio.to_thread(self._close_session_index))
             phases.log_if_slow()
         log.info("shutdown complete")
 
@@ -4328,6 +4329,11 @@ class Daemon:
         from .lsp import default_pool
 
         await phases.run("lsp", default_pool().aclose())
+
+    def _clear_deleted_words(self) -> None:
+        """Take the words of deleted chats out of the search file, beside the work (TD-5569)."""
+        clearing = asyncio.to_thread(self._session_index.clear_words)
+        self._tasks.append(asyncio.create_task(clearing, name="deleted-words"))
 
     def _close_session_index(self) -> None:
         self._session_index.flush()
@@ -4529,6 +4535,17 @@ class Daemon:
             "waiting chats surveyed",
             extra={"extra_fields": {"chats": len(self._restore_pending), "caught_up": caught}},
         )
+        await self._forget_unknown_chats()
+        self._clear_deleted_words()
+
+    async def _forget_unknown_chats(self) -> None:
+        """Drop from the search file the chats that are gone everywhere else: a stop
+        came in the middle of their deletion (TD-5569)."""
+        for sid in await asyncio.to_thread(self._session_index.sessions):
+            if self._session_store.get(sid) or self.session_registry.get(sid):
+                continue
+            if not await asyncio.to_thread(self._session_persist.dir_for(sid).is_dir):
+                await write_off_loop(self._session_index.forget, sid)
 
     async def _survey_waiting(self) -> int:
         """Note each waiting chat's row, and index what search missed. Returns how many."""
@@ -6423,7 +6440,8 @@ class Daemon:
                 persist=self._session_persist,
             )
             if refusal is None:
-                await asyncio.to_thread(self._session_index.remove, msg.session_id)
+                await write_off_loop(self._session_index.forget, msg.session_id)
+                self._clear_deleted_words()
                 self.session_stars = [i for i in self.session_stars if i != msg.session_id]
                 save_session_stars(self.data_dir, self.session_stars)
                 # TD-5471: the chat's browser tab goes too, in the background

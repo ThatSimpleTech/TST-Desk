@@ -28,6 +28,13 @@ being buffered). On restore the daemon replays the log from there with
 session written before this index existed is indexed on first start.
 Rows outlive the log window: an event trimmed from ``events.jsonl`` after
 it was indexed stays searchable, which is the point of recall.
+
+**A deleted chat's words.** SQLite only marks what is deleted, and even with
+``PRAGMA secure_delete`` and FTS5's ``secure-delete`` some words stayed in the
+file (TD-5569). So the file is written anew without them, beside the old one
+and while that is in use (:meth:`SessionIndex.clear_words`). ``meta`` says
+until then that there are such words, so a stop in the middle, however hard,
+leaves the old file whole and the next start does the work.
 """
 
 from __future__ import annotations
@@ -57,6 +64,11 @@ log = get_logger("tstd.session_index")
 
 INDEX_FILE = "session_index.db"
 SCHEMA_VERSION = 1
+#: The file while it is written anew without a deleted chat's words.
+_NEW_FILE = INDEX_FILE + ".new"
+#: ``meta``: "left" while the file may hold words of a deleted chat, else "none".
+#: A file from before TD-5569 does not say, and may.
+_DELETED_WORDS = "deleted_words"
 #: Words a snippet shows around a match. FTS5 allows at most 64.
 RAIL_SNIPPET_TOKENS = 12
 RECALL_SNIPPET_TOKENS = 40
@@ -192,6 +204,12 @@ class SessionIndex:
         self._reader: sqlite3.Connection | None = None
         self._failed: str | None = None
         self._live: dict[str, _Live] = {}
+        # One at a time writes the file anew. Meanwhile: the sessions written
+        # since it began, and how many were forgotten in all.
+        self._clearing = threading.Lock()
+        self._changed: set[str] = set()
+        self._forgotten = 0
+        self._closing = threading.Event()
 
     @property
     def path(self) -> Path:
@@ -208,7 +226,12 @@ class SessionIndex:
             return True
 
     def close(self) -> None:
-        with self._read_lock:
+        # Words of a deleted chat go before the file is closed, as they went
+        # before the deletion was answered.
+        self._closing.set()
+        if self._forgotten:
+            self.clear_words(wait=True)
+        with self._clearing, self._read_lock:
             if self._reader is not None:
                 self._reader.close()
                 self._reader = None
@@ -321,11 +344,13 @@ class SessionIndex:
                     )
 
     def remove(self, session_id: str) -> None:
-        """Forget a deleted session: its rows, its state and its words in the file.
+        """Forget a deleted session: its rows, its state and its words in the file."""
+        self.forget(session_id)
+        self.clear_words(wait=True)
 
-        A deleted row stays readable in the file until something is written
-        over it, so the file is written anew without it (TD-5568).
-        """
+    def forget(self, session_id: str) -> None:
+        """Drop a deleted session's rows and state. Its words stay in the file
+        until :meth:`clear_words`, which ``meta`` notes in the same write."""
         with self._lock:
             self._live.pop(session_id, None)
             try:
@@ -333,12 +358,8 @@ class SessionIndex:
                 with conn:
                     conn.execute("DELETE FROM messages WHERE session_id = ?", (session_id,))
                     conn.execute("DELETE FROM indexed_sessions WHERE session_id = ?", (session_id,))
-                    # The words themselves: a deleted row is only marked in
-                    # the FTS index until its parts are merged.
-                    conn.execute("INSERT INTO messages_fts(messages_fts) VALUES ('optimize')")
-                conn.execute("VACUUM")
-                # And out of the -wal, which still holds the pages as written.
-                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+                    _note_words(conn, "left")
+                self._forgotten += 1
             except IndexUnavailable:
                 return
             except sqlite3.Error as e:
@@ -346,6 +367,134 @@ class SessionIndex:
                     "session index remove failed",
                     extra={"extra_fields": {"session_id": session_id, "error": str(e)}},
                 )
+
+    def sessions(self) -> list[str]:
+        """The sessions the file knows; none when there is no file, or a newer version's."""
+        if not self._in_use():
+            return []
+        with self._lock:
+            try:
+                rows = self._db().execute("SELECT session_id FROM indexed_sessions").fetchall()
+            except (IndexUnavailable, sqlite3.Error):
+                return []
+        return [str(sid) for (sid,) in rows]
+
+    def _in_use(self) -> bool:
+        if read_only() is not None:
+            return False
+        return self._conn is not None or (not self._closing.is_set() and self._path.is_file())
+
+    def words_left(self) -> bool:
+        """Whether the file may still hold words of a deleted session."""
+        if not self._in_use():
+            return False
+        with self._lock:
+            try:
+                row = (
+                    self._db()
+                    .execute("SELECT value FROM meta WHERE key = ?", (_DELETED_WORDS,))
+                    .fetchone()
+                )
+            except (IndexUnavailable, sqlite3.Error):
+                return False
+        return row is None or row[0] != "none"
+
+    def clear_words(self, *, wait: bool = False) -> None:
+        """Take the words of deleted sessions out of the file (TD-5569).
+
+        Done on a copy, so events and searches go on: they wait only while the
+        copy takes the file's place. One caller does it for all; another returns at
+        once, or with *wait* when there is nothing left to do. A failure is
+        logged and leaves the file as it was, for the next deletion or start.
+        """
+        # Asked again after each round, so a session forgotten during the
+        # last one, whose caller found the lock taken, is not missed.
+        while self.words_left() and self._clearing.acquire(blocking=wait):
+            try:
+                if self.words_left():
+                    self._write_anew()
+            except (IndexUnavailable, sqlite3.Error, OSError) as e:
+                log.warning(
+                    "the words of deleted chats are still in the session index",
+                    extra={"extra_fields": {"error": str(e) or type(e).__name__}},
+                )
+                return
+            finally:
+                self._drop_new_file()
+                self._clearing.release()
+
+    def _write_anew(self) -> None:
+        """One round of :meth:`clear_words`; it ends without a new file when a
+        session was forgotten in the meantime."""
+        new = self._path.with_name(_NEW_FILE)
+        self._drop_new_file()
+        with self._lock:
+            forgotten = self._forgotten
+            self._changed.clear()
+        os.close(os.open(new, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600))
+        beside = sqlite3.connect(self._path, check_same_thread=False)
+        try:
+            beside.execute("VACUUM INTO ?", (str(new),))
+        finally:
+            beside.close()
+        copy = sqlite3.connect(new, check_same_thread=False)
+        try:
+            copy.execute("PRAGMA journal_mode=OFF")  # it is thrown away if this fails
+            _drop_words(copy)
+            _note_words(copy, "none")
+            copy.commit()
+            copy.execute("ATTACH ? AS live", (str(self._path),))
+            with self._lock:
+                changed = set(self._changed)
+                self._changed.clear()
+            # Most of it out of the lock, and what came since then in it.
+            _bring_up(copy, changed)
+            copy.commit()
+            copy.execute("PRAGMA live.wal_checkpoint(PASSIVE)").fetchall()
+            with self._read_lock, self._lock:
+                if self._forgotten != forgotten:
+                    return
+                _bring_up(copy, self._changed)
+                copy.commit()
+                copy.close()
+                if not self._swap(new):
+                    self._rewrite_in_place()
+        finally:
+            copy.close()
+
+    def _swap(self, new: Path) -> bool:
+        """Put *new* in the file's place (both locks held); the next use opens it.
+
+        False when another program has the file open: then it cannot be moved
+        away (Windows), or that program would go on in the old one.
+        """
+        reader, self._reader = self._reader, None
+        conn, self._conn = self._conn, None
+        for open_file in (reader, conn):
+            if open_file is not None:
+                open_file.close()
+        # The last connection to close takes these with it.
+        if any(self._path.with_name(INDEX_FILE + end).exists() for end in ("-wal", "-shm")):
+            return False
+        try:
+            os.replace(new, self._path)
+        except OSError:
+            return False
+        return True
+
+    def _rewrite_in_place(self) -> None:
+        """What :meth:`_swap` could not do, in the file itself (both locks held)."""
+        conn = self._db()
+        _drop_words(conn)
+        if conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
+            raise OSError("another program is reading the session index")
+        _note_words(conn, "none")
+        conn.commit()
+
+    def _drop_new_file(self) -> None:
+        for end in ("", "-journal"):
+            with contextlib.suppress(OSError):
+                self._path.with_name(_NEW_FILE + end).unlink(missing_ok=True)
 
     # ── Searching ────────────────────────────────────────────────────
 
@@ -369,10 +518,11 @@ class SessionIndex:
         limit = max(limit, 1)
         per_session = max(per_session, 1)
         tokens = min(max(snippet_tokens, 1), 64)
-        with self._lock:
-            # Opened (and migrated) first, so an index that is off says so
-            # even when there is nothing to search.
-            self._db()
+        if self._conn is None:  # else no wait for a chat's write
+            with self._lock:
+                # Opened (and migrated) first, so an index that is off says so
+                # even when there is nothing to search.
+                self._db()
         if session_ids is not None and not session_ids:
             return []
         with self._read_lock:
@@ -499,6 +649,9 @@ class SessionIndex:
                         f"index schema {found[0]} is newer than this TST Desk ({SCHEMA_VERSION})"
                     )
             conn.executescript(f"BEGIN;{_SCHEMA}COMMIT;")
+            if row is None:
+                _note_words(conn, "none")
+                conn.commit()
         except BaseException:
             conn.close()
             raise
@@ -577,10 +730,10 @@ class SessionIndex:
                 )
         live.pending = []
 
-    @staticmethod
-    def _write(conn: sqlite3.Connection, session_id: str, live: _Live, ops: _Ops) -> None:
+    def _write(self, conn: sqlite3.Connection, session_id: str, live: _Live, ops: _Ops) -> None:
         if read_only() is not None:  # UPGRADE-02: a newer version's folder
             return
+        self._changed.add(session_id)
         for response_id in ops.retract:
             conn.execute(
                 "DELETE FROM messages WHERE session_id = ? AND response_id = ?",
@@ -599,6 +752,46 @@ class SessionIndex:
             "indexed_seq = excluded.indexed_seq, turn = excluded.turn, "
             "turn_id = excluded.turn_id",
             (session_id, live.committed_seq, live.turn, live.turn_id),
+        )
+
+
+def _drop_words(conn: sqlite3.Connection) -> None:
+    """Leave no word of a deleted row in the file. FTS5 only marks one as deleted
+    until its lists are merged, and SQLite leaves the bytes of what it frees."""
+    conn.execute("INSERT INTO messages_fts(messages_fts) VALUES ('optimize')")
+    conn.commit()
+    conn.execute("VACUUM")
+
+
+def _note_words(conn: sqlite3.Connection, value: Literal["left", "none"]) -> None:
+    conn.execute(
+        "INSERT OR REPLACE INTO main.meta(key, value) VALUES (?, ?)", (_DELETED_WORDS, value)
+    )
+
+
+def _bring_up(copy: sqlite3.Connection, sessions: Collection[str]) -> None:
+    """Make *sessions* in the new file what they are in the old one, attached as ``live``.
+
+    A row is the same when its id, session and seq are: an id is given again
+    after the newest row was deleted. So all rows that are gone go first.
+    """
+    same = "id = row.id AND session_id = row.session_id AND seq = row.seq"
+    for sid in sessions:
+        copy.execute(
+            "DELETE FROM main.messages AS row WHERE session_id = ?"
+            f" AND NOT EXISTS (SELECT 1 FROM live.messages WHERE {same})",
+            (sid,),
+        )
+    for sid in sessions:
+        copy.execute(
+            "INSERT INTO main.messages SELECT * FROM live.messages AS row WHERE session_id = ?"
+            f" AND NOT EXISTS (SELECT 1 FROM main.messages WHERE {same})",
+            (sid,),
+        )
+        copy.execute(
+            "INSERT OR REPLACE INTO main.indexed_sessions"
+            " SELECT * FROM live.indexed_sessions WHERE session_id = ?",
+            (sid,),
         )
 
 
