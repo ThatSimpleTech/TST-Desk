@@ -94,6 +94,21 @@ def _folder_trust_gate(
 
 
 @pytest.fixture(autouse=True)
+def _known_secrets() -> Iterator[None]:
+    """A key that a test saved is known only in that test (TD-5571).
+
+    Nothing is ever unregistered in the app, so a made-up key such as
+    "a-test-value" made every later test hold back a lone "a" as its possible
+    beginning.
+    """
+    import tstd.logging as tstd_logging
+
+    known = tstd_logging._KNOWN_SECRETS
+    yield
+    tstd_logging._KNOWN_SECRETS = known
+
+
+@pytest.fixture(autouse=True)
 def _goal_gate(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     """The goal gate and step questions (TD-5466) run only in tests marked ``goal_gate``.
 
