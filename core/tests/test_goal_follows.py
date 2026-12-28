@@ -183,7 +183,9 @@ async def test_the_next_job_is_asked_for_its_own_goal(chat: Chat) -> None:
 
 
 @pytest.mark.parametrize(
-    ("message", "goal"), [("continue", MENU), ("Siga", f"{MENU} Siga")], ids=["go-on", "few-words"]
+    ("message", "goal"),
+    [("continue", MENU), ("Siga", MENU), ("Está bien", f"{MENU} Está bien")],
+    ids=["go-on", "sigue", "few-words"],
 )
 async def test_a_go_ahead_after_the_apps_goal_still_says_what_was_asked(
     chat: Chat, message: str, goal: str
@@ -375,7 +377,6 @@ QUESTIONS = [
     "Which colour do you want for the header, red or blue?",
     "I can do that. Which colour do you want: **red or blue?**",
     "¿De qué color lo quieres, rojo o azul? 🙂",
-    "Ready? Then I go on.",
 ]
 
 
@@ -395,7 +396,7 @@ async def test_a_question_to_the_request_for_the_goal_alone_is_the_end(chat: Cha
     assert (ended.outcome, chat.goal()) == (None, None)
 
 
-@pytest.mark.parametrize("words", ["I will write it now.", "It is done."])
+@pytest.mark.parametrize("words", ["I will write it now.", "It is done.", "Ready? Then I go on."])
 async def test_words_that_claim_to_go_on_are_asked_for_the_goal(chat: Chat, words: str) -> None:
     await chat.send(MENU, write(), say(words), say(words), write("page"), *[say("Done.")] * 4)
     assert chat.goals() == [(MENU, True)]

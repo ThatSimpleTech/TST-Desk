@@ -150,6 +150,16 @@ async def test_a_look_beside_the_next_file_counts(chat: Chat) -> None:
     assert [answer for answer, _ in _answers(chat)][:2] == ["closer", "closer"]
 
 
+@pytest.mark.parametrize("look", ["wc -l < notes.py", "cat <notes.py"])
+async def test_a_file_read_from_the_side_was_looked_at(chat: Chat, look: str) -> None:
+    await chat.send(
+        "Write it.",
+        *[_step("in_progress"), write("new"), shell(look), _step("done")],
+        *[say("Yes, the file has a line."), shell(TEST), *met("There.", 5)],
+    )
+    assert _answers(chat)[0][0] == "closer"
+
+
 @pytest.mark.parametrize(
     "path",
     [

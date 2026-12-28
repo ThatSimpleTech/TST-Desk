@@ -13,6 +13,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from .app_goal import says_a_job, words_of
 from .branch_log import branch_events
 from .check_commands import read_line
 from .look_only import part_looks
@@ -96,18 +97,24 @@ def only_checks(command: str, root: Path | None = None) -> bool:
 
 
 def last_turn_left_calls_unrun(events: Sequence[DaemonEvent]) -> bool:
-    """Whether the turn before ended in words with a call that came back unrun. One that only
-    answered a question, with no call at all, does not come in between (TD-5580)."""
+    """Whether the turn before ended in words with a call that came back unrun. When the
+    message says no job by itself ("OK, do it"), a turn that only answered a question, with
+    no call at all, does not come in between (TD-5580)."""
     if not any(isinstance(event, TurnComplete) and event.not_run for event in events):
         return False
-    over = False
+    now: list[DaemonEvent] = []
+    ends = 0
     for event in reversed(branch_events(events)):
         if isinstance(event, TurnComplete):
-            over = True
+            ends += 1
             if event.not_run is not None:
                 return True
-        elif over and isinstance(event, ToolCall):
+            if ends == 1 and says_a_job(words_of(reversed(now))):
+                return False
+        elif ends and isinstance(event, ToolCall):
             return False
+        elif not ends:
+            now.append(event)
     return False
 
 
