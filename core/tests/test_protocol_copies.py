@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import sys
 from pathlib import Path
@@ -11,6 +12,7 @@ import jsonschema
 import pytest
 
 import tstd.protocol as protocol
+from tstd.daemon import _name_refused
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
@@ -66,6 +68,49 @@ def test_the_schema_takes_an_error_sent_straight_to_a_client() -> None:
     bare = json.loads(protocol.build_error("bad_request", "No such chat."))
     assert "seq" not in bare
     jsonschema.validate(bare, SCHEMA)
+
+
+def test_the_direct_error_is_what_its_model_says() -> None:
+    # ``error`` is a type of two shapes: the log's event has a ``seq``, the direct
+    # reply none. Every argument of ``build_error`` is a field, so a new one that the
+    # model lacks fails here.
+    said: dict[str, Any] = {
+        "code": "bad_request",
+        "message": "No.",
+        "session_id": "s1",
+        "machine": "mch_0123456789ab",
+        "in_reply_to": "save_job",
+        "proposal_id": "p1",
+        "comment_ids": ["c1"],
+        "fields": {"name": "It is empty."},
+    }
+    assert list(said) == list(inspect.signature(protocol.build_error).parameters)
+    named = _name_refused(protocol.build_error(**said), "m1")
+    assert named is not None
+    full = json.loads(named)
+    assert full == {"type": "error", **said, "message_id": "m1"}
+    assert set(full) == set(protocol.ErrorReply.model_fields)
+    assert protocol.ErrorReply.model_validate(full).model_dump() == full
+    bare = json.loads(protocol.build_error("bad_request", "No."))
+    left_out = SCHEMA["$defs"]["ErrorReply"]["x-left-out-when-null"]
+    assert set(full) - set(bare) == set(left_out)
+    for frame in (bare, full):
+        assert _taken("ErrorReply", frame) and not _taken("Error", frame)
+
+
+def test_a_direct_error_has_the_fields_of_the_event() -> None:
+    fields = dict(protocol.Error.model_fields)
+    del fields["seq"], fields["ts"]
+    reply = protocol.ErrorReply.model_fields
+    assert list(reply) == list(fields)
+    for name, field in fields.items():
+        assert (reply[name].annotation, reply[name].default) == (field.annotation, field.default)
+
+
+def _taken(name: str, frame: dict[str, Any]) -> bool:
+    """Whether the schema's *name* takes *frame*."""
+    one = {"$ref": f"#/$defs/{name}", "$defs": SCHEMA["$defs"]}
+    return bool(jsonschema.Draft202012Validator(one).is_valid(frame))
 
 
 def _dump(sample: Any) -> str:

@@ -2349,6 +2349,25 @@ export interface PairOk {
   machine_id?: string | null;
 }
 
+/** An `error` sent straight to one client, such as a refused message or handshake.
+ *
+ *  It never goes through a session's log, so it has no `seq` and no `ts`, and that is how a
+ *  reader tells it from the event of the same `type`. Its other fields are those of
+ *  `Error`, which says what each one means. The window reads both as `Error`, and does
+ *  without the `seq`. `build_error` writes it. */
+export interface ErrorReply {
+  type: "error";
+  session_id?: string | null;
+  code: string;
+  message: string;
+  machine?: string | null;
+  in_reply_to?: string | null;
+  proposal_id?: string | null;
+  comment_ids?: string[] | null;
+  message_id?: string | null;
+  fields?: Record<string, string> | null;
+}
+
 /** Sent after a successful handshake. */
 export interface Ready extends DaemonEvent {
   type: "ready";
@@ -5677,7 +5696,10 @@ export interface Ping {
   type: "ping";
 }
 
-/** A typed error, usually in response to a bad message. */
+/** A typed error, usually in response to a bad message.
+ *
+ *  This is the event of a session's log. Most errors go straight to one client instead,
+ *  without a `seq`: `ErrorReply`. */
 export interface Error extends DaemonEvent {
   type: "error";
   session_id?: string | null;

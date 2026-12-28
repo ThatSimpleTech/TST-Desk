@@ -26,8 +26,8 @@ Above a class:
 - ``@name X``: the type's name in the window, when it is not the class's.
 - ``@window no``: left out of the window's union, because the window is
   never sent it (or its transport takes it before the stores).
-- ``@reply``: the engine also sends this event straight to one client, outside
-  a session's log. It then has no ``seq`` and leaves out what is null.
+- ``@reply``: in neither union on purpose. The engine sends it straight to one
+  client, outside a session's log, and it has no ``seq``.
 - ``@shapes A(x) | B(y, z)``: the message is one of these, each with only
   the fields named.
 

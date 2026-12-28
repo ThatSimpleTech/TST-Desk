@@ -3510,6 +3510,7 @@ class GoogleDisconnect(ClientMessage):
 # ── Daemon → Client ────────────────────────────────────────────────────
 
 
+#: @reply
 #: @omits machine_id, desktop_name
 class HelloAck(BaseModel):
     """Out-of-band handshake reply to ``hello``. Not a sequenced daemon event.
@@ -3530,6 +3531,7 @@ class HelloAck(BaseModel):
     retry_turn: bool = False
 
 
+#: @reply
 #: @omits machine_id
 class PairOk(BaseModel):
     """Out-of-band reply to ``pair`` (TD-5014), like ``hello_ack``.
@@ -3547,6 +3549,30 @@ class PairOk(BaseModel):
     desktop_name: str
     #: TD-5015: the paired daemon's identity. Absent from an older daemon.
     machine_id: str | None = None
+
+
+#: @reply
+#: @omits session_id, machine, in_reply_to, proposal_id, comment_ids, message_id, fields
+class ErrorReply(BaseModel):
+    """An ``error`` sent straight to one client, such as a refused message or handshake.
+
+    It never goes through a session's log, so it has no ``seq`` and no ``ts``,
+    and that is how a reader tells it from the event of the same ``type``. Its
+    other fields are those of :class:`Error`, which says what each one means.
+    The window reads both as :class:`Error`, and does without the ``seq``.
+    :func:`build_error` writes it.
+    """
+
+    type: Literal["error"] = "error"
+    session_id: str | None = None
+    code: str
+    message: str
+    machine: str | None = None
+    in_reply_to: str | None = None
+    proposal_id: str | None = None
+    comment_ids: list[str] | None = None
+    message_id: str | None = None
+    fields: dict[str, str] | None = None
 
 
 #: @guide Daemon and protocol versions. Declared and parseable, but not emitted in v0.1.
@@ -7936,10 +7962,14 @@ class Ping(BaseModel):
 #: template, an API key, an MCP server or its value, the email settings, a model's name
 #: or window size, the budget) names itself in `in_reply_to` and, when a field is at
 #: fault, carries `fields`: `{field: reason}` in plain words, never the value typed
-#: (TD-5537).
-#: @reply
+#: (TD-5537). Sent straight to one client, as most are, it has no `seq`: `ErrorReply` in
+#: `protocol.schema.json` (TD-5566).
 class Error(DaemonEvent):
-    """A typed error, usually in response to a bad message."""
+    """A typed error, usually in response to a bad message.
+
+    This is the event of a session's log. Most errors go straight to one client
+    instead, without a ``seq``: :class:`ErrorReply`.
+    """
 
     type: Literal["error"] = "error"
     session_id: str | None = None

@@ -105,7 +105,8 @@ class Wire:
     types: tuple[WireModel | WireValues, ...]
     client: tuple[WireModel, ...]
     daemon: tuple[WireModel, ...]
-    handshake: tuple[WireModel, ...]
+    #: In neither union: what the engine sends straight to one client.
+    replies: tuple[WireModel, ...]
 
     @cached_property
     def by_name(self) -> dict[str, WireModel | WireValues]:
@@ -268,5 +269,5 @@ def read_wire() -> Wire:
     daemon = models(_members(protocol.DaemonEventT))
     inside = {entry.name for entry in (*client, *daemon)}
     outside = [e for e in found.values() if isinstance(e, WireModel) and e.message_type]
-    handshake = tuple(entry for entry in outside if entry.name not in inside)
-    return Wire(tuple(found.values()), client, daemon, handshake)
+    replies = tuple(entry for entry in outside if entry.name not in inside)
+    return Wire(tuple(found.values()), client, daemon, replies)

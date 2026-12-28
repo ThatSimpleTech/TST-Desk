@@ -25,18 +25,19 @@ Every message between TST Desk's engine (the daemon) and a client. Written by
 core/scripts/generate_protocol.py from core/tstd/protocol.py; do not edit it.
 
 A message is one JSON object, told apart by its `type`. AnyClientMessage lists what a
-client sends, AnyDaemonEvent what the engine sends, and AnyHandshakeReply the answers to
-the first frame, which are neither. docs/architecture.md says when each is sent.
+client sends, AnyDaemonEvent the events the engine sends, and AnyReply what it sends
+straight to one client and is no event: the answers to the first frame, and a refusal.
+Only `error` is in two lists: with a `seq` it is the event Error, without one it is
+ErrorReply. docs/architecture.md says when each is sent.
 
 Reading: a field that is not in `required` may be missing, because an older peer does not
 know it; `default` is then its value. Ignore a field you do not know, and a `type` you do
 not know. The engine ignores unknown fields too, except where `additionalProperties` is
 false: there it refuses the message.
 
-Writing: the engine writes every field of an event, its defaults and nulls too. The
-exceptions are in `x-left-out-when-null`, and an event with `x-also-a-reply`: sent straight
-to one client, outside a session's log, it has no `seq` and leaves out what is null. A
-client may leave out any field that is not required.
+Writing: the engine writes every field of an event or a reply, its defaults and nulls too,
+except those in `x-left-out-when-null`. A client may leave out any field that is not
+required.
 
 `x-engine-checks` says what the engine checks or changes beyond this file. `x-values` are
 the only values a field holds whose type is a plain string. `x-shapes` are the forms a
@@ -62,7 +63,7 @@ def write_schema(wire: Wire) -> str:
     unions = {
         "AnyClientMessage": ("What a client sends.", wire.client),
         "AnyDaemonEvent": ("What the engine sends.", wire.daemon),
-        "AnyHandshakeReply": ("The engine's answer to the first frame.", wire.handshake),
+        "AnyReply": ("What the engine sends straight to one client, without a seq.", wire.replies),
     }
     for name, (says, members) in unions.items():
         if members:
@@ -124,9 +125,6 @@ def _model(entry: WireModel, shape: dict[str, Any], wire: Wire) -> dict[str, Any
         # The models give ``type`` a default; on the wire it is what tells
         # the messages apart, so it is always there.
         out["required"] = ["type", *out.get("required", [])]
-    if "reply" in entry.tags:
-        out["required"] = [name for name in out["required"] if name != "seq"]
-        out["x-also-a-reply"] = True
     if entry.shapes:
         out["x-shapes"] = {name: list(names) for name, names in entry.shapes.items()}
     if left_out := _left_out(entry, wire):
