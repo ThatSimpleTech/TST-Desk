@@ -5,9 +5,10 @@
 // skips the frames in between. It schedules nothing while it is stopped or
 // while it rests: the document is hidden (another tab, a minimised window)
 // or, for an ambient background, another window has the focus or nobody has
-// touched this one for a while. It keeps its own clock that only advances while frames run. A scene drawn from that
-// clock freezes where it was on a pause and carries on from the same spot
-// afterwards, instead of jumping ahead by the time it was away.
+// touched this one for a while. It keeps its own clock that only advances
+// while frames run. A scene drawn from that clock freezes where it was on a
+// pause and carries on from the same spot afterwards, instead of jumping ahead
+// by the time it was away.
 //
 // The browser calls come in through FrameHost, so the scheduling rules are
 // testable with a fake clock.
