@@ -1356,6 +1356,12 @@
 	box-shadow: var(--retro-raised-thin);
 }
 
+/* A word, not a sign: as wide as the word. */
+:root[data-look="retro"] [data-part~="safe-start-dismiss"] {
+	width: auto;
+	padding: 0 8px;
+}
+
 /* ---- What comes up at the lower right, above the status bar ---- */
 
 :root[data-look="retro"] [data-part~="toast"] {
@@ -3154,7 +3160,7 @@
 
 /* However long the change is, its answers stay in view under it. The offset
    covers the bar's own bottom padding. */
-:root[data-look="retro"] :is([data-part~="question-actions"], [data-part~="plan-review-actions"], [data-part~="memory-card-actions"], [data-part~="steering-card-actions"], [data-part~="schedule-card-actions"]) {
+:root[data-look="retro"] :is([data-part~="question-actions"], [data-part~="plan-review-actions"], [data-part~="memory-card-actions"], [data-part~="steering-card-actions"], [data-part~="schedule-card-actions"], [data-part~="trust-card-actions"]) {
 	position: sticky;
 	z-index: 1;
 	bottom: -6px;
@@ -3229,7 +3235,7 @@
 }
 
 @media (max-width: 639px), (pointer: coarse) and (max-device-height: 499px) {
-	:root[data-look="retro"] :is([data-part~="question-actions"], [data-part~="plan-review-actions"], [data-part~="memory-card-actions"], [data-part~="steering-card-actions"], [data-part~="schedule-card-actions"]) {
+	:root[data-look="retro"] :is([data-part~="question-actions"], [data-part~="plan-review-actions"], [data-part~="memory-card-actions"], [data-part~="steering-card-actions"], [data-part~="schedule-card-actions"], [data-part~="trust-card-actions"]) {
 		bottom: -4px;
 	}
 
@@ -3258,10 +3264,82 @@
 }
 
 @media (max-width: 639px) {
+	/* The chat behind gives its height first, down to the message box with Stop.
+	   Then the open card gives of its own, down to its name, two lines of what is
+	   asked and the answers. What the window still has no room for, the lines
+	   last, is scrolled to (routes/+layout.svelte). */
+	:root[data-look="retro"] main > [data-part~="shell-body"]:has(~ :is([data-part~="bar"], [data-part~="bar-folded"])) {
+		flex: 1 1 calc(102 / 24 * 1lh);
+		min-height: 0;
+	}
+
+	:root[data-look="retro"] main > [data-part~="shell-body"] ~ [data-part~="bar"] {
+		flex: 0 100 auto;
+	}
+
+	:root[data-look="retro"] main > [data-part~="bar"]:has(> [data-part~="card"]:not([data-state~="folded"])) {
+		min-height: min(200px, 100vh - 180px);
+	}
+
+	/* Three lines or more, and each is one line. */
+	:root[data-look="retro"] main:has(> [data-part~="bar-folded"] ~ [data-part~="bar-folded"] ~ [data-part~="bar-folded"]) > [data-part~="bar-folded"] [data-part~="proposal-line"] {
+		display: flex;
+		min-height: 36px;
+	}
+
 	/* "From an unattended run" has the second row of its bar, as the note of a
 	   proposed job has. */
 	:root[data-look="retro"] [data-part~="steering-card-title"]:has(+ [data-part~="steering-badge"]) {
 		flex: 1 0 100%;
+	}
+}
+
+/* A small phone, or the keyboard is up: the answers alone stand still
+   (ApprovalCard.svelte), and keep the margins of their card. */
+@media (max-width: 639px) and (min-device-height: 500px) {
+	:root[data-look="retro"] [data-part~="approval-card"] {
+		--answers-foot: -4px;
+	}
+
+	:root[data-look="retro"] [data-part~="approval-card"]:first-child :is([data-part~="approval-remember"], [data-part~="approval-note"]) {
+		margin: 0 12px;
+	}
+
+	:root[data-look="retro"] [data-part~="approval-card"]:first-child [data-part~="approval-remember"] {
+		margin-top: 4px;
+	}
+
+	:root[data-look="retro"] [data-part~="approval-card"]:first-child [data-part~="approval-actions"] :is([data-part~="approval-buttons"], [data-part~="approval-more"]) {
+		margin: 0;
+		padding: 4px 12px;
+		border-radius: 0;
+	}
+
+	:root[data-look="retro"] [data-part~="approval-card"]:first-child [data-part~="approval-actions"] [data-part~="approval-more"] {
+		padding-block: 2px 0;
+	}
+}
+
+@media (max-width: 639px) and (min-height: 700px) and (min-device-height: 500px) {
+	:root[data-look="retro"] [data-part~="approval-card"]:first-child [data-part~="approval-actions"] [data-part~="approval-buttons"] {
+		padding-bottom: 10px;
+	}
+}
+
+/* The keyboard is up: the card may have the height of the chat behind it, a line
+   is one line, and the message box one types in keeps its place. */
+@media (max-width: 639px) and (max-height: 599px) {
+	:root[data-look="retro"] main > [data-part~="shell-body"]:has(~ :is([data-part~="bar"], [data-part~="bar-folded"])) {
+		flex-shrink: 0;
+	}
+
+	:root[data-look="retro"] main > [data-part~="bar"] {
+		max-height: none;
+	}
+
+	:root[data-look="retro"] [data-part~="proposal-line"] {
+		display: flex;
+		min-height: 36px;
 	}
 }
 
@@ -3289,6 +3367,13 @@
 
 	:root[data-look="retro"] main > [data-part~="shell-body"]:has(~ [data-part~="bar-folded"]) {
 		min-height: 80px;
+		flex-shrink: 0;
+	}
+
+	/* Its name, what is asked and the answers: lines there is no room for are
+	   scrolled to. */
+	:root[data-look="retro"] main > [data-part~="bar"]:has(> [data-part~="card"]:not([data-state~="folded"])) {
+		min-height: 160px;
 	}
 }
 

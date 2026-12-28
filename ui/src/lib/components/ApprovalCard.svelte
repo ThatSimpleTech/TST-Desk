@@ -572,7 +572,7 @@
 
 	.note {
 		flex: 1;
-		min-width: 12rem;
+		min-width: min(12rem, 100%);
 		font-size: var(--text-sm);
 		padding: var(--space-2) var(--space-3);
 		border: var(--border-width) solid var(--color-hairline);
@@ -650,5 +650,70 @@
 	.btn--deny:hover {
 		color: var(--color-err);
 		border-color: var(--color-err);
+	}
+
+	/* On a phone what is asked needs the height, the more so with large letters or
+	   with the keyboard up: where the card does not fit, the answers alone stand
+	   still, with the words about what is out of view over them. The tick box and
+	   the note are scrolled to. */
+	@media (max-width: 639px) and (min-device-height: 500px) {
+		.card:first-child :is(.actions, .decide) {
+			display: contents;
+		}
+
+		.card:first-child .buttons {
+			position: sticky;
+			z-index: 1;
+			flex: none;
+			bottom: var(--answers-foot, calc(-1 * var(--space-3)));
+			flex-wrap: wrap;
+			justify-content: flex-end;
+			margin: calc(-1 * var(--space-3)) calc(-1 * var(--space-4)) calc(-1 * var(--space-4));
+			padding: var(--space-2) var(--space-4) var(--space-4);
+			background: var(--answers-ground, var(--color-lifted));
+			border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+		}
+
+		.card:first-child .more {
+			position: sticky;
+			z-index: 1;
+			bottom: calc(var(--answers-foot, calc(-1 * var(--space-3))) + var(--answers-height, 56px));
+			margin: 0 calc(-1 * var(--space-4));
+			padding: 2px var(--space-4) 0;
+			background: var(--answers-ground, var(--color-lifted));
+		}
+
+		.card:first-child .remember {
+			margin-top: var(--space-2);
+		}
+
+		.card:first-child .note {
+			flex: none;
+			min-width: 0;
+			margin-top: calc(-1 * var(--space-1));
+		}
+	}
+
+	/* A phone on its side has the width for one row of them. The other looks have
+	   a place of their own for the answers there. */
+	@media (pointer: coarse) and (max-device-height: 499px) {
+		:global(:root[data-look='classic']) .actions {
+			flex-flow: row wrap;
+			align-items: center;
+			gap: var(--space-1) var(--space-3);
+			padding-top: var(--space-1);
+		}
+
+		:global(:root[data-look='classic']) .more {
+			flex: 1 0 100%;
+		}
+
+		:global(:root[data-look='classic']) .decide {
+			flex: 1 1 22rem;
+		}
+
+		:global(:root[data-look='classic']) .remember {
+			align-self: center;
+		}
 	}
 </style>

@@ -59,12 +59,24 @@ function inView(box: HTMLElement): { down: number; answers: boolean } {
 	for (let outer = box.parentElement; outer !== null; outer = outer.parentElement) {
 		if (getComputedStyle(outer).overflowY !== "visible") end = Math.min(end, outer.getBoundingClientRect().bottom);
 	}
-	const foot = box.closest("article")?.querySelector("footer")?.getBoundingClientRect();
-	const answers = foot !== undefined && foot.top < end && foot.bottom > 0;
+	const feet = answersOf(box).map((part) => part.getBoundingClientRect());
+	const answers = feet.some((foot) => foot.top < end && foot.bottom > 0);
 	end = Math.min(end, top + box.clientHeight);
 	// The answers stand over the end of what scrolls behind them.
-	if (foot !== undefined && foot.left < at.right && foot.right > at.left) end = Math.min(end, foot.top);
+	for (const foot of feet) if (foot.left < at.right && foot.right > at.left) end = Math.min(end, foot.top);
 	return { down: end - top + box.scrollTop, answers };
+}
+
+/** What stands still under *box*: the whole foot of its card, or on a phone only
+ *  the answers and the words over them, the rest of it scrolls. */
+function answersOf(box: HTMLElement): Element[] {
+	const foot = box.closest("article")?.querySelector("footer");
+	if (!foot) return [];
+	if (getComputedStyle(foot).display !== "contents") return [foot];
+	const buttons = foot.querySelector<HTMLElement>('[data-part~="approval-buttons"]');
+	// With large letters the answers take two rows; the words stand over both.
+	foot.style.setProperty("--answers-height", `${buttons?.offsetHeight ?? 0}px`);
+	return [...foot.querySelectorAll('[data-part~="approval-more"], [data-part~="approval-buttons"]')];
 }
 
 /** *height* in lines. Half a line that is missing is none: it can be read. */

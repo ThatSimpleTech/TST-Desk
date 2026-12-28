@@ -14,6 +14,7 @@ const APP = `
 @media (min-width: 0) { :root[data-look="modern"] { --a: 2; } @media (max-width: 9px) { :root[data-look="modern"] main { top: 0; } } }
 @media (min-height: 0) { @font-face { font-family: X; } :root[data-look="retro"] { --a: 3; } }
 @media (max-width: 639px) { main { top: 0; } }
+@media (forced-colors: active) { :root[data-look="classic"] main { top: 0; } }
 `;
 
 function page(): CSSMediaRule[] {
@@ -43,7 +44,7 @@ describe("the sheets of the looks that are not on", () => {
 	])("in %s", (id, modern, retro) => {
 		const blocks = page();
 		useSheetsOf(id);
-		expect(said(blocks)).toEqual([modern, retro, "(max-width: 639px)"]);
+		expect(said(blocks)).toEqual([modern, retro, "(max-width: 639px)", "(forced-colors: active)"]);
 	});
 
 	it("come back when their look is picked, and leave when the window starts", () => {

@@ -1,0 +1,113 @@
+// @vitest-environment jsdom
+//
+// TD-5575: on a phone the list of chats is a panel over the chat. It goes when
+// it is told to and when a chat was tapped, the open one too. And what only the
+// computer can do, to choose a folder, is not offered there.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { flushSync, mount, unmount, type Component } from "svelte";
+
+vi.mock("./connection-status.svelte.js", async (orig) => ({
+	...(await orig<Record<string, unknown>>()),
+	sendToDaemon: () => true,
+	onEvent: () => () => {},
+	onDaemonEvent: () => () => {},
+}));
+const dialog = vi.hoisted(() => ({ open: vi.fn(async () => "/home/sam/projects/shop") }));
+vi.mock("@tauri-apps/plugin-dialog", () => dialog);
+
+import SessionRail from "./components/SessionRail.svelte";
+import WorkspacePicker from "./components/WorkspacePicker.svelte";
+import { chat } from "./chat-store.svelte.js";
+import { clearNotifications, toasts } from "./notifications.svelte.js";
+import { pickFolder } from "./pick-folder";
+import { resetSessions, sessions, type SessionRow } from "./sessions.svelte.js";
+import { workspaces } from "./workspaces.svelte.js";
+
+let app: ReturnType<typeof mount> | null = null;
+
+function show(what: Component<never>, props: Record<string, unknown> = {}): void {
+	app = mount(what as Component, { target: document.body, props });
+	flushSync();
+}
+
+const row = (id: string, title: string) =>
+	({ sessionId: id, title, workspacePath: "/w", state: "idle", worktree: null, updatedAt: "2026-12-01T00:00:00Z", archived: false }) as unknown as SessionRow;
+const named = (name: string): HTMLButtonElement => document.querySelector<HTMLButtonElement>(`[aria-label="${name}"]`)!;
+const chatRow = (title: string): HTMLButtonElement =>
+	[...document.querySelectorAll<HTMLButtonElement>('[data-part~="rail-row-open"]')].find((b) => b.textContent!.includes(title))!;
+
+beforeEach(() => {
+	sessions.rows = [row("s1", "Open one"), row("s2", "Other one")];
+	sessions.listed = true;
+	sessions.collapsed = false;
+	chat.sessionId = "s1";
+});
+
+afterEach(() => {
+	if (app !== null) void unmount(app);
+	app = null;
+	chat.sessionId = null;
+	workspaces.menuOpen = false;
+	resetSessions();
+	clearNotifications();
+	dialog.open.mockClear();
+	vi.unstubAllGlobals();
+	localStorage.clear();
+	document.body.replaceChildren();
+});
+
+describe("the list of chats as a panel", () => {
+	it("goes with Hide sessions, and is whole when it comes back", () => {
+		const onclose = vi.fn();
+		show(SessionRail as Component<never>, { onclose });
+		named("Hide sessions").click();
+		flushSync();
+		expect(onclose).toHaveBeenCalledOnce();
+		expect(sessions.collapsed).toBe(false);
+	});
+
+	it("goes when the open chat is tapped", () => {
+		const onclose = vi.fn();
+		show(SessionRail as Component<never>, { onclose });
+		chatRow("Open one").click();
+		expect(onclose).toHaveBeenCalledOnce();
+	});
+
+	it("is a strip of icons in a wide window, as before", () => {
+		show(SessionRail as Component<never>);
+		named("Hide sessions").click();
+		flushSync();
+		expect(sessions.collapsed).toBe(true);
+	});
+});
+
+describe("to choose a folder", () => {
+	const entry = (): Element | null => document.querySelector('[data-part~="workspace-open"]');
+
+	it("is not offered on a phone, which says where it is done", () => {
+		workspaces.menuOpen = true;
+		show(WorkspacePicker as Component<never>);
+		expect(entry()).toBeNull();
+		expect(document.querySelector('[role="menu"]')!.textContent).toContain("Other folders are opened on the computer.");
+	});
+
+	it("is offered on the computer", () => {
+		vi.stubGlobal("__TAURI_INTERNALS__", {});
+		workspaces.menuOpen = true;
+		show(WorkspacePicker as Component<never>);
+		expect(entry()!.textContent).toContain("Open folder…");
+	});
+
+	it("asked for by + on a phone, says so and opens no dialog", async () => {
+		expect(await pickFolder()).toBeNull();
+		expect(dialog.open).not.toHaveBeenCalled();
+		expect(toasts.map((toast) => toast.body)).toEqual(["Open a folder in TST Desk on your computer, and the work starts there."]);
+	});
+
+	it("asked for by + on the computer, opens the dialog", async () => {
+		vi.stubGlobal("__TAURI_INTERNALS__", {});
+		expect(await pickFolder()).toBe("/home/sam/projects/shop");
+		expect(toasts).toEqual([]);
+	});
+});

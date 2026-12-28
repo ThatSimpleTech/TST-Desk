@@ -25,7 +25,7 @@ import type { ApprovalRequest } from "./protocol";
 
 const LINE = 16;
 /** Pixels of a code box, of the bar over it, and where the answers begin. */
-const page = { box: 4 * LINE, bar: 400, foot: 380 };
+const page = { box: 4 * LINE, bar: 400, foot: 380, parts: false };
 /** How far the box is scrolled. */
 let scrolled = 0;
 
@@ -33,11 +33,11 @@ const isCode = (element: Element): boolean => element.matches("pre");
 
 beforeEach(() => {
   connection.sent.length = 0;
-  Object.assign(page, { box: 4 * LINE, bar: 400, foot: 380 });
+  Object.assign(page, { box: 4 * LINE, bar: 400, foot: 380, parts: false });
   scrolled = 0;
   // The page as a browser lays it out: jsdom has no sizes of its own.
   vi.spyOn(window, "getComputedStyle").mockImplementation(
-    (element) => ({ lineHeight: `${LINE}px`, paddingBottom: "0px", overflowY: element.tagName === "FOOTER" && element.classList.contains("approval-bar") ? "auto" : "visible" }) as CSSStyleDeclaration,
+    (element) => ({ lineHeight: `${LINE}px`, paddingBottom: "0px", display: page.parts && element.matches(".actions") ? "contents" : "flex", overflowY: element.tagName === "FOOTER" && element.classList.contains("approval-bar") ? "auto" : "visible" }) as CSSStyleDeclaration,
   );
   vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
     return isCode(this) ? (this.textContent ?? "").trimEnd().split("\n").length * LINE : 0;
@@ -51,7 +51,9 @@ beforeEach(() => {
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
     if (isCode(this)) return new DOMRect(0, 100, 300, this.clientHeight);
     if (this.matches(".approval-bar")) return new DOMRect(0, 0, 300, page.bar);
-    if (this.matches(".actions")) return new DOMRect(0, page.foot, 300, 40);
+    // In a low window the foot is no box of its own: its parts are.
+    if (this.matches(".actions")) return page.parts ? new DOMRect(0, 0, 0, 0) : new DOMRect(0, page.foot, 300, 40);
+    if (this.matches(".buttons") && page.parts) return new DOMRect(0, page.foot, 300, 40);
     return new DOMRect(0, 0, 300, 0);
   });
 });
@@ -118,6 +120,14 @@ describe("a long command", () => {
   it("counts the lines behind the answers too", () => {
     page.box = 40 * LINE;
     page.foot = 100 + 10 * LINE;
+    ask({ command: lines(12) });
+    expect(words()).toBe("2 more lines to scroll to");
+  });
+
+  it("counts them in a low window too, where the answers alone stand still", () => {
+    page.box = 40 * LINE;
+    page.foot = 100 + 10 * LINE;
+    page.parts = true;
     ask({ command: lines(12) });
     expect(words()).toBe("2 more lines to scroll to");
   });

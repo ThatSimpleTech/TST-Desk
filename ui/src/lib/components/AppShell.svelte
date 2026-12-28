@@ -97,6 +97,7 @@
 	import { startQuickEntryPermission } from '../quick-entry-permission';
 	import { startCoworkerIndicator } from '../coworker-indicator.svelte.js';
 	import { isTauri } from '../open-file';
+	import { pickFolder } from '../pick-folder';
 	import { localWorkspacePath, session } from '../session-status.svelte.js';
 	import { startCuKill, engageFromShortcut } from '../cu-kill.svelte.js';
 	import { startGrok } from '../grok.svelte.js';
@@ -147,6 +148,11 @@
 		if (!showRail) return;
 		setRightPaneOpen(false);
 		if (sessions.collapsed) toggleCollapsed();
+	}
+
+	/** The list was asked to go, or did what it was opened for. */
+	function closeRail(): void {
+		showRail = false;
 	}
 
 	function toggleInspector(): void {
@@ -284,11 +290,7 @@
 		const offUsage = startUsage();
 		// TD-4825: a "+" press with no sessions to anchor on opens the
 		// workspace picker instead of doing nothing.
-		setPickForNewSession(async () => {
-			const { open } = await import('@tauri-apps/plugin-dialog');
-			const chosen = await open({ directory: true, multiple: false });
-			return typeof chosen === 'string' ? chosen : null;
-		});
+		setPickForNewSession(pickFolder);
 		// TD-1204: subscribe for the window's life, not the tab's. The
 		// panel is only mounted on Stack; a reply with no subscriber is
 		// dropped and the pane stays on "No instruction stack yet."
@@ -612,7 +614,7 @@
 	data-state={states({ 'rail-over': showRail, 'side-over': narrow && rightPane.open, 'side-hidden': !narrow && !rightPane.open })}
 >
 	<!-- Session rail (TD-1701): collapsible session list at the left edge. -->
-	<SessionRail />
+	<SessionRail onclose={narrow ? closeRail : undefined} />
 	<SplitPane>
 		{#snippet left()}
 			<section
@@ -837,6 +839,21 @@
 		display: flex;
 	}
 
+	/* In Classic every card that waits is open, and together they ask for more
+	   than the window has: the message box with Stop keeps its place. */
+	:global(:root[data-look='classic']) .shell-body:has(~ :global([data-part~='bar'])) {
+		min-height: calc(128 / 24 * 1lh);
+	}
+
+	/* The list beside it scrolls as a whole then, and does not lie on the cards. */
+	:global(:root[data-look='classic']) .shell-body:has(~ :global([data-part~='bar'])) > :global([data-part~='rail']) {
+		overflow: hidden auto;
+	}
+
+	:global(:root[data-look='classic']) .shell-body:has(~ :global([data-part~='bar'])) :global([data-part~='rail-list']) {
+		min-height: 6rem;
+	}
+
 	/* The split pane shares the flex line with the rail (TD-1701): grow into
 	   what the rail leaves, never push past it. */
 	.shell-body > :global(.splitpane) {
@@ -868,8 +885,10 @@
 		flex-direction: column;
 	}
 
+	/* Where the pane is too narrow for one row of them there are two. */
 	.pane-tabs {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: flex-end;
 		gap: var(--space-1);
 		padding: var(--space-2) var(--space-4) 0;

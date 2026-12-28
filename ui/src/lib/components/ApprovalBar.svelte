@@ -94,6 +94,13 @@
 		flex-shrink: 0;
 	}
 
+	/* The same on a small phone, or with the keyboard up. */
+	@media (max-width: 639px) and (max-height: 699px) {
+		.approval-bar {
+			max-height: 60%;
+		}
+	}
+
 	/* A phone on its side: 40 % left one line of the command to read. */
 	@media (pointer: coarse) and (max-device-height: 499px) {
 		.approval-bar {
