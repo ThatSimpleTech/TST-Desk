@@ -2595,6 +2595,27 @@
 		inset: -4px 0;
 	}
 
+	/* The same for what is small and has room around it: the box in front of a
+	   changed file, a cross, a word to press. */
+	:root[data-look="retro"] :is([data-part~="files-chevron"], [data-part~="work-chevron"], [data-part~="model-row-only"], [data-part~="toast-close"], [data-part~="rail-computer-icon-button"]) {
+		position: relative;
+	}
+
+	:root[data-look="retro"] :is([data-part~="files-chevron"], [data-part~="work-chevron"], [data-part~="model-row-only"], [data-part~="toast-close"], [data-part~="rail-computer-icon-button"])::after {
+		content: '';
+		position: absolute;
+		inset: var(--retro-reach, -4px 0);
+	}
+
+	:root[data-look="retro"] :is([data-part~="files-chevron"], [data-part~="work-chevron"], [data-part~="toast-close"]) {
+		--retro-reach: -8px;
+	}
+
+	/* The lines of a menu lie on each other, so they are higher themselves. */
+	:root[data-look="retro"] [data-part~="menu"] [data-part~="menu-item"] {
+		min-height: 36px;
+	}
+
 	/* ---- Title bar ---- */
 
 	:root[data-look="retro"] [data-part~="header"] {
@@ -2831,6 +2852,20 @@
 		height: 32px;
 	}
 
+	/* The menu starts at the edge of the window, not at its button: with larger
+	   letters it needs the whole width. */
+	:root[data-look="retro"] [data-part~="model-controls"] {
+		position: relative;
+	}
+
+	:root[data-look="retro"] [data-part~="model-picker"] {
+		position: static;
+	}
+
+	:root[data-look="retro"] [data-part~="model-menu"] {
+		max-width: min(24rem, 100vw - 8px);
+	}
+
 	:root[data-look="retro"] :is([data-part~="composer-attach"], [data-part~="dictation-button"], [data-part~="composer-send"]) {
 		width: 40px;
 		height: 34px;
@@ -3026,6 +3061,15 @@
 
 	:root[data-look="retro"] [data-part~="approval-bar"] {
 		max-height: 72%;
+	}
+
+	/* The message box is beside the button here, so the menu ends where the
+	   buttons end, and what is above the window's edge is scrolled to. */
+	:root[data-look="retro"] [data-part~="model-menu"] {
+		left: auto;
+		right: 0;
+		max-height: calc(100dvh - 88px);
+		overflow-y: auto;
 	}
 
 	:root[data-look="retro"] [data-part~="approval-card"] {
