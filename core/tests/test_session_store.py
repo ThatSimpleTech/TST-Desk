@@ -17,6 +17,11 @@ import pytest
 from tstd.session_store import SessionStore
 
 
+def _written(folder: Path) -> dict[str, str]:
+    """Every file under *folder*, by its name."""
+    return {path.name: path.read_text() for path in folder.rglob("*") if path.is_file()}
+
+
 class TestSessionStore:
     async def test_upsert_then_records(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -239,6 +244,27 @@ class TestSessionTitle:
         long = "x" * (SESSION_TITLE_MAX_LEN + 20)
         assert title_from_user_message(long) == "x" * SESSION_TITLE_MAX_LEN
         assert title_from_user_message("") is None
+
+    async def test_a_key_in_the_title_is_hidden_before_the_cut(self) -> None:
+        # TD-5568: the cut left the first 50 of a key's 73 letters, which no
+        # pattern knows, and they stayed in the list, its .bak and meta.json.
+        key = "sk-or-v1-" + "0a1b2c3d" * 8
+        with tempfile.TemporaryDirectory() as tmp:
+            store = SessionStore(Path(tmp))
+            folder = Path(tmp) / "sessions" / "s1"
+            folder.mkdir(parents=True)
+            await store.upsert("s1", "/ws", "idle")
+            await store.maybe_set_title("s1", f"my key {key} please")
+            assert store.get("s1").title == "my key [REDACTED]"  # type: ignore[union-attr]
+            await store.set_title("s1", f"key {key}")
+            assert store.get("s1").title == "key [REDACTED]"  # type: ignore[union-attr]
+            # Ten letters of it before the cut: no pattern knows them.
+            await store.set_title("s1", f"{'word ' * 10}{key} please")
+            assert store.get("s1").title == f"{'word ' * 10}[REDACTED]"  # type: ignore[union-attr]
+            await store.set_title("s1", "My tasks")  # one more save, for the .bak
+            written = _written(Path(tmp))
+            assert {"sessions.json", "sessions.json.bak", "meta.json"} <= written.keys()
+            assert not [name for name, text in written.items() if key[:20] in text]
 
     async def test_title_survives_upsert_and_reload(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

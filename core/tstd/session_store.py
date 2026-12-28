@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from .data_version import read_only
-from .logging import get_logger
+from .logging import get_logger, redact_secrets
 from .store_recovery import (
     Recovery,
     apply_meta,
@@ -51,15 +51,19 @@ def _now_iso() -> str:
 def title_from_user_message(content: str) -> str | None:
     """One-line title from a user message, or None if there is no text.
 
-    First line only, whitespace collapsed, then length-capped. Empty,
-    whitespace-only, and attachment-only (no text) stay untitled so the
-    rail keeps "New chat".
+    First line only, whitespace collapsed, length-capped, and keys hidden.
+    Empty, whitespace-only, and attachment-only (no text) stay untitled so
+    the rail keeps "New chat".
     """
     first = content.splitlines()[0] if content else ""
     collapsed = " ".join(first.split())
     if not collapsed:
         return None
-    return collapsed[:SESSION_TITLE_MAX_LEN]
+    title = redact_secrets(collapsed[:SESSION_TITLE_MAX_LEN])
+    # What the cut leaves of a key may have no known shape any more, and the
+    # title goes to the disk as it is (TD-5568): hide first, then cut.
+    whole = redact_secrets(collapsed)
+    return title if whole.startswith(title) else whole[:SESSION_TITLE_MAX_LEN]
 
 
 @dataclass
