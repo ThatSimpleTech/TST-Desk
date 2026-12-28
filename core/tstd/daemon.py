@@ -132,6 +132,7 @@ from .config_recovery import (
     load_with_recovery,
     remember_good,
     restore_last_good,
+    was_put_back,
 )
 from .config_schema import ROOT_MODEL, editor_defs
 from .config_write import (
@@ -315,6 +316,7 @@ from .notify.slack import schedule as schedule_slack_notify
 from .notify.slack import send as send_slack_notify
 from .notify.telegram import schedule as schedule_telegram_notify
 from .ollama import OllamaServer, Settled, settle_window, tier_changes
+from .own_files import leave_out_old_log
 from .peer_policy import PeerView, outbound_event, service_hosts
 from .phone_never import never_refusal
 from .phone_permissions import (
@@ -808,6 +810,7 @@ from .workspace_trust import (
 )
 from .worktree import CHECK_OUT_LIMIT, SessionWorktree, WorktreeError
 from .worktree_config import config_home, refresh_config, same_config_folders
+from .worktree_results import shown as shown_path
 from .worktree_session import (
     WorktreeHasChanges,
     discard,
@@ -1768,6 +1771,7 @@ class Daemon:
         # TD-5523: the session list on its way to every window, and whether a
         # row changed since it was built.
         self._list_push: asyncio.Task[None] | None = None
+        self._closing_worktrees: set[str] = set()  # chats whose worktree is being closed
         self._lists_built = 0  # TD-5569: tells a verb whether its list is still the newest
         self._list_changed = False
         self._restore_locks: dict[str, asyncio.Lock] = {}
@@ -2300,6 +2304,7 @@ class Daemon:
             cu_policy_damaged=self.cu_policy.damaged,
             config_error=self.config_trouble.error if self.config_trouble else None,
             config_running_on=self.config_trouble.running_on if self.config_trouble else None,
+            config_put_back=was_put_back(self.config_path),
             judgments_verification=self.config.judgments.verification,
             judgments_semantic_breaker=self.config.judgments.semantic_breaker,
             judgments_candidate_selection=self.config.judgments.candidate_selection,
@@ -6499,7 +6504,17 @@ class Daemon:
             return await self._changed_list()
 
         if isinstance(msg, CloseWorktree):
-            return await self._handle_close_worktree(msg)
+            if msg.action != "merge" or _connection is None:
+                return await self._handle_close_worktree(msg)
+            # The repository's own check may take minutes (TD-5581), and a stop
+            # or an approval for another chat must not wait behind it.
+            self._tasks.append(
+                asyncio.create_task(
+                    self._merge_in_background(msg, _connection),
+                    name=f"merge:{msg.session_id[:8]}",
+                )
+            )
+            return None
 
         if isinstance(msg, DeleteSession):
             doomed = await self._checked_out(msg.session_id, "being deleted")
@@ -7961,6 +7976,7 @@ class Daemon:
                 sess.worktree = opened.worktree
                 sess.workspace_path = str(opened.worktree.root)
         await asyncio.to_thread(scaffold_workspace_memory, sess.workspace_path)
+        await asyncio.to_thread(leave_out_old_log, workspace_path)
         # A scheduled pin names the loop for this session only. The window's
         # active preset and engine stay where Settings left them.
         sess.engine = chosen_engine
@@ -9024,8 +9040,39 @@ class Daemon:
                 session_id, f"Removed the worktree on {wt.branch}: the run changed nothing."
             )
 
+    async def _merge_in_background(self, msg: CloseWorktree, connection: Any) -> None:
+        """Merge a worktree back beside the connection's other messages, then answer."""
+        try:
+            reply = await self._handle_close_worktree(msg)
+        except Exception:
+            log.exception(
+                "merging a worktree back failed",
+                extra={"extra_fields": {"session_id": msg.session_id}},
+            )
+            reply = build_error(
+                "worktree_failed",
+                "The worktree could not be merged back. The log says why.",
+                session_id=msg.session_id,
+            )
+        with contextlib.suppress(websockets.exceptions.ConnectionClosed):
+            await connection.send(
+                await self._scrub_reply(self.hub.finish(reply, connection), connection)
+            )
+
     async def _handle_close_worktree(self, msg: CloseWorktree) -> str:
         """Keep, merge back or remove a session's worktree (TD-5126)."""
+        sid = msg.session_id
+        if sid in self._closing_worktrees:
+            return build_error(
+                "worktree_busy", "This worktree is being merged back already.", session_id=sid
+            )
+        self._closing_worktrees.add(sid)
+        try:
+            return await self._close_worktree_now(msg)
+        finally:
+            self._closing_worktrees.discard(sid)
+
+    async def _close_worktree_now(self, msg: CloseWorktree) -> str:
         sid = msg.session_id
         sess = self.session_registry.get(sid)
         record = self._session_store.get(sid)
@@ -9052,9 +9099,10 @@ class Daemon:
         try:
             try:
                 title = record.title or f"Session {sid[:8]}"
-                note = await close_worktree(wt, msg.action, title=title)
+                note = await close_worktree(wt, msg.action, title=title, files=msg.files)
             except WorktreeHasChanges as e:
-                return build_error("worktree_has_changes", str(e), session_id=sid)
+                loose = [shown_path(path) for path in e.found.paths]
+                return build_error("worktree_has_changes", str(e), session_id=sid, files=loose)
             except WorktreeError as e:
                 return build_error("worktree_failed", str(e), session_id=sid)
             await self._leave_worktree(sid, note)

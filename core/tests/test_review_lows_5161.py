@@ -557,9 +557,9 @@ def test_a_new_worker_definition_counts_as_a_worktree_change() -> None:
     """Note 70: .tst/agents was missing from the shared folders, unlike .tst/commands."""
     from tstd.worktree_results import own_tst
 
-    assert not own_tst(".tst/agents/reviewer.md")
-    assert not own_tst(".tst/commands/ship.md")
-    assert own_tst(".tst/memory/notes.md")
+    assert not own_tst(Path(), ".tst/agents/reviewer.md")
+    assert not own_tst(Path(), ".tst/commands/ship.md")
+    assert own_tst(Path(), ".tst/autonomy/DECISIONS.md")
 
 
 async def test_a_childs_hooks_run_in_its_own_worktree(tmp_path: Path) -> None:

@@ -11,6 +11,7 @@
 	// Nothing here decides whether Delete or Move will be *allowed*. The daemon
 	// alone knows if a turn is in flight, so both are always offered and its
 	// refusal renders in place, under the row that asked.
+	import WorktreeFiles from './WorktreeFiles.svelte';
 	import Icon from './Icon.svelte';
 	import {
 		CLOSE_WORKTREE_HINTS,
@@ -285,12 +286,18 @@
 				<p class="commit-copy" data-part="rail-row-copy">Checking the worktree…</p>
 			{:else}
 				<p class="commit-copy holds" data-part="rail-row-copy">{sessions.worktreeAsk}</p>
+				{#if sessions.worktreeFiles.length > 0}<WorktreeFiles />{/if}
+				{#if sessions.worktreeMerging}
+					<p class="commit-copy" data-part="rail-row-copy" role="status">
+						Merging back. The project’s own checks run first, if it has any…
+					</p>
+				{/if}
 				<div class="commit-btns" data-part="rail-row-btns actions">
 					<!-- The safe choice takes focus (TD-5405). -->
-					<button class="btn" data-part="rail-row-button button" type="button" use:autofocus title={CLOSE_WORKTREE_HINTS.keep} onclick={() => closeWorktree('keep')}>
+					<button class="btn" data-part="rail-row-button button" type="button" use:autofocus title={CLOSE_WORKTREE_HINTS.keep} disabled={sessions.worktreeMerging} onclick={() => closeWorktree('keep')}>
 						Keep
 					</button>
-					<button class="btn" data-part="rail-row-button button" type="button" title={CLOSE_WORKTREE_HINTS.merge} onclick={() => closeWorktree('merge')}>
+					<button class="btn" data-part="rail-row-button button" type="button" title={CLOSE_WORKTREE_HINTS.merge} disabled={sessions.worktreeMerging} onclick={() => closeWorktree('merge')}>
 						Merge back
 					</button>
 					<button
@@ -298,7 +305,7 @@
 						data-part="rail-row-button button button-danger"
 						type="button"
 						title={CLOSE_WORKTREE_HINTS.remove}
-						onclick={() => closeWorktree('remove')}
+						disabled={sessions.worktreeMerging} onclick={() => closeWorktree('remove')}
 					>
 						Remove
 					</button>
@@ -674,6 +681,8 @@
 	}
 
 	.refusal {
+		white-space: pre-line;
+		overflow-wrap: anywhere;
 		margin: 0;
 		padding: 0 var(--space-2) var(--space-2);
 		font-family: var(--font-sans);

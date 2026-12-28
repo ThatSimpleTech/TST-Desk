@@ -688,6 +688,15 @@ export function configBrokenNotice(runningOn: "last_good" | "defaults"): NoticeS
   };
 }
 
+/** TD-5542: config.yaml was gone at start, and is there again. */
+export function configPutBackNotice(): NoticeSpec {
+  return {
+    severity: "banner",
+    title: "config.yaml was missing",
+    body: "TST Desk put the last copy that worked back, so your settings are as they were. To begin with the shipped settings instead, quit the app and delete both config.yaml and config.yaml.last-good.",
+  };
+}
+
 /** UPGRADE-02: config.yaml keys this version ignores. One line, at start. */
 export function unknownConfigKeysNotice(keys: string[]): NoticeSpec {
   const shown = keys.length > 3 ? `${keys.slice(0, 3).join(", ")} and ${keys.length - 3} more` : keys.join(", ");

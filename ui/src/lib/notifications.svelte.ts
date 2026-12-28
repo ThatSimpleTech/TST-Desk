@@ -29,6 +29,7 @@ import {
 	storeRecoveredNotice,
 	eventUnreadableNotice,
 	configBrokenNotice,
+	configPutBackNotice,
 	unknownConfigKeysNotice,
 	newerDataNotice,
 	failClosedNotice,
@@ -133,6 +134,7 @@ function startToastTimer(id: number): void {
 const unreadableTold = new Set<string>();
 /** Whether this window has named config.yaml's unknown keys yet (UPGRADE-02). */
 let unknownKeysTold = false;
+let putBackTold = false;
 
 export function notifyEvent(event: DaemonEventUnion): void {
 	recentEvents.push({ type: event.type, seq: "seq" in event ? event.seq : null });
@@ -196,6 +198,11 @@ export function notifyEvent(event: DaemonEventUnion): void {
 				notify("config:broken", configBrokenNotice(event.config_running_on ?? "defaults"));
 			} else if (shown) {
 				dismiss(shown.id);
+			}
+			// TD-5542: said once per window; nothing is asked of the person.
+			if (!putBackTold && event.config_put_back) {
+				putBackTold = true;
+				notify("config:put_back", configPutBackNotice());
 			}
 			// UPGRADE-02: once per window, so a typo in config.yaml is never silent.
 			if (!unknownKeysTold && event.config_unknown_keys && event.config_unknown_keys.length > 0) {

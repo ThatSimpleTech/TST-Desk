@@ -25,7 +25,7 @@ and what closing one does to the session. The git calls are in
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Container
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -62,6 +62,7 @@ from .worktree import (
     run_setup,
 )
 from .worktree_close import merge_back, name_list, park, question
+from .worktree_commits import stashes
 from .worktree_config import carry_config
 
 log = get_logger("tstd.worktree")
@@ -347,8 +348,27 @@ async def settle(wt: SessionWorktree) -> bool:
     return True
 
 
-async def close(wt: SessionWorktree, action: CloseAction | None, *, title: str) -> str:
+async def _put_aside(wt: SessionWorktree, found: WorktreeChanges, env: dict[str, str]) -> str:
+    """The sentence about work ``git stash`` put in the project's list, or nothing."""
+    branches = {wt.branch, *(line.branch for line in found.lines if line.branch)}
+    many = await stashes(Path(wt.repo_top), branches, env)
+    if not many:
+        return ""
+    return (
+        f" The project's `git stash list` has {many} entr{'ies' if many != 1 else 'y'} made in it."
+    )
+
+
+async def close(
+    wt: SessionWorktree,
+    action: CloseAction | None,
+    *,
+    title: str,
+    files: Container[str] | None = None,
+) -> str:
     """Keep, merge back or remove *wt*. Returns what happened, in a sentence.
+
+    *files* are the uncommitted ones to merge back, None for all (TD-5581).
 
     Raises:
         WorktreeHasChanges: *wt* has changes and *action* is None.
@@ -357,25 +377,26 @@ async def close(wt: SessionWorktree, action: CloseAction | None, *, title: str) 
     env = sanitized_env()
     try:
         found = await changes(wt, env)
+        aside = await _put_aside(wt, found, env)
         if not found.changed:
             await remove(wt, env, delete_branch=True)
-            return f"Removed the worktree on {wt.branch}: it had no changes."
+            return f"Removed the worktree on {wt.branch}: it had no changes.{aside}"
         if action is None:
             raise WorktreeHasChanges(wt, found)
         if action == "keep":
-            return f"Kept the worktree at {wt.path} on {wt.branch}."
+            return f"Kept the worktree at {wt.path} on {wt.branch}.{aside}"
         if action == "merge":
             message = f"{title}\n\nTST Desk session on {wt.branch}."
-            done = await merge_back(wt, found, message, env)
+            done = await merge_back(wt, found, message, env, files)
             if not done.folder_stays:
                 await remove(wt, env, delete_branch=not done.branch_stays)
-            return done.note
+            return done.note + aside
         await remove(wt, env, delete_branch=True)
         note = f"Removed the worktree on {wt.branch} and its changes."
         others = [n.branch for n in found.lines if n.branch and n.branch != wt.branch]
         if others:
             note += f" Still in the repository: {name_list(others)}."
-        return note
+        return note + aside
     except (GitRawError, OSError, TimeoutError) as e:
         raise WorktreeError(str(e)) from e
 
@@ -425,8 +446,10 @@ async def settle_child(wt: SessionWorktree, task: str) -> str:
     try:
         found = await changes(wt, env)
         if not found.changed:
+            aside = await _put_aside(wt, found, env)
             await remove(wt, env, delete_branch=True)
-            return "The worker changed nothing in its worktree, so it was removed."
+            return f"The worker changed nothing in its worktree, so it was removed.{aside}"
+        aside = await _put_aside(wt, found, env)
         line = task.strip().splitlines()[0][:72] if task.strip() else "delegated task"
         message = f"{line}\n\nTST Desk delegate on {wt.branch}."
         done = await park(Path(wt.repo_top), Path(wt.path), wt.branch, found, message, env)
@@ -448,7 +471,7 @@ async def settle_child(wt: SessionWorktree, task: str) -> str:
             "no branch does. Copy what you need, then remove the folder with "
             f"`git worktree remove --force {wt.path}`."
         )
-    return " ".join(said)
+    return " ".join(said) + aside
 
 
 def rehome(sess: Session) -> SessionWorktree | None:

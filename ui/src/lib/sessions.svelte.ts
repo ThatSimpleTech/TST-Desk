@@ -157,6 +157,12 @@ export const sessions = $state({
 	/** The daemon's "this worktree has changes" copy: the step then offers
 	 *  keep, merge back and remove. Null while it is still checking. */
 	worktreeAsk: null as string | null,
+	/** The files in that worktree that are in no commit, and whether Merge back
+	 *  takes each one (TD-5581). Empty from an engine that doesn't name them. */
+	worktreeFiles: [] as { name: string; take: boolean }[],
+	/** Merge back was pressed and has no answer yet: the project's own checks
+	 *  may take a while. */
+	worktreeMerging: false,
 });
 
 // Coalesce refresh storms: a turn's state transitions each touch updated_at,
@@ -318,7 +324,7 @@ function reduce(event: DaemonEventUnion): void {
 		const closing = sessions.rows.find((r) => r.sessionId === sessions.closeWorktreeFor);
 		if (closing === undefined || closing.worktree === null) {
 			sessions.closeWorktreeFor = null;
-			sessions.worktreeAsk = null;
+			forgetWorktreeAsk();
 		}
 		// The refusal is shown inside one of those; with none left it is stale.
 		if (
@@ -341,11 +347,14 @@ function reduce(event: DaemonEventUnion): void {
 		claimInline(event);
 		sessions.closeWorktreeFor = event.session_id ?? sessions.closeWorktreeFor;
 		sessions.worktreeAsk = event.message;
+		sessions.worktreeFiles = (event.files ?? []).map((name) => ({ name, take: true }));
+		sessions.worktreeMerging = false;
 		sessions.refusal = null;
 		return;
 	}
 	if (event.type === "error" && WORKTREE_REFUSALS.has(event.code)) {
 		if (sessions.closeWorktreeFor !== null) claimInline(event);
+		sessions.worktreeMerging = false;
 		sessions.refusal = event.message;
 		return;
 	}
@@ -354,6 +363,7 @@ function reduce(event: DaemonEventUnion): void {
 	// second-guesses it or invents its own reason.
 	if (event.type === "error" && event.code === "session_busy") {
 		sessions.refusal = event.message;
+		sessions.worktreeMerging = false;
 		if (typeof event.session_id === "string") deleting.delete(event.session_id);
 		sessions.confirmDeleteFor = null;
 		sessions.moveFor = null;
@@ -617,12 +627,18 @@ export function setPickForNewSession(
 	pickForNewSession = pick;
 }
 
+function forgetWorktreeAsk(): void {
+	sessions.worktreeAsk = null;
+	sessions.worktreeFiles = [];
+	sessions.worktreeMerging = false;
+}
+
 /** Close whatever row affordance is open (TD-1715). Lives here rather than
  *  with the actions themselves because the reducer above closes menus on
  *  every refreshed list, and a store must not import from its own consumer. */
 export function closeRowMenus(): void {
 	sessions.closeWorktreeFor = null;
-	sessions.worktreeAsk = null;
+	forgetWorktreeAsk();
 	sessions.menuFor = null;
 	sessions.confirmDeleteFor = null;
 	sessions.moveFor = null;

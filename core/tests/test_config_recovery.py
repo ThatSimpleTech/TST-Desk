@@ -16,7 +16,12 @@ import yaml
 
 from tests.machine_helpers import Fleet, ask, recv_until, window
 from tstd.config import ConfigError, McpConfig, default_config_yaml, load_config
-from tstd.config_recovery import last_good_path, load_with_recovery, restore_last_good
+from tstd.config_recovery import (
+    last_good_path,
+    load_with_recovery,
+    restore_last_good,
+    was_put_back,
+)
 from tstd.config_write import write_config
 
 GOOD = default_config_yaml()
@@ -314,6 +319,42 @@ async def test_a_setting_saved_after_a_broken_file_was_deleted_keeps_the_copy(
         assert (page["type"], page.get("message")) == ("error", "config.yaml is missing")
         await ask(ws, {"type": "restore_last_good_config"}, "config_editor")
     assert path.read_text(encoding="utf-8") == mine
+
+
+def test_a_file_missing_at_start_is_made_anew_from_the_good_copy(tmp_path: Path) -> None:
+    """TD-5542: the shipped defaults took its place, and then the copy's."""
+    path = tmp_path / "config.yaml"
+    mine = GOOD + "\n# mine\n"
+    last_good_path(path).write_text(mine, encoding="utf-8")
+    _, trouble = load_with_recovery(load_config, path)
+    assert trouble is None
+    assert path.read_text(encoding="utf-8") == mine
+    assert last_good_path(path).read_text(encoding="utf-8") == mine
+    assert was_put_back(path)
+
+
+def test_a_good_copy_that_does_not_load_is_kept_aside(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    last_good_path(path).write_text(BROKEN, encoding="utf-8")
+    config, _ = load_with_recovery(load_config, path)
+    assert config.presets and not was_put_back(path)
+    (kept,) = tmp_path.glob("config.yaml.last-good.damaged-*")
+    assert kept.read_text(encoding="utf-8") == BROKEN
+
+
+async def test_the_window_is_told_that_the_copy_was_put_back(tmp_path: Path, fleet: Fleet) -> None:
+    data = tmp_path / "a"
+    data.mkdir()
+    mine = GOOD + "\n# mine\n"
+    last_good_path(data / "config.yaml").write_text(mine, encoding="utf-8")
+    daemon = await fleet.start(data)
+    async with window(daemon) as ws:
+        state = await ask(ws, {"type": "get_setup_state"}, "setup_state")
+        assert state["config_put_back"] is True and state["config_error"] is None
+    other = await fleet.start(tmp_path / "b")
+    async with window(other) as ws:
+        state = await ask(ws, {"type": "get_setup_state"}, "setup_state")
+        assert state["config_put_back"] is False
 
 
 def test_a_file_never_loaded_is_still_made_from_the_defaults(tmp_path: Path) -> None:

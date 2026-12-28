@@ -2129,7 +2129,10 @@ the folder; its `worktree_state` note says why, and `tst run` prints it.
 - **Closing.** A row's **Close worktree…** keeps it (its folder and branch stay on disk),
   merges it back (its changes are committed on the branch checked out there and that branch is
   merged into the main checkout; a merge that would conflict, or a main checkout in the middle
-  of a merge or rebase, is refused and nothing changes) or removes it with its changes. An
+  of a merge or rebase, is refused and nothing changes) or removes it with its changes. The
+  files that are in no commit are listed with a tick each: Merge back commits the ticked ones,
+  and the folder is kept when you leave one out. The repository's own `pre-commit` hook runs
+  first; when it refuses, its words are shown and nothing is merged. An
   unchanged worktree is removed whichever you pick. The session then works in the main checkout. While
   it closes, a new message to the session is refused with a note to send it again (TD-5161).
 - **What counts as a change (TD-5532).** Uncommitted files; commits, also on a branch the agent
@@ -2138,8 +2141,16 @@ the folder; its `worktree_state` note says why, and `tst run` prints it.
   there, and keeps the worktree's folder when something could not be copied. Installed
   packages and caches (`node_modules`, a virtualenv, `__pycache__`) are not counted, nor is
   what `.tst/worktree-include` or `worktree.setup` put there, unless it changed since. A
-  folder like `dist` or `build` could be either, so it is named. Edits inside a submodule are
-  named too, and stay in the worktree's folder: merging back does not take them.
+  folder like `dist` or `build` could be either, so it is named. Edits and commits inside a
+  submodule are named too, and stay in the worktree's folder: merging back does not take them.
+  So is a changed file that git was told to leave alone (`--skip-worktree`,
+  `--assume-unchanged`), and whatever the app did not write itself in `.tst/`. What was put
+  aside with `git stash` stays in the project's stash list, and closing says so.
+- **TST Desk's own files stay out of commits.** The log of decisions
+  (`.tst/autonomy/DECISIONS.md`), each chat's scratch folder and the copies of attached
+  pictures are named in the repository's `.git/info/exclude` when one is written. Rules,
+  skills, settings and memory notes are the project's and are not. To commit the log, use
+  `git add -f`.
 - **Removed on its own when unchanged:** when its session is deleted, and when a scheduled
   run ends. A worktree with changes is never removed without your choice: deleting its
   session leaves it on disk on its branch, and a scheduled run's stays with its session.
@@ -3729,7 +3740,8 @@ change.
 leaves your file as it is, and says what is wrong with it in Settings, which offers to put the
 last working copy (`config.yaml.last-good`) back. Your broken file is kept beside it as
 `config.yaml.damaged-<stamp>`. A `config.yaml` that was deleted while the app runs is treated
-the same way.
+the same way. When it is missing as the app starts, the last working copy is put back, and the
+app says so. To begin with the shipped settings, quit and delete both files.
 
 ### 3.4 Local models, and when `slug` may be omitted
 

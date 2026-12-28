@@ -169,12 +169,22 @@ export function requestCloseWorktree(sessionId: string): boolean {
 	return sent;
 }
 
-/** The user's choice for a worktree with changes. */
+/** The user's choice for a worktree with changes. Merge back names the ticked
+ *  files, so nothing that came after the list was shown goes along (TD-5581). */
 export function closeWorktree(action: "keep" | "merge" | "remove"): boolean {
 	const sessionId = sessions.closeWorktreeFor;
 	if (sessionId === null) return false;
 	sessions.refusal = null;
-	return sendToDaemon({ type: "close_worktree", session_id: sessionId, action });
+	if (action !== "merge") return sendToDaemon({ type: "close_worktree", session_id: sessionId, action });
+	const listed = sessions.worktreeFiles;
+	const sent = sendToDaemon({
+		type: "close_worktree",
+		session_id: sessionId,
+		action,
+		...(listed.length > 0 ? { files: listed.filter((f) => f.take).map((f) => f.name) } : {}),
+	});
+	sessions.worktreeMerging = sent;
+	return sent;
 }
 
 /** "Start in the main checkout instead" on a fresh chat's start screen. The

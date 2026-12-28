@@ -102,6 +102,7 @@ def test_the_direct_error_is_what_its_model_says() -> None:
         "proposal_id": "p1",
         "comment_ids": ["c1"],
         "fields": {"name": "It is empty."},
+        "files": ["a.txt"],
     }
     assert list(said) == list(inspect.signature(protocol.build_error).parameters)
     named = _name_refused(protocol.build_error(**said), "m1")

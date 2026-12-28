@@ -630,12 +630,14 @@
   "close_worktree": {
     "type": "close_worktree",
     "session_id": "sess-1",
-    "action": null
+    "action": null,
+    "files": null
   },
   "close_worktree_merge": {
     "type": "close_worktree",
     "session_id": "sess-1",
-    "action": "merge"
+    "action": "merge",
+    "files": null
   },
   "get_setup_state": {
     "type": "get_setup_state"
@@ -2147,7 +2149,8 @@
     "proposal_id": null,
     "comment_ids": null,
     "message_id": null,
-    "fields": null
+    "fields": null,
+    "files": null
   },
   "error_with_session": {
     "type": "error",
@@ -2160,7 +2163,8 @@
     "proposal_id": null,
     "comment_ids": null,
     "message_id": null,
-    "fields": null
+    "fields": null,
+    "files": null
   },
   "error_message_id": {
     "type": "error",
@@ -2173,7 +2177,8 @@
     "proposal_id": null,
     "comment_ids": null,
     "message_id": "3f2b8c1e-6a4d-4f7b-9c2e-1d5a7b9e0f13",
-    "fields": null
+    "fields": null,
+    "files": null
   },
   "shell_output": {
     "type": "shell_output",
@@ -3116,6 +3121,7 @@
     "cu_policy_damaged": null,
     "config_error": null,
     "config_running_on": null,
+    "config_put_back": false,
     "judgments_verification": false,
     "judgments_semantic_breaker": false,
     "judgments_candidate_selection": false,

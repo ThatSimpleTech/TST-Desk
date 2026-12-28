@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Literal
 
 from ..logging import redact_secrets
+from ..own_files import leave_out_of_commits
 
 # Advisory locks: flock on POSIX, an MSVCRT byte-range lock on Windows.
 # (Platform-guarded imports so mypy never sees the other OS's module.)
@@ -63,8 +64,8 @@ class LedgerEntry:
 def format_entry(entry: LedgerEntry) -> str:
     """Render *entry* as a §12.3 markdown block.
 
-    The ledger lives in the workspace, where a later ``git add -A`` would
-    commit it, so every field is redacted here too (SECUX-01).
+    The ledger lives in the workspace, where somebody may read or commit
+    it, so every field is redacted here too (SECUX-01).
     """
     ts = entry.timestamp.strftime("%Y-%m-%dT%H:%M:%SZ")
     commit_part = f" · commit {entry.commit}" if entry.commit else ""
@@ -167,6 +168,7 @@ class DecisionLedger:
     def _locked_append(self, rendered: str) -> None:
         """Append *rendered* under an advisory lock (flock / MSVCRT)."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        leave_out_of_commits(self.workspace)
         with open(self.path, "a", encoding="utf-8") as f:
             fd = f.fileno()
             if sys.platform == "win32":

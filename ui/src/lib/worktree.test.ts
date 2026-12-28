@@ -129,7 +129,7 @@ describe("the wire", () => {
 		// The list is the truth: a worktree change asks for it again.
 		expect(mocks.sent).toEqual([{ type: "list_sessions" }]);
 		expect((fixtures.worktree_state_closed as WorktreeState).worktree).toBeNull();
-		expect(fixtures.close_worktree).toEqual({ type: "close_worktree", session_id: "sess-1", action: null });
+		expect(fixtures.close_worktree).toEqual({ type: "close_worktree", session_id: "sess-1", action: null, files: null });
 		expect(fixtures.close_worktree_merge.action).toBe("merge");
 	});
 
@@ -251,6 +251,52 @@ describe("the rail row", () => {
 		const dialog = document.querySelector('[role="alertdialog"]');
 		expect(dialog?.querySelector(".holds")?.textContent).toBe(message);
 		expect(document.activeElement?.textContent?.trim()).toBe("Keep");
+	});
+
+	it("lists what is in no commit, and merges back the ticked files only (TD-5581)", async () => {
+		await mountRow();
+		sessions.menuFor = "sess-1";
+		await tick();
+		button("Close worktree…").click();
+		await tick();
+		emit({
+			type: "error",
+			seq: 1,
+			session_id: "sess-1",
+			code: "worktree_has_changes",
+			message: "The worktree on tst/wt/1a2b3c4d has 2 changed files. Keep it, merge it back, or remove it.",
+			files: ["src/app.ts", "notes/keys.txt"],
+		});
+		await tick();
+		const ticks = [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+		expect(ticks.map((t) => [t.closest("label")?.textContent?.trim(), t.checked])).toEqual([
+			["src/app.ts", true],
+			["notes/keys.txt", true],
+		]);
+		expect(document.body.textContent).not.toContain("What you leave out stays");
+		ticks[1].click();
+		await tick();
+		expect(document.body.textContent).toContain("What you leave out stays in the worktree’s folder");
+
+		button("Merge back").click();
+		await tick();
+		expect(mocks.sent.at(-1)).toEqual({
+			type: "close_worktree",
+			session_id: "sess-1",
+			action: "merge",
+			files: ["src/app.ts"],
+		});
+		// The project's own checks may take a while: it says so, and asks once.
+		expect(document.body.textContent).toContain("Merging back.");
+		expect(button("Merge back").disabled && button("Remove").disabled).toBe(true);
+
+		// A check that refuses is told with its words, and the ticks are still there.
+		const said = "The repository's own check (pre-commit) refused the files:\nsrc/app.ts: trailing whitespace";
+		emit({ type: "error", seq: 1, session_id: "sess-1", code: "worktree_failed", message: said });
+		await tick();
+		expect(document.querySelector(".refusal")?.textContent).toBe(said);
+		expect(button("Merge back").disabled).toBe(false);
+		expect(document.body.textContent).toContain("notes/keys.txt");
 	});
 
 	const refused = (code: string) =>

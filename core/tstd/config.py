@@ -2586,6 +2586,7 @@ def runs_on(config_path: Path) -> None:
 def ensure_user_config(path: Path | None = None) -> Path:
     """Copy the shipped default config to the resolved path if missing.
 
+    The last copy that worked goes there instead when there is one (TD-5542).
     :class:`ConfigError` when this process had loaded the file before.
 
     Returns that path. ``None`` is the library file
@@ -2598,6 +2599,10 @@ def ensure_user_config(path: Path | None = None) -> Path:
         if config_path in _loaded_files:
             raise ConfigError(CONFIG_GONE)
         config_path.parent.mkdir(parents=True, exist_ok=True)
+        from .config_recovery import put_good_back
+
+        if put_good_back(config_path):
+            return config_path
         source = _seed_source()
         # Closed to others from the start, as every later write leaves it (TD-5569).
         config_path.touch(mode=0o600)

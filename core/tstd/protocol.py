@@ -1876,11 +1876,16 @@ class CloseWorktree(ClientMessage):
     whose message names what it holds, a line each (TD-5532), so the
     window can ask. Either way the session then works in the main
     checkout. Refused mid-turn. Answered with ``session_list``.
+
+    ``files`` goes with ``merge``: of the refusal's ``files``, those to
+    commit (TD-5581). The others stay in the worktree's folder, which is then
+    kept. None, as older windows send, commits all of them.
     """
 
     type: Literal["close_worktree"] = "close_worktree"
     session_id: str
     action: Literal["keep", "merge", "remove"] | None = None
+    files: list[str] | None = None
 
 
 #: @guide Ask for the onboarding state: key presence, presets, active preset.
@@ -3573,7 +3578,7 @@ class PairOk(BaseModel):
 
 
 #: @reply
-#: @omits session_id, machine, in_reply_to, proposal_id, comment_ids, message_id, fields
+#: @omits session_id, machine, in_reply_to, proposal_id, comment_ids, message_id, fields, files
 class ErrorReply(BaseModel):
     """An ``error`` sent straight to one client, such as a refused message or handshake.
 
@@ -3594,6 +3599,7 @@ class ErrorReply(BaseModel):
     comment_ids: list[str] | None = None
     message_id: str | None = None
     fields: dict[str, str] | None = None
+    files: list[str] | None = None
 
 
 #: @guide Daemon and protocol versions. Declared and parseable, but not emitted in v0.1.
@@ -6859,6 +6865,8 @@ class SetupState(DaemonEvent):
     config_error: str | None = None
     #: What the daemon runs on meanwhile.
     config_running_on: Literal["last_good", "defaults"] | None = None
+    #: TD-5542: config.yaml was missing at start, and its last working copy was put back.
+    config_put_back: bool = False
     #: TD-708/709/710/711 (dev): judgment-seam toggles. Additive; the
     #: defaults match the shipped config (everything off), so an older
     #: client that ignores them reads the product as unchanged.
@@ -8071,6 +8079,9 @@ class Error(DaemonEvent):
     #: field name, so the window can say it beside the field. Absent when no
     #: field is to blame, and from older daemons.
     fields: dict[str, str] | None = None
+    #: TD-5581: with ``worktree_has_changes``, the files that are in no commit,
+    #: which Merge back would commit. Absent from older daemons.
+    files: list[str] | None = None
 
 
 #: @always mime
@@ -9682,6 +9693,7 @@ def build_error(
     proposal_id: str | None = None,
     comment_ids: list[str] | None = None,
     fields: dict[str, str] | None = None,
+    files: list[str] | None = None,
 ) -> str:
     """Build a typed error message.
 
@@ -9694,7 +9706,8 @@ def build_error(
     (TD-5144) names the client message type the error answers, and
     ``proposal_id`` (TD-5158) the steering proposal it was about, and
     ``comment_ids`` (TD-5132) the line comments a refused send carried.
-    ``fields`` (TD-5537) gives the reason for each field of a refused form.
+    ``fields`` (TD-5537) gives the reason for each field of a refused form,
+    and ``files`` (TD-5581) the uncommitted files of a worktree.
     """
     payload: dict[str, str | list[str] | dict[str, str]] = {
         "type": "error",
@@ -9713,6 +9726,8 @@ def build_error(
         payload["comment_ids"] = comment_ids
     if fields:
         payload["fields"] = {name: redact_secrets(why) for name, why in fields.items()}
+    if files is not None:
+        payload["files"] = [redact_secrets(name) for name in files]
     return json.dumps(payload)
 
 

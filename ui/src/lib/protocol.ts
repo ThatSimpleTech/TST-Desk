@@ -1118,11 +1118,16 @@ export interface RenameSession extends ClientMessage {
  *  An unchanged worktree is removed whatever `action` says, and with no `action` a changed
  *  one is refused with `worktree_has_changes`, whose message names what it holds, a line
  *  each (TD-5532), so the window can ask. Either way the session then works in the main
- *  checkout. Refused mid-turn. Answered with `session_list`. */
+ *  checkout. Refused mid-turn. Answered with `session_list`.
+ *
+ *  `files` goes with `merge`: of the refusal's `files`, those to commit (TD-5581). The
+ *  others stay in the worktree's folder, which is then kept. null, as older windows send,
+ *  commits all of them. */
 export interface CloseWorktree extends ClientMessage {
   type: "close_worktree";
   session_id: string;
   action?: "keep" | "merge" | "remove" | null;
+  files?: string[] | null;
 }
 
 /** Request the onboarding setup state (TD-1101 first-run wizard).
@@ -2366,6 +2371,7 @@ export interface ErrorReply {
   comment_ids?: string[] | null;
   message_id?: string | null;
   fields?: Record<string, string> | null;
+  files?: string[] | null;
 }
 
 /** Sent after a successful handshake. */
@@ -4744,6 +4750,8 @@ export interface SetupState extends DaemonEvent {
   config_error?: string | null;
   /** What the daemon runs on meanwhile. */
   config_running_on?: "last_good" | "defaults" | null;
+  /** TD-5542: config.yaml was missing at start, and its last working copy was put back. */
+  config_put_back?: boolean;
   /** TD-708/709/710/711 (dev): judgment-seam toggles. Additive; the defaults match the
    *  shipped config (everything off), so an older client that ignores them reads the
    *  product as unchanged. */
@@ -5765,6 +5773,9 @@ export interface Error extends DaemonEvent {
    *  the window can say it beside the field. Absent when no field is to blame, and from
    *  older daemons. */
   fields?: Record<string, string> | null;
+  /** TD-5581: with `worktree_has_changes`, the files that are in no commit, which Merge
+   *  back would commit. Absent from older daemons. */
+  files?: string[] | null;
 }
 
 /** A computer-use screenshot written to the session dir (TD-1710, TD-3401).
