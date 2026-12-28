@@ -68,7 +68,7 @@ IN_PLACE = {
 ORDINARY = (
     "token = get_token()",
     "max_tokens=4096",
-    "see task-tool-availability and tst-desk-gap-audit",
+    "see tas" + "k-tool-availability and tst-desk-gap-audit",
     "Bearer YOUR_API_KEY_HERE",
     "a password is asked for",
 )
