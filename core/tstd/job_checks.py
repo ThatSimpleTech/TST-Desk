@@ -55,6 +55,11 @@ if TYPE_CHECKING:
     from .tools.results import ToolResult
 
 HIDDEN = "gave no result: its exit code was hidden"
+#: A line that only asks whether a file or a folder is there: ``[ -d .venv ] || exit 1``.
+_IS_THERE = re.compile(
+    r"\s*(?:\[\s+-(?P<a>[def])\s+(?P<b>[\w./@+-]+)\s+\]|test\s+-(?P<c>[def])\s+(?P<d>[\w./@+-]+))"
+    r"\s*(?:\|\|\s*exit(?:\s+\d+)?)?\s*"
+)
 #: Tools whose work other agents do.
 HELPERS = frozenset({"delegate", "workflow"})
 
@@ -150,7 +155,10 @@ class JobChecks(WorkChecks):
     def set_gone_aside(self) -> None:
         """At the end of a turn: a check whose file or script was removed or renamed
         since it ran is named, and counts no more. One that never was there still
-        counts: ``npm run tset`` checked nothing, and the job has to say so."""
+        counts: ``npm run tset`` checked nothing, and the job has to say so. A question
+        whether something is there is answered by what is there now (TD-5580)."""
+        self.left = [check for check in self.left if not self._is_there(check.line)]
+        self.before = [check for check in self.before if not self._is_there(check.line)]
         self.left += [replace(check, aside=False) for check in self.before if check.aside]
         self.before = [check for check in self.before if not check.aside]
         for check in self.left:
@@ -159,6 +167,15 @@ class JobChecks(WorkChecks):
                 self.before.append(replace(check, left=gone, gone=True, told=False, aside=True))
                 check.left -= gone
         self.left = [check for check in self.left if check.left]
+
+    def _is_there(self, line: str) -> bool:
+        """Whether *line* only asked for a file or a folder, and that is there."""
+        asks = _IS_THERE.fullmatch(line)
+        if asks is None or self._root is None:
+            return False
+        path = self._root / (asks["b"] or asks["d"])
+        kind = asks["a"] or asks["c"]
+        return path.is_dir() if kind == "d" else path.is_file() if kind == "f" else path.exists()
 
     def works_on(self, taken: Set[str]) -> None:
         """This job took up the steps *taken*: a check that the job of one left is its own."""

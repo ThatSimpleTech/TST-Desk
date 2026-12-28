@@ -644,33 +644,28 @@ async def _end_of_turn(
     turn_start: float,
     tracker: CostTracker,
 ) -> Literal["goes_on", "answered", "sealed", "complete"]:
-    """Do what *todo_end* says: pause, or run the done-check and complete the turn.
+    """Do what *todo_end* says: end the turn as it stands, or run the done-check first.
 
-    ``answered``: a message ended the pause. ``sealed``: the turn is over, and nothing
-    runs after it. ``complete``: it ended by itself.
+    ``answered``: a message that waited goes on with a turn that got stuck. ``sealed``: the
+    turn is over, and nothing runs after it. ``complete``: it ended by itself.
     """
-    # TD-5521: nobody is there to resume a scheduled run, so it ends
-    # with its open items listed instead of waiting out its limit.
-    # TD-5524: a job that nobody says what to do ends the same way.
-    if steps.gave_up_on_goal or (todo_end == "pause" and session.scheduled_run):
+    stuck = todo_end == "stuck"
+    if stuck and not session.scheduled_run and session.let_waiting_in():
+        todo.in_pause = True
+        return "answered"
+    # TD-5521: a turn that is stuck ends with its open items listed, and waits for nobody:
+    # the next message may go on with them. TD-5524: so does a job that nobody says what to do.
+    if stuck or steps.gave_up_on_goal:
         await _emit_turn_complete(
-            session, tier, turn_start, tracker, ending=turn_ending(todo, steps, stop_check)
+            session,
+            tier,
+            turn_start,
+            tracker,
+            ending=turn_ending(todo, steps, stop_check),
+            not_run=steps.not_run(changed=todo.work.edited),
         )
         session.snapshot_branches()
         return "sealed"
-    if todo_end == "pause":
-        if not session.let_waiting_in():
-            await todo.on_pause()
-        await _pause_as_stuck(session, todo.pause_reason())
-        if session.cancel_requested:
-            return "sealed"
-        if session.stop_turn_requested:
-            await _finish_stopped_turn(session, tier, turn_start, tracker)
-            return "sealed"
-        if session.message_waits:
-            return "answered"
-        await todo.send_back(messages)
-        return "goes_on"
     if todo_end == "retry":
         return "goes_on"
     checked = await stop_check.at_turn_end(messages)
@@ -3049,11 +3044,13 @@ async def agent_loop(
             place=place,
             unattended=_nobody_can_resume(session),
         )
+        if place is None:
+            await todo.follow_goal()
         # Model calls this turn has made, and the last tool batch: where a
         # message sent mid-turn joins it (TD-5112).
         turn_step = 0
         last_batch: list[str] = []
-        # A message answered the pause of a turn that ended on words.
+        # A message that waited goes on with a turn that ended on words.
         answered = False
         # TD-5502: the last reply was cut in plain text, and the next call
         # goes on from it.

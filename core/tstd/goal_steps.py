@@ -66,9 +66,11 @@ the job does not end as checked, its ending names the item with what
 fell short (``turn_outcome.py``), and so for a later one that goes on with
 the same list. "Met" settles it, and so does a yes when it is marked done anew once
 something has changed; where the agent only lacked a check, a test or a build
-that passed since does too. It is not asked about with the items that are marked
-done after it: one answer is for all that a question names, so what an old one
-lacks would reopen the finished ones, and a yes to them would settle it. An item
+that passed since does too, unless it had been a no before. It is not asked about
+with the items that are marked done after it: one answer is for all that a question
+names, so what an old one lacks would reopen the finished ones, and a yes to them
+would settle it. So an item that had a no and is marked done again with others is
+asked about first, and the others with the next question (TD-5580). An item
 is the same one when its text is, or when the list takes the new text for the old
 (:func:`~tstd.task_list.merge_left_out`).
 
@@ -368,6 +370,16 @@ def _yes_needs(run: str, shortfall: str | None) -> str:
     )
 
 
+def _is_one(command: str, checks: Sequence[str]) -> bool:
+    """Whether *command* is one of *checks* word for word, as far as the list held it: a
+    long one is cut there, with a mark at its end (``task_list.item_from_call``)."""
+    ran = " ".join(command.split())
+    return any(
+        ran == check or (check[-1] == "\u2026" and ran.startswith(check[:-1].rstrip()))
+        for check in (" ".join(check.split()) for check in checks)
+    )
+
+
 def _with_note(item: TaskListItem, text: str) -> TaskListItem:
     """*item* with *text* after its note, the newest kept when it is too long."""
     note = f"{item.note} | {text}" if item.note else text
@@ -404,7 +416,7 @@ def _saves_goal(arguments: Mapping[str, Any]) -> bool:
 _PLACE = (
     *("pending", "pending_items", "deferred_items", "asks", "left_unanswered"),
     *("needs_check", "_items_wait", "_check_first", "_named", "_item_answers", "_reopened_at"),
-    "_told_again",
+    *("_said_no", "_never_ran", "_told_again", "_looked_at"),
     *("step_seq", "_step_tools", "_step_open", "_unsure_at"),
     *("asked_at_end", "ended_by"),
     *("gave_up_on_goal", "_goalless_replies", "_only_list"),
@@ -461,6 +473,8 @@ class TurnGoalSteps:
         # Calls sent back because no goal is written, and the replies that
         # sent them (TD-5524).
         self.sent_back = SentBack()
+        # The commands among them, once there is a goal, until one more runs.
+        self._never_ran = ""
         self._goalless_replies = 0
         self._goalless_now = False
         # The message that started the job: the app's goal is made of its words.
@@ -495,6 +509,10 @@ class TurnGoalSteps:
         # what the ones left as done since then fall short in.
         self._reopened_at: dict[str, int] = {}
         self._short: dict[str, ShortStep] = {}
+        # The item it is asked about was looked at before the next one was begun.
+        self._looked_at = False
+        # The items that got a no, and no yes since.
+        self._said_no: list[str] = []
         # Those of them that an earlier turn left, and no answer of this one was about.
         self._carried: frozenset[str] = frozenset()
         self._item_answers = 0
@@ -557,10 +575,11 @@ class TurnGoalSteps:
         self._checks.files = files
         self._reopened_at = dict(failed._reopened_at)
         self._short = dict(failed._short)
+        self._said_no = list(failed._said_no)
         self._carried = failed._carried
         self._item_answers = failed._item_answers
         self._unsure_at = failed._unsure_at
-        self.sent_back = failed.sent_back
+        self.sent_back, self._never_ran = failed.sent_back, failed._never_ran
         self._goalless_replies = failed._goalless_replies
 
     def place(self) -> dict[str, Any]:
@@ -601,6 +620,7 @@ class TurnGoalSteps:
         if self._short:
             self._checks.go_on_from(before._checks)
             self._reopened_at = {name: before._reopened_at[name] for name in self._short}
+            self._said_no = [name for name in before._said_no if name in self._short]
             self._carried = frozenset(self._short)
             self._item_answers = before._item_answers
 
@@ -630,6 +650,11 @@ class TurnGoalSteps:
             if self._counts(name) and short.passes in (None, self._checks.passes)
         }
 
+    @property
+    def older_short(self) -> dict[str, ShortStep]:
+        """Those of an earlier job that this one has nothing to do with (TD-5580)."""
+        return {name: short for name, short in self._short.items() if not self._counts(name)}
+
     def settle(self) -> None:
         """The comparison that named them found the goal met."""
         self._short = {n: short for n, short in self._short.items() if not self._counts(n)}
@@ -641,7 +666,7 @@ class TurnGoalSteps:
         if old in self._short:
             self._short[new] = self._short.pop(old)
         self._carried = frozenset(new if name == old else name for name in self._carried)
-        for names in (self.pending_items, self.deferred_items):
+        for names in (self.pending_items, self.deferred_items, self._said_no):
             names[:] = [new if name == old else name for name in names]
         self._before = [
             item.model_copy(update={"content": new}) if item.content == old else item
@@ -651,6 +676,16 @@ class TurnGoalSteps:
     def _unchanged(self, name: str) -> bool:
         """Whether no change was seen since the item was last reopened."""
         return self._counts(name) and self._reopened_at.get(name) == self._checks.changes
+
+    def _ask_about(self, names: Sequence[str]) -> None:
+        """Make the finished items *names* the question: those that had a no before come
+        alone, so that no answer about them is one for the others."""
+        done = {item.content for item in self.session.task_list if item.status == "done"}
+        names = [name for name in dict.fromkeys(names) if name in done] or list(names)
+        again = [name for name in names if name in self._said_no]
+        self.pending, self.asks = "item", 0
+        self.pending_items = list(again or names)
+        self.deferred_items = [name for name in names if again and name not in again]
 
     def _root(self) -> Path | None:
         path = self.session.workspace_path
@@ -838,9 +873,14 @@ class TurnGoalSteps:
     def not_run(self, *, changed: bool) -> str | None:
         """What the turn's end says of the calls that never ran for want of a goal;
         *changed* when others did change files."""
-        if not self.goalless or self.gave_up_on_goal or not self.active():
+        if self.gave_up_on_goal or not self.active():
             return None
-        return self.sent_back.line(changed=changed)
+        if not self.goalless:
+            # There is a goal now, and the command was not tried again (TD-5580). A change to
+            # the files is named by the turn's needs (``TurnTodoLoop.never_made``).
+            return f"Not run: {self._never_ran}" if self._never_ran else None
+        acted = self._loop is not None and self._loop.acted_on_screen
+        return self.sent_back.line(changed=changed, acted=acted)
 
     def offered(self, tools: list[ToolDefinition] | None) -> list[ToolDefinition] | None:
         """*tools*, or ``task_list`` alone once the goal was asked for twice (TD-5524).
@@ -896,6 +936,7 @@ class TurnGoalSteps:
 
     def _goal_written(self) -> None:
         """There is a goal: a later one that goes missing is asked for from the start."""
+        self._never_ran = self.sent_back.commands() or self._never_ran
         self.sent_back = SentBack()
         self._goalless_replies = 0
 
@@ -941,6 +982,8 @@ class TurnGoalSteps:
         if self._checks.track(ran, root) or self._ran_as_told(ran):
             self.needs_check = self._items_wait = False
         self._told_again = self._told_again or self._held_back
+        if any(is_change(name, arguments, root) for name, arguments, _ in ran):
+            self._never_ran = ""
         tools = [
             name
             for name, arguments, result in ran
@@ -973,9 +1016,13 @@ class TurnGoalSteps:
             self._step_tools = tools
             self.deferred_items.extend(newly_done)
         elif newly_done or self.deferred_items:
-            self.pending = "item"
-            self.pending_items = [*self.deferred_items, *newly_done]
-            self.deferred_items = []
+            # A question that only got a look so far is still open: its items come along.
+            waits = self.pending_items if self.pending == "item" else []
+            self._ask_about([*waits, *self.deferred_items, *newly_done])
+            # The reply looked at this one step and began the next: what it wrote for that
+            # does not take the look back (TD-5580).
+            begun = any(item.status == "in_progress" for item in self.session.task_list)
+            self._looked_at = self._checks.went_on and len(self.pending_items) == 1 and begun
         else:
             return
         self.asks = 0
@@ -1004,6 +1051,11 @@ class TurnGoalSteps:
         await self.at_cut(messages)
         if self.unanswered or self.acted:
             self.asked_at_end = self.unanswered and not self.acted
+            return "retry"
+        if self.deferred_items and self.asks_steps and self.pending is None:
+            self._ask_about(self.deferred_items)
+            await self._note(messages, self.question())
+            self.asked_at_end = True
             return "retry"
         then = self._after_words if self.goalless and not self.gave_up_on_goal else "end"
         self.asked_at_end = then != "end"
@@ -1078,7 +1130,9 @@ class TurnGoalSteps:
         self._carried -= set(names)
         # TD-5481: per item, a yes needs a check run after the last edit,
         # and one that passed (TD-5502).
+        self._checks.late_looks()
         unchecked = answer == "closer" and not self.per_change and self.unchecked
+        unchecked, self._looked_at = unchecked and not self._looked_at, False
         shortfall = self.shortfall if unchecked else None
         if unchecked:
             answer = "not_sure"
@@ -1089,11 +1143,14 @@ class TurnGoalSteps:
             for name in names:
                 if name not in stay:
                     self._short.pop(name, None)
+                    if name in self._said_no:
+                        self._said_no.remove(name)
             await self._record("item", answer, reason, item="; ".join(names)[:200])
             return
         if answer == "not_closer":
             # It said what is missing, so it may work on it.
             self.needs_check = self._items_wait = False
+            self._said_no.extend(name for name in names if name not in self._said_no)
         back = [name for name in names if name not in stay]
         for group, kept in ((back, False), (stay, True)):
             if group:
@@ -1121,8 +1178,13 @@ class TurnGoalSteps:
         for name in back:
             self._reopened_at[name] = self._checks.changes
             self._short.pop(name, None)
-        passes = None if answer == "not_closer" else self._checks.passes
-        left = {name: ShortStep(why(name), self._item_answers, passes) for name in stay}
+        passes = self._checks.passes
+        left = {
+            name: ShortStep(
+                why(name), self._item_answers, None if name in self._said_no else passes
+            )
+            for name in stay
+        }
         self._short.update(left)
         items = [told(item) for item in self.session.task_list]
         await set_task_list(self.session, items, self.session.work_goal)
@@ -1215,11 +1277,11 @@ class TurnGoalSteps:
         back for want of an item's, anything that looks: most are written in words ("the
         commit is in git log"), so nothing says which command is meant. That ends the wait,
         whatever it shows, and checks no step: else who does as told never gets on."""
-        named = [check.split() for check in (self._asked_for, *self._named) if check]
+        named = [check for check in (self._asked_for, *self._named) if check]
         return any(
             took_effect(result)
             and (
-                (name == "shell" and str(arguments.get("command") or "").split() in named)
+                (name == "shell" and _is_one(str(arguments.get("command") or ""), named))
                 or (self._told_again and self._items_wait and self._looks(name, arguments))
             )
             for name, arguments, result in ran

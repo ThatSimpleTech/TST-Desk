@@ -26,13 +26,21 @@ from tests.test_todo_loop import _brain, _kinds, _notes, _say
 from tstd.boundary_config import BoundaryConfig, StopCheckSection
 from tstd.config import LoopConfig
 from tstd.goal_end import question, review_part
-from tstd.goal_steps import GATE_CODE, ShortStep, TurnGoalSteps, item_check_question, item_question
+from tstd.goal_steps import (
+    GATE_CODE,
+    ShortStep,
+    TurnGoalSteps,
+    _is_one,
+    item_check_question,
+    item_question,
+)
 from tstd.mock import MockProvider, Script
 from tstd.protocol import GoalCheck, TaskListItem, ToolResult, TurnComplete, WorkGoal
 from tstd.provider import ChatMessage, FunctionCall, ToolCall, content_as_text
 from tstd.router import TierRouter
 from tstd.session import Session, SessionRunner
 from tstd.shell_jobs import ShellJob
+from tstd.task_list import item_from_call
 from tstd.tools.results import ToolResult as Result
 from tstd.worker_jobs import STOPPED_CODE
 
@@ -272,7 +280,10 @@ def _failing_check() -> Play:
     yield _marks(*[(step, "done") for step in INVOICE])
     short = "no, check_invoice.py shows 1 ok and 1 WRONG. The case that is left contradicts itself."
     said = yield _say(short)
-    while "Reopened" in said:
+    while "Reopened" in said or "You marked" in said:
+        if "You marked" in said:
+            said = yield _say(short)
+            continue
         yield _batch(("fs_read", {"path": "check_invoice.py"}), ("fs_read", {"path": "invoice.py"}))
         yield check
         yield _marks((run, "done"), (fix, "done"), (verify, "blocked", "The totals contradict"))
@@ -297,8 +308,9 @@ async def test_the_recorded_failing_check_ends_with_its_blocked_step(tmp_path: P
     for step in (run, fix):
         assert f'"{step}": Fell short: check_invoice.py shows 1 ok and 1 WRONG' in asked
     assert f'"{verify}": ' not in asked  # blocked: the list says so already
-    # Back after the diagnosis, back again after the edit, and then left.
-    assert _fates(session) == ["back", "back", "left"]
+    # The first: back after the diagnosis, back again after the edit, and then left. The
+    # second is asked about by itself since then (TD-5580): back, and then left.
+    assert _fates(session) == ["back", "back", "left", "back", "left"]
     assert ended.outcome == "needs_you"
     assert ("blocked", verify) in _needs(ended)
 
@@ -358,6 +370,7 @@ async def test_the_recorded_page_edit_ends_as_not_checked(
 # ── What stays strict ────────────────────────────────────────────────────
 
 STEP = "Write the page"
+OTHER = "Write the style sheet"
 
 
 def _file(path: str = "src/page.html", content: str = "x") -> Script:
@@ -1389,31 +1402,105 @@ async def test_a_check_that_failed_needs_the_person_whatever_the_steps_say(
 # ── Several steps in one answer, and what is said about them ─────────────
 
 
-async def test_each_step_of_one_answer_has_its_own_fate(tmp_path: Path) -> None:
-    other = "Write the style sheet"
-    script = [
-        _marks((STEP, "in_progress"), (other, "pending"), goal=True),
+@pytest.mark.parametrize(
+    ("ran", "known"),
+    [("{long}", True), ("{long} ", True), ("{other}", False), ("echo it", False)],
+)
+def test_a_long_check_is_known_by_what_the_list_holds_of_it(ran: str, known: bool) -> None:
+    """The list cuts a check at 300 characters, and the whole one was then never "word for
+    word" what it had named (TD-5580)."""
+    long = "pytest " + " ".join(f"tests/test_part_{n}.py" for n in range(20))
+    other = "pytest " + " ".join(f"tests/test_other_{n}.py" for n in range(20))
+    held = item_from_call({"content": STEP, "status": "done", "check": long}).check
+    assert held is not None and held != long
+    assert _is_one(ran.format(long=long, other=other), [held]) is known
+    assert _is_one("npm  test", ["npm test"]) and not _is_one("npm test x", ["npm test"])
+
+
+async def _two_steps(tmp_path: Path, *script: Script) -> Session:
+    """Two steps with the first one put back once, and then *script*."""
+    begun = [
+        _marks((STEP, "in_progress"), (OTHER, "pending"), goal=True),
         _file(),
         _quick(0),
-        _marks((STEP, "done"), (other, "pending")),
+        _marks((STEP, "done"), (OTHER, "pending")),
         _say(NO),
-        _marks((STEP, "done"), (other, "done")),
-        _say(NO),
+        _file("b.css"),
+        _quick(0),
+        _marks((STEP, "done"), (OTHER, "done")),
+    ]
+    mock = MockProvider(sequences={"test-brain": [*begun, *script]})
+    session = await _start(tmp_path, mock)
+    await _plays(session, mock, [*begun, *script], lambda: bool(_ended(session)))
+    return session
+
+
+def _told(session: Session) -> list[tuple[str, str | None, bool]]:
+    return [(e.answer, e.item, e.kept) for e in _answers(session)]
+
+
+async def test_a_step_that_had_a_no_is_asked_about_alone(tmp_path: Path) -> None:
+    """Marked done again with a later one, its "no" put that back too, with a note about what
+    the first one lacks (TD-5580)."""
+    session = await _two_steps(tmp_path, _say(NO), _quick(0), _say(YES), _say(MET), _say(MET))
+    assert _told(session)[:3] == [
+        ("not_closer", STEP, False),
+        ("not_closer", STEP, False),
+        ("closer", OTHER, False),
+    ]
+    other = next(i for i in session.task_list if i.content == OTHER)
+    assert (other.status, other.note) == ("done", None)
+
+
+async def test_a_yes_to_the_next_step_does_not_settle_one_that_had_a_no(
+    tmp_path: Path,
+) -> None:
+    """And one "yes" settled both, though it was about the later one."""
+    script = [_say(NO), _marks((STEP, "done"), (OTHER, "done")), _say(NO), _quick(0), _say(YES)]
+    session = await _two_steps(tmp_path, *script)
+    assert _told(session)[1:4] == [
+        ("not_closer", STEP, False),
+        ("not_closer", STEP, True),
+        ("closer", OTHER, False),
+    ]
+    assert [n.text.split(" (")[0] for n in _ended(session)[-1].needs if n.kind == "short"] == [STEP]
+
+
+async def test_the_other_step_is_asked_about_before_the_turn_ends(tmp_path: Path) -> None:
+    """Also when the answer about the first one was the turn's last reply."""
+    session = await _two_steps(tmp_path, _say(YES), _say(NO), _quick(0), _say(MET), _say(MET))
+    assert _told(session)[1:3] == [("closer", STEP, False), ("not_closer", OTHER, False)]
+
+
+async def test_a_question_that_only_got_a_look_keeps_its_steps(tmp_path: Path) -> None:
+    """The next one took its place, and the step before it was never compared (TD-5580)."""
+    script = [
+        _marks((STEP, "in_progress"), (OTHER, "pending"), goal=True),
+        *[_file(), _quick(0), _marks((STEP, "done"), (OTHER, "in_progress"))],
+        _quick(0),  # a look first, and no answer yet
+        _marks((STEP, "done"), (OTHER, "done")),
+        *[_say(YES), _say(MET), _say(MET)],
     ]
     mock = MockProvider(sequences={"test-brain": script})
     session = await _start(tmp_path, mock)
-    await _plays(session, mock, script, lambda: len(_brain(mock)) > len(script))
-    told = [(e.answer, e.item, e.kept) for e in _answers(session)]
-    assert told == [
-        ("not_closer", STEP, False),
-        ("not_closer", other, False),
-        ("not_closer", STEP, True),
-    ]
-    assert any(f"Reopened: {other}." in note for note in _notes(session))
-    assert [(i.content, i.status) for i in session.task_list] == [
-        (STEP, "done"),
-        (other, "in_progress"),
-    ]
+    await _plays(session, mock, script, lambda: bool(_ended(session)))
+    assert _told(session) == [("closer", f"{STEP}; {OTHER}", False)]
+
+
+async def test_not_sure_after_a_no_is_not_settled_by_a_test(tmp_path: Path) -> None:
+    """The agent said what is missing. That a test passed later says nothing of it: only a
+    yes does, or the comparison with the goal (TD-5580)."""
+    session, ended = await _ended_as(
+        tmp_path,
+        [
+            *[_file(), _quick(0), *LEFT, _file(content="y"), _quick(3)],
+            *[*_finish(UNSURE), *_finish(UNSURE), _quick(0), _say("Done.")],
+        ],
+        review="basic",
+    )
+    assert _fates(session) == ["back", "left", "back", "left"]
+    assert ended.outcome == "unchecked"
+    assert "short" in [need.kind for need in ended.needs]
 
 
 #: The lines each question asks for.

@@ -198,7 +198,11 @@ async def chat(project: Path) -> AsyncIterator[Chat]:
 def _kept_by_git(root: Path, *files: str) -> None:
     who = ["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
     for args in (["init"], ["add", *files], ["commit", "-m", "x"]):
-        subprocess.run(["git", *who, *args], cwd=root, check=True, capture_output=True)
+        _git(root, *who, *args)
+
+
+def _git(root: Path, *args: str) -> None:
+    subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
 
 
 def _rounds(chat: Chat) -> int:
@@ -287,6 +291,24 @@ async def test_a_file_of_the_work_that_is_gone_after_the_last_pass(
     await chat.close()
     expected = ("checked", []) if gone is None else ("unchecked", [("changed", gone)])
     assert (ended.outcome, named(ended)) == expected
+
+
+async def test_a_helpers_branch_merged_after_the_last_pass(project: Path) -> None:
+    """A helper in the background writes on a branch of its own (TD-5299), so its files are
+    in the work once the agent merges them. That is a change like any other (TD-5580)."""
+    (project / "notes.py").write_text("x", encoding="utf-8")
+    _kept_by_git(project, "notes.py")
+    who = ["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+    _git(project, "checkout", "-q", "-b", "helper")
+    (project / "notes.py").write_text("y", encoding="utf-8")
+    _git(project, *who, "commit", "-qam", "helped")
+    _git(project, "checkout", "-q", "-")
+    chat = Chat(project, mode="off")
+    write_and_test = [write("y", "page.py"), shell(TEST)]
+    merged = shell("git merge -q helper")
+    ended = await chat.send("Fix the total.", *write_and_test, merged, say("Fixed."))
+    await chat.close()
+    assert (ended.outcome, named(ended)) == ("unchecked", [("changed", "the project folder")])
 
 
 @pytest.mark.parametrize(

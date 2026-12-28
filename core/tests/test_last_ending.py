@@ -84,15 +84,16 @@ async def _used_up(chat: Chat) -> None:
     assert sorted(named(ended)) == sorted(ALL_THREE)
 
 
-async def test_one_edit_and_a_build_settle_nothing(chat: Chat, project: Path) -> None:
+@pytest.mark.parametrize("message", ["continue", "Sí, sigue"])
+async def test_one_edit_and_a_build_settle_nothing(chat: Chat, project: Path, message: str) -> None:
     _set(project, "test", 1)
     await _used_up(chat)
-    ended = await chat.send("continue", write("6"), shell(BUILD), *STUCK)
+    ended = await chat.send(message, write("6"), shell(BUILD), *STUCK)
     assert ended.outcome == "needs_you"
     assert sorted(named(ended)) == sorted(STILL)
 
 
-@pytest.mark.parametrize("message", ["Sí, sigue", "fix the tests"])
+@pytest.mark.parametrize("message", ["Sí, arregla las pruebas", "fix the tests"])
 async def test_a_message_that_takes_up_no_step_leaves_them_named(
     chat: Chat, project: Path, message: str
 ) -> None:

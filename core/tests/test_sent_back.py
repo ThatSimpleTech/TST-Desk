@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import sys
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -20,6 +22,7 @@ from tstd.goal_steps import GATE_CODE
 from tstd.mock import Script
 from tstd.protocol import AssistantDelta, RunPermissions, ToolResult, TurnComplete
 from tstd.sent_back import asks_the_person, only_checks
+from tstd.todo_loop import TurnTodoLoop
 
 pytestmark = pytest.mark.goal_gate
 posix = pytest.mark.skipif(sys.platform == "win32", reason="POSIX command lines")
@@ -194,6 +197,12 @@ QUESTIONS = {
     "after code left open": "```js\nconst dark = page?.dark\n\nShould I change it?",
     "after a loose backtick": "It is `dark ? 1 : 0 today.\n\nChange it? It is in `page.js`.",
     "examples": "Which style do you want? It can have the club's logo, i.e. be in colour.",
+    # TD-5580: the same without its mark.
+    "tell me": "I looked at the folder. Please tell me which color you want.",
+    "let me know": "Let me know whether the name goes on top. Then I'll write the page.",
+    "options": "Please choose one:\n\n- classic\n- colourful",
+    "need to know": "Before I write it, I need to know the club's full name.",
+    "in Spanish": "Dime qu\u00e9 color quieres.",
 }
 
 
@@ -216,6 +225,12 @@ async def test_a_question_to_the_person_is_shown_once(chat: Chat, words: str) ->
         "I'll change `site?.name` to `site.name`.",
         "It becomes `dark ? black : white` in the page.",
         "```js\ndark ? black : white\n```\nThat goes into the page.",
+        # It goes on by itself (TD-5580).
+        "Ready? Then I go on.",
+        "The folder is there. All set? Let's go!",
+        "\u00bfListo? Empiezo con la p\u00e1gina.",
+        "The page is written. Let me know what you think.",
+        "Tell me if you need anything else.",
         "",
     ],
 )
@@ -230,6 +245,42 @@ async def test_the_ending_counts_each_change_once(chat: Chat) -> None:
     ended = await chat.send("What about it, then, in two pages?", *script)
     assert ended.not_run is None  # it was not turned away a second time
     assert (chat.root / "b.html").exists()
+
+
+@pytest.mark.parametrize(
+    "words",
+    ["Which color? Then I'll write it.", "Ready?", "Shall we? Then I go on.", "Is that okay?"],
+)
+def test_what_is_still_a_question(words: str) -> None:
+    assert asks_the_person(words)
+
+
+@pytest.mark.parametrize(
+    ("tool", "status", "said"),
+    [
+        ("desktop_click", "success", "Nothing was changed in the files: "),
+        ("browser_type", "success", "Nothing was changed in the files: "),
+        ("desktop_screenshot", "success", "Nothing was changed: "),
+        ("desktop_click", "error", "Nothing was changed: "),
+    ],
+)
+async def test_the_ending_does_not_deny_a_click(
+    chat: Chat, tool: str, status: str, said: str
+) -> None:
+    """It clicked in a program, so something may well have changed there (TD-5580)."""
+    after = TurnTodoLoop.after_batch
+
+    async def clicked(loop: TurnTodoLoop, messages: Any, calls: Any, results: Any) -> None:
+        """The look at the folder stands for a click: no test has a screen."""
+        calls = [(tool if name == "fs_list" else name, a) for name, a in calls]
+        results = [replace(r, status=status) if r.name == "fs_list" else r for r in results]
+        await after(loop, messages, calls, results)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(TurnTodoLoop, "after_batch", clicked)
+        script = [call("fs_list", path="."), _page(), say("Is that right?")]
+        ended = await chat.send(SITE, *script)
+    assert ended.not_run == f"{said}1 change was sent back because no goal was written"
 
 
 async def test_changes_and_commands_are_both_named(chat: Chat) -> None:

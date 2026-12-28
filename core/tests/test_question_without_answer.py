@@ -98,7 +98,7 @@ async def test_the_comparison(chat: Chat, how: str) -> None:
 
 @how
 async def test_the_question_about_older_work(chat: Chat, how: str) -> None:
-    await chat.pause("Build it.", listed((LETTER, "in_progress"), goal=GOAL), say("So."), say("."))
+    await chat.send("Build it.", listed((LETTER, "in_progress"), goal=GOAL), say("So."), say("."))
     ended = await _no_answer(chat, how, "What is a port?", say("A number."))
     assert ended.outcome is None and named(ended) == []
     assert left_before(ended) == [("open", LETTER)]
@@ -286,12 +286,13 @@ async def test_an_answer_that_broke_off_is_withdrawn(tmp_path: Path) -> None:
     await chat.close()
 
 
-async def test_beside_a_step_of_its_own_the_turn_pauses(chat: Chat) -> None:
+async def test_beside_a_step_of_its_own_the_turn_names_it(chat: Chat) -> None:
     """As it does when the question about the promise is answered with another promise."""
     promise = [say("I'll write the page next."), say("Next I'll write the page.")]
     script = [listed((PAGE, "in_progress"), goal=GOAL), *promise]
-    await chat.pause("Build it.", *script, *[EMPTY] * 9)
-    assert chat.kinds()[-3:] == ["sent_back", "promise_asked", "paused"]
+    ended = await chat.send("Build it.", *script, *[EMPTY] * 9)
+    assert chat.kinds()[-2:] == ["sent_back", "promise_asked"]
+    assert (ended.outcome, named(ended)) == ("needs_you", [("open", PAGE)])
 
 
 async def test_a_spend_cap_reached_by_the_question(chat: Chat) -> None:

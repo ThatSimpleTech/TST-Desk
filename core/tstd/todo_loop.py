@@ -16,8 +16,10 @@ was looking. This module makes the list steer the turn:
   any trim, so it never goes stale in the conversation.
 - **Send it back.** A turn that ends with items pending or in progress
   goes on, pointed at the next open item. Ending twice in a row with no
-  tool call in between pauses the turn for the user instead. What an end
-  leads to is one table, :mod:`tstd.turn_end`: a finished job never pauses
+  tool call in between ends the turn, with its open items named (TD-5580):
+  nothing waits for the user, whose next message may go on with them. A
+  message that waits already is read in the turn instead. What an end
+  leads to is one table, :mod:`tstd.turn_end`: a finished job is never stuck
   over a step that is open because of the app, that waits, or that is older.
 - **Review rounds.** Once no item is left to work, a review round
   asks the model to run each item's check on the work as it is now,
@@ -29,13 +31,13 @@ was looking. This module makes the list steer the turn:
   review itself, and write a new check script, every round. After
   ``loop.review_rounds`` rounds (5 by default; 0 means no count) the turn
   ends even when the last round changed the work: some models keep making
-  small edits round after round. The user's Stop, or the pause above, ends
-  it sooner.
+  small edits round after round. The user's Stop, or two ends without work
+  as above, ends it sooner.
 - **Ask a stronger model.** Where one is set up it is asked once a turn, also
   when a failed turn is tried again, for advice (:mod:`tstd.stuck_advice`):
   before the last round of a job that is still not right, when the agent gives
   up earlier while a check still fails (the advice comes with the next round),
-  or before the pause above. A check that only an earlier job left is no reason,
+  or before a turn that got stuck ends. A check that only an earlier job left is no reason,
   unless the message goes on with that job.
   Without advice the turn goes as it would have.
 - **Compare with the goal.** The reply that ends a job says on a line of its
@@ -180,6 +182,7 @@ from .task_list import (
     adds_words,
     needs_in,
     next_open,
+    note_goal_change,
     open_items,
     pinned_text,
     reason_in,
@@ -203,7 +206,6 @@ from .todo_notes import (
     CHECK_SAYS_NOTHING,
     CHECK_STILL_RUNS,
     OLDER_STAY,
-    PAUSE_REASON,
     PUNCH_CHECKS_UNENDED,
     REMIND_NO_LIST,
     REMIND_STALE,
@@ -217,6 +219,7 @@ from .turn_end import Left, Move, Reply, Turn, left_on, met_closes, next_move
 from .turn_retry import calls_of_last_turn, last_turn
 from .unmerged import UnmergedFiles
 from .work_checks import (
+    ACTS_ON_SCREEN,
     EDIT_TOOLS,
     GATE_CODE,
     ShellChecks,
@@ -240,7 +243,7 @@ if TYPE_CHECKING:
 
 log = get_logger(__name__)
 
-TodoEnd = Literal["end", "retry", "pause"]
+TodoEnd = Literal["end", "retry", "stuck"]
 
 #: The events that end a review.
 REVIEW_ENDS = frozenset({"review_clean", "review_failed", "review_unchecked", "review_limit"})
@@ -264,7 +267,7 @@ MAX_GOAL_ASKS = 2
 _PLACE = (
     *("touched", "goes_on", "told_on", "own_goal", "owns_plan", "changed", "tool_calls"),
     *("calls_since_end", "listed", "work_calls", "had_goal", "change_replies", "came_back"),
-    *("never_made", "never_made_told"),
+    *("never_made", "never_made_told", "acted_on_screen"),
     *("list_asked", "work_began", "calls_since_list", "sent_back", "older_asked"),
     *("review_round", "round_calls", "round_shortfall", "round_nudged", "round_edits"),
     *("end_checked", "round_unchecked", "round_found", "advised", "at_limit", "_over_at"),
@@ -573,6 +576,8 @@ class TurnTodoLoop:
         self.tool_calls = 0
         # Those of them that are not ``task_list``: the work.
         self.work_calls = 0
+        # It clicked or typed in a program or a web page.
+        self.acted_on_screen = False
         self.list_asked = False
         # The model wrote or changed its list this turn (TD-5459), or goes on
         # with the one from before: only then does the loop act on it.
@@ -712,6 +717,18 @@ class TurnTodoLoop:
                 self._sent(session.task_list)
         if retry:
             self._count_before()
+
+    async def follow_goal(self) -> None:
+        """Told to go on with the steps of a job before the last one: its goal is the goal
+        again. They were compared with that of the job in between (TD-5580)."""
+        session = self.session
+        if not (self.goes_on and self.compares) or session.plan_open:
+            return
+        goal = LastEnding(session).goal_of(self._taken_up())
+        if goal is not None and goal != session.work_goal:
+            before = session.work_goal
+            await set_task_list(session, session.task_list, goal)
+            await note_goal_change(session, before, goal, by_app=True)
 
     def _go_on_as_before(self) -> str:
         """A failed turn is tried again: take over what it had done, and return its message."""
@@ -931,8 +948,9 @@ class TurnTodoLoop:
         this one goes on with the old work. A step from before counts as taken up when
         the list holds nothing new, or when its status says that it is being worked: a
         model that writes a new job's list often copies the old steps into it as they are.
-        One that was blocked and is sent blocked is not, nor are those that a note left to
-        the model when it sends them all as still to do: that is its answer to the note.
+        One that was blocked and is sent blocked is not, nor is one that is sent as it was
+        beside a step that the message names, nor are those that a note left to the model
+        when it sends them all as still to do: that is its answer to the note.
         """
         if self.older_left:
             self._take_up()
@@ -974,11 +992,14 @@ class TurnTodoLoop:
         known = bool(items) and all(item.content in self._from_before for item in items)
         offered = [item.status for item in items if item.content in self._offered & self._older]
         left = bool(offered) and set(offered) <= {"pending", "blocked"}
+        asked_for = {n for n in self._named if self._from_before.get(n) in UNFINISHED}
 
         def works(item: TaskListItem) -> bool:
             was = self._from_before.get(item.content)
             if was == item.status == "blocked":
                 return False  # it is told again that the step waits
+            if was == item.status and asked_for and item.content not in asked_for:
+                return False  # copied as it was: the message names another one (TD-5580)
             return (known and not left) or item.status not in ("pending", was)
 
         taken = {i.content for i in items if i.content in self._older and works(i)}
@@ -1177,6 +1198,9 @@ class TurnTodoLoop:
         """Count the calls of one reply as the turn's work."""
         self.tool_calls += len(ran)
         self.work_calls += sum(name != "task_list" for name, _, _ in ran)
+        self.acted_on_screen = self.acted_on_screen or any(
+            name in ACTS_ON_SCREEN and took_effect(result) for name, _, result in ran
+        )
         changes = [run for run in ran if is_change(run[0], run[1], root)]
         self.changed = self.changed or any(took_effect(result) for _, _, result in changes)
         # A command that came back unrun may have been meant only to look.
@@ -1280,7 +1304,7 @@ class TurnTodoLoop:
     async def at_turn_end(
         self, messages: list[ChatMessage], response_id: str | None = None
     ) -> TodoEnd:
-        """The model ended the turn: send it back, ask, start a review, pause, or end.
+        """The model ended the turn: send it back, ask, start a review, or end.
 
         *response_id* is the reply's, to withdraw one that only answers the app.
         """
@@ -1435,7 +1459,7 @@ class TurnTodoLoop:
             return "end"
         if self._quiet:
             return await self._unreviewed("")
-        self.end_checked = True
+        self.end_checked = self.at_limit = True  # there is no other round
         self.review_round = 1
         self._ended_before = self.work.ended
         await self._note(messages, self._review_text(self.texts.end_check))
@@ -1606,14 +1630,17 @@ class TurnTodoLoop:
 
     async def _stuck(self, messages: list[ChatMessage]) -> TodoEnd:
         """The model ended twice with steps open and did nothing in between: a stronger
-        model's advice sends it on, or the turn pauses. In the last round allowed the job
-        ends, and says that it needs the person."""
+        model's advice sends it on, or the turn ends and says which steps are open. So does
+        the job in the last round allowed."""
         if self.at_limit:
             await self._event("review_limit")
             return "end"
         advice = await self._advice(ADVICE_OPEN, ADVICE_OPEN_QUESTION)
         if not advice:
-            return "retry" if self._stopped() else "pause"
+            if self._stopped():
+                return "retry"
+            self.session.quiet_round_open = True  # it is mailed, as the pause here was
+            return "stuck"
         await self.send_back(messages, advice)
         return "retry"
 
@@ -2060,6 +2087,12 @@ class TurnTodoLoop:
             # goal, unless the app wrote it for this one.
             items = [item for item in items if item.status in UNFINISHED]
             goal = goal if self.own_goal else None
+        if status == "pending":
+            # An older step about the same thing stands for it, whatever its words (TD-5580).
+            older = [i for i in items if i.status in OPEN_STATUSES and i.content in self._older]
+            step = step_of(content, older)
+            if step is not None and step.content != content:
+                content, note = step.content, reason_in(content, step.content) or None
         same = next((item for item in items if item.content == content), None)
         items = [
             item
@@ -2137,10 +2170,6 @@ class TurnTodoLoop:
             return "review_clean" if basic else "review_unchecked"
         return "review_clean" if self.work.last == "passed" else "review_unchecked"
 
-    def pause_reason(self) -> str:
-        count = len(self.own_open())
-        return PAUSE_REASON.format(open=count, s="s" if count != 1 else "")
-
     async def send_back(self, messages: list[ChatMessage], advice: str = "") -> None:
         """Point the model at the next open item, with *advice* if any; the turn goes on."""
         self.sent_back = True
@@ -2149,9 +2178,6 @@ class TurnTodoLoop:
         await self._note(messages, sent_back_text(self.session.task_list, older, advice))
         await self._event("sent_back")
         self._question = None  # the agent has work to do
-
-    async def on_pause(self) -> None:
-        await self._event("paused")
 
     async def _note(self, messages: list[ChatMessage], text: str) -> None:
         self.line_asked = self.line_asked or asks_for_goal(text)

@@ -6,7 +6,6 @@ reads what the model was sent and what the window was told.
 
 from __future__ import annotations
 
-import asyncio
 import json
 from pathlib import Path
 from typing import Any
@@ -535,42 +534,31 @@ async def test_a_round_that_runs_no_check_is_asked_to(tmp_path: Path) -> None:
     assert _kinds(session) == ["review_started", "review_clean"]
 
 
-async def test_two_idle_stops_with_open_items_pause_the_turn(tmp_path: Path) -> None:
+async def test_two_idle_stops_with_open_items_end_the_turn(tmp_path: Path) -> None:
+    """It says which items are open, and waits for nobody (TD-5580)."""
     session, _ = await _run(
         tmp_path,
         [
             _list(("Header", "pending")),
             _say("I'll start soon."),
             _say("Still thinking."),
-            # After Resume, it is sent back and finishes.
+            # After "continue", it finishes.
             _list(("Header", "done")),
             _call("fs_list", path="."),
             _say("Done and checked."),
         ],
     )
-    for _ in range(150):
-        if any(
-            isinstance(e, SessionStateEvent) and e.state == "paused"
-            for e in session.event_log.all_events
-        ):
-            break
-        await asyncio.sleep(0.02)
-    paused = [
-        e
-        for e in session.event_log.all_events
-        if isinstance(e, SessionStateEvent) and e.state == "paused"
-    ]
-    assert paused, "the turn never paused"
-    assert paused[0].reason is not None
-    assert "stopped twice with 1 todo item still open" in paused[0].reason
-    # Both ways on, and the way out.
-    assert all(way in paused[0].reason for way in ("Write a message", "Resume", "Stop"))
-    assert _kinds(session) == ["sent_back", "paused"]
+    ended = await wait_for_turn(session, 1)
+    assert _kinds(session) == ["sent_back"]
+    assert (ended.failed, ended.outcome) == (False, "needs_you")
+    assert [(need.kind, need.text) for need in ended.needs] == [("open", "Header")]
+    states = [e.state for e in session.event_log.all_events if isinstance(e, SessionStateEvent)]
+    assert "paused" not in states
 
-    await session.resume()
-    await wait_for_turn(session, 1)
+    await session.add_user_message("continue")
+    await wait_for_turn(session, 2)
     # The review ran nothing, so it is not checked (TD-5520).
-    assert _kinds(session)[2:] == ["sent_back", "review_started", "review_unchecked"]
+    assert _kinds(session)[1:] == ["review_started", "review_unchecked"]
 
 
 async def test_a_blocked_item_closes_the_list(tmp_path: Path) -> None:

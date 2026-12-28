@@ -16,7 +16,7 @@ Not done           The reply                    What follows
 =================  ===========================  ==============================================
 own                first end, or work since     ``send_back``
 own                no work, only a promise      ``promise``, once
-own                no work since                ``stuck``: advice once a turn, then the pause
+own                no work since                ``stuck``: advice once a turn, then the end
 app, no own        "met"                        closed as done first (:func:`met_closes`), if
                                                 the app itself put it on, or work followed
 app, no own        "met", no work since         ``name_app``, once
@@ -31,7 +31,7 @@ older, or none     the turn only answered       ``ask_older``, once for the same
                                                 the message names a step of it
 =================  ===========================  ==============================================
 
-So "Goal: met" leads to the pause only while a step of the agent's own is left. The last
+So "Goal: met" is stuck only while a step of the agent's own is left. The last
 two rows are for a turn with no list of its own; one that changed nothing and only
 promises is asked to do it (``promise``) before it ends or is compared. "Goal: needs the
 user" that says only what an older step waits for already is "met" here: this job has all

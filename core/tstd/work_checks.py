@@ -40,6 +40,14 @@ if TYPE_CHECKING:
 #: command of it only looks (:mod:`tstd.look_only`).
 CHANGING_TOOLS = frozenset({"fs_write", "fs_edit", "delegate", "workflow"})
 
+#: Tools that click, type or start something where the app sees no file change.
+ACTS_ON_SCREEN = frozenset(
+    {
+        *("browser_click", "browser_type", "browser_pick", "browser_sign_in"),
+        *("desktop_act", "desktop_click", "desktop_type", "desktop_press_keys", "desktop_launch"),
+    }
+)
+
 #: The fixed read-only list as the matcher takes it.
 _READ_ONLY = frozenset(READ_ONLY_ENTRIES)
 
