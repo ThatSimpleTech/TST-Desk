@@ -18214,3 +18214,19 @@ showing "Working" until something else in the list changed. The start of a secon
 - [x] A cancelled chat is no longer at work in any window
 
 **Size:** 1 · **Depends on:** TD-5523 · **Status:** Done
+
+### TD-5576 — A turn in a nearly full window doesn't fetch the same things again and again
+
+In a chat much longer than the model's window, one question could run for hours and end without an answer. The
+text around the turn (the system prompt, the tools, the summary, the todo list) took two thirds of the budget or
+more. The trim cut the newest result first, before the model had read it, and the fold kept as many old stubs as
+the rest of the window held. So the model fetched the result again, and it was cut again.
+
+- [x] A result the model has not read is cut last, and keeps at least what the app gives a result at the least,
+      as long as the window has room for it
+- [x] Once a turn had to be trimmed, a fold is measured by the room its steps really have, with the todo list
+      counted in, so the next result fits
+- [x] A turn that is never trimmed sends the same requests as before
+- [x] Nothing judges or ends a turn, and no limit was added
+
+**Size:** 3 · **Depends on:** TD-5010, TD-5178, TD-5460 · **Status:** In review

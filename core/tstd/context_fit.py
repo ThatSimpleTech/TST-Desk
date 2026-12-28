@@ -66,6 +66,15 @@ _MAX_ELISION_PASSES = 64
 # prompt elision cannot touch leaves no room for it, the target rises
 # (see ``elision_target``).
 ELIDE_TARGET_FRACTION = 0.7
+# Results the model has not read yet may reach past the budget, to this
+# share of the window less the reply (TD-5576). The budget is 80% of it;
+# the rest is a margin for the estimate, and half of the margin covers
+# the estimate's error.
+UNREAD_FRACTION = 0.9
+# ...and up to there each keeps this much: the least a result is given
+# when it is made, and room for the notes the app puts under it, which
+# would otherwise push a result of that size into a cut.
+UNREAD_KEEP_CHARS = RESULT_CHAR_FLOOR + 500
 # The latest steps of a running turn keep their thinking and call
 # arguments whole: the model is acting on them. Older ones are trimmed,
 # oldest first, before any result (TD-5178, TD-5194).
@@ -196,7 +205,7 @@ def _inflight_tool_indexes(messages: list[ChatMessage]) -> list[int]:
     ]
 
 
-def _inflight_step_indexes(messages: list[ChatMessage]) -> list[int]:
+def _inflight_step_indexes(messages: Sequence[ChatMessage]) -> list[int]:
     """Assistant messages of the running turn, oldest first."""
     turn_start = turn_start_index(messages)
     if turn_start < 0:
@@ -373,6 +382,64 @@ def _floor_tokens(
     return tokens
 
 
+def unread_limit(tier: TierConfig) -> int:
+    """The estimate a request may reach while it holds results the model has not read."""
+    return int((tier.context_window - tier.max_output_tokens) * UNREAD_FRACTION)
+
+
+def _unread_from(messages: Sequence[ChatMessage]) -> int:
+    """Where the results of the latest step begin: the model has not read them yet."""
+    steps = _inflight_step_indexes(messages)
+    return steps[-1] + 1 if steps else 0
+
+
+def _elide(
+    fitted: list[ChatMessage],
+    indexes: Sequence[int],
+    target_tokens: int,
+    counter: TokenCounter,
+    tools: Sequence[ToolDefinition] | None,
+    keep_chars: int = _MIN_KEEP_CHARS,
+) -> set[int]:
+    """Cut the results at *indexes*, largest first, until *target_tokens*.
+
+    Works in place on *fitted*; returns the indexes it cut. None goes
+    below *keep_chars*, so it can end above the target.
+    """
+    elided: set[int] = set()
+    stuck: set[int] = set()
+    for _ in range(_MAX_ELISION_PASSES):
+        tokens, _ = estimate_tokens(fitted, counter, tools)
+        if tokens <= target_tokens:
+            break
+        candidates = [
+            index
+            for index in indexes
+            if index not in stuck and len(content_as_text(fitted[index].content)) > keep_chars
+        ]
+        if not candidates:
+            break
+        # A result this call already cut goes first, so a remainder of
+        # the excess does not rewrite a second result.
+        largest = max(
+            candidates,
+            key=lambda index: (index in elided, len(content_as_text(fitted[index].content))),
+        )
+        text = content_as_text(fitted[largest].content)
+        excess_chars = _chars_to_shed(tokens - target_tokens, counter)
+        target = max(keep_chars, len(text) - excess_chars)
+        new_text = elide_tool_text(text, target)
+        if len(new_text) >= len(text):
+            halved = max(keep_chars, len(text) // 2)
+            new_text = elide_tool_text(text, halved)
+        if len(new_text) >= len(text):
+            stuck.add(largest)
+            continue
+        fitted[largest] = _with_tool_text(fitted[largest], new_text)
+        elided.add(largest)
+    return elided
+
+
 def fit_inflight_turn(
     messages: list[ChatMessage],
     tier: TierConfig,
@@ -380,16 +447,18 @@ def fit_inflight_turn(
     budget: int | None = None,
     *,
     tools: Sequence[ToolDefinition] | None = None,
+    pinned_tokens: int = 0,
 ) -> tuple[list[ChatMessage], InTurnFit | None]:
     """Elide in-flight tool results once the prompt is over *budget*.
 
     *budget* defaults to the compaction threshold. The overflow retry
     passes half of that. *tools* are the definitions the request sends:
-    they count toward the prompt but cannot be elided. Returns the
-    original list and ``None`` when nothing changed — including when
-    the prompt already fits, and when the overage is not in this turn's
-    tool results — so a text-only compaction still emits a single
-    ContextCompacted.
+    they count toward the prompt but cannot be elided. *pinned_tokens* is
+    what the request adds to the prompt afterwards: the pinned todo list.
+    Returns the original list and ``None`` when nothing changed —
+    including when the prompt already fits, and when the overage is not in
+    this turn's tool results — so a text-only compaction still emits a
+    single ContextCompacted.
 
     Over the budget, results shrink until the prompt fits
     ``ELIDE_TARGET_FRACTION`` of it, not the budget itself (TD-5010):
@@ -401,6 +470,13 @@ def fit_inflight_turn(
     floor; a remainder goes back to a result this call already cut. A
     later, tighter budget can then still shrink. Messages are never
     deleted.
+
+    The results the model has read go first; those of the latest step,
+    which it has not, only if that is not enough (TD-5576). They then keep
+    ``UNREAD_KEEP_CHARS`` unless the request would pass ``UNREAD_FRACTION``
+    of the window less the reply. A result cut before
+    it was read is fetched again, and cut again, for as long as the turn
+    runs. After a real overflow nothing is spared.
     """
     budget_tokens = budget_threshold(tier) if budget is None else budget
     tokens_before, method = estimate_tokens(messages, counter, tools)
@@ -419,37 +495,17 @@ def fit_inflight_turn(
         return _fit_result(fitted, messages, 0, trimmed, tokens_before, method, counter, tools)
 
     target_tokens = elision_target(budget_tokens, _floor_tokens(fitted, indexes, counter, tools))
-    elided: set[int] = set()
-    stuck: set[int] = set()
-    for _ in range(_MAX_ELISION_PASSES):
-        tokens, _ = estimate_tokens(fitted, counter, tools)
-        if tokens <= target_tokens:
-            break
-        candidates = [
-            index
-            for index in indexes
-            if index not in stuck and len(content_as_text(fitted[index].content)) > _MIN_KEEP_CHARS
-        ]
-        if not candidates:
-            break
-        # A result this call already cut goes first, so a remainder of
-        # the excess does not rewrite a second result.
-        largest = max(
-            candidates,
-            key=lambda index: (index in elided, len(content_as_text(fitted[index].content))),
-        )
-        text = content_as_text(fitted[largest].content)
-        excess_chars = _chars_to_shed(tokens - target_tokens, counter)
-        target = max(_MIN_KEEP_CHARS, len(text) - excess_chars)
-        new_text = elide_tool_text(text, target)
-        if len(new_text) >= len(text):
-            halved = max(_MIN_KEEP_CHARS, len(text) // 2)
-            new_text = elide_tool_text(text, halved)
-        if len(new_text) >= len(text):
-            stuck.add(largest)
-            continue
-        fitted[largest] = _with_tool_text(fitted[largest], new_text)
-        elided.add(largest)
+    # A new result is often the largest, because the older ones were cut before.
+    unread = _unread_from(fitted)
+    elided = _elide(fitted, [i for i in indexes if i < unread], target_tokens, counter, tools)
+    newest = [i for i in indexes if i >= unread]
+    limit = budget_tokens
+    if budget is None:
+        if estimate_tokens(fitted, counter, tools)[0] > budget_tokens:
+            elided |= _elide(fitted, newest, target_tokens, counter, tools, UNREAD_KEEP_CHARS)
+        limit = max(budget_tokens, unread_limit(tier) - pinned_tokens)
+    if estimate_tokens(fitted, counter, tools)[0] > limit:
+        elided |= _elide(fitted, newest, min(target_tokens, limit), counter, tools)
 
     return _fit_result(
         fitted, messages, len(elided), trimmed, tokens_before, method, counter, tools

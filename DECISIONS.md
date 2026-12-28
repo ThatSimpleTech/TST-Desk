@@ -24378,3 +24378,24 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - `compare` reads the picture for a phone's camera and compares what stands in it. Other option: the drawing, without
   where its black fields lie. An engine that draws the same code in another way was then different, and a picture that
   showed another code than the one to type was not.
+
+## 2026-12-28 — TD-5576: a turn in a nearly full window reads each result once (Class B)
+
+- The trim cuts what the model has read first, and the newest results only if that is not enough. TD-5010 turned
+  down cutting the newest ones, because the model is about to use them; the rule "the largest first" did it all
+  the same, for the older ones were stubs already. The price: older results become stubs a call earlier.
+- An unread result may reach past the budget, to 90% of the window less the reply, with the pinned todo list
+  counted in. The budget (80%) leaves a margin for the estimate. In 1,059 recorded calls the real size was at most
+  9.6% over the estimate, and 3.8% in 99 of 100. Other option: the whole window. A host would then refuse some.
+- Such a result keeps 4,500 characters: the 4,000 that a result gets at the least when it is made, and room for
+  the notes the app puts under it. A note of 312 characters pushed a result of 3,900 into a cut.
+- The fold takes its measures from the room the steps have, when that is less than the fold point. Other option:
+  a lower fold point for small windows. The point lay below the text around the turn already; what was wrong was
+  how much a fold kept.
+- That holds only after the trim had to cut in the turn. Other option: as soon as the room is small. Turns in a
+  larger window then folded before the compaction could shorten the older turns, and sent other requests than
+  before though nothing was wrong with them.
+- When the rest of the request is larger than the window without any step, the fold stays as it was: it can't
+  make room there.
+- Above about 90% of the budget a turn can still go in circles. What fills the window there is the summary, the
+  tools and the todo list, and how much each may take is a question of its own.
