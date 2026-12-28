@@ -653,11 +653,12 @@ export interface AddMachineByCode extends ClientMessage {
 
 /** Pair another computer so its sessions show here (TD-5015). Loopback only.
  *
- *  Either `link` (a `tstdesk://pair` link) or `host`, `port` and `code`. The host must be a
- *  Tailscale address or a `*.ts.net` name. Runs in the background; the answer is a pushed
- *  `machine_list` or an error: `pair_failed`, `pair_locked`, `machine_unreachable`,
- *  `not_tailscale`, `machine_limit`, `machine_busy` or `keychain_locked`. The code is never
- *  logged or echoed. */
+ *  Either `link` (a `tstdesk://pair` link) or `host`, `port` and `code`. When both are
+ *  there the link counts; a blank one is no link. The host must be a Tailscale address or a
+ *  `*.ts.net` name. Runs in the background; the answer is a pushed `machine_list` or an
+ *  error: `pair_failed`, `pair_locked`, `machine_unreachable`, `not_tailscale`,
+ *  `machine_limit`, `machine_busy` or `keychain_locked`. The code is never logged or
+ *  echoed. */
 export type AddMachine = AddMachineByLink | AddMachineByCode;
 
 /** Forget a paired computer (TD-5015). Loopback only. Answered with `machine_list`.

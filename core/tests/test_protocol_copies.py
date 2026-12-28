@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import math
 import sys
 from pathlib import Path
 from typing import Annotated, Any, Union, get_args
@@ -14,6 +15,7 @@ import pytest
 import tstd.protocol as protocol
 from tstd.daemon import _name_refused
 from tstd.hub import scrub_setup_state
+from tstd.machine_pairing import parse_target
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
@@ -145,6 +147,77 @@ def test_the_schema_names_what_a_phone_is_not_sent() -> None:
     assert to_all == {name: value for name, value in shown.items() if name not in own}
     for frame in (whole, to_one, to_all):
         assert _taken("SetupState", frame)
+
+
+#: What the schema's text says a client may also send, with what the engine reads.
+ALSO_TAKEN: list[tuple[str, str, Any]] = [
+    *(
+        (f'{{"type": "attach", "session_id": "s", "from_seq": {sent}}}', "from_seq", read)
+        for sent, read in (
+            ("7.0", 7),
+            ('"7"', 7),
+            ('"7.0"', 7),
+            ('"+7"', 7),
+            ('" 7 "', 7),
+            ('"1_000"', 1000),
+            ("true", 1),
+        )
+    ),
+    *(
+        (f'{{"type": "set_spend_cap", "session_id": "s", "spend_usd": {sent}}}', "spend_usd", read)
+        for sent, read in (
+            ('"7"', 7.0),
+            ('"7.5"', 7.5),
+            ('"1e3"', 1000.0),
+            ("true", 1.0),
+            ('"inf"', math.inf),
+            ("Infinity", math.inf),
+        )
+    ),
+    *(
+        (f'{{"type": "set_voice", "enabled": {sent}}}', "enabled", read)
+        for read, forms in (
+            (True, ("1", "1.0", '"true"', '"t"', '"yes"', '"y"', '"on"', '"1"', '"True"', '"YES"')),
+            (False, ("0", "0.0", '"false"', '"f"', '"no"', '"n"', '"off"', '"0"', '"OFF"')),
+        )
+        for sent in forms
+    ),
+    ('{"type": "set_effort", "session_id": "s", "effort": "ultracode"}', "effort", "max"),
+    ('{"type": "set_effort", "session_id": "s", "effort": "ultracode"}', "ultracode", True),
+    ('{"type": "set_voice", "enabled": false, "enabled": true}', "enabled", True),
+]
+
+
+@pytest.mark.parametrize(("raw", "field", "read"), ALSO_TAKEN)
+def test_the_engine_takes_the_forms_the_schemas_text_names(raw: str, field: str, read: Any) -> None:
+    value = getattr(protocol.parse_client_message(raw), field)
+    assert (type(value), value) == (type(read), read)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        '{"type": "attach", "session_id": "s", "from_seq": 7.5}',
+        '{"type": "attach", "session_id": "s", "from_seq": "0"}',  # the limit is 1
+        '{"type": "set_voice", "enabled": 2}',
+        '{"type": "set_voice", "enabled": " true"}',
+        '{"type": "set_voice", "enabled": null}',
+        '{"type": "end_session", "session_id": 7}',
+    ],
+)
+def test_the_engine_takes_no_more_than_that(raw: str) -> None:
+    with pytest.raises(protocol.HandshakeError):
+        protocol.parse_client_message(raw)
+
+
+def test_a_message_that_uses_both_of_its_shapes_is_taken() -> None:
+    link = "tstdesk://pair?h=100.64.0.7&p=8080&c=ABCD2345&n=tower"
+    both = {"link": link, "host": "100.64.0.9", "port": 9, "code": "ZZZZ9999"}
+    message = protocol.parse_client_message(json.dumps({"type": "add_machine", **both}))
+    assert isinstance(message, protocol.AddMachine)
+    by_link = parse_target(link=link)
+    assert parse_target(**message.model_dump(exclude={"type"})) == by_link
+    assert parse_target(**{**both, "link": " "}).host == "100.64.0.9"
 
 
 def _taken(name: str, frame: dict[str, Any]) -> bool:

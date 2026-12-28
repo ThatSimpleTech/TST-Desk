@@ -43,9 +43,24 @@ computer: a phone or another computer is never sent them. The fields in
 own value, and a frame sent to all of them at once goes without the field. A client may
 leave out any field that is not required.
 
+Taking: a part that reads a client's messages in the engine's place takes everything the
+engine takes, and that is more than the types here say. The limits hold for the value as it
+is read:
+- A whole number may also come as `7.0`, as text (`"7"`, `"7.0"`, `"+7"`, `" 7 "`,
+  `"1_000"`), or as true or false (1 and 0). A number may come the same ways, and as text
+  like `"7.5"`, `"1e3"`, `"inf"` or `"nan"`. Where the field takes text too, text stays text.
+- True or false may also come as 1 or 0, or as the text `true`, `false`, `t`, `f`, `yes`,
+  `no`, `y`, `n`, `on`, `off`, `1` or `0`, in small or capital letters.
+- A value may be an older client's word for it, such as `ultracode` for the effort of
+  `set_effort`. The message's `x-engine-checks` says how it is read.
+- A message may use more than one of its `x-shapes`, such as `add_machine` with a link and
+  an address. Its description says which one counts.
+- The JSON is read as Python reads it: of a name that stands twice the last one counts, and
+  `NaN` and `Infinity` are numbers. `NaN` is inside no `minimum` or `maximum`.
+
 `x-engine-checks` says what the engine checks or changes beyond this file. `x-values` are
 the only values a field holds whose type is a plain string. `x-shapes` are the forms a
-message may take, each with only the fields named; exactly one of them has to be used.
+message may take, each with only the fields named; a client writes exactly one of them.
 `x-counted-on` are fields with a default that the window reads without expecting them to
 be missing."""
 

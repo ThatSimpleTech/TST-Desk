@@ -1144,7 +1144,8 @@ class AddMachine(ClientMessage):
     """Pair another computer so its sessions show here (TD-5015). Loopback only.
 
     Either ``link`` (a ``tstdesk://pair`` link) or ``host``, ``port`` and
-    ``code``. The host must be a Tailscale address or a ``*.ts.net`` name.
+    ``code``. When both are there the link counts; a blank one is no link.
+    The host must be a Tailscale address or a ``*.ts.net`` name.
     Runs in the background; the answer is a pushed ``machine_list`` or an
     error: ``pair_failed``, ``pair_locked``, ``machine_unreachable``,
     ``not_tailscale``, ``machine_limit``, ``machine_busy`` or
@@ -2426,7 +2427,10 @@ class SetMcpServer(ClientMessage):
     @field_validator("command", mode="before")
     @classmethod
     def _command_is_argv(cls, value: Any) -> list[str]:
-        """A list of argv tokens, never one string; null is an empty list."""
+        """A list of argv tokens, never one string; null is an empty list.
+
+        A token that is no text is made text, as Python's ``str`` does it.
+        """
         if value is None:
             return []
         if isinstance(value, str):
