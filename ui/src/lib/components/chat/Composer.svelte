@@ -159,10 +159,17 @@
 		}
 	});
 
+	/** The chat whose text went over one line. A look may then give the text a
+	    row of its own; it keeps it until the box is empty, so nothing jumps
+	    while a person writes (TD-5567). */
+	let tallIn: string | null = $state(null);
+	const tall = $derived(tallIn === (session.sessionId ?? ""));
+
 	// Re-measure on every edit; cap growth at MAX_ROWS lines. A look has its own
 	// letters, so the same text can take another height in it (TD-5567).
 	$effect(() => {
 		void value;
+		void tall;
 		void look.current;
 		const box = textarea;
 		if (box === null) return;
@@ -170,7 +177,10 @@
 		const lineHeight = Number.isFinite(computed) ? computed : 24;
 		const maxHeight = lineHeight * MAX_ROWS + COMPOSER_LINE_PADDING;
 		box.style.height = "auto";
-		box.style.height = `${Math.min(box.scrollHeight, maxHeight)}px`;
+		const needed = box.scrollHeight;
+		box.style.height = `${Math.min(needed, maxHeight)}px`;
+		if (value === "") tallIn = null;
+		else if (needed > lineHeight * 2) tallIn = session.sessionId ?? "";
 	});
 
 	/** Vet each file against the caps and the text test, one at a time so the
@@ -523,7 +533,7 @@
 				onhover={(index) => (slashIndex = index)}
 			/>
 		{/if}
-		<div class="entry" data-part="composer-entry" data-model-placement="footer">
+		<div class="entry" data-part="composer-entry" data-state={tall ? "tall" : undefined} data-model-placement="footer">
 			<div class="draft" data-part="composer-draft">
 				<textarea
 					data-part="field-bare"

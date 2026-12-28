@@ -7,6 +7,7 @@
 	import { onDestroy } from 'svelte';
 	import { ARM_MS, clickDecides, newArming, notePress } from '../approval-arming';
 	import { intoView } from '../looks/into-view.svelte.js';
+	import { look } from '../looks/store.svelte.js';
 	import { rowActionFired, rowsQuiet } from '../row-guard';
 
 	interface Props {
@@ -93,7 +94,9 @@
 			onpointerdown={press}
 			onclick={confirm}>{confirmLabel}</button
 		>
-		<button class="btn" data-part="confirm-cancel button" type="button" onclick={cancel}>Cancel</button>
+		<button class="btn" data-part="confirm-cancel button" type="button" onclick={cancel}
+			>{look.current === 'modern' ? 'Keep' : 'Cancel'}</button
+		>
 	</span>
 {:else}
 	<button class={buttonClass} data-part={part} type="button" aria-label={ariaLabel} {disabled} onclick={ask}

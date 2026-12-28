@@ -476,7 +476,8 @@
 	background: color-mix(in srgb, var(--color-err) 9%, transparent);
 }
 
-/* The question of a row stands under it, at the right, where the button was. */
+/* The question of a row stands under it, left with the text, on every page: what
+   it asks, the yes, and the way back. */
 :root[data-look="modern"] [data-part~="settings-content"] :is([data-part~="settings-login"], [data-part~="settings-rule"], [data-part~="settings-device"], [data-part~="settings-machine"], [data-part~="settings-row"]):has(> :is([data-part~="confirm-ask"], [data-part~="settings-confirm"])) {
 	flex-wrap: wrap;
 }
@@ -485,9 +486,45 @@
 	flex: 1 1 100%;
 	flex-flow: row wrap;
 	align-items: center;
-	justify-content: flex-end;
+	justify-content: flex-start;
 	gap: 8px 6px;
 	margin: 10px 0 0;
+}
+
+/* Under the name of the computer or the phone, not under its dot. */
+:root[data-look="modern"] [data-part~="settings-content"] :is([data-part~="settings-device"], [data-part~="settings-machine"]) > [data-part~="settings-confirm"] {
+	margin-left: calc(8px + var(--space-3));
+}
+
+/* So have a key of a server and an app that computer use may not reach. */
+:root[data-look="modern"] :is([data-part~="settings-value"], [data-part~="settings-denied"] [data-part~="settings-list"] > li):has(> [data-part~="confirm-ask"]) {
+	flex-wrap: wrap;
+}
+
+:root[data-look="modern"] :is([data-part~="settings-value"], [data-part~="settings-denied"] [data-part~="settings-list"] > li) > [data-part~="confirm-ask"] {
+	flex: 1 1 100%;
+	gap: 8px 6px;
+	margin-bottom: 6px;
+}
+
+:root[data-look="modern"] [data-part~="confirm-ask"] > [data-part~="confirm-button"][data-part~="link-button"] {
+	min-height: 30px;
+	padding: 4px 12px;
+	border-radius: var(--radius-md);
+	background: color-mix(in srgb, var(--color-err) 10%, transparent);
+	color: var(--color-err);
+	font-weight: var(--weight-medium);
+}
+
+:root[data-look="modern"] [data-part~="confirm-ask"] > [data-part~="confirm-button"][data-part~="link-button"]:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--color-err) 16%, transparent);
+}
+
+/* More than one sentence: each on its own line, then the answers. */
+:root[data-look="modern"] [data-part~="settings-confirm-text"]:is(:has(~ [data-part~="settings-confirm-text"]), [data-part~="settings-confirm-text"] ~ [data-part~="settings-confirm-text"]) {
+	flex: 1 0 100%;
+	margin: 0;
+	text-align: left;
 }
 
 :root[data-look="modern"] [data-part~="confirm-question"],
@@ -697,6 +734,12 @@
 	opacity: 1;
 }
 
+/* Where the installation decides, nothing can be pressed, and one still sees
+   which one it is. */
+:root[data-look="modern"] [data-page="engine"] > [data-part~="choices"] > [data-part~="settings-choice"][data-state~="active"]:disabled {
+	box-shadow: 0 0 0 2px var(--modern-edge-strong);
+}
+
 :root[data-look="modern"] [data-page="engine"] [data-part~="settings-choice"]:disabled > [data-part~="settings-choice-label"] {
 	color: var(--color-ink-muted);
 }
@@ -779,6 +822,20 @@
 
 :root[data-look="modern"] [data-page="model"] [data-part~="settings-row"] > [data-part~="settings-actions"] {
 	margin-top: -5px;
+}
+
+/* On a phone the actions stand under their row anyway, and nothing moves. */
+@media (min-width: 640px) and (pointer: fine), (min-width: 640px) and (pointer: none), (min-width: 640px) and (min-device-height: 500px) {
+	:root[data-look="modern"] [data-page="model"] [data-part~="settings-row"]:has(> [data-part~="settings-actions"][data-state~="asking"]) {
+		flex-wrap: wrap;
+		row-gap: 10px;
+	}
+
+	:root[data-look="modern"] [data-page="model"] [data-part~="settings-row"] > [data-part~="settings-actions"][data-state~="asking"] {
+		flex: 1 1 100%;
+		justify-content: flex-start;
+		margin: 0;
+	}
 }
 
 :root[data-look="modern"] [data-page="model"] [data-part~="settings-ask"] {
@@ -1058,7 +1115,7 @@
 	gap: 0 var(--space-4);
 }
 
-:root[data-look="modern"] [data-page="mcp"] > [data-part~="settings-row"] > * {
+:root[data-look="modern"] [data-page="mcp"] > [data-part~="settings-row"] > :where([data-part]) {
 	grid-column: 1;
 }
 
@@ -1070,7 +1127,7 @@
 	display: contents;
 }
 
-:root[data-look="modern"] [data-page="mcp"] [data-part~="settings-managed-scope"] > * {
+:root[data-look="modern"] [data-page="mcp"] [data-part~="settings-managed-scope"] > :where([data-part]) {
 	grid-column: 1;
 }
 
@@ -1125,7 +1182,7 @@
 	font-family: inherit;
 }
 
-:root[data-look="modern"] [data-page="mcp"] > [data-part~="settings-row"] ~ [data-part~="settings-hint"]:has(+ [data-part~="settings-field"]) {
+:root[data-look="modern"] [data-page="mcp"] > [data-part~="settings-hint"] ~ [data-part~="settings-hint"]:has(+ [data-part~="settings-field"]) {
 	margin-top: var(--space-6);
 }
 
@@ -1429,7 +1486,7 @@
 	padding: 12px 0;
 }
 
-:root[data-look="modern"] [data-part~="config-root"] [data-part~="config-field"] > * {
+:root[data-look="modern"] [data-part~="config-root"] [data-part~="config-field"] > :where([data-part]) {
 	grid-column: 1;
 }
 
@@ -1484,7 +1541,16 @@
 }
 
 :root[data-look="modern"] [data-part~="config-root"] [data-part~="config-control"] > [data-part~="config-input"][inputmode] {
-	flex-basis: 8rem;
+	flex: none;
+	width: 7.5rem;
+}
+
+/* What is wrong with the number stands under it, in its column. */
+:root[data-look="modern"] [data-part~="config-root"] [data-part~="config-control"] > [data-part~="config-input"][inputmode] ~ [data-part~="config-error"] {
+	flex: none;
+	width: 0;
+	min-width: 100%;
+	text-align: right;
 }
 
 :root[data-look="modern"] [data-part~="config-root"] [data-part~="config-choice"] {
@@ -1779,13 +1845,12 @@
 
 /* A computer asks to be paired with: the one thing on this sheet that waits. */
 :root[data-look="modern"] [data-part~="connect-offer"] {
+	--modern-mark-top: 23px;
 	gap: 10px;
-	padding: 16px 18px;
+	padding: 16px 18px 16px 34px;
 	border: 0;
 	border-radius: var(--radius-lg);
 	background: var(--modern-field);
-	box-shadow: inset 3px 0 0 var(--modern-signal);
-	overflow: hidden;
 }
 
 /* While a computer is offered, that is the question; the form's own button waits. */
@@ -2127,14 +2192,8 @@
 	right: 10px;
 }
 
-/* Only what is alive or waits has a colour. */
-:root[data-look="modern"] [data-part~="projects-dot"] {
-	width: 8px;
-	height: 8px;
-	margin: 0 1px;
-}
-
-:root[data-look="modern"] [data-part~="projects-dot"]:not([data-state~="working"], [data-state~="waiting"], [data-state~="needs-you"], [data-state~="failed"], [data-state~="error"]) {
+/* The marks of the list of chats; a quiet chat has a light one. */
+:root[data-look="modern"] [data-part~="projects-dot"][data-state~="finished"] {
 	background: var(--modern-edge);
 }
 
@@ -2201,7 +2260,7 @@
 		align-items: start;
 	}
 
-	:root[data-look="modern"] [data-part~="projects-home-cols"] > * {
+	:root[data-look="modern"] [data-part~="projects-home-cols"] > :where([data-part]) {
 		grid-column: 2;
 	}
 
@@ -2388,13 +2447,12 @@
 
 /* What is signed: the one thing here that needs a person's name under it. */
 :root[data-look="modern"] [data-part~="charter-confirm"] {
+	--modern-mark-top: 20px;
 	gap: 12px;
-	padding: 14px 16px;
+	padding: 14px 16px 14px 34px;
 	border: 0;
 	border-radius: 10px;
 	background: var(--modern-field);
-	box-shadow: inset 3px 0 0 var(--modern-signal);
-	overflow: hidden;
 }
 
 :root[data-look="modern"] [data-part~="charter-wall"] {
@@ -2500,7 +2558,7 @@
 	padding: 28px 32px 40px;
 }
 
-:root[data-look="modern"] [data-part~="scheduled-list-col"] > * {
+:root[data-look="modern"] [data-part~="scheduled-list-col"] > :where([data-part]) {
 	max-width: 47.5rem;
 	margin-inline: auto;
 }
@@ -2683,7 +2741,7 @@
 	border-top: 1px solid var(--color-hairline);
 }
 
-:root[data-look="modern"] [data-part~="scheduled-history-run"] > * {
+:root[data-look="modern"] [data-part~="scheduled-history-run"] > :where([data-part]) {
 	grid-column: 1;
 }
 
@@ -2833,7 +2891,7 @@
 	}
 
 	/* The form is as wide as a form reads, not as the window is. */
-	:root[data-look="modern"] [data-page="form"] > [data-part~="scheduled-form-col"] > * {
+	:root[data-look="modern"] [data-page="form"] > [data-part~="scheduled-form-col"] > :where([data-part]) {
 		width: 100%;
 		max-width: 34rem;
 		margin-inline: auto;
@@ -2920,12 +2978,29 @@
 
 /* It waits for a person: the same field and yellow as wherever one is asked. */
 :root[data-look="modern"] [data-part~="code-page-needs"] {
+	--modern-mark-top: 15px;
 	margin-top: 12px;
-	padding: 10px 16px 11px;
+	padding: 10px 16px 11px 34px;
 	border-radius: 10px;
 	background: var(--modern-field);
-	box-shadow: inset 3px 0 0 var(--modern-signal);
-	overflow: hidden;
+}
+
+/* Where a field waits for a person, the yellow dot stands before its first
+   words, as at the end of a turn in the chat. */
+:root[data-look="modern"] :is([data-part~="code-page-needs"], [data-part~="charter-confirm"], [data-part~="connect-offer"]) {
+	position: relative;
+}
+
+:root[data-look="modern"] :is([data-part~="code-page-needs"], [data-part~="charter-confirm"], [data-part~="connect-offer"])::before {
+	content: "";
+	position: absolute;
+	top: var(--modern-mark-top);
+	left: 14px;
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--modern-signal);
+	box-shadow: 0 0 0 1px var(--modern-ring);
 }
 
 :root[data-look="modern"] [data-part~="code-page-label"] {
@@ -3135,6 +3210,13 @@
 		row-gap: 10px;
 	}
 
+	/* A button at the right is taller than the words of its row: the sentence
+	   under the row starts below it. */
+	:root[data-look="modern"] [data-part~="settings-content"] :is([data-part~="settings-row"], [data-part~="settings-block"]):has(> [data-part~="button"]):has(+ [data-part~="settings-hint"]) {
+		align-items: center;
+		padding-bottom: 9px;
+	}
+
 	/* Choices and fields go under the words when both do not fit. */
 	:root[data-look="modern"] [data-part~="settings-content"] :is([data-part~="settings-row"], [data-part~="settings-block"]):has(> :is([data-part~="choices"], [data-part~="field"])) {
 		align-items: center;
@@ -3312,6 +3394,14 @@
 
 	:root[data-look="modern"] [data-part~="config-root"] [data-part~="config-control"] > [data-part~="config-input"]:not(textarea) {
 		flex-basis: 100%;
+	}
+
+	/* Here there is room beside the number. */
+	:root[data-look="modern"] [data-part~="config-root"] [data-part~="config-control"] > [data-part~="config-input"][inputmode] ~ [data-part~="config-error"] {
+		flex: 0 1 auto;
+		width: auto;
+		min-width: 0;
+		text-align: left;
 	}
 
 	:root[data-look="modern"] [data-part~="config-root"] [data-part~="config-entry-head"] {

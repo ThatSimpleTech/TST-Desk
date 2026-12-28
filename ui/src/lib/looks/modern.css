@@ -6,7 +6,8 @@
  * The folder and the numbers are a thin line at the foot of the window: there
  * when looked for, never in the way. No line where a change of tone or some
  * air does it. Ink is for what a person presses. The yellow is for one thing
- * only: something is alive or waits for the person.
+ * only: something waits for the person, or listens to them. What works by
+ * itself has another shape, a ring that turns.
  *
  * Four files, read in this order:
  *   modern.css        values, shared parts, the window itself: header, foot
@@ -65,7 +66,6 @@
 	--modern-desk:          #efefef;   /* what everything lies on */
 	--modern-sheet-edge:    #dedede;   /* round a sheet, and round the open chat's row */
 	--modern-field:         #f3f3f3;   /* the message box, on its sheet */
-	--modern-panel:         #f4f4f4;   /* the settings menu */
 	--modern-soft:          #e4e4e4;   /* the chosen one, a quiet button */
 	--modern-soft-hover:    #e7e7e7;   /* a row under the pointer */
 	--modern-press:         #e2e2e2;   /* a quiet button under the pointer */
@@ -76,6 +76,11 @@
 	--modern-raised:        #ffffff;   /* the chosen one of a few, on the soft ground */
 	--modern-ink-hover:     #3a3a3a;
 	--modern-ring:          rgb(0 0 0 / 0.45);   /* holds the yellow dot together on white */
+	/* The ground of a bar that asks. Chromium leaves the round corners of a part
+	   that scrolls unpainted (black in a window) when its ground is wholly
+	   opaque and a text field with round corners lies in it. This hair of
+	   clearness ends that, and paints the same colour. */
+	--modern-bar-ground:    color-mix(in srgb, var(--color-ground) 99.7%, transparent);
 	--modern-signal:        #ffe501;   /* the one signal; the same in both themes */
 	--modern-on-signal:     #171717;
 
@@ -188,7 +193,6 @@
 		--modern-desk:          #111111;
 		--modern-sheet-edge:    #2b2b2b;
 		--modern-field:         #282828;
-		--modern-panel:         #171717;
 		--modern-soft:          #2b2b2b;
 		--modern-soft-hover:    #1f1f1f;
 		--modern-press:         #353535;
@@ -238,7 +242,6 @@
 	--modern-desk:          #111111;
 	--modern-sheet-edge:    #2b2b2b;
 	--modern-field:         #282828;
-	--modern-panel:         #171717;
 	--modern-soft:          #2b2b2b;
 	--modern-soft-hover:    #1f1f1f;
 	--modern-press:         #353535;
@@ -282,33 +285,44 @@
 
 /* ── Marks that mean something ── */
 
-/* Yellow: it runs, or it waits for the person. A fine ring keeps the yellow
-   visible on white. */
-:root[data-look="modern"] [data-part~="dot"][data-state~="working"],
-:root[data-look="modern"] [data-part~="dot"][data-state~="needs_you"],
-:root[data-look="modern"] [data-part~="dot"][data-state~="waiting"],
-:root[data-look="modern"] [data-part~="dot"][data-state~="waiting_server"],
-:root[data-look="modern"] [data-part~="facts-status"]:is([data-state~="working"], [data-state~="checking"], [data-state~="waiting"], [data-state~="waiting_server"]) [data-part~="facts-dot"] {
+/* Yellow and full: it waits for the person. Paused does too, and it is one of
+   those the count over the list counts. A fine ring keeps the yellow visible on
+   white. The list, the banner and the foot line show the same mark. */
+:root[data-look="modern"] [data-part~="dot"]:is([data-state~="needs_you"], [data-state~="waiting"], [data-state~="paused"]),
+:root[data-look="modern"] [data-part~="facts-status"][data-state~="waiting"] [data-part~="facts-dot"],
+:root[data-look="modern"] [data-part~="banner"][data-state~="paused"] [data-part~="banner-dot"] {
 	background: var(--modern-signal);
 	box-shadow: 0 0 0 1px var(--modern-ring);
 }
 
-/* A chat that waits breathes in the same yellow. */
+/* It works, or a computer is being reached: nothing to do for the person, so
+   no yellow and another shape, a ring in ink that turns. It is a pixel wider
+   all round than a dot and takes the same room. */
+:root[data-look="modern"] [data-part~="dot"]:is([data-state~="working"], [data-state~="waiting_server"], [data-state~="info"]),
+:root[data-look="modern"] [data-part~="facts-status"]:is([data-state~="working"], [data-state~="checking"], [data-state~="waiting_server"]) [data-part~="facts-dot"],
+:root[data-look="modern"] [data-part~="connection-pill"][data-state~="info"] [data-part~="connection-dot"] {
+	box-sizing: border-box;
+	width: 10px;
+	height: 10px;
+	margin: -1px;
+	border: 2px solid color-mix(in srgb, var(--color-ink) 20%, transparent);
+	border-top-color: var(--color-ink);
+	border-right-color: var(--color-ink);
+	background: transparent;
+	box-shadow: none;
+	animation: none;
+}
+
 @media (prefers-reduced-motion: no-preference) {
-	:root[data-look="modern"] [data-part~="rail-row-dot"][data-state~="needs_you"] {
-		animation-name: modern-waits;
+	:root[data-look="modern"] [data-part~="dot"]:is([data-state~="working"], [data-state~="waiting_server"], [data-state~="info"]),
+	:root[data-look="modern"] [data-part~="facts-status"]:is([data-state~="working"], [data-state~="checking"], [data-state~="waiting_server"]) [data-part~="facts-dot"],
+	:root[data-look="modern"] [data-part~="connection-pill"][data-state~="info"] [data-part~="connection-dot"] {
+		animation: modern-turns 1.2s linear infinite;
 	}
 }
 
-@keyframes modern-waits {
-	0%, 100% { box-shadow: 0 0 0 1px var(--modern-ring), 0 0 0 1px color-mix(in srgb, var(--modern-signal) 70%, transparent); }
-	60% { box-shadow: 0 0 0 1px var(--modern-ring), 0 0 0 6px transparent; }
-}
-
-/* Paused is a ring: nothing moves, nothing is wrong. */
-:root[data-look="modern"] [data-part~="dot"][data-state~="paused"] {
-	background: transparent;
-	box-shadow: inset 0 0 0 2px var(--color-ink-muted);
+@keyframes modern-turns {
+	to { transform: rotate(360deg); }
 }
 
 /* ── Buttons ── */
@@ -476,11 +490,6 @@
 	border-radius: 6px;
 	background: var(--modern-press);
 	font-weight: var(--weight-normal);
-}
-
-:root[data-look="modern"] [data-part~="connection-pill"][data-state~="info"] [data-part~="connection-dot"] {
-	background: var(--modern-signal);
-	box-shadow: 0 0 0 1px var(--modern-ring);
 }
 
 /* ── What a part takes from the state of another ──
@@ -853,7 +862,7 @@
 	line-height: 16px;
 }
 
-:root[data-look="modern"] [data-part~="rail-row"]:is([data-state~="needs_you"], [data-state~="waiting"], [data-state~="failed"], [data-state~="cut_off"], [data-state~="working"]) [data-part~="rail-row-state"] {
+:root[data-look="modern"] [data-part~="rail-row"]:is([data-state~="needs_you"], [data-state~="waiting"], [data-state~="paused"], [data-state~="failed"], [data-state~="cut_off"], [data-state~="working"]) [data-part~="rail-row-state"] {
 	color: var(--color-ink);
 }
 
@@ -1512,7 +1521,7 @@
 		grid-template-rows: auto auto auto minmax(0, 1fr) repeat(7, auto) minmax(30px, auto);
 	}
 
-	:root[data-look="modern"] main > * {
+	:root[data-look="modern"] main > :where([data-part]) {
 		grid-column: 2;
 	}
 
@@ -1555,7 +1564,7 @@
 
 	/* The smallest step on the sheets, a hair under 4px, as the design was
 	   drawn: 4px moves every line of the chat by up to a pixel. */
-	:root[data-look="modern"] [data-part~="split"] > * {
+	:root[data-look="modern"] [data-part~="split"] > :where([data-part]) {
 		--space-1: 0.25rem;
 	}
 
@@ -1563,7 +1572,7 @@
 		margin: 8px 8px 0 0;
 		border: 1px solid var(--modern-sheet-edge);
 		border-radius: 12px;
-		background: var(--color-ground);
+		background: var(--modern-bar-ground);
 	}
 
 	:root[data-look="modern"] main > [data-part~="approval-bar"] { max-height: 46vh; }
@@ -1704,6 +1713,12 @@
 		min-width: 0;
 	}
 
+	/* From the second line on the text has the whole width, and the choices
+	   stand under it. */
+	:root[data-look="modern"] [data-part~="composer-entry"][data-state~="tall"] > [data-part~="composer-draft"] {
+		flex: 1 0 100%;
+	}
+
 	:root[data-look="modern"] [data-part~="composer-bar"] {
 		max-width: 100%;
 		margin-left: auto;
@@ -1784,14 +1799,6 @@
 
 	:root[data-look="modern"] [data-part~="chat-column"] > [data-part~="chat-empty"] {
 		display: contents;
-	}
-
-	:root[data-look="modern"] [data-part~="chat-empty"] ~ :where([data-part]) {
-		order: 2;
-	}
-
-	:root[data-look="modern"] [data-part~="chat-empty"] > * {
-		order: 1;
 	}
 
 	:root[data-look="modern"] [data-part~="chat-empty"] > [data-part~="chat-hello"] {
@@ -1977,9 +1984,19 @@
 		display: var(--modern-step, inline-flex);
 	}
 
+	/* What opens from the line stands over all of it: on a narrow phone, or
+	   with larger letters, it has two rows. */
+	:root[data-look="modern"] [data-part~="foot"] {
+		position: relative;
+	}
+
+	:root[data-look="modern"] [data-part~="foot"] :is([data-part~="context-gauge"], [data-part~="cost-meter"], [data-part~="workspace-picker"]) {
+		position: static;
+	}
+
 	:root[data-look="modern"] :is([data-part~="context-popover"], [data-part~="cost-popover"], [data-part~="workspace-menu"]) {
-		position: fixed;
-		bottom: 34px;
+		position: absolute;
+		bottom: calc(100% + 4px);
 	}
 
 	/* A list of folders takes the width of the phone, not of its button. */
@@ -2034,6 +2051,26 @@
 		line-height: 24px;
 	}
 
+	:root[data-look="modern"] [data-part~="fold-summary"] {
+		min-height: 21px;
+	}
+
+	:root[data-look="modern"] [data-part~="trust-button"] {
+		min-height: 26px;
+	}
+
+	:root[data-look="modern"] [data-part~="chat-jump"] {
+		min-height: 32px;
+	}
+
+	:root[data-look="modern"] [data-part~="chat-suggestion"] {
+		min-height: 34px;
+	}
+
+	:root[data-look="modern"] [data-part~="rail-account"] {
+		min-height: 41px;
+	}
+
 	:root[data-look="modern"] [data-part~="switch"] {
 		width: 48px;
 		height: 28px;
@@ -2072,5 +2109,98 @@
 @media (hover: none) {
 	:root[data-look="modern"] [data-part~="message-actions"] {
 		opacity: 1;
+	}
+}
+
+/* A thumb gets 44 px of height round the small things of the message box and of
+   an answer, and as much width as the neighbours leave. What is drawn stays. */
+@media (pointer: coarse) {
+	:root[data-look="modern"] :is([data-part~="model-mode"], [data-part~="composer-attach"], [data-part~="composer-send"], [data-part~="message-action"], [data-part~="read-aloud-button"]) {
+		position: relative;
+	}
+
+	:root[data-look="modern"] :is([data-part~="model-mode"], [data-part~="composer-attach"], [data-part~="composer-send"], [data-part~="message-action"], [data-part~="read-aloud-button"])::after {
+		content: "";
+		position: absolute;
+		inset: calc((100% - 44px) / 2) -2px;
+	}
+
+	/* This one cuts off what stands out of it, so it is taller itself, with a
+	   colour that stays inside the lines. */
+	:root[data-look="modern"] [data-part~="model-chip"] {
+		margin-block: -11px;
+		border: solid transparent;
+		border-width: 11px 0;
+		border-radius: 6px / 17px;
+		background-clip: padding-box;
+	}
+}
+
+/* ══ The system paints with its own few colours ═════════════════════════ */
+
+/* A contrast theme takes every ground away, and with it what a switch, a chosen
+   part and a button without a frame are made of. They get lines, and nothing
+   else in the look changes. */
+@media (forced-colors: active) {
+	:root[data-look="modern"] [data-part~="switch"] {
+		border: 1px solid ButtonText;
+		background: ButtonFace;
+		forced-color-adjust: none;
+	}
+
+	:root[data-look="modern"] [data-part~="switch"]::after {
+		top: 50%;
+		left: 1px;
+		translate: 0 -50%;
+		background: ButtonText;
+	}
+
+	:root[data-look="modern"] [data-part~="switch"]:is([aria-checked="true"], [aria-pressed="true"]) {
+		background: Highlight;
+	}
+
+	:root[data-look="modern"] [data-part~="switch"]:is([aria-checked="true"], [aria-pressed="true"])::after {
+		background: HighlightText;
+	}
+
+	/* The chosen one of a few. The ring of the keyboard goes before it. */
+	:root[data-look="modern"] :is([data-part~="choices"], [data-part~="config-segments"]) > :is([data-state~="active"], [aria-checked="true"], [aria-pressed="true"]):not(:only-child, :focus-visible) {
+		outline: 2px solid Highlight;
+	}
+
+	/* The other sheets take the frame of a button away in many places; here it
+	   is back in all of them. The two numbers in the foot line never had one. */
+	:root[data-look="modern"] :is([data-part~="button"]:not([data-part~="context-button"], [data-part~="cost-button"]), [data-part~="trust-button"]) {
+		border: 1px solid ButtonText !important;
+	}
+
+	/* Such a theme paints a clear edge too. These two are room, not a line. */
+	:root[data-look="modern"] [data-part~="queue-text"] {
+		border-color: Canvas !important;
+	}
+
+	:root[data-look="modern"] [data-part~="model-chip"] {
+		border-color: transparent;
+		background: none !important;
+		color: ButtonText;
+		forced-color-adjust: none;
+	}
+
+	:root[data-look="modern"] [data-part~="model-chip"] :is([data-part~="badge"], [data-part~="model-caret"]) {
+		forced-color-adjust: auto;
+	}
+
+	:root[data-look="modern"] [data-part~="model-chip"]:focus-visible {
+		outline-color: Highlight;
+	}
+
+	/* The marks: what waits for the person, and what went wrong. */
+	:root[data-look="modern"] [data-part~="dot"]:is([data-state~="needs_you"], [data-state~="waiting"], [data-state~="paused"], [data-state~="failed"], [data-state~="cut_off"]),
+	:root[data-look="modern"] [data-part~="facts-status"]:is([data-state~="waiting"], [data-state~="failed"], [data-state~="cut_off"]) [data-part~="facts-dot"],
+	:root[data-look="modern"] [data-part~="banner-dot"],
+	:root[data-look="modern"] :is([data-part~="turn-ending"][data-state~="needs_you"], [data-part~="code-page-needs"], [data-part~="charter-confirm"], [data-part~="connect-offer"], [data-part~="scheduled-card-run"][data-state~="needs-you"], [data-part~="scheduled-history-when"][data-state~="needs-you"])::before {
+		background: CanvasText !important;
+		box-shadow: none;
+		forced-color-adjust: none;
 	}
 }
