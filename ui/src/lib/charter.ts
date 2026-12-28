@@ -51,6 +51,11 @@ export function charterShellMemory(caps: CharterFields["caps"]): number | null {
 	return typeof mb === "number" && Number.isFinite(mb) ? mb : null;
 }
 
+/** Sign-card text for a limit. Null in CHARTER.md is a run without that limit. */
+export function limitCopy(limit: number | null, before = "", after = ""): string {
+	return limit === null ? "no limit" : `${before}${limit}${after}`;
+}
+
 /** Sign-card line for the shell memory cap (TD-5116). */
 export function shellMemoryCopy(caps: CharterFields["caps"]): string {
 	const mb = charterShellMemory(caps);
@@ -84,8 +89,8 @@ export function charterPayload(fields: CharterFields): Record<string, unknown> {
 
 /** Caps as the daemon takes them. An unset shell memory cap is left out, so
  *  the run keeps the workspace's (TD-5116); a set one is never dropped. */
-function capsPayload(caps: CharterFields["caps"]): Record<string, number> {
-	const out: Record<string, number> = {
+function capsPayload(caps: CharterFields["caps"]): Record<string, number | null> {
+	const out: Record<string, number | null> = {
 		spend_usd: caps.spend_usd,
 		wall_clock_hours: caps.wall_clock_hours,
 		max_iterations: caps.max_iterations,

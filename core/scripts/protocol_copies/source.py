@@ -37,10 +37,9 @@ class WireField:
     #: Has a default, and the window may still count on it.
     always: bool
     comment: str
-    #: The window's name for the field's type, and what it leaves out of it.
+    #: The window's name for the field's type, and the only values of a plain string.
     type_name: str | None
     values: tuple[str, ...]
-    not_null: bool
 
     @property
     def optional(self) -> bool:
@@ -228,7 +227,6 @@ class _Reader:
             comment=plain(text),
             type_name=comment.tags.get("name"),
             values=tuple(re.findall(r'"([^"]*)"', values)),
-            not_null="notnull" in comment.tags,
         )
 
     def read(self, node: ast.expr, module: _Module, section: str) -> WireType:

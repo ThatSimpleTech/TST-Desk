@@ -4106,9 +4106,12 @@ export interface CharterBoundary {
  *  out on the machine that runs the command, so a file written on a big box does not pin
  *  its number. */
 export interface CharterCaps {
-  spend_usd: number;
-  wall_clock_hours: number;
-  max_iterations: number;
+  /** US dollars. Null is no limit. */
+  spend_usd: number | null;
+  /** Null is no limit. */
+  wall_clock_hours: number | null;
+  /** Null is no limit. */
+  max_iterations: number | null;
   /** MiB one shell command may use (TD-5116). Unset or null: the workspace's
    *  `caps.shell_memory_mb`, else half of the machine's RAM. */
   shell_memory_mb?: number | null;

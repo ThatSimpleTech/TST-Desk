@@ -11097,6 +11097,7 @@
    "additionalProperties": false,
    "properties": {
     "spend_usd": {
+     "description": "US dollars. Null is no limit.",
      "anyOf": [
       {
        "minimum": 0,
@@ -11109,6 +11110,7 @@
      "default": null
     },
     "wall_clock_hours": {
+     "description": "Null is no limit.",
      "anyOf": [
       {
        "minimum": 0,
@@ -11121,6 +11123,7 @@
      "default": null
     },
     "max_iterations": {
+     "description": "Null is no limit.",
      "anyOf": [
       {
        "minimum": 1,

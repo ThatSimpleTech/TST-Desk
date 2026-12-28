@@ -114,11 +114,11 @@ class CapsSection(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    #: @notnull
+    #: US dollars. Null is no limit.
     spend_usd: float | None = Field(default=None, ge=0)
-    #: @notnull
+    #: Null is no limit.
     wall_clock_hours: float | None = Field(default=None, ge=0)
-    #: @notnull
+    #: Null is no limit.
     max_iterations: int | None = Field(default=None, ge=1)
     #: MiB one shell command may use (TD-5116). Unset or null: the workspace's
     #: ``caps.shell_memory_mb``, else half of the machine's RAM.

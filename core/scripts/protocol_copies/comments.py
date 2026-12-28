@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass, field
 
 CLASS_TAGS = {"guide", "always", "omits", "local", "own", "name", "window", "shapes", "reply"}
-FIELD_TAGS = {"name", "values", "notnull"}
+FIELD_TAGS = {"name", "values"}
 _TAG = re.compile(r"^@([a-z]+)\b ?(.*)$")
 _ROLE = re.compile(r":[a-z:]+:`~?([^`]+)`")
 _BULLET = re.compile(r"^\s*(?:[-*]|\d+\.) ")

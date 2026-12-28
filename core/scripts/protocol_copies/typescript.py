@@ -143,9 +143,7 @@ class _Writer:
 
     @staticmethod
     def narrowed(wire: WireType, field: WireField) -> WireType:
-        """The type as the window takes it: ``@values`` for a plain string, ``@notnull``."""
-        if field.not_null:
-            wire = without_null(wire)
+        """The type as the window takes it: ``@values`` for a plain string."""
         if not field.values:
             return wire
         options = wire.options if isinstance(wire, OneOf) else (wire,)

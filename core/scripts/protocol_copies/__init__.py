@@ -40,6 +40,4 @@ Above a field:
 
 - ``@name X``: gives the field's type a name of its own in the window.
 - ``@values "a", "b"``: the only values a plain string field holds.
-- ``@notnull``: the window's type leaves null out, though the engine may
-  send it.
 """
