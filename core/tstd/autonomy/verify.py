@@ -25,7 +25,7 @@ from ..provider import (
     complete_streamed,
     content_as_text,
 )
-from ..verdict import read_verdict
+from ..verdict import names_failing_tests, read_verdict
 from .review_fit import (
     fit_review_prompt,
     log_review_fit,
@@ -152,7 +152,7 @@ def parse_verdict(text: str) -> tuple[VerifyVerdict, str]:
     """Read pass, fail or error from a validator reply.
 
     ``error`` is "not reviewed": no answer, or one that states no verdict.
-    Only a stated pass is a pass (TD-5520).
+    Only a stated pass is a pass (TD-5520), and one that names failing tests is none.
     """
     summary = text.strip()
     if not summary:
@@ -161,6 +161,11 @@ def parse_verdict(text: str) -> tuple[VerifyVerdict, str]:
     if stated is None:
         return "error", (
             "The reviewer gave no clear pass or fail, so this counts as not reviewed. "
+            f"It said:\n{summary}"
+        )
+    if stated.verdict == "pass" and names_failing_tests(summary):
+        return "error", (
+            "The reviewer said pass and named tests that fail, so this counts as not reviewed. "
             f"It said:\n{summary}"
         )
     return stated.verdict, summary

@@ -6,7 +6,8 @@ programs that are known to write a file, and from inline Python or JavaScript
 that opens one. A command that writes outside the workspace or to the chat's
 scratch folder, or prints into a ``.log``, changes nothing a check looked at. One
 that only removes files wrote nothing that wants a check, but what passed before
-it may not pass now: a file that git keeps was work, and its going is an edit. Whether the files are others afterwards, and which ones a
+it may not pass now: a file that git keeps was work, and its going is an edit.
+Whether the files are others afterwards, and which ones a
 script wrote without saying so, is for :mod:`tstd.file_changes` to tell.
 """
 

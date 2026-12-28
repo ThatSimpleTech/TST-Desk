@@ -39,7 +39,10 @@ DOD_INSTRUCTION = (
     "Reply with exactly GREEN or RED."
 )
 
-_LAST_ASSISTANT_CHARS = 500
+#: How much of the reply the judge reads: its start, and mostly its end, where the result
+#: stands (TD-5580).
+JUDGED_CHARS = 2000
+_JUDGED_HEAD = 500
 _DETAIL_CHARS = 500
 
 
@@ -153,13 +156,21 @@ def last_assistant_text(conversation: Sequence[ChatMessage]) -> str:
     return line
 
 
+def judged_part(reply: str) -> str:
+    """What the judge reads of *reply*."""
+    if len(reply) <= JUDGED_CHARS:
+        return reply
+    mark = "\n…\n"
+    return reply[:_JUDGED_HEAD] + mark + reply[-(JUDGED_CHARS - _JUDGED_HEAD - len(mark)) :]
+
+
 def dod_worker_prompt(item: str, objective: str, last_assistant: str) -> str:
     """The worker's GREEN/RED question for one prose item."""
     return (
         f"{DOD_INSTRUCTION}\n\n"
         f"Objective: {objective}\n"
         f"Item: {item}\n"
-        f"Last assistant: {last_assistant[:_LAST_ASSISTANT_CHARS]}\n"
+        f"Last assistant: {judged_part(last_assistant)}\n"
         "Verdict:"
     )
 

@@ -195,6 +195,12 @@ async def chat(project: Path) -> AsyncIterator[Chat]:
     await chat.close()
 
 
+def _kept_by_git(root: Path, *files: str) -> None:
+    who = ["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+    for args in (["init"], ["add", *files], ["commit", "-m", "x"]):
+        subprocess.run(["git", *who, *args], cwd=root, check=True, capture_output=True)
+
+
 def _rounds(chat: Chat) -> int:
     events = chat.session.event_log.all_events
     return sum(isinstance(e, TodoLoop) and e.kind == "review_started" for e in events)
@@ -273,9 +279,7 @@ async def test_a_file_of_the_work_that_is_gone_after_the_last_pass(
     for file in ("notes.py", "src/tax.py", "out.txt", "dist/app.js"):
         (project / file).parent.mkdir(exist_ok=True)
         (project / file).write_text("x", encoding="utf-8")
-    who = ["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
-    for args in (["init"], ["add", "notes.py", "src"], ["commit", "-m", "x"]):
-        subprocess.run(["git", *who, *args], cwd=project, check=True, capture_output=True)
+    _kept_by_git(project, "notes.py", "src")
     chat = Chat(project, mode="off")
     write_and_test = [write("y", "page.py"), shell(TEST)]
     command = command.replace("/tmp/none/../", str(project.parent))

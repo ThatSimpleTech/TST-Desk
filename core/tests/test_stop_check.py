@@ -559,6 +559,20 @@ class TestWorkerCheckAndGoal:
         assert second.startswith("The headline has them too now.\n")
         await runner.cancel()
 
+    async def test_the_judge_reads_how_a_long_report_ends(self, tmp_path: Path) -> None:
+        """The result of a long report stands below everything else (TD-5580)."""
+        middle = "\n".join(f"- Line {n} of the invoice was added up." for n in range(200))
+        report = f"I added up the invoice.\n\n{middle}\n\nThe total with tax is 119 dollars."
+        session, mock, runner = await _text_run(
+            tmp_path, [_say(report)], ["GREEN"], _boundary("The reply names the total")
+        )
+        await wait_for_turn(session, 1, 10.0)
+        judged = _last_user(_worker(mock)[0]).split("Last assistant: ")[1]
+        assert judged.startswith("I added up the invoice.")
+        assert "The total with tax is 119 dollars.\nVerdict:" in judged
+        assert len(judged) < len(report) / 2
+        await runner.cancel()
+
     @pytest.mark.parametrize("command", [False, True], ids=["words failed", "a command failed"])
     async def test_what_was_written_before_words_failed_is_not_judged_again(
         self, tmp_path: Path, command: bool

@@ -64,6 +64,34 @@ _OTHER_LABELS = (
 )
 
 
+_FAIL = r"fail(?:s|ed|ing|ures?)?\b"
+_SOME = r"(?:[1-9]\d*|one|two|three|four|five|some|several|many|a\s+few|both|all)"
+#: "2 tests fail", "3 failing tests", "the tests are failing", "Tests: FAILED", "2 failed, 9
+#: passed".
+_TESTS_FAIL = re.compile(
+    rf"\btests?\s+(?:(?:still|now|are|is|do|also)\s+){{0,2}}{_FAIL}"
+    rf"|\b{_SOME}\s+(?:still\s+)?fail(?:ing|ed)\s+(?:\w+\s+)?tests?\b"
+    rf"|\btests?\b[\"'*_`]*\s*[:=]{_FEW_MARKS}{_FAIL}(?!\W{{0,5}}0\b)"
+    r"|\b\d+\s+passed\b\W{1,3}(?:and\s+)?[1-9]\d*\s+failed\b"
+    r"|\b[1-9]\d*\s+failed\b\W{1,3}(?:and\s+)?\d+\s+passed\b",
+    re.IGNORECASE,
+)
+#: The same sentence says that none do, or that they did, or would.
+_NOT_NOW = re.compile(
+    r"\b(?:0|no|none|zero|not|never|cannot|before|without|until|previously|earlier|used\s+to|"
+    r"was|were|had|would|could|should|if|when|whenever|expected)\b|n['\u2019]t\b",
+    re.IGNORECASE,
+)
+
+
+def names_failing_tests(reply: str) -> bool:
+    """Whether *reply* says that tests fail now: "Verdict: pass, but 2 tests fail" (TD-5549)."""
+    return any(
+        _TESTS_FAIL.search(sentence) and not _NOT_NOW.search(sentence)
+        for sentence in re.split(r"\n|(?<=[.;!?])\s", reply)
+    )
+
+
 @dataclass(frozen=True)
 class Stated(Generic[V]):
     """A verdict a reply states, and where its statement ends."""
