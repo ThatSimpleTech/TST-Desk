@@ -24424,6 +24424,9 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
   union then builds all its models with the first message.
 - `late.py` names each library that comes late, and the modules import it from there. Other option: import inside each
   function that uses one. The names at the top of a module, which the tests replace, would be gone.
+- A chat that is opened loads the web library, 5 MB, before any turn needs it. Other option: with the first turn. That
+  was tried: the first answer after a start came 70 ms later, and the memory was gone all the same after half a
+  minute, when the engine looks at the model cards.
 - `late_re` holds back only patterns whose files say so. Swapping `re.compile` for the whole program would do it to
   the libraries too.
 - The events of one shape share one `model_fields_set`. The price: a field that is set on a logged event is noted for
@@ -24440,7 +24443,7 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
   and an older host would then not find the engine where it has always been.
 - macOS and Windows keep the one file. On macOS each library in a folder has to be signed and notarised on its own; on
   Windows the installer has to replace libraries that a running engine has open. Neither can be tried on Linux.
-- The price of the folder: the installed `.deb` takes 121 MB instead of 79. The download is smaller, 52 MB instead of
+- The price of the folder: the installed `.deb` takes 122 MB instead of 79. The download is smaller, 52 MB instead of
   61, and `/tmp` gets nothing.
 - An update over a running one-file version still leaves that one unable to load what it has not loaded yet, until
   the app is started again. The same goes for a step back to the one-file version, or a removal, under a running folder.
