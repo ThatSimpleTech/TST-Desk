@@ -32,6 +32,7 @@ from .autonomy.classifier import DecisionClass
 from .autonomy.judgment import JudgmentBackend
 from .boundary_config import BoundaryConfig
 from .compaction import ContextMeter, window_user_turns
+from .event_memory import share_repeated
 from .hooks import HookRunner
 from .local_time import SentAt, sent_now
 from .logging import KeyStreams, get_logger, redact_structure
@@ -400,6 +401,7 @@ class SessionEventLog:
         # the time it was first logged.
         if event.ts is None:
             event.ts = time.time()
+        share_repeated(event)
         self._events.append(event)
         self._new_event.set()
         self._new_event = asyncio.Event()
@@ -531,6 +533,8 @@ class SessionEventLog:
         Used on revive. Re-adding would mint new seqs and rewrite disk.
         """
         ordered = sorted(events, key=_seq_of)
+        for event in ordered:
+            share_repeated(event)
         self._events = ordered
         self._ordered = True
         self._seq = max(event.seq for event in ordered) if ordered else 0

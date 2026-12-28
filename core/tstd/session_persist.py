@@ -22,6 +22,7 @@ from typing import Any, cast
 
 from .config import DEFAULT_LOG_MAX_EVENTS
 from .data_version import read_only
+from .event_memory import share_repeated
 from .logging import get_logger, redact_secrets
 from .protocol import DaemonEvent, EventUnreadable, HandshakeError, parse_daemon_event
 from .provider import ChatMessage, FunctionCall, MessageContent, ToolCall
@@ -369,7 +370,16 @@ class SessionPersist:
         The counts are kept for the next append only when the file is what
         was read and rewritten here: a failed rewrite leaves them unknown.
         """
-        read = self._read_events(events_path)
+        kept, trimmed = self._read_and_settle(session_id, events_path)
+        earliest = kept[0].seq if kept else appended
+        return AppendResult(earliest_seq=earliest, trimmed=trimmed)
+
+    def _read_and_settle(self, session_id: str, path: Path) -> tuple[list[DaemonEvent], bool]:
+        """The events to keep of the file at *path*, and whether others were dropped.
+
+        The caller holds the write lock.
+        """
+        read = self._read_events(path)
         loaded = [] if read is None else read
         out_of_order = any(a.seq > b.seq for a, b in pairwise(loaded))
         if out_of_order:
@@ -377,17 +387,17 @@ class SessionPersist:
         kept = self._window(loaded)
         written = True
         if out_of_order or len(kept) < len(loaded):
-            written = self._rewrite_events(events_path, kept)
+            written = self._rewrite_events(path, kept)
         with contextlib.suppress(OSError):
-            if written and read is not None:
+            # Half a line at the end (a crash): the next append sees to it.
+            if written and read is not None and not _ends_mid_line(path):
                 self._on_disk[session_id] = _OnDisk(
-                    stamp=_stamp_of(events_path),
+                    stamp=_stamp_of(path),
                     count=len(kept),
                     earliest_seq=kept[0].seq if kept else 0,
                     last_seq=kept[-1].seq if kept else 0,
                 )
-        earliest = kept[0].seq if kept else appended
-        return AppendResult(earliest_seq=earliest, trimmed=len(kept) < len(loaded))
+        return kept, len(kept) < len(loaded)
 
     def save_conversation(self, session_id: str, messages: list[ChatMessage]) -> None:
         """Replace the snapshot. Under the write lock, like every other writer."""
@@ -524,14 +534,8 @@ class SessionPersist:
             return None
         events_path = path / _EVENTS
         with self._write_lock:
-            # The next append reads the file again rather than trust counts
-            # taken before this read could rewrite it.
             self._on_disk.pop(session_id, None)
-            loaded = self._load_events(events_path)
-            loaded.sort(key=lambda event: event.seq)
-            events = self._window(loaded)
-            if len(events) < len(loaded):
-                self._rewrite_events(events_path, events)
+            events, _ = self._read_and_settle(session_id, events_path)
         conversation = self._load_conversation(path / _CONVERSATION)
         return LoadedSession(events=events, conversation=conversation)
 
@@ -615,10 +619,6 @@ class SessionPersist:
         if path.is_dir():
             shutil.rmtree(path)
 
-    def _load_events(self, path: Path) -> list[DaemonEvent]:
-        events = self._read_events(path)
-        return [] if events is None else events
-
     @staticmethod
     def _read_events(path: Path) -> list[DaemonEvent] | None:
         """The events in the file; None if it cannot be read.
@@ -631,33 +631,37 @@ class SessionPersist:
         if not path.is_file():
             return []
         events: list[DaemonEvent] = []
+        dropped: list[tuple[int | None, str]] = []  # (seq if known, kind) since the last event
         try:
-            text = path.read_bytes().decode("utf-8", errors="replace")
+            # A line at a time (TD-5572): the whole text, and all of its lines
+            # beside it, took three times the file's size at once.
+            # Only "\n" ends a line here: JSON leaves U+2028, U+2029 and U+0085 as
+            # they are inside a text, and splitlines() cut the event there (TD-5568).
+            with path.open("rb") as file:
+                for i, raw in enumerate(file, start=1):
+                    line = raw.removesuffix(b"\n").decode("utf-8", errors="replace")
+                    if not line.strip():
+                        continue
+                    try:
+                        event = cast(DaemonEvent, parse_daemon_event(line))
+                    except (HandshakeError, ValueError) as e:
+                        log.warning(
+                            "unreadable session event kept as a placeholder",
+                            extra={"extra_fields": {"path": str(path), "line": i, "error": str(e)}},
+                        )
+                        dropped.append(_salvage(line))
+                        continue
+                    if dropped:
+                        events.extend(_placeholders(events, dropped, event.seq, path))
+                        dropped = []
+                    share_repeated(event)
+                    events.append(event)
         except OSError as e:
             log.warning(
                 "session events unreadable",
                 extra={"extra_fields": {"path": str(path), "error": str(e)}},
             )
             return None
-        dropped: list[tuple[int | None, str]] = []  # (seq if known, kind) since the last event
-        # Only "\n" ends a line here: JSON leaves U+2028, U+2029 and U+0085 as
-        # they are inside a text, and splitlines() cut the event there (TD-5568).
-        for i, line in enumerate(text.split("\n"), start=1):
-            if not line.strip():
-                continue
-            try:
-                event = cast(DaemonEvent, parse_daemon_event(line))
-            except (HandshakeError, ValueError) as e:
-                log.warning(
-                    "unreadable session event kept as a placeholder",
-                    extra={"extra_fields": {"path": str(path), "line": i, "error": str(e)}},
-                )
-                dropped.append(_salvage(line))
-                continue
-            if dropped:
-                events.extend(_placeholders(events, dropped, event.seq, path))
-                dropped = []
-            events.append(event)
         if dropped:
             events.extend(_placeholders(events, dropped, None, path))
         return events
