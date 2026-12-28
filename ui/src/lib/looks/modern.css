@@ -2168,7 +2168,10 @@
 		outline: 2px solid Highlight;
 	}
 
-	/* What is held down: a filter, a tool at the top, Plan. */
+	/* The chat, the page, the tab and the row that is chosen, and what is held
+	   down: a filter, a tool at the top, Plan. */
+	:root[data-look="modern"] :is([data-part~="rail-row"], [data-part~="rail-mini"], [data-part~="rail-fn"], [data-part~="settings-nav-item"], [data-part~="tab"], [data-part~="option"], [data-part~="slash-row"], [data-part~="settings-tile"], [data-part~="usage-bucket"], [data-part~="activity-chip"], [data-part~="artifacts-card"])[data-state~="active"]:not(:focus-visible),
+	:root[data-look="modern"] [data-part~="option"][aria-selected="true"]:not(:focus-visible),
 	:root[data-look="modern"] :is([data-part~="chip"], [data-part~="header-button"], [data-part~="rail-shelf"], [data-part~="model-mode"])[aria-pressed="true"]:not(:focus-visible) {
 		outline: 2px solid Highlight;
 		outline-offset: -2px;

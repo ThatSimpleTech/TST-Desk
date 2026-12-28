@@ -2949,6 +2949,7 @@
 	}
 
 	:root[data-look="retro"] :is([data-part~="rail-row"], [data-part~="rail-mini"], [data-part~="rail-fn"], [data-part~="option"], [data-part~="slash-row"], [data-part~="settings-nav-item"], [data-part~="tab"], [data-part~="tile"], [data-part~="usage-bucket"], [data-part~="activity-chip"], [data-part~="decisions-chip"], [data-part~="model-mode"])[data-state~="active"],
+	:root[data-look="retro"] [data-part~="option"][aria-selected="true"],
 	:root[data-look="retro"] :is([data-part~="header-button"], [data-part~="rail-shelf"], [data-part~="chip"])[aria-pressed="true"],
 	:root[data-look="retro"] [data-part~="menu-item"]:hover:not(:disabled) {
 		outline: 2px solid Highlight;
