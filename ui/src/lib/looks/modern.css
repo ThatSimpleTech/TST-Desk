@@ -2163,14 +2163,15 @@
 		background: HighlightText;
 	}
 
-	/* The chosen one of a few. The ring of the keyboard goes before it. */
-	:root[data-look="modern"] :is([data-part~="choices"], [data-part~="config-segments"]) > :is([data-state~="active"], [aria-checked="true"], [aria-pressed="true"]):not(:only-child, :focus-visible) {
+	/* The chosen one of a few. The ring of the keyboard goes before it. A tile
+	   has a thick frame round its picture already. */
+	:root[data-look="modern"] :is([data-part~="choices"], [data-part~="config-segments"]) > :is([data-state~="active"], [aria-checked="true"], [aria-pressed="true"]):not(:only-child, :focus-visible, [data-part~="settings-tile"]) {
 		outline: 2px solid Highlight;
 	}
 
 	/* The chat, the page, the tab and the row that is chosen, and what is held
 	   down: a filter, a tool at the top, Plan. */
-	:root[data-look="modern"] :is([data-part~="rail-row"], [data-part~="rail-mini"], [data-part~="rail-fn"], [data-part~="settings-nav-item"], [data-part~="tab"], [data-part~="option"], [data-part~="slash-row"], [data-part~="settings-tile"], [data-part~="usage-bucket"], [data-part~="activity-chip"], [data-part~="artifacts-card"])[data-state~="active"]:not(:focus-visible),
+	:root[data-look="modern"] :is([data-part~="rail-row"], [data-part~="rail-mini"], [data-part~="rail-fn"], [data-part~="settings-nav-item"], [data-part~="tab"], [data-part~="option"], [data-part~="slash-row"], [data-part~="usage-bucket"], [data-part~="activity-chip"], [data-part~="artifacts-card"])[data-state~="active"]:not(:focus-visible),
 	:root[data-look="modern"] [data-part~="option"][aria-selected="true"]:not(:focus-visible),
 	:root[data-look="modern"] :is([data-part~="chip"], [data-part~="header-button"], [data-part~="rail-shelf"], [data-part~="model-mode"])[aria-pressed="true"]:not(:focus-visible) {
 		outline: 2px solid Highlight;
