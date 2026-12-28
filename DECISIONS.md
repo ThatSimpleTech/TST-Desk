@@ -24174,9 +24174,9 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
   each look. Every fix would then be made three times.
 - The accent did many jobs at once: main button, active row, link, focus and more. Each job now has a token of its
   own that starts as the accent. Without that a look could not have black buttons and a yellow mark.
-- Modern has one signal colour, yellow, with one meaning: something is alive or waits for the person. What a person
-  presses is ink. Other option: an accent on buttons, links and the active row, as Classic has. What waits would
-  then be one coloured thing among many.
+- Modern has one signal colour, yellow, with one meaning: something waits for the person, or listens to them. What
+  works by itself has another shape, a ring that turns. What a person presses is ink. Other option: an accent on
+  buttons, links and the active row, as Classic has. What waits would then be one coloured thing among many.
 - Retro's headings are set in a pixel font of our own, TST Pixel (`ui/static/fonts/tst-pixel-bold.woff2`, 5,876
   bytes), drawn for this app. Its drawings and the script that builds it are in `ui/scripts/retro-font/`. Other
   option: one of the free pixel fonts, and one more licence to carry.
@@ -24188,3 +24188,24 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
   Their rules never match, but the browser tries them on every element, and Settings opened ten times slower in
   Classic. Other option: load a look when it is picked. The first frame would then wait for a second file, and a
   pick would show the plain page until its file is there.
+- No rule in the sheets ends in `~ *`, and the rows of the chat have no `data-part`. With either one the browser
+  weighs every part of the chat again for each row that scrolls in: about 20 ms a step in a chat of 300 messages,
+  against 2 or 3 without.
+- Several cards that wait share one place in Modern and Retro (`proposal-fold.svelte.ts`): one proposal is open, the
+  others are a line with a button. What the work stops for goes first: while a request, a question or a plan waits,
+  the proposals are lines, except one the person has opened. Other option: all of them open, as in Classic. Three
+  open cards leave no room to read any of them, and an answer stands in view without what it answers.
+- The keys on a request for a yes, Esc and Ctrl+Enter, are named in Modern and Retro only while the keyboard is in
+  that card, because they do nothing elsewhere. Classic names them always, as before.
+- The question of a row in Settings has two answers. In Modern the way back says "Keep", because the other one takes
+  something away. Classic and Retro say what they said.
+- A dialog whose first control is not drawn takes the focus itself, without a ring, and Tab goes on to the first one
+  that is drawn. This is for every look: in Settings on a phone Tab never got in before. Other option: the first
+  drawn control takes it. A tap would then put a ring round something nobody touched.
+- A contrast theme of the system takes every ground away, and with it what a switch or a chosen part is made of in the
+  two new looks. They draw lines there, in the system's own colours.
+- Words and signs that Retro only draws are written twice in the sheet, plain and with an empty spoken form
+  (`content: "…" / ""`). A web view that does not know the second form takes the first.
+- On the phone the bars of the system take the colours the page has drawn at its two edges
+  (`looks/phone-bars.ts`). Other option: a list of colours per look in the app. It would have to follow every change
+  of a sheet. Classic keeps the dark bars it had.

@@ -18045,13 +18045,24 @@ Retro. Classic is the window as it was. Light, System and Dark work in each of t
       readable text on every surface
 - [x] Modern is a grey desk with white sheets on it: the chat, the right pane, a card that asks something. One slim
       header has the chat's name and the tools, a thin line at the foot has the folder and the numbers. What a person
-      presses is black, or white in the dark. The one signal colour, yellow, says that something is alive or waits for
-      the person. On and off are real switches
+      presses is black, or white in the dark. The one signal colour, yellow, says that something waits for the person;
+      what works by itself is a ring that turns. On and off are real switches
 - [x] Retro is a late-nineties desktop by day: grey plates with raised and sunken edges, title bars, index-card tabs,
       message boxes with a sign, headings in a pixel face drawn for the app. By night the same shapes are single lines
       in amber on black
 - [x] The two looks that are not on do not slow the one that is: menus, Settings and a long chat are as fast in
       Classic as without them
+- [x] In Modern and Retro, of several requests for a yes each says which one it is, "1 of 3", and no answer is in
+      view without what it answers. Of several proposals one is open and the others are a line each that opens them;
+      while a request, a question or a plan waits, all of them are lines
+- [x] In Modern and Retro a window without a folder says what to do, and on the computer has the button that opens one.
+      A question that opens under its row comes into view
+- [x] With a contrast theme of the system, both new looks still show switches, buttons, marks and what is chosen
+      (seen in Chromium's imitation of one)
+- [x] On the phone, Retro's title bars, buttons and fields grow with the phone's larger text, and what is small to the
+      eye is no lower to the thumb than in Classic
+- [ ] The phone's own bars above and below the page have the colours of the look. The page's part and the choice of
+      dark or light signs are tested; to be seen on a real phone
 - [ ] Nothing that can be clicked, read or reached by keyboard in Classic is missing in the other two
 
 **Size:** 13 · **Depends on:** TD-5202, TD-5531 · **Status:** In progress
