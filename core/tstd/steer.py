@@ -115,6 +115,7 @@ async def inject_steers(
         if prompt_hooks.block is not None:
             note = f"{HOOK_BLOCKED_NOTE}{prompt_hooks.block}\n\n"
             await session.event_log.add(AssistantDelta(session_id=session.id, delta=note, seq=1))
+            await session.event_log.end_reply()
     if joined and session.todo_loop is not None:
         session.todo_loop.wrote(joined)
     await session.conversation_changed()
