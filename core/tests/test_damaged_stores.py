@@ -81,6 +81,18 @@ async def test_every_save_keeps_the_file_it_replaces(tmp_path: Path) -> None:
     assert (tmp_path / "sessions.json.bak").stat().st_mode & 0o777 == 0o600
 
 
+async def test_a_deleted_chat_is_in_no_copy_of_the_list(tmp_path: Path) -> None:
+    # TD-5568: its name, the first words of the chat, stayed in the .bak.
+    store = SessionStore(tmp_path)
+    await store.upsert("s1", "/ws", "idle")
+    await store.upsert("s2", "/ws", "idle")
+    await store.maybe_set_title("s2", "Where the key to the shed lies")
+    await store.remove("s2")
+    for name in ("sessions.json", "sessions.json.bak"):
+        rows = json.loads((tmp_path / name).read_text())
+        assert [row["session_id"] for row in rows] == ["s1"], name
+
+
 def test_with_nothing_to_recover_from_it_says_so(tmp_path: Path) -> None:
     _damaged(tmp_path / "sessions.json", "not json at all")
     store = SessionStore(tmp_path)

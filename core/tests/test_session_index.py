@@ -266,6 +266,26 @@ def test_removing_a_session_drops_its_rows(index: SessionIndex) -> None:
     assert {h.session_id for h in index.search("parser")} == {"b"}
 
 
+def test_the_words_of_a_deleted_session_leave_the_file(index: SessionIndex, tmp_path: Path) -> None:
+    # TD-5568: its rows were gone, and its words could still be read in the file.
+    gone, kept = Log("a"), Log("b")
+    for n in range(40):  # enough that a page is split and parts are merged
+        _feed(index, [gone.user(f"The key to the shed is zebrafinch{n}.", f"t{n}")])
+        _feed(index, [kept.user(f"Is the gate shut, hedgehog{n}?", f"t{n}")])
+
+    def files() -> bytes:
+        return b"".join(path.read_bytes().lower() for path in tmp_path.iterdir())
+
+    assert b"key to the shed" in files() and b"finch" in files()
+    index.remove("a")
+    assert b"key to the shed" not in files()
+    assert b"finch" not in files(), "a word of its own, as the search keeps it"
+    assert [hit.session_id for hit in index.search("hedgehog39")] == ["b"]
+    assert index.indexed_seq("b") == 40
+    _feed(index, [kept.user("written after it", "t99")])
+    assert [hit.turn for hit in index.search("written after")] == [41]
+
+
 def test_restart_catches_up_from_the_log_without_duplicates(tmp_path: Path) -> None:
     log = Log()
     events = _two_turns(log)

@@ -456,6 +456,9 @@ class SessionStore:
         if session_id in self._records:
             del self._records[session_id]
             await self._persist()
+            # Once more: the .bak is one save behind, and would keep the
+            # deleted chat's name, the first words said in it (TD-5568).
+            await self._persist()
 
     async def _keep_meta(self, record: SessionRecord) -> None:
         """ERR2B-04: the session folder keeps what a rebuild would lose.
