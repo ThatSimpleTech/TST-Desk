@@ -8,11 +8,29 @@ import contextlib
 import json
 import os
 
-from wholejobs import WOKEN, Job, JobFailed, Window, call, equal, holds, job, say, true
+from wholejobs import (
+    WOKEN,
+    Job,
+    JobFailed,
+    Request,
+    Window,
+    call,
+    equal,
+    holds,
+    job,
+    say,
+    true,
+)
 
 FIRST, SECOND = "\ud83c", "\udf31"
 #: What stands in its place.
 UNKNOWN = "\ufffd"
+
+
+def _in_the_chat(request: Request) -> bool:
+    """Not what the engine asks when it is quit, what to remember of the chat: with an answer to
+    that the clock would decide whether the call is still booked."""
+    return bool(request.tools)
 
 
 async def _is_answered(window: Window, text: str) -> bool:
@@ -30,7 +48,7 @@ async def _is_answered(window: Window, text: str) -> bool:
     may_swap=WOKEN,
 )
 async def half_a_sign_is_taken(j: Job) -> None:
-    j.model.when(lambda _: True, say("Yes."), always=True)
+    j.model.when(_in_the_chat, say("Yes."), always=True)
     window = await j.open_chat()
     await window.say("Hello.")  # and so the chat has a name without one
     text = f"Is this {FIRST} a leaf?"
@@ -59,8 +77,12 @@ async def half_a_sign_is_taken(j: Job) -> None:
 @job("Half a sign in an answer of the model does not end the chat.")
 async def half_a_sign_from_the_model(j: Job) -> None:
     # A server that cuts its text without looking sends one sign as two halves.
-    j.model.when(lambda r: "Draw a" in r.new, say("A leaf: ", FIRST, SECOND, "."), always=True)
-    j.model.when(lambda _: True, say("Yes."), always=True)
+    j.model.when(
+        lambda r: _in_the_chat(r) and "Draw a" in r.new,
+        say("A leaf: ", FIRST, SECOND, "."),
+        always=True,
+    )
+    j.model.when(_in_the_chat, say("Yes."), always=True)
     window = await j.open_chat()
     good = await _is_answered(window, "Draw a leaf.")
     if true(good, "nothing more comes of a chat after half a sign from the model"):
@@ -82,8 +104,8 @@ async def half_a_sign_in_a_name(j: Job) -> None:
 @job("Half a sign in what the model writes down does not end the chat.")
 async def half_a_sign_in_a_step(j: Job) -> None:
     write = call("fs_write", path="leaf.txt", content=f"A {FIRST} leaf\n")
-    j.model.when(lambda r: "Write it" in r.new, write, always=True)
-    j.model.when(lambda _: True, say("Done."), always=True)
+    j.model.when(lambda r: _in_the_chat(r) and "Write it" in r.new, write, always=True)
+    j.model.when(_in_the_chat, say("Done."), always=True)
     window = await j.open_chat()
     good = await _is_answered(window, "Write it down.")
     if true(good, "nothing more comes of a chat after half a sign from the model"):
@@ -96,8 +118,10 @@ async def half_a_sign_in_a_step(j: Job) -> None:
 async def file_name_that_is_no_text(j: Job) -> None:
     # As an old program or an old archive leaves it, with the letters of another alphabet.
     os.close(os.open(os.fsencode(j.work) + b"/caf\xe9.txt", os.O_CREAT | os.O_WRONLY, 0o644))
-    j.model.when(lambda r: "Look what" in r.new, call("fs_list", path="."), always=True)
-    j.model.when(lambda _: True, say("Done."), always=True)
+    j.model.when(
+        lambda r: _in_the_chat(r) and "Look what" in r.new, call("fs_list", path="."), always=True
+    )
+    j.model.when(_in_the_chat, say("Done."), always=True)
     window = await j.open_chat()
     if true(await _is_answered(window, "Look what is here."), "no chat of the folder answers"):
         (found,) = window.all("tool_result")

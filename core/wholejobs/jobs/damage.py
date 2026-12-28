@@ -240,7 +240,9 @@ async def damaged_small_files_are_kept(j: Job) -> None:
     damaged = {}
     for name in clicks:
         whole = (j.data / name).read_bytes()
-        damaged[name] = whole[: len(whole) // 2] + NO_TEXT + whole[len(whole) // 2 :]
+        # Between two lines: a chat's id with something in its middle is none for `compare`.
+        line = whole.index(b"\n") + 1
+        damaged[name] = whole[:line] + NO_TEXT + whole[line:]
         (j.data / name).write_bytes(damaged[name])
     await j.start_again(window)
     await click_them_all()
