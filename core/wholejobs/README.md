@@ -263,7 +263,8 @@ How files are compared:
 and not with `Z`, an id with its dashes, a whole number as `0.0` where today's writes `0.0`, and
 each piece of the model's answer as one message. `compare` tells every other form as a difference,
 though it may mean the same: older phone apps read these messages, and an older app has to read the
-files. The order of the fields and the blanks in a message or a `.json` file are all that is free.
+files. The order of the fields and the blanks in a message or a `.json` file are free. So is whether a
+chat's past comes piece by piece or in one, as `replay_events`, to a window that asked for that.
 
 Some things come by the clock and not when somebody asks: pings, the list of chats when something in
 it has changed, the settings (`setup_state`) when a phone comes or another window has changed them,
