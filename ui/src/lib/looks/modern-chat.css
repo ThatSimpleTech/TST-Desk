@@ -1647,3 +1647,10 @@
 		padding-inline: var(--space-4);
 	}
 }
+
+/* ══ A question that opens in its row ════════════════════════════════════ */
+
+/* It is brought into view (into-view.svelte.ts), and not onto the very edge. */
+:root[data-look="modern"] :is([data-part~="settings-confirm"], [data-part~="settings-skip-confirm"], [data-part~="settings-actions"], [data-part~="confirm-ask"], [data-part~="charter-confirm"]) {
+	scroll-margin-block: var(--space-4);
+}

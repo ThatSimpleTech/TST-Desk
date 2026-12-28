@@ -14,6 +14,7 @@
 	} from '../charter';
 	import AlertChannelNote from './AlertChannelNote.svelte';
 	import EmptyState from './EmptyState.svelte';
+	import { intoView } from '../looks/into-view.svelte.js';
 	import {
 		addBoundaryListItem,
 		addHostItem,
@@ -305,7 +306,7 @@
 		</div>
 		<AlertChannelNote />
 		{#if charter.confirming}
-			<div class="confirm" data-part="charter-confirm" role="dialog" aria-label="Sign and start">
+			<div class="confirm" data-part="charter-confirm" role="dialog" aria-label="Sign and start" {@attach intoView}>
 				<p class="confirm-lede" data-part="charter-confirm-lede">{startConfirmCopy()}</p>
 				<dl class="wall" data-part="charter-wall pairs">
 					<dt>Writable paths</dt>

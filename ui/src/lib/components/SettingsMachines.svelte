@@ -27,6 +27,7 @@
 		refreshMachines,
 		removeMachine
 	} from '../machines.svelte.js';
+	import { intoView } from '../looks/into-view.svelte.js';
 	import { isTauri } from '../open-file';
 	import { remoteAttach } from '../remote-attach.svelte.js';
 	import { settings } from '../settings.svelte.js';
@@ -110,7 +111,7 @@
 					</span>
 					{#if canManage}
 						{#if machines.confirmRemoveFor === machine.id}
-							<span class="confirm" data-part="settings-confirm" role="alertdialog" aria-label={`Remove ${machine.name}`}>
+							<span class="confirm" data-part="settings-confirm" role="alertdialog" aria-label={`Remove ${machine.name}`} {@attach intoView}>
 								<span class="confirm-text" data-part="settings-confirm-text">{removeConfirmCopy(machine)}</span>
 								<span class="confirm-btns" data-part="settings-confirm-btns actions">
 									<button
