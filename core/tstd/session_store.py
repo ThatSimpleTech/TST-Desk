@@ -488,10 +488,12 @@ class SessionStore:
     def _load(self) -> None:
         """Load existing records from disk (called once at construction).
 
-        A missing or corrupt store is non-fatal: the daemon starts with an
-        empty list rather than crashing on a bad snapshot.
+        A missing or corrupt store is non-fatal: the daemon starts with what
+        the backup and the chats' folders still say (TD-5568: a missing one
+        too), and a new data folder with an empty list.
         """
         if not self._path.exists():
+            self._recover("the file is missing")
             return
         error = ""
         try:
@@ -506,7 +508,8 @@ class SessionStore:
 
     def _recover(self, error: str) -> None:
         """ERR2B-04: keep the unreadable file, then load the backup and the folders."""
-        kept = set_aside(self._path)
+        missing = not self._path.exists()
+        kept = None if missing else set_aside(self._path)
         backup = read_backup(self._path)
         from_backup = 0
         if isinstance(backup, list):
@@ -525,6 +528,8 @@ class SessionStore:
         for row in rebuilt:
             record = SessionRecord.from_row(row)
             self._records[record.session_id] = record
+        if missing and not self._records:
+            return  # a new data folder: nothing was lost, so nothing is said
         # Written back at once (review of TD-5387): kept only in memory, a
         # stop before the next save left no list at all, and the start after
         # that found nothing to recover from.
@@ -532,7 +537,7 @@ class SessionStore:
             self._persist_sync([r.to_row() for r in self._records.values()])
         self.recovery = Recovery(
             store="sessions",
-            kept_as=kept.name if kept is not None else self._path.name,
+            kept_as="" if missing else (kept.name if kept is not None else self._path.name),
             from_backup=from_backup,
             rebuilt=len(rebuilt),
             error=error,

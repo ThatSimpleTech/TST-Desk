@@ -9,7 +9,8 @@ said nothing, and the next save overwrote the file for good. Now:
 - every save first keeps the file it replaces as ``<name>.bak``, which a
   failed load falls back to;
 - the chat list is rebuilt from the session folders it does not name
-  (``sessions/<id>/``), as far as their own files say where they belong;
+  (``sessions/<id>/``), as far as their own files say where they belong, and
+  one that is gone is recovered the same way (TD-5568);
 - what happened is kept as a ``Recovery`` for the daemon to tell the windows.
 """
 
@@ -35,7 +36,7 @@ class Recovery:
     """One store that could not be read, and what came back."""
 
     store: str  # "sessions", "jobs" or "audit"
-    kept_as: str  # the damaged file's new name, beside the store
+    kept_as: str  # the damaged file's new name, beside the store; "" when it was gone
     from_backup: int  # rows read back from <name>.bak
     rebuilt: int  # session rows rebuilt from their folders
     error: str

@@ -1603,8 +1603,9 @@ def _recovery_detail(event: StoreRecovered) -> str:
             )
         return f"audit.db was damaged and kept as {event.kept_as}; a new audit log was started."
     name = "sessions.json" if event.store == "sessions" else "jobs.json"
+    found = f"could not be read and was kept as {event.kept_as}" if event.kept_as else "was missing"
     return (
-        f"{name} could not be read and was kept as {event.kept_as}. Read back from the "
+        f"{name} {found}. Read back from the "
         f"backup: {event.from_backup}; rebuilt from their folders: {event.rebuilt}."
     )
 
