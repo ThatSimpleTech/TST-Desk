@@ -18152,6 +18152,7 @@ only "open http://". And a cancelled chat could leave its request to the model o
 - [x] The words of a chat deleted with an earlier version leave the search file at the first start after the update
 - [x] Clearing a deleted chat's words doesn't hold up another chat's answer or the search
 - [x] Two windows that change a setting at the same moment both end on the setting that holds
+- [x] Another window's list says that a chat is complete, not only that its work is over
 - [x] A name, a star or a deletion builds and scrubs the chat list once, for the window that asked and for the others
 - [x] What a command printed without a line end shows after half a second of quiet
 - [x] A long value after "token:" that has no digit in it, or that is a sentence in Chinese or Japanese, doesn't wait
