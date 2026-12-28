@@ -177,13 +177,7 @@ class _Reader:
 
     def _list(self, rows: list[Row]) -> Page:
         """The answer to the last question for the list, and what the window knew before it."""
-        before = last = None
-        for i in [i for i, row in enumerate(rows) if row.kind == "list_sessions"]:
-            answers = (row.message for row in rows[i:] if row.kind == "session_list")
-            if answer := next(answers, None):
-                last = answer
-                earlier = [row.message for row in rows[:i] if row.kind == "session_list"]
-                before = earlier[-1] if earlier else None
+        before, last = self._taken.lists(rows)
         if last is None:
             return []
         news = _news(before, last) if before else "it had none"
@@ -290,7 +284,10 @@ class _Reader:
 
 
 def _news(before: dict[str, Any], now: dict[str, Any]) -> list[dict[str, Any]]:
-    """What a list of chats says that the one before it did not."""
+    """What a list of chats says that the one before it did not.
+
+    But not that a chat is no longer at work: ``unasked.still_at_work`` tells that.
+    """
     old, new = ({row["session_id"]: row for row in m["sessions"]} for m in (before, now))
     told: list[dict[str, Any]] = []
     for chat in sorted({**old, **new}, key=lambda c: str((new.get(c) or old[c]).get("created_at"))):
@@ -298,7 +295,8 @@ def _news(before: dict[str, Any], now: dict[str, Any]) -> list[dict[str, Any]]:
             told.append({"session_id": chat, "was" if chat in old else "is": "there"})
             continue
         for name in [n for n in new[chat] if n not in ROWS_LEFT_OUT]:
-            if (was := old[chat].get(name)) != new[chat][name]:
+            was = old[chat].get(name)
+            if was != new[chat][name] and (name, was) != ("busy", True):
                 told.append({"session_id": chat, "field": name, "was": was, "is": new[chat][name]})
     return told
 

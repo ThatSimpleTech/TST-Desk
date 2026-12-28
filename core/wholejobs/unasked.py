@@ -8,6 +8,7 @@ engines differ when no one answer fits both. A job that is over soon says little
 from __future__ import annotations
 
 from collections.abc import Iterator
+from itertools import pairwise
 
 from .taken import Row, Taken
 
@@ -37,6 +38,34 @@ def unasked(one: Taken, other: Taken) -> Iterator[tuple[str, str]]:
             )
 
 
+def still_at_work(one: Taken, other: Taken) -> Iterator[str]:
+    """Windows to which only one of the two left a chat at work that was not.
+
+    Told and not judged. Today's engine sends no list when a turn ends well, so in most jobs the
+    last one is from the middle of the turn and says "at work", in every run. When it does send
+    one at the end, it looks a moment later whether the chat is at work, and on a busy computer
+    the turn's last steps take longer than that. In a job here and there that is chance. In most
+    of them it is an engine that tells the end of the work in another way.
+    """
+    for name in sorted(one.windows.keys() & other.windows.keys()):
+        first, second = (_left_at_work(taken, name) for taken in (one, other))
+        if first != second:
+            yield (
+                f"the last list that window {name} was sent unasked says that a chat is at work "
+                f"which is not, only in {'the first' if first else 'the second'}"
+            )
+
+
+def _left_at_work(taken: Taken, name: str) -> bool:
+    before, last = taken.lists(taken.windows[name])
+    if not (before and last):
+        return False
+    now = {row["session_id"]: row.get("busy") for row in last["sessions"]}
+    return any(
+        row.get("busy") and now.get(row["session_id"]) is False for row in before["sessions"]
+    )
+
+
 def _apart(what: str, told: str, one: Bounds, other: Bounds) -> Iterator[tuple[str, str]]:
     if one[0] > _NEAR * other[1] or other[0] > _NEAR * one[1]:
         yield what, f"{told} {_seconds(one)} in the first, {_seconds(other)} in the second"
@@ -54,12 +83,19 @@ def _within(all_of_them: list[Bounds]) -> Bounds:
 
 
 def _pings(taken: Taken) -> Bounds:
-    """How far apart the pings are: n of them in a line that was there for so long."""
+    """How far apart the pings are.
+
+    At least as far as a line had to wait for one, from its beginning, from the one before or to
+    its end. And no farther than would let so many come while the line was there: not told by the
+    times between them, for a window that reads late gets several at once.
+    """
     found = []
     for rows in taken.windows.values():
         for line in _lines(rows):
-            long, n = line[-1].at - line[0].at, sum(row.kind == "ping" for row in line)
-            found.append((long / (n + 1), long / (n - 1) if n > 1 else float("inf")))
+            pings = [row.at for row in line if row.kind == "ping"]
+            times = [line[0].at, *pings, line[-1].at]
+            most = (times[-1] - times[0]) / (len(pings) - 1) if len(pings) > 1 else float("inf")
+            found.append((max(b - a for a, b in pairwise(times)), most))
     return _within(found)
 
 

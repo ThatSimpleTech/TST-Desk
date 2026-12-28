@@ -258,6 +258,10 @@ when all was over that it knew in the other run.
 longer. That is told, not judged, and `compare` still ends with 0: a busy computer does it, too.
 `by chance` is a job whose known fault only the clock brings out (see `by_chance` above) and that
 met it in one run only; what differs is told, and is no difference when it is that fault alone.
+With words after the job's name it says that in one run only the last list a window was sent
+unasked calls a chat at work that is not. On a busy computer today's engine does that now and
+then where it did not before. One such line in many jobs is chance; when most jobs have it, one of
+the engines tells the end of the work in another way.
 
 The same engine twice gives no difference. Where the place of a message among the others really
 changes from run to run, because two things go on at once, the job says which kind and why. It is

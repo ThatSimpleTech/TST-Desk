@@ -1,9 +1,19 @@
 """Work that runs at its hour, with nobody there."""
 
+import asyncio
+
 from wholejobs import Job, call, equal, holds, job, say, todo
 
 REPORT, SEND = "Write report.txt", "Send it"
 CHECK = "test -s report.txt"
+
+
+async def _receipt(j: Job, text: str) -> None:
+    """Until it stands in the schedule; the job's own time ends a wait for nothing."""
+    while True:
+        if text in (j.data / "scheduler/jobs.json").read_text("utf-8"):
+            return
+        await asyncio.sleep(0.05)
 
 
 @job(
@@ -34,6 +44,10 @@ async def scheduled_job_runs(j: Job) -> None:
     )
     await window.leave()
     await j.saved('"approval_request"')
+    # The request stands in the chat before the schedule has the receipt, and the run is over a
+    # moment after that. A window that comes back in between is told of a run that still goes on.
+    await _receipt(j, '"waiting"')
+    await j.saved()
     await window.come_back()
     listed = await window.ask("list_jobs", "job_list")
     (entry,) = listed["jobs"]

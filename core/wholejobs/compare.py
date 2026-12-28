@@ -14,7 +14,7 @@ from .pages import Page, pages
 from .run import PARTS
 from .steady import Steady
 from .taken import Taken
-from .unasked import unasked
+from .unasked import still_at_work, unasked
 
 #: Where, and what.
 Difference = tuple[str, str]
@@ -40,16 +40,24 @@ def compare_all(one: Path, other: Path, kinds: Mapping[str, Kind]) -> int:
                 print(f"DIFFERENT  {name}: {f'only in {there[0]}' if there else 'in neither'}")
                 differ += 1
                 continue
-            differ += _tell(name, kind, jobs[name].result(), _facts(one, other, name))
-    for name in jobs:
+            differ += _tell(name, kind, jobs[name].result()[0], _facts(one, other, name))
+    for name, job in jobs.items():
+        for told in job.result()[1]:
+            print(f"by chance  {name}: {told}")
         if told := _slower(_facts(one, other, name)):
             print(f"SLOWER  {name}: {told}")
     return 1 if differ else 0
 
 
-def _found(first: Path, second: Path, may_swap: Mapping[str, str]) -> list[Difference]:
-    """The differences of one job, in a process of its own: a long chat takes a while."""
-    return list(compare(first, second, may_swap))
+def _found(
+    one: Path, other: Path, may_swap: Mapping[str, str]
+) -> tuple[list[Difference], list[str]]:
+    """The differences of one job, and what is told and not judged.
+
+    In a process of its own: a long chat takes a while.
+    """
+    first, second = Taken(one), Taken(other)
+    return list(_compare(first, second, may_swap)), list(still_at_work(first, second))
 
 
 def _facts(one: Path, other: Path, name: str) -> list[dict[str, Any]]:
@@ -115,7 +123,10 @@ def _together(found: Iterable[Difference]) -> dict[str, list[str]]:
 
 def compare(one: Path, other: Path, may_swap: Mapping[str, str]) -> Iterator[Difference]:
     """Every difference between two recordings of one job."""
-    first, second = Taken(one), Taken(other)
+    return _compare(Taken(one), Taken(other), may_swap)
+
+
+def _compare(first: Taken, second: Taken, may_swap: Mapping[str, str]) -> Iterator[Difference]:
     left, right = pages(first, may_swap), pages(second, may_swap)
     pairs = _Pairs()
     for name in [*left, *(n for n in right if n not in left)]:

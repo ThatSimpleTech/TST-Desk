@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from bisect import bisect_left, bisect_right
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from functools import cached_property
@@ -128,6 +128,18 @@ class Taken:
         """When a window asked for something the engine has to ask the server for."""
         rows = [r for found in self.windows.values() for r in found]
         return sorted(r.at for r in rows if r.who == "window" and r.kind in _FOR_MODELS)
+
+    @staticmethod
+    def lists(rows: Sequence[Row]) -> tuple[Any, Any]:
+        """The answer to a window's last question for the list of chats, and the list before it."""
+        before = last = None
+        for i in [i for i, row in enumerate(rows) if row.kind == "list_sessions"]:
+            answers = (row.message for row in rows[i:] if row.kind == "session_list")
+            if answer := next(answers, None):
+                last = answer
+                earlier = [row.message for row in rows[:i] if row.kind == "session_list"]
+                before = earlier[-1] if earlier else None
+        return before, last
 
     def by_the_clock(self, call: Mapping[str, Any]) -> bool:
         """Whether no window's question led to this call for the list of models."""

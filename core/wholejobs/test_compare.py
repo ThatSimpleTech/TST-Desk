@@ -255,8 +255,12 @@ def test_how_often_pings_come_is_told_but_not_how_many(two: Pair) -> None:
     two[0].window(_pings(15, 70, 15))
     two[1].window(_pings(15, 70, 9))
     assert _differ(two) == ""
+    # A window that reads late gets some of them at once.
+    late = [(at if at < 40 else 62.0, who, message) for at, who, message in _pings(15, 70, 9)]
+    two[1].window([*late[:-1], (70.0, "connection", {"closed": 1000})])
+    assert _differ(two) == ""
     two[1].window(_pings(45, 70, 45))
-    assert "the pings" in _differ(two)
+    assert "the pings: one comes every 15.0 to 23.3 s in the first" in _differ(two)
     # In a short job nobody can say it.
     two[0].window(_pings(15, 14, 15))
     assert _differ(two) == ""
@@ -278,6 +282,25 @@ def test_a_window_that_was_not_told_of_a_change(two: Pair) -> None:
     assert "did not say yet" in _differ(two)
     two[1].window(_lists(two[1], ["Beds"] * 12, "Beds"))
     assert "came 3 times without a question in the first, 12 times" in _differ(two)
+
+
+def test_a_list_that_leaves_a_chat_at_work_is_told_and_not_judged(
+    two: Pair, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def told(made: Made, *, busy: bool) -> Rows:
+        chat = {"session_id": made.chats[0], "t": "Beds"}
+        pushed = {"type": "session_list", "sessions": [{**chat, "busy": busy}]}
+        asked = {"type": "session_list", "sessions": [{**chat, "busy": False}]}
+        ask = {"type": "list_sessions"}
+        return [(1.0, "engine", pushed), (5.0, "window", ask), (6.0, "engine", asked)]
+
+    two[0].window(told(two[0], busy=False))
+    two[1].window(told(two[1], busy=True))
+    runs = _as_job(two, "stop-in-an-answer")
+    assert main(["compare", *runs]) == 0
+    said = capsys.readouterr().out
+    assert "same  stop-in-an-answer" in said
+    assert "by chance  stop-in-an-answer: the last list that window 1 was sent" in said
 
 
 def test_the_engines_own_look_at_the_models(two: Pair) -> None:
