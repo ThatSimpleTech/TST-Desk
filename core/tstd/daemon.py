@@ -5076,6 +5076,12 @@ class Daemon:
         """Write the event to disk and refresh the registry row."""
         session_id = getattr(event, "session_id", None)
         live = self.session_registry.get(session_id) if isinstance(session_id, str) else None
+        if live is not None and isinstance(event, TurnComplete) and not event.failed:
+            # LIVE2-08: the entry this turn ran on has seen the conversation.
+            # Before the write below: the turn counts as over already, and a
+            # quit during the write took the chat for one that never ran there
+            # and gave its notes to the local entry, or to none (TD-5584).
+            self._turn_entries.setdefault(live.id, set()).add(live.preset)
         if live is not None and isinstance(event, ProviderRetry):
             # Before the write below: a stop that comes during it would leave
             # a row that knows of no wait, and the turn would end as cut off.
@@ -5110,10 +5116,6 @@ class Daemon:
             if complete or waited != (event.state in _WAITS_FOR_PERSON):
                 self._announce_list()
         elif isinstance(event, TurnComplete) and isinstance(session_id, str):
-            # LIVE2-08: the entry this turn ran on has seen the conversation.
-            ran = self.session_registry.get(session_id)
-            if ran is not None and not event.failed:
-                self._turn_entries.setdefault(session_id, set()).add(ran.preset)
             await self._apply_pending_preset(session_id)
             await self._mark(session_id, _turn_mark(event))
             await self._keep_ending(session_id, _turn_ending(event))

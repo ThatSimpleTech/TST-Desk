@@ -18344,3 +18344,15 @@ a second late.
 - [x] What happens during an answer (a message, Stop, a tool) stands in the log after the pieces that came before it
 
 **Size:** 5 · **Depends on:** TD-5411, TD-5568 · **Status:** In review
+
+### TD-5584 — A quit just as an answer ends still makes the chat's notes with the chat's own model
+
+A turn counts as over as soon as its end is in the chat's log. Which model it ran on was noted only after that end
+was on the disk. A quit in between took the chat for one that had never run on its hosted model: its last notes went
+to the first local model, or to none where that has no name yet ("no model has been resolved"). On a busy computer
+the test of such a quit failed in 5 of 40 runs.
+
+- [x] The model is noted before the end of the turn is written
+- [x] A test holds that write back and quits meanwhile; without the change it fails
+
+**Size:** 1 · **Depends on:** TD-5303 · **Status:** Done

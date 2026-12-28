@@ -144,3 +144,44 @@ async def test_a_turn_that_ran_records_its_entry(tmp_path: Path, fleet: Fleet) -
         await asyncio.sleep(0.01)
     assert daemon._turn_entries[sid] == {sess.preset}
     assert daemon._distilled_turns[sid] == 0  # a new chat: nothing distilled yet
+
+
+async def test_a_quit_while_the_turns_end_is_written_uses_the_entry_it_ran_on(
+    tmp_path: Path, fleet: Fleet, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TD-5584: the turn is over for a quit before its end is on the disk."""
+    work = tmp_path / "ws"
+    work.mkdir()
+    daemon = await fleet.start(
+        tmp_path / "d", provider=MockProvider(default=Script(kind="stream", content="ok"))
+    )
+    seen: list[str] = []
+
+    async def fake_distill(session: Session, provider: Any, config: ModelConfig) -> None:
+        seen.append(config.active_preset)
+
+    monkeypatch.setattr("tstd.daemon.distill_if_due", fake_distill)
+    writing, go_on = asyncio.Event(), asyncio.Event()
+    persist = daemon._persist_event
+
+    async def slow_persist(session_id: str, event: Any) -> Any:
+        if event.type == "turn_complete":
+            writing.set()
+            await go_on.wait()
+        return await persist(session_id, event)
+
+    monkeypatch.setattr(daemon, "_persist_event", slow_persist)
+    try:
+        async with window(daemon) as ws:
+            opened = await ask(ws, {"type": "open_workspace", "path": str(work)}, "session_state")
+            sid = str(opened["session_id"])
+            await ws.send(json.dumps({"type": "user_message", "session_id": sid, "content": "hi"}))
+            await asyncio.wait_for(writing.wait(), 10)
+            sess = daemon.session_registry.get(sid)
+            assert sess is not None
+            assert not sess.turn_in_flight
+            assert not daemon.config.entry_is_local(sess.preset)
+            await daemon._run_distill(sess)
+            assert seen == [sess.preset]
+    finally:
+        go_on.set()
