@@ -13,6 +13,10 @@
  * `:has()` stands only on the last part of a selector; modern.css says why, at
  * the top, what to write instead, and what `~` costs.
  *
+ * Words and signs that are only drawn are written twice: plain, and with
+ * `/ ''`, which keeps them from a screen reader. A web view that does not know
+ * the second form takes the first.
+ *
  * How it is made
  *  - Every surface is the same grey plate, --color-lifted. What can be pressed
  *    stands out of it, what is read or filled in is a white sheet cut into it,
@@ -165,9 +169,12 @@
 	/* ---- Small things ---- */
 	--retro-weave:          repeating-conic-gradient(#ffffff 0 25%, #d4d0c7 0 50%) 0 0 / 2px 2px;  /* held down; under a scroll bar's grip */
 	--retro-grip:           #d4d0c7;  /* a scroll bar's grip */
+	--retro-box:            var(--retro-well);  /* a box to tick */
 	--retro-off:            #5b574f;  /* the words of what cannot be pressed now */
 	--retro-off-shine:      1px 1px 0 #ffffff;
 	--retro-lamp-edge:      #3f3c34;
+	--retro-lamp-live:      var(--color-live);  /* at work, or on its way */
+	--retro-icon-on:        #f5c944;  /* a star that filters the list */
 	--retro-note:           #fffce0;
 	--retro-cast:           rgb(22 21 15 / 0.25);
 	--retro-prompt:         none;     /* a terminal's prompt in the message box: block, or none */
@@ -284,9 +291,12 @@
 
 		--retro-weave:          repeating-conic-gradient(#3a2a0f 0 25%, #0f0b05 0 50%) 0 0 / 2px 2px;
 		--retro-grip:           #8a6124;
+		--retro-box:            inset 0 0 0 1px #a06f26;
 		--retro-off:            #a5762e;
 		--retro-off-shine:      none;
 		--retro-lamp-edge:      transparent;
+		--retro-lamp-live:      linear-gradient(#0f0b05, #0f0b05) center / 4px 4px no-repeat #ffe08c;
+		--retro-icon-on:        #f6b34a;
 		--retro-note:           #3a2a0f;
 		--retro-cast:           transparent;
 		--retro-prompt:         block;
@@ -393,9 +403,12 @@
 
 	--retro-weave:          repeating-conic-gradient(#3a2a0f 0 25%, #0f0b05 0 50%) 0 0 / 2px 2px;
 	--retro-grip:           #8a6124;
+	--retro-box:            inset 0 0 0 1px #a06f26;
 	--retro-off:            #a5762e;
 	--retro-off-shine:      none;
 	--retro-lamp-edge:      transparent;
+	--retro-lamp-live:      linear-gradient(#0f0b05, #0f0b05) center / 4px 4px no-repeat #ffe08c;
+	--retro-icon-on:        #f6b34a;
 	--retro-note:           #3a2a0f;
 	--retro-cast:           transparent;
 	--retro-prompt:         block;
@@ -501,20 +514,24 @@
 	outline-offset: -5px;
 }
 
-/* The one that Enter presses has a line around it. */
-:root[data-look="retro"] [data-part~="button-primary"] {
+/* The one that Enter presses has a line around it, and so has what helps first
+   after a failure. */
+:root[data-look="retro"] [data-part~="button-primary"],
+:root[data-look="retro"] [data-part~="failure-fix"][data-state~="first"] {
 	font-weight: var(--weight-semibold);
 	outline: 1px solid var(--color-ink);
 	outline-offset: 0;
 }
 
-:root[data-look="retro"] [data-part~="button-primary"]:focus-visible {
+:root[data-look="retro"] [data-part~="button-primary"]:focus-visible,
+:root[data-look="retro"] [data-part~="failure-fix"][data-state~="first"]:focus-visible {
 	outline: var(--focus-ring);
 	outline-offset: -5px;
 	box-shadow: var(--retro-raised), 0 0 0 1px var(--color-ink);
 }
 
-:root[data-look="retro"] [data-part~="button-primary"]:hover:not(:disabled) {
+:root[data-look="retro"] [data-part~="button-primary"]:hover:not(:disabled),
+:root[data-look="retro"] [data-part~="failure-fix"][data-state~="first"]:hover:not(:disabled) {
 	color: var(--color-on-primary);
 	background: var(--color-primary-hover);
 }
@@ -526,7 +543,7 @@
 }
 
 /* Held down as long as it holds: a mode, a filter. */
-:root[data-look="retro"] :is([data-part~="model-mode"], [data-part~="choices"] > [data-part~="chip"], [data-part~="activity-chip"]):is([aria-pressed="true"], [data-state~="active"]) {
+:root[data-look="retro"] :is([data-part~="model-mode"], [data-part~="choices"] > [data-part~="chip"], [data-part~="activity-chip"], [data-part~="decisions-chip"]):is([aria-pressed="true"], [data-state~="active"]) {
 	background: var(--retro-weave);
 	box-shadow: var(--retro-pressed);
 }
@@ -593,7 +610,7 @@
 	width: 15px;
 	height: 15px;
 	background: var(--color-ground) no-repeat center;
-	box-shadow: var(--retro-well);
+	box-shadow: var(--retro-box);
 }
 
 :root[data-look="retro"] [data-part~="switch"]::before {
@@ -696,6 +713,13 @@
 :root[data-look="retro"] [data-part~="dot"] {
 	flex: none;
 	box-shadow: 0 0 0 1px var(--retro-lamp-edge);
+}
+
+/* In the terminal what is at work has the colour of what waits for a person,
+   so its lamp is hollow there. */
+:root[data-look="retro"] [data-part~="dot"]:is([data-state~="working"], [data-state~="info"]),
+:root[data-look="retro"] :is([data-part~="facts-status"][data-state~="working"], [data-part~="connection-pill"][data-state~="info"]) > [data-part~="dot"] {
+	background: var(--retro-lamp-live);
 }
 
 :root[data-look="retro"] [data-part~="meter"] {
@@ -946,6 +970,17 @@
 	--retro-icon-shade: var(--retro-sign-shade);
 }
 
+/* In a title bar it hangs below it, however high the bar is: from the place it
+   would have at the foot of the bar. The bar itself is not positioned, or it
+   would cover the dotted line of a box that has the focus. */
+:root[data-look="retro"] [data-part~="card-head"]:not([data-part~="approval-head"]) > [data-part~="card-sign"] {
+	left: auto;
+	top: auto;
+	align-self: flex-end;
+	height: 0;
+	margin: 0 0 -11px 3px;
+}
+
 :root[data-look="retro"] [data-part~="card-sign"] > * {
 	display: block;
 	width: 32px;
@@ -1016,7 +1051,7 @@
 	min-height: 0;
 }
 
-:root[data-look="retro"] main > [data-part~="bar"] > [data-part~="card"] {
+:root[data-look="retro"] :is(main > [data-part~="bar"], [data-part~="trust-bar"]) > [data-part~="card"] {
 	flex-shrink: 0;
 }
 
@@ -1091,6 +1126,7 @@
 }
 
 :root[data-look="retro"] [data-part~="question-chip"]::after {
+	content: ':';
 	content: ':' / '';
 }
 
@@ -1128,7 +1164,7 @@
 	width: 15px;
 	height: 15px;
 	background: var(--color-ground) no-repeat center;
-	box-shadow: var(--retro-well);
+	box-shadow: var(--retro-box);
 }
 
 :root[data-look="retro"] [data-part~="question"][data-state~="several"] [data-part~="question-option"][data-state~="active"]::before {
@@ -1216,10 +1252,12 @@
 
 :root[data-look="retro"] [data-part~="header-open"]::before {
 	content: '\2013';
+	content: '\2013' / '';
 	margin: 0 7px 0 5px;
 }
 
 :root[data-look="retro"] [data-part~="header-open"]::after {
+	content: attr(data-name);
 	content: attr(data-name) / '';
 }
 
@@ -1590,6 +1628,10 @@
 	box-shadow: var(--retro-pressed-thin);
 }
 
+:root[data-look="retro"] [data-part~="rail-shelf"][aria-pressed="true"] {
+	--retro-icon-bright: var(--retro-icon-on);
+}
+
 :root[data-look="retro"] [data-part~="rail-list"] {
 	padding: 0 0 8px;
 }
@@ -1609,6 +1651,11 @@
 
 :root[data-look="retro"] [data-part~="rail-row-open"]:focus-visible {
 	outline-color: currentColor;
+}
+
+/* The word that says what a chat needs is never the one that is cut. */
+:root[data-look="retro"] [data-part~="rail-row-state"] {
+	flex-shrink: 0;
 }
 
 /* A quiet chat has no lamp, only its place. */
@@ -2354,10 +2401,12 @@
 }
 
 :root[data-look="retro"] :is([data-part~="stack-chip"], [data-part~="hooks-chip"])::before {
+	content: '[';
 	content: '[' / '';
 }
 
 :root[data-look="retro"] :is([data-part~="stack-chip"], [data-part~="hooks-chip"])::after {
+	content: ']';
 	content: ']' / '';
 }
 
@@ -2558,6 +2607,27 @@
 		inset: -4px 0;
 	}
 
+	/* The same for what is small and has room around it: the box in front of a
+	   changed file, a cross, a word to press. */
+	:root[data-look="retro"] :is([data-part~="files-chevron"], [data-part~="work-chevron"], [data-part~="model-row-only"], [data-part~="toast-close"], [data-part~="rail-computer-icon-button"]) {
+		position: relative;
+	}
+
+	:root[data-look="retro"] :is([data-part~="files-chevron"], [data-part~="work-chevron"], [data-part~="model-row-only"], [data-part~="toast-close"], [data-part~="rail-computer-icon-button"])::after {
+		content: '';
+		position: absolute;
+		inset: var(--retro-reach, -4px 0);
+	}
+
+	:root[data-look="retro"] :is([data-part~="files-chevron"], [data-part~="work-chevron"], [data-part~="toast-close"]) {
+		--retro-reach: -8px;
+	}
+
+	/* The lines of a menu lie on each other, so they are higher themselves. */
+	:root[data-look="retro"] [data-part~="menu"] [data-part~="menu-item"] {
+		min-height: 36px;
+	}
+
 	/* ---- Title bar ---- */
 
 	:root[data-look="retro"] [data-part~="header"] {
@@ -2576,16 +2646,19 @@
 	}
 
 	/* How things stand is said in the title bar, under the name: the state of
-	   the chat, or that there is no connection. */
+	   the chat, or that there is no connection. Both lines are as high as their
+	   letters, which a phone set to larger text makes taller, and the bar with
+	   them. */
 
-	:root[data-look="retro"] [data-part~="header-title"] {
+	:root[data-look="retro"] [data-part~="header"] > [data-part~="header-title"] {
 		align-self: var(--retro-name-place, center);
-		height: 18px;
+		margin-bottom: var(--retro-name-below, 0);
 		line-height: 18px;
 	}
 
 	:root[data-look="retro"] [data-part~="header"]:has([data-part~="facts-status"], [data-part~="connection-pill"]) {
 		--retro-name-place: flex-start;
+		--retro-name-below: calc(1lh - 4px);
 
 		position: relative;
 	}
@@ -2595,8 +2668,9 @@
 		position: absolute;
 		left: 10px;
 		right: 208px;
-		top: 21px;
-		height: 16px;
+		top: calc(4px + 1lh);
+		height: 1lh;
+		line-height: 17px;
 		padding: 0 0 0 1px;
 		gap: 6px;
 		color: var(--retro-title-ink);
@@ -2682,6 +2756,12 @@
 		flex-wrap: wrap;
 		justify-content: space-between;
 		gap: 0 8px;
+	}
+
+	/* A title bar is as high as its letters, which the phone may make larger. */
+	:root[data-look="retro"] :is([data-part~="question-head"], [data-part~="plan-review-head"], [data-part~="memory-card-head"], [data-part~="schedule-card-head"], [data-part~="steering-card-head"], [data-part~="trust-card-head"]),
+	:root[data-look="retro"] :is([data-part~="card-sign"] + [data-part~="failure-title"], [data-part~="wait-title"], [data-part~="wakeup-title"], [data-part~="restore-title"], [data-part~="device-trust-title"]) {
+		flex-shrink: 0;
 		height: auto;
 		min-height: 26px;
 	}
@@ -2784,6 +2864,20 @@
 		height: 32px;
 	}
 
+	/* The menu starts at the edge of the window, not at its button: with larger
+	   letters it needs the whole width. */
+	:root[data-look="retro"] [data-part~="model-controls"] {
+		position: relative;
+	}
+
+	:root[data-look="retro"] [data-part~="model-picker"] {
+		position: static;
+	}
+
+	:root[data-look="retro"] [data-part~="model-menu"] {
+		max-width: min(24rem, 100vw - 8px);
+	}
+
 	:root[data-look="retro"] :is([data-part~="composer-attach"], [data-part~="dictation-button"], [data-part~="composer-send"]) {
 		width: 40px;
 		height: 34px;
@@ -2814,8 +2908,25 @@
 		left: 11px;
 	}
 
-	:root[data-look="retro"] [data-part~="card"][data-part~="card-box"] [data-part~="button"] {
-		height: 36px;
+	:root[data-look="retro"] [data-part~="card-head"]:not([data-part~="approval-head"]) > [data-part~="card-sign"] {
+		margin-left: 0;
+	}
+
+	:root[data-look="retro"] [data-part~="card"][data-part~="card-box"] [data-part~="button"],
+	:root[data-look="retro"] :is([data-part~="question-own"], [data-part~="plan-review-note"]) {
+		height: auto;
+		min-height: 36px;
+	}
+
+	/* With larger letters these keep their words inside, and apart. */
+	:root[data-look="retro"] [data-part~="card-head"] > [data-part~="link-button"] {
+		height: auto;
+		margin: 3px 0;
+		line-height: 20px;
+	}
+
+	:root[data-look="retro"] [data-part~="trust-rule"] {
+		grid-template-columns: minmax(min-content, 1fr) minmax(0, 2fr) minmax(0, 1fr);
 	}
 
 	/* The plan is as high as leaves the answers in the window: the yes over the
@@ -2845,7 +2956,7 @@
 	}
 
 	:root[data-look="retro"] [data-part~="approval-head"] {
-		grid-template-columns: 48px minmax(0, 1fr);
+		grid-template: minmax(26px, auto) auto / 48px minmax(0, 1fr);
 	}
 
 	:root[data-look="retro"] [data-part~="approval-title"] {
@@ -2911,7 +3022,7 @@
 }
 
 /* On an upright phone the note of a proposed job never fits beside the name of
-   its box: it has the second row, and the sign stands under both. */
+   its box: it has the second row. */
 @media (max-width: 639px) {
 	:root[data-look="retro"] [data-part~="schedule-card-title"] {
 		flex: 1 0 100%;
@@ -2919,10 +3030,6 @@
 
 	:root[data-look="retro"] [data-part~="schedule-card-head"] {
 		padding-bottom: 2px;
-	}
-
-	:root[data-look="retro"] [data-part~="schedule-card"] [data-part~="card-sign"] {
-		top: 58px;
 	}
 }
 
@@ -2934,13 +3041,14 @@
 		padding-block: 0;
 	}
 
-	/* The state stands under the name, so the name keeps that much room. */
+	/* The state stands under the name, so the name keeps that much room, counted
+	   in the height of a line, which larger letters make larger too. */
 	:root[data-look="retro"] [data-part~="header"]:has([data-part~="facts-status"]) {
-		--retro-name-room: 112px;
+		--retro-name-room: calc(112 / 18 * 1lh);
 	}
 
 	:root[data-look="retro"] [data-part~="header"]:has([data-part~="connection-pill"]) {
-		--retro-name-room: 176px;
+		--retro-name-room: calc(176 / 18 * 1lh);
 	}
 
 	:root[data-look="retro"] [data-part~="header"] > [data-part~="header-title"] {
@@ -2949,12 +3057,12 @@
 
 	:root[data-look="retro"] [data-part~="facts"] > [data-part~="facts-status"] {
 		right: auto;
-		max-width: 114px;
+		max-width: calc(114 / 17 * 1lh);
 	}
 
 	:root[data-look="retro"] [data-part~="header"] > [data-part~="connection"]:has(> [data-part~="connection-pill"]) {
 		right: auto;
-		max-width: 180px;
+		max-width: calc(180 / 17 * 1lh);
 	}
 
 	/* What is asked needs the height: the sheet gives some of its own, and the
@@ -2965,6 +3073,15 @@
 
 	:root[data-look="retro"] [data-part~="approval-bar"] {
 		max-height: 72%;
+	}
+
+	/* The message box is beside the button here, so the menu ends where the
+	   buttons end, and what is above the window's edge is scrolled to. */
+	:root[data-look="retro"] [data-part~="model-menu"] {
+		left: auto;
+		right: 0;
+		max-height: calc(100dvh - 88px);
+		overflow-y: auto;
 	}
 
 	:root[data-look="retro"] [data-part~="approval-card"] {

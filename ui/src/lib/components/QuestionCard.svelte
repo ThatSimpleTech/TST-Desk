@@ -94,8 +94,8 @@
 	onkeydown={onKeydown}
 >
 	<p class="announce" data-part="question-announce" role="status">{#if announced}{title}{/if}</p>
-	<CardSign name="ask" />
 	<header class="head" data-part="question-head card-head">
+		<CardSign name="ask" />
 		<span class="head-icon" data-part="question-head-icon" aria-hidden="true"><Icon name="message-square" size={16} /></span>
 		<span class="title" data-part="question-title card-title title">{title}</span>
 	</header>
