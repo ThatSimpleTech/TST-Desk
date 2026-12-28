@@ -9,7 +9,6 @@ from websockets.exceptions import ConnectionClosed
 
 from wholejobs import (
     Job,
-    JobFailed,
     Way,
     Window,
     call,
@@ -195,26 +194,20 @@ async def end_of_a_chat_is_told(j: Job) -> None:
 
 
 @job(
-    "When the work in a chat is done, a window that does not show the chat sees that it is over.",
-    known_fault={
-        "the other window still shows the chat at work": "The list of chats is sent when a chat "
-        "gets a mark, and work that ends well gives it none. The last list is from the middle of "
-        "the work, so other windows show 'Working' until they ask or something else happens. In "
-        "every run."
-    },
+    "When work in a chat begins and when it is done, a window that does not show the chat sees it.",
 )
 async def end_of_the_work_is_told(j: Job) -> None:
-    j.model.will(say("One. ", wait("the other window has heard of it"), "Two."))
     window = await j.open_chat()
     other = await j.window()
-    await window.write("Count to two.")
-    await window.sees("One. ")
-    await other.until(lambda: _at_work(other) or None, "list in which the chat is at work")
-    j.model.go_on("the other window has heard of it")
-    await window.end()
-    with contextlib.suppress(JobFailed):
+    # The second message changes neither the chat's name nor a mark in the list.
+    for text in ("Count to two.", "Once more."):
+        heard = f"the other window has heard of {text}"
+        j.model.will(say("One. ", wait(heard), "Two."))
+        await window.write(text)
+        await other.until(lambda: _at_work(other) or None, "list in which the chat is at work")
+        j.model.go_on(heard)
+        await window.end()
         await other.until(lambda: not _at_work(other) or None, "list without it", seconds=10)
-    true(not _at_work(other), "the other window still shows the chat at work")
 
 
 def _at_work(window: Window) -> bool:

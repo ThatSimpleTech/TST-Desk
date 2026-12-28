@@ -18137,3 +18137,15 @@ no text ended every start. And what one window changed in the list, the others s
 - [x] The window connects as soon as the host has the engine, not at its next try
 
 **Size:** 8 · **Depends on:** TD-5129, TD-5160, TD-5201 · **Status:** In review
+
+### TD-5570 — Every window is told when a chat's work begins and when it is over
+
+A window hears only the chat it shows; for the others it has the list. The list went out when a chat got a mark
+(failed, needs you, cut off) or a name. Work that ends well gives none, so another window, or the phone, went on
+showing "Working" until something else in the list changed. The start of a second message went untold, too.
+
+- [x] A chat whose turn begins or ends sends the list to every window. What happens within 50 ms shares one list, as before
+- [x] A chat with another message waiting stays at work between the two
+- [x] A cancelled chat is no longer at work in any window
+
+**Size:** 1 · **Depends on:** TD-5523 · **Status:** Done
