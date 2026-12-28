@@ -268,3 +268,52 @@ async def test_a_frame_over_the_limit_is_an_error_not_a_quiet_end(
     going = Close(CloseCode.GOING_AWAY, "")
     assert await cli._stream_attached(_ClosedWs(ConnectionClosedOK(going, going, True)), "s") == 0
     assert await cli._stream_attached(_ClosedWs(ConnectionClosedError(None, None)), "s") == 0
+
+
+class _Frames:
+    """The daemon's side of an attached socket: these frames, then a goodbye."""
+
+    def __init__(self, frames: list[dict[str, Any]]) -> None:
+        self._frames = [json.dumps(frame) for frame in frames]
+
+    async def recv(self) -> str:
+        if self._frames:
+            return self._frames.pop(0)
+        raise ConnectionClosedOK(Close(CloseCode.NORMAL_CLOSURE, ""), None)
+
+
+async def test_a_hole_in_the_messages_is_named(capsys: pytest.CaptureFixture[str]) -> None:
+    """TD-5574: it showed as a text with a piece missing."""
+
+    def says(text: str, seq: int) -> dict[str, Any]:
+        return {"type": "assistant_delta", "session_id": "s", "delta": text, "seq": seq}
+
+    trimmed = {
+        "type": "log_trimmed",
+        "session_id": "s",
+        "seq": 1,
+        "requested_from_seq": 1,
+        "earliest_seq": 400,
+    }
+    ws = _Frames(
+        [
+            trimmed,
+            says("an old ", 400),
+            says("end", 401),
+            {"type": "chat_note", "session_id": "s", "seq": 1},  # outside the log
+            says(" of it", 402),
+            {"type": "session_list", "sessions": [], "seq": 1},
+            says("Later.", 450),
+            {**trimmed, "requested_from_seq": 451, "earliest_seq": 900},
+            says("Last.", 900),
+        ]
+    )
+    assert await cli._stream_attached(ws, "s") == 0
+    assert capsys.readouterr().out.splitlines() == [
+        cli.MESSAGES_MISSING,
+        "an old end of it",
+        cli.MESSAGES_MISSING,
+        "Later.",
+        cli.MESSAGES_MISSING,
+        "Last.",
+    ]

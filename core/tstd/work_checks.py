@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from .autonomy.dod import shell_exit_code
 from .check_commands import CheckName, printed_code, read_line
-from .file_changes import WRITES, FileChanges, placed, resolved
+from .file_changes import WRITES, FileChanges, resolved
 from .look_only import looks_only
 from .scratch import SCRATCH_PARTS
 from .shell_edits import ShellEdits, changes_files, shell_edits
@@ -378,8 +378,7 @@ class WorkChecks:
         self, files: Sequence[str], root: Path | None, untouched: frozenset[CheckName] = frozenset()
     ) -> None:
         for file in files:
-            place = placed(file, root)
-            where = resolved(str(place), root) if place is not None else None
+            _, where = self.files.where(file, root)
             self._edit(where, [shown_file(file, root)], untouched)
 
     def _counts(self, name: str, arguments: Mapping[str, Any], root: Path | None) -> bool:
