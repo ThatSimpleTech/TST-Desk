@@ -2168,6 +2168,12 @@
 		outline: 2px solid Highlight;
 	}
 
+	/* What is held down: a filter, a tool at the top, Plan. */
+	:root[data-look="modern"] :is([data-part~="chip"], [data-part~="header-button"], [data-part~="rail-shelf"], [data-part~="model-mode"])[aria-pressed="true"]:not(:focus-visible) {
+		outline: 2px solid Highlight;
+		outline-offset: -2px;
+	}
+
 	/* The other sheets take the frame of a button away in many places; here it
 	   is back in all of them. The two numbers in the foot line never had one. */
 	:root[data-look="modern"] :is([data-part~="button"]:not([data-part~="context-button"], [data-part~="cost-button"]), [data-part~="trust-button"]) {

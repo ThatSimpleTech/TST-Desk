@@ -1644,6 +1644,7 @@
 		align-content: center;
 		row-gap: 0;
 		min-height: 60px;
+		padding-block: var(--space-2);
 	}
 
 	:root[data-look="modern"] [data-part~="proposal-line"] > :is([data-part~="card-sign"], [data-part~="proposal-line-caret"]) {

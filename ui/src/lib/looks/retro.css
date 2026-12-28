@@ -3211,6 +3211,7 @@
 		align-content: center;
 		row-gap: 0;
 		min-height: 48px;
+		padding-block: 3px;
 	}
 
 	:root[data-look="retro"] [data-part~="proposal-line"] > :is([data-part~="proposal-line-title"], [data-part~="proposal-line-about"]) {
@@ -3235,17 +3236,9 @@
 	}
 
 	/* "From an unattended run" has the second row of its bar, as the note of a
-	   proposed job has, and the sign stands under both. */
+	   proposed job has. */
 	:root[data-look="retro"] [data-part~="steering-card-title"]:has(+ [data-part~="steering-badge"]) {
 		flex: 1 0 100%;
-	}
-
-	:root[data-look="retro"] [data-part~="steering-card"]:has([data-part~="steering-badge"]) {
-		--retro-sign-top: 58px;
-	}
-
-	:root[data-look="retro"] [data-part~="steering-card"] [data-part~="card-sign"] {
-		top: var(--retro-sign-top, 40px);
 	}
 }
 
