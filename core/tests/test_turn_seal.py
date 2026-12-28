@@ -44,6 +44,15 @@ class TestOpenTurn:
         assert not open_turn([])
         assert not open_turn([SessionState(session_id="s", state="idle", seq=1)])
 
+    def test_open_when_the_log_begins_inside_a_turn(self) -> None:
+        """TD-5569: the turn's own events pushed its start out of the log."""
+        state = SessionState(session_id="s", state="running", seq=41)
+        inside = [state, AssistantDelta(session_id="s", delta="he", seq=42)]
+        assert open_turn(inside)
+        assert not open_turn([*inside, _complete(43)])
+        assert not open_turn([state]), "nothing in it is a turn's"
+        assert not open_turn([AssistantDelta(session_id="s", delta="he", seq=1)]), "not trimmed"
+
 
 class TestRepairCutConversation:
     def test_replies_only_for_unanswered_ids(self) -> None:
