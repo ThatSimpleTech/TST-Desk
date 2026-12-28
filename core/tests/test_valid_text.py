@@ -23,7 +23,15 @@ import pytest
 from tests.machine_helpers import ask, loopback_serve, recv_until, window
 from tstd.context.manifest import WorkspaceManifest
 from tstd.daemon import Daemon
-from tstd.protocol import AssistantDelta, TurnComplete, UserTurn, parse_client_message
+from tstd.protocol import (
+    AssistantDelta,
+    HandshakeError,
+    TurnComplete,
+    UserTurn,
+    parse_client_message,
+    parse_hello,
+    parse_pair,
+)
 from tstd.provider import (
     ChatCompletionRequest,
     ChatMessage,
@@ -239,6 +247,16 @@ async def test_no_event_and_no_result_holds_half_a_pair() -> None:
     assert isinstance(stored, AssistantDelta) and stored.delta == "a \ufffd é"
     result = ToolResult(tool_call_id="c", name="n", status="success", output=f"x{HALF}")
     assert result.output == "x\ufffd"
+
+
+def test_a_first_message_with_half_a_pair_is_malformed() -> None:
+    """It was read as a wrong token, and a wrong token is another answer."""
+    hello = {"type": "hello", "version": 1, "token": HALF}
+    pair = {"type": "pair", "version": 1, "code": f"ABCD234{HALF}", "device_name": "x"}
+    for parse, first in ((parse_hello, hello), (parse_pair, pair)):
+        with pytest.raises(HandshakeError) as refused:
+            parse(json.dumps(first))
+        assert refused.value.code == "bad_request"
 
 
 def test_only_a_half_is_changed() -> None:

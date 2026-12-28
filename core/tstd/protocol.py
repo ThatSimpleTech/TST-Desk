@@ -14,6 +14,7 @@ import hmac
 import json
 import secrets
 import string
+from collections.abc import Callable
 from datetime import datetime
 from typing import Annotated, Any, Literal, get_args
 
@@ -9391,14 +9392,17 @@ _MCP_VALUE_VERBS = frozenset(
 )
 
 
-def parse_client_message(raw: str) -> ClientMessageT:
+def parse_client_message(raw: str, *, loads: Callable[[str], Any] = valid_json) -> ClientMessageT:
     """Parse a raw JSON string into a typed client message.
+
+    A connection's first message comes with ``json.loads``: half a character
+    in its token or code makes it malformed, not another token (TD-5569).
 
     Raises:
         HandshakeError: If the message is malformed or has an unknown type.
     """
     try:
-        data = valid_json(raw)
+        data = loads(raw)
     except json.JSONDecodeError as e:
         raise HandshakeError("bad_request", f"Invalid JSON: {e}") from e
     if not isinstance(data, dict):
@@ -9474,7 +9478,7 @@ def parse_hello(raw: str) -> Hello:
     the token. An unknown ``type`` stays ``unknown_message``.
     """
     try:
-        msg = parse_client_message(raw)
+        msg = parse_client_message(raw, loads=json.loads)
     except UnknownMessageTypeError:
         raise
     except HandshakeError:
@@ -9530,7 +9534,7 @@ def parse_pair(raw: str) -> Pair:
     input, and the handshake rejection is logged, so it would log the code.
     """
     try:
-        msg = parse_client_message(raw)
+        msg = parse_client_message(raw, loads=json.loads)
     except HandshakeError:
         raise HandshakeError(
             "bad_request", "Malformed pair message: it needs code, device_name and version."
