@@ -126,6 +126,25 @@ export function parseDiffSections(diff: string): DiffSection[] {
 	return sections;
 }
 
+/** "Restore files to here" (TD-5125) took these files back to before a turn:
+ *  its writes to them, and the later ones, are no longer in the folder. One
+ *  the turn had made is gone, so nothing of it stays. An engine that does not
+ *  say which folder the names count from (before TD-5582) leaves them listed. */
+function takeBack(restore: TimelineEntry, turnSeq: number | undefined, byPath: Map<string, FileChange>): void {
+	const { root, restored, removed } = restore.details as { root?: string; restored?: string[]; removed?: string[] };
+	if (turnSeq === undefined || root === undefined) return;
+	const plain = (path: string) => path.replaceAll("\\", "/");
+	const back = new Set([...(restored ?? []), ...(removed ?? [])].map((name) => plain(`${root}/${name}`)));
+	for (const [path, file] of byPath) {
+		if (!back.has(plain(path))) continue;
+		file.writes = file.writes.filter((write) => write.seq < turnSeq);
+		if (file.writes.length === 0) byPath.delete(path);
+	}
+}
+
+const total = (of: readonly { added: number; removed: number }[], side: "added" | "removed"): number =>
+	of.reduce((sum, one) => sum + one[side], 0);
+
 /** Fold the timeline's write diffs into the Files pane's model.
  *
  *  Only successful writes carry a diff, so no status filter is needed: the
@@ -135,9 +154,11 @@ export function foldFileWrites(entries: readonly TimelineEntry[]): FilesSummary 
 	// answers, matched on tool_call_id.
 	const toolOf = new Map<string, string>();
 	const byPath = new Map<string, FileChange>();
-	let writeCount = 0;
+	const turnSeqs = new Map<unknown, number>();
 
 	for (const entry of entries) {
+		if (entry.kind === "turn") turnSeqs.set(entry.details.turn_id, entry.seq);
+		if (entry.kind === "restore") takeBack(entry, turnSeqs.get(entry.details.turn_id), byPath);
 		// A child's write (TD-5423) may be in its own worktree, not this
 		// folder: its delegate's result names the branch instead.
 		if (entry.workerId !== undefined) continue;
@@ -151,7 +172,6 @@ export function foldFileWrites(entries: readonly TimelineEntry[]): FilesSummary 
 		const tool = entry.toolCallId === undefined ? null : (toolOf.get(entry.toolCallId) ?? null);
 
 		for (const section of parseDiffSections(diff)) {
-			writeCount++;
 			const write: FileWrite = {
 				seq: entry.seq,
 				tool,
@@ -160,29 +180,22 @@ export function foldFileWrites(entries: readonly TimelineEntry[]): FilesSummary 
 				removed: section.removed,
 			};
 			const existing = byPath.get(section.path);
-			if (existing === undefined) {
-				byPath.set(section.path, {
-					path: section.path,
-					writes: [write],
-					added: section.added,
-					removed: section.removed,
-					lastSeq: entry.seq,
-				});
-			} else {
-				existing.writes.push(write);
-				existing.added += section.added;
-				existing.removed += section.removed;
-				existing.lastSeq = entry.seq;
-			}
+			if (existing !== undefined) existing.writes.push(write);
+			else byPath.set(section.path, { path: section.path, writes: [write], added: 0, removed: 0, lastSeq: 0 });
 		}
 	}
 
+	for (const file of byPath.values()) {
+		file.added = total(file.writes, "added");
+		file.removed = total(file.writes, "removed");
+		file.lastSeq = file.writes[file.writes.length - 1].seq;
+	}
 	const files = [...byPath.values()].sort((a, b) => b.lastSeq - a.lastSeq);
 	return {
 		files,
 		fileCount: files.length,
-		writeCount,
-		added: files.reduce((sum, f) => sum + f.added, 0),
-		removed: files.reduce((sum, f) => sum + f.removed, 0),
+		writeCount: files.reduce((sum, f) => sum + f.writes.length, 0),
+		added: total(files, "added"),
+		removed: total(files, "removed"),
 	};
 }

@@ -154,6 +154,7 @@ describe("scheduled history disclosure (TD-3811)", () => {
 		).toHaveLength(1);
 
 		mocks.sessions.rows = [{ sessionId: "sess-1" }];
+		expect(button("Open session").ariaLabel).toMatch(/^Open session: \S+ .*\d/);
 		button("Open session").click();
 		await settle();
 		await tick();

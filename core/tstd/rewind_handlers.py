@@ -148,6 +148,7 @@ async def restore_files(session: Session, msg: RestoreFiles) -> str | None:
                 removed=list(result.removed),
                 left_alone=list(result.left_alone),
                 lfs_pointers=list(result.pointers),
+                root=result.root,
                 seq=1,
             )
         )

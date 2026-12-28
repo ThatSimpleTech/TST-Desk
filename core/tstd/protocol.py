@@ -3734,13 +3734,15 @@ class AttachmentExtracted(DaemonEvent):
 #: @always restored, removed, left_alone, lfs_pointers
 #: @guide Files were put back as they were before a user turn (TD-5125): `restored`,
 #: `removed`, `left_alone` (hand-edited files nobody ticked) and `lfs_pointers` (written
-#: as a pointer because the object is not stored locally).
+#: as a pointer because the object is not stored locally), all named from `root`.
 class FilesRestored(DaemonEvent):
     """Files were put back as they were before a user turn (TD-5125).
 
     ``restored`` were written, ``removed`` were deleted, ``left_alone`` are the
     hand-edited files nobody ticked, and ``lfs_pointers`` were written as a
-    git-lfs pointer because the object is not stored locally.
+    git-lfs pointer because the object is not stored locally. All are named
+    from ``root``, the folder of the repository; an engine from before TD-5582
+    leaves it out.
     """
 
     type: Literal["files_restored"] = "files_restored"
@@ -3750,6 +3752,7 @@ class FilesRestored(DaemonEvent):
     removed: list[str] = Field(default_factory=list)
     left_alone: list[str] = Field(default_factory=list)
     lfs_pointers: list[str] = Field(default_factory=list)
+    root: str = ""
 
 
 #: @always after_tool_call_ids

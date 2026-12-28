@@ -5644,7 +5644,7 @@
    ]
   },
   "FilesRestored": {
-   "description": "Files were put back as they were before a user turn (TD-5125).\n\n`restored` were written, `removed` were deleted, `left_alone` are the hand-edited files nobody ticked, and `lfs_pointers` were written as a git-lfs pointer because the object is not stored locally.",
+   "description": "Files were put back as they were before a user turn (TD-5125).\n\n`restored` were written, `removed` were deleted, `left_alone` are the hand-edited files nobody ticked, and `lfs_pointers` were written as a git-lfs pointer because the object is not stored locally. All are named from `root`, the folder of the repository; an engine from before TD-5582 leaves it out.",
    "type": "object",
    "properties": {
     "type": {
@@ -5700,6 +5700,10 @@
      },
      "type": "array",
      "default": []
+    },
+    "root": {
+     "default": "",
+     "type": "string"
     }
    },
    "required": [

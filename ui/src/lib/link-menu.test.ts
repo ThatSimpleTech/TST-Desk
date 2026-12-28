@@ -128,6 +128,25 @@ describe("a link's menu", () => {
 		expect(focus).toHaveBeenCalledWith({ preventScroll: true });
 	});
 
+	// A message's row is moved into place with a transform, which a fixed box
+	// inside it is placed by.
+	it("is placed in the window, not in the message, and goes with the message", async () => {
+		await rightClickLink();
+		const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
+		expect(menu.parentElement).toBe(document.body);
+		expect([menu.style.left, menu.style.top]).toEqual(["40px", "50px"]);
+		await unmount(app!);
+		app = null;
+		expect(document.querySelector('[role="menu"]')).toBeNull();
+	});
+
+	it("takes the focus without scrolling the chat, which would close it", async () => {
+		const focus = vi.spyOn(HTMLElement.prototype, "focus");
+		await rightClickLink();
+		expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+		focus.mockRestore();
+	});
+
 	it("stays on screen near an edge", () => {
 		const view = { width: 800, height: 600 };
 		expect(placeMenu(790, 590, { width: 160, height: 80 }, view)).toEqual({ left: 632, top: 512 });

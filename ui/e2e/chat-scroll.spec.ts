@@ -173,6 +173,26 @@ async function sent(page: Page): Promise<{ letGo: boolean; followed: boolean }> 
 	return { letGo: before.letGo, followed: !after.letGo && after.fromEnd <= 2 };
 }
 
+// The thinking folds to one line when the answer begins, and the chat may end
+// above where the reader was. It stays let go: only the reader takes hold again.
+for (const up of [300, 700]) {
+	test(`thinking that folds leaves a reader ${up} px up the chat where the fold puts them`, async ({ page }) => {
+		await page.evaluate(() => window.__chatHarness!.open(8));
+		await page.evaluate(() => window.__chatHarness!.think(40));
+		expect(await view(page)).toMatchObject({ letGo: false, fromEnd: 0 });
+		await wheel(up / 50, 50)(page);
+		await page.waitForTimeout(500);
+		await page.evaluate(() => window.__chatHarness!.answer(400));
+		await page.waitForTimeout(300);
+		const top = await page.locator("#chat .scroll").evaluate((el) => el.scrollTop);
+		await page.waitForTimeout(4000);
+		const after = await view(page);
+		expect(after).toMatchObject({ letGo: true });
+		expect(after.fromEnd).toBeGreaterThan(100);
+		expect(Math.abs((await page.locator("#chat .scroll").evaluate((el) => el.scrollTop)) - top)).toBeLessThanOrEqual(2);
+	});
+}
+
 const BOX = ".failure-card pre";
 
 /** The wheel turned over the box of a failure's details, in steps of 40 px. */
@@ -211,6 +231,14 @@ test.describe("a message sent", () => {
 			expect(await sent(page)).toEqual({ letGo: true, followed: true });
 		});
 	}
+
+	// The text wraps anew and the end moves away, not the reader.
+	test("after a small move back and a narrower window is followed", async ({ page }) => {
+		await page.evaluate(() => window.__chatHarness!.open(8));
+		await wheel(4, 1)(page);
+		await page.setViewportSize({ width: 480, height: 800 });
+		expect(await sent(page)).toEqual({ letGo: true, followed: true });
+	});
 
 	test("by a reader who looks back leaves the chat there", async ({ page }) => {
 		await page.evaluate(() => window.__chatHarness!.open(8));

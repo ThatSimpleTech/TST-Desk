@@ -492,6 +492,7 @@ export function eventToEntry(event: DaemonEventUnion): TimelineEntry | null {
           removed: event.removed,
           left_alone: event.left_alone,
           lfs_pointers: event.lfs_pointers,
+          ...(event.root ? { root: event.root } : {}),
         },
       };
     }

@@ -4,7 +4,7 @@
 // way a browser does, so "scroll to the bottom" lands at scrollHeight minus
 // clientHeight.
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
   BOTTOM_THRESHOLD_PX,
   createAutoScroll,
@@ -26,6 +26,7 @@ interface FakeContainer extends ScrollContainerLike {
   listenerCount(): number;
   setScrollHeight(value: number): void;
   setClientHeight(value: number): void;
+  setClientWidth(value: number): void;
 }
 
 function fakeContainer(options: { scrollTop?: number; scrollHeight?: number } = {}): FakeContainer {
@@ -34,6 +35,7 @@ function fakeContainer(options: { scrollTop?: number; scrollHeight?: number } = 
   const touchListeners = new Map<string, (event: TouchLike) => void>();
   let contentHeight = options.scrollHeight ?? 1000;
   let clientHeight = 500;
+  let clientWidth = 800;
   let top = 0;
   const clamp = (value: number) => Math.max(0, Math.min(value, contentHeight - clientHeight));
   const fake = {
@@ -48,6 +50,12 @@ function fakeContainer(options: { scrollTop?: number; scrollHeight?: number } = 
     },
     get scrollHeight() {
       return contentHeight;
+    },
+    get clientWidth() {
+      return clientWidth;
+    },
+    setClientWidth(value: number) {
+      clientWidth = value;
     },
     setScrollHeight(value: number) {
       contentHeight = value;
@@ -369,13 +377,29 @@ describe("only the reader unpins (TD-5469)", () => {
     expect(auto.pinned).toBe(true);
   });
 
-  it("content that shrinks to the view of a reader who had scrolled up pins again", () => {
+  // This held the opposite, against "a view that only moves up never pins
+  // again": thinking that folded took a reader who had scrolled up along.
+  it("content that shrinks to the view of a reader who had scrolled up leaves them there", () => {
     const c = fakeContainer({ scrollTop: 500 });
-    const auto = createAutoScroll(c);
+    const content = fakeObserver();
+    const auto = createAutoScroll(c, content.observe);
     c.scrollTop = 300;
     c.fireScroll();
     expect(auto.pinned).toBe(false);
     c.setScrollHeight(700);
+    c.fireScroll();
+    expect(auto.pinned).toBe(false);
+    c.setScrollHeight(900); // the answer
+    content.grow();
+    expect(c.scrollTop).toBe(200);
+  });
+
+  it("content that shrinks until all of it is in view pins again", () => {
+    const c = fakeContainer({ scrollTop: 500 });
+    const auto = createAutoScroll(c);
+    c.scrollTop = 300;
+    c.fireScroll();
+    c.setScrollHeight(400);
     c.fireScroll();
     expect(auto.pinned).toBe(true);
   });
@@ -483,6 +507,46 @@ describe("a message sent after a small move at the end (TD-5469)", () => {
     content.grow();
     auto.messageSent();
     expect(auto.pinned).toBe(false);
+  });
+
+  it("stays near the end while the text wraps anew in a narrower window", () => {
+    vi.useFakeTimers();
+    try {
+      vi.advanceTimersByTime(10_000);
+      const { c, content, auto } = nudged(4);
+      c.setClientWidth(500);
+      content.grow();
+      c.setScrollHeight(1400); // its rows, measured a frame later
+      content.grow();
+      expect(auto.pinned).toBe(false);
+      expect(c.scrollTop).toBe(896);
+      c.fireScroll();
+      expect(c.scrollTop).toBe(896);
+      auto.messageSent();
+      expect(auto.pinned).toBe(true);
+
+      // The reader's own move goes on being theirs.
+      const moved = nudged(4);
+      moved.c.setClientWidth(500);
+      moved.c.setScrollHeight(1400);
+      moved.content.grow();
+      moved.c.wheel(-1);
+      moved.c.scrollTop = 600;
+      moved.c.fireScroll();
+      expect(moved.c.scrollTop).toBe(600);
+
+      // And what is written later leaves them behind, as ever.
+      const later = nudged(4);
+      later.c.setClientWidth(500);
+      later.content.grow();
+      vi.advanceTimersByTime(1000);
+      later.c.setScrollHeight(1400);
+      later.content.grow();
+      later.auto.messageSent();
+      expect(later.auto.pinned).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does not count the room that a long message takes while it is typed", () => {

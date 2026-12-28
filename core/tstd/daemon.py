@@ -4968,6 +4968,12 @@ class Daemon:
         except Exception:
             log.exception("failed to push scheduled job list")
 
+    async def name_chat(self, session_id: str, words: str) -> None:
+        """Name a chat that has no name yet after its first message."""
+        if await self._session_store.maybe_set_title(session_id, words):
+            # Every window's list shows the name at once (TD-5527).
+            self._announce_list()
+
     def _announce_list(self) -> None:
         """Send every window the fresh session list: a row changed (TD-5523).
 
@@ -5664,9 +5670,7 @@ class Daemon:
                 await found.accepted.add(msg.message_id)
             # Title from the user's text, not the rendered body — an
             # attachment-only message must stay untitled (TD-3001).
-            if await self._session_store.maybe_set_title(msg.session_id, msg.content):
-                # Every window's list shows the name at once (TD-5527).
-                self._announce_list()
+            await self.name_chat(msg.session_id, msg.content)
             if found.router is not None and found.router.fast:
                 # The switch may have ended Fast on its own (idle, media); the toggle follows.
                 self._tasks.append(asyncio.create_task(self._sync_fast(found)))

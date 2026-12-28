@@ -55,11 +55,21 @@
 				<!-- A clip the agent just wrote to disk has no caption track to offer. -->
 				<!-- svelte-ignore a11y_media_has_caption -->
 				<video src={src} controls></video>
-			{:else if (grok.preview.kind === 'html' || grok.preview.kind === 'pdf' || grok.preview.kind === 'url') && src}
+			{:else if (grok.preview.kind === 'pdf' || grok.preview.url) && src}
+				<!-- A server on this computer needs its origin to work at all, and so
+				     does the reader WebKit shows a PDF with: without it, it stays empty. -->
 				<iframe
 					title={grok.preview.title || 'Preview'}
 					src={src}
 					sandbox="allow-scripts allow-forms allow-same-origin allow-popups"
+				></iframe>
+			{:else if grok.preview.kind === 'html' && src}
+				<!-- A page the agent wrote, as the Artifacts pane shows it: with the
+				     origin files are served from, its script could read other files. -->
+				<iframe
+					title={grok.preview.title || 'Preview'}
+					src={src}
+					sandbox="allow-scripts allow-forms allow-popups"
 				></iframe>
 			{:else}
 				<EmptyState align="start">

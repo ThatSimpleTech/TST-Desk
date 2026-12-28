@@ -1067,7 +1067,8 @@
     "left_alone": [
       "notes.md"
     ],
-    "lfs_pointers": []
+    "lfs_pointers": [],
+    "root": "/home/me/project"
   },
   "session_state_paused": {
     "type": "session_state",

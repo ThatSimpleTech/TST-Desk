@@ -2469,7 +2469,8 @@ export interface AttachmentExtracted extends DaemonEvent {
  *
  *  `restored` were written, `removed` were deleted, `left_alone` are the hand-edited files
  *  nobody ticked, and `lfs_pointers` were written as a git-lfs pointer because the object
- *  is not stored locally. */
+ *  is not stored locally. All are named from `root`, the folder of the repository; an
+ *  engine from before TD-5582 leaves it out. */
 export interface FilesRestored extends DaemonEvent {
   type: "files_restored";
   session_id: string;
@@ -2478,6 +2479,7 @@ export interface FilesRestored extends DaemonEvent {
   removed: string[];
   left_alone: string[];
   lfs_pointers: string[];
+  root?: string;
 }
 
 /** Where a message sent mid-turn joined the running turn (TD-5112).

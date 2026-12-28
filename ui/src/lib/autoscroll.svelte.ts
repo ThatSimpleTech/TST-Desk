@@ -27,6 +27,12 @@
 // content changed size since the last look: at the end of a turn the chat gets
 // taller and the reply shorter and longer in one step, and the browser fits
 // the scroll in the middle of it. That one follows; the reader's next unpins.
+//
+// Nor does the browser take hold of the end for the reader: thinking that folds
+// up can end the chat above where they were, and the view goes up with it. They
+// are left there, and the answer grows below. And in a window that gets
+// narrower the text wraps anew: a reader who had moved a few px stays those few
+// px from the end, or they would have lost it without having moved.
 
 export const BOTTOM_THRESHOLD_PX = 48;
 
@@ -36,6 +42,9 @@ const UP_MOVE_PX = 1;
 /** How far down a finger must draw to count as scrolling up, in px: more than
  *  a tap that slips. */
 const FINGER_MOVE_PX = 8;
+
+/** How long rows are measured anew after the chat got another width, in ms. */
+const REWRAP_MS = 500;
 
 export interface WheelLike {
   readonly deltaY: number;
@@ -51,6 +60,7 @@ export interface ScrollContainerLike {
   scrollTop: number;
   readonly clientHeight: number;
   readonly scrollHeight: number;
+  readonly clientWidth?: number;
   addEventListener(type: "scroll", listener: () => void, options?: { passive?: boolean }): void;
   addEventListener(
     type: "wheel",
@@ -114,6 +124,8 @@ export function createAutoScroll(
   let lastTop = Math.max(0, container.scrollHeight - container.clientHeight);
   let lastView = container.clientHeight;
   let lastFull = container.scrollHeight;
+  let lastWidth = container.clientWidth;
+  let rewrapped = -REWRAP_MS;
   // How far a reader who scrolled up is from the end, in px. New content adds
   // to it; the room a long message takes while it is typed does not.
   let away = 0;
@@ -133,20 +145,35 @@ export function createAutoScroll(
     away = lastFull - lastTop - lastView;
   }
 
+  /** The text is wrapping anew under a reader who is a few px from the end. */
+  function rewraps(): boolean {
+    if (container.clientWidth !== lastWidth) rewrapped = performance.now();
+    lastWidth = container.clientWidth;
+    return !pinnedState.pinned && away <= BOTTOM_THRESHOLD_PX && performance.now() - rewrapped < REWRAP_MS;
+  }
+
+  function keepAway(): void {
+    const px = away;
+    container.scrollTop = container.scrollHeight - container.clientHeight - px;
+    look();
+    away = px;
+  }
+
   function toBottom(): void {
     container.scrollTop = container.scrollHeight;
     look();
   }
 
   function onScroll(): void {
+    if (rewraps()) return keepAway();
     const top = container.scrollTop;
     const resized = container.clientHeight !== lastView || container.scrollHeight !== lastFull;
     if (isAtBottom(top, container.clientHeight, container.scrollHeight)) {
-      // Down to the bottom, or up because the content shrank to the view.
+      // Down to the bottom, or all of it is in view now.
       const atEnd = isAtBottom(top, container.clientHeight, container.scrollHeight, 1);
-      if (top > lastTop || (top < lastTop && atEnd)) pinnedState.pinned = true;
+      if (top > lastTop || !scrollable()) pinnedState.pinned = true;
       // That box came to its top, so it was the chat that moved.
-      else if (top < lastTop && inside && !resized) pinnedState.pinned = false;
+      else if (top < lastTop && inside && !resized && !atEnd) pinnedState.pinned = false;
     } else if (top < lastTop - UP_MOVE_PX) {
       if (pinnedState.pinned && resized) return toBottom();
       pinnedState.pinned = false;
@@ -155,6 +182,7 @@ export function createAutoScroll(
   }
 
   function onWheel(event: WheelLike): void {
+    rewrapped = -REWRAP_MS; // the reader moves
     // Turning the wheel up is the reader's intent to look back, even a nudge
     // that stays inside the bottom threshold, which would otherwise be
     // pulled straight back down by the next delta.
@@ -173,6 +201,7 @@ export function createAutoScroll(
   // move lets go, as the wheel's does. A finger drawn across moves a wide
   // block, not the chat.
   function onTouchMove(event: TouchLike): void {
+    rewrapped = -REWRAP_MS;
     const { clientX: x, clientY: y } = event.touches[0];
     if (y < finger.y) finger = { x, y };
     const down = y - finger.y;
@@ -184,6 +213,7 @@ export function createAutoScroll(
 
   function onGrow(): void {
     if (pinnedState.pinned) return toBottom();
+    if (rewraps()) return keepAway();
     away += container.scrollHeight - lastFull;
     lastFull = container.scrollHeight;
   }
@@ -203,6 +233,7 @@ export function createAutoScroll(
       toBottom();
     },
     leaveFor(top: number) {
+      rewrapped = -REWRAP_MS;
       if (!isAtBottom(top, container.clientHeight, container.scrollHeight)) self.pinned = false;
     },
     keyTo(top: number) {

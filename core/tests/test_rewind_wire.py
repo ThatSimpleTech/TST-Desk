@@ -120,6 +120,8 @@ async def test_a_real_turn_is_previewed_then_restored(
         assert [(e.turn_id, e.restored, e.removed) for e in logged] == [
             (second, ["a.txt"], ["b.txt"])
         ]
+        # A diff names a file in full (TD-5582).
+        assert logged[0].root == str(repo.resolve())
     finally:
         await runner.cancel()
 

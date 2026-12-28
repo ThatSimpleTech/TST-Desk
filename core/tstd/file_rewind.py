@@ -82,6 +82,8 @@ class RewindResult:
     removed: tuple[str, ...]
     left_alone: tuple[str, ...]
     pointers: tuple[str, ...]
+    #: The folder the names count from.
+    root: str = ""
 
 
 EMPTY_PLAN = RewindPlan(plan_id="none", files=(), diff="", diff_truncated=False)
@@ -198,6 +200,7 @@ async def apply_rewind(
         removed=written.removed,
         left_alone=left,
         pointers=written.pointers,
+        root=str(top),
     )
 
 

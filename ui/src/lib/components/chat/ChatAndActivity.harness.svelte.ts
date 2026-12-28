@@ -92,6 +92,34 @@ async function send(speed: number): Promise<void> {
 	write(speed);
 }
 
+/** The person sends a message, and the model thinks for *lines* lines first. */
+async function think(lines: number): Promise<void> {
+	clearInterval(pen);
+	const id = `asked-${messages.length}`;
+	const text = "A line of the thinking, long enough to wrap in a narrow pane.\n\n".repeat(lines);
+	messages.push({ id, role: "user", text: `ask ${id}`, complete: true, at: 0 } as ChatMessage);
+	messages.push({
+		id: `${id}-reply`,
+		role: "assistant",
+		text: "",
+		complete: false,
+		at: 0,
+		parts: [{ kind: "reasoning", thinking: { text, startedAt: 0 } }],
+	} as ChatMessage);
+	await frames(30);
+}
+
+/** The thinking is over and folds up; the answer grows by *speed* characters a second. */
+function answer(speed: number): void {
+	const reply = messages[messages.length - 1];
+	const [part] = reply.parts!;
+	if (part.kind === "reasoning") part.thinking.ms = 5000;
+	reply.parts!.push({ kind: "text", text: "Well," });
+	const text = reply.parts![1] as { text: string };
+	let word = 0;
+	pen = setInterval(() => (text.text += ` ${WORDS[++word % WORDS.length]}`), 6000 / speed);
+}
+
 /** The last reply failed, with an error longer than its box. */
 async function fail(): Promise<void> {
 	const raw = Array.from({ length: 60 }, (_, n) => `line ${n + 1} of the error`).join("\n");
@@ -117,7 +145,7 @@ function view(): ChatView {
 	};
 }
 
-const harness = { fail, open, send, view, write };
+const harness = { answer, fail, open, send, think, view, write };
 
 declare global {
 	interface Window {

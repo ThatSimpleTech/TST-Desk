@@ -30,6 +30,7 @@ vi.mock("./connection-status.svelte.js", () => ({
 import CommentableDiff from "./components/CommentableDiff.svelte";
 import ReviewBar from "./components/ReviewBar.svelte";
 import SentComments from "./components/SentComments.svelte";
+import { resetRowGuard } from "./row-guard";
 import { bindReviewComments, review } from "./review-comments.svelte.js";
 import type { SentComment } from "./review-comments";
 
@@ -148,6 +149,36 @@ describe("CommentableDiff + ReviewBar", () => {
     expect(byLabel("Remove comment").disabled).toBe(false);
     expect(target.textContent).toContain("1 comment ready");
     expect(target.textContent).toContain("1 comment sent, waiting");
+  });
+
+  it("asks before it throws the comments away", () => {
+    comment(1, null, "first");
+    comment(2, null, "second");
+    byText("Discard comments").click();
+    flushSync();
+    expect(target.textContent).toContain("Discard 2 comments?");
+    expect(review.drafts).toHaveLength(2);
+    target.querySelector<HTMLButtonElement>('[data-part~="confirm-cancel"]')!.click();
+    flushSync();
+    expect(review.drafts.map((d) => d.body)).toEqual(["first", "second"]);
+
+    byText("Discard comments").click();
+    flushSync();
+    byText("Discard").click();
+    flushSync();
+    expect(review.drafts).toEqual([]);
+    resetRowGuard();
+  });
+
+  it("asks about nothing once the comments were sent", () => {
+    comment(1, null, "first");
+    byText("Discard comments").click();
+    flushSync();
+    expect(target.textContent).toContain("Discard 1 comment?");
+    byText("Send comments to agent").click();
+    flushSync();
+    expect(target.textContent).not.toContain("Discard 0");
+    expect(byText("Discard comments").disabled).toBe(true);
   });
 
   it("the session ending before the turn hands the waiting comments back", () => {
