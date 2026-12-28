@@ -22,7 +22,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 
-from .refusal_words import own_words
+from .refusal_words import complains_of_a_part, own_words
 
 INSUFFICIENT_CREDITS = "insufficient_credits"
 QUOTA_EXHAUSTED = "quota_exhausted"
@@ -67,13 +67,6 @@ _QUOTED = re.compile(
     + "|\u201c[^\u201d]*\u201d?",
     re.S,
 )
-#: What a complaint about the request is about, and how it says so.
-_PART = re.compile(r"\b(?:values?|names?|prompts?|content|arguments?)\b", re.I)
-_FAULT = re.compile(
-    r"\b(?:invalid|malformed|unsupported|unexpected|not\s+(?:allowed|valid|supported|permitted)|"
-    r"may\s+not|must|cannot\s+(?:be|contain)|pars(?:e|ed|ing)|block(?:s|ed)|flagged)\b",
-    re.I,
-)
 
 
 def _unquoted(message: str) -> str:
@@ -84,7 +77,7 @@ def _unquoted(message: str) -> str:
     no value, name, prompt, content or argument, and keeps the quote.
     """
     around = _QUOTED.sub(" it ", message)
-    return around if _PART.search(around) and _FAULT.search(around) else message
+    return around if complains_of_a_part(around) else message
 
 
 def _stated(message: str) -> list[str]:

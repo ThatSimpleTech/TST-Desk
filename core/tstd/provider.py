@@ -35,11 +35,12 @@ from httpx_sse import aconnect_sse
 
 from .credit import QUOTA_EXHAUSTED, names_quota, spent_code, spent_status
 from .keychain import invalid_key_message, unsendable_key_position
-from .logging import get_logger
+from .logging import get_logger, redact_secrets
 from .net import direct_transport
 from .net_log import REQUEST_HOOKS
+from .refusal_words import FALLBACK_TAIL, reason_in
 from .request_adapt import Adapting, RefusedSettings
-from .wires import CARRIED, ModelApi, wire_for
+from .wires import CARRIED, ModelApi, error_object, wire_for
 
 log = get_logger("tstd.provider")
 
@@ -753,6 +754,10 @@ class ProviderError:
     """Seconds to wait before retrying, from a ``Retry-After`` header."""
     detail: str = ""
     """Upstream body, for logs only. Never copy this into assistant text."""
+    heard: str = ""
+    """The provider's message as it came, JSON and all, when ``message`` is
+    only its sentence (TD-5573). For the rules that look for a setting's name
+    in it, never to be shown: a key can stand in it."""
     provider_code: str = ""
     """The provider's own ``error.code`` (ERR2A-01), kept as a detail. The
     turn's ``code`` comes from the HTTP status, so a provider's word for a
@@ -1276,7 +1281,7 @@ def is_context_overflow(status: int, body: str) -> bool:
     """
     if status not in (400, 500) or not body:
         return False
-    folded = (body if status == 400 else body.split(_FALLBACK_TAIL, 1)[0]).casefold()
+    folded = (body if status == 400 else body.split(FALLBACK_TAIL, 1)[0]).casefold()
     return any(phrase in folded for phrase in _OVERFLOW_PHRASES)
 
 
@@ -1300,17 +1305,11 @@ _LLAMA_TEMPLATE_WRAPPER = re.compile(
     re.DOTALL,
 )
 
-# LiteLLM appends a failed fallback's error to the original one, which
-# keeps its own status. Only the text before this says why the request
-# failed; a template refusal from a fallback model must not stop the
-# retries a 503 from the primary deserves.
-_FALLBACK_TAIL = "Error doing the fallback:"
-
 
 def template_error_reason(text: str) -> str | None:
     """The template's own reason when *text* reports a chat-template
     failure ("" when it gives none), else None."""
-    own = text.split(_FALLBACK_TAIL, 1)[0]
+    own = text.split(FALLBACK_TAIL, 1)[0]
     match = _TEMPLATE_ERROR.search(own) or _LLAMA_TEMPLATE_WRAPPER.search(own)
     if match is None:
         return None
@@ -1331,7 +1330,7 @@ def about_the_request(status: int, message: str) -> bool:
     """
     if status != 500 or message.startswith(PROXY_PAGE_LEAD):
         return False
-    return _ABOUT_THE_REQUEST.search(message.split(_FALLBACK_TAIL, 1)[0]) is not None
+    return _ABOUT_THE_REQUEST.search(message.split(FALLBACK_TAIL, 1)[0]) is not None
 
 
 def template_error_message(reason: str) -> str:
@@ -1352,8 +1351,17 @@ def context_length_message(provider_detail: str = "") -> str:
         "trim the prompt), or use a model with a larger context window."
     )
     if provider_detail:
-        msg = f"{msg} Provider detail: {provider_detail}"
+        msg = f"{msg} Provider detail: {provider_detail.rstrip('.')}."
     return msg
+
+
+def no_reason_message(status: int) -> str:
+    """For an answer that says nothing but its status."""
+    return f"The provider gave no reason (HTTP {status})."
+
+
+# How much of an answer that is plain text, not JSON, is kept as its reason.
+_PLAIN_REASON_CHARS = 300
 
 
 def _parse_retry_after(value: str | None) -> float | None:
@@ -1595,7 +1603,7 @@ class ProviderClient:
                         extra={
                             "extra_fields": {
                                 "error": str(e),
-                                "body": response.text[:500],
+                                "body": redact_secrets(response.text)[:500],
                             }
                         },
                     )
@@ -2009,7 +2017,7 @@ class ProviderClient:
     def _inband_error(cls, raw: str) -> tuple[str, int] | None:
         """An SSE event that is an error, as ``(error JSON, status)`` (TD-5152).
 
-        Two shapes are in the wild, and either part alone is enough:
+        Three shapes are in the wild, and any part alone is enough:
 
         - LiteLLM reports an upstream failure partway through a stream as
           ``data: {"error": {...}}`` and then ends the body. The event has
@@ -2017,6 +2025,8 @@ class ProviderClient:
         - OpenRouter sends a top-level ``error`` beside a choice with an
           empty delta and ``finish_reason: "error"``. The chunk parser
           reads that as a finished reply, so the cut-off text would stand.
+        - A server whose ``error`` is a plain string, or that has none and
+          says ``"object": "error"`` (``wires.error_object``).
 
         A choice that finishes with ``"error"`` and no ``error`` object is
         an error too, with no status of its own (a 502) and a short reason
@@ -2030,7 +2040,7 @@ class ProviderClient:
             return None
         if not isinstance(data, dict):
             return None
-        error = data.get("error")
+        error = error_object(data)
         choices = data.get("choices")
         ended_in_error = isinstance(choices, list) and any(
             isinstance(c, dict) and c.get("finish_reason") == "error" for c in choices
@@ -2078,9 +2088,7 @@ class ProviderClient:
             error.status_code == 500 and error.code == "context_overflow"
         )
         reason = error.message.strip()
-        # An event with no message of its own leaves the raw JSON here; the
-        # chat would then show a generic rejection instead of this sentence.
-        if reason.startswith(("{", "[")) or '{"' in reason:
+        if reason == no_reason_message(error.status_code):
             reason = ""
         reason = f" ({reason.rstrip('.')})" if reason else ""
         return ProviderError(
@@ -2159,8 +2167,8 @@ class ProviderClient:
         """
         if not isinstance(data, dict) or "choices" in data:
             return None
-        err = data.get("error")
-        if not isinstance(err, dict):
+        err = error_object(data)
+        if err is None:
             return None
         code = err.get("code")
         status: int | None = None
@@ -2198,6 +2206,9 @@ class ProviderClient:
         ``status_override`` classifies a body that carries its own status —
         an error envelope delivered under a 2xx status line — so it is
         treated as the failure it is rather than the success it claims.
+
+        The message is one a person can read, whoever shows it: the sentence
+        in the body and never its JSON, without any key (TD-5573).
         """
         status = status_override or response.status_code
         body_text = body or response.text
@@ -2230,20 +2241,26 @@ class ProviderClient:
                         if raw:
                             provider_msg = raw
                         provider_hint = str(meta.get("remedy_hint", "") or "").strip()
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError, RecursionError):
             pass
 
         if _looks_like_html(response, body_text):
             # ERR2A-02: a web page instead of the provider's JSON means a
             # proxy, firewall or gateway answered. Its markup is no reason.
             host = urlsplit(self.base_url).hostname or "the provider"
-            provider_msg = (
+            reason = provider_msg = (
                 f"{PROXY_PAGE_LEAD}{host} answered instead of the "
                 f"provider (a web page, HTTP {status}): usually a proxy, firewall or "
                 "gateway. Check the network or ask whoever runs it."
             )
-        elif not provider_msg:
-            provider_msg = body_text[:300]
+        else:
+            # TD-5573: the whole body is read for its sentence, and keys are
+            # hidden before anything is cut: half a key has no shape left.
+            reason = redact_secrets(reason_in(body_text)).strip()
+            if not provider_msg:
+                provider_msg = body_text[:300]
+                if len(reason) > _PLAIN_REASON_CHARS:
+                    reason = reason[: _PLAIN_REASON_CHARS - 1].rstrip() + "…"
 
         # ERR2A-01: the code comes from the HTTP status; the provider's own
         # word (rate_limit_exceeded, model_not_found, …) is a detail. Taking
@@ -2294,16 +2311,19 @@ class ProviderClient:
         elif status == 401 or code == "auth_failed":
             message = auth_failure_message()
         elif status == 413 or code == "context_length_exceeded":
-            message = context_length_message(provider_msg)
+            message = context_length_message(reason)
         else:
             # The gateway's remedy hint names the way out (add a BYOK key,
             # route to another provider). It is the only actionable half of
             # an upstream-capacity refusal, so it travels with the reason.
-            message = f"{provider_msg} {provider_hint}".strip() if provider_hint else provider_msg
+            message = f"{reason} {provider_hint}".strip() or no_reason_message(status)
 
+        message = redact_secrets(message)
+        heard = f"{provider_msg} {provider_hint}".strip()
         return ProviderError(
             code=code,
             message=message,
+            heard="" if heard == message else heard,
             status_code=status,
             retryable=retryable,
             retry_after=retry_after,
@@ -2336,7 +2356,7 @@ class ProviderClient:
         try:
             data = __import__("json").loads(line)
         except ValueError:
-            raise ValueError(f"malformed stream event: {line[:200]!r}") from None
+            raise ValueError(f"malformed stream event: {redact_secrets(line)[:200]!r}") from None
 
         # Parse usage from the final chunk, if present
         usage = None

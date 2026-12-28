@@ -241,7 +241,7 @@ class Adapting:
         if setting is None:
             return False
         self._first = self._first or error
-        refusal = self._refusal(error.message, setting)
+        refusal = self._refusal(error.heard or error.message, setting)
         self._made.append(refusal)
         self.body = refusal.change(self.body)
         return True
@@ -286,7 +286,8 @@ def _points_to_responses(error: ProviderError) -> bool:
     if error.status_code not in (400, 404, 422) or error.retryable:
         return False
     # A body without a message is the message, cut short: read the body then.
-    texts = {error.detail, "" if error.detail.startswith(error.message) else error.message}
+    said = error.heard or error.message
+    texts = {error.detail, "" if error.detail.startswith(said) else said}
     return any(_RESPONSES.search(own_words(text)) for text in texts)
 
 
@@ -307,14 +308,15 @@ def _tokens(name: str) -> list[str]:
 def _named(error: ProviderError, settings: Iterable[str]) -> str | None:
     """The one of *settings* that *error* refuses, or None."""
     settings = list(settings)
-    pointed_at = [*_params(error.detail), *_locs(f"{error.message}\n{error.detail}")]
+    said = error.heard or error.message
+    pointed_at = [*_params(error.detail), *_locs(f"{said}\n{error.detail}")]
     if pointed_at:
         for name in pointed_at:
             for setting in settings:
                 if _tokens(setting) == _tokens(name):
                     return setting
         return None  # it names a message or a tool, not a setting
-    leading = _LEADING_PATH.match(error.message)
+    leading = _LEADING_PATH.match(said)
     if leading is not None and leading.group(1) in _CONTENT:
         return None
     if leading is not None and leading.group(1) in settings:
@@ -324,11 +326,11 @@ def _named(error: ProviderError, settings: Iterable[str]) -> str | None:
     mentions = [
         (found.start(), -len(setting), setting)
         for setting in settings
-        if (found := _mention(setting).search(error.message)) is not None
+        if (found := _mention(setting).search(said)) is not None
     ]
     if mentions:
         return min(mentions)[2]
-    if _NO_THINKING.search(error.message):
+    if _NO_THINKING.search(said):
         return next((name for name in _THINKING_SETTINGS if name in settings), None)
     return None
 

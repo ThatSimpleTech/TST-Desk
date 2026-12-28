@@ -36,6 +36,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Any, Literal
 
+from ..protocol import CheckpointNotice as CheckpointNoticeEvent
 from ..protocol import DaemonEvent, DecisionLogged, WorkerRunStarted
 from ..protocol import ToolCall as ToolCallEvent
 from ..protocol import ToolResult as ToolResultEvent
@@ -194,18 +195,25 @@ class CallRelay:
 
     async def report(self, r: ToolResult) -> None:
         """A child call's ``tool_result`` on the parent's log, as the loop writes its own."""
-        if r.tool_call_id not in self._open:
-            return  # answered already: one result per call
-        await self._emit(
-            r.tool_call_id,
-            status=r.status,
-            output=r.output,
-            truncated=r.truncated,
-            error_code=r.error_code,
-            diff=r.diff,
-            allowed_by=list(r.allowed_by),
-            hooks=list(r.hooks),
-        )
+        if r.tool_call_id in self._open:  # else answered already: one result per call
+            await self._emit(
+                r.tool_call_id,
+                status=r.status,
+                output=r.output,
+                truncated=r.truncated,
+                error_code=r.error_code,
+                diff=r.diff,
+                allowed_by=list(r.allowed_by),
+                hooks=list(r.hooks),
+            )
+        # A worker writes with the chat's own checkpointer, which says such a
+        # thing once: untold here, the chat never hears it (TD-5573).
+        for notice in (r.checkpoint_notice, r.memory_notice):
+            if notice is not None:
+                event = CheckpointNoticeEvent(
+                    session_id=self._parent.id, code=notice.code, message=notice.message, seq=1
+                )
+                await deliver_whole(self._parent.event_log, event, lambda: None)
 
     async def settle(self, error: BaseException) -> None:
         """Answer each call the batch left open when *error* ended it.
