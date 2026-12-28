@@ -481,8 +481,12 @@ test("walks every settings section and its enabled controls", async () => {
 		if (section === "Model") await walkModelCatalog(dialog);
 		await exercise(page, content);
 		// It has pressed every look, and the last one would stay (TD-5567). The
-		// census has the names as Classic writes them.
-		if (section === "Appearance") await dialog.getByRole("radio", { name: "Classic" }).click();
+		// census has the names as Classic writes them. The last button of the
+		// page, "Set the server", has led to Configuration, so go back first.
+		if (section === "Appearance") {
+			await dialog.getByRole("button", { name: section, exact: true }).click();
+			await dialog.getByRole("radio", { name: "Classic" }).click();
+		}
 		if (section === "MCP servers") await removeWalkServer(dialog);
 		await expect(dialog).toBeVisible();
 	}
