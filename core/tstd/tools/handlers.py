@@ -46,7 +46,7 @@ from .read_pdf import PDF_MAX_PAGE_IMAGES, PDF_MAX_PAGES, PagesError, looks_like
 from .results import DEFAULT_MAX_RESULT_CHARS, HandlerOutput, HandlerRefusal, ToolImage
 from .schedule_tools import schedule_list, schedule_propose
 from .search import DEFAULT_MAX_RESULTS, STOPPED, grep
-from .search_files import glob_crosses_folders, glob_matcher
+from .search_files import glob_crosses_folders, glob_matcher, names_from
 from .send_file import send_file
 from .session_search import SessionRecall, register_session_search_handler
 from .shell import OnTimeout, ShellPolicy, run_shell
@@ -381,8 +381,9 @@ def _list_dir(
         if stop is not None and stop.is_set():
             return LIST_STOPPED
         dirnames[:] = sorted(d for d in dirnames if d not in skip)
+        start = names_from(root, dirpath)
         for name, end in [(d, "/") for d in dirnames] + [(f, "") for f in filenames]:
-            rel = (Path(dirpath) / name).relative_to(root).as_posix()
+            rel = start + name
             if matches(rel):
                 results.append(rel + end)
         if not recursive:

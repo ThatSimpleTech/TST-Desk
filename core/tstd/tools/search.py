@@ -11,9 +11,13 @@ ripgrep is installed.
 Matching uses the ``regex`` package, not ``re``: the stdlib engine has no
 time limit and holds the GIL while it backtracks, so one model-written
 pattern with nested repeats could spin for hours on an ordinary line and
-freeze the whole daemon.  Here each line's match runs outside the GIL
-with a time limit, the search as a whole has one, and the handler stops
-it when the user stops the turn.
+freeze the whole daemon.  Here each match runs outside the GIL with a time
+limit, the search as a whole has one, and the handler stops it when the
+user stops the turn.
+
+A file is searched a block of lines at a time (TD-5577).  Only where the
+pattern has no certain meaning across lines, or a block takes too long,
+is each line tried by itself, which gives the same answer 10 times slower.
 """
 
 from __future__ import annotations
@@ -24,7 +28,7 @@ import os
 import threading
 import time
 from collections import deque
-from collections.abc import Generator, Iterator
+from collections.abc import Generator, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -32,6 +36,7 @@ import regex
 
 from .results import HandlerRefusal
 from .search_files import glob_matcher, iter_files
+from .search_pattern import BlockPattern, across_lines
 from .search_skips import BINARY, LARGE, OUTSIDE, UNREADABLE, LeftOut, NotSearched
 
 #: Output modes, named for what each line is.
@@ -60,6 +65,17 @@ MAX_LINE_CHARS = 300
 #: on a line stops the search there, with what it found so far.
 LINE_MATCH_SECONDS = 1.0
 
+#: Longest one look at a whole block may take before its lines are tried one by
+#: one.  A line that stops the search is found that way.
+BLOCK_MATCH_SECONDS = 0.1
+
+#: Roughly what a line costs when it is tried by itself, and a character of it.
+#: A few patterns are slower on a block (``\w+\s*=\s*\w+\(``: a line without a
+#: ``(`` is ruled out at once, a block never is), so once the blocks have taken
+#: this much longer than their lines would have, the search goes line by line.
+_LINE_SECONDS, _CHAR_SECONDS = 3e-6, 1e-8
+_BLOCKS_MAY_LOSE = 0.05
+
 #: Longest one search may run before it stops with what it found.
 MAX_SEARCH_SECONDS = 30.0
 
@@ -80,8 +96,8 @@ def _inside(path: Path, root: Path) -> bool:
     return True
 
 
-def _file_lines(path: Path, *, any_size: bool) -> Generator[str]:
-    """The file's lines, read as they are needed, split and numbered as fs_read does.
+def _file_blocks(path: Path, *, any_size: bool) -> Generator[list[str]]:
+    """The file's lines, some at a time as they are needed, split as fs_read does.
 
     Raises :class:`NotSearched` for a binary or unreadable file, and for a
     large one unless *any_size*.
@@ -96,8 +112,8 @@ def _file_lines(path: Path, *, any_size: bool) -> Generator[str]:
             if b"\0" in raw.read(_BINARY_SNIFF_BYTES):
                 raise NotSearched(BINARY)
             raw.seek(0)
-            while whole_lines := text.readlines(_READ_CHARS):
-                yield from "".join(whole_lines).splitlines()
+            while block := text.read(_READ_CHARS):
+                yield (block + text.readline()).splitlines()
     except OSError as e:
         raise NotSearched(UNREADABLE) from e
 
@@ -116,15 +132,17 @@ class _Halt(Exception):
     """The search must end; the message is the note the result carries."""
 
 
-@dataclass(frozen=True)
+@dataclass
 class _Search:
     """One search's pattern and limits, the same for every file in it."""
 
     compiled: regex.Pattern[str]
+    across: BlockPattern | None  # the same for many lines at once, if it can be
     deadline: float
     stop: threading.Event | None
     context: int
     first_only: bool
+    ahead: float = _BLOCKS_MAY_LOSE  # seconds the blocks have saved so far
 
     def halted(self, rel: str = "", number: int = 0) -> str | None:
         """Why the search must end here, if it must."""
@@ -160,36 +178,99 @@ class _Search:
             ) from e
         return found is not None
 
-    def file(
-        self, rel: str, lines: Iterator[str], out: list[str], room: int
-    ) -> tuple[int, str | None]:
-        """Count the matching *lines*, and add the first *room* of them to *out*.
+    def at_once(self, lines: list[str], hits: list[int]) -> int:
+        """Put the matching *lines* in *hits*, looking at all of them together.
 
-        Only the context lines are kept in memory, so a file of any size
-        can be searched. The second value is a note when the search ended.
+        Returns how many lines are settled: all, up to the first hit when one
+        is enough, or fewer when the block takes too long or the search must end.
+        """
+        if self.across is None or self.ahead < 0:
+            return 0
+        text = "\n".join(lines)
+        if not self.across.may_match(text):
+            return len(lines)
+        started = time.thread_time()  # not the time spent waiting for others
+        settled, begin = self._look(self.across.compiled, text, len(lines), hits)
+        self.ahead += settled * _LINE_SECONDS + begin * _CHAR_SECONDS
+        self.ahead -= time.thread_time() - started
+        return settled
+
+    def _look(
+        self, pattern: regex.Pattern[str], text: str, total: int, hits: list[int]
+    ) -> tuple[int, int]:
+        """How many of the *total* lines in *text* are settled, and where the next one begins."""
+        settled = begin = 0
+        while settled < total:
+            if self.halted() is not None:
+                break  # the next line's own look says why
+            try:
+                found = pattern.search(text, begin, concurrent=True, timeout=BLOCK_MATCH_SECONDS)
+            except TimeoutError:
+                break
+            if found is None:
+                return total, len(text)
+            at = found.start()
+            settled += text.count("\n", begin, at) + 1
+            hits.append(settled - 1)
+            begin = text.find("\n", at) + 1 or len(text)
+            if self.first_only:
+                break
+        return settled, begin
+
+    def judge(self, lines: list[str], rel: str, first: int) -> tuple[list[int], int, str | None]:
+        """Which *lines* match (all, or the first), how many were judged, why it ended early."""
+        hits: list[int] = []
+        judged = 0
+        try:
+            judged = self.at_once(lines, hits)
+            while judged < len(lines) and not (self.first_only and hits):
+                if self.matches(lines[judged], rel, first + judged):
+                    hits.append(judged)
+                judged += 1
+        except _Halt as halt:
+            return hits, judged, str(halt)
+        return hits, judged, None
+
+    def file(
+        self, rel: str, blocks: Iterable[list[str]], out: list[str], room: int
+    ) -> tuple[int, str | None]:
+        """Count the matching lines, and add the first *room* of them to *out*.
+
+        Only one block and the context lines are kept in memory, so a file of
+        any size can be searched. The second value is a note when the search
+        ended.
         """
         count = 0
         before: deque[tuple[int, str]] = deque(maxlen=self.context)
         last, left = -1, 0  # the last line printed, and how many more to print
-        for i, line in enumerate(lines):
-            try:
-                found = self.matches(line, rel, i + 1)
-            except _Halt as halt:
-                return count, str(halt)
-            if found:
-                count += 1
-                if self.first_only:
-                    break
-                if count <= room:
-                    if self.context and out and max(0, i - self.context) > last + 1:
-                        out.append("--")
-                    out += [f"{rel}-{k + 1}- {_clip(text)}" for k, text in before if k > last]
-                    left = self.context + 1
-            if left:
-                sep = ":" if found else "-"
-                out.append(f"{rel}{sep}{i + 1}{sep} {_clip(line)}")
-                last, left = i, left - 1
-            before.append((i, line))
+        start = 0  # lines in earlier blocks
+        for lines in blocks:
+            hits, judged, halt = self.judge(lines, rel, start + 1)
+            if left or (hits and count < room):
+                matching = set(hits)
+                for i, line in enumerate(lines[:judged], start):
+                    found = i - start in matching
+                    if found:
+                        count += 1
+                        if count <= room:
+                            if self.context and out and max(0, i - self.context) > last + 1:
+                                out.append("--")
+                            out += [
+                                f"{rel}-{k + 1}- {_clip(text)}" for k, text in before if k > last
+                            ]
+                            left = self.context + 1
+                    if left:
+                        sep = ":" if found else "-"
+                        out.append(f"{rel}{sep}{i + 1}{sep} {_clip(line)}")
+                        last, left = i, left - 1
+                    before.append((i, line))
+            else:  # nothing to print here
+                count += len(hits)
+                tail = max(0, len(lines) - self.context)
+                before.extend(enumerate(lines[tail:], start + tail))
+            if halt is not None or (self.first_only and count):
+                return count, halt
+            start += len(lines)
         return count, None
 
 
@@ -207,14 +288,15 @@ def grep(
 ) -> str:
     """Search files under *root* (a directory or one file) for *pattern*.
 
-    Setting *stop* ends the search at the next line; it then returns
+    Setting *stop* ends the search at the next block or line; it then returns
     :data:`STOPPED`.  A file named as *root* is searched at any size; under
     a folder, what was not searched is named with the reason (TD-5501).
     """
     if output_mode not in OUTPUT_MODES:
         raise _failed(f"output_mode must be one of {', '.join(OUTPUT_MODES)}")
+    flags = regex.IGNORECASE if case_insensitive else 0
     try:
-        compiled = regex.compile(pattern, regex.IGNORECASE if case_insensitive else 0)
+        compiled = regex.compile(pattern, flags)
     except regex.error as e:
         raise _failed(f"invalid regex {pattern!r}: {e}") from e
     if not root.exists():
@@ -239,6 +321,7 @@ def grep(
     content = output_mode == "content"
     search = _Search(
         compiled,
+        across_lines(pattern, flags),
         deadline=time.monotonic() + MAX_SEARCH_SECONDS,
         stop=stop,
         context=ctx if content else 0,
@@ -274,8 +357,8 @@ def grep(
             continue
         scanned += 1
         try:
-            with contextlib.closing(_file_lines(path, any_size=named)) as file_lines:
-                count, halt = search.file(rel, file_lines, lines, limit - shown if content else 0)
+            with contextlib.closing(_file_blocks(path, any_size=named)) as blocks:
+                count, halt = search.file(rel, blocks, lines, limit - shown if content else 0)
         except NotSearched as e:
             if named:
                 raise _failed(f"'{path}' is {e.why}, so it was not searched") from e

@@ -140,7 +140,9 @@ class TestOneNamedFile:
         out = grep(tmp_path / "odd.txt", "needle", output_mode="content")
         assert out == f"odd.txt:{line}: needle"
 
-    async def test_the_event_loop_runs_meanwhile(self, tmp_path: Path) -> None:
+    # The second pattern has to be tried line by line (TD-5577).
+    @pytest.mark.parametrize("pattern", ["needle", "(?x)needle"])
+    async def test_the_event_loop_runs_meanwhile(self, tmp_path: Path, pattern: str) -> None:
         _tree(tmp_path, {"big.log": "some text on a line\n" * 400_000})
         loop = asyncio.get_running_loop()
         gaps: list[float] = []
@@ -152,11 +154,14 @@ class TestOneNamedFile:
                 gaps.append(loop.time() - before)
 
         ticker = asyncio.ensure_future(tick())
+        started = loop.time()
         try:
-            await fs_grep(None, "needle", str(tmp_path / "big.log"))
+            await fs_grep(None, pattern, str(tmp_path / "big.log"))
         finally:
             ticker.cancel()
-        assert len(gaps) >= 5 and max(gaps) < 0.5
+        # A search of 0.03 s has room for two or three turns of 0.01 s.
+        turns = min(5.0, (loop.time() - started) / 0.04)
+        assert gaps and len(gaps) >= turns and max(gaps) < 0.5
 
     def test_it_is_not_all_read_into_memory(self, tmp_path: Path) -> None:
         import tracemalloc

@@ -24378,3 +24378,25 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - `compare` reads the picture for a phone's camera and compares what stands in it. Other option: the drawing, without
   where its black fields lie. An engine that draws the same code in another way was then different, and a picture that
   showed another code than the one to type was not.
+
+## 2026-12-28 — TD-5577: a search looks at a block of lines, not at each line (Class B)
+
+- The pattern is rewritten for the block: `\s` becomes `[^\S\n]`, `[^"]` becomes `[^"\n]`, `\A` and `\Z` become `^`
+  and `$` at every line. After that each part of it sees a line break as it sees the end of a text, so a match in
+  the block is a match in that line and the other way round. Other option: search with the pattern as written, only
+  to learn whether a file is worth going through. `foo(?!\s)` then misses a `foo` at the end of a line, and in a
+  file with a hit every line is tried again.
+- Only the parts of a pattern that are listed are rewritten. With any other (`(?x)`, `\G`, `\p{…}`, fuzzy matching,
+  sets in sets, `(?i:…)`) each line is tried by itself as before. The price is time, never another answer.
+- Two faults of the engine are left as they are, by going line by line: with `(?i:…)` in a pattern, `[^k-z\n]` no
+  longer matches `S`, and `[^a]|[^b]` is taken for `[^ab]`. The answer is to be the one there was before.
+- Before the engine looks at a block, a plain look for the words that a hit must have (`cherry|pine|bridge`: one of
+  the three). Most searches in recorded jobs are such lists, and the engine tries each at every letter.
+- `\w+\s*=\s*\w+\(` is twice as slow on a block: a line without a `(` is ruled out at once, a block never is. The
+  search keeps count of what the blocks save, and goes line by line for good when they have cost 0.05 s more than
+  the lines would have. Other option: find such patterns by their form. That would be a second list to keep right.
+- A block may take 0.1 s before its lines are tried one by one. That finds the line to name when a pattern
+  backtracks, and Stop is noticed as soon as before.
+- The real place of every file is still looked up, link by link, before it is read. It is now a third of what is
+  left of a search. Looking up each folder once would save it, but a folder swapped for a link during the search
+  would then lead out of the project.
