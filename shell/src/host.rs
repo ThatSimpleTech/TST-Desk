@@ -17,7 +17,7 @@ use tauri_plugin_dialog::{
 use crate::daemon::coworker::viewer_window_count;
 use crate::daemon::DaemonHandle;
 use crate::finishing::{self, Finishing};
-use crate::{background, quick_entry, quit_question, tray};
+use crate::{background, quick_entry, quit_question, tray, webview_watch};
 
 pub(crate) trait Host: Clone + Send + Sync + 'static {
     fn daemon(&self) -> DaemonHandle;
@@ -131,6 +131,7 @@ impl Host for AppHandle {
             } else {
                 // Restarted by an update: only a window that is shown gets a
                 // place in the task bar.
+                webview_watch::before_it_is_shown(self);
                 window.show().and_then(|()| window.minimize())
             };
             if let Err(e) = gone {

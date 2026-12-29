@@ -134,6 +134,7 @@ fn emit_window_visibility(app: &tauri::AppHandle, visible: bool) {
 }
 
 fn raise_window(app: &tauri::AppHandle, window: &WebviewWindow) {
+    webview_watch::before_it_is_shown(app);
     let _ = window.unminimize();
     let _ = window.show();
     let _ = window.set_focus();
@@ -486,7 +487,7 @@ pub fn run() {
             stop_hotkey::setup(app.handle(), &daemon::data_dir());
             quick_entry::setup(app)?;
             updater::start(app.handle());
-            webview_watch::start(app.handle());
+            webview_watch::start(app.handle(), background);
             // WEBKIT-03: only with TST_DESK_SMOKE_REPORT set (package.yml).
             smoke::start(app.handle());
             tauri::async_runtime::spawn_blocking(autostart::refresh);

@@ -43,6 +43,8 @@ pub enum Action {
     Relaunch { reason: String },
     /// Say so in a native dialog and exit with an error.
     GiveUp { reason: String },
+    /// Load the page anew in the window that nobody has seen.
+    Reload,
 }
 
 /// The main window as it stands when the wait runs out.
@@ -68,11 +70,20 @@ enum Phase {
     Acted,
 }
 
-/// One start's watch. It acts at most once.
+/// One start's watch. It relaunches or gives up at most once, and never for a
+/// window that nobody has seen yet: the app was started without one (TD-5603),
+/// agents may be at work, and nothing is blank before somebody looks.
 #[derive(Debug)]
 pub struct Watch {
     start: Start,
     phase: Phase,
+    /// The window was there at the last look. Only one that was there for a
+    /// whole wait had the time to draw.
+    seen: bool,
+    /// The web process ended out of sight, and the page is not there.
+    ended: bool,
+    /// It was loaded anew for that once.
+    reloaded: bool,
 }
 
 impl Watch {
@@ -80,7 +91,15 @@ impl Watch {
         Self {
             start,
             phase: Phase::Waiting,
+            seen: true,
+            ended: false,
+            reloaded: false,
         }
+    }
+
+    /// The app was started without a window.
+    pub fn begins_out_of_sight(&mut self) {
+        self.seen = false;
     }
 
     pub fn start(&self) -> &Start {
@@ -113,6 +132,32 @@ impl Watch {
         })
     }
 
+    /// The web process ended while *window* was so. Out of sight the page is
+    /// loaded anew once, as the notices come from it. If that fails too, no
+    /// more is tried until somebody opens the window.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))] // only Linux watches
+    pub fn web_process_ended(&mut self, window: Window, how: &'static str) -> Option<Action> {
+        if self.phase != Phase::Waiting {
+            return None;
+        }
+        if window == Window::Shown {
+            return self.failed(Failure::ProcessDied(how));
+        }
+        self.seen = false;
+        if self.reloaded {
+            self.ended = true;
+            return None;
+        }
+        self.reloaded = true;
+        Some(Action::Reload)
+    }
+
+    /// A window is about to be shown: one whose page is gone needs it anew.
+    /// From here on it is judged like any other.
+    pub fn about_to_be_shown(&mut self) -> Option<Action> {
+        std::mem::take(&mut self.ended).then_some(Action::Reload)
+    }
+
     /// The wait of length `waited` ran out.
     pub fn deadline(&mut self, window: Window, waited: Duration) -> Tick {
         if self.phase != Phase::Waiting {
@@ -120,7 +165,14 @@ impl Watch {
         }
         match window {
             Window::Closed => Tick::Stop,
-            Window::Hidden => Tick::WaitAgain,
+            Window::Hidden => {
+                self.seen = false;
+                Tick::WaitAgain
+            }
+            Window::Shown if !self.seen => {
+                self.seen = true;
+                Tick::WaitAgain
+            }
             Window::Shown => self
                 .failed(Failure::NoPaint(waited))
                 .map_or(Tick::Stop, Tick::Act),
@@ -272,15 +324,59 @@ mod tests {
         }
     }
 
+    /// It had been open for a moment when the wait ran out, and the app took
+    /// it for blank: the engine and its agents were stopped.
     #[test]
-    fn a_window_that_is_not_shown_is_not_judged() {
-        let mut watch = fresh();
-        assert_eq!(watch.deadline(Window::Hidden, WAIT), Tick::WaitAgain);
-        assert!(matches!(
-            watch.deadline(Window::Shown, WAIT),
-            Tick::Act(Action::Relaunch { .. })
-        ));
+    fn a_window_is_judged_once_it_was_there_for_a_whole_wait() {
+        let mut minimised = fresh();
+        let mut background = fresh();
+        background.begins_out_of_sight();
+        for watch in [&mut minimised, &mut background] {
+            assert_eq!(watch.deadline(Window::Hidden, WAIT), Tick::WaitAgain);
+            assert_eq!(watch.deadline(Window::Shown, WAIT), Tick::WaitAgain);
+            assert_eq!(watch.deadline(Window::Hidden, WAIT), Tick::WaitAgain);
+            assert_eq!(watch.deadline(Window::Shown, WAIT), Tick::WaitAgain);
+            assert!(matches!(
+                watch.deadline(Window::Shown, WAIT),
+                Tick::Act(Action::Relaunch { .. })
+            ));
+        }
         assert_eq!(fresh().deadline(Window::Closed, WAIT), Tick::Stop);
+    }
+
+    /// Opened before the first look.
+    #[test]
+    fn a_window_that_was_started_out_of_sight_gets_a_whole_wait() {
+        let mut watch = fresh();
+        watch.begins_out_of_sight();
+        assert_eq!(watch.deadline(Window::Shown, WAIT), Tick::WaitAgain);
+        assert!(watch.painted());
+        assert_eq!(watch.deadline(Window::Shown, WAIT), Tick::Stop);
+    }
+
+    /// Nobody had seen the window; the engine and its agents were stopped and
+    /// a window opened.
+    #[test]
+    fn a_web_process_that_dies_out_of_sight_stops_nothing() {
+        let mut watch = fresh();
+        watch.begins_out_of_sight();
+        let hidden = Window::Hidden;
+        assert_eq!(
+            watch.web_process_ended(hidden, "crashed"),
+            Some(Action::Reload)
+        );
+        assert_eq!(watch.about_to_be_shown(), None, "it is there again");
+        // One that can't start would end without end.
+        assert_eq!(watch.web_process_ended(hidden, "crashed"), None);
+        assert_eq!(watch.deadline(hidden, WAIT), Tick::WaitAgain);
+        // Somebody opens it.
+        assert_eq!(watch.about_to_be_shown(), Some(Action::Reload));
+        assert_eq!(watch.about_to_be_shown(), None);
+        assert_eq!(watch.deadline(Window::Shown, WAIT), Tick::WaitAgain);
+        assert!(matches!(
+            watch.web_process_ended(Window::Shown, "crashed"),
+            Some(Action::Relaunch { .. })
+        ));
     }
 
     #[test]
