@@ -202,12 +202,10 @@ def with_room(
     """*items* with room for *more*: closed ones go, nothing is left to do on them. Those
     that *stay* names don't."""
     left = list(items)
-    gone = [i.content for i in items if i.status in ("done", "dropped") and i.content not in stay]
-    while len(left) + more > LIST_MAX_ITEMS:
-        closed = next((n for n, i in enumerate(left) if i.content in gone), None)
-        if closed is None:
-            break
-        del left[closed]
+    may_go = [i.status in ("done", "dropped") and i.content not in stay for i in items]
+    while len(left) + more > LIST_MAX_ITEMS and any(may_go):
+        closed = may_go.index(True)
+        del left[closed], may_go[closed]
     return left
 
 
