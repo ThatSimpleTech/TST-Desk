@@ -14,7 +14,6 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Literal
 
-from .host_shell import host_shell
 from .policy_shell import host_dialects
 from .policy_shell_scan import Scanner, Seg
 from .policy_shell_words import brace_words, peel_all, program_name, unquote
@@ -36,8 +35,6 @@ _QUOTED = {
 }
 #: ``>| file`` is a ``>`` that also writes over a protected file; the scanner sees a pipe.
 _OVERWRITE = re.compile(rf"({_QUOTED[True].pattern})|>\|", re.S)
-#: ``&> file`` takes both streams in bash. In a plain ``sh`` it leaves the command running,
-#: which is how the scanner reads it.
 _BOTH_STREAMS = re.compile(rf"({_QUOTED[True].pattern})|(?<!&)&>(>?)", re.S)
 _CONDITIONS = frozenset({"if", "elif", "while", "until"})
 #: ``$((n + 1))``, ``((n++))`` and ``[[ $a == b ]]``, where the scanner stops.
@@ -184,8 +181,7 @@ def every_part(command: str) -> list[Part] | None:
 
 def _in_plain_words(command: str) -> str:
     """*command* without the signs the scanner stops at, which run nothing: a sum and
-    ``[[ … ]]`` as the ``[ … ]`` it is, ``$'\\n'`` as ``'\\n'``, ``>|`` as ``>``, and
-    ``&>`` as ``>&``."""
+    ``[[ … ]]`` as the ``[ … ]`` it is, ``$'\\n'`` as ``'\\n'``, and ``>|`` as ``>``."""
 
     def total(found: re.Match[str]) -> str:
         sign, sum_ = (found.group(1) or "").strip(), found.group(2)
@@ -206,10 +202,7 @@ def _in_plain_words(command: str) -> str:
         return found.group() if _HOLDS_ONE.search(said) else f"[{_SIGNS.sub(' ', said)}]"
 
     plain = _TEST.sub(test, _SUM.sub(total, command)).replace("$'", "'")
-    plain = _OVERWRITE.sub(lambda found: found.group(1) or "> ", plain)
-    if program_name(host_shell()) != "bash":
-        return plain
-    return _BOTH_STREAMS.sub(lambda found: found[1] or (">> " if found[2] else ">& "), plain)
+    return _OVERWRITE.sub(lambda found: found.group(1) or "> ", plain)
 
 
 def _scanned(command: str) -> Scanner:
@@ -222,6 +215,13 @@ def _scanned(command: str) -> Scanner:
         scanner = Scanner(_LIST.sub(r"\1=_", command), dialect, 0)
         scanner.run()
     return scanner
+
+
+def as_bash(command: str) -> str:
+    """*command*, which bash ran, for the readers here: ``&> file`` takes both streams there,
+    as ``>& file`` does. In a plain ``sh``, as a container may have, it leaves the command
+    running, and that is how a line is read of which nobody knows what ran it."""
+    return _BOTH_STREAMS.sub(lambda found: found[1] or (">> " if found[2] else ">& "), command)
 
 
 def leaves_a_list_out(command: str) -> bool:

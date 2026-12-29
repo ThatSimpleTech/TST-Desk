@@ -55,7 +55,7 @@ from .check_commands import (
 from .host_shell import host_shell
 from .line_ends import KEYWORDS, inner_of, line_tokens
 from .policy_shell_words import program_name
-from .shell_parts import Part, parts
+from .shell_parts import Part, as_bash, parts
 
 _log = logging.getLogger(__name__)
 
@@ -295,10 +295,12 @@ def watch_line(command: str, root: Path | None, env: Mapping[str, str]) -> Shell
         return None
     if "\0" in command or _WOULD_SEE.search(command):
         return None
-    found = parts(command)
-    line = read_line(command, root)
-    if found is None or len(found) < 2 or line is None or not line.plain:
+    ran, line = as_bash(command), read_line(command, root)
+    found = parts(ran)
+    if found is None or line is None or not line.plain:
         return None
+    if len(found) < 2 and ran == command:
+        return None  # its code is the line's
     if _has_functions(command, found):
         return None
     try:
@@ -323,8 +325,8 @@ def _has_functions(command: str, found: Sequence[Part]) -> bool:
 
 
 def names_of(text: str, root: Path | None) -> frozenset[CheckName]:
-    """The checks of *text*, by name."""
-    line = read_line(text, root)
+    """The checks of *text*, which bash ran, by name."""
+    line = read_line(as_bash(text), root)
     return line.names if line is not None else frozenset()
 
 
@@ -555,14 +557,14 @@ def _of(part: Part | None) -> tuple[str, ...]:
 @lru_cache(maxsize=512)
 def _key(command: str) -> tuple[str, ...]:
     """The same of a command as bash has it."""
-    found = parts(command)
+    found = parts(as_bash(command))
     return _of(found[-1]) if found else ()
 
 
 def _program(command: str) -> str:
     """The program of a command as bash has it, or all of it when it cannot be read. The
     commands in its words have records of their own."""
-    found = [part for part in parts(command) or () if not part.depth]
+    found = [part for part in parts(as_bash(command)) or () if not part.depth]
     return " ".join(word for part in found for word in part.words[:1]) if found else command
 
 
@@ -574,7 +576,7 @@ def _from(folder: str, command: str) -> str:
 
 def _is_known(known: Reading, code: int | None, text: str, number: int, root: Path | None) -> bool:
     """Whether the line's own *code* says already that *text* ended with *number*."""
-    line = read_line(text, root)
+    line = read_line(as_bash(text), root)
     said = line.read(number) if line is not None else Reading()
     return (
         said.passed <= known.passed

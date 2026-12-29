@@ -24679,6 +24679,8 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
   again. With a variable in it (`npm test $d`) it may be another check each time, so one failure is enough.
 - When the line ended with a code that none of its known checks explains, it stays open as a check nobody knows the
   result of. Other option: take the known passes for enough. The part that failed would then go unsaid.
+- `npm test &> out.log` is one command only where bash itself said how it ended. In the `sh` of a container it can
+  leave the tests running and end with 0, so a line that nobody told about stays unknown, as before.
 - At most 2,000 commands of a line are written down, 1,000 characters of each. Past that nothing is said.
 - Whoever judges a goal in words gets five commands, tests and builds before others, the last 20 lines and at most
   1,500 characters of each, and 300 characters of file names. The words of the app stand below the agent's reply.

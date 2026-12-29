@@ -15,7 +15,7 @@ import pytest
 
 from tests.shell_told import needs_bash
 from tstd import shell_watch
-from tstd.check_commands import Reading
+from tstd.check_commands import Reading, read_line
 from tstd.job_checks import HIDDEN, JobChecks
 from tstd.line_codes import read_run
 from tstd.session import Session
@@ -85,6 +85,7 @@ def _read(session: Session, command: str, output: str) -> Reading:
         ("if npm test 2; then echo good; fi", ["exit code 2 from: npm test 2"]),
         ("npm test 1; exec ls", ["exit code 1 from: npm test 1"]),
         ("npm test 1 &> made; ls", ["exit code 1 from: npm test 1 &> made"]),
+        ("npm test 0 &> made", ["exit code 0 from: npm test 0 &> made"]),
         ("npm test 1 &>> made; ls", ["exit code 1 from: npm test 1 &>> made"]),
         ("npm test 1; > made", ["exit code 1 from: npm test 1"]),
         ("> made | npm test 1; date", ["exit code 1 from: npm test 1"]),
@@ -156,6 +157,14 @@ async def test_the_result_says_how_each_check_ended(
     assert not _left_behind(session)
 
 
+def test_only_bash_makes_one_command_of_it() -> None:
+    """In the ``sh`` of a container ``&>`` can leave the tests running. Where nobody says
+    what ran the line, its code is none of theirs."""
+    line = read_line("npm test &> out.log")
+    assert line is not None
+    assert line.read(0) == Reading(hidden=line.names)
+
+
 @needs_bash
 async def test_the_folder_of_each_round_of_a_loop(session: Session) -> None:
     (Path(session.workspace_path) / "api" / "fails").touch()
@@ -175,6 +184,7 @@ async def test_the_folder_of_each_round_of_a_loop(session: Session) -> None:
         # The code of the line would pass for that of a test that nobody ran.
         ("if npm test 0 | grep -q nothing; then pytest 0; fi", True, False),
         ("npm run lint 1 && pytest 0", True, False),
+        ("npm run lint 1 &> made && pytest 0", True, False),
         # Nobody knows why the line went past it.
         ("for d in $(ls missing); do pytest 0; done", True, True),
         ("ls missing && pytest 0; ls", True, True),

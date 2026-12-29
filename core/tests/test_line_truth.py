@@ -46,7 +46,6 @@ TOLD = [
     "set -e\nfor d in a b; do npm test; done",
     "until npm test; do exit 1; done",
     "files=(a b); npm test ${files[@]}",
-    "npm test &> out.log && pytest",
 ]
 #: Lines that hide something: what is said must be true, whatever each check ended with.
 HIDING = [

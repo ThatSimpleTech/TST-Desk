@@ -17,6 +17,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .check_commands import CheckLine, CheckName, Told, printed_codes, read_line
+from .shell_parts import as_bash
 from .shell_watch import names_of, shell_codes
 from .work_checks import own_code, printed_part
 
@@ -47,7 +48,7 @@ def read_run(
             names = map(line.same, names_of(text, root))
             never |= {name for name in names if name is not None and name not in ends}
             continue
-        for its, end in _ends(read_line(text, root), number).items():
+        for its, end in _ends(read_line(as_bash(text), root), number).items():
             name = line.same(its)
             if name is None:
                 continue
