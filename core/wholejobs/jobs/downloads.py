@@ -115,3 +115,21 @@ async def names_of_sent_files(j: Job) -> None:
     listed = await window.ask("list_artifacts", "artifact_list", session_id=window.chat)
     given = [file["name"] for file in listed["artifacts"]]
     equal(sorted(given), sorted(names.values()), "the names of the files")
+
+
+@job("Handing over a file leaves the start of the request as it was, so nothing is read again.")
+async def sending_changes_no_tools(j: Job) -> None:
+    j.put("report.txt", "50 on Monday\n")
+    j.model.will(
+        call("fs_read", path="report.txt"),
+        call("send_file", files=["report.txt"], asked="50 on Monday"),
+        say("Here it is."),
+        say("On Monday there were 50."),
+    )
+    window = await j.open_chat()
+    await window.say("Read the report and send it to me.")
+    await window.say("What does it say?")
+    first, *others = [request.body["tools"] for request in j.model.calls]
+    equal([tools == first for tools in others], [True] * 3, "whether the tools are the same")
+    listed = await window.ask("list_artifacts", "artifact_list", session_id=window.chat)
+    equal([file["name"] for file in listed["artifacts"]], ["report.txt"], "the files sent")

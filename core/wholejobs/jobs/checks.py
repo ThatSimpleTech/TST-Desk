@@ -1,6 +1,6 @@
 """What counts as checked: only what a check that passed said of the work as it is."""
 
-from wholejobs import Answer, Job, Message, call, equal, job, say, todo
+from wholejobs import Answer, Job, Message, call, equal, job, lacks, say, todo, together
 
 STEP = "Write a.txt"
 ONE, TWO = "sh one.sh", "sh two.sh"
@@ -85,3 +85,48 @@ async def unanswered_comparison_is_named(j: Job) -> None:
     unclear = {"kind": "unclear", "text": "The agent did not say whether the goal is met"}
     equal(end["outcome"], "unchecked", "how the turn ended")
     equal(end["needs"], [{**unclear, "reason": None}], "what the person is told")
+
+
+#: What brings a job to its end once everything is written and `b.txt` can be looked for.
+CHECK = "test -s a.txt && test -s b.txt"
+TO_THE_END = (
+    call("shell", command=CHECK),
+    todo((STEP, "done", "both are there"), asked="exit code: 0"),
+    say("Yes, test passed.\n\na.txt and b.txt are there.", asked="You marked"),
+    call("shell", command=CHECK, asked="Review round 1"),
+    say("Goal: met", asked="exit code: 0"),
+)
+
+
+@job("An edit that came in one reply with an unchecked yes is made, and not asked for again.")
+async def edit_beside_the_answer(j: Job) -> None:
+    end = await ends(
+        j,
+        todo((STEP, "done")),
+        together(
+            say("Yes, I wrote it.", asked="You marked"),
+            call("fs_write", path="b.txt", content="b\n"),
+        ),
+        *TO_THE_END,
+    )
+    equal(j.read("b.txt"), "b\n", "the file of the edit that came with the answer")
+    lacks("\n".join(r.text for r in j.model.calls), "Not run", "what the model was told")
+    equal((end["outcome"], end["needs"]), ("checked", []), "how the turn ended")
+
+
+@job("After an unchecked yes and its edit the next edit waits until a check has run.")
+async def next_edit_waits_for_a_check(j: Job) -> None:
+    end = await ends(
+        j,
+        todo((STEP, "done")),
+        together(
+            say("Yes, I wrote it.", asked="You marked"),
+            call("fs_write", path="b.txt", content="b\n"),
+        ),
+        call("fs_write", path="b.txt", content="too early\n", asked="Reopened"),
+        call("shell", command="grep -c b b.txt", asked="Not run: no check has run"),
+        call("fs_write", path="b.txt", content="b again\n", asked="exit code: 0"),
+        *TO_THE_END,
+    )
+    equal(j.read("b.txt"), "b again\n", "the file: the edit before the check was not made")
+    equal((end["outcome"], end["needs"]), ("checked", []), "how the turn ended")
