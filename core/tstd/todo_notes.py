@@ -9,7 +9,7 @@ work is judged as a whole before its parts (TD-5555).
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -21,6 +21,10 @@ if TYPE_CHECKING:
 #: Every note the todo loop adds starts so, so the model can tell it from the user.
 NOTE_PREFIX = "[TST Desk]"
 
+#: Stands wherever the app asks for a check that may not be a plain test or build (TD-5609):
+#: agents ran the script that had sent the letters once more, to show that it had.
+NOT_TWICE = "never repeat a step to prove it: what went out would go out twice"
+
 _GUIDE_HEAD = (
     "Give each item the real check that shows it works. Code, library or service: the tests, "
     "build, type-check or lint that cover it, with a failing test first where it fits. App "
@@ -31,7 +35,8 @@ _GUIDE_HEAD = (
 _GUIDE_TAIL = (
     "R&D, experiment or data: run it on the real data and compare the result with the "
     "question and any baseline, recording the numbers. Docs or writing: re-read it against "
-    "the request, point by point."
+    "the request, point by point. Anything sent, paid, imported or deployed: look at what "
+    "arrived; the same command again would do it twice."
 )
 
 #: How to check each kind of work, sent once rather than on every request.
@@ -69,8 +74,9 @@ OLDER_STAY = (
 REVIEW = (
     f"{NOTE_PREFIX} Review round {{round}}: no todo item of this job is left to work. Before you "
     "finish:\n"
-    "1. Run each item's check on the work as it is now. Actually run the tests, take fresh "
-    "screenshots or rerun the experiment; do not rely on earlier results.\n"
+    "1. Check each item on the work as it is now. Actually run the tests, take fresh "
+    "screenshots or rerun the experiment; do not rely on earlier results, but "
+    f"{NOT_TWICE}.\n"
     "2. Compare what you see with the user's request, item by item.\n"
     "3. Add a todo item for each problem you find, then work them.\n"
     "If this round finds nothing to fix, end with your final reply: how each item was checked, "
@@ -102,7 +108,8 @@ _PUNCH_STEPS = (
     "shape meant to look natural.\n"
     "- Code: run the tests that cover each item.\n"
     "- App: launch it, use each flow and read its output.\n"
-    "- Anything else: run the item's own check.\n"
+    "- Anything else: look at the result (with the item's own check, if that changes nothing): "
+    "what went out would go out twice.\n"
     "4. Add a todo item for each problem you find, then work them.\n"
 )
 
@@ -118,15 +125,15 @@ PUNCH_REVIEW = (
 CHANGED_SINCE_PASS = "Files changed after the last check passed: {files}"
 
 RUN_CHECKS = (
-    f"{NOTE_PREFIX} This review round ran no checks. Run each item's check now on the work as it "
-    "is, rather than recalling earlier results. Then add an item for any problem, or give your "
-    "final reply."
+    f"{NOTE_PREFIX} This review round ran no checks. Check each item now on the work as it is, "
+    f"rather than recalling earlier results, and {NOT_TWICE}. Then add an item for any problem, "
+    "or give your final reply."
 )
 
 PUNCH_RUN_CHECKS = (
     f"{NOTE_PREFIX} This review round ran no checks: no tests, script, app run or fresh "
-    "screenshot. Reading files is not a check. Run each item's check now on the work as it is. "
-    "Then add an item for any problem, or end the turn as asked above."
+    "screenshot. Reading files is not a check. Check each item now on the work as it is, but "
+    f"{NOT_TWICE}. Then add an item for any problem, or end the turn as asked above."
 )
 
 #: ``punch_list``: checks that failed or gave no result, and have not passed
@@ -134,29 +141,40 @@ PUNCH_RUN_CHECKS = (
 PUNCH_CHECKS_LEFT = (
     f"{NOTE_PREFIX} These checks have not passed on the work as it is now:\n{{left}}\n"
     "Fix what they found and run each again so that its own exit code shows (no pipe and nothing "
-    "after it), or add an item for the problem. If one was never meant to pass (a server you "
-    "stopped, files that should differ) or cannot pass, say so in your reply."
+    "after it){unless}, or add an item for the problem. If one was never meant to pass (a server "
+    "you stopped, files that should differ) or cannot pass, say so in your reply."
 )
 
 #: ``punch_list``: no check has a result: refused, timed out, or still running.
 PUNCH_CHECKS_UNENDED = (
     f"{NOTE_PREFIX} No check this review round has passed: the last one {{state}}. Get its "
-    "result, or run the check another way. If it cannot run, say so in your reply."
+    f"result, or check the work another way, but {NOT_TWICE}. If that cannot be done, say so in "
+    "your reply."
 )
 CHECK_STILL_RUNS = "is still running in the background"
 CHECK_NOT_RUN = "was refused, failed to start or did not run to its end"
 CHECK_SAYS_NOTHING = "ended with an exit code that does not say whether it passed"
 
 
-def checks_left_text(left: Iterable[LeftCheck]) -> str:
+#: Behind "run each again" when one of them is no plain test or build (TD-5609).
+_UNLESS_TWICE = " (unless that sends, pays or imports twice: then look at the result instead)"
+
+
+def unless_twice(checks: Iterable[LeftCheck]) -> str:
+    """What limits "run each again": nothing where each of *checks* plainly is one, such as
+    ``npm test``; of ``./send.sh`` nobody knows what it does."""
+    return "" if all(check.plainly for check in checks) else _UNLESS_TWICE
+
+
+def checks_left_text(left: Collection[LeftCheck]) -> str:
     """The note that names every check in *left*, with how it fell short."""
     lines = "\n".join(f"- `{check.command}`: {check.reason}" for check in left)
-    return PUNCH_CHECKS_LEFT.format(left=lines)
+    return PUNCH_CHECKS_LEFT.format(left=lines, unless=unless_twice(left))
 
 
 #: The first request of a turn: what the last ending named (TD-5521).
 _LEFT_BEFORE = "[Checks that had not passed when the last job ended]"
-_LEFT_COUNT = "If you work on, these count until they pass on the work as it is then:"
+_LEFT_COUNT = "If you work on, these count until they pass on the work as it is then{unless}:"
 _LEFT_ONLY_NAMED = (
     "From before. These say nothing about this job, unless it changes the same files, works on "
     "the same steps or runs them:"
@@ -165,9 +183,11 @@ _LEFT_ONLY_NAMED = (
 
 def left_before_text(count: Iterable[LeftCheck], before: Iterable[LeftCheck]) -> str | None:
     """Which checks of the last ending count in this job, and which are only named."""
+    counting = list(count)
+    head_of_those = _LEFT_COUNT.format(unless=unless_twice(counting))
     parts = [
         "\n".join([head, *(f"- `{check.command}`: {check.reason}" for check in checks)])
-        for head, checks in ((_LEFT_COUNT, list(count)), (_LEFT_ONLY_NAMED, list(before)))
+        for head, checks in ((head_of_those, counting), (_LEFT_ONLY_NAMED, list(before)))
         if checks
     ]
     return "\n".join([_LEFT_BEFORE, *parts]) if parts else None
@@ -225,14 +245,14 @@ ADVICE_OPEN = (
     "against the work. Use what helps to do the next item, then {check}. If it still cannot be "
     "done, mark it blocked with the reason and say so in your final reply."
 )
-ADVICE_RUN = "run `{command}` again"
-ADVICE_CHECK = "run its check again"
+ADVICE_RUN = "run `{command}` again{unless}"
+ADVICE_CHECK = f"check the result again, but {NOT_TWICE}"
 
 END_CHECK = (
-    f"{NOTE_PREFIX} Before you finish, check the work once against the user's request: run "
-    "each item's check on the work as it is now and compare the result with the request. Fix "
-    "what falls short, then give your final reply: how each item was checked, and anything "
-    "not done."
+    f"{NOTE_PREFIX} Before you finish, check the work once against the user's request: check "
+    "each item on the work as it is now and compare the result with the request, but "
+    f"{NOT_TWICE}. Fix what falls short, then give your final reply: how each item was checked, "
+    "and anything not done."
 )
 
 PUNCH_END_CHECK = (

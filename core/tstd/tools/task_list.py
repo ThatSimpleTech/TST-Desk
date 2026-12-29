@@ -60,13 +60,15 @@ _THEN = (
 
 _CHECKS = (
     "check is the real check that shows the item works: tests or a build for code, using it for "
-    "an app, screenshots for anything visual, a run on real data for R&D, a re-read for writing. "
+    "an app, screenshots for anything visual, a run on real data for R&D, a re-read for writing, "
+    "a look at what arrived for anything sent, paid or deployed. "
 )
 
 _PUNCH_CHECKS = (
     "check is the real check that shows the item works: tests or a build for code, using it for "
     "an app, screenshots and close-ups of each named part for anything visual, measured gaps and "
-    "contacts for 3D, a run on real data for R&D, a re-read for writing. "
+    "contacts for 3D, a run on real data for R&D, a re-read for writing, a look at what arrived "
+    "for anything sent, paid or deployed. "
 )
 
 _STEP_ANSWER = (
@@ -86,8 +88,8 @@ TASK_LIST_DESCRIPTIONS: dict[str, str] = {
     + _THEN
     + _CHECKS
     + _STEP_ANSWER
-    + "The turn cannot end with items open. When all are closed, review rounds re-run the checks "
-    "until one finds nothing.",
+    + "The turn cannot end with items open. When all are closed, review rounds check the work "
+    "again until one finds nothing.",
     "end_check": _GOAL_AND_LIST
     + _FIRST_CALL
     + _THEN

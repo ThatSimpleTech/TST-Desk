@@ -43,7 +43,7 @@ from typing import TYPE_CHECKING, Literal
 
 from .late import late_re as re
 from .protocol import TaskListItem
-from .todo_notes import NOTE_PREFIX
+from .todo_notes import NOTE_PREFIX, unless_twice
 from .verdict import SIGNS
 
 if TYPE_CHECKING:
@@ -302,8 +302,8 @@ def _checks_part(checks: Sequence[LeftCheck]) -> str:
     names = "; ".join(f"`{check.command}` ({check.reason})" for check in checks)
     return (
         f"\nNot passed when the last job ended, and not run since: {names}. Run each now so that "
-        "its own exit code shows. If one still fails and the user's message means that work too, "
-        "fix what it finds; if not, say in your reply that it fails."
+        f"its own exit code shows{unless_twice(checks)}. If one still fails and the user's message "
+        "means that work too, fix what it finds; if not, say in your reply that it fails."
     )
 
 

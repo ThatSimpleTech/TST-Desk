@@ -215,6 +215,7 @@ from .todo_notes import (
     REVIEW_TEXTS,
     checks_left_text,
     left_before_text,
+    unless_twice,
 )
 from .todo_notes import CHECK_GUIDE as CHECK_GUIDE
 from .todo_notes import NOTE_PREFIX as NOTE_PREFIX
@@ -1870,7 +1871,10 @@ class TurnTodoLoop:
             return ""
         await self._event("advice_given", model=adviser.model, advice=advice)
         failing = self._failing()
-        again = ADVICE_RUN.format(command=failing[-1].command) if failing else ADVICE_CHECK
+        again = ADVICE_CHECK
+        if failing:
+            left = failing[-1]
+            again = ADVICE_RUN.format(command=left.command, unless=unless_twice([left]))
         return note.format(model=adviser.model, advice=advice, check=again)
 
     def _blocked(self) -> bool:

@@ -46,7 +46,9 @@ from .work_checks import (
     WorkChecks,
     changed_files,
     is_check,
+    named_files,
     own_code,
+    shown_file,
     took_effect,
 )
 
@@ -76,6 +78,8 @@ _UNREADABLE = re.compile(r"[$`{]")
 _BETWEEN = re.compile(r"\s(?:\||->|=>)\s")
 _BEGINS = re.compile(r"^\s*|[\s\"']+")
 _LONGEST_PATH = 4096
+#: How much of a note names the edited files.
+_FILES_CHARS = 120
 #: Files up to this size are read to see whether an edit changed them.
 _READ_BYTES = 1_000_000
 
@@ -286,7 +290,16 @@ class StepChecks(WorkChecks):
         self._passed |= ended
         return news
 
-    def _waits(self) -> bool:
+    @property
+    def edited_since(self) -> str | None:
+        """The files edited since the last check, as a person knows them; None when nobody
+        knows them."""
+        root = self._root.resolve() if self._root is not None else None
+        files = sorted(shown_file(file, root) for file in self._since or ())
+        return named_files(files, _FILES_CHARS)
+
+    @property
+    def waits(self) -> bool:
         """Whether a test or a build begun in the background since the last edit still runs,
         or ended and nobody read how."""
         lines = [read_line(self._commands.get(job, ""), self._root) for job in self._shell.unread()]
@@ -331,7 +344,7 @@ class StepChecks(WorkChecks):
         at = [path for path in there if self._was_edited(path)]
         if not named or (there and not at):
             return False
-        if self.unchecked and self.last != "failed" and not self._waits():
+        if self.unchecked and self.last != "failed" and not self.waits:
             if found and any(self._shows(path, result.output) for path in at):
                 self.unchecked, self.shortfall = False, None
             else:

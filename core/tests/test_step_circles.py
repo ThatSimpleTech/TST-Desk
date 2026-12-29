@@ -857,7 +857,7 @@ async def test_a_change_it_stays_unsure_of_is_left(tmp_path: Path, code: int) ->
     assert _step_fates(session) == [waits, waits, left, waits]
     assert (tmp_path / "src/page.html").read_text() == "y"
     assert _refused(session) == 0
-    assert sum("Run the check now" in note for note in _notes(session)) == 3
+    assert sum("Check the result now" in note for note in _notes(session)) == 3
 
 
 async def test_the_last_answer_decides_whether_a_change_is_left(tmp_path: Path) -> None:
