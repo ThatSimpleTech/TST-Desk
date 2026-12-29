@@ -13,6 +13,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any, TypeVar
 
 from ..cu_agents import CuAgent, current_cu_agent
+from ..in_time import in_time
 from .permissions import parse_mcp_permissions_result
 from .protocol import DesktopError, unchanged_screenshot
 from .stdio_mcp import StdioMcpClient, map_mcp_error
@@ -125,7 +126,7 @@ class McpDesktopDriver:
     async def check_permissions(self) -> dict[str, Any]:
         """Probe the sidecar. ``request=False`` — never wait on a TCC dialog."""
         try:
-            result = await asyncio.wait_for(
+            result = await in_time(
                 self._client.call_tool("check_permissions", {"request": False}),
                 timeout=3.0,
             )

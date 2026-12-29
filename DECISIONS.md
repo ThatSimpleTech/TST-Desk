@@ -25741,6 +25741,18 @@ Left as it was:
   40 of 50 sold" would go.
 - The app doesn't read that line as the answer. It reads the end of the reply, as before, and asks when nothing is there.
 
+## 2026-12-29 — TD-5571: one bounded wait that keeps a Stop (Class B)
+
+- Python 3.11's `asyncio.wait_for` loses a cancel that lands just as what it waits for ends: the caller gets the result
+  and goes on. A Stop then did nothing, very rarely. `tstd.in_time.in_time` takes its place everywhere in the engine. It
+  is built on `asyncio.timeout`, and a test finds every new `asyncio.wait_for`. Other option: mend the places that a
+  Stop can reach. Which those are changes with every caller.
+- `wait_for` ran a coroutine in a task of its own; `in_time` runs it in the caller's. So work that swallows a cancel
+  while it clears up would now take the caller's Stop with it, as `Session.wait_for_turn_abort` can. `in_time` looks
+  after the work whether a cancel is left over, and raises it.
+- With no time left, `in_time` still begins the work and gives what is there at once: a frame that already came in, a
+  program that has ended. `wait_for` gave it up without a look.
+
 ## 2026-12-29 — TD-5592: commands of a chat in the closed-off space, its walls, its network and the switch (Class B)
 
 - The switch writes `sandbox.default: on`, `auto_allow: true` and `network: allowlist`, and the list of websites the

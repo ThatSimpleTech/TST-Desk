@@ -50,6 +50,7 @@ from .hooks_config import (
     HooksConfigError,
     hooks_from_mapping,
 )
+from .in_time import in_time
 from .logging import get_logger
 from .protocol import HookInfo, HookResult, HookRun, HooksState
 
@@ -265,11 +266,11 @@ async def run_command(
         return out, err, await proc.wait()
 
     try:
-        out, err, code = await asyncio.wait_for(converse(), timeout=hook.entry.timeout_seconds)
+        out, err, code = await in_time(converse(), timeout=hook.entry.timeout_seconds)
     except TimeoutError:
         _kill(proc)
         with contextlib.suppress(Exception):
-            await asyncio.wait_for(proc.wait(), timeout=5)
+            await in_time(proc.wait(), timeout=5)
         return HookOutcome(
             "timeout",
             None,

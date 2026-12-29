@@ -12,6 +12,7 @@ import os
 import sys
 from typing import Any
 
+from ..in_time import in_time
 from ..logging import get_logger
 from .permissions import (
     is_permission_failure,
@@ -120,7 +121,7 @@ class StdioMcpClient:
         async with self._lock:
             if not with_id:
                 return await self._exchange(method, params, with_id=False)
-            return await asyncio.wait_for(
+            return await in_time(
                 self._exchange(method, params, with_id=True),
                 timeout=_CALL_TIMEOUT,
             )
@@ -143,7 +144,7 @@ class StdioMcpClient:
         if proc.returncode is None:
             proc.terminate()
             try:
-                await asyncio.wait_for(proc.wait(), timeout=5.0)
+                await in_time(proc.wait(), timeout=5.0)
             except TimeoutError:
                 proc.kill()
                 await proc.wait()

@@ -18,6 +18,7 @@ import time
 from collections.abc import Sequence
 from dataclasses import replace
 
+from ..in_time import in_time
 from ..protocol import WorkerStep
 from ..session import Session
 from ..worker_jobs import CURRENT_JOB, WorkerJob
@@ -264,7 +265,7 @@ async def delegate_output(
         raise HandlerRefusal("worker_not_found", f"There is no worker {worker_id!r}.")
     if job.live and wait_secs > 0:
         with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(jobs.wait_change(), timeout=min(wait_secs, 30))
+            await in_time(jobs.wait_change(), timeout=min(wait_secs, 30))
     if not job.live:
         # Read here, so the loop does not hand the model the same result again.
         job.delivered = True

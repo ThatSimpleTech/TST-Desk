@@ -23,6 +23,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from .in_time import in_time
 from .logging import get_logger
 
 log = get_logger("tstd.cu_host")
@@ -238,7 +239,7 @@ def _socket_is_live(path: Path) -> bool:
 async def _cu_client(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
     try:
         while True:
-            raw = await asyncio.wait_for(reader.readline(), timeout=120)
+            raw = await in_time(reader.readline(), timeout=120)
             if not raw:
                 return
             text = raw.decode("utf-8", "replace").strip()
