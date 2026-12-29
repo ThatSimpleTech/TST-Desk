@@ -36,6 +36,7 @@ from tstd.protocol import (
     QuestionRequest,
     SessionState,
     TierState,
+    TurnCard,
     TurnComplete,
     TurnRetried,
     UserTurn,
@@ -45,6 +46,7 @@ from tstd.tools import Tool
 from tstd.ws import ALERT_PING_SECONDS
 
 COMPUTER = Approver("window")
+NEEDS_YOU = TurnCard(state="needs_you", line="Which day?")
 
 
 class Line:
@@ -194,10 +196,10 @@ async def test_the_newest_ending_waits_for_each_phone(desk: Desk) -> None:
     for line in lines.values():
         desk.alerts.closed(line)
     await desk.says(desk.ended())
-    await desk.says(desk.ended(outcome="checked"))
+    await desk.says(desk.ended(outcome="checked", card=TurnCard(state="done")))
     pixel = await desk.dial("pixel")
     [ending] = pixel.got[-1]["alerts"]
-    assert (ending["kind"], ending["title"]) == ("ended", "Done and checked")
+    assert (ending["kind"], ending["title"]) == ("ended", "Done")
     # Not said to have been seen: the line may have died under it.
     assert len((await desk.dial("pixel")).got[-1]["alerts"]) == 1
     desk.alerts.seen("pixel", [ending["id"], "al_unknown"])
@@ -283,7 +285,7 @@ async def test_an_ending_that_needs_the_person_leaves_once_they_answered(
 ) -> None:
     pixel, tablet = await desk.dial("pixel"), await desk.dial("tablet")
     desk.alerts.closed(tablet)
-    end: DaemonEvent = desk.ended(outcome="needs_you")
+    end: DaemonEvent = desk.ended(outcome="needs_you", card=NEEDS_YOU)
     if ending != "Needs you":
         end = AutonomySummary(
             session_id=desk.chat.id, reason="stopped", branch="b", ledger_path="l", seq=1
@@ -302,7 +304,7 @@ async def test_an_ending_that_needs_the_person_leaves_once_they_answered(
 async def test_an_ending_that_needs_the_person_leaves_for_a_newer_alert(desk: Desk) -> None:
     """The newer one can be over before the phone is back, and it would never hear of it."""
     line = await desk.dial()
-    await desk.says(desk.ended(outcome="needs_you"))
+    await desk.says(desk.ended(outcome="needs_you", card=NEEDS_YOU))
     needs = line.got[-1]["id"]
     desk.alerts.closed(line)
     await desk.pauses()
