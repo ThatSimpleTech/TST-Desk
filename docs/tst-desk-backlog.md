@@ -19005,6 +19005,39 @@ The service, the notices and the switch on the phone are the Android half of thi
 
 **Size:** 8 · **Depends on:** TD-5441, TD-5507, TD-5579 · **Status:** In review
 
+### TD-5599 — Answer on the phone's alert, without Google: the phone
+
+Away from the computer, a person learned only from a chat service that the agent waits, and had to open the app, find
+the chat and answer there. The phone app now has a connection of its own for this, and the answer is on the alert.
+
+- [x] Settings, "This device": the switch "Alerts from this computer", off at first. Android asks twice: for notices
+      and for running in the background. The switch says how the connection stands, and what is missing
+- [x] An alert for a command has Approve, Deny and Open; one that is not whole in the notice Deny and Open; a
+      dangerous one no buttons. A command wider than one row rings without a pop-up and is whole when unfolded
+- [x] On a locked phone Approve asks for finger, face or PIN. Android 8 to 11 through a small screen of its own
+- [x] A press goes out only on a line that has just answered. "Not sent." means that it never arrives later, "Not
+      confirmed." that it may have counted, and then the phone looks again and says what is true
+- [x] Answered elsewhere, the alert leaves. Pressed here and ended otherwise, it says how it ended
+- [x] The phone looks at its line every 15 minutes, when the network changes and when the app opens, and dials again. A
+      press doesn't wait for such a look, and until it is out the last press counts
+- [x] Whatever takes a notice away but the person, an open question comes back: the switch off and on, or Android's own
+- [x] Approve pops up only under the command itself, never under a sentence such as "Not confirmed"
+- [x] A second tap on a question that is over does nothing, and one that came too late is told how it ended
+- [x] The notice names the chat; "Paused" leaves once the chat goes on; switched on again, the phone doesn't ring for what
+      ended meanwhile
+- [x] The app looks at the lock itself: a press that reaches it without Android's unlock doesn't approve on a locked phone
+- [x] The switch names each kind of alert that is off in Android's settings, and the other kinds go on
+- [x] Tests hold the unlock before Approve and the whole line under it, in the plain rules and in the phone's own classes
+- [x] A tap opens the chat, also when the app was closed. A chat that is gone is said to be gone
+- [x] Paired anew, the alerts take the new key; "Forget this computer" and a removed phone end them; an older TST Desk
+      on the computer is named as such
+- [x] No library was added, and the web view sends no usage numbers to Google
+- [ ] Two nights and the ten-minute test on a real phone: nothing here has been tried on one yet
+
+The messages and the computer's side are the engine's half of this story.
+
+**Size:** 8 · **Depends on:** TD-5441, TD-5507 · **Status:** In review
+
 ### TD-5603 — Agents go on when the window is gone (the outer app)
 
 Quit stopped the agents or stopped nobody: there was no "finish first". A crash of the window took the engine and its

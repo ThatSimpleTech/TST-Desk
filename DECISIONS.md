@@ -25372,6 +25372,65 @@ Room:
 - ntfy messages are sent with `X-Firebase: no`. In the ntfy app from Google's store they can come up to 15 minutes
   later. Other option: on time, through Google.
 
+## 2026-12-29 — TD-5599: the phone's side of its alerts (Class B)
+
+- The alerts run in a process of their own (`:alerts`). Other option: in the app's. There the page and its busy
+  connection would stay awake with them all night. The two talk through small files and broadcasts inside the app.
+- That process never makes a key and never changes what the app has saved. It reads a copy of the saved computer,
+  sealed with the same key in the phone's key store. Other option: read the app's own store. Android doesn't promise
+  that two processes see the same there.
+- The times that the plan left open: ten seconds to reach the computer; after a lost line new tries at once, then
+  after 2, 5, 15 and 60 seconds, and after these five only with the next look: when the network changes, the app opens,
+  or the alarm comes, about every 15 minutes. For the waits up to 15 seconds the phone is kept awake, and an
+  alarm that finds no computer tries once. Other option: try on all night. A computer that is off would empty the phone.
+- "One row" is half of the smaller side of the screen, and Approve needs a command that fits in ten such rows. Android
+  doesn't tell an app how wide a row of its notice is. Other option: guess closer. Then a cut command could pass as
+  whole.
+- An alert that was shown is remembered (500 of them) and doesn't ring again when the line comes back. What is still open
+  comes again, with its ring, when its notice is gone and the person did not wipe it away: the switch was off, Android's
+  own switch was, or the phone started anew. The phone looks for that at each look. Other option: forget what was shown
+  only when the switch goes on. Then Android's own switch would still lose a question.
+- A fourth kind of notice, "Finished or failed", so that a person can silence endings and still hear questions.
+- Of each chat only the newest ending stands. Other option: all of them, one below the other.
+- Whether an alert leaves by itself depends on whether the computer calls it open, not on its kind: a question, a pause
+  and a wait for the model server are, and such a notice also stays when it is tapped. An ending is not.
+- After "Not confirmed" the notice always ends with a sentence about what became of the question, also when it went as
+  pressed. Other option: just leave. The person was told that it is uncertain.
+- When the computer refuses the phone, the service ends until the phone is paired again. Only opening the app or a
+  restart of the phone asks once more. Other option: ask each 15 minutes. It would do nothing for good.
+- Alerts need a paired phone. One attached the older way, with the computer's own token, is told to pair. The key goes
+  only to an address in the home network or in Tailscale, as the app does it.
+- What the app did is in a list of 500 lines for `adb`, in memory only: times and kinds, no command, no key. Without
+  it nobody can tell after a night why an alert was late.
+- A press doesn't wait for a look at the line: it cuts the look short, and its ten seconds count from the tap. The look
+  goes on after it. Other option: a thread of its own for presses. Then two would work on one line and on the same
+  notices. When the phone is waiting for the computer at that moment, the notice says "Sending…" at once.
+- Until an answer has gone out, the last press on that alert counts. After it, a second press goes nowhere, and if the
+  question ended otherwise than the person pressed last, the notice says how.
+- A notice with Approve pops up only while its short line is the command itself. With another sentence there, such as
+  "Not confirmed. It may still have counted.", it only rings. A notice that was wiped away after the press comes back when
+  there is something to know, and not to say "Sending…". Other option: command and sentence in one line. That is more
+  than one row nearly always.
+- The phone remembers how the last 500 alerts ended. A press on one that has just gone does nothing when it says the same,
+  and else tells how the question ended. The engine's answer that nobody waits any more is read as "over", not as "not
+  confirmed"; it names the chat and the call in its text only, so the phone looks for both there.
+- What a notice said last about a question stays until it is opened, wiped away or there is something newer from that
+  chat, also when the computer tells the end again.
+- The app looks at the phone's lock itself before Approve goes out, beside Android's own unlock. A program that may read
+  the notices, a watch's for example, holds the button's press and can send it without the unlock. Right after an unlock
+  Android can still say "locked", so Approve waits up to three seconds for that. Then the notice says "Not sent.
+  Unlock the phone, then press Approve again." A lock screen that only wants a swipe is no lock. Other option:
+  trust Android's own question alone, which holds for the button and not for the press behind it.
+- Each kind of alert that is off in Android's settings is looked at alone. The others go on, and the switch names what is
+  hidden. A hidden question isn't told to the computer as seen, and comes once its kind is on again. A hidden ending
+  counts as seen: whoever silences endings doesn't want them all at once later. Other option: one kind decides for
+  all, as before. Then hidden questions passed as seen, and without "Needs you" endings stopped too.
+- With the longer commands hidden, what became of a press still shows, under "Needs you" and without Approve: that
+  kind pops up, and the short line is not the command then.
+- What a notice shows and what comes before a press on it counts is decided in `AlertCard.kt`, without Android. The
+  phone's own classes run in the tests on a small Android written for them (`src/test/java/android`). Other option: a
+  library that plays Android. It would be one more download for whoever builds the app.
+
 ## 2026-12-29 — TD-5603: agents go on when the window is gone, the outer app (Class B)
 
 - Whose engine it is, a lock on `window.lock` says. Other option: the window's process id in a file. The system gives
