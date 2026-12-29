@@ -9,7 +9,8 @@ any number of summaries. A rule is never shortened.
 A rule is saved only when its words stand in something the user wrote in this chat, and then
 as the user wrote them. The Plan pane shows the rules under "You asked for". There the user
 edits and removes them: what they write there needs no message. What they took back stays taken
-back: an older message does not make a rule of it again, only a newer one.
+back: an older message does not make a rule of it again, only a newer one. The agent takes a
+rule back only with words of the user as well, from a message that is newer than the rule.
 
 A rule blocks nothing. It is said to the agent, and to who compares the work at its end.
 
@@ -19,7 +20,7 @@ The newest ``task_list`` event is the copy on disk, as for the list and the goal
 from __future__ import annotations
 
 import unicodedata
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING
 
 from .app_goal import own_words, sent_by_app, words_of
@@ -50,7 +51,9 @@ _HOLD = (
     "They hold for everything done in this chat, and count before an older message that says "
     "otherwise."
 )
-_LIFT = " When the user takes one back, send it as lifted with task_list."
+_LIFT = (
+    " When the user takes one back, send it as lifted with task_list, with their words for that."
+)
 _TAKEN_BACK = "The user took these back, so they hold no longer, whatever an older message says: "
 
 #: Signs that a keyboard and a model write differently.
@@ -122,7 +125,8 @@ def _in_events(events: Sequence[DaemonEvent]) -> Iterator[str]:
             answers = answers_in(event.content)
             yield from words_of([event]) if answers is None else answers
         elif isinstance(event, QuestionAnswered):
-            yield from (answer.text for answer in event.answers if answer.text)
+            for answer in event.answers:  # an option they picked is their word too
+                yield from filter(None, (answer.text, *answer.selected))
         elif isinstance(event, PlanReviewed) and event.feedback:
             yield event.feedback
 
@@ -211,18 +215,67 @@ def _find(rules: Sequence[str], text: str) -> str | None:
     return holding[0] if len(holding) == 1 else None
 
 
-def file_rules(session: Session, rules: Sequence[str], lifted: Sequence[str]) -> str:
+def _said_at(session: Session, rule: str, branch: Sequence[DaemonEvent]) -> int:
+    """Where in the *branch* the user said *rule*: the newest message that had its words when
+    the agent filed it, or where they worded it so in the Plan pane; 0 for before the log."""
+    worded = next((r.at for r in session.lifted_rules if r.now and same_rule(r.now, rule)), None)
+    if worded is not None:
+        return worded
+    filed: int | None = None
+    held = False
+    for event in branch:
+        if isinstance(event, TaskList):
+            holds = any(same_rule(r, rule) for r in event.rules or ())
+            filed = event.seq if holds and not held else filed
+            held = holds
+    for event in reversed(branch):
+        early = filed is None or event.seq < filed
+        if early and in_their_words(rule, _in_events([event])) is not None:
+            return event.seq
+    return 0
+
+
+def _words_since(session: Session, rule: str, words: str) -> bool:
+    """Whether *words* stand in something the user wrote after they said *rule*, and they
+    have not said the rule again after that."""
+    branch = branch_events(session.event_log.all_events)
+    begun = _said_at(session, rule, branch)
+    for event in reversed(branch):
+        if event.seq <= begun:
+            break
+        said = list(_in_events([event]))
+        if in_their_words(words, said) is not None:
+            return True
+        if in_their_words(rule, said) is not None:
+            break
+    return False
+
+
+def _text_of(lifted: Mapping[str, object], name: str) -> str:
+    text = lifted.get(name)
+    return text if isinstance(text, str) else ""
+
+
+def file_rules(
+    session: Session, rules: Sequence[str], lifted: Sequence[Mapping[str, object]]
+) -> str:
     """Take in the *rules* and the *lifted* ones of a ``task_list`` call, and say what came
-    of them. The caller logs them with the list (``set_task_list``)."""
+    of them. The caller logs them with the list (``set_task_list``). A lifted one is a
+    ``rule`` and what the user ``said`` to take it back."""
     kept: list[str] = []
     unknown: list[str] = []
     refused: list[str] = []
     gone: list[str] = []
     missing: list[str] = []
-    for text in lifted:
+    stays: list[str] = []
+    for one in lifted:
+        text = _text_of(one, "rule")
         rule = _find(session.rules, text)
         if rule is None:
             missing.append(one_line(text))
+            continue
+        if not _words_since(session, rule, _text_of(one, "said")):
+            stays.append(rule)
             continue
         session.rules = [r for r in session.rules if r != rule]
         _lift(session, LiftedRule(text=rule, at=session.event_log.last_seq, by_agent=True))
@@ -251,6 +304,12 @@ def file_rules(session: Session, rules: Sequence[str], lifted: Sequence[str]) ->
         lines.append(f"Kept as rules of the user: {_named(kept)}.")
     if gone:
         lines.append(f"No longer a rule: {_named(gone)}.")
+    if stays:
+        lines.append(
+            f"Still a rule: {_named(stays)}. Only the user takes a rule back. Send with it, as "
+            "said, a piece of what they wrote after it, copied word for word. If they wrote "
+            "nothing of the kind, the rule holds."
+        )
     if unknown:
         lines.append(
             f"Not kept, because the user wrote no such words in this chat: {_named(unknown)}. "

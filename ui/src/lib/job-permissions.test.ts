@@ -34,9 +34,9 @@ vi.mock("./open-file", async (orig) => ({
 
 import ScheduledPane from "./components/ScheduledPane.svelte";
 import { FREE_LINE } from "./chat-permissions";
-import { choiceFields, jobChoice, mayAsk, shownChoice } from "./job-permissions";
+import { choiceFields, endsFree, jobChoice, mayAsk, shownChoice } from "./job-permissions";
 import { jobMeta } from "./scheduled";
-import { resetScheduled, startScheduled } from "./scheduled.svelte.js";
+import { resetScheduled, scheduled, startScheduled } from "./scheduled.svelte.js";
 import { resetSettings, settings } from "./settings.svelte.js";
 
 let app: ReturnType<typeof mount> | null = null;
@@ -66,6 +66,11 @@ async function open(...jobs: JobEntry[]): Promise<void> {
 
 function select(): HTMLSelectElement | null {
 	return document.querySelector<HTMLSelectElement>('[data-part~="job-permissions"]');
+}
+
+/** The form's own: the card of an agent's job has one too. */
+function inForm(): HTMLSelectElement {
+	return document.querySelector<HTMLSelectElement>('[data-part~="scheduled-field"] [data-part~="job-permissions"]')!;
 }
 
 async function choose(value: string): Promise<void> {
@@ -206,6 +211,86 @@ describe("the job form", () => {
 		expect(select()).toBeNull();
 	});
 
+	describe("on a phone that may not let a job work freely", () => {
+		const says = (text: string) => document.body.textContent?.includes(text);
+		const NOTE = "This phone may not let a job work freely, so with your change the job goes back to asking.";
+
+		it("says before the save that other work puts the job back to asking", async () => {
+			mocks.desktop = false;
+			await edit(job({ permissions: "free" }));
+			expect(select()!.value).toBe("free");
+			expect(says(NOTE)).toBe(false);
+			await fill("Instruction", "Evening brief");
+			expect(select()!.value).toBe("ask");
+			expect(says(NOTE)).toBe(true);
+			expect(select()!.querySelector<HTMLOptionElement>('option[value="free"]')!.disabled).toBe(true);
+			await fill("Instruction", "Morning brief");
+			expect(select()!.value).toBe("free");
+			expect(says(NOTE)).toBe(false);
+		});
+
+		it("says it for another folder too, and what the switch for all chats makes of it", async () => {
+			mocks.desktop = false;
+			settings.skipAllApprovals = true;
+			await edit(job({ permissions: "free" }));
+			scheduled.draft.workspace = "/ws/other";
+			await tick();
+			expect(select()!.value).toBe("all");
+			expect(says("with your change the job follows the switch for all chats.")).toBe(true);
+		});
+
+		const TICK = "This phone may not let a job work freely, so with your change the job no longer follows the switch for all chats.";
+
+		it("says it of an agent's job that follows the switch for all chats", async () => {
+			mocks.desktop = false;
+			settings.skipAllApprovals = true;
+			await edit(job({ origin: "agent", allow_skip_all: true }));
+			expect(inForm().value).toBe("all");
+			expect(says(TICK)).toBe(false);
+			await fill("Instruction", "Evening brief");
+			expect(inForm().value).toBe("ask");
+			expect(says(TICK)).toBe(true);
+			await press("Save");
+			expect("allow_skip_all" in saves()[0]).toBe(false);
+		});
+
+		it("says it before that switch is on, and not of a job without the tick", async () => {
+			mocks.desktop = false;
+			await edit(job({ origin: "agent", allow_skip_all: true }));
+			await fill("Instruction", "Evening brief");
+			expect(says(TICK)).toBe(true);
+			const draft = { instruction: "Evening brief", workspace: "/ws/proj", permissions: "" as const };
+			const ticked = job({ origin: "agent", allow_skip_all: true });
+			expect(endsFree(draft, ticked, false)).toBe(true);
+			expect(endsFree(draft, ticked, true)).toBe(false);
+			expect(endsFree({ ...draft, permissions: "ask" }, ticked, false)).toBe(false);
+			expect(endsFree({ ...draft, instruction: "Morning brief" }, ticked, false)).toBe(false);
+			expect(endsFree({ ...draft, permissions: "ask" }, job({ origin: "agent" }), false)).toBe(false);
+			expect(endsFree(draft, job(), false)).toBe(false);
+		});
+
+		it("says it of a job that asks at the end and has the tick, which goes on asking at the end", async () => {
+			// The app never saves the two together, another program may.
+			mocks.desktop = false;
+			await edit(job({ origin: "agent", allow_skip_all: true, permissions: "at_end" }));
+			await fill("Instruction", "Evening brief");
+			expect(inForm().value).toBe("at_end");
+			expect(says(TICK)).toBe(true);
+		});
+
+		it("says nothing when the phone may, at the computer, or about a job that asks", async () => {
+			const draft = { instruction: "Evening brief", workspace: "/ws/proj", permissions: "free" as const };
+			expect(endsFree(draft, job({ permissions: "free" }), false)).toBe(true);
+			expect(endsFree(draft, job({ permissions: "free" }), true)).toBe(false);
+			expect(endsFree({ ...draft, permissions: "at_end" }, job({ permissions: "free" }), false)).toBe(false);
+			expect(endsFree({ ...draft, instruction: " Morning brief " }, job({ permissions: "free" }), false)).toBe(false);
+			await edit(job({ permissions: "free" }));
+			await fill("Instruction", "Evening brief");
+			expect(select()!.value).toBe("free");
+			expect(says(FREE_LINE)).toBe(true);
+		});
+	});
+
 	it("does not let a phone without the permission choose Work freely", async () => {
 		mocks.desktop = false;
 		await edit(job());
@@ -236,5 +321,66 @@ describe("the card of a job the agent proposed", () => {
 		await open(job({ origin: "agent" }));
 		expect(select()).toBeNull();
 		expect(document.body.textContent).toContain("Run without approval prompts");
+	});
+
+	describe("on a phone that may not skip approvals", () => {
+		const WHY = "Turning approvals off from a phone is off. Enable it in Settings → Phones and devices on the computer.";
+		const said = () => document.querySelector('[data-part~="scheduled-card"]')!.textContent;
+		const all = () => select()!.querySelector<HTMLOptionElement>('option[value="all"]')!;
+		const box = () => document.querySelector<HTMLInputElement>('[data-part~="scheduled-card-tick"] input')!;
+
+		beforeEach(() => {
+			mocks.desktop = false;
+			settings.skipAllApprovals = true;
+		});
+
+		it("can't have the job follow the switch for all chats, and says why", async () => {
+			await open(job({ origin: "agent" }));
+			expect(select()!.value).toBe("ask");
+			expect(all().disabled).toBe(true);
+			expect(said()).toContain(WHY);
+		});
+
+		it("can still take that away from it", async () => {
+			await open(job({ origin: "agent", allow_skip_all: true }));
+			expect(select()!.value).toBe("all");
+			expect(all().disabled).toBe(false);
+			expect(said()).not.toContain(WHY);
+			await choose("ask");
+			expect(saves()[0]).toMatchObject({ permissions: "ask", allow_skip_all: false });
+		});
+
+		it("has it in the form as well", async () => {
+			await open(job({ origin: "agent" }));
+			await press("Edit");
+			expect(inForm().querySelector<HTMLOptionElement>('option[value="all"]')!.disabled).toBe(true);
+			expect(document.body.textContent).toContain(WHY);
+		});
+
+		it("has the older tick off, with the reason, and lets go of one that is on", async () => {
+			settings.chatPermissions = false;
+			await open(job({ origin: "agent" }));
+			expect([box().checked, box().disabled]).toEqual([false, true]);
+			expect(said()).toContain(WHY);
+			await open(job({ origin: "agent", allow_skip_all: true }));
+			expect([box().checked, box().disabled]).toEqual([true, false]);
+			expect(said()).not.toContain(WHY);
+		});
+
+		it.each([
+			["the permission", () => (settings.phonePermissions = { approval_switches: { enabled: true, expires_at: null } })],
+			["full trust", () => (settings.thisDeviceFullTrust = true)],
+			["the computer itself", () => (mocks.desktop = true)],
+		])("is open with %s", async (_, give) => {
+			give();
+			await open(job({ origin: "agent" }));
+			expect(all().disabled).toBe(false);
+			expect(said()).not.toContain(WHY);
+			await choose("all");
+			expect(saves()[0]).toMatchObject({ permissions: "ask", allow_skip_all: true });
+			settings.chatPermissions = false;
+			await tick();
+			expect(box().disabled).toBe(false);
+		});
 	});
 });

@@ -384,8 +384,8 @@ def _ticked(status: TaskStatus) -> TaskList:
     return TaskList(session_id="s", seq=1, items=[TaskListItem(content="Report", status=status)])
 
 
-def test_a_message_says_which_text_the_done_check_sent_back() -> None:
-    """TD-5579: the mail held the refused report beside the new one, as if both had passed."""
+def test_a_message_holds_the_reply_and_no_word_of_the_done_check() -> None:
+    """The card tells how the job ended, and why stands in the Plan pane (TD-5607)."""
 
     def check(outcome: Literal["retry", "passed"], *, passed: bool) -> StopCheck:
         item = StopCheckItem(item="name the sources", source="goal", via="worker", passed=passed)
@@ -402,10 +402,7 @@ def test_a_message_says_which_text_the_done_check_sent_back() -> None:
         AssistantDelta(session_id="s", seq=4, delta="Sources: the two pages.", response_id="r3"),
         check("passed", passed=True),
     ]
-    assert final_assistant_text(events) == (
-        f"The done-check sent this text back (name the sources):\n\n{REPORT}\n\n"
-        "Written after that:\n\nSources: the two pages."
-    )
+    assert final_assistant_text(events) == f"{REPORT}\n\nSources: the two pages."
     # The next message begins anew.
     events += [
         UserTurn(session_id="s", seq=5, turn_id="t", content="and tomorrow?"),
@@ -421,17 +418,14 @@ def test_a_message_says_which_text_the_done_check_sent_back() -> None:
         ([REPORT], "passed", REPORT),
         (["Goal: met"], "passed", REPORT),
         ([REPORT, NOTHING], "passed", f"{REPORT}\n\n{NOTHING}"),
-        # Nothing accepted it.
-        ([REPORT], "unchecked", f"The done-check sent this text back (name them):\n\n{REPORT}"),
-        # To the end: the card says how the job ended, and the Plan pane why (TD-5607).
+        # Nothing accepted it, or the check failed it to the end.
+        ([REPORT], "unchecked", REPORT),
         ([REPORT], "failed", REPORT),
     ],
 )
-def test_a_report_that_the_done_check_took_after_all_goes_out_as_it_is(
+def test_a_report_goes_out_as_it_is_whatever_the_done_check_said_of_it(
     since: list[str], last: Literal["passed", "unchecked", "failed"], said: str
 ) -> None:
-    """TD-5605: "sent this text back" stood above the report that it had accepted."""
-
     def check(outcome: Literal["retry", "passed", "unchecked", "failed"]) -> StopCheck:
         item = StopCheckItem(
             item="name them",

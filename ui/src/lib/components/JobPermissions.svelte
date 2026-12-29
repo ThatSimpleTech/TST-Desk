@@ -1,10 +1,11 @@
 <script lang="ts">
 	// Whether a scheduled job asks before it acts (TD-5586): a field of the form,
 	// and on the card of a job the agent proposed. While approvals are off for
-	// all chats, a job nobody chose for shows that.
+	// all chats, a job nobody chose for shows that. A phone that may not skip approvals
+	// can't let an agent's job follow that switch: the engine refuses it.
 	import { FREE_FOR_ALL, FREE_LINE, permissionLabel } from '../chat-permissions';
-	import { freeClosed } from '../chat-permissions.svelte.js';
-	import { mayAsk, shownChoice, type JobChoice, type ShownChoice } from '../job-permissions';
+	import { freeClosed, tickClosed } from '../chat-permissions.svelte.js';
+	import { endsFreeNote, mayAsk, shownChoice, type JobChoice, type ShownChoice } from '../job-permissions';
 	import type { JobEntry } from '../protocol';
 	import { settings } from '../settings.svelte.js';
 
@@ -14,12 +15,16 @@
 		origin?: JobEntry['origin'];
 		/** On a card: the select alone, named for a reader by its job. */
 		job?: string;
+		/** Saving the form as it stands takes the job's leave off (`endsFree`). */
+		ends?: boolean;
 		onpick: (choice: JobChoice) => void;
 	}
-	let { choice, origin, job, onpick }: Props = $props();
+	let { choice, origin, job, ends = false, onpick }: Props = $props();
 
-	let shown = $derived(shownChoice(choice, settings.skipAllApprovals, origin));
-	let closed = $derived(choice === 'free' ? '' : freeClosed());
+	let held = $derived<JobChoice>(ends && choice !== 'at_end' ? (origin === 'agent' ? 'ask' : '') : choice);
+	let shown = $derived(shownChoice(held, settings.skipAllApprovals, origin));
+	let closed = $derived(choice === 'free' && !ends ? '' : freeClosed());
+	let noTick = $derived(shown === 'all' ? '' : tickClosed());
 	let asks = $derived(mayAsk(origin, settings.skipAllApprovals));
 	let agentsUnderSwitch = $derived(settings.skipAllApprovals && origin === 'agent');
 
@@ -36,7 +41,7 @@
 		onchange={(e) => pick(e.currentTarget.value as ShownChoice)}
 	>
 		{#if shown === 'all' || agentsUnderSwitch}
-			<option value="all">{FREE_FOR_ALL}</option>
+			<option value="all" disabled={noTick !== ''}>{FREE_FOR_ALL}</option>
 		{/if}
 		<option value="ask" disabled={!asks}>{permissionLabel('ask')}</option>
 		<option value="at_end" disabled={!asks}>{permissionLabel('at_end')}</option>
@@ -45,13 +50,16 @@
 {/snippet}
 
 {#if job !== undefined}
-	<span class="card">{@render select()}</span>
+	<span class="card">
+		{@render select()}
+		{#if noTick && shown !== 'free'}<span class="hint" data-part="scheduled-hint hint">{noTick}</span>{/if}
+	</span>
 {:else}
 	<label class="field" data-part="scheduled-field form-field">
 		<span data-part="field-label">Permissions</span>
 		{@render select()}
 		<span class="hint" data-part="scheduled-hint hint">
-			{#if shown === 'free'}{FREE_LINE}{:else if closed}{closed}{:else if shown === 'ask'}A run waits for you when it needs a yes.{:else if shown === 'at_end'}A run does what it can, ends, and lists what it needs from you.{/if}
+			{#if ends}{endsFreeNote(choice, shown === 'all')}{:else if shown === 'free'}{FREE_LINE}{:else if closed}{closed}{:else if shown === 'ask'}A run waits for you when it needs a yes.{:else if shown === 'at_end'}A run does what it can, ends, and lists what it needs from you.{/if}
 		</span>
 	</label>
 {/if}
@@ -84,7 +92,11 @@
 	}
 
 	.card {
-		align-self: flex-start;
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: var(--space-1);
+		color: var(--color-ink-secondary);
 	}
 
 	.card select {
