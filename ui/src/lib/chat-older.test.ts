@@ -101,6 +101,8 @@ const compacted = (more: Partial<Extract<DaemonEventUnion, { type: "context_comp
   ...more,
 });
 
+const refused = (session_id: string): DaemonEventUnion =>
+  ({ type: "error", code: "history_not_found", message: "", in_reply_to: "load_history", seq: 1, session_id }) as DaemonEventUnion;
 const apply = ({ store }: Store, ...events: DaemonEventUnion[]): void => events.forEach((e) => store.applyEvent(e));
 const texts = ({ state }: Store): string[] => state.messages.map((m) => (m.role === "notice" ? noticeCopy(m) : m.text));
 
@@ -192,10 +194,9 @@ describe("older messages", () => {
     apply(chat, history([said("user", "old", { user_index: 3 })], "t3"));
     const { id } = chat.state.messages[0];
     chat.store.loadPart(id);
-    const refused = { type: "error", code: "history_not_found", message: "", in_reply_to: "load_history", seq: 1 };
-    apply(chat, { ...refused, session_id: "s2" } as DaemonEventUnion);
+    apply(chat, refused("s2"));
     expect(chat.state.messages[0].loading).toBe(true);
-    apply(chat, { ...refused, session_id: "s1" } as DaemonEventUnion);
+    apply(chat, refused("s1"));
     expect(chat.state.messages[0].loading).toBeUndefined();
     chat.store.loadPart(id);
     chat.store.reconnected();
@@ -244,5 +245,19 @@ describe("a message that was cut", () => {
     expect(chat.sent.map((m) => m.type)).toEqual(["load_history"]);
     apply(chat, part("w1", [said("user", "start to end")]));
     expect(chat.sent[1]).toMatchObject({ type: "fork_from", user_index: 0, content: "start to end" });
+  });
+
+  it("is not sent again later when its whole text did not come at first", () => {
+    for (const lost of ["refused", "reconnected"]) {
+      const chat = boundStore();
+      apply(chat, history([said("user", "start to", { whole: "w1", user_index: 0 })], null, 1));
+      chat.store.retryLastUserMessage();
+      if (lost === "refused") apply(chat, refused("s1"));
+      else chat.store.reconnected();
+      chat.store.loadPart(chat.state.messages[0].id);
+      apply(chat, part("w1", [said("user", "start to end")]));
+      expect(chat.sent.map((m) => m.type), lost).toEqual(["load_history", "load_history"]);
+      expect(texts(chat)).toEqual(["start to end"]);
+    }
   });
 });

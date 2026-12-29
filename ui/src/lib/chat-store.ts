@@ -516,6 +516,8 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
       if (event.type === "history_part" && event.session_id === state.sessionId) {
         onLoaded.get(event.part)?.();
         onLoaded.delete(event.part);
+      } else if (event.type === "error" && event.in_reply_to === "load_history" && event.session_id === state.sessionId) {
+        onLoaded.clear();
       }
       const seq = "seq" in event ? event.seq : undefined;
       if (typeof seq === "number" && "session_id" in event && event.session_id === state.sessionId) {
@@ -614,6 +616,7 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
       // rows can be clicked again, and the daemon refuses one it settled.
       clearHeldPending(state.held);
       clearLoading(state);
+      onLoaded.clear();
       delivery.reconnected();
     },
 
