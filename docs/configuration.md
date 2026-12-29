@@ -3268,6 +3268,8 @@ voice:
   base_url: ""
   credential: ""
   timeout_seconds: 30
+power:
+  stay_awake: mains
 ```
 
 ### `hooks`
@@ -3369,6 +3371,19 @@ Hold-to-talk dictation (TD-4701). This block only names a transcription endpoint
 | `base_url` | string | *empty* | OpenAI-compatible `/v1` root. `tstd` POSTs `{base_url}/audio/transcriptions`. Empty names none. The host is configuration, never Python. |
 | `credential` | string | *empty* | Named key from the catalog: a lowercase slug, never another keychain item's name. Required when `base_url` is off-box; omit on loopback. |
 | `timeout_seconds` | float > 0 | `30` | How long to wait for the transcription response. |
+
+### `power`
+
+Whether the computer stays awake while an agent works (TD-5598). A turn, a helper, a review
+and a background command keep it awake, also while a turn waits for its model server; a turn
+that only waits for you does not. Half a minute after the last work the computer may sleep
+again. A closed lid, Sleep in the menu and the screen's own switching off are left alone.
+macOS holds it with `caffeinate`, Windows with its own request, and Linux with each of
+`gnome-session-inhibit`, `kde-inhibit` and `systemd-inhibit` that is installed.
+
+| Key | Type | Default | Effect |
+|---|---|---|---|
+| `stay_awake` | `mains` or `always` | `mains` | `mains`: only while the computer is plugged in. `always`: on battery too. The "Keep the computer awake on battery too" switch in Settings → Appearance writes this key. |
 
 ### A preset
 

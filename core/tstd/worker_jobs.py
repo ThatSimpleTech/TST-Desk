@@ -178,6 +178,11 @@ class WorkerJobs:
     def live(self) -> list[WorkerJob]:
         return [j for j in self._jobs.values() if j.live]
 
+    @property
+    def at_work(self) -> bool:
+        """Some worker runs, and does not wait for the person."""
+        return any(j.state == "running" for j in self._jobs.values())
+
     def running_count(self) -> int:
         return sum(1 for j in self._jobs.values() if j.state in ("running", "awaiting_approval"))
 

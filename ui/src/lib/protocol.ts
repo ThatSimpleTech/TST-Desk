@@ -489,6 +489,15 @@ export interface SetCoworker extends ClientMessage {
   enabled: boolean;
 }
 
+/** Keep the computer awake while an agent works on battery too (TD-5598).
+ *
+ *  Machine-wide, no session. Writes `power.stay_awake` in config.yaml. The daemon answers
+ *  with `setup_state`. Default off: on mains power only. */
+export interface SetAwakeOnBattery extends ClientMessage {
+  type: "set_awake_on_battery";
+  enabled: boolean;
+}
+
 /** Turn hold-to-talk dictation on or off (TD-4701).
  *
  *  Machine-wide, no session. Writes `speech.enabled` in config.yaml, which the microphone
@@ -2170,6 +2179,7 @@ export type ClientMessageUnion =
   | SetSkipAllApprovals
   | SetLoadGlobalMemory
   | SetCoworker
+  | SetAwakeOnBattery
   | SetVoice
   | SetCuIndicators
   | SetCuPolicy
@@ -4739,6 +4749,9 @@ export interface SetupState extends DaemonEvent {
   /** TD-2905: keep running when the window closes. Additive, default on — a missing file
    *  and an older client that ignores the field stay on. */
   coworker_enabled?: boolean;
+  /** TD-5598: the computer stays awake on battery too while an agent works. Additive; null
+   *  from an engine that never keeps it awake. */
+  awake_on_battery?: boolean | null;
   /** TD-3402: Screen-pane glow / agent cursor. Additive, default on. */
   cu_glow?: boolean;
   cu_agent_cursor?: boolean;

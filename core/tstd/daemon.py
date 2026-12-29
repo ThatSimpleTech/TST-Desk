@@ -566,6 +566,7 @@ from .protocol import (
     SessionList,
     SessionSummary,
     SetApiKey,
+    SetAwakeOnBattery,
     SetBrainEveryMessage,
     SetBranch,
     SetConfigValue,
@@ -789,6 +790,8 @@ from .shutdown_budget import (
 from .shutdown_phases import ShutdownPhases
 from .speech import transcribe as transcribe_speech
 from .start_heartbeat import StartHeartbeat
+from .stay_awake import StayAwake, is_working
+from .stay_awake import write_setting as write_stay_awake
 from .steering_proposals import decide as decide_steering
 from .steering_proposals import expire_restored as expire_restored_steering
 from .store_recovery import (
@@ -1094,6 +1097,7 @@ _WRITES_CONFIG = frozenset(
         "refresh_model_cards",
         "remove_remote_device",
         "set_api_key",
+        "set_awake_on_battery",
         "set_brain_every_message",
         "set_credential",
         "set_email_notify",
@@ -1877,6 +1881,10 @@ class Daemon:
         self._start_step("opened workspace trust")
         self.load_global_memory = load_global_memory(self.data_dir)
         self.coworker_enabled = load_coworker(self.data_dir)
+        self.awake = StayAwake(
+            lambda: any(map(is_working, self.session_registry.all_sessions())),
+            lambda: self.config.power.stay_awake == "always",
+        )
         self.read_aloud = ReadAloud(
             self.data_dir, lambda: self.config.read_aloud, self._tell_read_aloud
         )
@@ -2322,6 +2330,7 @@ class Daemon:
             skip_all_approvals=self.skip_all_approvals,
             load_global_memory=self.load_global_memory,
             coworker_enabled=self.coworker_enabled,
+            awake_on_battery=self.config.power.stay_awake == "always",
             cu_glow=self.cu_indicators.glow,
             cu_agent_cursor=self.cu_indicators.agent_cursor,
             cu_show_on_real_display=self.cu_indicators.show_on_real_display,
@@ -2562,6 +2571,7 @@ class Daemon:
         _name_log_hosts(self.config)
         # TD-5424: the OS certificate store, network.ca_file, network.proxy.
         network_trust.apply(self.config.network.ca_file, self.config.network.proxy)
+        self.awake.setting_changed()
         # TD-5422: rows committed from now on are forwarded as the file says.
         self._audit_forward.set_mode(self.config.audit.forward)
         if reconnect_mcp and self.config.network != network_before:
@@ -4452,6 +4462,7 @@ class Daemon:
         for task in list(self._streaming_tasks.values()):
             if not task.done():
                 task.cancel()
+        await phases.run("stay_awake", self.awake.close())
         if self._streaming_tasks:
             await phases.run(
                 "streaming",
@@ -5305,6 +5316,8 @@ class Daemon:
             )
         if live is not None:
             self._tell_work(live)
+            if not self.awake.watching and is_working(live):
+                self.awake.look()
         if live is not None and not isinstance(event, ProviderRetry):
             await self._keep_server_wait(live, event)
         if live is not None and isinstance(event, GoalCheck | TaskList | TurnComplete):
@@ -6462,6 +6475,9 @@ class Daemon:
             save_coworker(self.data_dir, msg.enabled)
             await self._tell_other_windows_the_catalog()
             return (await self._setup_state_event()).model_dump_json()
+
+        if isinstance(msg, SetAwakeOnBattery):
+            return await self._handle_set_awake_on_battery(msg)
 
         if isinstance(msg, SetVoice):
             return await self._handle_set_voice(msg)
@@ -10072,6 +10088,18 @@ class Daemon:
             )
         try:
             write_switch(self.config_path, msg.enabled)
+            self._reload_user_config()
+        except (ConfigEditRefused, ConfigError) as e:
+            return build_error("bad_request", str(e))
+        return (await self._setup_state_event()).model_dump_json()
+
+    async def _handle_set_awake_on_battery(self, msg: SetAwakeOnBattery) -> str:
+        """The switch "Stay awake on battery too": ``power.stay_awake`` (TD-5598)."""
+        refused = managed_guard.locked_refusal(self.config, ["power.stay_awake"])
+        if refused is not None:
+            return build_error("managed_by_policy", refused)
+        try:
+            write_stay_awake(self.config_path, msg.enabled)
             self._reload_user_config()
         except (ConfigEditRefused, ConfigError) as e:
             return build_error("bad_request", str(e))

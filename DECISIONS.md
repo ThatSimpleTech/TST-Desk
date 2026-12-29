@@ -24821,3 +24821,19 @@ Left as it was:
 - Files kept as `.damaged-…` stay as they are when a chat is deleted, and the guide says that they can hold its title.
   Other option: delete them. They are the only copy of what was damaged.
 - The name of a usage export has microseconds, and the file is owner-only like the audit export.
+
+## 2026-12-29 — TD-5598: the computer stays awake while an agent works (Class B)
+
+- The lock is the system's own against going to sleep by itself, not against sleep. Other option: block sleep whole.
+  Then Sleep in the menu and the lid would do nothing, and on Linux it needs a password from outside the desktop.
+- It is let go 30 s after the last work, and work is looked at every 15 s. Other option: let go at once. A computer
+  that nobody touched for an hour sleeps the moment it is let go: between two rounds of an unattended run, and before
+  the alert about the end is out.
+- A turn that waits for its model server holds it: the turn goes on by itself. One that waits for a person doesn't.
+- A background command holds it as long as it runs, a server in a project too. Other option: only while a turn runs.
+  Then a long build that the agent left running would stop.
+- On Linux every program for it that is installed is started: GNOME, KDE and systemd each listen to their own. One
+  that ends by itself is told once in the log and tried again with the next work.
+- "Plugged in" is read by systemd's rule: no charger is on and one is there, or a battery drains, means battery. The
+  battery of a mouse says nothing.
+- The setting is a key of config.yaml, so an organisation can pin it. There is no "Never".

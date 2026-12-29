@@ -167,6 +167,9 @@ export const settings = $state({
 	loadGlobalMemory: false,
 	/** Machine-wide coworker (TD-2905). Default on; from setup_state. */
 	coworkerEnabled: true,
+	/** The computer stays awake on battery too while an agent works (TD-5598).
+	 *  Null until the engine says; one that never keeps it awake never does. */
+	awakeOnBattery: null as boolean | null,
 	/** Screen-pane glow (TD-3402). Default on; from setup_state. */
 	cuGlow: true,
 	/** Screen-pane agent cursor (TD-3402). Default on; from setup_state. */
@@ -317,6 +320,7 @@ export function resetSettings(): void {
 	settings.skipAllApprovals = false;
 	settings.loadGlobalMemory = false;
 	settings.coworkerEnabled = true;
+	settings.awakeOnBattery = null;
 	settings.cuGlow = true;
 	settings.cuAgentCursor = true;
 	settings.cuShowOnRealDisplay = true;
@@ -541,6 +545,7 @@ function reduce(event: DaemonEventUnion): void {
 		settings.skipAllApprovals = event.skip_all_approvals ?? false;
 		settings.loadGlobalMemory = event.load_global_memory ?? false;
 		settings.coworkerEnabled = event.coworker_enabled ?? true;
+		settings.awakeOnBattery = event.awake_on_battery ?? null;
 		settings.cuGlow = event.cu_glow ?? true;
 		settings.cuAgentCursor = event.cu_agent_cursor ?? true;
 		settings.cuShowOnRealDisplay = event.cu_show_on_real_display ?? true;
@@ -934,6 +939,11 @@ export function setLoadGlobalMemory(enabled: boolean): void {
 /** Turn coworker mode on or off (TD-2905). Acked with setup_state. */
 export function setCoworker(enabled: boolean): void {
 	sendToDaemon({ type: "set_coworker", enabled });
+}
+
+/** Keep the computer awake on battery too while an agent works (TD-5598). Acked with setup_state. */
+export function setAwakeOnBattery(enabled: boolean): void {
+	sendToDaemon({ type: "set_awake_on_battery", enabled });
 }
 
 /** Turn hold-to-talk dictation on or off (TD-4701). Acked with setup_state. */

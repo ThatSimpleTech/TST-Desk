@@ -1737,6 +1737,15 @@ class ReadAloudConfig(BaseModel):
         return value.strip()
 
 
+class PowerConfig(BaseModel):
+    """When the computer stays awake while an agent works (TD-5598)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: ``mains``: only while it is plugged in. ``always``: on battery too.
+    stay_awake: Literal["mains", "always"] = "mains"
+
+
 class EngineConfig(BaseModel):
     """Which agent loop a new session uses.
 
@@ -2237,6 +2246,8 @@ class ModelConfig(BaseModel):
     voice: VoiceConfig = Field(default_factory=VoiceConfig)
     # Where the read-aloud voice comes from (TD-5509).
     read_aloud: ReadAloudConfig = Field(default_factory=ReadAloudConfig)
+    # TD-5598: whether the computer stays awake on battery too.
+    power: PowerConfig = Field(default_factory=PowerConfig)
     mcp: McpConfig = Field(default_factory=McpConfig)
     # User hooks (TD-5134). A workspace's own ``hooks`` apply once trusted.
     hooks: HooksConfig = Field(default_factory=HooksConfig)

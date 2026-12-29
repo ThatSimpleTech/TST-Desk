@@ -393,6 +393,26 @@ def _isolate_live_keychain(request: pytest.FixtureRequest, monkeypatch: pytest.M
         monkeypatch.setattr(seam, isolated)
 
 
+class _NoLock:
+    """Lets the computer sleep whenever it wants to."""
+
+    async def take(self, always: bool) -> None: ...
+
+    async def let_go(self) -> None: ...
+
+
+@pytest.fixture(autouse=True)
+def _this_computer_may_sleep(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No daemon of a test keeps this computer awake (TD-5598).
+
+    ``test_stay_awake`` owns the real lock and puts stand-ins into its programs' place.
+    """
+    if request.module.__name__.rsplit(".", 1)[-1] != "test_stay_awake":
+        monkeypatch.setattr("tstd.stay_awake.system_lock", _NoLock)
+
+
 @pytest.fixture(autouse=True)
 def _ca_bundle_in_tmp(
     tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch

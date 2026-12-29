@@ -1120,6 +1120,22 @@
     "enabled"
    ]
   },
+  "SetAwakeOnBattery": {
+   "description": "Keep the computer awake while an agent works on battery too (TD-5598).\n\nMachine-wide, no session. Writes `power.stay_awake` in config.yaml. The daemon answers with `setup_state`. Default off: on mains power only.",
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "set_awake_on_battery"
+    },
+    "enabled": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "type",
+    "enabled"
+   ]
+  },
   "SetVoice": {
    "description": "Turn hold-to-talk dictation on or off (TD-4701).\n\nMachine-wide, no session. Writes `speech.enabled` in config.yaml, which the microphone reads (TD-5538). The daemon answers with `setup_state`. Default off. No always-on mic.",
    "type": "object",
@@ -13300,6 +13316,18 @@
      "default": true,
      "type": "boolean"
     },
+    "awake_on_battery": {
+     "description": "TD-5598: the computer stays awake on battery too while an agent works. Additive; null from an engine that never keeps it awake.",
+     "anyOf": [
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
     "cu_glow": {
      "description": "TD-3402: Screen-pane glow / agent cursor. Additive, default on.",
      "default": true,
@@ -20078,6 +20106,9 @@
      "$ref": "#/$defs/SetCoworker"
     },
     {
+     "$ref": "#/$defs/SetAwakeOnBattery"
+    },
+    {
      "$ref": "#/$defs/SetVoice"
     },
     {
@@ -20556,6 +20587,7 @@
      "set_skip_all_approvals": "#/$defs/SetSkipAllApprovals",
      "set_load_global_memory": "#/$defs/SetLoadGlobalMemory",
      "set_coworker": "#/$defs/SetCoworker",
+     "set_awake_on_battery": "#/$defs/SetAwakeOnBattery",
      "set_voice": "#/$defs/SetVoice",
      "set_cu_indicators": "#/$defs/SetCuIndicators",
      "set_cu_policy": "#/$defs/SetCuPolicy",

@@ -895,6 +895,20 @@ class SetCoworker(ClientMessage):
     enabled: bool
 
 
+#: @guide Keep the computer awake while an agent works on battery too, or on mains power
+#: only (the default). Machine-wide; writes `power.stay_awake` in config.yaml. Acked with
+#: `setup_state` (TD-5598).
+class SetAwakeOnBattery(ClientMessage):
+    """Keep the computer awake while an agent works on battery too (TD-5598).
+
+    Machine-wide, no session. Writes ``power.stay_awake`` in config.yaml. The
+    daemon answers with ``setup_state``. Default off: on mains power only.
+    """
+
+    type: Literal["set_awake_on_battery"] = "set_awake_on_battery"
+    enabled: bool
+
+
 #: @guide Turn hold-to-talk dictation on or off. Machine-wide; writes `speech.enabled`
 #: in config.yaml, the setting the microphone reads (TD-5538). Default off. Acked with
 #: `setup_state` (TD-4701).
@@ -6782,7 +6796,8 @@ class ReadAloudInfo(BaseModel):
 #: @own this_device_full_trust
 #: @guide Onboarding state, and the ack for `set_api_key` / `set_preset` / `set_engine`
 #: / `set_tier_slug` / `refresh_model_cards` / `set_skip_all_approvals` /
-#: `set_load_global_memory` / `set_coworker` / `set_voice` / `set_cu_indicators` /
+#: `set_load_global_memory` / `set_coworker` / `set_awake_on_battery` / `set_voice` /
+#: `set_cu_indicators` /
 #: `set_workspace_pin` / `set_remote_attach` / `rotate_remote_token` / `cancel_pairing`
 #: / `remove_remote_device` / `set_mcp_server` / `delete_mcp_server` / `set_mcp_secret`
 #: / `delete_mcp_secret` / `set_phone_permission` / `set_judgments` /
@@ -6881,6 +6896,9 @@ class SetupState(DaemonEvent):
     #: TD-2905: keep running when the window closes. Additive, default on —
     #: a missing file and an older client that ignores the field stay on.
     coworker_enabled: bool = True
+    #: TD-5598: the computer stays awake on battery too while an agent works. Additive;
+    #: null from an engine that never keeps it awake.
+    awake_on_battery: bool | None = None
     #: TD-3402: Screen-pane glow / agent cursor. Additive, default on.
     cu_glow: bool = True
     cu_agent_cursor: bool = True
@@ -8876,6 +8894,7 @@ ClientMessageT = Annotated[
     | SetSkipAllApprovals
     | SetLoadGlobalMemory
     | SetCoworker
+    | SetAwakeOnBattery
     | SetVoice
     | SetCuIndicators
     | SetCuPolicy
@@ -9252,6 +9271,7 @@ _KNOWN_CLIENT_TYPES = frozenset(
         "set_load_global_memory",
         "set_judgments",
         "set_coworker",
+        "set_awake_on_battery",
         "set_voice",
         "set_cu_indicators",
         "set_cu_policy",

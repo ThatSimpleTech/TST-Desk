@@ -127,6 +127,7 @@ import type {
   DeleteMcpSecret,
   SetSkipAllApprovals,
   SetLoadGlobalMemory,
+  SetAwakeOnBattery,
   SetCoworker,
   SetRemoteAttach,
   SetCuIndicators,
@@ -318,6 +319,12 @@ describe("Client message fixtures match TypeScript types", () => {
     expect(m.type).toBe("set_load_global_memory");
     expect(isBoolean(m.enabled)).toBe(true);
     expect("session_id" in m).toBe(false);
+  });
+
+  it("set_awake_on_battery", () => {
+    const m = fixtures.set_awake_on_battery as SetAwakeOnBattery;
+    expect(m.type).toBe("set_awake_on_battery");
+    expect(isBoolean(m.enabled)).toBe(true);
   });
 
   it("set_coworker", () => {
@@ -1326,6 +1333,7 @@ describe("Daemon event fixtures match TypeScript types", () => {
     expect(m.has_model).toBe(true);
     expect(isBoolean(m.skip_all_approvals)).toBe(true);
     expect(isBoolean(m.coworker_enabled)).toBe(true);
+    expect(isBoolean(m.awake_on_battery)).toBe(true);
     expect(isBoolean(m.cu_glow)).toBe(true);
     expect(isBoolean(m.cu_agent_cursor)).toBe(true);
     expect(isBoolean(m.cu_show_on_real_display)).toBe(true);
@@ -1667,6 +1675,7 @@ describe("All fixtures have required shape", () => {
       "set_skip_all_approvals",
       "set_load_global_memory",
       "set_coworker",
+      "set_awake_on_battery",
       "set_voice",
       "set_cu_indicators",
       "set_cu_policy",

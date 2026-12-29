@@ -66,6 +66,7 @@ SECTION_TITLES: dict[str, str] = {
     "engine": "Engine",
     "voice": "Voice",
     "read_aloud": "Read aloud",
+    "power": "Power",
     "mcp": "MCP",
     "hooks": "Hooks",
     "lsp": "Language servers",
@@ -189,6 +190,7 @@ _MODEL_HELP: dict[str, str | tuple[str, str]] = {
     "ModelConfig.voice": "An optional speech-to-text endpoint for hold-to-talk dictation.",
     "ModelConfig.read_aloud": "Where the read-aloud voice is downloaded from, the first time "
     "it is used.",
+    "ModelConfig.power": "When the computer stays awake while an agent works.",
     "ModelConfig.mcp": "MCP servers you list, and when their tool schemas wait behind tool_search.",
     "ModelConfig.network": "How this computer reaches the network: a CA file to trust as "
     "well as the OS store, and a proxy.",

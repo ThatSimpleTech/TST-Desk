@@ -18633,3 +18633,18 @@ in the wrong moment was lost, and a cancelled turn read as cut off.
 - [x] Whole jobs for five faults that no job had noticed, and two tests that wait for the right moment
 
 **Size:** 5 · **Depends on:** TD-5568, TD-5569, TD-5571 · **Status:** In review
+
+### TD-5598 — The computer stays awake while an agent works
+
+A computer nobody touches goes to sleep after a while, and the work stopped with it.
+
+- [x] While a turn, a helper, a review or a background command runs, the computer doesn't go to sleep by itself, also
+      while a turn waits for its model server
+- [x] A turn that only waits for the person holds nothing
+- [x] A closed lid, Sleep in the menu and the screen's own switching off work as before
+- [x] Only while the computer is plugged in. A switch in Settings → Appearance, beside "Keep running in background",
+      makes it so on battery too (`power.stay_awake`)
+- [x] It ends with the engine, however the engine ends. Whole job `awake-while-it-works`
+- [ ] Tried by hand on a Mac and on Windows
+
+**Size:** 3 · **Depends on:** — · **Status:** In review

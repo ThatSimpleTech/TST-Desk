@@ -240,6 +240,10 @@
     "type": "set_coworker",
     "enabled": true
   },
+  "set_awake_on_battery": {
+    "type": "set_awake_on_battery",
+    "enabled": true
+  },
   "set_voice": {
     "type": "set_voice",
     "enabled": true
@@ -3072,6 +3076,7 @@
     "skip_all_approvals": false,
     "load_global_memory": false,
     "coworker_enabled": true,
+    "awake_on_battery": false,
     "cu_glow": true,
     "cu_agent_cursor": true,
     "cu_show_on_real_display": false,
