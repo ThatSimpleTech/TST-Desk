@@ -18896,5 +18896,13 @@ request as too big. The older ones were made smaller then, and the provider read
       disk and what the user attaches
 - [x] Helpers get the same
 - [x] A whole job with thirty screenshots of a megabyte each: every request begins as the one before it
+- [x] A model with a window of 32,768 tokens or less starts with files, shell, its list and questions to the user, and
+      finds the other tools by what they are for. The tools for background commands come when one starts
+- [x] It is told the folders of a large project and how many files each holds, in 3 % of its window
+- [x] For every model `exit_plan_mode` is sent only in plan mode, and `load_skill` only when there is a skill
+- [x] When a model is added and in Settings → Model one sentence says what less than 32,000 tokens are good for.
+      Nothing is blocked
+- [x] The first request to a 16,000 token model in a project of 3,000 files takes less than half of what it may hold,
+      and a whole job reads, edits, checks and ends there without a fold
 
 **Size:** 5 · **Depends on:** TD-5556, TD-5588 · **Status:** In review

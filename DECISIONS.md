@@ -25170,3 +25170,16 @@ Left as it was:
   not mend that.
 - A picture that is partly see-through stays: a JPEG would have to choose what is behind it.
 - What the user attaches is not touched. The step of TD-5556 stays for chats that still get too big.
+
+## 2026-12-29 — TD-5595: a small start for models that take in little at once (Class B)
+
+- Up to 32,768 tokens the browser tools wait behind the search, too: they are some 600 tokens, and the list says what
+  they are for. Other option: keep them, for a first request of 47 % instead of 41 % at 16,000 tokens.
+- The waiting tools are grouped by purpose, with their names. One line for each would take as much as the tools the
+  model starts with. A tool in no group keeps its own line, so a new one is never lost.
+- The folders take 3 % of the window. A list of files that fits in there stays a list of files.
+- `exit_plan_mode` and `load_skill` are never named in the list of waiting tools. That list stands at the start of the
+  request: a line that came later would have the whole chat read again.
+- The sentence about a small window stands below 32,000 tokens, not up to 32,768: there it would say of itself that it
+  goes better from 32,000 up. Under 12,000 tokens it says "questions and single files". It is a sentence, not a lock.
+- With `tools.core_set: false` every tool goes in every request, also to a small model, as that setting says.

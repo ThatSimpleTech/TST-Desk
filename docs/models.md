@@ -267,6 +267,17 @@ This looks at Ollama on this computer or on your own network. Other local
 servers are left as they are: set `context_window` to what you started
 them with.
 
+### A model that takes in less than 32,000 tokens
+
+It works, and nothing is blocked. When you add it, and in Settings → Model,
+TST Desk says what it is good for: with 16,000 tokens small jobs on a few
+files, with 8,000 questions and single files. Up to 32,768 tokens the agent
+starts with the main tools (files, shell, its list, questions to you) and
+looks up the others when it needs them, and it is told the folders of a
+large project instead of every file. So at 16,000 tokens about 40 % of what
+a request may hold is used before your first message, also in a project of
+3,000 files. At 8,000 it is about 80 %.
+
 ## Prompt caching for Claude models
 
 A long chat sends the same opening (the tools, the instructions, the

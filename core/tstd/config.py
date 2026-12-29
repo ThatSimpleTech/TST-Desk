@@ -2106,11 +2106,13 @@ class ToolsConfig(BaseModel):
     """Which tools every request carries (TD-5483).
 
     ``core_set`` on: the core builtins (files, shell and its jobs, the web,
-    the todo list, ask_user, load_skill, send_file) go in every request, and the
-    browser tools while the browser is there; every other tool is named in
+    the todo list, ask_user, send_file) go in every request, and the browser
+    tools while the browser is there; every other tool is named in
     ``tool_search``'s description and loads when the model asks for it, or
-    when plan mode, Ultracode or an ``@worker`` message needs it. Off sends
-    every tool, as before. A tier's ``deferred_tools`` applies either way.
+    when plan mode, a skill, Ultracode or an ``@worker`` message needs it. A
+    model with a small window starts with fewer (:mod:`tstd.small_window`).
+    Off sends every tool, as before. A tier's ``deferred_tools`` applies
+    either way.
     One build can run each, so they can be compared.
     """
 

@@ -3752,6 +3752,8 @@ async def agent_loop(
                 plan_mode=router.plan_mode,
                 ultracode=router.ultracode,
                 workers_named=bool(named_workers),
+                skills=assembled.has_skills,
+                jobs=bool(session.shell_jobs.list()),
             )
             reoffer = _reoffer(mcp_deferral, tool_definitions, session, tier, messages, wanted)
             tool_definitions = reoffer(tier_cfg, counter)
