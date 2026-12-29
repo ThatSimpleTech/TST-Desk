@@ -28,11 +28,11 @@ from .provider import ChatMessage, ToolCall
 if TYPE_CHECKING:
     from .router import TierName
 
-# The tool reply a cut call gets. It says what is known (the call may
-# have partly run) and nothing more.
+# The tool reply a cut call gets. It says what is known and nothing more: the
+# call may have partly run, and a command outlives an engine that crashed.
 CUT_BY_RESTART = (
-    "Not finished: TST Desk restarted during this call. It may have partly run; "
-    "check before running it again."
+    "Not finished: TST Desk restarted during this call. It may have partly run, or still "
+    "be running; check before running it again."
 )
 #: Its code on the ``tool_result``.
 CUT_CODE = "cut_by_restart"

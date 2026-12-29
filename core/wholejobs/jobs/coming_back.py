@@ -25,16 +25,17 @@ async def window_leaves_and_comes_back(j: Job) -> None:
 
 
 @job(
-    "After a hard stop in the middle of an answer the chat is there again and goes on.",
+    "After a hard stop in the middle of an answer the chat is there again and gives it whole.",
     may_swap={
         "cost_update": "A chat that is loaded again tells what it has cost so far, while the "
-        "engine ends the turn that was cut off. Either can come first."
+        "engine goes on with the turn that was cut off. Either can come first."
     },
 )
 async def hard_stop_and_restart(j: Job) -> None:
     j.model.will(
         say("First answer."),
         say("One. ", "Two. ", wait("in the middle"), "Three."),
+        say("One. Two. Three.", asked="Count to three."),
         say("I am here.", asked="Are you there?"),
     )
     window = await j.open_chat()
@@ -45,7 +46,8 @@ async def hard_stop_and_restart(j: Job) -> None:
     await j.engine.kill()
     await j.start()
     await window.come_back()
-    equal(window.answer(), "One. Two. ", "the answer after the restart")
+    equal((await window.end())["failed"], False, "how the turn ended, and nobody pressed anything")
+    equal(window.answer(), "One. Two. Three.", "the answer after the restart")
     await window.say("Are you there?")
     equal(window.answer(), "I am here.", "the next answer")
     for text in ("First question.", "First answer.", "Count to three."):
