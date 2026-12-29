@@ -15,6 +15,7 @@ from pathlib import Path
 
 from . import folder_trust
 from .config import ModelConfig
+from .instruction_text import read_instructions
 from .memory_distill import (
     DistillProposal,
     DistillProvider,
@@ -24,6 +25,7 @@ from .memory_distill import (
     memory_basename,
 )
 from .memory_store import memory_dir, memory_max_lines, replace_memory_file
+from .note_merge import onto
 from .protocol import (
     DaemonEvent,
     MemoryFileDiff,
@@ -34,6 +36,10 @@ from .protocol import (
 )
 from .provider import content_as_text
 from .session import Session
+
+
+class NoteUnreadableError(Exception):
+    """The note file there is text in a form nobody can tell (TD-5605)."""
 
 
 @dataclass(frozen=True)
@@ -144,32 +150,20 @@ def _onto(now: str | None, before: str, after: str) -> str:
     A proposal can wait for long, and two chats of one project each have
     theirs: what was written since stays (TD-5581).
     """
-    if now is None or now == before:
-        return after
-    old, new = before.splitlines(), after.splitlines()
-    gone = {line for line in old if line.strip()} - set(new)
-    lines = [line for line in now.splitlines() if line not in gone]
-    at, gap = 0, False  # behind the last line both have; a blank line came after it
-    for line in new:
-        if not line.strip():
-            gap = True
-            continue
-        if line in lines[at:]:
-            at = lines.index(line, at) + 1
-        elif line not in old and line not in lines:
-            if gap and at < len(lines) and not lines[at].strip():
-                at += 1
-            added = ["", line] if gap and at and lines[at - 1].strip() else [line]
-            lines[at:at] = added
-            at += len(added)
-        gap = False
-    return "\n".join(lines) + "\n" if any(line.strip() for line in lines) else ""
+    return after if now is None or now == before else onto(now, before, after)
 
 
 def _write_note(root: Path, change: MemoryChange, after: str, max_lines: int) -> Path | None:
     """Put one accepted change into the project's notes; the file, or None if nothing was there."""
     path = root / change.name
-    now = path.read_text(encoding="utf-8") if path.is_file() else None
+    try:
+        # Also one an editor saved in Windows-1252; it is written as UTF-8.
+        now = read_instructions(path) if path.is_file() else None
+    except UnicodeDecodeError as e:
+        raise NoteUnreadableError(
+            f"{path.name} is not saved as UTF-8 text, so the note could not be added to it. "
+            "Nothing was changed. Save it as UTF-8 in your editor, then accept the note again."
+        ) from e
     text = _onto(now, change.before or "", after)
     if not text:
         if now is None:

@@ -55,6 +55,7 @@ from .worktree import (
     check_out,
     check_out_part,
     copy_included,
+    copy_notes,
     find_repo,
     folder_for,
     main_dirty_count,
@@ -208,6 +209,7 @@ async def open_worktree(
     notes = [f"Working in a new worktree on {wt.branch}."]
     try:
         wt.config_tracked = await write_off_loop(carry_config, project, wt.root, trust)
+        await copy_notes(spot.top, Path(project), path, spot.prefix, env)
         copied = await copy_included(spot.top, Path(project) / INCLUDE_FILE, path, env)
         if copied:
             notes.append(

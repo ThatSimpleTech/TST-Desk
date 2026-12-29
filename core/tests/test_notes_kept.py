@@ -25,6 +25,7 @@ from tstd.memory_store import memory_dir
 from tstd.memory_trigger import _onto
 from tstd.mock import MockProvider
 from tstd.protocol import MemoryProposal, MemoryProposalDecision
+from tstd.worktree_session import close
 
 
 @pytest.fixture(autouse=True)
@@ -137,6 +138,60 @@ async def test_a_note_beside_text_nobody_trusted_is_kept_and_waits(tmp_path: Pat
         await daemon._shutdown()
 
 
+@pytest.mark.parametrize("project", ["", "app"])
+async def test_a_note_git_ignores_is_in_every_new_copy(tmp_path: Path, project: str) -> None:
+    """TD-5605: it was saved, could not be committed, and no chat with a copy saw it."""
+    repo = make_repo(tmp_path / "repo")
+    (repo / ".gitignore").write_text(".tst/\n", encoding="utf-8")
+    work = repo / project
+    work.mkdir(exist_ok=True)
+    (work / "a.txt").write_text("a\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "ignore")
+    daemon = _notes_daemon(tmp_path / "data")
+    try:
+        one = await _open(daemon, work)
+        await _answer(daemon, one, await _propose(daemon, one, "- Mine.\n"))
+        two = daemon.session_registry.get(await _open(daemon, work))
+        assert two is not None and two.worktree is not None
+        assert (memory_dir(two.workspace_path) / "NOTES.md").read_text(encoding="utf-8") == (
+            "- Mine.\n"
+        )
+        assert "NOTES.md" in _loaded(Path(two.workspace_path))
+        # It came with the copy, so there is nothing to ask about when it closes.
+        assert two.worktree_ready is not None
+        await two.worktree_ready.wait()
+        assert "it had no changes" in await close(two.worktree, None, title="t")
+    finally:
+        await daemon._shutdown()
+
+
+async def test_a_note_goes_into_a_file_saved_in_windows_1252(tmp_path: Path) -> None:
+    ws = tmp_path / "ws"
+    memory_dir(ws).mkdir(parents=True)
+    note = memory_dir(ws) / "NOTES.md"
+    note.write_bytes("- Año nuevo\r\n".encode("cp1252"))
+    daemon = _notes_daemon(tmp_path / "data")
+    try:
+        sid = await _open(daemon, ws)
+        assert (await _answer(daemon, sid, await _propose(daemon, sid, "- Mine.\n")))["type"] == (
+            "memory_files"
+        )
+        assert note.read_text(encoding="utf-8").splitlines() == ["- Mine.", "- Año nuevo"]
+
+        # One nobody can read is left as it is, and the answer says what to do.
+        theirs = "不要修改发布文件夹。\n".encode("gbk")
+        note.write_bytes(theirs)
+        proposal = await _propose(daemon, sid, "- Mine too.\n")
+        said = await _answer(daemon, sid, proposal)
+        assert said["code"] == "memory_unreadable" and "Save it as UTF-8" in said["message"]
+        assert note.read_bytes() == theirs
+        note.write_text("- Saved again.\n", encoding="utf-8")
+        assert (await _answer(daemon, sid, proposal))["type"] == "memory_files"
+    finally:
+        await daemon._shutdown()
+
+
 async def test_a_note_over_the_cap_is_told_and_stays_open(tmp_path: Path) -> None:
     ws = tmp_path / "ws"
     ws.mkdir()
@@ -172,8 +227,27 @@ async def test_a_note_over_the_cap_is_told_and_stays_open(tmp_path: Path) -> Non
             "# A\n\n- a\n\n# B\n\n- b\n- since\n",
             "# A\n\n- a\n\n# B\n\n- b\n",
             "# A\n\n- a\n- a2\n\n# B\n\n- b2\n\n# C\n\n- c\n",
-            "# A\n\n- a\n- a2\n\n# B\n\n- b2\n\n# C\n\n- c\n- since\n",
+            # Under the heading it was written under, not under the new one (TD-5605).
+            "# A\n\n- a\n- a2\n\n# B\n\n- b2\n- since\n\n# C\n\n- c\n",
         ),
+        # Two new notes with a code block each: no line of one in the other's.
+        (
+            "# Deploy\n- since\n```\nrm -rf build\n```\n",
+            "",
+            "# Test\nRun:\n```\nmake test\n```\n",
+            "# Test\nRun:\n```\nmake test\n```\n\n# Deploy\n- since\n```\nrm -rf build\n```\n",
+        ),
+        (
+            "## API\n- port 8080\n- auth: none\n",
+            "## API\n- port 8080\n",
+            "## API\n- port 8080\n\n## DB\n- port 5432\n- auth: none\n",
+            "## API\n- port 8080\n- auth: none\n\n## DB\n- port 5432\n- auth: none\n",
+        ),
+        # The same heading on both sides is there once.
+        ("## DB\n- a\n", "", "## API\n- x\n\n## DB\n- b\n", "## API\n- x\n\n## DB\n- b\n- a\n"),
+        # A section taken out since stays out, but not from over a new line.
+        ("# A\n- z\n", "# A\n- a\n# B\n- b\n", "# A\n- c\n# B\n- b\n", "# A\n- c\n- z\n"),
+        ("# A\n", "# A\n# B\n- b\n", "# A\n# B\n- b\n- new\n", "# A\n# B\n- new\n"),
     ],
 )
 def test_a_change_is_put_onto_what_was_written_since(

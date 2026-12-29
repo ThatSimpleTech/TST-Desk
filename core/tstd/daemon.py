@@ -290,6 +290,7 @@ from .memory_store import (
 )
 from .memory_trigger import (
     DistillEmit,
+    NoteUnreadableError,
     apply_edits,
     apply_proposal,
     completed_turn_count,
@@ -7375,6 +7376,8 @@ class Daemon:
                         await MemoryCommitter(Path(home)).commit(paths)
                 except MemoryCapError as e:
                     return build_error("memory_cap", str(e), session_id=msg.session_id)
+                except NoteUnreadableError as e:
+                    return build_error("memory_unreadable", str(e), session_id=msg.session_id)
             self._pending_memory.pop(msg.session_id, None)
             decision: Literal["saved", "edited", "dismissed"] = "saved"
             if not isinstance(msg, MemoryAccept):

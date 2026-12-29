@@ -35,6 +35,7 @@ from typing import Any, Literal
 from .data_writes import write_off_loop
 from .git_raw import GitRawError, checked_git, filter_pins, run_git
 from .git_stage import IndexCheck, commit_on_head
+from .memory_store import memory_dir
 from .proc_lifecycle import finish_subprocess
 from .worktree_commits import WorkLine, work_lines
 from .worktree_results import (
@@ -347,6 +348,27 @@ async def copy_included(main_top: Path, include: Path, wt_top: Path, env: Mappin
         env=env,
     )
     candidates = [os.fsdecode(n) for n in out.split(b"\0") if n and not n.endswith(b"/")]
+    return await _copy_ignored(main_top, wt_top, candidates, env)
+
+
+async def copy_notes(
+    main_top: Path, project: Path, wt_top: Path, prefix: str, env: Mapping[str, str]
+) -> int:
+    """Copy the project's notes git ignores (TD-5605). Returns the count.
+
+    A note git knows comes with the checkout. With ``.tst/`` in a
+    ``.gitignore`` none does, and a chat in its own copy never saw them.
+    """
+    notes = await asyncio.to_thread(lambda: sorted(memory_dir(project).glob("*.md")))
+    below = [
+        "/".join((*filter(None, [prefix]), note.relative_to(project).as_posix())) for note in notes
+    ]
+    return await _copy_ignored(main_top, wt_top, below, env)
+
+
+async def _copy_ignored(
+    main_top: Path, wt_top: Path, candidates: list[str], env: Mapping[str, str]
+) -> int:
     if not candidates:
         return 0
     rc, out, err = await run_git(
@@ -485,6 +507,7 @@ __all__ = [
     "check_out_part",
     "commit_all",
     "copy_included",
+    "copy_notes",
     "find_repo",
     "folder_for",
     "main_dirty_count",
