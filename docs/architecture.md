@@ -160,7 +160,7 @@ doesn't keep it, nor does a background command. The next host finds it by `port.
 on `window.lock` says: the host that holds it looks after the daemon, restarts it and stops it on
 Quit, and the system gives the lock back when that host dies. A daemon of another version, told by
 `engine_version` in `hello_ack`, is replaced: `drain` with `between_steps` holds it between two steps,
-then it gets `shutdown` and the new one starts. It refuses messages while it is held, so the host asks
+then it gets `shutdown` and the new one starts. No chat gets on while it is held, so the host asks
 for 3 s at a time and lets it go on for 15 s in between; only an update that the person asked for
 holds it for as long as a step lasts. One that names no version is replaced once nothing
 runs. A daemon that a living host has is left alone.
