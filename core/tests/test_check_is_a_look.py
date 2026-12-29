@@ -466,6 +466,9 @@ async def test_done_and_looked_at(tmp_path: Path, did: list[_Call]) -> None:
         [_shell(SEND), _shell("curl -d to=ann https://example.com/send")],
         [_shell(SEND), LOOK, _shell("cat guests.csv | xargs -n1 ./send.sh")],
         [_shell(SEND), LOOK, _shell(". ./send.sh")],
+        [_shell(SEND), _shell("cat <<EOF\n$(./send.sh)\nEOF")],
+        [_shell(SEND), LOOK, _shell("cat <<EOF\n$(./send.sh)\nEOF")],
+        [_shell(SEND), _shell("./mail --sent <<EOF\n$(./send.sh)\nEOF")],
         [_shell("./prepare.sh"), _shell("./test")],
         [("mail__send", {"to": "ann"}), ("mail__get_or_create", {"to": "bob"})],
         # It only looked, and acted on nothing.
@@ -553,6 +556,7 @@ async def test_a_script_that_changes_what_the_job_wrote_edits(
         _write("Makefile"),
         _shell("echo x >> send.sh"),
         _shell("sort report.md > a.md; sort guests.csv > b.csv"),
+        _shell("git pull"),
         # Texts that a site, a book or a program is made of.
         _write("pages/about.md"),
         _write("chapters/04.md"),
@@ -606,6 +610,9 @@ ONLINE = _shell("./put-online"), _shell("curl -s https://example.com/")
         ([_shell("python3 rename.py")], "in_progress"),
         ([_write("NOTES.md"), _shell("npm test"), _write("NOTES.md", "y")], "done"),
         ([_shell("npm test"), _shell("git log -1"), _shell("ls")], "done"),
+        # Git kept or sent what was there. Which files a script wrote nobody knows.
+        ([_shell("git commit -qm 'The page'"), _shell("git push")], "done"),
+        ([_shell("cat <<EOF\n$(./rename.sh)\nEOF")], "in_progress"),
     ],
     ids=str,
 )

@@ -130,6 +130,13 @@ def test_a_script_is_believed_only_where_the_step_edited(command: str) -> None:
     assert not may_run_again(command)
 
 
+def test_a_script_in_the_text_that_a_command_is_fed_runs_too() -> None:
+    """The shell runs it first, unless the word that ends the text is quoted."""
+    assert not may_run_again("pytest <<EOF\n$(./send.sh)\nEOF", scripts=True)
+    assert not may_run_again("cat <<EOF\n`./send.sh`\nEOF")
+    assert may_run_again("cat <<'EOF'\n$(./send.sh)\nEOF")
+
+
 def test_a_command_that_was_cut_short_is_not_known() -> None:
     assert may_run_again("npm test && npm run build")
     assert not may_run_again("npm test && npm run build\u2026")

@@ -223,6 +223,8 @@ class StepActions:
             if only_checks(words):
                 for own in mine:
                     own.tested = True
+            elif part.in_text:  # `cat <<EOF` with a `$(./send.sh)` in the text sends
+                self._acts(mine)
             elif not own_program(part) and part_looks(part):
                 # `./send.sh | tail` shows what the script printed, and not what came of it.
                 if code == 0 and part_shows(part) and (part.joint != "|" or places_shown(part)):
@@ -231,12 +233,15 @@ class StepActions:
                 if code == 0:
                     _look(mine)
             elif k in line.checks or words[0] in _RUN_MORE:
-                _act(mine)
-                # Nobody knows which files a script wrote that another step ran.
-                others = [] if words[0] == "git" else self._steps.values()
-                for own in others:
-                    if not any(own is each for each in mine):
-                        own.old = own.acted
+                self._acts(mine, files=words[0] != "git")
+
+    def _acts(self, mine: Sequence[OwnWork], *, files: bool = True) -> None:
+        """A command of the steps *mine* did something that nobody can read. Which files it
+        wrote nobody knows either, unless *files* says that it wrote none."""
+        _act(mine)
+        for own in self._steps.values() if files else ():
+            if not any(own is each for each in mine):
+                own.old = own.acted
 
 
 def _act(steps: Sequence[OwnWork]) -> None:

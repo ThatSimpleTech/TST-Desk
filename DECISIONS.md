@@ -25183,7 +25183,8 @@ Left as it was:
 - What counts as a look after an action: a file or folder that was read or searched, a web page that was fetched, a
   command that only looks, or one that says by its words that it only asks (`./mail --sent`, `kubectl get pods`,
   `mail__list_sent`). Before, any second command that worked counted, so `./send.sh` was the look at `./prepare.sh`.
-  Code given on the command line (`python3 -c "…"`) is no look: the app cannot read it.
+  Code given on the command line (`python3 -c "…"`) is no look: the app cannot read it. Nor is a command that is fed a
+  text with a `$(./send.sh)` in it: the shell runs that first.
 - With several steps in progress, a call counts for each of them. A step that never was in progress has nothing to
   show for itself, so the app asks. The same goes for a new message: what earlier turns did is not kept.
 - The edit stays unchecked. The step that made it is asked for its check, and so is the job at its end.
