@@ -480,7 +480,8 @@ the in-turn trim started at the compaction budget. `_fit_prompt` now runs
 passes the fold point, `compaction.fold_at_tokens` or half the compaction budget when that is
 lower, the turn's older steps become one system note, headed
 `[Earlier steps of this turn folded]`, right after the turn's own messages. The note carries the
-task list (`task_list.fold_summary`), the approved plan when this turn carries it out, what the model wrote along the way (each
+goal and, where no request ends with it or a review is on, the task list
+(`task_list.fold_summary`, TD-5589), the approved plan when this turn carries it out, what the model wrote along the way (each
 reply cut to 400 characters, the newest 4,000 kept) and the files the folded steps read or
 changed, by path. The latest steps stay word for word: up to 12, at least 2, within half the
 fold point; a step runs from one assistant message to the next, so a call keeps its results.
@@ -498,7 +499,9 @@ A later fold of the same turn replaces the note, keeping what the first one held
 note joins the first system message (`wire_messages`, TD-5142), so the host reads the prompt once
 more in full per fold, and every later call is shorter. The note is not a compaction summary:
 it stands for no user turn, history does not show it, and `branch_task_list` keeps the current
-list past it as it does past a summary. Each fold is a `context_compacted` event with the
+list past it as it does past a summary. A call may hold only changes (TD-5589), so `follow_branch`
+takes a branch's list from the newest `task_list` event of that branch; where the log has none,
+`branch_task_list` plays the calls one after the other. Each fold is a `context_compacted` event with the
 trigger `fold`.
 
 **Older images are made smaller in one step (TD-5556).** After a host refused a request as too big,

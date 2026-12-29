@@ -432,14 +432,10 @@ def calls_left(
     for ident, name in ids.items():
         event, message = came.get(ident), said.get(ident)
         if message is not None or (event is not None and ident in begun):
-            left.results[ident] = CallResult(
-                tool_call_id=ident,
-                name=name,
-                status=event.status if event is not None else "success",
-                output=event.output if event is not None else content_as_text(message.content),  # type: ignore[union-attr]
-                truncated=event.truncated if event is not None else False,
-                error_code=event.error_code if event is not None else None,
-                diff=event.diff if event is not None else None,
+            left.results[ident] = (
+                _logged(name, event)
+                if event is not None
+                else CallResult(ident, name, "success", content_as_text(message.content))  # type: ignore[union-attr]
             )
             if message is not None:
                 left.told.add(ident)
@@ -448,11 +444,30 @@ def calls_left(
             left.results[ident] = _error(ident, name, CUT_BY_RESTART, CUT_CODE)
     if cut:
         # They were planned on what the cut call was to do. One that waits for the
-        # person had its turn already: it is asked anew.
+        # person had its turn already: it is asked anew. One before the cut call that
+        # may run again has its result in the log, though not in the conversation yet.
         for ident, name in ids.items():
             if ident not in left.results and ident not in stood.asks:
-                left.results[ident] = _error(ident, name, NOT_BEGUN, NOT_BEGUN_CODE)
+                event = came.get(ident)
+                left.results[ident] = (
+                    _logged(name, event)
+                    if event is not None
+                    else _error(ident, name, NOT_BEGUN, NOT_BEGUN_CODE)
+                )
     return left
+
+
+def _logged(name: str, event: ToolResult) -> CallResult:
+    """What came back for a call, as the log has it."""
+    return CallResult(
+        tool_call_id=event.tool_call_id,
+        name=name,
+        status=event.status,
+        output=event.output,
+        truncated=event.truncated,
+        error_code=event.error_code,
+        diff=event.diff,
+    )
 
 
 def _error(ident: str, name: str, text: str, code: str) -> CallResult:

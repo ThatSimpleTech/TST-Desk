@@ -906,16 +906,21 @@ async def test_a_helper_that_was_cut_is_told_behind_the_calls_of_the_reply(
     assert (work / "log.txt").read_text() == "begun\n"
 
 
+def _one_model(config: ModelConfig) -> ModelConfig:
+    """The same model for each call, or the scripts are not read in order."""
+    one = config.presets["test"]
+    config.presets["test"] = one.model_copy(update={"worker": one.brain})
+    return config
+
+
 @pytest.mark.goal_gate
 async def test_a_change_that_came_with_the_answer_still_belongs_to_its_step(
     tmp_path: Path, work: Path
 ) -> None:
     """TD-5588: "not sure" with a write and a command, which a restart cuts. The step is
     asked about after its check, and not once more before it."""
-    config, data = make_config(), tmp_path / "d"
+    config, data = _one_model(make_config()), tmp_path / "d"
     config.loop.goal_check = "per_change"
-    one = config.presets["test"]
-    config.presets["test"] = one.model_copy(update={"worker": one.brain})
     item = {"content": "Write it", "status": "in_progress", "check": "read it back"}
     goal = {"request": "A file", "quality": "One line", "check": "Read it back"}
     begin = [_call("task_list", tasks=[item], goal=goal), _call("fs_write", path="a", content="a")]
@@ -941,6 +946,39 @@ async def test_a_change_that_came_with_the_answer_still_belongs_to_its_step(
         ]
         assert asked == [1, 2], [m.content for m in mock.calls[1].messages]
         assert not [e for e in _of(session, ToolResult) if e.error_code == "goal_gate"]
+
+
+async def test_a_list_that_is_sent_by_numbers_goes_on_so(tmp_path: Path, work: Path) -> None:
+    """TD-5589: the reply that a restart cut had named a step by its number, so the next call,
+    with a new step only, leaves nothing out."""
+    config, data = _one_model(quiet()), tmp_path / "d"
+    steps = [{"content": name, "status": "pending"} for name in ("Header", "Footer")]
+    batch = Script(
+        kind="tool_call",
+        tool_batch=(
+            ("task_list", json.dumps({"tasks": [{"n": 1, "status": "done"}]})),
+            ("shell", json.dumps({"command": _LONG})),
+        ),
+    )
+    begin = _call("task_list", tasks=steps)
+    async with _daemon(data, [begin, batch], config=config) as (daemon, _):
+        first = await _asked(daemon, work, "Write a page.")
+        await _at_the_long_one(first, work)
+        copy = _crash(data, tmp_path / "copy")
+        place = _place(copy, first.id)
+        assert place is not None and place["place"]["shown"] == ["Header", "Footer"]
+    more = _call("task_list", tasks=[{"content": "Map", "status": "pending"}])
+    async with _daemon(copy, [more, _say("Later.")], config=config) as (daemon, _):
+        session = _chat(daemon, first.id)
+        await _ended(session, 1)
+        left = [(i.content, i.status, i.kept_open) for i in session.task_list]
+        # The call before the cut one ran, and the agent reads what it said.
+        told = [content_as_text(m.content) for m in session.conversation if m.role == "tool"]
+        assert told[1].startswith("Task list saved: 1 of 2 done") or told[1].startswith("Saved: 1")
+        assert told[2].startswith(CUT_BY_RESTART)
+        assert [text for text, _ in _results(session)][:3] == told[:3]
+    want = [("Header", "done", False), ("Footer", "pending", False), ("Map", "pending", False)]
+    assert left == want
 
 
 def test_every_tool_of_our_own_is_decided() -> None:

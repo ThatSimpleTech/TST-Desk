@@ -2758,7 +2758,7 @@ async def agent_loop(
             # TD-5466: the reply's first line answers the last step's
             # question; then the gate decides which calls run.
             await steps.on_reply(content, messages, batch)
-            goal_in_batch = sets_goal(batch)
+            goal_in_batch = sets_goal(batch, session)
             for ident, (name, arguments) in zip(ids, batch, strict=True):
                 why = steps.refusal(name, arguments, goal_in_batch=goal_in_batch)
                 if why is not None:
@@ -2773,7 +2773,8 @@ async def agent_loop(
                 left = calls_left(cut, reply, session.event_log.all_events, messages)
             await todo.see_files(batch)
             todo.ran_already(
-                [call for ident, call in zip(ids, batch, strict=True) if ident in left.results]
+                [call for ident, call in zip(ids, batch, strict=True) if ident in left.results],
+                any(r.name == "task_list" and r.status == "success" for r in left.results.values()),
             )
         collected: list[DispatchResult] = []
         notes = await _dispatch_and_append_results(

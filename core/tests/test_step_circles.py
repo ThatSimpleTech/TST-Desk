@@ -1534,15 +1534,15 @@ _ASKS_FOR = {
 def test_the_question_is_about_the_step(ask: Any) -> None:
     goal = WorkGoal(request="A website", quality="No page is missing", check="Open it")
     one = ask(goal, ["Plan the site"])
-    assert "A website" in one and "No page is missing" in one
-    assert "Does this step do its own part of that, to that quality?" in one
-    assert "What other steps still have to do does not count against it." in one
+    # The goal is said once in a request, at the head of the list below it (TD-5589).
+    assert "A website" not in one
+    assert "Does it do its own part of the goal below, to its quality?" in one
     several = ask(goal, ["Plan the site", "Write the pages"])
-    assert "Does each of these steps do its own part of that, to that quality?" in several
-    assert "What other steps still have to do does not count against them." in several
+    assert "Does each do its own part of the goal below, to its quality?" in several
+    assert "Does it do its own part of the request" in ask(None, ["Plan the site"])
     for text in (one, several):
-        asked = "Answer on the first line of your next reply, with one of these lines:"
-        assert text.endswith(f"{asked}\n{_ASKS_FOR[ask]}")
+        assert "(Other steps don't count.)" in text
+        assert text.endswith(f"First line of your next reply:\n{_ASKS_FOR[ask]}")
 
 
 async def test_the_second_question_says_the_same(tmp_path: Path) -> None:
@@ -1558,21 +1558,19 @@ async def test_the_second_question_says_the_same(tmp_path: Path) -> None:
     asked = [note for note in _notes(session) if "You marked" in note]
     assert len(asked) >= 2
     assert asked[0].splitlines()[0] == asked[1].splitlines()[0]
-    assert "What other steps still have to do does not count against it." in asked[1]
+    assert "(Other steps don't count.)" in asked[1]
 
 
-@pytest.mark.parametrize(
-    ("goal_check", "ask"), [("per_item", item_check_question), ("per_change", item_question)]
-)
-async def test_the_reminder_in_the_list_is_about_the_step_too(
-    tmp_path: Path, goal_check: Any, ask: Any
-) -> None:
+@pytest.mark.parametrize("goal_check", ["per_item", "per_change"])
+async def test_the_reminder_in_the_list_is_one_line(tmp_path: Path, goal_check: Any) -> None:
+    """The question itself stands above it, with the lines to answer with (TD-5589)."""
     steps = TurnGoalSteps(Session(str(tmp_path)), "turn", goal_check=goal_check)
     steps.pending, steps.pending_items = "item", [STEP]
     line = steps.pending_line() or ""
-    assert "do its own part of the goal" in line
-    assert "What other steps still have to do does not count against it." in line
-    assert line.endswith(_ASKS_FOR[ask])
+    assert line == (
+        "[TST Desk] Still to answer, on the first line of your next reply: the question about "
+        "what you marked done."
+    )
 
 
 def test_the_comparison_names_every_step_that_was_left() -> None:

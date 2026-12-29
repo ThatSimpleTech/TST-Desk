@@ -97,7 +97,7 @@ from __future__ import annotations
 import asyncio
 import json
 from bisect import bisect
-from collections.abc import Callable, Collection, Container, Mapping, Sequence
+from collections.abc import Callable, Collection, Container, Iterable, Mapping, Sequence
 from copy import copy
 from dataclasses import astuple, replace
 from hashlib import sha256
@@ -186,6 +186,7 @@ from .task_list import (
     note_goal_change,
     open_items,
     pinned_text,
+    pins_list,
     reason_in,
     same_need,
     same_step,
@@ -193,6 +194,7 @@ from .task_list import (
     shares_word,
     step_of,
     waiting_text,
+    whole_list,
     with_room,
 )
 from .todo_notes import (
@@ -274,7 +276,7 @@ _PLACE = (
     *("end_checked", "round_unchecked", "round_found", "advised", "at_limit", "_over_at"),
     *("compared", "goal_answer", "goal_asks", "goal_said_met", "not_done_told", "go_ahead_told"),
     *("line_asked", "line_read", "reply_before", "promise_asked", "names_dropped"),
-    *("_same_list", "_short_named", "short_told", "older_told", "older_twice"),
+    *("_same_list", "_short_named", "short_told", "older_told", "older_twice", "by_number"),
 )
 #: The same, for what it knows of single steps.
 _PLACE_MAPS = ("from_before", "reasons", "opened_at", "first_run")
@@ -288,6 +290,12 @@ _ASKED = (
     *("not_done_told", "never_made_told", "short_told", "go_ahead_told", "_short_named"),
     *("_asked_about", "_offered"),
 )
+
+
+def _by_number(lists: Iterable[Any]) -> bool:
+    """Whether a call with one of these lists names an item by its number (TD-5589)."""
+    items = [item for items in lists if isinstance(items, list) for item in items]
+    return any(isinstance(item, Mapping) and item.get("n") is not None for item in items)
 
 
 def _result(call: ToolCall, back: ToolResultEvent) -> ToolResult:
@@ -404,6 +412,9 @@ def request_messages(session: Session, messages: list[ChatMessage]) -> list[Chat
     While plan mode is on, its note comes last, in every mode: the first
     request after it goes off no longer says so.
     """
+    if isinstance(session.todo_loop, TurnTodoLoop):
+        # The numbers that the reply may use for its steps (TD-5589).
+        session.todo_loop.shown = [item.content for item in session.task_list]
     if session.delegate_depth >= 1:
         return messages
     router = session.router
@@ -416,11 +427,8 @@ def _with_list(
     session: Session, messages: list[ChatMessage], *, planning: bool
 ) -> list[ChatMessage]:
     loop = session.todo_loop
-    mode = loop.mode if isinstance(loop, TurnTodoLoop) else "enforce"
-    if mode == "off":
-        return messages
-    if mode == "remind":
-        reminder = loop.reminder() if isinstance(loop, TurnTodoLoop) else None
+    if isinstance(loop, TurnTodoLoop) and not pins_list(session):
+        reminder = loop.reminder() if loop.mode == "remind" else None
         return _tail(messages, reminder) if reminder else messages
     items = session.task_list
     steps = session.goal_steps
@@ -480,16 +488,16 @@ def worded_for(
     review: LoopReview = "punch_list",
 ) -> list[ToolDefinition] | None:
     """*definitions* with ``task_list`` described for *mode* and *review*."""
-    from .tools.task_list import task_list_description
+    from .tools.task_list import task_list_description, task_list_parameters
 
     if definitions is None:
         return None
-    description = task_list_description(mode, review)
+    description, parameters = task_list_description(mode, review), task_list_parameters(mode)
     return [
-        replace(d, function=replace(d.function, description=description))
+        replace(d, function=replace(d.function, description=description, parameters=parameters))
         if d.function is not None
         and d.function.name == "task_list"
-        and d.function.description != description
+        and (d.function.description, d.function.parameters) != (description, parameters)
         else d
         for d in definitions
     ]
@@ -590,6 +598,10 @@ class TurnTodoLoop:
         self.touched = False
         # The model itself sent a list this turn: the app may have put an item on it.
         self.listed = False
+        # It named an item by its number, so a call without one changes the list as well
+        # (TD-5589); and what each number stands for: the names in the request it answers.
+        self.by_number = False
+        self.shown: list[str] = []
         # What the end of the turn knows of single steps (turn_end.py): the blocked ones
         # that the person has written since, those the model was asked about by name, those
         # of the app's that nothing waits for any more, and the calls that the turn had made
@@ -722,7 +734,7 @@ class TurnTodoLoop:
         else:
             self.names_dropped = self.compares and says_go_on(message)
             if self.touched:
-                self._sent(session.task_list)
+                self._sent(session.task_list, session.task_list)
         if retry and not place:  # the place has what it did, counted
             self._count_before()
 
@@ -767,6 +779,7 @@ class TurnTodoLoop:
             if call.name == "task_list" and result.status == "success"
         ]
         self.listed = bool(sent)
+        self.by_number = _by_number(sent)
         loop = [e for e in since if isinstance(e, TodoLoop)]
         self.own_goal = any(e.by_app for e in loop)
         self.advised = any(e.kind == "advice_asked" for e in loop)
@@ -792,6 +805,8 @@ class TurnTodoLoop:
             "unmerged": self.unmerged.place(),
             "question": self._question.place() if self._question is not None else None,
             "steps": steps.place(midway=midway) if steps is not None else {},
+            # What the numbers of the reply's calls stand for; else the next request says it.
+            **({"shown": self.shown} if midway else {}),
         }
 
     def _stand_at(self, place: Mapping[str, Any]) -> None:
@@ -802,6 +817,7 @@ class TurnTodoLoop:
             setattr(self, f"_{name}", dict(place.get(name, getattr(self, f"_{name}"))))
         for name in _PLACE_SETS:
             setattr(self, f"_{name}", set(place.get(name, getattr(self, f"_{name}"))))
+        self.shown = list(place.get("shown", ()))
         self.unmerged.go_on(place.get("unmerged") or {})
         if place.get("older_note"):
             self._older_note = self._older_question()
@@ -962,7 +978,7 @@ class TurnTodoLoop:
             self.session.goal_steps.asked_at_end = False
 
     def sent(self, items: Sequence[TaskListItem], merged: MergedList) -> bool:
-        """Note the list a ``task_list`` call sent. Whether the goal so far is its goal too.
+        """Note the *items* a ``task_list`` call sent. Whether the goal so far is its goal too.
 
         That is so when this turn had a list already or the app wrote its goal, or when
         this one goes on with the old work. A step from before counts as taken up when
@@ -970,7 +986,8 @@ class TurnTodoLoop:
         model that writes a new job's list often copies the old steps into it as they are.
         One that was blocked and is sent blocked is not, nor is one that is sent as it was
         beside a step that the message names, nor are those that a note left to the model
-        when it sends them all as still to do: that is its answer to the note.
+        when it sends them all as still to do: that is its answer to the note. A call with
+        changes stands for the list with them, without the steps from before it does not name.
         """
         if self.older_left:
             self._take_up()
@@ -987,6 +1004,10 @@ class TurnTodoLoop:
                 if old in names:
                     names.remove(old)
                     names.add(new)
+        says = items
+        if merged.named is not None:
+            its = {item.content for item in items}
+            says = [i for i in merged.items if i.content in its or i.content not in self._older]
         for item in items:
             old_note = before[item.content].note if item.content in before else None
             as_it_was = item.status == "blocked" and item.note == old_note
@@ -995,11 +1016,12 @@ class TurnTodoLoop:
                 self._answered.discard(item.content)
             self._let_go.discard(item.content)
         for old, new in (*merged.reworded, *merged.closed_reworded):
+            self.shown = [new if name == old else name for name in self.shown]
             if old in self._short_named:
                 self._short_named[new] = self._short_named.pop(old)
             if self.session.goal_steps is not None:
                 self.session.goal_steps.renamed(old, new)
-        return self._sent(items) or had_list or self.own_goal
+        return self._sent(items, says) or had_list or self.own_goal
 
     def goes_on_with(self, name: str) -> bool:
         """Whether a finished step from before the message is this turn's work as well:
@@ -1008,8 +1030,9 @@ class TurnTodoLoop:
             return True
         return self.touched and any(item.content == name for item in self.session.task_list)
 
-    def _sent(self, items: Sequence[TaskListItem]) -> bool:
-        known = bool(items) and all(item.content in self._from_before for item in items)
+    def _sent(self, items: Sequence[TaskListItem], says: Sequence[TaskListItem]) -> bool:
+        """*items* are what the call sent, *says* the list it stands for."""
+        known = bool(items) and all(item.content in self._from_before for item in says)
         offered = [item.status for item in items if item.content in self._offered & self._older]
         left = bool(offered) and set(offered) <= {"pending", "blocked"}
         # The message names some of them, and no note has offered the rest (TD-5580).
@@ -1154,10 +1177,15 @@ class TurnTodoLoop:
             await self.work.files.before(calls, root, self.never_made)
             await self.unmerged.before(calls, root)
 
-    def ran_already(self, calls: Sequence[tuple[str, Mapping[str, Any]]]) -> None:
+    def ran_already(self, calls: Sequence[tuple[str, Mapping[str, Any]]], saved: bool) -> None:
         """Those of the batch that ran before a restart: nobody can see any more what the
-        files held before them, so their words say what they changed (TD-5587)."""
+        files held before them, so their words say what they changed (TD-5587). *saved*: one
+        of them saved the list."""
         self.work.files.forget(calls)
+        if saved:
+            self.listed = True
+            lists = [arguments.get("tasks") for name, arguments in calls if name == "task_list"]
+            self.by_number = self.by_number or _by_number(lists)
 
     async def after_batch(
         self,
@@ -2166,9 +2194,11 @@ class TurnTodoLoop:
         )
 
     def _review_text(self, text: str) -> str:
-        """*text*, with the files that no check has passed on since they changed."""
+        """*text*, with the checks and notes that the pinned list leaves out, and the files
+        that no check has passed on since they changed."""
         changed = self.work.changed_since_pass
-        return f"{text}\n{CHANGED_SINCE_PASS.format(files=changed)}" if changed else text
+        files = CHANGED_SINCE_PASS.format(files=changed) if changed else ""
+        return "\n".join(p for p in (text, whole_list(self.session.task_list), files) if p)
 
     async def _end_round(self) -> None:
         found = self._round_end()

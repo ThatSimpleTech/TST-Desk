@@ -13,10 +13,8 @@ from collections.abc import Sequence
 from pydantic import ValidationError
 
 from .app_goal import noted_goal
-from .branch_log import branch_events
 from .compaction_text import carried, is_fold, is_summary
 from .protocol import (
-    ConversationReset,
     DaemonEvent,
     TaskList,
     TaskListItem,
@@ -25,29 +23,29 @@ from .protocol import (
     WorkGoal,
 )
 from .provider import ChatMessage, content_as_text
-from .task_list import goal_from_call, goal_in, saved_call
+from .task_list import goal_from_call, goal_in, saved_call, saved_changes
 
 #: The to-do list and the goal at one point of a chat.
 Plan = tuple[Sequence[TaskListItem], WorkGoal | None]
 
 
-def logged_plan(events: Sequence[DaemonEvent], reset: ConversationReset) -> Plan | None:
-    """The plan of the branch *reset* leaves the chat on, as the log has it.
+def logged_plan(branch: Sequence[DaemonEvent], *, whole: bool) -> Plan | None:
+    """The plan of the *branch* a chat is on, as its log has it (``branch_log``).
 
-    None when the log lost its start and nothing left in it says. A list logged
+    None when the log is not *whole*, for it lost its start, and nothing left says. A list logged
     after a turn's end is not that turn's: it was set for the branch the person
     went to from there.
     """
     newest: TaskList | None = None
     ended = False
-    for event in branch_events([*events, reset]):
+    for event in branch:
         if isinstance(event, UserTurn | TurnComplete):
             ended = isinstance(event, TurnComplete)
         elif isinstance(event, TaskList) and not ended:
             newest = event
     if newest is not None:
         return newest.items, newest.goal
-    return ([], None) if events and events[0].seq == 1 else None
+    return ([], None) if whole else None
 
 
 def branch_goal(conversation: Sequence[ChatMessage], logged: Plan | None = None) -> WorkGoal | None:
@@ -74,7 +72,7 @@ def branch_goal(conversation: Sequence[ChatMessage], logged: Plan | None = None)
             saved = saved_call(call, results)
             if saved is None:
                 continue
-            if saved.get("tasks") == []:
+            if saved.get("tasks") == [] and not saved_changes(results[call.id]):
                 return None
             if saved.get("goal") is None:
                 continue  # it left the goal as it was

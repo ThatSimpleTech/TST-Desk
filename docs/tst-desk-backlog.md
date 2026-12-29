@@ -18598,6 +18598,31 @@ that came in one reply with the answer to the app's question was sent back, to b
 
 **Size:** 3 · **Depends on:** TD-5483, TD-5481 · **Status:** Done
 
+### TD-5589 — The agent changes its to-do list and no longer writes it anew
+
+With each step it ticked off an agent wrote its whole list again: on seven big recorded jobs 261 times, the longer the
+list, the more. Each answer gave the whole list back, and the list stood at the end of the request as well. The time
+went into writing: a list of thirty steps is some 1,500 tokens.
+
+- [x] After the first list a call sends only what is new: each item by its number `n`, with the fields that change, and
+      0 for a new one. What it does not name stays
+- [x] The number is the one the agent read. A number that no item has is named, and the answer brings the list
+- [x] The answer is one line where each request ends with the list, with what needs saying: a step taken in new words,
+      an item cut short, a full list
+- [x] In the list at the end of a request each open step stays whole. A finished one has its number and its name, a
+      dropped one its reason. Each review brings the whole list with every check and note
+- [x] The note of a long turn's fold does not repeat the list that stands at the end
+- [x] The question after "done" says the goal no longer: the list below it is headed by it
+- [x] A call without a number is a whole list, as before. 641 recorded ones, 352 of them of a small model, lead to the
+      same lists and the same notes as before
+- [x] Helpers, and `enforcement: remind` and `off`, have no list at the end of a request: they send and get it whole
+- [x] An edited message, another version of it and a restart bring the right list back
+- [x] Whole jobs with sixty steps: by changes the agent writes 5,700 tokens of lists instead of 170,200, and all requests
+      of the job together have 777,000 instead of 2,837,000
+- [ ] Seen with real models: whether they send changes, and whether the work is as good
+
+**Size:** 8 · **Depends on:** TD-5122, TD-5459, TD-5481 · **Status:** In review
+
 ### TD-5605 — What the reviews of the repairs found, in the engine and in the window
 
 Four readers tried to break the seven repair parts. In the engine they found work that could still be lost, a "Done
