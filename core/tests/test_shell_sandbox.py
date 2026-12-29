@@ -29,6 +29,7 @@ from typing import Any
 
 import pytest
 
+from tests.shell_told import needs_bash
 from tstd import shell_sandbox
 from tstd.autonomy import AmbiguousClassifier, Boundary, DecisionClassifier
 from tstd.autonomy.classifier import DecisionClass
@@ -390,6 +391,23 @@ class TestRealSandbox:
             assert not marker.exists()
         finally:
             shutil.rmtree(host_dir, ignore_errors=True)
+
+    @needs_bash
+    async def test_a_check_in_front_of_a_pipe_is_told_from_inside_too(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """TD-5590: the shell writes it into a file of the app's, which the sandbox lets
+        through and which is gone afterwards."""
+        ws, temp = tmp_path / "ws", tmp_path / "temp"
+        ws.mkdir()
+        temp.mkdir()
+        monkeypatch.setattr(tempfile, "tempdir", str(temp))
+        monkeypatch.delenv("BASH_ENV", raising=False)
+        (ws / "test.sh").write_text("exit 3\n", encoding="utf-8")
+        out = await run_shell(_session(ws, ON), "sh test.sh | cat; echo done")
+        assert shell_sandbox.note() in out
+        assert "exit code: 0\n" in out and "\nexit code 3 from: sh test.sh\n" in out
+        assert not list(temp.iterdir())
 
     async def test_the_chats_scratch_folder_is_writable_and_the_rest_of_tst_is_not(
         self, tmp_path: Path

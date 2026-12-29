@@ -16,6 +16,7 @@ from tstd.protocol import ToolCall, ToolResult, TurnComplete
 from tstd.session import Session
 from tstd.step_checks import StepChecks
 from tstd.tools import ToolDispatcher
+from tstd.tools.delegate_relay import CallRelay, worker_tag
 from tstd.tools.results import HandlerOutput
 from tstd.tools.results import ToolResult as Ran
 
@@ -79,6 +80,15 @@ async def test_a_look_whose_check_failed_leaves_the_job_open(chat: Chat) -> None
     )
     assert again.outcome == "checked"
     assert [e.name for e in logged if isinstance(e, ToolCall)].count(LOOK) >= 1
+
+
+async def test_the_look_of_a_helper_says_it_too(tmp_path: Path) -> None:
+    session = Session(str(tmp_path))
+    relay = CallRelay(session, _looks(make_shell_dispatcher(tmp_path), [1]), worker_tag("d", ""))
+    await relay.announce([("d/1", LOOK, {})])
+    await relay.report(Ran("d/1", LOOK, "success", "ok", check_code=1))
+    results = [e for e in session.event_log.all_events if isinstance(e, ToolResult)]
+    assert [e.check_code for e in results] == [1]
 
 
 def _ran(checks: JobChecks | StepChecks, root: Path, name: str, code: int | None = None) -> None:
