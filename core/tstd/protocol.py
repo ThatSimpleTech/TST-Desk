@@ -3960,7 +3960,11 @@ class AssistantDelta(DaemonEvent):
 #: @guide Which tier and model write the response `response_id`, sent before its text.
 #: The window labels each reply with it and shows a hand-over line when the tier changes
 #: (JOURNEY1-10). `continues` (additive) says that the response before it was cut at the
-#: output cap and this one goes on from it.
+#: output cap and this one goes on from it. `clean` (additive, TD-5607): the text of this
+#: response holds only what is for the person; what the agent wrote for the app comes as
+#: `assistant_reasoning` with `for_app`. `corrects` (additive, TD-5607) comes in a second
+#: event for the same response, before its first text: this report takes the place of the
+#: one above it, which stays.
 class AssistantModel(DaemonEvent):
     """Which tier and model write the response ``response_id`` (JOURNEY1-10).
 
@@ -3970,6 +3974,10 @@ class AssistantModel(DaemonEvent):
 
     ``continues`` (additive): the response before it was cut at the output cap
     in plain text, and this one goes on from where it stopped (TD-5502).
+
+    ``clean`` (additive, TD-5607): the response's text is for the person alone, without the
+    lines the app asked for. ``corrects`` (additive): sent once more for the same response,
+    before its first text, when that text takes the place of the report above it.
     """
 
     type: Literal["assistant_model"] = "assistant_model"
@@ -3980,6 +3988,11 @@ class AssistantModel(DaemonEvent):
     #: The response before it was cut at the output cap, and this one goes on from where
     #: it stopped. Absent from older daemons.
     continues: bool = False
+    #: Its text holds nothing that is for the app (TD-5607). Absent from older daemons, whose
+    #: replies may hold such lines.
+    clean: bool = False
+    #: Its text takes the place of the report above it (TD-5607).
+    corrects: bool = False
 
 
 #: @guide A streamed chunk of a reasoning model's thinking. Separate from
@@ -3988,7 +4001,9 @@ class AssistantModel(DaemonEvent):
 #: step's thinking sits under the earlier calls (TD-5470), and it is never replayed to
 #: the provider as assistant speech. OpenRouter `reasoning_details` flatten into this
 #: event for the UI; the raw array is echoed on the next assistant message after tools,
-#: not as speech. Carries the same `response_id` as the deltas (TD-5159).
+#: not as speech. Carries the same `response_id` as the deltas (TD-5159). `for_app`
+#: (additive, TD-5607): the agent wrote this in its reply, as the answer to a question of
+#: the app's, so it is no part of what the person reads.
 class AssistantReasoning(DaemonEvent):
     """A streamed chunk of a reasoning model's thinking (TD-1901).
 
@@ -4008,6 +4023,9 @@ class AssistantReasoning(DaemonEvent):
     #: The model response this thinking belongs to (TD-5159), as on
     #: ``AssistantDelta``.
     response_id: str | None = None
+    #: What the agent wrote in its reply for the app (TD-5607): how the goal stands, whether
+    #: a step does its part. Absent on thinking.
+    for_app: bool = False
 
 
 #: @guide Withdraw every `assistant_delta` and `assistant_reasoning` with this
@@ -8087,6 +8105,9 @@ class HistoryMessage(BaseModel):
     #: Additive (TD-5605): as on ``user_turn``, for a message of the person. None when
     #: nothing is hidden in it, or the daemon predates it.
     masked: bool | None = None
+    #: Additive (TD-5607): this reply takes the place of the one above it, as ``corrects`` on
+    #: ``assistant_model`` says of a streamed one.
+    corrects: bool = False
 
 
 #: @always messages, user_turns, truncated

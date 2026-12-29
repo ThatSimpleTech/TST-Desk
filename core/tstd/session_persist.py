@@ -28,6 +28,7 @@ from .event_memory import share_repeated
 from .logging import get_logger, redact_secrets
 from .protocol import DaemonEvent, EventUnreadable, HandshakeError, parse_daemon_event
 from .provider import ChatMessage, FunctionCall, MessageContent, ToolCall
+from .reply_sides import has_been_asked, show_again, sort_log
 from .store_recovery import keep_damaged, note_kept, set_aside
 from .tools.typed_text import mask_typed_json
 from .turn_seal import began_before, ends_by_cancel
@@ -172,6 +173,7 @@ def chat_message_to_dict(message: ChatMessage) -> dict[str, Any]:
     which the wire never carries, so a restored conversation still knows
     where its turns start, and ``check`` on a done-check's feedback
     (TD-5124), so it still knows which user messages the window numbers.
+    ``shown`` and ``corrects`` on a reply (TD-5607): what of it the chat shows.
     """
     from .provider import ChatCompletionRequest
 
@@ -185,6 +187,10 @@ def chat_message_to_dict(message: ChatMessage) -> dict[str, Any]:
         row["steer"] = True
     if message.check:
         row["check"] = True
+    if message.shown is not None:
+        row["shown"] = message.shown
+    if message.corrects:
+        row["corrects"] = True
     for call, saved in zip(message.tool_calls or (), row.get("tool_calls") or (), strict=True):
         for name, value in (call.kept or {}).items():
             saved.setdefault(name, value)
@@ -276,6 +282,12 @@ def chat_message_from_dict(data: dict[str, Any]) -> ChatMessage:
     check = data.get("check", False)
     if not isinstance(check, bool):
         raise ValueError("check must be a boolean")
+    shown = data.get("shown")
+    if shown is not None and not isinstance(shown, str):
+        raise ValueError("shown must be a string")
+    corrects = data.get("corrects", False)
+    if not isinstance(corrects, bool):
+        raise ValueError("corrects must be a boolean")
     return ChatMessage(
         role=role,
         content=content,
@@ -284,6 +296,8 @@ def chat_message_from_dict(data: dict[str, Any]) -> ChatMessage:
         reasoning_details=reasoning_details,
         steer=steer,
         check=check,
+        shown=shown,
+        corrects=corrects,
         kept=_unknown(data, _MESSAGE_FIELDS),
     )
 
@@ -470,7 +484,7 @@ class SessionPersist:
         if out_of_order or len(kept) < len(loaded):
             # What the person and the replies said is kept first (TD-5574): a log
             # that cannot be shortened now is the next append's work again.
-            gone = loaded[: len(loaded) - len(kept)]
+            gone = sort_log(loaded)[: len(loaded) - len(kept)]
             written = self._keep_messages(session_id, gone) and self._rewrite_events(path, kept)
         with contextlib.suppress(OSError):
             # Half a line at the end (a crash): the next append sees to it.
@@ -715,8 +729,11 @@ class SessionPersist:
                 "session conversation could not be read",
                 extra={"extra_fields": {"path": str(path / _CONVERSATION), "error": str(e)}},
             )
-            return LoadedSession(events=events, conversation=None, unread=True)
-        return LoadedSession(events=events, conversation=conversation)
+            return LoadedSession(events=sort_log(events), conversation=None, unread=True)
+        # An older version's replies hold lines that are for the app (TD-5607). The file stays.
+        goal = has_been_asked(conversation or ())
+        show_again(conversation or ())
+        return LoadedSession(events=sort_log(events, goal=goal), conversation=conversation)
 
     def rebuild_conversation(
         self, session_id: str, events: list[DaemonEvent]

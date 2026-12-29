@@ -787,6 +787,10 @@ class TurnGoalSteps:
             await self._leave_unanswered(self.pending)
         return True
 
+    def waits_for_answer(self) -> bool:
+        """Whether the next reply is to answer the question about a step or an item."""
+        return self.active() and self.asks_steps and self.pending is not None
+
     def pending_line(self) -> str | None:
         """The open question as one line for the pinned block, or None."""
         if not self.active() or not self.asks_steps or self.pending is None:

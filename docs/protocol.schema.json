@@ -6085,7 +6085,7 @@
    ]
   },
   "AssistantModel": {
-   "description": "Which tier and model write the response `response_id` (JOURNEY1-10).\n\nSent once per model response, before its text. The window labels each reply with it and marks the point where a chat moves from one tier to another, so the person can see who is answering.\n\n`continues` (additive): the response before it was cut at the output cap in plain text, and this one goes on from where it stopped (TD-5502).",
+   "description": "Which tier and model write the response `response_id` (JOURNEY1-10).\n\nSent once per model response, before its text. The window labels each reply with it and marks the point where a chat moves from one tier to another, so the person can see who is answering.\n\n`continues` (additive): the response before it was cut at the output cap in plain text, and this one goes on from where it stopped (TD-5502).\n\n`clean` (additive, TD-5607): the response's text is for the person alone, without the lines the app asked for. `corrects` (additive): sent once more for the same response, before its first text, when that text takes the place of the report above it.",
    "type": "object",
    "properties": {
     "type": {
@@ -6127,6 +6127,16 @@
     },
     "continues": {
      "description": "The response before it was cut at the output cap, and this one goes on from where it stopped. Absent from older daemons.",
+     "default": false,
+     "type": "boolean"
+    },
+    "clean": {
+     "description": "Its text holds nothing that is for the app (TD-5607). Absent from older daemons, whose replies may hold such lines.",
+     "default": false,
+     "type": "boolean"
+    },
+    "corrects": {
+     "description": "Its text takes the place of the report above it (TD-5607).",
      "default": false,
      "type": "boolean"
     }
@@ -6184,6 +6194,11 @@
       }
      ],
      "default": null
+    },
+    "for_app": {
+     "description": "What the agent wrote in its reply for the app (TD-5607): how the goal stands, whether a step does its part. Absent on thinking.",
+     "default": false,
+     "type": "boolean"
     }
    },
    "required": [
@@ -17339,6 +17354,11 @@
       }
      ],
      "default": null
+    },
+    "corrects": {
+     "description": "Additive (TD-5607): this reply takes the place of the one above it, as `corrects` on `assistant_model` says of a streamed one.",
+     "default": false,
+     "type": "boolean"
     }
    },
    "required": [

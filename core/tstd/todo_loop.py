@@ -1477,6 +1477,13 @@ class TurnTodoLoop:
         same = says_nothing_new(reply, self.reply_before, _notes(messages[:-1]))
         return "nothing_new" if same else None
 
+    def says_again(self, messages: Sequence[ChatMessage], reply: str) -> bool:
+        """Whether *reply*, the answer to *messages*, only repeats the one that stands before it
+        or the app's own words, so that it will be withdrawn (TD-5607)."""
+        return bool(self.compares and self.reply_before) and says_nothing_new(
+            reply, self.reply_before, _notes(messages)
+        )
+
     def _add_line(self, repeat: str) -> None:
         """*repeat* was withdrawn, so the reply before it stands. The goal line of this one
         is read, if the app had asked for it: it asked, and got its answer."""

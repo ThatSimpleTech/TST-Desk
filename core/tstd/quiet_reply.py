@@ -1,0 +1,493 @@
+"""For whom each piece of the agent's text is (TD-5607).
+
+The app asks the agent two things that no person wants to read: whether a finished step does
+its part, answered on the first line of a reply, and at the end how the goal stands, answered
+on the last. The agent weighs both in its thinking, and what it writes about them is for the
+app alone. The person reads the result.
+
+:func:`sort_reply` is the whole rule, for a reply that has ended. :class:`QuietReply` gives
+the same while the reply streams: it holds back only what may still turn out to be for the
+app. What is hidden goes to the thinking part, marked ``for_app``; the agent's own
+conversation keeps the whole text, and so do the loop's decisions, which read it there.
+
+A reply is never lost: what the rule can't tell is shown.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import Literal
+
+from .goal_end import goal_line_begins, goal_span, partial_goal_line, read_goal
+from .goal_steps import read_answer
+from .late import late_re as re
+
+#: ``say`` is for the person, ``think`` for the app. ``new``: what follows takes the place of
+#: the report above it.
+Kind = Literal["say", "think", "new"]
+Pieces = list[tuple[Kind, str]]
+
+
+@dataclass(frozen=True)
+class Asked:
+    """What the engine knows of a reply before its first letter."""
+
+    #: The app waits for an answer about a step.
+    step: bool = False
+    #: It has asked for the goal line in this chat.
+    goal: bool = False
+    #: It asked at the job's end, and a report stands.
+    last_check: bool = False
+    #: A file changed since that question: then the reply is shown, without the line.
+    changed: bool = False
+    #: Files changed in this job. If none did, the reply is the work.
+    made: bool = True
+    #: A file changed since the person last read something.
+    news: bool = False
+    #: How many letters the report has that stands.
+    stands: int = 0
+
+
+# ── Sentences ────────────────────────────────────────────────────────────
+
+_SPACE = re.compile(r"(?<=[.!?\u2026])[\"')\u201d]*\s+")
+#: What stands before a full stop that ends no sentence: a number ("3. Mai"), one letter, a
+#: short title or abbreviation.
+_NO_END = re.compile(
+    r"(?:\b\d{1,4}|\b[^\W\d_]|\b(?:dr|mr|mrs|ms|st|no|nr|vs|etc|bzw|ca|usw|sr|sra|srta|dra|"
+    r"prof|approx|fig|jan|feb|apr|aug|sept?|oct|okt|nov|dec|dez))\.$",
+    re.IGNORECASE,
+)
+_MONTH = re.compile(
+    r"(?:jan|feb|m\u00e4r|mar|apr|ma[iy]|jun|jul|aug|sep|o[ck]t|nov|de[cz]|ene|abr|ago|dic)\w*\b",
+    re.IGNORECASE,
+)
+
+
+def _open(text: str) -> bool:
+    """Whether a quotation, a bracket or a piece of code has begun in *text* and not ended."""
+    quotes = ("\u201e", "\u201c") if "\u201e" in text else ("\u201c", "\u201d")
+    pairs = (quotes, ("(", ")"))
+    return text.count("`") % 2 == 1 or any(
+        text.rfind(begin) > text.rfind(end) for begin, end in pairs if begin in text
+    )
+
+
+def sentences(line: str) -> list[str]:
+    """The sentences of one line, with nothing cut out. In doubt after a number one ends:
+    what is cut off there is shown."""
+    found: list[str] = []
+    start = 0
+    for gap in _SPACE.finditer(line):
+        short = _NO_END.search(line[max(0, gap.start() - 12) : gap.start()])
+        after = line[gap.end() :]
+        if short is not None and not (
+            short.group()[0].isdigit() and not after[:1].islower() and not _MONTH.match(after)
+        ):
+            continue
+        if _open(line[: gap.end()]) or (
+            line[: gap.start()].endswith("\u2026") and after[:1].islower()
+        ):
+            continue
+        found.append(line[start : gap.end()].strip())
+        start = gap.end()
+    rest = line[start:].strip()
+    return [*found, rest] if rest else found
+
+
+# ── The rule, for a reply that has ended ─────────────────────────────────
+
+#: The line above a report that takes the last one's place, with a few words before it, or
+#: with the report behind it.
+_NEW_REPLY = re.compile(
+    r"^[^\w\n]*(?:[\w'\u2019]+[ \t]+){0,4}"
+    r"(?:new[ \t]+reply|nueva[ \t]+respuesta|neue[ \t]+antwort)\b"
+    r"[*_`\"' \t]*(?::[*_`]*|$)\s*",
+    re.IGNORECASE | re.MULTILINE,
+)
+#: From here on a sentence that began as an answer tells what does not work.
+_BUT = re.compile(
+    r"(?<=[,;\u2013\u2014-])\s*(?=(?:but|however|except|although|though|yet|pero|aunque|salvo|"
+    r"excepto|aber|allerdings|jedoch|nur|au\u00dfer)\b)",
+    re.IGNORECASE,
+)
+#: In the last check: it speaks to the person, or says that something it wrote was wrong.
+_TELLS = re.compile(
+    r"\?(?=[\"')\s]|\Z)|\byou (?:should|need to|must|have to) know\b"
+    r"|\b(?:please|careful|beware|warning)\b"
+    r"|\b(?:my|the) (?:last|previous|earlier|first) (?:reply|report|answer)\b.{0,40}"
+    r"\b(?:wrong|mistake|incorrect|error|not right|said)\b"
+    r"|\bI (?:was wrong|made a mistake|got .{0,30} wrong|misread|miscounted|overlooked)\b"
+    r"|,? not \d"
+    r"|\b(?:debes|deber[i\u00ed]as|tienes que) saber\b|\bme equivoqu[e\u00e9]\b"
+    r"|\b(?:du solltest|sie sollten) wissen\b|\bich habe mich (?:geirrt|vertan)\b",
+    re.IGNORECASE,
+)
+#: In the last check: it tells how the work was checked or compared, as it was asked to.
+_CHECKS = re.compile(
+    r"\b(?:re-?)?(?:check|verif|test|confirm|compar|review|inspect|screenshot|grep)"
+    r"|\bre-?(?:ran|run|read|render)|\bexit (?:code|status|0)|\bpass(?:ed|es)?\b|\bfresh"
+    r"|\b(?:goal|punch list|request(?:ed|s)?|bar)\b"
+    r"|\bnothing (?:\w+ )?(?:changed|to (?:fix|change))"
+    r"|\bunchanged\b|\bstill (?:stands?|holds?)\b"
+    r"|\b(?:comprob|comprueb|verific|revis|prueba|captura|objetivo|sin cambios|compar)"
+    r"|(?:pr\u00fcf|kontroll|getestet|vergl[ie]i?ch|best\u00e4tig|bildschirm|\bziel|unver\u00e4ndert)",
+    re.IGNORECASE,
+)
+_CODE = re.compile(r"`[^`]*`")
+
+
+def _less(reply: str, beside: str, stands: int) -> bool:
+    """Whether *beside*, the words of *reply* without the goal line, can't be a result that the
+    person has yet to read. What is longer than the report that stands may be the report
+    itself; and where the goal is not met, the words may say what does not work."""
+    line = read_goal(reply)
+    return len(beside.strip()) <= stands and line is not None and line.state == "met"
+
+
+def _upper(text: str) -> str:
+    return text[:1].upper() + text[1:]
+
+
+def _without_line(reply: str) -> str:
+    span = goal_span(reply)
+    return reply if span is None else f"{reply[: span[0]]}\n{span[2]}"
+
+
+def _answers(line: str) -> bool:
+    return read_answer(line, "item") is not None
+
+
+def _opening(reply: str, asked: Asked, *, news: bool = False) -> tuple[str, str] | None:
+    """The first line of *reply*, for the app and for the person, when it answers the app's
+    question about a step.
+
+    Taken out is the sentence with the answer in it. A question is shown whole, and so is what
+    follows a "but". *news*: files changed since the person last read something. Then the
+    reason stays when nothing else stands in the reply.
+    """
+    line, _, rest = reply.lstrip().partition("\n")
+    found = read_answer(line, "item")
+    if found is None:
+        return None
+    first, *more = sentences(line)
+    if "?" in first:
+        return None
+    left = " ".join(more)
+    but = _BUT.search(first)
+    if but:
+        left = f"{_upper(first[but.end() :])} {left}".strip()
+        first = first[: but.start()]
+    if news and not left and not (_without_line(rest) if asked.goal else rest).strip():
+        line, reason = line.rstrip(), found[1]
+        return (line[: len(line) - len(reason)], _upper(reason)) if reason else (line, "")
+    return first, left
+
+
+def answers_step(reply: str) -> bool:
+    """Whether *reply* begins with an answer to the question about a step."""
+    return _answers(reply.lstrip().partition("\n")[0])
+
+
+def _behind_answer(reply: str, left: str) -> str:
+    """What stays of *reply* for the person when *left* does of its first line."""
+    rest = reply.lstrip().partition("\n")[2].lstrip("\n")
+    return "\n".join(filter(None, (left, rest)))
+
+
+def sort_reply(
+    reply: str, asked: Asked, *, calls: bool = False, cut: bool = False, repeat: bool = False
+) -> Pieces:
+    """For whom each piece of *reply* is. *calls*: tool calls came with it. *cut*: the output
+    limit or Stop ended it. *repeat*: it only says the report or the app's note again
+    (:func:`tstd.goal_end.says_nothing_new`)."""
+    if asked.last_check:
+        found = _NEW_REPLY.search(reply)
+        if found:
+            rest = sort_reply(reply[found.end() :], Asked(goal=True), calls=calls, cut=cut)
+            if any(kind == "say" for kind, _ in rest):
+                return [("think", reply[: found.end()]), ("new", ""), *rest]
+            return [("think", reply)]
+    if asked.last_check and not asked.changed:
+        beside = _without_line(reply)
+        if (
+            not (calls or cut or repeat)
+            and beside.strip()
+            and (
+                not asked.made
+                or _TELLS.search(_CODE.sub("", beside))
+                or not (_CHECKS.search(beside) or _less(reply, beside, asked.stands))
+            )
+        ):
+            return sort_reply(reply, Asked(step=asked.step, goal=True))
+        if (
+            calls
+            or cut
+            or repeat
+            or not reply.strip()
+            or read_goal(reply) is not None
+            or (asked.step and _opening(reply, asked) is not None)
+        ):
+            return [("think", reply)] if reply else []
+        # It answered something else than it was asked: that is for the person.
+        return [("say", reply)]
+    out: Pieces = []
+    if asked.step:
+        parts = _opening(reply, asked, news=asked.news and not calls and not cut)
+        if parts:
+            newline = "\n" if "\n" in reply.lstrip() else ""
+            out.append(("think", parts[0] + newline))
+            reply = _behind_answer(reply, parts[1])
+    span = goal_span(reply) if asked.goal else None
+    if span is None and asked.goal and cut:
+        begin = partial_goal_line(reply)
+        span = (begin, len(reply), "") if begin is not None else None
+    if span is None:
+        return [*out, ("say", reply)] if reply.strip() else out
+    begin, end, words = span
+    shown = reply[:begin].rstrip()
+    if words:
+        shown = f"{shown}\n\n{words}" if shown.strip() else words
+    if reply[end:].strip():  # the end of the code block that the line stands in
+        shown += reply[end:].rstrip()
+    if shown.strip():
+        out.append(("say", shown))
+    line = reply[begin:end]
+    if words:  # each letter stands on one side only
+        at = line.lower().rfind(words.lower())
+        line = line[:at] + line[at + len(words) :]
+    return [*out, ("think", line)]
+
+
+def said(pieces: Iterable[tuple[Kind, str]]) -> str:
+    """What of *pieces* the person reads."""
+    return "".join(text for kind, text in pieces if kind == "say")
+
+
+# ── The same while the reply streams ─────────────────────────────────────
+
+_LABELS = ("goal", "the goal is met", "objetivo", "ziel")
+_LABEL_CHARS = max(map(len, _LABELS))
+_MARKS = re.compile(r"[\W_]*")
+#: The end of a sentence, behind which the goal line may stand too.
+_BEHIND = re.compile(r"[.!?:;)\u2026](?=[ \t]+[*_`]{0,3})")
+_BEHIND_MARKS = re.compile(r"[ \t]+[*_`]{0,3}")
+_ENDS = re.compile(r"[.!?:;)\u2026][ \t]*[*_`]{0,3}\Z")
+_FENCE = re.compile(r"[ \t]*(?:`{3,}|~{3,})")
+#: A first line of so few words may still become "Not closer, keep: ...".
+_FEW_WORDS = 4
+
+
+def _is_label(text: str) -> bool:
+    """Whether *text* begins as a line about the goal does, as far as it goes."""
+    begin = text[:_LABEL_CHARS].lower()
+    return any(label.startswith(begin) or begin.startswith(label) for label in _LABELS)
+
+
+def _may_begin(line: str, given: int) -> int | None:
+    """Where the goal line is, or may still come, in the last line of a reply; None when it
+    can't. What stands before *given* is out already."""
+    marks = _MARKS.match(line)
+    if _is_label(line[marks.end() if marks else 0 :]):
+        return 0
+    for end in _BEHIND.finditer(line, max(0, given - 1)):
+        marks = _BEHIND_MARKS.match(line, end.end())
+        if marks and _is_label(line[marks.end() :]):
+            return end.end()
+    last = _ENDS.search(line, max(0, given - 5))
+    return last.start() + 1 if last else None
+
+
+def _solid(text: str) -> int:
+    """Where the last line of *text* that holds words ends. A rule, an empty line or the mark
+    of a code block may still belong to the goal line below it."""
+    end = len(text.rstrip())
+    while end:
+        start = text.rfind("\n", 0, end) + 1
+        line = text[start:end]
+        if re.search(r"[\w|]", line) and not _FENCE.match(line):
+            return end
+        end = len(text[:start].rstrip())
+    return 0
+
+
+class QuietReply:
+    """One reply while it streams. :meth:`feed` gives what is certain, :meth:`close` the rest.
+
+    A reply that the output limit cut goes on in the next one: :meth:`going_on` gives the
+    sorting for that, so that a goal line cut in two is still one line.
+    """
+
+    def __init__(self, asked: Asked) -> None:
+        self.asked = asked
+        self._parts: list[str] = []
+        self._said: list[str] = []  # what the person has of it
+        self._thought = ""  # what went to the app before the reply was cut
+        self._cut_line = ""  # the goal line that the cut left unfinished
+        self._own = 0  # how many of the parts came before the cut
+        self._new = False  # "New reply:" has come
+        self._new_said = False
+        self._head = asked.last_check or asked.step  # how it begins is still open
+        self._line = ""  # from the beginning of the last line that is out
+        self._given = 0  # how much of that is out
+        self._fenced = False  # a code block had begun before that line
+
+    @property
+    def whole(self) -> str:
+        return "".join(self._parts)
+
+    @property
+    def shown(self) -> str:
+        return "".join(self._said)
+
+    def feed(self, text: str) -> Pieces:
+        """What is new for the person and can't be changed by anything that comes."""
+        self._parts.append(text)
+        if self._cut_line:
+            text = self._own_text()
+            if "\n" not in text.strip():
+                return []  # whether the line that was cut goes on is told by the end of it
+            if self._begins_anew():
+                self._line = self._line[: len(self._line) - len(self._cut_line)]
+                self._parts = [self._joined()]
+                text = f"\n{text}"
+            self._cut_line = ""
+        out: Pieces = []
+        if self._head:
+            body = self._begun()
+            if body is None:
+                return []
+            self._head = False
+            text = body
+        self._line += text
+        if not (self.asked.goal or self._new):
+            fresh, self._line = self._line, ""
+            return self._say(fresh, out)
+        end = _solid(self._line[: self._held()])
+        if end <= self._given:
+            return out
+        fresh = self._line[self._given : end]
+        self._given = end
+        self._forget_lines()
+        return self._say(fresh, out)
+
+    def _say(self, text: str, out: Pieces) -> Pieces:
+        if not text:
+            return out
+        if self._new and not self._new_said:
+            self._new_said = True
+            above = self.whole
+            found = _NEW_REPLY.search(above)
+            out += [("think", above[: found.end()] if found else ""), ("new", "")]
+        self._said.append(text)
+        return [*out, ("say", text)]
+
+    def _begun(self) -> str | None:
+        """What the reply begins with for the person, or None while that is open."""
+        whole = self.whole
+        if self.asked.last_check:
+            found = _NEW_REPLY.search(whole)
+            if found is None or not whole[found.end() :].strip():
+                return None  # kept until the end: then it is given once, to one side
+            self._new = True
+            return whole[found.end() :]
+        line, newline, rest = whole.lstrip().partition("\n")
+        answer = _answers(line)
+        if (answer or len(line.split()) <= _FEW_WORDS) and not (newline and rest.strip()):
+            return None
+        parts = _opening(whole, self.asked) if answer else None
+        return whole if parts is None else _behind_answer(whole, parts[1])
+
+    def _held(self) -> int:
+        """From where on the text may be the goal line."""
+        text = self._line
+        start = text.rfind("\n") + 1
+        holds = [len(text)]
+        at = _may_begin(text[start:], self._given - start)
+        if at is not None:
+            holds.append(start + at)
+        # A code block that began further up: the line inside it is taken out alone.
+        above = "```\nx\n" if self._fenced else ""
+        # Also without the last line, which may be the next goal line, and without the mark of a
+        # code block that it may stand in.
+        before = text[: max(0, start - 1)]
+        for part in {text, before, text[: _solid(text)], text[: _solid(before)]}:
+            begin = goal_line_begins(above + part)
+            if begin is None:
+                continue
+            span = goal_span(above + part)
+            holds.append((begin if span is None else span[0]) - len(above))
+        return max(0, min(holds))
+
+    def _forget_lines(self) -> None:
+        """Drop the lines that are out: nothing below them changes with them."""
+        start = self._line.rfind("\n", 0, self._given) + 1
+        gone = self._line[:start]
+        if gone:
+            fences = sum(1 for line in gone.split("\n") if _FENCE.match(line))
+            self._fenced ^= fences % 2 == 1
+            self._line, self._given = self._line[start:], self._given - start
+
+    def going_on(self) -> QuietReply:
+        """The sorting for the reply that goes on where this one was cut."""
+        later = QuietReply(self.asked)
+        later._parts, later._said = [*self._parts], [*self._said]
+        later._own = len(self._parts)
+        later._new, later._new_said = self._new, self._new_said
+        later._head = self._head
+        later._line, later._given, later._fenced = self._line, self._given, self._fenced
+        pieces = sort_reply(self.whole, self.asked, cut=True)
+        later._thought = "".join(text for kind, text in pieces if kind == "think")
+        if (self.asked.goal or self._new) and not self._head:
+            begin = partial_goal_line(self._line)
+            later._cut_line = "" if begin is None else self._line[begin:]
+        return later
+
+    def _own_text(self) -> str:
+        return "".join(self._parts[self._own :])
+
+    def _begins_anew(self) -> bool:
+        """Whether the agent wrote a goal line anew that the cut had left unfinished."""
+        return goal_line_begins(self._own_text().strip().partition("\n")[0]) == 0
+
+    def _joined(self) -> str:
+        """The whole text, without such an unfinished line: it is out, on the app's side."""
+        if not self._cut_line or not self._begins_anew():
+            return self.whole
+        before = "".join(self._parts[: self._own])
+        return f"{before[: len(before) - len(self._cut_line)]}\n{self._own_text()}"
+
+    def close(self, *, calls: bool = False, cut: bool = False, repeat: bool = False) -> Pieces:
+        """The reply ended: what was held, each letter to one side."""
+        pieces = sort_reply(self._joined(), self.asked, calls=calls, cut=cut, repeat=repeat)
+        # What is out already. Were it ever something else than the beginning of what the rule
+        # says now, the person reads all that differs.
+        out_already = {"say": _same(said(pieces), self.shown), "think": 0}
+        thought = "".join(text for kind, text in pieces if kind == "think")
+        if self._new_said:  # with what stood above the new report
+            out_already["think"] = len(pieces[0][1])
+        out_already["think"] = max(out_already["think"], _same(thought, self._thought))
+        out: Pieces = []
+        for kind, text in pieces:
+            if kind == "new":
+                if self._new_said:
+                    continue
+                self._new_said = True
+            else:
+                skip = min(out_already[kind], len(text))
+                out_already[kind] -= skip
+                text = text[skip:]
+                if not text:
+                    continue
+                if kind == "say":
+                    self._said.append(text)
+            out.append((kind, text))
+        return out
+
+
+def _same(text: str, other: str) -> int:
+    """How many letters *text* and *other* begin with that are the same."""
+    if text.startswith(other):
+        return len(other)
+    return next((n for n, (a, b) in enumerate(zip(text, other, strict=False)) if a != b), len(text))

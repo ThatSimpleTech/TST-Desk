@@ -30,6 +30,11 @@ JOIN_S = 0.1
 Piece = AssistantDelta | AssistantReasoning
 
 
+def _side(piece: Piece) -> tuple[str, bool]:
+    """What *piece* is part of: the answer, the thinking, or what is for the app (TD-5607)."""
+    return piece.type, isinstance(piece, AssistantReasoning) and piece.for_app
+
+
 class PieceWriter:
     """Logs the pieces of one answer. ``close`` it when no more come."""
 
@@ -47,7 +52,7 @@ class PieceWriter:
         """Log *piece*, now or together with those that come right after it."""
         self._coming.add(self)
         await self._told()
-        if self._held and self._held[-1].type != piece.type:
+        if self._held and _side(self._held[-1]) != _side(piece):
             await self._tell()
         loop = asyncio.get_running_loop()
         many = len(self._coming)

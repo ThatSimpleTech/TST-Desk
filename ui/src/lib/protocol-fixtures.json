@@ -1237,7 +1237,8 @@
     "seq": 3,
     "session_id": "sess-1",
     "delta": "Let me think",
-    "response_id": null
+    "response_id": null,
+    "for_app": false
   },
   "assistant_delta_response": {
     "type": "assistant_delta",
@@ -4095,7 +4096,8 @@
         "tools": [],
         "user_index": null,
         "folded_turns": 2,
-        "masked": null
+        "masked": null,
+        "corrects": false
       },
       {
         "role": "user",
@@ -4103,7 +4105,8 @@
         "tools": [],
         "user_index": 2,
         "folded_turns": 0,
-        "masked": null
+        "masked": null,
+        "corrects": false
       },
       {
         "role": "assistant",
@@ -4119,7 +4122,8 @@
         ],
         "user_index": null,
         "folded_turns": 0,
-        "masked": null
+        "masked": null,
+        "corrects": false
       }
     ],
     "user_turns": 3,
@@ -4889,7 +4893,9 @@
     "response_id": "response_id",
     "tier": "brain",
     "model": "model",
-    "continues": true
+    "continues": true,
+    "clean": true,
+    "corrects": true
   },
   "steering_written": {
     "type": "steering_written",

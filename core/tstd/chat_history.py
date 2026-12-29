@@ -37,7 +37,7 @@ from .protocol import (
     TurnComplete,
     UserTurn,
 )
-from .provider import ChatMessage, content_as_text
+from .provider import ChatMessage, shown_text
 
 
 def restorable_history(
@@ -308,7 +308,7 @@ def _streamed_boundary(
                 break
             if message.role != "assistant":
                 continue
-            text = plain(content_as_text(message.content))
+            text = plain(shown_text(message))
             joined = text + joined
             if joined.endswith(tail) or text.endswith(tail):
                 return index

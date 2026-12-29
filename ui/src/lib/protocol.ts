@@ -2624,7 +2624,11 @@ export interface AssistantDelta extends DaemonEvent {
  *  is answering.
  *
  *  `continues` (additive): the response before it was cut at the output cap in plain text,
- *  and this one goes on from where it stopped (TD-5502). */
+ *  and this one goes on from where it stopped (TD-5502).
+ *
+ *  `clean` (additive, TD-5607): the response's text is for the person alone, without the
+ *  lines the app asked for. `corrects` (additive): sent once more for the same response,
+ *  before its first text, when that text takes the place of the report above it. */
 export interface AssistantModel extends DaemonEvent {
   type: "assistant_model";
   session_id: string;
@@ -2634,6 +2638,11 @@ export interface AssistantModel extends DaemonEvent {
   /** The response before it was cut at the output cap, and this one goes on from where it
    *  stopped. Absent from older daemons. */
   continues?: boolean;
+  /** Its text holds nothing that is for the app (TD-5607). Absent from older daemons, whose
+   *  replies may hold such lines. */
+  clean?: boolean;
+  /** Its text takes the place of the report above it (TD-5607). */
+  corrects?: boolean;
 }
 
 /** A streamed chunk of a reasoning model's thinking (TD-1901).
@@ -2650,6 +2659,9 @@ export interface AssistantReasoning extends DaemonEvent {
   delta: string;
   /** The model response this thinking belongs to (TD-5159), as on `AssistantDelta`. */
   response_id?: string | null;
+  /** What the agent wrote in its reply for the app (TD-5607): how the goal stands, whether
+   *  a step does its part. Absent on thinking. */
+  for_app?: boolean;
 }
 
 /** Withdraw one model response's shown text and thinking (TD-5159).
@@ -5764,6 +5776,9 @@ export interface HistoryMessage {
   /** Additive (TD-5605): as on `user_turn`, for a message of the person. null when nothing
    *  is hidden in it, or the daemon predates it. */
   masked?: boolean | null;
+  /** Additive (TD-5607): this reply takes the place of the one above it, as `corrects` on
+   *  `assistant_model` says of a streamed one. */
+  corrects?: boolean;
 }
 
 /** The conversation from before the replayed window (TD-5201).

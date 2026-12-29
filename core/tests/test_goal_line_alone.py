@@ -34,7 +34,15 @@ from tstd.goal_end import (
 )
 from tstd.goal_steps import item_check_question, item_question, step_question
 from tstd.mock import Script
-from tstd.protocol import AssistantDelta, AssistantRetract, GoalCheck, TaskListItem
+from tstd.protocol import (
+    AssistantDelta,
+    AssistantReasoning,
+    AssistantRetract,
+    DaemonEvent,
+    GoalCheck,
+    TaskListItem,
+    TodoLoop,
+)
 from tstd.provider import ChatMessage, content_as_text
 from tstd.session import Session
 from tstd.todo_loop import TurnTodoLoop, sent_back_text
@@ -45,14 +53,26 @@ COMPARED = "Before you end, compare the work"
 CHECK = _shell("test -f page.html")
 
 
+def _written(event: DaemonEvent, *, shown: bool = False) -> str:
+    """The agent's words in *event*: for the person, and unless *shown* those for the app too."""
+    if isinstance(event, AssistantReasoning) and event.for_app and not shown:
+        return event.delta
+    return event.delta if isinstance(event, AssistantDelta) else ""
+
+
 def _withdrawn(session: Session, reason: str = "goal_met") -> list[str]:
-    """The text of each reply that the app took back for *reason*."""
+    """The text of each reply that the app took back for *reason*. The chat never showed the
+    line for the app once that had asked for it (TD-5607)."""
     log = session.event_log.all_events
     ids = [e.response_id for e in log if isinstance(e, AssistantRetract) and e.reason == reason]
-    return [
-        "".join(e.delta for e in log if isinstance(e, AssistantDelta) and e.response_id == one)
-        for one in ids
-    ]
+    asked = next((n for n, e in enumerate(log) if isinstance(e, TodoLoop) and e.asks_goal), 0)
+    chat = "".join(_written(e, shown=True) for e in log[asked:])
+    assert not asked or "goal:" not in chat.lower()
+    return ["".join(_written(e) for e in log if _of(e) == one) for one in ids]
+
+
+def _of(event: DaemonEvent) -> str | None:
+    return getattr(event, "response_id", None)
 
 
 def _said(session: Session) -> str:
@@ -108,7 +128,7 @@ async def test_it_goes_before_anything_else_is_said_of_the_end(tmp_path: Path) -
     await _done(session)
     log = session.event_log.all_events
     gone = next(n for n, e in enumerate(log) if isinstance(e, AssistantRetract))
-    line = max(n for n, e in enumerate(log[:gone]) if isinstance(e, AssistantDelta))
+    line = max(n for n, e in enumerate(log[:gone]) if _written(e))
     between = {e.type for e in log[line + 1 : gone]}
     assert not between & {"goal_check", "todo_loop", "task_list", "turn_complete"}
 
@@ -229,14 +249,15 @@ NEEDS = "Goal: needs the user, the login"
 
 
 def _read(session: Session) -> list[str]:
-    """The replies that the person still sees, one after another."""
+    """The replies that still stand, one after another, with what they say to the app."""
     log = session.event_log.all_events
     gone = {e.response_id for e in log if isinstance(e, AssistantRetract)}
-    said: dict[str | None, str] = {}
+    said: dict[str | None, dict[str, str]] = {}
     for e in log:
-        if isinstance(e, AssistantDelta) and e.response_id not in gone:
-            said[e.response_id] = said.get(e.response_id, "") + e.delta
-    return list(said.values())
+        if (text := _written(e)) and _of(e) not in gone:
+            sides = said.setdefault(_of(e), {})
+            sides[e.type] = sides.get(e.type, "") + text
+    return ["\n\n".join(sides.values()) for sides in said.values()]
 
 
 @pytest.mark.parametrize(

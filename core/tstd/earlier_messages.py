@@ -23,6 +23,7 @@ from .chat_history_rows import TEXT_CAP, TOTAL_CAP, cap
 from .hooks import HOOK_BLOCKED_NOTE
 from .protocol import (
     AssistantDelta,
+    AssistantModel,
     AssistantReasoning,
     AssistantRetract,
     ConversationHistory,
@@ -158,8 +159,11 @@ def add_events(earlier: Earlier | None, dropped: Sequence[DaemonEvent]) -> Earli
             _say(rows, event)
         elif isinstance(event, AssistantRetract):
             _withdraw(rows, event.response_id)
-        elif (isinstance(event, ToolCall) and event.worker_id is None) or isinstance(
-            event, TurnRetried
+        elif (
+            (isinstance(event, ToolCall) and event.worker_id is None)
+            or isinstance(event, TurnRetried)
+            # A corrected report: what comes takes its place (TD-5607).
+            or (isinstance(event, AssistantModel) and event.corrects)
         ):
             if rows and rows[-1].text is None:
                 rows[-1].over = True
