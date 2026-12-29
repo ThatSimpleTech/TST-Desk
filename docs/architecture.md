@@ -789,7 +789,11 @@ chat's window can hold none of its questions: after `log_trimmed`, attach also s
 saved conversation that come before the window (TD-5201, `chat_history.py`,
 `chat_history_rows.py`). The two line up by a tool-call id that names one message, and by user-turn
 number from the session's start and the turn's words; when they cannot, the frame carries no
-messages and no number, and the window numbers no turn. The window also drops what still arrives for a session it detached from,
+messages and no number, and the window numbers no turn. The frame holds the newest 400 messages of
+the conversation and 1.5 million characters, 20,000 of each. `load_history` asks for what that
+leaves out (TD-5597, `older_history.py`): the messages before it, as many as a frame holds, or one
+message whole. Its key names a place by the turn's number and by what the message says, so that it
+still means the same after the chat went on and a summary took the turn. The window also drops what still arrives for a session it detached from,
 and, for one it attached again, what arrives before the new replay begins (its `log_trimmed` or its
 first event), rather than resuming from those frames or reconnecting over them (TD-5201). `ping` is
 the odd one out: it is a daemon→client frame with no `seq` at all, deliberately not a
@@ -1252,7 +1256,7 @@ are stamped by a session's event log, `connection` events fix it at 1, and `ping
 | `support_bundle_saved` | connection | Where `save_support_bundle` wrote the zip, and its size (TD-5425). |
 | `log_trimmed` | connection | Attach asked for a seq the on-disk window dropped. Replay continues from `earliest_seq` (TD-2901). |
 | `conversation_history` | connection | After `log_trimmed`, to a hello with `"history"`: the saved conversation's messages from before the window (user, assistant with its tool calls but not their results, compaction summaries), each string redacted and then capped, image bytes never sent; `user_turns` numbers the window's turns from the session's start, `null` with no messages when the two could not be lined up (TD-5201). When `truncated`, additive `older` is what `load_history` gives the messages before these for, and a message with a cut text has such a key in `whole` (TD-5597). |
-| `history_part` | connection | Answers `load_history` (TD-5597): the messages that come right before the ones the window has, as in `conversation_history`, or the one whose text was cut, whole. `part` is the key that was asked for. `older` asks for what comes before these, absent when that is all. Connection-scoped, never logged. |
+| `history_part` | connection | Answers `load_history` (TD-5597): the messages that come right before the ones the window has, as in `conversation_history`, or the one whose text was cut, whole. `part` is the key that was asked for. `older` asks for what comes before these, absent when there is nothing more; `truncated` says that the chat had more, also when an older version threw it away. Connection-scoped, never logged. |
 | `artifact_ready` | session | An artifact was recorded for this session (TD-3201; `kind: "sent_file"` with name, size, sha256, caption and tool call id for a sent file, TD-5143). |
 | `artifact_list` | connection | The artifacts `list_artifacts` asked for. |
 | `artifact` | connection | Metadata and path for `open_artifact`. Bytes stay on disk. |

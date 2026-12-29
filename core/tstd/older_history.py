@@ -29,14 +29,14 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from .chat_history import message_key, reply_mark, turn_owners
+from .chat_history import history_before_window, message_key, reply_mark, turn_owners
 from .chat_history_rows import MAX_ROWS, TOTAL_CAP, digest, message_text
 from .chat_history_rows import _row as row_of
 from .chat_history_rows import _size as row_size
 from .compaction_text import is_summary
 from .earlier_messages import Earlier, EarlierRow, earlier_key, settled, shaped_row, turn_numbers
 from .logging import redact_secrets, redact_structure
-from .protocol import DaemonEvent, HistoryMessage, HistoryPart
+from .protocol import ConversationHistory, DaemonEvent, HistoryMessage, HistoryPart
 from .provider import ChatMessage
 
 _BEFORE = re.compile(r"([taz])(\d+)(?:\.(\d+)\.([0-9a-f]{16}))?")
@@ -47,7 +47,7 @@ _EARLIER = re.compile(r"s(\d+)")
 class _Entry:
     """One message of the chat: the conversation's, or one that only the file still has."""
 
-    turn: int
+    turn: int | None
     index: int = -1
     row: EarlierRow | None = None
 
@@ -65,17 +65,55 @@ def history_part(
     earlier = settled(earlier, window)
     if part.startswith("w"):
         row = _whole(conversation, earlier, part[1:])
-        found: _Found | None = ([row], None) if row is not None else None
+        found: _Found | None = ([row], None, False) if row is not None else None
     else:
-        found = _older(conversation, earlier, part)
+        known = _numbered(conversation, earlier, window)
+        found = _older(conversation, known, part)
     if found is None:
         return None
-    messages, older = found
-    answer = HistoryPart(session_id=session_id, part=part, messages=messages, older=older)
+    messages, older, truncated = found
+    answer = HistoryPart(
+        session_id=session_id, part=part, messages=messages, older=older, truncated=truncated
+    )
     return HistoryPart.model_validate(redact_structure(answer.model_dump()))
 
 
-_Found = tuple[list[HistoryMessage], str | None]
+def offered(
+    history: ConversationHistory,
+    conversation: Sequence[ChatMessage],
+    earlier: Earlier | None,
+    window: Sequence[DaemonEvent],
+) -> ConversationHistory:
+    """The first frame, with ``older`` only when there is something to ask for: what an older
+    version threw away is gone."""
+    if history.older is None:
+        return history
+    known = _numbered(conversation, settled(earlier, window), window)
+    _, end = _before(conversation, turn_owners(conversation), known, history.older)
+    if end:
+        return history
+    return history.model_copy(update={"older": None})
+
+
+#: The messages, the key of what comes before them, and whether something did.
+_Found = tuple[list[HistoryMessage], str | None, bool]
+#: The file's messages, each with its turn's number, as far as somebody can number it.
+_Known = Sequence[tuple[EarlierRow, int | None]]
+
+
+def _numbered(
+    conversation: Sequence[ChatMessage],
+    earlier: Earlier | None,
+    window: Sequence[DaemonEvent],
+) -> _Known:
+    if earlier is None:
+        return ()
+    rows = [row for row in earlier.rows if row.said]
+    before = None
+    if earlier.next_turn is None and window and earlier.last_seq + 1 == window[0].seq:
+        # Counted back from the log, as for the first frame.
+        before = history_before_window("", conversation, window).user_turns
+    return list(zip(rows, turn_numbers(rows, before), strict=True))
 
 
 def _whole(
@@ -96,18 +134,25 @@ def _whole(
     return None
 
 
-def _older(
-    conversation: Sequence[ChatMessage], earlier: Earlier | None, part: str
-) -> _Found | None:
+def _before(
+    conversation: Sequence[ChatMessage], owners: Sequence[int], known: _Known, part: str
+) -> tuple[list[_Entry], int | None]:
+    """The chat's messages, and how many of them come before the one that *part* names; None
+    when it names none."""
+    entries = _entries(conversation, owners, known)
+    end = _place(conversation, owners, entries, known, part)
+    if end is None and (seq := _EARLIER.fullmatch(part)) is not None:
+        # Turns that nobody can number: the file is all there is to show, as at the start.
+        entries = [_Entry(turn, row=row) for row, turn in known]
+        end = _of_seq(entries, int(seq.group(1)))
+    return entries, end
+
+
+def _older(conversation: Sequence[ChatMessage], known: _Known, part: str) -> _Found | None:
     """The messages before the one that *part* names, the newest that fit, and the key of
     those before them."""
     owners = turn_owners(conversation)
-    entries = _entries(conversation, owners, earlier)
-    end = _place(conversation, owners, entries, earlier, part)
-    if end is None and earlier is not None and (seq := _EARLIER.fullmatch(part)) is not None:
-        # Turns that nobody can number: the file is all there is to show, as at the start.
-        entries = [_Entry(-1, row=row) for row in earlier.rows if row.said]
-        end = _of_seq(entries, int(seq.group(1)))
+    entries, end = _before(conversation, owners, known, part)
     if end is None:
         return None
     turn_of = {owner: turn for turn, owner in enumerate(owners)}
@@ -127,27 +172,34 @@ def _older(
         if newest and (room < 0 or len(newest) == MAX_ROWS):
             first = entries[began]
             newest.reverse()
-            return newest, (
+            key = (
                 earlier_key(first.row)
                 if first.row is not None
                 else message_key(conversation, owners, first.index)
             )
+            return newest, key, True
         newest.append(shaped)
         began = at
     newest.reverse()
-    return newest, None
+    # The file begins where an older version still threw messages away.
+    starts = entries[0] if entries else None
+    lost = (
+        starts is not None and starts.row is not None and (starts.turn is None or starts.turn > 0)
+    )
+    return newest, None, lost
 
 
 def _entries(
-    conversation: Sequence[ChatMessage], owners: Sequence[int], earlier: Earlier | None
+    conversation: Sequence[ChatMessage], owners: Sequence[int], known: _Known
 ) -> list[_Entry]:
     """The chat's messages, oldest first. In front of a summary stand those of the turns it
     stands for, from the file."""
     before: dict[int, list[_Entry]] = {}
-    rows = [row for row in earlier.rows if row.said] if earlier is not None else []
-    for row, turn in zip(rows, turn_numbers(rows, None), strict=True):
-        if turn is not None and 0 <= turn < len(owners) and is_summary(conversation[owners[turn]]):
-            before.setdefault(owners[turn], []).append(_Entry(turn, row=row))
+    for row, turn in known:
+        # A first message that a hook blocked has no turn before it.
+        at = max(turn, 0) if turn is not None else len(owners)
+        if at < len(owners) and is_summary(conversation[owners[at]]):
+            before.setdefault(owners[at], []).append(_Entry(at, row=row))
     last_of = {owner: turn for turn, owner in enumerate(owners)}
     entries: list[_Entry] = []
     at_turn = -1
@@ -168,7 +220,7 @@ def _place(
     conversation: Sequence[ChatMessage],
     owners: Sequence[int],
     entries: Sequence[_Entry],
-    earlier: Earlier | None,
+    known: _Known,
     part: str,
 ) -> int | None:
     """How many of *entries* come before the message that *part* names."""
@@ -178,9 +230,7 @@ def _place(
         if (at := _of_seq(entries, seq)) is not None:
             return at
         # The conversation tells of that turn itself, with the steps between.
-        rows = [row for row in earlier.rows if row.said] if earlier is not None else []
-        turns = zip(rows, turn_numbers(rows, None), strict=True)
-        row, turn = next(((r, n) for r, n in turns if r.seq == seq), (None, None))
+        row, turn = next(((r, n) for r, n in known if r.seq == seq), (None, None))
         if row is None or turn is None:
             return None
         kind = "a" if row.text is None else "t"
@@ -191,7 +241,10 @@ def _place(
         return None
     if turn > len(owners):
         return None
-    begins = next((at for at, entry in enumerate(entries) if entry.turn >= turn), len(entries))
+    begins = next(
+        (at for at, entry in enumerate(entries) if entry.turn is not None and entry.turn >= turn),
+        len(entries),
+    )
     own = [at for at in range(begins, len(entries)) if entries[at].turn == turn]
     if kind == "z":
         return next((at for at in own if entries[at].row is None), begins)
@@ -205,8 +258,10 @@ def _place(
         if said:
             wanted = owners[turn] + offset
             return min(said, key=lambda at: abs(entries[at].index - wanted))
-    # The first entry of a turn is what the user wrote; the reply comes after it.
-    return begins + 1 if kind == "a" and own and _asks(conversation, entries[begins]) else begins
+    if kind == "t" or not own:
+        return begins
+    # What the user wrote comes first in a turn, then the reply.
+    return next((at for at in own if not _asks(conversation, entries[at])), own[-1] + 1)
 
 
 def _asks(conversation: Sequence[ChatMessage], entry: _Entry) -> bool:

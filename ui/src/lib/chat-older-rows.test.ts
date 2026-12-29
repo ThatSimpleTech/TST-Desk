@@ -47,7 +47,7 @@ function show(message: Partial<HistoryMessage>, older: string | null = null): vo
 }
 
 function whole(part: string, text: string): void {
-	const answer = { type: "history_part", session_id: "s1", seq: 1, part, older: null } as const;
+	const answer = { type: "history_part", session_id: "s1", seq: 1, part, truncated: false, older: null } as const;
 	applyHistoryPart(chat, { ...answer, messages: [{ role: "user", text, tools: [], user_index: 0, folded_turns: 0 }] }, id);
 	flushSync();
 }

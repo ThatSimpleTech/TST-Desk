@@ -5834,7 +5834,8 @@ export interface ConversationHistory extends DaemonEvent {
   messages: HistoryMessage[];
   user_turns: number | null;
   truncated: boolean;
-  /** TD-5597: asks for what was left out. null when nothing was, and from an older daemon. */
+  /** TD-5597: asks for what was left out. null when there is nothing to ask for (an older
+   *  version threw it away), and from an older daemon. */
   older?: string | null;
 }
 
@@ -5848,6 +5849,7 @@ export interface HistoryPart extends DaemonEvent {
   session_id: string;
   part: string;
   messages: HistoryMessage[];
+  truncated?: boolean;
   older?: string | null;
 }
 

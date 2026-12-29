@@ -446,6 +446,8 @@ browser is there), the agent sends files to the chat (`send_file`) as cards you 
 or download to the paired phone, where an APK opens the installer, steering edits the agent
 proposes (`propose_steering_edit`) as a diff that only your Accept writes, a task list the
 agent keeps (`task_list`) in the Plan pane and above the composer that outlives compaction,
+what you asked for once and for good ("never touch the css folder") in your own words at the end of
+every request, with Edit and Remove in the Plan pane,
 questions the agent asks you (`ask_user`) as buttons to tap on the window or the phone,
 a done-check (`stop_check` in `.tst/config.yaml`, or `/goal`) that sends the agent back to work
 when it stops before a command passes or a statement holds, remote attach over

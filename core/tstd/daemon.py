@@ -333,7 +333,7 @@ from .notify.discord import schedule as schedule_discord_notify
 from .notify.ntfy import schedule as schedule_ntfy_notify
 from .notify.slack import schedule as schedule_slack_notify
 from .notify.telegram import schedule as schedule_telegram_notify
-from .older_history import history_part
+from .older_history import history_part, offered
 from .ollama import OllamaServer, Settled, settle_window, tier_changes
 from .own_files import leave_out_old_log
 from .peer_policy import PeerView, outbound_event, service_hosts
@@ -9379,6 +9379,9 @@ class Daemon:
             # TD-5574: with the messages it no longer has.
             earlier = await asyncio.to_thread(self._session_persist.load_earlier, session.id)
             history = await asyncio.to_thread(with_earlier, history, earlier, window)
+            history = await asyncio.to_thread(
+                offered, history, list(session.conversation), earlier, window
+            )
             hosts = service_hosts(self.config.model_dump()) if peer.machine else frozenset()
             await self.ws_server.push(
                 connection, outbound_event(history, peer, hosts).model_dump_json()

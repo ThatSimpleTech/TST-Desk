@@ -69,6 +69,7 @@ const part = (key: string, messages: HistoryMessage[], older: string | null = nu
   seq: 1,
   part: key,
   messages,
+  truncated: older !== null,
   older,
 });
 
@@ -168,6 +169,14 @@ describe("older messages", () => {
     expect(chat.state.messages.at(-2)?.userIndex).toBe(3);
     expect(nextUserIndex(chat.state)).toBe(4);
     expect(new Set(chat.state.messages.map((m) => m.id)).size).toBe(8);
+  });
+
+  it("say at the end when the chat had more that is gone", () => {
+    const chat = boundStore();
+    apply(chat, history([said("user", "old", { user_index: 3 })], "s4"));
+    apply(chat, { ...part("s4", [said("user", "older")]), truncated: true } as DaemonEventUnion);
+    expect(texts(chat)).toEqual(["Older messages in this chat are not shown.", "older", "old"]);
+    expect(chat.store.loadPart(chat.state.messages[0].id)).toBe(false);
   });
 
   it("are not offered by an engine that cannot send them", () => {

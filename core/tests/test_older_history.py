@@ -18,9 +18,17 @@ from tstd import chat_history_rows, earlier_messages, older_history
 from tstd.chat_history import restorable_history
 from tstd.chat_history_rows import MAX_ROWS, TEXT_CAP
 from tstd.earlier_messages import Earlier, add_events, with_earlier
+from tstd.hooks import HOOK_BLOCKED_NOTE
 from tstd.logging import REDACTED
-from tstd.older_history import history_part
-from tstd.protocol import ConversationHistory, DaemonEvent, HistoryMessage, HistoryPart, UserTurn
+from tstd.older_history import history_part, offered
+from tstd.protocol import (
+    AssistantDelta,
+    ConversationHistory,
+    DaemonEvent,
+    HistoryMessage,
+    HistoryPart,
+    UserTurn,
+)
 from tstd.provider import ChatMessage, FunctionCall, ToolCall
 from tstd.session_persist import SessionPersist
 from tstd.session_store import SessionStore
@@ -36,7 +44,8 @@ def little_room(monkeypatch: pytest.MonkeyPatch) -> None:
 def _frame(
     conversation: list[ChatMessage], earlier: Earlier | None, window: Sequence[DaemonEvent]
 ) -> ConversationHistory:
-    return with_earlier(restorable_history(SID, conversation, window), earlier, window)
+    history = with_earlier(restorable_history(SID, conversation, window), earlier, window)
+    return offered(history, conversation, earlier, window)
 
 
 def _all(
@@ -173,6 +182,53 @@ def test_turns_nobody_can_number_come_in_parts_too() -> None:
     rows, parts = _all(frame, conversation, earlier, window)
     assert _texts(rows) == _turns(2, 15)
     assert parts > 1
+
+
+def test_turns_counted_back_from_the_log_stand_where_the_first_frame_puts_them() -> None:
+    """An older version threw the chat's first events away, so the file has no numbers."""
+    log = _Log(first=400)
+    for n in range(2, 6):
+        log.turn(n)
+    window, earlier = log.events[-7:], add_events(None, log.events[:-7])
+    assert earlier.next_turn is None
+    conversation = [PROMPT, _summary(3), _both(3)[0], *_steps(3, 700), _both(3)[1]]
+    conversation += [*_both(4), *_both(5)]
+    frame = _frame(conversation, earlier, window)
+    assert _texts(frame.messages)[:4] == ["question 2", "answer 2", "question 3", "look 303"]
+    # The two turns before are gone: that is said, and nothing is offered.
+    assert (frame.truncated, frame.older) == (True, None)
+
+
+@pytest.mark.usefixtures("little_room")
+def test_the_last_part_says_that_the_chat_had_more() -> None:
+    log = _Log(first=400)
+    for n in range(2, 12):
+        log.turn(n)
+    window, earlier = log.events[-7:], add_events(None, log.events[:-7])
+    conversation = [PROMPT, _summary(10), *_both(10), *_both(11)]
+    frame = _frame(conversation, earlier, window)
+    parts, older = [], frame.older
+    while older is not None:
+        part = history_part(SID, conversation, earlier, window, older)
+        assert part is not None and part.messages
+        parts, older = [*parts, part], part.older
+    assert [part.truncated for part in parts] == [True] * len(parts)
+    assert parts[-1].messages[0].text == "question 2"
+
+
+def test_a_first_message_that_a_hook_blocked_is_not_lost() -> None:
+    log = _Log()
+    log.add(UserTurn(session_id=SID, turn_id="t", content="stopped", seq=1))
+    note = AssistantDelta(session_id=SID, delta=f"{HOOK_BLOCKED_NOTE} no", response_id="n", seq=1)
+    log.add(note)
+    log.turn(0)
+    log.turn(1)
+    earlier = add_events(None, log.events[:-7])
+    conversation = [PROMPT, _summary(1), *_both(1)]
+    part = history_part(SID, conversation, earlier, log.events[-7:], "t1")
+    assert part is not None and not part.truncated
+    assert _texts(part.messages)[0] == "stopped"
+    assert _texts(part.messages)[-2:] == ["question 0", "answer 0"]
 
 
 def test_a_chat_that_fits_has_no_older_part() -> None:

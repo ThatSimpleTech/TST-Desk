@@ -1075,14 +1075,38 @@ message; `/compact` and "Summarize from here" do the same on request
 - **The summary.** With `summary: model` the worker tier writes it, as a
   structured summary under four headings: `## Goal`, `## Decisions`,
   `## Files touched` and `## Open items`. `summary_prompt` replaces the
-  built-in prompt; the worker gets the folded turns (a prior summary whole,
-  then the newest messages first when they do not all fit its window) and,
+  built-in prompt; the worker gets the folded turns (a prior summary whole;
+  when they do not all fit its window, tool results and then answers are
+  shortened, and your own messages stay) and,
   for `/compact guidance`, your guidance. The summary falls back to the
   short extractive one when the worker fails, takes longer than
   `summary_timeout_seconds`, is cut off at `summary_max_tokens`, or, with the
   built-in prompt, answers without the four headings in order. A custom
   prompt's answer only has to be non-empty. Compaction never fails because
   of the worker. `summary: extractive` never calls a model.
+- **What you wrote.** Under the summary stands every message you wrote in the
+  folded turns, word for word, however often the chat is shortened
+  (TD-5597). They may fill a tenth of the model's window. Beyond that the
+  longest are cut in the middle, which `[…]` marks, down to 60 characters
+  each; when even that is too much, the oldest are only counted.
+- **What still fails.** Commands that failed and have not passed since stay
+  in the summary, and in the note of a long turn that folds, with the last
+  three lines each one said (TD-5597).
+- **What holds for the whole chat.** What you say once and mean for good,
+  such as "never touch the css folder", the agent files with `task_list` as
+  a rule. The app takes only words that you wrote. Each request ends with
+  these rules, whole, so no summary can lose or reword them (TD-5597). They
+  block nothing by themselves. The Plan pane shows them under "You asked
+  for", with Edit and Remove. The agent takes one back when you say so in the
+  chat, and the pane says that it did.
+- **What you still see.** The chat stays readable: one line marks where the
+  agent went on from a summary. A very long chat opens with its newest part;
+  "Show older messages" brings the rest, part by part, and "Show the whole
+  message" the rest of a message over 20,000 characters (TD-5597). The steps
+  between your messages and the last answer of each turn are not kept once
+  they have left the chat's log (`session.log_max_events`).
+- **Chats on Grok Build.** Grok keeps and shortens its own conversation, so
+  none of this holds there: no rules, and no section with your words.
 - **When the summary fails.** The extractive one keeps the last summary the
   worker wrote whole, and puts the folded messages under it, about 200
   characters of each and 2,000 in all (TD-5519). Over that, tool calls and

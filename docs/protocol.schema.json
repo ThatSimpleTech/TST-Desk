@@ -17544,7 +17544,7 @@
      "type": "boolean"
     },
     "older": {
-     "description": "TD-5597: asks for what was left out. null when nothing was, and from an older daemon.",
+     "description": "TD-5597: asks for what was left out. null when there is nothing to ask for (an older version threw it away), and from an older daemon.",
      "anyOf": [
       {
        "type": "string"
@@ -17605,6 +17605,10 @@
      },
      "type": "array",
      "default": []
+    },
+    "truncated": {
+     "default": false,
+     "type": "boolean"
     },
     "older": {
      "anyOf": [

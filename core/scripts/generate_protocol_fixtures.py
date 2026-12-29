@@ -2525,6 +2525,7 @@ FIXTURES = {
         session_id="sess-1",
         part="z1",
         messages=[HistoryMessage(role="user", text="Make some notes")],
+        truncated=True,
         older="s901",
     ),
     # TD-5201: the same when the two could not be lined up: no rows, no number.

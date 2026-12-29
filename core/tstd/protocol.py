@@ -8188,7 +8188,8 @@ class ConversationHistory(DaemonEvent):
     messages: list[HistoryMessage] = Field(default_factory=list)
     user_turns: int | None = Field(default=None, ge=0)
     truncated: bool = False
-    #: TD-5597: asks for what was left out. None when nothing was, and from an older daemon.
+    #: TD-5597: asks for what was left out. None when there is nothing to ask for (an older
+    #: version threw it away), and from an older daemon.
     older: str | None = None
 
 
@@ -8196,7 +8197,8 @@ class ConversationHistory(DaemonEvent):
 #: @guide Answers `load_history` (TD-5597): the messages that come right before the ones
 #: the window has, as in `conversation_history`, or the one whose text was cut, whole.
 #: `part` is the key that was asked for. `older` asks for what comes before these, absent
-#: when that is all. Connection-scoped, never logged.
+#: when there is nothing more; `truncated` says that the chat had more, also when an older
+#: version threw it away. Connection-scoped, never logged.
 class HistoryPart(DaemonEvent):
     """More of the conversation from before the replayed window (TD-5597).
 
@@ -8210,6 +8212,7 @@ class HistoryPart(DaemonEvent):
     session_id: str
     part: str
     messages: list[HistoryMessage] = Field(default_factory=list)
+    truncated: bool = False
     older: str | None = None
 
 
