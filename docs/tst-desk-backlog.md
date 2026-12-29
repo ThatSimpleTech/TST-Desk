@@ -18884,3 +18884,17 @@ in the wrong moment was lost, and a cancelled turn read as cut off.
 - [x] Whole jobs for five faults that no job had noticed, and two tests that wait for the right moment
 
 **Size:** 5 · **Depends on:** TD-5568, TD-5569, TD-5571 · **Status:** In review
+
+### TD-5595 — Screenshots that fit, and a small start for small models
+
+A screenshot is about a megabyte, and every request carries the whole chat. After some twenty the host refused the
+request as too big. The older ones were made smaller then, and the provider read the chat again at full price.
+
+- [x] A tool's picture of 200 kB and more joins the chat as a JPEG with the same number of pixels, once, if that is
+      smaller. It never changes after that
+- [x] A picture that is partly see-through, moves, is damaged or of a rare kind stays as it came. So do a file on the
+      disk and what the user attaches
+- [x] Helpers get the same
+- [x] A whole job with thirty screenshots of a megabyte each: every request begins as the one before it
+
+**Size:** 5 · **Depends on:** TD-5556, TD-5588 · **Status:** In review

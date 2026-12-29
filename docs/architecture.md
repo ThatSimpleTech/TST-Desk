@@ -504,6 +504,11 @@ takes a branch's list from the newest `task_list` event of that branch; where th
 `branch_task_list` plays the calls one after the other. Each fold is a `context_compacted` event with the
 trigger `fold`.
 
+**A tool's large picture is made smaller before it is sent (TD-5595).** A picture of 200 kB and more in a
+tool's result joins the chat as a JPEG of the same width and height, if that is smaller
+(`tools/pictures.py`), and stays as it is from then on. So thirty screenshots fit, and none has to be changed
+later. One that is partly see-through, moves or cannot be read stays as it came. So does what the user attaches.
+
 **Older images are made smaller in one step (TD-5556).** After a host refused a request as too big,
 `_fit_prompt` keeps the images of every later request within the bytes that refusal taught
 (`size_recovery.py`). A request over them has every older image made smaller at once

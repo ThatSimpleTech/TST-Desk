@@ -224,6 +224,7 @@ from .tools.boundary import PathGuard
 from .tools.consult import offered_tools
 from .tools.delegate_named import with_named_workers, with_worker_mentions
 from .tools.dispatch import build_decision_request, canonicalize_path_fields
+from .tools.pictures import with_compact_pictures
 from .tools.results import ToolResult as DispatchResult
 from .tools.tool_search import TOOL_SEARCH_NAME
 from .tools.typed_text import mask_typed_text
@@ -1779,6 +1780,8 @@ async def _dispatch_and_append_results(
 
     async def append(r: DispatchResult, args: Mapping[str, Any]) -> None:
         """Append one result as a tool role message and emit its events."""
+        # TD-5595: a large picture has its final form before anybody is told of it.
+        r = await with_compact_pictures(r)
         results.append(r)
         if r.tool_call_id not in left.logged:
             await session.event_log.add(

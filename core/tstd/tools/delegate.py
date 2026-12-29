@@ -120,6 +120,7 @@ from .delegate_worktree import (
     worktree_brief,
 )
 from .dispatch import ToolDispatcher
+from .pictures import with_compact_pictures
 from .registry import Tool, ToolRegistry
 from .results import HandlerFailed, HandlerOutput, HandlerRefusal
 
@@ -896,7 +897,10 @@ async def _child_loop(
         # under its own ids.
         for tc, r in zip(tool_calls, results, strict=True):
             record.add("tool_result", r.output, tool=r.name, status=r.status)
-            content = _tool_message_content(r) if r.images else r.output
+            # TD-5595: a large picture gets its final form now, as in the main loop.
+            content = (
+                _tool_message_content(await with_compact_pictures(r)) if r.images else r.output
+            )
             messages.append(ChatMessage(role="tool", content=content, tool_call_id=tc.id))
 
     key = "delegate.max_iterations" if limits is None else "delegate.background.max_iterations"

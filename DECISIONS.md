@@ -25157,3 +25157,16 @@ Left as it was:
 - Files kept as `.damaged-…` stay as they are when a chat is deleted, and the guide says that they can hold its title.
   Other option: delete them. They are the only copy of what was damaged.
 - The name of a usage export has microseconds, and the file is owner-only like the audit export.
+
+## 2026-12-29 — TD-5595: a tool's large picture has its final form when it joins the chat (Class B)
+
+- From 200 kB on, a tool's picture becomes a JPEG of quality 85 with the same number of pixels, if that is smaller.
+  Other options: send all of them as they came, or make the older ones smaller later (TD-5556). Then the request gets
+  too big, or what was sent changes and the provider reads the chat again.
+- Under 200 kB it stays. Small text on plain ground is smaller as a PNG, and easier to read, so a close-up keeps
+  every pixel.
+- Colour is kept at half the detail, as in most photos. Read by a text recognizer, letters of 9 to 13 px come out as well
+  as before, but for red ones on blue: those are read far worse. Full colour detail costs half as much again and does
+  not mend that.
+- A picture that is partly see-through stays: a JPEG would have to choose what is behind it.
+- What the user attaches is not touched. The step of TD-5556 stays for chats that still get too big.
