@@ -95,8 +95,15 @@ class SentAt:
         """Sent again now, by the same person."""
         return SentAt(_now(), self.zone)
 
+    def local(self) -> str:
+        """The time there, as a clock shows it."""
+        return self._there().strftime("%Y-%m-%d %H:%M")
+
+    def _there(self) -> datetime:
+        return self.at.astimezone(ZoneInfo(self.zone) if self.zone else None)
+
     def note(self) -> str:
-        local = self.at.astimezone(ZoneInfo(self.zone) if self.zone else None)
+        local = self._there()
         offset = local.strftime("%z")
         utc = f"UTC{offset[:3]}:{offset[3:5]}"
         where = f"{self.zone} ({utc})" if self.zone else utc

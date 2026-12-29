@@ -64,6 +64,7 @@ from .provider import (
     tool_definition_payload,
     turn_start_index,
 )
+from .turn_wait import is_job_note
 from .worker_jobs import is_worker_note
 
 __all__ = [
@@ -224,12 +225,16 @@ def is_window_turn(message: ChatMessage) -> bool:
     """Whether *message* is a user message the window shows and numbers.
 
     Not a done-check's feedback (TD-5124), and not the note a background
-    helper leaves (TD-5574): neither has a ``user_turn`` in the log. Counted
+    helper (TD-5574) or command (TD-5602) leaves: none has a ``user_turn`` in
+    the log, unless a command's begins a turn. Counted
     as one, a helper's note moved the place where an edit cuts the chat.
     """
     if message.role != "user" or message.check:
         return False
-    return not (message.steer and is_worker_note(content_as_text(message.content)))
+    if not message.steer:
+        return True
+    text = content_as_text(message.content)
+    return not (is_worker_note(text) or is_job_note(text))
 
 
 def window_user_turns(messages: Sequence[ChatMessage]) -> list[int | None]:

@@ -33,7 +33,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
@@ -75,6 +75,8 @@ from ..provider_refresh import host_label
 from ..reply_retry import goes_on, text_cut
 from ..server_wait import ServerWait, server_failed
 from ..session import Session
+from ..shell_jobs import ShellJobs
+from ..turn_wait import inject_job_notes
 from ..worker_jobs import STOPPED_CODE
 from ..worktree import SessionWorktree
 from .aliases import real_call
@@ -85,6 +87,7 @@ from .delegate_child import (
     CONSULT_TOOL_NAME,
     DELEGATE_KINDS,
     RESEARCH_CHILD_TOOLS,
+    SHELL_JOB_TOOLS,
     SUMMARY_TOKEN_CAP,
     TRANSCRIPT_CHAR_BUDGET,
     WORKER_CHILD_TOOLS,
@@ -340,11 +343,14 @@ def worker_child_registry(
 
     *consult* adds ``consult`` (TD-5119): config offers it to the worker
     tier, which every child runs on. *names*, a named worker's allow list
-    (TD-5133), replaces the kind's tools.
+    (TD-5133), replaces the kind's tools. Whoever has ``shell`` has the tools for its
+    background commands.
     """
     child = ToolRegistry()
     if names is None:
         names = (*CHILD_TOOLS[kind], CONSULT_TOOL_NAME) if consult else CHILD_TOOLS[kind]
+    if "shell" in names:
+        names = (*names, *SHELL_JOB_TOOLS)
     for name in names:
         if name in ("delegate", "workflow"):
             continue
@@ -444,25 +450,27 @@ async def run_child_task(parent: Session, spec: ChildTask) -> ChildDone:
             parent, spec.worktree, forced=spec.isolate_writer and writes
         )
     try:
-        end = await _child_loop(
-            parent=parent,
-            task=spec.task,
-            context=spec.context,
-            kind=resolved,
-            transcript=steps,
-            worktree=own_tree,
-            named=named,
-            call_id=spec.call_id,
-            tier=spec.tier,
-            source=spec.source,
-            transcript_budget=spec.transcript_budget,
-            parent_call_id=spec.parent_call_id,
-            index=spec.index,
-            label=spec.label,
-            limits=spec.limits,
-            progress=spec.progress,
-            tag=spec.tag,
-        )
+        async with _helpers_commands() as commands:
+            end = await _child_loop(
+                parent=parent,
+                task=spec.task,
+                context=spec.context,
+                kind=resolved,
+                transcript=steps,
+                worktree=own_tree,
+                named=named,
+                call_id=spec.call_id,
+                tier=spec.tier,
+                source=spec.source,
+                transcript_budget=spec.transcript_budget,
+                parent_call_id=spec.parent_call_id,
+                index=spec.index,
+                label=spec.label,
+                limits=spec.limits,
+                progress=spec.progress,
+                tag=spec.tag,
+                commands=commands,
+            )
     except HandlerRefusal as e:
         await close_child_tree(own_tree, spec.task, steps)
         raise HandlerRefusal(e.code, e.message, tuple(steps)) from e
@@ -509,17 +517,31 @@ async def run_worker_child(
     named worker (TD-5133): its tools, tier, prompt and policy rules.
     Returns the capped summary.
     """
-    end = await _child_loop(
-        parent=parent,
-        task=task,
-        context=context,
-        kind=kind,
-        transcript=transcript,
-        worktree=worktree,
-        named=named,
-        call_id=call_id,
-    )
+    async with _helpers_commands() as commands:
+        end = await _child_loop(
+            parent=parent,
+            task=task,
+            context=context,
+            kind=kind,
+            transcript=transcript,
+            worktree=worktree,
+            named=named,
+            call_id=call_id,
+            commands=commands,
+        )
     return end.summary
+
+
+@contextlib.asynccontextmanager
+async def _helpers_commands() -> AsyncIterator[list[ShellJobs]]:
+    """The background commands of a helper, which end with it, however it ends: nobody would
+    read or stop them any more (TD-5602)."""
+    commands: list[ShellJobs] = []
+    try:
+        yield commands
+    finally:
+        for jobs in commands:
+            await asyncio.shield(jobs.stop_all())
 
 
 async def _child_loop(
@@ -541,8 +563,11 @@ async def _child_loop(
     limits: WorkerLimits | None = None,
     progress: Callable[[float], Awaitable[None]] | None = None,
     tag: WorkerTag | None = None,
+    commands: list[ShellJobs],
 ) -> _ChildEnd:
     """:func:`run_worker_child`'s loop, also saying why it stopped early.
+
+    The child's background commands join *commands*.
 
     *tag* is the run a background worker was given at spawn; without one the
     run is named and announced here, while its call is being dispatched.
@@ -605,6 +630,8 @@ async def _child_loop(
     child.parent_id = parent.id
     child.strands = parent.strands
     child.worker_tag = tag
+    child.shell_jobs.keep = parent.shell_jobs.keep_for(tag.worker_id)
+    commands.append(child.shell_jobs)
     child.boundary_config = parent.boundary_config
     # The session's own config, not the library cache (TD-4843): web_search
     # and web_fetch read their endpoints from it, the registry's host
@@ -777,6 +804,8 @@ async def _child_loop(
         violation = _child_cap_violation(parent, tracker, runtime.session_start, used, skip_all)
         if violation is not None:
             return stop(violation)
+        # TD-5602: a background command of its own that ended meanwhile.
+        await inject_job_notes(child, messages)
         runtime.child_calls += 1
         child_runtime.iterations = used + 1
 

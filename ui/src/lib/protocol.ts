@@ -322,6 +322,16 @@ export interface RetryTurn extends ClientMessage {
   session_id: string;
 }
 
+/** End the wait the running turn is in (TD-5602).
+ *
+ *  The agent waits with `wait_for` for a background command or a time. The person may tell
+ *  it to go on without; the command runs on. The daemon answers with the `turn_wait` that
+ *  ends it. */
+export interface EndWait extends ClientMessage {
+  type: "end_wait";
+  session_id: string;
+}
+
 /** Compact the conversation now (TD-5109).
  *
  *  Without `user_index`: everything before the last user turn becomes a summary (`/compact`
@@ -2271,6 +2281,7 @@ export type ClientMessageUnion =
   | RevokePolicyRule
   | ForkFrom
   | RetryTurn
+  | EndWait
   | CompactContext
   | SetBranch
   | PreviewRestoreFiles
@@ -2700,6 +2711,9 @@ export interface UserTurn extends DaemonEvent {
   /** Additive (TD-5581): `[REDACTED]` in this row hides a value on the screen that the
    *  model did read. Set by the log's scrub; null when it hid nothing. */
   masked?: boolean | null;
+  /** Additive (TD-5602): no person wrote it. The app started the turn, because a background
+   *  command ended; `content` says it in one sentence. */
+  from_app?: boolean;
 }
 
 /** The message with this id is saved on disk (TD-5508).
@@ -4012,6 +4026,8 @@ export interface ShellJobInfo {
   /** Unix seconds. */
   started_at: number;
   ended_at: number | null;
+  /** Additive (TD-5602): the turn is over, and the chat goes on once this ends. */
+  awaited?: boolean;
 }
 
 /** The session's background shell jobs, after any of them changed (TD-5137).
@@ -4022,6 +4038,28 @@ export interface ShellJobs extends DaemonEvent {
   type: "shell_jobs";
   session_id: string;
   jobs: ShellJobInfo[];
+}
+
+/** What a turn waits for (TD-5602): a background command, a time, or the first of both. */
+export interface TurnWaitsFor {
+  /** The background command, as `shell_jobs` lists it; null when it waits for a time. */
+  job_id: string | null;
+  command: string | null;
+  /** Unix seconds; null without a time. */
+  until: number | null;
+  /** What the agent says it waits for. */
+  why: string;
+}
+
+/** What woke the agent. `stop`: the turn was stopped while it waited. */
+export type TurnWokenBy = "job" | "time" | "message" | "go_on" | "stop";
+
+/** The running turn waits for something, or something woke the agent (TD-5602). */
+export interface TurnWait extends DaemonEvent {
+  type: "turn_wait";
+  session_id: string;
+  waiting: TurnWaitsFor | null;
+  woken_by: TurnWokenBy | null;
 }
 
 export type WorkerState =
@@ -6051,6 +6089,8 @@ export interface HistoryMessage {
   /** Additive (TD-5597): `text` is cut, and `load_history` with this gives all of it. null
    *  when it is whole, or the daemon predates it. */
   whole?: string | null;
+  /** Additive (TD-5602): as on `user_turn`. The app began this turn, not the person. */
+  from_app?: boolean;
 }
 
 /** The conversation from before the replayed window (TD-5201).
@@ -6777,6 +6817,7 @@ export type DaemonEventUnion =
   | TodoLoop
   | GoalCheck
   | ShellJobs
+  | TurnWait
   | WorktreeState
   | StopCheck
   | HookRun

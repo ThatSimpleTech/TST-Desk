@@ -1,16 +1,16 @@
-"""Background shell jobs: start one, adopt a timed-out command (TD-5137).
+"""Background shell jobs: start one, adopt a command that outlives its time (TD-5137).
 
 ``shell`` with ``background: true`` runs here: the command is checked and
 classified exactly like a foreground one (it is the same ``shell`` call), it
 starts under the same environment, memory cap and process group, and its
 output goes to a :class:`~tstd.shell_jobs.ShellJob` instead of the result.
-``on_timeout: "background"`` reaches :func:`adopt_job` from the foreground
-path: the running command and its readers move to a job, and the result
-returns with what the command printed so far.
+A command that reaches its time reaches :func:`adopt_job` from the foreground
+path, unless ``on_timeout: "kill"`` was asked for: the running command and its
+readers move to a job, and the result returns with what it printed so far.
 
-A job runs only in an interactive top-level session. A delegated child is
-gone when its task returns, so nothing would ever read or stop its job, and
-an autonomy run's commands run in a container whose lifetime is the call.
+Every kind of session may hold one (TD-5602). What still runs when a helper, a
+scheduled run, ``tst run`` or an unattended run is over is stopped then:
+nobody would read or stop it any more.
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ from ..proc_lifecycle import reap_subprocess, retain_subprocess_transport
 from ..session import Session
 from ..shell_jobs import ShellJob
 from ..shell_watch import ShellWatch
+from ..turn_wait import job_ended
 from . import shell_memory
 from .ask_user import denies_every_ask
 from .covered import running_call
@@ -45,18 +46,6 @@ _REAP_SECS = 5.0
 _log = logging.getLogger(__name__)
 
 
-def job_refusal(session: Session) -> str | None:
-    """Why *session* cannot hold a background job now, or None."""
-    if session.delegate_depth > 0:
-        return "a delegated task cannot start a background job; run it in the foreground"
-    # TD-5137: every run nobody watches. An autonomy run, a scheduled
-    # job's turn, and a ``tst run --on-ask deny-and-continue`` turn all
-    # return (or keep looping) with no one to read or stop the job.
-    if session.autonomy or session.scheduled_run or denies_every_ask(session):
-        return "an unattended run cannot start a background job; run it in the foreground"
-    return session.shell_jobs.refusal()
-
-
 async def _kill_and_reap(proc: asyncio.subprocess.Process) -> str | None:
     """Kill the job's process group and wait for the leader to exit."""
     note = await _kill_process_group_offloaded(proc)
@@ -66,7 +55,8 @@ async def _kill_and_reap(proc: asyncio.subprocess.Process) -> str | None:
 
 
 def _new_job(session: Session, command: str, proc: asyncio.subprocess.Process) -> ShellJob:
-    job = session.shell_jobs.new_job(command, lambda: _kill_and_reap(proc), running_call())
+    jobs = session.shell_jobs
+    job = jobs.new_job(command, lambda: _kill_and_reap(proc), running_call(), proc.pid)
     job.full = FullOutput(session.scratch_path, job.job_id)
     return job
 
@@ -100,6 +90,7 @@ async def _watch(
     await session.shell_jobs.finished(job, proc.returncode)
     if session.undo is not None:
         session.undo.job_ended(job.call_id)
+    await job_ended(session, job)
 
 
 async def start_job(
@@ -109,7 +100,7 @@ async def start_job(
 
     *sandboxed* runs it in the interactive shell sandbox (TD-5138).
     """
-    refusal = job_refusal(session)
+    refusal = session.shell_jobs.refusal()
     if refusal is not None:
         raise HandlerRefusal("shell_job_refused", refusal)
     guard = shell_sandbox.guard_snapshot(session.workspace_path) if sandboxed else None
@@ -149,9 +140,9 @@ async def start_job(
     sandbox = f"\n{sandbox_note(session)}" if sandboxed else ""
     return (
         f"started background job {job.job_id} (pid {proc.pid}).\n"
-        f"Read its output with shell_job_output job_id={job.job_id}; "
-        f"end it with shell_job_stop job_id={job.job_id}. "
-        "It stops when the session ends."
+        f"Read its output with shell_job_output job_id={job.job_id}; wait for its end with "
+        f"wait_for job_id={job.job_id}; end it with shell_job_stop job_id={job.job_id}. "
+        f"{_ends_with(session)}"
         f"{sandbox}"
     )
 
@@ -167,23 +158,35 @@ async def adopt_job(
     guard: shell_sandbox.GuardSnapshot | None = None,
     watch: ShellWatch | None = None,
 ) -> str:
-    """Move a command that hit its timeout to a job. Returns the result header.
+    """Move a command that outlived its time to a job. Returns the result header.
 
-    Sets ``route.job`` only when the job was made; otherwise the caller
-    kills the command as before, and the header is empty.
+    Also when as many run already as the agent may start (TD-5602). Sets ``route.job`` only
+    when the job was made: not in a session that has ended, where the caller kills the
+    command and the header is empty.
     """
-    if job_refusal(session) is not None:
+    if session.shell_jobs.closed:
         return ""
     job = _new_job(session, command, proc)
     route.job = job
     if watch is not None:
         watch.kept = True  # the job reads it when it ends
+    job.expected = True
     job.watcher = asyncio.create_task(
         _watch(session, job, proc, work, guard, watch), name=job.job_id
     )
     await session.shell_jobs.add(job)
     return (
-        f"still running after {timeout_secs}s — moved to background job {job.job_id}. "
-        f"The output so far is below; shell_job_output job_id={job.job_id} reads what comes "
-        f"next, and shell_job_stop job_id={job.job_id} ends it."
+        f"still running after {timeout_secs}s — moved to background job {job.job_id}, where it "
+        f"goes on. The output so far is below. wait_for job_id={job.job_id} waits for its end, "
+        f"shell_job_output job_id={job.job_id} reads what comes next, and if it hangs, "
+        f"shell_job_stop job_id={job.job_id} ends it."
     )
+
+
+def _ends_with(session: Session) -> str:
+    """What ends the job at the latest."""
+    if session.delegate_depth > 0:
+        return "It stops when you hand in your report."
+    if session.autonomy or session.scheduled_run or denies_every_ask(session):
+        return "It stops when this run ends."
+    return "It stops when the session ends."

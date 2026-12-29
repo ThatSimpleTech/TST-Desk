@@ -154,7 +154,7 @@ async def test_an_outside_tool_is_covered(new_chat: NewChat) -> None:
 async def test_a_command_that_runs_out_of_time(new_chat: NewChat) -> None:
     chat = new_chat()
     turn = await chat.says()
-    result = await chat.shell("echo two > a.txt; sleep 30", timeout_secs=1)
+    result = await chat.shell("echo two > a.txt; sleep 30", timeout_secs=1, on_timeout="kill")
     assert "timed out" in result.output
     assert await chat.changed(turn) == {"a.txt": ("changed", "this")}
 

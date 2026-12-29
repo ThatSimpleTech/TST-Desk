@@ -364,7 +364,7 @@ def _yes_needs(run: str, shortfall: str | None) -> str:
         )
     text = f" Yes needs a check that passes after your last edit, and the last one {shortfall}. "
     if shortfall == NOT_ENDED:
-        return text + "Read it with shell_job_output until it ends, or run it again."
+        return text + "Wait for its end with wait_for, or run it again."
     if shortfall == SHOWED_NOTHING:
         return text + f"Look at what you changed, or run another check ({CHECK_KINDS})."
     return (

@@ -181,6 +181,7 @@ from .protocol import (
     TodoLoopKind,
 )
 from .provider import ChatMessage, ToolDefinition, content_as_text
+from .shell_jobs import JOB_READERS
 from .task_list import (
     ITEM_MAX_CHARS,
     LIST_MAX_ITEMS,
@@ -1289,7 +1290,7 @@ class TurnTodoLoop:
             [
                 (name, arguments)
                 for change, (name, arguments, result) in zip(changes, ran, strict=True)
-                if (change or name == "shell_job_output") and took_effect(result)
+                if (change or name in JOB_READERS) and took_effect(result)
             ]
         )
         if root is not None:

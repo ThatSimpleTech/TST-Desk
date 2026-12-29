@@ -54,6 +54,10 @@ RESEARCH_CHILD_TOOLS: tuple[str, ...] = (
     "web_fetch",
 )
 
+#: What goes with ``shell`` in any helper: a command that outlives its time goes on in
+#: the background there too (TD-5602).
+SHELL_JOB_TOOLS: tuple[str, ...] = ("shell_job_output", "wait_for", "shell_job_stop")
+
 #: Added to either kind when config offers ``consult`` to the worker tier
 #: (TD-5119). It reads and writes nothing; it asks the brain or validator.
 CONSULT_TOOL_NAME = "consult"

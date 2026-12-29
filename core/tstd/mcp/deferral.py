@@ -71,6 +71,7 @@ CORE_TOOLS = frozenset(
         "shell",
         "shell_job_output",
         "shell_job_stop",
+        "wait_for",
         "web_search",
         "web_fetch",
         "task_list",

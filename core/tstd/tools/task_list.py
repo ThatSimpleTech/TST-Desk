@@ -60,7 +60,7 @@ _THEN = (
     "you already have is no reason) or dropped (no longer wanted, or another item covers it), "
     "the last two with the reason in note. A blocked one also has ask (what the user must decide, "
     "give or do) or waits_for (what else it waits for): one plain sentence to the user, shown "
-    "under your reply. "
+    "under your reply. For something you started, or a time you know, use wait_for instead. "
 )
 
 _CHECKS = (

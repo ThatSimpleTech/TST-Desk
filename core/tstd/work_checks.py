@@ -27,6 +27,7 @@ from .look_only import looks_only
 from .no_page import says_no_page
 from .scratch import SCRATCH_PARTS
 from .shell_edits import ShellEdits, changes_files, shell_edits
+from .shell_jobs import JOB_READERS
 from .shell_read_only import READ_ONLY_ENTRIES
 from .shell_read_only import match as read_only_match
 from .turn_seal import CUT_CODE
@@ -210,7 +211,7 @@ class ShellChecks:
 
     def reads(self, name: str, arguments: Mapping[str, Any]) -> bool:
         """Whether the call reads the output of a check that went to the background."""
-        return name == "shell_job_output" and arguments.get("job_id") in self._jobs
+        return name in JOB_READERS and arguments.get("job_id") in self._jobs
 
     def job_exit_code(self, arguments: Mapping[str, Any], result: ToolResult) -> int | None:
         """The exit code of the job :meth:`reads` found, or None while it runs.

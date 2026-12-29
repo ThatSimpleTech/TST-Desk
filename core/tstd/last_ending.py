@@ -60,6 +60,7 @@ from .protocol import ToolResult as ToolResultEvent
 from .task_list import explained, names_step, shares_word
 from .tools.results import ToolResult
 from .turn_outcome import NEED_TEXT_CHARS
+from .turn_wait import GO_ON
 from .unmerged import UNMERGED
 from .work_checks import changed_files, shown_command, took_effect
 
@@ -118,6 +119,8 @@ class LastEnding:
     def _asked(self) -> Asked:
         """What the message that this turn answers says."""
         said = [e for e in self._since if isinstance(e, UserTurn) and e.steer is None][-1:]
+        if said and said[0].from_app:
+            return Asked(GO_ON)
         return Asked(" ".join(words_of(said)))
 
     def conflict(self) -> tuple[str, bool] | None:

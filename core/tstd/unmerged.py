@@ -22,6 +22,7 @@ from typing import Any
 from .file_changes import MAX_READ_BYTES
 from .git_raw import run_git
 from .shell_edits import line_writes
+from .shell_jobs import JOB_READERS
 
 #: Why the ending names such a file.
 UNMERGED = "git could not merge it, and the conflict is still open"
@@ -99,7 +100,7 @@ class UnmergedFiles:
             self.older = [file for file in self.older if file in open_now or _has_marks(file)]
         if not self._before:
             return
-        reads_job = any(name == "shell_job_output" for name, _ in calls)
+        reads_job = any(name in JOB_READERS for name, _ in calls)
         if not (self.left or reads_job or _by_git(calls, root)):
             return
         left: list[Path] = []

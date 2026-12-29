@@ -1,12 +1,16 @@
 """Background shell jobs a session owns (TD-5137).
 
-``shell`` with ``background: true`` (or a foreground command that hits its
-timeout with ``on_timeout: "background"``) leaves its process running and
-hands it to the session's :class:`ShellJobs`. The model reads what the job
-printed since its last read with ``shell_job_output`` and ends it with
-``shell_job_stop``. The daemon owns the jobs, as it owns the session (AGENTS
-directive 5): a job outlives the window, never the session. Ending the
-session (cancel, delete, daemon shutdown) kills every job's process group.
+``shell`` with ``background: true``, or a command that outlives its time, leaves its
+process running and hands it to the session's :class:`ShellJobs`. The model reads what
+the job printed since its last read with ``shell_job_output``, waits for its end with
+``wait_for`` and ends it with ``shell_job_stop``. When it ends by itself, the model is told
+(``turn_wait.py``). The daemon owns the jobs, as it owns the session (AGENTS directive 5):
+a job outlives the window, never the session. Ending the session (cancel, delete, daemon
+shutdown) kills every job's process group; a run that nobody watches, and a helper, leave
+none behind either (:meth:`ShellJobs.stop_running`).
+
+A crash kills nothing. So the process of each job is kept with the chat (*keep*), and the
+next start ends exactly those (``left_processes.py``).
 
 This module knows nothing about processes: the shell tool hands each job a
 ``kill`` callback and a watcher task, so the session can import it without
@@ -18,17 +22,25 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import re
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass, field
+from typing import Any
 
 from .full_output import FullOutput
-from .protocol import DaemonEvent, ShellJobInfo, ShellJobStatus
+from .left_processes import LeftProcess, end_left
+from .logging import get_logger
+from .protocol import AssistantModel, DaemonEvent, ShellJobInfo, ShellJobStatus
 from .protocol import ShellJobs as ShellJobsEvent
+
+log = get_logger(__name__)
 
 #: Running jobs one session may hold at once. A dev server, a watch build
 #: and a log tail fit; a loop that keeps starting jobs is refused.
 MAX_RUNNING_JOBS = 8
+#: The tools that read how a job ended.
+JOB_READERS = frozenset({"shell_job_output", "wait_for"})
 #: Finished jobs kept in the list (and the event) beside the running ones.
 MAX_FINISHED_JOBS = 16
 #: Output a job keeps in memory that nothing has read yet; older text is only
@@ -45,6 +57,8 @@ _STOP_GRACE_SECS = 5.0
 
 Kill = Callable[[], Awaitable[str | None]]
 Emit = Callable[[list[ShellJobInfo]], Awaitable[None]]
+#: Writes the running jobs' processes for the chat, or removes the file on None.
+KeepJobs = Callable[[dict[str, Any] | None], Awaitable[None]]
 
 
 @dataclass
@@ -101,6 +115,10 @@ class JobOutput:
         shown_from = self.end - len(tail)
         return [(name, end) for name, (end, at) in self._streams.items() if at < shown_from]
 
+    def last(self, lines: int, chars: int) -> str:
+        """The last lines of all it printed, read or not."""
+        return "\n".join(self._text.rstrip()[-chars:].splitlines()[-lines:])
+
     def mark_read(self) -> None:
         self._cursor = self.end
         self._streams.clear()
@@ -135,6 +153,17 @@ class ShellJob:
     watcher: asyncio.Task[None] | None = None
     #: The call that started it, as the undo knows it (``tools.covered``).
     call_id: str = ""
+    #: The number of its process, and that process as a start after a crash finds it.
+    pid: int | None = None
+    process: LeftProcess | None = None
+    #: It outlived its command's time, or the agent waited for it: it is to end by itself.
+    expected: bool = False
+    #: The turn is over, and the chat goes on once this ends (:meth:`ShellJobs.leave`).
+    awaited: bool = False
+    #: It ended by itself, or was lost, and the agent has not been told.
+    untold: bool = False
+    #: Set once it has ended, however.
+    over: asyncio.Event = field(default_factory=asyncio.Event)
     _changed: asyncio.Event = field(default_factory=asyncio.Event)
 
     async def add(self, text: str, stream: str = "stdout") -> None:
@@ -160,13 +189,16 @@ class ShellJob:
             exit_code=self.exit_code,
             started_at=self.started_at,
             ended_at=self.ended_at,
+            awaited=self.awaited,
         )
 
     def _end(self, status: ShellJobStatus, exit_code: int | None) -> None:
         self.status = status
         self.exit_code = exit_code
         self.ended_at = time.time()
+        self.untold = status in ("exited", "lost")
         self._changed.set()
+        self.over.set()
 
 
 class ShellJobs:
@@ -174,9 +206,16 @@ class ShellJobs:
 
     def __init__(self, emit: Emit) -> None:
         self._emit = emit
+        #: Set by the daemon, for a chat that is kept.
+        self.keep: KeepJobs | None = None
+        self._kept: dict[str, Any] | None = None
+        #: The processes of the helpers' jobs, which no chat of their own keeps.
+        self._of_helpers: dict[str, list[dict[str, Any]]] = {}
         self._jobs: dict[str, ShellJob] = {}
         self._next = 1
         self._closed = False
+        #: Those that ran before the turn began.
+        self._from_before: frozenset[str] = frozenset()
 
     def get(self, job_id: str) -> ShellJob | None:
         return self._jobs.get(job_id)
@@ -192,8 +231,18 @@ class ShellJobs:
     def running(self) -> int:
         return sum(1 for job in self._jobs.values() if job.status == "running")
 
+    @property
+    def closed(self) -> bool:
+        """The session has ended: no command may stay behind."""
+        return self._closed
+
+    def untold(self) -> Sequence[ShellJob]:
+        """The jobs that ended and that the agent has not been told of, oldest first."""
+        return [job for job in self._jobs.values() if job.untold]
+
     def refusal(self) -> str | None:
-        """Why a new job cannot start now, or None."""
+        """Why the agent cannot start one more now, or None. A command that only outlived
+        its time is never refused: it runs already."""
         if self._closed:
             return "this session has ended; it cannot start a background job"
         if self.running >= MAX_RUNNING_JOBS:
@@ -203,15 +252,19 @@ class ShellJobs:
             )
         return None
 
-    def new_job(self, command: str, kill: Kill, call_id: str = "") -> ShellJob:
+    def new_job(
+        self, command: str, kill: Kill, call_id: str = "", pid: int | None = None
+    ) -> ShellJob:
         """A job, numbered in this session's order. ``add`` lists it."""
-        job = ShellJob(job_id=f"job-{self._next}", command=command, kill=kill, call_id=call_id)
+        job = ShellJob(f"job-{self._next}", command, kill, call_id=call_id, pid=pid)
         self._next += 1
         return job
 
     async def add(self, job: ShellJob) -> None:
         self._jobs[job.job_id] = job
         self._prune()
+        if self.keep is not None and job.pid is not None:
+            job.process = await asyncio.to_thread(LeftProcess.of, job.pid)
         await self._changed()
 
     async def finished(self, job: ShellJob, exit_code: int | None) -> None:
@@ -238,22 +291,85 @@ class ShellJobs:
         await self._changed()
         return note
 
-    async def stop_all(self) -> None:
-        """The session ended: kill every running job and take no new ones."""
-        self._closed = True
+    async def begin_turn(self) -> None:
+        """A turn begins: what runs now is not that turn's, and the chat waits no more."""
+        self._from_before = frozenset(j.job_id for j in self.list() if j.status == "running")
         for job in self.list():
-            if job.status == "running":
-                await self.stop(job)
+            job.awaited = False
+        await self._save()
 
-    async def expire_restored(self, events: Sequence[DaemonEvent]) -> None:
-        """After a restart, log the old daemon's running jobs as ``lost``.
+    @property
+    def chat_waits(self) -> bool:
+        """Whether a command runs that the chat goes on after, with no turn open."""
+        return any(job.awaited and job.status == "running" for job in self.list())
 
-        They belonged to a process that is gone, so this daemon can neither
-        read nor stop them; the window must not keep showing them running.
+    async def leave(self, named: str) -> Sequence[ShellJob]:
+        """The turn ends, and the chat waits for what *named* says. The commands among it:
+        those it names, else those that are to end by themselves."""
+        running = [job for job in self.list() if job.status == "running"]
+        by_name = [j for j in running if re.search(rf"\b{re.escape(j.job_id)}\b", named)]
+        waits = by_name or [job for job in running if job.expected]
+        for job in waits:
+            job.awaited = True
+        if waits:
+            await self._changed()
+        return waits
+
+    async def stop_running(
+        self, *, of_turn: bool = False, status: ShellJobStatus = "stopped"
+    ) -> None:
+        """Kill what still runs; new jobs may start. *of_turn*: only what began in this turn."""
+        for job in self.list():
+            if job.status == "running" and not (of_turn and job.job_id in self._from_before):
+                await self.stop(job, status)
+
+    async def stop_all(self, status: ShellJobStatus = "stopped") -> None:
+        """The session ended: kill every running job and take no new ones. ``lost`` when TST
+        Desk stops, and the chat goes on later without them."""
+        self._closed = True
+        await self.stop_running(status=status)
+
+    def keep_for(self, helper: str) -> KeepJobs | None:
+        """What keeps the jobs of *helper*, beside this chat's own."""
+        if self.keep is None:
+            return None
+
+        async def keep(row: dict[str, Any] | None) -> None:
+            self._of_helpers.pop(helper, None)
+            if row is not None:
+                self._of_helpers[helper] = row["jobs"]
+            await self._save()
+
+        return keep
+
+    async def restore(self, events: Sequence[DaemonEvent], left: object = None) -> None:
+        """After a restart: the old daemon's jobs, those that ran then as ``lost``.
+
+        They belonged to a process that is gone, so this daemon can neither read nor stop
+        them. A new job gets a number of its own, and the agent is told of those that it
+        still takes for running. *left* is what was kept of their processes: there only when
+        TST Desk crashed. Those are ended, so that nothing holds a port that nobody uses.
         """
+        if left is not None:
+            await asyncio.to_thread(end_left, left)
+            if self.keep is not None:
+                with contextlib.suppress(OSError):
+                    await self.keep(None)
+        newest = _newest(events)
+        if newest is None:
+            return
         lost = lost_jobs_after_restart(events)
+        for info in lost or newest.jobs:
+            job = ShellJob(info.job_id, info.command, _nothing_to_kill, started_at=info.started_at)
+            job.status, job.exit_code = info.status, info.exit_code
+            job.ended_at, job.awaited = info.ended_at, info.awaited
+            job.over.set()
+            self._jobs[job.job_id] = job
+        for job_id in _untold(events, {info.job_id for info in lost or newest.jobs}):
+            self._jobs[job_id].untold = True
+        self._next = 1 + max((_number(job_id) for job_id in _known(events)), default=0)
         if lost is not None:
-            await self._emit(lost)
+            await self._changed()
 
     def _prune(self) -> None:
         finished = [j for j in self._jobs.values() if j.status != "running"]
@@ -262,7 +378,55 @@ class ShellJobs:
 
     async def _changed(self) -> None:
         self._prune()
+        await self._save()
         await self._emit([job.info() for job in self._jobs.values()])
+
+    async def _save(self) -> None:
+        """Keep which processes run, so that a start after a crash can end them, and whether
+        the chat waits for one, so that a start goes on with it."""
+        running = [j for j in self._jobs.values() if j.status == "running" and j.process]
+        rows = [{"job_id": j.job_id, **j.process.row()} for j in running if j.process]
+        rows += [one for jobs in self._of_helpers.values() for one in jobs]
+        waits = any(j.awaited and (j.status == "running" or j.untold) for j in self.list())
+        row = {"jobs": rows, "waits": waits} if rows or waits else None
+        if self.keep is None or row == self._kept:
+            return
+        try:
+            await self.keep(row)
+            self._kept = row
+        except OSError as e:
+            log.warning("background jobs not kept", extra={"extra_fields": {"error": str(e)}})
+
+
+async def _nothing_to_kill() -> None:
+    """The job was another daemon's."""
+
+
+def _newest(events: Sequence[DaemonEvent]) -> ShellJobsEvent | None:
+    return next((e for e in reversed(events) if isinstance(e, ShellJobsEvent)), None)
+
+
+def _known(events: Sequence[DaemonEvent]) -> set[str]:
+    """Every job the log knows, also those that its newest list has let go."""
+    return {job.job_id for e in events if isinstance(e, ShellJobsEvent) for job in e.jobs}
+
+
+def _number(job_id: str) -> int:
+    digits = job_id.rpartition("-")[2]
+    return int(digits) if digits.isdigit() else 0
+
+
+def _untold(events: Sequence[DaemonEvent], listed: Collection[str]) -> list[str]:
+    """Those of *listed* that ran the last time the agent said something: it does not know
+    that they are over. One that it stopped itself, or that Stop ended, it knows."""
+    said = next((e.seq for e in reversed(events) if isinstance(e, AssistantModel)), 0)
+    before = _newest([e for e in events if e.seq < said])
+    ran = {job.job_id for job in before.jobs if job.status == "running"} if before else set()
+    since = [e for e in events if isinstance(e, ShellJobsEvent) and e.seq > said]
+    ran |= {job.job_id for e in since for job in e.jobs if job.status == "running"}
+    newest = _newest(events)
+    states = {job.job_id: job.status for job in newest.jobs} if newest is not None else {}
+    return [j for j in states if j in listed and j in ran and states[j] != "stopped"]
 
 
 def lost_jobs_after_restart(events: Sequence[DaemonEvent]) -> list[ShellJobInfo] | None:
@@ -271,7 +435,7 @@ def lost_jobs_after_restart(events: Sequence[DaemonEvent]) -> list[ShellJobInfo]
     None when nothing was running. A revived session has a new daemon, and
     the old daemon's jobs are not this one's to read or stop.
     """
-    newest = next((e for e in reversed(events) if isinstance(e, ShellJobsEvent)), None)
+    newest = _newest(events)
     if newest is None or not any(j.status == "running" for j in newest.jobs):
         return None
     return [

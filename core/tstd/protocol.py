@@ -628,6 +628,21 @@ class RetryTurn(ClientMessage):
     session_id: str
 
 
+#: @guide "Go on now" (TD-5602): end the wait the turn is in (`turn_wait`) and let the
+#: agent go on without what it waited for. A background command goes on running. Refused
+#: with `nothing_waits` when the turn waits for nothing.
+class EndWait(ClientMessage):
+    """End the wait the running turn is in (TD-5602).
+
+    The agent waits with ``wait_for`` for a background command or a time. The
+    person may tell it to go on without; the command runs on. The daemon
+    answers with the ``turn_wait`` that ends it.
+    """
+
+    type: Literal["end_wait"] = "end_wait"
+    session_id: str
+
+
 #: @guide Compact now: everything before the latest user turn, or from a given user turn
 #: on, with optional guidance (TD-5109). Refused mid-turn. The compacted conversation is
 #: saved before `context_compacted` goes out, so it survives a restart. Forwarded for
@@ -4077,6 +4092,9 @@ class UserTurn(DaemonEvent):
     #: Additive (TD-5581): ``[REDACTED]`` in this row hides a value on the screen that
     #: the model did read. Set by the log's scrub; None when it hid nothing.
     masked: bool | None = None
+    #: Additive (TD-5602): no person wrote it. The app started the turn, because a
+    #: background command ended; ``content`` says it in one sentence.
+    from_app: bool = False
 
 
 #: @guide The `user_message` with this `message_id` is saved, now or earlier (TD-5508).
@@ -6012,6 +6030,8 @@ class ShellJobInfo(BaseModel):
     #: Unix seconds.
     started_at: float
     ended_at: float | None = None
+    #: Additive (TD-5602): the turn is over, and the chat goes on once this ends.
+    awaited: bool = False
 
 
 #: @always jobs
@@ -6020,8 +6040,8 @@ class ShellJobInfo(BaseModel):
 #: `stopped` (by `shell_stop`, or killed because the session ended) or `lost` (the
 #: daemon restarted while it ran), and `started_at` / `ended_at` in Unix seconds. The
 #: newest one is the list. The daemon owns the jobs; the Plan pane lists them. Logged
-#: when a job starts (`shell` with `background: true`, or `on_timeout: "background"` at
-#: a timeout), exits, or is stopped, and on revive when the old daemon's jobs are marked
+#: when a job starts (`shell` with `background: true`, or a command that outlives its
+#: time), exits, or is stopped, and on revive when the old daemon's jobs are marked
 #: `lost`.
 class ShellJobs(DaemonEvent):
     """The session's background shell jobs, after any of them changed (TD-5137).
@@ -6033,6 +6053,40 @@ class ShellJobs(DaemonEvent):
     type: Literal["shell_jobs"] = "shell_jobs"
     session_id: str
     jobs: list[ShellJobInfo] = Field(default_factory=list, max_length=64)
+
+
+#: @always job_id, command, until, why
+class TurnWaitsFor(BaseModel):
+    """What a turn waits for (TD-5602): a background command, a time, or the first of both."""
+
+    #: The background command, as `shell_jobs` lists it; null when it waits for a time.
+    job_id: str | None = None
+    command: str | None = Field(default=None, max_length=500)
+    #: Unix seconds; null without a time.
+    until: float | None = None
+    #: What the agent says it waits for.
+    why: str = Field(default="", max_length=2000)
+
+
+#: What woke the agent. ``stop``: the turn was stopped while it waited.
+TurnWokenBy = Literal["job", "time", "message", "go_on", "stop"]
+
+
+#: @always waiting, woken_by
+#: @guide The running turn waits, or was woken (TD-5602). `waiting` is what it waits for:
+#: a background command (`job_id`, `command`), a time (`until`, Unix seconds) or both, and
+#: `why` in the agent's words; no model call runs meanwhile, and `end_wait` ends it early.
+#: `waiting` null says that the agent goes on, and `woken_by` what woke it: `job` (the
+#: command ended), `time`, `message` (the person wrote), `go_on` (`end_wait`) or `stop`.
+#: Also logged with `job` when a turn that did not wait hears of a command that ended. The
+#: newest one is the truth; a `turn_complete` after it ends the wait too.
+class TurnWait(DaemonEvent):
+    """The running turn waits for something, or something woke the agent (TD-5602)."""
+
+    type: Literal["turn_wait"] = "turn_wait"
+    session_id: str
+    waiting: TurnWaitsFor | None = None
+    woken_by: TurnWokenBy | None = None
 
 
 WorkerState = Literal[
@@ -8506,6 +8560,8 @@ class HistoryMessage(BaseModel):
     #: Additive (TD-5597): ``text`` is cut, and ``load_history`` with this gives all of it.
     #: None when it is whole, or the daemon predates it.
     whole: str | None = None
+    #: Additive (TD-5602): as on ``user_turn``. The app began this turn, not the person.
+    from_app: bool = False
 
 
 #: @always messages, user_turns, truncated
@@ -9456,6 +9512,7 @@ ClientMessageT = Annotated[
     | RevokePolicyRule
     | ForkFrom
     | RetryTurn
+    | EndWait
     | CompactContext
     | SetBranch
     | PreviewRestoreFiles
@@ -9664,6 +9721,7 @@ DaemonEventT = Annotated[
     | TodoLoop
     | GoalCheck
     | ShellJobs
+    | TurnWait
     | WorktreeState
     | StopCheck
     | HookRun
@@ -9849,6 +9907,7 @@ _KNOWN_CLIENT_TYPES = frozenset(
         "revoke_policy_rule",
         "fork_from",
         "retry_turn",
+        "end_wait",
         "compact_context",
         "set_branch",
         "preview_restore_files",
@@ -10058,6 +10117,7 @@ _KNOWN_EVENT_TYPES = frozenset(
         "todo_loop",
         "goal_check",
         "shell_jobs",
+        "turn_wait",
         "worktree_state",
         "stop_check",
         "hook_run",

@@ -118,6 +118,7 @@ if TYPE_CHECKING:
     from .todo_loop import TurnTodoLoop
     from .tools.registry import Tool
     from .turn_place import Keep, TurnFile, TurnPlace
+    from .turn_wait import AgentWait
     from .undo_calls import ChatUndo
 
 log = get_logger("tstd.session")
@@ -174,6 +175,10 @@ class QueuedUserMessage:
     # ``tst run``: somebody waits for the command, so the turn does not wait
     # for a model server that is down. It ends with the server's error.
     wait_for_server: bool = True
+    # TD-5602: no person sent it. The app starts the turn, because a background
+    # command ended (turn_wait.py). Never in the queue file: a restart tells the
+    # agent of the command itself.
+    from_app: bool = False
 
     @classmethod
     def plain(cls, text: str) -> QueuedUserMessage:
@@ -834,6 +839,10 @@ class Session:
         # TD-5137: background shell jobs. The session owns them, so ending
         # it (``cancel``) kills them; each change logs ``shell_jobs``.
         self.shell_jobs = ShellJobs(self._log_shell_jobs)
+        # TD-5602: the ``wait_for`` that the turn is in, and the seconds that such waits
+        # took and the clock cap has not been given back yet (turn_wait.py).
+        self.agent_wait: AgentWait | None = None
+        self.waited_secs = 0.0
         # TD-5585: the points of the project at this chat's messages and calls.
         # None without a data folder to keep them in, as in a bare loop: then its changes are
         # counted by its calls (TD-5594).
@@ -1214,11 +1223,13 @@ class Session:
         After each turn the run checks its goal, which can be a whole test
         suite, and begins the next turn by itself. Nobody may take it for idle
         meanwhile: a window that quits or updates once nothing works would end
-        it there. A run that a person stopped waits like any chat.
+        it there. A run that a person stopped waits like any chat. And a chat
+        that waits for a background command to end is at work, too: the command
+        would end with TST Desk (TD-5602). A server that nobody waits for is not.
         """
         if not self.VALID_TRANSITIONS.get(self._state, set()):
             return False
-        return self._open_turns > 0 or self._run_goes_on
+        return self._open_turns > 0 or self._run_goes_on or self.shell_jobs.chat_waits
 
     @property
     def project_path(self) -> str:
@@ -1348,9 +1359,10 @@ class Session:
         if self._state in ("running", "awaiting_approval", "paused"):
             await self.set_state("cancelled", reason=reason)
         await self.close_cu_session()
-        # The session ended, so its background jobs end with it (TD-5137).
-        await self.shell_jobs.stop_all()
+        # The session ended, so its background jobs end with it (TD-5137). When TST Desk
+        # quits the chat goes on later, and the agent hears that they are lost (TD-5602).
         quits = reason == SHUTDOWN_REASON
+        await self.shell_jobs.stop_all("lost" if quits else "stopped")
         await self.workers.stop_all("TST Desk quit" if quits else "the session was cancelled")
         # Wake a loop parked in wait_for_resume so it observes cancellation.
         self._resume_event.set()
@@ -1546,6 +1558,15 @@ class Session:
         self.server_wait.due()
         for now in self._try_now:
             now.set()
+
+    # ── Waiting for a command or a time (TD-5602) ───────────────────
+
+    def end_wait(self) -> bool:
+        """Go on now: end the ``wait_for`` that the turn is in. False when it is in none."""
+        if self.agent_wait is None:
+            return False
+        self.agent_wait.go_on.set()
+        return True
 
     # ── After-write review (TD-5151) ────────────────────────────────
 
@@ -2267,10 +2288,10 @@ class Session:
                 is logged and the message runs from memory.
         """
         queued = QueuedUserMessage.plain(content) if isinstance(content, str) else content
-        # A turn that waits for its server may do so for hours: what the
-        # person writes meanwhile joins it rather than waiting behind it.
-        # A turn the app paused as stuck goes on with it.
-        if self.server_down is not None or self._stuck_pause:
+        # A turn that waits for its server, a command or a time may do so for
+        # hours: what the person writes meanwhile joins it rather than waiting
+        # behind it. A turn the app paused as stuck goes on with it.
+        if self.server_down is not None or self.agent_wait is not None or self._stuck_pause:
             steer = True
             self.let_waiting_in()
         if steer:
@@ -2284,6 +2305,9 @@ class Session:
                 self._waiting.append(queued)
                 await self._write_queue(strict=refuse_unsaved)
                 self._user_message_queue.put_nowait(queued)
+                if queued.steer_into is not None:
+                    # Now it is there to be read, by a wait that looks (TD-5602).
+                    self.steer_arrived.set()
         except BaseException:
             self._open_turns -= 1
             if queued in self._waiting:
@@ -2373,7 +2397,8 @@ class Session:
         if self._queue_hook is None:
             return
         try:
-            await self._queue_hook([*self.held_messages, *self._waiting])
+            kept = [message for message in self._waiting if not message.from_app]
+            await self._queue_hook([*self.held_messages, *kept])
         except OSError as e:
             if strict:
                 raise
@@ -2841,6 +2866,8 @@ class SessionRunner:
         try:
             await self.session.set_state("running")
             await self._loop_factory(self.session)
+            # An unattended run is over (TD-5602): nobody would read or stop its commands.
+            await self.session.shell_jobs.stop_running()
             # If the loop exited normally (not cancelled), check if complete
             if not self.session.cancel_requested and self.session.state == "running":
                 await self.session.set_state("complete")

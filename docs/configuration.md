@@ -1509,7 +1509,7 @@ the two.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `core_set` | bool | `true` | `true`: every request carries `fs_read`, `fs_list`, `fs_grep`, `fs_write`, `fs_edit`, `shell`, `shell_job_output`, `shell_job_stop`, `web_search`, `web_fetch`, `task_list`, `ask_user`, `load_skill`, `send_file` and `tool_search`, and the `browser_*` tools whenever TST Desk's own browser is there (the app is running), so the agent uses it rather than writing a browser script of its own. With no browser (`tst run` with no window) they are left out, as before; if the browser comes mid-session, its tools go at the end of the list. Every other tool (the desktop tools, `delegate`, `workflow`, `consult`, the GitHub tools, `show_artifact`, `session_search`, the schedule and steering tools, language-server and plugin tools) is listed by name and first sentence in `tool_search`'s description; the agent loads one with `tool_search` (keywords, or `select:<name>`), or by calling it by name. A loaded tool goes at the end of the list and stays for the rest of the session, through compaction and a restart, so the earlier definitions never change and the provider's prompt cache holds. Plan mode loads `exit_plan_mode`; Ultracode loads `workflow` and `delegate` with `delegate_output` and `delegate_stop`; a message that names a worker as `@name` loads `delegate` and its two job tools. Computer use still hides the desktop tools when it is off or stopped, loaded or not. `false`: every tool goes in every request, as before. A tier's `deferred_tools` (§2 "A tier") applies either way, the browser tools included. On a coding turn in `tst run` the request goes from 42 tools (about 35,200 characters, 8,800 tokens) to 15 (about 19,200 characters, 4,800 tokens); in the app with the browser there, from 50 tools (about 37,600 characters, 9,400 tokens) to 23 (about 21,700 characters, 5,400 tokens), and with computer use on as well, from 56 to 23. A model with a window of 32,768 tokens or less finds `send_file` through `tool_search`; there every definition counts. |
+| `core_set` | bool | `true` | `true`: every request carries `fs_read`, `fs_list`, `fs_grep`, `fs_write`, `fs_edit`, `shell`, `shell_job_output`, `shell_job_stop`, `wait_for`, `web_search`, `web_fetch`, `task_list`, `ask_user`, `load_skill`, `send_file` and `tool_search`, and the `browser_*` tools whenever TST Desk's own browser is there (the app is running), so the agent uses it rather than writing a browser script of its own. With no browser (`tst run` with no window) they are left out, as before; if the browser comes mid-session, its tools go at the end of the list. Every other tool (the desktop tools, `delegate`, `workflow`, `consult`, the GitHub tools, `show_artifact`, `session_search`, the schedule and steering tools, language-server and plugin tools) is listed by name and first sentence in `tool_search`'s description; the agent loads one with `tool_search` (keywords, or `select:<name>`), or by calling it by name. A loaded tool goes at the end of the list and stays for the rest of the session, through compaction and a restart, so the earlier definitions never change and the provider's prompt cache holds. Plan mode loads `exit_plan_mode`; Ultracode loads `workflow` and `delegate` with `delegate_output` and `delegate_stop`; a message that names a worker as `@name` loads `delegate` and its two job tools. Computer use still hides the desktop tools when it is off or stopped, loaded or not. `false`: every tool goes in every request, as before. A tier's `deferred_tools` (§2 "A tier") applies either way, the browser tools included. On a coding turn in `tst run` the request goes from 42 tools (about 35,200 characters, 8,800 tokens) to 15 (about 19,200 characters, 4,800 tokens); in the app with the browser there, from 50 tools (about 37,600 characters, 9,400 tokens) to 23 (about 21,700 characters, 5,400 tokens), and with computer use on as well, from 56 to 23. A model with a window of 32,768 tokens or less finds `send_file` through `tool_search`; there every definition counts. |
 
 <!-- verify: model -->
 ```yaml
@@ -2149,6 +2149,7 @@ is back (TD-5587). The chat says "TST Desk restarted. The agent goes on." with
   that a pause sends. **Resume** goes on.
 - Helpers and background commands do not outlive the restart. The agent reads
   that.
+- A turn that waited with `wait_for` goes on waiting until the same time.
 - A message that waited in the queue still waits for **Send**.
 
 These end instead, as they did before: a chat on the Grok engine, a scheduled
@@ -4669,8 +4670,8 @@ row with the same results, the model gets a note: it has made the same call four
 the same result, so change approach, or move on to the next open todo item. The turn goes on
 (TD-5475). A successful `fs_write` or `fs_edit`, a different batch, or a result that changed
 clears the streak. Waiting is not a loop: a batch that reads a background job
-(`shell_job_output`) or worker (`delegate_output`) still running is never counted, however many
-polls show nothing new (TD-5504). If the model goes on making
+(`shell_job_output`) or worker (`delegate_output`) still running, or waits (`wait_for`), is never
+counted, however many polls show nothing new (TD-5504). If the model goes on making
 the same call, it gets the note again after every four more, and no turn is paused for it (TD-5593):
 Stop and your own caps end it. What you wrote meanwhile goes in instead of the second note, without
 waiting for the end of the turn, and messages are read in the order you wrote them. Nothing of this
@@ -4965,26 +4966,36 @@ tool with that name gets no such grant.
 build or a log tail: the command starts and the call returns a job id (`job-1`, `job-2`, … per
 session) at once. Starting one is a `shell` call like any other, so it asks, runs from the
 read-only list, or is refused in plan mode exactly as the same command would in the foreground.
-`on_timeout: "background"` keeps a command that reaches `timeout_secs` running as a job instead of
-killing it; the result carries what it printed so far, with no exit code yet. An unattended run and a
-delegated task can't keep one: the command is killed, and the result says that the wish was not
-followed (TD-5579). The default,
-`"kill"`, kills the process group as before. `shell_job_output` returns what a job printed since
+A command that reaches `timeout_secs` goes on as such a job (TD-5602), also when 8 run already; the
+result carries what it printed so far, with no exit code yet, and names the tool that ends it if it
+hangs. `on_timeout: "kill"` kills the process group at that time instead. `shell_job_output` returns what a job printed since
 the last read (stdout and stderr together, at most 20,000 characters a call, fewer on a small
 tier; `wait_secs` up to 30 waits for new output first; no `job_id` lists the jobs). When there is
 more than that, the read shows its start and its end, with the end of each stream, and names
 the file in the chat's scratch folder that has all of the job's output (§2 `shell`, TD-5499).
 `shell_job_stop` kills the job's whole
-process group. Both touch only this session's own jobs, so they are Class A by a fixed rule
-(`shell-job`); plan mode still runs `shell_job_output` but refuses `shell_job_stop`. A policy rule
-naming either still wins, and an MCP or plugin tool with either name gets no such grant. The
+process group. These and `wait_for` touch only this session's own jobs, so they are Class A by a
+fixed rule (`shell-job`); plan mode refuses only `shell_job_stop`. A policy rule
+naming one still wins, and an MCP or plugin tool with such a name gets no such grant. The
 daemon owns the jobs, not the window: closing the window leaves them running, and ending the
-session (cancel, delete, quitting TST Desk) kills them. A session holds at most 8 running jobs, and
-a job keeps the last 200,000 characters nobody has read in memory (older ones are in its file). The
-Plan pane lists every job with its state. A delegated worker and an unattended run (an autonomy
-run, a scheduled job's turn, or `tst run --on-ask deny-and-continue`) cannot start jobs; their
-commands run in the foreground. After a daemon restart the old daemon's running jobs
-show as `lost`: a clean quit killed them, and after a crash TST Desk no longer tracks them.
+session (cancel, delete, quitting TST Desk) kills them. The agent may start one while fewer than 8
+run, and a job keeps the last 200,000 characters nobody has read in memory (older ones are in its
+file). The Plan pane lists every job with its state. A delegated worker, an autonomy run, a scheduled
+job's turn and `tst run` may start jobs too. What still runs when they end is stopped, since nobody
+would read or stop it any more. After a restart the jobs that ran show as `lost`. A clean quit kills
+them; after a crash the next start of TST Desk ends exactly the processes that it had started as
+jobs, so none of them holds a port, and the agent reads that they are gone.
+
+**Waiting for a command or a time (TD-5602).** With `wait_for` the agent waits for a job to end
+(`job_id`), for a time (`minutes`), or for the first of the two. The turn stays open and no model
+call is made, for minutes or hours, and that time does not count toward `caps.wall_clock_hours`,
+except in an autonomous run. The chat shows what it waits for, with **Go on now** and **Stop**. A
+message you write ends the wait and joins the turn. **Go on now** ends the wait and leaves the command
+running. **Stop** ends the turn and the command it waited for. A restart goes on waiting until the
+same time. A command that ends by itself while the agent does something else is told to it before
+its next step. When the turn is over by then, the app starts one with the exit code and the last
+lines, so that the agent goes on with what waited for it: not after Stop, a turn that failed or a cap,
+where the agent reads it with your next message, and not for a command that you or the agent stopped.
 
 <!-- verify: workspace -->
 ```yaml
@@ -5656,8 +5667,7 @@ If the config changes between the approval gate and the run, so that a command a
 unasked would no longer be sandboxed, the shell tool refuses it rather than running it on the
 host; running it again asks.
 
-A background job (`background: true`, or a command `on_timeout: "background"` moves to a job,
-TD-5137) runs in the sandbox under the same rule. Its guard check runs when the job ends, and
+A background job (`background: true`, or a command that outlives its time, TD-5137) runs in the sandbox under the same rule. Its guard check runs when the job ends, and
 any `blocked:` note goes to the job's output.
 
 ---
