@@ -4,6 +4,7 @@ from wholejobs import Answer, Job, Message, call, equal, job, lacks, say, todo, 
 
 STEP = "Write a.txt"
 ONE, TWO = "sh one.sh", "sh two.sh"
+COMPARE = "Before you end, compare"
 
 
 async def ends(j: Job, *answers: Answer) -> Message:
@@ -64,23 +65,19 @@ async def mended_check_counts(j: Job) -> None:
         call("shell", command=wrong),
         call("shell", command=right, asked="exit code: 1"),
         todo((STEP, "done", "it says a"), asked="exit code: 0"),
-        say("Yes, the script passed.\n\na.txt is there.", asked="You marked"),
-        call("shell", command=right, asked="Review round 1"),
-        say("Goal: met", asked="exit code: 0"),
+        say("a.txt is there.\n\nGoal: met", asked=COMPARE),
     )
     equal((end["outcome"], end["needs"]), ("checked", []), "how the turn ended")
 
 
 @job("When the model never says whether the goal is met, the end says so and not that it is done.")
 async def unanswered_comparison_is_named(j: Job) -> None:
-    check = "test -s a.txt"
     end = await ends(
         j,
-        call("shell", command=check),
+        call("shell", command="test -s a.txt"),
         todo((STEP, "done", "it is there"), asked="exit code: 0"),
-        say("Yes, test passed.\n\na.txt is there.", asked="You marked"),
-        call("shell", command=check, asked="Review round 1"),
-        *(say("All is well.") for _ in range(3)),
+        say("a.txt is there.", asked=COMPARE),
+        say("All is well."),
     )
     unclear = {"kind": "unclear", "text": "The agent did not say whether the goal is met"}
     equal(end["outcome"], "unchecked", "how the turn ended")
@@ -92,9 +89,7 @@ CHECK = "test -s a.txt && test -s b.txt"
 TO_THE_END = (
     call("shell", command=CHECK),
     todo((STEP, "done", "both are there"), asked="exit code: 0"),
-    say("Yes, test passed.\n\na.txt and b.txt are there.", asked="You marked"),
-    call("shell", command=CHECK, asked="Review round 1"),
-    say("Goal: met", asked="exit code: 0"),
+    say("a.txt and b.txt are there.\n\nGoal: met", asked=COMPARE),
 )
 
 
