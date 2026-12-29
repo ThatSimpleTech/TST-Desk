@@ -299,6 +299,18 @@ async def test_an_ending_that_needs_the_person_leaves_once_they_answered(
     assert (await desk.dial("tablet")).got == [{"type": "alerts", "seq": 1, "alerts": []}]
 
 
+async def test_an_ending_that_needs_the_person_leaves_for_a_newer_alert(desk: Desk) -> None:
+    """The newer one can be over before the phone is back, and it would never hear of it."""
+    line = await desk.dial()
+    await desk.says(desk.ended(outcome="needs_you"))
+    needs = line.got[-1]["id"]
+    desk.alerts.closed(line)
+    await desk.pauses()
+    await desk.chat.resume()
+    await desk.says(SessionState(session_id=desk.chat.id, state="running", seq=1))
+    assert [frame.get("id") for frame in (await desk.dial()).got] == [needs, None]
+
+
 async def test_an_ending_that_needs_nobody_stays_news(desk: Desk) -> None:
     line = await desk.dial()
     for more in ({}, {"failed": True, "error_code": "model_error"}):

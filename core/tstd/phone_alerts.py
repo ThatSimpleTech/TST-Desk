@@ -250,7 +250,7 @@ class PhoneAlerts:
             elif isinstance(event, ProviderRetry):
                 kept.state = "server_down"
             before = self._chats.pop(session.id, None)
-            if before is not None and before.open:
+            if before is not None and (before.open or before.said.kind == "needs_you"):
                 self._end(before, "over", _NEWER)
             self._chats[session.id] = kept
         kept.sent.update(self._lines.values())
