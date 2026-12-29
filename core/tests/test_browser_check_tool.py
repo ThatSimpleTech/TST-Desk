@@ -351,7 +351,7 @@ async def test_the_panels_stop_holds_in_chrome_too(
     await desk.call("browser_navigate", url=WEB)
     await desk.check(open="site/index.html")
     host.stopped.add(desk.chat.id)
-    said = len(bench.told())
+    opened = bench.opened()
     file = str(desk.root / "site" / "index.html")
     for result in (
         await desk.check(open=file),
@@ -359,7 +359,8 @@ async def test_the_panels_stop_holds_in_chrome_too(
         await desk.call("browser_click", x=1, y=1),
     ):
         assert result.error_code == "stopped" and DO_NOT_RETRY in result.output
-    assert len(bench.told()) == said
+    # Not all it was told: the last words about the page before may still be on their way.
+    assert bench.opened() == opened != [] and bench.asked("Input.dispatchMouseEvent") == []
 
 
 async def test_a_signed_in_site_is_asked_about_in_the_panel_only(
