@@ -30,7 +30,7 @@ def _target(raw: object, workspace: Path) -> Path | None:
 def _label(target: Path, workspace: Path) -> str:
     try:
         return str(target.resolve().relative_to(workspace.resolve()))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RuntimeError):  # RuntimeError: a link to itself
         return str(target)
 
 

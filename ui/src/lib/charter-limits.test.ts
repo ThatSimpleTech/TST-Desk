@@ -99,3 +99,15 @@ describe("the limits in Sign and start", () => {
 		});
 	});
 });
+
+describe("the network switch", () => {
+	it("says beside deny what it covers, and that the desktop is not in it (TD-5579)", () => {
+		open({ spend_usd: 5, wall_clock_hours: 4, max_iterations: 80 });
+		const note = () => target.querySelector('[data-part~="charter-network-note"]')?.textContent;
+		expect(note()).toMatch(/commands, GitHub, the browser and the web tools/);
+		expect(note()).toMatch(/not cover controlling the desktop/);
+		target.querySelectorAll<HTMLInputElement>('[name="charter-network"]')[1]!.click();
+		flushSync();
+		expect(note()).toBeUndefined();
+	});
+});

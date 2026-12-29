@@ -4,9 +4,10 @@ The scanner in :mod:`tstd.policy_shell` finds the commands of a line; this
 module reads the words of one: which wrappers come off before an ``auto``
 rule is matched (only those that never change what runs), the readings
 ``ask`` and ``never`` rules are checked against (every wrapper, keyword,
-assignment and redirect peeled off in turn, and the program without its
-folder), and the strings the command runs as commands (``eval``, ``sh -c``,
-``cmd /c``, an ``alias`` value, a ``trap`` action).
+assignment and redirect peeled off in turn, the program without its
+folder, and git without its own options), and the strings the command runs
+as commands (``eval``, ``sh -c``, ``cmd /c``, an ``alias`` value, a ``trap``
+action).
 """
 
 from __future__ import annotations
@@ -262,10 +263,26 @@ def allow_start(raw: list[str]) -> int:
     return k
 
 
+#: git's own options, before its command, whose value is a word of its own.
+_GIT_VALUED = frozenset(
+    {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source"}
+)
+
+
+def past_git_options(args: list[str]) -> list[str]:
+    """*args* of git from its command on (TD-5579): ``-C . push x`` → ``push x``."""
+    at = 0
+    while at < len(args) and args[at].startswith("-"):
+        at += 2 if args[at] in _GIT_VALUED else 1
+    return args[at:]
+
+
 def deny_readings(words: list[str], *, braces: bool = True) -> list[str]:
     """The unquoted command, then again after each peel; each also with
     its program named without its folder (``/usr/bin/curl`` → ``curl``),
-    and all of it again after bash's brace expansion (``{curl,x}``)."""
+    a git command also without git's own options (``git -C . push`` →
+    ``git push``), and all of it again after bash's brace expansion
+    (``{curl,x}``)."""
     starts = [0]
     while starts[-1] < len(words):
         nxt = _peel_once(words, starts[-1])
@@ -280,6 +297,8 @@ def deny_readings(words: list[str], *, braces: bool = True) -> list[str]:
         readings.append(" ".join(words[k:]))
         if k < len(words) and (name := program_name(words[k])) != words[k]:
             readings.append(" ".join([name, *words[k + 1 :]]))
+        if k < len(words) and name == "git" and (rest := past_git_options(words[k + 1 :])):
+            readings.append(" ".join([name, *rest]))
     if braces:
         expanded = [x for w in words for x in (brace_words(w) or [w])]
         if expanded != words:

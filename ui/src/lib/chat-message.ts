@@ -116,7 +116,8 @@ export interface FailedTurn extends TurnFailure {
  *  segment renders intact. Thinking splits the same way, so each step's
  *  thinking sits right before what that step did, and the live step's is
  *  the last thing on the row. `moved` says that the account behind the model
- *  is empty and which backup answers from there. */
+ *  is empty and which backup answers from there; `steers` that a file the
+ *  agent wrote loads in later chats (TD-5579). */
 export type ChatPart =
   | { kind: "text"; text: string }
   | { kind: "reasoning"; thinking: ThinkingPart }
@@ -125,9 +126,19 @@ export type ChatPart =
   | { kind: "todo"; todo: TodoNote }
   | { kind: "goal"; goal: GoalNote }
   | { kind: "moved"; line: string }
+  | { kind: "steers"; written: WrittenSteering }
   | { kind: "ending"; ending: TurnEnding }
   | { kind: "not_run"; text: string }
   | { kind: "not_loaded"; files: string };
+
+/** The files of a `steering_written` event: their paths in `folder`, and how
+ *  many more there are. */
+export interface WrittenSteering {
+  sessionId: string;
+  folder: string;
+  files: string[];
+  more: number;
+}
 
 /** One step's thinking on an assistant row (TD-5470). `startedAt` is the
  *  epoch ms of its first delta; `ms` is how long it ran, set once the step

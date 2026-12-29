@@ -4799,6 +4799,20 @@
     "model": "model",
     "continues": true
   },
+  "steering_written": {
+    "type": "steering_written",
+    "seq": 1,
+    "session_id": "session_id",
+    "workspace_path": "workspace_path",
+    "files": [
+      {
+        "path": "path",
+        "kind": "skill",
+        "new": true
+      }
+    ],
+    "more": 1
+  },
   "folder_trust_local": {
     "type": "folder_trust_local",
     "seq": 1,

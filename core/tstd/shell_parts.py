@@ -15,7 +15,7 @@ from typing import Literal
 
 from .policy_shell import host_dialects
 from .policy_shell_scan import Scanner, Seg
-from .policy_shell_words import peel_all, program_name, unquote
+from .policy_shell_words import brace_words, peel_all, program_name, unquote
 
 #: What stands before a command: ``;`` is also a new line, ``""`` the start.
 Joint = Literal["", ";", "&", "&&", "||", "|"]
@@ -69,11 +69,16 @@ class Part:
     closes: str = ""
     #: How many ``$( … )`` it stands in. Those a command holds come right before it.
     depth: int = 0
+    #: The files that the output of the groups which end with it goes to, named from the
+    #: folder they began in: ``(cd api; npm test) > out.txt``.
+    group_targets: tuple[str, ...] = ()
+    #: The files that ``<`` feeds it.
+    sources: tuple[str, ...] = ()
 
     @property
     def writes(self) -> bool:
         """Its output goes to a file."""
-        return bool(self.targets)
+        return bool(self.targets or self.group_targets)
 
     @property
     def timed(self) -> bool:
@@ -105,7 +110,12 @@ def parts(command: str) -> list[Part] | None:
         if found and not part.words and (first == ["}"] or (found[-1].closes and _redirects(seg))):
             # The end of a group, `}` or the `2>&1` after a `)`, is no command.
             last, ends = found[-1], ("}" if first == ["}"] else "") + _brackets(")", gap)
-            found[-1] = replace(last, closes=last.closes + ends, background=part.background)
+            found[-1] = replace(
+                last,
+                closes=last.closes + ends,
+                background=part.background,
+                group_targets=last.group_targets + part.targets,
+            )
         else:
             begins = opens + ("{" if first == ["{"] else "")
             for start, end, text in scanner.inner:
@@ -204,7 +214,7 @@ def _joint(gap: str) -> Joint:
 
 def _part(seg: Seg, joint: Joint, *, background: bool = False) -> Part:
     posix = host_dialects()[-1] == "posix"
-    words, targets = _without_redirects(seg.raw_words(), posix)
+    words, targets, sources = _without_redirects(seg.raw_words(), posix)
     start = peel_all(words)
     ran = words[start:]
     if not ran and any(word.startswith("-") for word in words):
@@ -219,18 +229,20 @@ def _part(seg: Seg, joint: Joint, *, background: bool = False) -> Part:
         background=background,
         fed=tuple(seg.bodies),
         led=tuple(words[:start]),
+        sources=tuple(sources),
     )
 
 
-def _without_redirects(raw: list[str], posix: bool) -> tuple[list[str], list[str]]:
-    """*raw* without its redirects and quotes, and the files the redirects write."""
+def _without_redirects(raw: list[str], posix: bool) -> tuple[list[str], list[str], list[str]]:
+    """*raw* without its redirects and quotes, and the files the redirects write and read."""
     words: list[str] = []
     targets: list[str] = []
+    sources: list[str] = []
     sign = ""  # of a redirect whose target comes next
     for piece in (piece for word in raw for piece in _cut(word, posix)):
         redirect = _REDIRECT.match(piece)
         if redirect is None and not sign:
-            words.append(unquote(piece, posix))
+            words += [unquote(word, posix) for word in _expanded(piece, posix)]
             continue
         target = piece
         if redirect is not None:
@@ -238,8 +250,23 @@ def _without_redirects(raw: list[str], posix: bool) -> tuple[list[str], list[str
         if target:
             target = unquote(target, posix)
             targets += [target] if _to_a_file(sign, target) else []
+            sources += [target] if sign == "<" else []
             sign = ""
-    return words, targets
+    return words, targets, sources
+
+
+def _expanded(word: str, posix: bool) -> list[str]:
+    """The words bash makes of *word* (TD-5579): ``{/etc,/usr}`` is two. A quoted brace
+    or comma is text."""
+    if not posix or "{" not in word:
+        return [word]
+    i = 0
+    while i < len(word):
+        ends = _past_quotes(word, i, posix)
+        if ends and not {"{", ",", "}"}.isdisjoint(word[i:ends]):
+            return [word]
+        i = ends or i + 1
+    return brace_words(word) or [word]
 
 
 def _to_a_file(sign: str, target: str) -> bool:
@@ -248,13 +275,44 @@ def _to_a_file(sign: str, target: str) -> bool:
     return not (sign.endswith("&") and _DESCRIPTOR.match(target))  # `2>&1`
 
 
+def _past_quotes(word: str, i: int, posix: bool) -> int:
+    """Where the quoted text or the escape that begins at *i* ends, 0 when none does.
+
+    ``$( … )`` within double quotes begins quotes of its own (TD-5551):
+    ``"last: $(git log --format="%h > %s")"`` is one text.
+    """
+    found = _QUOTED[posix].match(word, i)
+    if found is None or not posix or word[i] != '"':
+        return found.end() if found is not None else 0
+    i += 1
+    while i < len(word) and word[i] != '"':
+        if word.startswith("$(", i):
+            i = _past_bracket(word, i + 2)
+        elif word[i] in "\\`":
+            i = _past_quotes(word, i, posix) or i + 1
+        else:
+            i += 1
+    return min(i + 1, len(word))
+
+
+def _past_bracket(word: str, i: int) -> int:
+    """Where the ``$( … )`` whose commands begin at *i* ends."""
+    depth = 1
+    while i < len(word) and depth:
+        if quoted := _past_quotes(word, i, True):
+            i = quoted
+        else:
+            depth, i = depth + (word[i] == "(") - (word[i] == ")"), i + 1
+    return i
+
+
 def _cut(word: str, posix: bool) -> list[str]:
     """*word* cut at its redirects, which need no space: ``hi>f`` is ``hi`` and ``>f``."""
     pieces: list[str] = []
     start = i = depth = 0
     while i < len(word):
-        if quoted := _QUOTED[posix].match(word, i):
-            i = quoted.end()
+        if quoted := _past_quotes(word, i, posix):
+            i = quoted
         elif word.startswith(("$(", "${", "<(", ">("), i):
             depth, i = depth + 1, i + 2
         elif depth:  # inside `$( … )`, whose commands are parts of their own

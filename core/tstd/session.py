@@ -91,6 +91,7 @@ if TYPE_CHECKING:
     from .compaction_model import CompactionSummarizer
     from .config import ModelConfig, SandboxDefaults
     from .context.memory_loader import MemoryLoad
+    from .context.tokens import TokenCounter
     from .cost import CostTracker, PriorSpend
     from .fallback import TurnBackups
     from .goal_steps import TurnGoalSteps
@@ -974,6 +975,9 @@ class Session:
         # it cannot start background shell jobs. Cleared when the run
         # returns, so a person who carries on in the window is not refused.
         self.scheduled_run = False
+        # TD-5579: the channel a scheduled job reports to, until its turn has
+        # ended: that report says the ending, so the channel gets no alert too.
+        self.reports_to: str | None = None
         # TD-5534: the zone of the person's last message. A job they ask for
         # without naming a zone is in this one.
         self.person_zone: str | None = None
@@ -1027,6 +1031,11 @@ class Session:
         self.autonomy_last_good_sha: str | None = None
         self.autonomy_drift_streak: int = 0
         self.autonomy_ledger_seen = 0
+        # TD-5579: when the last check looked at the files, the token counter
+        # and budget its text is held to, and what the next step is told.
+        self.autonomy_checked_at: float = 0.0
+        self.autonomy_check_limit: tuple[TokenCounter, int] | None = None
+        self.autonomy_note = ""
         self.last_drift_check: Any = None
         self.validator_call: Callable[[str], Awaitable[str]] | None = None
 
@@ -1147,7 +1156,7 @@ class Session:
                     self._workspace_root = Path(self.workspace_path).resolve()
                 try:
                     p = p.resolve().relative_to(self._workspace_root)
-                except ValueError:
+                except (ValueError, RuntimeError):  # RuntimeError: a link to itself
                     continue
             self.touched_paths.add(p.as_posix())
 

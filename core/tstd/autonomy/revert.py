@@ -52,6 +52,8 @@ class RevertOutcome:
     deleted: tuple[str, ...] = ()
     #: git-lfs paths written as a pointer: the object is not in the local store.
     pointers: tuple[str, ...] = ()
+    #: The commit that holds the work as it was before.
+    undone_sha: str | None = None
 
 
 async def apply_drift_result(session: Session, result: object | None) -> bool:
@@ -102,8 +104,40 @@ async def apply_drift_result(session: Session, result: object | None) -> bool:
     if session.autonomy_drift_streak >= 2:
         session.autonomy_stop_reason = DRIFT_STOP
         return True
+    session.autonomy_note = _undone_note(outcome, result)
     _force_brain(session)
     return False
+
+
+#: The files the note names for each of what was put back and what was taken away.
+_NAMED_FILES = 20
+
+
+def _undone_note(outcome: RevertOutcome, result: object) -> str:
+    """What the next step is told of files that went back (TD-5579); empty when none did.
+
+    The agent went on from files that were gone or old again.
+    """
+    if not outcome.restored and not outcome.deleted:
+        return ""
+
+    def named(files: tuple[str, ...]) -> str:
+        more = f" and {len(files) - _NAMED_FILES} more" if len(files) > _NAMED_FILES else ""
+        return ", ".join(files[:_NAMED_FILES]) + more
+
+    parts = [
+        f"TST Desk's check of this run judged the last steps wrong ({_drift_reason(result)}) "
+        f"and put the files back as they were at the last good point, commit "
+        f"{(outcome.good_sha or '')[:12]}."
+    ]
+    if outcome.restored:
+        parts.append(f"Back to their older state: {named(outcome.restored)}.")
+    if outcome.deleted:
+        parts.append(f"Gone, because they were made since: {named(outcome.deleted)}.")
+    if outcome.undone_sha:
+        parts.append(f"The state before that is still in git as commit {outcome.undone_sha[:12]}.")
+    parts.append("Read these files again before you build on them.")
+    return " ".join(parts)
 
 
 async def revert_to_last_good(session: Session) -> RevertOutcome:
@@ -169,6 +203,7 @@ async def restore_auto_branch(
             restored=written.restored,
             deleted=written.removed,
             pointers=written.pointers,
+            undone_sha=tip,
         )
     return RevertOutcome(
         status="reverted",
@@ -178,6 +213,7 @@ async def restore_auto_branch(
         restored=written.restored,
         deleted=written.removed,
         pointers=written.pointers,
+        undone_sha=tip,
     )
 
 

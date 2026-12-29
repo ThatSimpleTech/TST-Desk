@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
-from ..logging import redact_secrets
+from ..logging import get_logger, redact_secrets
 
 # Advisory locks: flock on POSIX, an MSVCRT byte-range lock on Windows.
 # (Platform-guarded imports so mypy never sees the other OS's module.)
@@ -24,6 +24,8 @@ if sys.platform == "win32":
     import msvcrt
 else:
     import fcntl
+
+log = get_logger("tstd.autonomy.ledger")
 
 DecisionClassT = Literal["A", "B", "C"]
 
@@ -82,15 +84,33 @@ def parse_ledger(text: str) -> list[LedgerEntry]:
     """Parse ledger markdown back into structured entries.
 
     Round-trips ``format_entry`` output and tolerates the spec §12.3
-    example exactly.
+    example exactly. A block nobody can read is left out (:func:`read_blocks`).
+    """
+    return read_blocks(text)[0]
+
+
+def read_blocks(text: str) -> tuple[list[LedgerEntry], int]:
+    """The entries of *text*, and how many blocks could not be read (EN-26).
+
+    The file is in the workspace, so a person or a tool can write in it. One
+    odd block hid every decision of the run from the check.
     """
     entries: list[LedgerEntry] = []
+    unread = 0
     current: dict[str, str] = {}
+
+    def keep(block: dict[str, str]) -> None:
+        nonlocal unread
+        try:
+            entries.append(_entry_from_block(block))
+        except ValueError as e:
+            unread += 1
+            log.warning("ledger block not read", extra={"extra_fields": {"error": str(e)}})
 
     for line in text.splitlines():
         if line.startswith("## "):
             if current:
-                entries.append(_entry_from_block(current))
+                keep(current)
             current = {"_header": line[3:].strip()}
         elif current and line.startswith("**Chose:** "):
             current["what"] = line[len("**Chose:** ") :]
@@ -99,8 +119,8 @@ def parse_ledger(text: str) -> list[LedgerEntry]:
         elif current and line.startswith("**Undo:** `"):
             current["undo"] = line[len("**Undo:** `") : -1]
     if current:
-        entries.append(_entry_from_block(current))
-    return entries
+        keep(current)
+    return entries, unread
 
 
 def _entry_from_block(block: dict[str, str]) -> LedgerEntry:
@@ -160,9 +180,13 @@ class DecisionLedger:
 
     def read(self) -> list[LedgerEntry]:
         """Return all entries in the ledger file (empty when absent)."""
+        return self.read_counted()[0]
+
+    def read_counted(self) -> tuple[list[LedgerEntry], int]:
+        """:meth:`read`, and how many blocks of the file could not be read."""
         if not self.path.exists():
-            return []
-        return parse_ledger(self.path.read_text(encoding="utf-8"))
+            return [], 0
+        return read_blocks(self.path.read_text(encoding="utf-8", errors="replace"))
 
     def _locked_append(self, rendered: str) -> None:
         """Append *rendered* under an advisory lock (flock / MSVCRT)."""

@@ -75,6 +75,7 @@ from typing import TYPE_CHECKING, Literal
 from .. import shell_sandbox
 from ..autonomy.sandbox import WORKSPACE_DEST as _AUTONOMY_WORKSPACE
 from ..full_output import FullOutput
+from ..host_shell import host_shell
 from ..proc_lifecycle import (
     kill_left_leader_running,
     reap_subprocess,
@@ -601,6 +602,7 @@ def _open_shell_process(
             stderr=asyncio.subprocess.PIPE,
             start_new_session=True,
             pass_fds=pass_fds,
+            executable=None if sys.platform == "win32" else host_shell(),
             # OR is a no-op off Windows: both flags are 0 there.
             # CREATE_NO_WINDOW stops cmd.exe flashing a console per call.
             creationflags=_CREATE_NEW_PROCESS_GROUP | _CREATE_NO_WINDOW,
@@ -827,9 +829,16 @@ async def _run_foreground(
         )
 
         aborted = session.cancel_requested or session.stop_turn_requested
+        not_kept = ""
         if not work_task.done() and on_timeout == "background" and not aborted:
-            from .shell_background import adopt_job
+            from .shell_background import adopt_job, job_refusal
 
+            if why := job_refusal(session):
+                # Killed all the same, so the result says why (TD-5579).
+                not_kept = (
+                    f'. on_timeout "background" was not followed: {why.partition(";")[0]}. '
+                    "Give a long command a larger timeout_secs, or run it in parts"
+                )
             header = await adopt_job(
                 session, command, proc, work_task, route, timeout_secs, guard=guard
             )
@@ -845,7 +854,7 @@ async def _run_foreground(
             elif session.stop_turn_requested:
                 header = f"stopped — {detail}"
             else:
-                header = f"timed out after {timeout_secs}s — {detail}"
+                header = f"timed out after {timeout_secs}s — {detail}{not_kept}"
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(work_task, timeout=_KILL_GRACE_SECS)
             # Reap the direct child even if drains are stuck on a pipe

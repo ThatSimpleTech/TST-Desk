@@ -23,14 +23,19 @@ from typing import Protocol
 from ..data_writes import write_off_loop
 from ..logging import get_logger
 from ..notify.email import EmailNotifyError
-from ..protocol import DaemonEvent, TurnOutcome
-from ..turn_outcome import FROM_BEFORE, ending_line
-from ..turn_report import TurnReport
+from ..protocol import DaemonEvent, StopCheck, TurnOutcome, UserTurn
+from ..turn_outcome import FROM_BEFORE, NEED_TEXT_CHARS, ending_line
+from ..turn_report import TurnReport, holds
 from .history import set_run_delivery
 from .models import DeliverTo, DeliveryStatus, Job, normalize_summary
 from .store import transform_job
 
 log = get_logger("tstd.scheduler.email")
+
+#: What a message says of a text that the done-check did not accept.
+STILL_FAILS = "The done-check still fails: {items}."
+NOT_ACCEPTED = "The done-check sent this text back ({items}):"
+WRITTEN_SINCE = "Written after that:"
 
 DeliverFn = Callable[[DeliverTo, str], Awaitable[None]]
 
@@ -57,11 +62,37 @@ def reset_email_sender(token: Token[JobEmailSender | None]) -> None:
 
 
 def final_assistant_text(events: Iterable[DaemonEvent]) -> str:
-    """What a job sends: its report, once (``turn_report.py``), "" when it said nothing."""
+    """What a job sends: its report, once (``turn_report.py``), "" when it said nothing.
+
+    A text the done-check did not accept says so (TD-5579): a message has only its text,
+    and the refused report went out as if it had passed.
+    """
     report = TurnReport()
+    refused: list[str] = []  # the report as it stood when an item in words last failed it
+    items = ""
+    still = False
     for event in events:
         report.take(event)
-    return report.text()
+        if isinstance(event, UserTurn) and event.steer is None:
+            refused, still = [], False
+        if not isinstance(event, StopCheck):
+            continue
+        failing = [item for item in event.items if item.decided and not item.passed]
+        still = event.outcome == "failed"
+        if still or any(item.via == "worker" for item in failing):
+            items = "; ".join(item.item[:NEED_TEXT_CHARS] for item in failing)
+            refused = report.parts()
+    parts = report.parts()
+    if still:
+        return "\n\n".join([STILL_FAILS.format(items=items), *parts])
+    old = [part for part in parts if any(holds(text, part) for text in refused)]
+    since = [part for part in parts if part not in old]
+    if not old:
+        return "\n\n".join(parts)
+    said = [NOT_ACCEPTED.format(items=items), *old]
+    if since:
+        said += [WRITTEN_SINCE, *since]
+    return "\n\n".join(said)
 
 
 async def deliver_job(

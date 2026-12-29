@@ -17674,11 +17674,11 @@ its new time is gone. And a Pause pressed while the result of a run is still bei
 the time that run had, so Resume runs the job a second time. TD-5533 is about a job changed while that
 same job runs; both of these were there before it.
 
-- [ ] Before a job of the list runs, its stored time and pause are read again; one that is no longer due does not run and keeps its time
-- [ ] Pause and Resume never put a time back that a run has used
-- [ ] Tests: two jobs of one moment, the second moved or paused during the first; Pause while the first result is sent
+- [x] Before a job of the list runs, its stored time and pause are read again; one that is no longer due does not run and keeps its time
+- [x] Pause and Resume never put a time back that a run has used
+- [x] Tests: two jobs of one moment, the second moved or paused during the first; Pause while the first result is sent
 
-**Size:** 3 · **Depends on:** TD-5533 · **Status:** Ready
+**Size:** 3 · **Depends on:** TD-5533 · **Status:** In review (with TD-5579)
 
 ### TD-5544 — Closing a worktree names the rarer things that go with it
 
@@ -17785,10 +17785,10 @@ print. Since a redirect counts as writing a file (TD-5524), they are taken for o
 because the reader of a command line (`shell_parts.py`) does not start fresh quotes inside `$( )`. The same
 lines with single quotes inside are read right. Before TD-5524 all of them were sent back.
 
-- [ ] Quotes inside `$( )` are read on their own, as the shell does, so these lines need no goal
-- [ ] `echo "$(date)" > notes.txt` still does
+- [x] Quotes inside `$( )` are read on their own, as the shell does, so these lines need no goal
+- [x] `echo "$(date)" > notes.txt` still does
 
-**Size:** 1 · **Depends on:** TD-5524 · **Status:** Ready
+**Size:** 1 · **Depends on:** TD-5524 · **Status:** In review (with TD-5579)
 
 ### TD-5552 — A file still being read stays with its chat
 
@@ -18363,6 +18363,41 @@ a second late.
 - [x] What happens during an answer (a message, Stop, a tool) stands in the log after the pieces that came before it
 
 **Size:** 5 · **Depends on:** TD-5411, TD-5568 · **Status:** In review
+
+### TD-5579 — Dangerous commands are asked about in every spelling, and runs left alone say what happened
+
+The question before a dangerous command came for some spellings and not for others. An unattended run could reach
+GitHub and the browser with the network off, its check didn't see new files, and a scheduled job could run
+twice after a full disk or a crash.
+
+Commands:
+
+- [x] What the specification calls a boundary action is one in every spelling that can be read: a delete or write
+      outside the project, a force-push, `git clean`, a system package, a stored key, a steering file that is
+      written or removed. Ordinary work is asked about no more often: the recorded commands show it
+- [x] A `never` rule on `git push` holds with git's own options in front of it
+- [x] Commands run in `bash` where it is installed, else in `sh`, and the tool's text says which
+- [x] A wish to keep a command running that can't be followed is answered, in the text and in the result
+- [x] The scratch folder and `/dev/` files are no project files, and a group's redirect is a write
+- [x] A link to itself ends no turn
+
+Runs left alone:
+
+- [x] "Network off" covers GitHub, the browser and the web tools. The switch says that controlling the desktop is
+      no network
+- [x] The check sees what every new file holds, and is held to the validator's budget
+- [x] When the check puts files back, the agent is told which ones and why
+- [x] A scheduled job's time is spent before it runs: a full disk, a failed save or a crash doesn't run it again
+- [x] A report that the done-check sent back says so in the mail and in the chat channels
+- [x] A job tells its own channel once how it ended, and an alert says how many steps never ran
+
+And:
+
+- [x] The chat names a skill, command, worker or memory file that the agent wrote
+- [x] The GitHub tools are offered once somebody is signed in
+- [x] What a model server refused is known after a restart, and half-written files of an earlier run are cleared away
+
+**Size:** 8 · **Depends on:** TD-4805, TD-5108, TD-5543, TD-5551 · **Status:** In review
 
 ### TD-5584 — A quit just as an answer ends still makes the chat's notes with the chat's own model
 

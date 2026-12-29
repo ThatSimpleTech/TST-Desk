@@ -30,6 +30,7 @@ from .models import (
     refused_job,
 )
 from .pin import require_known_preset
+from .schedule import parse_next_run
 from .workspace import require_folder, resolve_workspace_name
 
 #: What an edit reports when it removes the last schedule. A spent one-shot
@@ -65,6 +66,10 @@ def apply_job_edit(
     new_workspace = _workspace_for_edit(existing, workspace, known_workspaces)
     new_cadence = _merge_cleared(cadence, existing.cadence)
     new_timezone = existing.timezone if timezone is None else timezone
+    if _already_used(next_run, existing.used_slot):
+        # TD-5543: Pause sends back the time the row showed. Once that run
+        # is over the time is spent, and storing it ran the job again.
+        next_run = None
     new_next = _merge_cleared(next_run, existing.next_run)
     new_preset = _merge_cleared(preset, existing.preset)
     new_engine = _merge_cleared(engine, existing.engine)
@@ -136,6 +141,8 @@ def apply_job_edit(
             max_run=cast(int | None, new_max_run),
             attempt=attempt,
             resume_at=resume_at,
+            used_slot=existing.used_slot,
+            run_open=existing.run_open,
             then=new_then,
             skip_calendar=new_calendar,
             skip_match=new_match,
@@ -217,6 +224,16 @@ def _next_run_changed(sent: str | None, current: str | None) -> bool:
         return normalized != normalize_next_run(current)
     except JobValidationError:
         return True
+
+
+def _already_used(sent: str | None, used: str | None) -> bool:
+    """True when *sent* is not later than the slot the last run was for."""
+    if sent is None or not sent.strip() or used is None:
+        return False
+    try:
+        return parse_next_run(normalize_next_run(sent)) <= parse_next_run(used)
+    except JobValidationError:
+        return False
 
 
 def _merge_delay(sent: str | int | None, current: int | None) -> str | int | None:

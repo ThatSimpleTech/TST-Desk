@@ -19,8 +19,9 @@ the front. An environment assignment stays on, since ``LD_PRELOAD=…`` or
 ``ask`` and ``never`` rules are checked against: the command as written,
 unquoted, and with each wrapper, keyword, redirect, ``env``, ``sudo`` or
 ``xargs`` peeled off the front in turn, each also with the program named
-without its folder (``/usr/bin/curl`` reads as ``curl``), and all of them
-again after bash's brace expansion (``{curl,x}`` reads as ``curl x``).
+without its folder (``/usr/bin/curl`` reads as ``curl``) and, for git, without
+the options before its command (``git -C . push`` reads as ``git push``), and
+all of them again after bash's brace expansion (``{curl,x}`` reads as ``curl x``).
 
 Reading less than the shell runs is the failure that matters, so this module
 errs toward reading more. Where the shells disagree, or the text is too odd

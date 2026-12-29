@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -23,7 +24,7 @@ from tests.test_cap_enforcement import (
 from tests.test_dispatch import make_classifier, make_config, start_loop, wait_for_turn
 from tests.test_loop import start_loop as start_text_loop
 from tests.test_two_daemons import _Steps
-from tstd.autonomy import Boundary
+from tstd.autonomy import Boundary, DecisionRequest
 from tstd.autonomy.charter import Charter
 from tstd.autonomy.classifier import DecisionClassifier
 from tstd.autonomy.ledger import DecisionLedger
@@ -32,6 +33,7 @@ from tstd.autonomy.runner import (
     CONTINUE_PREFIX,
     DOD_MET,
     advance_autonomy,
+    continue_prompt,
     first_prompt,
     should_notify,
     stop_reason,
@@ -40,6 +42,7 @@ from tstd.autonomy.supervisor import maybe_check_drift
 from tstd.autonomy.worker import AmbiguousClassifier
 from tstd.boundary_config import BoundaryConfig, CapsSection
 from tstd.daemon import Daemon
+from tstd.loop import session_boundary
 from tstd.mock import MockProvider, Script
 from tstd.policy import PolicyConfig
 from tstd.protocol import (
@@ -107,6 +110,19 @@ class TestScheduler:
         text = first_prompt(charter)
         assert "Ship the CSV importer" in text
         assert "Do not wait for a user" in text
+
+    def test_continue_prompt_counts_what_the_limit_counts(self) -> None:
+        """EN-73: it set the turns against a limit of model calls."""
+        charter = make_charter(max_iterations=40)
+        assert "Finished 3 turns, 17 of 40 model calls used." in continue_prompt(charter, 3, 17)
+        assert "Finished 1 turn. " in continue_prompt(charter, 1)
+
+    async def test_the_next_step_counts_the_model_calls(self, tmp_path: Path) -> None:
+        session = Session(str(tmp_path))
+        _wire_autonomy(session, make_charter(max_iterations=40))
+        session.delegate_runtime = SimpleNamespace(iterations=12, child_calls=5)
+        assert await advance_autonomy(session)
+        assert "17 of 40 model calls" in session._user_message_queue.get_nowait().provider
 
     def test_iteration_cap_is_a_stop(self) -> None:
         charter = make_charter(max_iterations=2)
@@ -316,6 +332,60 @@ class TestUnattendedLoop:
         assert any("Branch:" in n for n in notified)
         assert (ws / "AGENTS.md").read_text(encoding="utf-8") == "# hi\n"
         assert not runner.is_running
+
+    @pytest.mark.parametrize(
+        ("tool", "arguments"),
+        [
+            ("github_merge", {"owner": "o", "repo": "r", "number": 7}),
+            ("github_list_repos", {}),
+            ("browser_navigate", {"url": "https://example.com"}),
+            ("browser_read", {}),
+        ],
+    )
+    async def test_network_off_refuses_what_needs_the_network(
+        self, tmp_path: Path, tool: str, arguments: dict[str, object]
+    ) -> None:
+        """TD-5579: the switch covers GitHub and the browser, and the run goes on."""
+        session = Session(str(tmp_path))
+        _wire_autonomy(session, make_charter())
+        ran: list[str] = []
+
+        async def _handler(**_arguments: object) -> str:
+            ran.append(tool)
+            return "done"
+
+        async def _worker(_prompt: str) -> str:
+            return "B"
+
+        async def _dispatch() -> ToolResult:
+            bound = session_boundary(session)
+            dispatcher = ToolDispatcher(create_registry())
+            dispatcher.classifier = AmbiguousClassifier(
+                static=DecisionClassifier(bound), call_worker=_worker
+            )
+            dispatcher.path_guard = PathGuard(bound)
+            dispatcher.policy = PolicyConfig()
+            dispatcher.autonomy_fn = lambda: session.autonomy
+            dispatcher.on_class_c = session.mark_class_c
+            dispatcher.register_handler(tool, _handler)
+            return await dispatcher.dispatch("t1", tool, arguments, session)
+
+        result = await _dispatch()
+        assert result.status == "error" and result.error_code == "policy_denied"
+        assert "network off" in result.output and "browser" in result.output
+        assert ran == [] and not session.autonomy_class_c
+
+        session.boundary_config.boundary.network = ["example.com"]
+        assert (await _dispatch()).status == "success"
+        assert ran == [tool]
+
+    def test_network_off_leaves_the_desktop_and_a_chat_alone(self) -> None:
+        for name, container in (("desktop_click", True), ("browser_read", False)):
+            boundary = Boundary(workspace_root=Path("/work/proj"), container=container)
+            decision = DecisionClassifier(boundary).classify(
+                DecisionRequest(tool_name=name, arguments={})
+            )
+            assert decision.rule is None or decision.rule.id != "network-off", name
 
     async def test_spend_cap_notifies_and_does_not_pause(self, tmp_path: Path) -> None:
         charter = make_charter(spend_usd=0.01, max_iterations=40)

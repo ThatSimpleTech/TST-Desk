@@ -5859,6 +5859,32 @@ class RuleActivated(DaemonEvent):
     rule_path: str  # workspace-relative path of the rule file
 
 
+class SteeringFileWritten(BaseModel):
+    """One file in a ``steering_written`` event."""
+
+    #: Relative to ``workspace_path``.
+    path: str = Field(min_length=1)
+    kind: Literal["skill", "worker", "memory", "command"]
+    #: Made now; False for one that was changed.
+    new: bool = False
+
+
+#: @always files
+#: @guide The agent wrote a skill, a helper's definition, a command or a memory file of
+#: the project, whichever tool it used (TD-5579). Such a file loads in later chats of the
+#: project, so the chat names it, with a way to open it. Nothing was held back or asked.
+#: At most 20 `files` are named; `more` counts the rest.
+class SteeringWritten(DaemonEvent):
+    """The agent wrote files that steer later chats in this project (TD-5579)."""
+
+    type: Literal["steering_written"] = "steering_written"
+    session_id: str
+    #: The folder the files are in: the chat's, which may be a worktree.
+    workspace_path: str
+    files: list[SteeringFileWritten] = Field(default_factory=list)
+    more: int = Field(default=0, ge=0)
+
+
 #: @guide A tier's endpoint failed after its retry budget (`reason`: a refused or
 #: dropped connection, 5xx, rate limit, timeout or stalled stream; `stream_interrupted`
 #: for a reply the endpoint cut off partway by dropping or with an in-band 429 or 5xx),
@@ -9010,6 +9036,7 @@ DaemonEventT = Annotated[
     | SessionGoal
     | SteeringReloaded
     | RuleActivated
+    | SteeringWritten
     | TierSwitched
     | ModelFallback
     | InstructionStack
@@ -9385,6 +9412,7 @@ _KNOWN_EVENT_TYPES = frozenset(
         "session_goal",
         "steering_reloaded",
         "rule_activated",
+        "steering_written",
         "tier_switched",
         "model_fallback",
         "instruction_stack",

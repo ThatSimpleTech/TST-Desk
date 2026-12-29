@@ -24543,3 +24543,34 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - `ready` was declared and never sent; it is gone. The copied diagnostics take the protocol number from the handshake.
 - At a quit the turns' rows are the first thing written, and the audit log closes after the last model call. No time
   was added to the 5 s.
+
+## 2026-12-28 — TD-5579: dangerous commands in every spelling, and runs left alone (Class B)
+
+- Only what the specification's list (§12.2) already names counts, in more spellings. A new web address in a command
+  is on that list and is left out: ordinary work would be asked about all the time. Of 8,275
+  different recorded commands, 78 were dangerous in a chat and 39 are now (2 new, 41 fewer); in a container it was 41
+  and is 2.
+- A file under `/tmp` counts where it did before (`rm`, `mv`, `cp` by name) and in none of the new readings. Other
+  option: count it everywhere. Agents write their own scratch files there in every second job.
+- The command is cut by the reader that the goal rules already use (`shell_parts.py`), not by a second one. A line it
+  can't cut is read by its words, and every command still asks.
+- Commands run in `bash` where it is installed. Models write bash: `[[ ]]` and `pipefail` failed in dash. Hooks and the
+  setup of a worktree stay with `/bin/sh`; people wrote those for it. Started as `bash -c`, so no login files.
+- With the network off, a GitHub or browser call is refused and the run goes on. Other option: end the run, as for a
+  web address. It would lose the work that needs no network.
+- A new file reaches the check with its first 200 lines, and the whole prompt is held to the validator's budget: the oldest
+  changes are left out first, never their names.
+- A job's time is written down before the run. Other option: after it, as before. Then a crash or a full disk runs the
+  job again, and a job may send mail or push. The price: a run that a crash cut off isn't repeated; its card says
+  `cut off`.
+- A job's own channel gets the report and not the alert about the same ending. If the report can't be posted, its first
+  line is sent once more.
+- A text that steers later chats is named in the chat and not asked about. Other option: a question. Memory and
+  skills are written in ordinary work.
+- GitHub's tools are looked at before each model call until somebody is signed in, so they come at once. With no client id
+  set, the key store isn't asked.
+- What a model server refused is kept in a file (this changes TD-5516, which kept it in memory so that a server that
+  learned to take a setting would be asked again). Each entry is left out after 30 days, as a learned token
+  ratio is, and the server is asked again then.
+- Half-written files are cleared away at the start: only the two names the app gives its own (`config.yaml` and the
+  starred chats), only when a day old.

@@ -21,7 +21,9 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import shutil
+import time
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
@@ -45,6 +47,28 @@ class Recovery:
     error: str
     #: The store could not be opened at all; this run keeps it in memory (ERR2B-06).
     memory_only: bool = False
+
+
+#: The temp files of a save of config.yaml or of the stars, as ``mkstemp`` names them.
+_UNFINISHED = re.compile(r"(?:config\.yaml|\.session_stars\.)[a-z0-9_]{8}\.tmp")
+_UNFINISHED_AGE_S = 24 * 60 * 60
+
+
+def drop_unfinished(data_dir: Path) -> None:
+    """Delete what a hard stop left of saving the settings or the stars (TD-5579).
+
+    The save never landed, and the file it was for is whole. Older than a day: the
+    command line saves the settings too, and may be doing so now.
+    """
+    if read_only() is not None:  # UPGRADE-02: a newer version's folder
+        return
+    with contextlib.suppress(OSError):
+        for left in list(data_dir.glob("*.tmp")):
+            if not _UNFINISHED.fullmatch(left.name):
+                continue
+            with contextlib.suppress(OSError):
+                if time.time() - left.stat().st_mtime > _UNFINISHED_AGE_S:
+                    left.unlink()
 
 
 def stamp() -> str:

@@ -909,6 +909,18 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       if (!said) pushPart(row, { kind: "moved", line }, clockOf(event));
       return;
     }
+    case "steering_written": {
+      // TD-5579: a skill or memory file the agent wrote loads in later chats.
+      if (event.session_id !== state.sessionId) return;
+      const written = {
+        sessionId: event.session_id,
+        folder: event.workspace_path,
+        files: event.files.map((file) => file.path),
+        more: event.more ?? 0,
+      };
+      pushPart(currentAssistant(ctx, eventMs(event)), { kind: "steers", written }, clockOf(event));
+      return;
+    }
     case "verify_started":
       // The review holds the loop after turn_complete; Stop reaches it
       // (TD-5151), so the composer offers Stop until its result (TD-5158).

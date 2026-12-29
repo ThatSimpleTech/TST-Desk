@@ -23,7 +23,14 @@ import tstd.cu_gate as cu_gate
 from tests.machine_helpers import eventually
 from tests.test_artifacts import _open, _shutdown
 from tests.test_two_daemons import _Steps
-from tstd.config import McpToolSearchConfig, ModelConfig, TierConfig, load_config
+from tstd.config import (
+    GithubConnectorConfig,
+    McpToolSearchConfig,
+    ModelConfig,
+    TierConfig,
+    load_config,
+)
+from tstd.connectors.github_classify import GITHUB_TOOLS
 from tstd.context.tokens import HeuristicTokenCounter
 from tstd.daemon import Daemon
 from tstd.loop import _cu_offered
@@ -425,7 +432,7 @@ async def test_with_the_setting_off_a_turn_sends_every_tool(make_run: Any) -> No
     run: Run = await make_run([Script(kind="stream", content="Done.")], core_set=False)
     await run.turn("hello")
     names = run.tools(0)
-    assert {"github_merge", "session_search", "delegate", "exit_plan_mode"} <= set(names)
+    assert {"send_file", "session_search", "delegate", "exit_plan_mode"} <= set(names)
     assert TOOL_SEARCH_NAME not in names
 
 
@@ -450,3 +457,47 @@ async def test_naming_a_worker_sends_delegate(make_run: Any) -> None:
     run: Run = await make_run([Script(kind="stream", content="Done.")])
     await run.turn("@helper look at this")
     assert run.tools(0)[-3:] == ["delegate", "delegate_output", "delegate_stop"]
+
+
+async def test_the_github_tools_come_with_a_sign_in(
+    make_run: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run: Run = await make_run(
+        [
+            Script(kind="stream", content="Hello."),
+            _call("fs_list", path="."),
+            Script(kind="stream", content="Done."),
+        ],
+        core_set=False,
+    )
+
+    # Somebody signs in while the second turn's first call runs.
+    async def stored() -> bool:
+        return len(run.provider.calls) >= 2
+
+    monkeypatch.setattr("tstd.keychain.github_oauth_is_stored", stored)
+    run.daemon.config.connectors.github = GithubConnectorConfig(
+        client_id="Iv1.test", api_host="api.github.test", web_host="github.test"
+    )
+    await run.turn("hello")
+    await run.turn("list the files")
+    assert not GITHUB_TOOLS & {*run.tools(0), *run.tools(1)}
+    assert set(run.tools(2)) >= GITHUB_TOOLS
+
+
+async def test_the_github_tools_stay_away_while_github_is_not_set_up(
+    make_run: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def stored() -> bool:
+        raise AssertionError("the key store was asked")
+
+    monkeypatch.setattr("tstd.keychain.github_oauth_is_stored", stored)
+    run: Run = await make_run(
+        [
+            _call(TOOL_SEARCH_NAME, query="select:github_merge"),
+            Script(kind="stream", content="Not there."),
+        ]
+    )
+    await run.turn("merge it")
+    assert "github_" not in _search_text(run.provider.calls[0].tools)
+    assert "github_merge" not in run.tools(1)

@@ -200,8 +200,9 @@ def summarize_arguments(
             raw = raw[0]
         if isinstance(raw, str):
             if workspace is not None:
-                try:
-                    return Path(raw).resolve().relative_to(workspace.resolve()).as_posix()
+                try:  # not Path.resolve(), which raises on a link to itself
+                    real = Path(os.path.realpath(raw))
+                    return real.relative_to(os.path.realpath(workspace)).as_posix()
                 except (OSError, ValueError):
                     pass  # outside the workspace — match against the absolute path
             return Path(raw).as_posix()

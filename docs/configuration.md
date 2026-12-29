@@ -688,6 +688,9 @@ Resume, and a job the agent proposes. The start is not held back.
 | `telegram` | mapping | see below | Telegram Bot API `sendMessage`. |
 | `email` | mapping | see below | Report for a scheduled job (TD-3820), and alerts to your own mailbox (TD-5507). |
 
+A scheduled job that delivers its report to Slack or ntfy sends that channel one message about how it ended, the
+report; the alert about the same ending goes only to the other channels (TD-5579).
+
 #### `notify.slack`
 
 | Key | Type | Default | Effect |
@@ -771,7 +774,8 @@ the refresh token live in the OS keychain as `tst-github-oauth`, never
 in this file and never in a log. Pydantic leaves the hosts empty; the
 shipped `config.yaml` sets the public hosts `api.github.com` and
 `github.com`. A missing host keeps the connector off, the same as a
-missing client id.
+missing client id. The agent is offered the GitHub tools once somebody is signed
+in, from the next model call after the sign-in on (TD-5579).
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
@@ -1700,9 +1704,9 @@ editing it.
 
 **How a command runs (TD-5503).** Each call starts a fresh shell in the session's workspace
 folder, so `cd` and exported variables do not carry over to the next call. On Linux and macOS the
-shell is `/bin/sh` (dash on Debian and Ubuntu, so `[[ ]]`, `source`, arrays and `set -o pipefail`
-need `bash -c '…'`), also in the sandbox and in an unattended run's container; on Windows it is
-`cmd /c`. A command gets no input, however TST Desk was started: `read` and a "Proceed? [y/N]"
+shell is `bash` where it is installed, also in the sandbox, started as `bash -c` without your login
+files; without bash it is `/bin/sh`, where `[[ ]]`, `source`, arrays and `set -o pipefail` do not
+work (TD-5579). An unattended run's container has its image's `/bin/sh`; on Windows it is `cmd /c`. A command gets no input, however TST Desk was started: `read` and a "Proceed? [y/N]"
 read end of file at once instead of waiting for the timeout. The tool's text tells the model all
 of this.
 
@@ -2085,7 +2089,9 @@ How long one scheduled turn may run before the daemon cancels it (TD-3819). The 
 
 Stop on a running job's card ends the turn by hand (TD-5533). The receipt says `stopped before it finished`; it is not retried and starts no follow-on job. A job changed or deleted while it runs keeps the change: the run adds only its own result.
 
-What a finished job sends, in the window, to Slack and by email, is its report, once: the agent's last reply before the app asks it to check or compare its work and, below it, its last later reply that says something else. A repeat is left out, and when one of the two holds the other, only the longer one is sent. What it says next to a tool call is not a reply, except next to the one that ticks off the last open step. The lines that say whether the goal is met, and the line that answers the app's question about a step (§2 `loop`), are left out; when the agent said nothing else, that answer is sent. `tst run` gives the same report as the `reply` of `--output json`; its text output shows what the agent says as it comes, up to that point, and then the rest of the report.
+The time a run is for is written down before the run begins (TD-5579). When that cannot be saved, as on a full disk, the job does not run and says why once; it runs when there is room again. When TST Desk is killed or cannot save before a run ends, the job goes on to its next time instead of running again, and its card says `cut off`. Quitting TST Desk during a run leaves the job due at the next start.
+
+What a finished job sends, in the window, to Slack and by email, is its report, once: the agent's last reply before the app asks it to check or compare its work and, below it, its last later reply that says something else. A repeat is left out, and when one of the two holds the other, only the longer one is sent. What it says next to a tool call is not a reply, except next to the one that ticks off the last open step. The lines that say whether the goal is met, and the line that answers the app's question about a step (§2 `loop`), are left out; when the agent said nothing else, that answer is sent. A text that the done-check sent back says so, and a job whose done-check still fails at the end opens with that (TD-5579). `tst run` gives the same report as the `reply` of `--output json`; its text output shows what the agent says as it comes, up to that point, and then the rest of the report.
 
 `tst run --timeout SECONDS` replaces this base for one command. The provider retry allowance is still added when the config can be read, the same as before. When it runs out the command fails with `timeout` and the turn goes on in its chat, unless its model server is failing just then: such a turn is stopped, so that nothing is done after the command gave up. The command does not wait for a model server that is down ("When the model server stays away"). The wait is the same when `tst run --session` or `--continue` sends into an existing session (TD-5111); see architecture.md for its output modes and exit codes.
 
@@ -2939,7 +2945,7 @@ turns never verify. There is no charter and no auto-revert.
 |---|---|---|---|
 | `runtime` | string | `podman` | Argv0 probed on PATH, or an absolute path to an executable. Empty is a load error. |
 | `image` | string | `docker.io/library/alpine:3.21` | Image the container execs. Empty is a load error. Pre-pull it; the argv passes `--pull=never` so a start check cannot phone a registry. |
-| `check_every` | int ≥ 1 | `5` | Autonomy turns between validator drift checks (TD-4201, spec §12.6). A Class B decision this turn also checks, even if N is not reached. Interactive sessions ignore this. |
+| `check_every` | int ≥ 1 | `5` | Autonomy turns between validator drift checks (TD-4201, spec §12.6). The check reads what changed since the last one: every changed file, the first 200 lines of each new one (also of one a command made), the new ledger entries and the test results. It is held to the validator's budget as the review after a write is (`verify_max_prompt_tokens`): the oldest changes go first, the names of all changed files stay (TD-5579). When it finds drift and puts files back, the next step names them and the commit. Interactive sessions ignore this. |
 | `verify` | `off` \| `after_write` \| `ask` | `after_write` | Interactive: after a filesystem write turn, call the validator once (`after_write`), ask first (`ask`), or never (`off`). Autonomy sessions ignore this. The call streams and sends the validator tier's `extra_body`, so ending the session or quitting also ends the server's work; a timed-out attempt is reported as a verify error, not resent (TD-5146). Stop ends a running review although it starts after the turn has ended: the call is cancelled, which hangs up the stream, the timeline shows `Verify stopped.` with no verdict, and the session is free for the next message. A message already queued behind the review still runs. Stop leaves an `ask` review that is waiting for confirmation alone (TD-5151). The review prompt is cut to fit `verify_max_prompt_tokens` first: shell output loses its head (each output keeps its tail), then the oldest diffs go, with `(N earlier lines omitted)` / `(N earlier diffs omitted)` markers where the cuts are, and the verdict's summary ends with what was left out. A prompt that still does not fit, or has no room for any of the diff, is not sent and is reported as a verify error (TD-5153). |
 | `verify_max_prompt_tokens` | int ≥ 1024 \| null | `null` | Most estimated tokens the after-write review's prompt may take: the validator steering, the diffs, the shell output and the instructions together. `null` is 60% of the validator tier's `context_window` (about 39k tokens on a 65,536-token slot, which a local server reading ~390 tokens/s finishes inside the default 120 s `read_timeout`). Never more than `context_window` less `max_output_tokens`, whatever is set. Estimated with the token counter the turn uses, scaled by the ratio learned from the validator endpoint's usage (TD-5007); each review that finishes teaches that ratio too. The 120 s figure holds once that ratio is learned. Before then (a validator endpoint, `base_url` plus slug, that differs from the brain's and has no saved ratio) the flat 4 characters per token can undercount: on a model that reports about 1.6 times the estimate, a full 39k estimate is about 61k real tokens, roughly 156 s at 390 tokens/s, so the first big review there can time out, and a review that times out teaches nothing. Lower it when a slow local validator times out; the first chunk arrives only after the whole prompt is read (TD-5153, TD-5158). |
 
@@ -3961,14 +3967,15 @@ load with `extra_body must be plain JSON`.
 the request again at once without it, or under the name the server asks for (TD-5516). That goes
 for the fields TST Desk sends itself and for the ones in `extra_body`, on every call to the model.
 When only the value was refused, another value is still sent. What it found is kept for that model
-on that server until the engine stops, so the first request after a restart may be refused once
-more. A field left out this way is named in the reply to **Test**, in Doctor's `provider` row and in the log
-(`model server refused a setting`). A refusal that names no setting is not sent again.
+on that server, also over a restart, in `refused-settings.json` in the data folder (TD-5579). After 30
+days it is left out, so a server that takes the setting by now is asked again, at the price of one
+refused request. Delete the file while TST Desk is stopped to ask at once. A field left out this way
+is named in the reply to **Test**, in Doctor's `provider` row and in the log (`model server refused a setting`). A refusal that names no setting is not sent again.
 
 **A model that needs the Responses API.** OpenAI's current models take tools only on
 `/v1/responses` and refuse them on Chat Completions with a message that says so. TST Desk then
 sends the request there and uses that API for every later call to that model on that server
-(TD-5517), also until the engine stops. `api: responses` in the model's entry goes there from the
+(TD-5517), kept the same way. `api: responses` in the model's entry goes there from the
 first call. Requests carry `store: false`, so the provider is asked not to keep the conversation;
 the model's sealed reasoning goes back to it between tool steps and is never shown. `extra_body`
 applies there too, in that API's own words: `reasoning_effort` becomes `reasoning.effort`, and
@@ -4179,7 +4186,7 @@ cap, an external import) is shown to you first and does not apply until you trus
 |---|---|---|---|
 | `writable_paths` | list of glob strings | `["**"]` | Workspace-relative globs the agent may **write** to. A write outside them is refused as `outside_writable_paths` and classified Class C. |
 | `allowed_commands` | list of strings | `[]` | Allowlist for the shell tool, matched on the basename of the resolved binary. **Empty or omitted means any command** — the list narrows a path the classifier and approval gate already guard (TD-606). |
-| `network` | `deny` or a list of hosts | `deny` | Hosts the agent may reach, matched as bare lowercase hostnames. Enforced against the web tools: `web_fetch` classifies its URL's host, `web_search` the configured `search.base_url` (TD-4808). Any other string is a load error. Does not gate shell egress — see §4.6. |
+| `network` | `deny` or a list of hosts | `deny` | Hosts the agent may reach, matched as bare lowercase hostnames. Enforced against the web tools: `web_fetch` classifies its URL's host, `web_search` the configured `search.base_url` (TD-4808). Any other string is a load error. Does not gate shell egress in a chat — see §4.6. In an unattended run, `deny` covers its commands (the container has no network), the web tools, the GitHub tools and the agent's browser: a GitHub or browser call is refused, and the run goes on without it (TD-5579). Controlling the desktop is no network and is not covered. |
 
 **Glob semantics for `writable_paths`.** Patterns are relative to the workspace root, and the
 target is resolved (symlinks followed) before matching:
@@ -4222,6 +4229,13 @@ each one as `steering_decision` `expired` when it restores the session, its card
 come back, and the agent has to propose it again. A card the daemon no longer holds says
 that nothing was written and offers only Dismiss.
 
+**Text that steers later chats is named (TD-5579).** Project skills (`.tst/skills/`, `.claude/skills/`),
+slash commands (`.tst/commands/`, `.claude/commands/`), named workers (`.tst/agents/`) and memory
+(`.tst/memory/`) stay writable, and every later chat in the project reads them. When the agent has written
+one, with a file tool or a command, the chat has a line that names it: "This text will steer later chats in this
+project". A click opens the file. Nothing is asked or stopped. What a delegated worker writes in a worktree of
+its own, and what the Grok CLI writes, isn't named.
+
 **Paths that run code later ask first (TD-5108).** Some files run nothing when written, but
 git, a login shell, direnv or an editor runs what they say the next time it starts. A write to
 one of them is Class C, so it asks even though it is inside the workspace and inside this
@@ -4250,8 +4264,10 @@ into these paths (`echo … > .git/hooks/pre-commit`, `… >> ~/.bashrc`,
 count. On Windows, where a command runs through `cmd /c`, the line is
 also read the way cmd reads it (TD-5157): `\` separates folders, `^` escapes the next character,
 and `>`, `>>`, `1>` and `>&` redirect with or without a space, so `echo x > .git\hooks\pre-commit`
-and `type nul > "%USERPROFILE%\.gitconfig"` ask too. Other shell write forms (`cp`, `mv`,
-`sed -i`, `copy`) are not parsed; they ask through the shell floor below. Unlike a steering
+and `type nul > "%USERPROFILE%\.gitconfig"` ask too. The common ways to write a file are
+read as well (TD-5579): `cp`, `mv`, `install`, `ln`, `sed -i`, `perl -i`, a small `python -c`,
+also after a `cd`, on a second line, in `$( )` and in `bash -c '…'`. A form that is not read (cmd's
+`copy`, `git checkout … -- FILE`, a script) asks through the shell floor below. Unlike a steering
 file, you can approve the write. An `auto` policy rule cannot pre-approve it (§4.4), and
 "Always allow" is not offered. Reads are unaffected. Skip-all runs these writes without asking,
 like every other Class C ask (§4.4); an autonomous run stops on them.
@@ -4329,8 +4345,19 @@ classifier's say-so (TD-4805). The one exception is the fixed read-only list in
 rule table, never from a model's judgment. Settings → Policy **Dangerously skip permissions**
 promotes every ask to auto, including shell and Class C (TD-806) — that is skip
 everything; turning it on accepts that unparsed write forms and Class C steering
-redirects will run. "Always allow this in this workspace" still writes a rule for the
+writes will run. "Always allow this in this workspace" still writes a rule for the
 exact command, not a blanket `shell: **`. A `never` rule still refuses.
+
+**Dangerous commands are Class C (APPROVE-02, TD-5579).** The card shows such a command as dangerous and
+doesn't offer "Always allow", and an autonomous run stops on it. It is one that deletes, overwrites or
+moves something outside the workspace, deletes the workspace itself, runs as root (`sudo`), works on
+a disk, force-pushes (`git push --force`, `-f`, `+main`), deletes files git doesn't know
+(`git clean -f`), installs a system package (`apt install`, `brew install`), or shows or copies a stored
+key (`cat ~/.ssh/id_ed25519`). It counts in every spelling TST Desk can read: `~` and `$HOME`, git's own
+options in front (`git -C dir push -f`), braces, quotes, a `cd` before it, and the places named above.
+`pip install`, `npm ci` and `rm -rf build` in the project are ordinary commands. So is writing a file of its own
+under `/tmp` with `>`; deleting, moving or copying over one there (`rm -rf /tmp/x`) counts as
+dangerous. In an unattended run's container, the container's own packages, home and `/tmp` are not outside.
 
 **File contents change through `fs_edit` and `fs_write`, not the shell.** Only those two
 tools name the files they touch, so only their changes get a diff in the Files and Work panes,
@@ -4759,7 +4786,9 @@ build or a log tail: the command starts and the call returns a job id (`job-1`, 
 session) at once. Starting one is a `shell` call like any other, so it asks, runs from the
 read-only list, or is refused in plan mode exactly as the same command would in the foreground.
 `on_timeout: "background"` keeps a command that reaches `timeout_secs` running as a job instead of
-killing it; the result carries what it printed so far, with no exit code yet. The default,
+killing it; the result carries what it printed so far, with no exit code yet. An unattended run and a
+delegated task can't keep one: the command is killed, and the result says that the wish was not
+followed (TD-5579). The default,
 `"kill"`, kills the process group as before. `shell_job_output` returns what a job printed since
 the last read (stdout and stderr together, at most 20,000 characters a call, fewer on a small
 tier; `wait_secs` up to 30 waits for new output first; no `job_id` lists the jobs). When there is
@@ -4983,7 +5012,8 @@ delivers. Both are reported as defects; neither is fixed here.
   it meant: any command. The allowlist narrows a path that is already guarded, since no rule in
   the classifier's table matches on tool name, so a shell call defaults to class B and the user
   answers for it.
-- **`network` gates the web tools, not the shell.** Since TD-4808 the allowlist is enforced
+- **`network` gates the web tools, not a chat's shell.** (For an unattended run see
+  §4.1.) Since TD-4808 the allowlist is enforced
   where a host is visible to the classifier: `web_fetch` reduces its `url` argument to a bare
   host, and `web_search` answers for every host in its chain (`search.base_url` plus
   each fallback). A host outside the list is Class C (refused); an allowlisted host still
@@ -5295,12 +5325,9 @@ runs, so a saved edit counts on the next call.
   `agent` argument takes one of their names. With no definitions the tool is unchanged.
 - **`@name` in a message** points the turn at that worker: the model is told to hand the task to
   it with `delegate`. The approval card and the call are the usual ones.
-- **The agent cannot write them.** Both trees are refused like steering files (prime directive
-  4): `fs_write`, `fs_edit`, and a shell redirect or `tee` into them, are Class C, inside the
-  workspace or not. Other shell write forms (`cp`, `mv`, `sed -i`, `rm`, a `cd` first) are not
-  parsed and fall to the shell floor's Class B, as for `AGENTS.md` and `.tst/commands`
-  (TD-5161), so Skip all approvals or an autonomous run can run them. They are not proposable
-  with `propose_steering_edit` either, and the refusal says so; edit them yourself.
+- **The agent can write the workspace's own**, like a skill or a slash command, and the chat says so
+  (§4.1). `~/.tstdesk/agents/` is outside the workspace, so a write there is Class C. They are not
+  proposable with `propose_steering_edit`, and the refusal says so.
 - **Plan mode** runs only a worker with no `fs_write`, `fs_edit` or `shell`.
 - They load from a workspace you have not trusted (§4.8), so a definition can only narrow what a
   built-in delegated child already has: its tools fit inside one child kind, its policy only

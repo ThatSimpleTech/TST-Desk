@@ -189,9 +189,12 @@ describe("noticeFor", () => {
 		});
 	});
 
-	it("does not change for a turn that was no job and left a command unrun (TD-5524)", () => {
-		const notice = noticeFor({ ...turn(), not_run: "Not run: npm run deploy" } as unknown as DaemonEventUnion);
-		expect(notice).toMatchObject({ title: "Turn complete", body: "The agent finished a turn" });
+	it("says what never ran, in the words of the chat (TD-5579)", () => {
+		const ended = (more: object) => noticeFor({ ...turn(), ...more } as unknown as DaemonEventUnion);
+		const sentBack = "Nothing was changed: 1 change was sent back because no goal was written";
+		expect(ended({ not_run: sentBack })).toMatchObject({ title: "Turn complete", body: sentBack });
+		const notRun = "Not run: npm run deploy";
+		expect(ended({ outcome: "checked", not_run: notRun })).toMatchObject({ title: "Done and checked", body: notRun });
 	});
 
 	it("says why a turn failed in the window's words, not the raw code (TD-5233)", () => {

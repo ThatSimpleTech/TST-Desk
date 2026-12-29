@@ -431,6 +431,28 @@ async def test_a_timeout_in_a_child_is_killed_not_moved(session: Session) -> Non
     assert session.shell_jobs.list() == []
 
 
+@pytest.mark.parametrize("who", ["unattended run", "delegated task"])
+async def test_a_wish_to_keep_it_that_is_not_followed_is_told(session: Session, who: str) -> None:
+    """TD-5579: the command was killed, and nothing said that the wish was ignored."""
+    if who == "unattended run":
+        session.scheduled_run = True
+    else:
+        session.delegate_depth = 1
+    result = await run_shell(session, "echo a; sleep 60", timeout_secs=1, on_timeout="background")
+    assert "timed out after 1s" in result and "process group killed" in result
+    assert "was not followed: a" in result and who in result
+    # Only where it was asked for.
+    result = await run_shell(session, "sleep 60", timeout_secs=1)
+    assert "not followed" not in result
+
+
+def test_the_tool_says_beforehand_who_cannot_keep_a_command() -> None:
+    tool = create_registry().get("shell")
+    assert tool is not None
+    told = tool.parameters["properties"]["on_timeout"]["description"]
+    assert "unattended run" in told and "delegated task" in told
+
+
 async def test_a_bad_on_timeout_is_refused(session: Session) -> None:
     with pytest.raises(ValueError, match="on_timeout"):
         await run_shell(session, "true", on_timeout="detach")  # type: ignore[arg-type]

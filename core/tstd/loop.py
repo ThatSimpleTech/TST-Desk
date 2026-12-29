@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
-from . import cu_gate, folder_trust
+from . import cu_gate, folder_trust, steers_later
 from .abortable import call_until_abort, hang_up, until_abort
 from .audit_spend import SpendUnreadable
 from .audit_writer import ModelCallSink, forward_classifier_judgment
@@ -76,6 +76,7 @@ from .config import (
     resolve_base_url,
     resolve_credential_id,
 )
+from .connectors.github_classify import GITHUB_TOOLS
 from .context import AssembledPrompt, PromptAssembler, TurnPrompts
 from .context.calibration import (
     CalibratedTokenCounter,
@@ -784,7 +785,7 @@ def _rule_rel_path(session: Session, path: Path) -> str:
     except ValueError:
         try:
             return path.resolve().relative_to(Path(session.workspace_path).resolve()).as_posix()
-        except ValueError:
+        except (ValueError, RuntimeError):  # RuntimeError: a link to itself
             return path.name
 
 
@@ -1584,18 +1585,24 @@ def _cu_offered(
     definitions: list[ProviderToolDefinition] | None,
     *,
     browser: bool = True,
+    github: bool = True,
 ) -> list[ProviderToolDefinition] | None:
     """CU-01: desktop tools are not offered while computer use is off or stopped.
 
     TD-5471: nor the browser tools while *browser* is false, that is while
-    the browser is not there (no TST Desk app, or the stand-in mock).
+    the browser is not there (no TST Desk app, or the stand-in mock). TD-5579:
+    nor the GitHub tools while *github* is false: nobody is signed in there.
     """
     closed = cu_gate.closed_reason() is not None
-    if definitions is None or (not closed and browser):
+    if definitions is None or (not closed and browser and github):
         return definitions
 
     def hidden(name: str) -> bool:
-        return (closed and cu_gate.is_gated_tool(name)) or (not browser and is_browser_tool(name))
+        return (
+            (closed and cu_gate.is_gated_tool(name))
+            or (not browser and is_browser_tool(name))
+            or (not github and name in GITHUB_TOOLS)
+        )
 
     return [d for d in definitions if d.function is None or not hidden(d.function.name)]
 
@@ -1608,6 +1615,12 @@ async def browser_offered(dispatcher: ToolDispatcher | None) -> bool:
     """
     check = dispatcher.browser_available if dispatcher is not None else None
     return check is None or await check()
+
+
+async def github_offered(dispatcher: ToolDispatcher | None, session: Session) -> bool:
+    """Whether the GitHub tools are offered (TD-5579); without their handlers, they are."""
+    check = dispatcher.github_available if dispatcher is not None else None
+    return check is None or await check(session)
 
 
 def _image_part(mime: str, data: bytes) -> dict[str, Any]:
@@ -1689,6 +1702,9 @@ async def _dispatch_and_append_results(
     # Dispatch (parallel-safe tools run concurrently). A refused call never
     # reaches the dispatcher; its result says why (TD-5466).
     refused = refused or {}
+    # A helper's files are told in the chat of whoever sent it (TD-5579).
+    top = session.delegate_depth == 0
+    steering = await asyncio.to_thread(steers_later.look, session.workspace_path) if top else {}
     ran = await dispatcher.dispatch_many(
         [item for item in dispatch_items if item[0] not in refused], session
     )
@@ -1773,6 +1789,11 @@ async def _dispatch_and_append_results(
                 waiting=r.status == "success" and polls_running(session, r.name, args),
             )
         )
+    if top:
+        root = session.workspace_path
+        told = await asyncio.to_thread(steers_later.written, session.id, root, steering)
+        if told is not None:
+            await session.event_log.add(told)
     record_autonomy_round(session, dispatch_items, results)
     await session.conversation_changed()
     return notes
@@ -2806,8 +2827,12 @@ async def agent_loop(
         workers = await load_workers_async(session.workspace_path)
         # TD-5471: asked once per turn; the answer holds for its model calls.
         browser_here = await browser_offered(tool_dispatcher)
+        github_here = await github_offered(tool_dispatcher, session)
         turn_tool_definitions = worded_for(
-            with_named_workers(_cu_offered(all_tool_definitions, browser=browser_here), workers),
+            with_named_workers(
+                _cu_offered(all_tool_definitions, browser=browser_here, github=github_here),
+                workers,
+            ),
             config.loop.enforcement,
             config.loop.review,
         )
@@ -3133,9 +3158,12 @@ async def agent_loop(
             # TD-5136: pick up a tools/list_changed swap; TD-5133: keep
             # this turn's named workers on ``delegate``.
             _read_tool_definitions()
+            # TD-5579: a sign-in counts from the next call on.
+            github_here = github_here or await github_offered(tool_dispatcher, session)
             turn_tool_definitions = worded_for(
                 with_named_workers(
-                    _cu_offered(all_tool_definitions, browser=browser_here), workers
+                    _cu_offered(all_tool_definitions, browser=browser_here, github=github_here),
+                    workers,
                 ),
                 config.loop.enforcement,
                 config.loop.review,

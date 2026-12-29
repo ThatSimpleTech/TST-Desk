@@ -8,6 +8,7 @@
 		charterLedeCopy,
 		charterShellMemory,
 		limitCopy,
+		networkDenyCopy,
 		networkIsDeny,
 		previewCharterYaml,
 		shellMemoryCopy,
@@ -207,6 +208,8 @@
 					</div>
 				{/each}
 				<button class="text-btn" data-part="charter-link link-button" type="button" onclick={() => addHostItem()}>Add host</button>
+			{:else}
+				<p data-part="charter-network-note hint">{networkDenyCopy()}</p>
 			{/if}
 		</fieldset>
 		<fieldset class="field caps" data-part="charter-field">

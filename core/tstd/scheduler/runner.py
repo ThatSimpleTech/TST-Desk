@@ -8,6 +8,7 @@ spawn a nested process. Caps and the classifier stay on that session.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
@@ -56,6 +57,7 @@ from .pin import (
 )
 from .retry import ScheduledSettle, failure_reason, settle_scheduled
 from .schedule import arm_cadence_job, as_utc, due_jobs, record_run, same_schedule
+from .slot import began, give_back, take_slot
 from .store import get_job, list_jobs, save_job, transform_job
 
 log = get_logger("tstd.scheduler.runner")
@@ -140,6 +142,8 @@ class InFlight:
     def __init__(self, on_change: Callable[[], Awaitable[None]] | None = None) -> None:
         self.line = JobLine()
         self._runs: dict[str, _Run] = {}
+        #: Slots whose person heard that the engine cannot save (slot.py).
+        self.told: set[tuple[str, str | None]] = set()
         self._on_change = on_change
 
     def __contains__(self, job_id: object) -> bool:
@@ -223,15 +227,22 @@ async def channel_notify(config: ModelConfig, channel: DeliverTo, summary: str) 
     ``Daemon`` uses this when no test injects ``notify_send``. Operational
     failures stay inside ``notify.*.send`` (logged, never raised, URL redacted).
     """
+    if await _post(config, channel, summary) is False:
+        # TD-5579: it was to say the ending too, so no alert did. One line of it
+        # may still get through where the report does not.
+        await _post(config, channel, summary.partition("\n")[0])
+
+
+async def _post(config: ModelConfig, channel: DeliverTo, text: str) -> bool:
     if channel == "slack":
         from ..notify.slack import send as slack_send
 
-        await slack_send(config, summary)
-        return
+        return await slack_send(config, text)
     if channel == "ntfy":
         from ..notify.ntfy import send as ntfy_send
 
-        await ntfy_send(config, summary)
+        return await ntfy_send(config, text)
+    return True
 
 
 class RecordingDeliver:
@@ -317,6 +328,7 @@ async def run_due_jobs(
                     deliver,
                     on_parked=on_parked,
                     in_flight=in_flight,
+                    told=guard.told,
                 )
             finally:
                 guard.release(job.id)
@@ -432,7 +444,9 @@ async def stamp_run(
     def mutate(current: Job) -> Job:
         settled = None if settle is None else settle(current)
         return record_run(
-            current if settled is None else current.model_copy(update=settled.updates),
+            current
+            if settled is None
+            else current.model_copy(update={**settled.updates, "run_open": False}),
             now,
             status="ok" if result.ok else "failed",
             summary=result.summary if settled is None else settled.receipt,
@@ -452,6 +466,7 @@ async def _run_one(
     *,
     on_parked: ParkHook | None = None,
     in_flight: InFlight | None = None,
+    told: set[tuple[str, str | None]],
 ) -> None:
     # A parked approval still owns the previous session. The next slot
     # is missed before grace, which would otherwise describe the same
@@ -461,7 +476,8 @@ async def _run_one(
     # Grace is the regular slot only. A retry is already that slot's
     # second chance; skipping it would drop the try the user asked for.
     # Run now never enters this function, so asking for a run cannot skip.
-    if job.attempt == 0 and await skip_if_late(data_dir, job, now, deliver):
+    # A slot a run already began is not late: ``take_slot`` closes it.
+    if job.attempt == 0 and not began(job) and await skip_if_late(data_dir, job, now, deliver):
         return
     # The calendar is the regular slot only. A retry is that slot's later
     # try, and Run now never enters this function. A blocked day is not an
@@ -471,7 +487,14 @@ async def _run_one(
     if job.attempt == 0 and verdict == "skip":
         await skip_for_calendar(data_dir, job, now)
         return
-    result = await _turn_result(job, run_turn, in_flight)
+    if not await take_slot(data_dir, job, now, deliver, told):
+        return
+    try:
+        result = await _turn_result(job, run_turn, in_flight)
+    except asyncio.CancelledError:
+        with contextlib.suppress(OSError):
+            await give_back(data_dir, job)
+        raise
     if verdict == "unreadable":
         result = replace(result, summary=note_unreadable(result.summary))
     if result.waiting and result.session_id:
@@ -730,6 +753,7 @@ async def run_turn_on_daemon(
     # TD-5137: nobody watches this turn, so it cannot start background
     # shell jobs that would outlive the run. Cleared on return.
     session.scheduled_run = True
+    session.reports_to = pin.deliver_to  # the alerts take it back at the turn's end
     # TD-5263: read by the daemon's skip-all hooks for this session.
     session.ignores_skip_all = pin.ignore_skip_all
     if (place := _TURN.get()) is not None:
@@ -741,6 +765,8 @@ async def run_turn_on_daemon(
         session.job_turn = session.waits_for = None
         if stop is not None:
             stop.cancel()
+    if not result.waiting and _finished_turn(session) is None:
+        session.reports_to = None  # cut off before its end: the next turn is a person's
     # SECUX2-01: a run nobody watches never waits on the trust card; it ran
     # without the project's own files, and its receipt says so in one line.
     if folder_trust.withheld(session.workspace_path):

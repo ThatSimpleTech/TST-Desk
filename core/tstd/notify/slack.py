@@ -47,25 +47,26 @@ async def send(
     *,
     webhook_url: str | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
-) -> None:
+) -> bool:
     """POST *message* to the Slack incoming webhook.
 
     No-op when Slack is off, the destination host is unset, or the
     keychain URL's host is not ``notify.slack.host``. Operational
-    failures are logged without the URL and never raised.
+    failures are logged without the URL and never raised. True when it was
+    posted.
     """
     if not config.notify.slack.enabled:
-        return
+        return False
     url = webhook_url
     if url is None:
         try:
             url = await get_slack_webhook_url()
         except KeychainError:
             log.warning("slack notify skipped: webhook missing from keychain")
-            return
+            return False
     dest = _destination_url(config, url)
     if dest is None:
-        return
+        return False
     timeout = config.notify.slack.timeout_seconds
     try:
         async with httpx.AsyncClient(timeout=timeout, transport=transport) as client:
@@ -74,6 +75,8 @@ async def send(
     except httpx.HTTPError:
         # httpx error text often includes the request URL — do not log it.
         log.warning("slack notify failed")
+        return False
+    return True
 
 
 async def _deliver(

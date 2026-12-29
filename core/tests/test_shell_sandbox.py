@@ -33,6 +33,7 @@ from tstd import shell_sandbox
 from tstd.autonomy import AmbiguousClassifier, Boundary, DecisionClassifier
 from tstd.autonomy.classifier import DecisionClass
 from tstd.boundary_config import BoundaryConfig
+from tstd.host_shell import host_shell
 from tstd.policy import ApprovalOutcome, PolicyConfig, PolicyDecision, PolicyRule
 from tstd.sandbox import BackendStatus, Enforcement, set_backend
 from tstd.sandbox import bwrap as sandbox_bwrap
@@ -129,7 +130,7 @@ class TestPlan:
         assert "--ro-bind / /" in joined
         assert "--tmpfs /tmp" in joined
         assert f"--bind {ws.resolve()} {ws.resolve()}" in joined
-        assert argv[-3:] == ["/bin/sh", "-c", "make"]
+        assert argv[-3:] == [host_shell(), "-c", "make"]
 
     def test_a_hidden_dir_around_the_workspace_is_masked_before_the_bind(
         self, tmp_path: Path

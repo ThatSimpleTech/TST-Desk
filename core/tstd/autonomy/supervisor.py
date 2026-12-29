@@ -8,14 +8,19 @@ revert (TD-4202), no circuit breakers (TD-4203). Not a user turn.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import os
 import re
+import shutil
+import stat
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ..git_raw import GitRawError, filter_pins
+from ..git_raw import GitRawError, checked_git, filter_pins, run_git, temp_index
 from ..git_safe import git_command
 from ..logging import get_logger
 from ..proc_lifecycle import finish_subprocess
@@ -23,6 +28,7 @@ from ..provider import ChatCompletionRequest, ChatMessage, ProviderError
 from .checkpoint import auto_branch
 from .judgment import CHECK_SYSTEM_PROMPT
 from .ledger import DecisionLedger, format_entry
+from .review_fit import fit_review_prompt, log_review_fit, review_budget, review_counter
 
 if TYPE_CHECKING:
     from ..config import ModelConfig, TierConfig
@@ -173,8 +179,17 @@ def attach_drift_check(
     client_for: ClientFactory,
     tracker: CostTracker,
 ) -> None:
-    """Wire the validator client and ``check_every`` onto *session*."""
+    """Wire the validator client, its budget and ``check_every`` onto *session*."""
+    from ..context.calibration import process_calibration_store
+    from ..local_worker import effective_tier
+
     session.autonomy_check_every = config.autonomy.check_every
+    session.autonomy_checked_at = session.autonomy_checked_at or time.time()
+    tier = effective_tier(config, "validator", cu_heavy=False)
+    session.autonomy_check_limit = (
+        review_counter(process_calibration_store(), tier),
+        review_budget(tier, config.autonomy.verify_max_prompt_tokens),
+    )
 
     async def _call(prompt: str) -> str:
         return await invoke_validator(
@@ -233,10 +248,12 @@ async def maybe_check_drift(session: Session) -> DriftCheckResult | None:
     ):
         return None
     checked_to = session.autonomy_last_check_sha, session.autonomy_ledger_seen
+    checked_at = session.autonomy_checked_at
     result = await run_drift_check(session)
     if result.unparseable:
         # Nobody judged this span, so the next check covers it too (TD-5520).
         session.autonomy_last_check_sha, session.autonomy_ledger_seen = checked_to
+        session.autonomy_checked_at = checked_at
     session.last_drift_check = result
     session.autonomy_class_b = False
     log.info(
@@ -271,32 +288,79 @@ async def run_drift_check(session: Session) -> DriftCheckResult:
 
 
 async def assemble_check_prompt(session: Session) -> str:
-    """Charter + live source_of_truth + diff + new ledger + tests."""
+    """Charter + live source_of_truth + diff + new ledger + tests.
+
+    Held to the validator's budget as the review after a write is (TD-5579):
+    the oldest changes go first, and the names of all of them stay.
+    """
     charter = session.charter
     if charter is None:
         return _INSTRUCTIONS
+    workspace = Path(session.workspace_path)
     sources = await asyncio.to_thread(
         _read_sources_sync, session.workspace_path, list(charter.source_of_truth)
     )
+    looked_at = time.time()
     diff, tip = await _diff_since(session)
     if tip is not None:
         session.autonomy_last_check_sha = tip
+        session.autonomy_checked_at = looked_at
     ledger = await asyncio.to_thread(_new_ledger, session)
+    steering = await _tier_context(workspace)
+
+    async def assemble(diff: str, tests: str) -> str:
+        return "\n\n".join(
+            [
+                _INSTRUCTIONS,
+                "## Charter\n" + _charter_text(charter),
+                "## Source of truth\n" + sources,
+                "## Diff\n" + diff,
+                "## Ledger\n" + ledger,
+                "## Tests\n" + tests,
+                steering,
+                "\n".join(_QUESTIONS),
+                _JSON_HINT,
+            ]
+        )
+
+    diffs = await asyncio.to_thread(_each_file, diff, workspace)
     tests = _test_output(session)
-    assembled = await _tier_context(Path(session.workspace_path), diff, tests)
-    return "\n\n".join(
-        [
-            _INSTRUCTIONS,
-            "## Charter\n" + _charter_text(charter),
-            "## Source of truth\n" + sources,
-            "## Diff\n" + diff,
-            "## Ledger\n" + ledger,
-            "## Tests\n" + tests,
-            assembled,
-            "\n".join(_QUESTIONS),
-            _JSON_HINT,
-        ]
-    )
+    if session.autonomy_check_limit is None:
+        return await assemble("\n\n".join(diffs), tests)
+    fitted = await fit_review_prompt(assemble, diffs, [tests], *session.autonomy_check_limit)
+    log_review_fit(session.id, fitted)
+    text, left_out = str(fitted.messages[0].content), fitted.material.note()
+    return f"{text}\n\n{left_out}" if left_out else text
+
+
+#: The lines of a new file that are shown; its name says the rest.
+_NEW_FILE_LINES = 200
+_FILE_DIFF = re.compile(r"^(?=diff --git )", re.MULTILINE)
+_KINDS = (("\nnew file mode ", "new"), ("\ndeleted file mode ", "deleted"))
+
+
+def _each_file(diff: str, workspace: Path) -> list[str]:
+    """*diff* as one part for each file, the newest change last, then all their names."""
+    parts: list[tuple[float, str]] = []
+    names: list[str] = []
+    for part in _FILE_DIFF.split(diff):
+        if not part.strip():
+            continue
+        head, _, _ = part.partition("\n@@")
+        name = head.partition("\n")[0].rpartition(" b/")[2].strip('"')
+        kind = next((word for sign, word in _KINDS if sign in head), "changed")
+        names.append(f"{kind}: {name}")
+        lines = part.splitlines()
+        if kind == "new" and len(lines) > _NEW_FILE_LINES:
+            left = len(lines) - _NEW_FILE_LINES
+            part = "\n".join([*lines[:_NEW_FILE_LINES], f"({left} later lines of this file)"])
+        try:
+            written = (workspace / name).stat().st_mtime
+        except (OSError, ValueError):
+            written = 0.0
+        parts.append((written, part))
+    parts.sort(key=lambda part: part[0])
+    return [part for _, part in parts] + (["Files:\n" + "\n".join(names)] if names else [])
 
 
 def _charter_text(charter: Any) -> str:
@@ -336,12 +400,13 @@ def _read_sources_sync(workspace: str, paths: list[str]) -> str:
 
 
 def _new_ledger(session: Session) -> str:
-    entries = DecisionLedger(session.workspace_path).read()
+    entries, unread = DecisionLedger(session.workspace_path).read_counted()
     new = entries[session.autonomy_ledger_seen :]
     session.autonomy_ledger_seen = len(entries)
-    if not new:
-        return "(no new ledger entries)"
-    return "\n\n".join(format_entry(entry) for entry in new)
+    shown = [format_entry(entry) for entry in new] or ["(no new ledger entries)"]
+    if unread:
+        shown.append(f"({unread} of the ledger's entries could not be read and are not shown)")
+    return "\n\n".join(shown)
 
 
 def _test_output(session: Session) -> str:
@@ -357,13 +422,12 @@ def _test_output(session: Session) -> str:
     return "\n".join(lines) if lines else NO_TEST_OUTPUT
 
 
-async def _tier_context(workspace: Path, diff: str, test_output: str) -> str:
+async def _tier_context(workspace: Path) -> str:
+    """The rules of the project that a validator is given."""
     from ..context.tier import assemble_for_tier
 
     try:
-        ctx = await assemble_for_tier(
-            "validator", workspace_path=workspace, diff=diff, test_output=test_output
-        )
+        ctx = await assemble_for_tier("validator", workspace_path=workspace)
     except Exception:
         log.exception("validator tier assemble failed")
         return ""
@@ -371,7 +435,12 @@ async def _tier_context(workspace: Path, diff: str, test_output: str) -> str:
 
 
 async def _diff_since(session: Session) -> tuple[str, str | None]:
-    """Working-tree diff since the last check SHA, else last checkpoint."""
+    """What changed since the last check, else since the run's branch began.
+
+    New files are in it (TD-5579): those the run's branch holds, and those a
+    command made since then. The user's index knows neither, and a plain
+    ``git diff`` showed the first as deleted.
+    """
     workspace = Path(session.workspace_path)
     branch: str | None = None
     if session.charter is not None:
@@ -379,7 +448,7 @@ async def _diff_since(session: Session) -> tuple[str, str | None]:
             branch = auto_branch(session.charter.slug)
         except ValueError:
             branch = None
-    since = session.autonomy_last_check_sha or await _resolve_sha(workspace, branch)
+    since = session.autonomy_last_check_sha or await _run_start(workspace, branch)
     tip = await _resolve_sha(workspace, branch)
     if since is None:
         return "", tip
@@ -392,22 +461,83 @@ async def _diff_since(session: Session) -> tuple[str, str | None]:
     # submodule diff would run its diff.external.
     from ..tools.shell import sanitized_env
 
+    env = sanitized_env()
     try:
-        pins = await filter_pins(workspace, sanitized_env())
+        pins = await filter_pins(workspace, env)
+        with temp_index("tstd-check-index-") as index:
+            await _fill_index(workspace, index, tip or since, session.autonomy_checked_at, env)
+            out = await checked_git(
+                workspace,
+                *pins,
+                "-c",
+                "core.quotePath=false",
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--ignore-submodules=dirty",
+                "--submodule=short",
+                "--src-prefix=a/",
+                "--dst-prefix=b/",
+                "--relative",
+                since,
+                env={**env, "GIT_INDEX_FILE": index},
+                timeout=_GIT_TIMEOUT,
+            )
     except (GitRawError, OSError, TimeoutError):
         # No diff, and no new watermark: the next check covers these edits.
+        log.warning("no diff for the drift check", exc_info=True)
         return "", None
-    rc, out = await _git(
-        workspace,
-        *pins,
-        "diff",
-        "--no-ext-diff",
-        "--no-textconv",
-        "--ignore-submodules=dirty",
-        "--submodule=short",
-        since,
+    return out.decode("utf-8", errors="replace"), tip
+
+
+async def _fill_index(
+    workspace: Path, index: str, tip: str, checked_at: float, env: dict[str, str]
+) -> None:
+    """Fill the throwaway *index* with *tip* and the names of files made since *checked_at*."""
+    _rc, own, _err = await run_git(workspace, "rev-parse", "--git-path", "index", env=env)
+    env = {**env, "GIT_INDEX_FILE": index}
+    with contextlib.suppress(OSError):
+        # What it knows of unchanged files saves reading each of them again.
+        await asyncio.to_thread(shutil.copyfile, workspace / os.fsdecode(own.strip()), index)
+    await checked_git(workspace, "read-tree", "--reset", tip, env=env)
+    listed = await checked_git(
+        workspace, "ls-files", "-z", "--others", "--exclude-standard", env=env
     )
-    return (out if rc == 0 else ""), tip
+    names = [os.fsdecode(name) for name in listed.split(b"\0") if name]
+    made = await asyncio.to_thread(_made_since, workspace, names, checked_at)
+    if made:
+        await checked_git(
+            workspace,
+            "--literal-pathspecs",
+            "add",
+            "--intent-to-add",
+            "--pathspec-from-file=-",
+            "--pathspec-file-nul",
+            env=env,
+            stdin=b"\0".join(os.fsencode(name) for name in made),
+        )
+
+
+def _made_since(workspace: Path, names: list[str], checked_at: float) -> list[str]:
+    """Those of *names* that are files made or changed after *checked_at*."""
+    made: list[str] = []
+    for name in names:
+        try:
+            found = (workspace / name).lstat()
+        except OSError:
+            continue
+        if stat.S_ISREG(found.st_mode) and max(found.st_mtime, found.st_ctime) >= checked_at:
+            made.append(name)
+    return made
+
+
+async def _run_start(workspace: Path, branch: str | None) -> str | None:
+    """The commit that the run's branch began at, else HEAD."""
+    if branch:
+        rc, out = await _git(workspace, "merge-base", "HEAD", f"refs/heads/{branch}")
+        if rc == 0 and out.strip():
+            return out.strip()
+    return await _resolve_sha(workspace, None)
 
 
 async def _resolve_sha(workspace: Path, branch: str | None) -> str | None:

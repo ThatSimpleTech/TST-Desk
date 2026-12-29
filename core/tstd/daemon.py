@@ -666,6 +666,7 @@ from .provider_refresh import RefreshingProvider, _close_client
 from .questions import answer as answer_question
 from .queued_messages import keep_held_visible, queue_rows, restore_queue
 from .read_aloud import ReadAloud
+from .refused_store import REFUSED_FILE
 from .remote_attach import (
     bind_spec_when_enabled,
     load_remote_attach,
@@ -790,7 +791,14 @@ from .speech import transcribe as transcribe_speech
 from .start_heartbeat import StartHeartbeat
 from .steering_proposals import decide as decide_steering
 from .steering_proposals import expire_restored as expire_restored_steering
-from .store_recovery import Recovery, keep_untold, kept_count, kept_files, load_untold
+from .store_recovery import (
+    Recovery,
+    drop_unfinished,
+    keep_untold,
+    kept_count,
+    kept_files,
+    load_untold,
+)
 from .tailscale_bind import InterfaceEnumerator, resolve_remote_bind
 from .task_list import keep_task_list_visible, restore_task_list
 from .tools import ToolDispatcher, create_registry, register_builtin_handlers
@@ -1711,6 +1719,7 @@ class Daemon:
         self._tasks: list[asyncio.Task[Any]] = []
         self.session_registry = SessionRegistry()
         self._session_store = SessionStore(self.data_dir)
+        drop_unfinished(self.data_dir)
         self._start_step("opened the chat list")
         set_title_lookup(self._session_title)
         # The path is this daemon's file, never the no-arg library cache.
@@ -1755,7 +1764,7 @@ class Daemon:
         # TD-5269: one count per model server, shared across sessions.
         self._gates = EndpointGates(self.config.model_concurrency)
         # TD-5516: the settings each model refused, for every client built here.
-        self._refused_settings = RefusedSettings()
+        self._refused_settings = RefusedSettings(self.data_dir / REFUSED_FILE)
         # TD-5185: last model-card refresh per (preset, tier), this run only.
         self._card_results: dict[tuple[str, str], CardResult] = {}
         # A background refresh and a Settings one never write at once (TD-5197).
@@ -5134,6 +5143,10 @@ class Daemon:
             # quit during the write took the chat for one that never ran there
             # and gave its notes to the local entry, or to none (TD-5584).
             self._turn_entries.setdefault(live.id, set()).add(live.preset)
+        told: str | None = None
+        if live is not None and isinstance(event, TurnComplete):
+            # TD-5579: the job's own report says this ending there.
+            told, live.reports_to = live.reports_to, None
         if live is not None and isinstance(event, ProviderRetry):
             # Before the write below: a stop that comes during it would leave
             # a row that knows of no wait, and the turn would end as cut off.
@@ -5211,10 +5224,10 @@ class Daemon:
             self._tasks.append(
                 asyncio.create_task(self._emit_cu_permissions(announce, first_run=first_run))
             )
-        task = schedule_slack_notify(self.config, event)
+        task = schedule_slack_notify(self.config, event) if told != "slack" else None
         if task is not None:
             self._tasks.append(task)
-        task = schedule_ntfy_notify(self.config, event)
+        task = schedule_ntfy_notify(self.config, event) if told != "ntfy" else None
         if task is not None:
             self._tasks.append(task)
         task = schedule_discord_notify(self.config, event)

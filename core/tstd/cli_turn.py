@@ -53,6 +53,7 @@ from .cli import (
     fallback_notice,
     folder_trust_notice,
     retract_notice,
+    steering_written_notice,
     stop_check_notice,
 )
 from .cli_approvals import prompt_approval
@@ -391,6 +392,11 @@ class _TurnReader:
             if self.output == "text":
                 self.end_line()
                 print(stop_check_notice(event), file=sys.stderr)
+            return None
+        if typ == "steering_written":
+            if self.output == "text":
+                self.end_line()
+                print(steering_written_notice(event), file=sys.stderr)
             return None
         if typ == "todo_loop":
             if event.get("kind") in ("older_asked", "promise_asked"):
