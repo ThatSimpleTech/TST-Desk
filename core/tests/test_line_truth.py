@@ -188,10 +188,16 @@ def test_other_spellings_of_a_check(command: str, name: tuple[str, ...]) -> None
 
 
 def test_names_that_only_the_program_reads_are_no_lost_files(tmp_path: Path) -> None:
-    """A module and ``{a,b}`` are not files that somebody took away."""
-    for command in ("python3 -m unittest shop.tests", "pytest tests/test_{a,b}.py"):
-        assert not checks_gone(command, "exit code 1", "", tmp_path)
+    """A module is no file that somebody took away. ``{a,b}`` names the two files that
+    bash makes of it (TD-5579): gone only when one of them is."""
+    assert not checks_gone("python3 -m unittest shop.tests", "exit code 1", "", tmp_path)
     assert checks_gone("pytest tests/test_gone.py", "exit code 1", "", tmp_path)
+    (tests := tmp_path / "tests").mkdir()
+    for name in "ab":
+        (tests / f"test_{name}.py").touch()
+    assert not checks_gone("pytest tests/test_{a,b}.py", "exit code 1", "", tmp_path)
+    (tests / "test_b.py").unlink()
+    assert checks_gone("pytest tests/test_{a,b}.py", "exit code 1", "", tmp_path)
 
 
 def _job(root: Path, *lines: tuple[str, int]) -> JobChecks:

@@ -81,7 +81,6 @@ async function connected(): Promise<void> {
   await vi.advanceTimersByTimeAsync(0);
   Socket.last!.onopen?.();
   Socket.last!.hear({ type: "hello_ack", version: 1, seq: 0 });
-  Socket.last!.hear({ type: "ready", seq: 0 });
   flushSync();
 }
 
