@@ -101,7 +101,10 @@ async def said_and_taken_back(j: Job) -> None:
     equal(window.all("task_list")[-1].get("rules"), None, "what the Plan pane shows")
 
 
-@job("All forty messages can be read after a summary, in a new window and on the phone.")
+@job(
+    "After a summary the agent still has every wish word for word, and all forty messages can "
+    "be read, in a new window and on the phone."
+)
 async def forty_messages(j: Job) -> None:
     j.model.when(for_a_summary, say(SUMMARY), always=True)
     window = await j.open_chat()
@@ -129,6 +132,10 @@ async def forty_messages(j: Job) -> None:
             line["seq"] > late.all("user_turn")[-1]["seq"],
             "the line stands before the last message",
         )
+    j.model.will(say("All twenty."))
+    await window.say("Which ones did I ask?")
+    sent = j.model.calls[-1].text
+    equal([n for n in range(20) if f"Question {n}?" not in sent], [], "what the agent lacks")
 
 
 @job(
