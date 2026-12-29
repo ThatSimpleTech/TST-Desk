@@ -992,14 +992,16 @@ class TurnTodoLoop:
         known = bool(items) and all(item.content in self._from_before for item in items)
         offered = [item.status for item in items if item.content in self._offered & self._older]
         left = bool(offered) and set(offered) <= {"pending", "blocked"}
+        # The message names some of them, and no note has offered the rest (TD-5580).
         asked_for = {n for n in self._named if self._from_before.get(n) in UNFINISHED}
+        copied = set(self._from_before) - asked_for - self._offered if asked_for else set()
 
         def works(item: TaskListItem) -> bool:
             was = self._from_before.get(item.content)
             if was == item.status == "blocked":
                 return False  # it is told again that the step waits
-            if was == item.status and asked_for and item.content not in asked_for:
-                return False  # copied as it was: the message names another one (TD-5580)
+            if was == item.status and item.content in copied:
+                return False
             return (known and not left) or item.status not in ("pending", was)
 
         taken = {i.content for i in items if i.content in self._older and works(i)}
