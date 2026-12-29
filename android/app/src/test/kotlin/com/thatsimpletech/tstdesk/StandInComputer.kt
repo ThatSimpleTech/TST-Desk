@@ -125,7 +125,7 @@ class StandInComputer(val alerts: Boolean = true, private val key: String = KEY)
                 say(JSONObject().put("type", "hello_ack").also { if (alerts) it.put("alerts", true) })
                 missed.forEach(::say)
                 val list = open
-                if (alerts && list != null) say(JSONObject().put("type", "alerts").put("alerts", JSONArray(list.map { JSONObject(it.toJson()) })))
+                if (alerts && list != null) say(listed(list))
             }
         }
     }
@@ -200,5 +200,9 @@ class StandInComputer(val alerts: Boolean = true, private val key: String = KEY)
             Alert(id, kind, "Finished", "The tests pass.", "chat-1", "", canApprove = false, canDeny = false)
 
         fun one(alert: Alert): JSONObject = JSONObject(alert.toJson()).put("type", "alert")
+
+        /** What is open now. */
+        fun listed(alerts: List<Alert>): JSONObject =
+            JSONObject().put("type", "alerts").put("alerts", JSONArray(alerts.map { JSONObject(it.toJson()) }))
     }
 }

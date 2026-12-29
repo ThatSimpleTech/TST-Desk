@@ -25716,3 +25716,16 @@ Left as it was:
   imported or deployed. Before, one sentence asked to rerun the experiment and never to repeat a step.
 - The goal the app writes itself says "Open the result, or run it if that does nothing twice". A chat from an older
   version keeps the old words and is still read.
+
+## 2026-12-29 — TD-5599: a question keeps its alert when the engine starts anew (Class B)
+
+- A question's alert has an id made from the chat, the call, its title and its text, and no longer a random one. After a
+  restart the same question gives the same id, so its notice on the phone stays and doesn't ring again. If it says
+  something else by then, it is another alert: nobody approves a text they were not shown.
+- A chat that goes on after a restart has its question open from the start, before the turn has come to it again. An
+  answer from the phone then waits for the turn, as one from the window does (TD-5587). If the call needs no answer any
+  more, the alert ends.
+- When the engine has just started, a phone gets its list of open alerts once the engine has looked which chats go on.
+  Until then its notices stay as they are. Other option: send an empty list at once. The phone would take the question
+  away and ring for it a second later.
+- A stop of the engine is no end of a question that is asked again after it, so the phone isn't told of one.

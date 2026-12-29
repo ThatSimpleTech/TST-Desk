@@ -18992,13 +18992,15 @@ one for each ended turn, so ten rounds of an unattended run sent ten. The comput
       person has written in the chat, wherever that was
 - [x] A pause and a wait for the model server leave the phone when they are over, however long it was away
 - [x] An alert says which chat it is about
-- [x] A phone may answer without opening the chat. A second answer changes nothing and is told so
+- [x] A phone may answer without opening the chat. A second answer changes nothing and is told so: the refusal names
+      the chat and the call in fields of their own (`session_id`, `tool_call_id`)
+- [x] A question that waited when the engine started anew is the same question for the phone: its notice stays, doesn't
+      ring again, and its buttons work at once
 - [x] A round of an unattended run that went well rings nobody, on any channel. One that failed does, and the end
 - [x] No text by Slack, ntfy, Discord, Telegram or email says how the work gets on: a pause says that the chat waits
 - [x] ntfy is told not to hand messages on through Google (`X-Firebase: no`)
 - [x] Whole jobs `answered-from-the-pocket` and `rounds-do-not-ring`
-- [ ] The alert's sentence about an ending is the one of the ending card, once that card is there: until then the
-      title alone (`alerts.ending_card`)
+- [x] The alert's sentence about an ending is the one of the ending card (`alerts.ending_card`)
 - [ ] "The first version is ready" as a kind of its own, once per job, comes with that event
 
 The service, the notices and the switch on the phone are the Android half of this story.

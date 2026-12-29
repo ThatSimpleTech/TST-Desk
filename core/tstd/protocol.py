@@ -7682,7 +7682,8 @@ AlertKind = Literal["needs_you", "failed", "ended", "first_version"]
 class AlertCard(BaseModel):
     """One alert as a phone shows it (TD-5599)."""
 
-    #: Fresh for each alert: a phone shows each one once, and names it in ``alert_seen``.
+    #: A phone shows each one once, and names it in ``alert_seen``. Fresh for each alert but
+    #: a question's: that keeps its own when the engine starts anew and asks it again.
     id: str
     kind: AlertKind
     title: str
@@ -7708,9 +7709,10 @@ class AlertCard(BaseModel):
 #: @guide Everything that is open for a paired phone, on its alert connection only
 #: (TD-5599): the approvals, questions and plans that wait, the chats that are paused or
 #: wait for their model server, and each chat's newest ending that this phone has not
-#: named in `alert_seen`. Sent once, as the first message after `hello_ack` and any
-#: `alert_over` the phone may have missed. An alert with `open` that the phone shows and
-#: this list does not name is over. One without it is news, and the list ends none.
+#: named in `alert_seen`. Sent once, after `hello_ack` and any `alert_over` the phone may
+#: have missed; when the engine has just started, as soon as it has looked which chats go
+#: on. An alert with `open` that the phone shows and this list does not name is over. One
+#: without it is news, and the list ends none.
 class Alerts(DaemonEvent):
     """All open alerts, when a phone's alert connection begins (TD-5599)."""
 

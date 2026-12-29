@@ -15234,7 +15234,7 @@
    "type": "object",
    "properties": {
     "id": {
-     "description": "Fresh for each alert: a phone shows each one once, and names it in `alert_seen`.",
+     "description": "A phone shows each one once, and names it in `alert_seen`. Fresh for each alert but a question's: that keeps its own when the engine starts anew and asks it again.",
      "type": "string"
     },
     "kind": {

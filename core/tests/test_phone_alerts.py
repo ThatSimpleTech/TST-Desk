@@ -6,16 +6,32 @@ import ast
 import asyncio
 import json
 from collections.abc import AsyncIterator, Iterable
+from contextlib import AsyncExitStack
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 from websockets.asyncio.client import ClientConnection, connect
+from websockets.exceptions import ConnectionClosed
 from websockets.frames import Frame, Opcode
 
-from tests.machine_helpers import PHONE_PATH, Clock, Fleet, ask, eventually, hello, recv, window
+from tests.machine_helpers import (
+    PHONE_PATH,
+    Clock,
+    Fleet,
+    ask,
+    eventually,
+    hello,
+    is_phone,
+    loopback_serve,
+    recv,
+    window,
+)
 from tests.test_approval_record import _park, _session
+from tests.test_goes_on import _asked, _crash, _place
+from tests.test_goes_on import _daemon as _engine
+from tests.test_server_wait import _call, _say
 from tstd import daemon as daemon_module
 from tstd import plan_review, questions
 from tstd.approval_record import TST_DESK, ApprovalDecision, Approver
@@ -38,13 +54,14 @@ from tstd.protocol import (
     QuestionRequest,
     SessionState,
     TierState,
+    ToolResult,
     TurnCard,
     TurnComplete,
     TurnRetried,
     UserTurn,
 )
 from tstd.session import Session, SessionEventLog
-from tstd.tools import Tool
+from tstd.tools import Tool, ToolDispatcher
 from tstd.ws import ALERT_PING_SECONDS
 
 COMPUTER = Approver("window")
@@ -379,6 +396,66 @@ async def test_an_answered_question_and_plan_say_so_in_the_chats_own_order(desk:
     assert line.got[-1]["text"] == "The plan is rejected."
 
 
+async def test_after_a_restart_a_question_is_the_same_one(desk: Desk) -> None:
+    """The phone rings once for each id (3f's report, "For the join")."""
+    line = await desk.dial()
+    first = {"approval": desk.asks(), "question": desk.wonders()}
+    for event in first.values():
+        await desk.says(event)
+    before = [frame for frame in line.got if frame["type"] == "alert"]
+    # The engine starts anew, and has yet to look which chats go on.
+    looked = asyncio.Event()
+    desk.alerts = PhoneAlerts(desk._deliver, desk._begins, lambda _chat: None, looked=looked)
+    desk.chat.approval_over = desk.alerts.approval_over
+    line = await desk.dial()
+    assert line.got == [], "a list without them takes their notices off the phone"
+    for event in first.values():
+        desk.alerts.still_asks(desk.chat, event)
+    looked.set()
+    await eventually(lambda: bool(line.got))
+    (told,) = line.got
+    fields = {"type": "alert", "seq": 1}
+    assert [{**card, **fields} for card in told["alerts"]] == before
+    # The chat comes to them. Another question for the same call is another alert.
+    await desk.says(first["question"])
+    assert [line.got[-1]["type"], line.got[-1]["id"]] == ["alert", before[1]["id"]]
+    other = desk.asks()
+    other.summary = "Run `npm publish --force`"
+    await desk.says(other)
+    ((over, alert),) = [line.got[-2:]]
+    assert [over["type"], over["id"]] == ["alert_over", before[0]["id"]]
+    assert alert["id"] not in {card["id"] for card in before}
+    assert alert["text"] == "npm publish --force"
+
+
+async def test_a_question_that_the_restart_made_needless_is_taken_back(desk: Desk) -> None:
+    line = await desk.dial()
+    desk.alerts.still_asks(desk.chat, desk.asks("c1"))
+    desk.alerts.still_asks(desk.chat, desk.asks("c2"))
+    line = await desk.dial()
+    first, second = (card["id"] for card in line.got[-1]["alerts"])
+    # It is allowed by now, so the call ran without a question.
+    ran = ToolResult(session_id=desk.chat.id, tool_call_id="c1", status="success", output="", seq=1)
+    await desk.says(ran)
+    assert [line.got[-1]["type"], line.got[-1]["id"]] == ["alert_over", first]
+    # And the turn ended before it came to this one.
+    await desk.says(desk.ended())
+    assert {"type": "alert_over", "id": second}.items() <= line.got[-2].items()
+    assert [card["kind"] for card in (await desk.dial()).got[-1]["alerts"]] == ["ended"]
+
+
+async def test_the_end_of_a_question_is_not_told_once_it_is_asked_again(desk: Desk) -> None:
+    line = await desk.dial()
+    await desk.says(desk.wonders())
+    end: Any = {"session_id": desk.chat.id, "tool_call_id": "q1", "outcome": "stopped", "seq": 1}
+    await desk.says(QuestionAnswered(**end))
+    await desk.says(desk.wonders())
+    asked = line.got[-1]["id"]
+    line = await desk.dial()
+    assert line.types() == ["alerts"], "its end would take the notice away"
+    assert [card["id"] for card in line.got[-1]["alerts"]] == [asked]
+
+
 async def test_a_question_whose_turn_was_cut_off_goes_with_the_turn(desk: Desk) -> None:
     line = await desk.dial()
     await desk.says(desk.wonders())
@@ -663,6 +740,61 @@ async def test_a_phone_approves_from_its_alert_and_never_opened_the_chat(
         await tablet.send(json.dumps({**press, "session_id": "gone"}))
         refused = await recv(tablet)
         assert [refused[key] for key in named] == ["session_not_found", "gone", "c1"]
+
+
+@pytest.mark.parametrize("way", ["quit", "crash"])
+@pytest.mark.parametrize("kind", ["approval", "question"])
+async def test_a_restart_leaves_the_question_and_its_buttons_as_they_are(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str, way: str
+) -> None:
+    """With the real engine: the phone is told of the same question, and never of its end."""
+    monkeypatch.setattr("tstd.ws.serve", loopback_serve())
+    data, work = tmp_path / "a", tmp_path / "ws"
+    work.mkdir()
+    which = {"question": "Which?", "options": [{"label": "red"}, {"label": "blue"}]}
+    call = _call("shell", command="echo once >> log.txt")
+    if kind == "question":
+        call = _call("ask_user", questions=[which])
+    gate, run = asyncio.Event(), ToolDispatcher.dispatch_many
+
+    async def later(self: ToolDispatcher, *args: Any, **more: Any) -> Any:
+        await gate.wait()
+        return await run(self, *args, **more)
+
+    async with AsyncExitStack() as lines:
+        async with _engine(data, [call], ask=True) as (first, _):
+            first.ws_server._is_remote_connection = is_phone
+            key = first.remote_devices.add("Pixel")[1]
+            phone = await lines.enter_async_context(_alert_line(first, key))
+            assert (await recv(phone))["alerts"] == []
+            chat = await _asked(first, work, "Go.")
+            asked = await recv(phone)
+            assert [asked["type"], asked["session_id"]] == ["alert", chat.id]
+            await eventually(lambda: bool((_place(data, chat.id) or {}).get("asks")))
+            if way == "crash":
+                data = _crash(data, tmp_path / "copy")
+        with pytest.raises(ConnectionClosed):
+            await recv(phone)
+    monkeypatch.setattr(ToolDispatcher, "dispatch_many", later)
+    async with _engine(data, [_say("Done.")], ask=True) as (second, _):
+        second.ws_server._is_remote_connection = is_phone
+        async with _alert_line(second, key) as phone:
+            (told,) = (await recv(phone))["alerts"]
+            assert {**told, "type": "alert", "seq": asked["seq"]} == asked
+            press = {"session_id": chat.id, "tool_call_id": asked["tool_call_id"]}
+            if kind == "approval":  # before the chat has come to it again
+                await phone.send(json.dumps({"type": "approve", **press}))
+            gate.set()
+            assert (await recv(phone))["id"] == asked["id"]
+            if kind == "question":
+                answers = [{"selected": ["blue"], "text": ""}]
+                line = json.dumps({"type": "answer_question", "answers": answers, **press})
+                assert await second._handle_message(line, None) is None
+            over = await recv(phone)
+            said = "Approved on Pixel." if kind == "approval" else "Answered."
+            assert [over["type"], over["id"], over["text"]] == ["alert_over", asked["id"], said]
+            assert (await recv(phone))["kind"] == "ended"
+    assert (work / "log.txt").exists() == (kind == "approval")
 
 
 @pytest.mark.parametrize("code", ["session_not_found", "no_pending_approval"])

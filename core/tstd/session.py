@@ -1967,8 +1967,10 @@ class Session:
     def _let_go_of_approval(self, tool_call_id: str, timed_out: bool = False) -> None:
         """An approval is over, however it ended, also cut off while its card was opening."""
         record = self._pending_approvals.pop(tool_call_id, None)
+        decided = record.decided if record is not None else None
+        if decided is None and not timed_out and self.leaves_turn_open:
+            return  # nobody answered: it is asked again when TST Desk is back
         if self.approval_over is not None:
-            decided = record.decided if record is not None else None
             self.approval_over(self.id, tool_call_id, decided, timed_out)
 
     def _record_cut_card(

@@ -397,7 +397,11 @@ class AlertLink(
 
     /** False when it could not be shown: the computer isn't told that anybody has seen it. */
     private fun one(alert: Alert): Boolean {
-        if (alert.open) open[alert.id] = alert
+        if (alert.open) {
+            open[alert.id] = alert
+            // A question keeps its id when it is asked again, and then it isn't over.
+            ended.remove(alert.id)
+        }
         if (place.shown(alert)) return true
         if (!place.canShow()) return false
         if (place.hidden(alert)) {

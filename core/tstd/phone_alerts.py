@@ -13,14 +13,17 @@ dead reports no error, so the engine never learns that an alert was lost.
 
 A phone that connects is sent all of that in one list, after the ends of alerts
 that it may have missed. Nothing is written to disk: after a restart of the
-engine a question that still waits is asked again, an ending from before it is
-only in the chat, and a phone finds by ``open`` what the list no longer names.
+engine an ending from before it is only in the chat, and a phone finds by
+``open`` what the list no longer names. A question that still waits is the same
+question with the same id, and its notice on the phone stays. So the list waits
+until the engine has looked which chats go on: its first one is the whole truth.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import secrets
 import time
 from collections.abc import Awaitable, Callable, Iterable, Iterator
@@ -40,6 +43,7 @@ from .protocol import (
     PlanReviewed,
     ProviderRetry,
     QuestionAnswered,
+    ToolResult,
     TurnComplete,
     TurnRetried,
     UserTurn,
@@ -137,6 +141,7 @@ class _Kept:
 class _Over:
     """The end of an alert, for each phone that had the alert until it has read this."""
 
+    id: str
     frame: str
     owed: set[str]
     #: The lines it was sent on that still stand, and when.
@@ -152,6 +157,7 @@ class PhoneAlerts:
         begins: Callable[[str], bool],
         name: Callable[[str], str | None],
         clock: Callable[[], float] = time.monotonic,
+        looked: asyncio.Event | None = None,
     ) -> None:
         self._deliver = deliver
         #: Whether this is the phone's first alert connection since it was paired.
@@ -159,6 +165,8 @@ class PhoneAlerts:
         #: What a chat is called now. It gets its name after its first alert may be out.
         self._name = name
         self._clock = clock
+        #: Set once the engine has found the chats that go on after its start.
+        self._looked = looked
         # What waits for an answer, by chat and call.
         self._questions: dict[tuple[str, str], _Kept] = {}
         # What tells of a chat as a whole: its newest ending, a pause, or that
@@ -166,7 +174,7 @@ class PhoneAlerts:
         self._chats: dict[str, _Kept] = {}
         self._over: list[_Over] = []
         self._lines: dict[Any, str] = {}
-        self._sends: set[asyncio.Task[int]] = set()
+        self._sends: set[asyncio.Task[Any]] = set()
 
     # ── the phones ───────────────────────────────────────────────────
 
@@ -184,6 +192,20 @@ class PhoneAlerts:
             self._owe_nothing(device_id)
         self._lines[connection] = device_id
         frames = [self._told(over, [connection]) for over in self._over if device_id in over.owed]
+        if self._looked is None or self._looked.is_set():
+            frames.append(self._all(device_id))
+        else:
+            self._soon(self._all_later(connection))
+        await self._deliver([(connection, frame) for frame in frames])
+
+    async def _all_later(self, connection: Any) -> None:
+        assert self._looked is not None
+        await self._looked.wait()
+        if (device_id := self._lines.get(connection)) is not None:
+            await self._deliver([(connection, self._all(device_id))])
+
+    def _all(self, device_id: str) -> str:
+        """The list of all that this phone has to show."""
         now = [
             *self._questions.values(),
             *(kept for kept in self._chats.values() if kept.open or device_id not in kept.seen),
@@ -191,8 +213,7 @@ class PhoneAlerts:
         for kept in now:
             kept.sent.add(device_id)
         cards = [AlertCard(**kept.card(self._name(kept.session_id))) for kept in now]
-        frames.append(_frame(Alerts(alerts=cards)))
-        await self._deliver([(connection, frame) for frame in frames])
+        return _frame(Alerts(alerts=cards))
 
     @property
     def listening(self) -> bool:
@@ -236,14 +257,17 @@ class PhoneAlerts:
         goes_on = isinstance(event, SessionStateEvent) and event.state in _AT_WORK
         if isinstance(event, TurnComplete | SessionStateEvent) and not goes_on:
             self._drop_cut_questions(session)
+        if isinstance(event, ToolResult):
+            # The call needed no answer when it was done again after a restart.
+            self._end(self._questions.pop((session.id, event.tool_call_id), None), "over", _WENT_ON)
         said = None if goes_on_unattended(event, charter=charter) else alert_for(event)
         if said is None:
             self._chat_over(session, event)
             return
-        kept = _Kept(f"al_{secrets.token_hex(8)}", session.id, said)
-        kept.approval = isinstance(event, ApprovalRequest)
+        kept = _Kept(_id_of(session.id, said), session.id, said)
         if said.tool_call_id is not None:
-            self._questions[(session.id, said.tool_call_id)] = kept
+            kept.approval = isinstance(event, ApprovalRequest)
+            self._ask(kept, said.tool_call_id)
         else:
             if isinstance(event, SessionStateEvent):
                 kept.state = "paused"
@@ -256,6 +280,25 @@ class PhoneAlerts:
         kept.sent.update(self._lines.values())
         frame = _frame(Alert(**kept.card(self._name(session.id))))
         self._send([(connection, frame) for connection in self._lines])
+
+    def still_asks(self, session: Session, event: DaemonEvent) -> None:
+        """After a restart: the chat goes on, and will ask this question of its log again. It
+        is open until then too: an answer counts once the chat has come to it (TD-5587)."""
+        with _on_its_own():
+            said = alert_for(event)
+            if said is not None and said.tool_call_id is not None:
+                self._ask(_Kept(_id_of(session.id, said), session.id, said), said.tool_call_id)
+
+    def _ask(self, kept: _Kept, tool_call_id: str) -> None:
+        key = (kept.session_id, tool_call_id)
+        before = self._questions.get(key)
+        if before is not None and before.id == kept.id:
+            kept.sent = before.sent
+        else:
+            self._end(before, "over", _NEWER)
+        # Its end is not told any more: it is asked again.
+        self._over = [over for over in self._over if over.id != kept.id]
+        self._questions[key] = kept
 
     def _chat_over(self, session: Session, event: DaemonEvent) -> None:
         """Take the alert about the chat away once it needs nobody, or is so no longer."""
@@ -275,6 +318,8 @@ class PhoneAlerts:
 
     def _drop_cut_questions(self, session: Session) -> None:
         """A question whose turn was cut off under it never says that it ended."""
+        if session.leaves_turn_open:
+            return  # it is asked again when TST Desk is back
         waiting = {*session.pending_questions, *session.pending_plans}
         for key, kept in list(self._questions.items()):
             if key[0] == session.id and not kept.approval and key[1] not in waiting:
@@ -306,7 +351,8 @@ class PhoneAlerts:
         if kept is None or not kept.sent:
             return
         self._forget_read()
-        over = _Over(_frame(AlertOver(id=kept.id, how=how, text=text)), set(kept.sent))
+        frame = _frame(AlertOver(id=kept.id, how=how, text=text))
+        over = _Over(kept.id, frame, set(kept.sent))
         self._over.append(over)
         lines = [line for line, device in self._lines.items() if device in over.owed]
         frame = self._told(over, lines)
@@ -332,9 +378,21 @@ class PhoneAlerts:
         """Send without waiting: a phone that reads slowly holds no chat up."""
         if not frames:
             return
-        task = asyncio.ensure_future(self._deliver(frames))
+        self._soon(self._deliver(frames))
+
+    def _soon(self, work: Awaitable[Any]) -> None:
+        task = asyncio.ensure_future(work)
         self._sends.add(task)
         task.add_done_callback(self._sends.discard)
+
+
+def _id_of(session_id: str, said: AlertText) -> str:
+    """A question has the same id each time it is asked, also after a restart: the phone rings
+    once for it. One that says something else is another question."""
+    if said.tool_call_id is None:
+        return f"al_{secrets.token_hex(8)}"
+    asked = "\0".join((session_id, said.tool_call_id, said.title, said.text))
+    return f"al_{hashlib.sha256(asked.encode('utf-8', 'surrogatepass')).hexdigest()[:16]}"
 
 
 @contextlib.contextmanager

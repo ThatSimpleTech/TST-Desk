@@ -5329,7 +5329,8 @@ export type AlertKind = "needs_you" | "failed" | "ended" | "first_version";
 
 /** One alert as a phone shows it (TD-5599). */
 export interface AlertCard {
-  /** Fresh for each alert: a phone shows each one once, and names it in `alert_seen`. */
+  /** A phone shows each one once, and names it in `alert_seen`. Fresh for each alert but a
+   *  question's: that keeps its own when the engine starts anew and asks it again. */
   id: string;
   kind: AlertKind;
   title: string;

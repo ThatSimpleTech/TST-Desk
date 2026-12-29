@@ -1,6 +1,7 @@
 package com.thatsimpletech.tstdesk
 
 import com.thatsimpletech.tstdesk.StandInComputer.Companion.ending
+import com.thatsimpletech.tstdesk.StandInComputer.Companion.listed
 import com.thatsimpletech.tstdesk.StandInComputer.Companion.one
 import com.thatsimpletech.tstdesk.StandInComputer.Companion.over
 import com.thatsimpletech.tstdesk.StandInComputer.Companion.question
@@ -217,6 +218,46 @@ class AlertLinkTest {
         line.say(over("a1", "approved"))
         press(question("a2"), approve = false)
         assertEquals("call-a2", line.heard("deny").getString("tool_call_id"))
+    }
+
+    @Test
+    fun aQuestionThatIsAskedAgainCanBeAnsweredAgain() {
+        val line = looked()
+        line.heard("hello")
+        line.say(one(question("a1")))
+        eventually("a1 is up") { "a1" in phone.up }
+        press(question("a1"), approve = true)
+        line.heard("approve")
+        line.say(over("a1", "approved", "Approved on this phone."))
+        eventually("it leaves") { phone.up.isEmpty() }
+        // The computer went down before the call began, and asks the same question again.
+        line.say(one(question("a1")))
+        eventually("it is back") { "a1" in phone.up }
+        assertEquals(listOf("a1", "a1"), phone.rung)
+        press(question("a1"), approve = true)
+        assertEquals("call-a1", line.heard("approve").getString("tool_call_id"))
+    }
+
+    @Test
+    fun aRestartOfTheComputerLeavesTheQuestionAlone() {
+        computer.open = listOf(question("a1"))
+        val first = looked()
+        eventually("a1 is up") { "a1" in phone.up }
+        // It listens again, and has yet to look which of its chats go on.
+        computer.open = null
+        first.close()
+        val second = computer.next()
+        second.heard("hello")
+        Thread.sleep(200)
+        assertEquals("the notice waits for the list", setOf("a1"), phone.up.keys.toSet())
+        press(question("a1"), approve = false)
+        assertEquals("call-a1", second.heard("deny").getString("tool_call_id"))
+        second.say(listed(listOf(question("a1"))))
+        second.say(one(question("a1")))
+        second.say(over("a1", "denied", "Denied on this phone."))
+        eventually("a1 has left") { phone.up.isEmpty() }
+        assertEquals("one ring in all", listOf("a1"), phone.rung)
+        assertTrue(phone.said.isEmpty())
     }
 
     /** Whether [line] is still the one, with no answer on it but what [heard] has taken. */

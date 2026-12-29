@@ -850,7 +850,7 @@ from .task_list import keep_task_list_visible, log_task_list, restore_task_list
 from .tools import ToolDispatcher, create_registry, register_builtin_handlers
 from .tools.session_search import SessionRecall
 from .turn_attachments import turn_attachments
-from .turn_place import TurnFile, count_cut, cut_reply, fits, take_up
+from .turn_place import TurnFile, asks_again, count_cut, cut_reply, fits, take_up
 from .turn_retry import last_turn
 from .turn_seal import (
     INTERRUPTED_BY_RESTART,
@@ -2012,7 +2012,10 @@ class Daemon:
             on_handshake=self._on_handshake,
         )
         self.phone_alerts = PhoneAlerts(
-            self.ws_server.deliver, self.remote_devices.begins_alerts, self._chat_name
+            self.ws_server.deliver,
+            self.remote_devices.begins_alerts,
+            self._chat_name,
+            looked=self._restore_done,
         )
         # TD-5015: paired computers. Only the bridge's links dial, only to
         # paired Tailscale hosts (dial_policy is the tests' seam).
@@ -7928,6 +7931,8 @@ class Daemon:
             if self._audit_writer is not None:
                 self._audit_writer.goes_on(sess.id, events, place.audit_key)
             await take_up(sess, place)
+            for asked in asks_again(sess, place):
+                self.phone_alerts.still_asks(sess, asked)
         if lost := calls_left_open(events, sealed=cut and not goes_on):
             if self._audit_writer is not None:
                 self._audit_writer.knows(sess.id, lost)
