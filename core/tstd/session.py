@@ -725,6 +725,9 @@ class Session:
         self.workspace_path = workspace_path
         # Session persist dir (TD-1710): screenshots land here, not in the workspace.
         self.persist_dir: Path | None = None
+        # The app's data folder, where the undo store is (TD-5594). Set by the daemon; None
+        # is a session without one, whose changes are counted by its calls.
+        self.undo_home: Path | None = None
         # TD-5471: signed-in sites the person let the model act on in this
         # chat, and each open card that asks about one, by tool call id.
         self.browser_sites: set[str] = set()

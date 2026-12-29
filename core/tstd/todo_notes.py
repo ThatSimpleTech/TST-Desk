@@ -143,6 +143,12 @@ PUNCH_CHECKS_UNENDED = (
     f"{NOTE_PREFIX} No check this review round has passed: the last one {{state}}. Get its "
     "result, or run the check another way. If it cannot run, say so in your reply."
 )
+#: The round's changes were taken out again, and no check had passed before them (TD-5594).
+NONE_SINCE_CHANGE = (
+    f"{NOTE_PREFIX} The files are again as they were when this round began, and no check has "
+    "passed on them. Run each item's check now on the work as it is. Then add an item for any "
+    "problem, or end the turn as asked above."
+)
 CHECK_STILL_RUNS = "is still running in the background"
 CHECK_NOT_RUN = "was refused, failed to start or did not run to its end"
 CHECK_SAYS_NOTHING = "ended with an exit code that does not say whether it passed"

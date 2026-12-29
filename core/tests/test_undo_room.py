@@ -174,6 +174,10 @@ def test_only_the_person_can_read_it(project: Project) -> None:
     project.write(".env", "NAME=value\n")
     project.turn()
     assert stat.S_IMODE((project.data / "undo").stat().st_mode) == 0o700
+    kept = [file for file in (project.data / "undo").rglob("*") if file.is_file()]
+    assert {file.name: stat.S_IMODE(file.stat().st_mode) & 0o077 for file in kept} == {
+        file.name: 0 for file in kept
+    }
 
 
 def test_free_up_waits_for_a_look_and_the_look_loses_nothing(

@@ -832,6 +832,7 @@ from .turn_seal import (
     open_turn,
     repair_cut_conversation,
 )
+from .undo_store import close_all as close_undo_stores
 from .voice import (
     MAX_AUDIO_BYTES,
     VoiceError,
@@ -4428,6 +4429,8 @@ class Daemon:
                 self._audit_writer = None
             self._audit_forward.close()
             await phases.run("provider", self._close_provider_clients())
+            # A look at a project that is under way ends without a point (TD-5594).
+            await phases.run("undo_store", asyncio.to_thread(close_undo_stores, self.data_dir))
             # Last: every step above may still log an event or change a chat's
             # row, and no write into the data folder may land after run()
             # returns. A loop or task cancelled above may have left one in its
@@ -8146,6 +8149,8 @@ class Daemon:
         # LIVE2-08: turns before this run were distilled (or offered) then.
         self._distilled_turns.setdefault(sess.id, completed_turn_count(sess))
         sess.load_global_memory = self.load_global_memory
+        # TD-5594: what differs in the work since a round began is read from this store.
+        sess.undo_home = self.data_dir
         # TD-5126: a delegate child's worktree goes here too.
         sess.worktree_folder = (
             worktree_folder(self.config.worktree, self.data_dir)

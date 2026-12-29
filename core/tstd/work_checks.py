@@ -415,6 +415,16 @@ class WorkChecks:
         self.edited = True
         self.unchecked = self.last != "passed"
 
+    @property
+    def passed_as_it_is(self) -> bool:
+        """Whether a check passed on the work as it is."""
+        return self.last == "passed" and not (self.unchecked or self._since_pass)
+
+    def holds_again(self) -> None:
+        """The work is again what it was when a check had passed on it (TD-5594)."""
+        self.unchecked, self.shortfall, self.last = False, None, "passed"
+        self._since_pass = {}
+
     def _rereads(self, name: str, arguments: Mapping[str, Any], root: Path | None) -> bool:
         """Whether the call re-reads a document when only documents were edited."""
         if name != "fs_read" or not self._docs:

@@ -67,6 +67,7 @@ class GitObjects:
         named = Path(os.fsdecode(home) + ".path")
         if not named.exists():
             named.parent.mkdir(parents=True, exist_ok=True)
+            named.touch(0o600)
             named.write_bytes(full)
         while stack:
             rel = stack.pop()
@@ -110,6 +111,7 @@ class GitObjects:
         before = listed.read_bytes().split(b"\n") if listed.exists() else []
         missing = sorted({n for n in (*before, *new) if n and not os.path.lexists(home + b"/" + n)})
         if missing != before and (before or missing):
+            listed.touch(0o600)
             listed.write_bytes(b"\n".join(missing))
         return missing
 
@@ -188,6 +190,7 @@ class GitObjects:
                         os.unlink(path)
                         dropped += 1
         if dropped:
+            (self.folder / "dropped").touch(0o600)
             (self.folder / "dropped").write_text(str(self.dropped() + dropped), encoding="ascii")
 
     def dropped(self) -> int:
