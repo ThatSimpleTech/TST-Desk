@@ -100,6 +100,11 @@ class TurnFile:
     #: What the turn has used so far, and the loop's own counts.
     spent: dict[str, Any] = field(default_factory=dict)
 
+    @property
+    def began_with_message(self) -> bool:
+        """The turn was at its start, with a message of its own: nothing followed from it yet."""
+        return self.step["at"] == "start" and not self.step.get("again")
+
     def row(self) -> dict[str, Any]:
         """It as the file has it."""
         return {"v": VERSION, **asdict(self)}
@@ -196,6 +201,13 @@ class TurnPlace:
         self._settle(tool_call_id)
         if tool_call_id not in self.file.asks:
             self.file.asks.append(tool_call_id)
+            await self._write()
+
+    async def card_closed(self, tool_call_id: str) -> None:
+        """A helper's card has its answer, or is gone: the turn works again. The agent's own
+        calls say it themselves (``begins``, ``has_result``)."""
+        if tool_call_id in self.file.asks:
+            self.file.asks = [ident for ident in self.file.asks if ident != tool_call_id]
             await self._write()
 
     async def begins(self, tool_call_id: str, name: str, arguments: Mapping[str, Any]) -> None:

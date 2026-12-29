@@ -2,10 +2,11 @@
 
 A message the daemon accepted is the daemon's to keep (TD-5019). The
 loop's queue lives in memory, so every message waiting for it is also in
-``sessions/<id>/queued.json`` before the send returns, and leaves once its
-``user_turn`` and the conversation are saved. The loop logs that turn under
-the message's own id, so a stop between the two is settled on restore: a
-message whose turn is in the log already ran.
+``sessions/<id>/queued.json`` before the send returns, and leaves once the
+conversation and its ``user_turn`` are saved, in that order. Both have the
+message's own id, so a stop in between is settled on restore: a message
+whose turn is in the log already ran, and one that only the conversation has
+gets its line in the log, when the turn goes on (TD-5587).
 
 What a restart finds is brought back *held*: logged as ``queued_messages``
 and sent only when the person picks Send (AGENTS §2.3, TD-5018). Image
@@ -29,9 +30,11 @@ from .protocol import (
     QueuedMessages,
     RunPermissions,
     RunRule,
+    SteerPoint,
     TurnAttachment,
     UserTurn,
 )
+from .provider import ChatMessage
 from .session import QueuedUserMessage, Session
 
 log = get_logger("tstd.queued_messages")
@@ -186,6 +189,57 @@ def messages_from_rows(rows: Sequence[dict[str, Any]]) -> list[QueuedUserMessage
             )
         )
     return messages
+
+
+def not_in_the_log(
+    rows: Sequence[dict[str, Any]],
+    events: Sequence[DaemonEvent],
+    conversation: Sequence[ChatMessage],
+) -> list[QueuedUserMessage]:
+    """The queue file's messages that the agent has and the chat does not show yet: TST Desk
+    stopped between the two (TD-5587)."""
+    logged = {e.turn_id for e in events if isinstance(e, UserTurn)}
+    given = {m.turn_id for m in conversation if m.turn_id is not None} - logged
+    return [m for m in messages_from_rows(rows) if m.id in given]
+
+
+def missing_lines(
+    session_id: str,
+    unlogged: Sequence[QueuedUserMessage],
+    conversation: Sequence[ChatMessage],
+    *,
+    turn_id: str,
+    step: int,
+) -> list[UserTurn]:
+    """The ``user_turn`` that each of *unlogged* would have got. *turn_id* is the turn that
+    goes on, *step* the model calls it had made: a message joined it, or began it."""
+    lines: list[UserTurn] = []
+    for queued in unlogged:
+        at = next(i for i, m in enumerate(conversation) if m.turn_id == queued.id)
+        point: SteerPoint | None = None
+        if conversation[at].steer:
+            before = at - 1
+            while before > 0 and conversation[before].steer:
+                before -= 1
+            read: list[str] = []
+            while before > 0 and conversation[before].role == "tool":
+                read.insert(0, conversation[before].tool_call_id or "")
+                before -= 1
+            point = SteerPoint(turn_id=turn_id, step=step, after_tool_call_ids=read)
+        lines.append(
+            UserTurn(
+                session_id=session_id,
+                turn_id=queued.id,
+                content=queued.display,
+                steer=point,
+                run_permissions=queued.run_permissions if point is None else None,
+                line_comments=queued.line_comments,
+                typed=queued.typed,
+                attachments=queued.attachments,
+                seq=1,
+            )
+        )
+    return lines
 
 
 async def restore_queue(

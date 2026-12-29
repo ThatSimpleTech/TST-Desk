@@ -18588,6 +18588,7 @@ needed a yes waited for one through the night. And a tool of an MCP server asked
       a policy file that pins the switch off keeps all chats and jobs asking
 - [x] One line says at the first use what a chat that works freely does and what can't be undone
 - [x] The same work in a whole job: four cards in a chat that asks, none in a chat or a scheduled job that works freely
+- [x] A command of a chat that works freely can't turn the switch for all chats on through its file
 - [ ] "Ask me once, at the end" (the message has its place already) and undo for what commands change
 
 **Size:** 8 · **Depends on:** TD-804, TD-5149, TD-5263 · **Status:** In review
@@ -18611,6 +18612,10 @@ was the end of the work. Only a turn that was waiting for its model server went 
 - [x] Cost, tokens, the caps on calls and hours, the steps, the review rounds and the audit log go on as one turn
 - [x] A turn that can't go on is closed as before: a damaged or unknown file, a folder that is gone, an older version in
       between, a chat on the Grok engine
+- [x] TST Desk may die at any moment: a message the chat shows is one the agent has, with its pictures, or it waits for
+      Send. A message sent into a running turn counts too
+- [x] What one helper found isn't lost because another one was still at work. A helper's open card goes when its run is
+      gone, and a crash in what the person approved for a helper counts as one
 - [ ] An unattended run and a scheduled run go on, too. Their turns are written down with their `kind`, and closed as
       before until then
 - [ ] An update waits for the end of the step
@@ -18657,6 +18662,8 @@ went into writing: a list of thirty steps is some 1,500 tokens.
       same lists and the same notes as before
 - [x] Helpers, and `enforcement: remind` and `off`, have no list at the end of a request: they send and get it whole
 - [x] An edited message, another version of it and a restart bring the right list back
+- [x] No open step and no finished one goes because the agent used its number for another step, and a step that is
+      finished on a full list stays there for the question about it
 - [x] Whole jobs with sixty steps: by changes the agent writes 5,700 tokens of lists instead of 170,200, and all requests
       of the job together have 777,000 instead of 2,837,000
 - [ ] Seen with real models: whether they send changes, and whether the work is as good
@@ -18676,7 +18683,8 @@ as a goal was judged by what the agent said of the tests.
 - [x] Codes that a line prints itself (`echo "exit: $?"`) are read one by one, each for the check it belongs to
 - [x] A line whose tests failed is no longer "a check nobody knows the result of": it is a failed check, and the
       ending and the review name which of the line's checks it was
-- [x] A command runs as it did: the same output, code, files, variables and processes
+- [x] A command runs as it did: the same output, code, files, variables and processes, after `set -a` too. A long loop
+      in a function of a sourced file is soon left alone
 - [x] A tool that knows how its own check ended says so (`check_code`), and the step, the job and the log keep it
 - [x] Whoever judges a goal in words gets the last five commands, how each ended, its last twenty lines and what
       changed since, marked as data. Without a run "every test passes" isn't met
@@ -18720,6 +18728,8 @@ The driver, used by the older `browser_*` tools on Windows and Linux; nothing us
       sites as well, and the page stays
 - [x] A browser that dies is told at once to whoever waits, with how it ended. One that hangs is ended, though other
       chats have pages in it. The next call starts a new one and says so
+- [x] The older tools say when a page answered 404 or 500, or is blank because its script failed, and such a look is no
+      check of the work. `browser_navigate` tells the page's errors
 - [x] Nothing is left when the engine is killed, and its leftovers are deleted at the next start, the small folder
       Chrome keeps in the system's temporary one included
 - [x] Long files and pictures go through the pipe in pieces, so the engine goes on meanwhile

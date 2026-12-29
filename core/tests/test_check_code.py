@@ -12,6 +12,7 @@ from tests.chat_turns import GOAL, Chat, call, listed, met, named, say, write
 from tests.test_shell_tools import make_shell_dispatcher
 from tstd.job_checks import JobChecks
 from tstd.last_ending import runs_of
+from tstd.no_page import say_no_page
 from tstd.protocol import ToolCall, ToolResult, TurnComplete
 from tstd.session import Session
 from tstd.step_checks import StepChecks
@@ -22,6 +23,8 @@ from tstd.tools.results import ToolResult as Ran
 from tstd.turn_place import _logged
 
 LOOK = "browser_screenshot"
+#: Stands for a look at a page that isn't the one that was asked for.
+NO_PAGE = -1
 
 
 def _looks(dispatcher: ToolDispatcher, codes: list[int | None]) -> ToolDispatcher:
@@ -29,6 +32,9 @@ def _looks(dispatcher: ToolDispatcher, codes: list[int | None]) -> ToolDispatche
 
     async def look(**_: Any) -> HandlerOutput:
         code = codes.pop(0) if len(codes) > 1 else codes[0]
+        if code == NO_PAGE:
+            why = "The server answered 500 Internal Server Error."
+            return HandlerOutput(say_no_page(why, '{"width": 1280}'))
         return HandlerOutput("The heading is there.", check_code=code)
 
     dispatcher.register_handler(LOOK, look)
@@ -64,6 +70,19 @@ async def test_a_look_that_worked_checks_the_job(chat: Chat, code: int | None) -
     assert ended.outcome == "checked"
     told = [e.check_code for e in chat.session.event_log.all_events if isinstance(e, ToolResult)]
     assert [c for c in told if c is not None] == ([] if code is None else [0, 0])
+
+
+async def test_a_look_at_no_page_checks_nothing(chat: Chat) -> None:
+    """The server answered with an error, or a broken page stayed blank (TD-5591)."""
+    ended = await _job(chat, NO_PAGE)
+    assert ended.outcome == "unchecked"
+    assert not named(ended)  # nor is it a check that failed
+    # It is in the log, so the app knows it after a restart too.
+    await chat.restart()
+    chat.codes[:] = [None]  # type: ignore[attr-defined]
+    edit = write(path="page.html")
+    again = await chat.send("continue", edit, call(LOOK), say("Now."), call(LOOK), *met("Yes.", 9))
+    assert again.outcome == "checked"
 
 
 async def test_a_look_whose_check_failed_leaves_the_job_open(chat: Chat) -> None:

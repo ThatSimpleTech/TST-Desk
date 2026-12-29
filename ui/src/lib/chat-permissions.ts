@@ -10,7 +10,7 @@ import type { ChatPermissions, ManagedState } from "./protocol";
 
 export const PERMISSION_CHOICES: readonly { id: ChatPermissions; label: string; sub: string }[] = [
 	{ id: "ask", label: "Ask me", sub: "Asks before commands and other risky steps" },
-	{ id: "free", label: "Work freely", sub: "Runs without asking. Your rules and limits still hold" },
+	{ id: "free", label: "Work freely", sub: 'Runs without asking. "Never" rules and limits still hold' },
 ];
 
 /** What the computer-wide switch makes of either choice. */

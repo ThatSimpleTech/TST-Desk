@@ -196,6 +196,8 @@ class MergedList:
     added: list[tuple[int, str]] = field(default_factory=list)
     #: How many finished steps left a full list for new ones, so that the others count anew.
     made_room: int = 0
+    #: Whether steps that this call closed hold a place that one of ``no_room`` could have.
+    just_closed: bool = False
 
 
 def _words(text: str) -> frozenset[str]:
@@ -203,14 +205,16 @@ def _words(text: str) -> frozenset[str]:
     return frozenset(word for word in found if word not in _SMALL_WORDS)
 
 
-def with_room(items: Sequence[TaskListItem], more: int) -> list[TaskListItem]:
-    """*items* with room for *more*: closed ones go first, nothing is left to do on them."""
+def with_room(
+    items: Sequence[TaskListItem], more: int, stay: Container[str] = ()
+) -> list[TaskListItem]:
+    """*items* with room for *more*: closed ones go, nothing is left to do on them. Those
+    that *stay* names don't."""
     left = list(items)
-    while len(left) + more > LIST_MAX_ITEMS:
-        closed = next((n for n, i in enumerate(left) if i.status in ("done", "dropped")), None)
-        if closed is None:
-            break
-        del left[closed]
+    may_go = [i.status in ("done", "dropped") and i.content not in stay for i in items]
+    while len(left) + more > LIST_MAX_ITEMS and any(may_go):
+        closed = may_go.index(True)
+        del left[closed], may_go[closed]
     return left
 
 
@@ -304,14 +308,18 @@ def change_list(
     shown: Sequence[str] = (),
     *,
     other_job: bool = False,
+    keeps: Callable[[TaskListItem], bool] = lambda item: item.status in UNFINISHED,
 ) -> MergedList | None:
     """*before* with the changes *sent* (TD-5589). What the call does not name stays as it is.
 
     A number is the one the agent read: *shown* are the names of the list in its request, by
     default the list as it is. A text comes before a number, since an agent that numbers a
     list of its own may count it differently: it is the step it names, else the step with
-    that number in new words when they share one, else a new item at the end. 0 is a new item,
-    unless its text is on the list.
+    that number when the new text still says all that the old one did, else a new item at the
+    end. So no step goes unseen. 0 is a new item, unless its text is on the list.
+
+    A call without a number that names steps of the list may be a whole one: the open steps
+    that it leaves out and *keeps* wants are ``kept``, so that the answer names them.
 
     *other_job*: the list is another job's, so a new text is never one of its steps. None when
     the call names none of them: then it is a new list. Raises :class:`ListRefused`.
@@ -326,6 +334,7 @@ def change_list(
     added: list[tuple[int, str]] = []
     unexplained: list[str] = []
     named: dict[str, None] = {}
+    just_closed: set[str] = set()
     found_one = False
 
     def numbered(n: int | None) -> int | None:
@@ -350,9 +359,11 @@ def change_list(
             return exact if exact is not None else same[0], False
         if at is None or at in same:
             return at, at is not None
-        now = items[at].content
-        anew = not other_job and now not in by_text and shares_word(text, now)
-        return (at, True) if anew else (None, False)
+        now = items[at]
+        anew = not other_job and now.content not in by_text and not adds_words(now.content, text)
+        # A finished step is not begun again under another name: that is a step of its own.
+        begun = now.status not in UNFINISHED and entry.status in UNFINISHED
+        return (at, True) if anew and not begun else (None, False)
 
     for entry in sent:
         at, anew = step(entry)
@@ -375,6 +386,8 @@ def change_list(
             items[at] = entry.onto(old)
         now = items[at]
         named[now.content] = None
+        if now.status not in UNFINISHED and was in UNFINISHED:
+            just_closed.add(now.content)
         if _needs_reason(now.status) and now.status != was and not entry.note:
             unexplained.append(f"item {entry.n}" if entry.n else f'"{now.content}"')
     if other_job and not found_one and not unknown:
@@ -382,11 +395,14 @@ def change_list(
     if unexplained:
         raise ListRefused(_no_reason(", ".join(unexplained)))
     new = items[len(before) :]
-    old_items = with_room(items[: len(before)], len(new))
+    # What this call finished is looked at first, and the person sees it done.
+    old_items = with_room(items[: len(before)], len(new), just_closed)
     room = max(0, LIST_MAX_ITEMS - len(old_items))
     saved = [*old_items, *new[:room]]
+    typed = found_one and all(entry.n is None for entry in sent)
     return MergedList(
         saved,
+        kept=[item for item in old_items if typed and item.content not in named and keeps(item)],
         reworded=reworded,
         no_room=new[room:],
         closed_reworded=closed,
@@ -394,6 +410,7 @@ def change_list(
         unknown=unknown,
         added=[(n, text) for n, text in added if any(i.content == text for i in new[:room])],
         made_room=len(before) - len(old_items),
+        just_closed=any(item.content in just_closed for item in old_items),
     )
 
 
@@ -541,7 +558,8 @@ def older_text(items: Sequence[TaskListItem], older: Container[str]) -> str:
 def merged_text(merged: MergedList, older: Container[str] = ()) -> str:
     """What the tool result says of the steps a call left out; empty when it left out none."""
     lines: list[str] = []
-    kept = range(len(merged.items) - len(merged.kept) + 1, len(merged.items) + 1)
+    left_out = {item.content for item in merged.kept}
+    kept = [n for n, item in enumerate(merged.items, 1) if item.content in left_out]
     own = [n for n in kept if merged.items[n - 1].content not in older]
     if own:
         lines.append(
@@ -580,6 +598,8 @@ def merged_text(merged: MergedList, older: Container[str] = ()) -> str:
     if merged.no_room:
         left = "; ".join(item.content for item in merged.no_room)
         lines.append(f"The list is full ({LIST_MAX_ITEMS} items), so these are not on it: {left}")
+        if merged.just_closed:
+            lines.append("Send them with your next call: what you finished now makes room then.")
     return "\n".join(lines)
 
 

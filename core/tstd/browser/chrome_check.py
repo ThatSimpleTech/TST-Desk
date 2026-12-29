@@ -149,7 +149,7 @@ class CheckRun:
             self.result.not_opened = _plain(error, page)
         elif page.status >= HTTPStatus.BAD_REQUEST:
             # Its page is there to be looked at, but it isn't the one that was asked for.
-            self.result.not_opened = f"The server answered {_status(page.status)}."
+            self.result.not_opened = f"The server answered {status_text(page.status)}."
         return not error
 
     async def _go_through(self, page: ChromePage, seen: SizeResult) -> None:
@@ -344,7 +344,7 @@ def _not_clickable(spot: Mapping[str, Any], target: str) -> str:
     return ""
 
 
-def _status(code: int) -> str:
+def status_text(code: int) -> str:
     try:
         return f"{code} {HTTPStatus(code).phrase}"
     except ValueError:
@@ -356,7 +356,7 @@ def _plain(error: str, page: ChromePage) -> str:
     if error == SAVED:
         return SAVED
     if "HTTP_RESPONSE_CODE_FAILURE" in error:
-        return f"The server answered {_status(page.status)} and sent no page."
+        return f"The server answered {status_text(page.status)} and sent no page."
     known = {
         "net::ERR_CONNECTION_REFUSED": "nothing answers there. Is its server running?",
         "net::ERR_NAME_NOT_RESOLVED": "there is no such name on the net.",
