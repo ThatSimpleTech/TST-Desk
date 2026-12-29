@@ -279,6 +279,8 @@ class WorkChecks:
         # The last check to end since the last edit, and the command it ran.
         self.last: Literal["passed", "failed"] | None = None
         self.last_command: str | None = None
+        # The same as it was given, and not cut or on one line for a person.
+        self.last_line: str | None = None
         # How many checks have ended this turn, whatever came of them.
         self.ended = 0
         # What was edited since a check last passed, in that order; None until one has.
@@ -402,7 +404,7 @@ class WorkChecks:
             self._docs = set()
         self.unchecked = self.edited = True
         self.edits += 1
-        self.shortfall = self.last = self.last_command = None
+        self.shortfall = self.last = self.last_command = self.last_line = None
         self._shell.forget()
         if file is None or self._docs is None or not _is_document(file):
             self._docs = None
@@ -434,7 +436,7 @@ class WorkChecks:
             return
         self.ended += 1
         self.last = "passed" if code == 0 else "failed"
-        self.last_command = shown_command(command)
+        self.last_command, self.last_line = shown_command(command), command
         if code == 0:
             self.unchecked = False
             self.shortfall = None

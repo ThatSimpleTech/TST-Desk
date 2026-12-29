@@ -266,6 +266,17 @@ async def test_what_still_runs_is_read_and_only_a_test_runs_again(
     assert note.endswith(ends)
 
 
+async def test_a_command_of_two_lines_is_read_as_two(tmp_path: Path) -> None:
+    """On one line, as a person is shown it, the script looks like a file of the tests."""
+    both = f"pytest -q\n{SEND}"
+    note = await _reopened(tmp_path, SEND, _shell(both), codes={both: 1})
+    assert "Fix what it found, then run a check of the result" in note and "again" not in note
+    note = await _reopened(
+        tmp_path, SEND, _shell("cd api\npytest -q"), codes={"cd api\npytest -q": 1}
+    )
+    assert "Fix what it found, then run it again." in note
+
+
 async def test_an_edit_that_waits_is_told_the_same(tmp_path: Path) -> None:
     for check, hint in ((SEND, NOT_TWICE), ("npm test", "npm test")):
         job = Job(tmp_path, {REPORT: check})
@@ -314,8 +325,8 @@ def test_run_each_again_leaves_out_what_goes_out_twice(commands: list[str], limi
 
 
 def test_the_whole_line_counts_and_not_what_is_shown_of_it() -> None:
-    left = [_left("npm test", line="npm test && ./send.sh")]
-    assert "unless that sends" in checks_left_text(left)
+    for shown, line in (("npm test", "npm test && ./send.sh"), ("pytest a.py", "pytest\n./pay.sh")):
+        assert "unless that sends" in checks_left_text([_left(shown, line=line)])
 
 
 def test_every_ask_for_a_check_says_it() -> None:

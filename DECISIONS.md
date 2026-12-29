@@ -25187,7 +25187,9 @@ Left as it was:
 - With several steps in progress, a call counts for each of them. A step that never was in progress has nothing to
   show for itself, so the app asks. The same goes for a new message: what earlier turns did is not kept.
 - The edit stays unchecked. The step that made it is asked for its check, and so is the job at its end.
-- The chat's file keeps nothing of a command: it can hold a secret.
+- Of what a step did, the chat's file keeps yes and no and the names of the new reports, and nothing of a command: that
+  can hold a secret. After a restart in the middle of a turn the app does not know what the last check was, so it names
+  none to run again.
 - A step that already did something, or that the app opened again, reads "Finish it" and not "Work it" in the list that
   rides along with each request, and its check is not named there if it may not run again. A turn that ends in such a
   step is told "Part of it ran already: look at what came of that" and not "Carry on with it".

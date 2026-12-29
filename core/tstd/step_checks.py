@@ -223,10 +223,10 @@ class StepChecks(WorkChecks):
         untouched: frozenset[CheckName] = frozenset(),
     ) -> None:
         self._touch()
-        fell = self.shortfall, self.last, self.last_command
+        fell = self.shortfall, self.last, self.last_command, self.last_line
         super()._edit(file, names, untouched)
         if self._seen and fell[1] == "failed":  # what failed still does: a look won't do
-            self.shortfall, self.last, self.last_command = fell
+            self.shortfall, self.last, self.last_command, self.last_line = fell
 
     def _written_again(self, file: Path) -> None:
         self._needs_a_look()

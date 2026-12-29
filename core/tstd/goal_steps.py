@@ -1259,7 +1259,7 @@ class TurnGoalSteps:
         run = may_run.get(back[0], "") if len(back) == 1 else ""
         if unchecked:
             # What has not ended was begun in the background, and nobody read its end.
-            ended = [self._checks.last_command or ""]
+            ended = [self._checks.last_line or ""]
             last = self._checks.unread if shortfall == NOT_ENDED else ended
             again = bool(last) and all(self._may_run(command, back) for command in last)
             text += _yes_needs(run, shortfall, self._checks.names_since, again=again)
