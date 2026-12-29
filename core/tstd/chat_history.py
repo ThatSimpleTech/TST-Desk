@@ -117,20 +117,29 @@ def _worker_event(event: DaemonEvent) -> bool:
     return isinstance(event, ToolCall | ToolResult) and event.worker_id is not None
 
 
+def _is_block_note(event: DaemonEvent) -> bool:
+    return isinstance(event, AssistantDelta) and event.delta.startswith(HOOK_BLOCKED_NOTE)
+
+
 def blocked_turns(window: Sequence[DaemonEvent]) -> set[int]:
     """Positions of the user turns a user_prompt hook blocked, and their notes (TD-5134).
 
     Each is logged as a user_turn that the daemon answers with its note,
-    but it never enters the conversation, so it is no turn of it.
+    but it never enters the conversation, so it is no turn of it. The log can
+    begin with the note of a message it let go of (TD-5605).
     """
     blocked: set[int] = set()
+    asked = False
     for at, event in enumerate(window):
         if not isinstance(event, UserTurn):
+            if not asked and _is_block_note(event):
+                blocked.add(at)
             continue
+        asked = True
         for later in range(at + 1, len(window)):
             follower = window[later]
             if isinstance(follower, AssistantDelta):
-                if follower.delta.startswith(HOOK_BLOCKED_NOTE):
+                if _is_block_note(follower):
                     blocked.update((at, later))
                 break
             if _worker_event(follower):

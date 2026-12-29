@@ -363,6 +363,11 @@ def config_trust_notice(event: dict[str, Any]) -> str | None:
     )
 
 
+def gap(shown: str, text: str) -> str:
+    """What stands between *shown* and *text*, the next reply of the turn (TD-5605)."""
+    return "" if not shown or shown[-1].isspace() or text[:1].isspace() else "\n\n"
+
+
 def _finish_assistant_line(printed: bool) -> None:
     if printed:
         sys.stdout.write("\n")
@@ -430,6 +435,10 @@ MESSAGES_MISSING = "(some messages are missing here)"
 async def _stream_attached(ws: Any, session_id: str) -> int:
     """Replay + live. Stays on the socket until detach or the daemon drops."""
     printed = False
+    # The reply on the open line: its response and its last piece, whether another one
+    # begins, and whether the next response goes on from it.
+    response: Any = None
+    last, apart, continues = "", False, False
     seen = 0  # the number of the last event; a frame outside the log has 1
     try:
         while True:
@@ -469,13 +478,21 @@ async def _stream_attached(ws: Any, session_id: str) -> int:
                 if answer is not None:
                     await _send(ws, answer)
                 continue
+            if typ == "assistant_model":
+                continues = bool(event.get("continues"))
             if typ == "assistant_delta":
-                sys.stdout.write(str(event.get("delta") or ""))
+                text = str(event.get("delta") or "")
+                apart = (apart or event.get("response_id") != response) and not continues
+                if text and apart and printed:
+                    text = gap(last, text) + text
+                response, last, apart = event.get("response_id"), text or last, apart and not text
+                sys.stdout.write(text)
                 sys.stdout.flush()
                 printed = True
                 continue
             line = _visible_event_line(event)
             if line is None:
+                apart = apart or typ == "tool_call"
                 continue
             _finish_assistant_line(printed)
             printed = False

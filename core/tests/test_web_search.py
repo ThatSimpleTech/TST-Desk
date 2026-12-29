@@ -371,6 +371,8 @@ _NOTHING_FOUND = {
     "Spanish": "<main><p>No se han encontrado resultados para zxqv</p></main>",
     "a list without entries": '{"query": "zxqv", "results": []}',
     "an API that leaves the list out": '{"searchInformation": {"totalResults": "0"}}',
+    "another one": '{"query": {"original": "zxqv"}, "type": "search"}',
+    "an API that says it in words": '{"results": [], "message": "No results found"}',
 }
 _NOT_AN_ANSWER = {
     "a title only": _CAPTCHA_HTML,
@@ -382,6 +384,13 @@ _NOT_AN_ANSWER = {
         challenge below to continue</div><a href="/turing/captcha">Refresh</a></body>""",
     "an empty body": "",
     "an API's refusal": '{"error": {"code": 429, "message": "Quota exceeded"}}',
+    # TD-5605: these were read as "No search results.".
+    "a check that names no results": """<body><h1>Are you human?</h1>
+        <p>If you see no results, solve the challenge.</p></body>""",
+    "a limit": '{"message": "Rate limit exceeded"}',
+    "no access": '{"detail": "Forbidden"}',
+    "several errors": '{"errors": [{"message": "quota"}]}',
+    "nothing a search says": '{"status": "ok"}',
 }
 
 
@@ -418,6 +427,31 @@ async def test_a_page_that_is_no_answer_is_not_read_as_no_results(
     both = await refused(_search_pages(monkeypatch, page, page))
     assert both.startswith("Error: search failed on 2 endpoint(s): ")
     assert _PRIMARY in both and _FALLBACK in both and "did not answer with results" in both
+
+
+async def test_a_search_none_of_whose_engines_answered_found_out_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TD-5605: SearXNG says so beside its empty list."""
+    page = (
+        '{"query": "zxqv", "number_of_results": 0, "results": [],'
+        ' "unresponsive_engines": [["google", "CAPTCHA"], ["bing", "timeout"]]}'
+    )
+    out = await refused(_search_pages(monkeypatch, page))
+    assert out == "Error: the search site found nothing, but 2 of its engines did not answer"
+
+
+async def test_a_search_about_robot_checks_may_find_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    page = "<main><p>No results found for solve the captcha zxqv</p></main>"
+    _chain(monkeypatch, [_PRIMARY])
+    monkeypatch.setattr(
+        search_mod.httpx,
+        "AsyncClient",
+        _client_factory(lambda _request: httpx.Response(200, text=page)),
+    )
+    assert await search_mod.web_search(None, "solve the captcha zxqv") == "No search results."
 
 
 def _redirect_html(target: str) -> str:

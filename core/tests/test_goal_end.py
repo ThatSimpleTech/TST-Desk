@@ -1550,6 +1550,35 @@ def test_reading_what_is_not_done(reply: str, part: str | None) -> None:
         ('The row says "not implemented yet: is not implemented yet".', None),
         ("```\nexport is not implemented yet\n```\nThis output is gone now.", None),
         ("The export was not implemented yet, now it is.", None),
+        # TD-5605: an old fault that is gone, what a text says, and what was wanted.
+        ("I fixed the bug where the total is still wrong after a refund.", None),
+        ("Fixed the case in which the page is still broken on phones.", None),
+        ("Arregl\u00e9 el error donde el total sigue mal tras un reembolso.", None),
+        ("The README says that payments are not implemented yet, as you asked.", None),
+        ("The README now says payments are not implemented yet.", None),
+        ("They are not yet implemented, as you said.", None),
+        ("La exportaci\u00f3n todav\u00eda no est\u00e1 implementada, como pediste.", None),
+        ("The old API is still broken upstream, so I worked around it.", None),
+        (
+            "I fixed the header, but the total is still wrong.",
+            "I fixed the header, but the total is still wrong",
+        ),
+        (
+            "I fixed the bug that broke it, but the total is still wrong.",
+            "I fixed the bug that broke it, but the total is still wrong",
+        ),
+        (
+            "The README says so, but payments are not implemented yet.",
+            "The README says so, but payments are not implemented yet",
+        ),
+        (
+            "I removed the header as you asked. The total is still wrong.",
+            "The total is still wrong",
+        ),
+        (
+            "There is a bug where the total is still wrong.",
+            "There is a bug where the total is still wrong",
+        ),
         ("Dark mode is not implemented, as you asked.", None),
         ("The upload is not ready yet.", None),
         ("It fails because the parser is not written yet.", None),

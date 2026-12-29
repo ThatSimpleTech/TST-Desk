@@ -106,32 +106,45 @@ _NEXT = re.compile(
     _FLAGS,
 )
 
-#: German verbs that begin nothing: "Jetzt sehe ich den Fehler".
+#: German verbs that begin nothing: "Jetzt sehe ich den Fehler", "Ich nutze jetzt SQLite".
 _ICH = (
     r"(?!(?:habe|bin|sehe|glaube|denke|finde|meine|hoffe|brauche|warte|verstehe|kenne|wei\u00df|"
+    r"nutze|benutze|verwende|"
     r"w\u00fcrde|h\u00e4tte|w\u00e4re|k\u00f6nnte|empfehle|rate|bleibe|lasse|bitte)\b)"
 )
 #: French ones: "Maintenant, je vois".
 _JE = (
-    r"(?!(?:ne|vois|pense|crois|sais|suis|peux|dois|attends|comprends|trouve|recommande|sugg\u00e8re|"
+    r"(?!(?:ne|utilise|vois|pense|crois|sais|suis|peux|dois|attends|comprends|trouve|recommande|sugg\u00e8re|"
     r"propose|voudrais|pourrais|reste|connais|laisse|te|vous)\b|n')"
 )
+#: What is worked on in steps. "Dann addiere ich die Steuer" and "Puis je fais la somme" tell
+#: how something is reckoned as often as what comes next (TD-5605).
+_ICH_MACHE = (
+    r"(?:mache|schreibe|baue|erstelle|teste|pr\u00fcfe|f\u00fcge|lege|setze|\u00e4ndere|erg\u00e4nze|"
+    r"korrigiere|behebe|repariere|starte|beginne|k\u00fcmmere|aktualisiere|\u00fcberarbeite|passe|"
+    r"gehe|fange)"
+)
+_JE_FAIS = (
+    r"(?:passe|cr\u00e9e|\u00e9cris|teste|ajoute|corrige|v\u00e9rifie|lance|construis|modifie|mets|"
+    r"commence|r\u00e9pare|pr\u00e9pare|m'\w+|fais\s+(?:les?|la)\s+(?:tests?|pages?|tableaux?|menus?))"
+)
 _NEXT_IN_GERMAN = (
-    r"\bich\s+werde\s+(?!(?:\w+\s+)?(?:nicht|nie|warten|bleiben|immer)\b)\w"
-    r"|\bwerde\s+ich\s+(?!(?:nicht|nie|warten|bleiben|immer)\b)\w"
+    r"\bich\s+werde\s+(?!(?:\w+\s+)?(?:nicht|nie|warten|bleiben|immer|oft)\b)\w"
+    r"|(?<!,\s)\bwerde\s+ich\s+(?!(?:nicht|nie|warten|bleiben|immer)\b)\w"
     r"|\bich\s+(?:beginne|starte|fange|lege\s+(?:jetzt\s+|gleich\s+)?los|k\u00fcmmere\s+mich)\b"
     rf"|\bich\s+{_ICH}\w+e\s+(?:mich\s+)?(?:jetzt|nun|gleich|als\s+n\u00e4chstes|sofort)\b(?!\s+nicht)"
-    rf"|(?:^|[,;.])\W*(?:jetzt|nun|als\s+n\u00e4chstes|danach|dann|anschlie\u00dfend|gleich)\s+{_ICH}"
-    r"\w+e\s+ich\b(?!\s+nicht)"
+    rf"|(?:^|[,;.])\W*(?:jetzt|nun|als\s+n\u00e4chstes|gleich)\s+{_ICH}\w+e\s+ich\b(?!\s+nicht)"
+    rf"|(?:^|[,;.])\W*(?:danach|dann|anschlie\u00dfend)\s+{_ICH_MACHE}\s+ich\b(?!\s+nicht)"
     r"|^\W*weiter\s+(?:geht(?:'|\s+e)s\s+)?mit\s+\w"
     r"|\blass(?:en\s+sie)?\s+mich\s+(?!(?:es\s+)?wissen\b)\w"
 )
 _NEXT_IN_FRENCH = (
     r"\bje\s+vais\s+(?!(?:attendre|devoir|avoir|\u00eatre|rester|laisser)\b)"
     r"(?:(?!pas\b)[\w']+\s+){0,3}?(?:\w')?\w+(?:er|ir|re)\b"
-    r"|\bje\s+(?:commence|continue|poursuis|reprends|passe\s+(?:maintenant\s+|ensuite\s+)?"
-    r"(?:\u00e0|au|aux)|m'(?:en\s+)?occupe|m'attaque|m'y\s+mets|me\s+mets)\b"
-    rf"|(?:^|[,;.])\W*(?:ensuite|maintenant|puis|\u00e0\s+pr\u00e9sent)\W+je\s+{_JE}\w"
+    r"|\bje\s+(?:(?:commence|continue|poursuis|reprends)(?!\s+(?:toujours|souvent|de)\b)|"
+    r"passe\s+(?:maintenant\s+|ensuite\s+)?(?:\u00e0(?!\s+la\s+ligne\b)|au|aux)|m'(?:en\s+)?occupe|m'attaque|m'y\s+mets|me\s+mets)\b"
+    rf"|(?:^|[,;.])\W*(?:maintenant|\u00e0\s+pr\u00e9sent)\W+je\s+{_JE}\w"
+    rf"|(?:^|[,;.])\W*(?:ensuite|puis)\W+je\s+{_JE_FAIS}\b"
     r"|\bj(?:e\s+(?:l(?:e\s+|a\s+|es\s+|'))?|')(?!(?:attendrai|resterai|serai|aurai|pourrai|devrai|saurai|laisserai)\b)\w+rai\b(?!\s+pas)"
     r"|\blaisse[sz]?-moi\s+(?!savoir\b)\w|^\W*passons\s+(?:maintenant\s+)?(?:\u00e0|au|aux)\b"
 )

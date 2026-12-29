@@ -19,14 +19,18 @@ from pydantic import BaseModel, Field
 
 from .chat_history import blocked_turns
 from .chat_history_rows import TEXT_CAP, TOTAL_CAP, cap
+from .hooks import HOOK_BLOCKED_NOTE
 from .protocol import (
     AssistantDelta,
+    AssistantReasoning,
     AssistantRetract,
     ConversationHistory,
     ConversationReset,
     DaemonEvent,
     HistoryMessage,
     ToolCall,
+    ToolResult,
+    TurnComplete,
     TurnRetried,
     UserTurn,
 )
@@ -68,8 +72,59 @@ class Earlier(BaseModel):
     rows: list[EarlierRow] = Field(default_factory=list)
 
 
+def settled(earlier: Earlier | None, after: Sequence[DaemonEvent]) -> Earlier | None:
+    """*earlier* as the events that came *after* it show it (TD-5605).
+
+    A cut can fall between a message and the note that a hook blocked it, or between
+    a reply and its withdrawal. Only what comes next in the same turn says so.
+    """
+    if earlier is None or not earlier.rows:
+        return earlier
+    rows = [row.model_copy(deep=True) for row in earlier.rows]
+    following = earlier.next_turn
+    answered = rows[-1].text is None
+    for event in after:
+        if event.seq <= earlier.last_seq or getattr(event, "worker_id", None) is not None:
+            continue
+        if isinstance(event, UserTurn | ConversationReset | TurnComplete):
+            break
+        if isinstance(event, AssistantRetract):
+            _withdraw(rows, event.response_id)
+        if answered or not isinstance(
+            event, AssistantDelta | AssistantReasoning | ToolCall | ToolResult
+        ):
+            continue
+        answered = True
+        last = rows[-1]
+        if (
+            isinstance(event, AssistantDelta)
+            and event.delta.startswith(HOOK_BLOCKED_NOTE)
+            and not last.blocked
+        ):
+            if following is not None and last.turn is not None:
+                following -= 1
+            last.blocked, last.turn = True, None
+    return earlier.model_copy(update={"rows": rows, "next_turn": following})
+
+
+def turns_before(earlier: Earlier | None, events: Sequence[DaemonEvent]) -> int | None:
+    """How many turns the chat had before *events*, its log; None when nobody knows.
+
+    The rows end where the log begins, unless a stop came between the two writes. Then
+    some of the turns are in both, and only without an edit among them can they be told.
+    """
+    if earlier is None or earlier.next_turn is None or not events:
+        return None
+    both = [event for event in events if event.seq <= earlier.last_seq]
+    if any(isinstance(event, ConversationReset) for event in both):
+        return None
+    turns = len([row for row in earlier.rows if row.seq >= events[0].seq and row.turn is not None])
+    return earlier.next_turn - turns
+
+
 def add_events(earlier: Earlier | None, dropped: Sequence[DaemonEvent]) -> Earlier:
     """*earlier* with what *dropped*, the events the log lets go of, say."""
+    earlier = settled(earlier, dropped)
     if earlier is None:
         # Numbered only when they are the chat's first: an older version threw such
         # events away, and a turn given a wrong number would stand in a wrong place.
@@ -142,6 +197,7 @@ def with_earlier(
     They have no ``user_index``: the conversation holds no such turn to fork. Without a
     numbering (``user_turns`` None) they are all there is to show from before the window.
     """
+    earlier = settled(earlier, window)
     if earlier is None:
         return history
     begins = window[0].seq if window else earlier.last_seq + 1

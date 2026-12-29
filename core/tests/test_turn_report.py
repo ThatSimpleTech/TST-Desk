@@ -414,6 +414,49 @@ def test_a_message_says_which_text_the_done_check_sent_back() -> None:
     assert final_assistant_text(events) == REPORT
 
 
+@pytest.mark.parametrize(
+    ("since", "last", "said"),
+    [
+        # It mends the work and says the same report again, or says nothing new.
+        ([REPORT], "passed", REPORT),
+        (["Goal: met"], "passed", REPORT),
+        ([REPORT, NOTHING], "passed", f"{REPORT}\n\n{NOTHING}"),
+        # Nothing accepted it.
+        ([REPORT], "unchecked", f"The done-check sent this text back (name them):\n\n{REPORT}"),
+        ([REPORT], "failed", f"The done-check still fails: name them.\n\n{REPORT}"),
+    ],
+)
+def test_a_report_that_the_done_check_took_after_all_goes_out_as_it_is(
+    since: list[str], last: Literal["passed", "unchecked", "failed"], said: str
+) -> None:
+    """TD-5605: "sent this text back" stood above the report that it had accepted."""
+
+    def check(outcome: Literal["retry", "passed", "unchecked", "failed"]) -> StopCheck:
+        item = StopCheckItem(
+            item="name them",
+            source="goal",
+            via="worker",
+            passed=outcome == "passed",
+            decided=outcome != "unchecked",
+        )
+        return StopCheck(
+            session_id="s", outcome=outcome, attempt=1, max_retries=3, items=[item], seq=1
+        )
+
+    events: list[DaemonEvent] = [
+        AssistantDelta(session_id="s", seq=1, delta=REPORT, response_id="r1"),
+        TodoLoop(session_id="s", seq=2, kind="review_started", round=1, asks_goal=True),
+        AssistantDelta(session_id="s", seq=3, delta="Goal: met", response_id="r2"),
+        check("retry"),
+    ]
+    for text in since:
+        if text is NOTHING:  # the app asked once more
+            events.append(TodoLoop(session_id="s", seq=4, kind="compared", asks_goal=True))
+        events.append(AssistantDelta(session_id="s", seq=4, delta=text, response_id=text))
+    events.append(check(last))
+    assert final_assistant_text(events) == said
+
+
 def test_the_daemons_own_events_read_the_same() -> None:
     events = [
         _ticked("in_progress"),
@@ -553,6 +596,32 @@ async def test_the_json_reply_is_the_report(
         (
             [_say("I'll fix it."), _note("promise_asked"), *EDIT, _say(" Fixed.")],
             "I'll fix it. Fixed.\n",
+        ),
+        # TD-5605: replies stood against each other without a gap.
+        ([_say("Let me look."), *CHECK, _say(REPORT)], f"Let me look.\n\n{REPORT}\n"),
+        (
+            [_say("Wrote it."), _note("sent_back"), _say("Step 2 too.")],
+            "Wrote it.\n\nStep 2 too.\n",
+        ),
+        (
+            [
+                _say("I'll fix it."),
+                _note("promise_asked"),
+                _say("It is right."),
+                *EDIT,
+                _say("So."),
+            ],
+            "I'll fix it.\n\nIt is right.\n\nSo.\n",
+        ),
+        ([_say("One", "r1"), *CHECK, _say("Two", "r1")], "One\n\nTwo\n"),
+        # The second goes on from the first, which was cut at the output cap.
+        (
+            [
+                *[{"type": "assistant_model", "response_id": "r1"}, _say("Top thr", "r1")],
+                {"type": "assistant_model", "response_id": "r2", "continues": True},
+                _say("ee sellers.", "r2"),
+            ],
+            "Top three sellers.\n",
         ),
     ],
 )

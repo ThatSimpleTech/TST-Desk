@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from tests.chat_turns import Chat, named, say, shell, write
+from tstd.protocol import TurnNeed
 from tstd.unmerged import UNMERGED, UnmergedFiles
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX command lines")
@@ -26,8 +27,8 @@ def _merge(root: Path) -> None:
     subprocess.run(["git", "merge", "feature"], cwd=root, capture_output=True, check=False)
 
 
-def _two_versions(root: Path, file: str) -> None:
-    """A project whose branches ``main`` and ``feature`` changed the same line of *file*."""
+def _two_versions(root: Path, *files: str) -> None:
+    """A project whose branches ``main`` and ``feature`` changed the same line of *files*."""
     root.mkdir(exist_ok=True)
     _git(root, "init", "-b", "main")
     for name in ("user.name", "user.email"):
@@ -36,7 +37,8 @@ def _two_versions(root: Path, file: str) -> None:
     for branch, text in (("main", "old"), ("feature", "theirs"), ("main", "ours")):
         if text != "old":
             _git(root, "checkout", *(["-b"] if text == "theirs" else []), branch)
-        (root / file).write_text(f"<html>{text}</html>\n", encoding="utf-8")
+        for file in files:
+            (root / file).write_text(f"<html>{text}</html>\n", encoding="utf-8")
         _git(root, "add", "-A")
         _git(root, "commit", "-m", text)
 
@@ -110,3 +112,73 @@ async def test_a_project_in_a_folder_and_a_restart(tmp_path: Path) -> None:
     _git(web, "add", "page.html")
     await later.after([("fs_write", {"path": "x"})], tmp_path)
     assert later.left == []
+
+
+# ── Under the jobs after it (TD-5605) ────────────────────────────────────
+
+CONFLICT = [("left", "page.html", UNMERGED)]
+MERGE = (shell("git merge feature | tail -3"), say("I merged it."))
+
+
+def _told(needs: list[TurnNeed]) -> list[tuple[str, str, str | None]]:
+    return [(need.kind, need.text, need.reason) for need in needs if need.reason == UNMERGED]
+
+
+@pytest.mark.parametrize("restart", [False, True], ids=["", "after a restart"])
+@pytest.mark.parametrize("message", ["continue", "Now give page.html a dark footer."])
+async def test_a_conflict_stays_this_jobs_until_it_is_solved(
+    chat: Chat, message: str, restart: bool
+) -> None:
+    await chat.send("Merge the feature branch.", *MERGE)
+    for file in ("a.py", "b.py"):
+        if restart:
+            await chat.restart()
+        ended = await chat.send(message, write(path=file), say(f"I wrote {file}."))
+        assert (ended.outcome, _told(ended.needs)) == ("unchecked", CONFLICT)
+        assert not ended.before
+    solved = [write(MERGED, "page.html"), shell("git add page.html && git commit -m merged")]
+    ended = await chat.send("continue", *solved, say("It is solved now."))
+    assert not _told([*ended.needs, *ended.before])
+
+
+async def test_another_job_names_it_once_as_from_before(chat: Chat) -> None:
+    await chat.send("Merge the feature branch.", *MERGE)
+    ended = await chat.send(
+        "Write the opening hours into hours.py.", write(path="hours.py"), say("They are there.")
+    )
+    assert (_told(ended.needs), _told(ended.before)) == ([], CONFLICT)
+    ended = await chat.send(
+        "Write the prices of the shop into prices.py.", write(path="p.py"), say("There they are.")
+    )
+    assert not _told([*ended.needs, *ended.before])
+
+
+async def test_words_alone_are_no_job_and_forget_nothing(chat: Chat) -> None:
+    """A question between the two is no job. "Continue" with words alone names it, and the
+    turn has no outcome."""
+    await chat.send("Merge the feature branch.", *MERGE)
+    ended = await chat.send("What does a merge do, and why?", say("It joins two branches."))
+    assert (ended.outcome, ended.needs, ended.before) == (None, [], [])
+    ended = await chat.send("continue", say("All is done."))
+    assert (ended.outcome, _told(ended.before)) == (None, CONFLICT)
+    ended = await chat.send("continue", write(path="a.py"), say("I wrote it."))
+    assert _told(ended.needs) == CONFLICT
+
+
+async def test_a_long_list_of_conflicts_is_taken_over_whole(tmp_path: Path) -> None:
+    web = tmp_path / "web"
+    names = [f"{n}.html" for n in range(8)]
+    _two_versions(web, *names)
+    _merge(web)
+    files = UnmergedFiles()
+    await files.carry("web/0.html, web/1.html and 6 more", tmp_path, own=True)
+    assert files.left == [web / name for name in names]
+    later = UnmergedFiles()
+    await later.carry("web/0.html, web/gone.html", tmp_path, own=False)
+    assert (later.left, later.older) == ([], [web / "0.html"])
+    kept = UnmergedFiles()
+    kept.go_on(later.place())
+    (web / "0.html").write_text(MERGED, encoding="utf-8")
+    _git(web, "add", "0.html")
+    await kept.after([("fs_write", {"path": "x"})], tmp_path)
+    assert kept.older == []

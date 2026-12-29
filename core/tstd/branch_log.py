@@ -6,7 +6,8 @@ are read from it, and both are only those of the branch the chat is on.
 
 A chat numbers its turns from the start. A log that lost its oldest events no
 longer can until the first branch names one, so what came before that branch is
-left out: some of it may be from the branch that was left.
+left out: some of it may be from the branch that was left. Who knows how many
+turns came before the log says so (TD-5605).
 """
 
 from __future__ import annotations
@@ -26,12 +27,15 @@ Turn = list[DaemonEvent]
 class _Branches:
     """The turns of the active branch, and of each version left behind."""
 
-    def __init__(self, *, whole: bool) -> None:
-        self.turns: list[Turn] = []
+    def __init__(self, *, whole: bool, before: int = 0) -> None:
+        # One place for each of the turns *before* the log, whose number is known.
+        self.turns: list[Turn] = [[] for _ in range(before)]
         # What was logged before the first message, or before the first the log has.
         self.first: Turn = []
         # False until the turns can be numbered.
         self._counted = whole
+        # Whether a branch came that could not be numbered: turns were left out.
+        self.lost = False
         # Each edited turn's versions, as the session keeps them: every one is
         # the whole chat as it was when that version was last the active one.
         self._versions: dict[int, dict[int, list[Turn]]] = {}
@@ -49,6 +53,8 @@ class _Branches:
     def reset(self, event: ConversationReset) -> None:
         at = max(event.user_index, 0)
         if not self._counted:
+            # The turn that was edited is one of them: any before it is a loss.
+            self.lost = at > 0 and (len(self.turns) > 1 or bool(self.first))
             self.turns, self.first, self._counted = [[] for _ in range(at)], [], True
         for turn, version in self._active.items():
             if self._ended or turn == at:
@@ -89,6 +95,16 @@ def branch_events(events: Sequence[DaemonEvent]) -> list[DaemonEvent]:
 
     Without what helpers did, and without messages a hook kept from the model.
     """
+    return counted_branch(events, None)[0]
+
+
+def counted_branch(
+    events: Sequence[DaemonEvent], before: int | None
+) -> tuple[list[DaemonEvent], bool]:
+    """``branch_events`` of a log that begins after *before* turns, None when that is not
+    known; and whether turns had to be left out for want of the number."""
+    if not events or events[0].seq == 1:
+        before = 0
     blocked = blocked_turns(events)
     own = [
         event
@@ -98,14 +114,15 @@ def branch_events(events: Sequence[DaemonEvent]) -> list[DaemonEvent]:
     ]
     # Most chats have one branch: then that is all there is to it.
     if not any(isinstance(event, ConversationReset) for event in own):
-        return own
-    branches = _Branches(whole=not events or events[0].seq == 1)
+        return own, False
+    branches = _Branches(whole=before is not None, before=before or 0)
     for event in own:
         if isinstance(event, ConversationReset):
             branches.reset(event)
         else:
             branches.add(event, starts=isinstance(event, UserTurn))
-    return [event for turn in (branches.first, *branches.turns) for event in turn]
+    kept = [event for turn in (branches.first, *branches.turns) for event in turn]
+    return kept, branches.lost
 
 
 def ended_job(event: DaemonEvent) -> bool:

@@ -16,7 +16,9 @@ It reads the common forms only: ``rm``, ``rmdir``, ``unlink``, ``shred``,
 for what is written the forms :mod:`tstd.shell_edits` knows (``sed -i``, a
 redirect). :mod:`tstd.shell_parts` cuts the line, so the commands on a
 second line, after ``then``, in ``$( … )`` and in ``bash -c '…'`` are read
-too, each from the folder that the ``cd`` before it leads to. ``~`` and
+too, each from the folder that the ``cd`` before it leads to, and so are those
+that another program is given to run (``env -S``, ``find … -exec``) or that
+stand in a here-document. The name of a ``for`` loop is each of its words. ``~`` and
 ``$HOME`` are the home folder; any other ``$VAR`` is left to the B floor. A
 line that cannot be cut is read by its words alone, one that has no words
 yields nothing here, and both keep the B floor.
@@ -28,12 +30,19 @@ import os
 import re
 import shlex
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import pairwise
 from pathlib import Path, PurePath
 
 from ..policy_shell import host_dialects
-from ..policy_shell_words import SHELLS, brace_words, past_git_options, program_name, run_strings
+from ..policy_shell_words import (
+    SHELLS,
+    brace_words,
+    given_commands,
+    past_git_options,
+    program_name,
+    run_strings,
+)
 from ..shell_parts import Part, leaves_a_list_out, parts
 
 _SEPARATORS = frozenset({"|", "&", ";", "||", "&&", "|&", ";;", "(", ")"})
@@ -196,7 +205,7 @@ def _segment_targets(words: list[str], danger: Danger) -> None:
     words = _strip_prefix(words, danger)
     if not words:
         return
-    name = PurePath(words[0]).name
+    name = program_name(words[0])
     args = words[1:]
     if name in _ALWAYS or name.startswith("mkfs."):
         danger.disk_tool = True
@@ -238,6 +247,7 @@ def _read_parts(command: str, root: Path | None, folder: str, danger: Danger, le
     if found is None:
         return False
     folders = [_at(folder, here) for here in folders_of(found, root)]
+    found = _with_loops(found)
     for k, (part, here) in enumerate(zip(found, folders, strict=True)):
         _read_part(part, here, root, danger)
         if part.group_targets:
@@ -248,7 +258,7 @@ def _read_parts(command: str, root: Path | None, folder: str, danger: Danger, le
             before, removes = found[k - 1].words, part.words[:1]
             if before[:1] == ("find",) and removes and program_name(removes[0]) in _EVERY_OPERAND:
                 danger.search_roots += [_at(folders[k - 1], at) for at in _starts(before[1:])]
-        for script in _scripts(part):
+        for script in (*_scripts(part), *part.in_text):
             if level == _MAX_SCRIPTS or not _read_parts(script, root, here, danger, level + 1):
                 _read_words(script, danger)
     return not leaves_a_list_out(command)
@@ -256,10 +266,50 @@ def _read_parts(command: str, root: Path | None, folder: str, danger: Danger, le
 
 def _scripts(part: Part) -> list[str]:
     """What *part* runs as commands: ``bash -c '…'``, ``bash <<EOF``."""
-    scripts = [script for script, _ in run_strings(list(part.words), True)]
-    if part.words and program_name(part.words[0]) in SHELLS and not scripts:
-        scripts += part.fed
-    return scripts
+    words = list(part.words)
+    scripts = [script for script, _ in run_strings(words, True)]
+    if words and program_name(words[0]) in SHELLS and not scripts:
+        scripts += [*part.fed, *([part.stdin] if not part.fed and part.stdin else [])]
+    if words and program_name(words[0]) == "find":
+        # What it finds is named by the folder it stands in: `find ~/.ssh -exec cat {} +`.
+        names = [word for before, word in pairwise(words) if before in ("-name", "-iname")]
+        name = names[0] if len(names) == 1 and "/" not in names[0] else "{}"
+        return given_commands(words, found=[os.path.join(at, name) for at in _starts(words[1:])])
+    return scripts + given_commands(words)
+
+
+#: The name of a loop where it is used: ``$f``, ``${f}``.
+_USED = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
+#: No more words than this are made of one.
+_MAX_LOOP_WORDS = 64
+
+
+def _with_loops(found: Sequence[Part]) -> list[Part]:
+    """*found* with each word of ``for f in WORDS`` where ``$f`` stands (TD-5605)."""
+    loops: dict[str, list[str]] = {}
+
+    def each(words: Sequence[str]) -> tuple[str, ...]:
+        return tuple(out for word in words for out in put_in(word))
+
+    def put_in(word: str) -> list[str]:
+        for used in _USED.finditer(word):
+            for value in loops.get(used.group(1) or used.group(2), ()):
+                made.append(f"{word[: used.start()]}{value}{word[used.end() :]}")
+            if made:
+                out, made[:] = made[:_MAX_LOOP_WORDS], []
+                return out
+        return [word]
+
+    made: list[str] = []
+    read: list[Part] = []
+    for part in found:
+        words = part.words
+        if words[:1] == ("for",) and words[2:3] == ("in",):
+            loops[words[1]] = list(each(words[3:]))
+        elif loops:
+            part = replace(part, words=each(words), targets=each(part.targets))
+        read.append(part)
+    return read
 
 
 def _read_part(part: Part, here: str, root: Path | None, danger: Danger) -> None:

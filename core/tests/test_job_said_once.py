@@ -8,13 +8,17 @@ from pathlib import Path
 
 import pytest
 
+from tests.chat_turns import GOAL, listed, say, write
 from tests.test_dispatch import make_config
+from tests.test_last_round import STEP
 from tstd.config import ModelConfig
 from tstd.daemon import Daemon
 from tstd.mock import MockProvider, Script
+from tstd.protocol import DaemonEvent, TurnComplete
 from tstd.scheduler.models import DeliverTo, Job
-from tstd.scheduler.store import save_job
+from tstd.scheduler.store import list_jobs, save_job
 from tstd.session import Session
+from tstd.session_persist import AppendResult
 
 _NOW = datetime(2026, 8, 17, 12, 0, tzinfo=UTC)
 REPORT = Script(kind="stream", content="The inbox is empty.\n\nNothing to do.")
@@ -41,11 +45,13 @@ class Posts:
         return [message for name, message in self.sent if name == channel]
 
 
-async def _daemon(tmp_path: Path, script: Script, deliver_to: DeliverTo) -> Daemon:
+async def _daemon(tmp_path: Path, script: Script, deliver_to: DeliverTo, *first: Script) -> Daemon:
     data, workspace = tmp_path / "data", tmp_path / "ws"
     data.mkdir()
     workspace.mkdir()
-    daemon = Daemon(data_dir=data, provider=MockProvider(default=script))
+    daemon = Daemon(
+        data_dir=data, provider=MockProvider(default=script, sequences={"test-brain": list(first)})
+    )
     daemon.config = make_config()
     for name in ("slack", "ntfy"):
         channel = getattr(daemon.config.notify, name)
@@ -62,6 +68,11 @@ async def _daemon(tmp_path: Path, script: Script, deliver_to: DeliverTo) -> Daem
         ),
     )
     return daemon
+
+
+def _mailed(job: Job) -> Job:
+    where = {"deliver_to": "email", "email_to": "a@example.com"}
+    return Job.model_validate({**job.model_dump(), **where})
 
 
 async def _posted(daemon: Daemon) -> None:
@@ -105,6 +116,46 @@ async def test_a_report_that_does_not_get_through_leaves_one_line(
     await daemon.run_due_jobs(_NOW)
     await _posted(daemon)
     assert posts.on("slack") == ["The inbox is empty."]
+    await daemon._shutdown()
+
+
+@pytest.mark.parametrize("slow", [False, True], ids=["at-once", "slow-disk"])
+async def test_a_job_that_needs_the_person_is_mailed_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, slow: bool
+) -> None:
+    """TD-5605: while the end was written to disk the job's run was over, so the alert took
+    the chat for a person's and mailed the ending that the job's own report tells."""
+    begun = listed((STEP, "in_progress"), goal=GOAL)
+    done = listed((STEP, "done"), ("Publish it", "blocked", "No login"), goal=GOAL)
+    turn = [begun, write("one"), done, say("Ok."), say("a"), say("b"), say("c")]
+    daemon = await _daemon(tmp_path, say("d"), "window", *turn)
+    daemon.config.notify.email.enabled = True
+    one_model = daemon.config.presets["test"]
+    one_model.worker = one_model.brain
+    [job] = list_jobs(daemon.data_dir)
+    save_job(daemon.data_dir, _mailed(job))
+    alerts: list[str] = []
+    reports: list[str] = []
+    written = daemon._persist_event
+
+    async def alert(_config: ModelConfig, message: str, **_more: object) -> None:
+        alerts.append(message)
+
+    async def report(_job: Job, text: str, _when: datetime) -> None:
+        reports.append(text)
+
+    async def persist(session_id: str, event: DaemonEvent) -> AppendResult:
+        if slow and isinstance(event, TurnComplete):
+            await asyncio.sleep(0.2)
+        return await written(session_id, event)
+
+    monkeypatch.setattr("tstd.alert_channels.send_email", alert)
+    monkeypatch.setattr(daemon, "_send_job_email", report)
+    monkeypatch.setattr(daemon, "_persist_event", persist)
+    await daemon.run_due_jobs(_NOW)
+    await asyncio.sleep(0.4)
+    assert (alerts, len(reports)) == ([], 1)
+    assert reports[0].startswith("Needs you: blocked: Publish it (No login)")
     await daemon._shutdown()
 
 

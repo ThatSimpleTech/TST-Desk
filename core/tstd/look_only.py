@@ -69,6 +69,12 @@ _SHORT_VERSION = frozenset({"node", "npm", "npx", "php", "pnpm", "python", "pyth
 
 #: What an ``awk`` program needs to write a file or start another program.
 _AWK_WRITES = re.compile(r"\bprintf?\b[^;}\n]*>|(?<!\|)\|(?!\|)|\bsystem\s*\(|@")
+#: The parts of one in which a sign means nothing: a text, a pattern, a comment. A pattern
+#: stands where a value may begin: ``$1 / 2 > 3`` divides.
+_AWK_TEXT = re.compile(
+    r"\"(?:\\.|[^\"\\\n])*\"|((?:^|[(,~!{};&|\n])[ \t]*)/(?:\\.|[^/\\\n])+/"
+    r"|#[^\n]*|\\\n|(?<=,)\s*\n"
+)
 _AWK_OPTIONS = re.compile(r"-([Fv].+|-(csv|posix|re-interval|traditional))$")
 #: A ``sed`` script that only picks, deletes or replaces lines on their way out.
 _SED_LINE = r"(?:\d+|\$|/(?:\\.|[^/\\\n])*/I?)"
@@ -171,20 +177,27 @@ def _awk_looks(args: Sequence[str]) -> bool:
         if args[k] not in ("-F", "-v") and not _AWK_OPTIONS.match(args[k]):
             return False  # `-f` runs a file, `-i inplace` writes one
         k += 2 if args[k] in ("-F", "-v") else 1
-    return k < len(args) and not _AWK_WRITES.search(args[k])
+    if k >= len(args):
+        return False
+    # What follows the program is a file for awk, `-i` too.
+    signs = _AWK_TEXT.sub(lambda text: text[1] or " ", args[k])
+    return not (_AWK_WRITES.search(args[k]) or _AWK_WRITES.search(signs) or '"' in signs)
 
 
 def _sed_looks(args: Sequence[str]) -> bool:
     scripts: list[str] = []
-    k = 0
-    while k < len(args) and args[k].startswith("-"):
-        if re.fullmatch(r"-[nErsuz]*e|--expression", args[k]):
-            scripts += args[k + 1 : k + 2]
-            k += 1
-        elif not _SED_OPTIONS.match(args[k]):
-            return False  # `-i` edits, `-f` runs a file
-        k += 1
-    scripts = scripts or list(args[k : k + 1])
+    operands: list[str] = []
+    rest = iter(args)
+    for word in rest:
+        if word == "--":
+            operands += rest
+        elif re.fullmatch(r"-[nErsuz]*e|--expression", word):
+            scripts.append(next(rest, ""))
+        elif word == "-" or not word.startswith("-"):
+            operands.append(word)
+        elif not _SED_OPTIONS.match(word):
+            return False  # `-i` edits, `-f` runs a file, wherever it stands (TD-5605)
+    scripts = scripts or operands[:1]
     pieces = [piece for script in scripts for piece in re.split(r"[;\n]", script) if piece.strip()]
     return bool(pieces) and all(_SED_LOOKS.fullmatch(piece) for piece in pieces)
 

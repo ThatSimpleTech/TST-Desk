@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
+from .data_writes import write_off_loop
 from .git_eol import checkin_eol, eol_action, eol_config, has_text_crlf, path_attributes
 from .git_raw import (
     GitRawError,
@@ -545,3 +546,33 @@ async def commit_on_head(
         top, "update-ref", "-m", reflog, "HEAD", commit, parent or "0" * len(commit), env=env
     )
     return commit
+
+
+async def _index_file(top: Path, env: Mapping[str, str]) -> Path:
+    out = await checked_git(top, "rev-parse", "--absolute-git-dir", env=env)
+    return Path(os.fsdecode(out.rstrip(b"\r\n"))) / "index"
+
+
+async def index_bytes(top: Path, env: Mapping[str, str]) -> bytes:
+    """The work tree's index as it is, for :func:`take_back`."""
+    index = await _index_file(top, env)
+    return await asyncio.to_thread(lambda: index.read_bytes() if index.is_file() else b"")
+
+
+def _put_index(index: Path, held: bytes) -> None:
+    lock = index.with_name("index.lock")  # git's own way: nobody writes it meanwhile
+    with open(lock, "xb") as f:
+        f.write(held)
+    lock.replace(index)
+
+
+async def take_back(top: Path, commit: str, index: bytes, env: Mapping[str, str]) -> None:
+    """Undo the :func:`commit_on_head` that made *commit*: its files are uncommitted again.
+
+    *index* is what the work tree's index held before it (TD-5605). Nothing
+    happens when ``HEAD`` has moved on.
+    """
+    parent = (await checked_git(top, "rev-parse", f"{commit}^", env=env)).decode().strip()
+    await checked_git(top, "update-ref", "-m", "merge refused", "HEAD", parent, commit, env=env)
+    if index:
+        await write_off_loop(_put_index, await _index_file(top, env), index)

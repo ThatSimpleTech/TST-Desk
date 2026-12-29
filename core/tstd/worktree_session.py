@@ -36,6 +36,7 @@ from .boundary_config import WorktreeSection
 from .config import ConfigError, WorktreeConfig
 from .data_writes import write_off_loop
 from .git_raw import GitRawError
+from .kept_edits import after_a_kill
 from .logging import get_logger
 from .protocol import SessionWorktreeInfo, WorktreeState
 from .session import Session
@@ -54,6 +55,7 @@ from .worktree import (
     check_out,
     check_out_part,
     copy_included,
+    copy_notes,
     find_repo,
     folder_for,
     main_dirty_count,
@@ -207,6 +209,7 @@ async def open_worktree(
     notes = [f"Working in a new worktree on {wt.branch}."]
     try:
         wt.config_tracked = await write_off_loop(carry_config, project, wt.root, trust)
+        await copy_notes(spot.top, Path(project), path, spot.prefix, env)
         copied = await copy_included(spot.top, Path(project) / INCLUDE_FILE, path, env)
         if copied:
             notes.append(
@@ -315,6 +318,24 @@ async def finish_checkout(wt: SessionWorktree) -> None:
     wt.filled = True
 
 
+async def bring_back(wt: SessionWorktree) -> None:
+    """Put back what the repository's own check had aside when the app was killed (TD-5605)."""
+    folder = Path(wt.path)
+    try:
+        if await asyncio.to_thread(folder.is_dir):
+            back = await after_a_kill(folder, sanitized_env())
+            if back:
+                log.warning(
+                    "files a cut check had aside are back",
+                    extra={"extra_fields": {"path": wt.path, "files": len(back)}},
+                )
+    except _FAILURES as e:
+        log.warning(
+            "worktree not looked through",
+            extra={"extra_fields": {"path": wt.path, "error": str(e)}},
+        )
+
+
 async def discard(wt: SessionWorktree) -> None:
     """Remove a worktree whose checkout failed, with its branch. Best effort."""
     try:
@@ -331,6 +352,7 @@ async def settle(wt: SessionWorktree) -> bool:
     Nobody is there to ask, so the log says what stayed and where.
     """
     env = sanitized_env()
+    await bring_back(wt)
     try:
         found = await changes(wt, env)
         if found.changed:
@@ -351,7 +373,7 @@ async def settle(wt: SessionWorktree) -> bool:
 async def _put_aside(wt: SessionWorktree, found: WorktreeChanges, env: dict[str, str]) -> str:
     """The sentence about work ``git stash`` put in the project's list, or nothing."""
     branches = {wt.branch, *(line.branch for line in found.lines if line.branch)}
-    many = await stashes(Path(wt.repo_top), branches, env)
+    many = await stashes(Path(wt.repo_top), Path(wt.path), branches, env)
     if not many:
         return ""
     return (
@@ -375,6 +397,7 @@ async def close(
         WorktreeError: git refused; nothing that matters was changed.
     """
     env = sanitized_env()
+    await bring_back(wt)
     try:
         found = await changes(wt, env)
         aside = await _put_aside(wt, found, env)

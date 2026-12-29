@@ -35,6 +35,7 @@ from typing import Any, Literal
 from .data_writes import write_off_loop
 from .git_raw import GitRawError, checked_git, filter_pins, run_git
 from .git_stage import IndexCheck, commit_on_head
+from .memory_store import memory_dir
 from .proc_lifecycle import finish_subprocess
 from .worktree_commits import WorkLine, work_lines
 from .worktree_results import (
@@ -42,9 +43,9 @@ from .worktree_results import (
     ignored_results,
     inner_repos,
     marked_edits,
+    names_to_tick,
     own_tst,
     record_given,
-    shown,
 )
 
 #: Branches the daemon creates for worktrees: ``tst/wt/<name>``.
@@ -347,6 +348,27 @@ async def copy_included(main_top: Path, include: Path, wt_top: Path, env: Mappin
         env=env,
     )
     candidates = [os.fsdecode(n) for n in out.split(b"\0") if n and not n.endswith(b"/")]
+    return await _copy_ignored(main_top, wt_top, candidates, env)
+
+
+async def copy_notes(
+    main_top: Path, project: Path, wt_top: Path, prefix: str, env: Mapping[str, str]
+) -> int:
+    """Copy the project's notes git ignores (TD-5605). Returns the count.
+
+    A note git knows comes with the checkout. With ``.tst/`` in a
+    ``.gitignore`` none does, and a chat in its own copy never saw them.
+    """
+    notes = await asyncio.to_thread(lambda: sorted(memory_dir(project).glob("*.md")))
+    below = [
+        "/".join((*filter(None, [prefix]), note.relative_to(project).as_posix())) for note in notes
+    ]
+    return await _copy_ignored(main_top, wt_top, below, env)
+
+
+async def _copy_ignored(
+    main_top: Path, wt_top: Path, candidates: list[str], env: Mapping[str, str]
+) -> int:
     if not candidates:
         return 0
     rc, out, err = await run_git(
@@ -424,6 +446,11 @@ async def uncommitted(wt_top: Path, env: Mapping[str, str]) -> list[str]:
     return [path for _xy, path in await _status(wt_top, env)]
 
 
+async def uncommitted_paths(wt_top: Path, env: Mapping[str, str]) -> list[tuple[str, bool]]:
+    """The same, each with whether git does not know the file yet."""
+    return [(path, xy == "??") for xy, path in await _status(wt_top, env)]
+
+
 async def commit_all(
     wt_top: Path,
     message: str,
@@ -434,15 +461,12 @@ async def commit_all(
 ) -> str | None:
     """Commit every uncommitted path in a worktree on its branch; ``None`` when clean.
 
-    *only* names the ones to take, as the person was :func:`shown` them:
+    *only* names the ones to take, as the person saw them (:func:`names_to_tick`):
     what they left out, or was not there yet, stays uncommitted (TD-5581).
     *check* sees the files as they are about to be committed, and may refuse.
     """
-    paths = [
-        wt_top / path
-        for path in await uncommitted(wt_top, env)
-        if only is None or shown(path) in only
-    ]
+    named = names_to_tick(await uncommitted(wt_top, env))
+    paths = [wt_top / path for name, path in named.items() if only is None or name in only]
     if not paths:
         return None
     return await commit_on_head(wt_top, paths, message, env=env, check=check)
@@ -483,6 +507,7 @@ __all__ = [
     "check_out_part",
     "commit_all",
     "copy_included",
+    "copy_notes",
     "find_repo",
     "folder_for",
     "main_dirty_count",

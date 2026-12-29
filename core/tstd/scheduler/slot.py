@@ -19,6 +19,7 @@ from pathlib import Path
 from ..data_writes import write_off_loop
 from ..logging import get_logger
 from .email_delivery import DeliverFn, deliver_job
+from .grace import grace_words
 from .history import append_run
 from .models import Job
 from .retry import settle_scheduled
@@ -37,6 +38,8 @@ NOT_SAVED = (
     "not run: TST Desk cannot save to its data folder ({error}), so this run would start again "
     "and again. It runs once there is room"
 )
+#: And of a job with "If late" set (TD-5605).
+IF_LATE = ", unless it is then more than {late} late: then this run is skipped"
 
 
 def began(job: Job) -> bool:
@@ -71,6 +74,8 @@ async def take_slot(
         if (job.id, job.next_run) not in told:
             told.add((job.id, job.next_run))
             line = CUT_OFF if used else NOT_SAVED.format(error=error.strerror or error)
+            if not used and job.grace is not None and job.attempt == 0:
+                line += IF_LATE.format(late=grace_words(job.grace))
             await deliver_job(deliver, data_dir, job, job.deliver_to, line, now)
         return False
     return noted is not None

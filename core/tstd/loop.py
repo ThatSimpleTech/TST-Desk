@@ -3077,6 +3077,7 @@ async def agent_loop(
         )
         if place is None:
             await todo.follow_goal()
+            await todo.take_over_conflicts()
         # Model calls this turn has made, and the last tool batch: where a
         # message sent mid-turn joins it (TD-5112).
         turn_step = 0

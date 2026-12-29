@@ -10,6 +10,7 @@ import pytest
 from tests.platform_helpers import outside_workspace_path
 from tstd.protocol import AssistantDelta, CostUpdate, TurnComplete, UserTurn
 from tstd.protocol import SessionState as SessionStateEvent
+from tstd.provider import ChatMessage, FunctionCall, ToolCall
 from tstd.scheduler.runner import turn_outcome
 from tstd.session import Session, SessionError, SessionEventLog, SessionRegistry, SessionRunner
 
@@ -303,6 +304,31 @@ class TestSessionRunner:
         # Before the state: a viewer that stops at a dead chat has seen it.
         assert [e.type for e in s.event_log.all_events][-2:] == ["turn_complete", "session_state"]
         assert turn_outcome(s) == ("loop_crashed", True, "loop_crashed")
+
+    async def test_loop_that_raises_during_a_call_leaves_no_call_open(self) -> None:
+        """TD-5605: model servers refuse every later request that has one."""
+        s = Session("/tmp/test")
+        saved: list[list[str]] = []
+
+        async def save() -> None:
+            saved.append([m.role for m in s.conversation])
+
+        async def failing_loop(sess: Session) -> None:
+            call = ToolCall(id="c1", function=FunctionCall(name="fs_read", arguments="{}"))
+            sess.conversation.append(ChatMessage(role="user", content="go"))
+            sess.conversation.append(ChatMessage(role="assistant", tool_calls=[call]))
+            job = sess.workers.new(call_id="c", label="", kind="research", task="t", agent=None)
+            job.state = "done"
+            raise ValueError("something went wrong")
+
+        s._conversation_hook = save
+        runner = SessionRunner(s, loop_factory=failing_loop)
+        await runner.start()
+        await asyncio.sleep(0.05)
+        # The reply first, then the helper's note.
+        assert saved[-1] == ["user", "assistant", "tool", "user"]
+        assert s.conversation[2].tool_call_id == "c1"
+        assert "failed during this call" in str(s.conversation[2].content)
 
     @pytest.mark.parametrize("state", ["paused", "awaiting_approval"])
     async def test_loop_that_raises_while_it_waits_leaves_a_failed_chat(self, state: str) -> None:

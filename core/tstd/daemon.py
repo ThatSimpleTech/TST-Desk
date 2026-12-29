@@ -290,6 +290,7 @@ from .memory_store import (
 )
 from .memory_trigger import (
     DistillEmit,
+    NoteUnreadableError,
     apply_edits,
     apply_proposal,
     completed_turn_count,
@@ -317,9 +318,7 @@ from .model_vision import (
 from .net_log import name_hosts as name_log_hosts
 from .notify.discord import schedule as schedule_discord_notify
 from .notify.ntfy import schedule as schedule_ntfy_notify
-from .notify.ntfy import send as send_ntfy_notify
 from .notify.slack import schedule as schedule_slack_notify
-from .notify.slack import send as send_slack_notify
 from .notify.telegram import schedule as schedule_telegram_notify
 from .ollama import OllamaServer, Settled, settle_window, tier_changes
 from .own_files import leave_out_old_log
@@ -774,6 +773,7 @@ from .session_persist import (
     AppendResult,
     LoadedSession,
     LogTail,
+    LogUnreadError,
     RebuiltConversation,
     SessionPersist,
 )
@@ -818,6 +818,7 @@ from .voice import (
     transcribe_audio,
 )
 from .worker_restore import restore_workers
+from .worker_turn import inject_worker_notes
 from .workspace_pins import load_workspace_pins, save_workspace_pins
 from .workspace_trust import (
     TrustStore,
@@ -828,9 +829,10 @@ from .workspace_trust import (
 )
 from .worktree import CHECK_OUT_LIMIT, SessionWorktree, WorktreeError
 from .worktree_config import config_home, refresh_config, same_config_folders
-from .worktree_results import shown as shown_path
+from .worktree_results import names_to_tick
 from .worktree_session import (
     WorktreeHasChanges,
+    bring_back,
     discard,
     finish_checkout,
     open_worktree,
@@ -1037,6 +1039,9 @@ def _name_refused(reply: str | None, message_id: str) -> str | None:
         return reply
     return json.dumps({**frame, "message_id": message_id})
 
+
+#: Messages about a chat that its row in the list answers (TD-5605).
+_ROW_ONLY = (ArchiveSession, DeleteSession, RenameSession, SetSessionStar)
 
 #: Forms whose text the window keeps until the engine has taken it (TD-5537),
 #: the two other steps a failed turn's card waits for (TD-5530), and a new
@@ -4522,6 +4527,9 @@ class Daemon:
         """
         groups: dict[str, list[str]] = {"running": [], "paused": [], "awaiting_approval": []}
         for sess in await self.session_registry.list_sessions():
+            if sess.folder_busy is not None:  # a copy being merged back ends by itself (TD-5605)
+                groups["running"].append(sess.id)
+                continue
             if not sess.turn_in_flight:
                 continue
             # A turn that waits for its model server may wait for hours, and a
@@ -4543,7 +4551,8 @@ class Daemon:
         while stop is None or not stop():
             sessions = await self.session_registry.list_sessions()
             if not any(
-                s.turn_in_flight and s.state == "running" and not s.server_wait.waiting
+                s.folder_busy is not None
+                or (s.turn_in_flight and s.state == "running" and not s.server_wait.waiting)
                 for s in sessions
             ):
                 return
@@ -4773,14 +4782,14 @@ class Daemon:
         is off the waiting list by then but not registered yet, and a window
         that attached in that gap was told the chat did not exist.
         """
+        lock = self._restore_locks.get(session_id)
+        if lock is not None and session_id not in self._restore_pending:
+            async with lock:
+                pass
+        # Still waiting, or waiting again: its log could not be read (TD-5605).
         record = self._restore_pending.get(session_id)
         if record is not None:
             await self._restore_one(record)
-            return
-        lock = self._restore_locks.get(session_id)
-        if lock is not None:
-            async with lock:
-                pass
 
     async def _restore_one(self, record: SessionRecord) -> None:
         lock = self._restore_locks.setdefault(record.session_id, asyncio.Lock())
@@ -4788,7 +4797,12 @@ class Daemon:
             async with lock:
                 if self._restore_pending.pop(record.session_id, None) is None:
                     return
-                await self._restore_record(record)
+                try:
+                    await self._restore_record(record)
+                except LogUnreadError:
+                    # Nothing was made of it: the next use of the chat reads it again.
+                    self._restore_pending[record.session_id] = record
+                    raise
                 self._memory_back.soon()
         finally:
             # A waiter still queued keeps its own reference and only waits;
@@ -4815,8 +4829,15 @@ class Daemon:
             async with self._start_within("checking out a worktree", CHECK_OUT_LIMIT):
                 await finish_checkout(worktree)
             await self._session_store.set_worktree(record.session_id, worktree.to_record())
+        elif worktree is not None:
+            await bring_back(worktree)
         rebuilt = None
-        if loaded is not None and loaded.conversation is None and loaded.events:
+        if (
+            loaded is not None
+            and loaded.conversation is None
+            and loaded.events
+            and not loaded.unread
+        ):
             # TD-5574: it could be read but never continued.
             rebuilt = await asyncio.to_thread(
                 self._session_persist.rebuild_conversation, record.session_id, loaded.events
@@ -5130,18 +5151,6 @@ class Daemon:
             await self._settle_worktree(result.session_id)
         return result
 
-    async def _send_scheduled_notify(self, channel: DeliverTo, summary: str) -> None:
-        """Deliver a scheduled summary to slack or ntfy (TD-3807).
-
-        Both modules are already no-ops when their channel is disabled or
-        its secret is missing, and neither raises, so this does not guard
-        again — it only routes.
-        """
-        if channel == "slack":
-            await send_slack_notify(self.config, summary)
-        elif channel == "ntfy":
-            await send_ntfy_notify(self.config, summary)
-
     async def _deliver_to_window(self, summary: str) -> None:
         """Window delivery: the run receipt is the delivery (TD-3807).
 
@@ -5185,6 +5194,11 @@ class Daemon:
         live = self.session_registry.get(session_id) if isinstance(session_id, str) else None
         told: str | None = None
         to_summarize = False
+        # Read before the write below too: a job's run is over for its runner as soon as
+        # the turn is, and an ending that its report tells was mailed as well (TD-5605).
+        charter = live is not None and live.autonomy
+        unattended = charter or (live is not None and live.scheduled_run)
+        quiet_round_open = live is not None and live.quiet_round_open
         if live is not None and isinstance(event, TurnComplete):
             # Before the write below: the turn counts as over already, and who
             # waited for it goes on during the write.
@@ -5291,12 +5305,12 @@ class Daemon:
         task = schedule_email_alert(
             self.config,
             event,
-            unattended=waiting is not None and (waiting.scheduled_run or waiting.autonomy),
-            charter=waiting is not None and waiting.autonomy,
+            unattended=unattended,
+            charter=charter,
             log=waiting.event_log.all_events
             if waiting is not None and isinstance(event, TurnComplete)
             else (),
-            quiet_round_open=waiting is not None and waiting.quiet_round_open,
+            quiet_round_open=quiet_round_open,
         )
         if task is not None:
             self._tasks.append(task)
@@ -5467,7 +5481,22 @@ class Daemon:
         # now, alone; nothing else waits for the rest.
         sid = getattr(msg, "session_id", None)
         if isinstance(sid, str) and self._restore_waiting(sid):
-            await self._ensure_restored(sid)
+            try:
+                await self._ensure_restored(sid)
+            except LogUnreadError as e:
+                log.warning("a chat was not opened", extra={"extra_fields": {"error": str(e)}})
+                # What only its row knows goes on without the log, above all deleting it.
+                if not isinstance(msg, _ROW_ONLY):
+                    refused = build_error(
+                        "chat_not_read",
+                        "This chat could not be read just now, and nothing in it was changed. "
+                        "Open it again in a moment.",
+                        session_id=sid,
+                        in_reply_to=msg.type,
+                        comment_ids=_comment_ids(msg),
+                    )
+                    sent = msg.message_id if isinstance(msg, UserMessage) else None
+                    return refused if sent is None else _name_refused(refused, sent)
 
         # TD-5508: a copy of a message this session already took is only
         # confirmed again. Before every refusal below: they are for a new
@@ -6653,6 +6682,7 @@ class Daemon:
                 persist=self._session_persist,
             )
             if refusal is None:
+                self._restore_pending.pop(msg.session_id, None)
                 await write_off_loop(self._session_index.forget, msg.session_id)
                 self._clear_deleted_words()
                 self.session_stars = [i for i in self.session_stars if i != msg.session_id]
@@ -7337,6 +7367,8 @@ class Daemon:
                         await MemoryCommitter(Path(home)).commit(paths)
                 except MemoryCapError as e:
                     return build_error("memory_cap", str(e), session_id=msg.session_id)
+                except NoteUnreadableError as e:
+                    return build_error("memory_unreadable", str(e), session_id=msg.session_id)
             self._pending_memory.pop(msg.session_id, None)
             decision: Literal["saved", "edited", "dismissed"] = "saved"
             if not isinstance(msg, MemoryAccept):
@@ -7421,7 +7453,8 @@ class Daemon:
         if loaded.conversation is not None:
             conversation = loaded.conversation
             goes_on = cut and await self._goes_on_waiting(sess, record, conversation)
-            sess.conversation[:] = repair_cut_conversation(conversation) if cut else conversation
+            # Also a call that a broken loop left open, in a turn that was sealed since.
+            sess.conversation[:] = repair_cut_conversation(conversation)
         # A chat that was talked in has a log: it is damaged or gone (TD-5574).
         no_log = not loaded.events and bool(window_user_turns(sess.conversation))
         if no_log:
@@ -7456,7 +7489,11 @@ class Daemon:
         if rebuilt is not None:
             await sess.event_log.add(
                 ChatRecovered(
-                    session_id=session_id, lost="conversation", kept_as=rebuilt.kept_as, seq=1
+                    session_id=session_id,
+                    lost="conversation",
+                    kept_as=rebuilt.kept_as,
+                    gaps=rebuilt.gaps,
+                    seq=1,
                 )
             )
         elif no_log:
@@ -7489,6 +7526,8 @@ class Daemon:
         await sess.shell_jobs.expire_restored(loaded.events)
         # TD-5299: and its background workers.
         await restore_workers(sess, loaded.events)
+        # Before the next message, which the first model call then answers knowing it.
+        await inject_worker_notes(sess, sess.conversation)
         await self._seal_cut_review(sess, loaded.events)
         await self._emit_working_context(sess, config_source(sess), unless_logged=True)
         if goes_on:
@@ -9311,7 +9350,7 @@ class Daemon:
                 title = record.title or f"Session {sid[:8]}"
                 note = await close_worktree(wt, msg.action, title=title, files=msg.files)
             except WorktreeHasChanges as e:
-                loose = [shown_path(path) for path in e.found.paths]
+                loose = list(names_to_tick(e.found.paths))
                 return build_error("worktree_has_changes", str(e), session_id=sid, files=loose)
             except WorktreeError as e:
                 return build_error("worktree_failed", str(e), session_id=sid)
@@ -9362,7 +9401,8 @@ class Daemon:
                     starred=record.session_id in starred,
                     title=record.title,
                     preset=record.preset,
-                    busy=sess.turn_in_flight if sess is not None else False,
+                    # TD-5605: also while its copy is merged back, which a quit would cut.
+                    busy=sess is not None and (sess.turn_in_flight or sess.folder_busy is not None),
                     # A chat being revived has no loop yet that could say it.
                     waiting_for_server=(
                         found is not None and found[3]

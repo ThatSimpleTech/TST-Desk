@@ -11,6 +11,7 @@ last trace of a commit no branch holds.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -24,6 +25,7 @@ _HEADS = "refs/heads/"
 _MOVED = "checkout: moving from "
 #: And a branch put on another commit: by a reset, or started again there
 #: (``checkout -B``, ``switch -C``).
+_NO_BRANCH = "(no branch)"  # git's own words, in every language
 _RESET = ("reset: moving to ", "branch: Reset to ")
 #: And the first commit of a branch with no past (``checkout --orphan``), the
 #: only trace of the move there (TD-5581).
@@ -179,19 +181,41 @@ async def work_lines(
     return tuple(found)
 
 
-async def stashes(repo_top: Path, branches: Iterable[str], env: Mapping[str, str]) -> int:
-    """How many entries of the project's stash list were made on one of *branches*.
+async def _been_on(path: Path, env: Mapping[str, str]) -> tuple[int, set[str]]:
+    """When the copy at *path* was made, and the branches it left for another place."""
+    rc, out, _err = await run_git(
+        path, "log", "-g", "-z", "--date=unix", "--format=%gd %gs", "HEAD", "--", env=env
+    )
+    if rc != 0:
+        return 0, set()
+    since, left = 0, set()
+    for entry in os.fsdecode(out).split("\0"):  # newest first
+        when, _space, what = entry.partition(" ")
+        with contextlib.suppress(ValueError):
+            since = int(when.partition("{")[2].rstrip("}"))
+        if what.startswith(_MOVED):
+            left |= {*what.removeprefix(_MOVED).split(" to ", 1), _NO_BRANCH}
+    return since, left
+
+
+async def stashes(
+    repo_top: Path, path: Path, branches: Iterable[str], env: Mapping[str, str]
+) -> int:
+    """How many entries of the project's stash list were made in the copy at *path*.
 
     ``git stash`` in a copy puts the work in the list the whole project
-    shares, so it outlives the copy (TD-5581).
+    shares, so it outlives the copy (TD-5581). An entry names the branch it
+    was made on: one of *branches*, or one the copy has been on (TD-5605).
     """
     rc, out, _err = await run_git(
-        repo_top, "log", "-g", "-z", "--format=%gs", "refs/stash", "--", env=env
+        repo_top, "log", "-g", "-z", "--format=%ct %gs", "refs/stash", "--", env=env
     )
     if rc != 0:
         return 0  # no list
-    made_on = tuple(f"{how} {branch}: " for branch in branches for how in ("WIP on", "On"))
-    return sum(entry.startswith(made_on) for entry in os.fsdecode(out).split("\0"))
+    since, left = await _been_on(path, env) if await asyncio.to_thread(path.is_dir) else (0, set())
+    made_on = tuple(f"{how} {name}: " for name in {*branches, *left} for how in ("WIP on", "On"))
+    entries = (entry.partition(" ") for entry in os.fsdecode(out).split("\0") if entry)
+    return sum(int(when) >= since and what.startswith(made_on) for when, _space, what in entries)
 
 
 __all__ = ["Head", "WorkLine", "branch_tip", "head_of", "is_ancestor", "stashes", "work_lines"]

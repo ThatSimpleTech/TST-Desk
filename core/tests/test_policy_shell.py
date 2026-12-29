@@ -22,6 +22,7 @@ from tstd.policy import (
     resolve_explained,
 )
 from tstd.policy_shell import split_command
+from tstd.policy_shell_words import brace_words
 from tstd.tools import Tool
 
 A, B, C = DecisionClass.A, DecisionClass.B, DecisionClass.C
@@ -189,6 +190,79 @@ class TestEverySegment:
             "> out rm -rf /",
         ):
             assert _shell(command, RM_NEVER, _rule("shell", "**", "auto")) == "never", command
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "git submodule foreach git push",
+            "git -C x submodule --quiet foreach --recursive 'git -C . push origin'",
+            "find . -name .git -execdir git push \\;",
+            "find . -exec sh -c 'git push' \\;",
+            "bash <<EOF\ngit push\nEOF",
+            "bash -s x <<'EOF'\nls\ngit push\nEOF",
+            "sh <<< 'git push'",
+            "setsid git push",
+            "ionice -c 3 git push",
+            "strace -f -o x git push",
+            "flock /tmp/x git push",
+            "flock -w 5 /tmp/x -c 'cd a && git push'",
+            "watch -n 5 git push",
+            "watch \"find . -exec git push ';'\"",
+            "parallel git push ::: a b",
+            "parallel ::: 'git push' ls",
+            "env -S 'git push'",
+            "env -S git push",
+            "$(which git) push",
+            "`command -v git` push",
+            '"$(which git)" -C . push',
+        ],
+    )
+    def test_never_sees_what_another_command_is_given_to_run(self, command: str) -> None:
+        """TD-5605. The ``auto`` rule goes by the command itself, as before."""
+        never, auto = _rule("shell", "git push*", "never"), _rule("shell", "*", "auto")
+        assert _shell(command, never, auto) == "never"
+        assert _shell(command, _rule("shell", "git push*", "ask"), auto) == "ask"
+        assert _shell(command, auto) == "auto"
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "bash run.sh <<EOF\ngit push\nEOF",
+            "cat <<EOF\ngit push\nEOF",
+            "git commit -m 'git push'",
+            "find . -name 'git push'",
+            "git submodule foreach git status",
+            "parallel echo ::: 'git push'",
+            "ssh host git push",
+        ],
+    )
+    def test_what_only_holds_the_words_is_not_run(self, command: str) -> None:
+        never, auto = _rule("shell", "git push*", "never"), _rule("shell", "*", "auto")
+        assert _shell(command, never, auto) == "auto"
+
+    def test_a_rule_for_find_covers_what_it_runs_as_before(self) -> None:
+        assert _shell("find . -exec grep x {} +", _rule("shell", "find *", "auto")) == "auto"
+
+    @pytest.mark.parametrize("groups", [3, 1500, 6000])
+    def test_a_long_json_text_is_read(self, groups: int) -> None:
+        """Each ``{…,…}`` was one call more on the stack, and the turn broke off (TD-5605)."""
+        items = ",".join(f'{{"id":{n},"n":"a"}}' for n in range(groups))
+        for text in (f"[{items}]", f'{{"items":[{items}]}}', f'{{"items":[{items}],"x":1}}'):
+            assert _shell(f"echo '{text}' > out.json", _rule("shell", "echo *", "auto")) == "auto"
+
+    @pytest.mark.parametrize(
+        ("word", "words"),
+        [
+            ("a{b{c,d}e}f{g,h}", ["a{bce}fg", "a{bce}fh", "a{bde}fg", "a{bde}fh"]),
+            ("{a,{b,c}}{1..2}", ["a1", "a2", "b1", "b2", "c1", "c2"]),
+            ("{{1,2}..3}", ["{1..3}", "{2..3}"]),
+            ("{x{a,b}", ["{xa", "{xb"]),
+            ("${x}{a,b}", ["${x}a", "${x}b"]),
+            ("{a}", None),
+        ],
+    )
+    def test_the_words_bash_makes_of_braces(self, word: str, words: list[str] | None) -> None:
+        assert brace_words(word) == words
 
 
 # ── Criterion 2: never beats ask beats auto ─────────────────────────────

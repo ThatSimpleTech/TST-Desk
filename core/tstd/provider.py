@@ -221,6 +221,9 @@ class ToolCall:
     id: str
     type: Literal["function"] = "function"
     function: FunctionCall | None = None
+    # What a newer version saved with the call and this one does not know
+    # (TD-5605): saved again as it was, never sent.
+    kept: dict[str, Any] | None = None
 
 
 MessageContent = str | list[dict[str, Any]]
@@ -282,6 +285,9 @@ class ChatMessage:
     # showed it, so it is not one of the window's numbered user turns.
     # Kept with the conversation, never sent.
     check: bool = False
+    # What a newer version saved with the message and this one does not know
+    # (TD-5605): saved again as it was, never sent.
+    kept: dict[str, Any] | None = None
 
 
 def _prefix_content(prefix: str, content: MessageContent | None) -> MessageContent:

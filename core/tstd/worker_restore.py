@@ -6,7 +6,8 @@ A worker is a task in the daemon and dies with it. On revive the last
 folder committed on its branch and the folder removed, as a settled child's
 would be; a folder with the only copy of a file git ignores stays (TD-5532).
 Nothing is re-run: that would spend without the person asking.
-The next turn's first model call is told.
+The next turn's first model call is told, also of a worker that had settled
+before the model heard of it (TD-5605): the chat said its result would come.
 """
 
 from __future__ import annotations
@@ -18,9 +19,10 @@ from pathlib import Path
 
 from .git_raw import GitRawError, checked_git, run_git
 from .logging import get_logger
-from .protocol import DaemonEvent, WorkerJobs
+from .protocol import DaemonEvent, TurnRetried, UserTurn, WorkerJobs, WorkerResult
 from .session import Session
 from .tools.shell import sanitized_env
+from .worker_jobs import LIVE_STATES, note_head
 from .worktree import BRANCH_PREFIX, SessionWorktree, WorktreeError, changes
 from .worktree_close import name_list, park
 
@@ -69,12 +71,42 @@ async def _settle_folder(path: Path, branch: str | None, task: str) -> str:
     return " ".join([said, *done.others])
 
 
+def _untold(session: Session, events: Sequence[DaemonEvent]) -> dict[str, str]:
+    """The last turn's settled workers whose note the model never got, with their summary.
+
+    A turn ends only when every note was given, so none of an earlier turn's is owed.
+    """
+    began = max(
+        (
+            at
+            for at, event in enumerate(events)
+            if isinstance(event, TurnRetried)
+            or (isinstance(event, UserTurn) and event.steer is None)
+        ),
+        default=0,
+    )
+    owed: dict[str, str] = {}
+    for event in events[began:]:
+        if isinstance(event, WorkerJobs):
+            for worker in event.workers:
+                if worker.state in LIVE_STATES:
+                    owed.setdefault(worker.worker_id, "")
+        elif isinstance(event, WorkerResult):
+            owed[event.worker_id] = event.summary
+    told = [m.content for m in session.conversation if m.role == "user" and m.steer]
+    return {
+        worker: summary
+        for worker, summary in owed.items()
+        if not any(isinstance(text, str) and text.startswith(note_head(worker)) for text in told)
+    }
+
+
 async def restore_workers(session: Session, events: Sequence[DaemonEvent]) -> int:
     """Mark the old daemon's live workers interrupted. Returns how many."""
     last = next((e for e in reversed(events) if isinstance(e, WorkerJobs)), None)
     if last is None:
         return 0
-    cut = session.workers.restore(last.workers)
+    cut = session.workers.restore(last.workers, _untold(session, events))
     for job in cut:
         if job.worktree_path:
             job.summary = await _settle_folder(Path(job.worktree_path), job.branch, job.task)

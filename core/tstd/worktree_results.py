@@ -46,6 +46,7 @@ from pathlib import Path
 from .data_writes import write_off_loop
 from .git_raw import checked_git, read_blobs
 from .git_stage import blob_ids, tracked_blobs
+from .logging import redact_secrets
 from .own_files import LEFT_OUT
 
 #: In the copy's own git folder, so ``git worktree remove`` takes it along.
@@ -83,10 +84,22 @@ _MARKED_FOLDERS: tuple[tuple[str, tuple[str, ...]], ...] = (
     (_VENV, (_VENV, "CACHEDIR.TAG", "pip-selfcheck.json")),
     ("composer/installed.json", ("autoload.php",)),
 )
-#: The folders ``venv``, ``pip`` and the packages it installs fill in a
+#: The folders only ``venv``, ``pip`` and the packages it installs fill in a
 #: virtualenv, on every system. Another folder in one is somebody's.
-_VENV_FOLDERS = frozenset(
-    {"bin", "lib", "lib32", "lib64", "include", "share", "etc", "man", "scripts", "local"}
+_VENV_FOLDERS = frozenset({"lib", "lib32", "lib64", "include", "man"})
+#: And those they put files in that people use too: judged file by file (TD-5605).
+_VENV_SHARED = frozenset({"bin", "scripts", "share", "etc"})
+#: What ``venv`` and ``pip`` make in the first two themselves.
+_VENV_PROGRAMS = re.compile(
+    r"activate([._-].*)?|deactivate.*|pydoc\.bat|\N{MATHEMATICAL ITALIC SMALL PI}thon|"
+    r"((python|pip|easy_install)w?[-\d.]*|wheel)|.*\.(exe|dll|pyd)",
+    re.IGNORECASE,
+)
+#: Where an installed package lists its files, below a virtualenv.
+_INSTALLED = (
+    "[Ll]ib/site-packages/*.dist-info/RECORD",
+    "[Ll]ib/*/*-packages/*.dist-info/RECORD",
+    "[Ll]ib/*/*-packages/*.egg-info/installed-files.txt",
 )
 _TOOL_FILES = (
     "*.pyc",
@@ -116,10 +129,18 @@ class IgnoredResult:
     own_repo: bool = False  # the entry is a repository inside the copy
     marked: bool = False  # git was told not to look at this tracked file
     commits: int = 0  # made in this repository inside the copy, and nowhere else
+    stashes: int = 0  # put aside there with ``git stash``, which goes with it too
+
+    @property
+    def only_here(self) -> bool:
+        return bool(self.commits or self.stashes)
 
     def names(self) -> list[str]:
-        if self.commits:
-            many = f"{self.commits} commit{'s' if self.commits != 1 else ''}"
+        if self.only_here:
+            kept = [f"{self.commits} commit{'s' if self.commits != 1 else ''}"] * bool(self.commits)
+            if self.stashes:
+                kept.append(f"{self.stashes} stash{'es' if self.stashes != 1 else ''}")
+            many = ", ".join(kept)
             more = f", {len(self.files)} files" if len(self.files) > 1 else ""
             return [f"{shown(self.path)} ({many}{more})"]
         if len(self.files) <= _NAMED_ONE_BY_ONE:
@@ -131,6 +152,22 @@ def shown(path: str) -> str:
     """*path* fit for a message: bytes that are no text, and line breaks, replaced."""
     text = os.fsencode(path).decode("utf-8", "replace")
     return "".join(c if c.isprintable() else "\N{REPLACEMENT CHARACTER}" for c in text)
+
+
+def names_to_tick(paths: Iterable[str]) -> dict[str, str]:
+    """Each of *paths* under the name a window has of it (TD-5605).
+
+    That is the one that goes out: with what reads as a secret masked. Two files
+    that look alike then get a number, so that each can be ticked by itself.
+    """
+    named: dict[str, str] = {}
+    for path in paths:
+        name = plain = redact_secrets(shown(path))
+        number = 2
+        while name in named:
+            name, number = f"{plain} ({number})", number + 1
+        named[name] = path
+    return named
 
 
 def own_tst(top: Path, path: str) -> bool:
@@ -171,6 +208,24 @@ def _tool_files(folder: Path) -> tuple[str, ...] | None:
     return _TOOL_FOLDERS.get(folder.name)
 
 
+def _installed_files(venv: Path) -> frozenset[str]:
+    """What the packages in *venv* list as theirs outside ``site-packages``."""
+    found = set()
+    for base in (venv, venv / "local"):
+        for pattern in _INSTALLED:
+            for listing in base.glob(pattern):
+                # A wheel's paths count from ``site-packages``, an egg's from its own folder.
+                wheel = listing.name == "RECORD"
+                start = listing.parent.parent if wheel else listing.parent
+                with contextlib.suppress(OSError):
+                    text = listing.read_text(encoding="utf-8", errors="surrogateescape")
+                    for line in text.splitlines():
+                        name = line.rsplit(",", 2)[0].strip('"') if wheel else line
+                        if name.startswith(("..", "/")):
+                            found.add(os.path.normcase(os.path.normpath(start / name)))
+    return frozenset(found)
+
+
 def _matches(name: str, patterns: Iterable[str]) -> bool:
     return any(fnmatchcase(name, p) for p in patterns)
 
@@ -181,6 +236,7 @@ class _Finder:
     def __init__(self, top: Path) -> None:
         self.top = top
         self._tools: dict[Path, tuple[str, ...] | None] = {}
+        self._listed: dict[Path, frozenset[str]] = {}
 
     def _owner(self, folder: Path) -> tuple[str, ...] | None:
         if folder not in self._tools:
@@ -208,10 +264,39 @@ class _Finder:
         path = self.top / rel
         owned = self._owned(rel)
         if owned is None:
-            return _matches(path.name, _TOOL_FILES)
+            return _matches(path.name, _TOOL_FILES) or self._installed(rel)
         folder, files = owned
         loose = path.parent == folder and not path.is_symlink()
         return not loose or path.name.startswith(".") or _matches(path.name, files)
+
+    def _installed(self, rel: str) -> bool:
+        """In a virtualenv's folder people use too: what the installers put there (TD-5605)."""
+        path = self.top / rel
+        for venv in reversed(path.parents[: rel.count("/")]):
+            if _VENV in (self._owner(venv) or ()):
+                break
+        else:
+            return False
+        inside = list(path.relative_to(venv).parts)
+        if inside[0].lower() == "local":  # Debian's: a second set of the same folders
+            del inside[0]
+        if path.is_symlink() and path.resolve().is_relative_to(venv.resolve()):
+            return True  # to another place in it
+        if len(inside) < 2:
+            return False
+        first, second = inside[0].lower(), inside[1]
+        if first in _VENV_FOLDERS:
+            return True
+        if first in ("bin", "scripts") and len(inside) == 2 and _VENV_PROGRAMS.fullmatch(second):
+            return True
+        # Manual pages, and what Jupyter's own commands turn on.
+        if first in ("share", "etc") and second in ("man", "jupyter"):
+            return True
+        if first not in _VENV_SHARED:
+            return False
+        if venv not in self._listed:
+            self._listed[venv] = _installed_files(venv)
+        return os.path.normcase(os.path.normpath(path)) in self._listed[venv]
 
     def _walk(self, entry: str) -> Iterable[str]:
         rel = entry.rstrip("/")
@@ -286,25 +371,36 @@ _COMMITTED = re.compile(
 )
 
 
-def _only_here_commits(git_file: Path, copys_git: Path) -> int:
-    """Commits made in the submodule of *git_file* that go with the copy (TD-5581).
+def _only_here(git_file: Path, copys_git: Path) -> tuple[int, int]:
+    """Commits and stashes made in the submodule of *git_file* that go with the copy (TD-5581).
 
     A copy's submodules keep their git folders in the copy's own, so a
     commit made there is gone once the copy is removed, unless a remote has
-    it. Read from git's own files: asking git inside a submodule would run
-    it under a config the agent can write.
+    it, and so is what ``git stash`` put aside there (TD-5605). Read from
+    git's own files: asking git inside a submodule would run it under a
+    config the agent can write.
     """
     try:
         named = git_file.read_text(encoding="utf-8").partition("gitdir:")[2].strip()
         folder = (git_file.parent / named).resolve()
         if not named or not folder.is_relative_to(copys_git.resolve()):
-            return 0
-        log = (folder / "logs" / "HEAD").read_text(encoding="utf-8", errors="replace")
+            return 0, 0
     except (OSError, UnicodeDecodeError):
-        return 0
+        return 0, 0
+    return _commits_made(folder), len(_log_lines(folder / "logs" / "refs" / "stash"))
+
+
+def _log_lines(log: Path) -> list[str]:
+    try:
+        return log.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+
+
+def _commits_made(folder: Path) -> int:
     elsewhere = _remote_commits(folder)
     count = 0
-    for line in reversed(log.splitlines()):
+    for line in reversed(_log_lines(folder / "logs" / "HEAD")):
         ids, _tab, what = line.partition("\t")
         old, new = [*ids.split(" "), "", ""][:2]
         if not _COMMITTED.match(what) or what.endswith("Fast-forward"):
@@ -348,13 +444,12 @@ def _results(
             if not _unchanged(top / rel, given.get(rel))
             and not same_file(top / rel, main_top / rel)
         )
-        commits = sum(
-            _only_here_commits(top / rel, given_file.parent)
-            for rel in found.files
-            if rel.endswith("/.git")
-        )
-        if files or commits:
-            left.append(replace(found, files=files, commits=commits))
+        inner = [
+            _only_here(top / rel, given_file.parent) for rel in found.files if rel.endswith("/.git")
+        ]
+        commits, stashes = (sum(n) for n in zip(*inner, strict=True)) if inner else (0, 0)
+        if files or commits or stashes:
+            left.append(replace(found, files=files, commits=commits, stashes=stashes))
     return left
 
 
@@ -521,6 +616,7 @@ __all__ = [
     "ignored_results",
     "inner_repos",
     "marked_edits",
+    "names_to_tick",
     "own_tst",
     "record_given",
     "same_file",

@@ -727,6 +727,24 @@ _TELLS = re.compile(
     r"\b(?:if|when|while|until|unless|because|whether|si|cuando|mientras|hasta|porque)\b",
     re.IGNORECASE,
 )
+#: What stands in front of such words when they tell of an old fault, or of what a text
+#: says: "I fixed the bug where the total", "The README says that payments" (TD-5605).
+_TELLS_OF = re.compile(
+    r"\b(?:(?:fix|repair|correct|solv|resolv|clos|mend|remov)(?:ed|es|s)"
+    r"|arregl[\u00e9o]|corr[ie]g[i\u00ed\u00f3]\w*|solucion[\u00e9o]|resolv[i\u00ed]\w*|repar[\u00e9o])\b"
+    r"[^,;]*\b(?:where|that|which|whose|donde|que)\b(?:(?!\bbut\b|\bpero\b)[^,;])*$"
+    r"|\b(?:readme|docs?|documentation|changelog|comments?|notes?|\S+\.(?:md|txt|rst))\s+(?:now\s+|ahora\s+)?"
+    r"(?:says?|states?|notes|mentions?|explains?|tells?|dicen?|explican?|menciona)\b"
+    r"(?:(?!\bbut\b|\bpero\b)[^,;])*$",
+    re.IGNORECASE,
+)
+#: And behind them, when it is as the person wanted it, or another's fault.
+_AS_WANTED = re.compile(
+    r"^(?:\s+\w+)?,?\s+(?:as\s+(?:you\s+)?(?:asked|said|wanted|requested|agreed)"
+    r"|on\s+purpose|by\s+design|at\s+your\s+request|so\s+(?:i|we)\s+work(?:ed)?\s+around"
+    r"|como\s+(?:me\s+)?(?:pediste|dijiste|quer[i\u00ed]as|ped[i\u00ed]as|acordamos)|a\s+prop[o\u00f3]sito)\b",
+    re.IGNORECASE,
+)
 _FENCED = re.compile(r"^[ \t]*(`{3,}|~{3,}).*?(?:^[ \t]*\1|\Z)", re.MULTILINE | re.DOTALL)
 _QUOTED = re.compile(r"^\s*>.*|`[^`]+`|\"[^\"]+\"|\u201c[^\u201d]+\u201d|\u00ab[^\u00bb]+\u00bb")
 
@@ -739,8 +757,11 @@ def _not_made(reply: str) -> str | None:
         said = _QUOTED.sub("it", sentence)
         if _TELLS.search(said):
             continue
-        if _NOT_MADE.search(said) or (goes_on and _UNMADE.search(said)):
-            return _clean(_BULLET.sub("", sentence))
+        found = [*_NOT_MADE.finditer(said), *(_UNMADE.finditer(said) if goes_on else ())]
+        for words in found:
+            before, behind = said[max(0, words.start() - 200) : words.start()], said[words.end() :]
+            if not (_TELLS_OF.search(before) or _AS_WANTED.match(behind[:80])):
+                return _clean(_BULLET.sub("", sentence))
     return None
 
 
@@ -820,6 +841,29 @@ _SIGUE = re.compile(
     r"(?:\W+(?:por\s+favor|ahora|entonces|(?:muchas\s+)?gracias))*\W*",
     re.IGNORECASE,
 )
+
+
+_REST = re.compile(
+    r"\b(?<!not\s)(?<!n't\s)(?<!n\u2019t\s)(?<!never\s)(?<!\bno\s)(?:finish|do|complete|make|build|write|fix|and|then|plus|also|"
+    r"(?:continue|go\s+on|carry\s+on|work)\s+(?:with|on|through)|"
+    r"termina|acaba|haz|completa|sigue\s+con|contin[u\u00fa]a\s+con|y|luego|despu[e\u00e9]s)\W+"
+    r"(?:(?:then|also|finally|finish|do|complete|with|all(?:\s+of)?|luego|despu[e\u00e9]s|"
+    r"tambi[e\u00e9]n|haz|termina|acaba|todos?|todas?)\W+)*"
+    r"(?:the\s+rest(?!\s+of\b)|(?:the\s+)?rest\s+of\s+(?:the|your|my)\s+(?:list|steps?|plan|items?|tasks?|"
+    r"work|job)|everything\s+else|(?:the\s+)?(?:other|remaining)\s+(?:\w+\s+)?(?:steps|items|"
+    r"tasks|points|parts|ones)|(?:the\s+)?others(?!['\u2019])|whatever\s+is\s+(?:left|missing)|"
+    r"what(?:'s|\u2019s|\s+is)\s+(?:left|missing)|el\s+resto|l[oa]s?\s+dem[a\u00e1]s|"
+    r"lo\s+que\s+(?:falt[ae]|qued[ae])|l[oa]s\s+otr[oa]s(?:\s+pasos)?)\b"
+    r"(?!\W+(?:\w+\s+)?(?:stays?|remains?|can|should|must|may|is|are|was|were|later|as\s+(?:it|they)|"
+    r"tomorrow|se\s+queda|puede|est[a\u00e1]|son|ma\u00f1ana|m[a\u00e1]s\s+tarde)\b)",
+    re.IGNORECASE,
+)
+
+
+def asks_for_the_rest(message: str) -> bool:
+    """Whether *message*, beside what it names, asks for all the other open steps too:
+    "Write the header and then finish the rest." (TD-5605)"""
+    return _REST.search(message) is not None
 
 
 def says_go_on(message: str) -> bool:

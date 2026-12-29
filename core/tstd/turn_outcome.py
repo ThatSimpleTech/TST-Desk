@@ -85,14 +85,15 @@ def turn_ending(
     work = todo.work
     never_made = _never_made(todo)
     asked = stop_check.outcome or steps.gave_up_on_goal
-    unmerged = _unmerged(todo)
-    if not (work.edited or never_made or todo.touched or asked or unmerged):
+    unmerged = _unmerged(todo, todo.unmerged.left)
+    merged = bool(unmerged) and todo.unmerged.worked
+    if not (work.edited or never_made or todo.touched or asked or merged):
         # It only answered, and did not say whether the older work was asked for; or it
         # worked where the app sees no file change, and ended without a clear answer.
         only = [*_unclear(todo), *_own_plan(todo)]
         older = _older(todo, todo.older_open()) if todo.older_left else _off_the_list(todo)
         if todo.told_on:  # "Continue", and it only ran the check again (TD-5580)
-            older = [*_left("check", work.failing), *older]
+            older = [*_left("check", work.failing), *unmerged, *older]
         return TurnEnding(None, only, older) if only or older else None
     work.set_gone_aside()
     needs = [*_goal(steps), *_items(todo), *_checks(todo, stop_check)]
@@ -112,6 +113,7 @@ def turn_ending(
         *_left("check", (check for check in work.from_before if not check.unsettled)),
         *_left("unsettled", (check for check in work.from_before if check.unsettled)),
         *_older(todo, [item for item in todo.older_open() if item not in counts]),
+        *_unmerged(todo, todo.unmerged.older),
         *_older_short(todo, steps),
     ]
     # A check of this job is not told again as one from before (TD-5580).
@@ -199,10 +201,10 @@ def _never_made(todo: TurnTodoLoop) -> list[TurnNeed]:
     ]
 
 
-def _unmerged(todo: TurnTodoLoop) -> list[TurnNeed]:
-    """The files that a git command of this turn left with a conflict in them."""
+def _unmerged(todo: TurnTodoLoop, conflicts: Iterable[Path]) -> list[TurnNeed]:
+    """The files that a git command left with a conflict in them."""
     root = Path(todo.session.workspace_path) if todo.session.workspace_path else None
-    files = [shown_file(str(file), root) for file in todo.unmerged.left]
+    files = [shown_file(str(file), root) for file in conflicts]
     text = named_files(files, NEED_TEXT_CHARS)
     return [TurnNeed(kind="left", text=text, reason=UNMERGED)] if text else []
 

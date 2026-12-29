@@ -22,6 +22,9 @@ unquoted, and with each wrapper, keyword, redirect, ``env``, ``sudo`` or
 without its folder (``/usr/bin/curl`` reads as ``curl``) and, for git, without
 the options before its command (``git -C . push`` reads as ``git push``), and
 all of them again after bash's brace expansion (``{curl,x}`` reads as ``curl x``).
+They also see the commands that another one is given to run: ``find -exec``, ``git
+submodule foreach``, ``watch``, ``env -S``, and the text a shell is fed (``bash <<EOF``).
+An ``auto`` rule goes by the command that is given them, as before (TD-5605).
 
 Reading less than the shell runs is the failure that matters, so this module
 errs toward reading more. Where the shells disagree, or the text is too odd
@@ -42,11 +45,26 @@ here runs a shell.
 
 from __future__ import annotations
 
+import re
 import sys
 from dataclasses import dataclass
 
 from .policy_shell_scan import Dialect, Scanner, Seg
-from .policy_shell_words import allow_start, brace_words, deny_readings, peel_all, unquote
+from .policy_shell_words import (
+    SHELLS,
+    allow_start,
+    brace_words,
+    deny_readings,
+    given_commands,
+    peel_all,
+    program_name,
+    run_strings,
+    unquote,
+)
+
+#: ``find -exec bash -c "find -exec …"`` is read this many levels deep.
+_MAX_GIVEN = 4
+_FEEDS = re.compile(r"[0-9]*(<<<|<<-?|[<>]{1,2}[&|]?|&>{1,2})")
 
 __all__ = ["Command", "Dialect", "Split", "host_dialects", "split_command"]
 
@@ -70,6 +88,9 @@ class Split:
 
     commands: tuple[Command, ...]
     complete: bool
+    #: What ``ask`` and ``never`` rules also see: the readings of the commands that another
+    #: command is given to run.
+    given: tuple[str, ...] = ()
 
     @property
     def allow_texts(self) -> tuple[str, ...]:
@@ -77,7 +98,8 @@ class Split:
 
     @property
     def deny_texts(self) -> tuple[str, ...]:
-        return tuple(dict.fromkeys(t for c in self.commands for t in c.deny))
+        texts = (t for c in self.commands for t in c.deny)
+        return tuple(dict.fromkeys((*texts, *self.given)))
 
 
 def host_dialects() -> tuple[Dialect, ...]:
@@ -92,6 +114,7 @@ def host_dialects() -> tuple[Dialect, ...]:
 def split_command(command: str, dialects: tuple[Dialect, ...] | None = None) -> Split:
     """Split *command* into the commands each dialect would run."""
     commands: list[Command] = []
+    given: list[str] = []
     complete = True
     for dialect in dialects or host_dialects():
         scanner = Scanner(command, dialect, 0)
@@ -100,7 +123,40 @@ def split_command(command: str, dialects: tuple[Dialect, ...] | None = None) -> 
         complete = complete and scanner.complete
         if dialect == "posix":
             complete = complete and not any(_braced_program(seg) for seg in scanner.segs)
-    return Split(tuple(commands), complete)
+            given += _given(scanner.segs, 1)
+    return Split(tuple(commands), complete, tuple(given))
+
+
+def _given(segs: list[Seg], depth: int) -> list[str]:
+    """The readings of the commands that those of *segs* are given to run."""
+    texts: list[str] = []
+    for seg in segs if depth <= _MAX_GIVEN else ():
+        words = [unquote(word, True) for word in seg.raw_words()]
+        for script in (*given_commands(words), *_fed_to_shell(words, seg.bodies)):
+            inner = Scanner(script, "posix", depth)
+            inner.run()
+            texts += [text for own in inner.segs for text in _command(own, "posix").deny]
+            texts += _given(inner.segs, depth + 1)
+    return texts
+
+
+def _fed_to_shell(words: list[str], bodies: list[str]) -> list[str]:
+    """What a shell without a script of its own reads as its commands."""
+    k = peel_all(words)
+    if k >= len(words) or program_name(words[k]) not in SHELLS or run_strings(words, True):
+        return []
+    fed = [body.rpartition("\n")[0] for body in bodies]
+    own: list[str] = []
+    rest = iter(words[k + 1 :])
+    for word in rest:
+        sign = _FEEDS.match(word)
+        if sign is None:
+            own.append(word)
+            continue
+        text = word[sign.end() :] or next(rest, "")
+        fed += [text] if sign.group(1) == "<<<" else []
+    # `bash run.sh <<EOF`: the text is the script's.
+    return fed if "-s" in own or all(word[:1] in ("-", "+") for word in own) else []
 
 
 def _braced_program(seg: Seg) -> bool:

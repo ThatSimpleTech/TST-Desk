@@ -33,12 +33,18 @@ _ID_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 _PLACEHOLDER = "${"
 _SECRET_NAME = re.compile(r"TOKEN|KEY|SECRET|PASSWORD|PASSWD|AUTH|CREDENTIAL|COOKIE", re.IGNORECASE)
 # What a README writes where the reader's own value goes: YOUR_API_KEY_HERE,
-# <your-token>, changeme, sk-xxxxxxxx, "Bearer ...". The whole value, never a part.
+# <your-token>, changeme, sk-xxxxxxxx, "Bearer ...", xoxb-your-bot-token, $API_KEY.
+# The whole value, never a part.
 _STAND_IN = re.compile(
     r"""(?:(?:bearer|basic|token)\s+)?
     (?:<[^<>]+> | \[[\w .-]+\] | \{\{?[\w .-]+\}?\}
       | (?:[a-z0-9]{2,10}[-_])* (?:x{4,}(?:[-_]x+)* | \.{3,} | \*{3,} | \u2026+)
       | (?:change|replace)[-_ ]?(?:me|this|with)(?:[-_ ][\w -]*)?
+      | (?:[a-z0-9]{2,10}[-_])*your[-_ ](?:[a-z0-9]+[-_ ])*?
+        (?:key|token|secret|password|pat|sid|dsn)(?:[-_ ](?:here|from[-_ ][\w -]+))?
+      | (?:sample|example|dummy|test|fake)(?:[-_ ][a-z0-9]+)*[-_ ](?:key|token|secret|password)
+      | place[-_ ]?holder | aizasy\.{3,}
+      | (?-i:\$(?:env:)?[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+) | %[a-z]\w*%
       | (?:your|my|insert|enter|put|paste|add)[-_ ]?(?:[a-z0-9]+[-_ ])*?
         (?:[a-z]*(?:key|token|secret|password|credential|value)s?|id)(?:(?:[-_ ]goes)?[-_ ]?here)?
       | [\w -]*(?:key|token|secret|password|value)(?:[-_ ]goes)?[-_ ]?here

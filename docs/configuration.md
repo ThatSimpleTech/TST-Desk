@@ -2140,7 +2140,9 @@ the folder; its `worktree_state` note says why, and `tst run` prints it.
   of a merge or rebase, is refused and nothing changes) or removes it with its changes. The
   files that are in no commit are listed with a tick each: Merge back commits the ticked ones,
   and the folder is kept when you leave one out. The repository's own `pre-commit` hook runs
-  first; when it refuses, its words are shown and nothing is merged. An
+  first; when it refuses, its words are shown and nothing is merged. One made with husky where
+  husky isn't installed in the worktree can't run: the merge goes on and says so. If the check is
+  cut off, the files it had put aside are put back (TD-5605). An
   unchanged worktree is removed whichever you pick. The session then works in the main checkout. While
   it closes, a new message to the session is refused with a note to send it again (TD-5161).
 - **What counts as a change (TD-5532).** Uncommitted files; commits, also on a branch the agent
@@ -2574,7 +2576,10 @@ Doctor checks the chain and names the first bad row. Its row fails for rows it
 cannot vouch for: unsigned rows (since someone who changes a row could leave it
 unsigned too) and rows whose key is not available (unlock the keychain and run
 Doctor again; rows signed in another data folder or on another computer can
-only be checked there). The usage export refuses whenever Doctor's row fails
+only be checked there). Where it found no change it says so first (TD-5605): a
+run without the OS keychain (a server, a start over ssh) leaves unsigned rows,
+or rows signed with `audit.key`, and then there is nothing to do. If TST Desk
+never ran like that, treat them as changed. The usage export refuses whenever Doctor's row fails
 for the rows themselves (writes lost at a quit, a full disk or past the 10,000
 do not stop it: they are not in the file to check); otherwise it holds the model calls of `audit.db` and every kept file, each
 row naming its file in a `source` column, so it adds up to the usage report.
@@ -2665,8 +2670,8 @@ has no field for (a tool for a model call) leaves that kind out. Pages hold 100
 rows; **Load more** asks for the next, by a cursor, so rows recorded meanwhile
 never shift a page. The hash chain check (the same one Doctor runs) is shown at
 the top: **Chain intact**, **Chain broken** (naming the first bad row),
-**Rows unsigned**, or **Not checked** (rows whose key is not here, a file
-another program held locked, or a run that keeps its log in memory).
+**Rows unsigned**, or **Not checked** (rows whose key is not here or lay in the
+data folder, a file another program held locked, or a run that keeps its log in memory).
 
 Rows come from `audit.db`, the writes a lock kept in memory, and every
 `audit.db.tampered-*`, `audit.db.damaged-*` and `audit.db.newer-*` kept in the
@@ -4911,7 +4916,10 @@ too (TD-5156). Quoted text is not split, so `git commit -m "fix; docs"` is one c
   program without its folder (TD-5156): `curl *` refuses `/usr/bin/curl x`, and on Windows
   `C:\Tools\curl.exe x` (an `.exe`, `.com`, `.bat` or `.cmd` extension comes off too). `auto`
   rules still match the path as written. They read bash's brace expansion (`{curl,x}` and
-  `c{url,} x` are `curl`) and the command of `coproc NAME { …; }`.
+  `c{url,} x` are `curl`) and the command of `coproc NAME { …; }`. They also read the command
+  another program is given to run (TD-5605): `find … -exec`, `git submodule foreach`, `watch`,
+  `parallel`, `flock`, `env -S` and a shell fed with a here-document. They don't read what runs
+  on another computer (`ssh host …`), nor a program or word kept in a variable (`$DIR`).
 - A heredoc's body belongs to the command that opens it, so an `auto` rule must match the body
   too. A trailing `*` matches any body.
 - A line that can't be split with confidence never auto-runs, whatever the rules say. That is

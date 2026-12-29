@@ -22,7 +22,7 @@ from pathlib import Path
 
 from .check_commands import CheckName, folders_of, read_line
 from .command_runners import bare
-from .look_only import answers_by_code, part_shows, places_shown
+from .look_only import answers_by_code, part_looks, part_shows, places_shown
 from .plain_checks import kinds_of
 from .shell_parts import Part, parts
 from .shell_scripts import with_scripts
@@ -55,6 +55,12 @@ _CODE = frozenset(
     | {".ts", ".tsx", ".vue"}
 )
 
+#: Programs that take no file away, or say which: all others may (TD-5605).
+_TAKES_NONE = frozenset(
+    {"break", "cat", "chmod", "cmp", "continue", "cp", "curl", "exit", "export", "for", "git"}
+    | {"gunzip", "kill", "ln", "mkdir", "mktemp", "patch", "pkill", "set", "tar", "tee", "touch"}
+    | {"unzip", "wait", "wget"}
+)
 #: What stands before a command that may not have run.
 _BRANCH = frozenset({"then", "elif", "else", "do"})
 
@@ -120,6 +126,9 @@ class LineWrites:
     #: The place of its last command that may write without saying so: a script, and no
     #: test or build.
     script: int = -1
+    #: The place of its last command that may take files away without saying which: a
+    #: script, ``find -delete``, ``rm $f``. -1 for none.
+    takes: int = -1
     #: One of its checks plainly is one: a test, a build.
     plainly: bool = False
     looks: tuple[Look, ...] = ()
@@ -127,11 +136,16 @@ class LineWrites:
     length: int = 0
 
     def edits(
-        self, happened: Callable[[FileWrite], bool] = lambda _: True, unsaid: Iterable[str] = ()
+        self,
+        happened: Callable[[FileWrite], bool] = lambda _: True,
+        unsaid: Iterable[str] = (),
+        taken: Iterable[str] = (),
     ) -> ShellEdits:
-        """The writes that *happened*, and the files it wrote *unsaid*."""
+        """The writes that *happened*, and the files it wrote *unsaid* or that were *taken*
+        away without a word."""
         done = [write for write in self.writes if happened(write)]
         done += [FileWrite(self.script, file) for file in unsaid]
+        done += [FileWrite(self.takes, file) for file in taken]
         last, places = max(self.checks, default=-1), [write.at for write in done]
         wrote = [write for write in done if not (write.gone or write.undone)]
         then = max(places, default=-1)
@@ -207,7 +221,9 @@ def line_writes(command: str, root: Path | None) -> LineWrites:
         note(k, group, part.group_targets)
     scripts = [k for k, name in checks.items() if name not in plain]
     script = max(scripts, default=-1 if checks else len(found))
-    return LineWrites(tuple(writes), checks, script, bool(plain), tuple(looks), len(found))
+    named = {k for k, name in checks.items() if name in plain}
+    takes = max((k for k, p in enumerate(found) if k not in named and _may_take(p)), default=-1)
+    return LineWrites(tuple(writes), checks, script, takes, bool(plain), tuple(looks), len(found))
 
 
 def named_files(part: Part, here: str) -> tuple[list[str], list[str]]:
@@ -218,6 +234,15 @@ def named_files(part: Part, here: str) -> tuple[list[str], list[str]]:
         return [file for word in words for file in _spelled_out(word, here)]
 
     return spelled([*_by_code(part), *_written(part, here)]), spelled(_removed(part))
+
+
+def _may_take(part: Part) -> bool:
+    """Whether *part* may take files away that its words do not name."""
+    program, *args = bare(part.words) or [""]
+    if program in ("mv", "rm") or (program == "git" and _git_command(args)[1] == "rm"):
+        named = _removed(part)
+        return not named or any(map(UNREAD.search, named))  # `xargs rm`, `rm $f`
+    return bool(program) and program not in _TAKES_NONE and not part_looks(part)
 
 
 def _surely_removes(part: Part) -> bool:

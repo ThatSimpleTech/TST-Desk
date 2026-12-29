@@ -3002,6 +3002,9 @@ export interface ChatRecovered extends DaemonEvent {
   lost: "conversation" | "log";
   /** The damaged file's new name in the chat's folder; empty when it was gone. */
   kept_as: string;
+  /** Some of the messages from before an edit may be missing: the log lost its beginning in
+   *  an older version, and nobody can number what came before the edit. */
+  gaps?: boolean;
 }
 
 /** A store file could not be read at start and was kept aside (ERR2B-04).

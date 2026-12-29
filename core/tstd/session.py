@@ -81,7 +81,7 @@ from .size_recovery import SizeLimits
 from .task_list import follow_branch
 from .turn_fold import FoldState
 from .turn_retry import ends_in_failure_line, last_turn, last_turn_failed
-from .turn_seal import crashed_turn
+from .turn_seal import CUT_BY_CRASH, crashed_turn, repair_cut_conversation
 from .valid_text import valid_structure
 from .worker_jobs import WorkerJobs, stopper
 from .workspace_trust import TrustStore, WorkspaceConfigView
@@ -634,9 +634,14 @@ class SessionEventLog:
 
     def begins_later(self) -> None:
         """This empty log had events once (TD-5574): what comes now is not its first, so a
-        window that opens the chat is told so and sent what the conversation has."""
+        window that opens the chat is told so and sent what the conversation has.
+
+        How many it had is not known. A window that kept the chat open throws away every
+        number up to the last it saw, and the search passes over what it has read; so
+        the count goes on from the clock's milliseconds, which are past both (TD-5605).
+        """
         if not self._events and self._seq == 0:
-            self._seq = 1
+            self._seq = int(time.time() * 1000)
 
 
 def _saved_first(event: DaemonEvent) -> bool:
@@ -701,6 +706,8 @@ class Session:
         # came before it took up a message on its way (TD-5574).
         self._at_turn = False
         self._stop_next_turn = False
+        # A turn has just ended and the message behind it is not taken up yet.
+        self._between_turns = False
         self._user_message_queue: asyncio.Queue[QueuedUserMessage] = asyncio.Queue()
         # TD-5155: what the daemon accepted and no turn has logged yet
         # (``_waiting``, in queue order), and what a restart brought back
@@ -1089,6 +1096,7 @@ class Session:
         if isinstance(event, TurnComplete):
             self._open_turns = max(0, self._open_turns - 1)
             self._at_turn = False
+            self._between_turns = self._open_turns > 0
             self._steer_turn = None
             self.run_permissions = None
             self.server_wait.over()
@@ -1235,7 +1243,8 @@ class Session:
         await self.close_cu_session()
         # The session ended, so its background jobs end with it (TD-5137).
         await self.shell_jobs.stop_all()
-        await self.workers.stop_all("the session was cancelled")
+        quits = reason == SHUTDOWN_REASON
+        await self.workers.stop_all("TST Desk quit" if quits else "the session was cancelled")
         # Wake a loop parked in wait_for_resume so it observes cancellation.
         self._resume_event.set()
 
@@ -1254,9 +1263,11 @@ class Session:
         ``cancel`` ends the session. This does not. An idle session ignores
         it, so a click that lands as the turn finishes cannot kill the next
         one. A message sent and not taken up yet is not idle: the Stop is for
-        its turn, also in a chat whose loop is only starting (TD-5574). A
-        paused turn returns to ``running``; the loop then seals the
-        turn instead of continuing it. A running after-write review is not
+        its turn, also in a chat whose loop is only starting (TD-5574); not one
+        that waited behind a turn that has just ended: that click, often the
+        second of two, was for the turn (TD-5605). A paused turn returns to
+        ``running``; the loop then seals the turn instead of continuing it. A
+        running after-write review is not
         idle: Stop ends it (TD-5151).
         """
         if self.cancel_requested:
@@ -1267,7 +1278,8 @@ class Session:
         starting = self._state == "idle" and self.turn_in_flight
         if self._state not in ("running", "awaiting_approval", "paused") and not (side or starting):
             return
-        if self.turn_in_flight and not self._at_turn and not self.review_in_flight:
+        waiting = self.turn_in_flight and not self._at_turn and not self.review_in_flight
+        if waiting and not self._between_turns:
             self._stop_next_turn = True
         self._stop_turn_event.set()
         for pending in self._pending_approvals.values():
@@ -1295,6 +1307,7 @@ class Session:
         on its way, was pressed to stop this one and stays.
         """
         self._at_turn = True
+        self._between_turns = False
         if self._stop_next_turn:
             self._stop_next_turn = False
         else:
@@ -2025,6 +2038,9 @@ class Session:
             self._open_turns -= 1
             if queued in self._waiting:
                 self._waiting.remove(queued)
+            if not self.turn_in_flight:
+                # A Stop that came during the write was for this message (TD-5605).
+                self._stop_next_turn = False
             raise
         await self._answer_pause()
 
@@ -2437,6 +2453,7 @@ class Session:
         # The queue file follows on the next write: fork_from adds its
         # message next, and set_branch writes the empty queue itself.
         self._waiting = []
+        self._between_turns = False
         while True:
             try:
                 self._user_message_queue.get_nowait()
@@ -2590,6 +2607,11 @@ class SessionRunner:
         try:
             from .worker_turn import inject_worker_notes
 
+            # A call without a reply is refused by every model server from then on.
+            whole = repair_cut_conversation(session.conversation, CUT_BY_CRASH)
+            if len(whole) != len(session.conversation):
+                session.conversation[:] = whole
+                await session.conversation_changed()
             await session.workers.stop_all("the turn failed")
             await inject_worker_notes(session, session.conversation)
             sealed = crashed_turn(

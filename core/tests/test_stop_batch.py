@@ -187,6 +187,52 @@ async def test_two_messages_sent_and_one_stop_stops_the_first_only() -> None:
     await runner.cancel()
 
 
+async def test_a_second_click_as_the_turn_ends_does_not_stop_the_message_behind_it() -> None:
+    """TD-5605: it lands before the loop takes the next message up."""
+    session = Session("/tmp/ws")
+    await session.set_state("running")
+    await session.add_user_message("one")
+    await session.wait_for_user_message()
+    session.take_up_turn()
+    await session.add_user_message("two")
+    await session.stop_turn()
+    session.acknowledge_stop_turn()
+    await session.event_log.add(
+        TurnComplete(session_id=session.id, tokens=0, cost=0, tier="brain", duration=0, seq=1)
+    )
+    await session.stop_turn()
+    await session.wait_for_user_message()
+    session.take_up_turn()
+    assert session.stop_turn_requested is False
+    # A Stop of the second turn itself is one, and so is one of a later message.
+    await session.stop_turn()
+    assert session.stop_turn_requested is True
+
+
+async def test_a_stop_of_a_message_that_could_not_be_saved_leaves_the_next_alone() -> None:
+    session = Session("/tmp/ws")
+    await session.set_state("running")
+    writing, go = asyncio.Event(), asyncio.Event()
+
+    async def full(_rows: object) -> None:
+        writing.set()
+        await go.wait()
+        raise OSError(28, "No space left on device")
+
+    session._queue_hook = full
+    sent = asyncio.create_task(session.add_user_message("one", refuse_unsaved=True))
+    await writing.wait()
+    await session.stop_turn()
+    go.set()
+    with pytest.raises(OSError):
+        await sent
+    session._queue_hook = None
+    await session.add_user_message("two")
+    await session.wait_for_user_message()
+    session.take_up_turn()
+    assert session.stop_turn_requested is False
+
+
 async def test_a_stop_in_an_idle_chat_is_still_nothing() -> None:
     session = Session("/tmp/ws")
     await session.stop_turn()

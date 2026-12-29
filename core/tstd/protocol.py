@@ -4527,8 +4527,9 @@ class EventUnreadable(DaemonEvent):
 #: chat; made again from the log, so results of older steps may be shortened and pictures
 #: are gone) or `log` (what a window shows; it was empty, and what the conversation has
 #: comes as `conversation_history`). `kept_as` is the damaged file's new name in the
-#: chat's folder, empty when it was gone. Session-scoped, in the log, once per loss; the
-#: window shows it as a line of the chat.
+#: chat's folder, empty when it was gone. `gaps` (TD-5605): messages from before an edit
+#: may be missing, too. Session-scoped, in the log, once per loss; the window shows it as
+#: a line of the chat.
 class ChatRecovered(DaemonEvent):
     """A chat goes on with what was left of its files (TD-5574).
 
@@ -4543,6 +4544,9 @@ class ChatRecovered(DaemonEvent):
     lost: Literal["conversation", "log"]
     #: The damaged file's new name in the chat's folder; empty when it was gone.
     kept_as: str = ""
+    #: Some of the messages from before an edit may be missing: the log lost its
+    #: beginning in an older version, and nobody can number what came before the edit.
+    gaps: bool = False
 
 
 #: @guide `sessions.json`, `scheduler/jobs.json` or `audit.db` could not be read at

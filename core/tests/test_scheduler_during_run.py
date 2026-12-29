@@ -500,6 +500,35 @@ async def test_a_job_whose_row_cannot_be_saved_does_not_run_again_and_again(
     assert (stored.next_run, stored.last_summary) == (_NEXT_SLOT, "digest ready")
 
 
+@pytest.mark.skipif(sys.platform == "win32" or not os.geteuid(), reason="needs folder modes")
+@pytest.mark.parametrize(
+    ("grace", "attempt", "end"),
+    [
+        (None, 0, "It runs once there is room"),
+        ("2 hours", 0, "unless it is then more than 2 hours late: then this run is skipped"),
+        (5400, 0, "unless it is then more than 90 minutes late: then this run is skipped"),
+        ("1 day", 0, "unless it is then more than 1 day late: then this run is skipped"),
+        # The later try of a run is never skipped for being late.
+        ("2 hours", 1, "It runs once there is room"),
+    ],
+)
+async def test_the_message_of_a_full_disk_says_when_the_job_is_skipped_instead(
+    tmp_path: Path, workspace: Path, grace: str | int | None, attempt: int, end: str
+) -> None:
+    """TD-5605: "It runs once there is room" was not so for a job with "If late" set."""
+    save_job(tmp_path, _job(workspace, deliver_to="slack", grace=grace, attempt=attempt))
+    deliver = RecordingDeliver()
+    for folder in _folders(tmp_path):
+        folder.chmod(0o555)
+    try:
+        await run_due_jobs(tmp_path, _NOW, run_turn=_never, deliver=deliver)
+    finally:
+        for folder in _folders(tmp_path):
+            folder.chmod(0o755)
+    [(_, line)] = deliver.records
+    assert line.endswith(end)
+
+
 @pytest.mark.parametrize("cadence", ["every 1 hour", None], ids=["recurring", "one-off"])
 async def test_a_run_that_never_ended_is_not_started_again_and_the_card_says_so(
     tmp_path: Path, workspace: Path, cadence: str | None

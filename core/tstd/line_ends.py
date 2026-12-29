@@ -153,11 +153,12 @@ def _with_the_collected_code(found: Sequence[Part]) -> list[Part] | None:
     if saved is None:
         return None
     kept, started = list(found), False
+    shells = _shells(found)
     for k, part in enumerate(found):
         value = next((w.partition("=")[2] for w in part.led if _sets(w, saved.group(1))), None)
         if any(_sets(word, saved.group(1)) for word in part.words):  # `export fail=1`
             return None
-        if value is None or part.words or part.depth:
+        if value is None or part.words or part.depth or not _reaches(shells[k], shells[-1]):
             continue
         if not started:
             if value != "0" or part.joint == "||" or _KEYWORDS & set(part.led):
@@ -179,7 +180,9 @@ def _sets(word: str, name: str) -> bool:
 def _with_the_saved_code(found: Sequence[Part]) -> tuple[Sequence[Part], bool]:
     """``npm test > log; rc=$?; tail log; exit $rc`` as ``npm test > log; exit $?``.
 
-    And whether the code is that of a pipe's first command, not of its last.
+    And whether the code is that of a pipe's first command, not of its last. Where a code
+    is kept only now and then, ``if [ $rc -eq 0 ]; then pytest; rc=$?; fi``, the line
+    leaves with it there, and else with the one it kept before.
     """
     last = found[-1].words if found else ()
     if last[:1] != ("exit",) or len(last) != 2:
@@ -187,15 +190,90 @@ def _with_the_saved_code(found: Sequence[Part]) -> tuple[Sequence[Part], bool]:
     saved = _SAVED.match(last[1])
     if saved is None:
         return found, "PIPESTATUS" in last[1]
+    shells, arms, kept = _shells(found), _arms(found), list(found)
+    left: list[int] = []
     for k in range(len(found) - 2, 0, -1):
-        for word in () if found[k].depth else found[k].led:
+        own = found[k].depth or not _reaches(shells[k], shells[-1])
+        for word in () if own else found[k].led:
             name, _, value = word.partition("=")
-            if name == saved.group(1) and _LAST_CODE.match(value):
-                leave = Part(("exit", "$?"), ";")
-                return [*found[:k], leave], "PIPESTATUS" in value
-            if name == saved.group(1):  # `rc=$?; rc=0` leaves with another code
-                return found, False
-    return found, False
+            if name != saved.group(1):
+                continue
+            if not _LAST_CODE.match(value):  # `rc=$?; rc=0` leaves with another code
+                return kept, False
+            inside = {n: arm for n, arm in arms[k].items() if n not in arms[-1]}
+            always = not any(inside.values()) and found[k].joint not in ("&&", "||")
+            if None in inside.values() or always:
+                if left:
+                    return kept, False
+                return [*found[:k], Part(("exit", "$?"), ";")], "PIPESTATUS" in value
+            after = [
+                m
+                for m in range(k + 1, len(found) - 1)
+                if all(arms[m].get(n, arm) == arm for n, arm in inside.items())
+            ]
+            if set(left) & set(after):  # a later one may take its place
+                return kept, False
+            led = tuple(word for word in found[k].led if word in _KEYWORDS)
+            kept[k] = replace(found[k], words=("exit", value), led=led)
+            left.append(k)
+            for m in after:  # it ran after that, and nobody says how
+                kept[m] = replace(kept[m])
+    return kept, False
+
+
+def _arms(found: Sequence[Part]) -> list[dict[int, int | None]]:
+    """The branch that each command stands in of every ``if`` around it, by the number of the
+    ``if``: 0 for its question. None for a loop."""
+    open_now: list[tuple[int, int | None]] = []
+    around: list[dict[int, int | None]] = []
+    count = 0
+    for part in found:
+        for word in [*part.led, *(["for"] if part.words[:1] == ("for",) else [])]:
+            if word in ("if", "for", "while", "until"):
+                open_now.append((count, 0 if word == "if" else None))
+                count += 1
+            elif word in ("fi", "done") and open_now:
+                open_now.pop()
+            elif open_now and (arm := open_now[-1][1]) is not None:
+                if word in ("elif", "else") or (word == "then" and arm == 0):
+                    open_now[-1] = (open_now[-1][0], arm + 1)
+        around.append(dict(open_now))
+    return around
+
+
+def _shells(found: Sequence[Part]) -> list[tuple[tuple[int, str], ...]]:
+    """The shells that each command runs in, from the outside in, each by its number and the
+    bracket it opened with: a script's, that of ``( … )``, of a part of a pipe, and of what
+    was left running. What is set in one is not known outside (TD-5605)."""
+    opened: list[list[str]] = []  # the sign of each group and loop, or what makes it a shell
+    open_now: list[int] = []
+    around: list[list[int]] = []
+    ended: list[int] = []  # those that ended with the command before
+    for part in found:
+        begun = len(opened)
+        loops = [w for w in part.led if w in ("if", "while", "until")]
+        for sign in [*part.opens, *loops, *(["for"] if part.words[:1] == ("for",) else [])]:
+            open_now.append(len(opened))
+            opened.append([sign])
+        if part.joint == "|":
+            for group in [*ended[:1], *range(begun, len(opened))[:1]]:
+                opened[group].append("|")
+        around.append(list(open_now))
+        closed = [w for w in part.led if w in ("fi", "done")] + list(part.closes)
+        ended = [open_now.pop() for _ in closed if open_now][::-1]
+        if part.background and ended:
+            opened[ended[0]].append("&")
+    return [
+        tuple((n, opened[n][0]) for n in groups if {"(", "[", "|", "&"} & set(opened[n]))
+        for groups in around
+    ]
+
+
+def _reaches(setter: Sequence[tuple[int, str]], reader: Sequence[tuple[int, str]]) -> bool:
+    """Whether what one command sets is known to another, by the :func:`_shells` of each."""
+    if tuple(reader[: len(setter)]) != tuple(setter):
+        return False
+    return all(sign != "[" for _, sign in reader[len(setter) :])
 
 
 class _Walk:
@@ -253,8 +331,10 @@ class _Walk:
                     self._at, self._by_first = behind, False
                 return self._knowing(ends, stops, until)
             before, at = (ends, stops), self._at
+            shell = self._shell()
             step = self._chain()
             if self._peek() == "&":
+                self._back_to(shell)
                 # Nobody waits for it, so nothing here says how it ended.
                 both = _either(step.shut.zero, step.shut.fail)
                 step = _Ends(zero=_Way(both.did if both else {}))
@@ -282,6 +362,8 @@ class _Walk:
         part = self._found[token if token >= 0 else ~token]
         asked = [w.partition("=")[2] for w in part.led if "=" in w] if token < 0 else []
         said = _compared(part) if token >= 0 else None
+        if part.words[:1] == ("exit",) and "PIPESTATUS" in "".join(part.words[1:2]):
+            return "pipe"
         for word in [said[0]] if said is not None else asked:
             if _LAST_CODE.match(word):
                 return "pipe" if "PIPESTATUS" in word else "last"
@@ -295,6 +377,7 @@ class _Walk:
             None, None, ends.left_zero, _either(ends.left_fail, ends.fail if stops else None)
         )
         self._asked += 1
+        named, self._named = self._named, set()
         for zero, way in ((True, ends.zero), (False, fail)):
             if way is not None:
                 self._at, self._names = at, dict(names)
@@ -303,6 +386,7 @@ class _Walk:
                 every = _join(every, _follow(_Way(way.did), None, rest))
         self._asked -= 1
         self._names = {name: code for name, code in names.items() if name not in self._named}
+        self._named |= named
         return every
 
     def _chain(self) -> _Ends:
@@ -330,12 +414,23 @@ class _Walk:
         self._strict = strict
         return ends
 
+    def _shell(self) -> tuple[bool, bool, dict[str, _Code]]:
+        """What the shell has set."""
+        return self._strict, self._whole_pipe, dict(self._names)
+
+    def _back_to(self, shell: tuple[bool, bool, dict[str, _Code]]) -> None:
+        """What ran since had a shell of its own."""
+        self._strict, self._whole_pipe, self._names = shell[0], shell[1], dict(shell[2])
+
     def _pipe(self) -> _Ends:
         by_first, self._by_first = self._by_first, False
+        shell = self._shell()
         ends = self._command()
         while self._peek() == "|":
             self._at += 1
+            self._back_to(shell)
             first, last = ends.shut, self._command().shut
+            self._back_to(shell)
             if by_first and (ran := _either(last.zero, last.fail)) is not None:
                 ends = _Ends(_beside(first.zero, ran), _beside(first.fail, ran))
             elif self._whole_pipe:
@@ -351,11 +446,13 @@ class _Walk:
         token = self._take()
         if isinstance(token, int):
             return self._ran(token) if token >= 0 else self._assigned(~token)
-        if token == "(":
-            kept = self._strict, self._whole_pipe, dict(self._names)
+        if token in ("(", "["):
+            shell = self._shell()
+            if token == "[":  # `set -e; bash -c "…"`: that one goes on after a failure
+                self._back_to((False, False, {}))
             inner = self.line(")")
             self._skip(")")
-            self._strict, self._whole_pipe, self._names = kept
+            self._back_to(shell)
             return inner.shut
         if token == "{":
             inner = self.line("}")
@@ -389,14 +486,14 @@ class _Walk:
 
     def _if(self) -> _Ends:
         asked = self._question("then")
-        then = self.line("elif", "else", "fi")
+        then = self._branch(True, asked, "elif", "else", "fi")
         token = self._take()
         left = _Ends(None, None, asked.left_zero, asked.left_fail)
         ran = _join(left, _follow(asked.zero, None, then))
         if token == "elif":
             return _join(ran, _follow(None, asked.failed, self._if()))
         if token == "else":
-            other = self.line("fi")
+            other = self._branch(False, asked, "fi")
             self._skip("fi")
             return _join(ran, _follow(None, asked.failed, other))
         # `if [ -f package.json ]; then npm test; fi` is read as having run it, unless it
@@ -404,6 +501,14 @@ class _Walk:
         may = then.zero.did if then.zero and asked.zero else ()
         assumed = _Way({k: frozenset({_PASSED}) for k in may})
         return _join(ran, _follow(None, asked.failed, _Ends(zero=assumed)))
+
+    def _branch(self, zero: bool, asked: _Ends, *until: str) -> _Ends:
+        """What runs after the question came true or not: its first ``$?`` is the question's."""
+        codes = asked.failed.codes if asked.failed is not None else frozenset[int]()
+        self._last = _Code(zero, frozenset() if zero else codes)
+        ends = self.line(*until)
+        self._last = None
+        return ends
 
     def _assigned(self, k: int) -> _Ends:
         """``rc=$?`` keeps a code; any other value is not known."""
@@ -444,9 +549,11 @@ class _Walk:
             return _NOTHING
         program, code = part.words[0], part.words[1:2]
         if program in ("exit", "return"):
-            if not code or _LAST_CODE.match(code[0]):
+            asks = not code or _LAST_CODE.match(code[0])
+            if asks and last is None:
                 return _LEAVES
-            if (saved := self._names.get((_SAVED.match(code[0]) or [""] * 2)[1])) is not None:
+            kept = self._names.get((_SAVED.match(code[0]) or [""] * 2)[1]) if code else None
+            if (saved := last if asks else kept) is not None:
                 ended = _Way(codes=saved.codes)
                 return _Ends(left_zero=ended) if saved.zero else _Ends(left_fail=ended)
             ends = _Ends(left_zero=_Way(), left_fail=_Way())

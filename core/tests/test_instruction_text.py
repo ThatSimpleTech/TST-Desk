@@ -4,6 +4,7 @@ A Windows editor writes Windows-1252 or UTF-16 for some texts. Such an
 AGENTS.md was left out with a line in the log, and nothing on the screen.
 """
 
+# ruff: noqa: RUF001
 from __future__ import annotations
 
 from pathlib import Path
@@ -15,6 +16,7 @@ from tstd.context.assembler import UNREAD_WARNING
 from tstd.context.discover import append_steering_notice
 from tstd.context.stack import build_instruction_stack
 from tstd.folder_trust import _imported
+from tstd.instruction_text import read_instructions
 
 RULES = "Café rules: keep it “short”.\nRun the tests.\n"
 
@@ -81,6 +83,54 @@ def test_a_file_that_is_no_text_is_named_in_the_context_list(tmp_path: Path, raw
     assert listed["a.md"].active and not listed["a.md"].warnings
     # Doctor says it too.
     assert f"AGENTS.md {UNREAD_WARNING}" in append_steering_notice("2 parsed", found.notices)
+
+
+OTHER_CODE_PAGES = {
+    "cp1251": "Не трогай папку release. Тесты запускай через make.\n",
+    "koi8-r": "Не трогай папку release.\n",
+    "gbk": "不要修改发布文件夹。\n",
+    "big5": "不要修改發布資料夾。\n",
+    "shift_jis": "リリースを触らないで\n",
+    "euc-kr": "릴리스 폴더를 건드리지 마세요.\n",
+    "cp1250": "Nie ruszaj ścieżki żółw. Testy uruchamiaj przez make, a nie ręcznie.\n",
+    "cp1254": "Sürüm klasörüne dokunmayın, değişiklikleri önce sınayın ve bekleyin.\n",
+    "cp1253": "Μην αγγίζετε τον φάκελο release.\n",
+}
+
+
+@pytest.mark.parametrize("page", OTHER_CODE_PAGES)
+def test_another_code_page_is_not_guessed_at(tmp_path: Path, page: str) -> None:
+    """TD-5605: a Russian file came to the model as "Íå òðîãàé"."""
+    path = tmp_path / "AGENTS.md"
+    path.write_bytes(OTHER_CODE_PAGES[page].encode(page))
+    with pytest.raises(UnicodeDecodeError):
+        read_instructions(path)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Größe prüfen, dann Ärzte und Öl\n",
+        "N'exécute pas les tests « œuvre » … déjà terminés\n",
+        "¿Qué pasa? No toques la carpeta: años, pingüino, n.º 5\n",
+        "Não alterar a versão; ações só às terças\n",
+        "Perché così? È già fatto, più o meno\n",
+        "Kör testerna först på ön, även små\n",
+        "Skriv på norsk: ærlig, først, også – “sitat”\n",
+        "Run the tests in 5 µs – “quickly” – at 20 °C, 3 m³\n",
+        "Ask Zoë, São or Müller about the " + "release folder of this project " * 8 + "\n",
+    ],
+)
+def test_windows_1252_is_read_in_the_languages_it_was_made_for(tmp_path: Path, text: str) -> None:
+    path = tmp_path / "AGENTS.md"
+    path.write_bytes(text.encode("cp1252"))
+    assert read_instructions(path) == text
+
+
+def test_one_bad_byte_garbles_nothing_else(tmp_path: Path) -> None:
+    path = tmp_path / "AGENTS.md"
+    path.write_bytes("Größe \N{EM DASH} ok ".encode() + b"\xe9" + " Не трогай\n".encode())
+    assert read_instructions(path) == "Größe \N{EM DASH} ok é Не трогай\n"
 
 
 def test_what_such_a_file_imports_is_part_of_what_is_trusted(tmp_path: Path) -> None:

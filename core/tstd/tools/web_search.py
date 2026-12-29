@@ -380,14 +380,15 @@ def _html_to_text(html: str) -> str:
     return parser.text()
 
 
-def _from_json(payload: Any, limit: int) -> list[tuple[str, str, str]]:
-    if not isinstance(payload, dict):
-        return []
+def _hits(payload: dict[str, Any]) -> Any:
     raw = payload.get("results")
     if raw is None and isinstance(payload.get("web"), dict):
         raw = payload["web"].get("results")
-    if raw is None:
-        raw = payload.get("items")
+    return payload.get("items") if raw is None else raw
+
+
+def _from_json(payload: Any, limit: int) -> list[tuple[str, str, str]]:
+    raw = _hits(payload) if isinstance(payload, dict) else None
     if not isinstance(raw, list):
         return []
     out: list[tuple[str, str, str]] = []
@@ -460,15 +461,39 @@ _NOTHING_FOUND = re.compile(
     re.IGNORECASE,
 )
 _EMPTY_LIST = re.compile(r"""\bclass=["'][^"']*\b(?:b_no|no[-_]?results?)\b""", re.IGNORECASE)
+#: A page that wants to know who asks; it may name "no results" itself (TD-5605).
+_ROBOT_CHECK = re.compile(
+    r"\bcaptcha|\bunusual traffic\b|\bautomated (?:queries|requests)\b|\bbots use\b"
+    r"|\b(?:are|is) (?:you|this) (?:a )?(?:human|robot|bot)\b|\bnot a (?:robot|bot)\b"
+    r"|\b(?:verify|confirm|prove)(?:ing)? (?:that )?you(?:'re|\u2019re| are)\b"
+    r"|\b(?:solve|complete|pass) (?:the|this|a) (?:\w+ )?(?:challenge|puzzle|check)\b",
+    re.IGNORECASE,
+)
 _NO_ANSWER_PAGE = "did not answer with results; its page may be a check for robots"
+_TROUBLE = ("error", "errors", "message", "detail")
+#: What a search service's answer has beside the hits it may leave out.
+_SEARCHED = ("query", "queries", "searchInformation", "web", "number_of_results")
 
 
-def _found_nothing(payload: Any, body: str) -> bool:
-    """The search ran and had no hits, as against a page that is no answer at all."""
+def _no_answer(payload: Any, body: str, query: str) -> str | None:
+    """Why an answer without hits is no answer; None when the search ran and found nothing."""
+    if isinstance(payload, dict):
+        trouble = " ".join(str(payload[key]) for key in _TROUBLE if payload.get(key))
+        if trouble and not _NOTHING_FOUND.search(trouble):
+            return _NO_ANSWER_PAGE
+        silent = payload.get("unresponsive_engines")
+        if silent:  # SearXNG: the engines it asks were blocked or too slow
+            many = len(silent) if isinstance(silent, list) else 1
+            return f"found nothing, but {many} of its engines did not answer"
+        if isinstance(_hits(payload), list) or any(key in payload for key in _SEARCHED):
+            return None
+        return _NO_ANSWER_PAGE
     if payload is not None:
-        return not (isinstance(payload, dict) and payload.get("error"))
-    text = " ".join(_html_to_text(body).split())
-    return _NOTHING_FOUND.search(text) is not None or _EMPTY_LIST.search(body) is not None
+        return None
+    # The page repeats what was asked, which may be about such a check.
+    text = " ".join(_html_to_text(body).split()).replace(query, " ")
+    empty = _NOTHING_FOUND.search(text) is not None or _EMPTY_LIST.search(body) is not None
+    return None if empty and _ROBOT_CHECK.search(text) is None else _NO_ANSWER_PAGE
 
 
 def _render(rows: list[tuple[str, str, str]]) -> str:
@@ -544,11 +569,9 @@ async def web_search(
             rows = _from_html(body, str(response.url), limit)
         if rows:
             return _render(rows)
-        if _found_nothing(payload, body):
-            searched = True
-            failures.append((url, "found nothing"))
-        else:
-            failures.append((url, _NO_ANSWER_PAGE))
+        why = _no_answer(payload, body, text)
+        searched = searched or why is None
+        failures.append((url, why or "found nothing"))
     if searched and not transport_failed:
         return "No search results."
     if len(urls) == 1:

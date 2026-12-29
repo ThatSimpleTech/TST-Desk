@@ -65,23 +65,32 @@ def final_assistant_text(events: Iterable[DaemonEvent]) -> str:
     """What a job sends: its report, once (``turn_report.py``), "" when it said nothing.
 
     A text the done-check did not accept says so (TD-5579): a message has only its text,
-    and the refused report went out as if it had passed.
+    and the refused report went out as if it had passed. One that it accepted later, said
+    again or as it stood, does not (TD-5605).
     """
     report = TurnReport()
+    judged = TurnReport()  # what the check reads: after a refusal, what is written since
     refused: list[str] = []  # the report as it stood when an item in words last failed it
     items = ""
     still = False
     for event in events:
         report.take(event)
+        judged.take(event)
         if isinstance(event, UserTurn) and event.steer is None:
             refused, still = [], False
         if not isinstance(event, StopCheck):
             continue
         failing = [item for item in event.items if item.decided and not item.passed]
         still = event.outcome == "failed"
-        if still or any(item.via == "worker" for item in failing):
+        words = any(item.via == "worker" for item in failing)
+        if still or words:
             items = "; ".join(item.item[:NEED_TEXT_CHARS] for item in failing)
             refused = report.parts()
+        if words:
+            judged.begin_again()
+        elif event.outcome == "passed":
+            accepted = judged.parts()
+            refused = [t for t in refused if not any(holds(one, t) for one in accepted)]
     parts = report.parts()
     if still:
         return "\n\n".join([STILL_FAILS.format(items=items), *parts])

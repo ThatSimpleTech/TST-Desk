@@ -15,13 +15,13 @@ import os
 import shutil
 import tempfile
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from itertools import pairwise
 from pathlib import Path
 from typing import Any, cast
 
 from .config import DEFAULT_LOG_MAX_EVENTS
-from .conversation_rebuild import rebuilt_conversation
+from .conversation_rebuild import rebuilt
 from .data_version import read_only
 from .earlier_messages import Earlier, add_events
 from .event_memory import share_repeated
@@ -145,6 +145,13 @@ class LoadedSession:
 
     events: list[DaemonEvent]
     conversation: list[ChatMessage] | None
+    #: The snapshot is there and could not be read just now (TD-5605): it may be as good
+    #: as ever, so nothing is made in its place.
+    unread: bool = False
+
+
+class LogUnreadError(OSError):
+    """A chat's log is there and could not be read just now (TD-5605)."""
 
 
 @dataclass(frozen=True)
@@ -153,6 +160,7 @@ class RebuiltConversation:
 
     messages: list[ChatMessage]
     kept_as: str  # "" when there was no file
+    gaps: bool = False  # messages from before an edit are missing (``Rebuilt``)
 
 
 def chat_message_to_dict(message: ChatMessage) -> dict[str, Any]:
@@ -175,7 +183,22 @@ def chat_message_to_dict(message: ChatMessage) -> dict[str, Any]:
         row["steer"] = True
     if message.check:
         row["check"] = True
+    for call, saved in zip(message.tool_calls or (), row.get("tool_calls") or (), strict=True):
+        for name, value in (call.kept or {}).items():
+            saved.setdefault(name, value)
+    for name, value in (message.kept or {}).items():
+        row.setdefault(name, value)
     return row
+
+
+#: The fields of a saved message that this version reads or writes, and those of a call in it.
+_MESSAGE_FIELDS = frozenset(field.name for field in fields(ChatMessage)) - {"kept"}
+_CALL_FIELDS = frozenset(field.name for field in fields(ToolCall)) - {"kept"}
+
+
+def _unknown(data: dict[str, Any], known: frozenset[str]) -> dict[str, Any] | None:
+    """What *data* has beside the *known* fields: a newer version's, kept for it (TD-5605)."""
+    return {name: value for name, value in data.items() if name not in known} or None
 
 
 def _content_from_dict(content: object) -> MessageContent | None:
@@ -205,7 +228,7 @@ def _content_from_dict(content: object) -> MessageContent | None:
 
 
 def chat_message_from_dict(data: dict[str, Any]) -> ChatMessage:
-    """Rebuild a conversation row. Missing or extra keys are a load error."""
+    """Rebuild a conversation row. A missing key is a load error, an unknown one is kept."""
     if not isinstance(data, dict) or "role" not in data:
         raise ValueError("conversation row is not a chat message")
     raw_calls = data.get("tool_calls")
@@ -227,6 +250,7 @@ def chat_message_from_dict(data: dict[str, Any]) -> ChatMessage:
                         name=str(fn.get("name", "")),
                         arguments=valid_json_text(str(fn.get("arguments", ""))),
                     ),
+                    kept=_unknown(item, _CALL_FIELDS),
                 )
             )
     role = data["role"]
@@ -258,6 +282,7 @@ def chat_message_from_dict(data: dict[str, Any]) -> ChatMessage:
         reasoning_details=reasoning_details,
         steer=steer,
         check=check,
+        kept=_unknown(data, _MESSAGE_FIELDS),
     )
 
 
@@ -415,12 +440,16 @@ class SessionPersist:
         earliest = kept[0].seq if kept else appended
         return AppendResult(earliest_seq=earliest, trimmed=trimmed)
 
-    def _read_and_settle(self, session_id: str, path: Path) -> tuple[list[DaemonEvent], bool]:
+    def _read_and_settle(
+        self, session_id: str, path: Path, *, strict: bool = False
+    ) -> tuple[list[DaemonEvent], bool]:
         """The events to keep of the file at *path*, and whether others were dropped.
 
         The caller holds the write lock.
         """
         read = self._read_events(path)
+        if read is None and strict:
+            raise LogUnreadError(f"the log of chat {session_id} could not be read")
         loaded = [] if read is None else read
         out_of_order = any(a.seq > b.seq for a, b in pairwise(loaded))
         if out_of_order:
@@ -623,6 +652,10 @@ class SessionPersist:
 
         An already-oversized file is windowed here, not only on the next
         append, so restore and attach see the same cap as a live write.
+
+        Raises:
+            LogUnreadError: The log is there and could not be read. Taken for an
+                empty one, new events got numbers that the file already has.
         """
         path = self.dir_for(session_id)
         if not path.is_dir():
@@ -630,8 +663,15 @@ class SessionPersist:
         events_path = path / _EVENTS
         with self._write_lock:
             self._on_disk.pop(session_id, None)
-            events, _ = self._read_and_settle(session_id, events_path)
-        conversation = self._load_conversation(path / _CONVERSATION)
+            events, _ = self._read_and_settle(session_id, events_path, strict=True)
+        try:
+            conversation = self._load_conversation(path / _CONVERSATION)
+        except OSError as e:
+            log.warning(
+                "session conversation could not be read",
+                extra={"extra_fields": {"path": str(path / _CONVERSATION), "error": str(e)}},
+            )
+            return LoadedSession(events=events, conversation=None, unread=True)
         return LoadedSession(events=events, conversation=conversation)
 
     def rebuild_conversation(
@@ -641,12 +681,22 @@ class SessionPersist:
 
         They are saved in place of the file, which is kept beside it under another name.
         None, and nothing is touched, when the log has none of the person's messages, when
-        the file cannot be kept, or in a newer version's folder: the chat stays to be read.
+        the file cannot be kept, when the earlier messages cannot be read just now, or in a
+        newer version's folder: the chat stays to be read.
         """
         if read_only() is not None:
             return None
-        messages = rebuilt_conversation(events, self.load_earlier(session_id))
-        if not messages:
+        try:
+            with self._write_lock:
+                earlier = self._read_earlier(self.dir_for(session_id) / _EARLIER)
+        except OSError as e:
+            log.warning(
+                "a chat's earlier messages could not be read",
+                extra={"extra_fields": {"session_id": session_id, "error": str(e)}},
+            )
+            return None
+        made = rebuilt(events, earlier)
+        if not made.messages:
             return None
         path = self.dir_for(session_id) / _CONVERSATION
         kept_as = ""
@@ -656,8 +706,8 @@ class SessionPersist:
                 return None
             note_kept(kept, "conversation")
             kept_as = kept.name
-        self.save_conversation(session_id, messages)
-        return RebuiltConversation(messages, kept_as)
+        self.save_conversation(session_id, made.messages)
+        return RebuiltConversation(made.messages, kept_as, made.gaps)
 
     def tail(self, session_id: str) -> LogTail | None:
         """The end of the chat's log: (seq, type) of each line, read from its tail only.
@@ -750,15 +800,13 @@ class SessionPersist:
 
     @staticmethod
     def _read_events(path: Path) -> list[DaemonEvent] | None:
-        """The events in the file; None if it cannot be read.
+        """The events in the file, none when it is not there; None if it cannot be read.
 
         Bytes that are not UTF-8 (a write cut short mid-character) spoil
         only their own line. A line that cannot be read, or names an event
         this build does not know, is replaced by an ``event_unreadable``
         at its seq, so a replay has no hole (ERR2B-05).
         """
-        if not path.is_file():
-            return []
         events: list[DaemonEvent] = []
         # (seq if known, kind, time if known) since the last event
         dropped: list[tuple[int | None, str, float | None]] = []
@@ -786,6 +834,8 @@ class SessionPersist:
                         dropped = []
                     share_repeated(event)
                     events.append(event)
+        except FileNotFoundError:
+            return []
         except OSError as e:
             log.warning(
                 "session events unreadable",
@@ -803,11 +853,16 @@ class SessionPersist:
         return events[-self._trim_to :]
 
     def _load_conversation(self, path: Path) -> list[ChatMessage] | None:
-        if not path.is_file():
-            return None
+        """The saved messages; None when the file is not there or damaged.
+
+        Raises:
+            OSError: The file is there and could not be read (TD-5605).
+        """
         try:
             raw = valid_json(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+        except FileNotFoundError:
+            return None
+        except (UnicodeDecodeError, json.JSONDecodeError) as e:
             log.warning(
                 "session conversation unreadable",
                 extra={"extra_fields": {"path": str(path), "error": str(e)}},
