@@ -15,13 +15,8 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from .git_raw import run_git
-from .undo_view import Step
+from .undo_steps import OTHERS, OWN, Step
 from .undo_who import By
-
-#: Whose changes a person takes back without being asked: this chat's own.
-OWN: frozenset[By] = frozenset({"this", "running"})
-#: And whose stay in a file that both changed.
-OTHERS: frozenset[By] = frozenset({"hand", "other_chat"})
 
 
 class Inseparable(Exception):
@@ -34,18 +29,34 @@ def is_mixed(parts: Sequence[By]) -> bool:
     return bool(words & OWN) and bool(words & OTHERS) and words <= OWN | OTHERS
 
 
-async def without_own(steps: Sequence[Step], env: dict[str, str]) -> bytes | None:
+def took_away(steps: Sequence[Step]) -> bool:
+    """Whether this chat removed the file, and somebody else had written in it.
+
+    Such a file comes back as they had left it. When the person has typed in it
+    since the chat's last message, a removal by a command isn't certain; but to
+    bring a file back takes no word away. One that wasn't there at the message
+    is only theirs when that is certain.
+    """
+    last, theirs = steps[-1], {s.by for s in steps[:-1]} - OWN
+    if not last.gone or not (last.by in OWN or last.alone):
+        return False
+    return bool(theirs & OTHERS) if steps[0].made else bool(theirs) or last.by not in OWN
+
+
+async def without_own(
+    steps: Sequence[Step], env: dict[str, str], *, unsure_too: bool = False
+) -> bytes | None:
     """The file as it is after *steps*, less this chat's part; None: it isn't there then.
 
-    Raises :class:`Inseparable`.
+    *unsure_too*: less what isn't certain as well. Raises :class:`Inseparable`.
     """
     text = _after(steps[-1])
     for step in reversed(steps):
-        if step.by not in OWN:
+        if step.by not in OWN and not (unsure_too and step.by == "unsure"):
             continue
         if text == _after(step):
             text = _before(step)
-        elif step.whole and text is not None:
+        elif text is not None and step.after is not None and step.before is not None:
             text = await _merged(text, step.after, step.before, env)
         else:
             raise Inseparable
@@ -53,17 +64,13 @@ async def without_own(steps: Sequence[Step], env: dict[str, str]) -> bytes | Non
 
 
 def _before(step: Step) -> bytes | None:
-    if step.made:
-        return None
-    if not step.whole and not step.gone:
+    if step.before is None and not step.made:
         raise Inseparable  # its content is no small one
     return step.before
 
 
 def _after(step: Step) -> bytes | None:
-    if step.gone:
-        return None
-    if not step.whole and not step.made:
+    if step.after is None and not step.gone:
         raise Inseparable
     return step.after
 
@@ -89,4 +96,4 @@ async def _merged(text: bytes, after: bytes, before: bytes, env: dict[str, str])
     return out
 
 
-__all__ = ["OTHERS", "OWN", "Inseparable", "is_mixed", "without_own"]
+__all__ = ["Inseparable", "is_mixed", "took_away", "without_own"]

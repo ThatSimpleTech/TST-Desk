@@ -25,7 +25,7 @@ from .undo_paths import below
 from .undo_place import reach, split
 from .undo_room import Held, Off, Room, key_of, real
 from .undo_slow import Slowness
-from .undo_who import Call, booking
+from .undo_who import HAND, Call, booking
 
 log = get_logger(__name__)
 
@@ -288,7 +288,7 @@ class Points:
                     changes = look.rows(
                         point,
                         lambda path: self.watch.suspects(path, ended),
-                        lambda chat: index.by_hand_since(index.last_turn(chat), booking(())),
+                        lambda chat: index.by_hand_since(index.last_turn(chat), HAND),
                         putting_back,
                         gap=self.watch.gap and ended is None,
                         unseen=ended is None and (was_slow or (whole and index.get("slow") == "")),

@@ -39,13 +39,15 @@ import time
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from pathlib import Path
 
+from .undo_held import Outcome, Whose, held_for_others
 from .undo_pack import LINK
 from .undo_paths import names, shown
 from .undo_points import FAILS, PUT_BACK, PUT_BACK_DONE, Points
 from .undo_put_back import PutBack, Putting
 from .undo_room import Off, Room, real
+from .undo_steps import Step
 from .undo_tools import said
-from .undo_view import Change, GitState, Kept, PointGone, Step, View
+from .undo_view import Change, GitState, Kept, PointGone, View
 from .undo_who import Call
 
 #: Points older than this go (:func:`tstd.undo_upkeep.expire`).
@@ -120,23 +122,33 @@ class UndoStore(Points):
         except PointGone:
             return None
 
-    def changed(self, a: int, b: int) -> list[Change]:
-        """The files that differ between point *a* and the later point *b*, by path."""
-        with self._view() as view:
-            return view.changed(a, b)
+    def changed(self, a: int, b: int, *, undone: bool = False) -> list[Change]:
+        """The files that differ between point *a* and the later point *b*, by path.
 
-    def read(self, point: int, path: str) -> bytes | None:
-        """The file as it was at *point*; None when none was there or it is lost.
+        *undone*: and those that don't, but which somebody else had changed in
+        between, or made, until the chat took that away again.
+        """
+        with self._view() as view:
+            return view.changed(a, b, undone=undone)
+
+    def held_for_others(self, a: int, b: int, plan: Sequence[Outcome]) -> dict[str, Whose]:
+        """The files of *plan* with which something of others would go (:mod:`tstd.undo_held`)."""
+        with self._view() as view:
+            return held_for_others(view, a, b, plan)
+
+    def read(self, point: int, path: str, *, before: bool = False) -> bytes | None:
+        """The file as it was at *point*, or just *before* its look; None when none was
+        there or it is lost.
 
         :meth:`look` tells the two apart, and says how big it is.
         """
         with self._view() as view:
-            return view.read(point, path)
+            return view.read(point, path, before=before)
 
-    def look(self, point: int, path: str) -> Kept | None:
-        """What was at *path* at *point*, or None when nothing was."""
+    def look(self, point: int, path: str, *, before: bool = False) -> Kept | None:
+        """What was at *path* at *point*, or just *before* its look; None when nothing was."""
         with self._view() as view:
-            return view.look(point, path)
+            return view.look(point, path, before=before)
 
     def steps(self, a: int, b: int, path: str) -> list[Step]:
         """Each change of one file between two points, oldest first."""
@@ -177,28 +189,33 @@ class UndoStore(Points):
         paths: Sequence[str],
         *,
         merged: Mapping[str, bytes] | None = None,
+        before: Mapping[str, int] | None = None,
         git: Sequence[str] = (),
+        seen: int | None = None,
     ) -> PutBack:
         """Make *paths* what they were at point *to* (:mod:`tstd.undo_put_back`).
 
         *merged* gives files a content of its own instead: the person's words
-        without the agent's. *git* names the folders whose whole ``.git`` goes
-        back too, "" for the project's own.
+        without the agent's. *before* gives them what they were just before the
+        look of a later point. *git* names the folders whose whole ``.git`` goes
+        back too, "" for the project's own. *seen* is the point that whoever
+        chose the paths knew: what changed since then stays.
         """
         wanted = names(paths)
         texts = dict(zip(names(list(merged or {})), (merged or {}).values(), strict=True))
+        later = dict(zip(names(list(before or {})), (before or {}).values(), strict=True))
         folders = [os.fsencode(folder) for folder in git]
         with self.lock:
-            before = self._put_back_begins(session_id, seq, frozenset([*wanted, *texts]))
-            if before is None:
+            now = self._put_back_begins(session_id, seq, frozenset([*wanted, *texts, *later]))
+            if now is None:
                 raise CannotPutBack(self._why_off or "")
             try:
                 index, held = self._open()
                 with held.gate.looking():
                     view = View(index, held)
                     view.chat_of(to)
-                    putting = Putting(self.top, view, session_id, to)
-                    putting.ask(wanted, texts)
+                    putting = Putting(self.top, view, session_id, to, seen)
+                    putting.ask(wanted, texts, later)
                     putting.ask_git(folders)
                     with self._told(session_id, putting):
                         putting.run()
@@ -206,7 +223,7 @@ class UndoStore(Points):
                 raise CannotPutBack(self._failed(e)) from e
             # git's objects are looked at as a whole only.
             named = None if putting.git else frozenset(putting.touched())
-            return putting.result(before, self._after_putting_back(session_id, seq, named))
+            return putting.result(now, self._after_putting_back(session_id, seq, named))
 
     def _put_back_begins(self, session: str, seq: int, wanted: frozenset[bytes]) -> int | None:
         if not self.slow:

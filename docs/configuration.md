@@ -4656,6 +4656,10 @@ change it is, and the diff it takes away:
 - What changed while this chat worked goes back. Where you typed into a file that the agent changed
   too, your words stay and only the agent's part goes (needs git on this computer; two changes on
   the same line can't be told apart, so such a file is left to you).
+- A file that the agent moved, renamed, packed or deleted after you wrote in it comes back at its old
+  place with your words, not as it was at the message. When your words can't come back there, the
+  file that holds them now stays, unticked. The same goes for what another chat wrote, and for a
+  file that you made yourself.
 - What another chat or something else changed, or what nobody can tell, is named and unticked. It
   stays unless you tick it.
 - A repository's own state (branch, commits, what is staged) is a tick of its own, off.

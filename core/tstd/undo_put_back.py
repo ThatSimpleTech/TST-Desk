@@ -70,9 +70,14 @@ class PutBack:
 class Putting:
     """One putting back, under the store's lock."""
 
-    def __init__(self, top: bytes, view: View, session: str, to: int) -> None:
+    def __init__(
+        self, top: bytes, view: View, session: str, to: int, seen: int | None = None
+    ) -> None:
         self.top, self.view, self.session, self.to = top, view, session, to
         self.index, self.held = view.index, view.held
+        self.seen = seen
+        #: What changed since whoever chose the files looked: nobody chose that.
+        self.newer = {r.path for r in self.index.changes(seen)} if seen is not None else set()
         self.written: list[bytes] = []
         self.removed: list[bytes] = []
         self.failed: dict[bytes, str] = {}
@@ -87,16 +92,20 @@ class Putting:
 
     # ── What there is to do ──────────────────────────────────────────────
 
-    def ask(self, paths: Iterable[bytes], merged: Mapping[bytes, bytes]) -> None:
+    def ask(
+        self, paths: Iterable[bytes], merged: Mapping[bytes, bytes], before: Mapping[bytes, int]
+    ) -> None:
         for path in paths:
-            if path not in merged:
+            if path not in merged and path not in before:
                 self._want(path, self.index.at(self.to, path))
                 self.asked.add(path)
+        for path, look in before.items():
+            self._want(path, self.index.before(look, path))
         texts = {path: self.held.pack.keep(data) for path, data in merged.items()}
         self.held.pack.flush()
         for path, obj in texts.items():
-            old = self.index.at(self.to, path) or self.index.now_at(path)
-            self._want(path, State(obj, old.mode if old else 0o644))
+            mode = self.index.last_mode(self.to, path)
+            self._want(path, State(obj, 0o644 if mode is None else mode))
 
     def ask_git(self, folders: Iterable[bytes]) -> None:
         """The whole ``.git`` of each folder: half of an older state would be no state.
@@ -107,8 +116,12 @@ class Putting:
         """
         rows = self.index.changes(self.to)
         changed = {row.path for row in rows if of_git(row)}
+        newer = self._newer_repositories()
         for folder in folders:
             git = folder + b"/.git" if folder else b".git"
+            if git in newer:
+                self.failed[git] = "changed"
+                continue
             mine = [p for p in changed if p == git or p.startswith(git + b"/")]
             if not mine:
                 continue
@@ -126,6 +139,14 @@ class Putting:
             for path in mine:
                 if path not in self.stay:
                     self._want_of_git(path)
+
+    def _newer_repositories(self) -> set[bytes]:
+        """Those that somebody worked in since: git writing its index anew is no such thing."""
+        if self.seen is None or not self.newer:
+            return set()
+        states = self.view.git_states(self.seen, self.index.last_point())
+        folders = [os.fsencode(s.folder) for s in states if not s.only_index]
+        return {folder + b"/.git" if folder else b".git" for folder in folders}
 
     def _must_stay(self, git: bytes, copies: list[Copy]) -> str | None:
         """Why a repository that was made since can't be taken away; None when it can."""
@@ -149,6 +170,9 @@ class Putting:
         now = self.index.now_at(path)
         if wanted == (State(now.obj, now.mode) if now else None) or path in self.plan:
             return
+        if self._is_newer(path, now):
+            self.failed[path] = "changed"
+            return
         if wanted is not None and (why := self.view.why_lost(wanted)):
             self.failed[path] = why
             return
@@ -156,6 +180,11 @@ class Putting:
             self.failed[path] = "only_copy"
             return
         self.plan[path] = wanted
+
+    def _is_newer(self, path: bytes, now: Known | None) -> bool:
+        if self.seen is None or path not in self.newer or in_git(path):
+            return False
+        return self.index.at(self.seen, path) != (State(now.obj, now.mode) if now else None)
 
     def _is_kept(self, path: bytes, now: Known) -> bool:
         """Whether what lies there now can be given back. Taken in again if the pack lost it."""

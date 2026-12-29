@@ -221,8 +221,16 @@ class Index:
         ).fetchone()
         return row[0] or 0
 
+    def put_backs(self) -> set[int]:
+        """The points at which a putting back had just ended."""
+        rows = self.db.execute("select id from points where kind='put_back_done'")
+        return {point for (point,) in rows}
+
     def has_points(self) -> bool:
         return self.db.execute("select 1 from points limit 1").fetchone() is not None
+
+    def last_point(self) -> int:
+        return self.db.execute("select max(id) from points").fetchone()[0] or 0
 
     def last_turn(self, session: str) -> int:
         """The point of the chat's last message, or its first point of all."""
@@ -286,6 +294,21 @@ class Index:
         known = self.now_at(path)
         return State(known.obj, known.mode) if known else None
 
+    def last_mode(self, point: int, path: bytes) -> int | None:
+        """The rights *path* had at *point*; else what it has now, or had last."""
+        state = self.at(point, path) or self.now_at(path)
+        if state is not None:
+            return state.mode
+        row = self.db.execute(
+            "select bmode from log where path=? and before is not null order by rowid desc limit 1",
+            (path,),
+        ).fetchone()
+        return row[0] if row else None
+
+    def before(self, point: int, path: bytes) -> State | None:
+        """How *path* was just before the look of *point*."""
+        return self.at(point - 1, path)
+
     def rebook(self, after: int, path: bytes, obj: bytes, booked: str) -> None:
         """Say anew who gave *path* the content *obj* since point *after*."""
         where = "path=? and after=? and point>?"
@@ -319,6 +342,19 @@ class Index:
             (point, hand),
         )
         return {p for (p,) in rows}
+
+    def typed_before(self, point: int, path: bytes, session: str, hand: str) -> bool:
+        """Whether *hand* changed *path* between the chat's last message before *point* and it."""
+        turn = self.db.execute(
+            "select max(id) from points where session=? and kind='turn' and id<=?",
+            (session, point),
+        ).fetchone()[0]
+        row = self.db.execute(
+            "select 1 from log join who on who.id = log.who "
+            "where path=? and log.point > ? and log.point < ? and booked=? limit 1",
+            (path, turn or 0, point, hand),
+        )
+        return row.fetchone() is not None
 
     # ── Calls that are open, and a putting back that is under way ────────
 

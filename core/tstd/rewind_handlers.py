@@ -208,7 +208,7 @@ def _entry(file: UndoFile) -> RestoreFileEntry:
             "by": change.by,
             "by_command": change.command,
             "chats": list(change.chats),
-            "keeps_others": file.merged is not None,
+            "keeps_others": file.keeps_others,
             "lost": file.lost,
             "name_only": is_name_only(change.path),
         }

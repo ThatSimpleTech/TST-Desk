@@ -1,0 +1,364 @@
+"""A file that was moved holds the words of everybody who wrote in it before (TD-5585, W2A-1)."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from collections.abc import AsyncIterator, Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.undo_chat import Chat
+from tstd import undo_big
+from tstd.step_back import step_back
+from tstd.undo_store import close_all
+
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the commands are sh's")
+
+MINE = "old line\n" + "".join(f"my line {n}\n" for n in range(1, 4))
+NewChat = Callable[[], Chat]
+
+
+@pytest.fixture(params=[False, True], ids=["plain", "git"])
+def project(tmp_path: Path, request: pytest.FixtureRequest) -> Path:
+    top = tmp_path / "project"
+    for name, text in {
+        "notes.txt": "old line\n",
+        "other.txt": "other\n",
+        "archive/.keep": "",
+        "docs/plan.md": "plan\n",
+        "docs/more.md": "more\n",
+    }.items():
+        (top / name).parent.mkdir(parents=True, exist_ok=True)
+        (top / name).write_text(text)
+    if request.param:
+        for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "one"]):
+            subprocess.run(
+                ["git", "-c", "user.name=A", "-c", "user.email=a@example.com", *args],
+                cwd=top,
+                check=True,
+            )
+    return top
+
+
+@pytest.fixture
+async def new_chat(project: Path, tmp_path: Path) -> AsyncIterator[NewChat]:
+    chats: list[Chat] = []
+
+    def make() -> Chat:
+        chats.append(Chat(project, tmp_path / "data"))
+        return chats[-1]
+
+    yield make
+    for chat in chats:
+        await chat.undo.settle()
+    close_all(tmp_path / "data")
+
+
+def files(top: Path) -> dict[str, str]:
+    return {
+        str(p.relative_to(top)): p.read_text(errors="replace")
+        for p in sorted(top.rglob("*"))
+        if p.is_file() and not {".git", ".tst"} & set(p.parts)
+    }
+
+
+async def by_hand(chat: Chat, path: str, text: str | bytes) -> None:
+    await chat.undo.settle()
+    full = chat.top / path
+    full.parent.mkdir(parents=True, exist_ok=True)
+    full.write_bytes(text if isinstance(text, bytes) else text.encode())
+
+
+async def runs(chat: Chat, command: str) -> None:
+    done = await chat.shell(command)
+    assert done.status == "success", done.output
+    await chat.undo.settle()
+
+
+def row(preview: dict[str, Any], path: str) -> tuple[str, bool, bool] | None:
+    """What the list says of a file: what is done, whether it waits for a tick, whose words stay."""
+    found = [f for f in preview["files"] if f["path"] == path]
+    return next(((f["change"], f["hand_edited"], f["keeps_others"]) for f in found), None)
+
+
+# ── What the person wrote is back at its old place ───────────────────────
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "mv notes.txt archive/notes.txt",
+        "mv notes.txt archive/notes.txt && echo agent >> archive/notes.txt",
+        "cp notes.txt archive/notes.txt; rm notes.txt",
+        "cat notes.txt >> other.txt; rm notes.txt",
+        "gzip -c notes.txt > archive/notes.gz; rm notes.txt",
+        "sed 's/^/  /; s/line/LINE/' notes.txt > archive/notes.txt; rm notes.txt",
+        "rm notes.txt",
+    ],
+)
+async def test_the_persons_words_come_back_where_they_were(
+    new_chat: NewChat, project: Path, command: str
+) -> None:
+    chat, was = new_chat(), files(project)
+    await chat.says("m1")
+    await by_hand(chat, "notes.txt", MINE)
+    await runs(chat, command)
+    now = files(project)
+
+    preview = await chat.asks("m1")
+    assert row(preview, "notes.txt") == ("recreate", False, True)
+    done = await chat.restores(preview)
+    assert files(project) == {**was, "notes.txt": MINE}
+    await chat.restores(await chat.asks("m1", undoes=done.seq))
+    assert files(project) == now
+
+
+async def test_after_copying_and_deleting_in_two_calls(new_chat: NewChat, project: Path) -> None:
+    chat, was = new_chat(), files(project)
+    await chat.says("m1")
+    await by_hand(chat, "notes.txt", MINE)
+    await runs(chat, "cp notes.txt archive/copy.txt")
+    await runs(chat, "rm notes.txt")
+    await chat.restores(await chat.asks("m1"))
+    assert files(project) == {**was, "notes.txt": MINE}
+
+
+async def test_a_renamed_folder(new_chat: NewChat, project: Path) -> None:
+    chat, was = new_chat(), files(project)
+    await chat.says("m1")
+    await by_hand(chat, "docs/plan.md", MINE)
+    await runs(chat, "mv docs manual")
+    await chat.restores(await chat.asks("m1"))
+    assert files(project) == {**was, "docs/plan.md": MINE}
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "mv new.txt archive/new.txt",
+        "rm new.txt",
+        "gzip new.txt",
+        "mv new.txt archive; gzip archive/new.txt",
+    ],
+)
+async def test_a_new_file_of_the_persons(new_chat: NewChat, project: Path, command: str) -> None:
+    """It wasn't there at the message, and isn't at its place now: it comes back all the same."""
+    chat, was = new_chat(), files(project)
+    await chat.says("m1")
+    await by_hand(chat, "new.txt", MINE)
+    (project / "new.txt").chmod(0o750)
+    await runs(chat, command)
+    preview = await chat.asks("m1")
+    assert row(preview, "new.txt") == ("recreate", False, True)
+    await chat.restores(preview)
+    assert files(project) == {**was, "new.txt": MINE}
+    assert (project / "new.txt").stat().st_mode & 0o777 == 0o750
+
+
+async def test_another_chats_words_too(new_chat: NewChat, project: Path) -> None:
+    chat, other, was = new_chat(), new_chat(), files(project)
+    await chat.says("m1")
+    await other.says("b1")
+    await runs(other, "echo 'my line 1' >> notes.txt; echo 'my line 2' > new.txt")
+    await runs(chat, "mv notes.txt archive/notes.txt; mv new.txt archive/new.txt")
+    await chat.restores(await chat.asks("m1"))
+    assert files(project) == {**was, "notes.txt": "old line\nmy line 1\n", "new.txt": "my line 2\n"}
+
+
+async def test_a_picture_and_a_link_of_the_persons(
+    new_chat: NewChat, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(undo_big, "PLAIN_BYTES", 100_000)
+    chat, picture = new_chat(), os.urandom(150_000)
+    await chat.says("m1")
+    await by_hand(chat, "small.png", b"\x89PNG\0" + bytes(range(256)))
+    await by_hand(chat, "photo.png", picture)
+    (project / "short").symlink_to("docs/plan.md")
+    await runs(
+        chat, "tar cf archive/all.tar small.png photo.png short; rm small.png photo.png short"
+    )
+    await chat.restores(await chat.asks("m1"))
+    assert (project / "photo.png").read_bytes() == picture
+    assert (project / "small.png").read_bytes()[:4] == b"\x89PNG"
+    assert os.readlink(project / "short") == "docs/plan.md"
+    assert not (project / "archive/all.tar").exists()
+
+
+# ── Or they stay where they are now ──────────────────────────────────────
+
+
+async def test_words_typed_at_the_new_place_stay_there(new_chat: NewChat, project: Path) -> None:
+    chat = new_chat()
+    await chat.says("m1")
+    await runs(chat, "mv notes.txt archive/notes.txt")
+    await by_hand(chat, "archive/notes.txt", MINE)
+    preview = await chat.asks("m1")
+    assert row(preview, "archive/notes.txt") == ("delete", True, False)
+    await chat.restores(preview)
+    assert files(project)["archive/notes.txt"] == MINE
+
+
+async def test_a_file_moved_on_after_typing(new_chat: NewChat, project: Path) -> None:
+    """The place where they typed wasn't there at the message and isn't now."""
+    chat = new_chat()
+    await chat.says("m1")
+    await runs(chat, "mv notes.txt archive/notes.txt")
+    await by_hand(chat, "archive/notes.txt", MINE)
+    await runs(chat, "mv archive/notes.txt docs/notes.txt")
+    await chat.restores(await chat.asks("m1"))
+    assert any(MINE in text for text in files(project).values())
+
+
+async def test_a_file_the_person_deleted_leaves_its_text_where_the_agent_put_it(
+    new_chat: NewChat, project: Path
+) -> None:
+    """Both places would be empty: the old one waits for a tick, and the new one goes."""
+    chat = new_chat()
+    await chat.says("m1")
+    await runs(chat, "cp docs/plan.md docs/plan-2.md")
+    await chat.undo.settle()
+    (project / "docs/plan.md").unlink()
+    preview = await chat.asks("m1")
+    assert row(preview, "docs/plan-2.md") == ("delete", True, False)
+    done = await chat.restores(preview)
+    assert files(project)["docs/plan-2.md"] == "plan\n"
+    assert set(done.left_alone) == {"docs/plan.md", "docs/plan-2.md"}
+
+
+async def test_a_line_that_both_files_happen_to_have_holds_nothing_back(
+    new_chat: NewChat, project: Path
+) -> None:
+    chat = new_chat()
+    code = "import os\n" + "".join(f"my_{n} = {n}\n" for n in range(20))
+    await by_hand(chat, "mine.py", code)
+    await chat.says("m1")
+    await runs(chat, "printf 'import os\\nprint(os.name)\\n' > made.py")
+    (project / "mine.py").unlink()  # by hand
+    preview = await chat.asks("m1")
+    assert row(preview, "made.py") == ("delete", False, False)
+
+
+# ── What an uncertain tick gives ─────────────────────────────────────────
+
+
+async def test_a_tick_gives_back_words_that_a_command_wrote_over(
+    new_chat: NewChat, project: Path
+) -> None:
+    """Typed and written over within one message: no message's files have them."""
+    chat = new_chat()
+    await chat.says("m1")
+    await by_hand(chat, "notes.txt", MINE)
+    await runs(chat, "echo agent > notes.txt")
+    preview = await chat.asks("m1")
+    assert row(preview, "notes.txt") == ("modify", True, True)
+    await chat.restores(preview, "notes.txt")
+    assert files(project)["notes.txt"] == MINE
+
+
+async def test_a_file_as_it_was_whose_typed_words_are_gone(
+    new_chat: NewChat, project: Path
+) -> None:
+    chat = new_chat()
+    await chat.says("m1")
+    await by_hand(chat, "notes.txt", MINE)
+    await runs(chat, "echo 'old line' > notes.txt")
+    preview = await chat.asks("m1")
+    assert row(preview, "notes.txt") == ("modify", True, True)
+    await chat.restores(preview, "notes.txt")
+    assert files(project)["notes.txt"] == MINE
+
+
+async def test_what_came_and_went_by_the_agent_alone_is_not_listed(
+    new_chat: NewChat, project: Path
+) -> None:
+    chat = new_chat()
+    await chat.says("m1")
+    await by_hand(chat, "mine.txt", "x\n")
+    await chat.undo.settle()
+    (project / "mine.txt").unlink()
+    await runs(chat, "echo t > temp.txt; echo more >> other.txt")
+    await runs(chat, "rm temp.txt; echo other > other.txt")
+    assert (await chat.asks("m1"))["files"] == []
+
+
+# ── Found by made-up histories (words_fuzz.py) ───────────────────────────
+
+
+async def test_words_written_over_and_then_the_file_removed(
+    new_chat: NewChat, project: Path
+) -> None:
+    """The file goes by a command, but what the person wrote had gone before that."""
+    chat, was = new_chat(), files(project)
+    await chat.says("m1")
+    await by_hand(chat, "notes.txt", MINE)
+    await runs(chat, "echo agent > notes.txt")
+    await runs(chat, "rm notes.txt")
+    await chat.restores(await chat.asks("m1"))
+    assert files(project) == {**was, "notes.txt": MINE}
+
+
+async def test_words_on_both_sides_of_a_write_over_them(new_chat: NewChat, project: Path) -> None:
+    """The agent's part can't be told apart: a tick gives the file from before it."""
+    chat = new_chat()
+    await chat.says("m1")
+    await by_hand(chat, "notes.txt", MINE)
+    await runs(chat, "echo agent > notes.txt")
+    await by_hand(chat, "notes.txt", "agent, and what I say to it\n")
+    now = files(project)
+    preview = await chat.asks("m1")
+    found = row(preview, "notes.txt")
+    assert found is not None and found[1:] == (True, False)
+    await chat.restores(preview)
+    assert files(project) == now
+    done = await chat.restores(await chat.asks("m1"), "notes.txt")
+    assert files(project)["notes.txt"] == MINE
+    await chat.restores(await chat.asks("m1", undoes=done.seq))
+    assert files(project) == now
+
+
+async def test_a_restore_forgets_nothing_that_it_never_showed(
+    new_chat: NewChat, project: Path
+) -> None:
+    """The later message's list doesn't name the file; the older one's still brings it back."""
+    chat = new_chat()
+    await chat.says("m1")
+    await by_hand(chat, "notes.txt", MINE)
+    await runs(chat, "echo agent > notes.txt")
+    await chat.says("m2")
+    await runs(chat, "echo more >> notes.txt")
+    await chat.restores(await chat.asks("m2"))
+    assert files(project)["notes.txt"] == "agent\n"
+    await chat.restores(await chat.asks("m1"), "notes.txt")
+    assert files(project)["notes.txt"] == MINE
+
+
+# ── A step that is taken back by itself ──────────────────────────────────
+
+
+async def test_a_step_that_moved_a_file(new_chat: NewChat, project: Path) -> None:
+    chat, was = new_chat(), files(project)
+    await chat.says("m1")
+    await runs(chat, "ls")
+    await by_hand(chat, "notes.txt", MINE)
+    await runs(chat, "echo index > index.txt; mv notes.txt archive/notes.txt")
+    back = await step_back(chat.session, ["call_2"])
+    assert files(project) == {**was, "notes.txt": MINE}
+    assert (sorted(back.undone), back.why) == (
+        ["archive/notes.txt", "index.txt", "notes.txt"],
+        None,
+    )
+
+
+async def test_a_step_names_a_moved_file_that_it_leaves(new_chat: NewChat, project: Path) -> None:
+    chat = new_chat()
+    await chat.says("m1")
+    await runs(chat, "mv notes.txt archive/notes.txt")
+    await by_hand(chat, "archive/notes.txt", MINE)
+    await runs(chat, "mv archive/notes.txt docs/notes.txt; echo index > index.txt")
+    back = await step_back(chat.session, ["call_1"])
+    assert any(MINE in text for text in files(project).values())
+    assert "index.txt" in back.undone and "index.txt" not in files(project)
