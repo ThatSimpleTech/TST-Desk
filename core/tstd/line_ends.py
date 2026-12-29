@@ -153,11 +153,12 @@ def _with_the_collected_code(found: Sequence[Part]) -> list[Part] | None:
     if saved is None:
         return None
     kept, started = list(found), False
+    shells = _shells(found)
     for k, part in enumerate(found):
         value = next((w.partition("=")[2] for w in part.led if _sets(w, saved.group(1))), None)
         if any(_sets(word, saved.group(1)) for word in part.words):  # `export fail=1`
             return None
-        if value is None or part.words or part.depth:
+        if value is None or part.words or part.depth or not _reaches(shells[k], shells[-1]):
             continue
         if not started:
             if value != "0" or part.joint == "||" or _KEYWORDS & set(part.led):
@@ -187,8 +188,10 @@ def _with_the_saved_code(found: Sequence[Part]) -> tuple[Sequence[Part], bool]:
     saved = _SAVED.match(last[1])
     if saved is None:
         return found, "PIPESTATUS" in last[1]
+    shells = _shells(found)
     for k in range(len(found) - 2, 0, -1):
-        for word in () if found[k].depth else found[k].led:
+        own = found[k].depth or not _reaches(shells[k], shells[-1])
+        for word in () if own else found[k].led:
             name, _, value = word.partition("=")
             if name == saved.group(1) and _LAST_CODE.match(value):
                 leave = Part(("exit", "$?"), ";")
@@ -196,6 +199,41 @@ def _with_the_saved_code(found: Sequence[Part]) -> tuple[Sequence[Part], bool]:
             if name == saved.group(1):  # `rc=$?; rc=0` leaves with another code
                 return found, False
     return found, False
+
+
+def _shells(found: Sequence[Part]) -> list[tuple[tuple[int, str], ...]]:
+    """The shells that each command runs in, from the outside in, each by its number and the
+    bracket it opened with: a script's, that of ``( … )``, of a part of a pipe, and of what
+    was left running. What is set in one is not known outside (TD-5605)."""
+    opened: list[list[str]] = []  # the sign of each group and loop, or what makes it a shell
+    open_now: list[int] = []
+    around: list[list[int]] = []
+    ended: list[int] = []  # those that ended with the command before
+    for part in found:
+        begun = len(opened)
+        loops = [w for w in part.led if w in ("if", "while", "until")]
+        for sign in [*part.opens, *loops, *(["for"] if part.words[:1] == ("for",) else [])]:
+            open_now.append(len(opened))
+            opened.append([sign])
+        if part.joint == "|":
+            for group in [*ended[:1], *range(begun, len(opened))[:1]]:
+                opened[group].append("|")
+        around.append(list(open_now))
+        closed = [w for w in part.led if w in ("fi", "done")] + list(part.closes)
+        ended = [open_now.pop() for _ in closed if open_now][::-1]
+        if part.background and ended:
+            opened[ended[0]].append("&")
+    return [
+        tuple((n, opened[n][0]) for n in groups if {"(", "[", "|", "&"} & set(opened[n]))
+        for groups in around
+    ]
+
+
+def _reaches(setter: Sequence[tuple[int, str]], reader: Sequence[tuple[int, str]]) -> bool:
+    """Whether what one command sets is known to another, by the :func:`_shells` of each."""
+    if tuple(reader[: len(setter)]) != tuple(setter):
+        return False
+    return all(sign != "[" for _, sign in reader[len(setter) :])
 
 
 class _Walk:
@@ -253,8 +291,10 @@ class _Walk:
                     self._at, self._by_first = behind, False
                 return self._knowing(ends, stops, until)
             before, at = (ends, stops), self._at
+            shell = self._shell()
             step = self._chain()
             if self._peek() == "&":
+                self._back_to(shell)
                 # Nobody waits for it, so nothing here says how it ended.
                 both = _either(step.shut.zero, step.shut.fail)
                 step = _Ends(zero=_Way(both.did if both else {}))
@@ -330,12 +370,23 @@ class _Walk:
         self._strict = strict
         return ends
 
+    def _shell(self) -> tuple[bool, bool, dict[str, _Code]]:
+        """What the shell has set."""
+        return self._strict, self._whole_pipe, dict(self._names)
+
+    def _back_to(self, shell: tuple[bool, bool, dict[str, _Code]]) -> None:
+        """What ran since had a shell of its own."""
+        self._strict, self._whole_pipe, self._names = shell[0], shell[1], dict(shell[2])
+
     def _pipe(self) -> _Ends:
         by_first, self._by_first = self._by_first, False
+        shell = self._shell()
         ends = self._command()
         while self._peek() == "|":
             self._at += 1
+            self._back_to(shell)
             first, last = ends.shut, self._command().shut
+            self._back_to(shell)
             if by_first and (ran := _either(last.zero, last.fail)) is not None:
                 ends = _Ends(_beside(first.zero, ran), _beside(first.fail, ran))
             elif self._whole_pipe:
@@ -351,11 +402,13 @@ class _Walk:
         token = self._take()
         if isinstance(token, int):
             return self._ran(token) if token >= 0 else self._assigned(~token)
-        if token == "(":
-            kept = self._strict, self._whole_pipe, dict(self._names)
+        if token in ("(", "["):
+            shell = self._shell()
+            if token == "[":  # `set -e; bash -c "…"`: that one goes on after a failure
+                self._back_to((False, False, {}))
             inner = self.line(")")
             self._skip(")")
-            self._strict, self._whole_pipe, self._names = kept
+            self._back_to(shell)
             return inner.shut
         if token == "{":
             inner = self.line("}")

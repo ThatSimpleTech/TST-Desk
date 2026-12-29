@@ -46,6 +46,17 @@ TOLD = [
     "set -e\nfor d in a b; do npm test; done",
     "until npm test; do exit 1; done",
     "files=(a b); npm test ${files[@]}",
+    # What stays in the shell that set it (TD-5605).
+    "(npm test; rc=$?; exit $rc)",
+    "{ npm test; rc=$?; }; exit $rc",
+    "eval 'set -e'; npm test; echo ok",
+    "npm test; rc=$?; (rc=0); exit $rc",
+    "npm test; rc=$?; { rc=0; } | cat; exit $rc",
+    "bash -c 'fail=0; npm test || fail=1; exit $fail'",
+    "fail=0; for t in a b; do npm test || fail=1; done; exit $fail",
+    "set -e; bash -c 'npm test'; echo ok",
+    "set -e; (npm test; echo ok)",
+    "set -o pipefail; (npm test | cat)",
 ]
 #: Lines that hide something: what is said must be true, whatever each check ended with.
 HIDING = [
@@ -69,6 +80,22 @@ HIDING = [
     "npm test; ! npm test",
     "npm test | cat; [ $? -eq 0 ]",
     "n=0; until npm test; do n=1; break; done",
+    # A name that was set in a shell of its own is not known outside (TD-5605).
+    "bash <<'EOF'\nnpm test; rc=$?\nEOF\nexit $rc",
+    "(npm test; rc=$?); exit $rc",
+    "{ npm test; rc=$?; } | cat; exit $rc",
+    "{ npm test; rc=$?; } & wait; exit $rc",
+    "npm test; rc=$?; bash -c 'exit $rc'",
+    "fail=0; (npm test || fail=1); exit $fail",
+    "fail=0; bash -c 'npm test || fail=1'; exit $fail",
+    "fail=0; echo a | while read f; do npm test || fail=1; done; exit $fail",
+    "fail=0; for t in a b; do { npm test || fail=1; } & done; wait; exit $fail",
+    # Nor does a shell that the line starts have its `set -e` and `pipefail`.
+    "set -o pipefail; timeout 60 bash -c 'npm test 2>&1 | cat'",
+    "set -e; bash -c 'npm test; echo done'",
+    "set -e; bash <<'EOF'\nnpm test\necho done\nEOF",
+    "set -euo pipefail\nbash <<'EOF'\nnpm test | cat\nEOF\npytest",
+    "bash -c 'set -e; true'; npm test; pytest",
 ]
 
 
@@ -223,6 +250,13 @@ def test_a_check_that_fails_behind_a_bang_takes_its_pass_back(tmp_path: Path) ->
         "awk -F, '$3 > 5 {print $1}' a.csv",
         "sed -n '/foo/,/bar/p' a.txt",
         "sed 's/a/b/g' a.txt | head",
+        "sed 's/a/b/' a.txt -n",
+        "sed -e 's/a/b/' -- a.txt",
+        "awk '{print $1 \";\" $2}' a.csv",
+        "awk '/\"/ {print $1; n++} $2 > 3' a.csv",
+        "awk '{print $1 / 2} # > the half' a.csv",
+        # What follows the program is a file to awk: it says that there is no "-i".
+        "gawk '{print $1}' -i inplace a.csv",
         "uniq -c a.txt",
         "top -bn1 | head -20",
         "ip -br addr show",
@@ -241,6 +275,14 @@ def test_a_command_that_only_shows_is_a_look(command: str) -> None:
         "awk 'BEGIN{system(\"rm x\")}'",
         "gawk -i inplace '{print}' a",
         "sed -i s/a/b/ a.txt",
+        "sed 's/a/b/' -i a.txt",
+        "sed s/a/b/ a.txt --in-place",
+        "sed s/a/b/ a.txt -ni.bak",
+        "sed -n p a.txt -e 'w out'",
+        'awk \'{print $1 ";" > "x"}\' a.csv',
+        'awk \'/"/ {print $1 "}" >> "x"}\' a.csv',
+        "awk '{print $1,\n $2 > \"x\"}' a.csv",
+        'awk \'{print ";" | "sort -o x"}\' a.csv',
         "sed 's/a/b/w out' a",
         "sed -n 'w out' a",
         "sed 's/a/b/e' a",

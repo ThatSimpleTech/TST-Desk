@@ -63,6 +63,7 @@ import re
 import shlex
 import tempfile
 from collections.abc import Callable, Iterable, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from enum import StrEnum
 from itertools import pairwise
@@ -196,11 +197,13 @@ def _in_git_global_dir(folded: Sequence[str], path: Path) -> bool:
     if any(_names_config_home(a) and b == _GIT_GLOBAL_DIR for a, b in pairwise(folded)):
         return True
     where = _fold(canonical_path(path).parts)
-    for folder in _git_global_dirs():
-        base = _fold(canonical_path(folder).parts)
-        if where[: len(base)] == base:
-            return True
-    return False
+    seen = _SEEN.get()
+    bases = seen.git_folders if seen is not None else None
+    if bases is None:
+        bases = [_fold(canonical_path(folder).parts) for folder in _git_global_dirs()]
+        if seen is not None:
+            seen.git_folders = bases
+    return any(where[: len(base)] == base for base in bases)
 
 
 def _fold(parts: Sequence[str]) -> tuple[str, ...]:
@@ -379,7 +382,50 @@ def canonical_path(path: Path) -> Path:
     that points outside is correctly detected as outside (mirrors the
     boundary enforcement in TD-602).
     """
-    return Path(os.path.abspath(os.path.realpath(path)))
+    seen = _SEEN.get()
+    if seen is None:
+        return Path(os.path.abspath(os.path.realpath(path)))
+    known = seen.places.get(path)
+    if known is None:
+        known = seen.places[path] = Path(seen.resolved(os.fspath(path)))
+    return known
+
+
+class _Seen:
+    """What the rules have read for one call (TD-5605). ``cp cache/* out/`` names every file
+    in ``cache``, and each rule asks for each of them where it really is."""
+
+    def __init__(self) -> None:
+        self.places: dict[Path, Path] = {}
+        self.git_folders: list[tuple[str, ...]] | None = None
+        self._folders: dict[str, str] = {}
+        self._danger: dict[tuple[str, Path | None], Danger] = {}
+
+    def resolved(self, path: str) -> str:
+        """``realpath``, with the folder that many files stand in resolved once."""
+        folder, name = os.path.split(path)
+        if os.name != "posix" or not folder or name in ("", ".", ".."):
+            return os.path.abspath(os.path.realpath(path))
+        real = self._folders.get(folder)
+        if real is None:
+            real = self._folders[folder] = os.path.abspath(os.path.realpath(folder))
+        file = os.path.join(real, name)
+        return os.path.abspath(os.path.realpath(file)) if os.path.islink(file) else file
+
+    def danger(self, command: str, root: Path | None) -> Danger:
+        read = self._danger.get((command, root))
+        if read is None:
+            read = self._danger[command, root] = read_danger(command, root)
+        return read
+
+
+#: Set while one call is classified, and only then: the next one looks again.
+_SEEN: ContextVar[_Seen | None] = ContextVar("seen_by_the_rules", default=None)
+
+
+def _read_danger(command: str, root: Path | None) -> Danger:
+    seen = _SEEN.get()
+    return read_danger(command, root) if seen is None else seen.danger(command, root)
 
 
 def is_in_workspace(boundary: Boundary, path: Path) -> bool:
@@ -735,7 +781,7 @@ def _rule_shell_steering_write(req: DecisionRequest, boundary: Boundary) -> bool
     command, root = _shell_command(req), boundary.workspace_root
     if command is None or root is None:
         return False
-    danger = read_danger(command, root)
+    danger = _read_danger(command, root)
     return any(
         is_steering_write(boundary, t) for t in _shell_target_paths(command, danger, boundary)
     ) or any(
@@ -748,7 +794,7 @@ def _rule_shell_exec_later_write(req: DecisionRequest, boundary: Boundary) -> bo
     command = _shell_command(req)
     if command is None:
         return False
-    danger = read_danger(command, boundary.workspace_root)
+    danger = _read_danger(command, boundary.workspace_root)
     return any(
         is_exec_later_write(boundary, t) for t in _shell_target_paths(command, danger, boundary)
     )
@@ -804,7 +850,7 @@ def _rule_shell_dangerous(req: DecisionRequest, boundary: Boundary) -> bool:
     if command is None:
         return False
     root = boundary.workspace_root
-    danger = read_danger(command, root)
+    danger = _read_danger(command, root)
     if danger.privileged or danger.disk_tool or danger.force_push or danger.cleans:
         return True
     if danger.installs and not boundary.container:
@@ -1745,6 +1791,13 @@ class DecisionClassifier:
             A :class:`Classification` naming the first firing rule, or one
             with ``decision_class``/``rule`` as ``None`` if no rule fired.
         """
+        token = _SEEN.set(_Seen())
+        try:
+            return self._classify(request)
+        finally:
+            _SEEN.reset(token)
+
+    def _classify(self, request: DecisionRequest) -> Classification:
         for rule in RULE_TABLE:
             if rule.match(request, self.boundary):
                 allowed = rule.allowed_by(request, self.boundary) if rule.allowed_by else ()

@@ -231,6 +231,10 @@ OTHER_PROMISES = [
     "J'ajouterai ensuite le tableau.",
     "Je vais l'ajouter au tableau.",
     "Je le corrigerai maintenant.",
+    "Die Seite steht. Danach schreibe ich die Tests.",
+    "Dann \u00e4ndere ich noch die \u00dcberschrift.",
+    "La page est l\u00e0. Puis j'ajouterai le tableau.",
+    "Ensuite, je corrige le pied de page.",
 ]
 
 #: And what only looks like one there.
@@ -273,6 +277,16 @@ OTHER_ORDINARY = [
     "Here is the French text: Je vais créer le tableau.",
     "The letter:\n\nLiebe Anna,\nich werde dich besuchen.\nViele Grüße,\nTom",
     "„Ich werde kommen“ steht im Brief.",
+    # How something works, or is done now (TD-5605).
+    "Ich nutze jetzt SQLite statt JSON.",
+    "Ich verwende jetzt den neuen Schl\u00fcssel.",
+    "Die Funktion beginnt bei null. Dann addiere ich die Steuer.",
+    "Ich werde oft gefragt, ob das geht.",
+    "Wenn der Test fehlschl\u00e4gt, werde ich benachrichtigt.",
+    "Je commence toujours par lire le fichier.",
+    "Je continue de recommander SQLite.",
+    "Je passe \u00e0 la ligne apr\u00e8s chaque mot, comme demand\u00e9.",
+    "Puis je fais la somme des lignes.",
     "I'm moving on.",
     "I moved on to the price table.",
 ]

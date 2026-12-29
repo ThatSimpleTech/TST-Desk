@@ -7,14 +7,19 @@ rule is matched (only those that never change what runs), the readings
 assignment and redirect peeled off in turn, the program without its
 folder, and git without its own options), and the strings the command runs
 as commands (``eval``, ``sh -c``, ``cmd /c``, an ``alias`` value, a ``trap``
-action).
+action), and the commands another program is given to run (``find -exec``,
+``git submodule foreach``, ``watch``), which only ``ask`` and ``never`` rules see.
 """
 
 from __future__ import annotations
 
 import itertools
 import re
+import shlex
+from collections import deque
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 from typing import Literal
 
 Dialect = Literal["posix", "cmd"]
@@ -179,7 +184,36 @@ _DENY_WRAPPERS: dict[str, _Opts] = {
     "exec": _Opts(short_value="a"),
     "command": _Opts(),
     "builtin": _Opts(),
+    # They run what follows as it is, too (TD-5605).
+    "gtimeout": _ALLOW_WRAPPERS["timeout"],
+    "setsid": _Opts(),
+    "ionice": _Opts(short_value="cnpPu", long_value=frozenset({"class", "classdata"})),
+    "chrt": _Opts(short_value="DPT", operands=1),
+    "taskset": _Opts(operands=1),
+    "flock": _Opts(short_value="Ew", long_value=frozenset({"timeout", "wait"}), operands=1),
+    "strace": _Opts(short_value="abeEIoOpPsSuUX"),
+    "ltrace": _Opts(short_value="aAdDeFlnopsuwx"),
+    "unbuffer": _Opts(),
+    "caffeinate": _Opts(short_value="tw"),
+    "busybox": _Opts(),
+    "toybox": _Opts(),
 }
+#: They run the words that follow as one line, and no program of theirs is named by them.
+_LINE_RUNNERS: dict[str, _Opts] = {
+    "watch": _Opts(short_value="nq", long_value=frozenset({"interval", "equexit"})),
+    "parallel": _Opts(
+        short_value="aCdEIjLnNPsS",
+        long_value=frozenset(
+            {"arg-file", "arg-sep", "colsep", "delay", "delimiter", "joblog", "jobs", "load"}
+            | {"max-args", "max-procs", "memfree", "replace", "results", "retries", "sshlogin"}
+            | {"tagstring", "timeout", "tmpdir", "wd", "workdir"}
+        ),
+    ),
+}
+#: ``$(which git) push`` runs git.
+_LOOKED_UP = re.compile(
+    r"(?:\$\(|`)\s*(?:which|command\s+-v|type\s+-p)\s+([\w./+-]+)(?:\s+2>\s*/dev/null)?\s*[)`]"
+)
 
 
 def _skip_options(words: list[str], k: int, opts: _Opts, *, strict: bool) -> int | None:
@@ -234,7 +268,9 @@ def _peel_once(words: list[str], k: int) -> int | None:
     if redirect is not None:
         return k + 1 if redirect.group(1) else k + 2
     opts = _DENY_WRAPPERS.get(basename(word))
-    return None if opts is None else _skip_options(words, k, opts, strict=False)
+    if opts is None or _own_line(words[k:]) is not None:
+        return None
+    return _skip_options(words, k, opts, strict=False)
 
 
 def peel_all(words: list[str]) -> int:
@@ -245,6 +281,64 @@ def peel_all(words: list[str]) -> int:
             break
         k = nxt
     return k
+
+
+def _own_line(words: list[str]) -> str | None:
+    """The line that ``env -S 'LINE' …`` and ``flock FILE -c 'LINE'`` run, or None (TD-5605)."""
+    if basename(words[0]) == "flock":
+        at = _skip_options(words, 0, _DENY_WRAPPERS["flock"], strict=False)
+        given = words[at:] if at is not None else []
+        return given[1] if len(given) > 1 and given[0] in ("-c", "--command") else None
+    if basename(words[0]) != "env":
+        return None
+    for k, word in enumerate(words[1:], start=1):
+        if not word.startswith("-") or word == "--":
+            return None
+        long = word.startswith("--split-string")
+        if not long and (word.startswith("--") or "S" not in word.partition("u")[0]):
+            continue
+        value = word.partition("=")[2] if long else word.partition("S")[2]
+        rest = words[k + 1 :] if value else words[k + 2 :]
+        return " ".join([value or "".join(words[k + 1 : k + 2]), *map(shlex.quote, rest)])
+    return None
+
+
+def given_commands(words: list[str], *, found: Sequence[str] = ()) -> list[str]:
+    """The lines that a program is given to run, beside those of :func:`run_strings`
+    (TD-5605): of ``env -S``, ``flock -c``, ``watch``, ``parallel``, ``find -exec`` and
+    ``git submodule foreach``. *found*: what stands for the ``{}`` of ``find``."""
+    k = peel_all(words)
+    if k >= len(words):
+        return []
+    if (line := _own_line(words[k:])) is not None:
+        return [line]
+    name, rest = program_name(words[k]), words[k + 1 :]
+    if name in _LINE_RUNNERS:
+        at = _skip_options(words, k, _LINE_RUNNERS[name], strict=False) or len(words)
+        given = list(itertools.takewhile(lambda word: not word.startswith(":::"), words[at:]))
+        # `parallel ::: 'git push' 'ls'` runs each of them.
+        return [" ".join(given)] if given else [w for w in words[at:] if w[:3] != ":::"]
+    if name == "find":
+        return [line for command in _executed(rest) for line in _for_each(command, found)]
+    if name == "git" and past_git_options(rest)[:1] == ["submodule"]:
+        each = past_git_options(past_git_options(rest)[1:])
+        given = past_git_options(each[1:]) if each[:1] == ["foreach"] else []
+        return [given[0] if len(given) == 1 else shlex.join(given)] if given else []
+    return []
+
+
+def _executed(args: list[str]) -> Iterator[list[str]]:
+    """The commands after ``-exec`` and the like, up to their ``;`` or ``+``."""
+    for at, arg in enumerate(args):
+        if arg in ("-exec", "-execdir", "-ok", "-okdir"):
+            given = list(itertools.takewhile(lambda w: w != ";", args[at + 1 :]))
+            if "{}" in given and given[given.index("{}") + 1 :][:1] == ["+"]:
+                given = given[: given.index("{}") + 1]
+            yield given
+
+
+def _for_each(command: list[str], found: Sequence[str]) -> list[str]:
+    return [shlex.join(w.replace("{}", file) for w in command) for file in found or ("{}",)]
 
 
 def allow_start(raw: list[str]) -> int:
@@ -315,41 +409,51 @@ def brace_words(word: str) -> list[str] | None:
 
 
 def _expand_braces(word: str) -> list[str]:
-    group = _brace_group(word)
-    if group is None:
-        return [word]
-    start, end, alternatives = group
+    # A word can hold thousands of groups, a JSON text for one, so none calls this again
+    # (TD-5605). What waits is a word each at least: the last ones are all that is needed.
+    waiting = deque([(word, 0)], maxlen=_MAX_BRACE_WORDS)
     out: list[str] = []
-    for alternative in alternatives:
-        # Each round removes a pair of braces, so this ends.
-        out.extend(_expand_braces(word[:start] + alternative + word[end:]))
-        if len(out) >= _MAX_BRACE_WORDS:
-            break
-    return out[:_MAX_BRACE_WORDS]
-
-
-def _brace_group(word: str) -> tuple[int, int, list[str]] | None:
-    """The first ``{a,b}`` or ``{1..3}`` in *word*: its span and its parts."""
-    for start, c in enumerate(word):
-        if c != "{" or word[start - 1 : start] == "$":
+    while waiting and len(out) < _MAX_BRACE_WORDS:
+        word, at = waiting.pop()
+        group = _brace_group(word, at)
+        if group is None:
+            out.append(word)
             continue
-        depth, parts, last = 0, [], start + 1
-        for end in range(start + 1, len(word)):
-            ch = word[end]
-            if ch == "{":
-                depth += 1
-            elif ch == "}" and depth:
-                depth -= 1
-            elif ch == "}":
-                parts.append(word[last:end])
-                found = parts if len(parts) > 1 else _sequence(parts[0])
-                if found is not None:
-                    return start, end + 1, found
+        start, end, alternatives = group
+        before, behind = word[:start], word[end:]
+        first = alternatives[:_MAX_BRACE_WORDS]
+        waiting.extend((before + one + behind, start) for one in reversed(first))
+    return out
+
+
+_BRACES = re.compile(r"\$?\{|[},]")
+
+
+def _brace_group(word: str, at: int = 0) -> tuple[int, int, list[str]] | None:
+    """The first ``{a,b}`` or ``{1..3}`` in *word* from *at* on: its span and its parts."""
+    first: tuple[int, int, list[int]] | None = None
+    opened: list[tuple[int, list[int]]] = []
+    for sign in _BRACES.finditer(word, at):
+        if sign.group() != "," and sign.group() != "}":
+            opened.append((sign.start() if sign.group() == "{" else -1, []))
+        elif not opened:
+            continue
+        elif sign.group() == ",":
+            opened[-1][1].append(sign.start())
+        else:
+            start, commas = opened.pop()
+            within = first is not None and start > first[0]
+            if start >= 0 and not within and (commas or _sequence(word[start + 1 : sign.start()])):
+                first = start, sign.start(), commas
+            if first is not None and not opened:
                 break
-            elif ch == "," and not depth:
-                parts.append(word[last:end])
-                last = end + 1
-    return None
+    if first is None:
+        return None
+    start, end, commas = first
+    if not commas:
+        return start, end + 1, _sequence(word[start + 1 : end]) or []
+    cuts = [start, *commas, end]
+    return start, end + 1, [word[a + 1 : b] for a, b in pairwise(cuts)]
 
 
 def _sequence(text: str) -> list[str] | None:
@@ -365,7 +469,8 @@ def _sequence(text: str) -> list[str] | None:
 
 def program_name(word: str) -> str:
     """*word* as a rule names the program: no folder, and on Windows no
-    ``.exe``-style extension (``C:\\Tools\\curl.EXE`` → ``curl``)."""
-    name = basename(word)
+    ``.exe``-style extension (``C:\\Tools\\curl.EXE`` → ``curl``). ``$(which git)`` is git."""
+    looked_up = _LOOKED_UP.fullmatch(word) if word[:1] in ("$", "`") else None
+    name = basename(looked_up.group(1) if looked_up is not None else word)
     stem, dot, ext = name.rpartition(".")
     return stem if dot and stem and ext.lower() in _RUNNABLE_EXTENSIONS else name

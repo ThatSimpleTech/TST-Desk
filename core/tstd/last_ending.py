@@ -60,6 +60,7 @@ from .protocol import ToolResult as ToolResultEvent
 from .task_list import explained, names_step, shares_word
 from .tools.results import ToolResult
 from .turn_outcome import NEED_TEXT_CHARS
+from .unmerged import UNMERGED
 from .work_checks import changed_files, shown_command, took_effect
 
 if TYPE_CHECKING:
@@ -90,6 +91,11 @@ class Asked:
             return _names_it(self._message, left)
         return names_step(self._message, left.content)
 
+    def names_file(self, files: str) -> bool:
+        """Whether the message names one of the *files*, as an ending lists them."""
+        said = {Path(word).name for word in re.findall(_SAID, self._message.casefold())}
+        return any(Path(file).name in said for file in files.casefold().split(", "))
+
 
 class LastEnding:
     """How the last job on the chat's branch ended, and what was logged since."""
@@ -109,10 +115,27 @@ class LastEnding:
         named = [need.text for need in self.needs if need.reason == NEVER_MADE]
         return [file for file in named if not (self._root and (self._root / file).exists())]
 
+    def _asked(self) -> Asked:
+        """What the message that this turn answers says."""
+        said = [e for e in self._since if isinstance(e, UserTurn) and e.steer is None][-1:]
+        return Asked(" ".join(words_of(said)))
+
+    def conflict(self) -> tuple[str, bool] | None:
+        """The files it named that git could not merge, and whether the message goes on with
+        them. One told as from before is told again only then (TD-5605)."""
+        asked = self._asked()
+        for told, needs in ((False, self.needs), (True, self.before)):
+            for need in needs:
+                if need.reason != UNMERGED:
+                    continue
+                own = asked.goes_on if told else asked.no_job
+                own = own or asked.names_file(need.text)
+                return (need.text, own) if own or not told else None
+        return None
+
     def carry_into(self, work: JobChecks) -> None:
         """Give the checks it named that have not passed since to the turn's *work*."""
-        said = [e for e in self._since if isinstance(e, UserTurn) and e.steer is None][-1:]
-        asked = Asked(" ".join(words_of(said)))
+        asked = self._asked()
         work.before = self._checks()
         for check in list(work.before):
             check.told = check.told and (not asked.goes_on or _inline(check) == check.left)

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -98,6 +100,60 @@ async def test_a_file_taken_away_is_a_change_and_one_made_again_is_none(work: Pa
     (work / "old.log").write_text("old")
     made = await _seen(work, [_sh(command)], lambda: (work / "old.log").write_text("new"))
     assert not made.by_command(command, work).changes
+
+
+def _git(root: Path, *args: str) -> None:
+    who = ("-c", "user.name=T", "-c", "user.email=t@example.com")
+    subprocess.run(["git", *who, *args], cwd=root, check=True, capture_output=True)
+
+
+#: Each takes away `src/a.py`, which git keeps, and does not say so.
+TAKES = [
+    "find . -name a.py -delete",
+    "ls src/a.py | xargs rm",
+    "python3 -c 'import os; os.remove(\"src/a.py\")'",
+    "bash clean.sh",
+    "make clean",
+    "for f in src/*.py; do rm $f; done",
+    "pytest -q && bash clean.sh",
+    "pytest -q; find src -type f -delete",
+]
+
+
+@pytest.mark.parametrize("command", TAKES)
+async def test_a_kept_file_that_a_command_takes_away_without_a_word(
+    work: Path, command: str
+) -> None:
+    """TD-5605: only `rm`, `git rm` and `mv` were seen to take a file away."""
+    _git(work, "init", "-q")
+    _git(work, "add", "-A")
+    gone = await _seen(work, [_sh(command)], (work / "src/a.py").unlink)
+    edits = gone.by_command(command, work)
+    assert edits.after == (str(work / "src/a.py"),)
+    assert edits.changes and all(name[0] != "pytest" for name in edits.untouched)
+    # It was gone before: the command did nothing to it.
+    again = await _seen(work, [_sh(command)], lambda: None)
+    assert not again.by_command(command, work).after
+    # Of a file that git does not keep nobody says anything.
+    other = await _seen(work, [_sh(command)], (work / "new.txt").touch)
+    assert not other.by_command(command, work).after
+
+
+async def test_a_kept_file_is_named_once_and_only_when_it_is_gone(work: Path) -> None:
+    _git(work, "init", "-q")
+    _git(work, "add", "-A")
+    folder = "rm -rf src; echo $?"
+    gone = await _seen(work, [_sh(folder)], lambda: shutil.rmtree(work / "src"))
+    assert gone.by_command(folder, work).after == ("src",)
+    # git forgets it, and the file stays.
+    script = "bash forget.sh"
+    kept = await _seen(work, [_sh(script)], lambda: _git(work, "rm", "-q", "--cached", "b.txt"))
+    assert not kept.by_command(script, work).changes
+    # A line that only looks or that checks asks git for nothing.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("tstd.file_changes._there", None)
+        for line in ("ls src", "pytest -q", "git status && git add -A", "mkdir -p a; cp b.txt a"):
+            await _seen(work, [_sh(line)], lambda: None)
 
 
 async def test_a_tool_that_writes_the_same_changes_nothing(work: Path) -> None:

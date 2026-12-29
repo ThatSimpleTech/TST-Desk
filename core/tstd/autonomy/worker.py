@@ -10,6 +10,8 @@ never to A — fail toward asking, not toward acting.
 
 from __future__ import annotations
 
+import asyncio
+import glob
 import hashlib
 import json
 from collections.abc import Awaitable, Callable
@@ -276,6 +278,13 @@ class AmbiguousClassifier:
         """Whether plan mode refuses *request* now; no worker call (TD-5161)."""
         return plan_mode_refuses(request, self._static.boundary)
 
+    async def _by_rule(self, request: DecisionRequest) -> Classification:
+        """What the static table says. A ``*`` may stand for thousands of files, and the rules
+        look at each: that goes beside the thread that serves all chats (TD-5605)."""
+        if request.tool_name == "shell" and glob.has_magic(str(request.arguments.get("command"))):
+            return await asyncio.to_thread(self._static.classify, request)
+        return self._static.classify(request)
+
     async def classify(self, request: DecisionRequest) -> Classification:
         """Classify *request*, consulting the connector when ambiguous.
 
@@ -286,7 +295,7 @@ class AmbiguousClassifier:
             or a disabled remote connector.
         """
         await prepare_read_only(request, self._static.boundary)
-        static = self._static.classify(request)
+        static = await self._by_rule(request)
         if static.decision_class is not None:
             return static
 

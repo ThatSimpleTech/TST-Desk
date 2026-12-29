@@ -129,6 +129,7 @@ from .goal_end import (
     ask_again,
     ask_user_once,
     asks_for_goal,
+    asks_for_the_rest,
     clean_met,
     goal_line,
     left_out_question,
@@ -707,6 +708,8 @@ class TurnTodoLoop:
         # Those of them that the message names: they count in how this turn's job ends, until
         # the agent, told of them, says that the goal is met.
         self._named = {i.content for i in self._at_start if asked.names(i)}
+        if self._named and asks_for_the_rest(message):
+            self._named |= {i.content for i in self._at_start if i.status in OPEN_STATUSES}
         if place:
             self._stand_at(place)
         elif self._has_work_before() and says_go_on(message):
@@ -729,6 +732,13 @@ class TurnTodoLoop:
             before = session.work_goal
             await set_task_list(session, session.task_list, goal)
             await note_goal_change(session, before, goal, by_app=True)
+
+    async def take_over_conflicts(self) -> None:
+        """A merge that the last ending named as still in conflict stays named (TD-5605)."""
+        root, found = self._root(), LastEnding(self.session).conflict()
+        if root is not None and found is not None and not self.session.autonomy:
+            text, own = found
+            await self.unmerged.carry(text, root, own=own)
 
     def _go_on_as_before(self) -> str:
         """A failed turn is tried again: take over what it had done, and return its message."""
@@ -934,6 +944,8 @@ class TurnTodoLoop:
             self._answered |= {i.content for i in self._left().waits}
             said = Asked("\n".join(texts))
             named = {i.content for i in self.session.task_list if said.names(i)}
+            if named and asks_for_the_rest("\n".join(texts)):
+                named |= {i.content for i in self.older_open() if i.status in OPEN_STATUSES}
             self._named |= named
             self._offered -= named
         self.in_pause = False

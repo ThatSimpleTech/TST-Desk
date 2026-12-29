@@ -13,10 +13,10 @@ from pathlib import Path
 
 import pytest
 
-from tests.chat_turns import GOAL, Chat, left_before, listed, named, say, shell, write
+from tests.chat_turns import GOAL, Chat, left_before, listed, met, named, say, shell, write
 from tests.test_ending_table import BUILD, project
 from tstd import task_list
-from tstd.goal_end import NEEDS_USER_NOTE
+from tstd.goal_end import NEEDS_USER_NOTE, asks_for_the_rest
 from tstd.last_ending import LastEnding
 from tstd.mock import Script
 from tstd.protocol import SteerPoint, TaskListItem, TurnComplete, TurnNeed, UserTurn
@@ -851,3 +851,58 @@ def test_a_long_line_from_before_is_cut_like_the_rest() -> None:
     )
     line = ending_of(ended.model_copy(update={"before": before}))
     assert line is not None and line.endswith("Step 4 is still open; and 2 more.")
+
+
+# ── Named with the rest (TD-5605) ────────────────────────────────────────
+
+THREE = ("Write the header", FOOTER, "Write the menu")
+
+
+def _header(status: str) -> Script:
+    """The whole list, with only the header moved on."""
+    return listed(*((name, status if name == THREE[0] else "pending") for name in THREE))
+
+
+@pytest.mark.parametrize(
+    ("message", "outcome", "left"),
+    [
+        ("Write the header and then finish the rest.", "needs_you", 2),
+        ("Write the header, then do everything else on the list too.", "needs_you", 2),
+        ("Write the header.", "checked", 0),
+        ("Write the header and leave the rest for now.", "checked", 0),
+    ],
+)
+async def test_the_rest_is_asked_for_too(
+    project: Path, message: str, outcome: str, left: int
+) -> None:
+    chat = Chat(project)
+    await set_task_list(chat.session, [TaskListItem(content=name) for name in THREE])
+    ended = await chat.send(
+        message,
+        *[_header("in_progress"), write(path="header.py"), shell(BUILD), _header("done")],
+        *[say("Yes, the check passed."), shell(BUILD), *met("It is there.", 8)],
+    )
+    others = [("open", name) for name in THREE[1:]]
+    assert (ended.outcome, named(ended)) == (outcome, others[:left])
+    assert left_before(ended) == others[left:]
+    await chat.close()
+
+
+@pytest.mark.parametrize(
+    ("message", "rest"),
+    [
+        ("Write the header, and the other steps.", True),
+        ("Do the footer first, then the remaining items.", True),
+        ("Write the header. Then finish what\u2019s left.", True),
+        ("Haz el header y luego todo lo que falta.", True),
+        ("Haz el pie y despu\u00e9s el resto.", True),
+        ("Write the header, the rest can wait.", False),
+        ("Write the header and the rest stays as it is.", False),
+        ("Write the header like the rest of the page.", False),
+        ("Write the header and the rest of the page.", False),
+        ("Write the header, but do not do the rest.", False),
+        ("Escribe el pie, lo dem\u00e1s puede esperar.", False),
+    ],
+)
+def test_the_words_for_the_rest(message: str, rest: bool) -> None:
+    assert asks_for_the_rest(message) is rest

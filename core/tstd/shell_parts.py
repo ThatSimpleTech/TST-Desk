@@ -75,7 +75,8 @@ class Part:
     source: str = ""
     #: What stands before the program: ``then``, ``FOO=1``, ``timeout 60``.
     led: tuple[str, ...] = ()
-    #: The brackets of the groups that begin with it, and of those that end with it.
+    #: The brackets of the groups that begin with it, and of those that end with it. The
+    #: script of a shell that the line starts is a group too: it opens with ``[`` (TD-5605).
     opens: str = ""
     closes: str = ""
     #: How many ``$( … )`` it stands in. Those a command holds come right before it.
@@ -85,6 +86,9 @@ class Part:
     group_targets: tuple[str, ...] = ()
     #: The files that ``<`` feeds it.
     sources: tuple[str, ...] = ()
+    #: The commands of the ``$( … )`` in the texts it is fed, which the shell runs before it
+    #: (TD-5605). They are in none of the :func:`parts`: what they print is only text.
+    in_text: tuple[str, ...] = ()
 
     @property
     def writes(self) -> bool:
@@ -126,6 +130,7 @@ def parts(command: str) -> list[Part] | None:
                 closes=last.closes + ends,
                 background=part.background,
                 group_targets=last.group_targets + part.targets,
+                in_text=last.in_text + part.in_text,
             )
         else:
             begins = opens + ("{" if first == ["{"] else "")
@@ -256,7 +261,22 @@ def _part(seg: Seg, joint: Joint, *, background: bool = False) -> Part:
         source=unquote(feeds[-1][1], posix) if feeds and feeds[-1][0] == "<" else "",
         led=tuple(words[:start]),
         sources=tuple(unquote(word, posix) for sign, word in feeds if sign == "<"),
+        in_text=_run_in_text(feeds, seg.bodies),
     )
+
+
+def _run_in_text(feeds: Sequence[tuple[str, str]], bodies: Sequence[str]) -> tuple[str, ...]:
+    """The commands in the *bodies* that the shell reads before it hands them over: those of
+    a ``<<EOF`` without quotes."""
+    ends = [word for sign, word in feeds if sign in ("<<", "<<-")]
+    found: list[str] = []
+    for end, body in zip(ends, bodies, strict=False):
+        if any(mark in end for mark in "'\"\\") or not ("$(" in body or "`" in body):
+            continue
+        reader = Scanner(body, "posix", 1)
+        reader.run_body()
+        found += [text for _, _, text in reader.inner]
+    return tuple(found)
 
 
 def _without_redirects(

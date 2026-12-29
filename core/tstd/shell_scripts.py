@@ -67,7 +67,8 @@ def _fed_script(options: Sequence[str], text: str) -> str | None:
 
 
 def _in_place(shell: Part, inner: Sequence[Part]) -> list[Part]:
-    """*inner* as a group that stands where *shell* stood."""
+    """*inner* as a group that stands where *shell* stood. ``eval`` runs it in the same shell,
+    any other in one of its own, with none of what this one has set (TD-5605)."""
     keywords = tuple(word for word in shell.led if word in _LEADS)
     if "!" in shell.led:
         return [shell]  # a code turned round is read of one command, not of a group
@@ -88,11 +89,12 @@ def _in_place(shell: Part, inner: Sequence[Part]) -> list[Part]:
     if keywords:  # they stand in front of the group
         before = [Part((), joint, led=keywords, opens=opens, depth=shell.depth)]
         joint, opens = ";", ""
-    group[0] = replace(group[0], joint=joint, opens=f"{opens}({group[0].opens}")
+    begins, ends = "{}" if shell.words[0] == "eval" else "[)"
+    group[0] = replace(group[0], joint=joint, opens=f"{opens}{begins}{group[0].opens}")
     last = group[-1]
     group[-1] = replace(
         last,
         group_targets=last.group_targets + shell.targets + shell.group_targets,
-        closes=f"{last.closes}){shell.closes}",
+        closes=f"{last.closes}{ends}{shell.closes}",
     )
     return before + group
