@@ -4,9 +4,10 @@ usage: outliving_engine.py VERSION|- [--refuses-outlive] then what the host pass
 
 One engine per data folder, a port file with `outlive`, `hello_ack` with
 `engine_version`, `list_sessions`, `list_jobs`, `drain` with `between_steps`,
-and `shutdown`. The test holds the other end in the data folder: `work` is the
-number of busy chats, `step` exists while one is in the middle of a step, and
-`heard` gets a line for each start, message and end.
+`user_message` and `shutdown`. The test holds the other end in the data folder:
+`work` is the number of busy chats, `waiting` of those that wait for their model
+server, `step` exists while one is in the middle of a step, and `heard` gets a
+line for each start, message and end. It ends when that folder is gone.
 """
 
 import base64, fcntl, hashlib, json, os, signal, socket, struct, sys, threading, time
@@ -21,6 +22,8 @@ parent = int(args[args.index("--parent-pid") + 1]) if "--parent-pid" in args els
 outlive = "--outlive" in args
 at = lambda name: os.path.join(folder, name)
 connected = []
+# The `drain`s that wait, and until when no turn begins after one.
+draining, held_until = [], 0.0
 
 
 def hear(what, **more):
@@ -28,11 +31,15 @@ def hear(what, **more):
         fh.write(json.dumps({"pid": os.getpid(), "what": what, **more}) + "\n")
 
 
-def work():
+def number(name):
     try:
-        return int(open(at("work"), encoding="utf-8").read() or 0)
+        return int(open(at(name), encoding="utf-8").read() or 0)
     except (OSError, ValueError):
         return 0
+
+
+def work():
+    return number("work")
 
 
 def end(why):
@@ -40,15 +47,20 @@ def end(why):
         os.remove(at("port.json"))
     except OSError:
         pass
-    hear("end", why=why)
-    os._exit(0)
+    try:
+        hear("end", why=why)
+    finally:
+        os._exit(0)
 
 
 def watch_the_window():
     while True:
         time.sleep(0.05)
+        if not os.path.isdir(folder):
+            end("the test is over")
         try:
-            os.kill(parent, 0)
+            if parent:
+                os.kill(parent, 0)
         except OSError:
             if not outlive or (not connected and not work()):
                 end("the window is gone")
@@ -85,6 +97,7 @@ def messages(conn):
 
 
 def answer(conn, message):
+    global held_until
     kind = message["type"]
     if kind == "hello":
         ack = {"type": "hello_ack"}
@@ -92,7 +105,8 @@ def answer(conn, message):
         return
     hear(kind, **{k: v for k, v in message.items() if k != "type"})
     if kind == "list_sessions":
-        send(conn, {"type": "session_list", "sessions": [{"busy": True}] * work()})
+        waits = [{"busy": True, "waiting_for_server": True}] * number("waiting")
+        send(conn, {"type": "session_list", "sessions": [{"busy": True}] * work() + waits})
     elif kind == "list_jobs":
         jobs = json.load(open(at("jobs"), encoding="utf-8")) if os.path.exists(at("jobs")) else []
         send(conn, {"type": "job_list", "jobs": jobs})
@@ -101,9 +115,15 @@ def answer(conn, message):
         stops = message.get("between_steps") and version != "-"
         busy = lambda: os.path.exists(at("step")) if stops else work() > 0
         until = time.monotonic() + message["timeout_s"]
+        draining.append(until)
         while busy() and time.monotonic() < until:
             time.sleep(0.02)
+        draining.remove(until)
+        held_until = time.monotonic() + message["hold_s"]
         send(conn, {"type": "drain_result", "running": ["a chat"] if busy() else []})
+    elif kind == "user_message":
+        held = draining or time.monotonic() < held_until
+        send(conn, {"type": "error", "code": "daemon_draining"} if held else {"type": "taken"})
     elif kind == "shutdown":
         if message.get("stop_work"):
             open(at("work"), "w").close()
@@ -136,8 +156,7 @@ for _ in range(100):
         time.sleep(0.1)
 else:
     sys.exit(1)
-if parent:
-    threading.Thread(target=watch_the_window, daemon=True).start()
+threading.Thread(target=watch_the_window, daemon=True).start()
 server = socket.socket()
 server.bind(("127.0.0.1", 0))
 server.listen(8)

@@ -42,6 +42,8 @@ mod keeper;
 pub(crate) mod log_files;
 mod replace;
 mod shutdown;
+#[cfg(all(test, unix))]
+pub(crate) mod stand_in;
 mod start;
 mod system_exit;
 mod working;
@@ -163,6 +165,8 @@ pub struct DaemonHandle {
     outlive_refused: Arc<AtomicBool>,
     /// The person ends everything ([`Self::stop_everything`]).
     stop_work: Arc<AtomicBool>,
+    /// A starting engine can't be told to give up, as on Windows.
+    starts_cannot_be_dropped: bool,
     /// Set on the first [`Self::request_shutdown`]. Distinguishes an
     /// in-app quit (wait out [`SHUTDOWN_GRACE`]) from a system quit.
     shutdown_started: Arc<Mutex<Option<Instant>>>,
@@ -213,6 +217,20 @@ impl DaemonHandle {
     pub fn stop_everything(&self) {
         self.stop_work.store(true, Ordering::SeqCst);
         self.request_shutdown();
+    }
+
+    /// Whether a quit lets an engine finish its start, and only then stops it.
+    ///
+    /// "Stop everything" does: the turns that were open when the last engine
+    /// ended are on the disk, and the next engine goes on with them unless one
+    /// is told not to. With none there, one is started for it.
+    fn quit_finishes_a_start(&self) -> bool {
+        self.stop_work.load(Ordering::SeqCst) || self.starts_cannot_be_dropped
+    }
+
+    /// Whether a quit now takes as long as a start of the engine.
+    pub(crate) fn quit_waits_for_a_start(&self) -> bool {
+        self.conn_info().is_none() && self.quit_finishes_a_start()
     }
 
     /// System quit, which never called [`Self::request_shutdown`].
@@ -309,6 +327,10 @@ fn new_handle(tell: Tell, spawn: Spawn, data_dir: PathBuf) -> DaemonHandle {
         again: Arc::new(Notify::new()),
         outlive_refused: Arc::new(AtomicBool::new(false)),
         stop_work: Arc::new(AtomicBool::new(false)),
+        // It has no signal that a starting engine hears, and killing it leaves
+        // what it unpacked. Left alone it would go on without a window, with
+        // the turns that were open when it last ended (TD-5603).
+        starts_cannot_be_dropped: cfg!(windows),
         shutdown_started: Arc::new(Mutex::new(None)),
         system_exit: Arc::new(AtomicBool::new(false)),
         conn: Arc::new(Mutex::new(None)),
@@ -404,8 +426,13 @@ async fn run_supervision(h: DaemonHandle) {
     // Taken from a window that is gone, for the engine it left (TD-5603).
     let mut inherited: Option<Keeper> = None;
     loop {
-        // Ask to stop may already be set before this loop body runs.
-        if h.shutdown.load(Ordering::SeqCst) {
+        // Ask to stop may already be set before this loop body runs. One that
+        // a crashed window left is stopped all the same, and with "Stop
+        // everything" an engine has to hear that nothing goes on later.
+        if h.shutdown.load(Ordering::SeqCst)
+            && !h.stop_work.load(Ordering::SeqCst)
+            && live_port_file(&h.data_dir).is_none()
+        {
             break;
         }
 
@@ -413,21 +440,24 @@ async fn run_supervision(h: DaemonHandle) {
             emit(&h, "starting", None, restart);
         }
 
-        let spawn = h.spawn.clone();
-        let spawn = move |dir: &Path| spawn(dir);
-        let acquired = acquire_daemon_with(&h.data_dir, spawn, h.asked_to_stop()).await;
+        let asked = h.clone();
+        let spawn = move |dir: &Path| match asked.shutdown.load(Ordering::SeqCst) {
+            true if !asked.stop_work.load(Ordering::SeqCst) => Err(QUIT_WHILE_STARTING.into()),
+            _ => (asked.spawn)(dir),
+        };
+        let acquired = acquire_daemon_with(&h.data_dir, spawn, h.asked_to_drop_a_start()).await;
         let (mut watch, mut ws, port_file, mut pid) = match acquired {
             Ok(acquired) => acquired,
-            Err(why) if h.shutdown.load(Ordering::SeqCst) => {
-                log::info!("{why}");
-                break;
-            }
             Err(why)
                 if why == start::REFUSED_AN_OPTION
                     && !h.outlive_refused.swap(true, Ordering::SeqCst) =>
             {
                 log::info!("{why}; starting it without --outlive");
                 continue;
+            }
+            Err(why) if h.shutdown.load(Ordering::SeqCst) => {
+                log::info!("{why}");
+                break;
             }
             Err(e) => {
                 log::error!("{e}");
@@ -543,7 +573,7 @@ async fn run_supervision(h: DaemonHandle) {
                 stalls = 0;
                 continue;
             }
-            () = replace::ready(|| Some(engine.clone())), if gives_way => {
+            () = replace::gives_way(engine.clone()), if gives_way => {
                 log::info!(
                     "tstd (pid {pid}) is of version {}, this app of {}; replacing it",
                     version.unwrap_or("not named"),
@@ -732,13 +762,14 @@ impl ChildWatch {
 const QUIT_WHILE_STARTING: &str = "the app was quit while tstd was starting";
 
 /// Attach when `port.json` names a live listener; otherwise spawn. *stop*
-/// resolves when the person quits, and ends the start (TD-5605).
+/// resolves when the person quits, and ends the start (TD-5605). It does not
+/// end the greeting: that engine may be one that a crashed window left at its
+/// work, and only an engine that answered can be stopped (TD-5603).
 async fn acquire_daemon_with(
     data_dir: &Path,
     spawn: impl FnOnce(&Path) -> Result<tokio::process::Child, String>,
     stop: impl Future<Output = ()>,
 ) -> Result<(ChildWatch, ClientWs, PortFile, u32), String> {
-    tokio::pin!(stop);
     if let Some(mut pf) = live_port_file(data_dir) {
         log::info!(
             "tstd already running at port {} (pid {}); attaching",
@@ -746,11 +777,7 @@ async fn acquire_daemon_with(
             pf.pid
         );
         let pid = pf.pid;
-        let answer = tokio::select! {
-            answer = greet(pf.port, &pf.token) => answer,
-            () = &mut stop => return Err(QUIT_WHILE_STARTING.into()),
-        };
-        match answer {
+        match greet(pf.port, &pf.token).await {
             Ok((ws, version)) => {
                 pf.engine_version = version;
                 return Ok((ChildWatch::Attached, ws, pf, pid));
@@ -803,9 +830,6 @@ async fn start_or_join(
             pf.engine_version = version;
             return Ok((ChildWatch::Attached, ws, pf, pid));
         }
-        // Windows has no signal that a starting engine hears, and killing it
-        // leaves what it unpacked. It ends by itself once the app is gone.
-        Err(e) if cfg!(windows) && e == QUIT_WHILE_STARTING => return Err(e),
         Err(e) => {
             reap_tree(&mut child, pid).await;
             return Err(e);

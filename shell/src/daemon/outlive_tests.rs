@@ -1,134 +1,18 @@
 //! An engine that outlives its window (TD-5603): who looks after it, how it
 //! ends, and what becomes of one of another version. The engine is a stand-in
-//! process ([`outliving_engine.py`]) with the faces agreed with `core/tstd`.
+//! process ([`super::stand_in`]) with the faces agreed with `core/tstd`.
 
-use std::path::{Path, PathBuf};
-use std::process::Stdio;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
-use tokio::process::{Child, Command};
+use tokio::process::Command;
 
 use super::keeper::Keeper;
 use super::replace::VERSION;
-use super::{outliving_handle, pid_is_alive, run_supervision, spawn_daemon_with, DaemonHandle};
-
-const ENGINE: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/src/daemon/outliving_engine.py"
-);
-/// What the windows were told, in order.
-type Told = Arc<Mutex<Vec<serde_json::Value>>>;
-
-struct Folder(PathBuf);
-
-impl Folder {
-    fn new() -> Self {
-        static N: AtomicU32 = AtomicU32::new(0);
-        let n = N.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("tst-5603-{}-{n}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        Self(dir)
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        std::fs::write(self.0.join(name), text).unwrap();
-    }
-
-    /// The lines of `heard` that say *what*.
-    fn heard(&self, what: &str) -> Vec<serde_json::Value> {
-        let text = std::fs::read_to_string(self.0.join("heard")).unwrap_or_default();
-        text.lines()
-            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
-            .filter(|line| line["what"] == what)
-            .collect()
-    }
-
-    /// An engine that some window started, or nobody.
-    async fn engine(&self, version: &str, window: Option<u32>, outlive: bool) -> Child {
-        let mut cmd = Command::new("python3");
-        cmd.arg(ENGINE).arg(version).arg("--data-dir").arg(&self.0);
-        if let Some(pid) = window {
-            cmd.arg("--parent-pid").arg(pid.to_string());
-        }
-        if outlive {
-            cmd.arg("--outlive");
-        }
-        let child = cmd
-            .process_group(0)
-            .stdout(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()
-            .unwrap();
-        until("an engine", || self.0.join("port.json").exists()).await;
-        child
-    }
-
-    /// A window, whose own engine would be of this app's version.
-    fn window(&self) -> (DaemonHandle, Told) {
-        self.window_with(&["python3", ENGINE, VERSION])
-    }
-
-    fn window_with(&self, engine: &[&str]) -> (DaemonHandle, Told) {
-        let told: Told = Arc::default();
-        let list = told.clone();
-        let engine: Vec<String> = engine.iter().map(|word| word.to_string()).collect();
-        let handle = outliving_handle(
-            Arc::new(move |status| list.lock().unwrap().push(status.clone())),
-            self.0.clone(),
-            move |dir: &Path, outlive| {
-                let mut argv = engine.clone();
-                argv.extend(outlive.then(|| "--outlive".to_string()));
-                spawn_daemon_with(dir, &argv)
-            },
-        );
-        tokio::spawn(run_supervision(handle.clone()));
-        (handle, told)
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-async fn until(what: &str, done: impl Fn() -> bool) {
-    let started = Instant::now();
-    while !done() {
-        assert!(started.elapsed() < Duration::from_secs(25), "never: {what}");
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-}
-
-fn connected(told: &Told) -> usize {
-    let told = told.lock().unwrap();
-    told.iter().filter(|s| s["state"] == "connected").count()
-}
-
-fn last(told: &Told) -> serde_json::Value {
-    told.lock().unwrap().last().cloned().unwrap_or_default()
-}
-
-fn states(told: &Told) -> Vec<String> {
-    let told = told.lock().unwrap();
-    told.iter()
-        .map(|s| s["state"].as_str().unwrap().to_string())
-        .collect()
-}
-
-/// The process id of a window that has crashed.
-fn crashed_window() -> u32 {
-    let mut child = std::process::Command::new("true").spawn().unwrap();
-    child.wait().unwrap();
-    child.id()
-}
-
-async fn quit(window: &DaemonHandle) {
-    window.request_shutdown();
-    window.wait_for_done().await;
-}
+use super::stand_in::{
+    connected, crashed_window, last, quit, send_a_message, states, until, Folder, ENGINE,
+};
+use super::{pid_is_alive, spawn_daemon_with};
 
 #[tokio::test]
 async fn the_next_window_finds_the_running_engine_and_looks_after_it() {
@@ -225,6 +109,118 @@ async fn stop_everything_says_that_nothing_goes_on_later() {
         let asked = folder.heard("shutdown");
         assert_eq!(asked.len(), 1);
         assert_eq!(asked[0]["stop_work"], true, "left behind: {left_behind}");
+    }
+}
+
+/// The app is quit in its first moment, and the engine that a crashed window
+/// left is still being greeted. The app went, and that engine worked on
+/// without a window.
+#[tokio::test]
+async fn a_quit_reaches_the_engine_that_is_being_greeted() {
+    for everything in [false, true] {
+        let folder = Folder::new();
+        folder.write("work", "2");
+        let mut left = folder.engine(VERSION, Some(crashed_window()), true).await;
+        let (window, told) = folder.window();
+        assert_eq!(connected(&told), 0);
+        match everything {
+            true => window.stop_everything(),
+            false => window.request_shutdown(),
+        }
+        window.wait_for_done().await;
+        let ended = left.try_wait().unwrap();
+        assert!(ended.is_some(), "it goes on, everything: {everything}");
+        let asked = folder.heard("shutdown");
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0]["stop_work"] == true, everything);
+        assert_eq!(folder.heard("start").len(), 1, "a second engine");
+    }
+}
+
+/// No question was asked then either.
+#[tokio::test]
+async fn the_engine_that_is_being_greeted_is_asked_what_it_does() {
+    let folder = Folder::new();
+    folder.write("work", "2");
+    let _left = folder.engine(VERSION, Some(crashed_window()), true).await;
+    let (window, told) = folder.window();
+    assert_eq!(connected(&told), 0);
+    assert_eq!(window.work_at_stake().await, Some(2));
+    quit(&window).await;
+}
+
+/// What was at work when the last engine ended goes on with the next one. So
+/// one that is only starting is told, and one is started when there is none.
+#[tokio::test]
+async fn stop_everything_reaches_an_engine_that_starts_or_is_down() {
+    for down in [false, true] {
+        let folder = Folder::new();
+        folder.write("work", "2");
+        let (window, told) = folder.window();
+        if down {
+            until("connected", || connected(&told) == 1).await;
+            let pid = window.child_pid().unwrap() as i32;
+            // SAFETY: a signal to a process this test started.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+            until("down", || last(&told)["state"] == "crashed").await;
+        } else {
+            until("starting", || last(&told)["state"] == "starting").await;
+        }
+        assert!(!window.quit_waits_for_a_start());
+        window.stop_everything();
+        assert!(window.quit_waits_for_a_start(), "the app goes before it");
+        window.wait_for_done().await;
+        let asked = folder.heard("shutdown");
+        assert_eq!(asked.len(), 1, "down: {down}, told {:?}", states(&told));
+        assert_eq!(asked[0]["stop_work"], true);
+        assert_eq!(folder.heard("start").len(), 1 + usize::from(down));
+        assert_eq!(folder.heard("end").len(), 1, "it was left alone");
+    }
+}
+
+/// An engine that can't be started must not keep the app.
+#[tokio::test]
+async fn stop_everything_tries_a_broken_engine_once() {
+    let folder = Folder::new();
+    let log = r#"echo >> "$3/tried"; exit 1"#;
+    let (window, told) = folder.window_with(&["sh", "-c", log, "sh"]);
+    until("down", || last(&told)["restart"] == 4).await;
+    let tried = || {
+        std::fs::read_to_string(folder.0.join("tried"))
+            .unwrap()
+            .lines()
+            .count()
+    };
+    assert!(window.does_not_come_back());
+    assert_eq!(tried(), 4);
+    window.stop_everything();
+    window.wait_for_done().await;
+    assert_eq!(tried(), 5);
+}
+
+/// Windows: a starting engine hears nothing, so it was left alone, "it ends by
+/// itself once the app is gone". One with `--outlive` doesn't, when there are
+/// open turns to go on with.
+#[tokio::test]
+async fn where_a_start_cannot_be_dropped_a_quit_waits_for_it() {
+    for windows in [true, false] {
+        let folder = Folder::new();
+        folder.write("work", "1");
+        // As long as unpacking takes, and no signal is heard meanwhile.
+        let run = r#"echo > "$4/begun"; sleep 1; exec python3 "$0" "$@""#;
+        let engine = ["sh", "-c", run, ENGINE, VERSION];
+        let (window, _) = folder.window_as_on(windows, &engine);
+        until("a start", || folder.0.join("begun").exists()).await;
+        assert_eq!(window.quit_waits_for_a_start(), windows);
+        let asked = Instant::now();
+        quit(&window).await;
+        // Elsewhere it is dropped at once, and never comes to listen.
+        assert_eq!(asked.elapsed() > Duration::from_millis(600), windows);
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let times = usize::from(windows);
+        assert_eq!(folder.heard("start").len(), times);
+        assert_eq!(folder.heard("shutdown").len(), times);
+        assert_eq!(folder.heard("end").len(), times, "it was left alone");
     }
 }
 
@@ -330,6 +326,39 @@ async fn an_engine_of_another_version_gives_way_between_two_steps() {
     quit(&window).await;
 }
 
+/// The person only opened the app. While one chat ran a test suite of an hour,
+/// each message to another one was refused, "send it again in a few seconds".
+#[tokio::test]
+async fn an_engine_that_makes_room_takes_messages_between_its_tries() {
+    let folder = Folder::new();
+    folder.write("work", "1");
+    folder.write("step", "an hour of tests");
+    let _old = folder.engine("0.0.1", Some(crashed_window()), true).await;
+    let (window, told) = folder.window();
+    until("connected", || connected(&told) == 1).await;
+    until("a first try", || !folder.heard("drain").is_empty()).await;
+
+    let began = Instant::now();
+    let mut answers = Vec::new();
+    while began.elapsed() < Duration::from_secs(24) {
+        answers.push(send_a_message(&window).await["type"] == "taken");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    let refused = answers.iter().filter(|taken| !**taken).count();
+    let longest = answers.split(|taken| *taken).map(<[bool]>::len).max();
+    println!(
+        "{refused} of {} refused, {longest:?} in a row",
+        answers.len()
+    );
+    // "In a few seconds", and it is tried again and again.
+    assert!(longest.unwrap() * 250 < 5000, "{answers:?}");
+    assert!(folder.heard("shutdown").is_empty());
+    let tries = folder.heard("drain");
+    let tries = tries.iter().filter(|ask| ask["between_steps"] == true);
+    assert!(tries.count() > 1);
+    quit(&window).await;
+}
+
 /// An engine from before TD-5603 can't go on with a turn. `tst` started this
 /// one, so no window has it.
 #[tokio::test]
@@ -347,6 +376,11 @@ async fn an_older_engine_gives_way_when_its_work_is_done() {
     until("the new engine", || connected(&told) == 2).await;
     assert!(old.wait().await.unwrap().success());
     assert!(window.child_pid().is_some());
+    // No turn may begin between the last look and its end.
+    let held = folder.heard("drain");
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0]["timeout_s"], 0);
+    assert!(held[0]["hold_s"].as_u64().unwrap() > 0);
     quit(&window).await;
 }
 
@@ -396,5 +430,19 @@ async fn the_engine_keeps_the_files_open_that_the_app_was_started_with() {
     if cfg!(target_os = "linux") {
         let seen = std::fs::read_to_string(folder.0.join("seen")).unwrap();
         assert_eq!(Path::new(seen.trim()), folder.0.join("mount"));
+    }
+}
+
+/// A test that failed left its engine as a process for ever: the folder was
+/// gone, and with it the thread that ends the engine.
+#[tokio::test]
+async fn a_stand_in_engine_ends_with_the_folder_of_its_test() {
+    for window in [Some(std::process::id()), None] {
+        let folder = Folder::new();
+        folder.write("work", "1");
+        let mut engine = folder.engine(VERSION, window, true).await;
+        drop(folder);
+        let ended = tokio::time::timeout(Duration::from_secs(10), engine.wait()).await;
+        assert!(ended.expect("it stays").unwrap().success());
     }
 }

@@ -112,7 +112,13 @@ mod tests {
         let first = Keeper::take(&dir).expect("nobody has it");
         assert!(Keeper::take(&dir).is_none());
         drop(first);
-        assert!(Keeper::take(&dir).is_some());
+        // A process that another test starts just now holds a copy of the open
+        // file until it runs its program.
+        let next = (0..100).find_map(|_| {
+            std::thread::sleep(Duration::from_millis(20));
+            Keeper::take(&dir)
+        });
+        assert!(next.is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

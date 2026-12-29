@@ -6,6 +6,11 @@
 //! No work is lost for it. An engine that names its version stops each turn
 //! before its next model call, and the next engine goes on with them. One
 //! that doesn't name it can't do that, so its work is waited for.
+//!
+//! An engine takes no messages while it waits for that. An update waits as
+//! long as a step lasts: the person asked for it, and can restart now or
+//! later. Nobody asked for this change of engines, so it waits for a moment
+//! only, and tries again after a pause in which the chats go on.
 
 use std::time::Duration;
 
@@ -20,6 +25,11 @@ pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The longest wait that one `drain` may ask for. It is asked again after.
 const STEP_WAIT: Duration = Duration::from_secs(600);
+/// For an engine that makes room without being asked: a refused message can be
+/// sent again "in a few seconds", as the engine then says.
+const MOMENT: Duration = Duration::from_secs(3);
+/// Between two of those moments.
+const PAUSE: Duration = Duration::from_secs(15);
 /// New turns are held back this much longer, until the shutdown arrives.
 const HOLD: Duration = Duration::from_secs(30);
 /// Between two looks at an engine that can't stop between two steps.
@@ -55,7 +65,7 @@ impl DaemonHandle {
     /// Resolves when a restart of the engine cuts no step off. New turns are
     /// held back from now on, until [`Self::go_on`].
     pub(crate) async fn ready_to_restart(&self) {
-        ready(|| self.conn_info()).await;
+        ready(|| self.conn_info(), STEP_WAIT, LOOK_EVERY).await;
     }
 
     pub(crate) async fn go_on(&self) {
@@ -65,25 +75,37 @@ impl DaemonHandle {
     }
 }
 
+/// Resolves when *engine*, of another version, can make room for this app's
+/// own. Its chats hardly notice that it is tried.
+pub(super) async fn gives_way(engine: ConnInfo) {
+    let pause = match engine.engine_version {
+        Some(_) => PAUSE,
+        // Nothing is held back while it is at work.
+        None => LOOK_EVERY,
+    };
+    ready(|| Some(engine.clone()), MOMENT, pause).await;
+}
+
 /// Resolves when the engine can be stopped and no work is lost by it.
 /// *engine* is asked each time: it may have been started again meanwhile.
-pub(super) async fn ready(engine: impl Fn() -> Option<ConnInfo>) {
+/// *step*: how long at most it is held in one go for a step to end.
+async fn ready(engine: impl Fn() -> Option<ConnInfo>, step: Duration, pause: Duration) {
     let mut idle = 0;
     loop {
         if let Some(engine) = engine() {
-            match can_stop(&engine, &mut idle).await {
+            match can_stop(&engine, &mut idle, step).await {
                 Ok(true) => return,
                 Ok(false) => {}
                 Err(e) => log::warn!("the engine did not say whether it can stop: {e}"),
             }
         }
-        tokio::time::sleep(LOOK_EVERY).await;
+        tokio::time::sleep(pause).await;
     }
 }
 
-async fn can_stop(engine: &ConnInfo, idle: &mut u32) -> Result<bool, String> {
+async fn can_stop(engine: &ConnInfo, idle: &mut u32, step: Duration) -> Result<bool, String> {
     if engine.engine_version.is_some() {
-        return between_steps(engine).await;
+        return between_steps(engine, step).await;
     }
     // Twice, for the moment between two turns of one run.
     *idle = match working::count(engine).await? {
@@ -97,9 +119,13 @@ async fn can_stop(engine: &ConnInfo, idle: &mut u32) -> Result<bool, String> {
 }
 
 /// Every turn stops before its next model call. The engine answers when none
-/// is in the middle of a step any more.
-async fn between_steps(engine: &ConnInfo) -> Result<bool, String> {
-    drain(engine, STEP_WAIT, HOLD, true).await.map(|n| n == 0)
+/// is in the middle of a step any more, or after *step*; then they go on.
+async fn between_steps(engine: &ConnInfo, step: Duration) -> Result<bool, String> {
+    if drain(engine, step, HOLD, true).await? == 0 {
+        return Ok(true);
+    }
+    release(engine).await;
+    Ok(false)
 }
 
 /// Holds new turns back and looks once more; lets them through again when one

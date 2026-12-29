@@ -5,7 +5,7 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use tokio_tungstenite::tungstenite::Message;
 
-use super::{connect_handshake, ConnInfo, DaemonHandle};
+use super::{connect_handshake, live_port_file, ConnInfo, DaemonHandle, DaemonStatus};
 
 /// A person who quits waits no longer than this for an engine that is silent.
 const ANSWER_TIME: Duration = Duration::from_secs(3);
@@ -14,12 +14,33 @@ impl DaemonHandle {
     /// Agents in the middle of a turn that end with this host. `None` when
     /// none can be lost (the engine is another window's) or it did not say.
     pub(crate) async fn work_at_stake(&self) -> Option<usize> {
-        self.child_pid()?;
-        let conn = self.conn_info()?;
-        let working = tokio::time::timeout(ANSWER_TIME, count(&conn)).await;
-        match working {
-            Ok(Ok(count)) => Some(count),
-            Ok(Err(e)) => {
+        self.count(count_working).await
+    }
+
+    /// The same, and the chats that wait for their model server. They go on
+    /// after the next start, so a quit loses nothing of them; but an app that
+    /// promised to quit when the work is done is not done before them.
+    pub(crate) async fn work_to_finish(&self) -> Option<usize> {
+        self.count(count_unfinished).await
+    }
+
+    async fn count(&self, count: fn(&serde_json::Value) -> usize) -> Option<usize> {
+        let asked = async {
+            if live_port_file(&self.data_dir).is_some() {
+                // Quit in the first moment of the app: the engine that is
+                // being greeted may be one that a crashed window left at its
+                // work.
+                let mut status = self.status_rx.clone();
+                let _ = status.wait_for(|s| *s != DaemonStatus::Starting).await;
+            }
+            self.child_pid()?;
+            let conn = self.conn_info()?;
+            Some(ask(&conn, "list_sessions", "session_list").await)
+        };
+        match tokio::time::timeout(ANSWER_TIME, asked).await {
+            Ok(None) => None,
+            Ok(Some(Ok(list))) => Some(count(&list)),
+            Ok(Some(Err(e))) => {
                 log::warn!("quit: tstd did not say what is running: {e}");
                 None
             }
@@ -81,18 +102,25 @@ async fn ask(engine: &ConnInfo, question: &str, answer: &str) -> Result<serde_js
     Err("the connection closed".into())
 }
 
-/// `busy` is a turn in flight. Not counted: another computer's chats, which
-/// go on there, and a chat that waits for its model server, which goes on by
-/// itself after the next start.
+/// `busy` is a turn in flight, or an unattended run between two of its turns.
+/// Not counted: another computer's chats, which go on there.
+fn at_work(list: &serde_json::Value) -> impl Iterator<Item = &serde_json::Value> {
+    let rows = list["sessions"].as_array().map(Vec::as_slice);
+    rows.unwrap_or(&[])
+        .iter()
+        .filter(|row| row["busy"] == true && row["machine"].is_null())
+}
+
+/// Not counted either: a chat that waits for its model server, which goes on
+/// by itself after the next start.
 fn count_working(list: &serde_json::Value) -> usize {
-    let Some(rows) = list["sessions"].as_array() else {
-        return 0;
-    };
-    rows.iter()
-        .filter(|row| {
-            row["busy"] == true && row["machine"].is_null() && row["waiting_for_server"] != true
-        })
+    at_work(list)
+        .filter(|row| row["waiting_for_server"] != true)
         .count()
+}
+
+fn count_unfinished(list: &serde_json::Value) -> usize {
+    at_work(list).count()
 }
 
 #[cfg(test)]
@@ -120,6 +148,8 @@ mod tests {
             {"session_id": "e", "state": "running", "busy": true, "waiting_for_server": true},
         ]});
         assert_eq!(count_working(&list), 2);
+        // "Keep working" waits for the one whose server is away, too.
+        assert_eq!(count_unfinished(&list), 3);
         assert_eq!(
             count_working(&serde_json::json!({"type": "session_list"})),
             0

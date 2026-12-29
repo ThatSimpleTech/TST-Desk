@@ -266,6 +266,14 @@ pub(crate) fn request_quit(app: &tauri::AppHandle) {
     log::info!("quit requested; stopping tstd");
     let handle = app.state::<DaemonHandle>().inner().clone();
     let embeddings = app.state::<EmbeddingsHandle>().inner().clone();
+    // An engine that is only starting has to answer first (TD-5603), and the
+    // supervisor bounds that start itself. The person is not kept waiting.
+    let starting = handle.quit_waits_for_a_start();
+    if starting {
+        for window in app.webview_windows().values() {
+            let _ = window.hide();
+        }
+    }
     handle.request_shutdown();
     embeddings.request_shutdown();
     let app = app.clone();
@@ -273,6 +281,9 @@ pub(crate) fn request_quit(app: &tauri::AppHandle) {
         // Outer bound if the supervisor never reports done. Its own grace
         // is 5s and resolves when the leader is reaped; Exit must not
         // cut that short.
+        if starting {
+            handle.wait_for_done().await;
+        }
         let _ = tokio::time::timeout(std::time::Duration::from_secs(10), async {
             tokio::join!(handle.wait_for_done(), embeddings.wait_for_done());
         })
