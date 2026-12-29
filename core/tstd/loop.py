@@ -151,6 +151,7 @@ from .protocol import (
     RuleActivated,
     SteeringReloaded,
     TierState,
+    TurnCard,
     TurnComplete,
     TurnFailure,
     TurnRetried,
@@ -245,6 +246,7 @@ from .turn_place import (
     told_of_stop,
     turn_spend,
 )
+from .turn_result import Left, left_behind
 from .valid_text import valid_json_text
 from .worker_jobs import STOPPED_CODE
 from .worker_turn import inject_worker_notes, owes_the_turn, wait_for_workers
@@ -590,6 +592,7 @@ async def _emit_turn_complete(
     ending: TurnEnding | None = None,
     failure: TurnFailure | None = None,
     not_run: str | None = None,
+    good_enough: bool = False,
 ) -> None:
     """Emit a ``turn_complete`` event with cost and duration.
 
@@ -601,6 +604,8 @@ async def _emit_turn_complete(
     ``ending`` is how the job ended, for a turn that was one (TD-5521).
     ``failure`` is what the window's card says about it (TD-5530).
     ``not_run`` names the calls that never ran for want of a goal (TD-5524).
+    ``good_enough``: the person took the first version as it is (TD-5601), so a turn that
+    was stopped has a card as well, with the result on it.
     """
     if session.turn_place is not None and session.turn_place.resumed:
         await close_cut_calls(session)
@@ -615,7 +620,7 @@ async def _emit_turn_complete(
     if not failed and error_code is None:
         ending = waits_for_answer(ending, session.asks.need())
     duration = time.time() - turn_start
-    card = None
+    card = TurnCard(state="unchecked") if good_enough else None
     if ending is not None:
         goal = goal_answer(session.event_log.all_events)
         card = make_card(
@@ -626,6 +631,7 @@ async def _emit_turn_complete(
             session.task_list,
             held=session.asks.waiting,
         )
+    left = await left_behind(session) if card is not None else Left()
     await session.event_log.add(
         TurnComplete(
             session_id=session.id,
@@ -643,6 +649,7 @@ async def _emit_turn_complete(
             not_run=not_run,
             failure=failure,
             asks_waiting=len(session.asks.waiting),
+            **left.fields(),
             seq=1,  # overwritten by event log
         )
     )
@@ -771,6 +778,7 @@ async def _finish_stopped_turn(
         return
     if session.state == "paused":
         await session.set_state("running", reason="turn stopped")
+    good_enough = session.good_enough
     session.acknowledge_stop_turn()
     await _emit_turn_complete(
         session,
@@ -779,6 +787,7 @@ async def _finish_stopped_turn(
         tracker,
         failed=False,
         error_code="stopped",
+        good_enough=good_enough,
     )
     log.info(
         "turn stopped",

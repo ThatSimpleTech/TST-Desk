@@ -6350,7 +6350,8 @@ export interface Error extends DaemonEvent {
    *  older daemons. */
   fields?: Record<string, string> | null;
   /** TD-5581: with `worktree_has_changes`, the files that are in no commit, which Merge
-   *  back would commit. Absent from older daemons. */
+   *  back would commit. TD-5601: on a refused `open_result`, the result it asked for.
+   *  Absent from older daemons. */
   files?: string[] | null;
   /** TD-5608: with `worktree_failed`, whether the repository's own check refused the merge
    *  and seems to need something the worktree's copy does not have. The window then offers

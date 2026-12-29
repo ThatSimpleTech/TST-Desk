@@ -8927,7 +8927,8 @@ class Error(DaemonEvent):
     #: field is to blame, and from older daemons.
     fields: dict[str, str] | None = None
     #: TD-5581: with ``worktree_has_changes``, the files that are in no commit,
-    #: which Merge back would commit. Absent from older daemons.
+    #: which Merge back would commit. TD-5601: on a refused ``open_result``, the
+    #: result it asked for. Absent from older daemons.
     files: list[str] | None = None
     #: TD-5608: with ``worktree_failed``, whether the repository's own check
     #: refused the merge and seems to need something the worktree's copy does not
@@ -10656,7 +10657,8 @@ def build_error(
     ``proposal_id`` (TD-5158) the steering proposal it was about, and
     ``comment_ids`` (TD-5132) the line comments a refused send carried.
     ``fields`` (TD-5537) gives the reason for each field of a refused form,
-    and ``files`` (TD-5581) the uncommitted files of a worktree.
+    and ``files`` (TD-5581) the uncommitted files of a worktree, or the result
+    that a refused ``open_result`` asked for (TD-5601).
     ``check_lacks`` (TD-5608) says that a merge may go without the check.
     """
     payload: dict[str, str | bool | list[str] | dict[str, str]] = {

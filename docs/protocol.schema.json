@@ -19495,7 +19495,7 @@
      "default": null
     },
     "files": {
-     "description": "TD-5581: with `worktree_has_changes`, the files that are in no commit, which Merge back would commit. Absent from older daemons.",
+     "description": "TD-5581: with `worktree_has_changes`, the files that are in no commit, which Merge back would commit. TD-5601: on a refused `open_result`, the result it asked for. Absent from older daemons.",
      "anyOf": [
       {
        "items": {

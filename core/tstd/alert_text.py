@@ -14,11 +14,12 @@ from .protocol import (
     PlanReview,
     ProviderRetry,
     QuestionRequest,
+    TodoLoop,
     TurnComplete,
 )
 from .protocol import SessionState as SessionStateEvent
 from .questions import question_text
-from .turn_card import card_line_of
+from .turn_card import FIRST_VERSION, card_line_of, first_version
 
 GOES_ON = "The work goes on by itself when it answers."
 _PAUSED_FALLBACK = "The chat is waiting for you"
@@ -43,6 +44,10 @@ def message_for(event: DaemonEvent) -> str | None:
         # A job says how it ended in the words of its card (TD-5607), and no more: what
         # never ran (TD-5579) stands in the Plan pane.
         return card_line_of(event) or "Turn complete: The agent finished a turn"
+    if isinstance(event, TodoLoop):
+        # Once a job: the event itself comes with a file no second time (TD-5601).
+        ready = first_version(event)
+        return f"{FIRST_VERSION}: {ready}" if ready else None
     if isinstance(event, ProviderRetry):
         # Once per outage: the turn goes on by itself, so nobody has to act.
         if event.waiting is None or event.waiting.tries != 1:
