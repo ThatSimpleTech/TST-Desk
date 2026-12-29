@@ -18530,3 +18530,27 @@ the test of such a quit failed in 5 of 40 runs.
 - [x] A test holds that write back and quits meanwhile; without the change it fails
 
 **Size:** 1 · **Depends on:** TD-5303 · **Status:** Done
+
+### TD-5606 — What a last check of the engine found: half a password on the screen, a deletion cut off, a cancel lost
+
+A program that stopped for half a second in the middle of a password showed what it had written of it. The search
+file could keep words of a deleted chat, and a deletion that was cut off left half a chat behind. A cancel that came
+in the wrong moment was lost, and a cancelled turn read as cut off.
+
+- [x] Nothing that is held back goes out while a password, key or token behind its name is not at its end. All else
+      still shows after half a second
+- [x] The copy of the search file is built anew from its rows, so no word of a deleted chat stays in it
+- [x] A deletion is noted before its first step and finished at the next start, and the list of chats is written once
+      more
+- [x] When the words of a deleted chat could not be taken out, it is tried again later. A file in which an older
+      version deleted something is cleaned, too
+- [x] A quit just after a deletion gives the cleaning no more time than it has, and the next start does the rest
+- [x] A cancel that comes while a wait winds up is kept and raised after it
+- [x] A cancelled turn counts as ended
+- [x] Damaged phone permissions, device trust and job lists are kept and told, as the other files are
+- [x] A private key that follows an `sk-` key without a line end is hidden
+- [x] A `config.yaml` that an earlier version left open to others is closed at the next start
+- [x] Two usage exports of one second are two files, and only the owner can read them
+- [x] Whole jobs for five faults that no job had noticed, and two tests that wait for the right moment
+
+**Size:** 5 · **Depends on:** TD-5568, TD-5569, TD-5571 · **Status:** In review
