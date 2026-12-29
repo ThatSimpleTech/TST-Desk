@@ -142,10 +142,10 @@ def test_a_request_carries_the_core_set_and_names_the_rest() -> None:
     offer = _offer()
     defs = offer()
     browser = _browser_names(offer.registry)
-    assert len(browser) == 8
+    assert len(browser) == 9
     assert set(_names(defs)) == CORE_TOOLS | {TOOL_SEARCH_NAME} | set(browser)
     # The browser is there: its tools follow the core set, none waits.
-    assert _names(defs)[-8:] == browser
+    assert _names(defs)[-9:] == browser
     text = _search_text(defs)
     assert "browser_" not in text
     assert text.startswith("Load tools that are not in your tool list yet.")
@@ -160,6 +160,9 @@ def test_a_request_carries_the_core_set_and_names_the_rest() -> None:
             assert len(line.split(": ", 1)[1]) <= SUMMARY_CHARS, line
     every = {t.name for t in offer.registry.list_tools()} - CORE_TOOLS - {TOOL_SEARCH_NAME}
     every -= set(browser)
+    # Of no use yet, and not named: no plan mode, no skill (TD-5595).
+    assert "exit_plan_mode" not in text and "load_skill" not in text
+    every -= {"exit_plan_mode", "load_skill"}
     assert set(offer.session.deferred_builtin_tools) == every
     assert all(f"- {name}: " in text for name in every)
 
@@ -173,7 +176,7 @@ def test_the_tool_that_hands_over_files_is_there_from_the_start() -> None:
     for window, there in ((SMALL_WINDOW, False), (SMALL_WINDOW + 1, True)):
         defs = offer(tier=TIER.model_copy(update={"context_window": window}))
         assert ("send_file" in _names(defs)) is there
-        assert ("- send_file: " in _search_text(defs)) is not there
+        assert ("send_file" in _search_text(defs)) is not there
         assert core_tools(window) - {"send_file"} <= set(_names(defs))
 
 
@@ -248,7 +251,7 @@ def test_the_browser_is_core_while_there_and_joins_the_end_when_it_comes() -> No
 
     def call(there: bool) -> list[ToolDefinition] | None:
         return offer.deferral.offer(
-            _cu_offered(offer.registry.to_provider_definitions(), browser=there),
+            _cu_offered(offer.registry.to_provider_definitions(), browser=None if there else ()),
             session=offer.session,
             tier="brain",
             tier_cfg=TIER,
@@ -291,9 +294,34 @@ def test_a_tier_pattern_still_defers_the_browser() -> None:
 def test_plan_mode_loads_exit_plan_mode_and_it_stays() -> None:
     offer = _offer()
     assert "exit_plan_mode" not in _names(offer())
+    before = offer()
     planning = flow_tools(plan_mode=True, ultracode=False, workers_named=False)
-    assert _names(offer(planning))[-1] == "exit_plan_mode"
+    planned = offer(planning)
+    assert planned is not None and _names(planned)[-1] == "exit_plan_mode"
+    # All before it is as it was, the names in tool_search too (TD-5595).
+    assert planned[:-1] == before
     # Plan mode over: still sent, so the list never shrinks mid-session.
+    assert _names(offer())[-1] == "exit_plan_mode"
+
+
+def test_a_skill_that_comes_brings_load_skill_to_the_end() -> None:
+    """TD-5595: without a skill there is nothing it could load."""
+    offer = _offer()
+    before = offer()
+    assert "load_skill" not in _names(before)
+    there = flow_tools(plan_mode=False, ultracode=False, workers_named=False, skills=True)
+    assert there == ["load_skill"]
+    after = offer(there)
+    assert after is not None and _names(after)[-1] == "load_skill"
+    assert after[:-1] == before
+    # The last skill is gone: still sent.
+    assert offer() == after
+
+
+def test_a_plan_called_for_before_a_restart_keeps_its_tool() -> None:
+    offer = _offer()
+    call = ToolCall(id="c1", function=FunctionCall(name="exit_plan_mode", arguments="{}"))
+    offer.said.append(ChatMessage(role="assistant", tool_calls=[call]))
     assert _names(offer())[-1] == "exit_plan_mode"
 
 
@@ -441,7 +469,8 @@ async def test_with_the_app_the_browser_comes_mid_session_at_the_end(
     # Side calls (the classifier, memory) carry no tools; the turns' calls do.
     first, second = (_names(call.tools) for call in mock.calls if call.tools)
     assert set(first) == CORE_TOOLS | {TOOL_SEARCH_NAME}
-    browser = _browser_names(dispatcher.registry)
+    # The panel alone: browser_check needs a Chrome (TD-5591).
+    browser = [n for n in _browser_names(dispatcher.registry) if n != "browser_check"]
     assert second == [*first, *browser]
 
 
@@ -475,6 +504,23 @@ async def test_a_planning_turn_is_sent_exit_plan_mode(make_run: Any) -> None:
     await run.send({"type": "set_plan", "on": True})
     await run.turn("plan a greeting")
     assert run.tools(0)[-1] == "exit_plan_mode"
+
+
+async def test_a_chat_is_sent_load_skill_when_there_is_a_skill(make_run: Any) -> None:
+    run: Run = await make_run(
+        [Script(kind="stream", content="Hello."), Script(kind="stream", content="Done.")]
+    )
+    await run.turn("hello")
+    session = run.daemon.session_registry.get(run.sid)
+    assert session is not None
+    skill = Path(session.workspace_path) / ".tst" / "skills" / "greet"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text(
+        "---\nname: greet\ndescription: Say hello\n---\nWave.", encoding="utf-8"
+    )
+    await run.turn("greet me")
+    assert "load_skill" not in run.tools(0)
+    assert run.tools(-1) == [*run.tools(0), "load_skill"]
 
 
 async def test_an_ultracode_turn_is_sent_workflow_and_delegate(make_run: Any) -> None:

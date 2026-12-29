@@ -1,8 +1,9 @@
 """Browser computer-use tool handlers (TD-1710, TD-5471).
 
 Each handler acts on the calling session's own page: its tab in TST
-Desk's browser (the tab id is the session id), or the one page a
-Playwright or test driver has. The definitions the model sees are in
+Desk's browser or in the agent's Chrome (the tab id is the session id), or
+the one page a Playwright or test driver has. ``browser_check`` has a file
+of its own. The definitions the model sees are in
 ``browser_defs``; classification comes from ``Tool.actuates`` and the
 classifier's ``browser-actuation`` rule.
 """
@@ -23,20 +24,27 @@ from ..browser import (
     ChromeBrowser,
     ChromeTab,
     GoAction,
-    PanelBrowserDriver,
+    PanelAndChrome,
+    agents_chrome,
     backend_available,
+    chrome_opens,
+    forget_page,
     render_page_read,
     session_driver,
+    side_panel,
 )
-from ..browser.address import local_address, local_file, own_port, with_port
+from ..browser.address import local_address, local_file
 from ..browser.candidates import candidate_from_node, select_candidate
 from ..browser.logins import LoginStore
+from ..browser.served import ServedPage, served_by_chrome
 from ..browser.sites import SiteAsks, SiteGrants, site_of_url
 from ..cu_indicators import hide_real_display_for_screenshot
 from ..no_page import say_no_page
+from ..page_checks import CHECK
 from ..screen.frames import persist_screen_frame, save_for_model
-from ..session import Session
+from .browser_check import browser_check
 from .browser_defs import register_browser_tools
+from .browser_reach import reached
 from .browser_sign_in import browser_sign_in
 from .results import HandlerRefusal
 
@@ -75,41 +83,31 @@ def _access_folder(local: str, workspace: str | None, own: bool) -> str | None:
     return None if own else os.path.dirname(target)
 
 
-async def _read_access(session: object, url: str, driver: BrowserBackend) -> str | None:
-    local = local_file(url)
+def _workspace(session: object) -> str | None:
+    workspace = getattr(session, "workspace_path", None)
+    return workspace if isinstance(workspace, str) else None
+
+
+async def _read_access(session: object, address: str, in_chrome: bool) -> str | None:
+    local = local_file(address)
     if local is None:
         return None
-    workspace = getattr(session, "workspace_path", None)
-    return await asyncio.to_thread(
-        _access_folder,
-        local,
-        workspace if isinstance(workspace, str) else None,
-        # It looks where a link leads first: the folder alone doesn't show that it was one.
-        isinstance(driver, ChromeBrowser),
-    )
+    # Chrome looks where a link leads first: the folder alone doesn't show that it was one.
+    return await asyncio.to_thread(_access_folder, local, _workspace(session), in_chrome)
 
 
-_MOVED = (
-    "\n\nPort {inside} is taken on this computer, so the browser reaches the server in the "
-    "closed-off space at port {here}."
-)
-
-
-async def _reached(session: object, url: str) -> str:
-    """*url* as this computer reaches it: a server that a command started in the chat's
-    closed-off space has a port here (TD-5592), the same one when it was free."""
-    port = own_port(url)
-    if port is None or not isinstance(session, Session):
-        return url
-    at = await session.way_to(port)
-    return url if at in (None, port) else with_port(url, at)
-
-
-def _page(session: object, backend: BrowserBackend) -> BrowserDriver:
-    """The calling session's page: its own tab when the browser has tabs."""
+def _chat(session: object) -> str:
     session_id = getattr(session, "id", "")
+    return session_id if isinstance(session_id, str) else ""
+
+
+async def _page(session: object, backend: BrowserBackend) -> BrowserDriver:
+    """The calling session's page: its own tab when the browser has tabs."""
+    chat = _chat(session)
     try:
-        return session_driver(backend, session_id if isinstance(session_id, str) else "")
+        if isinstance(backend, PanelAndChrome) and backend.is_in_chrome(chat):
+            await backend.refuse_when_stopped(chat)
+        return session_driver(backend, chat)
     except BrowserError as exc:
         raise _refuse(exc) from exc
 
@@ -136,7 +134,7 @@ async def browser_read(
     logins: LoginStore | None = None,
     tool_call_id: str = "",
 ) -> str:
-    tab = _page(session, driver)
+    tab = await _page(session, driver)
     try:
         page = await tab.read_page()
     except BrowserError as exc:
@@ -154,7 +152,7 @@ async def browser_screenshot(
     driver: BrowserBackend,
     tool_call_id: str = "",
 ) -> str:
-    page = _page(session, driver)
+    page = await _page(session, driver)
     try:
         with hide_real_display_for_screenshot():
             png = await page.screenshot_png()
@@ -173,23 +171,42 @@ async def browser_navigate(
     go: GoAction | None = None,
     tool_call_id: str = "",
 ) -> str:
-    page = _page(session, driver)
-    moved = ""
-    if url is not None and go is None:
-        address = await _reached(session, local_address(url))
-        if address != local_address(url):
-            moved = _MOVED.format(inside=own_port(url), here=own_port(address))
-        step = page.navigate(address, read_access=await _read_access(session, address, driver))
-    elif go is not None and url is None:
-        step = page.go(go)
-    else:
+    if (url is None) == (go is None):
         raise HandlerRefusal("bad_request", "Give either url, or go (back, forward or reload).")
+    moved = ""
     try:
-        result = await step
+        if url is None:
+            page = await _page(session, driver)
+            result = await page.go(go or "reload")
+        else:
+            address, moved = await reached(session, local_address(url))
+            page, result = await _open(session, driver, address)
     except BrowserError as exc:
         raise _refuse(exc) from exc
     await _refresh_frame(session, page, tool_call_id)
-    return await _answer(page, json.dumps(result) + moved)
+    return await _answer(page, json.dumps(result) + (f"\n\n{moved}" if moved else ""))
+
+
+async def _open(
+    session: object, driver: BrowserBackend, address: str
+) -> tuple[BrowserDriver, dict[str, object]]:
+    """Open *address* in the browser that opens such ones; the page, and what came of it."""
+    in_chrome = await chrome_opens(driver, address)
+    folder = await _read_access(session, address, in_chrome)
+    if not isinstance(driver, PanelAndChrome):
+        page = await _page(session, driver)
+        return page, await page.navigate(address, read_access=folder)
+    chat = _chat(session)
+    if not in_chrome:
+        driver.goes_to(chat, chrome=False)
+        page = driver.panel.tab(chat)
+        return page, await page.navigate(address, read_access=folder)
+    await driver.refuse_when_stopped(chat)
+    page = driver.chrome.tab(chat)
+    result = await page.navigate(address, read_access=folder)
+    driver.goes_to(chat, chrome=True)
+    # The side panel stays as it was, so the agent doesn't tell the person to look there.
+    return page, {**result, "in_side_panel": False}
 
 
 async def browser_click(
@@ -200,7 +217,7 @@ async def browser_click(
     button: str = "left",
     tool_call_id: str = "",
 ) -> str:
-    page = _page(session, driver)
+    page = await _page(session, driver)
     try:
         result = await page.click(x=x, y=y, button=button)
     except BrowserError as exc:
@@ -219,7 +236,7 @@ async def browser_type(
     """Type and/or press a key. The text never appears in the result or a log (CU-08)."""
     if not text and key is None:
         raise HandlerRefusal("bad_request", "Give text to type, a key to press, or both.")
-    page = _page(session, driver)
+    page = await _page(session, driver)
     try:
         if key is None:
             result = await page.type_text(text or "")
@@ -238,7 +255,7 @@ async def browser_scroll(
     dy: int = 0,
     tool_call_id: str = "",
 ) -> str:
-    page = _page(session, driver)
+    page = await _page(session, driver)
     try:
         result = await page.scroll(dx=dx, dy=dy)
     except BrowserError as exc:
@@ -254,7 +271,7 @@ async def browser_wait(
     selector: str | None = None,
     tool_call_id: str = "",
 ) -> str:
-    page = _page(session, driver)
+    page = await _page(session, driver)
     try:
         result = await page.wait(timeout_ms=timeout_ms, selector=selector)
     except BrowserError as exc:
@@ -282,7 +299,7 @@ async def browser_pick(
             "browser_pick needs judgments.candidate_selection on; "
             "use browser_screenshot + browser_click",
         )
-    page = _page(session, driver)
+    page = await _page(session, driver)
     try:
         nodes = await page.extract_candidates()
     except BrowserError as exc:
@@ -343,8 +360,54 @@ async def _no_real_browser(*_args: Any, **_kwargs: Any) -> str:
     raise HandlerRefusal("no_real_browser", NO_REAL_BROWSER)
 
 
-async def _never() -> bool:
-    return False
+async def _none_there() -> frozenset[str]:
+    return frozenset()
+
+
+async def _there(driver: BrowserBackend) -> frozenset[str]:
+    """The browser tools that can do something now."""
+    names: set[str] = set()
+    if await backend_available(driver):
+        names |= set(_HANDLERS)
+        if isinstance(driver, ChromeBrowser):
+            # Its profile is an empty one: it is signed in nowhere and types no password.
+            names -= {"browser_sign_in"}
+    chrome = agents_chrome(driver)
+    if chrome is not None and await chrome.available():
+        names.add(CHECK)
+    return frozenset(names)
+
+
+async def _page_to_open(
+    driver: BrowserBackend, name: str, arguments: dict[str, Any], session: object
+) -> ServedPage | None:
+    """The page from the disk that the call opens, and the folder it is served from."""
+    if name == CHECK and agents_chrome(driver) is not None:
+        asked, folder = arguments.get("open"), arguments.get("folder")
+        if not isinstance(asked, str) or not asked.strip():
+            return None
+        within = folder if isinstance(folder, str) and folder else None
+        return await asyncio.to_thread(served_by_chrome, asked, within)
+    url = arguments.get("url") if name == "browser_navigate" else None
+    file = local_file(url) if isinstance(url, str) else None
+    if not isinstance(url, str) or file is None:
+        return None
+    address = local_address(url)
+    in_chrome = await chrome_opens(driver, address)
+    within = await _read_access(session, address, in_chrome)
+    if in_chrome:
+        return await asyncio.to_thread(served_by_chrome, address, within)
+    return ServedPage(await asyncio.to_thread(os.path.realpath, file), within or "")
+
+
+async def _site_to_ask(
+    driver: BrowserBackend, asks: SiteAsks, name: str, arguments: dict[str, Any], session: object
+) -> str | None:
+    """The signed-in site the call acts on; the page in Chrome is signed in nowhere."""
+    in_chrome = isinstance(driver, PanelAndChrome) and driver.is_in_chrome(_chat(session))
+    if in_chrome and name != "browser_navigate":
+        return None
+    return await asks.site_to_ask(name, arguments, session)
 
 
 async def _no_saved_sites() -> set[str]:
@@ -364,6 +427,7 @@ def register_browser_handlers(
     ``no_real_browser`` instead of pretending a page was visited, and is
     never offered (TD-5471). TST Desk's own browser is offered while the
     app answers; a call that comes while it does not is refused with why.
+    ``browser_check`` is offered while this computer has a Chrome (TD-5591).
     With *grants*, its actions on a signed-in site ask once (TD-5471);
     *logins* are the saved logins ``browser_sign_in`` types (TD-5472).
     """
@@ -378,7 +442,14 @@ def register_browser_handlers(
             dispatcher.register_handler(name, partial(handler, driver=driver, logins=logins))
         else:
             dispatcher.register_handler(name, partial(handler, driver=driver))
-    dispatcher.browser_available = _never if stands_in else partial(backend_available, driver)
-    if isinstance(driver, PanelBrowserDriver) and grants is not None:
+    if dispatcher.registry.get(CHECK) is not None:
+        check = _no_real_browser if stands_in else partial(browser_check, driver=driver)
+        dispatcher.register_handler(CHECK, check)
+    dispatcher.browser_tools_there = _none_there if stands_in else partial(_there, driver)
+    dispatcher.browser_page = partial(_page_to_open, driver)
+    dispatcher.browser_page_over = partial(forget_page, driver)
+    panel = side_panel(driver)
+    if panel is not None and grants is not None:
         saved = logins.sites if logins is not None else _no_saved_sites
-        dispatcher.browser_site_check = SiteAsks(driver, grants, saved).site_to_ask
+        asks = SiteAsks(panel, grants, saved)
+        dispatcher.browser_site_check = partial(_site_to_ask, driver, asks)

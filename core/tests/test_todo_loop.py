@@ -351,7 +351,7 @@ async def test_a_finished_list_starts_a_review_and_a_clean_round_ends(tmp_path: 
     assert _kinds(session) == ["review_started", "review_clean"]
     review = _notes(session)[0]
     assert review.startswith(f"{NOTE_PREFIX} Review round 1:")
-    assert "Run each item's check on the work as it is now" in review
+    assert "Check each item on the work as it is now" in review
     assert "Add a todo item for each problem you find" in review
     # The report stands: the round tells only what is new (TD-5607).
     assert "Tell the user only what is different since your last reply" in review

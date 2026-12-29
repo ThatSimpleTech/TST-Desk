@@ -44,7 +44,7 @@ from typing import TYPE_CHECKING, Literal
 from .held_asks import is_answer
 from .late import late_re as re
 from .protocol import TaskListItem
-from .todo_notes import NOTE_PREFIX
+from .todo_notes import NOTE_PREFIX, unless_twice
 from .verdict import SIGNS
 
 if TYPE_CHECKING:
@@ -331,8 +331,9 @@ def _checks_part(checks: Sequence[LeftCheck]) -> str:
     names = "; ".join(f"`{check.command}` ({check.reason})" for check in checks)
     return (
         f"\nNot passed when the last job ended, and not run since: {names}. Run each now so that "
-        "its own exit code shows. If one still fails and the user's message means that work too, "
-        "fix what it finds; if not, tell the user in one line what does not work."
+        f"its own exit code shows{unless_twice(checks)}. If one still fails and the user's message "
+        "means that work too, fix what it finds; if not, tell the user in one line what does not "
+        "work."
     )
 
 
@@ -599,7 +600,8 @@ def _leaves_nothing(below: Sequence[str]) -> bool:
     return all(_names_nothing(line) or (not headed and _adds_nothing(line)) for line in below)
 
 
-def _unfilled(rest: str) -> bool:
+def is_form(rest: str) -> bool:
+    """Whether *rest* is the form as the agent was given it, with nothing filled in."""
     said = rest.lstrip(" ,")
     return _UNFILLED.fullmatch(said) is not None or _UNFILLED_OLD.search(said) is not None
 
@@ -634,7 +636,7 @@ def read_goal(reply: str) -> GoalSaid | None:
     unless it says that nothing is missing.
     """
     line = _goal_line(reply)
-    if line is None or _unfilled(line["rest"]):
+    if line is None or is_form(line["rest"]):
         return None
     rest = line["rest"]
     if line["not_met"] or line["needs_user"] or line["waiting"]:
@@ -647,6 +649,7 @@ def read_goal(reply: str) -> GoalSaid | None:
 
 
 _FENCE = re.compile(r"^[ \t]*(?:`{3,}|~{3,})[^\n]*$", re.MULTILINE)
+_RULE = re.compile(r"\s*(?:[-*_]\s*){3,}")
 #: A line that begins as the goal line does and was cut off: "Goal: not m".
 _PARTIAL = re.compile(
     rf"(?:{_START}goal\b|(?<=[.!?:;)\u2026])[ \t]+[*_`]{{0,3}}goal{_GAP})[^\n]*\Z",
@@ -692,7 +695,7 @@ def goal_span(reply: str) -> tuple[int, int, str] | None:
     if line is None:
         return None
     words = ""
-    if line["met"] and not _adds_nothing(line["rest"]) and not _unfilled(line["rest"]):
+    if line["met"] and not _adds_nothing(line["rest"]) and not is_form(line["rest"]):
         if re.match(r"[*_`]*\s*\w", line["rest"]):
             return None  # "Goal: met by Ana in minute 80" is a line of the report
         words = _LEAD.sub("", line["rest"]).strip()
@@ -704,6 +707,30 @@ def goal_span(reply: str) -> tuple[int, int, str] | None:
             return _with_lines_above(reply, start), line.end(), words
         start = fences[-1].start()
     return _with_lines_above(reply, start), len(reply), words
+
+
+def is_goal_alone(line: str) -> bool:
+    """Whether *line* is an answer such as "Goal: met" and nothing else, whatever its marks.
+    What is missing, "Goal: not met, the photo", is for the person."""
+    said = _goal_line(line)
+    return said is not None and not re.search(r"\w", line[: said.start()] + said["rest"])
+
+
+def report_below_goal(reply: str) -> int | None:
+    """Where the report begins in a *reply* whose first line is the answer about the goal and
+    nothing else (TD-5607), or None when there is no such line or no report below it. The app
+    reads the end of a reply only, so this line is for nobody."""
+    lines = reply.split("\n")
+    first = next((n for n, line in enumerate(lines) if line.strip()), len(lines))
+    if first == len(lines) or not is_goal_alone(lines[first].strip()):
+        return None
+    ends = _goal_line(reply)  # "Goal: not met" and below it what is missing: one answer
+    if ends is not None and ends.start() < sum(len(line) + 1 for line in lines[: first + 1]):
+        return None
+    begins = first + 1
+    while not lines[begins].strip() or _RULE.fullmatch(lines[begins]):
+        begins += 1
+    return sum(len(line) + 1 for line in lines[:begins])
 
 
 def goal_line_begins(reply: str) -> int | None:

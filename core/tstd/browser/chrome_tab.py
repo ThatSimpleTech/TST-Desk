@@ -39,6 +39,11 @@ LOAD_WITHIN_S = 30.0
 ERRORS_TOLD = 10
 
 NO_PAGE = "This chat has no page open in the browser yet. Say which address or file to open."
+#: It had one: a page is closed when its turn ends, and when it no longer answers.
+PAGE_CLOSED = (
+    "This chat has no page open in the browser any more: it is closed when a turn ends. "
+    "Open it again."
+)
 
 
 def _told(error: PageError) -> str:
@@ -57,6 +62,7 @@ class ChromeTab:
         self.size = USUAL_SIZE
         self._browser = browser
         self._page: ChromePage | None = None
+        self._had_one = False
         #: The folders this chat has opened pages from, by the name in the address.
         self._sites: dict[str, LocalSite] = {}
         #: Why the last page went, once a call has said so.
@@ -222,9 +228,9 @@ class ChromeTab:
             page = None
         if page is None:
             if not open_new:
-                raise BrowserError("no_tab", NO_PAGE)
+                raise BrowserError("no_tab", PAGE_CLOSED if self._had_one else NO_PAGE)
             page = await self._browser.open_page(self._sites)
-            self._page, self._told = page, ""
+            self._page, self._told, self._had_one = page, "", True
             await page.resize(self.size.width, self.size.height)
         return page
 
@@ -239,9 +245,15 @@ class ChromeTab:
         site = self._sites.get(urlsplit(address).netloc)
         return (site.path_of(address) or "") if site is not None else ""
 
+    @property
+    def is_open(self) -> bool:
+        """Whether there is a page, also one that has gone since."""
+        return self._page is not None
+
     async def close(self) -> None:
-        """Close this chat's page. One that isn't open is fine."""
+        """Close this chat's page; the next one has the usual size. One that isn't open is fine."""
         page, self._page = self._page, None
+        self.size = USUAL_SIZE
         if page is not None:
             await self._browser.close_page(page)
 

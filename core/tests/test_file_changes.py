@@ -166,6 +166,18 @@ async def test_a_tool_that_writes_the_same_changes_nothing(work: Path) -> None:
     assert FileChanges().by_tool("b.txt", work)
 
 
+async def test_a_file_is_new_when_nothing_was_there_before(work: Path) -> None:
+    def run() -> None:
+        for file in ("b.txt", "c.txt", "d.txt"):
+            (work / file).write_text("new")
+
+    calls = [_sh("echo new > c.txt"), ("fs_write", {"path": "b.txt"}), _sh("echo new > b.txt")]
+    changes = await _seen(work, calls, run)
+    assert changes.made("c.txt", work) and changes.made(str(work / "c.txt"), work)
+    assert not changes.made("b.txt", work)
+    assert not changes.made("d.txt", work)  # no call named it, so nobody read what was there
+
+
 async def test_a_script_that_changes_an_edited_file_is_found_out(work: Path) -> None:
     changes = FileChanges()
     changes.by_tool("b.txt", work)

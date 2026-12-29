@@ -41,6 +41,8 @@ WORKER_CHILD_TOOLS: tuple[str, ...] = (
     "fs_write",
     "fs_edit",
     "shell",
+    # TD-5591: a page of its own in the agent's Chrome, closed when it ends.
+    "browser_check",
 )
 
 #: The read-only research child (TD-5117): file reads, read-only shell

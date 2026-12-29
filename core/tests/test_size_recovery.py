@@ -45,6 +45,7 @@ from tstd.size_recovery import (
     count_images,
     shrink_after_refusal,
 )
+from tstd.tools.pictures import LARGE
 
 _COUNTER = HeuristicTokenCounter()
 _PNG = "data:image/png;base64," + "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ" * 40
@@ -369,7 +370,10 @@ async def test_a_413_with_screenshots_recovers_and_the_next_message_fits(tmp_pat
 async def test_the_learned_budget_shrinks_a_new_screenshot_instead_of_dropping_one(
     tmp_path: Path,
 ) -> None:
-    (tmp_path / "after.png").write_bytes(screenshot_png())
+    # Small enough that the tool's result carries it as it was read (TD-5595).
+    shot = screenshot_png(600, 300)
+    assert len(shot) < LARGE
+    (tmp_path / "after.png").write_bytes(shot)
     config = _config()
     mock = _Recording(
         sequences={
@@ -384,7 +388,7 @@ async def test_the_learned_budget_shrinks_a_new_screenshot_instead_of_dropping_o
         }
     )
     session = Session(str(tmp_path))
-    session.conversation.extend(_screenshot_turn(4, png_url()))
+    session.conversation.extend(_screenshot_turn(4, png_url(shot)))
     runner = await _run(session, mock, config, tmp_path)
     try:
         await session.add_user_message("Continue")
@@ -400,7 +404,7 @@ async def test_the_learned_budget_shrinks_a_new_screenshot_instead_of_dropping_o
     # The new full-size screenshot would put the request over the budget:
     # an older one was made smaller, nothing was dropped, and the request
     # went without a second refusal.
-    assert mock.sent_bytes[2] + len(png_url()) > budget
+    assert mock.sent_bytes[2] + len(png_url(shot)) > budget
     assert mock.sent_images[3] == 5
     assert mock.sent_bytes[3] <= budget
     assert len(_size_rows(session)) == 1
@@ -408,7 +412,7 @@ async def test_the_learned_budget_shrinks_a_new_screenshot_instead_of_dropping_o
     shrunk_after = sum(url.startswith("data:image/jpeg") for url in mock.sent_urls[3])
     assert shrunk_after > shrunk_before
     # The newest, the one the model just took, is sent as it was read.
-    assert mock.sent_urls[3][-1] == png_url()
+    assert mock.sent_urls[3][-1] == png_url(shot)
 
 
 async def test_a_chat_with_no_refusal_sends_its_images_as_they_are(tmp_path: Path) -> None:

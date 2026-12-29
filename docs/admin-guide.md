@@ -59,7 +59,11 @@ release made after they are merged. On 0.5.13 a deployed `policy.yaml` is not re
   ([linux.md §4](linux.md#4-computer-use)).
 - **macOS: desktop computer use** asks for Screen Recording and Accessibility the first time.
   Windows has no such grant ([windows.md §7](windows.md#7-computer-use-integrity)).
-- **Browser tools** need Playwright installed and `computer_use.browser: playwright`.
+- **Browser tools** use the Google Chrome, Microsoft Edge, Chromium or Brave that is installed,
+  started apart from the person's own and with an empty profile (not one from Snap or Flatpak). On
+  macOS web pages open in the app's side panel. The browser's own policy
+  `RemoteDebuggingAllowed: false` keeps the agent out of it
+  ([configuration.md `computer_use`](configuration.md#computer_use)).
 - **Unattended (autonomy) runs** use a container runtime, Podman by default
   (`autonomy.runtime`).
 - **Chat search** needs SQLite 3.35 or later; on an older library the search box says search is
@@ -144,7 +148,9 @@ the project ([configuration.md §4](configuration.md#4-tstconfigyaml--the-worksp
 | `logs/` | `tstd.log`, `tstd.stderr.log`, `host.log` (§8). |
 | `exports/` | Audit and usage exports, and support bundles. |
 | `updates/` | The updater's download area (one `stage-<process id>/` per open window) and its install log (`apply.log`). |
-| `browser-profile/` | The browser tools' profile. |
+| `browser-profile/` | The profile of `computer_use.browser: playwright`. |
+| `browser-run/` | Empty unless the agent's Chrome runs: then its throw-away profile and downloads. What a hard stop leaves there goes at the next start. |
+| `browser.json`, `browser-told` | Which browser the agent uses and how it draws here; and an empty file that says the person was told of it once. |
 | `read-aloud/` | The voice that reads replies aloud, once someone has downloaded it (125 MB on Linux). It can be deleted; the speaker button then offers the download again. |
 | `undo/` | How each project's files were at each message, for up to 30 days, so that they can be put back; files with keys (`.env`) included. Readable by its user alone. A project's part goes with its last chat, and Settings → About → **Free up** empties it. |
 | `worktrees/` | Each chat's git worktree, one folder per worktree (`<repository>-<id>`) on a branch `tst/wt/<id>`, with any edits not yet merged back. `worktree.folder` can put them elsewhere ([configuration.md `worktree`](configuration.md#worktree)). |

@@ -172,6 +172,7 @@ async def _run_linked(
         trigger="chained",
         status="ok" if result.ok else "failed",
         outcome=result.outcome,
+        card=result.card,
         summary=result.summary,
         session_id=result.session_id,
         note=note,
@@ -187,7 +188,7 @@ async def _run_linked(
         result.summary,
         now,
         body=result.report,
-        outcome=result.outcome,
+        card=result.card,
         started_at=recorded.started_at,
     )
     if stamped is not None and result.starts_next:

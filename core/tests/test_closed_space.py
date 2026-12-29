@@ -22,11 +22,13 @@ from tests.machine_helpers import ask, eventually
 from tests.test_asks_at_end import Scripted, answer, call, codes, listed, results, run, say
 from tests.test_shell_sandbox import needs_bwrap
 from tstd import closed_space_setting
-from tstd.browser import MockBrowserDriver
+from tstd.browser import ChromeBrowser, MockBrowserDriver, chrome
 from tstd.browser.address import own_port, with_port
+from tstd.browser.chrome_find import find_browser
 from tstd.sandbox import BackendStatus, Enforcement
 from tstd.session import Session
 from tstd.tools.browser import browser_navigate
+from tstd.tools.browser_check import browser_check
 
 __all__ = ["lines"]
 
@@ -493,6 +495,32 @@ async def test_a_port_that_is_taken_here_leads_there_by_another(
             at = await chat.way_to(port)
             assert at not in (None, port) and f"http://localhost:{at}/a" in out
             assert await body(at) == "from the space"
+
+
+@pytest.mark.real_browser
+@pytest.mark.skipif(not find_browser(), reason="no Chrome, Edge, Chromium or Brave here")
+@pytest.mark.parametrize("taken", [False, True])
+async def test_the_page_check_opens_a_server_in_it(
+    tmp_path: Path, folder: Path, monkeypatch: pytest.MonkeyPatch, taken: bool
+) -> None:
+    monkeypatch.setattr(chrome, "ways_to_draw", lambda: ("software",))
+    monkeypatch.setattr(chrome, "find_browser", find_browser)  # the tests have none otherwise
+    browser = ChromeBrowser(tmp_path / "browser")
+    model = Scripted()
+    async with closed(tmp_path / "data", folder, model) as (_, chat):
+        theirs = socket.create_server(("127.0.0.1", 0))
+        port = int(theirs.getsockname()[1])
+        if not taken:
+            theirs.close()
+        try:
+            await served(folder, chat, model, port)
+            steps = [{"expect": "document.body.innerText.trim() === 'from the space'"}]
+            seen = await browser_check(chat, browser, open=f"localhost:{port}/", steps=steps)
+            assert seen.check_code == 0, seen.text
+            assert (f"Port {port} is taken on this computer" in seen.text) is taken
+        finally:
+            theirs.close()
+            await browser.aclose()
 
 
 @pytest.mark.parametrize(

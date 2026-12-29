@@ -156,6 +156,7 @@ def apply_job_edit(
             last_run=existing.last_run,
             last_status=existing.last_status,
             last_outcome=existing.last_outcome,
+            last_card=existing.last_card,
             last_summary=existing.last_summary,
             last_session_id=existing.last_session_id,
             last_delivery=existing.last_delivery,

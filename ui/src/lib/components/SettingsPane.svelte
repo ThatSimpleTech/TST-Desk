@@ -46,6 +46,7 @@
 	import SettingsBrowserLogins from './SettingsBrowserLogins.svelte';
 	import SettingsJudgments from './SettingsJudgments.svelte';
 	import PairedDevices from './PairedDevices.svelte';
+	import PhoneAlerts from './PhoneAlerts.svelte';
 	import PhonePermissions from './PhonePermissions.svelte';
 	import { isGranted } from '../phone-permissions';
 	import SettingsMachines from './SettingsMachines.svelte';
@@ -287,6 +288,7 @@
 						{#if remoteAttach.storeNote !== null}
 							<p class="hint" data-part="settings-hint hint" role="status">{remoteAttach.storeNote}</p>
 						{/if}
+						<PhoneAlerts />
 						</SheetGroup>
 					{/if}
 					<button

@@ -369,7 +369,8 @@ class JobChecks(WorkChecks):
                     self._passed_instead(found.passed_instead)
 
     def _ran_now(self, command: str, line: CheckLine, found: Reading, code: int | None) -> None:
-        by_tool = self._call is not None and self._call[0] == command
+        tool = self._call[0] if self._call is not None else "shell"
+        by_tool = tool != "shell" and command.split(" ", 1)[0] == tool
         if by_tool and self._call is not None and self._call[2].check_code is None:
             return  # a look at the page: it ran, and says nothing of how the page is
         self._runs = [ran for ran in self._runs if ran.command.split() != command.split()]

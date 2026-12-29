@@ -28,6 +28,7 @@ from .chrome_page import ChromePage, PageGone, Running
 from .chrome_pipe import ChromePipe, PipeClosed, Refused, reason_in
 from .chrome_scripts import RENDERER_FN
 from .chrome_start import (
+    NO_NET,
     START_WITHIN_S,
     Choice,
     Choices,
@@ -122,7 +123,7 @@ class _Run:
 class ChromeBrowser:
     """The engine's handle on its Chrome; :meth:`tab` gives one chat's page."""
 
-    def __init__(self, data_dir: Path, program: str = "") -> None:
+    def __init__(self, data_dir: Path, program: str = "", *, net: bool = True) -> None:
         self._data_dir = data_dir
         self._program = program
         self._choices = Choices(data_dir)
@@ -134,7 +135,10 @@ class ChromeBrowser:
         self._never = ""
         self._closed = False
         self._beside: set[asyncio.Task[None]] = set()
-        clear_leftovers(data_dir)
+        self._more = () if net else NO_NET
+        self._without_net: ChromeBrowser | None = None
+        if net:  # the other one begins while this one's folder is in use
+            clear_leftovers(data_dir)
 
     # -- what the engine asks ----------------------------------------------
 
@@ -155,6 +159,32 @@ class ChromeBrowser:
             raise BrowserError("bad_request", "This chat has no browser tab id.")
         return self._tabs.setdefault(tab_id, ChromeTab(self, tab_id))
 
+    def without_net(self) -> ChromeBrowser:
+        """Another one beside it, whose pages reach nothing: no website, no name, no server
+        of this computer (TD-5592). They get the files of their folder, which the driver
+        answers itself. It ends with this one."""
+        if self._without_net is None:
+            self._without_net = ChromeBrowser(self._data_dir, self._program, net=False)
+            self._without_net._closed = self._closed
+        return self._without_net
+
+    def has_page(self, tab_id: str) -> bool:
+        """Whether the chat has a page open."""
+        tab = self._tabs.get(tab_id)
+        return tab is not None and tab.is_open
+
+    @property
+    def is_running(self) -> bool:
+        """Whether the browser has been started, for whatever chat."""
+        return self._run is not None
+
+    async def forget(self, tab_id: str) -> None:
+        """Close the page of *tab_id*, which never comes again: a helper that has ended."""
+        if tab := self._tabs.pop(tab_id, None):
+            await tab.close()
+        if self._without_net is not None:
+            await self._without_net.forget(tab_id)
+
     async def aclose(self) -> None:
         """End the browser and throw its profile away.
 
@@ -164,6 +194,8 @@ class ChromeBrowser:
         self._closed = True
         async with self._lock:
             await self._end()
+        if self._without_net is not None:
+            await self._without_net.aclose()
         loop = asyncio.get_running_loop()
         until = loop.time() + chrome_pipe.END_WITHIN_S
         while self._beside and loop.time() < until:
@@ -183,6 +215,8 @@ class ChromeBrowser:
         task = asyncio.create_task(quietly(), name="chrome-beside")
         self._beside.add(task)
         task.add_done_callback(self._beside.discard)
+        # Cancelled before its first step, it never came to await *work*.
+        task.add_done_callback(lambda _: work.close())
         return task
 
     # -- for the tabs ------------------------------------------------------
@@ -315,7 +349,8 @@ class ChromeBrowser:
     async def _launch(self, found: Found, drawing: Drawing) -> _Run:
         folder = await asyncio.to_thread(new_run_folder, self._data_dir)
         words = folder / "said.txt"
-        command = [found.program, *flags_for(drawing), f"--user-data-dir={folder / 'profile'}"]
+        flags = [*flags_for(drawing), *self._more]
+        command = [found.program, *flags, f"--user-data-dir={folder / 'profile'}"]
         run: _Run | None = None
         try:
             pipe = await ChromePipe.start(command, browser_env(), words)

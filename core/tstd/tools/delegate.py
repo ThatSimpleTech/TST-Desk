@@ -33,11 +33,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import time
-from collections.abc import Awaitable, Callable
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from ..autonomy import DecisionClass
+from ..browser.backend import is_browser_tool
 from ..config import (
     DEFAULT_CHILD_MAX_ITERATIONS,
     ModelConfig,
@@ -120,9 +122,11 @@ from .delegate_worktree import (
     worktree_brief,
 )
 from .dispatch import ToolDispatcher
+from .pictures import with_compact_pictures
 from .registry import Tool, ToolRegistry
 from .results import HandlerFailed, HandlerOutput, HandlerRefusal
 from .shell_offer import shell_offered
+from .typed_text import mask_typed_json
 
 # The child's kinds, tools and cap live in ``delegate_child``; they are
 # re-exported so callers keep one import path.
@@ -336,18 +340,22 @@ def worker_child_registry(
     *,
     consult: bool = False,
     names: tuple[str, ...] | None = None,
+    browser: Collection[str] | None = None,
 ) -> ToolRegistry:
     """Copy *kind*'s tools from *parent*. Never includes ``delegate``.
 
     *consult* adds ``consult`` (TD-5119): config offers it to the worker
     tier, which every child runs on. *names*, a named worker's allow list
-    (TD-5133), replaces the kind's tools.
+    (TD-5133), replaces the kind's tools. *browser* names the browser tools
+    that are there, None for all of them (TD-5591).
     """
     child = ToolRegistry()
     if names is None:
         names = (*CHILD_TOOLS[kind], CONSULT_TOOL_NAME) if consult else CHILD_TOOLS[kind]
     for name in names:
         if name in ("delegate", "workflow"):
+            continue
+        if browser is not None and is_browser_tool(name) and name not in browser:
             continue
         tool = parent.get(name)
         if tool is not None:
@@ -445,25 +453,27 @@ async def run_child_task(parent: Session, spec: ChildTask) -> ChildDone:
             parent, spec.worktree, forced=spec.isolate_writer and writes
         )
     try:
-        end = await _child_loop(
-            parent=parent,
-            task=spec.task,
-            context=spec.context,
-            kind=resolved,
-            transcript=steps,
-            worktree=own_tree,
-            named=named,
-            call_id=spec.call_id,
-            tier=spec.tier,
-            source=spec.source,
-            transcript_budget=spec.transcript_budget,
-            parent_call_id=spec.parent_call_id,
-            index=spec.index,
-            label=spec.label,
-            limits=spec.limits,
-            progress=spec.progress,
-            tag=spec.tag,
-        )
+        async with _own_page(runtime.dispatcher) as chat:
+            end = await _child_loop(
+                parent=parent,
+                task=spec.task,
+                context=spec.context,
+                kind=resolved,
+                transcript=steps,
+                worktree=own_tree,
+                named=named,
+                call_id=spec.call_id,
+                tier=spec.tier,
+                source=spec.source,
+                transcript_budget=spec.transcript_budget,
+                parent_call_id=spec.parent_call_id,
+                index=spec.index,
+                label=spec.label,
+                limits=spec.limits,
+                progress=spec.progress,
+                tag=spec.tag,
+                chat=chat,
+            )
     except HandlerRefusal as e:
         await close_child_tree(own_tree, spec.task, steps)
         raise HandlerRefusal(e.code, e.message, tuple(steps)) from e
@@ -490,6 +500,17 @@ async def run_child_task(parent: Session, spec: ChildTask) -> ChildDone:
     )
 
 
+@contextlib.asynccontextmanager
+async def _own_page(dispatcher: ToolDispatcher) -> AsyncIterator[str]:
+    """An id for a helper's chat, whose page in the agent's browser goes with it (TD-5591)."""
+    chat = str(uuid.uuid4())
+    try:
+        yield chat
+    finally:
+        if dispatcher.browser_page_over is not None:
+            await dispatcher.browser_page_over(chat)
+
+
 async def run_worker_child(
     *,
     parent: Session,
@@ -510,16 +531,19 @@ async def run_worker_child(
     named worker (TD-5133): its tools, tier, prompt and policy rules.
     Returns the capped summary.
     """
-    end = await _child_loop(
-        parent=parent,
-        task=task,
-        context=context,
-        kind=kind,
-        transcript=transcript,
-        worktree=worktree,
-        named=named,
-        call_id=call_id,
-    )
+    _, runtime = bound_runtime(parent, "delegate")
+    async with _own_page(runtime.dispatcher) as chat:
+        end = await _child_loop(
+            parent=parent,
+            task=task,
+            context=context,
+            kind=kind,
+            transcript=transcript,
+            worktree=worktree,
+            named=named,
+            call_id=call_id,
+            chat=chat,
+        )
     return end.summary
 
 
@@ -542,11 +566,13 @@ async def _child_loop(
     limits: WorkerLimits | None = None,
     progress: Callable[[float], Awaitable[None]] | None = None,
     tag: WorkerTag | None = None,
+    chat: str,
 ) -> _ChildEnd:
     """:func:`run_worker_child`'s loop, also saying why it stopped early.
 
     *tag* is the run a background worker was given at spawn; without one the
     run is named and announced here, while its call is being dispatched.
+    *chat* is the id of the child's session.
     """
     parent, runtime = bound_runtime(parent, "delegate")
     # TD-5423: the run is named first, so its cards, calls and rows all carry
@@ -556,7 +582,7 @@ async def _child_loop(
         await announce_run(parent, tag)
 
     from ..cost import CostTracker
-    from ..loop import _tool_message_content, dispatch_worker_child_tools
+    from ..loop import _tool_message_content, browser_offered, dispatch_worker_child_tools
     from ..todo_loop import with_rules
 
     tracker = parent.cost_tracker
@@ -576,6 +602,7 @@ async def _child_loop(
         kind,
         consult=runtime.config.consult.allows(acting),
         names=allow_list,
+        browser=await browser_offered(parent_dispatcher),
     )
     child_dispatcher = _child_dispatcher(parent, parent_dispatcher, child_registry, named)
     _name_the_child(
@@ -602,6 +629,7 @@ async def _child_loop(
     if worktree is not None:
         assembler = runtime.assembler.for_workspace(worktree.root)
     child = Session(parent.workspace_path if worktree is None else str(worktree.root))
+    child.id = chat
     child.delegate_depth = 1
     child.parent_id = parent.id
     child.strands = parent.strands
@@ -888,7 +916,7 @@ async def _child_loop(
             # run's id in front keeps their cards, results and rows apart,
             # even under one parent id (TD-5423).
             items.append((child_call_id(tag, tc.id), name, parse_arguments(raw)))
-            record.add("tool_call", raw or "{}", tool=name)
+            record.add("tool_call", mask_typed_json(name, raw or "{}"), tool=name)
 
         relay = CallRelay(parent, child_dispatcher, tag)
         try:
@@ -905,7 +933,10 @@ async def _child_loop(
         # under its own ids.
         for tc, r in zip(tool_calls, results, strict=True):
             record.add("tool_result", r.output, tool=r.name, status=r.status)
-            content = _tool_message_content(r) if r.images else r.output
+            # TD-5595: a large picture gets its final form now, as in the main loop.
+            content = (
+                _tool_message_content(await with_compact_pictures(r)) if r.images else r.output
+            )
             messages.append(ChatMessage(role="tool", content=content, tool_call_id=tc.id))
 
     key = "delegate.max_iterations" if limits is None else "delegate.background.max_iterations"
@@ -1044,6 +1075,7 @@ def _child_dispatcher(
     child_dispatcher.autonomy_fn = parent_dispatcher.autonomy_fn
     child_dispatcher.run_permissions_fn = parent_dispatcher.run_permissions_fn
     child_dispatcher.on_refused = parent_dispatcher.on_refused
+    child_dispatcher.browser_page = parent_dispatcher.browser_page
     # A named worker's rules sit beside the parent's (TD-5133); they can
     # only tighten, and a generic child has none.
     child_dispatcher.worker_rules = (

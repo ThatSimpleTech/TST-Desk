@@ -25046,7 +25046,7 @@ Room:
   `node_modules/.pnpm` or `node_modules/.bun`. A page from the disk that takes a library straight from there no longer
   gets it. One that comes from the project's own server isn't touched.
 - `browser_navigate` gives a page the whole workspace, and for a file outside it the whole folder around that file,
-  though the question to the person names one file. The question will name the folder; it comes with `browser_check`.
+  though the question to the person names one file. The question names the folder since `browser_check` (below).
 - The made-up addresses end in `.tst-desk.localhost`, and a flag makes every name below it unknown. Chrome sends some
   requests without asking the driver: a service worker's update, a page fetched ahead, a socket. With plain
   `<name>.localhost` they reached whatever listens at port 80. Other option: the flag for all of `*.localhost`. Then
@@ -25086,6 +25086,47 @@ Room:
 - Google is asked nothing by the browser itself. The usual switch for that left five questions at each start; the
   features behind them are switched off by name. Measured with Chrome 159; another version may need another name.
   The price: this Chrome doesn't ask Google whether a site is known to be dangerous, and so gives no such warning.
+
+## 2026-12-29 — TD-5591: `browser_check`, the tool on the agent's Chrome (Class B)
+
+- One tool with a list of steps, not one tool for each step. The older `browser_*` tools stay and act on the same page
+  as long as the turn lasts. Other option: only better single tools. Then a look at two widths with three expectations
+  is a dozen calls, and the agent went on writing scripts for that. The price: about 500 tokens in every request, and
+  on Windows and Linux, where no browser tool was offered before, about 1,100.
+- **A failed look is a failed check** (exit code 1), named `browser_check <page>`. The page's own errors alone don't
+  fail it, they are told first. Other option: every error in the console fails it. A page can be fine and have one.
+- The name is the page and not the steps, so the agent may mend its own expectation, as it may mend a test. The price:
+  an easier `expect` on the same page answers for the harder one before. A look without any `expect` doesn't: after an
+  untrue one it counts apart.
+- A look without an `expect` at a page that stays blank because its script failed counts as no check, as with the older
+  tools. With an `expect` that is true it counts: the agent has said what it wanted to see.
+- A check that clicks, types or runs code counts as something done, as a single click does. One that only looks doesn't
+  turn a question into a job.
+- **The question names the folder that is really served**, found out before it is asked. A page that can't be opened
+  (not there, a hidden link, outside the folder named) is told to the agent without a question. The rules for folders
+  judge the folder too: a page in the workspace served with the folder above it asks, and an unattended run refuses it.
+- With `browser: playwright` the page is opened as a `file:` address. Hidden files are not kept back there, and the
+  question doesn't say that they are. The same on a Mac without a Chrome, where the side panel opens the page.
+- **On macOS pages from the disk open in Chrome, out of sight, and no longer in the side panel** (the owner's point 7).
+  The panel can't keep hidden files back. The price: such a page isn't seen live, only in the Screen pane's pictures,
+  and Design mode can't pick from it. The tools act on whatever was opened last, in the panel or in Chrome; the next
+  turn begins with the panel. The panel's Stop button holds for both.
+- The page is closed when the turn ends, not when the chat does. Nobody sees it, and an animated one would keep the
+  computer busy. While a turn waits for the person it stays. The next turn opens it again, at 1280x720.
+- `browser_sign_in` isn't offered with the agent's Chrome: its profile is empty, and a password typed there would go
+  with it. In the side panel it is as before.
+- A page from the disk that Chrome doesn't let through to a server on this computer is loaded once more, before the first
+  step. The driver has allowed it, and Chrome 159 says no all the same: 23 times in 4,000 pages here, none in 4,000 with
+  the second load. The agent would have been sent after a mistake that isn't there. Only an opening is made good, not a
+  page that a step goes to, and a page that asks the server for something while it loads asks twice then.
+- One page in a chat at a time, for now. Two pages side by side need a name for each, in every tool.
+- The line that the agent uses the person's browser stays until it is dismissed. It comes once, and a note that goes
+  after six seconds would be missed. It waits for a window with the chat open.
+- In a run with the network off `browser_check` is refused like the other browser tools: a page can reach the net.
+- pnpm's and bun's packages (`node_modules/.pnpm`, `.bun`) stay back like all hidden folders, and the note names the
+  way out: the project's own server, or built files.
+- Opening Settings, Computer use asks the engine for the browser and for the two grants. Until now the grants said
+  "Not granted" there until somebody had opened the explanation.
 
 ## 2026-12-28 — TD-5592: a closed-off space that stays open for a chat (Class B)
 
@@ -25199,6 +25240,53 @@ Room:
 - A turn that changes nothing gets no list. Only the settings that compare nothing at the end still ask at the third
   call. Other option: ask nobody. There the list is all that holds a long turn together.
 
+## 2026-12-29 — TD-5595: a tool's large picture has its final form when it joins the chat (Class B)
+
+- From 200 kB on, a tool's picture becomes a JPEG of quality 85 with the same number of pixels, if that is smaller.
+  Other options: send all of them as they came, or make the older ones smaller later (TD-5556). Then the request gets
+  too big, or what was sent changes and the provider reads the chat again.
+- Under 200 kB it stays. Small text on plain ground is smaller as a PNG, and easier to read, so a close-up keeps
+  every pixel.
+- Colour is kept at half the detail, as in most photos. Read by a text recognizer, letters of 9 to 13 px come out as well
+  as before, but for red ones on blue: those are read far worse. Full colour detail costs half as much again and does
+  not mend that.
+- A picture that is partly see-through stays: a JPEG would have to choose what is behind it.
+- What the user attaches is not touched. The step of TD-5556 stays for chats that still get too big.
+
+## 2026-12-29 — TD-5595: a small start for models that take in little at once (Class B)
+
+- Up to 32,768 tokens the browser tools wait behind the search, too: they are some 600 tokens, and the list says what
+  they are for. Other option: keep them, for a first request of 47 % instead of 41 % at 16,000 tokens.
+- The waiting tools are grouped by purpose, with their names. One line for each would take as much as the tools the
+  model starts with. A tool in no group keeps its own line, so a new one is never lost.
+- The folders take 3 % of the window. A list of files that fits in there stays a list of files.
+- `exit_plan_mode` and `load_skill` are never named in the list of waiting tools. That list stands at the start of the
+  request: a line that came later would have the whole chat read again.
+- The sentence about a small window stands below 32,000 tokens, not up to 32,768: there it would say of itself that it
+  goes better from 32,000 up. Under 12,000 tokens it says "questions and single files". It is a sentence, not a lock.
+- With `tools.core_set: false` every tool goes in every request, also to a small model, as that setting says.
+
+## 2026-12-29 — TD-5596: small calls that keep a provider's memory while a turn waits (Class B)
+
+- Only models that passed a paid test have a line in `keep_prompt_warm`: today Kimi K3.2 Flash on OpenRouter. Whether a
+  hit starts the five minutes anew differs from provider to provider, and where it doesn't the calls cost and save
+  nothing. Other option: every model with a price for remembered text.
+- The list is a setting of its own and not a field of `prompt_caching`, because such a rule also sends a marker, and may
+  move the model to another API. There is no switch in Settings; `prompt_cache: false` turns it off, too.
+- The calls of one wait end when the next would bring them to what reading the chat once costs more: 28 with that
+  model's prices. A wait nobody can know the length of costs at most twice that way.
+- Counted is from the end of the last answer, as the provider does: in the recorded chats 14 requests came over 300
+  seconds after the last one was asked for but sooner after its answer, and the 12 up to 295 seconds were remembered.
+- Less than half of the chat remembered, more than 50 tokens of answer or a refusal turn it off for that server and
+  model until the next start, and not in `config.yaml`. Not "nothing remembered": a provider that has forgotten the chat
+  still knows the start that other chats share. The one miss by chance in some two thousand calls does it as well.
+- A small call that is under way when the tool ends is given up, and what it cost is not known then. The turn's next
+  request would otherwise wait for it, or for its slot. With the prices above it is a fiftieth of a cent.
+- It takes no place in the line for a server's slots. All taken, it looks again after five seconds for as long as the
+  provider can still remember.
+- Such a request is marked `aside`: what the server refuses about `max_tokens: 1` is not learned (TD-5516), or the limit
+  would be left out of the chat's own requests.
+
 ## 2026-12-29 — TD-5597: what the user said once holds, also after a summary (Class B)
 
 - The agent files a rule and the app checks that the words stand in a message of the user's. What is kept is the
@@ -25283,6 +25371,65 @@ Room:
   Other option: only the phone is quiet. Nine of ten such texts said only that the run goes on. Email is as before.
 - ntfy messages are sent with `X-Firebase: no`. In the ntfy app from Google's store they can come up to 15 minutes
   later. Other option: on time, through Google.
+
+## 2026-12-29 — TD-5599: the phone's side of its alerts (Class B)
+
+- The alerts run in a process of their own (`:alerts`). Other option: in the app's. There the page and its busy
+  connection would stay awake with them all night. The two talk through small files and broadcasts inside the app.
+- That process never makes a key and never changes what the app has saved. It reads a copy of the saved computer,
+  sealed with the same key in the phone's key store. Other option: read the app's own store. Android doesn't promise
+  that two processes see the same there.
+- The times that the plan left open: ten seconds to reach the computer; after a lost line new tries at once, then
+  after 2, 5, 15 and 60 seconds, and after these five only with the next look: when the network changes, the app opens,
+  or the alarm comes, about every 15 minutes. For the waits up to 15 seconds the phone is kept awake, and an
+  alarm that finds no computer tries once. Other option: try on all night. A computer that is off would empty the phone.
+- "One row" is half of the smaller side of the screen, and Approve needs a command that fits in ten such rows. Android
+  doesn't tell an app how wide a row of its notice is. Other option: guess closer. Then a cut command could pass as
+  whole.
+- An alert that was shown is remembered (500 of them) and doesn't ring again when the line comes back. What is still open
+  comes again, with its ring, when its notice is gone and the person did not wipe it away: the switch was off, Android's
+  own switch was, or the phone started anew. The phone looks for that at each look. Other option: forget what was shown
+  only when the switch goes on. Then Android's own switch would still lose a question.
+- A fourth kind of notice, "Finished or failed", so that a person can silence endings and still hear questions.
+- Of each chat only the newest ending stands. Other option: all of them, one below the other.
+- Whether an alert leaves by itself depends on whether the computer calls it open, not on its kind: a question, a pause
+  and a wait for the model server are, and such a notice also stays when it is tapped. An ending is not.
+- After "Not confirmed" the notice always ends with a sentence about what became of the question, also when it went as
+  pressed. Other option: just leave. The person was told that it is uncertain.
+- When the computer refuses the phone, the service ends until the phone is paired again. Only opening the app or a
+  restart of the phone asks once more. Other option: ask each 15 minutes. It would do nothing for good.
+- Alerts need a paired phone. One attached the older way, with the computer's own token, is told to pair. The key goes
+  only to an address in the home network or in Tailscale, as the app does it.
+- What the app did is in a list of 500 lines for `adb`, in memory only: times and kinds, no command, no key. Without
+  it nobody can tell after a night why an alert was late.
+- A press doesn't wait for a look at the line: it cuts the look short, and its ten seconds count from the tap. The look
+  goes on after it. Other option: a thread of its own for presses. Then two would work on one line and on the same
+  notices. When the phone is waiting for the computer at that moment, the notice says "Sending…" at once.
+- Until an answer has gone out, the last press on that alert counts. After it, a second press goes nowhere, and if the
+  question ended otherwise than the person pressed last, the notice says how.
+- A notice with Approve pops up only while its short line is the command itself. With another sentence there, such as
+  "Not confirmed. It may still have counted.", it only rings. A notice that was wiped away after the press comes back when
+  there is something to know, and not to say "Sending…". Other option: command and sentence in one line. That is more
+  than one row nearly always.
+- The phone remembers how the last 500 alerts ended. A press on one that has just gone does nothing when it says the same,
+  and else tells how the question ended. The engine's answer that nobody waits any more is read as "over", not as "not
+  confirmed"; it names the chat and the call in its text only, so the phone looks for both there.
+- What a notice said last about a question stays until it is opened, wiped away or there is something newer from that
+  chat, also when the computer tells the end again.
+- The app looks at the phone's lock itself before Approve goes out, beside Android's own unlock. A program that may read
+  the notices, a watch's for example, holds the button's press and can send it without the unlock. Right after an unlock
+  Android can still say "locked", so Approve waits up to three seconds for that. Then the notice says "Not sent.
+  Unlock the phone, then press Approve again." A lock screen that only wants a swipe is no lock. Other option:
+  trust Android's own question alone, which holds for the button and not for the press behind it.
+- Each kind of alert that is off in Android's settings is looked at alone. The others go on, and the switch names what is
+  hidden. A hidden question isn't told to the computer as seen, and comes once its kind is on again. A hidden ending
+  counts as seen: whoever silences endings doesn't want them all at once later. Other option: one kind decides for
+  all, as before. Then hidden questions passed as seen, and without "Needs you" endings stopped too.
+- With the longer commands hidden, what became of a press still shows, under "Needs you" and without Approve: that
+  kind pops up, and the short line is not the command then.
+- What a notice shows and what comes before a press on it counts is decided in `AlertCard.kt`, without Android. The
+  phone's own classes run in the tests on a small Android written for them (`src/test/java/android`). Other option: a
+  library that plays Android. It would be one more download for whoever builds the app.
 
 ## 2026-12-29 — TD-5603: agents go on when the window is gone, the outer app (Class B)
 
@@ -25487,6 +25634,26 @@ Left as it was:
 - A run or a chat that stopped because its work got nowhere says in the window "The run is waiting for you" and "The
   chat is waiting for you". What was counted stands in the log.
 
+## 2026-12-29 — TD-5607: the card is a title and one sentence (Class B)
+
+- The engine makes the card (`card` on `turn_complete`, `core/tstd/turn_card.py`), and every place shows it. Other
+  option: each place makes its own words from `needs`, as before. The window, the mail and the schedule then said the
+  same ending in three ways. `outcome`, `needs` and `before` stay, for the to-do loop and for older windows.
+- Two new titles. "Not finished" is for what the agent can go on with, "Needs you" only for what the person has to
+  give, "Waiting" for what comes without either. All three were "Needs you" before.
+- The marks on top of the list of chats and who gets a mail are decided as before, but any of the three marks the chat.
+  Some endings that are "Not finished" now were "Done, not checked" before and had no mark.
+- The sentence is the agent's only where it asks, says what it waits for or says what is missing. The others are fixed
+  sentences of the app's, in English.
+- A sentence of the agent's is whole, however long: the card wraps. Other option: cut it. Half a question can't be
+  answered.
+- An older log gets its cards when it is read, and its file isn't written for that. An ending from before `ask` has the
+  words of the agent's last answer about the goal, or else "One part could not be done here."
+- "Not run: npm run deploy" stands below the card as it did: it is the only place that says so.
+- What the card leaves out stands in the Plan pane: failed checks, files changed since and work left from before are
+  below the list there. While a turn runs they are hidden, because they are about the turn before.
+- "Go on now" is only on the last message of a chat, and it sends "Continue".
+
 ## 2026-12-29 — TD-5608: checks and merges (Class B)
 
 - `eval` makes a line "not known" even where its words can be read (`eval 'npm test'`). Other option: read what is in
@@ -25508,3 +25675,68 @@ Left as it was:
   there. That is read from English words, so a check in another language that hides its code offers no button. Other
   option: after every refusal. A check that found a key in the files would then have a way round beside it.
 - The button is not offered beforehand and takes no focus. What was merged says that the check did not run.
+
+## 2026-12-29 — TD-5609: a check never does the work again (Class B)
+
+- Asked for a check, the agent is asked for a look at the result "with something that changes nothing". A step's own
+  check is named only when every word of it is known and says that it tests, builds, lints, type-checks or only looks.
+  `./send.sh`, `./check_and_send.sh`, `npm run build:deploy`, `mvn verify deploy`, a bare `make` and a check in words
+  ("the script completes") are not named: what they do nobody can tell. Other options: name every check, as before
+  (that sent 13 letters twice), or every one with a check word in it (`./check_and_send.sh` sent its letters twice).
+- A script of the project's own that says nothing but that it checks (`./run_tests.sh`) is named only where the step
+  edited something: then its work was more than running that. `npm test` and the like are always believed. What a
+  script or a task called only "test" or "build" really does the app cannot see.
+- "Run each again", for what failed, has no limit only for such commands. All others carry "unless that sends, pays or
+  imports twice".
+- A step is left as it is only when all of this was seen: it did something the app cannot read, it edited nothing, it
+  was looked at after the last such thing, and it ran no test, build, lint or type check and used no browser or desktop
+  tool. In every other case the app asks, as before.
+- What another step writes since then leaves it alone only if it is a report: a new document (`.md`, `.rst`, `.adoc`,
+  `.tex`, `.org`) in the project's own folder, where no other of its kind lies but those that every project has
+  (`README`, `CHANGELOG` and nine more). Any other edit makes the step old, and so does a script that another step
+  ran. Before, any `.md` or `.txt` that the job had not touched was let through: a page of a site, `requirements.txt`,
+  a `guests.txt` that only the script reads. Other option: read the scripts to find what they use. That can only miss.
+- It is counted from what the step did, not from the last check that passed: new code is not online because its test
+  passed, nor because somebody looked at the page again.
+- What counts as a look after an action: a file or folder that was read or searched, a web page that was fetched, a
+  command that only looks, or one that says by its words that it only asks (`./mail --sent`, `kubectl get pods`,
+  `mail__list_sent`). Before, any second command that worked counted, so `./send.sh` was the look at `./prepare.sh`.
+  Code given on the command line (`python3 -c "…"`) is no look: the app cannot read it. Nor is a command that is fed a
+  text with a `$(./send.sh)` in it: the shell runs that first.
+- With several steps in progress, a call counts for each of them. A step that never was in progress has nothing to
+  show for itself, so the app asks. The same goes for a new message: what earlier turns did is not kept.
+- The edit stays unchecked. The step that made it is asked for its check, and so is the job at its end.
+- Of what a step did, the chat's file keeps yes and no and the names of the new reports, and nothing of a command: that
+  can hold a secret. After a restart in the middle of a turn the app does not know what the last check was, so it names
+  none to run again.
+- A step that already did something, or that the app opened again, reads "Finish it" and not "Work it" in the list that
+  rides along with each request, and its check is not named there if it may not run again. A turn that ends in such a
+  step is told "Part of it ran already: look at what came of that" and not "Carry on with it".
+- The first text of a review round asks for a new run of tests and experiments, and for a look at what was sent, paid,
+  imported or deployed. Before, one sentence asked to rerun the experiment and never to repeat a step.
+- The goal the app writes itself says "Open the result, or run it if that does nothing twice". A chat from an older
+  version keeps the old words and is still read.
+
+## 2026-12-29 — TD-5599: a question keeps its alert when the engine starts anew (Class B)
+
+- A question's alert has an id made from the chat, the call, its title and its text, and no longer a random one. After a
+  restart the same question gives the same id, so its notice on the phone stays and doesn't ring again. If it says
+  something else by then, it is another alert: nobody approves a text they were not shown.
+- A chat that goes on after a restart has its question open from the start, before the turn has come to it again. An
+  answer from the phone then waits for the turn, as one from the window does (TD-5587). If the call needs no answer any
+  more, the alert ends.
+- When the engine has just started, a phone gets its list of open alerts once the engine has looked which chats go on.
+  Until then its notices stay as they are. Other option: send an empty list at once. The phone would take the question
+  away and ring for it a second later.
+- A stop of the engine is no end of a question that is asked again after it, so the phone isn't told of one.
+
+## 2026-12-29 — TD-5607: nothing below the card, and an answer about the goal above a report (Class B)
+
+- "Not run: npm run deploy" stands in the Plan pane, under "Also left", and no longer below the card. This replaces what
+  the entry on the card says of it. `tst run` still prints it: a terminal has no pane.
+- A mail no longer says "The done-check still fails: …". The card says how the job ended, and the pane why.
+- "Goal: met" or "Goal: not met", alone on the first line of a reply and with a report below it, goes to the reply's
+  thinking. Only that line, and only once the app has asked. "Goal: not met, the photo" on the first line stays: its
+  words may be the only place that says what is missing. Other option: every goal line. A report's own "Goal: not met,
+  40 of 50 sold" would go.
+- The app doesn't read that line as the answer. It reads the end of the reply, as before, and asks when nothing is there.

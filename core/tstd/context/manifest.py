@@ -7,6 +7,9 @@ size-capped so large repositories don't stall session start.
 Primary method: ``git ls-files`` (tracks + untracked, respects gitignore
 natively).  Fallback: ``os.walk`` with ignore patterns for non-git repos.
 
+A model with a small window gets the folders with the number of files in each, when the list
+of files would take too much of it (TD-5595); ``fs_list`` shows the files.
+
 The result is cached with a debounce so it is not rebuilt on every turn
 (criterion 3).  The agent loop invalidates the cache as each turn starts
 and then keeps the turn's map unchanged until the next one (TD-5194).
@@ -17,10 +20,12 @@ from __future__ import annotations
 import os
 import subprocess
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..git_safe import git_command
+from ..small_window import FOLDERS_WINDOW_PERCENT, SMALL_WINDOW
 from ..valid_text import valid_text
 from .tokens import CHARS_PER_TOKEN
 
@@ -71,12 +76,16 @@ class ManifestConfig:
         ignore_patterns: Additional directory name patterns to exclude
             (used only by the ``os.walk`` fallback).  These supplement
             the default set.
+        folder_bytes: A list of files longer than this is replaced by the
+            folders with the number of files in each, at most this long
+            (TD-5595).  ``None`` always lists the files.
     """
 
     max_depth: int = _DEFAULT_MAX_DEPTH
     max_entries: int = _DEFAULT_MAX_ENTRIES
     max_bytes: int = _DEFAULT_MAX_BYTES
     ignore_patterns: frozenset[str] = field(default_factory=frozenset)
+    folder_bytes: int | None = None
 
 
 def manifest_config_for_window(
@@ -87,10 +96,16 @@ def manifest_config_for_window(
     *chars_per_token* converts the token share to bytes. Callers pass the
     brain endpoint's learned figure, ``4 / ratio`` (TD-5013): at a ratio
     of 1.17 the flat 4 gave the map about 17.5% of the window in real
-    tokens, not 15%. The default is the flat 4.
+    tokens, not 15%. The default is the flat 4. A small window has the
+    folders instead of a long list, in :data:`FOLDERS_WINDOW_PERCENT` of it.
     """
-    budget = int(context_window * chars_per_token * MANIFEST_WINDOW_PERCENT // 100)
-    return ManifestConfig(max_bytes=max(_MIN_WINDOW_BYTES, min(_DEFAULT_MAX_BYTES, budget)))
+    window = context_window * chars_per_token
+    budget = int(window * MANIFEST_WINDOW_PERCENT // 100)
+    small = context_window <= SMALL_WINDOW
+    return ManifestConfig(
+        max_bytes=max(_MIN_WINDOW_BYTES, min(_DEFAULT_MAX_BYTES, budget)),
+        folder_bytes=int(window * FOLDERS_WINDOW_PERCENT // 100) if small else None,
+    )
 
 
 @dataclass(frozen=True)
@@ -257,9 +272,11 @@ class WorkspaceManifest:
             )
 
         text = "\n".join(parts)
+        if config.folder_bytes is not None and _size(text) > config.folder_bytes:
+            return _folders(lines, config, config.folder_bytes)
 
         # Apply byte cap
-        if len(text.encode("utf-8")) > config.max_bytes:
+        if _size(text) > config.max_bytes:
             # Truncate at the byte boundary, then back to the last whole line
             encoded = text.encode("utf-8")[: config.max_bytes]
             text = encoded.decode("utf-8", errors="ignore")
@@ -277,3 +294,38 @@ class WorkspaceManifest:
             truncated=truncated,
             depth=config.max_depth,
         )
+
+
+def _size(text: str) -> int:
+    return len(text.encode("utf-8"))
+
+
+def _folders(files: list[str], config: ManifestConfig, limit: int) -> ManifestResult:
+    """The folders of *files* with the number of files in each, in *limit* bytes (TD-5595).
+
+    When that is too long the files of the deepest folders count for the folder above, level
+    by level. A folder of folders without files of its own is in the paths of those below it.
+    """
+    places = [valid_text(file).split("/")[:-1] for file in files]
+    # The walk stops one past the cap.
+    known = len(files) != config.max_entries + 1
+    count = f"{len(files)}" if known else f"more than {config.max_entries}"
+    text = ""
+    cut = False
+    deepest = min(config.max_depth, max(map(len, places), default=0))
+    for depth in range(max(1, deepest), 0, -1):
+        held = Counter("/".join(place[:depth]) or "." for place in places)
+        below = any(len(place) > depth for place in places)
+        head = (
+            f"Workspace folders and how many files each holds, {count} in all "
+            f"(find files with fs_list){'; deeper folders are counted in these' if below else ''}:"
+        )
+        text = "\n".join([head, *(f"{name}/ {held[name]}" for name in sorted(held))])
+        if _size(text) <= limit:
+            break
+    else:
+        kept = text.encode("utf-8")[:limit].decode("utf-8", errors="ignore")
+        text = kept[: kept.rindex("\n")] if "\n" in kept else kept
+        text += "\n<!-- ... there are more folders ... -->"
+        cut = True
+    return ManifestResult(text=text, entry_count=len(files), truncated=cut, depth=config.max_depth)

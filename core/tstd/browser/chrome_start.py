@@ -65,6 +65,18 @@ FLAGS: tuple[str, ...] = (
     # isn't asked about (a worker's script, a page fetched ahead) finds nobody.
     f"--host-resolver-rules=MAP *.{SITES} ~NOTFOUND",
 )
+#: For a browser that reaches nothing (TD-5592). All it asks for, servers of this computer
+#: too, goes to a proxy whose name leads nowhere; so does every other name. What doesn't go by
+#: a proxy (a call's sound and picture, QUIC) is off.
+NO_NET: tuple[str, ...] = (
+    "--proxy-server=http://nowhere.invalid:1",
+    "--proxy-bypass-list=<-loopback>",
+    "--host-resolver-rules=MAP * ~NOTFOUND",
+    # Its name today, and what it was called before.
+    "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+    "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+    "--disable-quic",
+)
 #: Each of these asks Google for something at the start, page or no page.
 FEATURES_OFF: tuple[str, ...] = (
     "AimEnabled",
@@ -154,6 +166,7 @@ class Choices:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.path.with_suffix(".tmp")
             tmp.write_text(json.dumps(asdict(choice), indent=2) + "\n", encoding="utf-8")
+            tmp.chmod(0o600)  # like every file in the data folder
             os.replace(tmp, self.path)
         except OSError as exc:
             log.warning("%s not written: %s", CHOICE_FILE, exc)

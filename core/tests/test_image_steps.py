@@ -31,12 +31,17 @@ from tstd.protocol import TurnComplete
 from tstd.provider import ChatCompletionRequest, ProviderError, StreamChunk
 from tstd.session import QueuedUserMessage, Session
 from tstd.size_recovery import LEARNED_SHARE
+from tstd.tools.pictures import LARGE
 
 
 def _page_png() -> bytes:
-    """A full-size picture whose smaller copy is far smaller, as a real screenshot's is."""
+    """A picture whose smaller copy is far smaller, as a real screenshot's is.
+
+    Just small enough that a tool's result carries it as it came (TD-5595).
+    """
     out = io.BytesIO()
-    Image.effect_noise((1400, 700), 2).save(out, format="PNG")
+    Image.effect_noise((900, 450), 2).save(out, format="PNG")
+    assert len(out.getvalue()) < LARGE
     return out.getvalue()
 
 

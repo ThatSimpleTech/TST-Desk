@@ -9,11 +9,13 @@
 // macOS also carries the host's own diagnosis (TD-4823): how the app is
 // signed, whether a grant is stale (Settings shows ON for an older
 // build), and a reset action — a window action, never a tool.
+// Settings, Computer use also asks when it opens, for its own lines: that
+// answer opens no panel (TD-5591).
 
 import { onEvent, sendToDaemon } from "./connection-status.svelte.js";
 import { isTauri } from "./open-file";
 import { isBridged } from "./bridged-id";
-import type { CuPermissions, DaemonEventUnion } from "./protocol";
+import type { AgentBrowser, CuPermissions, DaemonEventUnion } from "./protocol";
 
 const WINDOWS_REFUSE = new Set(["uipi", "secure_desktop"]);
 
@@ -50,9 +52,13 @@ export const cuPermissions = $state({
 	fixAccessibility: "",
 	resetSupported: false,
 	resetError: "",
+	/** The agent's own browser; null until it is told, and with an older engine. */
+	agentBrowser: null as AgentBrowser | null,
 });
 
 let started = false;
+/** Settings asked for its lines, and the answer has yet to come. */
+let quiet = false;
 
 /** Register the reducer. Unsubscribe for tests. */
 export function startCuPermissions(): () => void {
@@ -99,6 +105,8 @@ export function resetCuPermissions(): void {
 	cuPermissions.fixAccessibility = "";
 	cuPermissions.resetSupported = false;
 	cuPermissions.resetError = "";
+	cuPermissions.agentBrowser = null;
+	quiet = false;
 	started = false;
 }
 
@@ -134,8 +142,11 @@ function applyReport(event: CuPermissions): void {
 	cuPermissions.fixAccessibility = event.fix_accessibility ?? "";
 	cuPermissions.resetSupported = event.reset_supported ?? false;
 	cuPermissions.resetError = event.reset_error ?? "";
+	cuPermissions.agentBrowser = event.agent_browser ?? null;
 	cuPermissions.probing = false;
-	cuPermissions.open = true;
+	// The first desktop call's report explains itself, whoever asked meanwhile.
+	if (quiet && !event.first_run) quiet = false;
+	else cuPermissions.open = true;
 }
 
 function reduce(event: DaemonEventUnion): void {
@@ -155,6 +166,16 @@ function reduce(event: DaemonEventUnion): void {
 		cuPermissions.open = true;
 		cuPermissions.platform = "windows";
 	}
+}
+
+/** Settings, Computer use opened: ask for what its lines say, and open nothing. */
+export function askCuPermissions(): void {
+	quiet = sendToDaemon({ type: "check_cu_permissions" });
+}
+
+/** "Google Chrome 159": the agent's browser with its main version. */
+export function agentBrowserName(browser: AgentBrowser): string {
+	return `${browser.name ?? ""} ${(browser.version ?? "").split(".")[0]}`.trim();
 }
 
 /** Settings / wizard: ask the daemon and open the same copy. */

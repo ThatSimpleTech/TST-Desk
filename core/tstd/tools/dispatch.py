@@ -30,7 +30,7 @@ from ..autonomy import (
     DecisionRequest,
     LedgerEntry,
 )
-from ..autonomy.classifier import NETWORK_OFF
+from ..autonomy.classifier import NETWORK_OFF, PAGE_WITH_NET_OFF
 from ..browser.sites import chat_sites, site_cards, site_reason
 from ..cu_verify import ActuationVerifier, StateProbe, Verification
 from ..desktop.protocol import DesktopError
@@ -80,6 +80,8 @@ from .typed_text import mask_typed_text
 
 if TYPE_CHECKING:
     from referencing import Registry
+
+    from ..browser.served import ServedPage
 
 __all__ = [
     "ToolDispatcher",
@@ -217,7 +219,8 @@ def canonicalize_path_fields(
             out[field] = _joined_unless_unsafe(guard, raw)
         elif isinstance(raw, list) and values is not None:
             out[field] = [_joined_unless_unsafe(guard, v) for v in values]
-    return out
+    root = guard.boundary.workspace_root
+    return tool.paths_in(out, root) if tool.paths_in is not None and root is not None else out
 
 
 def _joined_unless_unsafe(guard: PathGuard, raw: str) -> str:
@@ -370,9 +373,9 @@ class ToolDispatcher:
         # then byte-identical to today.
         self.verifier: ActuationVerifier | None = None
         self.state_probe: StateProbe | None = None
-        # TD-5471: whether the browser tools may be offered this turn, set
-        # with the browser handlers. None offers them.
-        self.browser_available: Callable[[], Awaitable[bool]] | None = None
+        # TD-5471: the browser tools that may be offered this turn, set with
+        # the browser handlers. None offers them all.
+        self.browser_tools_there: Callable[[], Awaitable[frozenset[str]]] | None = None
         # TD-5579: the same for the GitHub tools, which need a sign-in.
         self.github_available: Callable[[object], Awaitable[bool]] | None = None
         # TD-5471: the signed-in site a browser action would act on, when it
@@ -380,6 +383,13 @@ class ToolDispatcher:
         self.browser_site_check: (
             Callable[[str, dict[str, Any], object], Awaitable[str | None]] | None
         ) = None
+        # TD-5591: the page from the disk a browser tool would open, with the
+        # folder it could read then. Set with the handlers.
+        self.browser_page: (
+            Callable[[str, dict[str, Any], object], Awaitable[ServedPage | None]] | None
+        ) = None
+        # TD-5591: closes the page of a helper that has ended. Set with the handlers.
+        self.browser_page_over: Callable[[str], Awaitable[None]] | None = None
         self._handlers: dict[str, Callable[..., Awaitable[str | HandlerOutput]]] = {}
 
     def _named_at_the_end(self, tool: Tool, arguments: dict[str, Any], reason: str) -> str:
@@ -417,8 +427,18 @@ class ToolDispatcher:
         self._handlers.pop(name, None)
 
     async def with_browser_site(self, request: DecisionRequest, session: object) -> DecisionRequest:
-        """*request* with the signed-in site it acts on, when that must ask (TD-5471)."""
-        if self.browser_site_check is None or request.provenance is not None:
+        """*request* with what only the browser knows.
+
+        That is the signed-in site it acts on, when that must ask (TD-5471), and of
+        a page from the disk the folder it is served from (TD-5591).
+        """
+        if request.provenance is not None:
+            return request
+        if self.browser_page is not None:
+            page = await self.browser_page(request.tool_name, request.arguments, session)
+            if page is not None:
+                request = replace(request, page=page, reads=(*request.reads, *page.reads))
+        if self.browser_site_check is None:
             return request
         site = await self.browser_site_check(request.tool_name, request.arguments, session)
         return replace(request, signed_in_site=site) if site else request
@@ -536,7 +556,8 @@ class ToolDispatcher:
                 tool_call_id=tool_call_id,
                 name=name,
                 status="error",
-                output=NETWORK_OFF.format(name=name),
+                output=NETWORK_OFF.format(name=name)
+                + (PAGE_WITH_NET_OFF if name.startswith("browser_") else ""),
                 error_code="policy_denied",
                 decision_class=decision_class,
             )
@@ -613,12 +634,14 @@ class ToolDispatcher:
                         allow_outside_read=allow_outside_read,
                     )
                 if local_read is not None:
-                    _check_local_read(
-                        self.path_guard,
-                        local_read,
-                        allow_outside=not autonomy
-                        and (self.approval_handler is not None or skip_all),
-                    )
+                    served = request.page.reads if request.page is not None else ()
+                    for read in (local_read, *map(str, served)):
+                        _check_local_read(
+                            self.path_guard,
+                            read,
+                            allow_outside=not autonomy
+                            and (self.approval_handler is not None or skip_all),
+                        )
             except RefusalError as e:
                 log.warning(
                     "boundary refusal",
@@ -715,6 +738,16 @@ class ToolDispatcher:
                 error_code="policy_denied",
                 decision_class=decision_class,
             )
+        # TD-5591: nobody is asked about a page that can't be opened anyway.
+        if request.page is not None and (why_not := request.page.refused) is not None:
+            return ToolResult(
+                tool_call_id=tool_call_id,
+                name=name,
+                status="error",
+                output=why_not.message,
+                error_code=why_not.code,
+                decision_class=decision_class,
+            )
         # 3.3 Before-tool hooks (TD-5134). They run after the classifier
         # and the policy, only for a call those would let run, and can
         # only tighten: block refuses, ask turns ``auto`` into approval.
@@ -760,6 +793,14 @@ class ToolDispatcher:
             site = request.signed_in_site
             if site is not None and effect_reason == decision.reason and decision.rule is None:
                 effect_reason = site_reason(site)
+            summary = format_summary(tool, arguments, self.workspace)
+            if request.page is not None:
+                # TD-5591: its scripts read the whole folder, so the question says which.
+                summary = request.page.title
+                if effect_reason == decision.reason and decision.rule is None:
+                    effect_reason = request.page.reason
+                else:
+                    effect_reason = f"{effect_reason} {request.page.reason}"
             cards = site_cards(session)
             if site is not None:
                 cards[tool_call_id] = site
@@ -769,7 +810,7 @@ class ToolDispatcher:
                     tool,
                     arguments,
                     gate_class,
-                    format_summary(tool, arguments, self.workspace),
+                    summary,
                     effect_reason,
                 )
             finally:

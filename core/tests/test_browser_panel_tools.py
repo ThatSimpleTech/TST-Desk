@@ -270,7 +270,7 @@ async def test_browser_tools_are_offered_only_while_the_app_answers(tmp_path: Pa
 def test_hiding_the_browser_keeps_mcp_tools_with_a_browser_name() -> None:
     from tests.test_cu_gate import _defs
 
-    offered = _cu_offered(_defs("browser_click", "browser_use__open", "fs_read"), browser=False)
+    offered = _cu_offered(_defs("browser_click", "browser_use__open", "fs_read"), browser=())
     assert offered is not None
     assert [d.function.name for d in offered if d.function] == ["browser_use__open", "fs_read"]
 

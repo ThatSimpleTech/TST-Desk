@@ -343,6 +343,7 @@ class TestUnattendedLoop:
             ("github_list_repos", {}),
             ("browser_navigate", {"url": "https://example.com"}),
             ("browser_read", {}),
+            ("browser_check", {"open": "http://localhost:3000/"}),
         ],
     )
     async def test_network_off_refuses_what_needs_the_network(
@@ -389,6 +390,37 @@ class TestUnattendedLoop:
                 DecisionRequest(tool_name=name, arguments={})
             )
             assert decision.rule is None or decision.rule.id != "network-off", name
+
+    async def test_network_off_still_looks_at_a_page_of_the_project(self, tmp_path: Path) -> None:
+        """TD-5592: the browser for it reaches nothing (tests/test_page_without_net.py)."""
+        session = Session(str(tmp_path))
+        _wire_autonomy(session, make_charter())
+        (tmp_path / "index.html").write_text("<title>Mine</title>")
+        ran: list[object] = []
+
+        async def _handler(**arguments: object) -> str:
+            ran.append(arguments.get("open"))
+            return "done"
+
+        async def _worker(_prompt: str) -> str:
+            return "B"
+
+        bound = session_boundary(session)
+        dispatcher = ToolDispatcher(create_registry())
+        dispatcher.classifier = AmbiguousClassifier(
+            static=DecisionClassifier(bound), call_worker=_worker
+        )
+        dispatcher.path_guard = PathGuard(bound)
+        dispatcher.policy = PolicyConfig()
+        dispatcher.autonomy_fn = lambda: session.autonomy
+        dispatcher.register_handler("browser_check", _handler)
+        for opened in ({"open": "index.html"}, {"open": str(tmp_path)}, {}):
+            result = await dispatcher.dispatch("t1", "browser_check", opened, session)
+            assert result.status == "success", result.output
+        result = await dispatcher.dispatch(
+            "t1", "browser_check", {"open": "/etc/hostname"}, session
+        )
+        assert result.status == "error" and len(ran) == 3
 
     async def test_spend_cap_notifies_and_does_not_pause(self, tmp_path: Path) -> None:
         charter = make_charter(spend_usd=0.01, max_iterations=40)

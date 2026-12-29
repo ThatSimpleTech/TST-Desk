@@ -2,19 +2,25 @@
 
 from .backend import (
     BrowserBackend,
+    agents_chrome,
     backend_available,
+    chrome_opens,
     close_session_tab,
     close_turn_tab,
+    forget_page,
+    has_turn_tab,
     session_driver,
+    side_panel,
 )
 from .candidates import Candidate, candidate_from_node, render_candidates, select_candidate
 from .chrome import BrowserInfo, ChromeBrowser
 from .chrome_tab import ChromeTab
 from .chrome_words import PageCheck, Size, Step, size_from, step_from
-from .factory import browser_driver_from_config, checking_browser
+from .factory import browser_driver_from_config
 from .mock import MockBrowserDriver
 from .page_read import PageRead, render_page_read
 from .panel import PanelBrowserDriver, PanelTab
+from .panel_and_chrome import PanelAndChrome
 from .playwright_driver import PlaywrightBrowserDriver, playwright_available
 from .protocol import (
     KEY_NAMES,
@@ -43,17 +49,21 @@ __all__ = [
     "MockBrowserDriver",
     "PageCheck",
     "PageRead",
+    "PanelAndChrome",
     "PanelBrowserDriver",
     "PanelTab",
     "PlaywrightBrowserDriver",
     "Size",
     "Step",
+    "agents_chrome",
     "backend_available",
     "browser_driver_from_config",
     "candidate_from_node",
-    "checking_browser",
+    "chrome_opens",
     "close_session_tab",
     "close_turn_tab",
+    "forget_page",
+    "has_turn_tab",
     "normalize_hit",
     "playwright_available",
     "png_size",
@@ -62,6 +72,7 @@ __all__ = [
     "scripted_hit_node",
     "select_candidate",
     "session_driver",
+    "side_panel",
     "size_from",
     "step_from",
 ]
