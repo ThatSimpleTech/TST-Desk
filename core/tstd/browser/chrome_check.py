@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-from .address import local_address, local_file
+from .address import LOCAL_SERVER, local_address, local_file
 from .chrome_code import ScriptFailed, Value, run_code
 from .chrome_files import index_missing, leads_to_hidden, named_in
 from .chrome_input import key_events, parse_key, text_events
@@ -65,7 +65,7 @@ def place_of(asked: str, folder: str | None) -> Place:
     address = local_address(asked)
     file, rest = local_file(address), ""
     if file is None:
-        if re.match(r"(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(/|$)", asked):
+        if LOCAL_SERVER.match(asked):
             address = f"http://{asked}"
         if not urlsplit(address).scheme:
             raise BrowserError(

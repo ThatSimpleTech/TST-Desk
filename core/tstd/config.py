@@ -1598,14 +1598,20 @@ class ComputerUseConfig(BaseModel):
     value is argv for ``mcp/tst-cu-mcp`` over stdio. The daemon owns the
     child. No socket.
 
-    ``browser`` is ``panel`` (default, TD-5471): TST Desk's own browser in
-    the side panel, reached over the window host's socket. ``playwright``
+    ``browser`` is ``panel`` (default, TD-5471): on macOS TST Desk's own
+    browser in the side panel, reached over the window host's socket, with the
+    person's Chrome beside it for pages from the disk and ``browser_check``;
+    on Linux and Windows that Chrome alone (TD-5591). ``playwright``
     is a headless Chromium when installed, with its profile under the user
     data dir, not the workspace; missing, it falls back to the mock.
     ``mock`` is for tests and is never offered to a model.
 
+    ``browser_program`` is the Chrome, Chromium, Edge or Brave the agent
+    uses, as a full path. Empty: the usual places are looked through. In the
+    file only (TD-5591).
+
     ``browser_asks`` puts the approval card back on browser actions. Off
-    by default: acting in TST Desk's own browser runs without asking.
+    by default: acting in the agent's browser runs without asking.
 
     ``grounding`` is an optional local vision model for click targeting
     (TD-3902). Empty ``grounding.base_url`` leaves the TD-3304 path.
@@ -1636,6 +1642,7 @@ class ComputerUseConfig(BaseModel):
     backend: Literal["tst-cu-mcp", "deskdive"] = "tst-cu-mcp"
     skip_unchanged_frames: bool = False
     browser: Literal["panel", "playwright", "mock"] = "panel"
+    browser_program: str = ""
     browser_asks: bool = False
     grounding: GroundingConfig = Field(default_factory=GroundingConfig)
     accessibility: AccessibilityConfig = Field(default_factory=AccessibilityConfig)

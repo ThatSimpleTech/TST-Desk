@@ -4287,7 +4287,8 @@
     "fix_screen_recording": "",
     "fix_accessibility": "",
     "reset_supported": false,
-    "reset_error": ""
+    "reset_error": "",
+    "agent_browser": null
   },
   "list_jobs": {
     "type": "list_jobs"

@@ -16,7 +16,7 @@ from tstd.autonomy import AmbiguousClassifier, Boundary, DecisionClass, Decision
 from tstd.browser import (
     TINY_PNG,
     MockBrowserDriver,
-    PanelBrowserDriver,
+    PanelAndChrome,
     PlaywrightBrowserDriver,
     browser_driver_from_config,
     playwright_available,
@@ -250,8 +250,8 @@ class TestFactoryAndMock:
         # Only the macOS app serves it; elsewhere it is Chrome (test_browser_backend, TD-5591).
         monkeypatch.setattr("tstd.browser.factory.sys.platform", "darwin")
         panel = browser_driver_from_config(_config(browser="panel"), tmp_path)
-        assert isinstance(panel, PanelBrowserDriver)
-        assert panel.sock_path == tmp_path / "browser.sock"
+        assert isinstance(panel, PanelAndChrome)
+        assert panel.panel.sock_path == tmp_path / "browser.sock"
 
     def test_shipped_browser_default_is_the_panel_and_it_does_not_ask(self) -> None:
         assert ComputerUseConfig().browser == "panel"

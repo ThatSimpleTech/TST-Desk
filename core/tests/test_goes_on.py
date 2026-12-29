@@ -990,8 +990,9 @@ def test_every_tool_of_our_own_is_decided() -> None:
     tools = create_registry(accessibility=True, lsp_enabled=True).list_tools()
     assert {tool.name for tool in tools if not runs_again(tool)} == {
         *("shell", "fs_write", "fs_edit", "delegate", "workflow", "send_file"),
-        *("browser_click", "browser_navigate", "browser_scroll", "browser_sign_in"),
-        *("browser_type", "desktop_act", "desktop_click", "desktop_launch", "desktop_move"),
+        *("browser_check", "browser_click", "browser_navigate", "browser_scroll"),
+        *("browser_sign_in", "browser_type"),
+        *("desktop_act", "desktop_click", "desktop_launch", "desktop_move"),
         *("desktop_press_keys", "desktop_scroll", "desktop_type"),
         *("github_comment", "github_create_branch", "github_create_issue", "github_put_file"),
         *("github_delete_branch", "github_git", "github_merge", "github_open_pull"),

@@ -24,6 +24,7 @@ from .autonomy.dod import shell_exit_code
 from .check_commands import CheckName, printed_code, read_line
 from .file_changes import WRITES, FileChanges, resolved
 from .look_only import looks_only
+from .page_checks import CHECK, PageChecks, acts_in_page
 from .scratch import SCRATCH_PARTS
 from .shell_edits import ShellEdits, changes_files, shell_edits
 from .shell_read_only import READ_ONLY_ENTRIES
@@ -42,7 +43,7 @@ if TYPE_CHECKING:
 CHANGING_TOOLS = frozenset({"fs_write", "fs_edit", "delegate", "workflow"})
 
 #: Tools that click, type or start something where the app sees no file change.
-ACTS_ON_SCREEN = frozenset(
+_ACTS_ON_SCREEN = frozenset(
     {
         *("browser_click", "browser_type", "browser_pick", "browser_sign_in"),
         *("desktop_act", "desktop_click", "desktop_type", "desktop_press_keys", "desktop_launch"),
@@ -51,6 +52,11 @@ ACTS_ON_SCREEN = frozenset(
 
 #: The fixed read-only list as the matcher takes it.
 _READ_ONLY = frozenset(READ_ONLY_ENTRIES)
+
+
+def acts_on_screen(name: str, arguments: Mapping[str, Any]) -> bool:
+    """Whether the call clicks, types or starts something where the app sees no file change."""
+    return name in _ACTS_ON_SCREEN or (name == CHECK and acts_in_page(arguments))
 
 
 def is_change(name: str, arguments: Mapping[str, Any], root: Path | None) -> bool:
@@ -291,6 +297,7 @@ class WorkChecks:
         self._docs: set[Path] | None = set()
         # What the call being taken in printed.
         self._output = ""
+        self._pages = PageChecks()
 
     @property
     def changed_since_pass(self) -> str | None:
@@ -314,7 +321,9 @@ class WorkChecks:
                 checked = self._ran(arguments, result, root) or checked
             elif self._counts(name, arguments, root):
                 checked = True
-                self._checked(result.check_code or 0, name)
+                how = result.check_code or 0
+                page = name == CHECK
+                self._checked(how, self._pages.name(arguments, how, root) if page else name)
             elif self._shell.reads(name, arguments):
                 command = self._commands.get(str(arguments["job_id"]), name)
                 code = self._shell.job_exit_code(arguments, result)

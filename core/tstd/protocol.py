@@ -8419,6 +8419,16 @@ class DesignHit(DaemonEvent):
     styles: dict[str, str] = Field(default_factory=dict)
 
 
+class AgentBrowser(BaseModel):
+    """The person's own Chrome, Edge, Chromium or Brave, as the agent uses it (TD-5591)."""
+
+    #: "Google Chrome", and "159.0.8154.112"; both empty when none was found.
+    name: str = ""
+    version: str = ""
+    #: Why it can't be used, or "".
+    why: str = ""
+
+
 #: @always first_run, platform, no_gate, uipi, secure_desktop, elevated, uipi_applies,
 #: secure_desktop_applies, session_type, wayland, wayland_applies, xtest, xtest_applies,
 #: no_display, no_display_applies
@@ -8476,6 +8486,9 @@ class CuPermissions(DaemonEvent):
     fix_accessibility: str = ""
     reset_supported: bool = False
     reset_error: str = ""
+    #: TD-5591: the Chrome in which the agent looks at pages. Left out when
+    #: another browser was chosen, or by an older engine.
+    agent_browser: AgentBrowser | None = None
 
 
 #: @always cadence, next_run, paused, last_run, last_status, last_summary,

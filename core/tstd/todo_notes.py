@@ -21,11 +21,18 @@ if TYPE_CHECKING:
 #: Every note the todo loop adds starts so, so the model can tell it from the user.
 NOTE_PREFIX = "[TST Desk]"
 
+#: How a page is looked at, and how where ``browser_check`` is offered (TD-5591).
+_RENDER = "render it, take screenshots at the sizes that matter, "
+_PAGE_CHECK = (
+    "render it, a page with browser_check rather than a script of your own, at the sizes that "
+    "matter, "
+)
+
 _GUIDE_HEAD = (
     "Give each item the real check that shows it works. Code, library or service: the tests, "
     "build, type-check or lint that cover it, with a failing test first where it fits. App "
     "(desktop, mobile, CLI or server): launch it, use the changed flow, read its output and "
-    "logs. Website, UI, visual or 3D: render it, take screenshots at the sizes that matter, "
+    "logs. Website, UI, visual or 3D: " + _RENDER
 )
 
 _GUIDE_TAIL = (
@@ -44,6 +51,12 @@ PUNCH_CHECK_GUIDE = (
     "close-ups of each named part from more than one angle; for 3D, also "
     "script the scene to measure the gaps and contacts between objects. " + _GUIDE_TAIL
 )
+
+
+def with_page_check(text: str, there: bool) -> str:
+    """*text*, naming ``browser_check`` when it is *there*."""
+    return text.replace(_RENDER, _PAGE_CHECK) if there else text
+
 
 LIST_ASK = (
     f"{NOTE_PREFIX} This turn is doing real work and has no todo list yet. Before the next "

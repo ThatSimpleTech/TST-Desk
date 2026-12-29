@@ -18369,6 +18369,26 @@
     "styles"
    ]
   },
+  "AgentBrowser": {
+   "description": "The person's own Chrome, Edge, Chromium or Brave, as the agent uses it (TD-5591).",
+   "type": "object",
+   "properties": {
+    "name": {
+     "description": "\"Google Chrome\", and \"159.0.8154.112\"; both empty when none was found.",
+     "default": "",
+     "type": "string"
+    },
+    "version": {
+     "default": "",
+     "type": "string"
+    },
+    "why": {
+     "description": "Why it can't be used, or \"\".",
+     "default": "",
+     "type": "string"
+    }
+   }
+  },
   "CuPermissions": {
    "description": "Computer-use OS permission / integrity report (TD-3302, TD-3303).\n\nConnection-scoped (seq is fixed at 1). `first_run` is true when this is the first desktop CU attempt for this platform on this machine.\n\nmacOS carries granted/denied for Screen Recording and Accessibility plus System Settings deep links. Windows has no grant dialog — the same event names the two silent failure modes (UIPI, secure desktop) with empty settings URLs. Linux X11 is the same kind of honesty (no TCC analog); Wayland and missing XTEST are named limits, not a grant dialog (TD-2001).",
    "type": "object",
@@ -18525,6 +18545,18 @@
     "reset_error": {
      "default": "",
      "type": "string"
+    },
+    "agent_browser": {
+     "description": "TD-5591: the Chrome in which the agent looks at pages. Left out when another browser was chosen, or by an older engine.",
+     "anyOf": [
+      {
+       "$ref": "#/$defs/AgentBrowser"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
     }
    },
    "required": [

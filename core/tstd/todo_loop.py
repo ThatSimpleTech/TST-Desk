@@ -215,6 +215,7 @@ from .todo_notes import (
     REVIEW_TEXTS,
     checks_left_text,
     left_before_text,
+    with_page_check,
 )
 from .todo_notes import CHECK_GUIDE as CHECK_GUIDE
 from .todo_notes import NOTE_PREFIX as NOTE_PREFIX
@@ -222,10 +223,10 @@ from .turn_end import Left, Move, Reply, Turn, left_on, met_closes, next_move
 from .turn_retry import calls_of_last_turn, last_turn
 from .unmerged import UnmergedFiles
 from .work_checks import (
-    ACTS_ON_SCREEN,
     EDIT_TOOLS,
     GATE_CODE,
     ShellChecks,
+    acts_on_screen,
     changes_the_work,
     is_change,
     is_check,
@@ -1246,7 +1247,7 @@ class TurnTodoLoop:
         if self.compares and self.had_goal and self.change_replies <= FREE_CHANGES:
             return
         self.list_asked = True
-        ask = self.texts.list_ask
+        ask = with_page_check(self.texts.list_ask, self.session.page_checks)
         await self._note(messages, f"{ask} {OLDER_STAY}" if self.older_open() else ask)
         await self._event("list_asked")
 
@@ -1255,7 +1256,8 @@ class TurnTodoLoop:
         self.tool_calls += len(ran)
         self.work_calls += sum(name != "task_list" for name, _, _ in ran)
         self.acted_on_screen = self.acted_on_screen or any(
-            name in ACTS_ON_SCREEN and took_effect(result) for name, _, result in ran
+            acts_on_screen(name, arguments) and took_effect(result)
+            for name, arguments, result in ran
         )
         changes = [run for run in ran if is_change(run[0], run[1], root)]
         self.changed = self.changed or any(took_effect(result) for _, _, result in changes)

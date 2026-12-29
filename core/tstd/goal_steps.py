@@ -130,7 +130,7 @@ from .task_list import (
     set_task_list,
 )
 from .todo_loop import CHECK_GUIDE, NOTE_PREFIX, add_note
-from .todo_notes import PUNCH_CHECK_GUIDE
+from .todo_notes import PUNCH_CHECK_GUIDE, with_page_check
 from .tools.task_list import TASK_LIST_TOOL
 from .verdict import NOT_FAILED_TO, SIGNS
 from .work_checks import EDIT_TOOLS, NOT_ENDED, is_change, took_effect
@@ -460,7 +460,8 @@ class TurnGoalSteps:
         """*retry*: it is a failed turn, tried again. *place* is where a restart cut the turn off
         while it waited, as :meth:`TurnTodoLoop.place` has it."""
         self.session = session
-        self._no_goal = NO_GOAL if review == "basic" else PUNCH_NO_GOAL
+        no_goal = NO_GOAL if review == "basic" else PUNCH_NO_GOAL
+        self._no_goal = with_page_check(no_goal, session.page_checks)
         self.turn_id = turn_id
         self.gate = mode in ("enforce", "end_check")
         self.asks_steps = mode == "enforce"

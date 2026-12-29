@@ -6007,6 +6007,15 @@ export interface DesignHit extends DaemonEvent {
   styles: Record<string, string>;
 }
 
+/** The person's own Chrome, Edge, Chromium or Brave, as the agent uses it (TD-5591). */
+export interface AgentBrowser {
+  /** "Google Chrome", and "159.0.8154.112"; both empty when none was found. */
+  name?: string;
+  version?: string;
+  /** Why it can't be used, or "". */
+  why?: string;
+}
+
 /** Computer-use OS permission / integrity report (TD-3302, TD-3303).
  *
  *  Connection-scoped (seq is fixed at 1). `first_run` is true when this is the first
@@ -6052,6 +6061,9 @@ export interface CuPermissions extends DaemonEvent {
   fix_accessibility?: string;
   reset_supported?: boolean;
   reset_error?: string;
+  /** TD-5591: the Chrome in which the agent looks at pages. Left out when another browser
+   *  was chosen, or by an older engine. */
+  agent_browser?: AgentBrowser | null;
 }
 
 /** One persisted job on `job_list` (TD-3805).

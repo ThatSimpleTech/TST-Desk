@@ -23,7 +23,7 @@ import base64
 import functools
 import json
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -216,6 +216,7 @@ from .todo_loop import (
     request_messages,
     worded_for,
 )
+from .todo_notes import with_page_check
 from .tools import ToolDispatcher, ToolRegistry
 from .tools.aliases import rename_calls
 from .tools.arguments import parse_arguments
@@ -1619,37 +1620,38 @@ async def _build_assistant_tool_call(
 def _cu_offered(
     definitions: list[ProviderToolDefinition] | None,
     *,
-    browser: bool = True,
+    browser: Collection[str] | None = None,
     github: bool = True,
 ) -> list[ProviderToolDefinition] | None:
     """CU-01: desktop tools are not offered while computer use is off or stopped.
 
-    TD-5471: nor the browser tools while *browser* is false, that is while
-    the browser is not there (no TST Desk app, or the stand-in mock). TD-5579:
+    TD-5471: nor a browser tool that *browser* doesn't name, that is while its
+    browser is not there (no TST Desk app, no Chrome, or the stand-in mock); None
+    is all of them. TD-5579:
     nor the GitHub tools while *github* is false: nobody is signed in there.
     """
     closed = cu_gate.closed_reason() is not None
-    if definitions is None or (not closed and browser and github):
+    if definitions is None or (not closed and browser is None and github):
         return definitions
 
     def hidden(name: str) -> bool:
         return (
             (closed and cu_gate.is_gated_tool(name))
-            or (not browser and is_browser_tool(name))
+            or (browser is not None and is_browser_tool(name) and name not in browser)
             or (not github and name in GITHUB_TOOLS)
         )
 
     return [d for d in definitions if d.function is None or not hidden(d.function.name)]
 
 
-async def browser_offered(dispatcher: ToolDispatcher | None) -> bool:
-    """Whether this turn offers the browser tools (TD-5471).
+async def browser_offered(dispatcher: ToolDispatcher | None) -> frozenset[str] | None:
+    """The browser tools this turn offers (TD-5471), or None for all of them.
 
     The dispatcher's browser answers; one with no browser handlers bound,
-    as in most tests, offers them.
+    as in most tests, offers them all.
     """
-    check = dispatcher.browser_available if dispatcher is not None else None
-    return check is None or await check()
+    check = dispatcher.browser_tools_there if dispatcher is not None else None
+    return None if check is None else await check()
 
 
 async def github_offered(dispatcher: ToolDispatcher | None, session: Session) -> bool:
@@ -1703,7 +1705,9 @@ def _batch_calls(
 
 #: The goal gate's texts for a call made before there is a goal. Its other
 #: texts (answer first, check first) share ``GATE_CODE``.
-_NO_GOAL_YET = frozenset({NO_GOAL, PUNCH_NO_GOAL})
+_NO_GOAL_YET = frozenset(
+    with_page_check(text, there) for text in (NO_GOAL, PUNCH_NO_GOAL) for there in (False, True)
+)
 
 
 async def _dispatch_and_append_results(
@@ -3138,6 +3142,8 @@ async def agent_loop(
         workers = await load_workers_async(session.workspace_path)
         # TD-5471: asked once per turn; the answer holds for its model calls.
         browser_here = await browser_offered(tool_dispatcher)
+        # Named in the notes only where it is really there; None says nothing of it (TD-5591).
+        session.page_checks = "browser_check" in (browser_here or ())
         github_here = await github_offered(tool_dispatcher, session)
         turn_tool_definitions = worded_for(
             with_named_workers(

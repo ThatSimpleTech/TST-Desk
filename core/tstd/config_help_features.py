@@ -152,8 +152,11 @@ FEATURE_HELP: dict[str, str | tuple[str, str]] = {
     "ComputerUseConfig.skip_unchanged_frames": "When the screen has not changed since the "
     "model's last screenshot, send a short note instead of the same image again. The model can "
     "still ask for the image. Off, every screenshot has one.",
-    "ComputerUseConfig.browser": "Which browser the model drives: panel is TST Desk's own, in "
-    "the side panel; playwright is headless Chromium, if installed; mock is for tests.",
+    "ComputerUseConfig.browser": "Which browser the model drives: panel is TST Desk's own in "
+    "the side panel on macOS, and the Chrome of this computer on Linux and Windows; playwright "
+    "is headless Chromium, if installed; mock is for tests.",
+    "ComputerUseConfig.browser_program": "Full path of the Chrome, Edge, Chromium or Brave the "
+    "agent uses. Empty finds one in the usual places. Restart to apply.",
     "ComputerUseConfig.browser_asks": "Ask before each browser action (open, click, type, "
     "scroll). Off, they run without asking.",
     "ComputerUseConfig.grounding": "Local vision model for click targeting.",

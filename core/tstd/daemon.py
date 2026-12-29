@@ -87,8 +87,11 @@ from .boundary_config import (
 from .browser import (
     BrowserBackend,
     BrowserError,
+    agents_chrome,
     browser_driver_from_config,
     close_session_tab,
+    close_turn_tab,
+    has_turn_tab,
     normalize_hit,
     session_driver,
 )
@@ -383,6 +386,7 @@ from .protocol import (
     AddGrokPreset,
     AddModel,
     AddPin,
+    AgentBrowser,
     AlwaysAllow,
     AlwaysAllowTool,
     AnswerQuestion,
@@ -2001,8 +2005,10 @@ class Daemon:
                     wanted=self._agent_cursor_wanted, color_for=self.desktop_driver.agent_color
                 )
             )
-        # TD-5471: TST Desk's own browser by default, served by the window
-        # host on {data_dir}/browser.sock; each chat drives its own tab.
+        # TD-5471, TD-5591: on macOS TST Desk's own browser, served by the
+        # window host on {data_dir}/browser.sock, with the person's Chrome
+        # beside it for pages from the disk; elsewhere that Chrome alone,
+        # without a window. Each chat drives a tab of its own.
         self.browser_driver: BrowserBackend = browser_driver_from_config(self.config, self.data_dir)
         # TD-5472: saved logins (passwords in the keychain only), and the
         # signed-in sites the person always allows (TD-5471).
@@ -3139,6 +3145,10 @@ class Daemon:
         if first_run:
             mark_shown(self.data_dir, driver_cu_platform(self.desktop_driver))
         event = cu_permissions_from_report(raw, first_run=first_run)
+        if (chrome := agents_chrome(self.browser_driver)) is not None:
+            found = await chrome.describe()
+            shown = AgentBrowser(name=found.name, version=found.version, why=found.why)
+            event = event.model_copy(update={"agent_browser": shown})
         if event.platform == "macos":
             log.info(
                 "cu permissions probed path=%s signing=%s screen=%s ax=%s "
@@ -5384,6 +5394,14 @@ class Daemon:
         )
         if task is not None:
             self._tasks.append(task)
+        ended = isinstance(event, TurnComplete) or (
+            isinstance(event, SessionStateEvent) and event.state in TERMINAL_STATES
+        )
+        if ended and session_id and has_turn_tab(self.browser_driver, session_id):
+            # TD-5591: the page in the agent's Chrome goes with the turn. Nobody sees it
+            # there, and an animated one would keep the computer busy.
+            closing = close_turn_tab(self.browser_driver, session_id)
+            self._tasks.append(asyncio.create_task(closing, name="browser-page-close"))
         # TD-4832: a closing CU episode may be the last actuation — bring
         # the window forward. Live-only: this hook is the event log's
         # subscription, and replay reads from persist storage instead.
