@@ -265,16 +265,18 @@ async def task_list(
     saved cut, and the reply says which. The reply has the whole list only where the
     requests do not end with it (TD-5589), or when a number in the call names no item.
     *rules* and *lifted* change the rules (TD-5597); alone, or with an empty list and no
-    goal, they leave the list and the goal as they are.
+    goal, they leave the list and the goal as they are. In a review a goal only adds to the
+    check of the one there is, unless the user wrote something since (TD-5600).
     """
     # Imported here: session -> tools would cycle.
-    from ..kept_rules import file_rules
+    from ..kept_rules import file_rules, wrote_since_goal
     from ..session import Session
     from ..task_list import (
         UNFINISHED,
         ListRefused,
         change_list,
         cut_text,
+        grown_goal,
         log_task_list,
         marked,
         merge_left_out,
@@ -330,7 +332,10 @@ async def task_list(
         loop.by_number = True
     items = marked(merged, older)
     previous = session.work_goal
-    new_goal = sent_goal or (previous if goes_on else None)
+    new_goal, about_goal = sent_goal or (previous if goes_on else None), ""
+    stays = loop is not None and loop.goal_stays and goes_on
+    if stays and sent_goal and previous and not wrote_since_goal(session):
+        new_goal, about_goal = grown_goal(previous, sent_goal)
     if not items:
         new_goal = None
     about_rules = file_rules(session, rules or (), lifted or ())
@@ -344,5 +349,5 @@ async def task_list(
         changes=changes,
         pinned=pins_list(session) and not merged.unknown,
     )
-    notes = merged_text(merged, older), cut_text(tasks, changes=changes), about_rules
+    notes = about_goal, merged_text(merged, older), cut_text(tasks, changes=changes), about_rules
     return "\n".join(text for text in (saved, *notes) if text)

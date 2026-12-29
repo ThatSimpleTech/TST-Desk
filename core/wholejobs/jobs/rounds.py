@@ -1,62 +1,109 @@
-"""The review rounds of a job with several steps: what starts another one."""
+"""What the review rounds after the first one see, and what they leave alone."""
 
 from typing import Any
 
-from wholejobs import Job, call, equal, holds, job, say, todo
+from wholejobs import Answer, Job, Window, call, equal, holds, job, lacks, say, together, wait
 
-HOUSE, POND = "Draw the house", "Draw the pond"
-CHECK = "test -s page.html"
-MET = "Goal: met"
-
-
-def _review(end: dict[str, Any], rounds: int, window: Any) -> None:
-    started = [e for e in window.all("todo_loop") if e["kind"] == "review_started"]
-    equal(len(started), rounds, "review rounds")
-    equal((end["outcome"], end["needs"]), ("checked", []), "how the turn ended")
+LOOK = "sh look.sh"
+GOAL = {"request": "Make a small website", "quality": "Easy to read", "check": LOOK}
+GOOD, WORSE = "<h1>Welcome to the tea room</h1>", "<h1>Tea</h1>"
+CHANGED = "Changed since the last review round: index.html"
 
 
-@job("What a review round put in and took out again is no change: it starts no other round.")
-async def put_in_and_taken_out(j: Job) -> None:
-    j.put("page.html", "<p>house</p>\n")
+def _steps(status: str = "done", **goal: str) -> Answer:
+    tasks = [
+        {"content": "Write the page", "status": status, "check": LOOK},
+        {"content": "Give it a heading", "status": status, "check": LOOK},
+    ]
+    return call("task_list", tasks=tasks, goal={**GOAL, **goal})
+
+
+def _built(j: Job) -> list[Answer]:
+    """The page as the first version, up to the first review round."""
+    j.put("look.sh", "grep '<h1>' index.html\n")
+    return [
+        _steps("in_progress"),
+        call("fs_write", path="index.html", content=GOOD),
+        call("shell", command=LOOK),
+        _steps(),
+        say("Yes, it has its heading.\n\nThe page is ready.", asked="You marked"),
+    ]
+
+
+def _loop(window: Window, kind: str) -> list[dict[str, Any]]:
+    return [m for m in window.messages if m["type"] == "todo_loop" and m["kind"] == kind]
+
+
+@job("A first version is named once; a round that made it worse is seen, and the older file back.")
+async def the_older_file_comes_back(j: Job) -> None:
+    def older(request: Any) -> bool:
+        holds(request.new, CHANGED, "the second round")
+        holds(
+            request.new,
+            "/before/. Compare: where one was better, copy it back.",
+            "the second round",
+        )
+        return True
+
+    back = "cp .tst/scratch/*/before/index.html index.html"
     j.model.will(
-        todo((HOUSE, "in_progress"), (POND, "pending"), goal="A page with a house and a pond"),
-        call("fs_write", path="page.html", content="<p>house, pond</p>\n"),
-        call("shell", command=CHECK),
-        todo((HOUSE, "done", "looked"), (POND, "done", "looked"), asked="exit code: 0"),
-        say("Yes.\n\nHouse and pond are there.", asked="You marked"),
-        call("shell", command=CHECK, asked="Review round 1"),
-        call("fs_edit", path="page.html", old_string="pond", new_string="pond, boat"),
-        call("fs_edit", path="page.html", old_string="pond, boat", new_string="pond"),
-        say(f"No boat: nobody asked for it.\n\n{MET}"),
+        *_built(j),
+        call("fs_write", path="index.html", content=WORSE, asked="Review round 1"),
+        call("shell", command=LOOK),
+        say("New reply:\nThe heading is short now.\n\nGoal: met"),
+        call("shell", command=back, asked=older),
+        call("shell", command=LOOK),
+        say("New reply:\nThe page has its first heading again.\n\nGoal: met", asked=GOOD),
+        call("shell", command=LOOK, asked=["Review round 3", CHANGED]),
+        say("Goal: met", asked=GOOD),
     )
     window = await j.open_chat()
-    end = await window.say("Draw a house and a pond in page.html.", approving=True)
-    _review(end, 1, window)
-    equal(j.read("page.html"), "<p>house, pond</p>\n", "the page")
+    end = await window.say("Make a small website for my tea room.", approving=True)
+    equal(end["outcome"], "checked", "how the turn ended")
+    equal(j.read("index.html"), GOOD, "the page at the end")
+    rounds = [(m["round"], m["result"]) for m in _loop(window, "review_started")]
+    equal(rounds, [(1, ["index.html"]), (2, []), (3, [])], "what each round named as ready")
+    equal([f for f in j.files() if "/before/" in f], [], "older files once the turn is over")
+    lacks(window.answer(), "Goal:", "the answer")
 
 
-@job("A page built of files in the scratch folder is a change: the next round looks at it.")
-async def page_built_from_scratch_files(j: Job) -> None:
-    window = await j.open_chat()
-    parts = f".tst/scratch/{window.chat}"
-    build = f"cat {parts}/house.txt {parts}/pond.txt | python3 {parts}/build.py"
-    script = "import sys\nopen('page.html', 'w').write(sys.stdin.read())\n"
+@job("In a review the agent adds a check to its goal, and the goal stays what the person asked.")
+async def a_review_adds_a_check(j: Job) -> None:
+    less = {"request": "Write a page", "quality": "It opens", "check": "Look at it on a phone"}
     j.model.will(
-        todo((HOUSE, "in_progress"), (POND, "pending"), goal="A page with a house and a pond"),
-        call("fs_write", path=f"{parts}/build.py", content=script),
-        call("fs_write", path=f"{parts}/house.txt", content="house\n"),
-        call("fs_write", path=f"{parts}/pond.txt", content="pond\n"),
-        call("shell", command=build),
-        call("shell", command=CHECK),
-        todo((HOUSE, "done", "looked"), (POND, "done", "looked"), asked="exit code: 0"),
-        say("Yes.\n\nHouse and pond are there.", asked="You marked"),
-        call("fs_write", path=f"{parts}/pond.txt", content="pond, boat\n", asked="Review round 1"),
-        call("shell", command=build),
-        call("shell", command=CHECK),
-        say(f"The pond has a boat now.\n\n{MET}"),
-        call("shell", command=CHECK, asked="Review round 2"),
-        say(f"Nothing to fix.\n\n{MET}"),
+        *_built(j),
+        together(_steps(**less), call("shell", command=LOOK, asked="Review round 1")),
+        say("Goal: met", asked="In a review the goal stays as it was."),
     )
-    end = await window.say("Draw a house and a pond in page.html.", approving=True)
-    _review(end, 2, window)
-    holds(j.read("page.html"), "pond, boat", "the page")
+    window = await j.open_chat()
+    end = await window.say("Make a small website for my tea room.", approving=True)
+    equal(end["outcome"], "checked", "how the turn ended")
+    [changed] = _loop(window, "goal_changed")
+    check = f"{GOAL['check']}. {less['check']}"
+    equal(changed["goal"], {**GOAL, "check": check}, "the goal after the review")
+
+
+@job("What the person writes while a review runs can make the goal another one.")
+async def the_person_changes_the_goal(j: Job) -> None:
+    wish, spanish = "A small website in Spanish", "<h1>Bienvenidos</h1>"
+    j.model.will(
+        *_built(j),
+        together(say("I look. ", wait("the wish")), call("shell", command=LOOK)),
+        together(
+            _steps(request=wish),
+            call("fs_write", path="index.html", content=spanish, asked="In Spanish, please."),
+        ),
+        call("shell", command=LOOK),
+        say("New reply:\nThe page is in Spanish.\n\nGoal: met", asked="Bienvenidos"),
+        call("shell", command=LOOK, asked=["Review round 2", CHANGED]),
+        say("Goal: met"),
+    )
+    window = await j.open_chat()
+    await window.write("Make a small website for my tea room.")
+    await window.approve()  # the first look at the page
+    await window.wait("todo_loop", kind="review_started")
+    await window.write("In Spanish, please.", steer=True)
+    j.model.go_on("the wish")
+    end = await window.end(approving=True)
+    equal(end["outcome"], "checked", "how the turn ended")
+    equal(_loop(window, "goal_changed")[-1]["goal"]["request"], wish, "the goal at the end")

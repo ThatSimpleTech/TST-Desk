@@ -82,7 +82,7 @@ description is worded for the mode, so none promises what it does not do.
 ``loop.review`` (TD-5482) picks how the list is written and checked where
 a mode asks for one. ``punch_list`` (the default): every concrete thing
 the request names, down to a detail or a placement, is its own item with
-a check, and the review judges the whole of visual work (TD-5555),
+a check, and the review judges the whole first (TD-5555, TD-5600),
 re-reads the request, then checks each item by the kind of work
 (close-ups and a measured scene for visual and 3D work,
 tests for code, a real run for an app). Only a call that runs the work or
@@ -112,6 +112,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
+from .before_files import changed_text
 from .branch_log import branch_events
 from .compaction import estimate_tokens
 from .config import DEFAULT_REVIEW_ROUNDS, LoopEnforcement, LoopReview
@@ -296,7 +297,7 @@ _PLACE = (
     *("compared", "goal_answer", "goal_asks", "goal_said_met", "not_done_told", "go_ahead_told"),
     *("line_asked", "line_read", "reply_before", "promise_asked", "names_dropped"),
     *("_same_list", "_short_named", "short_told", "older_told", "older_twice", "by_number"),
-    *("looks", "change_began"),
+    *("looks", "change_began", "looked"),
 )
 #: The same, for what it knows of single steps.
 _PLACE_MAPS = ("from_before", "reasons", "opened_at", "first_run")
@@ -311,7 +312,7 @@ _ASKED = (
     *("round_found", "round_unchecked", "end_checked", "at_limit", "goal_asks", "goal_said_met"),
     *("goal_answer", "goal_left", "reason_named", "reply_before", "_ended_before"),
     *("not_done_told", "never_made_told", "short_told", "go_ahead_told", "_short_named"),
-    *("_asked_about", "_offered", "looks"),
+    *("_asked_about", "_offered", "looks", "looked"),
 )
 
 
@@ -687,6 +688,8 @@ class TurnTodoLoop:
         self.sent_back = False
         self.calls_since_end = 0
         self.review_round = 0
+        # A round has looked at the whole.
+        self.looked = False
         # Calls this round that count as checks: any call for ``basic``, only
         # :func:`is_check` calls that passed for ``punch_list``. One that fails
         # after them starts the count over.
@@ -977,6 +980,12 @@ class TurnTodoLoop:
         """Whether the end is compared with the goal: the default settings, not the others
         builds are compared with."""
         return self.mode == "enforce" and self.review == "punch_list"
+
+    @property
+    def goal_stays(self) -> bool:
+        """The work is measured by its goal now: a review adds to how it is checked, and only
+        the user's own words make it another one (TD-5600)."""
+        return self.review_round > 0 and self.review != "basic"
 
     @property
     def open_plan(self) -> str:
@@ -1935,7 +1944,8 @@ class TurnTodoLoop:
         self._ended_before = self.work.ended
         self._shell_checks.forget()
         self.round_nudged = False
-        await self.points.begin_round(passed=self.work.passed_as_it_is and not self.work.left)
+        passed = self.work.passed_as_it_is and not self.work.left
+        await self.points.begin_round(passed=passed, whole=not note)
         self.round_edits = 0
         self.round_found = False
         self.goal_asks = 0
@@ -1951,7 +1961,14 @@ class TurnTodoLoop:
                 advice = await self._advice()
             if self._stopped():
                 return "retry"  # the loop sees the stop before the next request
-        text = note or self._review_text(self.texts.review.format(round=self.review_round))
+        text = note
+        if not text:
+            look = self.texts.review_again if self.looked else self.texts.review
+            self.looked = True
+            text = self._review_text(look.format(round=self.review_round))
+            if self.review != "basic":
+                changed = await changed_text(self.session, self.points)
+                text = f"{text}\n{changed}" if changed else text
         closing = WHEN_DONE if note else ""
         if self.compares and not note:
             plan, blocked = self.open_plan, self._blocked()

@@ -955,6 +955,38 @@ def goal_from_call(goal: Mapping[str, object]) -> WorkGoal:
     )
 
 
+_SENTENCES = re.compile(r"(?<=[.;!?])\s+")
+
+#: What the tool's result says of a goal that a review sent anew (TD-5600).
+GOAL_STAYS = "(In a review the goal stays as it was. What you added stands in its check.)"
+GOAL_FULL = (
+    "(In a review the goal stays as it was, and its check has no room for all that you added: "
+    "put that on the list as items.)"
+)
+
+
+def grown_goal(goal: WorkGoal, sent: WorkGoal) -> tuple[WorkGoal, str]:
+    """*goal* with what *sent*, which a review wrote, adds to its check; and what to say of it,
+    "" when that is just what was sent.
+
+    A review that wrote the goal anew measured the work by something else than what the user
+    asked for. The request and the quality stay, and so does each check that stood there.
+    """
+    from .tools.task_list import GOAL_PART_MAX_CHARS  # the tools import this module
+
+    check, full = goal.check, False
+    for part in _SENTENCES.split(sent.check):
+        if not adds_words(part, check):
+            continue
+        longer = f"{check.rstrip(' .;')}. {part}"
+        if len(longer) <= GOAL_PART_MAX_CHARS:
+            check = longer
+        else:
+            full = True
+    grown = goal.model_copy(update={"check": check})
+    return grown, GOAL_FULL if full else "" if grown == sent else GOAL_STAYS
+
+
 async def note_goal_change(
     session: Session, previous: WorkGoal | None, goal: WorkGoal | None, *, by_app: bool = False
 ) -> None:

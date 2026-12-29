@@ -133,6 +133,12 @@ class UndoStore(Points):
         with self._view() as view:
             return view.read(point, path)
 
+    def lay_out(self, point: int, path: str, target: Path) -> bool:
+        """Write the file as it was at *point* to *target*, where nothing is yet, as a file of
+        its own: what is done to it changes nothing here. False when it is lost."""
+        with self._view() as view:
+            return view.lay_out(point, path, target)
+
     def look(self, point: int, path: str) -> Kept | None:
         """What was at *path* at *point*, or None when nothing was."""
         with self._view() as view:

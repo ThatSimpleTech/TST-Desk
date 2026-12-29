@@ -34,6 +34,7 @@ from .protocol import (
     PlanReviewed,
     QuestionAnswered,
     TaskList,
+    TodoLoop,
     TurnComplete,
     UserTurn,
 )
@@ -134,6 +135,16 @@ def _in_messages(conversation: Sequence[ChatMessage]) -> Iterator[str]:
         elif is_window_turn(message) and not sent_by_app(text := typed_text(message.content)):
             answers = answers_in(text)
             yield from [own_words(text)] if answers is None else answers
+
+
+def wrote_since_goal(session: Session) -> bool:
+    """Whether the user wrote something after the goal was written or changed last."""
+    events = branch_events(session.event_log.all_events)
+    for at in range(len(events) - 1, -1, -1):
+        event = events[at]
+        if isinstance(event, TodoLoop) and event.goal is not None:
+            return any(_in_events(events[at + 1 :]))
+    return True  # nobody knows when it was written
 
 
 def said_by_user(session: Session, branch: Sequence[DaemonEvent] | None = None) -> list[str]:

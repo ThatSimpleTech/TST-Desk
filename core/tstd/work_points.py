@@ -178,6 +178,17 @@ class WorkPoints:
         number, folder = _read(at)
         return await self._ask(folder, lambda store: store.read(number, path), None)
 
+    async def lay_out(self, at: str, paths: Sequence[str], folder: Path) -> bool:
+        """Write the files *paths* as they were at a point into the empty *folder*. Whether
+        any of them lies there."""
+        number, project = _read(at)
+
+        def write(store: UndoStore) -> bool:
+            # All of them, whatever came of the one before.
+            return any([_put(store, number, path, folder) for path in paths])
+
+        return await self._ask(project, write, False)
+
     async def left_out(self, at: str) -> list[str]:
         """What no look goes into."""
         number, folder = _read(at)
@@ -199,7 +210,7 @@ class Ran(NamedTuple):
 #: What a restart keeps of :class:`JobPoints`.
 _PLACE = (
     *("job", "round", "round_passed", "tried", "unseen", "named", "failed"),
-    *("passed", "looked", "seen", "edited_at"),
+    *("passed", "looked", "seen", "edited_at", "this_look", "last_look"),
 )
 
 
@@ -217,6 +228,9 @@ class JobPoints(WorkPoints):
         self.round: str | None = None
         #: A check had passed on the work as it was when the round began.
         self.round_passed = False
+        #: When the last round began that looks at the whole, and the one before it.
+        self.this_look: str | None = None
+        self.last_look: str | None = None
         # The agent did something in the round that can make a difference; it wrote where no
         # look goes; the files its calls named, and those on which the last edit failed.
         self.tried = self.unseen = False
@@ -325,11 +339,21 @@ class JobPoints(WorkPoints):
 
     # ── A round ──────────────────────────────────────────────────────────
 
-    async def begin_round(self, *, passed: bool) -> None:
-        """A review round begins. *passed*: a check has, on the work as it is."""
+    async def begin_round(self, *, passed: bool, whole: bool = True) -> None:
+        """A review round begins. *passed*: a check has, on the work as it is. *whole*: the
+        round looks at the whole, and not only at what the agent said is missing."""
         self.round, self.round_passed = await self.take(), passed
+        if whole:
+            self.last_look, self.this_look = self.this_look, self.round
         self.tried = self.unseen = False
         self.named, self.failed = [], []
+
+    async def since_last_look(self) -> list[Change]:
+        """What the job changed between the last two rounds that look at the whole; nothing
+        when there was no such round before, or nobody can tell."""
+        changes = await self.changed(self.last_look, self.this_look)
+        ours = set(await self._of_the_work(changes)) if changes else set[str]()
+        return [change for change in changes or () if change.path in ours]
 
     async def round_changed(self) -> bool | None:
         """Whether the round changed the work, by how it is now. None when nobody can tell."""
@@ -425,6 +449,16 @@ def _read(point: str) -> tuple[int, str]:
 
 def _suffix(file: str) -> str:
     return os.path.splitext(file)[1].lower()
+
+
+def _put(store: UndoStore, point: int, path: str, folder: Path) -> bool:
+    target = folder / path
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        return store.lay_out(point, path, target)
+    except OSError as e:  # no room, or two names that this disk takes for one
+        log.info("no older file", extra={"extra_fields": {"error": type(e).__name__}})
+        return False
 
 
 def _below(path: str, places: Iterable[str]) -> bool:
