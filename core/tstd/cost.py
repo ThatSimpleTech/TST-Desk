@@ -16,6 +16,7 @@ from .net import is_private_or_loopback_url
 
 if TYPE_CHECKING:
     from .config import ModelConfig, TierConfig
+    from .last_request import FullReads
     from .protocol import CostUpdate
     from .provider import Usage
     from .router import TierName
@@ -301,6 +302,8 @@ class CostTracker:
         self._prior = PriorSpend()
         # TD-5468: the catalog a Settings change last brought, for prices only.
         self._prices: ModelConfig | None = None
+        #: TD-5588: what the provider read again and why. The chat's loop sets it.
+        self.full_reads: FullReads | None = None
 
     def carry(self, prior: PriorSpend) -> None:
         """Count what this chat spent before this loop started (JOURNEY1-14)."""
@@ -395,6 +398,20 @@ class CostTracker:
         self._turn_calls.append(record)
         self._notify(record, is_classifier=False)
         return cost
+
+    def price_of_reading_again(
+        self, tier: TierName, usage: Usage, cfg: TierConfig | None = None
+    ) -> float:
+        """What each token of *usage*'s call that was not remembered cost more than one
+        that was (TD-5588), in dollars."""
+        tier_cfg = cfg or self._config.tier(tier)
+        if self._prices is not None:
+            tier_cfg = current_prices(tier_cfg, tier, self._prices)
+        bill = prompt_bill(usage, tier_cfg)
+        if not bill.uncached_tokens:
+            return 0.0
+        read = bill.prompt_cost / bill.uncached_tokens
+        return max(0.0, read - tier_cfg.cache_read_price / 1_000_000)
 
     def record_off_turn(
         self,
@@ -658,6 +675,7 @@ class CostTracker:
             cost_by_tier=self.cost_by_tier(),
             unpriced_calls=self.unpriced_calls(),
             unpriced_models=self.unpriced_models(),
+            full_reads=self.full_reads.lines() if self.full_reads is not None else [],
             seq=1,  # overwritten by the event log
         )
 

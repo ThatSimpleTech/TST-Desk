@@ -80,3 +80,35 @@ async def cached_words_have_their_price(j: Job) -> None:
     equal(round(end["cost"], 6), 0.205, "the dollars of the second turn, with nothing cached")
     told = window.all("cost_update")[-1]
     equal(round(told["session_cost"], 6), 0.238, "the dollars of the chat")
+
+
+@job("The cost says why what was sent before was paid in full again, also after a restart.")
+async def reading_again_has_a_reason(j: Job) -> None:
+    j.model.models[0]["pricing"] = {
+        "prompt": "0.00001",
+        "completion": "0.00005",
+        "input_cache_read": "0.000001",
+    }
+    kept, lost = (60_000, 100, 59_000), (60_000, 100, 0)
+    j.model.will(
+        say("One.", usage=lost),
+        say("Two.", usage=kept),
+        say("Three.", usage=lost),
+        say("Four.", usage=kept),
+    )
+    window = await j.open_chat()
+    await window.say("Count.")
+    await window.say("Go on.")
+    equal(window.all("cost_update")[-1]["full_reads"], [], "the first time nothing is read again")
+    await window.say("Go on.")
+    (line,) = window.all("cost_update")[-1]["full_reads"]
+    equal((line["reason"], line["times"]), ("forgotten", 1), "why it was read again")
+    # Nearly all of it had been sent before, at 9 dollars a million more than from the cache.
+    equal(55_000 < line["tokens"] <= 60_000, True, "how much was read again")
+    equal(round(line["tokens"] * 9e-6 - line["extra_cost"], 5), 0, "what it cost more")
+    await j.engine.end()
+    await window.closed()
+    await j.start()
+    await window.come_back()
+    await window.say("Go on.")
+    equal(window.all("cost_update")[-1]["full_reads"], [line], "the reasons after a restart")

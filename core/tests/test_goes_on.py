@@ -835,6 +835,114 @@ async def test_what_the_turn_has_used_counts_on(tmp_path: Path, work: Path) -> N
         assert (session.delegate_runtime and session.delegate_runtime.iterations) == 4
 
 
+# ── where it meets the other changes (TD-5571) ───────────────────────────
+
+
+async def test_the_whole_tools_yes_waits_for_the_card_like_the_others(
+    tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TD-5586: "Always allow this tool", clicked before the card is open again."""
+    data, gate, window = tmp_path / "d", asyncio.Event(), _Window()
+    async with _daemon(data, [_SHELL], ask=True) as (daemon, _):
+        first = await _asked(daemon, work, "Go.")
+        await _until(lambda: bool(_of(first, ApprovalRequest)))
+        ident = _of(first, ApprovalRequest)[0].tool_call_id
+    run = ToolDispatcher.dispatch_many
+
+    async def later(self: ToolDispatcher, *args: Any, **more: Any) -> Any:
+        await gate.wait()
+        return await run(self, *args, **more)
+
+    monkeypatch.setattr(ToolDispatcher, "dispatch_many", later)
+    async with _daemon(data, [_say("Done.")], ask=True) as (daemon, _):
+        session = _chat(daemon, first.id)
+        click = {"type": "always_allow_tool", "session_id": session.id, "tool_call_id": ident}
+        assert await daemon._handle_message(json.dumps(click), window) is None
+        await asyncio.sleep(0.1)
+        assert not window.got
+        gate.set()
+        # A command is no tool from outside, so the card says why and stays.
+        await _until(lambda: [m["code"] for m in window.got] == ["not_always_allowable"])
+        await _until(lambda: session.state == "awaiting_approval")
+        assert not _of(session, ToolResult)
+
+
+@pytest.mark.parametrize("ending", ["stop", "crash"])
+async def test_a_helper_that_was_cut_is_told_behind_the_calls_of_the_reply(
+    tmp_path: Path, work: Path, ending: str
+) -> None:
+    """TD-5605: its note goes in with the next model call and not between a call and its
+    result, where every model server refuses the conversation."""
+    data = after = tmp_path / "d"
+    helper = _call("delegate", task="Look around", kind="research", background=True)
+    batch = Script(
+        kind="tool_call",
+        tool_batch=(
+            ("shell", json.dumps({"command": _LONG})),
+            ("fs_write", json.dumps({"path": "b.txt", "content": "b"})),
+        ),
+    )
+
+    def answers(messages: list[ChatMessage]) -> Script:
+        if not any(m.role == "assistant" for m in messages):
+            here = any("Go on two ways." in content_as_text(m.content) for m in messages)
+            return helper if here else Script(kind="stream", content="a b c", chunk_delay=30)
+        return batch
+
+    async with _daemon(data, answers) as (daemon, _):
+        first = await _asked(daemon, work, "Go on two ways.")
+        await _at_the_long_one(first, work)
+        assert [job.live for job in first.workers.all()] == [True]
+        if ending == "crash":
+            after = _crash(data, tmp_path / "copy")
+    async with _daemon(after, [_say("I see.")]) as (daemon, mock):
+        session = _chat(daemon, first.id)
+        assert not (await _ended(session, 1)).failed
+        sent = mock.calls[0].messages
+        assert [m.role for m in sent[-5:]] == ["tool", "assistant", "tool", "tool", "user"]
+        assert content_as_text(sent[-3].content).startswith(CUT_BY_RESTART)
+        note = content_as_text(sent[-1].content)
+        assert note.startswith("[Worker w-1 (") and note.count("[Worker w-1 (") == 1
+    assert (work / "log.txt").read_text() == "begun\n"
+
+
+@pytest.mark.goal_gate
+async def test_a_change_that_came_with_the_answer_still_belongs_to_its_step(
+    tmp_path: Path, work: Path
+) -> None:
+    """TD-5588: "not sure" with a write and a command, which a restart cuts. The step is
+    asked about after its check, and not once more before it."""
+    config, data = make_config(), tmp_path / "d"
+    config.loop.goal_check = "per_change"
+    one = config.presets["test"]
+    config.presets["test"] = one.model_copy(update={"worker": one.brain})
+    item = {"content": "Write it", "status": "in_progress", "check": "read it back"}
+    goal = {"request": "A file", "quality": "One line", "check": "Read it back"}
+    begin = [_call("task_list", tasks=[item], goal=goal), _call("fs_write", path="a", content="a")]
+    unsure = Script(
+        kind="tool_call",
+        narration="Not sure: I have not read it back yet.",
+        tool_batch=(
+            ("fs_write", json.dumps({"path": "b.txt", "content": "b"})),
+            ("shell", json.dumps({"command": _LONG})),
+        ),
+    )
+    async with _daemon(data, [*begin, unsure], config=config) as (daemon, _):
+        first = await _asked(daemon, work, "Write it.")
+        await _at_the_long_one(first, work)
+        copy = _crash(data, tmp_path / "copy")
+    check = _call("shell", command="python3 -c \"print(open('b.txt').read())\"")
+    async with _daemon(copy, [check, _say("Closer: it says b.")], config=config) as (daemon, mock):
+        session = _chat(daemon, first.id)
+        await _until(lambda: len(mock.calls) >= 2, 30.0)
+        asked = [
+            sum("Does the work you just did" in content_as_text(m.content) for m in call.messages)
+            for call in mock.calls[:2]
+        ]
+        assert asked == [1, 2], [m.content for m in mock.calls[1].messages]
+        assert not [e for e in _of(session, ToolResult) if e.error_code == "goal_gate"]
+
+
 def test_every_tool_of_our_own_is_decided() -> None:
     """A call that was cut runs again only if it changes and sends nothing. A new tool is
     looked at here."""

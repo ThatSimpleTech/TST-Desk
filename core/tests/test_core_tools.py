@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import shutil
 from collections.abc import AsyncIterator, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -34,10 +34,17 @@ from tstd.connectors.github_classify import GITHUB_TOOLS
 from tstd.context.tokens import HeuristicTokenCounter
 from tstd.daemon import Daemon
 from tstd.loop import _cu_offered
-from tstd.mcp.deferral import CORE_TOOLS, SUMMARY_CHARS, McpToolDeferral, flow_tools
+from tstd.mcp.deferral import (
+    CORE_TOOLS,
+    SMALL_WINDOW,
+    SUMMARY_CHARS,
+    McpToolDeferral,
+    core_tools,
+    flow_tools,
+)
 from tstd.mock import Script
 from tstd.protocol import TurnComplete
-from tstd.provider import ChatMessage, ToolDefinition
+from tstd.provider import ChatMessage, FunctionCall, ToolCall, ToolDefinition
 from tstd.session import Session
 from tstd.tools import create_registry
 from tstd.tools.registry import ToolRegistry
@@ -71,6 +78,9 @@ class Offer:
     registry: ToolRegistry
     deferral: McpToolDeferral
     session: Session
+    said: list[ChatMessage] = field(
+        default_factory=lambda: [ChatMessage(role="user", content="hi")]
+    )
 
     def __call__(
         self,
@@ -85,7 +95,7 @@ class Offer:
             tier="brain",
             tier_cfg=tier,
             counter=HeuristicTokenCounter(),
-            messages=[ChatMessage(role="user", content="hi")],
+            messages=self.said,
             wanted=wanted or [],
         )
 
@@ -152,6 +162,30 @@ def test_a_request_carries_the_core_set_and_names_the_rest() -> None:
     every -= set(browser)
     assert set(offer.session.deferred_builtin_tools) == every
     assert all(f"- {name}: " in text for name in every)
+
+
+def test_the_tool_that_hands_over_files_is_there_from_the_start() -> None:
+    """TD-5588: looked up at the end of the work, it changed the start of the request, and
+    the provider read the whole chat again. A small window has no room for it."""
+    offer = _offer()
+    roomy = offer()
+    assert "send_file" in _names(roomy) and "- send_file: " not in _search_text(roomy)
+    for window, there in ((SMALL_WINDOW, False), (SMALL_WINDOW + 1, True)):
+        defs = offer(tier=TIER.model_copy(update={"context_window": window}))
+        assert ("send_file" in _names(defs)) is there
+        assert ("- send_file: " in _search_text(defs)) is not there
+        assert core_tools(window) - {"send_file"} <= set(_names(defs))
+
+
+def test_a_file_handed_over_leaves_the_tool_list_as_it_was() -> None:
+    offer = _offer()
+    before = offer()
+    called = ChatMessage(
+        role="assistant",
+        tool_calls=[ToolCall(id="c1", function=FunctionCall(name="send_file", arguments="{}"))],
+    )
+    offer.said.append(called)
+    assert offer() == before
 
 
 def test_off_sends_every_tool_as_before() -> None:
@@ -238,10 +272,10 @@ def test_the_browser_is_core_while_there_and_joins_the_end_when_it_comes() -> No
     # It goes, and comes back: at the end again, after a tool loaded meanwhile.
     gone = call(False)
     assert gone is not None and _names(gone) == _names(before)
-    offer.session.loaded_mcp_tools.append("send_file")
+    offer.session.loaded_mcp_tools.append("consult")
     back = call(True)
     assert back is not None
-    assert _names(back) == [*_names(before), "send_file", *browser]
+    assert _names(back) == [*_names(before), "consult", *browser]
 
 
 def test_a_tier_pattern_still_defers_the_browser() -> None:

@@ -18577,6 +18577,27 @@ was the end of the work. Only a turn that was waiting for its model server went 
 
 **Size:** 8 · **Depends on:** TD-5018, TD-5579 · **Status:** In review
 
+### TD-5588 — Three small leaks of cost
+
+A provider that remembers a chat charges little for what it was sent before. In seven recorded long jobs the person
+paid nearly 7 dollars more for text that was read again, and could not see why. Two more leaks were the app's own: the
+tool that hands over a file was looked up at the end of the work, which changed the start of the request; and an edit
+that came in one reply with the answer to the app's question was sent back, to be written once more.
+
+- [x] `send_file` is among the tools the agent has from the start, in a window of more than 32,768 tokens
+- [x] An edit in the reply that says "yes" without a check, or "not sure", runs. The check stays due, and the next edit
+  waits for it. With `goal_check: per_change` the edit joins the step that waits
+- [x] The refusals for a missing goal, an open question and a step just undone stay as they were
+- [x] The cost popover says how often the chat was read again at full price, what that cost, and why: "Read again at
+  full price 3 times, $0.21 more: pause over 5 minutes (2), the tools changed (1)"
+- [x] The reasons: another model, the thinking level, the tools, the instructions, a summary, an older picture, result or
+  message, a pause of over 5 minutes, or nothing the app knows of. From 10,000 tokens up
+- [x] A provider that says nothing of its memory gets no line. A model without prices gets tokens instead of dollars
+- [x] Tests: a table with every reason (`test_last_request.py`), four whole jobs that are red on the engine before, the
+  popover (`full-reads.test.ts`)
+
+**Size:** 3 · **Depends on:** TD-5483, TD-5481 · **Status:** Done
+
 ### TD-5605 — What the reviews of the repairs found, in the engine and in the window
 
 Four readers tried to break the seven repair parts. In the engine they found work that could still be lost, a "Done

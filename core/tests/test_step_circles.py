@@ -195,9 +195,10 @@ SITE = [
 PAGES = ("style.css", "index.html", "breads.html", "contact.html")
 
 
-def _website() -> Play:
+def _website(*, answer_alone: bool = False) -> Play:
     """The first step only looked round. Asked whether it meets the whole goal, the agent
-    said that no page exists yet and wrote the pages, and each time that was refused."""
+    said that no page exists yet and wrote the pages, and each time that was refused.
+    With *answer_alone* it wrote them in the reply after the one that said so."""
 
     def marks(*status: str, **more: Any) -> Script:
         return _marks(*zip(SITE, status, strict=True), **more)
@@ -208,10 +209,13 @@ def _website() -> Play:
     yield marks("in_progress", *["pending"] * 4, goal=True)
     yield _call("fs_list", path=".")
     yield marks("done", "in_progress", *["pending"] * 3)
-    said = yield writes(
+    unsure = (
         "not sure, the only check so far was listing the empty workspace. No site files exist "
         "yet, so I'll build them now and verify afterwards."
     )
+    if answer_alone:
+        yield _say(unsure)
+    said = yield writes("" if answer_alone else unsure)
     while "Not run" in said:
         yield _call("fs_list", path=".")
         yield marks("done", "in_progress", *["pending"] * 3)
@@ -229,8 +233,21 @@ def _website() -> Play:
         yield _say(MET)
 
 
-async def test_the_recorded_website_goes_on_to_write_its_files(tmp_path: Path) -> None:
+async def test_the_recorded_website_writes_its_files_at_once(tmp_path: Path) -> None:
+    """TD-5588: they came with the "not sure", so nobody had asked for a check yet."""
     session = await _start(tmp_path, _Agent(_website()), "Build the bakery's website.")
+    ended = await _ends(session)
+
+    assert all((tmp_path / page).exists() for page in PAGES)
+    assert _refused(session) == 0
+    assert _fates(session) == ["back", "meets", "meets"]
+    assert _goal(session) == [("closer", None)]
+    assert (ended.outcome, _needs(ended)) == ("checked", [])
+
+
+async def test_the_recorded_website_goes_on_to_write_its_files(tmp_path: Path) -> None:
+    agent = _Agent(_website(answer_alone=True))
+    session = await _start(tmp_path, agent, "Build the bakery's website.")
     ended = await _ends(session)
 
     assert all((tmp_path / page).exists() for page in PAGES)
@@ -717,9 +734,10 @@ async def test_a_look_for_a_file_that_is_not_there_ends_the_wait(
     """The check of "no page exists yet" is to open the page."""
     if look.tool_name == "shell" and sys.platform == "win32":
         pytest.skip("POSIX command lines")
-    page = _call("fs_write", "not sure, no page exists yet", path="index.html", content="x")
+    page = _call("fs_write", path="index.html", content="x")
     script = [_marks(("Plan", "in_progress"), (STEP, "pending"), goal=True)]
-    script += [_marks(("Plan", "done"), (STEP, "in_progress")), page, look, _file("index.html")]
+    script += [_marks(("Plan", "done"), (STEP, "in_progress")), _say("not sure, no page yet")]
+    script += [page, look, _file("index.html")]
     mock = MockProvider(sequences={"test-brain": script})
     session = await _start(tmp_path, mock)
     await _plays(session, mock, script, lambda: (tmp_path / "index.html").exists())

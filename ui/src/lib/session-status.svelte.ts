@@ -24,6 +24,7 @@ import type {
   ConfigTrust,
   FolderTrust,
   FolderTrustLocalFile,
+  FullRead,
   DaemonEventUnion,
   ChatPermissions,
   EffortLevel,
@@ -58,6 +59,8 @@ export const session = $state({
     /** Calls whose cost is unknown, and their models (TD-5458). */
     unpriced: 0,
     unpricedModels: [] as string[],
+    /** Why the provider read the chat again at full price (TD-5588). */
+    fullReads: [] as FullRead[],
   },
   boundary: null as Pick<
     BoundaryUpdate,
@@ -134,7 +137,7 @@ export function resetSession(): void {
   session.workspacePath = null;
   session.state = "none";
   session.reason = null;
-  session.cost = { turn: 0, session: 0, total: 0, classifier: 0, byTier: {}, unpriced: 0, unpricedModels: [] };
+  session.cost = { turn: 0, session: 0, total: 0, classifier: 0, byTier: {}, unpriced: 0, unpricedModels: [], fullReads: [] };
   session.boundary = null;
   session.spendConfigured = false;
   session.configTrust = null;
@@ -270,6 +273,7 @@ export function ingestEvent(event: DaemonEventUnion): void {
         byTier: { ...event.cost_by_tier },
         unpriced: event.unpriced_calls ?? 0,
         unpricedModels: [...(event.unpriced_models ?? [])],
+        fullReads: event.full_reads ?? [],
       };
       break;
   }
@@ -324,7 +328,7 @@ export function focusSession(
   }
   session.state = state;
   session.reason = null;
-  session.cost = { turn: 0, session: 0, total: 0, classifier: 0, byTier: {}, unpriced: 0, unpricedModels: [] };
+  session.cost = { turn: 0, session: 0, total: 0, classifier: 0, byTier: {}, unpriced: 0, unpricedModels: [], fullReads: [] };
   session.boundary = null;
   session.spendConfigured = false;
   session.configTrust = null;

@@ -31,9 +31,11 @@ closer to the stated goal, at top quality? On top of the todo loop
   open item's note records what did not work. ``not sure``: edits wait
   until a check runs, and the step stays open: the check's batch joins
   it, so the answer after the check is for both, and not closer undoes
-  both. Not sure once more, with no change seen since the last time: the
-  step is left as it is and the turn goes on, with no question before the
-  next change.
+  both. The wait begins with the next reply: an edit that came with the
+  answer was written before anybody asked for a check, so it runs and
+  belongs to that step (TD-5588). Not sure once more, with no change seen
+  since the last time: the step is left as it is and the turn goes on, with
+  no question before the next change.
 - **Finishing an item is asked too.** Marking items done asks whether
   each does its own part of the goal, to the goal's quality: yes, no or
   not sure. What other steps still have to do does not count against it:
@@ -424,7 +426,7 @@ _PLACE = (
 #: And in the middle of a reply's calls: what the reply said and led to (TD-5587).
 _MIDWAY = (
     *("unanswered", "acted", "undone_this_reply", "asks_the_person", "_last_chance"),
-    *("_held", "_held_back", "_batch_seq", "_asked_for"),
+    *("_held", "_held_back", "_batch_seq", "_asked_for", "_wait_from_next"),
 )
 
 
@@ -502,6 +504,8 @@ class TurnGoalSteps:
         self.acted = False
         self.undone_this_reply = False
         self.needs_check = False
+        # It began with the reply that is being read, whose own edits still run (TD-5588).
+        self._wait_from_next = False
         # The wait for a check began with an answer about items.
         self._items_wait = False
         self._check_first = CHECK_FIRST
@@ -723,6 +727,7 @@ class TurnGoalSteps:
         self.unanswered = False
         self.acted = False
         self.undone_this_reply = False
+        self._wait_from_next = False
         self._last_chance, self._only_list = self._only_list, False
         asked, self.asked_at_end = self.asked_at_end, False
         self.asks_the_person = asks_the_person(text)
@@ -836,7 +841,7 @@ class TurnGoalSteps:
             return f"{self._no_goal} {LIST_ONLY}"
         if self.undone_this_reply:
             return UNDONE
-        if self.needs_check and name in EDIT_TOOLS:
+        if self.needs_check and not self._wait_from_next and name in EDIT_TOOLS:
             self._held_back = True
             return self._check_first.format(check=self._check_hint())
         return None
@@ -1007,8 +1012,10 @@ class TurnGoalSteps:
         # A look ends the wait, but says no more of the step than the one before it did:
         # the step is asked about again after a check, or with the next change.
         joins = self._step_open and not self.needs_check and (changed or self._checks.ran_check)
-        if joins:
-            self._step_open = False
+        # What came with the answer belongs to the step that waits, and is asked about with it.
+        grows = self._step_open and self.needs_check and self._wait_from_next and changed
+        if joins or grows:
+            self._step_open = grows
             tools = [*self._step_tools, *tools]
         done_before = {item.content for item in self._before if item.status == "done"}
         newly_done = [
@@ -1017,8 +1024,13 @@ class TurnGoalSteps:
             if item.status == "done" and item.content not in done_before
         ]
         await self.preimages.end_batch(
-            [name for name in tools if name not in WRITE_TOOLS] if changed else None, join=joins
+            [name for name in tools if name not in WRITE_TOOLS] if changed else None,
+            join=joins or grows,
         )
+        if grows:
+            self._step_tools = tools
+            self.deferred_items.extend(newly_done)
+            return
         # A change it stays unsure of was left: a check that ends as before says no more of it.
         left = not self._step_open and self._unsure_at == self._checks.changes
         # A small follow-up has no goal of its own to compare a step with.
@@ -1280,7 +1292,9 @@ class TurnGoalSteps:
         await set_task_list(self.session, updated, self.session.work_goal)
 
     def _wait_for_a_check(self, told: str, checks: Sequence[str] = ()) -> None:
-        """No edit runs before a check does. *checks* are those of the items put back."""
+        """No edit of a later reply runs before a check does. *checks* are those of the
+        items put back."""
+        self._wait_from_next = not self.needs_check
         self.needs_check = True
         self._held_back = self._told_again = False
         self._check_first = told

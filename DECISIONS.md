@@ -24754,6 +24754,23 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
   between is kept until then. Other option: the error "no pending approval", and the card again. Whoever pressed
   Approve and went away would find the work standing still.
 
+## 2026-12-28 — TD-5588: three small leaks of cost (Class B)
+
+- `send_file` goes in every request, some 240 tokens. Other option: leave it behind `tool_search`. Two of seven
+  recorded jobs then read 340,000 tokens again at the very end. A window of 32,768 tokens or less has no room for it.
+- Only the reply that begins the wait for a check may still edit. A reply that says "yes" again while the wait goes on
+  may not: with a "yes" in each reply the agent could write for as long as it likes and never check.
+- With `per_change` such an edit joins the open step, which is asked about after the check. Other option: ask about it
+  at once. Then the check itself would come back with "answer the question first".
+- The first thing that differs from the last request to the same model is the reason, unless most of what was read
+  again stands before it. Then it was the pause, or nothing the app knows of: a provider that forgot the whole chat did
+  not do so because its last step changed.
+- What the app sent last is kept in memory, as numbers and not as text. After a restart the sums go on, and of the
+  request before it only the pause can be told. Other option: write the numbers to the disk. They would be written
+  after every call for a line that is seldom missing.
+- A picture counts as 4,000 characters where the tokens of a request are shared out over its parts. No provider says
+  what its share is.
+
 ## 2026-12-28 — TD-5605: what three reviews of the repairs found in the engine (Class B)
 
 Chats:

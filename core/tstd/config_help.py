@@ -104,9 +104,9 @@ _MODEL_HELP: dict[str, str | tuple[str, str]] = {
     "ModelConfig.tools": "Which tools go in every request to the model.",
     "ToolsConfig.core_set": (
         "On: each request carries the core tools (files, shell, web, todo list, ask_user, "
-        "load_skill) and, while the app's browser is there, the browser tools; the others "
-        "are listed by name and load when the agent asks for them. Off: every tool goes in "
-        "every request."
+        "load_skill, send_file) and, while the app's browser is there, the browser tools; the "
+        "others are listed by name and load when the agent asks for them. Off: every tool goes "
+        "in every request."
     ),
     "LoopConfig.goal_check": (
         "With enforce: per_item asks once per todo item, when it is marked done, and takes "

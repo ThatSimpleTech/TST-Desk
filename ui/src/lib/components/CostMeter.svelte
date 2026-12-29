@@ -6,6 +6,7 @@
 	// by session-status — the UI never derives spend it wasn't given.
 	import { session } from '../session-status.svelte.js';
 	import { formatUsd } from '../cost-format.js';
+	import { fullReadsLine } from '../full-reads.js';
 	import { openUsage } from '../usage.svelte.js';
 	import { states } from '../looks/parts';
 
@@ -33,6 +34,9 @@
 					(cap > 0 ? ' The spend cap cannot see them.' : '')
 			: '',
 	);
+
+	// TD-5588: what was paid in full though the chat had sent it before, and why.
+	let readAgain = $derived(fullReadsLine(session.cost.fullReads));
 
 	// Escape closes the popover and goes no further (TD-5406, A11Y-03, WCAG
 	// 1.4.13): it shows on hover and focus, so "closed" lasts until the
@@ -100,6 +104,9 @@
 				<div class="row" data-part="cost-row"><dt>classifier</dt><dd>{formatUsd(session.cost.classifier)}</dd></div>
 			{/if}
 		</dl>
+		{#if readAgain !== ''}
+			<p class="read-again" data-part="cost-read-again" role="note">{readAgain}</p>
+		{/if}
 		{#if unpriced > 0}
 			<p class="unpriced" data-part="cost-unpriced" role="note">{unpricedNote}</p>
 		{/if}
@@ -178,6 +185,16 @@
 		margin: var(--space-2) 0 0;
 		font-size: var(--text-xs);
 		color: var(--color-warn);
+	}
+
+	/* A sentence: it wraps at the width the figures give the popover. */
+	.read-again {
+		width: 0;
+		min-width: 100%;
+		margin: var(--space-2) 0 0;
+		font-size: var(--text-xs);
+		color: var(--color-ink-muted);
+		white-space: normal;
 	}
 
 	.hero-sub {

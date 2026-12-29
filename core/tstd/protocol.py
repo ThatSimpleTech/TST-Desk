@@ -4696,6 +4696,38 @@ class VerifyResult(DaemonEvent):
     pending: bool = False
 
 
+#: Why a provider read again what a chat had sent before (TD-5588). "model": another model
+#: went on with the chat; "level": the thinking level changed; "tools", "instructions": the
+#: tools or the system prompt; "summary": older steps were summed up; "picture", "result",
+#: "message": an older one changed; "pause": over five minutes since the last answer;
+#: "forgotten": nothing of that, the provider did not have it any more.
+FullReadReason = Literal[
+    "model",
+    "level",
+    "tools",
+    "instructions",
+    "summary",
+    "picture",
+    "result",
+    "message",
+    "pause",
+    "forgotten",
+]
+
+
+#: @always extra_cost
+class FullRead(BaseModel):
+    """What a chat paid in full again for one reason (TD-5588)."""
+
+    reason: FullReadReason
+    times: int = Field(ge=1)
+    #: Tokens that had been sent before and were read anew, over all those times.
+    tokens: int = Field(ge=1)
+    #: Dollars more than if the provider had remembered them, at the model's prices.
+    #: 0 when it has none.
+    extra_cost: float = Field(default=0.0, ge=0)
+
+
 #: @always classifier_cost, cost_by_tier
 #: @guide Accrued spend: this turn, this session, all time, by tier, and the classifier
 #: separately. A `consult` call (TD-5119) counts on the tier it asked, in the turn that
@@ -4704,6 +4736,8 @@ class VerifyResult(DaemonEvent):
 #: tier's prices; `unpriced_calls` and `unpriced_models` count calls to a remote model
 #: with no prices whose host reported no cost, which the figures above count as 0, so
 #: the meter shows a floor (`$1.20+`) and says the spend cap cannot see them (TD-5458).
+#: `full_reads` says why the provider read again at full price what the chat had sent
+#: before (TD-5588).
 class CostUpdate(DaemonEvent):
     """Accrued cost for the session."""
 
@@ -4729,6 +4763,10 @@ class CostUpdate(DaemonEvent):
     unpriced_calls: int = Field(default=0, ge=0)
     #: The models those calls went to, sorted (TD-5458).
     unpriced_models: list[str] = Field(default_factory=list)
+    #: Why the provider read again, at full price, what this chat had sent before
+    #: (TD-5588): one line for each reason, the dearest first. Empty when it never
+    #: happened or the provider says nothing of its memory. Older daemons omit it.
+    full_reads: list[FullRead] = Field(default_factory=list)
 
 
 #: TD-5435: what decided whether a tier takes images. "none": its server's list named
