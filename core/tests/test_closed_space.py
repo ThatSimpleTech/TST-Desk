@@ -6,7 +6,9 @@ import asyncio
 import json
 import os
 import signal
+import socket
 import sys
+import urllib.request
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -20,8 +22,11 @@ from tests.machine_helpers import ask, eventually
 from tests.test_asks_at_end import Scripted, answer, call, codes, listed, results, run, say
 from tests.test_shell_sandbox import needs_bwrap
 from tstd import closed_space_setting
+from tstd.browser import MockBrowserDriver
+from tstd.browser.address import own_port, with_port
 from tstd.sandbox import BackendStatus, Enforcement
 from tstd.session import Session
+from tstd.tools.browser import browser_navigate
 
 __all__ = ["lines"]
 
@@ -413,6 +418,104 @@ async def test_the_website_that_was_refused_is_named(tmp_path: Path, folder: Pat
         first, second = await turn(chat)
         assert "did not let it reach elsewhere.test: not on the list of websites" in first
         assert "outside: true" in first and "elsewhere.test" not in second
+
+
+# ── A server in it ──────────────────────────────────────────────────────
+
+SERVE = (
+    "import http.server as h, sys\n"
+    "class H(h.BaseHTTPRequestHandler):\n"
+    "    def do_GET(self):\n"
+    "        self.send_response(200); self.end_headers()\n"
+    "        self.wfile.write(b'from the space')\n"
+    "    def log_message(self, *a): pass\n"
+    "h.HTTPServer(('127.0.0.1', int(sys.argv[1])), H).serve_forever()\n"
+)
+
+
+def free_port() -> int:
+    with socket.socket() as one:
+        one.bind(("127.0.0.1", 0))
+        return int(one.getsockname()[1])
+
+
+async def served(folder: Path, chat: Session, model: Scripted, *ports: int) -> None:
+    """The agent starts a server on each of *ports*, in the background."""
+    (folder / "serve.py").write_text(SERVE, encoding="utf-8")
+    start = " & ".join(f"{sys.executable} serve.py {port}" for port in ports)
+    model.steps = iter([call("shell", command=f"{start}; wait", background=True), say("Runs.")])
+    await turn(chat)
+    box = chat.space._box
+    assert box is not None
+    await eventually(lambda: set(ports) <= box.ports(), within=20)
+
+
+async def body(port: int) -> str:
+    def get() -> str:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=10) as page:
+            return str(page.read().decode())
+
+    return await asyncio.to_thread(get)
+
+
+async def test_the_window_and_the_browser_reach_a_server(tmp_path: Path, folder: Path) -> None:
+    model = Scripted()
+    async with closed(tmp_path / "data", folder, model) as (d, chat):
+        first, second, nobody = free_port(), free_port(), free_port()
+        await served(folder, chat, model, first, second)
+        with pytest.raises(OSError, match="refused"):
+            await body(first)
+        ask_for = {"type": "reach_server", "session_id": chat.id}
+        told = await ask(d.ws, {**ask_for, "port": nobody}, "server_reached")
+        assert told["at"] is None
+        told = await ask(d.ws, {**ask_for, "port": first}, "server_reached")
+        assert (told["port"], told["at"]) == (first, first)
+        # The page talks to the other one too.
+        assert (await body(first), await body(second)) == ("from the space",) * 2
+        # Gone with the server.
+        await chat.shell_jobs.stop_all()
+        model.steps = iter([run("sleep 60 > /dev/null 2>&1 &"), say("Done.")])
+        await turn(chat)
+        await eventually(lambda: chat.space._box is None or chat.space._box.ways == set())
+
+
+async def test_a_port_that_is_taken_here_leads_there_by_another(
+    tmp_path: Path, folder: Path
+) -> None:
+    model = Scripted()
+    async with closed(tmp_path / "data", folder, model) as (_, chat):
+        with socket.create_server(("127.0.0.1", 0)) as theirs:
+            port = int(theirs.getsockname()[1])
+            await served(folder, chat, model, port)
+            url = f"http://localhost:{port}/a"
+            out = await browser_navigate(chat, MockBrowserDriver(), url=url)
+            assert f"Port {port} is taken on this computer" in out
+            at = await chat.way_to(port)
+            assert at not in (None, port) and f"http://localhost:{at}/a" in out
+            assert await body(at) == "from the space"
+
+
+@pytest.mark.parametrize(
+    ("url", "port"),
+    [
+        ("http://localhost:5173/a", 5173),
+        ("http://127.0.0.1", 80),
+        ("https://[::1]:8443/", 8443),
+        ("http://app.localhost:3000", 3000),
+        ("http://localhost.example.com:80", None),
+        ("http://example.com:5173", None),
+        ("file:///etc/passwd", None),
+        ("http://localhost:99999", None),
+        ("nonsense", None),
+    ],
+)
+def test_which_addresses_are_this_computers(url: str, port: int | None) -> None:
+    assert own_port(url) == port
+
+
+def test_only_the_port_changes() -> None:
+    assert with_port("http://me:pw@[::1]:80/a?b=c#d", 9) == "http://me:pw@[::1]:9/a?b=c#d"
+    assert with_port("http://localhost/x", 9) == "http://localhost:9/x"
 
 
 def test_the_words_of_the_protocol() -> None:
