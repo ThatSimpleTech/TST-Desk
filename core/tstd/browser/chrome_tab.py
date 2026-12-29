@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from .address import local_address
-from .chrome_check import CheckRun, Place, place_of
+from .chrome_check import LOOK_EVERY_S, CheckRun, Place, place_of
 from .chrome_code import ScriptFailed
 from .chrome_files import LocalSite, host_name
 from .chrome_input import key_events, text_events
@@ -31,7 +31,6 @@ USUAL_SIZE = Size(1280, 720)
 #: TST Desk's own browser (``panel``).
 OP_WITHIN_S = 20.0
 LOAD_WITHIN_S = 30.0
-WAIT_LOOK_S = 0.15
 
 NO_PAGE = "This chat has no page open in the browser yet. Say which address or file to open."
 
@@ -131,8 +130,7 @@ class ChromeTab:
             result = run.result
             if page is not None:
                 result.errors, result.more_errors = page.errors.take()
-                result.notes = [*told, *page.notes, *result.notes]
-                page.notes = []
+                result.notes = [*told, *page.beside.take_notes(), *result.notes]
             result.file = self._file_of(result.address)
             result.by_card = self._browser.by_card
             return result
@@ -247,7 +245,8 @@ class ChromeTab:
             loading = True
         told = await self._where(page)
         result: dict[str, Any] = {**told, "loading": loading}
-        return result | ({"downloads": page.downloads} if page.downloads else {})
+        saved = page.beside.downloads
+        return result | ({"downloads": saved} if saved else {})
 
     async def _where(self, page: ChromePage) -> dict[str, str]:
         info = (await page.run.pipe.ask("Target.getTargetInfo", {"targetId": page.target}))[
@@ -313,14 +312,14 @@ class ChromeTab:
                     raise BrowserError(
                         "timeout", f"Nothing matched {selector!r} in {timeout_ms} ms."
                     )
-                await page.pause(WAIT_LOOK_S)
+                await page.pause(LOOK_EVERY_S)
             waited = round((time.monotonic() - started) * 1000)
             return {"waited_ms": waited, "selector": selector, "found": True}
 
     async def read_page(self) -> PageRead:
         async with self._using() as page:
             read = parse_page_read(await page.call(READ_PAGE_FN, SCRIPT_LIMITS))
-            return read.model_copy(update={"downloads": list(page.downloads)})
+            return read.model_copy(update={"downloads": list(page.beside.downloads)})
 
     async def hit_test(self, x: float, y: float) -> dict[str, Any]:
         async with self._using() as page:

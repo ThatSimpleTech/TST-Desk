@@ -308,7 +308,7 @@ async def test_a_file_the_page_saves(
     downloads = tmp_path / "Downloads"
     downloads.mkdir()
     (downloads / "list.csv").write_text("mine")
-    monkeypatch.setattr("tstd.browser.chrome_page.downloads_folder", lambda: downloads)
+    monkeypatch.setattr("tstd.browser.chrome_beside.downloads_folder", lambda: downloads)
     asked = page(site, "<a download=list.csv href='data:text/csv,a;b'>Save</a>")
     notes = (await tab.check(asked, steps=steps({"click": "Save"}))).notes
     async with asyncio.timeout(10):
@@ -344,6 +344,22 @@ async def test_a_page_nobody_looks_at_stops_drawing(tab: ChromeTab, site: Path) 
     drawn = before.sizes[0].steps[1].value, after.sizes[0].steps[0].value
     assert drawn[0] > 5
     assert drawn[1] - drawn[0] < 20  # about 60 if it had gone on
+
+
+async def test_a_second_tab_doesnt_bring_the_page_back_in_front(tab: ChromeTab, site: Path) -> None:
+    """It is closed half a second after the click, when nobody looks at the page any more."""
+    asked = page(
+        site,
+        "<body onclick=\"window.open('')\" style='height: 90vh'>"
+        "<script>n = 0; (f = () => { n++; requestAnimationFrame(f); })()</script>",
+    )
+    before = await tab.check(asked, steps=steps({"run": "n"}))
+    await tab.click(200, 200)
+    await asyncio.sleep(2.5)
+    after = await tab.check(None, steps=steps({"run": "n"}))
+    assert after.notes == ["The page opened another, empty window, which was closed."]
+    drawn = before.sizes[0].steps[0].value, after.sizes[0].steps[0].value
+    assert drawn[1] - drawn[0] < 60  # about 120 if the page had come to the front
 
 
 async def test_the_time_is_up_in_an_endless_script(tab: ChromeTab, site: Path) -> None:

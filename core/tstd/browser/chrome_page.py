@@ -17,8 +17,8 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from ..logging import get_logger
+from .chrome_beside import Beside
 from .chrome_code import ScriptFailed
-from .chrome_downloads import downloads_folder, keep_download
 from .chrome_errors import PageErrors, exception_text
 from .chrome_files import LocalSite
 from .chrome_pipe import ChromePipe, PipeClosed, Refused
@@ -36,12 +36,6 @@ EMPTY = "about:blank"
 PICTURE_HEIGHT = 16_384
 #: What :meth:`ChromePage.goto` answers for an address that is a file to save.
 SAVED = "It is a file to save, not a page."
-#: Chrome says "no page" a moment before it says that it saves a file instead.
-SAVE_BEGINS_S = 0.5
-#: How often, 50 ms apart, a new tab is asked for its address before it is closed.
-POPUP_ADDRESS_LOOKS = 10
-#: Downloads one page lists, as TST Desk's own browser.
-DOWNLOADS_KEPT = 20
 
 
 class PageGone(Exception):
@@ -72,22 +66,20 @@ class ChromePage:
         self.empty_tab = ""
         self.session = ""
         self.errors = PageErrors(self.short)
-        #: What happened beside the errors: a dialog, a second tab, a saved file.
-        self.notes: list[str] = []
-        self.downloads: list[str] = []
+        #: What it did beside being a page: a dialog, a second tab, a saved file.
+        self.beside = Beside(self)
         self.gone = ""
         self._sessions: set[str] = set()
-        self._saving: dict[str, str] = {}
-        self._popups: dict[str, str] = {}
         #: How the server answered the page itself: 200, 404; 0 when there was no answer.
         self.status = 0
-        self._begun = 0
         self._loading = False
         #: It asked for another address; whether one is loaded is not known yet.
         self._leaving = False
         self._empty = True
         self._size = (0, 0)
-        self._changed = asyncio.Event()
+        #: The tab that is to be in front: the page's while it is looked at, else the empty one.
+        self.front = ""
+        self.changed = asyncio.Event()
 
     @classmethod
     async def open(cls, run: Running, sites: dict[str, LocalSite]) -> ChromePage:
@@ -157,10 +149,12 @@ class ChromePage:
     # -- in front, at a size, away -----------------------------------------
 
     async def to_front(self) -> None:
+        self.front = self.target
         await self.run.pipe.ask("Target.activateTarget", {"targetId": self.target})
 
     def cover(self) -> None:
         """Put the empty tab in front. Sent, not waited for: it never holds a call up."""
+        self.front = self.empty_tab
         self.run.pipe.post("Target.activateTarget", {"targetId": self.empty_tab})
 
     async def resize(self, width: int, height: int) -> None:
@@ -205,17 +199,17 @@ class ChromePage:
         self._loading = True
         await self.ask("Page.navigate", {"url": EMPTY})
         while self._loading:
-            await self._next_change()
+            await self.next_change()
         self._empty = True
 
     async def goto(self, address: str) -> str:
         """Open *address* anew and wait until it has loaded; "" or why it didn't open."""
-        self._loading, self.status, begun = True, 0, self._begun
+        self._loading, self.status, begun = True, 0, self.beside.begun
         self._empty = False
         answer = await self.ask("Page.navigate", {"url": address})
         if error := answer.get("errorText"):
             self._loading = False
-            if "ERR_ABORTED" in error and await self._saves_instead(begun):
+            if "ERR_ABORTED" in error and await self.beside.saves_instead(begun):
                 return SAVED
             return str(error)
         if not answer.get("loaderId"):
@@ -224,19 +218,14 @@ class ChromePage:
         await self.loaded()
         return ""
 
-    async def _saves_instead(self, begun: int) -> bool:
-        """Whether no page came because the address is a file to save; waits until it is."""
-        with contextlib.suppress(TimeoutError):
-            async with asyncio.timeout(SAVE_BEGINS_S):
-                while self._begun == begun:
-                    await self._next_change()
-        while self._saving:
-            await self._next_change()
-        return self._begun > begun
+    async def next_change(self) -> None:
+        """Wait until something about the page has changed.
 
-    async def _next_change(self) -> None:
-        self._changed.clear()
-        await self._changed.wait()
+        Raises:
+            PageGone: That was its end.
+        """
+        self.changed.clear()
+        await self.changed.wait()
         if self.gone:
             raise PageGone(self.gone)
 
@@ -245,7 +234,7 @@ class ChromePage:
         with contextlib.suppress(TimeoutError):
             async with asyncio.timeout(seconds):
                 while True:
-                    await self._next_change()
+                    await self.next_change()
 
     async def reload(self) -> None:
         """Begin to load the page again."""
@@ -273,7 +262,7 @@ class ChromePage:
         self._leaving = False
         while True:
             while self._loading:
-                await self._next_change()
+                await self.next_change()
             try:
                 await self.call(SETTLED_FN, SETTLE_MS)
             except ScriptFailed:
@@ -378,17 +367,15 @@ class ChromePage:
         elif method == "Target.attachedToTarget":
             self._on_child(params)
         elif method == "Page.javascriptDialogOpening":
-            self._on_dialog(params)
+            self.beside.on_dialog(params)
         elif method == "Page.downloadWillBegin":
-            self._saving[params["guid"]] = str(params.get("suggestedFilename") or "")
-            self._begun += 1
-            self._changed.set()
+            self.beside.on_download_begun(params)
         elif method == "Page.downloadProgress":
-            self._on_download(params)
+            self.beside.on_download(params)
         elif session == self.session and params.get("frameId") == self.target:
             if method in ("Page.frameStartedLoading", "Page.frameStoppedLoading"):
                 self._loading = method == "Page.frameStartedLoading"
-                self._changed.set()
+                self.changed.set()
             elif method == "Page.frameRequestedNavigation":
                 self._leaving = True
             elif method == "Network.responseReceived" and params.get("type") == "Document":
@@ -416,71 +403,11 @@ class ChromePage:
 
         self.run.keep(begin())
 
-    def _on_dialog(self, params: dict[str, Any]) -> None:
-        """A dialog would hold the page for good. Only what changes nothing is agreed to."""
-        kind = params.get("type")
-        agree = kind in ("alert", "beforeunload")
-        self.post("Page.handleJavaScriptDialog", {"accept": agree})
-        if kind != "beforeunload":
-            done = "It was closed." if agree else "It was answered with Cancel."
-            self.notes.append(f"The page showed a dialog ({kind}): {params.get('message')} {done}")
-
-    def _on_download(self, params: dict[str, Any]) -> None:
-        state, number = params.get("state"), params["guid"]
-        if state not in ("completed", "canceled") or number not in self._saving:
-            return
-        name = self._saving[number]
-        if state == "canceled":
-            self._saved(number, f"The page began to save a file and broke off: {name}")
-            return
-
-        async def keep() -> None:
-            saved = self.run.folder / "downloads" / number
-            try:
-                folder = await asyncio.to_thread(downloads_folder)
-                kept = await asyncio.to_thread(keep_download, saved, name, folder)
-            except OSError as exc:
-                self._saved(number, f"The page saved {name}, which was not kept: {exc.strerror}")
-                return
-            self.downloads = [*self.downloads, str(kept)][-DOWNLOADS_KEPT:]
-            self._saved(number, f"The page saved a file: {kept}")
-
-        self.run.keep(keep())
-
-    def _saved(self, number: str, note: str) -> None:
-        del self._saving[number]
-        self.notes.append(note)
-        self._changed.set()
-
-    def on_popup(self, target: str, address: str) -> None:
-        """The page opened another tab, or that tab has got its address."""
-        new = target not in self._popups
-        self._popups[target] = address
-        if new:
-            self.run.keep(self._close_popup(target))
-
-    async def _close_popup(self, target: str) -> None:
-        """The chat has one page: another tab is told of and closed, or it would cover the page."""
-        for _ in range(POPUP_ADDRESS_LOOKS):
-            if self._popups[target] not in ("", EMPTY):
-                break
-            await asyncio.sleep(0.05)
-        address = self._popups[target]
-        self.run.pipe.post("Target.closeTarget", {"targetId": target})
-        self.run.pipe.post("Target.activateTarget", {"targetId": self.target})
-        if address in ("", EMPTY):
-            self.notes.append("The page opened another, empty window, which was closed.")
-            return
-        self.notes.append(
-            f"The page opened another tab, which was closed: {self.short(address)}. "
-            "Open that address to look at it."
-        )
-
     def on_gone(self, why: str) -> None:
         """The page crashed or closed itself."""
         self.gone = self.gone or why
         self.run.pipe.give_up(self.session, self.gone)
-        self._changed.set()
+        self.changed.set()
 
 
 _AUTO_ATTACH = {"autoAttach": True, "waitForDebuggerOnStart": True, "flatten": True}

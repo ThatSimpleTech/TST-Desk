@@ -24537,7 +24537,8 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
   JavaScript is plain text, and then no module runs.
 - Every dialog of a page is answered at once, or it would hold the page: `alert` is closed, `confirm` and `prompt` get
   Cancel. A page that asks "Delete everything?" gets no yes from the driver. The result names each one.
-- A page has one tab. What it opens in a second one is closed and its address told. The agent can open it.
+- A page has one tab. What it opens in a second one is closed and its address told. The agent can open it. The price: a
+  sign-in that needs a small window of its own doesn't work here.
 - A file that a page saves goes to the person's Downloads folder under a free name, as from the side panel on macOS.
 - An error of the page doesn't make a check fail, it is told. A page can be fine and have one: a font that can't be
   reached from here, for instance.

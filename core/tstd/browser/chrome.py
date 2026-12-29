@@ -100,7 +100,7 @@ class _Run:
         if method in ("Target.targetCreated", "Target.targetInfoChanged"):
             opener = by_target.get(str(info.get("openerId")))
             if opener is not None and info.get("type") == "page":
-                opener.on_popup(str(info["targetId"]), str(info.get("url") or ""))
+                opener.beside.on_popup(str(info["targetId"]), str(info.get("url") or ""))
         elif method in ("Target.targetCrashed", "Target.targetDestroyed"):
             page = by_target.get(str(info.get("targetId")))
             if page is not None:
