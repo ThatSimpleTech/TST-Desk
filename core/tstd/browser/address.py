@@ -7,6 +7,7 @@ the file tools' folder rules govern (the owner's second guardrail).
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import re
 import sys
@@ -43,9 +44,14 @@ def own_port(url: str) -> int | None:
     if parts.scheme not in ("http", "https") or not parts.hostname:
         return None
     name = parts.hostname.rstrip(".")
-    here = name == "localhost" or name.endswith(".localhost") or name in ("::1", "0.0.0.0", "::")
-    if not here and not re.fullmatch(r"127(?:\.\d{1,3}){3}", name):
-        return None
+    if name != "localhost" and not name.endswith(".localhost"):
+        try:
+            address = ipaddress.ip_address(name)
+        except ValueError:
+            return None
+        # A browser takes the address for "any" for this computer too.
+        if not (address.is_loopback or address.is_unspecified):
+            return None
     return port if port is not None else {"http": 80, "https": 443}[parts.scheme]
 
 

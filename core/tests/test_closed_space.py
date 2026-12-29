@@ -543,6 +543,8 @@ async def test_the_page_check_opens_a_server_in_it(
         ("http://127.0.0.1", 80),
         ("https://[::1]:8443/", 8443),
         ("http://app.localhost:3000", 3000),
+        ("http://0.0.0.0:8000/", 8000),
+        ("http://192.168.0.7:8000/", None),
         ("http://localhost.example.com:80", None),
         ("http://example.com:5173", None),
         ("file:///etc/passwd", None),
