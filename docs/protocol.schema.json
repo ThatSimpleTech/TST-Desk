@@ -5406,7 +5406,8 @@
    ],
    "x-left-out-when-null": [
     "machine_id",
-    "desktop_name"
+    "desktop_name",
+    "engine_version"
    ]
   },
   "PairOk": {

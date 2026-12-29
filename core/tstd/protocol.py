@@ -3729,7 +3729,7 @@ class GoogleDisconnect(ClientMessage):
 
 
 #: @reply
-#: @omits machine_id, desktop_name
+#: @omits machine_id, desktop_name, engine_version
 class HelloAck(BaseModel):
     """Out-of-band handshake reply to ``hello``. Not a sequenced daemon event.
 

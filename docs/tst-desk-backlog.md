@@ -19286,6 +19286,7 @@ could also take so long on a busy disk that the engine was killed in the middle 
       the same
 - [x] Killed at any moment of an update or a quit, no message, no answer and no point of undo is lost, and no step is
       done twice
+- [ ] After the restart the window shows a message that waits behind a turn (now it is seen when its own turn begins)
 - [ ] The packaged app doesn't bring the `tst` command, so `tst stop` runs from a source checkout only
 - [ ] Tried on macOS and Windows
 
