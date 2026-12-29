@@ -25792,7 +25792,15 @@ Left as it was:
 - The list behind the number is made when it is opened, from what the undo has kept, and is not in the chat's log. When
   the undo's copies are gone, it says so.
 - "Good enough, stop here" is `stop_turn` with `good_enough`. The turn ends as with Stop, and its card says "Done, not
-  checked". The files stay as they are at that moment, also when the check was just changing one. No alert follows,
-  because the person is there.
+  checked". The files stay as they are at that moment; a write that is under way is waited for, a command is stopped.
+  No alert follows, because the person is there.
+- The person opened the first version, and the check may have changed it since. Then the card's sentence says so:
+  "cards.html was changed after the first version.", or "was added", or "was deleted", or "3 files were changed after
+  the first version." Nothing is put back unasked. Named is what this chat's calls changed for certain since the first
+  call after the first version; a file that was changed and changed back is not. A program that the chat left running and
+  that writes on its own, with no call after the first version, is not seen.
+- The list behind "4 files changed" doesn't offer the first version back. The undo has a button for a message and one for
+  a restore. The first version is neither, so it would be a button of a new kind, in a list that has none. "Restore
+  files to here" on the message still puts all of the job back.
 - The alert of a first version is its own kind, `first_version`. It comes from the event in the log, which is written
   once a job, so an engine that starts again doesn't ring twice.

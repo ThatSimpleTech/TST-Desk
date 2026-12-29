@@ -154,24 +154,31 @@ async def first_version_is_told_once(j: Job) -> None:
     equal(named, [["cards.html"]], "how often the chat says so")
 
 
-@job("'Good enough' ends the check, and the end shows the first version as the result.")
+@job(
+    "'Good enough' ends the check. The end shows the first version as the result, and says that "
+    "the check had changed it."
+)
 async def good_enough_ends_it(j: Job) -> None:
     _begin(j)
     j.model.will(
         *_cards("The cards are in cards.html."),
-        say(until("never"), "Goal: met", asked="Review round 1"),
+        call(
+            "fs_write", path="cards.html", content=f"{PAGE}<p>3 eggs</p>\n", asked="Review round 1"
+        ),
+        say(until("never"), "Goal: met"),
         say("Twelve cards.", asked="How many"),
     )
     window = await j.open_chat()
     await window.write(ASKED)
     first = await _first_version(window)
     equal(first["result"], ["cards.html"], "the first version")
-    asked = len(_cards("")) + 1
+    asked = len(_cards("")) + 2
     await window.until(lambda: len(j.model.calls) == asked or None, "the model asked to check")
     await window.send("stop_turn", session_id=window.chat, good_enough=True)
     end = await window.end()
     equal(end["error_code"], "stopped", "how the turn ended")
-    equal(end["card"], {"state": "unchecked", "line": None, "more": 0}, "its card")
+    line = "cards.html was changed after the first version."
+    equal(end["card"], {"state": "unchecked", "line": line, "more": 0}, "its card")
     equal((end["result"], end["changed_count"]), (["cards.html"], 4), "what it shows")
     await window.say("How many are there?")
     equal(window.answer(), "Twelve cards.", "the next answer")

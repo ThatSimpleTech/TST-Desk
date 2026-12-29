@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-from collections.abc import AsyncIterator, Callable
+import time
+from collections.abc import AsyncIterator, Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -23,17 +24,21 @@ from tstd.alerts import alert_for
 from tstd.artifacts import ArtifactStore
 from tstd.config import SessionConfig
 from tstd.daemon import _turn_ending
+from tstd.mock import Script
 from tstd.protocol import (
     DaemonEvent,
     OpenResult,
     ShowTurnChanges,
     TodoLoop,
     ToolCall,
+    ToolResult,
     TurnCard,
     TurnComplete,
     UserTurn,
 )
+from tstd.session import SessionEventLog
 from tstd.session_persist import SessionPersist
+from tstd.tools import write as write_tools
 from tstd.turn_result import NAMED, Left, left_behind, open_result, show_changes
 from tstd.undo_store import close_all
 
@@ -151,6 +156,127 @@ async def test_good_enough_ends_the_turn_with_its_result(chat: Chat) -> None:
     assert alert_for(ended) is None
     assert _turn_ending(ended) is None
     assert not chat.session.good_enough
+
+
+def _after_the_first(chat: Chat, count: int = 1) -> bool:
+    """*count* calls have come back since the first version was shown."""
+    events = chat.session.event_log.all_events
+    first = next((n for n, event in enumerate(events) if _is_first_version(event)), len(events))
+    return sum(isinstance(event, ToolResult) for event in events[first:]) >= count
+
+
+async def _good_enough(chat: Chat, *then: Script, before: Sequence[Script] = ()) -> TurnComplete:
+    """The end of a job whose first version is cards.html and old.txt. *then* was done before
+    the person pressed "Good enough"."""
+    (chat.root / "old.txt").write_text("old")
+    build = [write(PAGE, "cards.html"), *before, listed(*STEPS, goal=CARDS), say("Done.")]
+    looks = [shell(f"sleep 0.2; echo {n}") for n in range(40)]
+    done = max(len(then), 1)
+    pressing = asyncio.create_task(
+        _stops(chat, lambda _: _after_the_first(chat, done), good_enough=True)
+    )
+    ended = await chat.send("Make cards.", *build, *then, *looks)
+    await pressing
+    assert ended.card is not None
+    assert (ended.error_code, ended.card.state) == ("stopped", "unchecked")
+    return ended
+
+
+def _line(ended: TurnComplete) -> str | None:
+    assert ended.card is not None
+    return ended.card.line
+
+
+MORE = "<h1>Pancakes and waffles</h1>\n"
+
+
+@posix
+@pytest.mark.parametrize(
+    ("then", "line"),
+    [
+        ([shell("cat cards.html")], None),
+        ([write(MORE, "cards.html")], "cards.html was changed after the first version."),
+        ([write("h1 {}", "style.css")], "style.css was added after the first version."),
+        ([shell("rm old.txt")], "old.txt was deleted after the first version."),
+        (
+            [write(MORE, "cards.html"), shell("rm old.txt; echo 'h1 {}' > style.css")],
+            "3 files were changed after the first version.",
+        ),
+        # Changed and changed back: it is the first version again.
+        ([write(MORE, "cards.html"), write(PAGE, "cards.html")], None),
+    ],
+)
+async def test_good_enough_says_what_changed_after_the_first_version(
+    chat: Chat, then: list[Script], line: str | None
+) -> None:
+    assert _line(await _good_enough(chat, *then)) == line
+
+
+@posix
+async def test_what_the_person_changed_after_the_first_version_is_not_named(chat: Chat) -> None:
+    async def by_hand(event: DaemonEvent, _: SessionEventLog) -> None:
+        if _is_first_version(event):
+            (chat.root / "old.txt").write_text("mine")
+
+    chat.session.event_log.subscribe(by_hand)
+    ended = await _good_enough(chat, write(MORE, "cards.html"))
+    assert (chat.root / "old.txt").read_text() == "mine"
+    assert _line(ended) == "cards.html was changed after the first version."
+
+
+@posix
+async def test_what_git_ignores_is_not_named_either(chat: Chat) -> None:
+    line = "git init -q . && echo 'logs/' > .gitignore && mkdir logs"
+    ended = await _good_enough(chat, shell("echo x > logs/a.log"), before=[shell(line)])
+    assert _line(ended) is None
+
+
+@posix
+async def test_a_write_under_way_is_waited_for_and_named(
+    chat: Chat, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    begun = asyncio.Event()
+    writes = write_tools._atomic_write
+
+    def slowly(target: Path, content: str) -> None:
+        if content == MORE:
+            loop.call_soon_threadsafe(begun.set)
+            time.sleep(0.5)
+        writes(target, content)
+
+    async def presses() -> None:
+        await begun.wait()
+        assert (chat.root / "cards.html").read_text() == PAGE
+        await chat.session.stop_turn(good_enough=True)
+
+    loop = asyncio.get_running_loop()
+    monkeypatch.setattr(write_tools, "_atomic_write", slowly)
+    pressing = asyncio.create_task(presses())
+    build = [write(PAGE, "cards.html"), listed(*STEPS, goal=CARDS), say("Done.")]
+    ended = await chat.send("Make cards.", *build, write(MORE, "cards.html"), *met("Done.", 6))
+    await pressing
+    assert (chat.root / "cards.html").read_text() == MORE
+    assert _line(ended) == "cards.html was changed after the first version."
+
+
+@posix
+async def test_without_an_undo_the_file_tools_name_what_changed_later(project: Path) -> None:
+    chat = Chat(project)
+    ended = await _good_enough(chat, write(MORE, "cards.html"))
+    await chat.close()
+    assert _line(ended) == "cards.html was changed after the first version."
+
+
+@posix
+async def test_good_enough_ends_also_when_the_undo_fails(
+    chat: Chat, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fails(*_: Any) -> None:
+        raise OSError("disk")
+
+    monkeypatch.setattr("tstd.turn_result._later", fails)
+    ended = await _good_enough(chat, write(MORE, "cards.html"))
+    assert (_line(ended), ended.result) == (None, ["cards.html"])
 
 
 @posix

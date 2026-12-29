@@ -10,6 +10,9 @@ store (TD-5585), so what commands and outside tools did counts too. A file that 
 person or another chat changed meanwhile does not count, nor does one of which it isn't
 certain; the list behind the number names those apart.
 
+:func:`changed_later` is for a person who took the first version as it is, "Good enough, stop
+here": the check may have changed it after they opened it, and then the card says so.
+
 :func:`open_result` opens only what an ending or a first version of the chat named. A window
 on another device gets a copy, as of a file that the agent sends (TD-5143).
 """
@@ -196,6 +199,58 @@ def _said(events: Sequence[DaemonEvent], root: Path) -> frozenset[str]:
                 files = frozenset(file for file in files if Path(file).is_relative_to(root))
             found |= files
     return frozenset(found)
+
+
+# ── After "Good enough, stop here" ───────────────────────────────────────
+
+_HOW = {"added": "added", "changed": "changed", "removed": "deleted"}
+
+
+async def changed_later(session: Session, left: Left) -> str | None:
+    """The card's sentence when the person took the first version: what changed after they were
+    shown it, for the check may have gone on with it. None when it lies there as it was."""
+    try:
+        files = await _later(session, left)
+    except Exception:
+        log.exception("not told", extra={"extra_fields": {"session_id": session.id}})
+        return None
+    if len(files) > 1:
+        return f"{len(files)} files were changed after the first version."
+    for path, how in files.items():
+        return f"{file_name(path)} was {_HOW[how]} after the first version."
+    return None
+
+
+async def _later(session: Session, left: Left) -> dict[str, str]:
+    """The files that this chat's calls changed after the first version, each with how. The
+    undo says what differs since the first of those calls; without it, their own words count."""
+    events = session.event_log.all_events
+    first = next(
+        (e for e in reversed(branch_events(events)) if isinstance(e, TodoLoop) and e.result), None
+    )
+    if first is None:
+        return {}
+    since, root = [event for event in events if event.seq > first.seq], Path(session.workspace_path)
+    named = await asyncio.to_thread(_said, since, root)
+    said = {place_in(Path(file), root): "changed" for file in sorted(named)}
+    said = {path: how for path, how in said.items() if path.split("/")[0] != ".tst"}
+    if session.undo is None or left.undo_point is None:
+        return said
+    outside = {path: how for path, how in said.items() if Path(path).is_absolute()}
+    calls = {event.tool_call_id for event in since if isinstance(event, ToolCall)}
+    anchor = await session.undo.before_calls(calls)
+    if anchor is None:  # none of them can have changed a file of the project
+        return outside
+    folder = str(anchor.store.folder)
+    changes = await WorkPoints(session).changed(
+        f"{anchor.point}@{folder}", f"{left.undo_point}@{folder}"
+    )
+    if changes is None:
+        return said
+    own = {change.path: change.how for change in changes if _is_own(change)}
+    ignored = await asyncio.to_thread(ignored_by_git, list(own), folder) if own else set[str]()
+    apart = ignored - said.keys() - set(left.result)
+    return {path: how for path, how in own.items() if path not in apart} | outside
 
 
 # ── "4 files changed" ────────────────────────────────────────────────────
@@ -415,6 +470,7 @@ def _is_whole(file: Path) -> bool:
 __all__ = [
     "NAMED",
     "Left",
+    "changed_later",
     "left_behind",
     "open_result",
     "show_changes",

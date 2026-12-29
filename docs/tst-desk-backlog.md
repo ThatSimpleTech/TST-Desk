@@ -19307,8 +19307,10 @@ A job ended with "Done", and the person looked for the file. Now it lies in the 
       says that they are only on the computer
 - [x] Once a job, when its check begins: "A first version is ready: index.html. It is still being checked." with
       "Open" and "Good enough, stop here", and one alert. The work goes on. A restart doesn't tell it again
-- [x] "Good enough, stop here" ends the check. The card says "Done, not checked" and has the file
+- [x] "Good enough, stop here" ends the check. The card says "Done, not checked" and has the file. When the check changed
+      files after the first version was shown, the card's one sentence says which, or how many
 - [x] In all three looks, light and dark, on the desktop and at a phone's width
+- [ ] The list behind the number gives the first version of a file back
 - [ ] A second and a third result: the event names them, the card shows the first
 - [ ] The same for jobs without a person at the window and for Grok
 

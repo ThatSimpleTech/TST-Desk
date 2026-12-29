@@ -247,7 +247,7 @@ from .turn_place import (
     told_of_stop,
     turn_spend,
 )
-from .turn_result import Left, left_behind
+from .turn_result import Left, changed_later, left_behind
 from .valid_text import valid_json_text
 from .worker_jobs import STOPPED_CODE
 from .worker_turn import inject_worker_notes, owes_the_turn, wait_for_workers
@@ -606,7 +606,7 @@ async def _emit_turn_complete(
     ``failure`` is what the window's card says about it (TD-5530).
     ``not_run`` names the calls that never ran for want of a goal (TD-5524).
     ``good_enough``: the person took the first version as it is (TD-5601), so a turn that
-    was stopped has a card as well, with the result on it.
+    was stopped has a card as well, with the result on it and what changed after they saw it.
     """
     if session.turn_place is not None and session.turn_place.resumed:
         await close_cut_calls(session)
@@ -634,6 +634,8 @@ async def _emit_turn_complete(
             held=session.asks.waiting,
         )
     left = await left_behind(session) if card is not None else Left()
+    if good_enough and card is not None:
+        card.line = await changed_later(session, left)
     await session.event_log.add(
         TurnComplete(
             session_id=session.id,
