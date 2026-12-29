@@ -48,6 +48,7 @@ _COMMAND = re.compile(r"\w\s+[\w\"'$]|\$\(|`")
 _HOLDS_ONE = re.compile(r"[$<>]\(|`")
 #: ``files=(a b)``, where the scanner stops too.
 _LIST = re.compile(r"(?:(?<=[;&|\n \t])|^)([A-Za-z_]\w*\+?)=\([^()`]*\)")
+_APART = re.compile(r"[;&|\n]")
 _SIGNS = re.compile(r"[()|&;<>]+")
 
 
@@ -113,12 +114,14 @@ def parts(command: str) -> list[Part] | None:
         return []
     found: list[Part] = []
     joint: Joint = ""
+    apart = True
     opens = _brackets("(", command[: outer[0].start])
     for seg, after in zip(outer, [*outer[1:], None], strict=True):
         gap = _between(scanner, seg.end, after.start if after is not None else len(command))
         behind = _joint(gap)
         part, first = _part(seg, joint, background=behind == "&"), seg.raw_words()[:1]
-        if found and not part.words and (first == ["}"] or (found[-1].closes and _redirects(seg))):
+        behind_group = found and found[-1].closes and not apart and _redirects(seg)
+        if found and not part.words and (first == ["}"] or behind_group):
             # The end of a group, `}` or the `2>&1` after a `)`, is no command.
             last, ends = found[-1], ("}" if first == ["}"] else "") + _brackets(")", gap)
             found[-1] = replace(
@@ -133,7 +136,7 @@ def parts(command: str) -> list[Part] | None:
                 if seg.start <= start and end <= seg.end:
                     found.extend(_inside(text))
             found.append(replace(part, opens=begins, closes=_brackets(")", gap)))
-        joint, opens = behind, _brackets("(", gap)
+        joint, opens, apart = behind, _brackets("(", gap), bool(_APART.search(gap))
     return found
 
 

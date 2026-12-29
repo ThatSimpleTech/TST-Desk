@@ -560,7 +560,9 @@ def _closed(found: Sequence[Part], k: int) -> int:
 
 
 def _assigns(part: Part) -> bool:
-    return any("=" in word for word in part.led)
+    """Whether it is ``x=1`` or ``> log``, a command without a program."""
+    empties = bool(part.targets) and not {"fi", "done"} & set(part.led)
+    return not part.words and (empties or any("=" in word for word in part.led))
 
 
 def inner_of(found: Sequence[Part], k: int) -> range:

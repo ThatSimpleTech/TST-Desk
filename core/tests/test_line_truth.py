@@ -86,6 +86,11 @@ HIDING = [
     "for i in 1 2; do { npm test; ls; }; done | pytest",
     "if true; then { npm test; ls; } fi; pytest",
     "while true; do { npm test; break; }; done && pytest",
+    # A file that is only made is a command, which ends with 0.
+    "npm test; > made",
+    "(npm test) || > made; pytest",
+    "(npm test)\n> made",
+    "(npm test; pytest) > made",
 ]
 
 
