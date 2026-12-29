@@ -269,6 +269,15 @@ describe("the job form", () => {
 			expect(endsFree(draft, job(), false)).toBe(false);
 		});
 
+		it("says it of a job that asks at the end and has the tick, which goes on asking at the end", async () => {
+			// The app never saves the two together, another program may.
+			mocks.desktop = false;
+			await edit(job({ origin: "agent", allow_skip_all: true, permissions: "at_end" }));
+			await fill("Instruction", "Evening brief");
+			expect(inForm().value).toBe("at_end");
+			expect(says(TICK)).toBe(true);
+		});
+
 		it("says nothing when the phone may, at the computer, or about a job that asks", async () => {
 			const draft = { instruction: "Evening brief", workspace: "/ws/proj", permissions: "free" as const };
 			expect(endsFree(draft, job({ permissions: "free" }), false)).toBe(true);

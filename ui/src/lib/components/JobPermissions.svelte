@@ -21,7 +21,7 @@
 	}
 	let { choice, origin, job, ends = false, onpick }: Props = $props();
 
-	let held = $derived<JobChoice>(ends ? (origin === 'agent' ? 'ask' : '') : choice);
+	let held = $derived<JobChoice>(ends && choice !== 'at_end' ? (origin === 'agent' ? 'ask' : '') : choice);
 	let shown = $derived(shownChoice(held, settings.skipAllApprovals, origin));
 	let closed = $derived(choice === 'free' && !ends ? '' : freeClosed());
 	let noTick = $derived(shown === 'all' ? '' : tickClosed());

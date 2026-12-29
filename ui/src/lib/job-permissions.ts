@@ -43,7 +43,7 @@ export function endsFree(draft: Work, job: Chosen & Pick<JobEntry, "instruction"
 	const held = jobChoice(job);
 	return (
 		!mayFree &&
-		(held === "free" || (held === "" && job.origin === "agent")) &&
+		(held === "free" || (job.origin === "agent" && job.allow_skip_all === true)) &&
 		draft.permissions === held &&
 		(other(draft.instruction, job.instruction) || other(draft.workspace, job.workspace))
 	);
@@ -52,7 +52,7 @@ export function endsFree(draft: Work, job: Chosen & Pick<JobEntry, "instruction"
 /** Said in the form then. `had` is the leave that ends; `follows`: the job is the person's, and the switch for all chats is on. */
 export function endsFreeNote(had: JobChoice, follows: boolean): string {
 	const why = "This phone may not let a job work freely, so with your change";
-	if (had === "") return `${why} the job no longer follows the switch for all chats.`;
+	if (had !== "free") return `${why} the job no longer follows the switch for all chats.`;
 	return follows
 		? `${why} the job follows the switch for all chats.`
 		: `${why} the job goes back to asking.`;
