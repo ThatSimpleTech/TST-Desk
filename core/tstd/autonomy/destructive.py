@@ -35,8 +35,8 @@ from itertools import pairwise
 from pathlib import Path, PurePath
 
 from ..policy_shell import host_dialects
+from ..policy_shell_call import SHELLS
 from ..policy_shell_words import (
-    SHELLS,
     brace_words,
     given_commands,
     past_git_options,
