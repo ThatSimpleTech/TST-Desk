@@ -18530,3 +18530,28 @@ the test of such a quit failed in 5 of 40 runs.
 - [x] A test holds that write back and quits meanwhile; without the change it fails
 
 **Size:** 1 · **Depends on:** TD-5303 · **Status:** Done
+
+### TD-5590 — The app knows how each check of a command line ended
+
+A line has one exit code, and agents write `npm test | tail`, `npm test; npm run lint` or `npm test || true`. The
+app then didn't know how the tests had ended, or knew it only when the agent ran them again. And "every test passes"
+as a goal was judged by what the agent said of the tests.
+
+- [x] The shell itself says how each check of a line ended, in front of a pipe, before `;`, `||` or `&&`, in groups,
+      loops and `$( … )`. The result of the call names each code that the line's own doesn't tell, for the agent and
+      for the app, also in the sandbox, in a background job and after the time is up
+- [x] A check that the line went past is named as one that did not run, so its code isn't taken for a pass
+- [x] Codes that a line prints itself (`echo "exit: $?"`) are read one by one, each for the check it belongs to
+- [x] A line whose tests failed is no longer "a check nobody knows the result of": it is a failed check, and the
+      ending and the review name which of the line's checks it was
+- [x] A command runs as it did: the same output, code, files, variables and processes
+- [x] A tool that knows how its own check ended says so (`check_code`), and the step, the job and the log keep it
+- [x] Whoever judges a goal in words gets the last five commands, how each ended, its last twenty lines and what
+      changed since, marked as data. Without a run "every test passes" isn't met
+- [x] `! npm test | tail`, `! (npm test; ls)` and `! x=$(npm test)` are read as the shell reads them
+
+Known only from the line's own code and what it prints, as before: on Windows and with the bash 3.2 of macOS, in the
+container of a run left alone, for a check sent to the background with `&` or stopped by `| head`, and on a line that
+has functions or traps of its own.
+
+**Size:** 8 · **Depends on:** TD-5550, TD-5580 · **Status:** In review
