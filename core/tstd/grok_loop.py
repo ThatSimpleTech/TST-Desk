@@ -50,6 +50,7 @@ from .protocol import (
     UserTurn,
 )
 from .provider import ChatMessage, content_as_text
+from .restored_note import restored_note, with_restored_note
 from .session import Session
 from .store_recovery import keep_damaged
 from .undo_calls import GrokTurn
@@ -145,6 +146,11 @@ def grok_model_from_payload(payload: dict[str, Any] | None) -> str | None:
         if isinstance(value, str) and value.strip():
             return value.strip()
     return None
+
+
+def _is_command(turn: UserTurn) -> bool:
+    """Grok reads what follows a command as its argument, so no note goes with one."""
+    return turn.content.startswith("/")
 
 
 def _block_text(block: dict[str, Any]) -> str:
@@ -516,6 +522,9 @@ async def grok_loop(
             turn_id = queued.id
             turn_start = time.time()
             session.conversation.append(ChatMessage(role="user", content=user_content))
+            put_back = await asyncio.to_thread(
+                restored_note, session.event_log.all_events, session.workspace_path, _is_command
+            )
             await session.event_log.add(
                 UserTurn(
                     session_id=session.id,
@@ -555,6 +564,8 @@ async def grok_loop(
                 # TD-5534. Not after a command: Grok reads what follows as its argument.
                 if queued.sent is not None and not prompt_text.startswith("/"):
                     prompt_text = with_sent_note(prompt_text, queued.sent)
+                if not prompt_text.startswith("/"):
+                    prompt_text = with_restored_note(prompt_text, put_back)
                 prompt_kwargs: dict[str, Any] = {}
                 if files:
                     prompt_kwargs["files"] = files

@@ -4548,7 +4548,8 @@ change it is, and the diff it takes away:
 A restore can be undone, from the dialog, from its line in the chat and from the activity, and so
 can that undo. It is refused while a turn runs, and for an unattended run until the run is over.
 Edit and resend has a "Restore files to here too" box: the same dialog, then the edited message is
-sent once the files are back. There is no setting.
+sent once the files are back. The agent learns with your next message, once, which files you put
+back, up to 20 by name; the chat doesn't show that. There is no setting.
 
 What it doesn't know, and says so in the dialog:
 

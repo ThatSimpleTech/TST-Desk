@@ -25550,3 +25550,14 @@ Left as it was:
 - What commands did in the slow turn is found by the next look and stands under "Not certain who changed these".
 - The one line in the chat has to hold for both cases, so it says both: until the next message, and what follows if
   that is too slow as well. It isn't said again, not even when the second turn makes it last.
+
+## 2026-12-29 — TD-5585: the agent is told which files the person put back (Class B)
+
+- A note at the end of the person's next message, as the line with the time it was sent. It is for the agent alone:
+  the chat doesn't show it, and neither the search, nor the summary, nor the rules take it for the person's words.
+- Up to 20 files by name, those that were put back and those that were deleted, then "and N more". A repository whose
+  branch went back is named too: the agent's commits are gone then.
+- What counts is what came of it. A restore that was undone before the message says nothing; undone after the agent
+  was told, it is news again.
+- Not with "Try again", which is no new message, nor after a Grok command such as `/compact`, which would read the
+  note as its argument. The message after it has the note. The same when a hook kept the message from the agent.
