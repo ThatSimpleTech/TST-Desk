@@ -299,7 +299,7 @@
    no yellow and another shape, a ring in ink that turns. It is a pixel wider
    all round than a dot and takes the same room. */
 :root[data-look="modern"] [data-part~="dot"]:is([data-state~="working"], [data-state~="waiting_server"], [data-state~="info"]),
-:root[data-look="modern"] [data-part~="facts-status"]:is([data-state~="working"], [data-state~="checking"], [data-state~="waiting_server"]) [data-part~="facts-dot"],
+:root[data-look="modern"] [data-part~="facts-status"]:is([data-state~="working"], [data-state~="checking"], [data-state~="waiting_server"], [data-state~="waiting_agent"]) [data-part~="facts-dot"],
 :root[data-look="modern"] [data-part~="connection-pill"][data-state~="info"] [data-part~="connection-dot"] {
 	box-sizing: border-box;
 	width: 10px;
@@ -315,7 +315,7 @@
 
 @media (prefers-reduced-motion: no-preference) {
 	:root[data-look="modern"] [data-part~="dot"]:is([data-state~="working"], [data-state~="waiting_server"], [data-state~="info"]),
-	:root[data-look="modern"] [data-part~="facts-status"]:is([data-state~="working"], [data-state~="checking"], [data-state~="waiting_server"]) [data-part~="facts-dot"],
+	:root[data-look="modern"] [data-part~="facts-status"]:is([data-state~="working"], [data-state~="checking"], [data-state~="waiting_server"], [data-state~="waiting_agent"]) [data-part~="facts-dot"],
 	:root[data-look="modern"] [data-part~="connection-pill"][data-state~="info"] [data-part~="connection-dot"] {
 		animation: modern-turns 1.2s steps(18) infinite; /* 15 a second, not 60: see dot-pulse in app.css */
 	}

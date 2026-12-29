@@ -262,7 +262,11 @@ def ends_with_the_turn(session: Session) -> bool:
     at its own end."""
     from .tools.ask_user import denies_every_ask
 
-    return not session.autonomy and (session.report_sent_on or denies_every_ask(session))
+    if session.autonomy:
+        return False
+    # ``reports_to``: also a scheduled run that waited for a yes and goes on after it.
+    scheduled = session.report_sent_on or session.reports_to is not None
+    return scheduled or denies_every_ask(session)
 
 
 async def stop_with_the_turn(session: Session) -> None:

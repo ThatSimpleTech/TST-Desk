@@ -26,9 +26,8 @@ from ..proc_lifecycle import reap_subprocess, retain_subprocess_transport
 from ..session import Session
 from ..shell_jobs import ShellJob
 from ..shell_watch import ShellWatch
-from ..turn_wait import job_ended
+from ..turn_wait import ends_with_the_turn, job_ended
 from . import shell_memory
-from .ask_user import denies_every_ask
 from .covered import running_call
 from .results import HandlerRefusal
 from .shell import (
@@ -187,6 +186,6 @@ def _ends_with(session: Session) -> str:
     """What ends the job at the latest."""
     if session.delegate_depth > 0:
         return "It stops when you hand in your report."
-    if session.autonomy or session.scheduled_run or denies_every_ask(session):
+    if session.autonomy or ends_with_the_turn(session):
         return "It stops when this run ends."
     return "It stops when the session ends."

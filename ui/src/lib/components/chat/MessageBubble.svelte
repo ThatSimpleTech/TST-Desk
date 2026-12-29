@@ -161,6 +161,9 @@
 >
 	{#if message.role === "notice"}
 		<NoticeRow {message} />
+	{:else if message.fromApp}
+		<!-- TD-5602: a background command ended, and the agent goes on by itself. -->
+		<p class="from-app" data-part="message-resumed" role="note">{message.text}</p>
 	{:else if message.role === "assistant"}
 		<div class="assistant-msg" data-part="message-reply">
 			{#if showAuthor && message.author}<p class="author" data-part="message-author">{tierLabel(message.author.tier)} · {message.author.model}</p>{/if}
@@ -398,6 +401,13 @@
 </div>
 
 <style>
+	.from-app {
+		margin: var(--space-1) 0;
+		font-size: var(--text-sm);
+		color: var(--color-ink-secondary);
+		overflow-wrap: anywhere;
+	}
+
 	.closing-note,
 	.moved {
 		overflow-wrap: anywhere;

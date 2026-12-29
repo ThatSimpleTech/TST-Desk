@@ -442,18 +442,22 @@ def older_question(older: Sequence[TaskListItem], plan: str, *, unclear: str | N
     )
 
 
-def promise_question(unrun: str = "") -> str:
+def promise_question(unrun: str = "", running: Sequence[str] = ()) -> str:
     """After a turn that changed nothing and only said what comes next, or whose *unrun*
-    commands came back for want of a goal."""
+    commands came back for want of a goal. *running* are the background commands that go on
+    after the turn (TD-5602)."""
     if unrun:
         return (
             f"{NOTE_PREFIX} Not run, because no goal is written: {unrun}. If the user's message "
             "asks for what this does, write the goal with task_list and run it. If your answer "
             "stands without it, say so in one line."
         )
+    after = "Nothing runs after a turn ends."
+    if running:
+        after = f"If it has to wait for {' or '.join(running)}, call wait_for now."
     return (
         f"{NOTE_PREFIX} You ended the turn by saying what you will do next, and nothing changed in "
-        "it. Nothing runs after a turn ends. If the user's message asks for that work, do it now "
+        f"it. {after} If the user's message asks for that work, do it now "
         "with tools. If it asked only for an answer, an explanation or a plan, or said not to "
         f"change anything, reply with only this line:\n{NOTHING_NOW}"
     )

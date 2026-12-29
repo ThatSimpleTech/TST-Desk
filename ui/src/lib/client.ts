@@ -90,6 +90,7 @@ const KNOWN_EVENT_TYPES = new Set([
   "turn_retried", // TD-5530
   "turn_resumed", // TD-5587
   "provider_retry", // TD-5530
+  "turn_wait", // TD-5602
   "tier_state",
   "chat_permissions", // TD-5586
   "asks_waiting", // TD-5593

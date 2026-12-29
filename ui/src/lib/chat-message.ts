@@ -100,6 +100,9 @@ export interface ChatMessage {
   /** Daemon-issued id for this user turn. Stamps a local echo so replay
    *  of `user_turn` does not duplicate the row. */
   turnId?: string;
+  /** The app began this turn, for a background command that ended (TD-5602): the text is
+   *  the app's, and the row a quiet line. It is numbered like the person's own. */
+  fromApp?: boolean;
   /** [REDACTED] in a user row's text hides a value the model did read (TD-5581). */
   masked?: boolean;
   /** The `message_id` this window sent the row with (TD-5508). The daemon's

@@ -294,3 +294,6 @@ def test_the_answer_is_that_line_alone() -> None:
     assert nothing_to_do("Nothing to do now") and nothing_to_do("> *Nothing to do now.*")
     assert not nothing_to_do("Nothing to do now, the page is built.")
     assert promise_question().endswith("\nNothing to do now")
+    waits = promise_question(running=["job-1"])
+    assert "call wait_for now" in waits and "Nothing runs after" not in waits
+    assert waits.endswith("\nNothing to do now")

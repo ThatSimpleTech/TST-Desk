@@ -17,9 +17,10 @@
 		type AutoScroll,
 	} from "../../autoscroll.svelte";
 	import type { ChatMessage } from "../../chat-store";
-	import type { ProviderWait } from "../../protocol";
+	import type { ProviderWait, TurnWaitsFor } from "../../protocol";
 	import FailureCard from "./FailureCard.svelte";
 	import MessageBubble from "./MessageBubble.svelte";
+	import AgentWaitCard from "./AgentWaitCard.svelte";
 	import ServerWaitCard from "./ServerWaitCard.svelte";
 	import { openFailure } from "../../chat-failure";
 	import Icon from "../Icon.svelte";
@@ -39,6 +40,7 @@
 		messages,
 		turnLive = false,
 		serverWait = null,
+		agentWait = null,
 		onretry,
 	}: {
 		messages: ChatMessage[];
@@ -46,6 +48,8 @@
 		turnLive?: boolean;
 		/** The turn waits for its model server: a card under the last row. */
 		serverWait?: ProviderWait | null;
+		/** What the agent waits for before it goes on (TD-5602). */
+		agentWait?: TurnWaitsFor | null;
 		onretry?: () => void;
 	} = $props();
 
@@ -244,8 +248,8 @@
 		if (action !== null && scrollBy(action, scrollEl)) event.preventDefault();
 	}
 
-	function speaker(role: ChatMessage["role"]): string {
-		if (role === "user") return "You";
+	function speaker({ role, fromApp }: ChatMessage): string {
+		if (role === "user" && !fromApp) return "You";
 		if (role === "assistant") return "Agent";
 		return "Notice";
 	}
@@ -302,7 +306,7 @@
 					class:row--target={row.key === targetId}
 					data-state={row.key === targetId ? 'target' : undefined}
 					role="article"
-					aria-label={speaker(messages[row.index].role)}
+					aria-label={speaker(messages[row.index])}
 					aria-posinset={row.index + 1}
 					aria-setsize={messages.length}
 					data-index={row.index}
@@ -322,6 +326,8 @@
 					{/if}
 					{#if serverWait !== null && row.index === messages.length - 1}
 						<ServerWaitCard waiting={serverWait} />
+					{:else if agentWait !== null && row.index === messages.length - 1}
+						<AgentWaitCard waiting={agentWait} />
 					{/if}
 				</div>
 			{/each}

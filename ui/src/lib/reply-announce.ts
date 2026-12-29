@@ -7,6 +7,8 @@
 // nothing. A turn that waits for its model server says so once.
 
 import type { TurnOutcome } from "./protocol";
+import { agentWaitTitle } from "./agent-wait";
+import type { TurnWaitsFor } from "./protocol";
 import { GOES_ON, SERVER_WAIT } from "./server-wait";
 import { endingTitle } from "./turn-ending";
 
@@ -17,6 +19,8 @@ export interface TurnSnapshot {
 	stalled: boolean;
 	/** The turn waits for its model server and goes on by itself. */
 	serverWait?: boolean;
+	/** The agent waits for a command or a time, and goes on by itself (TD-5602). */
+	agentWait?: TurnWaitsFor | null;
 	/** The line for a message the engine has not confirmed, while the pane
 	 *  shows it (TD-5508). */
 	undelivered?: string | null;
@@ -65,6 +69,8 @@ export function createAnnouncer(): (now: TurnSnapshot) => string {
 			// Once per wait, not at every try. Emptied when it is over, or the
 			// same words would not be read out for the next one.
 			said = now.serverWait ? `${SERVER_WAIT}. ${GOES_ON}` : "";
+		} else if ((now.agentWait ?? null) !== (before.agentWait ?? null)) {
+			said = now.agentWait ? `${agentWaitTitle(now.agentWait, Date.now())}.` : "";
 		}
 		return said;
 	};

@@ -2389,7 +2389,8 @@ class TurnTodoLoop:
         """Ask about words without work: they only say what comes next, or the *unrun*
         commands came back for want of a goal. It is one question, and a turn gets it once."""
         self.promise_asked = True
-        await self._note(messages, promise_question(unrun))
+        running = [job.job_id for job in self.session.shell_jobs.list() if job.status == "running"]
+        await self._note(messages, promise_question(unrun, running))
         await self.asked_for_work()
 
     async def asked_for_work(self) -> None:

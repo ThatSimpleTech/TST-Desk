@@ -31,6 +31,7 @@ import type {
   ClientMessageUnion,
   DaemonEventUnion,
   ProviderWait,
+  TurnWaitsFor,
   SessionState,
   SessionSummary,
   SetPlan,
@@ -77,6 +78,8 @@ export interface ChatState {
   tryingAgain: { attempt: number; of: number } | null;
   /** The turn waits for its model server and goes on by itself. */
   serverWait: ProviderWait | null;
+  /** What the agent waits for before it goes on, for the pane's card (TD-5602). */
+  agentWait: TurnWaitsFor | null;
   /** Seconds the last turn took, as measured by the daemon on turn_complete.
    *  The UI never times turns itself (AGENTS §6). Cleared on the next send. */
   lastTurnDuration: number | null;
@@ -176,6 +179,8 @@ export interface ChatStore {
   cancelTurn(): boolean;
   /** Ask the model server again now rather than at the next try. */
   tryServerNow(): boolean;
+  /** End the wait the agent is in; the command it waits for runs on (TD-5602). */
+  goOnNow(): boolean;
   /** Attach the pane to a session chosen in the rail (TD-1701): detach the
    *  current one, clear the pane, attach — the replay rebuilds history
    *  through the same reducer as live events. No-op for the attached id. */
@@ -225,6 +230,7 @@ export function createChatState(): ChatState {
     retryReason: null,
     tryingAgain: null,
     serverWait: null,
+    agentWait: null,
     lastTurnDuration: null,
     lastTurnError: null,
     lastTurnOutcome: null,
@@ -392,9 +398,10 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
     const over = state.turnState !== null && isTerminal(state.turnState);
     if (!live && (over || state.queued.length === 0)) return sendUserMessageToWire(content, "turn", attachments, plan);
     queue.add(content, attachments);
-    // A turn that waits for its model server may do so for hours, and what the
-    // person writes meanwhile is what ends the wait. Not sent, it stays queued.
-    if (state.serverWait !== null) for (const row of [...state.queued]) queue.sendNow(row.id);
+    // A turn that waits, for its model server or for what the agent waits for, may do
+    // so for hours, and what the person writes meanwhile is what ends the wait. Not
+    // sent, it stays queued.
+    if (state.serverWait !== null || state.agentWait !== null) queue.sendAll();
     else if (!live) queue.flushHead();
     return true;
   }
@@ -476,6 +483,8 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
       // the files. Refusing is the honest answer — a silent resend without
       // them would be a different message wearing the same label.
       if (message.role !== "user") continue;
+      // The app began that turn, so there are no words of the person to send again (TD-5602).
+      if (message.fromApp === true) return sendUserMessageToWire("Continue");
       if (message.attachments !== undefined) return false;
       // Of a message that was cut, the whole goes out again (TD-5597).
       if (message.part !== undefined) return loadPart(message.id, retryLastUserMessage);
@@ -600,6 +609,11 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
     tryServerNow(): boolean {
       if (state.sessionId === null || state.serverWait === null) return false;
       return deps.send({ type: "retry_turn", session_id: state.sessionId });
+    },
+
+    goOnNow(): boolean {
+      if (state.sessionId === null || state.agentWait === null) return false;
+      return deps.send({ type: "end_wait", session_id: state.sessionId });
     },
 
     selectSession(sessionId: string, turnState: SessionState["state"] | null): void {

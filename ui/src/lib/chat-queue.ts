@@ -58,6 +58,8 @@ export interface MessageQueue {
   add(text: string, attachments?: readonly NewAttachment[]): string;
   /** Hand one row over now, ahead of the rows before it — the steer. */
   sendNow(id: string): boolean;
+  /** Hand every row over, in order: the turn waits, maybe for hours, and a message ends that. */
+  sendAll(): void;
   /** Replace a row's text in place, keeping its id and its position. */
   edit(id: string, text: string): void;
   /** Drop a row without ever sending it. */
@@ -105,6 +107,25 @@ export function createMessageQueue(
     return state.queued.find((row) => row.waiting === true && row.text === text);
   }
 
+  function sendNow(id: string): boolean {
+    const row = find(id);
+    if (row === undefined || row.waiting === true) return false;
+    if (!turnLive() || row.text.trim() === "") {
+      const sent = toWire(row.text, turnLive() ? "behind" : "turn", row.attachments);
+      if (sent) drop(id);
+      return sent;
+    }
+    // Mid-turn it steers (TD-5112). No echo and no new first-token clock:
+    // the running turn's shimmer stays, and the row waits here until the
+    // daemon says where the model read it.
+    const sent = toWire(row.text, "steer", row.attachments);
+    if (sent) {
+      row.text = row.text.trim();
+      row.waiting = true;
+    }
+    return sent;
+  }
+
   return {
     add(text: string, attachments: readonly NewAttachment[] = []): string {
       nextId += 1;
@@ -113,23 +134,10 @@ export function createMessageQueue(
       return id;
     },
 
-    sendNow(id: string): boolean {
-      const row = find(id);
-      if (row === undefined || row.waiting === true) return false;
-      if (!turnLive() || row.text.trim() === "") {
-        const sent = toWire(row.text, turnLive() ? "behind" : "turn", row.attachments);
-        if (sent) drop(id);
-        return sent;
-      }
-      // Mid-turn it steers (TD-5112). No echo and no new first-token clock:
-      // the running turn's shimmer stays, and the row waits here until the
-      // daemon says where the model read it.
-      const sent = toWire(row.text, "steer", row.attachments);
-      if (sent) {
-        row.text = row.text.trim();
-        row.waiting = true;
-      }
-      return sent;
+    sendNow,
+
+    sendAll(): void {
+      for (const row of [...state.queued]) sendNow(row.id);
     },
 
     edit(id: string, text: string): void {
