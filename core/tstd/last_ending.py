@@ -43,7 +43,7 @@ from .branch_log import branch_events, jobs
 from .check_commands import CheckLine, CheckName, inline_program, read_line
 from .checks_gone import checks_gone
 from .goal_end import NEVER_MADE, says_go_on
-from .job_checks import HIDDEN, JobChecks, LeftCheck, helpers_files
+from .job_checks import HIDDEN, JobChecks, LeftCheck, helpers_files, shown_name
 from .plain_checks import INTERPRETERS, kinds_of
 from .protocol import (
     DaemonEvent,
@@ -163,7 +163,7 @@ class LastEnding:
         if not named:
             return []
         work = JobChecks(self._session)
-        before, since = _runs(self._before), _runs(self._since)
+        before, since = runs_of(self._before), runs_of(self._since)
         work.track(before[_first_of_last_runs(before, named) :], self._root)
         # One line can leave two: `npm run lint; npm test` hides how the first ended.
         known = {(check.command, check.reason): check for check in work.left}
@@ -218,7 +218,7 @@ class LastEnding:
         return files, steps or frozenset()
 
     def _files_of(self, job: Sequence[DaemonEvent]) -> frozenset[str]:
-        ran = (run for run in _runs(job) if took_effect(run[2]))
+        ran = (run for run in runs_of(job) if took_effect(run[2]))
         own = (changed_files(name, args, self._root) for name, args, _ in ran)
         first, last = job[0].seq, job[-1].seq
         logged = self._session.event_log.all_events
@@ -295,12 +295,14 @@ def _fell_short(line: CheckLine, reason: str) -> frozenset[CheckName]:
     """The checks of *line* that *reason* speaks of; all of them if it is unclear."""
     if reason == HIDDEN:
         return line.read(0).hidden or line.names
+    if named := frozenset(name for name in line.names if f": {shown_name(line, name)}" in reason):
+        return line.names if reason.endswith("\u2026") else named
     code = _CODE.search(reason)
     found = line.read(int(code.group(1)) if code is not None else None)
     return found.failed or found.unended or line.names
 
 
-def _runs(events: Sequence[DaemonEvent]) -> list[_Run]:
+def runs_of(events: Sequence[DaemonEvent]) -> list[_Run]:
     """The tool calls that ran to a result, in the order the results came."""
     calls = {e.tool_call_id: e for e in events if isinstance(e, ToolCall)}
     return [

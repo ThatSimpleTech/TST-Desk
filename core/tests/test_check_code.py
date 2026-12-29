@@ -11,7 +11,7 @@ import pytest
 from tests.chat_turns import GOAL, Chat, call, listed, met, named, say, write
 from tests.test_shell_tools import make_shell_dispatcher
 from tstd.job_checks import JobChecks
-from tstd.last_ending import _runs
+from tstd.last_ending import runs_of
 from tstd.protocol import ToolCall, ToolResult, TurnComplete
 from tstd.session import Session
 from tstd.step_checks import StepChecks
@@ -71,7 +71,7 @@ async def test_a_look_whose_check_failed_leaves_the_job_open(chat: Chat) -> None
     # It is in the log, so the app knows it after a restart too.
     logged = chat.session.event_log.all_events
     assert {e.check_code for e in logged if isinstance(e, ToolResult) and e.check_code} == {1}
-    assert {run[2].check_code for run in _runs(logged)} == {None, 1}
+    assert {run[2].check_code for run in runs_of(logged)} == {None, 1}
     await chat.restart()
     chat.codes[:] = [0]  # type: ignore[attr-defined]
     again = await chat.send(

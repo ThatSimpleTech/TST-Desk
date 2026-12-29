@@ -26,11 +26,18 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping, Sequence, Set
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .check_commands import CheckLine, CheckName, inline_program, read_line
+from .check_commands import (
+    DID_NOT_RUN,
+    CheckLine,
+    CheckName,
+    Reading,
+    inline_program,
+    read_line,
+)
 from .checks_gone import checks_gone
 from .file_changes import FileChanges
 from .line_codes import read_run
@@ -55,11 +62,15 @@ if TYPE_CHECKING:
     from .tools.results import ToolResult
 
 HIDDEN = "gave no result: its exit code was hidden"
+#: Of a check that the line may have gone past.
+NO_WORD = "did not run, or nobody knows how it ended"
 #: A line that only asks whether a file or a folder is there: ``[ -d .venv ] || exit 1``.
 _IS_THERE = re.compile(
     r"\s*(?:\[\s+-(?P<a>[def])\s+(?P<b>[\w./@+-]+)\s+\]|test\s+-(?P<c>[def])\s+(?P<d>[\w./@+-]+))"
     r"\s*(?:\|\|\s*exit(?:\s+\d+)?)?\s*"
 )
+#: What stands around what a command printed.
+_HEADS = re.compile(r"\u2500\u2500 [\w ]+ \u2500\u2500|\(empty\)|\(none\)")
 #: Tools whose work other agents do.
 HELPERS = frozenset({"delegate", "workflow"})
 
@@ -107,6 +118,27 @@ class LeftCheck:
         return bool(self.left & self.plain)
 
 
+@dataclass
+class RanCheck:
+    """A command that ran, for :meth:`JobChecks.shown`."""
+
+    command: str
+    #: How each check on its line ended, in words.
+    ended: str
+    #: The end of what it printed.
+    output: str
+    #: It has a test, a build, a lint or a type check in it, or its tool says how it ended.
+    plain: bool
+    #: The files of the work changed since, as a person knows them.
+    changed: dict[str, None] = field(default_factory=dict)
+
+
+#: :meth:`JobChecks.shown` has so many commands, each with so much of what it printed.
+SHOWN_COMMANDS = 5
+_SHOWN_LINES = 20
+_SHOWN_CHARS = 1500
+
+
 class JobChecks(WorkChecks):
     """The turn's edits and checks, each check known by the command it runs."""
 
@@ -123,6 +155,9 @@ class JobChecks(WorkChecks):
         self.before: list[LeftCheck] = []
         # The checks that passed since the last edit.
         self._passed: frozenset[CheckName] = frozenset()
+        # The latest run of each command, and the call being taken in.
+        self._runs: list[RanCheck] = []
+        self._call: tuple[str, Mapping[str, Any], ToolResult] | None = None
 
     def _logged(self) -> int:
         """Where the log stands."""
@@ -143,6 +178,24 @@ class JobChecks(WorkChecks):
     def from_before(self) -> list[LeftCheck]:
         """What the ending names beside this job's own checks."""
         return [check for check in self.before if not check.told]
+
+    def shown(self) -> list[RanCheck]:
+        """The last commands that checked the work and how each ended, oldest first and
+        without secrets: tests, builds, lints and type checks, and others where there is
+        room."""
+        plain = [ran for ran in self._runs if ran.plain][-SHOWN_COMMANDS:]
+        room = SHOWN_COMMANDS - len(plain)
+        others = [ran for ran in self._runs if not ran.plain][-room:] if room else []
+        return [
+            replace(
+                ran,
+                command=shown_command(redact_secrets(ran.command)),
+                ended=redact_secrets(ran.ended),
+                output=clip_detail(_last_lines(redact_secrets(ran.output)), _SHOWN_CHARS),
+            )
+            for ran in self._runs
+            if any(ran is one for one in (*plain, *others))
+        ]
 
     def count(self, check: LeftCheck, names: frozenset[CheckName] | None = None) -> None:
         """Take *check*, or the part of it in *names*, as one of this job's."""
@@ -188,6 +241,7 @@ class JobChecks(WorkChecks):
     ) -> bool:
         checked = False
         for call in ran:
+            self._call = call
             if self.before and took_effect(call[2]):
                 self._changed(call[0], call[1])
             checked = super().track([call], root) or checked
@@ -241,6 +295,16 @@ class JobChecks(WorkChecks):
         files = helpers_files((e for e in logged if e.seq > self._passed_at), root)
         return sorted(shown_file(f, root) for f in files) or [HELPERS_WORK]
 
+    def _edit(
+        self,
+        file: Path | None,
+        names: Sequence[str],
+        untouched: frozenset[CheckName] = frozenset(),
+    ) -> None:
+        for ran in self._runs:
+            ran.changed.update(dict.fromkeys(names))
+        super()._edit(file, names, untouched)
+
     def _files_changed(self, untouched: frozenset[CheckName] = frozenset()) -> None:
         self._passed &= untouched
         for check in (*self.left, *self.before):
@@ -250,6 +314,7 @@ class JobChecks(WorkChecks):
         read, code = read_run(command, code, self._output, self._root)
         line = read or CheckLine({0: (command,)})
         found = line.read(code)
+        self._ran_now(command, line, found, code)
         # What an inline script did in another job is over, whatever a pipe hides now.
         ran = line.names - {name for name in found.hidden if inline_program(name)}
         for check in list(self.before):
@@ -289,7 +354,7 @@ class JobChecks(WorkChecks):
         ended = found.unended
         self._no_result(ended, replace(left, reason=found.why, names=ended, left=ended))
         if found.failed:
-            why, failed = f"exited with code {code}", found.failed
+            why, failed = _why_it_failed(line, found, code), found.failed
             left = replace(left, reason=why, names=failed, left=failed, failed=True)
             left = replace(left, plain=line.plain)
             if found.guessed:  # known by its line, so the failures of other lines stay
@@ -299,6 +364,14 @@ class JobChecks(WorkChecks):
             else:
                 self._leave(left)
                 self._passed_since(found.passed_since)
+
+    def _ran_now(self, command: str, line: CheckLine, found: Reading, code: int | None) -> None:
+        by_tool = self._call is not None and self._call[0] == command
+        if by_tool and self._call is not None and self._call[2].check_code is None:
+            return  # a look at the page: it ran, and says nothing of how the page is
+        self._runs = [ran for ran in self._runs if ran.command.split() != command.split()]
+        ended = how_it_ended(line, found, code)
+        self._runs.append(RanCheck(command, ended, self._output, by_tool or bool(line.plain)))
 
     def _passed_since(self, names: frozenset[CheckName]) -> None:
         """Another check of the line passed after *names* had failed: as with two calls."""
@@ -343,6 +416,58 @@ class JobChecks(WorkChecks):
             check.left -= names
             check.left -= {name for name in check.left if inline_program(name) in programs}
         self.left = [check for check in self.left if check.left]
+
+
+def _why_it_failed(line: CheckLine, found: Reading, code: int | None) -> str:
+    """``exited with code 1``, and which of the line's checks did where that is known:
+    ``exited with code 1: npm test``."""
+    codes = dict(found.codes)
+    if len(found.failed) == 1 and code is not None and not found.guessed:
+        codes = codes or dict.fromkeys(found.failed, code)
+    if len(line.names) < 2 or not codes:
+        return f"exited with code {code}"
+    ends = (f"code {its}: {shown_name(line, name)}" for name, its in codes.items())
+    return shown_command(redact_secrets(f"exited with {'; '.join(ends)}"))
+
+
+def shown_name(line: CheckLine, name: CheckName) -> str:
+    """The check *name* as *line* has it, and its folder: ``npm run lint in web``."""
+    stands = [k for k, check in line.checks.items() if check == name]
+    words = " ".join(line.found[stands[-1]].words if line.found and stands else name)
+    return f"{words} in {name[1]}" if name[0] == "cd" and line.found else words
+
+
+def how_it_ended(line: CheckLine, found: Reading, code: int | None) -> str:
+    """How each check of *line*, which ended with *code*, came out: ``passed``, or
+    ``npm run lint: passed; npm test: failed (exit code 1)`` for more than one."""
+    one_of = len(found.failed - found.codes.keys()) > 1  # the code is the one of one of these
+    said = {}
+    for _, name in sorted(line.checks.items()):
+        if name in found.passed:
+            how = "passed"
+        elif name in found.codes:
+            how = f"failed (exit code {found.codes[name]})"
+        elif name in found.failed:
+            how = f"{'this or another of them ' if one_of else ''}failed (exit code {code})"
+        elif name in found.unended:
+            how = found.why
+        elif line.told is not None and name in line.told.never:
+            how = DID_NOT_RUN
+        else:
+            how = HIDDEN if name in found.hidden else NO_WORD
+        said[name] = how
+    if len(said) == 1:
+        return next(iter(said.values()))
+    return "; ".join(f"{shown_name(line, name)}: {how}" for name, how in said.items())
+
+
+def _last_lines(output: str) -> str:
+    """The last lines that a command printed, going by its result."""
+    lines = output.splitlines()
+    begins = [n for n, text in enumerate(lines) if text.startswith("\u2500\u2500 ")]
+    if begins:
+        lines = [text for text in lines[begins[0] :] if not _HEADS.fullmatch(text)]
+    return "\n".join([text for text in lines if text.strip()][-_SHOWN_LINES:])
 
 
 def helpers_files(events: Iterable[DaemonEvent], root: Path | None) -> frozenset[str]:

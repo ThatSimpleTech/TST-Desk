@@ -28,6 +28,7 @@ from tstd.cost import CostTracker
 from tstd.mock import MockProvider, Script
 from tstd.provider import ChatCompletionRequest, content_as_text
 from tstd.router import TierRouter
+from tstd.seen_checks import seen_checks
 from tstd.session import Session
 
 _CLEAN = '{"serves_objective": true, "class_a_drifted": false, "progress_real": true}'
@@ -51,7 +52,10 @@ async def test_a_definition_of_done_check_carries_instructions(tmp_path: Path) -
     checks = [call for call in mock.calls if call.model == "test-worker"]
     assert checks
     items = session.charter.definition_of_done
-    expected = {dod_worker_prompt(item, session.charter.objective, "Working") for item in items}
+    seen = seen_checks(session)
+    expected = {
+        dod_worker_prompt(item, session.charter.objective, "Working", seen) for item in items
+    }
     assert {_question(call) for call in checks} <= expected
 
 

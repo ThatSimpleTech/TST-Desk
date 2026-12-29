@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from tests.chat_turns import GOAL, Chat, listed, met, named, say, shell, write
+from tests.shell_told import BOTH, told
 from tests.test_ending_table import BUILD, project
 from tstd.check_commands import read_line
 from tstd.job_checks import JobChecks
@@ -22,7 +23,7 @@ from tstd.session import Session
 from tstd.tools.results import ToolResult
 from tstd.tools.shell_writes import writes_workspace_files
 
-__all__ = ["project"]
+__all__ = ["project", "told"]
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX command lines")
 
 PASSED, FAILED, HIDDEN = "passed", "failed", "hidden"
@@ -252,12 +253,17 @@ async def chat(project: Path) -> AsyncIterator[Chat]:
         "coverage run -m pytest 2>&1 | tail -15",
     ],
 )
-async def test_a_failure_nobody_was_told_of_is_not_checked(chat: Chat, command: str) -> None:
+@pytest.mark.parametrize("told", BOTH, indirect=True)
+async def test_a_failure_nobody_was_told_of_is_not_checked(
+    chat: Chat, command: str, told: bool
+) -> None:
+    """Unless the shell tells of it: then the person is needed."""
     ran = [shell(BUILD), shell(command)]
     job = [listed(("Fix the cart", "in_progress"), goal=GOAL), write(), *ran]
     done = listed(("Fix the cart", "done"), goal=GOAL)
     ended = await chat.send("Fix the cart.", *job, done, say("Fixed."), *ran, say("Fine."))
-    assert (ended.outcome, named(ended)) == ("unchecked", [("unsettled", command)])
+    left = ("needs_you", [("check", command)]) if told else ("unchecked", [("unsettled", command)])
+    assert (ended.outcome, named(ended)) == left
 
 
 @pytest.mark.parametrize(
@@ -269,12 +275,16 @@ async def test_a_failure_nobody_was_told_of_is_not_checked(chat: Chat, command: 
         "case x in x) npm test 2>&1 | tail -5;; esac",
     ],
 )
-async def test_a_line_that_cannot_be_read_does_not_pass_the_job(chat: Chat, command: str) -> None:
+@pytest.mark.parametrize("told", BOTH, indirect=True)
+async def test_a_line_that_cannot_be_read_does_not_pass_the_job(
+    chat: Chat, command: str, told: bool
+) -> None:
     """Nothing but this line ran. The tests in it can still pass by themselves."""
     job = [listed(("Fix the cart", "in_progress"), goal=GOAL), write(), shell(command)]
     done = [listed(("Fix the cart", "done"), goal=GOAL), say("Fixed.")]
     ended = await chat.send("Fix the cart.", *job, *done, shell(command), *met("Fine.", 4))
-    assert (ended.outcome, named(ended)) == ("unchecked", [("unsettled", command)])
+    left = ("needs_you", [("check", command)]) if told else ("unchecked", [("unsettled", command)])
+    assert (ended.outcome, named(ended)) == left
     (chat.root / "test.code").write_text("0", encoding="utf-8")
     ended = await chat.send("continue", write(), shell("npm test"), say("They pass."))
     assert (ended.outcome, named(ended)) == ("checked", [])

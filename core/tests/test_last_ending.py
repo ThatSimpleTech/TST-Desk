@@ -17,13 +17,14 @@ from typing import Any
 import pytest
 
 from tests.chat_turns import GOAL, Chat, listed, met, named, say, shell, write
+from tests.shell_told import BOTH, told
 from tests.test_ending_table import BUILD, LINT, PIPED, TEST, project
 from tstd.mock import Script
 from tstd.protocol import DaemonEvent, TodoLoop, ToolCall, ToolResult, TurnComplete, UserTurn
 from tstd.todo_loop import FREE_CHANGES
 from tstd.turn_outcome import ending_of
 
-__all__ = ["project"]
+__all__ = ["project", "told"]
 PAGE = "Build the shop page with the prices of all our cakes."
 NEXT_JOB = "Now write the delivery page, with a map and the hours."
 
@@ -138,7 +139,8 @@ async def test_after_done_not_checked_the_command_stays_named(chat: Chat, projec
         assert (ended.outcome, named(ended)) == ("unchecked", [("unsettled", TEST)])
 
 
-async def test_a_run_that_gave_no_result_stays_named(chat: Chat) -> None:
+@pytest.mark.parametrize("told", [False], indirect=True)
+async def test_a_run_that_gave_no_result_stays_named(chat: Chat, told: bool) -> None:
     ended = await chat.send(PAGE, *_job(PIPED))
     assert named(ended) == [("unsettled", PIPED)]
     ended = await chat.send("continue", write(), shell(BUILD), say("Done."))
@@ -794,24 +796,28 @@ async def test_a_run_the_log_has_lost_is_known_by_its_name(chat: Chat, project: 
     assert (ended.outcome, named(ended)) == ("checked", [])
 
 
+@pytest.mark.parametrize("told", BOTH, indirect=True)
 @pytest.mark.parametrize("lost", [False, True], ids=["in the log", "lost"])
 @pytest.mark.parametrize(
     ("line", "settled"),
     [
         (f"{TEST} | tail && {LINT}", True),
         (f"{TEST} | tail; {LINT}", True),
-        # The code can be either one's, or says nothing of the first.
+        # The code can be either one's, or says nothing of the first, but the shell knows.
         (f"{LINT} && {TEST}", False),
         (f"{LINT}; {TEST}", False),
     ],
 )
 async def test_the_tests_pass_after_a_line_that_fell_short(
-    chat: Chat, project: Path, line: str, settled: bool, lost: bool
+    chat: Chat, project: Path, line: str, settled: bool, lost: bool, told: bool
 ) -> None:
     """When the log has lost the run, the reason still says which parts did."""
+    settled = settled or told
     _set(project, "test", 1)
     ended = await chat.send(PAGE, *_job(line, BUILD))
     assert set(named(ended)) == {("unsettled", line)}
+    if told:
+        assert [need.reason for need in ended.needs] == [f"exited with code 1: {TEST}"]
     await chat.restart()
     log = chat.session.event_log
     gone = ("tool_call", "tool_result") if lost else ()

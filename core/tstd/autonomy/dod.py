@@ -17,6 +17,7 @@ unattended run goes on either way, since only green ends it.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
@@ -124,21 +125,27 @@ async def poll_definition_of_done(
     run_shell: ItemRunner | None,
     ask_worker: ItemRunner | None,
 ) -> DodPoll:
-    """Judge each *item*.  Missing runners fail toward red, never green."""
-    results: list[DodItemResult] = []
-    for item in items:
+    """Judge each *item*.  Missing runners fail toward red, never green.
+
+    The commands run first: what they say of the tests counts for "every test passes" too.
+    """
+    results: dict[int, DodItemResult] = {}
+    for at, item in enumerate(items):
         command = command_from_dod(item)
-        if command is not None:
-            if run_shell is None:
-                results.append(DodItemResult(item, False, "no shell runner", "shell", False))
-                continue
-            results.append(_item_result(item, await run_shell(command), "shell"))
+        if command is None:
+            continue
+        if run_shell is None:
+            results[at] = DodItemResult(item, False, "no shell runner", "shell", False)
+        else:
+            results[at] = _item_result(item, await run_shell(command), "shell")
+    for at, item in enumerate(items):
+        if at in results:
             continue
         if ask_worker is None:
-            results.append(DodItemResult(item, False, "no worker runner", "worker", False))
-            continue
-        results.append(_item_result(item, await ask_worker(item), "worker"))
-    return DodPoll(tuple(results))
+            results[at] = DodItemResult(item, False, "no worker runner", "worker", False)
+        else:
+            results[at] = _item_result(item, await ask_worker(item), "worker")
+    return DodPoll(tuple(results[at] for at in range(len(items))))
 
 
 def last_assistant_text(conversation: Sequence[ChatMessage]) -> str:
@@ -164,13 +171,16 @@ def judged_part(reply: str) -> str:
     return reply[:_JUDGED_HEAD] + mark + reply[-(JUDGED_CHARS - _JUDGED_HEAD - len(mark)) :]
 
 
-def dod_worker_prompt(item: str, objective: str, last_assistant: str) -> str:
-    """The worker's GREEN/RED question for one prose item."""
+def dod_worker_prompt(item: str, objective: str, last_assistant: str, seen: str = "") -> str:
+    """The worker's GREEN/RED question for one prose item. *seen* is what the app itself saw
+    of the checks (:mod:`tstd.seen_checks`)."""
+    seen = f"{seen}\n" if seen else ""
     return (
         f"{DOD_INSTRUCTION}\n\n"
         f"Objective: {objective}\n"
         f"Item: {item}\n"
         f"Last assistant: {judged_part(last_assistant)}\n"
+        f"{seen}"
         "Verdict:"
     )
 
@@ -205,6 +215,8 @@ def make_dod_poller(
     ask_worker: Callable[[str], Awaitable[str]] | None,
 ) -> Callable[[], Awaitable[DodPoll]]:
     """Build a poller that uses this session's dispatcher and worker."""
+    # The commands of the poll that goes on: they are in no log.
+    ran: list[tuple[str, dict[str, object], ToolResult]] = []
 
     async def _run_shell(command: str) -> tuple[bool | None, str]:
         if dispatcher is None:
@@ -215,6 +227,7 @@ def make_dod_poller(
             )
         except Exception as exc:
             return None, str(exc)
+        ran.append(("shell", {"command": command}, result))
         if result.status != "success":
             return None, result.output[:_DETAIL_CHARS]
         return shell_exit_zero(result.output), result.output[:_DETAIL_CHARS]
@@ -222,8 +235,12 @@ def make_dod_poller(
     async def _ask_worker(item: str) -> tuple[bool | None, str]:
         if ask_worker is None:
             return None, "no worker"
+        from ..seen_checks import seen_checks  # its imports lead back here
+
         objective = session.charter.objective if session.charter is not None else ""
-        prompt = dod_worker_prompt(item, objective, last_assistant_text(session.conversation))
+        reply = last_assistant_text(session.conversation)
+        seen = await asyncio.to_thread(seen_checks, session, tuple(ran))
+        prompt = dod_worker_prompt(item, objective, reply, seen)
         try:
             text = await ask_worker(prompt)
         except Exception as exc:
@@ -234,6 +251,7 @@ def make_dod_poller(
         charter = session.charter
         if charter is None:
             return DodPoll(())
+        ran.clear()
         return await poll_definition_of_done(
             charter.definition_of_done,
             run_shell=_run_shell,

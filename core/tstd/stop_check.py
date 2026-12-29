@@ -27,6 +27,7 @@ and delegate children are not checked.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from typing import TYPE_CHECKING, Literal
@@ -371,6 +372,8 @@ class TurnStopCheck:
 
         report = TurnReport()
         for event in self.session.event_log.all_events:
+            if str(getattr(event, "tool_call_id", "")).startswith(DONE_CHECK_ID):
+                continue  # the app's own call: what was said before it was no word beside work
             report.take(event)
             if not isinstance(event, StopCheck) or event.outcome != "retry":
                 continue
@@ -382,11 +385,14 @@ class TurnStopCheck:
     async def _ask_worker(self, item: str) -> tuple[bool | None, str]:
         if self.ask_worker is None:
             return None, "No worker model is set up to judge this."
+        from .seen_checks import seen_checks  # its imports lead back here
+
         conversation = self.session.conversation
         prompt = dod_worker_prompt(
             item,
             _turn_request(conversation)[:_OBJECTIVE_CHARS],
             self._report() or last_assistant_text(conversation),
+            await asyncio.to_thread(seen_checks, self.session),
         )
         try:
             reply = await self.ask_worker(prompt)

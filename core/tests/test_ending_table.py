@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.shell_told import BOTH, told
 from tests.test_todo_loop import _notes
 from tests.test_turn_checks import _ended, _job, _run, _shell
 from tests.test_turn_outcome import _call, _list, _say, _write
@@ -32,6 +33,7 @@ from tstd.protocol import TodoLoop, TurnComplete
 from tstd.session import Session
 from tstd.tools.results import ToolResult
 
+__all__ = ["told"]
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX command lines")
 
 #: Stand-ins, first on the PATH: a script or a test file ends with the code its
@@ -93,14 +95,26 @@ class Row:
     review: list[str | Script] | None = None
     #: The reason the list's second item is blocked, if it is.
     blocked: str | None = None
+    #: How it ends, and what it names, where the shell says how each check ended (TD-5590).
+    told: tuple[str, list[str]] | None = None
+
+    def ending(self, told: bool | None) -> tuple[str, list[str]]:
+        return self.told if self.told and told else (self.outcome, self.named)
 
 
 FAILS = {"test": 1}
 ROWS = [
-    Row("1", [BUILD, PIPED], "unchecked", [PIPED], FAILS),
+    Row("1", [BUILD, PIPED], "unchecked", [PIPED], FAILS, told=("needs_you", [PIPED])),
     Row("2", [PIPED, BUILD], "unchecked", [PIPED], FAILS),
     *[
-        Row(f"3 {name}, {order}", commands, "unchecked", [hidden], FAILS)
+        Row(
+            f"3 {name}, {order}",
+            commands,
+            "unchecked",
+            [hidden],
+            FAILS,
+            told=("needs_you", [hidden]) if order == "last" else None,
+        )
         for name, hidden in {
             "log": "npm test > t.log 2>&1; tail t.log",
             "or-true": "npm test || true",
@@ -174,6 +188,16 @@ ROWS = [
 ]
 
 
+def _both(rows: list[Row]) -> list[object]:
+    """Each row once, and one that the shell's word on its checks changes with and without."""
+    as_it_is = [pytest.param(None, id="")]
+    return [
+        pytest.param(row, *way.values, id=f"{row.number} {way.id}".strip(), marks=way.marks)
+        for row in rows
+        for way in (BOTH if row.told else as_it_is)
+    ]
+
+
 @pytest.fixture
 def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A project with two parts, whose checks pass, and the stand-ins on the PATH."""
@@ -200,8 +224,10 @@ def _calls(commands: list[str | Script]) -> list[Script]:
 
 
 @pytest.mark.parametrize("review", [False, True], ids=["no-review", "review"])
-@pytest.mark.parametrize("row", ROWS, ids=lambda row: row.number)
-async def test_the_ending_of_a_row(project: Path, row: Row, review: bool) -> None:
+@pytest.mark.parametrize(("row", "told"), _both(ROWS), indirect=["told"])
+async def test_the_ending_of_a_row(
+    project: Path, row: Row, review: bool, told: bool | None
+) -> None:
     if any("timeout" in c for c in row.commands if isinstance(c, str)) and not _has_timeout():
         pytest.skip("this computer has no timeout command")
     for check, code in row.codes.items():
@@ -222,17 +248,18 @@ async def test_the_ending_of_a_row(project: Path, row: Row, review: bool) -> Non
         mode="enforce" if review else "off",
     )
     kinds, ended = _ended(session)
-    assert (ended.outcome, [need.text for need in ended.needs]) == (row.outcome, row.named)
+    outcome, named = row.ending(told)
+    assert (ended.outcome, [need.text for need in ended.needs]) == (outcome, named)
     if review:
         # The review's own line says the same as the ending.
         end = {"checked": "review_clean", "unchecked": "review_unchecked"}
-        assert kinds[-1] == end.get(row.outcome, kinds[-1])
-        assert (kinds[-1] == "review_clean") is (row.outcome == "checked")
+        assert kinds[-1] == end.get(outcome, kinds[-1])
+        assert (kinds[-1] == "review_clean") is (outcome == "checked")
         # The model is told once in the round, and of each command that is left.
-        told = [note for note in _notes(session) if "have not passed" in note]
+        notes = [note for note in _notes(session) if "have not passed" in note]
         left = [need.text for need in ended.needs if need.kind != "blocked"]
-        assert len(told) == bool(left)
-        assert all(f"`{command}`" in told[0] for command in left)
+        assert len(notes) == bool(left)
+        assert all(f"`{command}`" in notes[0] for command in left)
 
 
 async def test_a_question_takes_back_only_what_it_said(project: Path) -> None:
@@ -267,13 +294,26 @@ LAST_ROUND = [
     # The one ending the limit changes: nobody will look again.
     Row("a different pass", [_write("y"), TEST, BUILD], "needs_you", [TEST], FAILS),
     Row("a different pass, no edit", [TEST, BUILD], "needs_you", [TEST], FAILS),
-    Row("no result after it", [TEST, _write("y"), PIPED], "needs_you", [TEST], FAILS),
+    Row(
+        "no result after it",
+        [TEST, _write("y"), PIPED],
+        "needs_you",
+        [TEST],
+        FAILS,
+        told=("needs_you", [PIPED]),
+    ),
     Row("still fails", [_write("y"), BUILD, TEST], "needs_you", [TEST], FAILS),
     Row("blocked", [_write("y"), TEST], "needs_you", ["Publish it"], blocked="No login"),
     # Nothing is left, so the job is judged as in the table.
     Row("fixed", [TEST, _fix("test"), TEST, BUILD], "checked", [], FAILS),
     Row("fixed, not run again", [TEST, BUILD, _fix("test"), BUILD], "needs_you", [TEST], FAILS),
-    Row("never failed", [_write("y"), PIPED, BUILD], "unchecked", [PIPED]),
+    Row(
+        "never failed",
+        [_write("y"), PIPED, BUILD],
+        "unchecked",
+        [PIPED],
+        told=("checked", []),
+    ),
 ]
 
 
@@ -288,10 +328,12 @@ async def _review(project: Path, row: Row, rounds: int) -> tuple[list[str], Turn
     return _ended(await _job(project, script, review_rounds=rounds))
 
 
-@pytest.mark.parametrize("row", LAST_ROUND, ids=lambda row: row.number)
-async def test_the_ending_after_the_last_round_allowed(project: Path, row: Row) -> None:
+@pytest.mark.parametrize(("row", "told"), _both(LAST_ROUND), indirect=["told"])
+async def test_the_ending_after_the_last_round_allowed(
+    project: Path, row: Row, told: bool | None
+) -> None:
     kinds, ended = await _review(project, row, rounds=1)
-    assert (ended.outcome, [need.text for need in ended.needs]) == (row.outcome, row.named)
+    assert (ended.outcome, [need.text for need in ended.needs]) == row.ending(told)
     assert kinds.count("review_started") == 1
 
 
@@ -394,10 +436,14 @@ async def _ends(
     return ended.outcome, [need.text for need in ended.needs]
 
 
+@pytest.mark.parametrize("told", BOTH, indirect=True)
 @pytest.mark.parametrize("mode", ["off", "remind", "enforce", "end_check"])
-async def test_every_loop_mode_ends_the_same(project: Path, mode: LoopEnforcement) -> None:
+async def test_every_loop_mode_ends_the_same(
+    project: Path, mode: LoopEnforcement, told: bool
+) -> None:
     (project / "test.code").write_text("1", encoding="utf-8")
-    assert await _ends(project, BUILD, PIPED, mode=mode) == ("unchecked", [PIPED])
+    outcome = "needs_you" if told else "unchecked"
+    assert await _ends(project, BUILD, PIPED, mode=mode) == (outcome, [PIPED])
 
 
 @pytest.mark.parametrize("mode", ["off", "remind", "enforce", "end_check"])
@@ -516,9 +562,16 @@ async def test_a_server_tried_after_the_tests_takes_nothing_back(
 
 
 @pytest.mark.parametrize("edit", [_write("y"), "cp web/test.code api/x"], ids=["file", "command"])
-async def test_a_pass_stands_until_the_next_edit(project: Path, edit: str | Script) -> None:
+@pytest.mark.parametrize("told", BOTH, indirect=True)
+async def test_a_pass_stands_until_the_next_edit(
+    project: Path, edit: str | Script, told: bool
+) -> None:
     assert await _ends(project, TEST, PIPED) == ("checked", [])
-    assert await _ends(project, TEST, edit, PIPED) == ("unchecked", [PIPED])
+    after = ("checked", []) if told else ("unchecked", [PIPED])
+    assert await _ends(project, TEST, edit, PIPED) == after
+    (project / "test.code").write_text("1", encoding="utf-8")
+    outcome = "needs_you" if told else "unchecked"
+    assert await _ends(project, BUILD, edit, PIPED) == (outcome, [PIPED])
 
 
 def _has_timeout() -> bool:
