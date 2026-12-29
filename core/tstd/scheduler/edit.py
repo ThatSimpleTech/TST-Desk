@@ -190,18 +190,29 @@ def apply_job_edit(
 
 
 def back_to_asking(before: Job, after: Job) -> Job:
-    """*after*, asking again when *before* worked freely and the edit gave it other work.
+    """*after*, asking again when the edit gave the job *before* other work.
 
     For an edit by somebody who may not let a job work freely (TD-5586): the person
     who chose that did so for the text and the folder the job had then. A job's goal
-    is its text. The switch for all chats is taken off an agent's job too, as the
-    choice "Ask me" does.
+    is its text. The same holds for the tick that lets an agent's job follow the switch
+    for all chats. A job of the person's own has none, and follows it as their chats do.
     """
-    same = (before.instruction, before.workspace) == (after.instruction, after.workspace)
-    if same or before.permissions != "free":
+    if (before.instruction, before.workspace) == (after.instruction, after.workspace):
         return after
+    permissions = "ask" if before.permissions == "free" else after.permissions
     follows = after.allow_skip_all and after.origin != "agent"
-    return after.model_copy(update={"permissions": "ask", "allow_skip_all": follows})
+    return after.model_copy(update={"permissions": permissions, "allow_skip_all": follows})
+
+
+def lost_leave(before: Job | None, after: Job) -> str:
+    """What the computer is told when an edit took a leave off a job, or ""."""
+    if before is None:
+        return ""
+    if before.permissions == "free" and after.permissions != "free":
+        return ", which no longer works freely"
+    if before.origin == "agent" and before.allow_skip_all and not after.allow_skip_all:
+        return ", which no longer follows the switch for all chats"
+    return ""
 
 
 def _had_schedule(job: Job) -> bool:

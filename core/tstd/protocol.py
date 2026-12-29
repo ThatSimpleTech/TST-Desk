@@ -3129,7 +3129,8 @@ class GetCodeFeed(ClientMessage):
 #: `paused: true`) is the phone permission `unattended_runs` (TD-5298), and one with
 #: `permissions: free` or `allow_skip_all: true` is `approval_switches` too, also with a
 #: pause. A proposal that a phone without `approval_switches` saves is stored with
-#: `allow_skip_all` off (TD-5586).
+#: `allow_skip_all` off, and an agent's job whose `instruction` or `workspace` such a
+#: phone changes loses it (TD-5586).
 class SaveJob(ClientMessage):
     """Create or replace a scheduled job (TD-3805, TD-3810).
 

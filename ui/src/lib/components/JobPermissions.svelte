@@ -15,7 +15,7 @@
 		origin?: JobEntry['origin'];
 		/** On a card: the select alone, named for a reader by its job. */
 		job?: string;
-		/** Saving the form as it stands ends the job's "Work freely" (`endsFree`). */
+		/** Saving the form as it stands takes the job's leave off (`endsFree`). */
 		ends?: boolean;
 		onpick: (choice: JobChoice) => void;
 	}
@@ -59,7 +59,7 @@
 		<span data-part="field-label">Permissions</span>
 		{@render select()}
 		<span class="hint" data-part="scheduled-hint hint">
-			{#if ends}{endsFreeNote(shown === 'all')}{:else if shown === 'free'}{FREE_LINE}{:else if closed}{closed}{:else if shown === 'ask'}A run waits for you when it needs a yes.{:else if shown === 'at_end'}A run does what it can, ends, and lists what it needs from you.{/if}
+			{#if ends}{endsFreeNote(choice, shown === 'all')}{:else if shown === 'free'}{FREE_LINE}{:else if closed}{closed}{:else if shown === 'ask'}A run waits for you when it needs a yes.{:else if shown === 'at_end'}A run does what it can, ends, and lists what it needs from you.{/if}
 		</span>
 	</label>
 {/if}

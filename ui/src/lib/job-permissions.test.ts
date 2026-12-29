@@ -68,6 +68,11 @@ function select(): HTMLSelectElement | null {
 	return document.querySelector<HTMLSelectElement>('[data-part~="job-permissions"]');
 }
 
+/** The form's own: the card of an agent's job has one too. */
+function inForm(): HTMLSelectElement {
+	return document.querySelector<HTMLSelectElement>('[data-part~="scheduled-field"] [data-part~="job-permissions"]')!;
+}
+
 async function choose(value: string): Promise<void> {
 	const el = select()!;
 	el.value = value;
@@ -234,6 +239,36 @@ describe("the job form", () => {
 			expect(says("with your change the job follows the switch for all chats.")).toBe(true);
 		});
 
+		const TICK = "This phone may not let a job work freely, so with your change the job no longer follows the switch for all chats.";
+
+		it("says it of an agent's job that follows the switch for all chats", async () => {
+			mocks.desktop = false;
+			settings.skipAllApprovals = true;
+			await edit(job({ origin: "agent", allow_skip_all: true }));
+			expect(inForm().value).toBe("all");
+			expect(says(TICK)).toBe(false);
+			await fill("Instruction", "Evening brief");
+			expect(inForm().value).toBe("ask");
+			expect(says(TICK)).toBe(true);
+			await press("Save");
+			expect("allow_skip_all" in saves()[0]).toBe(false);
+		});
+
+		it("says it before that switch is on, and not of a job without the tick", async () => {
+			mocks.desktop = false;
+			await edit(job({ origin: "agent", allow_skip_all: true }));
+			await fill("Instruction", "Evening brief");
+			expect(says(TICK)).toBe(true);
+			const draft = { instruction: "Evening brief", workspace: "/ws/proj", permissions: "" as const };
+			const ticked = job({ origin: "agent", allow_skip_all: true });
+			expect(endsFree(draft, ticked, false)).toBe(true);
+			expect(endsFree(draft, ticked, true)).toBe(false);
+			expect(endsFree({ ...draft, permissions: "ask" }, ticked, false)).toBe(false);
+			expect(endsFree({ ...draft, instruction: "Morning brief" }, ticked, false)).toBe(false);
+			expect(endsFree({ ...draft, permissions: "ask" }, job({ origin: "agent" }), false)).toBe(false);
+			expect(endsFree(draft, job(), false)).toBe(false);
+		});
+
 		it("says nothing when the phone may, at the computer, or about a job that asks", async () => {
 			const draft = { instruction: "Evening brief", workspace: "/ws/proj", permissions: "free" as const };
 			expect(endsFree(draft, job({ permissions: "free" }), false)).toBe(true);
@@ -309,7 +344,7 @@ describe("the card of a job the agent proposed", () => {
 		it("has it in the form as well", async () => {
 			await open(job({ origin: "agent" }));
 			await press("Edit");
-			expect(all().disabled).toBe(true);
+			expect(inForm().querySelector<HTMLOptionElement>('option[value="all"]')!.disabled).toBe(true);
 			expect(document.body.textContent).toContain(WHY);
 		});
 

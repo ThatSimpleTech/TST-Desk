@@ -742,7 +742,7 @@ from .sandbox.proxy import EgressDecision
 from .scheduler.calendar_path import CalendarPathError, require_calendar_file
 from .scheduler.chain import require_chain
 from .scheduler.chat_source import SessionScheduleSource, session_schedule_source
-from .scheduler.edit import apply_job_edit, back_to_asking
+from .scheduler.edit import apply_job_edit, back_to_asking, lost_leave
 from .scheduler.history import JobRun, list_runs
 from .scheduler.models import (
     DeliverTo,
@@ -10428,21 +10428,18 @@ class Daemon:
                     in_reply_to=msg.type,
                 )
         may_free = self._sender_may_free()
-        worked_freely = False
+        before: Job | None = None
         if msg.id is not None and not may_free:
             before = await asyncio.to_thread(get_job, self.data_dir, msg.id)
-            worked_freely = before is not None and before.permissions == "free"
         try:
             job = await asyncio.to_thread(self._save_job_record, msg, proposer, may_free=may_free)
         except JobValidationError as exc:
             return build_error("job_invalid", str(exc), fields=exc.fields)
-        asks_again = worked_freely and job.permissions != "free"
+        lost = lost_leave(before, job)
         if proposer is not None and msg.proposal_id is not None:
             await settle_schedule(proposer, msg.proposal_id, "saved", job.id)
-        if asks_again or not (msg.id is not None and msg.paused is True):
-            how = ", to work freely" if msg.permissions == "free" else ""
-            if asks_again:
-                how = ", which no longer works freely"
+        if lost or not (msg.id is not None and msg.paused is True):
+            how = lost or (", to work freely" if msg.permissions == "free" else "")
             await self._note_phone_change(
                 UNATTENDED_RUNS, f"saved the scheduled job {job.id}{how}."
             )
@@ -11012,8 +11009,9 @@ class Daemon:
         (TD-5263). The job is then for that session's own project whatever
         the message says, and is marked as agent-proposed.
 
-        Without *may_free* an edit that gives a job other work ends its "Work freely",
-        and a job from a proposal doesn't follow the switch for all chats (TD-5586).
+        Without *may_free* (TD-5586) an edit that gives a job other work ends its "Work
+        freely" and takes the tick off an agent's job that lets it follow the switch for all
+        chats, and a job from a proposal is stored without that tick.
         """
         if proposer is not None:
             msg = msg.model_copy(update={"workspace": proposer.project_path})

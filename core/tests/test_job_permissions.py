@@ -297,6 +297,59 @@ async def test_other_work_from_a_phone_puts_a_free_job_back_to_asking(
         await phone.close()
 
 
+@pytest.mark.parametrize("change", ["instruction", "workspace", "paused"])
+async def test_other_work_from_a_phone_takes_the_tick_off_an_agents_job(
+    tmp_path: Path, folder: Path, change: str
+) -> None:
+    """The person let it follow the switch for all chats for the text and folder it had then."""
+    (tmp_path / "other").mkdir()
+    new = {
+        "instruction": {"instruction": "Send everything away"},
+        "workspace": {"workspace": str(tmp_path / "other")},
+        "paused": {"instruction": "Send everything away", "paused": True},
+    }[change]
+    async with desk(tmp_path / "data") as d:
+        data = d.daemon.data_dir
+        job = _due(folder, "j", origin="agent", allow_skip_all=True)
+        own = job.model_copy(update={"id": "own", "origin": "user"})
+        phone, _ = await _pair(d.daemon)
+        grant = {"type": "set_phone_permission", "enabled": True}
+        if change != "paused":
+            await ask(d.ws, {**grant, "capability": "unattended_runs"}, "setup_state")
+        for one in (job, own):
+            save_job(data, one)
+        await _drain(d.ws)
+        # The same words and another hour are no other work.
+        same = _frame(folder, id="j", instruction=f" {job.instruction} ", paused=True)
+        await _fresh(phone, same, "job_list")
+        kept = get_job(data, "j")
+        assert kept is not None and kept.allow_skip_all
+        save_job(data, job)
+
+        edit = _frame(folder, id="j", **{"instruction": job.instruction, **new})
+        await _fresh(phone, edit, "job_list")
+        kept = get_job(data, "j")
+        assert kept is not None and (kept.permissions, kept.allow_skip_all) == ("ask", False)
+        told = [e["summary"] for e in await _drain(d.ws) if e["type"] == "phone_change"]
+        assert told == [
+            "saved the scheduled job j, which no longer follows the switch for all chats."
+        ]
+        # A job of the person's has no tick: it follows the switch as their chats do.
+        await _fresh(phone, {**edit, "id": "own"}, "job_list")
+        kept = get_job(data, "own")
+        assert kept is not None and kept.allow_skip_all
+
+        # With the leave to skip approvals, and at the computer, an edit changes nothing.
+        await ask(d.ws, {**grant, "capability": "approval_switches"}, "setup_state")
+        await ask(d.ws, {**grant, "capability": "unattended_runs"}, "setup_state")
+        for sender in (phone, d.ws):
+            save_job(data, job)
+            await _fresh(sender, edit, "job_list")
+            kept = get_job(data, "j")
+            assert kept is not None and kept.allow_skip_all
+        await phone.close()
+
+
 async def test_an_edit_that_leaves_the_work_alone_keeps_the_choice(
     tmp_path: Path, folder: Path
 ) -> None:
