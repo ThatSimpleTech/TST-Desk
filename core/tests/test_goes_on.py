@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import shutil
+import sqlite3
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -21,17 +22,24 @@ from tests.machine_helpers import loopback_serve
 from tests.test_dispatch import make_config
 from tests.test_dispatch import wait_for_turn as _ended
 from tests.test_server_wait import _call, _say, _turns, _until
-from tstd import session_persist
+from tstd import plan_review, questions, session_persist
 from tstd.config import ModelConfig
 from tstd.daemon import Daemon
 from tstd.mock import MockProvider, Script
 from tstd.protocol import (
+    AnswerQuestion,
     ApprovalRequest,
     AssistantDelta,
     AssistantRetract,
     DaemonEvent,
+    PlanReview,
+    PlanReviewed,
+    QuestionAnswer,
+    QuestionAnswered,
     QuestionRequest,
+    ReviewPlan,
     SessionState,
+    SetPlan,
     ToolCall,
     ToolResult,
     TurnResumed,
@@ -419,6 +427,143 @@ async def test_a_question_that_waited_is_asked_again(tmp_path: Path, work: Path)
         before, again = _of(session, QuestionRequest)
         assert (before.tool_call_id, before.questions) == (again.tool_call_id, again.questions)
         assert not _of(session, ToolResult), "nobody answered, so nothing says that it is over"
+
+
+@pytest.fixture
+def lost_result(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    """The data folder just before the first result of a call is written down."""
+    append, copy = SessionPersist.append_event, tmp_path / "copy"
+
+    def appends(self: SessionPersist, session_id: str, event: DaemonEvent) -> Any:
+        if isinstance(event, ToolResult) and not copy.exists():
+            _crash(tmp_path / "d", copy)
+        return append(self, session_id, event)
+
+    monkeypatch.setattr(SessionPersist, "append_event", appends)
+    yield copy
+
+
+async def test_an_answer_that_the_person_gave_is_not_asked_for_again(
+    tmp_path: Path, work: Path, lost_result: Path
+) -> None:
+    async with _daemon(tmp_path / "d", [_ASK, _say("Blue.")]) as (daemon, _):
+        first = await _asked(daemon, work, "Paint it.")
+        await _until(lambda: bool(_of(first, QuestionRequest)))
+        call = _of(first, QuestionRequest)[0].tool_call_id
+        said = [QuestionAnswer(selected=["Blue"], text="")]
+        answer = AnswerQuestion(session_id=first.id, tool_call_id=call, answers=said)
+        assert questions.answer(first, answer) is None
+        await _ended(first, 1)
+    async with _daemon(lost_result, [_say("Blue it is.")]) as (daemon, mock):
+        session = _chat(daemon, first.id)
+        assert not (await _ended(session, 1)).failed
+        assert len(_of(session, QuestionRequest)) == 1
+        assert len(_of(session, QuestionAnswered)) == 1
+        assert "Blue" in content_as_text(mock.calls[0].messages[-1].content)
+
+
+async def test_a_plan_that_the_person_approved_stays_approved(
+    tmp_path: Path, work: Path, lost_result: Path
+) -> None:
+    planned = _call("exit_plan_mode", plan="1. Paint it blue.")
+
+    async with _daemon(tmp_path / "d", [planned, _say("I begin.")]) as (daemon, _):
+        raw = await daemon._start_session(str(work))
+        first = _chat(daemon, str(json.loads(raw or "{}")["session_id"]))
+        await daemon._handle_set_plan(SetPlan(session_id=first.id, on=True))
+        await first.add_user_message("Plan it.")
+        await _until(lambda: bool(_of(first, PlanReview)))
+        call = _of(first, PlanReview)[0].tool_call_id
+        yes = ReviewPlan(session_id=first.id, tool_call_id=call, decision="approve")
+        assert plan_review.answer(first, yes) is None
+        await _ended(first, 1)
+    async with _daemon(lost_result, [_say("I begin.")]) as (daemon, _):
+        session = _chat(daemon, first.id)
+        assert not (await _ended(session, 1)).failed
+        assert len(_of(session, PlanReview)) == 1 and len(_of(session, PlanReviewed)) == 1
+        assert session.router is not None and not session.router.plan_mode
+        ((told, code),) = _results(session)
+        assert code is None and "approved" in told
+
+
+async def test_an_answer_that_ran_out_of_room_is_gone_on_from(tmp_path: Path, work: Path) -> None:
+    """Its first part is saved, so only the rest is asked for again."""
+    data = tmp_path / "d"
+    long = Script(kind="stream", content="One, two, ", finish_reason="length")
+    rest = Script(kind="stream", content="three, four, five.", chunk_delay=0.3)
+    async with _daemon(data, [long, rest]) as (daemon, _):
+        first = await _asked(daemon, work, "Count.")
+        await _until(lambda: "three" in "".join(e.delta for e in _of(first, AssistantDelta)))
+        await _until(lambda: "three" in (data / "sessions" / first.id / "events.jsonl").read_text())
+        copy = _crash(data, tmp_path / "copy")
+    async with _daemon(copy, [_say("three.")]) as (daemon, mock):
+        session = _chat(daemon, first.id)
+        assert not (await _ended(session, 1)).failed
+        sent = [(m.role, content_as_text(m.content)) for m in mock.calls[0].messages]
+        assert any(role == "assistant" and "One, two," in text for role, text in sent)
+        gone = {e.response_id for e in _of(session, AssistantRetract)}
+        shown = [e.delta for e in _of(session, AssistantDelta) if e.response_id not in gone]
+        assert "".join(shown) == "One, two, three."
+
+
+async def test_the_audit_log_has_one_turn_and_each_call_by_its_name(
+    tmp_path: Path, work: Path
+) -> None:
+    data = tmp_path / "d"
+    async with _daemon(data, [_call("fs_list", path="."), _call("shell", command=_LONG)]) as (d, _):
+        first = await _asked(d, work, "Go.")
+        await _at_the_long_one(first, work)
+    async with _daemon(data, [_say("I see.")]) as (daemon, _):
+        await _ended(_chat(daemon, first.id), 1)
+    with sqlite3.connect(data / "audit.db") as db:
+        calls = db.execute("SELECT name, status FROM tool_calls ORDER BY id").fetchall()
+        turns = db.execute("SELECT count(*) FROM turns").fetchone()[0]
+        each = {row[0] for row in db.execute("SELECT turn_key FROM model_calls")}
+    assert calls == [("fs_list", "success"), ("shell", "error")]
+    assert turns == 1 and len(each) == 1 and None not in each
+
+
+@pytest.mark.parametrize("kind", ["scheduled", "autonomy", "tst_run"])
+async def test_a_turn_of_no_chat_is_closed_as_before(tmp_path: Path, work: Path, kind: str) -> None:
+    data = tmp_path / "d"
+    async with _daemon(data, [_call("shell", command=_LONG)]) as (daemon, _):
+        first = await _asked(daemon, work, "Go.")
+        await _at_the_long_one(first, work)
+        copy = _crash(data, tmp_path / "copy")
+    file = copy / "sessions" / first.id / "turn.json"
+    row = json.loads(file.read_text())
+    assert row["kind"] == "chat"
+    file.write_text(json.dumps({**row, "kind": kind}))
+    async with _daemon(copy, []) as (daemon, mock):
+        await daemon._ensure_restored(first.id)
+        assert [t.error_code for t in _turns(_chat(daemon, first.id))] == [INTERRUPTED_BY_RESTART]
+        assert not mock.calls
+
+
+async def test_an_older_version_in_between_closes_the_turn_for_good(
+    tmp_path: Path, work: Path
+) -> None:
+    """It knows nothing of the file, ends the turn as it always did and leaves the file."""
+    data = tmp_path / "d"
+    async with _daemon(data, [_call("shell", command=_LONG)]) as (daemon, _):
+        first = await _asked(daemon, work, "Go.")
+        await _at_the_long_one(first, work)
+        copy = _crash(data, tmp_path / "copy")
+    file = copy / "sessions" / first.id / "turn.json"
+    kept = file.read_bytes()
+    file.unlink()
+    async with _daemon(copy, []) as (daemon, _):
+        await daemon._ensure_restored(first.id)
+        assert [t.error_code for t in _turns(_chat(daemon, first.id))] == [INTERRUPTED_BY_RESTART]
+    file.write_bytes(kept)
+    async with _daemon(copy, [_say("Here.")]) as (daemon, mock):
+        assert daemon.session_registry.get(first.id) is None, "nothing takes it up"
+        await daemon._ensure_restored(first.id)
+        session = _chat(daemon, first.id)
+        assert not session.turn_in_flight and not mock.calls
+        await session.add_user_message("Are you there?")
+        assert not (await _ended(session, 2)).failed
+        await _place_gone(copy, first.id)
 
 
 async def test_a_turn_that_the_person_stopped_stays_stopped(tmp_path: Path, work: Path) -> None:

@@ -18530,3 +18530,27 @@ the test of such a quit failed in 5 of 40 runs.
 - [x] A test holds that write back and quits meanwhile; without the change it fails
 
 **Size:** 1 · **Depends on:** TD-5303 · **Status:** Done
+
+### TD-5587 — A turn that a restart, an update or a crash cut goes on by itself
+
+A turn that was cut ended as "Cut off by a restart" and stood still until somebody pressed Continue. Overnight that
+was the end of the work. Only a turn that was waiting for its model server went on.
+
+- [x] `sessions/<id>/turn.json` says where the open turn stands. At start the daemon does the cut step from there. It is
+      written before each model call, before a reply's calls run and before each call that must not run twice
+- [x] The chat says "TST Desk restarted. The agent goes on." with Stop, in the same reply
+- [x] Half an answer is taken back and asked for again. An answer that ran out of room is gone on from
+- [x] A command or a change that was running isn't run again: the agent reads that it was cut and looks first. Reading
+      is done again without a word. A call that never began says so
+- [x] An open approval card, question or plan is there again, once. An answer that was given before the restart is used
+- [x] What a person stopped stays stopped, also when TST Desk ends right after the click
+- [x] After a second crash at the same step the turn waits for Resume, with the alert that a pause sends. A stop of TST
+      Desk and a turn that only waited don't count as crashes
+- [x] Cost, tokens, the caps on calls and hours, the steps, the review rounds and the audit log go on as one turn
+- [x] A turn that can't go on is closed as before: a damaged or unknown file, a folder that is gone, an older version in
+      between, a chat on the Grok engine
+- [ ] An unattended run and a scheduled run go on, too. Their turns are written down with their `kind`, and closed as
+      before until then
+- [ ] An update waits for the end of the step
+
+**Size:** 8 · **Depends on:** TD-5018, TD-5579 · **Status:** In review

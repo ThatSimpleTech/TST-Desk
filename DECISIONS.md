@@ -24660,3 +24660,26 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - The name of the time zone on Windows comes from the ICU library that is part of it since version 1903 of Windows 10.
   Other option: a table of names. It would have to be kept up to date. An older Windows has the distance from UTC, as
   before.
+
+## 2026-12-29 — TD-5587: a cut turn goes on by itself (Class B)
+
+- The loop does the cut step again from its beginning, and what the step had already done is told apart by what is
+  saved. Other option: save the loop's inner state after each line. That is a second copy of what the log and the
+  conversation say, and each change of the loop could break it.
+- A call that changes or sends something runs at most once. If TST Desk dies in the moment between the note "it
+  begins" and the call itself, the agent is told that it may have run although it hasn't. It looks and does it. Other
+  option: run such a call again. Then a commit, a message or a payment could happen twice.
+- Tools that only read run again without a word (`runs_again` in `tools/registry.py`). An outside tool does if its
+  server marks it as read-only. Each new tool of our own has to be listed in a test, so that somebody decides.
+- An open card is asked again under its old id, as a new event. The window and the phone show it once.
+- Two crashes at one step, then the turn waits for the person. One is often chance; a command that takes the whole app
+  with it would do so without end, and each time the model is paid again. The count begins anew when the step gets
+  through. A stop of TST Desk itself never counts, however often.
+- The end of the turn is on the disk before `turn.json` goes, and a Stop of the person takes the file away before
+  anything else. So a turn can't be lost, and a stopped one can't come back.
+- What the turn has used counts on, also toward the caps. The hours that TST Desk was off don't.
+- A message that waited in the queue still waits for Send, as after every restart: the person may have changed their
+  mind since.
+- The note for a cut command now says that it may still be running: a command outlives an engine that crashed, and
+  the agent now reads the note within seconds.
+- `tst run` isn't taken up: the command that waited for its answer has ended with the engine.
