@@ -16,6 +16,7 @@ A job sees a computer of its own, made with ``unshare`` (util-linux, no root):
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shlex
 import shutil
@@ -272,6 +273,16 @@ def below(folder: Path) -> Iterator[Path]:
     """
     for place, folders, files in os.walk(folder):
         yield from (Path(place, name) for name in (*folders, *files))
+
+
+def holding(folder: Path, text: str) -> list[Path]:
+    """The files in *folder* in which *text* can be read, while the engine writes there."""
+    found = []
+    for path in sorted(below(folder)):
+        with contextlib.suppress(FileNotFoundError):  # it was there a moment ago
+            if path.is_file() and text.encode() in path.read_bytes():
+                found.append(path)
+    return found
 
 
 def _write_stand_ins(folder: Path) -> None:

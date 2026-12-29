@@ -239,8 +239,7 @@ class Job:
 
     def files_with(self, text: str) -> list[str]:
         """The names of the engine's files in which this text can be read."""
-        paths = [path for path in sorted(self.data.rglob("*")) if path.is_file()]
-        return [path.name for path in paths if text.encode() in path.read_bytes()]
+        return [path.name for path in box.holding(self.data, text)]
 
     def _quits(self, quits: bool) -> None:
         for model in self.models:

@@ -107,6 +107,26 @@ def test_a_folder_that_goes_while_the_data_folder_is_read_is_no_fault(tmp_path: 
     assert first / "file" in list(walk)
 
 
+def test_a_file_that_goes_before_it_is_read_holds_no_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("conversation.json", "meta.json", "turn.json"):
+        (tmp_path / name).write_text("a key" if name != "meta.json" else "no")
+    read = Path.read_bytes
+
+    def slowly(path: Path) -> bytes:
+        (tmp_path / "turn.json").unlink(missing_ok=True)  # the turn ends
+        return read(path)
+
+    assert [path.name for path in box.holding(tmp_path, "a key")] == [
+        "conversation.json",
+        "turn.json",
+    ]
+    monkeypatch.setattr(Path, "read_bytes", slowly)
+    monkeypatch.setattr(Path, "is_file", lambda _path: True)
+    assert [path.name for path in box.holding(tmp_path, "a key")] == ["conversation.json"]
+
+
 # -- compare -------------------------------------------------------------------------
 
 
