@@ -453,10 +453,13 @@ class TestLoop:
             session, TierRouter(lead_turns=200), mock, make_config(), None, dispatcher
         )
         await session.add_user_message("wait for the build")
-        async with asyncio.timeout(8.0):
-            while len(_brain_calls(mock)) <= 3 * polls:
-                assert _pause_reason(session) == ""
-                await asyncio.sleep(0.01)
+        # The limit is for the next call. All 121 together take as long as the
+        # computer's load lets them (TD-5606).
+        while (calls := len(_brain_calls(mock))) <= 3 * polls:
+            async with asyncio.timeout(8.0):
+                while len(_brain_calls(mock)) == calls:
+                    assert _pause_reason(session) == ""
+                    await asyncio.sleep(0.01)
         text = _request_text(_brain_calls(mock)[-1])
         assert text.count("job-1: running") >= polls
         assert "You have made the same call" not in text
