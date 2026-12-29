@@ -1837,7 +1837,8 @@ async def _dispatch_and_append_results(
                     await place.was_cut()
                 r = told
             ended[r.tool_call_id] = r
-            if await append_ended() and must_stay:
+            # After the last one the conversation is saved in any case, below.
+            if await append_ended() and must_stay and upcoming is not None:
                 await session.conversation_changed()
 
     await append_ended()
