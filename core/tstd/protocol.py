@@ -4968,7 +4968,8 @@ class TurnFailure(BaseModel):
 #: restart cut goes on (`turn_resumed`, TD-5587); one that cannot is sealed once at revive
 #: with `failed`, zeros and `error_code: interrupted_by_restart` (TD-5018). A turn whose
 #: loop raised ends once with `failed` and `error_code: loop_crashed`, before the
-#: `failed` state (TD-5507). A turn that was a job (it wrote a file, worked from a list, or was judged by a done-check) says how it ended in
+#: `failed` state (TD-5507). A turn that was a job (it wrote a file, worked from a
+#: list, or was judged by a done-check) says how it ended in
 #: `outcome` (TD-5521): `checked` (its last check passed after the last edit, and none
 #: that failed is left), `unchecked` (no check says so), or `needs_you`, with `needs`
 #: listing the blocked and open items and the checks that still fail (nothing passed
@@ -6472,7 +6473,8 @@ class SessionSummary(BaseModel):
 #: turn that never ended and does not go on (TD-5587) reads as `cut_off` from the tail of
 #: its log, before any chat is opened. `ended` is the same for a chat that was opened,
 #: and `stopped` for a turn the person stopped, until it runs again (TD-5522): the mark
-#: is gone, and the row's word stays true. `waiting_for_server` is true while the turn waits for its model server
+#: is gone, and the row's word stays true. `waiting_for_server` is true while the turn
+#: waits for its model server
 #: and goes on by itself: the row says "Waiting for the model server", and it is no
 #: `attention`. When a mark or that wait comes or goes the windows get the list without
 #: asking.
