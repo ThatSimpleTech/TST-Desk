@@ -93,6 +93,7 @@ from .shell_writes import SHELL_WRITE_NOTE, writes_workspace_files
 
 if TYPE_CHECKING:
     from ..shell_jobs import ShellJob
+    from ..shell_watch import ShellWatch
 
 OnTimeout = Literal["kill", "background"]
 
@@ -553,12 +554,14 @@ def _open_shell_process(
     cap: ShellMemoryCap | None = None,
     sandboxed: bool = False,
     tool_call_id: str = "",
+    watch: ShellWatch | None = None,
 ) -> Awaitable[asyncio.subprocess.Process]:
     """Host shell for interactive sessions; container argv for an unattended
     run and its helpers (TD-5506).
 
     *cap* is the memory cap the command runs under (TD-5116). *sandboxed*
-    wraps the interactive command in bubblewrap (TD-5138).
+    wraps the interactive command in bubblewrap (TD-5138). *watch* has bash write down
+    how each check of the command ends (TD-5590).
     """
     env = shell_env(session)
     if not session.contained:
@@ -568,6 +571,8 @@ def _open_shell_process(
             session.config.shell.read_only.entries() if session.config is not None else None
         )
         env.update(run_env(command, env, Path(session.workspace_path), entries=ro_entries))
+        if watch is not None:
+            env["BASH_ENV"] = str(watch.path)
         text = command
         channel: egress.Channel | None = None
         pass_fds: tuple[int, ...] = ()
@@ -589,6 +594,7 @@ def _open_shell_process(
                 section,
                 extra_hidden=[persist.parent.parent] if persist is not None else [],
                 writable=[session.scratch_path],
+                outside=[watch.path] if watch is not None else [],
                 bridge=channel.bridge if channel is not None else (),
                 pass_fds=pass_fds,
             )
@@ -711,21 +717,43 @@ async def run_shell(
     # Guarded names a bind cannot pin (missing, symlinked) are checked after.
     guard = shell_sandbox.guard_snapshot(session.workspace_path) if sandboxed else None
     cap = await shell_memory.plan_cap(session, shell_env(session))
-    proc = await spawn_shell(
-        session, command, cap, sandboxed=sandboxed, guard=guard, tool_call_id=tool_call_id
-    )
-    return await _run_foreground(
-        session,
-        command,
-        timeout_secs,
-        tool_call_id,
-        pol,
-        proc,
-        cap,
-        on_timeout,
-        sandboxed=sandboxed,
-        guard=guard,
-    )
+    watch = watched(session, command)
+    try:
+        proc = await spawn_shell(
+            session,
+            command,
+            cap,
+            sandboxed=sandboxed,
+            guard=guard,
+            tool_call_id=tool_call_id,
+            watch=watch,
+        )
+        return await _run_foreground(
+            session,
+            command,
+            timeout_secs,
+            tool_call_id,
+            pol,
+            proc,
+            cap,
+            on_timeout,
+            sandboxed=sandboxed,
+            guard=guard,
+            watch=watch,
+        )
+    finally:
+        if watch is not None and not watch.kept:
+            watch.close()
+
+
+def watched(session: Session, command: str) -> ShellWatch | None:
+    """*command* made ready for bash to say how each of its checks ended (TD-5590)."""
+    # Imported here: what reads the checks of a line is above the tools.
+    from ..shell_watch import watch_line
+
+    if session.contained:
+        return None  # its container has a shell of its own
+    return watch_line(command, Path(session.workspace_path), shell_env(session))
 
 
 async def spawn_shell(
@@ -736,6 +764,7 @@ async def spawn_shell(
     sandboxed: bool = False,
     guard: shell_sandbox.GuardSnapshot | None = None,
     tool_call_id: str = "",
+    watch: ShellWatch | None = None,
 ) -> asyncio.subprocess.Process:
     """Start *command*, killing it again if this task is cancelled mid-spawn.
 
@@ -751,7 +780,7 @@ async def spawn_shell(
     # AC2; the TestCancel flake family).  On cancellation, wait for the
     # spawn to settle, kill the group, and let cancellation propagate.
     spawn = asyncio.ensure_future(
-        _open_shell_process(session, command, cap, sandboxed, tool_call_id)
+        _open_shell_process(session, command, cap, sandboxed, tool_call_id, watch)
     )
     try:
         proc = await asyncio.shield(spawn)
@@ -792,6 +821,7 @@ async def _run_foreground(
     *,
     sandboxed: bool = False,
     guard: shell_sandbox.GuardSnapshot | None = None,
+    watch: ShellWatch | None = None,
 ) -> str:
     """Wait for a started command, streaming it, until it ends or times out."""
     guard_notes: list[str] = []
@@ -840,7 +870,7 @@ async def _run_foreground(
                     "Give a long command a larger timeout_secs, or run it in parts"
                 )
             header = await adopt_job(
-                session, command, proc, work_task, route, timeout_secs, guard=guard
+                session, command, proc, work_task, route, timeout_secs, guard=guard, watch=watch
             )
             adopted = route.job is not None
         if not work_task.done() and not adopted:
@@ -913,7 +943,8 @@ async def _run_foreground(
         # bubblewrap itself failed, not the command: what it can do here may
         # have changed, so the next card and Doctor say so (TD-5294).
         await asyncio.to_thread(reprobe)
+    said = await asyncio.to_thread(watch.says, exit_code) if watch is not None else ""
     notes = "\n".join(
-        n for n in (sandbox, *guard_notes, memory, SHELL_WRITE_NOTE if wrote else "") if n
+        n for n in (said, sandbox, *guard_notes, memory, SHELL_WRITE_NOTE if wrote else "") if n
     )
     return await format_result(header, exit_code, out, err, notes)

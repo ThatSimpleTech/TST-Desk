@@ -38,6 +38,7 @@ from typing import TYPE_CHECKING, Any
 from .autonomy.dod import shell_exit_code
 from .check_commands import CheckLine, CheckName, read_line
 from .file_changes import FileChanges
+from .line_codes import read_run
 from .look_only import looks_only
 from .shell_edits import shell_edits
 from .work_checks import (
@@ -253,12 +254,18 @@ class StepChecks(WorkChecks):
         return False  # it is one of the looks
 
     def _checked(self, code: int | None, command: str) -> None:
-        read_as, code = own_code(command, code, self._output)
-        super()._checked(code, command)
-        line = read_line(read_as, self._root) if code is not None else None
-        if line is not None and code is not None:  # `date` and `mkdir` say nothing of the work
-            self.passes += bool(line.read(code).passed)
-            self.changes += self._news(code, line)
+        line, code = read_run(command, code, self._output, self._root)
+        if line is None or code is None:  # `date` and `mkdir` say nothing of the work
+            super()._checked(code, command)
+            return
+        said, ended = line.read(code), code
+        if said.failed:  # behind a pipe, on a line that ended with 0
+            ended = said.failed_with(code)
+        elif line.told is not None and said.passed >= line.plain:
+            ended = 0  # `npm test | tail; grep -c TODO a.js`, whose code is `grep`'s
+        super()._checked(ended, command)
+        self.passes += bool(said.passed)
+        self.changes += self._news(code, line)
 
     def _news(self, code: int, line: CheckLine) -> bool:
         """Whether a check ended differently than its last run.

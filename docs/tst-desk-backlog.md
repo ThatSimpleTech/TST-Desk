@@ -18623,6 +18623,34 @@ went into writing: a list of thirty steps is some 1,500 tokens.
 
 **Size:** 8 · **Depends on:** TD-5122, TD-5459, TD-5481 · **Status:** In review
 
+### TD-5590 — The app knows how each check of a command line ended
+
+A line has one exit code, and agents write `npm test | tail`, `npm test; npm run lint` or `npm test || true`. The
+app then didn't know how the tests had ended, or knew it only when the agent ran them again. And "every test passes"
+as a goal was judged by what the agent said of the tests.
+
+- [x] The shell itself says how each check of a line ended, in front of a pipe, before `;`, `||` or `&&`, in groups,
+      loops and `$( … )`. The result of the call names each code that the line's own doesn't tell, for the agent and
+      for the app, also in the sandbox, in a background job and after the time is up
+- [x] A check that the line went past is named as one that did not run, so its code isn't taken for a pass
+- [x] Codes that a line prints itself (`echo "exit: $?"`) are read one by one, each for the check it belongs to
+- [x] A line whose tests failed is no longer "a check nobody knows the result of": it is a failed check, and the
+      ending and the review name which of the line's checks it was
+- [x] A command runs as it did: the same output, code, files, variables and processes
+- [x] A tool that knows how its own check ended says so (`check_code`), and the step, the job and the log keep it
+- [x] Whoever judges a goal in words gets the last five commands, how each ended, its last twenty lines and what
+      changed since, marked as data. Without a run "every test passes" isn't met
+- [x] `! npm test | tail`, `! x=$(npm test)`, `npm test &> out.log` and `npm test; > made` are read as bash reads them
+- [x] `case … esac` is a group: `|| true` or a `!` belongs to all of it, and of several clauses nobody knows which ran
+- [x] `run() { "$@"; }; run npm test; run pytest` is read as the two checks it runs, and `bash -euo pipefail -c "…"` as
+      the script in it with those options
+
+Known only from the line's own code and what it prints, as before: on Windows and with the bash 3.2 of macOS, in the
+container of a run left alone, for a check sent to the background with `&` or stopped by `| head`, and on a line that
+has functions or traps of its own.
+
+**Size:** 8 · **Depends on:** TD-5550, TD-5580 · **Status:** In review
+
 ### TD-5605 — What the reviews of the repairs found, in the engine and in the window
 
 Four readers tried to break the seven repair parts. In the engine they found work that could still be lost, a "Done

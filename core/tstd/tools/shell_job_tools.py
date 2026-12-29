@@ -101,7 +101,7 @@ def _status_line(job: ShellJob) -> str:
 
 
 async def _read_text(job: ShellJob) -> str:
-    lines = [_status_line(job), "── new output ──"]
+    lines = [_status_line(job), *job.said.splitlines(), "── new output ──"]
     cap = call_result_chars() or READ_MAX_CHARS
     room = min(READ_MAX_CHARS, cap - sum(len(line) + 1 for line in lines))
     if (job.output.dropped or job.output.unread > room) and job.full is not None:

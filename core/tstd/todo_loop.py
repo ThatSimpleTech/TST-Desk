@@ -308,6 +308,7 @@ def _result(call: ToolCall, back: ToolResultEvent) -> ToolResult:
         status=back.status,
         output=back.output,
         error_code=back.error_code,
+        check_code=back.check_code,
     )
 
 
@@ -1318,7 +1319,7 @@ class TurnTodoLoop:
             elif result.status != "success":
                 code, state = None, CHECK_NOT_RUN
             else:
-                code = checks.exit_code(result) if name == "shell" else 0
+                code = checks.exit_code(result) if name == "shell" else result.check_code or 0
                 if not checks.started(result):
                     state = CHECK_NOT_RUN  # it timed out
             if line is not None:
@@ -1341,7 +1342,7 @@ class TurnTodoLoop:
         with the reason when it does not say."""
         found = line.read(code)
         if found.failed:
-            return code, ""
+            return found.failed_with(code), ""
         if found.passed or (found.hidden and self.work.stands(line)):
             return 0, ""
         return None, CHECK_NOT_RUN if found.why else CHECK_SAYS_NOTHING

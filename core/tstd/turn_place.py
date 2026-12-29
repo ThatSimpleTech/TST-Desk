@@ -467,6 +467,7 @@ def _logged(name: str, event: ToolResult) -> CallResult:
         truncated=event.truncated,
         error_code=event.error_code,
         diff=event.diff,
+        check_code=event.check_code,
     )
 
 

@@ -142,7 +142,7 @@ def is_check(name: str, arguments: Mapping[str, Any], root: Path | None) -> bool
 _STDOUT, _STDERR = "\n\u2500\u2500 stdout \u2500\u2500\n", "\n\u2500\u2500 stderr \u2500\u2500"
 
 
-def _printed(output: str) -> str:
+def printed_part(output: str) -> str:
     """What a shell result shows of the command's own output, without its errors.
 
     A background job has one text for both. "" when the command printed the line
@@ -157,7 +157,7 @@ def own_code(command: str, code: int | None, output: str) -> tuple[str, int | No
 
     Else both as they are. *output* is the result of the call that ended with *code*.
     """
-    told = printed_code(command, _printed(output)) if code == 0 else None
+    told = printed_code(command, printed_part(output)) if code == 0 else None
     return told or (command, code)
 
 
@@ -314,7 +314,7 @@ class WorkChecks:
                 checked = self._ran(arguments, result, root) or checked
             elif self._counts(name, arguments, root):
                 checked = True
-                self._checked(0, name)
+                self._checked(result.check_code or 0, name)
             elif self._shell.reads(name, arguments):
                 command = self._commands.get(str(arguments["job_id"]), name)
                 code = self._shell.job_exit_code(arguments, result)

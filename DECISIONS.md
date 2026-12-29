@@ -24802,6 +24802,46 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - During a review and the comparison at the end the fold's note keeps the whole list: the note that brought the finished
   steps' checks may be folded itself.
 
+## 2026-12-28 — TD-5590: how each check of a command line ended (Class B)
+
+- The app asks the shell instead of the agent. A line with two or more commands and a test, build, lint or type check
+  among them runs with a small script of the app's as `BASH_ENV`, which writes down each command as it begins and
+  the codes of the one before. Other options: tell the agent to print the codes, which it forgets, or rewrite the line
+  (`set -o pipefail`), which changes what it does.
+- The line itself is not touched, and no other process runs. A line that could see the script (its own traps, `$-`,
+  `set -x`, `declare -f`, a `BASH_ENV`) runs without it, and so does one with functions.
+- A code counts only where nobody else can have made it: a check in front of a program that may stop reading, as
+  `head` does, or a check sent to the background stays unknown when it failed. The programs that read all of their
+  input are a list (`tail`, `grep`, `tee`, `sort` and others).
+- The result gets one line for each check whose end the line's own code doesn't tell, `exit code 1 from: npm test`,
+  under the exit code and above the output. Other option: a field only the app reads. The agent would then go on
+  believing the 0 it sees.
+- When a check ran more than once in a line, the last run counts, and one that failed and then passed was tried
+  again. With a variable in it (`npm test $d`) it may be another check each time, so one failure is enough.
+- When the line ended with a code that none of its known checks explains, it stays open as a check nobody knows the
+  result of. Other option: take the known passes for enough. The part that failed would then go unsaid.
+- `case $1 in a) npm test;; b) pytest;; esac` is a group of clauses, one of which ran. Without word from the shell
+  no check of it counts as passed, where the last one did before. A single clause is read as having run, like the
+  `then` of an `if`.
+- A line that leaves with a code of its own (`[ -f dist/app.js ] || exit 1`) did not pass, also when each of its checks
+  did: nobody's code is the line's. It is over when the same line ends with 0.
+- A script handed to a shell (`bash -c`, `bash -s <<`) takes over neither `set -e` nor `pipefail` from the line, and has
+  those of its own (`bash -euo pipefail -c`).
+- `run() { "$@"; }; run npm test` is read as the commands of the function where they check the work or end the line. Such
+  a line still runs without a word from the shell, so what its last command hides stays "nobody knows".
+- `npm test &> out.log` is one command only where bash itself said how it ended. In the `sh` of a container it can
+  leave the tests running and end with 0, so a line that nobody told about stays unknown, as before.
+- At most 2,000 commands of a line are written down, 1,000 characters of each. Past that nothing is said.
+- Whoever judges a goal in words gets five commands, tests and builds before others, the last 20 lines and at most
+  1,500 characters of each, and 300 characters of file names. The words of the app stand below the agent's reply.
+- That a goal about tests is RED without a run is said in that text. Other option: a rule in the code that looks for
+  "test" in the goal. It would have to know every language and every way to say it.
+- The commands of a done-check run before its statements are judged, so that "every test passes" beside `$ npm test`
+  is judged by that run. The results stand in the order of the list, as before.
+- What a helper ran counts for the judge like the chat's own commands. A helper that started before a rewind doesn't.
+- The done-check's own `$` commands still pass by their exit code alone, also when a check in front of a pipe failed
+  in them: what stands there was written by the person.
+
 ## 2026-12-28 — TD-5605: what three reviews of the repairs found in the engine (Class B)
 
 Chats:

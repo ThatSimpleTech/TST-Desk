@@ -40,6 +40,7 @@ from tstd.protocol import ToolResult as ToolResultEvent
 from tstd.provider import ChatMessage, content_as_text
 from tstd.router import TierRouter
 from tstd.scheduler.email_delivery import final_assistant_text
+from tstd.seen_checks import SEEN_NOTE
 from tstd.session import Session
 from tstd.session_goal import (
     MAX_GOAL_CHARS,
@@ -569,8 +570,9 @@ class TestWorkerCheckAndGoal:
         )
         await wait_for_turn(session, 1, 10.0)
         judged = _last_user(_worker(mock)[0]).split("Last assistant: ")[1]
+        judged = judged.split("\n<seen_by_tst_desk>")[0]
         assert judged.startswith("I added up the invoice.")
-        assert "The total with tax is 119 dollars.\nVerdict:" in judged
+        assert f"The total with tax is 119 dollars.\n{SEEN_NOTE}" in judged
         assert len(judged) < len(report) / 2
         await runner.cancel()
 

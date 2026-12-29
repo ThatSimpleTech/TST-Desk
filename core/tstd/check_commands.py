@@ -16,7 +16,8 @@ Inside ``$( … )`` and backticks only what is plainly a check counts:
 A line can print the code it hides: ``npm test; echo "exit=$?"``. When its last
 line of output is that text with a number in it, the number is the exit code
 (:func:`printed_code`). Behind a pipe that takes ``${PIPESTATUS[0]}``, which only
-bash knows. What else a command prints is never read.
+bash knows. One printed further up is a code too, of what stands before it
+(:func:`printed_codes`, TD-5590). What else a command prints is never read.
 """
 
 from __future__ import annotations
@@ -24,16 +25,17 @@ from __future__ import annotations
 import os
 import re
 import shlex
+from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .command_runners import bare
-from .line_ends import line_end
+from .line_ends import line_end, signs_of
 from .look_only import part_looks
 from .plain_checks import INTERPRETERS, given_code, plainly_a_check
 from .shell_parts import Part, parts
-from .shell_scripts import with_scripts
+from .shell_scripts import cut_line, with_scripts
 from .tool_lookups import asks_about_itself
 from .tools.shell_write_forms import perl_files
 
@@ -71,7 +73,7 @@ _PRINT_FLAGS = re.compile(
 )
 _FOR_A_FILE = (("-d",), ("-e",), ("-f",), ("-r",), ("-s",), ("-x",))
 #: What only the shell can spell out.
-_UNREAD = re.compile(r"[$`*?[~]")
+UNREAD_NAME = re.compile(r"[$`*?[~]")
 #: Where the commands of a line that cannot be cut may begin.
 _PIECES = re.compile(r"[;&|\n(){}]+|\b(?:do|then|else)\b")
 _SHELL_SCRIPT = re.compile(r"\s-\w*c\s+['\"]")
@@ -84,6 +86,9 @@ STILL_RAN = "was still running when it was last read"
 WAS_STOPPED = "was stopped before it ended"
 RAN_OUT_OF_TIME = "ran out of time (exit code 124)"
 NOT_FOUND = "did not run: the program was not found (exit code 127)"
+DID_NOT_RUN = "did not run"
+#: What failed when a line leaves with a code of its own, and all of its checks passed.
+LINE_ITSELF: CheckName = ("exit",)
 
 
 @dataclass(frozen=True)
@@ -102,6 +107,53 @@ class Reading:
     why: str = ""
     #: What failed is a guess: the code came from a question on the line.
     guessed: bool = False
+    #: The codes of those of *failed* that are known one by one, the first one first, and
+    #: those of them after which another check of the line passed.
+    codes: Mapping[CheckName, int] = field(default_factory=dict)
+    passed_since: frozenset[CheckName] = frozenset()
+
+    def failed_with(self, code: int) -> int:
+        """The code to name for what failed on a line that ended with *code*."""
+        return next(iter(self.codes.values()), code)
+
+
+@dataclass(frozen=True)
+class Told:
+    """How single checks of a line ended, whatever the line's own code hides (TD-5590)."""
+
+    passed: frozenset[CheckName] = frozenset()
+    #: Each with its own code, in the order they ended.
+    failed: Mapping[CheckName, int] = field(default_factory=dict)
+    #: These never ran to an end of their own, and why.
+    unended: Mapping[CheckName, str] = field(default_factory=dict)
+    #: Those of *failed* after which another check passed.
+    passed_since: frozenset[CheckName] = frozenset()
+    #: These never began: the line's code says nothing of them, and they are open only if
+    #: nobody knows why the line went past them.
+    never: frozenset[CheckName] = frozenset()
+
+    @property
+    def names(self) -> frozenset[CheckName]:
+        return self.passed.union(self.failed, self.unended, self.never)
+
+    def over(self, said: Reading) -> Reading:
+        """*said* by the line's code, with what is known of each check in its place."""
+        never = said.hidden & self.never
+        others = said.unended - self.names
+        unended = others.union(self.unended, never)
+        whys = [*([said.why] if others else ()), *self.unended.values(), DID_NOT_RUN]
+        return Reading(
+            passed=(said.passed - self.names) | self.passed,
+            # (A `|` with the keys of a dict makes a set that others can change.)
+            failed=(said.failed - self.names).union(self.failed),
+            hidden=said.hidden - self.names,
+            surely=said.surely - self.names,
+            unended=unended,
+            why=whys[0] if unended else said.why,
+            guessed=said.guessed and not self.failed,
+            codes=self.failed,
+            passed_since=self.passed_since,
+        )
 
 
 @dataclass(frozen=True)
@@ -113,15 +165,44 @@ class CheckLine:
     found: tuple[Part, ...] = ()
     #: Those that plainly test, build, lint or type-check.
     plain: frozenset[CheckName] = frozenset()
-    #: Whether a command ended with 0, by its place, where the folder says it.
+    #: Whether a command ended with 0, by its place, where the folder says it, or a code
+    #: that the line printed.
     known: Mapping[int, bool] = field(default_factory=dict)
+    #: The checks whose own code is known (:mod:`tstd.line_codes`).
+    told: Told | None = None
 
     @property
     def names(self) -> frozenset[CheckName]:
         return frozenset(self.checks.values())
 
+    def same(self, name: CheckName) -> CheckName | None:
+        """The check of this line that *name* is: itself, or the only one of its words in a
+        folder that the line does not say, as in ``cd "$dir" && npm test``."""
+        if name in self.names:
+            return name
+        words = _in_its_folder(name)[1]
+        found = [
+            check
+            for check in self.names
+            if (its := _in_its_folder(check))[1] == words
+            and (not self.found or UNREAD_NAME.search(its[0]))
+        ]
+        return found[0] if len(found) == 1 else None
+
     def read(self, code: int | None) -> Reading:
         """What *code* says; None is a run that has not ended."""
+        said = self._read(code)
+        if self.told is None:
+            return said
+        said = self.told.over(said)
+        its_own = self._leaves_by_itself() or self._waits()
+        if code and its_own and not (said.failed or said.unended or said.hidden):
+            # `npm test || exit 1; [ -f dist/app.js ] || exit 1`: the tests passed, and the
+            # line itself says that something is wrong.
+            return replace(said, failed=frozenset({LINE_ITSELF}), guessed=True)
+        return said
+
+    def _read(self, code: int | None) -> Reading:
         if code is None:
             return Reading(unended=self.names & self.plain, why=STILL_RAN)
         if -code in _STOP_SIGNALS:
@@ -167,6 +248,12 @@ class CheckLine:
         """Whether the line can end with a code that is not one of its commands'."""
         return any(part.words[:1] in (("exit",), ("return",), ("false",)) for part in self.found)
 
+    def _waits(self) -> bool:
+        """Whether it asks how something ended that it left running: ``wait $p``. A server
+        that it stopped by itself may end with any code."""
+        programs = {word for part in self.found for word in part.words[:1]}
+        return "wait" in programs and "kill" not in programs
+
     def _unended(self, failed: frozenset[int], code: int) -> tuple[frozenset[int], str]:
         """Those of *failed* whose code says that they never ran to an end, and why."""
         if code == _TIMED_OUT:
@@ -186,7 +273,7 @@ def read_line(command: str, root: Path | None = None) -> CheckLine | None:
     """The checks of *command*, or None when it holds none. *root* is where it starts."""
     if not command.strip():
         return None
-    cut = parts(command)
+    cut = cut_line(command)
     found = with_scripts(cut) if cut is not None else None
     if found is None:
         return _uncut(command)
@@ -205,6 +292,12 @@ def read_line(command: str, root: Path | None = None) -> CheckLine | None:
     return CheckLine(checks, tuple(found), frozenset(plain), known)
 
 
+def holds_a_plain_check(part: Part) -> bool:
+    """Whether *part* is a test, a build, a lint or a type check, or a shell that runs one."""
+    found = with_scripts([part]) or []
+    return any(_is_check(inner) and plainly_a_check(bare(inner.words)) for inner in found)
+
+
 def _known(found: Sequence[Part], folders: Sequence[str], root: Path) -> dict[int, bool]:
     """The commands of a line that has run whose end the folder tells: a ``cd`` to one that
     is there, and the question of an ``if`` for a file that is not and that no other
@@ -213,14 +306,14 @@ def _known(found: Sequence[Part], folders: Sequence[str], root: Path) -> dict[in
     for k, part in enumerate(found):
         words = part.words
         if words[:1] == ("cd",) and len(words) == 2:
-            to = _inside(folders[k], words[1], root)
-            if not _UNREAD.search(to) and (root / to).is_dir():
+            to = folder_inside(folders[k], words[1], root)
+            if not UNREAD_NAME.search(to) and (root / to).is_dir():
                 known[k] = True
         elif part.condition and words[:1] in (("[",), ("test",)) and words[1:2] in _FOR_A_FILE:
             file = words[2] if len(words) > 2 else ""
             alone = not any(file in w for n, p in enumerate(found) if n != k for w in p.words)
             path = root / folders[k] / file
-            if file and alone and not _UNREAD.search(str(path)) and not path.exists():
+            if file and alone and not UNREAD_NAME.search(str(path)) and not path.exists():
                 known[k] = False
     return known
 
@@ -265,40 +358,106 @@ def printed_code(command: str, printed: str) -> tuple[str, int] | None:
     found = _PRINTS_CODE.search(command)
     if found is None:
         return None
-    words = shlex.split(found["said"])
+    shape = _printed_shape(found["said"])
+    last = printed.rstrip().rpartition("\n")[2].strip()
+    number = re.fullmatch(shape[0], last) if shape is not None else None
+    if shape is None or number is None:
+        return None
+    return f"{command[: found.start('echo')]}exit {shape[1]}", int(number[1])
+
+
+#: The same anywhere in a line, up to the sign that ends the command.
+_PRINTS_A_CODE = re.compile(
+    r"(?:;|\n|&&|\|\|)\s{0,40}(?P<echo>echo[ \t]+"
+    rf"(?P<said>(?:\"(?:[^\"\\$`]|{_CODE})*\"|'[^'\\$]*'|[\w.,:=/+%@!^-]|{_CODE}|[ \t])+))"
+    r"(?=\s*(?:;|\n|&&|\|\||[)}]|\Z))"
+)
+
+
+def printed_codes(command: str, printed: str) -> list[tuple[str, int]]:
+    """Every exit code that *command* printed of itself, in order: the part of the line that
+    ended with it, as :func:`printed_code` has it, and the code.
+
+    ``npm test; echo "t=$?"; npm run lint; echo "l=$?"`` that printed ``t=1`` and ``l=0`` is
+    ``npm test; exit $?`` with 1, and all of it up to the lint with 0. A group that is open
+    there stays open in the part, which is read all the same. A number that fits
+    more places than one is not known, and neither is one whose text the program under it
+    printed too: there have to be as many such lines as commands that print one. One in a
+    loop is of one time round, and says nothing of the others.
+    """
+    echoes = [
+        (before, *asks)
+        for found in _PRINTS_A_CODE.finditer(command)
+        if (asks := _printed_shape(found["said"])) is not None
+        and not _in_a_loop(before := command[: found.start("echo")])
+    ]
+    lines = [line.strip() for line in printed.splitlines()]
+    numbers = {
+        shape: [int(hit[1]) for line in lines if (hit := re.fullmatch(shape, line))]
+        for _, shape, _ in echoes
+    }
+    asked = Counter(shape for _, shape, _ in echoes)
+    codes: list[tuple[str, int]] = []
+    for before, shape, code in echoes:
+        if asked[shape] != len(numbers[shape]):
+            continue
+        number = numbers[shape].pop(0)
+        asked[shape] -= 1
+        codes.append((f"{before}exit {code}", number))
+    last = printed_code(command, printed)
+    return codes if last is None or last in codes else [*codes, last]
+
+
+def _in_a_loop(before: str) -> bool:
+    """Whether the line has a loop open at the end of *before*."""
+    signs = [sign for part in parts(before) or () for sign in signs_of(part)]
+    return sum(sign in ("for", "while", "until") for sign in signs) > signs.count("done")
+
+
+def _printed_shape(said: str) -> tuple[str, str] | None:
+    """The line that ``echo`` prints of these words, with a number for the code it names,
+    and that code as the line has it; None when it names none, or two."""
+    try:
+        words = shlex.split(said)
+    except ValueError:
+        return None
     text = " ".join(words).strip()
     codes = re.findall(_CODE, text)
     if len(codes) != 1 or re.fullmatch(r"-[neE]+", words[0]):
         return None
     before, after = text.split(codes[0])
-    last = printed.rstrip().rpartition("\n")[2].strip()
-    number = re.fullmatch(rf"{re.escape(before)}([0-9]{{1,3}}){re.escape(after)}", last)
-    if number is None:
-        return None
-    return f"{command[: found.start('echo')]}exit {codes[0]}", int(number[1])
+    return rf"{re.escape(before)}([0-9]{{1,3}}){re.escape(after)}", codes[0]
 
 
 def folders_of(found: Sequence[Part], root: Path | None) -> list[str]:
     """The folder each command runs in, as the ``cd`` before it says; "" is *root*."""
     here, earlier = "", ""
-    outer: list[str] = []  # where the shell was at every group that is still open
+    # Where the shell was at every group that is still open; None for a `case`, where the `)`
+    # behind a pattern ends none.
+    outer: list[str | None] = []
     folders: list[str] = []
     for part in found:
+        if "esac" in part.led and outer[-1:] == [None]:
+            outer.pop()
         outer.extend(here for _ in part.opens)
         folders.append(here)
         words = part.words
         if words[:1] in (("cd",), ("pushd",)):
             to = next((w for w in reversed(words[1:]) if w == "-" or not w.startswith("-")), "~")
-            here, earlier = earlier if to == "-" else _inside(here, to, root), here
+            here, earlier = earlier if to == "-" else folder_inside(here, to, root), here
         elif words[:1] == ("popd",):
             here, earlier = earlier, here
+        if words[:1] == ("case",):
+            outer.append(None)
         for bracket in part.closes:
+            if outer[-1:] == [None]:
+                continue
             before = outer.pop() if outer else here
-            here = before if bracket == ")" else here
+            here = before if bracket == ")" and before is not None else here
     return folders
 
 
-def _inside(here: str, to: str, root: Path | None) -> str:
+def folder_inside(here: str, to: str, root: Path | None) -> str:
     """*to* from *here*, relative to *root* when it is in there."""
     # `cd ~` is no folder of the one before it.
     path = os.path.normpath(to if to[:1] == "~" else os.path.join(here, to))
@@ -336,6 +495,11 @@ def _name(part: Part, folder: str) -> CheckName:
     rest = (*(w for w in words[1:] if not _PRINT_FLAGS.match(w)), *part.fed)
     name = (words[0], *(("-",) if given_code(words) and rest[:1] != ("-",) else ()), *rest)
     return ("cd", folder, *name) if folder else name
+
+
+def _in_its_folder(name: CheckName) -> tuple[str, CheckName]:
+    """The folder of a check, and the check by itself."""
+    return (name[1], name[2:]) if name[0] == "cd" else ("", name)
 
 
 def inline_program(name: CheckName) -> str | None:

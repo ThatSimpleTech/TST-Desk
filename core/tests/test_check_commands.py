@@ -520,6 +520,18 @@ def test_the_same_check_however_it_is_written(first: str, again: str, same: bool
     assert (one.names == two.names) is same
 
 
+def test_the_pattern_of_a_case_ends_no_group() -> None:
+    """Its ``)`` leaves the folder as it is, and the one of the group goes back."""
+    line = "(cd web; case $1 in a) npm test;; b) pytest;; esac); ruff check ."
+    found = read_line(line, Path("/work/site"))
+    assert found is not None
+    assert found.plain == {
+        ("cd", "web", "npm", "test"),
+        ("cd", "web", "pytest"),
+        ("ruff", "check", "."),
+    }
+
+
 # ── An exit code the line prints itself ──────────────────────────────────
 
 

@@ -5292,7 +5292,7 @@ time the model ends an interactive turn, and a failure sends the model back to w
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `checks` | list of strings (one string is one check), up to 10 | `[]` | What must hold when the model ends a turn. `$ <command>` runs the command through the shell tool, and it passes when the command exits 0. Anything else is a statement the worker model judges GREEN or RED from the request and the turn's report: the reply that a scheduled job would send, not the sentence before a call. A report may name a file it saved in the project instead of repeating it, unless the check asks for the text (TD-5557). Empty means no check. Up to 4000 characters each. |
+| `checks` | list of strings (one string is one check), up to 10 | `[]` | What must hold when the model ends a turn. `$ <command>` runs the command through the shell tool, and it passes when the command exits 0. Anything else is a statement the worker model judges GREEN or RED from the request and the turn's report: the reply that a scheduled job would send, not the sentence before a call. A report may name a file it saved in the project instead of repeating it, unless the check asks for the text (TD-5557). Below the report stands what the app itself saw: the chat's last five commands, tests, builds, linters and type checks first, with how each ended, the end of its output and the files that changed since. Without a test that ran, "every test passes" is RED (TD-5590). Empty means no check. Up to 4000 characters each. |
 | `max_retries` | int, 0–20 | `3` | How many times in one turn a failure goes back to the model. `0` checks and shows the result, but never sends the model back. |
 | `timeout_secs` | int, 1–3600 | `300` | How long a `$` check may run before it is killed. The shell tool's own 30 seconds is too short for most test suites. |
 
@@ -5308,7 +5308,8 @@ stop_check:
 
 What happens when the model ends a turn:
 
-- **Every check runs, in order, then your `/goal` if the session has one.** A `$` check goes
+- **Every check runs, the `$` commands first and then the statements, each in order, with your
+  `/goal` as the last of its kind.** A `$` check goes
   through the classifier, your policy rules and an approval card like any other shell call, so
   a command the policy does not allow asks first. It shows in the chat as a shell call with its
   output. The check runs as TST Desk, not as an agent decision: it is not added to the decision

@@ -4213,6 +4213,10 @@ class ToolResult(DaemonEvent):
     #: Additive (TD-5581): ``[REDACTED]`` in ``output`` hides a value on the screen that
     #: the model did read. Set by the log's scrub; None when it hid nothing.
     masked: bool | None = None
+    #: Additive (TD-5590): how the check that the call was ended, from a tool that knows:
+    #: 0 when it passed. ``None`` for every other tool, ``shell`` too: its exit code
+    #: stands in ``output``.
+    check_code: int | None = None
 
 
 #: @guide A streamed chunk of a shell command's stdout or stderr.

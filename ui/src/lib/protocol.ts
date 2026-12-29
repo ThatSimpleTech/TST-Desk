@@ -2774,6 +2774,10 @@ export interface ToolResult extends DaemonEvent {
   /** Additive (TD-5581): `[REDACTED]` in `output` hides a value on the screen that the
    *  model did read. Set by the log's scrub; null when it hid nothing. */
   masked?: boolean | null;
+  /** Additive (TD-5590): how the check that the call was ended, from a tool that knows: 0
+   *  when it passed. `null` for every other tool, `shell` too: its exit code stands in
+   *  `output`. */
+  check_code?: number | null;
 }
 
 /** A streamed chunk of a shell command's stdout or stderr (TD-605).

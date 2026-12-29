@@ -10,7 +10,7 @@ command.
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 from typing import Literal
 
@@ -35,6 +35,9 @@ _QUOTED = {
 }
 #: ``>| file`` is a ``>`` that also writes over a protected file; the scanner sees a pipe.
 _OVERWRITE = re.compile(rf"({_QUOTED[True].pattern})|>\|", re.S)
+_BOTH_STREAMS = re.compile(rf"({_QUOTED[True].pattern})|(?<!&)&>(>?)", re.S)
+#: ``<<EOF``, ``<<-'EOF'``, and not ``<<<``.
+_FEEDS = re.compile(r"""(?<!<)<<-?[ \t]*(?:(['"])([\w.+-]+)\1|\\?([\w.+-]+))""")
 _CONDITIONS = frozenset({"if", "elif", "while", "until"})
 #: ``$((n + 1))``, ``((n++))`` and ``[[ $a == b ]]``, where the scanner stops.
 _SUM = re.compile(r"(\$|\bfor\s*)?\(\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)\)")
@@ -48,6 +51,8 @@ _COMMAND = re.compile(r"\w\s+[\w\"'$]|\$\(|`")
 _HOLDS_ONE = re.compile(r"[$<>]\(|`")
 #: ``files=(a b)``, where the scanner stops too.
 _LIST = re.compile(r"(?:(?<=[;&|\n \t])|^)([A-Za-z_]\w*\+?)=\([^()`]*\)")
+#: What stands between two commands, and not between a group and its `2>&1`.
+_APART = re.compile(r"[;&|\n]")
 _SIGNS = re.compile(r"[()|&;<>]+")
 
 
@@ -117,12 +122,14 @@ def parts(command: str) -> list[Part] | None:
         return []
     found: list[Part] = []
     joint: Joint = ""
+    apart = True
     opens = _brackets("(", command[: outer[0].start])
     for seg, after in zip(outer, [*outer[1:], None], strict=True):
         gap = _between(scanner, seg.end, after.start if after is not None else len(command))
         behind = _joint(gap)
         part, first = _part(seg, joint, background=behind == "&"), seg.raw_words()[:1]
-        if found and not part.words and (first == ["}"] or (found[-1].closes and _redirects(seg))):
+        behind_group = found and found[-1].closes and not apart and _redirects(seg)
+        if found and not part.words and (first == ["}"] or behind_group):
             # The end of a group, `}` or the `2>&1` after a `)`, is no command.
             last, ends = found[-1], ("}" if first == ["}"] else "") + _brackets(")", gap)
             found[-1] = replace(
@@ -138,7 +145,7 @@ def parts(command: str) -> list[Part] | None:
                 if seg.start <= start and end <= seg.end:
                     found.extend(_inside(text))
             found.append(replace(part, opens=begins, closes=_brackets(")", gap)))
-        joint, opens = behind, _brackets("(", gap)
+        joint, opens, apart = behind, _brackets("(", gap), bool(_APART.search(gap))
     return found
 
 
@@ -215,6 +222,32 @@ def _scanned(command: str) -> Scanner:
         scanner = Scanner(_LIST.sub(r"\1=_", command), dialect, 0)
         scanner.run()
     return scanner
+
+
+def as_bash(command: str) -> str:
+    """*command*, which bash ran, for the readers here: ``&> file`` takes both streams there,
+    as ``>& file`` does. In a plain ``sh``, as a container may have, it leaves the command
+    running, and that is how a line is read of which nobody knows what ran it. So is the text
+    of a heredoc, which another program gets: ``sh <<'EOF'``."""
+    read, at = [], 0
+    for begins, ends in [*_heredocs(command), (len(command), len(command))]:
+        own = command[at:begins]
+        read += [_BOTH_STREAMS.sub(lambda f: f[1] or (">> " if f[2] else ">& "), own)]
+        read += [command[begins:ends]]
+        at = ends
+    return "".join(read)
+
+
+def _heredocs(command: str) -> Iterator[tuple[int, int]]:
+    """Where the texts of the heredocs of *command* begin and end."""
+    at = 0
+    while (feeds := _FEEDS.search(command, at)) and (line := command.find("\n", feeds.end())) >= 0:
+        ends = line + 1
+        for one in _FEEDS.finditer(command, feeds.start(), line):
+            closing = re.compile(rf"^\t*{re.escape(one[2] or one[3])}$", re.M).search(command, ends)
+            ends = closing.end() if closing is not None else len(command)
+        yield line + 1, ends
+        at = ends
 
 
 def leaves_a_list_out(command: str) -> bool:

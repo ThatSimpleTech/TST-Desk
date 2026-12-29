@@ -543,6 +543,7 @@ def build_plan(
     bridge: Sequence[str] = (),
     pass_fds: tuple[int, ...] = (),
     writable: Sequence[Path] = (),
+    outside: Sequence[Path] = (),
 ) -> SandboxPlan:
     """The ``bwrap`` argv that runs *command* in *workspace*.
 
@@ -560,7 +561,8 @@ def build_plan(
     bridge's argv (TD-5306): it runs first and execs the command.
     *writable* names folders inside a pinned one that are bound back
     writable, the chat's scratch folder in ``.tst/`` (TD-5479); see
-    :func:`_writable_binds`.
+    :func:`_writable_binds`. *outside* names files of the app's own that the command's
+    shell writes to, wherever they are (TD-5590).
     """
     real_ws = Path(workspace).resolve()
     filter_path = seccomp if seccomp is not None else seccomp_file()
@@ -600,6 +602,8 @@ def build_plan(
         argv += ["--ro-bind", str(pin), str(pin)]
     for folder in _writable_binds(real_ws, writable):
         argv += ["--bind", str(folder), str(folder)]
+    for file in outside:
+        argv += ["--bind", str(file), str(file)]
     # Once the workspace is bound into it, the mask itself is closed to
     # writes: nothing can be put beside the workspace or re-moded (TD-5278).
     for path in around:

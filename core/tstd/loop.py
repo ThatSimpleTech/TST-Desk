@@ -1794,6 +1794,7 @@ async def _dispatch_and_append_results(
                     transcript=list(r.transcript),
                     hooks=list(r.hooks),
                     waits_for="goal" if refused.get(r.tool_call_id) in _NO_GOAL_YET else None,
+                    check_code=r.check_code,
                     seq=1,
                 )
             )

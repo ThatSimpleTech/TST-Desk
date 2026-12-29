@@ -6614,6 +6614,18 @@
       }
      ],
      "default": null
+    },
+    "check_code": {
+     "description": "Additive (TD-5590): how the check that the call was ended, from a tool that knows: 0 when it passed. `null` for every other tool, `shell` too: its exit code stands in `output`.",
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
     }
    },
    "required": [

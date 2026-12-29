@@ -1289,7 +1289,8 @@
     "worker_id": null,
     "parent_call_id": null,
     "waits_for": null,
-    "masked": null
+    "masked": null,
+    "check_code": null
   },
   "tool_result_truncated": {
     "type": "tool_result",
@@ -1307,7 +1308,8 @@
     "worker_id": null,
     "parent_call_id": null,
     "waits_for": null,
-    "masked": null
+    "masked": null,
+    "check_code": null
   },
   "tool_result_diff": {
     "type": "tool_result",
@@ -1325,7 +1327,8 @@
     "worker_id": null,
     "parent_call_id": null,
     "waits_for": null,
-    "masked": null
+    "masked": null,
+    "check_code": null
   },
   "tool_result_read_only": {
     "type": "tool_result",
@@ -1346,7 +1349,8 @@
     "worker_id": null,
     "parent_call_id": null,
     "waits_for": null,
-    "masked": null
+    "masked": null,
+    "check_code": null
   },
   "tool_result_delegate": {
     "type": "tool_result",
@@ -1393,7 +1397,8 @@
     "worker_id": null,
     "parent_call_id": null,
     "waits_for": null,
-    "masked": null
+    "masked": null,
+    "check_code": null
   },
   "tool_result_after_write": {
     "type": "tool_result",
@@ -1426,7 +1431,8 @@
     "worker_id": null,
     "parent_call_id": null,
     "waits_for": null,
-    "masked": null
+    "masked": null,
+    "check_code": null
   },
   "tool_result_denied": {
     "type": "tool_result",
@@ -1444,7 +1450,8 @@
     "worker_id": null,
     "parent_call_id": null,
     "waits_for": null,
-    "masked": null
+    "masked": null,
+    "check_code": null
   },
   "question_request": {
     "type": "question_request",
