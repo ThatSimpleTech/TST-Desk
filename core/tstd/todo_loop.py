@@ -108,6 +108,7 @@ from dataclasses import astuple, replace
 from hashlib import sha256
 from itertools import groupby
 from pathlib import Path
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 from .branch_log import branch_events
@@ -213,6 +214,7 @@ from .todo_notes import (
     ADVICE_OPEN_QUESTION,
     ADVICE_QUESTION,
     ADVICE_RUN,
+    CARRY_ON_FROM,
     CHANGED_SINCE_PASS,
     CHECK_NOT_RUN,
     CHECK_SAYS_NOTHING,
@@ -225,6 +227,7 @@ from .todo_notes import (
     REVIEW_TEXTS,
     checks_left_text,
     left_before_text,
+    unless_twice,
     with_page_check,
 )
 from .todo_notes import CHECK_GUIDE as CHECK_GUIDE
@@ -364,9 +367,13 @@ def _advised(note: str, advice: str, closing: str = "") -> str:
 
 
 def sent_back_text(
-    items: Sequence[TaskListItem], older: Container[str] = (), advice: str = ""
+    items: Sequence[TaskListItem],
+    older: Container[str] = (),
+    advice: str = "",
+    begun: Mapping[str, str] = MappingProxyType({}),
 ) -> str:
-    """The note that sends the model back to the next open item, none of *older*."""
+    """The note that sends the model back to the next open item, none of *older*. One of
+    *begun* already did something: see :func:`tstd.task_list.pinned_text`."""
     opened = open_items(items, older)
     numbers = ", ".join(str(n) for n, _ in opened)
     count = len(opened)
@@ -375,14 +382,16 @@ def sent_back_text(
         f"still open ({numbers})."
     )
     found = next_open(items, older)
+    carry_on = "Carry on with it."
     if found is not None:
         n, item = found
         text += f" Next: {n}. {item.content}"
-        if item.check:
-            text += f" (check: {item.check})"
+        if check := begun.get(item.content, item.check):
+            text += f" (check: {check})"
         text += "."
+        carry_on = CARRY_ON_FROM if item.content in begun else carry_on
     text += (
-        " Carry on with it. If an item cannot be done from here, mark it blocked with the "
+        f" {carry_on} If an item cannot be done from here, mark it blocked with the "
         "reason in note; waiting for a go-ahead you already have is not a reason. If it is no "
         "longer wanted, or another item covers it, mark it dropped with the reason in note."
     )
@@ -473,7 +482,10 @@ def _with_list(
         review_round = loop.review_round if isinstance(loop, TurnTodoLoop) else 0
         tail = "It is not being worked while plan mode is on." if planning else None
         older = loop.older if isinstance(loop, TurnTodoLoop) else frozenset()
-        text = pinned_text(items, review_round, session.work_goal, tail=tail, older=older)
+        begun = steps.begun() if steps is not None else {}
+        text = pinned_text(
+            items, review_round, session.work_goal, tail=tail, older=older, begun=begun
+        )
     else:
         text = ""
     left = loop.left_before() if isinstance(loop, TurnTodoLoop) else None
@@ -2010,7 +2022,10 @@ class TurnTodoLoop:
             return ""
         await self._event("advice_given", model=adviser.model, advice=advice)
         failing = self._failing()
-        again = ADVICE_RUN.format(command=failing[-1].command) if failing else ADVICE_CHECK
+        again = ADVICE_CHECK
+        if failing:
+            left = failing[-1]
+            again = ADVICE_RUN.format(command=left.command, unless=unless_twice([left]))
         return note.format(model=adviser.model, advice=advice, check=again)
 
     def _blocked(self) -> bool:
@@ -2378,7 +2393,9 @@ class TurnTodoLoop:
         self.sent_back = True
         self.calls_since_end = 0
         older = self._older | self._let_go
-        await self._note(messages, sent_back_text(self.session.task_list, older, advice))
+        steps = self.session.goal_steps
+        begun = steps.begun() if steps is not None else {}
+        await self._note(messages, sent_back_text(self.session.task_list, older, advice, begun))
         await self._event("sent_back")
         self._question = None  # the agent has work to do
 

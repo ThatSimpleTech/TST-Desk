@@ -25596,3 +25596,44 @@ Left as it was:
   there. That is read from English words, so a check in another language that hides its code offers no button. Other
   option: after every refusal. A check that found a key in the files would then have a way round beside it.
 - The button is not offered beforehand and takes no focus. What was merged says that the check did not run.
+
+## 2026-12-29 — TD-5609: a check never does the work again (Class B)
+
+- Asked for a check, the agent is asked for a look at the result "with something that changes nothing". A step's own
+  check is named only when every word of it is known and says that it tests, builds, lints, type-checks or only looks.
+  `./send.sh`, `./check_and_send.sh`, `npm run build:deploy`, `mvn verify deploy`, a bare `make` and a check in words
+  ("the script completes") are not named: what they do nobody can tell. Other options: name every check, as before
+  (that sent 13 letters twice), or every one with a check word in it (`./check_and_send.sh` sent its letters twice).
+- A script of the project's own that says nothing but that it checks (`./run_tests.sh`) is named only where the step
+  edited something: then its work was more than running that. `npm test` and the like are always believed. What a
+  script or a task called only "test" or "build" really does the app cannot see.
+- "Run each again", for what failed, has no limit only for such commands. All others carry "unless that sends, pays or
+  imports twice".
+- A step is left as it is only when all of this was seen: it did something the app cannot read, it edited nothing, it
+  was looked at after the last such thing, and it ran no test, build, lint or type check and used no browser or desktop
+  tool. In every other case the app asks, as before.
+- What another step writes since then leaves it alone only if it is a report: a new document (`.md`, `.rst`, `.adoc`,
+  `.tex`, `.org`) in the project's own folder, where no other of its kind lies but those that every project has
+  (`README`, `CHANGELOG` and nine more). Any other edit makes the step old, and so does a script that another step
+  ran. Before, any `.md` or `.txt` that the job had not touched was let through: a page of a site, `requirements.txt`,
+  a `guests.txt` that only the script reads. Other option: read the scripts to find what they use. That can only miss.
+- It is counted from what the step did, not from the last check that passed: new code is not online because its test
+  passed, nor because somebody looked at the page again.
+- What counts as a look after an action: a file or folder that was read or searched, a web page that was fetched, a
+  command that only looks, or one that says by its words that it only asks (`./mail --sent`, `kubectl get pods`,
+  `mail__list_sent`). Before, any second command that worked counted, so `./send.sh` was the look at `./prepare.sh`.
+  Code given on the command line (`python3 -c "…"`) is no look: the app cannot read it. Nor is a command that is fed a
+  text with a `$(./send.sh)` in it: the shell runs that first.
+- With several steps in progress, a call counts for each of them. A step that never was in progress has nothing to
+  show for itself, so the app asks. The same goes for a new message: what earlier turns did is not kept.
+- The edit stays unchecked. The step that made it is asked for its check, and so is the job at its end.
+- Of what a step did, the chat's file keeps yes and no and the names of the new reports, and nothing of a command: that
+  can hold a secret. After a restart in the middle of a turn the app does not know what the last check was, so it names
+  none to run again.
+- A step that already did something, or that the app opened again, reads "Finish it" and not "Work it" in the list that
+  rides along with each request, and its check is not named there if it may not run again. A turn that ends in such a
+  step is told "Part of it ran already: look at what came of that" and not "Carry on with it".
+- The first text of a review round asks for a new run of tests and experiments, and for a look at what was sent, paid,
+  imported or deployed. Before, one sentence asked to rerun the experiment and never to repeat a step.
+- The goal the app writes itself says "Open the result, or run it if that does nothing twice". A chat from an older
+  version keeps the old words and is still read.

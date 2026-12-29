@@ -3151,7 +3151,7 @@
     "goal": {
       "request": "Fix the dates before 1970",
       "quality": "Everything the request names is there and works.",
-      "check": "Run or open the result and compare it with the request, point by point."
+      "check": "Open the result, or run it if that does nothing twice, and compare it with the request, point by point."
     },
     "by_app": true,
     "blocked_items": [],
