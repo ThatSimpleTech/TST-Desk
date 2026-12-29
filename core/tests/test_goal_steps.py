@@ -505,10 +505,37 @@ async def test_not_sure_runs_the_check_before_more_edits(
     await wait_for_turn(session, 1, 6.0)
 
     assert _checks(session)[0].answer == "not_sure"
+    # The write that came with the answer ran (TD-5588), the one after it did not.
     held = [r.output for r in _results(session) if r.error_code == GATE_CODE]
-    assert held == [CHECK_FIRST.format(check=" (read it back)")] * 2
+    assert held == [CHECK_FIRST.format(check=" (read it back)")]
     # After the script ran, the next write ran.
     assert (repo / "notes.py").read_text() == "hello, world\n"
+
+
+async def test_an_edit_that_came_with_not_sure_belongs_to_that_step(tmp_path: Path) -> None:
+    """TD-5588: it is asked about once, after the check, and not closer undoes both."""
+    repo = make_repo(tmp_path)
+    (repo / "notes.txt").write_text("hello\n")
+    session, _ = await _run(
+        repo,
+        [
+            _list(("Write the notes", "in_progress")),
+            _write("HELLO!!\n"),
+            _write("more\n", "Not sure: I have not run it yet.", path="other.txt"),
+            _call("shell", command=RUN_IT),
+            _say("Not closer: the script shows it shouts."),
+            *FINISH,
+        ],
+    )
+    await wait_for_turn(session, 1, 6.0)
+
+    assert not [r for r in _results(session) if r.error_code == GATE_CODE]
+    assert [c.answer for c in _checks(session)[:2]] == ["not_sure", "not_closer"]
+    assert _checks(session)[1].undone == ["notes.txt", "other.txt"]
+    assert (repo / "notes.txt").read_text() == "hello\n"
+    assert not (repo / "other.txt").exists()
+    # After the first edit, and after the check.
+    assert _step_questions(session) == 2
 
 
 # ── A not sure step stays open until its check ───────────────────────────
@@ -861,6 +888,89 @@ async def test_per_item_yes_with_no_check_after_the_edit_keeps_the_item_open(
     held = [r.output for r in _results(session) if r.error_code == GATE_CODE]
     assert held == [NO_CHECK_YET.format(check=" (read it back)")]
     assert (repo / "notes.py").read_text() == "hello\n"
+
+
+@pytest.mark.parametrize("answer", ["Yes: I wrote it.", "Not sure: I have not run it."])
+async def test_an_edit_that_came_with_the_answer_runs(tmp_path: Path, answer: str) -> None:
+    """TD-5588: it was written before anybody asked for a check. The next one waits."""
+    repo, run = make_repo(tmp_path), _python("print(open('other.py').read())")
+    session, _ = await _run(
+        repo,
+        [
+            _list(("Write the notes", "in_progress")),
+            _write("hello\n", path="notes.py"),
+            _list(("Write the notes", "done")),
+            _write("more\n", answer, path="other.py"),
+            _write("again\n", path="other.py"),  # still no check: not run
+            _call("shell", command=run),
+            _write("and again\n", path="other.py"),
+            _call("shell", command=run),
+            _list(("Write the notes", "done")),
+            _say("Yes: the script printed hello."),
+            _say("Checked: one line."),
+        ],
+        goal_check="per_item",
+    )
+    await wait_for_turn(session, 1, 6.0)
+
+    writes = [r for r in _results(session) if "other.py" in r.output or r.error_code == GATE_CODE]
+    assert [r.error_code == GATE_CODE for r in writes] == [False, True, False]
+    assert (repo / "other.py").read_text() == "and again\n"
+    # The step went back all the same, and was asked about again.
+    assert [c.answer for c in _checks(session)[:2]] == ["not_sure", "closer"]
+    assert any(note.startswith("[TST Desk] Reopened: Write the notes.") for note in _notes(session))
+
+
+async def test_only_the_reply_that_begins_the_wait_may_still_edit(tmp_path: Path) -> None:
+    """TD-5588: marked done again and answered again with no check in between, an edit waits,
+    or a yes with each reply would let it write for as long as it likes."""
+    repo = make_repo(tmp_path)
+    done = _list(("Write the notes", "done"))
+    session, _ = await _run(
+        repo,
+        [
+            _list(("Write the notes", "in_progress")),
+            _write("one\n"),
+            done,
+            _write("two\n", "Yes: I wrote it."),
+            done,
+            _write("three\n", "Yes: I wrote it."),
+            _call("shell", command=RUN_IT),
+            done,
+            _say("Yes: the script printed it."),
+            _say("Checked: one line."),
+        ],
+        goal_check="per_item",
+    )
+    await wait_for_turn(session, 1, 6.0)
+
+    assert (repo / "notes.txt").read_text() == "two\n"
+    held = [r.output for r in _results(session) if r.error_code == GATE_CODE]
+    assert held == [NO_CHECK_YET.format(check=" (read it back)")]
+
+
+async def test_an_answer_in_a_reply_of_its_own_begins_the_wait(tmp_path: Path) -> None:
+    """TD-5588: nothing came with it, so the first edit after it waits."""
+    repo = make_repo(tmp_path)
+    session, _ = await _run(
+        repo,
+        [
+            _list(("Write the notes", "in_progress")),
+            _write("one\n"),
+            _list(("Write the notes", "done")),
+            _say("Yes: I wrote it."),
+            _write("two\n"),
+            _call("shell", command=RUN_IT),
+            _list(("Write the notes", "done")),
+            _say("Yes: the script printed it."),
+            _say("Checked: one line."),
+        ],
+        goal_check="per_item",
+    )
+    await wait_for_turn(session, 1, 6.0)
+
+    assert (repo / "notes.txt").read_text() == "one\n"
+    assert len([r for r in _results(session) if r.error_code == GATE_CODE]) == 1
 
 
 async def test_per_item_no_reopens_and_undoes_nothing(tmp_path: Path) -> None:
