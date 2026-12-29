@@ -25850,8 +25850,8 @@ Left as it was:
 
 ## 2026-12-29 — TD-5607: a job's mail says nothing of the done-check (Class B)
 
-- "The done-check sent this text back (…):" and "Written after that:" are gone from the mail, from the
-  job's row and from what it sends to Slack, as "The done-check still fails: …" went before. A message holds the reply and the card; the reason
-  stands in the Plan pane. This replaces what TD-5579 says of a refused report. Such a report is sent as the chat shows
-  it, beside what was written after it. Other option: send only what came after. A short "Sources: …" would then stand
-  alone, without the report it belongs to.
+- "The done-check sent this text back (…):" and "Written after that:" are gone from the mail, from the job's row and from
+  what it sends to Slack, as "The done-check still fails: …" went before. A message holds the reply and the card; the
+  reason stands in the Plan pane. This replaces what TD-5579 says of a refused report. Such a report is sent as the chat
+  shows it, beside what was written after it. Other option: send only what came after. A short "Sources: …" would then
+  stand alone, without the report it belongs to.

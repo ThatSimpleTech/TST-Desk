@@ -18411,7 +18411,7 @@ Runs left alone:
 - [x] The check sees what every new file holds, and is held to the validator's budget
 - [x] When the check puts files back, the agent is told which ones and why
 - [x] A scheduled job's time is spent before it runs: a full disk, a failed save or a crash doesn't run it again
-- [x] A report that the done-check sent back says so in the mail and in the chat channels
+- [x] A report that the done-check sent back says so in the mail and in the chat channels (gone again with TD-5610)
 - [x] A job tells its own channel once how it ended, and an alert says how many steps never ran
 
 And:
