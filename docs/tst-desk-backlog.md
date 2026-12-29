@@ -18411,7 +18411,7 @@ Runs left alone:
 - [x] The check sees what every new file holds, and is held to the validator's budget
 - [x] When the check puts files back, the agent is told which ones and why
 - [x] A scheduled job's time is spent before it runs: a full disk, a failed save or a crash doesn't run it again
-- [x] A report that the done-check sent back says so in the mail and in the chat channels
+- [x] A report that the done-check sent back says so in the mail and in the chat channels (gone again with TD-5610)
 - [x] A job tells its own channel once how it ended, and an alert says how many steps never ran
 
 And:
@@ -19233,8 +19233,8 @@ refused every merge from a chat's own copy.
       that did not run for want of systemd. The backup of a store is closed to others before anything is in it
 - [x] A job that waits for leave goes on mailing its alert and its report, and a test holds it
 
-**Still open:** a script that a shell gets in other ways is not read: `echo … | bash`, `bash <(…)`, `ssh host '…'`,
-`docker run image sh -c '…'`, `su -c`, `python -c` and some more. A "never" rule sees the names in the line only.
+**Since then:** those rules also read a script that a shell gets in other ways (`echo … | bash`, `ssh host '…'`,
+`docker run image sh -c '…'`, `python -c`): TD-5610.
 
 **Size:** 8 · **Depends on:** TD-5571, TD-5574, TD-5581, TD-5605 · **Status:** In review
 
@@ -19263,6 +19263,40 @@ that sends, so 13 people got a second invitation.
       after its tests goes back
 
 **Size:** 5 · **Depends on:** TD-5481, TD-5502, TD-5580 · **Status:** In review
+
+### TD-5610 — Small things the builders had left open
+
+Each piece of the release left something open that was small once somebody had said how it should be: a rule that a
+script in the line slipped past, a job that went on working freely after a phone had changed it, an undo that gave up
+after one slow look, an agent that didn't know its files had been put back, and one that could take a rule back alone.
+
+- [x] A "never" and an "ask" rule also read the script that stands in the line: `echo '…' | bash`, `bash <(echo …)`,
+      `ssh host '…'`, `docker run image sh -c '…'`, `su -c`, `npx -c`, and `python -c` where it starts a program by
+      name. What a file, a variable or the network brings in stays unread, and the configuration page says so (TD-5608)
+- [x] They also read the program that `docker exec` or `run`, `docker compose exec` or `run`, `podman exec` or `run`, or
+      `kubectl exec` starts without a shell, behind the tool's own options: `docker exec -it -e A=b web curl x` is
+      `curl x` (TD-5608)
+- [x] A line that no rule means doesn't begin to ask: 8,243 recorded lines read as before
+- [x] Who may not skip approvals and gives a job that works freely another text or folder puts it back to asking. They
+      see that before they save. An edit by somebody who may changes nothing (TD-5586)
+- [x] A phone without "Skip approvals" can't let a job the agent proposed follow the switch for all chats: not by the
+      choice on its card, not in a save that pauses it, and not by saving the proposal. The window shows it off and says
+      why. Another text or folder from such a phone takes the leave off again, and the form says so before the save.
+      Taking it off stays open (TD-5586)
+- [x] A job's mail, and what it says on its row and to Slack, holds the reply and the card: also no "The done-check sent
+      this text back (...)". The reason stands in the Plan pane (TD-5607)
+- [x] One look at a folder of over 3 s takes commands out of the undo until the next message. After two such messages
+      in a row it holds until the engine starts anew. The chat says it once (TD-5585)
+- [x] After files were put back, the agent gets their names with the next message, once: up to 20, "and N more". The
+      chat doesn't show it, and it is none of the person's words (TD-5585)
+- [x] The agent takes a rule back only with words from a message that is newer than the rule. Else the rule stays, and
+      the tool's answer says so (TD-5597)
+
+**Still unread by the rules:** a program that `uv run`, `nerdctl`, `oc` or another wrapper starts without a shell,
+podman's `--entrypoint` as a list, `node -e`, `perl -e`, `tmux send-keys`, and a script that is decoded or changed on
+its way to the shell.
+
+**Size:** 5 · **Depends on:** TD-5585, TD-5586, TD-5597, TD-5608 · **Status:** In review
 
 ### TD-5603 — Agents go on when the window is gone (the engine)
 

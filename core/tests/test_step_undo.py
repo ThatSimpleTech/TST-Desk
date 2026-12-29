@@ -31,7 +31,7 @@ from tests.test_goal_steps import (
 )
 from tests.test_shell_tools import _python, make_shell_dispatcher
 from tests.undo_chat import Chat, attach_undo
-from tstd import undo_points
+from tstd import undo_slow
 from tstd.config import GoalCheckMode, LoopConfig
 from tstd.goal_steps import UNDONE
 from tstd.mock import MockProvider, Script
@@ -328,7 +328,7 @@ async def test_per_item_undoes_nothing(tmp_path: Path) -> None:
 async def test_a_folder_too_large_for_commands_says_so(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(undo_points, "SLOW_LOOK_S", -1.0)
+    monkeypatch.setattr(undo_slow, "SLOW_LOOK_S", -1.0)
     workspace = _plain(tmp_path)
     brain = [
         _list(("Write the notes", "in_progress")),

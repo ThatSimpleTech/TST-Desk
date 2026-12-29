@@ -3154,7 +3154,11 @@ class GetCodeFeed(ClientMessage):
 #: clears it so the job uses `scheduler.max_run_seconds`. Omitted on create means that
 #: too. Templates may carry it (TD-3819). Does not run the job. Acked with `job_list`
 #: (TD-3805). From a paired phone, every save but a pause of an existing job (`id` with
-#: `paused: true`) is the phone permission `unattended_runs` (TD-5298).
+#: `paused: true`) is the phone permission `unattended_runs` (TD-5298), and one with
+#: `permissions: free` or `allow_skip_all: true` is `approval_switches` too, also with a
+#: pause. A proposal that a phone without `approval_switches` saves is stored with
+#: `allow_skip_all` off, and an agent's job whose `instruction` or `workspace` such a
+#: phone changes loses it (TD-5586).
 class SaveJob(ClientMessage):
     """Create or replace a scheduled job (TD-3805, TD-3810).
 
@@ -3178,7 +3182,9 @@ class SaveJob(ClientMessage):
     allow_skip_all: bool | None = None
     #: TD-5586: whether this job's runs ask before they act, as ``set_permissions``
     #: is for a chat. On an edit, None keeps the stored choice; None on create means
-    #: ``ask``. ``free`` from a paired phone also needs ``approval_switches``.
+    #: ``ask``. ``free`` from a paired phone also needs ``approval_switches``. Without it,
+    #: a phone that changes the instruction or the workspace of a job that works freely
+    #: puts that job back to ``ask``.
     permissions: ChatPermissions | None = None
     workspace: str | None = None
     instruction: str | None = None

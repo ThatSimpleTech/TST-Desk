@@ -166,6 +166,7 @@ def _note_prefixes() -> tuple[str, ...]:
     """
     from .autonomy.runner import PRIVATE_NOTE_PREFIX
     from .held_asks import ANSWER_NOTE_PREFIX
+    from .restored_note import RESTORED_NOTE_PREFIX
     from .tools.workflow import ULTRACODE_NOTE
 
     opening = (PLAN_NOTE, ULTRACODE_NOTE)
@@ -176,6 +177,7 @@ def _note_prefixes() -> tuple[str, ...]:
         SENT_NOTE_PREFIX,
         PRIVATE_NOTE_PREFIX,
         ANSWER_NOTE_PREFIX,
+        RESTORED_NOTE_PREFIX,
     )
 
 

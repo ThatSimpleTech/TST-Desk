@@ -103,7 +103,7 @@ const NOT_COVERED: Record<string, (names: string) => string> = {
   room: (names) => `Git's history could not be kept for: ${names}.`,
   link: () => "The project's folder is a link now, so nothing is known of what lies behind it.",
   slow: () =>
-    "This folder takes too long to look through, so what commands changed in it isn't known. The agent's own file edits are.",
+    "This folder took too long to look through, so what some commands changed in it isn't known. The agent's own file edits are.",
 };
 
 /** One line for each reason why something is not in the list. */

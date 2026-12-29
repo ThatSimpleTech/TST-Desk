@@ -398,9 +398,9 @@ async def test_a_broken_undo_stops_no_command(
 async def test_a_slow_folder_is_said_once(
     new_chat: NewChat, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from tstd import undo_points
+    from tstd import undo_slow
 
-    monkeypatch.setattr(undo_points, "SLOW_LOOK_S", -1.0)
+    monkeypatch.setattr(undo_slow, "SLOW_LOOK_S", -1.0)
     chat = new_chat()
     turn = await chat.says()
     await chat.shell("echo two > b.txt")
@@ -410,6 +410,43 @@ async def test_a_slow_folder_is_said_once(
     await chat.undo.settle()
     assert chat.notices() == ["undo_slow"]
     assert (await chat.changed(turn))["a.txt"] == ("changed", "this")
+
+
+async def test_a_slow_look_takes_commands_out_for_that_turn_only(
+    new_chat: NewChat, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tstd import undo_slow
+
+    chat = new_chat()
+    was = chat.snapshot()
+    limit = undo_slow.SLOW_LOOK_S
+    monkeypatch.setattr(undo_slow, "SLOW_LOOK_S", -1.0)
+    first = await chat.says("first")
+    await chat.shell("echo two > a.txt")
+    monkeypatch.setattr(undo_slow, "SLOW_LOOK_S", limit)
+    await chat.shell("echo two > b.txt")
+    assert (await chat.changed(first)) == {}
+
+    second = await chat.says("second")
+    middle = chat.snapshot()
+    await chat.shell("echo three > a.txt; rm b.txt")
+    assert await chat.changed(second) == {
+        "a.txt": ("changed", "this"),
+        "b.txt": ("removed", "this"),
+    }
+    preview = await chat.asks("second")
+    assert preview["not_covered"] == []
+    await chat.restores(preview)
+    assert chat.snapshot() == middle != was
+    assert {"path": ".", "why": "slow"} in (await chat.asks("first"))["not_covered"]
+
+    # Slow once more, two turns after the first: it was said, and that is enough.
+    await chat.says("third")
+    await chat.undo.settle()
+    monkeypatch.setattr(undo_slow, "SLOW_LOOK_S", -1.0)
+    await chat.shell("echo four > a.txt")
+    await chat.undo.settle()
+    assert chat.notices() == ["undo_slow"]
 
 
 # ── Where the chat works ─────────────────────────────────────────────────

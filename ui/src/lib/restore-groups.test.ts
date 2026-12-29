@@ -72,7 +72,7 @@ describe("what the undo doesn't know", () => {
       "Folders that a tool makes again stay as they are: node_modules.",
       "These can't be read, so nothing is known of them: secret.txt.",
     ]);
-    expect(notCovered([{ path: ".", why: "slow" }])[0]).toContain("takes too long to look through");
+    expect(notCovered([{ path: ".", why: "slow" }])[0]).toContain("took too long to look through");
     expect(notCovered([{ path: ".", why: "link" }])[0]).toContain("is a link now");
     expect(notCovered([{ path: "a", why: "odd" }])).toEqual(["Not known: a (odd)."]);
     expect(someOf(["a", "b", "c"], 2)).toBe("a, b and 1 more");

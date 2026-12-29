@@ -276,7 +276,7 @@ async def test_a_slow_folder_still_gives_the_agents_edits_back(
     chat = new_chat()
     await chat.says("first")
     await chat.undo.settle()
-    monkeypatch.setattr("tstd.undo_points.SLOW_LOOK_S", -1.0)
+    monkeypatch.setattr("tstd.undo_slow.SLOW_LOOK_S", -1.0)
     await chat.shell("echo x > x.txt")
     await chat.says("second")
     await chat.calls("fs_write", path="b.txt", content="written\n")
