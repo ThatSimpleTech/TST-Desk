@@ -18365,19 +18365,23 @@ call and keeps what is new. Nothing calls it yet; the calls and the dialog are t
 
 - [x] A point before and after a call: what `rm -rf`, `mv`, `sed -i`, a script or writing over in place did comes back
       byte for byte, with rights, links and empty folders, in folders with git and without
-- [x] Each change is this chat's, the person's, another chat's, a running program's, or not certain. What another
-      chat did while a command ran is never certain
+- [x] Each change is this chat's, the person's, another chat's, a running program's, or not certain. What changed
+      while another chat's command ran is never this chat's for certain, not even a file tool's own file
 - [x] Before anything is put back, the files as they are get a point of their own: a putting back can be taken back.
       A file that changed since, or whose present content couldn't be kept, stays and is named
 - [x] Each content is kept once, packed, in one pack for each repository, so that a chat with its own copy starts with
       next to nothing
 - [x] A file of 16 MB or more is cloned where the disk can, else linked at once and copied behind the scenes while a
       tenth of the disk stays free. One that was written over before that is named as lost
-- [x] A project's own `.git` that a command ruined comes back, and `git fsck` finds no fault. Other copies of the
-      repository and their branches stay as they are
+- [x] A project's own `.git` that a command ruined comes back, its objects too, and `git fsck` finds no fault. Other
+      copies of the repository and their branches stay as they are. A history that couldn't be kept is never removed
+- [x] Nothing outside the project is read or written through a link, not even when a folder, or the project itself,
+      is swapped for a link meanwhile (macOS and Windows: but for a moment)
+- [x] Two big files never become one, and rights that a command took away come back
 - [x] After `kill -9` at any step everything from before is there, and the same putting back does the rest
 - [x] On a full disk the call goes on without a point, and what the look had taken in is given back
-- [x] Points older than 30 days can go, all of it can go, and what other chats' points need stays
+- [x] Points older than 30 days can go, all of it can go, and what other chats' points need stays. What goes is written
+      over
 - [x] A second engine in the same data folder has no undo and does no harm
 
 **Size:** 8 · **Depends on:** TD-705, TD-5571 · **Status:** In review
