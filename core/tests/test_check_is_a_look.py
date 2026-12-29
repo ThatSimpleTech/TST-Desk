@@ -21,12 +21,14 @@ from tstd.protocol import GoalCheck, TaskListItem, WorkGoal
 from tstd.provider import ChatMessage, content_as_text
 from tstd.session import Session
 from tstd.task_list import pinned_text
-from tstd.todo_loop import TurnTodoLoop
+from tstd.todo_loop import TurnTodoLoop, request_messages
 from tstd.todo_notes import (
     ADVICE_CHECK,
+    CARRY_ON_FROM,
     CHECK_GUIDE,
     NOT_TWICE,
     PUNCH_CHECK_GUIDE,
+    PUNCH_CHECKS_UNENDED,
     REVIEW_TEXTS,
     checks_left_text,
     left_before_text,
@@ -57,6 +59,8 @@ class Job:
 
     #: The error code of each tool or command that did not go through.
     errors: ClassVar[dict[str, str]] = {}
+    #: What a command prints instead of its exit code.
+    printed: ClassVar[dict[str, str]] = {}
     #: What a command writes that does not say so.
     scripts: ClassVar[dict[str, str]] = {}
 
@@ -104,7 +108,8 @@ class Job:
             if script := self.scripts.get(arguments["command"]):
                 (self.root / script).write_text("by the script")
             code = codes.get(arguments["command"], 0)
-            output = f"exit code: {code}\n── stdout ──\nshown"
+            ended = f"exit code: {code}\n── stdout ──\nshown"
+            output = self.printed.get(arguments["command"], ended)
         return ToolResult("c", name, "success", output)
 
     def set(self, steps: Mapping[str, str]) -> None:
@@ -162,6 +167,43 @@ def test_the_list_does_not_say_to_work_it_again() -> None:
     assert f"Next open item: 1. {LETTERS} (check: {SEND}). Finish it, and" in pinned_text([again])
 
 
+def _pin(job: Job) -> str:
+    """The line under the list that rides along with the next request."""
+    asked = [ChatMessage(role="user", content="go on")]
+    return content_as_text(request_messages(job.session, asked)[-1].content).splitlines()[-1]
+
+
+async def test_the_list_says_so_as_soon_as_the_step_did_something(tmp_path: Path) -> None:
+    """Also once the agent has written its list anew, which takes the app's mark away."""
+    for check, shown in ((SEND, ""), ("npm test", " (check: npm test)")):
+        job = Job(tmp_path, {LETTERS: check})
+        await job.reply({LETTERS: "in_progress", REPORT: "pending"})
+        assert f"1. {LETTERS} (check: {check}). Work it, and keep" in _pin(job)
+        await job.reply(_shell(SEND))
+        assert f"1. {LETTERS}{shown}. Finish it, and keep" in _pin(job)
+        await job.reply({LETTERS: "done", REPORT: "in_progress"}, _write("app.py"))
+        await job.reply(_shell("pwd"), text=YES)
+        assert job.status(LETTERS) == "in_progress"
+        await job.reply({LETTERS: "in_progress"})
+        job.session.task_list = [
+            item.model_copy(update={"kept_open": False, "note": "will look"})
+            for item in job.session.task_list
+        ]
+        assert f"1. {LETTERS}{shown}. Finish it, and keep" in _pin(job)
+
+
+async def test_a_turn_that_ends_early_is_not_sent_back_to_do_it_again(tmp_path: Path) -> None:
+    job = Job(tmp_path, {LETTERS: SEND})
+    await job.reply({LETTERS: "in_progress", REPORT: "pending"})
+    await job.loop.send_back(job.messages)
+    assert f"Next: 1. {LETTERS} (check: {SEND}). Carry on with it. If an item" in job.said
+    job.messages.clear()
+    await job.reply(_shell(SEND))
+    await job.loop.send_back(job.messages)
+    assert f"Next: 1. {LETTERS}. Part of it ran already: look at what came of that" in job.said
+    assert NOT_TWICE in job.said and SEND not in job.said and "Carry on with it" not in job.said
+
+
 async def test_a_plain_check_is_still_named(tmp_path: Path) -> None:
     note = await _reopened(tmp_path, "npm test")
     assert note.endswith("and none ran. Run its check (npm test) now.")
@@ -198,6 +240,30 @@ async def test_what_failed_runs_again_only_when_it_is_a_test(tmp_path: Path) -> 
     note = await _reopened(tmp_path, SEND, _shell(SEND), codes={SEND: 1})
     assert "exited with code 1. Fix what it found, then run a check of the result" in note
     assert NOT_TWICE in note and "again" not in note and SEND not in note
+
+
+@pytest.mark.parametrize(
+    ("command", "again"),
+    [("npm test", True), (SEND, False), ("./build_and_send.sh", False)],
+)
+async def test_what_still_runs_is_read_and_only_a_test_runs_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str, again: bool
+) -> None:
+    async def kill() -> None:
+        return None
+
+    job = Job(tmp_path, {REPORT: command})
+    begun = job.session.shell_jobs.new_job(command, kill)
+    await job.session.shell_jobs.add(begun)
+    said = f"started background job {begun.job_id} (pid 7)."
+    monkeypatch.setattr(Job, "printed", {command: said})
+    await job.reply({REPORT: "in_progress"}, _write("app.py"))
+    await job.reply(_shell(command))
+    await job.reply({REPORT: "done"})
+    note = await job.reply(_shell("pwd"), text="Yes, it is right.")
+    ends = ", or run it again." if again else f", but {NOT_TWICE}."
+    assert "the last one has not finished. Read it with shell_job_output until it ends" in note
+    assert note.endswith(ends)
 
 
 async def test_an_edit_that_waits_is_told_the_same(tmp_path: Path) -> None:
@@ -258,7 +324,8 @@ def test_every_ask_for_a_check_says_it() -> None:
         for text in (texts.review, texts.run_checks, texts.end_check):
             assert "what went out would go out twice" in text
             assert "run the item's own check" not in text and "Run each item's check" not in text
-    assert NOT_TWICE in ADVICE_CHECK
+    for text in (ADVICE_CHECK, PUNCH_CHECKS_UNENDED, CARRY_ON_FROM):
+        assert NOT_TWICE in text
     assert "run it if that does nothing twice" in APP_CHECK
     for guide in (CHECK_GUIDE, PUNCH_CHECK_GUIDE):
         assert "look at what arrived; the same command again would do it twice" in guide
@@ -266,6 +333,13 @@ def test_every_ask_for_a_check_says_it() -> None:
         for mode in ("enforce", "end_check"):
             assert "a look at what arrived for anything sent, paid or deployed" in told[mode]
             assert "re-run" not in told[mode]
+
+
+def test_an_experiment_runs_again_and_a_letter_does_not() -> None:
+    """The review asked for both in one breath: rerun it, and never repeat a step."""
+    review = REVIEW_TEXTS["basic"].review
+    assert "rerun the experiment; do not rely on earlier results. Of what was sent, paid" in review
+    assert "never repeat a step" not in review
 
 
 @pytest.mark.parametrize(

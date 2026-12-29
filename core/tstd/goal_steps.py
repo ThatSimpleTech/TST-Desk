@@ -1258,8 +1258,10 @@ class TurnGoalSteps:
         text = f"{NOTE_PREFIX} Reopened: {'; '.join(back)}."
         run = may_run.get(back[0], "") if len(back) == 1 else ""
         if unchecked:
-            last = self._checks.last_command or ""
-            again = self._may_run(last, back) or self._checks.waits
+            # What has not ended was begun in the background, and nobody read its end.
+            ended = [self._checks.last_command or ""]
+            last = self._checks.unread if shortfall == NOT_ENDED else ended
+            again = bool(last) and all(self._may_run(command, back) for command in last)
             text += _yes_needs(run, shortfall, self._checks.names_since, again=again)
         else:
             text += f" Check the result ({run or NOT_TWICE}), then finish it."
@@ -1356,6 +1358,16 @@ class TurnGoalSteps:
         check, found = self._open_check(), self._next_open()
         of = [found[1].content] if found is not None and found[1].check else []
         return f" ({check if self._may_run(check, of) else NOT_TWICE})"
+
+    def begun(self) -> dict[str, str]:
+        """The open steps that already did something, or were marked done and came back, each
+        with its check, "" for one that may not run again: it may be what the step did."""
+        return {
+            item.content: check if self._may_run(check, [item.content]) else ""
+            for item in self.session.task_list
+            if item.status in UNFINISHED and (item.kept_open or self._actions.acted(item.content))
+            for check in [item.check or ""]
+        }
 
     def _open_check(self) -> str:
         """The check to run now: the open item's, or else the goal's."""

@@ -20,6 +20,7 @@ import json
 import re
 from collections.abc import Callable, Container, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
@@ -612,13 +613,15 @@ def pinned_text(
     *,
     tail: str | None = None,
     older: Container[str] = (),
+    begun: Mapping[str, str] = MappingProxyType({}),
 ) -> str:
     """The list as it rides at the end of every request (TD-5459).
 
     It follows any trim or fold, so the plan the model wrote is always in
     view, with one line naming the next open item. The goal heads it
     (TD-5466). *tail* replaces that line, for a list that is not being worked.
-    *older*: see :func:`open_items`.
+    *older*: see :func:`open_items`. *begun*: the steps that already did something, each
+    with the check that this line may name (``TurnGoalSteps.begun``).
     """
     head = f"Your todo list ({progress(items)}"
     head += f", review round {review_round})" if review_round else ")"
@@ -629,10 +632,10 @@ def pinned_text(
     elif found is not None:
         n, item = found
         tail = f"Next open item: {n}. {item.content}"
-        if item.check:
-            tail += f" (check: {item.check})"
-        # One that the app opened again was worked: "Work it" sent its letters twice (TD-5609).
-        do = "Finish" if item.kept_open else "Work"
+        if check := begun.get(item.content, item.check):
+            tail += f" (check: {check})"
+        # "Work it" sent the letters of a step twice that had sent them (TD-5609).
+        do = "Finish" if item.kept_open or item.content in begun else "Work"
         tail += f". {do} it, and keep the list current with task_list."
         tail += f" {before}" if before else ""
     elif before:

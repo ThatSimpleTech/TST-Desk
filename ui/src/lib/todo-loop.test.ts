@@ -113,7 +113,7 @@ describe("wording", () => {
       "Sent back to work: 2 items still open, next “Footer”",
     );
     expect(label("sent_back", { open_items: 1 })).toBe("Sent back to work: 1 item still open");
-    expect(label("review_started", { round: 2 })).toBe("Review round 2: re-running each item's check");
+    expect(label("review_started", { round: 2 })).toBe("Review round 2: checking each item again");
     expect(label("review_clean", { round: 2 })).toBe("Review round 2 found nothing to fix");
     expect(label("review_limit", { round: 5 })).toBe(
       "Review stopped at the limit of 5 rounds; the last round still changed files",

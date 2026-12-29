@@ -301,8 +301,13 @@ class StepChecks(WorkChecks):
     def waits(self) -> bool:
         """Whether a test or a build begun in the background since the last edit still runs,
         or ended and nobody read how."""
-        lines = [read_line(self._commands.get(job, ""), self._root) for job in self._shell.unread()]
+        lines = [read_line(command, self._root) for command in self.unread]
         return any(line is not None and line.plain for line in lines)
+
+    @property
+    def unread(self) -> list[str]:
+        """The commands begun in the background since then whose end nobody read."""
+        return [self._commands.get(job, "") for job in self._shell.unread()]
 
     def _look(self, name: str, arguments: Mapping[str, Any], result: ToolResult) -> bool:
         """Take in a call that may look at the work; True when it ends the wait."""

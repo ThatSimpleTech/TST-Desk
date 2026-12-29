@@ -121,7 +121,7 @@ export function todoLabel(note: TodoNote): string {
         ? `Sent back to work: ${items(note.openItems)} still open, next “${note.nextItem}”`
         : `Sent back to work: ${items(note.openItems)} still open`;
     case "review_started":
-      return `Review round ${note.round}: re-running each item's check`;
+      return `Review round ${note.round}: checking each item again`;
     case "review_clean":
       return `Review round ${note.round} found nothing to fix${blocked(note)}`;
     case "review_failed":

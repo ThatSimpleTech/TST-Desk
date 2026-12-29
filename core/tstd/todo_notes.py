@@ -26,6 +26,13 @@ NOTE_PREFIX = "[TST Desk]"
 #: agents ran the script that had sent the letters once more, to show that it had.
 NOT_TWICE = "never repeat a step to prove it: what went out would go out twice"
 
+#: The turn ended in a step that already did something (TD-5609): "Carry on with it" sent
+#: its letters once more.
+CARRY_ON_FROM = (
+    "Part of it ran already: look at what came of that, then finish the rest or mark it done, but "
+    f"{NOT_TWICE}."
+)
+
 _GUIDE_HEAD = (
     "Give each item the real check that shows it works. Code, library or service: the tests, "
     "build, type-check or lint that cover it, with a failing test first where it fits. App "
@@ -76,8 +83,8 @@ REVIEW = (
     f"{NOTE_PREFIX} Review round {{round}}: no todo item of this job is left to work. Before you "
     "finish:\n"
     "1. Check each item on the work as it is now. Actually run the tests, take fresh "
-    "screenshots or rerun the experiment; do not rely on earlier results, but "
-    f"{NOT_TWICE}.\n"
+    "screenshots or rerun the experiment; do not rely on earlier results. Of what was sent, paid, "
+    "imported or deployed look at what arrived instead: what went out would go out twice.\n"
     "2. Compare what you see with the user's request, item by item.\n"
     "3. Add a todo item for each problem you find, then work them.\n"
     "If this round finds nothing to fix, end with your final reply: how each item was checked, "

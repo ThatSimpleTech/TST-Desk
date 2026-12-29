@@ -101,6 +101,11 @@ class StepActions:
         if old in self._steps:
             self._steps[new] = self._steps.pop(old)
 
+    def acted(self, step: str) -> bool:
+        """Whether *step* already did something that the app cannot read."""
+        own = self._steps.get(step)
+        return own is not None and own.acted
+
     def edited(self, step: str) -> bool:
         """Whether *step* edited the work, as far as its calls say."""
         own = self._steps.get(step)
