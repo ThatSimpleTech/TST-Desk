@@ -25561,3 +25561,16 @@ Left as it was:
   was told, it is news again.
 - Not with "Try again", which is no new message, nor after a Grok command such as `/compact`, which would read the
   note as its argument. The message after it has the note. The same when a hook kept the message from the agent.
+
+## 2026-12-29 — TD-5597: the agent takes a rule back only with the person's newer words (Class B)
+
+- A rule that `task_list` lifts comes with `said`, a piece of what the person wrote to take it back. It is looked for
+  as the words of a new rule are: whole words, whatever case and quotes, in their messages, their answers and what they
+  said to a plan. Whether the piece really takes the rule back is not judged, as with a rule that is filed.
+- "Newer than the rule" is newer than the message that the rule was taken from. Words that stand in the same message
+  don't count. When they said the rule once more after the words, the rule is as new as that. One they worded in the
+  Plan pane is as new as their edit there.
+- Without `said`, or when it stands nowhere, the call still saves its list. Only the rule stays, and the answer says
+  what is missing. Other option: refuse the call. The list in it would be lost with it.
+- An option picked in a question counts as typed words, for a new rule as well. In a question that was held for the
+  end it did so already.

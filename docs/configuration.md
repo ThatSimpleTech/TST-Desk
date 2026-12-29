@@ -1112,7 +1112,8 @@ message; `/compact` and "Summarize from here" do the same on request
   these rules, whole, so no summary can lose or reword them (TD-5597). They
   block nothing by themselves. The Plan pane shows them under "You asked
   for", with Edit and Remove. The agent takes one back when you say so in the
-  chat, and the pane says that it did.
+  chat, and the pane says that it did. For that it needs words of yours that are
+  newer than the rule, an answer to a question among them; else the rule stays.
 - **What you still see.** The chat stays readable: one line marks where the
   agent went on from a summary. A very long chat opens with its newest part;
   "Show older messages" brings the rest, part by part, and "Show the whole

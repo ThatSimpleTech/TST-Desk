@@ -44,7 +44,7 @@ from tstd.protocol import (
 )
 from tstd.provider import ChatMessage, content_as_text
 from tstd.session import Session
-from tstd.task_list import keep_task_list_visible, restore_task_list
+from tstd.task_list import keep_task_list_visible, log_task_list, restore_task_list
 from tstd.todo_loop import request_messages
 from tstd.tools.aliases import resolve_call
 from tstd.tools.delegate import run_worker_child
@@ -54,6 +54,7 @@ __all__ = ["project"]
 
 CSS = "never touch the css folder"
 ASKED = f"Add a page with the prices. And {CSS}!"
+MAY = "you may touch the css folder"
 REMOVED = "The user took these back"
 PRICES = {"content": "Prices", "status": "in_progress"}
 
@@ -65,10 +66,11 @@ async def chat(project: Path) -> AsyncIterator[Chat]:
     await chat.close()
 
 
-def rules(*said: str, lifted: tuple[str, ...] = (), tasks: Any = None) -> Script:
+def rules(*said: str, lifted: tuple[str, str] | None = None, tasks: Any = None) -> Script:
+    """*lifted*: a rule, and the user's words that take it back."""
     sent: dict[str, Any] = {"rules": list(said)} if said else {}
     if lifted:
-        sent["lifted"] = list(lifted)
+        sent["lifted"] = [{"rule": lifted[0], "said": lifted[1]}]
     return call("task_list", **sent, **({"tasks": tasks} if tasks is not None else {}))
 
 
@@ -251,13 +253,83 @@ async def test_a_call_without_a_list_or_a_rule_says_what_is_missing(chat: Chat) 
 
 async def test_the_agent_lifts_a_rule_the_user_took_back(chat: Chat) -> None:
     await chat.send(ASKED, rules(CSS), say("Fine."))
-    await chat.send("You may touch the css folder now.", rules(lifted=(CSS,)), say("Fine."))
+    await chat.send("You may touch the css folder now.", rules(lifted=(CSS, MAY)), say("Fine."))
     assert chat.session.rules == []
     assert _answers(chat)[-1] == f'No longer a rule: "{CSS}".'
     assert RULES_HEADER not in _ends(chat)[-1]  # the message itself says it
-    assert file_rules(chat.session, [], ["no such rule"]) == (
+    assert file_rules(chat.session, [], [{"rule": "no such rule"}]) == (
         'There is no such rule to lift: "no such rule". There are none.'
     )
+
+
+async def test_a_rule_stays_without_newer_words_of_the_user(chat: Chat) -> None:
+    await chat.send(ASKED, rules(CSS), say("Fine."))
+    await chat.send(
+        "Now the footer.",
+        rules(lifted=(CSS, "the css folder is needed for that")),  # nobody wrote it
+        rules(lifted=(CSS, "add a page with the prices")),  # older than the rule, or as old
+        call("task_list", lifted=[CSS], tasks=[PRICES]),
+        say("Then not."),
+    )
+    assert chat.session.rules == [CSS]
+    answers = _answers(chat)[1:]
+    assert len(answers) == 3
+    assert all(f'Still a rule: "{CSS}". Only the user takes a rule back.' in a for a in answers)
+    assert [item.content for item in chat.session.task_list] == ["Prices"]  # the list came through
+    assert f"- {CSS}\n" in _ends(chat)[-1]
+
+
+def _lifts(session: Session, said: str) -> bool:
+    before = list(session.rules)
+    told = file_rules(session, [], [{"rule": CSS, "said": said}])
+    assert told.startswith("Still a rule" if session.rules == before else "No longer a rule")
+    return session.rules != before
+
+
+async def _with_rule(*after: str) -> Session:
+    """A chat whose first message has the rule, filed, and then *after*."""
+    session = await _said(ASKED)
+    file_rules(session, [CSS], [])
+    await log_task_list(session)
+    for n, text in enumerate(after):
+        turn = UserTurn(session_id=session.id, turn_id=f"later{n}", content=text, seq=1)
+        await session.event_log.add(turn)
+    return session
+
+
+async def test_the_words_may_name_the_rule_itself() -> None:
+    session = await _with_rule(f"Forget \u201c{CSS}\u201d, it is done.")
+    assert _lifts(session, 'Forget "never touch the css folder"')
+
+
+async def test_a_rule_that_was_said_again_needs_words_after_that() -> None:
+    session = await _with_rule("You may touch the css folder.", f"No, {CSS}.", "Go on.")
+    assert not _lifts(session, "You may touch the css folder")
+    assert not _lifts(session, "")
+    session = await _with_rule(f"I said {CSS}!", "Fine, now you may.")
+    assert _lifts(session, "now you may")
+
+
+@pytest.mark.parametrize("answered", [{"text": "Yes, this once"}, {"selected": ["Yes, this once"]}])
+async def test_an_answer_to_a_question_takes_a_rule_back(answered: dict[str, Any]) -> None:
+    """Typed, or an option that they picked."""
+    session = await _with_rule()
+    answer = QuestionAnswer.model_validate(answered)
+    await session.event_log.add(
+        QuestionAnswered(
+            session_id=session.id, tool_call_id="q", outcome="answered", answers=[answer], seq=1
+        )
+    )
+    assert _lifts(session, "yes, this once")
+
+
+async def test_a_rule_worded_in_the_plan_pane_is_as_new_as_that() -> None:
+    session = await _with_rule("You may touch the css folder.")
+    new = f"{CSS} but for print.css"
+    assert change_rule(session, CSS, new)
+    await log_task_list(session)
+    told = file_rules(session, [], [{"rule": new, "said": "You may touch the css folder"}])
+    assert told.startswith("Still a rule") and session.rules == [new]
 
 
 async def test_the_users_words_after_a_restart(chat: Chat) -> None:
@@ -482,8 +554,6 @@ async def test_a_rule_of_a_message_that_stays_stays(chat: Chat) -> None:
 
 
 async def test_what_the_user_did_in_the_pane_stays_done_on_every_branch(chat: Chat) -> None:
-    from tstd.task_list import log_task_list
-
     await chat.send(f"{ASKED} No tabs.", rules(CSS, "No tabs"), say("Fine."))
     await chat.send("Go on.", say("Fine."))
     change_rule(chat.session, CSS, None)
@@ -497,7 +567,7 @@ async def test_what_the_user_did_in_the_pane_stays_done_on_every_branch(chat: Ch
 
 async def test_a_lifted_rule_comes_back_with_the_message_that_lifted_it_gone(chat: Chat) -> None:
     await chat.send(ASKED, rules(CSS), say("Fine."))
-    await chat.send("You may touch the css folder now.", rules(lifted=(CSS,)), say("Fine."))
+    await chat.send("You may touch the css folder now.", rules(lifted=(CSS, MAY)), say("Fine."))
     await chat.send("Go on.", say("Fine."))
     await chat.edit(2, "Go on, but slowly.", say("Fine."))
     assert chat.session.rules == []  # it was lifted before that message
@@ -511,3 +581,10 @@ async def test_a_lifted_rule_comes_back_with_the_message_that_lifted_it_gone(cha
 def test_one_rule_sent_as_a_text_is_a_list_of_one() -> None:
     sent = resolve_call(create_registry(), "task_list", {"rules": CSS, "lifted": None})
     assert sent[1] == {"rules": [CSS], "lifted": []}
+
+
+@pytest.mark.parametrize("sent", [CSS, [CSS], {"rule": CSS}, [{"rule": CSS}]])
+def test_a_lifted_rule_without_words_reaches_the_tool(sent: Any) -> None:
+    """The call goes through with the list in it, and the answer asks for the words."""
+    call = resolve_call(create_registry(), "task_list", {"lifted": sent, "tasks": []})
+    assert call[1] == {"lifted": [{"rule": CSS}], "tasks": []}

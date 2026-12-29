@@ -182,11 +182,16 @@ def _real_arguments(tool: Tool, arguments: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _real_items(arguments: dict[str, Any]) -> dict[str, Any]:
-    """The to-do list with each item as we read it, and one rule as a list of one (TD-5597)."""
+    """The to-do list with each item as we read it, and one rule as a list of one (TD-5597).
+    A lifted rule without the user's words is one all the same: the answer asks for them."""
     for name in ("rules", "lifted"):
         if name in arguments:
             sent = arguments[name]
-            arguments = arguments | {name: [sent] if isinstance(sent, str) else sent or []}
+            arguments = arguments | {name: [sent] if isinstance(sent, str | dict) else sent or []}
+    lifted = arguments.get("lifted")
+    if isinstance(lifted, list):
+        named = [{"rule": one} if isinstance(one, str) else one for one in lifted]
+        arguments = arguments | {"lifted": named}
     tasks = arguments.get("tasks")
     if not isinstance(tasks, list):
         return arguments
