@@ -350,7 +350,9 @@ class TestScope:
         self, tmp_path: Path
     ) -> None:
         result = await run_shell(_session(tmp_path, 64), f"{_HOG}; echo carried-on", 60)
-        assert "survived" not in result
+        # bash names a killed command with its whole text on stderr (TD-5579), so
+        # what the command itself said is read from stdout.
+        assert "survived" not in result.split("── stdout ──")[1].split("── stderr ──")[0]
         assert "memory cap: killed" in result
 
     async def test_an_ordinary_command_gets_no_note(self, tmp_path: Path) -> None:
