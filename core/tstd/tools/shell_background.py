@@ -25,6 +25,7 @@ from ..full_output import FullOutput
 from ..proc_lifecycle import reap_subprocess, retain_subprocess_transport
 from ..session import Session
 from ..shell_jobs import ShellJob
+from ..shell_watch import ShellWatch
 from . import shell_memory
 from .ask_user import denies_every_ask
 from .results import HandlerRefusal
@@ -35,6 +36,7 @@ from .shell import (
     sandbox_note,
     shell_env,
     spawn_shell,
+    watched,
 )
 from .shell_output import StreamCapture
 
@@ -74,6 +76,7 @@ async def _watch(
     proc: asyncio.subprocess.Process,
     work: asyncio.Future[Any],
     guard: shell_sandbox.GuardSnapshot | None = None,
+    watch: ShellWatch | None = None,
 ) -> None:
     """Wait for the command to end by itself, then mark the job exited.
 
@@ -89,6 +92,8 @@ async def _watch(
             for note in shell_sandbox.guard_restore(session.workspace_path, guard):
                 _log.warning("%s", note)
                 await job.add(f"\n[{note}]\n")
+    if watch is not None:
+        job.said = await asyncio.to_thread(watch.says, proc.returncode)
     if job.full is not None:
         await job.full.finish()
     await session.shell_jobs.finished(job, proc.returncode)
@@ -106,9 +111,21 @@ async def start_job(
         raise HandlerRefusal("shell_job_refused", refusal)
     guard = shell_sandbox.guard_snapshot(session.workspace_path) if sandboxed else None
     cap = await shell_memory.plan_cap(session, shell_env(session))
-    proc = await spawn_shell(
-        session, command, cap, sandboxed=sandboxed, guard=guard, tool_call_id=tool_call_id
-    )
+    watch = watched(session, command)
+    try:
+        proc = await spawn_shell(
+            session,
+            command,
+            cap,
+            sandboxed=sandboxed,
+            guard=guard,
+            tool_call_id=tool_call_id,
+            watch=watch,
+        )
+    except BaseException:
+        if watch is not None:
+            watch.close()
+        raise
     stdout, stderr = proc.stdout, proc.stderr
     if stdout is None or stderr is None:  # pragma: no cover — PIPE guarantees both
         retain_subprocess_transport(proc)
@@ -122,7 +139,9 @@ async def start_job(
         _drain(stderr, "stderr", session, "", unused, route),
         proc.wait(),
     )
-    job.watcher = asyncio.create_task(_watch(session, job, proc, work, guard), name=job.job_id)
+    job.watcher = asyncio.create_task(
+        _watch(session, job, proc, work, guard, watch), name=job.job_id
+    )
     await session.shell_jobs.add(job)
     sandbox = f"\n{sandbox_note(session)}" if sandboxed else ""
     return (
@@ -143,6 +162,7 @@ async def adopt_job(
     timeout_secs: int,
     *,
     guard: shell_sandbox.GuardSnapshot | None = None,
+    watch: ShellWatch | None = None,
 ) -> str:
     """Move a command that hit its timeout to a job. Returns the result header.
 
@@ -153,7 +173,11 @@ async def adopt_job(
         return ""
     job = _new_job(session, command, proc)
     route.job = job
-    job.watcher = asyncio.create_task(_watch(session, job, proc, work, guard), name=job.job_id)
+    if watch is not None:
+        watch.kept = True  # the job reads it when it ends
+    job.watcher = asyncio.create_task(
+        _watch(session, job, proc, work, guard, watch), name=job.job_id
+    )
     await session.shell_jobs.add(job)
     return (
         f"still running after {timeout_secs}s — moved to background job {job.job_id}. "

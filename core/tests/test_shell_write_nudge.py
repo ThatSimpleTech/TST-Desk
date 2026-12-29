@@ -265,6 +265,7 @@ class TestShellResult:
             cap: object = None,
             sandboxed: bool = False,
             tool_call_id: str = "",
+            watch: object = None,
         ) -> Awaitable[asyncio.subprocess.Process]:
             return asyncio.create_subprocess_shell(
                 "exit 0",

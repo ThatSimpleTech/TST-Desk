@@ -313,6 +313,7 @@ def _runs(events: Sequence[DaemonEvent]) -> list[_Run]:
                 status=e.status,
                 output=e.output,
                 error_code=e.error_code,
+                check_code=e.check_code,
             ),
         )
         for e in events

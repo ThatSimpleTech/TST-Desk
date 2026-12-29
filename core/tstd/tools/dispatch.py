@@ -867,8 +867,10 @@ class ToolDispatcher:
         # the text reaches the model. Images (TD-5130) reach the model as
         # vision parts and nothing else.
         images: tuple[ToolImage, ...] = ()
+        check_code: int | None = None
         if isinstance(returned, HandlerOutput):
             output, transcript, images = returned.text, returned.transcript, returned.images
+            check_code = returned.check_code
         else:
             output = returned
 
@@ -1088,6 +1090,7 @@ class ToolDispatcher:
             allowed_by=allowed_by,
             transcript=transcript,
             hooks=hook_runs,
+            check_code=check_code,
         )
 
     # ── Batch dispatch ────────────────────────────────────────────────

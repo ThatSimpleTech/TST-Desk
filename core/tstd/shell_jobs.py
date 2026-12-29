@@ -129,6 +129,9 @@ class ShellJob:
     ended_at: float | None = None
     output: JobOutput = field(default_factory=JobOutput)
     full: FullOutput | None = None
+    #: How the checks of its command ended, a line for each that its exit code does not
+    #: say, once it has ended (:mod:`tstd.shell_watch`).
+    said: str = ""
     watcher: asyncio.Task[None] | None = None
     _changed: asyncio.Event = field(default_factory=asyncio.Event)
 

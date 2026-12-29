@@ -24,7 +24,7 @@ from .shell_parts import Part
 #: What a command had done when the line ended.
 _PASSED, _FAILED, _SKIPPED = "passed", "failed", "skipped"
 
-_KEYWORDS = frozenset({"if", "then", "elif", "else", "fi", "while", "until", "do", "done"})
+KEYWORDS = frozenset({"if", "then", "elif", "else", "fi", "while", "until", "do", "done"})
 #: Programs that only ever end with 0.
 _ALWAYS_PASS = frozenset({":", "break", "continue", "echo", "printf", "true"})
 #: ``exit $rc``, where the line saved ``rc=$?`` earlier.
@@ -160,11 +160,11 @@ def _with_the_collected_code(found: Sequence[Part]) -> list[Part] | None:
         if value is None or part.words or part.depth:
             continue
         if not started:
-            if value != "0" or part.joint == "||" or _KEYWORDS & set(part.led):
+            if value != "0" or part.joint == "||" or KEYWORDS & set(part.led):
                 return None
             started = True
         elif _FAILS.match(value) or (value == "$?" and part.joint == "||"):
-            led = tuple(word for word in part.led if word in _KEYWORDS)
+            led = tuple(word for word in part.led if word in KEYWORDS)
             kept[k] = replace(part, words=("exit", "1"), led=led)
         else:
             return None
@@ -227,7 +227,7 @@ class _Walk:
         self._names: dict[str, _Code] = {}
         self._named: set[str] = set()
         self._asked = 0
-        self._tokens = list(_tokens(found, range(len(found)) if span is None else span))
+        self._tokens = list(line_tokens(found, range(len(found)) if span is None else span))
         self._at = 0
 
     def _peek(self) -> str | int | None:
@@ -417,7 +417,7 @@ class _Walk:
         return _NOTHING
 
     def _ran(self, k: int) -> _Ends:
-        inner = _inner(self._found, k)
+        inner = inner_of(self._found, k)
         if not inner:
             return self._own(k)
         # `$( … )` does not inherit `set -e`, but it does `pipefail`.
@@ -479,11 +479,10 @@ class _Walk:
         if k in self._sure:
             return _Ends(zero=passed)
         failed = _Way({k: frozenset({_FAILED})}, frozenset({k}))
-        if self._known.get(k) is False:
-            return _Ends(fail=failed)
-        if _turned(part):  # `set -e` lets `! npm test` pass
-            return _Ends(zero=failed, soft=passed)
-        return _Ends(passed, failed)
+        known, turned = self._known.get(k), _turned(part)
+        good, bad = None if known is False else passed, None if known else failed
+        # `set -e` lets `! npm test` pass.
+        return _Ends(zero=bad, soft=good) if turned else _Ends(good, bad)
 
     def _set(self, options: Sequence[str]) -> None:
         """``set -euo pipefail``, ``set +e``."""
@@ -517,7 +516,7 @@ def _turns_a_group(found: Sequence[Part], k: int) -> bool:
     """Whether *k* is the ``!`` in front of a group, as :func:`_turned` reads one in front
     of a command: ``if ! (cd web && npm test); then exit 1; fi``."""
     part = found[k]
-    if "!" not in part.led or part.words or _assigns(part) or _inner(found, k):
+    if "!" not in part.led or part.words or _assigns(part) or inner_of(found, k):
         return False
     group = range(k + 1, _closed(found, k + 1))
     return part.condition or any(plainly_a_check(bare(found[n].words)) for n in group)
@@ -537,7 +536,7 @@ def _assigns(part: Part) -> bool:
     return any("=" in word for word in part.led)
 
 
-def _inner(found: Sequence[Part], k: int) -> range:
+def inner_of(found: Sequence[Part], k: int) -> range:
     """The places of the commands in the ``$( … )`` of command *k*: right before it."""
     start = k
     while start and found[start - 1].depth > found[k].depth:
@@ -545,7 +544,7 @@ def _inner(found: Sequence[Part], k: int) -> range:
     return range(start, k)
 
 
-def _tokens(found: Sequence[Part], span: range) -> Iterator[str | int]:
+def line_tokens(found: Sequence[Part], span: range) -> Iterator[str | int]:
     """The line as signs, brackets, keywords, and commands by their place.
 
     Of *span* only the commands as deep as its last: each reads its own inner ones.
@@ -561,14 +560,14 @@ def _tokens(found: Sequence[Part], span: range) -> Iterator[str | int]:
             yield part.joint or ";"
         turned = _turns_a_group(found, k)
         yield from part.opens
-        yield from (word for word in part.led if word in _KEYWORDS)
+        yield from (word for word in part.led if word in KEYWORDS)
         if turned:
             yield "!"
         elif part.words[:1] == ("for",):
             yield "for"
-            if _inner(found, k):
+            if inner_of(found, k):
                 yield k
-        elif part.words or _inner(found, k):
+        elif part.words or inner_of(found, k):
             yield k
         elif _assigns(part):
             yield ~k  # `x=1` is a command that ends with 0

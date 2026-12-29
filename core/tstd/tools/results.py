@@ -70,6 +70,9 @@ class ToolResult:
         hooks: The after-write hooks that ran on the write's files
             (TD-5135), for the step timeline. What they report to the
             model is already in ``output``.
+        check_code: How the check that the call was ended, for a tool that knows
+            (TD-5590): 0 when it passed, any other number when it failed. ``None``
+            is a call that worked, as before. ``shell`` has its exit code in ``output``.
     """
 
     tool_call_id: str
@@ -90,6 +93,7 @@ class ToolResult:
     allowed_by: tuple[str, ...] = ()
     transcript: tuple[WorkerStep, ...] = ()
     hooks: tuple[AfterWriteRun, ...] = ()
+    check_code: int | None = None
 
     def __post_init__(self) -> None:
         # A file name or a server's answer can hold half a character, which
@@ -105,11 +109,13 @@ class HandlerOutput:
     ``transcript`` goes on the ``tool_result`` event for the window and
     never into the conversation. ``images`` go to the model as vision
     parts after the text, and never onto an event or into a log.
+    ``check_code`` is :attr:`ToolResult.check_code`.
     """
 
     text: str
     transcript: tuple[WorkerStep, ...] = ()
     images: tuple[ToolImage, ...] = ()
+    check_code: int | None = None
 
 
 class HandlerRefusal(Exception):

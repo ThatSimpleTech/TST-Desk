@@ -15,7 +15,7 @@ and one that has none, or a bad one, is left until it passes itself:
 A hidden or stopped run counts only when its command is plainly a check
 (:mod:`tstd.plain_checks`): a page fetched through ``head`` leaves nothing open.
 An exit code that the command printed itself (``npm test; echo "exit=$?"``) is
-not hidden (:func:`tstd.work_checks.own_code`).
+not hidden (:mod:`tstd.line_codes`).
 
 A check that an earlier job left is kept apart (:attr:`JobChecks.before`) until
 this job touches it: it runs the check, changes a file of that job, or works on
@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING, Any
 from .check_commands import CheckLine, CheckName, inline_program, read_line
 from .checks_gone import checks_gone
 from .file_changes import FileChanges
+from .line_codes import read_run
 from .logging import redact_secrets
 from .protocol import ToolCall
 from .protocol import ToolResult as ToolResultEvent
@@ -43,7 +44,6 @@ from .work_checks import (
     WorkChecks,
     changed_files,
     is_check,
-    own_code,
     shown_command,
     shown_file,
     took_effect,
@@ -215,13 +215,10 @@ class JobChecks(WorkChecks):
     def read_as(
         self, name: str, arguments: Mapping[str, Any], code: int | None, output: str
     ) -> tuple[CheckLine | None, int | None]:
-        """The check of a call that ended with *code*, and the code that is its own: the
-        one the command printed last, when it did."""
+        """The check of a call that ended with *code*, with what is known of how each part
+        of it did, and the code that is its own (:func:`tstd.line_codes.read_run`)."""
         command = self._command_of(name, arguments)
-        if command is None:
-            return None, code
-        command, code = own_code(command, code, output)
-        return read_line(command, self._root), code
+        return (None, code) if command is None else read_run(command, code, output, self._root)
 
     def stands(self, line: CheckLine) -> bool:
         """Whether a check of *line* passed since the last edit, so that running it
@@ -250,15 +247,16 @@ class JobChecks(WorkChecks):
             check.edited = check.edited or not check.left <= untouched
 
     def _checked(self, code: int | None, command: str) -> None:
-        read_as, code = own_code(command, code, self._output)
-        line = read_line(read_as, self._root) or CheckLine({0: (command,)})
+        read, code = read_run(command, code, self._output, self._root)
+        line = read or CheckLine({0: (command,)})
         found = line.read(code)
         # What an inline script did in another job is over, whatever a pipe hides now.
         ran = line.names - {name for name in found.hidden if inline_program(name)}
         for check in list(self.before):
             self.count(check, ran)
         self._passed -= found.surely  # `! npm test` that ended with 0
-        if found.failed:
+        if found.failed and code is not None:
+            code = found.failed_with(code)
             super()._checked(code, command)
         elif found.passed:
             super()._checked(0, command)
@@ -270,7 +268,7 @@ class JobChecks(WorkChecks):
         shown = shown_command(command)
         self._pass(found.passed)
         # (What the folder says is true of this run, not of the one that ended with 1.)
-        if code == 0 and replace(line, known={}).read(1).guessed:
+        if code == 0 and replace(line, known={}, told=None).read(1).guessed:
             # Its question said that something was wrong. The same line says now that it is not.
             self._forget(command)
         hidden = found.hidden - self._passed
@@ -282,7 +280,10 @@ class JobChecks(WorkChecks):
             for name in checks_gone(command, "", "", self._root)
             if not any(re.search(file, " ".join(name)) for file in there)
         )
-        left = LeftCheck(shown, HIDDEN, hidden, hidden & line.plain, False)
+        # A code that no known end explains is that of one of the others.
+        unexplained = bool(code and line.told) and not (found.failed or found.unended)
+        open_now = hidden if unexplained else hidden & line.plain
+        left = LeftCheck(shown, HIDDEN, hidden, open_now, False)
         left = replace(left, line=command, missing=missing)
         self._no_result(hidden, left)
         ended = found.unended
@@ -297,6 +298,12 @@ class JobChecks(WorkChecks):
                 self._keep(left)
             else:
                 self._leave(left)
+                self._passed_since(found.passed_since)
+
+    def _passed_since(self, names: frozenset[CheckName]) -> None:
+        """Another check of the line passed after *names* had failed: as with two calls."""
+        for check in self.left:
+            check.unsettled = check.unsettled or check.left <= names
 
     def _pass(self, names: frozenset[CheckName]) -> None:
         if not names:

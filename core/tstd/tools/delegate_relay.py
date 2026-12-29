@@ -205,6 +205,7 @@ class CallRelay:
                 diff=r.diff,
                 allowed_by=list(r.allowed_by),
                 hooks=list(r.hooks),
+                check_code=r.check_code,
             )
         # A worker writes with the chat's own checkpointer, which says such a
         # thing once: untold here, the chat never hears it (TD-5573).
