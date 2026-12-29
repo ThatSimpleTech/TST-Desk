@@ -25730,6 +25730,17 @@ Left as it was:
   away and ring for it a second later.
 - A stop of the engine is no end of a question that is asked again after it, so the phone isn't told of one.
 
+## 2026-12-29 — TD-5607: nothing below the card, and an answer about the goal above a report (Class B)
+
+- "Not run: npm run deploy" stands in the Plan pane, under "Also left", and no longer below the card. This replaces what
+  the entry on the card says of it. `tst run` still prints it: a terminal has no pane.
+- A mail no longer says "The done-check still fails: …". The card says how the job ended, and the pane why.
+- "Goal: met" or "Goal: not met", alone on the first line of a reply and with a report below it, goes to the reply's
+  thinking. Only that line, and only once the app has asked. "Goal: not met, the photo" on the first line stays: its
+  words may be the only place that says what is missing. Other option: every goal line. A report's own "Goal: not met,
+  40 of 50 sold" would go.
+- The app doesn't read that line as the answer. It reads the end of the reply, as before, and asks when nothing is there.
+
 ## 2026-12-29 — TD-5602: long commands go on, and the agent waits for them (Class B)
 
 - The default of `on_timeout` is `background`. Other option: a longer time limit. Any limit is wrong for some build, and

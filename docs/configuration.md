@@ -1414,7 +1414,9 @@ it, or nothing but the app's own words: only its line about the goal counts, whe
 
 These lines are between the agent and the app (TD-5607). Once the app has asked, neither the line about the goal
 nor the first line that answers a question about a step is in the chat, in a chat opened again, in a copied reply or
-one read aloud, in the search, a notice, a mail, Telegram or the report of a scheduled job. Both stand in the
+one read aloud, in the search, a notice, a mail, Telegram or the report of a scheduled job. The same goes for a reply
+that begins with `Goal: met` or `Goal: not met`, alone on the first line and with the report below it. The app still reads only the end of
+the reply, and any other line about a goal above the last one stays part of the report. Both stand in the
 reply's thinking and in the chat's log. So does what the agent says of its checks when it is asked at the end and
 has changed nothing since. What it answers to you meanwhile is shown. When its report was wrong, or it changed something, it writes `New reply:` and the
 corrected report below that line. The chat keeps the first one and shows the new one under "This replaces the
