@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 from websockets.asyncio.client import connect
 
+from tests.platform_helpers import listening
 from tstd.daemon import Daemon
 from tstd.protocol import (
     PROTOCOL_VERSION,
@@ -71,10 +72,7 @@ async def _daemon(data_dir: Path) -> AsyncIterator[Daemon]:
     daemon = Daemon(data_dir=data_dir)
     task = asyncio.create_task(daemon.run())
     try:
-        for _ in range(100):
-            if daemon.ws_server.port:
-                break
-            await asyncio.sleep(0.05)
+        await listening(daemon)
         yield daemon
     finally:
         daemon._shutdown_event.set()

@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from websockets.asyncio.client import connect
 
-from tests.platform_helpers import stop_daemon_gracefully
+from tests.platform_helpers import listening, stop_daemon_gracefully
 from tstd.daemon import Daemon
 from tstd.protocol import PROTOCOL_VERSION, AssistantDelta
 
@@ -48,10 +48,7 @@ class TestAttachDetachIntegration:
             daemon = Daemon(data_dir=Path(tmp))
 
             daemon_task = asyncio.create_task(daemon.run())
-            for _ in range(50):
-                if daemon.ws_server.port:
-                    break
-                await asyncio.sleep(0.05)
+            await listening(daemon)
             assert daemon.ws_server.port > 0
 
             uri = f"ws://127.0.0.1:{daemon.ws_server.port}"
@@ -103,10 +100,7 @@ class TestAttachDetachIntegration:
 
         first = Daemon(data_dir=data_dir)
         first_task = asyncio.create_task(first.run())
-        for _ in range(50):
-            if first.ws_server.port:
-                break
-            await asyncio.sleep(0.05)
+        await listening(first)
         assert first.ws_server.port > 0
 
         uri = f"ws://127.0.0.1:{first.ws_server.port}"
@@ -123,10 +117,7 @@ class TestAttachDetachIntegration:
 
         second = Daemon(data_dir=data_dir)
         second_task = asyncio.create_task(second.run())
-        for _ in range(50):
-            if second.ws_server.port:
-                break
-            await asyncio.sleep(0.05)
+        await listening(second)
         assert second.ws_server.port > 0
 
         # PERF-02: a chat revives when first used; attach is that use.
@@ -155,10 +146,7 @@ class TestAttachDetachIntegration:
         with tempfile.TemporaryDirectory() as tmp:
             daemon = Daemon(data_dir=Path(tmp))
             daemon_task = asyncio.create_task(daemon.run())
-            for _ in range(50):
-                if daemon.ws_server.port:
-                    break
-                await asyncio.sleep(0.05)
+            await listening(daemon)
             assert daemon.ws_server.port > 0
 
             uri = f"ws://127.0.0.1:{daemon.ws_server.port}"
@@ -193,10 +181,7 @@ class TestAttachDetachIntegration:
         with tempfile.TemporaryDirectory() as tmp:
             daemon = Daemon(data_dir=Path(tmp))
             daemon_task = asyncio.create_task(daemon.run())
-            for _ in range(50):
-                if daemon.ws_server.port:
-                    break
-                await asyncio.sleep(0.05)
+            await listening(daemon)
             assert daemon.ws_server.port > 0
 
             uri = f"ws://127.0.0.1:{daemon.ws_server.port}"
@@ -249,10 +234,7 @@ class TestAttachDetachIntegration:
         with tempfile.TemporaryDirectory() as tmp:
             daemon = Daemon(data_dir=Path(tmp))
             daemon_task = asyncio.create_task(daemon.run())
-            for _ in range(50):
-                if daemon.ws_server.port:
-                    break
-                await asyncio.sleep(0.05)
+            await listening(daemon)
             uri = f"ws://127.0.0.1:{daemon.ws_server.port}"
             ws = await _connect_and_handshake(uri, daemon.ws_server.token)
             session_id = (await _open_workspace(ws, str(tmp_path)))["session_id"]
@@ -309,10 +291,7 @@ class TestAttachDetachIntegration:
         with tempfile.TemporaryDirectory() as tmp:
             daemon = Daemon(data_dir=Path(tmp))
             daemon_task = asyncio.create_task(daemon.run())
-            for _ in range(50):
-                if daemon.ws_server.port:
-                    break
-                await asyncio.sleep(0.05)
+            await listening(daemon)
             assert daemon.ws_server.port > 0
 
             uri = f"ws://127.0.0.1:{daemon.ws_server.port}"
@@ -354,10 +333,7 @@ class TestAttachDetachIntegration:
         with tempfile.TemporaryDirectory() as tmp:
             daemon = Daemon(data_dir=Path(tmp))
             daemon_task = asyncio.create_task(daemon.run())
-            for _ in range(50):
-                if daemon.ws_server.port:
-                    break
-                await asyncio.sleep(0.05)
+            await listening(daemon)
             assert daemon.ws_server.port > 0
 
             uri = f"ws://127.0.0.1:{daemon.ws_server.port}"
@@ -380,10 +356,7 @@ class TestAttachDetachIntegration:
         with tempfile.TemporaryDirectory() as tmp:
             daemon = Daemon(data_dir=Path(tmp))
             daemon_task = asyncio.create_task(daemon.run())
-            for _ in range(50):
-                if daemon.ws_server.port:
-                    break
-                await asyncio.sleep(0.05)
+            await listening(daemon)
             assert daemon.ws_server.port > 0
 
             uri = f"ws://127.0.0.1:{daemon.ws_server.port}"

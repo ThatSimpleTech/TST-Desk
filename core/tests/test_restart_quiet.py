@@ -24,6 +24,7 @@ from typing import Any
 
 from websockets.asyncio.client import connect
 
+from tests.platform_helpers import listening
 from tstd.daemon import Daemon, _session_model_config
 from tstd.local_worker import tier_state_event
 from tstd.mock import MockProvider, Script
@@ -159,10 +160,7 @@ async def test_a_restart_adds_only_the_start_and_the_stop(tmp_path: Path) -> Non
 
 async def _replay(daemon: Daemon, sid: str) -> list[dict[str, Any]]:
     """Attach from the start and take the whole window."""
-    for _ in range(100):
-        if daemon.ws_server.port:
-            break
-        await asyncio.sleep(0.05)
+    await listening(daemon)
     # Chats revive in the background once the port is open (0.5.7).
     await asyncio.wait_for(daemon._restore_done.wait(), 10)
     # PERF-02: a chat revives when first used; this is that use.

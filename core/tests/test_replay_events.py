@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 from websockets.asyncio.client import ClientConnection, connect
 
+from tests.platform_helpers import listening
 from tstd import replay_frames
 from tstd.daemon import Daemon
 from tstd.peer_policy import classify
@@ -182,10 +183,7 @@ async def _engine(tmp_path: Path, events: Sequence[DaemonEvent]) -> AsyncIterato
     daemon = Daemon(data_dir=data_dir)
     task = asyncio.create_task(daemon.run())
     try:
-        for _ in range(500):
-            if daemon.ws_server.port:
-                break
-            await asyncio.sleep(0.02)
+        await listening(daemon)
         yield daemon
     finally:
         daemon._shutdown_event.set()

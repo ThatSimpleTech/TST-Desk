@@ -19,6 +19,7 @@ from typing import Any
 import pytest
 from websockets.asyncio.client import connect
 
+from tests.platform_helpers import listening
 from tests.test_dispatch import make_classifier, make_config, start_loop, wait_for_turn
 from tstd.autonomy.classifier import DecisionClass
 from tstd.daemon import Daemon
@@ -252,10 +253,7 @@ class TestDisconnectResume:
     async def test_disconnect_leaves_session_parked_and_resumable(self, tmp_path: Path) -> None:
         daemon = Daemon(data_dir=tmp_path / "data")
         daemon_task = asyncio.create_task(daemon.run())
-        for _ in range(50):
-            if daemon.ws_server.port:
-                break
-            await asyncio.sleep(0.05)
+        await listening(daemon)
 
         try:
             uri = f"ws://127.0.0.1:{daemon.ws_server.port}"
@@ -461,10 +459,7 @@ class TestSkipAll:
     async def test_turning_on_releases_parked_b_and_c(self, tmp_path: Path) -> None:
         daemon = Daemon(data_dir=tmp_path / "data")
         daemon_task = asyncio.create_task(daemon.run())
-        for _ in range(50):
-            if daemon.ws_server.port:
-                break
-            await asyncio.sleep(0.05)
+        await listening(daemon)
 
         try:
             ws, session = await _open_workspace(daemon, tmp_path)
@@ -581,10 +576,7 @@ class TestAlwaysAllow:
     async def test_always_allow_writes_narrow_rule_and_approves(self, tmp_path: Path) -> None:
         daemon = Daemon(data_dir=tmp_path / "data")
         daemon_task = asyncio.create_task(daemon.run())
-        for _ in range(50):
-            if daemon.ws_server.port:
-                break
-            await asyncio.sleep(0.05)
+        await listening(daemon)
 
         try:
             ws, session = await _open_workspace(daemon, tmp_path)
@@ -634,10 +626,7 @@ class TestAlwaysAllow:
     async def test_always_allow_rejects_class_c(self, tmp_path: Path) -> None:
         daemon = Daemon(data_dir=tmp_path / "data")
         daemon_task = asyncio.create_task(daemon.run())
-        for _ in range(50):
-            if daemon.ws_server.port:
-                break
-            await asyncio.sleep(0.05)
+        await listening(daemon)
 
         try:
             ws, session = await _open_workspace(daemon, tmp_path)
@@ -674,10 +663,7 @@ class TestAlwaysAllow:
         segment would allow `sh` alone, so nothing is offered or saved."""
         daemon = Daemon(data_dir=tmp_path / "data")
         daemon_task = asyncio.create_task(daemon.run())
-        for _ in range(50):
-            if daemon.ws_server.port:
-                break
-            await asyncio.sleep(0.05)
+        await listening(daemon)
 
         try:
             ws, session = await _open_workspace(daemon, tmp_path)

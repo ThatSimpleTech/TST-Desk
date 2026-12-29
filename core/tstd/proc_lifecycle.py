@@ -33,8 +33,14 @@ async def finish_subprocess(
     ``TimeoutError`` and ``CancelledError`` propagate only after the
     transport has been closed, or after *reap_timeout* has elapsed.
     """
+    task = asyncio.current_task()
+    cancels = task.cancelling() if task is not None else 0
     try:
-        return await asyncio.wait_for(proc.communicate(input=stdin), timeout=timeout)
+        ended = await asyncio.wait_for(proc.communicate(input=stdin), timeout=timeout)
+        # Python 3.11's ``wait_for`` drops a cancel that lands as the child ends.
+        if task is not None and task.cancelling() > cancels:
+            raise asyncio.CancelledError
+        return ended
     except (TimeoutError, asyncio.CancelledError):
         await reap_subprocess(proc, timeout=reap_timeout)
         raise

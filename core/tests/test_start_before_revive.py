@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from tests.machine_helpers import ask, loopback_serve, window
+from tests.platform_helpers import listening
 from tstd.daemon import Daemon
 from tstd.port_file import port_file_path
 
@@ -93,10 +94,7 @@ async def test_a_chat_used_first_is_revived_first_and_alone(
     daemon = Daemon(data_dir=data)
     task = asyncio.create_task(daemon.run())
     try:
-        for _ in range(200):
-            if daemon.ws_server.port > 0:
-                break
-            await asyncio.sleep(0.02)
+        await listening(daemon)
         async with window(daemon) as ws:
             state = await asyncio.wait_for(
                 ask(ws, {"type": "attach", "session_id": wanted, "from_seq": 1}), 5

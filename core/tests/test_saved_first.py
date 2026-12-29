@@ -15,6 +15,7 @@ from typing import Any, ClassVar
 
 from websockets.asyncio.client import connect
 
+from tests.platform_helpers import listening
 from tests.test_attach_history import _recv
 from tstd.daemon import Daemon
 from tstd.protocol import PROTOCOL_VERSION, AssistantDelta, DaemonEvent, TurnComplete, UserTurn
@@ -32,10 +33,7 @@ async def _window(
     daemon = Daemon(data_dir=data_dir)
     task = asyncio.create_task(daemon.run())
     try:
-        for _ in range(100):
-            if daemon.ws_server.port:
-                break
-            await asyncio.sleep(0.05)
+        await listening(daemon)
         async with connect(f"ws://127.0.0.1:{daemon.ws_server.port}") as ws:
             hello = {"type": "hello", "token": daemon.ws_server.token, "version": PROTOCOL_VERSION}
             await ws.send(json.dumps({**hello, "features": ["replay_done", *features]}))

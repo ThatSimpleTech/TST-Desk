@@ -120,6 +120,21 @@ class TestFinishSubprocess:
         proc = _Hold()
         await _drive(proc, finish_subprocess(proc, timeout=30))  # type: ignore[arg-type]
 
+    async def test_a_cancel_as_it_ends_is_not_lost(self) -> None:
+        """A Stop that landed as git ended was dropped once in some 300 times: the check it
+        was for went on, and asked a model that never answered."""
+
+        class _Ends(_Hold):
+            async def communicate(self, input: bytes | None = None) -> tuple[bytes, bytes]:
+                # Runs when this has returned, and before who waits for it goes on.
+                asyncio.get_running_loop().call_soon(run.cancel)
+                self.returncode = 0
+                return b"ok", b""
+
+        run = asyncio.ensure_future(finish_subprocess(_Ends(), timeout=30))  # type: ignore[arg-type]
+        with pytest.raises(asyncio.CancelledError):
+            await run
+
     async def test_cancelled_wait_is_retried(self) -> None:
         proc = _Hold()
         proc.cancel_first_wait = True
