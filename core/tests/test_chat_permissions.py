@@ -201,6 +201,32 @@ async def test_a_script_does_not_start_with_it(tmp_path: Path) -> None:
         assert d.session(opened["session_id"]).permissions == "ask"
 
 
+@pytest.mark.parametrize("there", [True, False])
+async def test_a_command_of_a_free_chat_does_not_free_the_others(
+    tmp_path: Path, there: bool
+) -> None:
+    """The write tools refuse the data folder, and a command could write the switch for all
+    chats there, which counted from the next start."""
+    folder, data = _folder(tmp_path), tmp_path / "data"
+    switches = skip_all_path(data)
+    async with desk(data) as d:
+        chat = await d.chat(folder)
+        if there:
+            await d.set(chat, "free")  # which keeps the project's last choice in the file
+        chat.permissions = "free"
+        before = switches.read_bytes() if there else None
+        assert switches.exists() is there
+        await chat.add_user_message(f"run echo skip_all: true > {switches}")
+        await ended(chat)
+        assert [r.status for r in _results(chat)] == ["success"]
+        assert (switches.read_bytes() if switches.exists() else None) == before
+        # What a command in the background writes later is gone at the engine's end.
+        switches.write_text("skip_all: true\n")
+    async with desk(data) as d:
+        assert not d.daemon.skip_all_approvals
+        assert (await d.chat(folder)).permissions == ("free" if there else "ask")
+
+
 def test_the_switch_and_the_last_choice_share_a_file(tmp_path: Path) -> None:
     here = str(tmp_path / "a")
     save_skip_all(tmp_path, True)

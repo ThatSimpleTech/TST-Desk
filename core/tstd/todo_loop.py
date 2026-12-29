@@ -232,6 +232,7 @@ from .work_checks import (
     is_check,
     plainly_checks,
     shown_command,
+    shows_the_work,
     took_effect,
 )
 
@@ -1311,7 +1312,10 @@ class TurnTodoLoop:
         for (name, arguments), result in zip(calls, results, strict=True):
             polled = checks.reads(name, arguments)
             line = self.work.line_of(name, arguments)
-            counts = line is not None if name == "shell" else is_check(name, arguments, root)
+            if name == "shell":
+                counts = line is not None
+            else:
+                counts = is_check(name, arguments, root) and shows_the_work(name, result)
             if not polled and not counts:
                 continue
             counted = True

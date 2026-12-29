@@ -3,7 +3,8 @@
 The page is opened in the agent's own Chrome at each size, goes through the steps, and what
 was seen comes back in one answer: pictures, the page's mistakes and what the agent's code
 gave back. The call knows how its check ended (``check_code``): 1 when an ``expect`` isn't
-true, a step can't be done or the page doesn't open. The page's own mistakes are told only.
+true, a step can't be done or the page doesn't open. The page's own mistakes are told only; a
+mere look at a page that stays blank because its script broke counts as no check, though.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from ..browser import BrowserBackend, BrowserError, PageCheck, agents_chrome
 from ..browser.address import in_folder, local_file
 from ..browser.chrome_words import Picture, SizeResult, StepResult, size_from, step_from
 from ..browser.panel_and_chrome import PanelAndChrome
+from ..no_page import say_no_page
 from ..screen.frames import persist_screen_frame, save_for_model
 from .results import HandlerOutput, HandlerRefusal, ToolImage
 
@@ -65,7 +67,8 @@ async def browser_check(
             await driver.refuse_when_stopped(getattr(session, "parent_id", None) or chat)
             if not open and not driver.is_in_chrome(chat):
                 raise BrowserError("no_tab", IN_PANEL)
-        look = chrome.tab(chat).check(
+        tab = chrome.tab(chat)
+        look = tab.check(
             open or None,
             folder=folder or None,
             sizes=[size_from(size) for size in sizes],
@@ -84,11 +87,18 @@ async def browser_check(
         (p, await _saved(session, p, tool_call_id)) for s in check.sizes for p in s.pictures
     ]
     seen = _shown(session, [picture for picture, _ in pictures])
+    said = render_check(check, dict((id(p), path) for p, path in pictures), shown=len(seen))
+    if check.ok and not _expects(check) and (why := await tab.no_page()):
+        said = say_no_page(why, said)  # a blank page whose script broke is no proof of anything
     return HandlerOutput(
-        render_check(check, dict((id(p), path) for p, path in pictures), shown=len(seen)),
+        said,
         images=tuple(ToolImage("image/png", picture.png) for picture in seen),
         check_code=0 if check.ok else 1,
     )
+
+
+def _expects(check: PageCheck) -> bool:
+    return any(step.step.kind == "expect" for seen in check.sizes for step in seen.steps)
 
 
 def _with_numbers(step: Mapping[str, Any]) -> dict[str, Any]:

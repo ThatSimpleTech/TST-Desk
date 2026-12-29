@@ -24,6 +24,7 @@ from tstd.autonomy import AmbiguousClassifier, Boundary, DecisionClassifier
 from tstd.browser import ChromeBrowser, PanelAndChrome, PanelBrowserDriver
 from tstd.browser.panel import DO_NOT_RETRY
 from tstd.browser.sites import SiteGrants
+from tstd.job_checks import JobChecks
 from tstd.mock import Script
 from tstd.protocol import ScreenFrame
 from tstd.session import Session
@@ -277,6 +278,32 @@ async def test_browser_asks_puts_the_folder_in_every_question(
     [(title, reason)] = titles
     assert title == f"Open {desk.root / 'site' / 'index.html'} in the agent's browser"
     assert f"everything in the folder {desk.root / 'site'}, except hidden files." in reason
+
+
+async def test_a_look_at_a_blank_page_whose_script_broke_checks_nothing(
+    desk: Desk, bench: Bench
+) -> None:
+    async def checks(**arguments: Any) -> JobChecks:
+        result = await desk.check(**arguments)
+        work = JobChecks(desk.chat)
+        edit = {"path": "app.js", "old_string": "a", "new_string": "b"}
+        ran = [("fs_edit", edit, ToolResult("1", "fs_edit", "success", "Edited."))]
+        work.track([*ran, ("browser_check", arguments, result)], desk.root)
+        assert result.output.startswith("no_page: ") is work.unchecked
+        assert "- script: TypeError: no root" in result.output
+        return work
+
+    bench.plan["shows"] = False
+    desk.backend = bench.browser(code={"ready": True})
+    register_browser_handlers(desk.dispatcher, desk.backend)
+    look = await checks(open="http://breaks.test/")
+    assert (look.unchecked, look.last) == (True, None)
+    # What the agent expected of it was true, blank or not.
+    expected = await checks(open="http://breaks.test/", steps=[{"expect": "ready"}])
+    assert (expected.unchecked, expected.last) == (False, "passed")
+    bench.plan["shows"] = True
+    register_browser_handlers(desk.dispatcher, bench.browser())
+    assert (await checks(open="http://breaks.test/")).last == "passed"
 
 
 # -- macOS: the side panel, and Chrome for pages from the disk --------------

@@ -358,9 +358,11 @@ from .policy import (
     add_rule,
     adopt_policy,
     load_skip_all,
+    own_approvals,
     policy_from_mapping,
     propose_allow_tool,
     propose_always_allow,
+    put_back_approvals,
     remove_rule,
     rule_summary,
     save_policy,
@@ -690,7 +692,13 @@ from .provider import (
 )
 from .provider_refresh import RefreshingProvider, _close_client
 from .questions import answer as answer_question
-from .queued_messages import keep_held_visible, queue_rows, restore_queue
+from .queued_messages import (
+    keep_held_visible,
+    missing_lines,
+    not_in_the_log,
+    queue_rows,
+    restore_queue,
+)
 from .read_aloud import ReadAloud
 from .refused_store import REFUSED_FILE
 from .remote_attach import (
@@ -842,7 +850,7 @@ from .voice import (
     VoiceError,
     transcribe_audio,
 )
-from .worker_restore import restore_workers
+from .worker_restore import calls_left_open, close_calls, restore_workers
 from .worker_turn import inject_worker_notes
 from .workspace_pins import load_workspace_pins, save_workspace_pins
 from .workspace_trust import (
@@ -1902,6 +1910,7 @@ class Daemon:
         # TD-804: machine-wide skip-all.  Loaded from the user data dir so
         # a workspace file cannot carry it into someone else's clone.
         self._skip_all_saved = load_skip_all(self.data_dir)
+        own_approvals(self.data_dir)
         # TD-5113: per-workspace trust in repo-supplied config. Same rule:
         # the decisions live here, never in the workspace.
         self.workspace_trust = TrustStore(self.data_dir, self.config.sandbox.default)
@@ -4449,6 +4458,7 @@ class Daemon:
             # thread (see data_writes).
             await phases.run("data_writes", settle_data_writes())
             await phases.run("session_store", self._session_store.flush())
+            await phases.run("approvals", self._keep_approvals())
             # TD-5129: write any reply text still buffered, then let go of the
             # file. After the last event write, so none opens it again; and
             # after the list, since a deleted chat's words may take a moment.
@@ -4830,11 +4840,11 @@ class Daemon:
             await asyncio.to_thread(self._session_persist.turn_open, record.session_id, tail)
         )
         goes_on: GoesOn | None = None
-        if cut_off and has_conversation:
-            if self._keeps_waiting(record):
-                goes_on = "waits"
-            elif await self._stood(record) is not None:
-                goes_on = "works"
+        if cut_off and has_conversation and self._keeps_waiting(record):
+            goes_on = "waits"
+        elif has_conversation and (stood := await self._stood(record)) is not None:
+            # At its start the log may not have the message yet (``not_in_the_log``).
+            goes_on = "works" if cut_off or stood.step["at"] == "start" else None
         return state, tail.last_seq if tail is not None else 0, cut_off and not goes_on, goes_on
 
     async def _index_behind(self, session_id: str, tail: LogTail | None) -> bool:
@@ -5270,6 +5280,16 @@ class Daemon:
             await asyncio.to_thread(self._session_index.observe, event)
         return result
 
+    async def _keep_approvals(self) -> None:
+        """A call may have written the file of the approval switches: only the person turns
+        them, in a window (TD-5586)."""
+        if read_only() is not None:
+            return
+        try:
+            await asyncio.to_thread(put_back_approvals, self.data_dir)
+        except OSError:
+            log.exception("approvals.yaml could not be put back")
+
     async def _on_session_event(self, event: DaemonEvent, event_log: SessionEventLog) -> None:
         """Write the event to disk and refresh the registry row."""
         session_id = getattr(event, "session_id", None)
@@ -5306,6 +5326,8 @@ class Daemon:
             if result.trimmed:
                 await event_log.drop_before(result.earliest_seq)
                 await self._keep_task_list_on_disk(session_id, event_log)
+        if isinstance(event, ToolResultEvent):
+            await self._keep_approvals()
         if isinstance(event, UserTurn) and isinstance(session_id, str):
             # SECUX2-01 (review of TD-5380): a project file changed since the
             # chat opened was left out of this turn; bring the card back. Its
@@ -7624,13 +7646,31 @@ class Daemon:
         self._bind_session_preset(sess, record.preset if record is not None else "")
         if loaded.events:
             sess.event_log.replace(loaded.events)
-        cut = open_turn(loaded.events)
+        events = loaded.events
+        cut = open_turn(events)
+        rows = await asyncio.to_thread(self._session_persist.load_queue, session_id)
         goes_on = False
         stood: TurnFile | None = None
+        # TD-5587: what the agent had read when TST Desk stopped, and the chat does not show.
+        late: list[UserTurn] = []
         if loaded.conversation is not None:
             conversation = loaded.conversation
-            if cut and rebuilt is None:
-                stood = await self._goes_on(sess, record, loaded.events, conversation)
+            unlogged = not_in_the_log(rows, events, conversation) if rebuilt is None else []
+            if rebuilt is None and (cut or unlogged):
+                stood = await self._stood(record)
+                if stood is not None:
+                    step = int(stood.spent.get("step", 0))
+                    late = missing_lines(
+                        sess.id, unlogged, conversation, turn_id=stood.turn_id, step=step
+                    )
+                    events = [*events, *late]
+                    stood = await self._goes_on(sess, record, stood, events, conversation)
+            if stood is None and unlogged:
+                # Nothing goes on with them: they wait for Send, as if it had never read them.
+                events, late = loaded.events, []
+                waiting = {m.id for m in unlogged}
+                conversation = [m for m in conversation if m.turn_id not in waiting]
+            cut = cut or stood is not None
             goes_on = stood is not None or (
                 cut and await self._goes_on_waiting(sess, record, conversation)
             )
@@ -7641,7 +7681,7 @@ class Daemon:
                 conversation if stood is not None else repair_cut_conversation(conversation)
             )
         # A chat that was talked in has a log: it is damaged or gone (TD-5574).
-        no_log = not loaded.events and bool(window_user_turns(sess.conversation))
+        no_log = not events and bool(window_user_turns(sess.conversation))
         if no_log:
             sess.event_log.begins_later()
         # TD-5586: chosen for this chat, so it holds over a restart.
@@ -7671,6 +7711,7 @@ class Daemon:
             self._session_persist.load_loaded_tools, session_id
         )
         await self._attach_session_runtime(sess)
+        events = [*loaded.events, *[await sess.event_log.add(line) for line in late]]
         if cut and not goes_on:
             await self._seal_cut_turn(sess)
         if rebuilt is not None:
@@ -7686,15 +7727,14 @@ class Daemon:
         elif no_log:
             await sess.event_log.add(ChatRecovered(session_id=session_id, lost="log", seq=1))
         # TD-5155: messages accepted before the stop come back held.
-        rows = await asyncio.to_thread(self._session_persist.load_queue, session_id)
-        await restore_queue(sess, rows, loaded.events)
+        await restore_queue(sess, rows, events)
         # TD-5508: and are known by their ids, as is every message before
         # them. The queue and the log cover an id whose own line was not saved.
         sess.accepted.restore(
             await asyncio.to_thread(self._session_persist.load_accepted, session_id)
         )
         sess.accepted.restore(m.id for m in sess.held_messages)
-        sess.accepted.restore(e.turn_id for e in loaded.events if isinstance(e, UserTurn))
+        sess.accepted.restore(e.turn_id for e in events if isinstance(e, UserTurn))
         # TD-5122: the task list is the newest one the log kept.
         restore_task_list(sess, loaded.events)
         # What its finished steps fell short in is in the chat's row.
@@ -7724,12 +7764,16 @@ class Daemon:
             # start that crashes here too is known to the next one.
             place = sess.open_turn_place(stood.turn_id, stood)
             waited = sess.server_wait.code is not None
-            count_cut(stood, loaded.events, sess.conversation, waited=waited)
+            count_cut(stood, events, sess.conversation, waited=waited)
             await place.keep_now()
             await self._message_of_cut_turn(sess, stood, rows)
             if self._audit_writer is not None:
-                self._audit_writer.goes_on(sess.id, loaded.events, place.audit_key)
+                self._audit_writer.goes_on(sess.id, events, place.audit_key)
             await take_up(sess, place)
+        if lost := calls_left_open(events, sealed=cut and not goes_on):
+            if self._audit_writer is not None:
+                self._audit_writer.knows(sess.id, lost)
+            await close_calls(sess, lost)
         if goes_on:
             sess.run_last_turn(resumed=True)
         log.info(
@@ -7770,13 +7814,13 @@ class Daemon:
         self,
         sess: Session,
         record: SessionRecord | None,
+        stood: TurnFile,
         events: Sequence[DaemonEvent],
         conversation: Sequence[ChatMessage],
     ) -> TurnFile | None:
-        """The place the cut turn goes on from (turn_place.py). None seals it, as when its
-        folder is gone."""
-        stood = await self._stood(record)
-        if stood is None or not fits(stood, events, conversation):
+        """*stood*, when the cut turn goes on from it (turn_place.py). None seals it, as when
+        its folder is gone."""
+        if not fits(stood, events, conversation):
             return None
         if await _missing_folder_refusal(sess, "retry_turn") is not None:
             return None

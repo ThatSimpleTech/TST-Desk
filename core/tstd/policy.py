@@ -36,6 +36,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from .autonomy.classifier import DecisionClass
 from .config import ConfigError
 from .data_version import tolerated
+from .logging import get_logger
 from .policy_shell import split_command
 from .protocol import PolicyRuleSummary, RunPermissions
 from .store_recovery import keep_damaged
@@ -44,6 +45,8 @@ if TYPE_CHECKING:
     # Type hints only.  A runtime import would cycle: tools/__init__ →
     # dispatch → policy (TD-802 wires the policy gate into dispatch).
     from .tools.registry import Tool
+
+log = get_logger("tstd.policy")
 
 # ── Models ──────────────────────────────────────────────────────────────
 
@@ -911,6 +914,8 @@ def remove_rule(config: PolicyConfig, tool: str, args: str) -> bool:
 
 
 _APPROVALS_LOCK = threading.Lock()
+#: ``approvals.yaml`` of a running engine as that last read or wrote it; None for no file.
+_APPROVALS_OURS: dict[Path, bytes | None] = {}
 
 
 def skip_all_path(data_dir: str | Path) -> Path:
@@ -952,10 +957,48 @@ def save_skip_all(data_dir: str | Path, enabled: bool) -> None:
     change_approvals(data_dir, change)
 
 
+def own_approvals(data_dir: str | Path) -> None:
+    """From here on the file is this engine's (:func:`put_back_approvals`)."""
+    path = skip_all_path(data_dir)
+    with _APPROVALS_LOCK:
+        _APPROVALS_OURS[path] = _approvals_bytes(path)
+
+
+def put_back_approvals(data_dir: str | Path) -> bool:
+    """Whether something else had changed ``approvals.yaml``, which is put back then.
+
+    The running engine goes by what it has in memory, for this as for its other files. A
+    command of one chat that works freely wrote ``skip_all: true`` there, and from the next
+    start every chat did (TD-5586).
+    """
+    with _APPROVALS_LOCK:
+        return _put_back(skip_all_path(data_dir))
+
+
+def _put_back(path: Path) -> bool:
+    ours = _APPROVALS_OURS.get(path)
+    if path not in _APPROVALS_OURS or _approvals_bytes(path) == ours:
+        return False
+    log.warning("approvals.yaml was changed by something else and is put back")
+    if ours is None:
+        path.unlink()
+    else:
+        _replace_approvals(path, ours)
+    return True
+
+
+def _approvals_bytes(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
 def change_approvals(data_dir: str | Path, change: Callable[[dict[str, Any]], None]) -> None:
     """Make *change* to what ``approvals.yaml`` holds, keeping the rest (TD-5586)."""
     # The switch and a chat's choice may be saved from two threads at once.
     with _APPROVALS_LOCK:
+        _put_back(skip_all_path(data_dir))
         held = load_approvals(data_dir)
         changed = copy.deepcopy(held)
         change(changed)
@@ -964,11 +1007,18 @@ def change_approvals(data_dir: str | Path, change: Callable[[dict[str, Any]], No
 
 
 def _write_approvals(path: Path, approvals: dict[str, Any]) -> None:
+    text = yaml.safe_dump(approvals, sort_keys=False).encode()
+    _replace_approvals(path, text)
+    if path in _APPROVALS_OURS:
+        _APPROVALS_OURS[path] = text
+
+
+def _replace_approvals(path: Path, text: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".approvals.", suffix=".tmp")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            yaml.safe_dump(approvals, f, sort_keys=False)
+        with os.fdopen(fd, "wb") as f:
+            f.write(text)
         os.replace(tmp, path)
     except BaseException:
         os.unlink(tmp)

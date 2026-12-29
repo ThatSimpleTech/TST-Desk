@@ -261,7 +261,7 @@ class ChromePage:
         *until* as for :meth:`loaded`.
         """
         self._loading_begins()
-        self.status, begun = 0, self.beside.begun
+        self.status, self.errors.broke, begun = 0, "", self.beside.begun
         self._empty = False
         answer = await self.ask("Page.navigate", {"url": address})
         if error := answer.get("errorText"):
@@ -609,6 +609,7 @@ class ChromePage:
             self._missing[part] = (session, address)
             if itself:
                 self.errors.document, self._document = address, part
+                self.errors.broke = ""
                 self.status, self.failure = 0, ""
                 self.documents += 1
                 self.beside.new_page()

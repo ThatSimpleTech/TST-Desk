@@ -22,6 +22,7 @@ from ..browser import (
     BrowserDriver,
     BrowserError,
     ChromeBrowser,
+    ChromeTab,
     GoAction,
     PanelAndChrome,
     agents_chrome,
@@ -38,6 +39,7 @@ from ..browser.logins import LoginStore
 from ..browser.served import ServedPage, served_by_chrome
 from ..browser.sites import SiteAsks, SiteGrants, site_of_url
 from ..cu_indicators import hide_real_display_for_screenshot
+from ..no_page import say_no_page
 from ..page_checks import CHECK
 from ..screen.frames import persist_screen_frame, save_for_model
 from .browser_check import browser_check
@@ -109,6 +111,12 @@ async def _page(session: object, backend: BrowserBackend) -> BrowserDriver:
         raise _refuse(exc) from exc
 
 
+async def _answer(page: BrowserDriver, output: str) -> str:
+    """*output*, and first of all that there is no page to see, when that is so."""
+    why = await page.no_page() if isinstance(page, ChromeTab) else ""
+    return say_no_page(why, output) if why else output
+
+
 async def _refresh_frame(session: object, page: BrowserDriver, tool_call_id: str) -> None:
     """Best-effort screenshot after a successful actuation. Never fails the tool."""
     try:
@@ -125,8 +133,9 @@ async def browser_read(
     logins: LoginStore | None = None,
     tool_call_id: str = "",
 ) -> str:
+    tab = await _page(session, driver)
     try:
-        page = await (await _page(session, driver)).read_page()
+        page = await tab.read_page()
     except BrowserError as exc:
         raise _refuse(exc) from exc
     text = render_page_read(page)
@@ -134,7 +143,7 @@ async def browser_read(
     if logins is not None and site is not None and await logins.for_site(site):
         # TD-5472: the model learns a login exists, never what it is.
         text += f"\n\nA saved login exists for {site}: browser_sign_in types it in."
-    return text
+    return await _answer(tab, text)
 
 
 async def browser_screenshot(
@@ -142,15 +151,16 @@ async def browser_screenshot(
     driver: BrowserBackend,
     tool_call_id: str = "",
 ) -> str:
+    page = await _page(session, driver)
     try:
         with hide_real_display_for_screenshot():
-            png = await (await _page(session, driver)).screenshot_png()
+            png = await page.screenshot_png()
     except BrowserError as exc:
         raise _refuse(exc) from exc
     frame = await persist_screen_frame(session, png, tool_call_id=tool_call_id or None)
     path = await save_for_model(session, frame, png)
     size = {key: value for key, value in frame.items() if key != "path"}
-    return json.dumps(size if path is None else {"path": path, **size})
+    return await _answer(page, json.dumps(size if path is None else {"path": path, **size}))
 
 
 async def browser_navigate(
@@ -171,7 +181,7 @@ async def browser_navigate(
     except BrowserError as exc:
         raise _refuse(exc) from exc
     await _refresh_frame(session, page, tool_call_id)
-    return json.dumps(result)
+    return await _answer(page, json.dumps(result))
 
 
 async def _open(
@@ -210,7 +220,7 @@ async def browser_click(
     except BrowserError as exc:
         raise _refuse(exc) from exc
     await _refresh_frame(session, page, tool_call_id)
-    return json.dumps(result)
+    return await _answer(page, json.dumps(result))
 
 
 async def browser_type(
@@ -232,7 +242,7 @@ async def browser_type(
     except BrowserError as exc:
         raise _refuse(exc) from exc
     await _refresh_frame(session, page, tool_call_id)
-    return json.dumps(result)
+    return await _answer(page, json.dumps(result))
 
 
 async def browser_scroll(
@@ -248,7 +258,7 @@ async def browser_scroll(
     except BrowserError as exc:
         raise _refuse(exc) from exc
     await _refresh_frame(session, page, tool_call_id)
-    return json.dumps(result)
+    return await _answer(page, json.dumps(result))
 
 
 async def browser_wait(
@@ -264,7 +274,7 @@ async def browser_wait(
     except BrowserError as exc:
         raise _refuse(exc) from exc
     await _refresh_frame(session, page, tool_call_id)
-    return json.dumps(result)
+    return await _answer(page, json.dumps(result))
 
 
 async def browser_pick(
@@ -316,13 +326,12 @@ async def browser_pick(
     except BrowserError as exc:
         raise _refuse(exc) from exc
     await _refresh_frame(session, page, tool_call_id)
-    return json.dumps(
-        {
-            "picked": {"index": picked, "name": chosen.name, "role": chosen.role},
-            "clicked": {"x": cx, "y": cy},
-            "sidecar": result,
-        }
-    )
+    did = {
+        "picked": {"index": picked, "name": chosen.name, "role": chosen.role},
+        "clicked": {"x": cx, "y": cy},
+        "sidecar": result,
+    }
+    return await _answer(page, json.dumps(did))
 
 
 NO_REAL_BROWSER = (

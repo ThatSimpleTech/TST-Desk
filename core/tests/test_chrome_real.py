@@ -24,6 +24,7 @@ import wave
 from base64 import b64encode
 from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -36,6 +37,7 @@ from tstd.browser.chrome_find import find_browser
 from tstd.browser.chrome_tab import ChromeTab
 from tstd.browser.chrome_words import PageCheck, Size, Step, step_from
 from tstd.browser.page_read import render_page_read
+from tstd.tools.browser import browser_navigate, browser_read
 
 pytestmark = [
     pytest.mark.real_browser,
@@ -361,6 +363,7 @@ class Server:
     def __init__(self) -> None:
         self.asked: list[str] = []
         self.pages: dict[str, str] = {}
+        self.answers: dict[str, int] = {}
         #: Whoever asks for this address waits until the test is over.
         self.over = threading.Event()
         server = self
@@ -375,7 +378,7 @@ class Server:
                     server.over.wait(60)
                     return
                 page = server.pages.get(self.path, "stranger();")
-                self.send_response(200)
+                self.send_response(server.answers.get(self.path, 200))
                 kind = "text/javascript" if self.path.endswith(".js") else "text/html"
                 self.send_header("Content-Type", kind)
                 self.send_header("Access-Control-Allow-Origin", "*")
@@ -892,6 +895,45 @@ async def test_the_pages_own_mistakes_are_told(tab: ChromeTab, site: Path) -> No
     }
     again = await tab.check(None, steps=steps({"run": "1"}))
     assert again.errors == []
+
+
+@pytest.mark.parametrize(
+    ("body", "blank"),
+    [
+        ("<div id=root></div>", True),
+        ("<div id=root></div><style>b { color: red }</style><p hidden>later</p>", True),
+        ("<h1>Shop</h1>", False),
+        ("Shop", False),
+        ("<canvas></canvas>", False),
+        ("<div style='height: 9px; background: url(data:,)'></div>", False),
+        (
+            "<x-shop></x-shop><script>document.querySelector('x-shop').attachShadow("
+            "{mode: 'open'}).innerHTML = '<p>Shop</p>'</script>",
+            False,
+        ),
+    ],
+)
+async def test_a_page_whose_script_broke_and_that_stays_blank_is_no_page(
+    browser: ChromeBrowser, site: Path, server: Server, body: str, blank: bool
+) -> None:
+    chat = SimpleNamespace(id="chat-1", workspace_path=str(site))
+    works = page(site, body, name="works.html")
+    breaks = page(site, f"{body}<script>nope();</script>", name="breaks.html")
+    server.answers, server.pages = {"/oops": 500}, {"/oops": "<h1>Internal error</h1>"}
+    assert "no_page" not in json.loads(await browser_navigate(chat, browser, url=works))
+    opened = json.loads(await browser_navigate(chat, browser, url=breaks))
+    broke = "ReferenceError: nope is not defined"
+    assert [error[: len(broke) + 8] for error in opened["errors"]] == [f"script: {broke}"]
+    said = f"The page is blank. A script in it failed: {broke} at breaks.html:"
+    assert opened.get("no_page", "").startswith(said) is blank
+    assert (await browser_read(chat, browser)).startswith(f"no_page: {said}") is blank
+    # The next page has nothing of it.
+    opened = json.loads(
+        await browser_navigate(chat, browser, url=f"http://127.0.0.1:{server.port}/oops")
+    )
+    refused = "The server answered 500 Internal Server Error. This look counts as no check."
+    assert opened["no_page"] == refused and not any("nope" in e for e in opened["errors"])
+    assert "no_page" not in json.loads(await browser_navigate(chat, browser, url=works))
 
 
 async def test_a_dialog_doesnt_hold_the_page(tab: ChromeTab, site: Path) -> None:

@@ -24,6 +24,7 @@ from .autonomy.dod import shell_exit_code
 from .check_commands import CheckName, printed_code, read_line
 from .file_changes import WRITES, FileChanges, resolved
 from .look_only import looks_only
+from .no_page import says_no_page
 from .page_checks import CHECK, PageChecks, acts_in_page
 from .scratch import SCRATCH_PARTS
 from .shell_edits import ShellEdits, changes_files, shell_edits
@@ -143,6 +144,12 @@ def is_check(name: str, arguments: Mapping[str, Any], root: Path | None) -> bool
     if name.startswith(("browser_", "desktop_")):
         return True
     return _off_the_list(name, arguments, root)
+
+
+def shows_the_work(name: str, result: ToolResult) -> bool:
+    """Whether what a check gave back says anything of the work. Where the browser has only
+    the server's error page, or a blank one whose script broke, it doesn't (TD-5591)."""
+    return not (name.startswith("browser_") and says_no_page(result.output))
 
 
 _STDOUT, _STDERR = "\n\u2500\u2500 stdout \u2500\u2500\n", "\n\u2500\u2500 stderr \u2500\u2500"
@@ -320,10 +327,12 @@ class WorkChecks:
             elif name == "shell":
                 checked = self._ran(arguments, result, root) or checked
             elif self._counts(name, arguments, root):
-                checked = True
                 how = result.check_code or 0
-                page = name == CHECK
-                self._checked(how, self._pages.name(arguments, how, root) if page else name)
+                # A look that shows nothing has opened its page all the same.
+                by = self._pages.name(name, arguments, how, root)
+                if shows_the_work(name, result):
+                    checked = True
+                    self._checked(how, by)
             elif self._shell.reads(name, arguments):
                 command = self._commands.get(str(arguments["job_id"]), name)
                 code = self._shell.job_exit_code(arguments, result)

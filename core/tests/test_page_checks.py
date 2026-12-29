@@ -12,6 +12,7 @@ from tests.chat_turns import GOAL, Chat, call, listed, met, named, say, write
 from tests.test_seen_checks import Log
 from tests.test_shell_tools import make_shell_dispatcher
 from tstd.job_checks import JobChecks
+from tstd.no_page import say_no_page
 from tstd.protocol import TodoLoop
 from tstd.session import Session
 from tstd.step_checks import StepChecks
@@ -32,8 +33,10 @@ class Job:
         session = Session(str(root))
         self.root, self.job, self.step = root, JobChecks(session), StepChecks(session)
 
-    def ran(self, name: str, arguments: dict[str, Any], code: int | None = None) -> None:
-        result = Ran("1", name, "success", "ok", check_code=code)
+    def ran(
+        self, name: str, arguments: dict[str, Any], code: int | None = None, said: str = "ok"
+    ) -> None:
+        result = Ran("1", name, "success", said, check_code=code)
         for checks in (self.job, self.step):
             checks.track([(name, arguments, result)], self.root)
 
@@ -64,6 +67,18 @@ def test_a_failed_check_is_answered_by_the_same_page_and_by_no_other(
     # The same page, however it is written.
     job.check(0, RED, open=str(tmp_path / "shop.html"))
     assert not job.job.left and not job.step.unchecked
+
+
+def test_a_check_that_names_no_page_is_one_of_the_page_that_is_open(job: Job) -> None:
+    job.check(1, RED, open="shop.html")
+    job.ran("browser_navigate", {"url": "about.html"})
+    job.check(0, RED)
+    assert [check.command for check in job.job.left] == ["browser_check shop.html"]
+    # Also after a look that says nothing of the work. Another tool's page isn't open here.
+    job.ran("browser_check", {"open": "shop.html"}, 0, say_no_page("Blank.", "Page: shop.html"))
+    job.ran("web_fetch", {"url": "http://a.test/"})
+    job.check(0, RED)
+    assert not job.job.left
 
 
 def test_a_mere_look_does_not_answer_what_was_not_true(job: Job) -> None:
