@@ -226,6 +226,39 @@ async def test_a_code_that_nobody_explains_keeps_the_line_open(session: Session)
 
 
 @needs_bash
+async def test_a_line_that_leaves_with_a_code_of_its_own_did_not_pass(session: Session) -> None:
+    """Each of its checks passed, and the line itself said that something was wrong. It is
+    over once the same line ends well."""
+    root = Path(session.workspace_path)
+    checks = JobChecks(session)
+    command = "npm test 0 || exit 1; [ -f app.js ] || { echo missing; exit 3; }"
+    outputs, reasons, shown = [], [], []
+    for _ in range(2):
+        outputs.append(await run_shell(session, command))
+        ran = ToolResult("1", "shell", "success", outputs[-1])
+        checks.track([("shell", {"command": command}, ran)], root)
+        reasons.append([check.reason for check in checks.failing])
+        shown.append(checks.shown()[-1].ended)
+        (root / "app.js").touch()
+    assert "exit code 0 from: npm test 0" in outputs[0]
+    assert reasons == [["exited with code 3"], []]
+    assert "the line itself ended with code 3" in shown[0]
+    assert "the line itself" not in shown[1]
+
+
+@needs_bash
+async def test_what_bash_sent_to_a_file_has_the_code_of_the_line(session: Session) -> None:
+    """``&>`` leaves nothing running there, so the code is that of the last command."""
+    root = Path(session.workspace_path)
+    checks = JobChecks(session)
+    command = "npm test 0 && python3 missing.py &> made"
+    output = await run_shell(session, command)
+    ran = ToolResult("1", "shell", "success", output)
+    checks.track([("shell", {"command": command}, ran)], root)
+    assert [check.reason for check in checks.failing] == ["exited with code 2: python3 missing.py"]
+
+
+@needs_bash
 async def test_a_failure_behind_a_pipe_is_left_open(session: Session) -> None:
     root = Path(session.workspace_path)
     checks = JobChecks(session)

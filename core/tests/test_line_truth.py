@@ -86,6 +86,11 @@ HIDING = [
     "set -e; ! case x in x) npm test; ls;; esac; ls",
     "set -e; case x in x) ! case x in x) npm test; ls;; esac;; esac; ls",
     "case a in a) npm test;; b) pytest;; esac",
+    # A script has none of the options of the line it stands in.
+    "set -e; bash -c 'npm test; pytest'",
+    "set -e; bash -c 'npm test && pytest'",
+    "set -o pipefail; bash -s <<'SH'\nnpm test | cat\nSH",
+    "set -e; eval 'npm test; pytest'",
     "case b in a) npm test;; b) pytest; ls;; esac && ls",
     "case c in a|b) npm test;; c|d) (pytest; ls) | cat;; esac",
     "! case b in a) ls;; b) npm test;; esac",

@@ -37,13 +37,16 @@ def read_run(
 ) -> tuple[CheckLine | None, int | None]:
     """The checks of *command*, which ended with *code* and gave *output*, with what is
     known of each, and the line's own code: the one it printed last, when it did."""
+    said = shell_codes(output)
+    if said:  # so bash ran it
+        command = as_bash(command)
     read_as, own = own_code(command, code, output)
     line = read_line(read_as, root)
     if line is None or code is None:
         return line, own
     ends, known = _printed(line, command, output, root)
     never: set[CheckName] = set()
-    for text, number in shell_codes(output):
+    for text, number in said:
         if number is None:
             names = map(line.same, names_of(text, root))
             never |= {name for name in names if name is not None and name not in ends}

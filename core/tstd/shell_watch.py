@@ -260,12 +260,14 @@ class ShellWatch:
             beside = _LEAVES_RUNNING.search(self._command) is not None
             records = _records(written)
             codes = _codes(self._found, records, self._root, beside)
-            line = read_line(self._command, self._root)
+            bashs = as_bash(self._command)
+            line = read_line(bashs, self._root)
             known = line.read(code) if line is not None and code is not None else Reading()
+            # Without a word from here, `npm test &> log` is not read as bash has it.
             says = [
                 f"exit code {number} from: {text}"
                 for text, number in codes
-                if not _is_known(known, code, text, number, self._root)
+                if bashs != self._command or not _is_known(known, code, text, number, self._root)
             ]
             if not beside:
                 taken = known.passed | known.failed | known.hidden

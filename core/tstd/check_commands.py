@@ -31,7 +31,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .command_runners import bare
-from .line_ends import line_end
+from .line_ends import line_end, signs_of
 from .look_only import part_looks
 from .plain_checks import INTERPRETERS, given_code, plainly_a_check
 from .shell_parts import Part, parts
@@ -87,6 +87,8 @@ WAS_STOPPED = "was stopped before it ended"
 RAN_OUT_OF_TIME = "ran out of time (exit code 124)"
 NOT_FOUND = "did not run: the program was not found (exit code 127)"
 DID_NOT_RUN = "did not run"
+#: What failed when a line leaves with a code of its own, and all of its checks passed.
+LINE_ITSELF: CheckName = ("exit",)
 
 
 @dataclass(frozen=True)
@@ -190,7 +192,14 @@ class CheckLine:
     def read(self, code: int | None) -> Reading:
         """What *code* says; None is a run that has not ended."""
         said = self._read(code)
-        return said if self.told is None else self.told.over(said)
+        if self.told is None:
+            return said
+        said = self.told.over(said)
+        if code and self._leaves_by_itself() and not (said.failed or said.unended or said.hidden):
+            # `npm test || exit 1; [ -f dist/app.js ] || exit 1`: the tests passed, and the
+            # line itself says that something is wrong.
+            return replace(said, failed=frozenset({LINE_ITSELF}), guessed=True)
+        return said
 
     def _read(self, code: int | None) -> Reading:
         if code is None:
@@ -366,12 +375,14 @@ def printed_codes(command: str, printed: str) -> list[tuple[str, int]]:
     ``npm test; exit $?`` with 1, and all of it up to the lint with 0. A group that is open
     there stays open in the part, which is read all the same. A number that fits
     more places than one is not known, and neither is one whose text the program under it
-    printed too: there have to be as many such lines as commands that print one.
+    printed too: there have to be as many such lines as commands that print one. One in a
+    loop is of one time round, and says nothing of the others.
     """
     echoes = [
-        (command[: found.start("echo")], *asks)
+        (before, *asks)
         for found in _PRINTS_A_CODE.finditer(command)
         if (asks := _printed_shape(found["said"])) is not None
+        and not _in_a_loop(before := command[: found.start("echo")])
     ]
     lines = [line.strip() for line in printed.splitlines()]
     numbers = {
@@ -388,6 +399,12 @@ def printed_codes(command: str, printed: str) -> list[tuple[str, int]]:
         codes.append((f"{before}exit {code}", number))
     last = printed_code(command, printed)
     return codes if last is None or last in codes else [*codes, last]
+
+
+def _in_a_loop(before: str) -> bool:
+    """Whether the line has a loop open at the end of *before*."""
+    signs = [sign for part in parts(before) or () for sign in signs_of(part)]
+    return sum(sign in ("for", "while", "until") for sign in signs) > signs.count("done")
 
 
 def _printed_shape(said: str) -> tuple[str, str] | None:

@@ -20,12 +20,15 @@ from .shell_parts import Part, parts
 _LEADS = frozenset({"if", "then", "elif", "else", "while", "until", "do"})
 #: Names for what a program is fed.
 _FED = frozenset({"-", "/dev/stdin", "/dev/fd/0"})
+#: ``set -e; bash -c "npm test; ls"``: a shell of its own takes over none of it.
+_OWN_OPTIONS = Part(("set", "+eo", "pipefail"), "")
 
 
 def with_scripts(found: Sequence[Part]) -> list[Part] | None:
     """*found* with the commands of each script where the shell that runs it stood, or
     None when one of the scripts cannot be cut."""
     opened: list[Part] = []
+    strict = any(part.words[:1] == ("set",) for part in found)
     for part in found:
         words = bare(part.words)
         script = _script(words)
@@ -38,6 +41,8 @@ def with_scripts(found: Sequence[Part]) -> list[Part] | None:
         inner = with_scripts(cut) if cut is not None else None
         if inner is None:
             return None
+        if inner and strict and words[0] != "eval":
+            inner = [_OWN_OPTIONS, replace(inner[0], joint=";"), *inner[1:]]
         opened += _in_place(part, inner) if inner else [part]
     return opened
 

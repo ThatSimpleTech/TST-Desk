@@ -59,6 +59,14 @@ def _output(printed: str, code: int = 0) -> str:
         ("npm test; echo $?; pytest; echo $?; ls", "0\na.js", []),
         ("for i in 1 2; do npm test; echo t=$?; done; ls", "t=0\nt=1\na.js", []),
         ("npm test; echo t=$?; ls", "a.js", []),
+        # Of one time round, where `set -e` or a `break` ended the loop.
+        ("set -e; for i in 1 2; do npm test; echo t=$?; done", "t=0", []),
+        ("while ls; do npm test; echo $?; done; ls", "0\na.js", []),
+        (
+            "for i in 1 2; do ls; done; npm test; echo t=$?; ls",
+            "a.js\na.js\nt=1\na.js",
+            [("for i in 1 2; do ls; done; npm test; exit $?", 1)],
+        ),
         # What says nothing of the command before it.
         ("npm test; echo t=$? >> log; ls", "t=0", []),
         ("npm test; echo t=$? | tee log; ls", "t=0", []),

@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING, Any
 
 from .check_commands import (
     DID_NOT_RUN,
+    LINE_ITSELF,
     CheckLine,
     CheckName,
     Reading,
@@ -333,7 +334,8 @@ class JobChecks(WorkChecks):
         shown = shown_command(command)
         self._pass(found.passed)
         # (What the folder says is true of this run, not of the one that ended with 1.)
-        if code == 0 and replace(line, known={}, told=None).read(1).guessed:
+        guessed = replace(line, known={}, told=None).read(1).guessed
+        if code == 0 and (guessed or any(LINE_ITSELF in left.names for left in self.left)):
             # Its question said that something was wrong. The same line says now that it is not.
             self._forget(command)
         hidden = found.hidden - self._passed
@@ -456,9 +458,10 @@ def how_it_ended(line: CheckLine, found: Reading, code: int | None) -> str:
         else:
             how = HIDDEN if name in found.hidden else NO_WORD
         said[name] = how
-    if len(said) == 1:
-        return next(iter(said.values()))
-    return "; ".join(f"{shown_name(line, name)}: {how}" for name, how in said.items())
+    ends = [f"{shown_name(line, name)}: {how}" for name, how in said.items()]
+    if LINE_ITSELF in found.failed:
+        ends.append(f"the line itself ended with code {code}")
+    return "; ".join(ends) if len(ends) > 1 else next(iter(said.values()))
 
 
 def _last_lines(output: str) -> str:
