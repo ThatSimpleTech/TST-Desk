@@ -127,6 +127,10 @@ class HeldAsks:
             return
         if ask.kind == "plan":  # the newest plan is the one to review
             self._waiting = {k: a for k, a in self._waiting.items() if a.kind != "plan"}
+        if any(other.id == ask.id for other in self._waiting.values()):
+            # Some models give the calls of each answer the same ids again, and a helper's
+            # are passed on as they are. The person answers by the id.
+            ask = ask.model_copy(update={"id": f"{ask.id}/{key[:12]}"})
         self._waiting[key] = ask
         await self._write()
 

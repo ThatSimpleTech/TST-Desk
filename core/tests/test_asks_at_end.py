@@ -14,6 +14,7 @@ import pytest
 
 from tests.free_chats import Desk, cards, desk, ended, lines
 from tests.machine_helpers import eventually, recv_until
+from tests.test_worktree import git, make_repo
 from tstd.app_goal import own_words
 from tstd.approval_record import ApprovalDecision
 from tstd.autonomy.classifier import DecisionClass
@@ -30,6 +31,7 @@ from tstd.protocol import (
     ToolResult,
     TurnComplete,
     UserTurn,
+    WorkerResult,
     parse_client_message,
 )
 from tstd.provider import ChatCompletionRequest, StreamChunk, content_as_text
@@ -226,11 +228,9 @@ async def test_a_refusal_is_never_gone_round(tmp_path: Path, folder: Path) -> No
         run("python3 -c \"open('no.txt', 'w')\""),
         call("shell", command="touch no.txt", background=True),
         call("delegate", task="HELPER: make no.txt"),
-        call("delegate", task="HELPER: make no.txt", background=True),
-        run("sleep 1"),
     )
     helper = (run("touch no.txt"), run("sh -c 'touch no.txt'"), say("It is refused."))
-    model = Scripted(*ways, say("It waits."), *ways, say("I left it."), helper=helper * 4)
+    model = Scripted(*ways, say("It waits."), *ways, say("I left it."), helper=helper * 2)
     async with at_end(tmp_path / "data", folder, model) as (d, chat):
         chat.policy.rules.append(PolicyRule(tool="delegate", effect="auto"))
         await chat.add_user_message("Make no.txt.")
@@ -241,10 +241,49 @@ async def test_a_refusal_is_never_gone_round(tmp_path: Path, folder: Path) -> No
         assert "sh -c 'touch no.txt'" in held, "the helper's own way waits too"
         # Twice, with and without `background`: each is a call of its own, listed once.
         assert held.count("touch no.txt") == 2
+        assert codes(chat).count("ask_held") == 8, "each was tried"
         await answer(d, chat, deny=[a.id for a in listed(chat)])
         await ended(chat, 2)
         assert not (folder / "no.txt").exists()
+        assert codes(chat).count("approval_denied") == 8
         assert cards(chat) == [] and listed(chat) == [], "a no is not asked about again"
+
+
+def _workers(chat: Session) -> list[WorkerResult]:
+    """The helpers of the background that have ended."""
+    return [e for e in chat.event_log.all_events if isinstance(e, WorkerResult)]
+
+
+def _shell_of(worker: WorkerResult) -> list[str | None]:
+    steps = [s for s in worker.transcript if s.kind == "tool_result" and s.tool == "shell"]
+    return [step.status for step in steps]
+
+
+async def test_nor_by_a_helper_in_the_background(tmp_path: Path) -> None:
+    """It works in a copy of its own: a yes to it makes the file there, not in the project."""
+    repo = make_repo(tmp_path / "repo")
+    start = call("delegate", task="HELPER: make no.txt", background=True)
+    helper = (run("touch no.txt"), run("sh -c 'touch no.txt'"), say("That is all."))
+    model = Scripted(start, say("It waits."), helper=helper * 2)
+    async with at_end(tmp_path / "data", repo, model) as (d, chat):
+        chat.worktree_folder = tmp_path / "copies"
+        chat.policy.rules.append(PolicyRule(tool="delegate", effect="auto"))
+        await chat.add_user_message("Make no.txt.")
+        await ended(chat)
+        first, second = listed(chat)
+        assert first.worker is not None and first.worker.worktree_branch
+        assert first.id != second.id, "though its model gave both calls one id"
+        assert [_shell_of(w) for w in _workers(chat)] == [["error", "error"]]
+
+        model.steps = iter([run("touch no.txt"), start, say("I left the rest.")])
+        await answer(d, chat, allow=[first.id], deny=[second.id])
+        await ended(chat, 2)
+        # The agent's own call, the start of the helper, and the helper's two.
+        assert codes(chat)[3:] == ["ask_held", None, None, "approval_denied"]
+        assert not (repo / "no.txt").exists()
+        done = _workers(chat)[-1]
+        assert _shell_of(done) == ["success", "error"]
+        assert git(repo, "show", "--name-only", "--format=", str(done.branch)).split() == ["no.txt"]
 
 
 async def test_a_yes_for_a_helpers_own_copy_is_none_for_the_project(
