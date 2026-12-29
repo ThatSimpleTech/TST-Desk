@@ -1321,3 +1321,54 @@ async def test_code_that_fails_runs_only_once(tab: ChromeTab, site: Path) -> Non
     result = await tab.check(page(site, "x"), steps=steps({"run": code}))
     assert "SyntaxError" in how(result)[0][1]
     assert texts(await tab.check(None, steps=steps({"run": "window.times"}))) == ["1"]
+
+
+# -- the tool ----------------------------------------------------------------
+
+
+async def test_the_tool_tells_what_is_wrong_with_a_page_and_shows_it(
+    browser: ChromeBrowser, tmp_path: Path
+) -> None:
+    from tests.test_browser_check_tool import Desk
+
+    desk = Desk(tmp_path, browser)
+    folder = desk.root / "site"
+    (folder / ".env").write_text("KEY=1")
+    page(
+        folder,
+        "<h1>Total: 10</h1><button onclick=\"document.querySelector('h1').textContent = "
+        "'Total: 12'\">Add</button><div style='width: 600px'>wide</div>"
+        "<script>fetch('.env'); console.error('no prices')</script>",
+    )
+    twelve = {"expect": "document.querySelector('h1').textContent === 'Total: 12'"}
+    result = await desk.check(open="site/index.html", sizes=["1280x720", "390x844"], steps=[twelve])
+    assert (result.status, result.check_code) == ("success", 1)
+    lines = result.output.splitlines()
+    assert lines[0].startswith("NOT TRUE at 1280x720: 1 expect")
+    assert any("TOO WIDE" in line and "390x844" in line for line in lines)
+    assert "no prices" in result.output and '".env"' in result.output
+    assert len(result.images) == 2
+    # Mended by a click, as a person would.
+    clicked = await desk.check(steps=[{"click": "Add"}, twelve, {"picture": "window"}])
+    assert clicked.check_code == 0 and len(clicked.images) == 1
+    # The older tools act on the same page.
+    assert "Total: 12" in (await desk.call("browser_read")).output
+
+
+async def test_the_page_from_outside_the_workspace_reads_what_the_question_named(
+    browser: ChromeBrowser, tmp_path: Path
+) -> None:
+    from tests.test_browser_check_tool import Desk
+
+    desk = Desk(tmp_path, browser)
+    notes = tmp_path / "notes"
+    (notes / "list.txt").write_text("milk")
+    (tmp_path / "other.txt").write_text("not yours")
+    get = "fetch('{}').then((r) => r.ok ? r.text() : r.status)"
+    result = await desk.check(
+        open=str(notes / "plan.html"),
+        steps=[{"run": get.format("list.txt")}, {"run": get.format("../other.txt")}],
+    )
+    assert len(desk.asked.cards) == 1
+    assert "1 run " in result.output and "milk" in result.output
+    assert "not yours" not in result.output
