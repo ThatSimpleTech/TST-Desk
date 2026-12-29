@@ -105,6 +105,7 @@ from bisect import bisect
 from collections.abc import Callable, Collection, Container, Iterable, Mapping, Sequence
 from copy import copy
 from dataclasses import astuple, replace
+from functools import partial
 from hashlib import sha256
 from itertools import groupby
 from pathlib import Path
@@ -180,8 +181,10 @@ from .protocol import (
     TaskListItem,
     TodoLoop,
     TodoLoopKind,
+    UserTurn,
 )
 from .provider import ChatMessage, ToolDefinition, content_as_text
+from .result_files import place_in, result_files, told_before
 from .task_list import (
     ITEM_MAX_CHARS,
     LIST_MAX_ITEMS,
@@ -248,7 +251,7 @@ from .work_checks import (
     shows_the_work,
     took_effect,
 )
-from .work_points import JobPoints, Ran
+from .work_points import JobPoints, Ran, ignored_by_git
 
 if TYPE_CHECKING:
     from .check_commands import CheckLine
@@ -1637,7 +1640,7 @@ class TurnTodoLoop:
         self.review_round = 1
         self._ended_before = self.work.ended
         await self._note(messages, self._review_text(self.texts.end_check))
-        await self._event("review_started")
+        await self._event("review_started", result=await self._first_version())
         return "retry"
 
     async def _follow(
@@ -1969,8 +1972,29 @@ class TurnTodoLoop:
             # an approval it had read past the words in a longer note.
             self.go_ahead_told = self.go_ahead_told or (blocked and not plan)
         await self._note(messages, _advised(text, advice, closing))
-        await self._event("sent_back" if note else "review_started")
+        first = await self._first_version() if self.review_round == 1 and not note else ()
+        await self._event("sent_back" if note else "review_started", result=first)
         return "retry"
+
+    async def _first_version(self) -> list[str]:
+        """The files a person can open while the first round checks them (TD-5600): named once
+        in a job, whatever message or restart goes on with it."""
+        session, root = self.session, self._root()
+        events, goal = branch_events(session.event_log.all_events), session.work_goal
+        turns = [e.seq for e in events if isinstance(e, UserTurn) and e.steer is None]
+        goes_on = self.goes_on or self.told_on or self._same_list
+        if root is None or not turns or told_before(events, goal, goes_on=goes_on):
+            return []
+        now = self.points.round or await self.points.take()
+        changed = await self.points.changed_since(turns[0] if goes_on else turns[-1], now)
+        edited, steps = list(self.work.files.edited), list(session.task_list)
+        ignored = partial(ignored_by_git, folder=str(root))
+
+        def pick() -> list[str]:
+            files = [*changed, *(place_in(file, root) for file in edited)]
+            return result_files(files, root, goal, steps, ignored=ignored)
+
+        return await asyncio.to_thread(pick)
 
     async def _helped(self, messages: list[ChatMessage]) -> bool:
         """The agent gives up while a check still fails and rounds are left: whether a
@@ -2426,6 +2450,7 @@ class TurnTodoLoop:
         about: str | None = None,
         model: str | None = None,
         advice: str | None = None,
+        result: Sequence[str] = (),
     ) -> None:
         """Log what the loop did, with the *steps* it is about: this turn's open ones, when
         no others are given."""
@@ -2451,6 +2476,7 @@ class TurnTodoLoop:
                 asks_goal=self.line_asked,
                 model=model,
                 advice=advice,
+                result=list(result),
                 seq=1,
             )
         )
