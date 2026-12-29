@@ -25729,3 +25729,31 @@ Left as it was:
   Until then its notices stay as they are. Other option: send an empty list at once. The phone would take the question
   away and ring for it a second later.
 - A stop of the engine is no end of a question that is asked again after it, so the phone isn't told of one.
+
+## 2026-12-29 — TD-5603: agents go on when the window is gone, the engine (Class B)
+
+- What keeps an engine without its app: a chat at work (also one that waits for the person or its model server), a
+  job, a window or `tst` on this computer that is connected, and the look at the chats after a start. A phone alone
+  doesn't: it can't start an engine either, and an idle one would stay for as long as the phone is on. Nor does a
+  background command that no chat waits for.
+- An update waits for the step that runs, however long it takes, and holds each other chat at its next step until then.
+  Other option: let the others go on until the last one is ready. With several busy chats that moment may never come.
+- Between two steps a message is taken when its turn can go on after a restart. What a restart would lose is refused as
+  before: the start of an unattended run, a job started by hand, the answer that a `tst run` waits for, a Grok command.
+  A chat with Grok or an unattended run takes plain words; they stay in the queue. With pictures they are refused, and
+  the window keeps them: the queue file holds no pictures.
+- A turn whose place can't be written to the disk doesn't wait between steps. It goes on, and the update waits for it.
+- A drain between steps also waits for a review, `/compact` and the summary for the memory: nothing makes them again.
+- `shutdown` with `stop_work` stops the turns inside the same 5 s as every quit. It first removes, for all chats, what
+  says that they go on, so an engine that is killed after that brings nothing back.
+- `tst stop` exits with 1 when the app is open: the app starts an engine again, which then has nothing to do. The other
+  way is to refuse while the app is open, but then nobody could end work that a window no longer answers for.
+- `tst stop` prints the names of the chats that it stopped. `tst drain` prints ids only, as its output goes into the
+  logs of a deploy.
+- At a quit the databases are closed without emptying SQLite's log into them. The log stays beside the file, as after a
+  kill, and the next start reads it. After a power cut in the seconds after a quit, the last commits of the undo and
+  the search may be missing, as after one while the app runs. The audit log waits for the disk at every row.
+  Other options: a longer limit, or closing the databases side by side. The first leaves the cause, the second still
+  waits for a disk that does one thing at a time.
+- An older version that opens a newer version's folder reads the search file without that log, so the words of the
+  last session before the quit are missing there.
