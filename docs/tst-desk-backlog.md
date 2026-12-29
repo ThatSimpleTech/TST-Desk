@@ -18558,6 +18558,17 @@ call and keeps what is new. Nothing calls it yet; the calls and the dialog are t
       over
 - [x] A second engine in the same data folder has no undo and does no harm
 
+**Still open: a file that is removed after the tests in a folder without git.** There nobody knows which files were
+part of the work. This store will know. What the to-do loop needs from it
+(TD-5605):
+
+- the names of the files that are gone now and were there before the last passed check began. A file that the check
+  made itself and that is cleared away is no change
+- the same for the lines of a background command, up to when its end is read
+- for each of them, whose change it was, or that this isn't certain
+- "nothing is gone" told apart from "I can't tell": no point was made, or the folder is one that is left out
+- names only, no content, and from the looks that are made around each call anyway: the loop asks after each one
+
 **Size:** 8 · **Depends on:** TD-705, TD-5571 · **Status:** In review
 
 ### TD-5586 — Work freely, for one chat or one scheduled job
