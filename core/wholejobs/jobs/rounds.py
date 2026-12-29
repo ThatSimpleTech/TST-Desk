@@ -1,5 +1,6 @@
 """What the review rounds after the first one see, and what they leave alone."""
 
+from pathlib import Path
 from typing import Any
 
 from wholejobs import Answer, Job, Window, call, equal, holds, job, lacks, say, together, wait
@@ -7,6 +8,7 @@ from wholejobs import Answer, Job, Window, call, equal, holds, job, lacks, say, 
 LOOK = "sh look.sh"
 GOAL = {"request": "Make a small website", "quality": "Easy to read", "check": LOOK}
 GOOD, WORSE = "<h1>Welcome to the tea room</h1>", "<h1>Tea</h1>"
+BEFORE = ".tst/scratch/*/before"
 CHANGED = "Changed since the last review round: index.html"
 
 
@@ -36,7 +38,10 @@ def _loop(window: Window, kind: str) -> list[dict[str, Any]]:
 
 @job("A first version is named once; a round that made it worse is seen, and the older file back.")
 async def the_older_file_comes_back(j: Job) -> None:
+    there: list[Path] = []
+
     def older(request: Any) -> bool:
+        there.extend(j.work.glob(BEFORE))
         holds(request.new, CHANGED, "the second round")
         holds(
             request.new,
@@ -63,7 +68,8 @@ async def the_older_file_comes_back(j: Job) -> None:
     equal(j.read("index.html"), GOOD, "the page at the end")
     rounds = [(m["round"], m["result"]) for m in _loop(window, "review_started")]
     equal(rounds, [(1, ["index.html"]), (2, []), (3, [])], "what each round named as ready")
-    equal([f for f in j.files() if "/before/" in f], [], "older files once the turn is over")
+    equal(len(there), 1, "folders of older files in the second round")
+    equal(list(j.work.glob(BEFORE)), [], "folders of older files once the turn is over")
     lacks(window.answer(), "Goal:", "the answer")
 
 
