@@ -18662,6 +18662,8 @@ went into writing: a list of thirty steps is some 1,500 tokens.
       same lists and the same notes as before
 - [x] Helpers, and `enforcement: remind` and `off`, have no list at the end of a request: they send and get it whole
 - [x] An edited message, another version of it and a restart bring the right list back
+- [x] No open step and no finished one goes because the agent used its number for another step, and a step that is
+      finished on a full list stays there for the question about it
 - [x] Whole jobs with sixty steps: by changes the agent writes 5,700 tokens of lists instead of 170,200, and all requests
       of the job together have 777,000 instead of 2,837,000
 - [ ] Seen with real models: whether they send changes, and whether the work is as good

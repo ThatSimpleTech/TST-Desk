@@ -24860,9 +24860,11 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - A new item in a call of changes has `n: 0`. Other option: no number at all. A call that only adds an item would then be
   a whole list of one item, and the finished steps would go.
 - Once a call of a turn had a number, later ones of that turn without one are changes too. A model that has begun with
-  changes and forgets the number means a change. The next message begins anew.
+  changes and forgets the number means a change. The next message begins anew. When such a call names steps of the list
+  and leaves open ones out, they stay, and the answer names them: it may have been meant as the whole list.
 - A text comes before a number. Models number lists of their own; a step that is named by its text is that step whatever
-  number stands beside it. A number with a new text renames the step when the two share a word; else it is a new item,
+  number stands beside it. A number with a new text renames the step when the new text still has every word of the old
+  one, small words aside: "Test search" becomes "Test search and sorting". Else it is a new item, the step stays,
   and the answer says so.
 - A number that no item has: the rest of the call is saved, the answer names the number and brings the whole list. A call
   of nothing but such numbers is refused. Other option: refuse each call with one. The changes beside it would be lost.
@@ -24872,8 +24874,12 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
   takes the place of a list.
 - A goal with an empty `tasks` changes the goal alone, where the chat has a list of this job. An empty `tasks` without a
   goal clears the list, as before.
+- A finished step that is named by its number with other words and not as done is a new item, too. As a rename the
+  finished step would be gone with its check, and the new one would carry a check that it never had.
 - A list holds 50 items, as before. New ones take the place of the oldest finished ones, and the answer says that the
-  numbers are new. Open steps never go; new ones without room are named.
+  numbers are new. Open steps never go; new ones without room are named. What the same call finished stays, so that the
+  app can ask about it and the person sees it ticked: the new item waits for the next call. Other option: room for it at
+  once. The step just done went without a word.
 - Finished steps stay on the list until then. An agent that wrote its list anew left many of them out, so a pinned list
   can now have more lines, each of a number and a name.
 - "Saved:" begins the answer to changes, "Task list saved:" the one to a whole list: a chat that is read back without its
