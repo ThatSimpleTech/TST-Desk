@@ -2,7 +2,7 @@
 
 import asyncio
 
-from wholejobs import Job, Message, Window, call, ending, equal, holds, job, say, todo
+from wholejobs import Job, Message, Window, call, equal, holds, job, reviewed, say, todo
 
 LIST, PHOTOS = "Write the list", "Put the old photo away"
 #: A command that only reads asks nobody.
@@ -138,7 +138,7 @@ async def job_asks_once_in_the_morning(j: Job) -> None:
     j.model.will(
         call("shell", command="echo old > list.txt", asked="Allowed: Run"),
         call("shell", command=CHECK, asked="exit code: 0"),
-        *ending(LIST, CHECK, "The list is there."),
+        *reviewed(LIST, CHECK, "The list is there."),
         say("Goal: met", asked="Reading files is not a check"),
     )
     night = window.last_seq()
