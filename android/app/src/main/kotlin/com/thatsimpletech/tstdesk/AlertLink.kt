@@ -171,7 +171,7 @@ class AlertLink(
             wishes.remove(alert.id)?.done()
             wishes[alert.id] = Wish(alert, approve, System.nanoTime() + times.press * 1_000_000, then)
             endWait?.let { end ->
-                sending(alert)
+                run { sending(alert) }
                 if (!answering) end()
             }
         }
@@ -211,16 +211,13 @@ class AlertLink(
 
     /** Waits for the computer. A look's wait ends with [Cut] as soon as a press is there; [end] is what ends it. */
     private fun <T> waitFor(end: () -> Unit, wait: () -> T): T {
-        fun gate(next: (() -> Unit)?) = synchronized(gate) {
-            endWait = next
-            if (!answering && wishes.isNotEmpty()) {
-                endWait = null
-                throw Cut()
-            }
-        }
-        gate(end)
+        fun pressed() = !answering && wishes.isNotEmpty()
+        synchronized(gate) { if (pressed()) throw Cut() else endWait = end }
         val came = runCatching(wait)
-        gate(null)
+        synchronized(gate) {
+            endWait = null
+            if (pressed()) throw Cut()
+        }
         return came.getOrThrow()
     }
 
@@ -326,6 +323,7 @@ class AlertLink(
         again?.cancel()
         line?.socket?.drop()
         line = null
+        open.clear()
     }
 
     private fun rest(state: LinkState): Nothing? {

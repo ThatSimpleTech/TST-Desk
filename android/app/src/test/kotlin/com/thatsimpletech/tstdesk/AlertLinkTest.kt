@@ -632,6 +632,19 @@ class AlertLinkTest {
     }
 
     @Test
+    fun pairedAnewNothingOfTheOldComputerComesBack() {
+        computer.open = listOf(question("a1"))
+        looked().heard("alert_seen")
+        phone.saved = target(computer.port, device = "phone-2")
+        computer.open = null
+        looked()
+        val done = CountDownLatch(1)
+        link.look("the line stands, and its list hasn't come yet") { done.countDown() }
+        assertTrue(done.await(5, TimeUnit.SECONDS))
+        assertTrue(phone.up.isEmpty())
+    }
+
+    @Test
     fun aPressForTheOldComputerGoesNowhere() {
         looked()
         phone.saved = target(computer.port, device = "phone-2")

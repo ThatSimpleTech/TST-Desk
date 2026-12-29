@@ -124,7 +124,8 @@ class StandInComputer(val alerts: Boolean = true, private val key: String = KEY)
             synchronized(output) {
                 say(JSONObject().put("type", "hello_ack").also { if (alerts) it.put("alerts", true) })
                 missed.forEach(::say)
-                if (alerts) say(JSONObject().put("type", "alerts").put("alerts", JSONArray(open.map { JSONObject(it.toJson()) })))
+                val list = open
+                if (alerts && list != null) say(JSONObject().put("type", "alerts").put("alerts", JSONArray(list.map { JSONObject(it.toJson()) })))
             }
         }
     }
@@ -134,8 +135,8 @@ class StandInComputer(val alerts: Boolean = true, private val key: String = KEY)
     val lines = LinkedBlockingQueue<Line>()
     private val all = CopyOnWriteArrayList<Line>()
 
-    /** What is still open, for `alerts`. */
-    @Volatile var open: List<Alert> = emptyList()
+    /** What is still open, for `alerts`. Null: that list hasn't come yet. */
+    @Volatile var open: List<Alert>? = emptyList()
 
     /** The ends that are told again before `alerts`. */
     @Volatile var missed: List<JSONObject> = emptyList()
