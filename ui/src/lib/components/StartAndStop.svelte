@@ -65,7 +65,7 @@
 	}
 
 	.stop {
-		margin-top: var(--space-4);
+		margin: var(--space-4) 0;
 	}
 
 	.hint {

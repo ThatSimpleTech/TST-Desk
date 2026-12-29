@@ -119,9 +119,11 @@ impl Updater {
         managed
     }
 
-    fn emit(&self, app: &AppHandle, status: UpdateStatus) {
+    fn emit(&self, app: &AppHandle, mut status: UpdateStatus) {
         let prev = {
             let mut guard = self.lock();
+            // A check may run meanwhile; the restart still waits.
+            status.waiting = guard.decide.is_some();
             let prev = guard.status.phase.clone();
             guard.busy = status.phase == "checking" || status.phase == "downloading";
             guard.status = status.clone();
@@ -175,7 +177,6 @@ impl Updater {
             guard.status.announce = interactive;
             guard.status.can_apply = false;
             guard.status.can_open_installer = false;
-            guard.status.waiting = false;
             guard.status.clone()
         };
         let _ = app.emit("update-status", &status);
@@ -253,8 +254,7 @@ impl Updater {
     /// step off, and "Later" lets them go on.
     fn wait_for_the_step(&self, app: &AppHandle, daemon: DaemonHandle, staged: Staged) {
         let (decide, decided) = oneshot::channel();
-        self.lock().decide = Some(decide);
-        self.set_waiting(app, true);
+        self.wait_for(app, Some(decide));
         let (updater, app) = (self.clone(), app.clone());
         tauri::async_runtime::spawn(async move {
             log::info!("the update waits for the step that is running");
@@ -262,8 +262,7 @@ impl Updater {
                 () = daemon.ready_to_restart() => true,
                 restart = decided => restart.unwrap_or(false),
             };
-            updater.lock().decide = None;
-            updater.set_waiting(&app, false);
+            updater.wait_for(&app, None);
             if !restart {
                 log::info!("the update waits until it is asked for again");
                 daemon.go_on().await;
@@ -274,9 +273,14 @@ impl Updater {
         });
     }
 
-    fn set_waiting(&self, app: &AppHandle, waiting: bool) {
-        self.lock().status.waiting = waiting;
-        let _ = app.emit("update-status", &self.snapshot());
+    fn wait_for(&self, app: &AppHandle, decide: Option<oneshot::Sender<bool>>) {
+        let status = {
+            let mut guard = self.lock();
+            guard.status.waiting = decide.is_some();
+            guard.decide = decide;
+            guard.status.clone()
+        };
+        let _ = app.emit("update-status", &status);
     }
 
     async fn install_and_quit(
