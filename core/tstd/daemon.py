@@ -3941,7 +3941,8 @@ class Daemon:
         from every audit.db of the folder, so a memory-only run's export
         holds the files on disk too. The file is written outside that turn.
         """
-        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+        # To the microsecond, so that two of the same second are two files (TD-5606).
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
         path = self.data_dir / "exports" / f"usage-{stamp}.{fmt}"
         folder, in_memory = self.data_dir, self._audit_in_memory()
         write = write_csv if fmt == "csv" else write_jsonl

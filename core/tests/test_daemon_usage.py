@@ -15,11 +15,12 @@ import csv
 import json
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 from websockets.asyncio.client import connect
 
+from tests.platform_helpers import skip_posix_file_modes
 from tstd.audit import AuditStore
 from tstd.daemon import Daemon
 from tstd.protocol import PROTOCOL_VERSION
@@ -199,6 +200,20 @@ async def test_export_usage_writes_jsonl_and_defaults_to_it(tmp_path: Path) -> N
     assert lines[0]["tier"] == "brain"
     # The TD-903 exporter's ISO-8601 UTC stamps, not raw epoch seconds.
     assert lines[0]["ts"].endswith("+00:00")
+
+
+@skip_posix_file_modes
+@pytest.mark.parametrize("fmt", ["jsonl", "csv"])
+async def test_exports_of_one_second_are_files_of_their_own_and_owner_only(
+    tmp_path: Path, fmt: Literal["jsonl", "csv"]
+) -> None:
+    """TD-5606: the second one was written over the first, and others could read both."""
+    _seed(tmp_path)
+    daemon = Daemon(data_dir=tmp_path)
+    told = [json.loads(await daemon._usage_export(fmt))["path"] for _ in range(4)]
+    files = sorted((tmp_path / "exports").iterdir())
+    assert [str(path) for path in files] == sorted(told)
+    assert {path.stat().st_mode & 0o777 for path in files} == {0o600}
 
 
 @pytest.mark.asyncio

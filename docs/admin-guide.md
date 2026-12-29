@@ -147,7 +147,7 @@ the project ([configuration.md §4](configuration.md#4-tstconfigyaml--the-worksp
 | `<folder>.backup-<version>-<date>`, `….incomplete` (beside the data folder) | Copies made by **Continue with a backup…** (§4), and a copy that failed its check. Each holds the chats and the audit log. |
 
 **Permissions.** On Linux and macOS, `config.yaml`, `sessions.json`, `port.json`, `remote-token`,
-`audit.db` with its WAL and SHM, `session_index.db`, audit exports, support bundles, `tstd.log` and
+`audit.db` with its WAL and SHM, `session_index.db`, audit and usage exports, support bundles, `tstd.log` and
 `tstd.stderr.log` are owner-only (0600). A `config.yaml` that an earlier version made becomes
 owner-only at the next start. On Windows those modes do nothing: the folder's own
 permissions protect the files, and any local Administrator can read the port file's token
