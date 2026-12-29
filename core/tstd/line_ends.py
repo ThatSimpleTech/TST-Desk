@@ -541,16 +541,23 @@ def _turned(found: Sequence[Part], k: int) -> tuple[bool, bool]:
 
     group = alone or any(n < own for n in signs)
     return (
-        bool(signs) and group and turns(range(k, closed(found, k + alone)[0])),
+        bool(signs) and group and turns(_piped(found, k, group=True)),
         not alone and any(n >= own for n in signs) and turns(_piped(found, k)),
     )
 
 
-def _piped(found: Sequence[Part], k: int) -> range:
+def _piped(found: Sequence[Part], k: int, *, group: bool = False) -> range:
     """The places of the pipe that command *k* begins, with what stands in its words. *k* may
-    begin a loop."""
+    begin a loop, or be the ``!`` in front of a *group*."""
     end, left = k + 1, bool(found[k].closes)
-    if found[k].words[:1] in _LOOPS:
+    if group:
+        at = found[k].led.index("!")
+        if "{" in found[k].led[at:]:
+            before = replace(found[k], led=found[k].led[:at], words=(), closes="")
+            end, left = closed(found, k, len(list(signs_of(before))))
+        else:
+            end, left = closed(found, k + _alone(found, k))
+    elif found[k].words[:1] in _LOOPS:
         end, left = closed(found, k, len(found[k].opens))
     for n in range(k + 1, len(found)):
         if n < end or found[n].depth > found[k].depth:

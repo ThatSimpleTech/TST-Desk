@@ -10,7 +10,7 @@ command.
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 from typing import Literal
 
@@ -36,6 +36,8 @@ _QUOTED = {
 #: ``>| file`` is a ``>`` that also writes over a protected file; the scanner sees a pipe.
 _OVERWRITE = re.compile(rf"({_QUOTED[True].pattern})|>\|", re.S)
 _BOTH_STREAMS = re.compile(rf"({_QUOTED[True].pattern})|(?<!&)&>(>?)", re.S)
+#: ``<<EOF``, ``<<-'EOF'``, and not ``<<<``.
+_FEEDS = re.compile(r"""(?<!<)<<-?[ \t]*(?:(['"])([\w.+-]+)\1|\\?([\w.+-]+))""")
 _CONDITIONS = frozenset({"if", "elif", "while", "until"})
 #: ``$((n + 1))``, ``((n++))`` and ``[[ $a == b ]]``, where the scanner stops.
 _SUM = re.compile(r"(\$|\bfor\s*)?\(\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)\)")
@@ -220,8 +222,27 @@ def _scanned(command: str) -> Scanner:
 def as_bash(command: str) -> str:
     """*command*, which bash ran, for the readers here: ``&> file`` takes both streams there,
     as ``>& file`` does. In a plain ``sh``, as a container may have, it leaves the command
-    running, and that is how a line is read of which nobody knows what ran it."""
-    return _BOTH_STREAMS.sub(lambda found: found[1] or (">> " if found[2] else ">& "), command)
+    running, and that is how a line is read of which nobody knows what ran it. So is the text
+    of a heredoc, which another program gets: ``sh <<'EOF'``."""
+    read, at = [], 0
+    for begins, ends in [*_heredocs(command), (len(command), len(command))]:
+        own = command[at:begins]
+        read += [_BOTH_STREAMS.sub(lambda f: f[1] or (">> " if f[2] else ">& "), own)]
+        read += [command[begins:ends]]
+        at = ends
+    return "".join(read)
+
+
+def _heredocs(command: str) -> Iterator[tuple[int, int]]:
+    """Where the texts of the heredocs of *command* begin and end."""
+    at = 0
+    while (feeds := _FEEDS.search(command, at)) and (line := command.find("\n", feeds.end())) >= 0:
+        ends = line + 1
+        for one in _FEEDS.finditer(command, feeds.start(), line):
+            closing = re.compile(rf"^\t*{re.escape(one[2] or one[3])}$", re.M).search(command, ends)
+            ends = closing.end() if closing is not None else len(command)
+        yield line + 1, ends
+        at = ends
 
 
 def leaves_a_list_out(command: str) -> bool:

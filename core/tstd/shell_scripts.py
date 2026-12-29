@@ -14,8 +14,9 @@ from dataclasses import replace
 from itertools import pairwise
 
 from .command_runners import bare
-from .plain_checks import INTERPRETERS
+from .plain_checks import INTERPRETERS, plainly_a_check
 from .policy_shell_words import SHELLS, program_name, run_strings
+from .shell_functions import with_functions
 from .shell_parts import Part, parts
 
 _LEADS = frozenset({"if", "then", "elif", "else", "while", "until", "do"})
@@ -23,6 +24,20 @@ _LEADS = frozenset({"if", "then", "elif", "else", "while", "until", "do"})
 _FED = frozenset({"-", "/dev/stdin", "/dev/fd/0"})
 #: Options of a shell with the ``o`` or ``O`` among them: ``-euo pipefail``.
 _TAKES_A_NAME = re.compile(r"^([-+])([A-Za-z]*)[oO]([A-Za-z]*)$")
+
+
+def cut_line(command: str) -> list[Part] | None:
+    """The commands of *command* as :func:`tstd.shell_parts.parts` cuts them, with those of
+    a function of its own where the line calls it to run a check, or to leave."""
+    found = parts(command)
+    return with_functions(found, command, _decides) if found else found
+
+
+def _decides(found: Sequence[Part]) -> bool:
+    """Whether *found* holds a check, or ends the line: ``fail() { echo "$1"; exit 1; }``."""
+    inner = with_scripts(found) or ()
+    leaves = any(part.words[:1] == ("exit",) for part in inner)
+    return leaves or any(plainly_a_check(bare(part.words)) for part in inner)
 
 
 def with_scripts(found: Sequence[Part]) -> list[Part] | None:
@@ -38,7 +53,7 @@ def with_scripts(found: Sequence[Part]) -> list[Part] | None:
             if part.source:  # `python3 < check.py` runs what `python3 check.py` does
                 kept = [word for word in part.words if word not in _FED]
                 part = replace(part, words=(*kept, part.source))
-        cut = parts(script) if script else []
+        cut = cut_line(script) if script else []
         inner = with_scripts(cut) if cut is not None else None
         if inner is None:
             return None

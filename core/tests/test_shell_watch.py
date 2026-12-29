@@ -226,6 +226,39 @@ async def test_a_code_that_nobody_explains_keeps_the_line_open(session: Session)
 
 
 @needs_bash
+async def test_a_text_that_another_shell_gets_is_not_read_as_bash_reads_it(
+    session: Session,
+) -> None:
+    """``&>`` leaves the command running in the plain ``sh`` of many computers."""
+    root = Path(session.workspace_path)
+    checks = JobChecks(session)
+    command = "npm test 0; sh <<'SH'\npytest 1 &> made\nSH"
+    output = await run_shell(session, command)
+    checks.track(
+        [("shell", {"command": command}, ToolResult("1", "shell", "success", output))], root
+    )
+    open_checks = [*checks.failing, *checks.unsettled]
+    assert [check.command for check in open_checks] == [" ".join(command.split())]
+
+
+@needs_bash
+async def test_a_check_in_a_function_that_failed_is_not_forgotten(session: Session) -> None:
+    """Known is how the first one ended, and only the last of the others gives its code."""
+    root = Path(session.workspace_path)
+    checks = JobChecks(session)
+    runs = 'run() { echo "+ $*"; "$@"; }\nrun pytest 1\nrun npm run build 0'
+    command = f'npm test 0; echo "exit: $?"\n{runs}'
+    output = await run_shell(session, command)
+    checks.track(
+        [("shell", {"command": command}, ToolResult("1", "shell", "success", output))], root
+    )
+    assert [check.names for check in checks.unsettled] == [frozenset({("pytest", "1")})]
+    again = ToolResult("2", "shell", "success", "exit code: 0\n── stdout ──\n3 passed")
+    checks.track([("shell", {"command": "pytest 1"}, again)], root)
+    assert not checks.unsettled
+
+
+@needs_bash
 async def test_a_line_that_leaves_with_a_code_of_its_own_did_not_pass(session: Session) -> None:
     """Each of its checks passed, and the line itself said that something was wrong. It is
     over once the same line ends well."""

@@ -35,7 +35,7 @@ from .line_ends import line_end, signs_of
 from .look_only import part_looks
 from .plain_checks import INTERPRETERS, given_code, plainly_a_check
 from .shell_parts import Part, parts
-from .shell_scripts import with_scripts
+from .shell_scripts import cut_line, with_scripts
 from .tool_lookups import asks_about_itself
 from .tools.shell_write_forms import perl_files
 
@@ -273,7 +273,7 @@ def read_line(command: str, root: Path | None = None) -> CheckLine | None:
     """The checks of *command*, or None when it holds none. *root* is where it starts."""
     if not command.strip():
         return None
-    cut = parts(command)
+    cut = cut_line(command)
     found = with_scripts(cut) if cut is not None else None
     if found is None:
         return _uncut(command)

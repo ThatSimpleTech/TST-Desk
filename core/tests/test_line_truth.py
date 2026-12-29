@@ -31,6 +31,17 @@ TOLD = [
     "bash -euo pipefail <<EOF\nnpm test | cat\necho ok\nEOF",
     "set -e; bash -ec 'npm test; ls'",
     "bash -o pipefail -c 'npm test | cat'",
+    # A function of the line's own runs what its body says.
+    'run() { "$@"; }; run npm test && run pytest',
+    'set -e; run() { echo "+ $*"; "$@"; }; run npm test; run pytest',
+    "check() { npm test || exit 1; }; check; ls",
+    "check() { npm test || return 1; pytest; }; check",
+    'function run { "$@"; }; if ! run npm test; then exit 1; fi',
+    'step() { echo "== $1"; shift; "$@"; }; step tests npm test && step more pytest',
+    'bad=0; run() { "$@" || bad=1; }; run npm test; run pytest; exit $bad',
+    'npm() { command npm "$@"; }\nnpm test',
+    'fail() { echo "$1"; exit 1; }; npm test || fail bad; ls',
+    'run() { x=$("$@") || exit 1; echo "$x"; }; run npm test; run pytest',
     "bash <<'EOF'\nnpm test\nexit $?\nEOF",
     "bash <<EOF && pytest\nnpm test\nEOF",
     "sh <<-EOF\n\tnpm test\n\tEOF",
@@ -99,6 +110,20 @@ HIDING = [
     "bash -euo pipefail <<'SH'\nnpm test || true\nSH",
     "bash -eo pipefail -c 'npm test | cat; pytest && ls; ls'",
     "bash -o pipefail -c 'npm test; pytest | cat'",
+    "set -o pipefail; ! { ls; } | npm test | cat",
+    "set -o pipefail; ! (cd . && ls) | cat | npm test",
+    "set -o pipefail; ! { (ls) | cat; ls; } | npm test",
+    'run() { echo "+ $*"; "$@"; }; run npm test; run pytest',
+    "check() { npm test || { ls; exit 1; }; }; check | cat",
+    'run() { "$@" > log 2>&1; echo "$1: $?"; }; run npm test',
+    "check() { npm test || return 1; }; check; ls",
+    'function run { x=$("$@"); echo "$x"; }; run npm test; run pytest',
+    'run() { "$@" | cat; }\nrun npm test && ls',
+    "inner() { npm test; ls; }; outer() { inner && pytest; }; outer",
+    "check() { npm test; }; ls",
+    "bash -c 'run() { \"$@\"; }; run npm test; run pytest'",
+    'run() { eval "$1"; }; run "npm test | cat"',
+    'each() { for i in 1 2; do "$@"; ls; done; }; each npm test',
     "case b in a) npm test;; b) pytest; ls;; esac && ls",
     "case c in a|b) npm test;; c|d) (pytest; ls) | cat;; esac",
     "! case b in a) ls;; b) npm test;; esac",
@@ -176,6 +201,24 @@ def test_a_code_that_tells_is_read(bash: Path, tmp_path: Path, line: str) -> Non
             assert _read(line, code)["failed"] & {
                 name for name, passed in did.items() if not passed
             }
+
+
+def test_a_function_is_known_by_what_it_runs() -> None:
+    """So a run of the same tests without the function speaks for them too."""
+    found = read_line('run() { echo "+ $*"; "$@"; }; run timeout 60 npm test -- --run')
+    alone = read_line("npm test -- --run")
+    assert found is not None and alone is not None
+    assert found.names == found.plain == alone.names
+    helper = read_line('log() { echo "$1"; }; npm test; log done')
+    assert helper is not None and ("npm", "test") in helper.read(0).hidden
+
+
+def test_functions_that_call_each_other_are_read_at_once() -> None:
+    twice = "; ".join(f"f{n}() {{ f{n - 1}; f{n - 1}; }}" for n in range(1, 40))
+    found = read_line(f"f0() {{ npm test; }}; {twice}; f39")
+    assert found is not None and not found.read(0).passed & {("npm", "test")}
+    itself = read_line("again() { npm test; again; }; again")
+    assert itself is not None and ("npm", "test") in itself.read(0).hidden
 
 
 def test_a_file_that_is_not_there_was_not_asked_for_nothing(tmp_path: Path) -> None:
