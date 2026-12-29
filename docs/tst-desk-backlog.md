@@ -18738,6 +18738,39 @@ line in Settings, the key `computer_use.browser_program`, and Windows, where the
 
 **Size:** 8 · **Depends on:** TD-5471 · **Status:** In progress
 
+### TD-5592 — A closed-off space that stays open for a chat
+
+In the closed-off space for commands (TD-5138) every command gets a space of its own, which ends with it. A server
+is gone before the next command can ask it, `/tmp` is empty again, and nothing outside reaches a port in there. So
+the agent can't start a web page and look at it, and people leave the space off.
+
+The space itself, used by nothing yet:
+
+- [x] `ChatBox` opens one space for a folder and keeps it. Each command is started in it and has the same face as any
+      other: output, errors, exit code, process group, time limit, background job
+- [x] A server and the files in `/tmp` are there for the next command
+- [x] A port in it is reached from this computer, on `127.0.0.1` and `::1`, under the same number when that is free.
+      The way in can be closed by itself
+- [x] The walls are those of `build_plan`. It says when a wall would stand elsewhere now, because the settings or the
+      websites changed or a shut file was replaced. Until it is opened again, a process in it can write a file that was
+      put in a shut one's place
+- [x] No file of the engine is lent to it, and none of the engine's environment
+- [x] A project without `.git` can't be given one from in there, also not by a process that a command left behind.
+      `AGENTS.md` and `CLAUDE.md` made in there are moved aside, at the latest when the space ends
+- [x] A command can neither stop nor end the program that starts the commands, and can't answer in its place
+- [x] Nothing runs on when it ends: closed, its runner killed, or its engine killed
+- [x] A command keeps the memory cap it has today. The space has none of its own
+- [x] The packaged app is its own runner (`tstd --box-runner`), so no Python is needed for that
+- [x] A command no longer dies with "Bad file descriptor" when its way to the listed websites has file number 9
+
+Still to come: the shell tool uses it, one for each chat; `.git` open but for its settings; caches of its own; the
+list of websites; the switch in Settings.
+
+- [ ] Commands of a chat run in its space, and a new one is opened when it ended or no longer fits
+- [ ] Settings, Permissions: "Run commands in a closed-off space"
+
+**Size:** 8 · **Depends on:** TD-5138, TD-5306, TD-5116 · **Status:** In progress
+
 ### TD-5605 — What the reviews of the repairs found, in the engine and in the window
 
 Four readers tried to break the seven repair parts. In the engine they found work that could still be lost, a "Done

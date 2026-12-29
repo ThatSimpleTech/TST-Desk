@@ -45,6 +45,11 @@ if __name__ == "__main__":
         from tstd.read_aloud_engine import serve
 
         raise SystemExit(serve(Path(sys.argv[2])))
+    if sys.argv[1:2] == ["--box-runner"]:
+        # TD-5592: the program inside a chat's closed-off space.
+        from tstd.sandbox.box_runner import run
+
+        raise SystemExit(run(int(sys.argv[2])))
     from tstd.daemon import main
 
     main()
