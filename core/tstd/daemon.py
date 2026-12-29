@@ -7459,10 +7459,10 @@ class Daemon:
                 await self._note_told(shown=True)
             return report.model_dump_json()
 
-        # ── Carry on with a newer version's data (TD-5399) ─────────────
         if isinstance(msg, GetUndoSize | FreeUpUndo):
             return await self._handle_undo_space(msg)
 
+        # ── Carry on with a newer version's data (TD-5399) ─────────────
         if isinstance(msg, PlanDataBackup | ContinueWithBackup):
             return await self._handle_data_backup(msg)
 
