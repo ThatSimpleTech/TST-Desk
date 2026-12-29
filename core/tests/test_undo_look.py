@@ -113,13 +113,16 @@ def test_odd_files(project: Project) -> None:
 def test_a_file_that_cannot_be_read_is_named_and_left_alone(project: Project) -> None:
     project.write("secret", "s").chmod(0)
     project.write("open", "o")
+    project.write("shut", "s")
     start = project.turn()
-    end = project.shell("rm -f secret; chmod 0 open")
+    end = project.shell("rm -f secret; echo new > open; chmod 0 open shut")
     changed = {c.path: c.lost for c in project.changed(start, end)}
-    assert changed == {"secret": "read", "open": None}
-    done = project.store.put_back("A", 9, start, ["secret", "open"])
+    assert changed == {"secret": "read", "open": None, "shut": None}
+    done = project.store.put_back("A", 9, start, ["secret", "open", "shut"])
     # The present state of "open" could not be kept, so it isn't written over.
+    # "shut" holds what it held: only its rights come back.
     assert done.not_done == {"secret": "read", "open": "only_copy"}
+    assert project.text("shut") == "s"
 
 
 @posix_only
@@ -132,10 +135,12 @@ def test_a_folder_that_cannot_be_read_and_then_can(project: Project) -> None:
     start = project.turn()
     assert project.store.not_covered() == {"theirs": "read"}
     end = project.shell("chmod 700 theirs; chmod 0 mine; echo c > c.txt")
-    assert project.changes(start, end) == {"c.txt": ("added", "this")}
+    rights = {name: ("changed", "this") for name in ("mine", "theirs")}
+    assert project.changes(start, end) == {"c.txt": ("added", "this"), **rights}
     project.write("theirs/b.txt", "typed")
     later = project.shell("chmod 700 mine; rm mine/a.txt")
     assert project.changes(end, later) == {
+        "mine": ("changed", "this"),
         "mine/a.txt": ("removed", "this"),
         "theirs/b.txt": ("changed", "hand"),
     }
@@ -176,10 +181,10 @@ def test_two_writes_within_one_tick_of_the_clock_are_both_seen(project: Project)
 def test_a_racy_stamp_is_read_again(project: Project, monkeypatch: pytest.MonkeyPatch) -> None:
     """The stamp says "the same", the content doesn't: as when the clock ticked too coarsely."""
     monkeypatch.setattr(undo_scan, "RACY_NS", 10**12)
-    path = project.write("a.txt", "1111")
-    start = project.turn()
     monkeypatch.setattr("tstd.undo_look._stamp", lambda st: "the same stamp")
     monkeypatch.setattr("tstd.undo_look.stamp_of", lambda st: "the same stamp")
+    path = project.write("a.txt", "1111")
+    start = project.turn()
     path.write_text("2222")
     end = project.call(lambda: None)
     assert project.changes(start, end) == {"a.txt": ("changed", "hand")}

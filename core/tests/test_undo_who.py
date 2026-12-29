@@ -73,14 +73,15 @@ def test_what_another_chat_did_during_a_whole_call_is_not_booked_to_it(project: 
     assert project.changes(project.turn("B"), end) == {}
 
 
-def test_a_file_tool_knows_its_own_change_while_another_chat_is_at_work(project: Project) -> None:
+def test_a_file_tools_change_while_another_chats_command_runs(project: Project) -> None:
+    """The command may have written into the same file, so it is nobody's for certain."""
     start = project.turn("A")
     project.point("before", "b1", "B")
     project.call(lambda: project.write("a", "A's tool"), "A", ["a"])
     project.write("b", "B's command")
     end = project.point("after", "b1", "B")
     assert project.changes(start, end) == {
-        "a": ("changed", "this"),
+        "a": ("changed", "unsure"),
         "b": ("changed", "other_chat"),
     }
 

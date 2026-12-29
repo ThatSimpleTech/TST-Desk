@@ -55,9 +55,15 @@ def _loose(name: bytes) -> str:
 
 
 def names(paths: Sequence[str]) -> list[bytes]:
-    """Paths that a caller took from the store. One that leads out of the project is refused."""
+    """Paths that a caller took from the store. One that leads out of the project is refused.
+
+    "." is the project's own folder.
+    """
     found = []
     for path in paths:
+        if path == ".":
+            found.append(b"")
+            continue
         name = os.fsencode(path).replace(os.sep.encode(), b"/")
         if not name or name.startswith(b"/") or {b"", b".", b".."} & set(name.split(b"/")):
             raise ValueError(f"not a path of the project: {path!r}")
@@ -65,4 +71,9 @@ def names(paths: Sequence[str]) -> list[bytes]:
     return found
 
 
-__all__ = ["as_listed", "below", "names"]
+def shown(path: bytes) -> str:
+    """The other way round."""
+    return os.fsdecode(path or b".")
+
+
+__all__ = ["as_listed", "below", "names", "shown"]

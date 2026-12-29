@@ -195,7 +195,7 @@ def test_nothing_is_written_through_a_link(project: Project, tmp_path: Path) -> 
     assert not (project.top / "src").is_symlink() and list(outside.iterdir()) == []
 
 
-@pytest.mark.parametrize("path", ["../x", "/etc/x", "a/../../x", "", "a//b", "."])
+@pytest.mark.parametrize("path", ["../x", "/etc/x", "a/../../x", "", "a//b", "./x"])
 def test_paths_out_of_the_project_are_refused(project: Project, path: str) -> None:
     start = project.turn()
     with pytest.raises(ValueError, match="not a path of the project"):

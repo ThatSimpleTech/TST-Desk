@@ -39,11 +39,14 @@ import time
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 
-from .undo_paths import names
+from .undo_pack import LINK
+from .undo_paths import names, shown
 from .undo_points import FAILS, PUT_BACK, PUT_BACK_DONE, Points
 from .undo_put_back import PutBack, Putting
 from .undo_room import Off, Room, real
+from .undo_tools import said
 from .undo_view import Change, GitState, Kept, PointGone, Step, View
+from .undo_who import Call
 
 #: Points older than this go (:func:`tstd.undo_upkeep.expire`).
 KEEP_DAYS = 30
@@ -62,10 +65,15 @@ class UndoStore(Points):
 
     @classmethod
     def for_project(cls, data_dir: Path, path: Path) -> UndoStore:
-        """The one store of the folder *path*. Nothing is written before its first point."""
+        """The one store of the folder *path*. Nothing is written before its first point.
+
+        It stays the store of *path* when a command puts a link there: what lay
+        in the folder can come back, and what the link leads to isn't the project.
+        """
         home, folder = Path(os.path.realpath(data_dir)), real(path)
         with _shared:
-            store = _stores.get((home, folder))
+            store = _stores.get((home, os.path.abspath(os.fsencode(path))))
+            store = store or _stores.get((home, folder))
             if store is None:
                 room = _rooms.setdefault(home, Room(home))
                 store = _stores[(home, folder)] = cls(room, folder)
@@ -121,14 +129,21 @@ class UndoStore(Points):
         with self._view() as view:
             return view.git_states(a, b)
 
-    def not_covered(self) -> dict[str, str]:
-        """What the last whole look left out, and why.
+    def not_covered(self, since: int | None = None) -> dict[str, str]:
+        """What the looks left out, and why: as things are now, and what is gone meanwhile.
 
         ``tool``: a tool makes it again; ``own``: the app's data; ``read``: it
-        can't be read; ``room``: a history that could not be kept.
+        can't be read; ``room``: a history that could not be kept; ``link``: the
+        project's own folder was replaced by one (it is "." here). What is gone
+        is named as long as there is a point from before, or for *since* that
+        point only.
         """
         with self._view() as view:
-            return {os.fsdecode(path): why for path, why in view.index.left_out().items()}
+            left = {**view.index.lost(since), **view.index.left_out()}
+            top = view.index.now_at(b"")
+            if top is not None and top.obj[:1] == LINK:
+                left[b""] = "link"
+            return {shown(path): said(why) for path, why in left.items()}
 
     def put_back(
         self,
@@ -161,15 +176,29 @@ class UndoStore(Points):
                     putting = Putting(self.top, view, session_id, to)
                     putting.ask(wanted, texts)
                     putting.ask_git(folders)
-                    putting.run()
+                    with self._told(session_id, putting):
+                        putting.run()
             except FAILS as e:
                 raise CannotPutBack(self._failed(e)) from e
-            touched = [os.fsdecode(path) for path in putting.touched()]
-            after = self._after_putting_back(session_id, seq, touched)
-            return putting.result(before, after)
+            # git's objects are looked at as a whole only.
+            named = None if putting.git else frozenset(putting.touched())
+            return putting.result(before, self._after_putting_back(session_id, seq, named))
 
-    def _after_putting_back(self, session: str, seq: int, touched: list[str]) -> int | None:
-        named = frozenset(os.fsencode(path) for path in touched)
+    @contextlib.contextmanager
+    def _told(self, session: str, putting: Putting) -> Iterator[None]:
+        """The folders near this one know meanwhile that *putting* is at work there."""
+        now = time.time_ns()
+        call = Call(session, "", putting.named(), look_began=now, began=now, top=self.top)
+        self._announce(call, here=False)
+        try:
+            yield
+        finally:
+            call.ended = time.time_ns()
+            self._over(call)
+
+    def _after_putting_back(
+        self, session: str, seq: int, named: frozenset[bytes] | None
+    ) -> int | None:
         try:
             return self._look(session, seq, PUT_BACK_DONE, "", None, named)
         except FAILS as e:  # what was put back stands in the index: the next look knows it

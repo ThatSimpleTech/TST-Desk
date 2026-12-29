@@ -15,8 +15,10 @@ Against a call speaks
 - that the person changed this very file since the chat's last message;
 - that no look could be made before the call, or that the engine ended during it.
 
-A file tool names its paths. A change of theirs, seen before and after the tool
-ran, is the tool's, whoever else is at work.
+A file tool names its paths, and may have changed those only. It counts for them
+from its start until a look has seen what it did: when another call's look comes
+first, both may have done it. And a command of another chat that ran at the same
+time may have written into the same file, so then it isn't certain either.
 
 What nobody can see from outside: that a person saves a file which a command,
 running at that moment, had nothing to do with. If nothing above speaks for
@@ -29,6 +31,7 @@ import json
 import threading
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from typing import Literal
 
 from .undo_scan import in_git
@@ -54,10 +57,33 @@ class Call:
     began: int = 0  # when that look was done, and the call could begin
     ended: int | None = None  # when it returned, before the look after it
     cut: bool = False  # no look before it, or the engine ended while it ran
+    top: bytes = b""  # the folder that ``paths`` are below
+
+    def may(self, top: bytes, path: bytes) -> bool:
+        """Whether the call can have changed *path* of the folder *top*."""
+        return self.paths is None or _joined(top, path) in _reach(self.top, self.paths)
+
+    def ran_since(self, moment: int) -> bool:
+        return self.ended is None or self.ended >= moment
 
     @property
     def token(self) -> str:
         return f"{'j' if self.running else 'c'}:{self.session}"
+
+
+def _joined(top: bytes, path: bytes) -> bytes:
+    return top + b"/" + path if path else top
+
+
+@lru_cache(maxsize=256)
+def _reach(top: bytes, paths: frozenset[bytes]) -> frozenset[bytes]:
+    """*paths* and the folders above them, which a tool makes when they aren't there."""
+    found = set()
+    for path in paths:
+        while path:
+            found.add(_joined(top, path))
+            path = path.rpartition(b"/")[0]
+    return frozenset(found)
 
 
 @dataclass
@@ -68,6 +94,7 @@ class Watch:
     chat with its own copy of the repository shares nothing else.
     """
 
+    top: bytes = b""
     open: list[tuple[Call, bool]] = field(default_factory=list)
     since: list[tuple[Call, bool]] = field(default_factory=list)
     #: No whole look yet since the store was opened, or the last one failed:
@@ -76,34 +103,41 @@ class Watch:
 
     def begin(self, call: Call, git_only: bool = False) -> None:
         self.open.append((call, git_only))
-        if call.paths is None:
-            self.since.append((call, git_only))
+        self.since.append((call, git_only))
 
     def end(self, call: Call) -> None:
         self.open = [(c, g) for c, g in self.open if c is not call]
         if len(self.since) > _MANY:
             self._merge()
 
-    def looked(self, booked: list[Call]) -> None:
+    def looked(self, booked: list[Call], began: int) -> None:
         """The whole folder was looked at, and *booked* have their share of what was found.
 
-        What still runs can have a part in what follows, and so can a call
-        that began since the booking.
+        What still runs can have a part in what follows. So can a call that
+        ended after the look *began*: it may have changed what was seen by then.
         """
-        over = {id(c) for c in booked} - {id(c) for c, _ in self.open}
+        still = {id(c) for c, _ in self.open}
+        over = {
+            id(c) for c in booked if id(c) not in still and (c.ended is None or c.ended < began)
+        }
         self.since = [(c, g) for c, g in self.since if id(c) not in over]
         self.gap = False
+
+    def seen(self, call: Call) -> None:
+        """What the file tool *call* did was looked at: nothing that follows is its doing."""
+        self.since = [(c, g) for c, g in self.since if c is not call]
 
     def _merge(self) -> None:
         """Make one of each chat's calls that are over: nobody looks here, but others work near."""
         still = {id(c) for c, _ in self.open}
-        merged: dict[tuple[str, bool, bool, bool], Call] = {}
+        merged: dict[tuple[str, bool, bool, bool, bytes | None], Call] = {}
         kept = []
         for call, git_only in self.since:
             if id(call) in still:
                 kept.append((call, git_only))
                 continue
-            key = (call.session, call.running, call.cut, git_only)
+            named = None if call.paths is None else call.top
+            key = (call.session, call.running, call.cut, git_only, named)
             one = merged.get(key)
             if one is None:
                 merged[key] = replace(call, call_id="")
@@ -111,19 +145,25 @@ class Watch:
             one.look_began = min(one.look_began, call.look_began)
             one.began = min(one.began, call.began)
             one.ended = max(one.ended or 0, call.ended or 0)
+            if one.paths is not None and call.paths is not None:
+                one.paths |= call.paths
         self.since = [(call, key[3]) for key, call in merged.items()] + kept
 
     def find(self, session: str, call_id: str) -> Call | None:
         wanted = (session, call_id)
         return next((c for c, _ in self.open if (c.session, c.call_id) == wanted), None)
 
-    def suspects(self, path: bytes, named: Call | None) -> list[Call]:
-        """Everybody who may have changed *path*; *named* is the file tool that has just ended."""
-        if named is not None:
-            others = (c for c, _ in self.open if c is not named and path in (c.paths or ()))
-            return [named, *others]
+    def suspects(self, path: bytes, tool: Call | None) -> list[Call]:
+        """Everybody who may have changed *path*; *tool* is the file tool that has just ended.
+
+        The look before the tool saw *path* too, so only who ran since then can
+        have a part in what is found after it.
+        """
         git = in_git(path)
-        return [c for c, git_only in self.since if git or not git_only]
+        calls = [c for c, only in self.since if (git or not only) and c.may(self.top, path)]
+        if tool is None:
+            return calls
+        return [tool, *(c for c in calls if c is not tool and c.ran_since(tool.look_began))]
 
 
 def booking(calls: Iterable[Call], doubt: bool = False) -> str:
@@ -172,7 +212,7 @@ class Board:
     def add(self, folder: bytes, repository: bytes) -> Watch:
         """A watch for *folder*, or the one it has; it learns of what runs near it already."""
         with self.lock:
-            watch, _ = self._watches.get(folder, (Watch(), b""))
+            watch, _ = self._watches.get(folder, (Watch(folder), b""))
             self._watches[folder] = (watch, repository)
             known = {id(c) for c, _ in watch.open}
             for near, git_only in self.neighbours(folder):

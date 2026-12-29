@@ -26,9 +26,11 @@ from pathlib import Path
 
 from .data_dir_lock import DataDirLock
 from .logging import get_logger
-from .undo_big import BigFiles, Copier
-from .undo_git import GitObjects, repository_of
+from .undo_big import BigFiles
+from .undo_copier import Copier
+from .undo_git import repository_of
 from .undo_index import Index, NewerIndex
+from .undo_objects import GitObjects
 from .undo_pack import BIG, SMALL, Pack, connect
 from .undo_who import Board
 

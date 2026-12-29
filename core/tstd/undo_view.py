@@ -8,8 +8,9 @@ from functools import partial
 from typing import Literal
 
 from .undo_git import head
-from .undo_index import Index, State
+from .undo_index import Index, Row, State
 from .undo_pack import BIG, FOLDER, LINK, NOT_KEPT, SMALL
+from .undo_paths import shown
 from .undo_room import Held
 from .undo_scan import in_git
 from .undo_who import By, by, together
@@ -23,12 +24,12 @@ class PointGone(LookupError):
 
 @dataclass(frozen=True)
 class Change:
-    """One file that differs between two points.
+    """One file that differs between two points, or a folder that has other rights.
 
     ``by`` is one word for all that happened to it in between, ``parts`` the
     word of each change, oldest first. ``lost`` says why the older state can't
     be given back (``overwritten``, ``room``, ``read``, ``online``,
-    ``changing``, ``gone``), or is None.
+    ``changing``, ``gone``), or is None. "." is the project's own folder.
     """
 
     path: str
@@ -78,9 +79,23 @@ def as_file(state: State | None) -> State | None:
     return None if state is None or state.obj == FOLDER else state
 
 
+def of_git(row: Row) -> bool:
+    """Whether a change is one of a repository, and not of a file of the project's."""
+    own = row.path == b".git" or row.path.endswith(b"/.git")
+    return in_git(row.path) or (own and (_is_folder(row.before) or _is_folder(row.after)))
+
+
+def _is_folder(state: State | None) -> bool:
+    return state is not None and state.obj == FOLDER
+
+
+def _named(path: str) -> bytes:
+    return b"" if path == "." else os.fsencode(path)
+
+
 def repository(path: bytes) -> bytes:
     """The ``.git`` folder that *path* lies in."""
-    before, _, _ = (b"/" + path).partition(b"/.git/")
+    before, _, _ = (b"/" + path + b"/").partition(b"/.git/")
     return before[1:] + b"/.git" if before else b".git"
 
 
@@ -100,30 +115,31 @@ class View:
 
     def changed(self, a: int, b: int) -> list[Change]:
         chat = self.chat_of(a, b)
-        grouped: dict[bytes, list[tuple[State | None, State | None, By]]] = {}
+        grouped: dict[bytes, list[Row]] = {}
         for row in self.index.changes(a, b):
-            if not in_git(row.path):
-                step = (as_file(row.before), as_file(row.after), by(row.booked, chat))
-                grouped.setdefault(row.path, []).append(step)
+            if not of_git(row):
+                grouped.setdefault(row.path, []).append(row)
         found = []
-        for path, steps in sorted(grouped.items()):
-            before, after = steps[0][0], steps[-1][1]
+        for path, rows in sorted(grouped.items()):
+            before, after = rows[0].before, rows[-1].after
+            if not (_is_folder(before) and _is_folder(after)):  # else its rights may differ
+                rows = [r._replace(before=as_file(r.before), after=as_file(r.after)) for r in rows]
+                before, after = rows[0].before, rows[-1].after
             if before == after:
                 continue
-            parts = tuple(who for one, two, who in steps if one != two)
+            parts = tuple(by(r.booked, chat) for r in rows if r.before != r.after)
             how: How = "added" if before is None else "removed" if after is None else "changed"
-            found.append(
-                Change(os.fsdecode(path), how, together(parts), parts, self.why_lost(before))
-            )
+            how = how if path else "changed"  # the project's own folder: a link lies there now
+            found.append(Change(shown(path), how, together(parts), parts, self.why_lost(before)))
         return found
 
     def read(self, point: int, path: str) -> bytes | None:
         self.chat_of(point)
-        return self.content_at(point, os.fsencode(path))
+        return self.content_at(point, _named(path))
 
     def look(self, point: int, path: str) -> Kept | None:
         self.chat_of(point)
-        state = self.index.at(point, os.fsencode(path))
+        state = self.index.at(point, _named(path))
         if state is None:
             return None
         kind, rest, size = state.obj[:1], state.obj[1:], 0
@@ -143,7 +159,7 @@ class View:
     def steps(self, a: int, b: int, path: str) -> list[Step]:
         chat = self.chat_of(a, b)
         found = []
-        for row in self.index.changes(a, b, os.fsencode(path)):
+        for row in self.index.changes(a, b, _named(path)):
             before, after = (
                 self.content(s) if s and s.obj[:1] == SMALL else None
                 for s in (row.before, row.after)
@@ -157,7 +173,7 @@ class View:
         chat = self.chat_of(a, b)
         words: dict[bytes, list[By]] = {}
         for row in self.index.changes(a, b):
-            if in_git(row.path):
+            if of_git(row):
                 words.setdefault(repository(row.path), []).append(by(row.booked, chat))
         found = []
         for git, parts in sorted(words.items()):
@@ -194,7 +210,7 @@ class View:
         if kind == BIG:
             return self.held.big.why_lost(int(rest))
         if kind == SMALL:
-            return None if self.held.pack.has(rest) else "gone"
+            return None if self.held.pack.sound(rest) else "gone"
         return rest.split(b" ")[0].decode() if kind == NOT_KEPT else None
 
 
@@ -207,5 +223,6 @@ __all__ = [
     "Step",
     "View",
     "as_file",
+    "of_git",
     "repository",
 ]

@@ -9,8 +9,8 @@ disk gives them: a name that is no text is kept like any other.
 
 Left out, and named by :class:`Walk` where a person could miss it:
 
-- folders that a package manager or tool fills again (``worktree_results``
-  keeps that list), and folders with a ``CACHEDIR.TAG``;
+- what a package manager or tool put into a folder of its own and can put
+  there again (:mod:`tstd.undo_tools`);
 - the app's own files in ``.tst`` and its data folder;
 - a file that can't be read, and one that lies online only: reading it would
   download it.
@@ -21,17 +21,18 @@ never change once written and are linked as they are (:mod:`tstd.undo_git`).
 
 from __future__ import annotations
 
-import errno
+import ctypes
 import os
 import stat
 import sys
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from typing import Any, cast
 
-from .worktree_results import _MARKED_FOLDERS, _SHARED_TST, _TOOL_FOLDERS
-
-WINDOWS = sys.platform == "win32"
+from .undo_place import WINDOWS, Place, look_at, reach
+from .undo_tools import is_tools, whose
+from .worktree_results import _SHARED_TST
 
 #: The disk's clock ticks this coarsely at worst: a file written twice within
 #: one tick has one stamp for two contents. A younger stamp is read again.
@@ -47,11 +48,6 @@ UNSURE = "?"
 #: (:mod:`tstd.undo_back`): never the project's own.
 HALF = b".tstd-undo-"
 
-#: The mark of a folder that a tool can fill again (bford.info/cachedir).
-_CACHE_TAG = b"CACHEDIR.TAG"
-_TOOL_NAMES = frozenset(os.fsencode(name) for name in _TOOL_FOLDERS)
-_SINGLE_MARKS = frozenset(os.fsencode(m) for m, _ in _MARKED_FOLDERS if "/" not in m)
-_DEEP_MARKS = tuple(os.fsencode(m) for m, _ in _MARKED_FOLDERS if "/" in m)
 _TST_SHARED = frozenset(os.fsencode(name) for name in _SHARED_TST)
 
 #: A file whose content lies online only: macOS ``SF_DATALESS``; Windows
@@ -113,7 +109,8 @@ class Walk:
     """One look at the whole folder: iterate it, then read ``left`` and ``object_folders``.
 
     ``left`` maps each path that was not looked into to why; ``object_folders``
-    are the stores of git objects met on the way.
+    are the stores of git objects met on the way. While a path is in hand,
+    ``place`` is the open folder it lies in.
     """
 
     top: bytes
@@ -121,108 +118,102 @@ class Walk:
     left: dict[bytes, str] = field(default_factory=dict)
     object_folders: list[bytes] = field(default_factory=list)
     halves: list[bytes] = field(default_factory=list)  # left by a kill in a putting back
+    place: Place | None = None
 
     def __iter__(self) -> Iterator[tuple[bytes, os.stat_result]]:
-        """Every file, link and folder below the top, with its ``lstat``."""
+        """Every file, link and folder with its ``lstat``; "" is the top itself.
+
+        Where a link or a file lies in the top's place, that is all there is.
+        """
+        try:
+            yield b"", os.lstat(self.top)
+        except OSError:
+            return
         stack = [b""]
         while stack:
             rel = stack.pop()
-            here = self.top + b"/" + rel if rel else self.top
             try:
-                with os.scandir(here) as listing:
-                    entries = list(listing)
-            except OSError as e:
-                if e.errno != errno.ENOENT:  # gone meanwhile: the next look sees that
-                    self.left[rel] = "read"
+                place = reach(self.top, rel, listed=True)
+            except (FileNotFoundError, NotADirectoryError):
+                continue  # gone or replaced meanwhile: the next look sees that
+            except OSError:
+                self.left[rel] = "read"
                 continue
-            below = rel + b"/" if rel else b""
-            inside_git = in_git(b"/" + below)
-            if rel and not inside_git and self._made_again(rel, here, entries):
-                self.left[rel] = "tool"
-                continue
-            own_tst = rel == b".tst" or rel.endswith(b"/.tst")
-            repository = inside_git and _holds_objects(rel, entries)
-            for entry in entries:
-                name = entry.name
-                path = below + name
+            with place:
+                self.place = place
                 try:
-                    folder = entry.is_dir(follow_symlinks=False)
-                    if own_tst and name not in _TST_SHARED:
+                    entries = place.entries()
+                except OSError:
+                    self.left[rel] = "read"
+                    continue
+                yield from self._folder(rel, place, entries, stack)
+        self.place = None
+
+    def _folder(
+        self,
+        rel: bytes,
+        place: Place,
+        entries: list[tuple[bytes, os.DirEntry[Any]]],
+        stack: list[bytes],
+    ) -> Iterator[tuple[bytes, os.stat_result]]:
+        below = rel + b"/" if rel else b""
+        inside_git = in_git(b"/" + below)
+        names = {name for name, _ in entries}
+        tool = whose(rel, place, names) if rel and not inside_git else None
+        if tool is not None:
+            self.left[rel] = tool
+        own_tst = rel == b".tst" or rel.endswith(b"/.tst")
+        repository = inside_git and _holds_objects(rel, names)
+        for name, entry in entries:
+            path = below + name
+            try:
+                folder = entry.is_dir(follow_symlinks=False)
+                if own_tst and name not in _TST_SHARED:
+                    continue
+                if tool is not None and is_tools(
+                    tool, name, folder=folder, link=entry.is_symlink()
+                ):
+                    continue
+                if folder:
+                    if repository and name == b"objects":
+                        self.object_folders.append(path)
                         continue
-                    if folder:
-                        if repository and name == b"objects":
-                            self.object_folders.append(path)
-                            continue
-                        if self.not_into and os.path.normcase(here + b"/" + name) in self.not_into:
+                    if self.not_into:
+                        full = os.path.normcase(self.top + b"/" + path)
+                        if full in self.not_into:
                             self.left[path] = "own"
                             continue
-                        stack.append(path)
-                    elif inside_git and name.endswith(b".lock"):
-                        continue  # git's own, for the length of one git command
-                    elif name.startswith(HALF):
-                        self.halves.append(path)
-                        continue
-                    st = entry.stat(follow_symlinks=False)
-                except OSError as e:
-                    if e.errno != errno.ENOENT:
-                        self.left[path] = "read"
+                    stack.append(path)
+                elif inside_git and name.endswith(b".lock"):
+                    continue  # git's own, for the length of one git command
+                elif name.startswith(HALF):
+                    self.halves.append(path)
                     continue
-                yield path, st
-
-    @staticmethod
-    def _made_again(rel: bytes, here: bytes, entries: list[os.DirEntry[bytes]]) -> bool:
-        """A folder that a tool fills: by a name only a tool uses, or by the mark it leaves."""
-        if rel.rpartition(b"/")[2] in _TOOL_NAMES:
-            return True
-        names = {entry.name for entry in entries}
-        if _CACHE_TAG in names or not _SINGLE_MARKS.isdisjoint(names):
-            return True
-        return any(
-            mark.partition(b"/")[0] in names and os.path.lexists(here + b"/" + mark)
-            for mark in _DEEP_MARKS
-        )
+                st = entry.stat(follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            except OSError:
+                self.left[path] = "read"
+                continue
+            yield path, st
 
 
-def hides(left: Mapping[bytes, str], path: bytes) -> bool:
-    """Whether *path* lies in a folder that a look with this ``left`` did not go into."""
-    if not left:
-        return False
-    if path in left or b"" in left:
-        return True
-    cut = path.rfind(b"/")
-    while cut > 0:
-        if path[:cut] in left:
-            return True
-        cut = path.rfind(b"/", 0, cut)
-    return False
-
-
-def _holds_objects(rel: bytes, entries: list[os.DirEntry[bytes]]) -> bool:
+def _holds_objects(rel: bytes, names: set[bytes]) -> bool:
     """Whether a folder's ``objects`` are git's: its own, a submodule's, git-lfs's or git-annex's.
 
     A branch may be called ``objects`` as well; its folder has no ``HEAD``.
     """
     if rel.rpartition(b"/")[2] in (b".git", b"lfs", b"annex"):
         return True
-    return any(entry.name == b"HEAD" for entry in entries)
+    return b"HEAD" in names
 
 
-def look_at(top: bytes, path: bytes) -> os.stat_result | None:
-    """``lstat`` of one named path; None when nothing is there or a link leads away from it."""
-    parts = path.split(b"/")
-    here = top
-    try:
-        for part in parts[:-1]:
-            here = here + b"/" + part
-            if not stat.S_ISDIR(os.lstat(here).st_mode):
-                return None
-        return os.lstat(here + b"/" + parts[-1])
-    except (FileNotFoundError, NotADirectoryError):
-        return None
-
-
-def read_whole(full: bytes, limit: int) -> tuple[bytes, os.stat_result, bool]:
+def read_whole(
+    path: bytes, limit: int, folder: int | None = None
+) -> tuple[bytes, os.stat_result, bool]:
     """A file's bytes, its ``stat``, and whether the two belong together for certain.
+
+    *path* is a name in the open *folder*, when that is given.
 
     Not for certain means that the file changed during every try, or so lately
     that one more write would not show: the next look must read it again.
@@ -232,7 +223,7 @@ def read_whole(full: bytes, limit: int) -> tuple[bytes, os.stat_result, bool]:
     flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
     flags |= getattr(os, "O_BINARY", 0)
     try:
-        fd = os.open(full, flags)
+        fd = os.open(path, flags, dir_fd=folder)
     except FileNotFoundError:
         raise
     except OSError as e:
@@ -240,6 +231,7 @@ def read_whole(full: bytes, limit: int) -> tuple[bytes, os.stat_result, bool]:
     try:
         for _ in range(_READ_TRIES):
             began = time.time_ns()
+            push_out(fd)
             before = os.fstat(fd)
             if not stat.S_ISREG(before.st_mode):
                 raise Unreadable("special")
@@ -253,6 +245,31 @@ def read_whole(full: bytes, limit: int) -> tuple[bytes, os.stat_result, bool]:
         raise Unreadable("read") from e
     finally:
         os.close(fd)
+
+
+def _find_push() -> Callable[..., int] | None:
+    if sys.platform != "linux":
+        return None
+    try:
+        push = ctypes.CDLL(None).sync_file_range
+    except (OSError, AttributeError):
+        return None
+    push.argtypes = [ctypes.c_int, ctypes.c_int64, ctypes.c_int64, ctypes.c_uint]
+    return cast(Callable[..., int], push)
+
+
+_push = _find_push()
+
+
+def push_out(fd: int) -> None:
+    """Send what programs wrote into the file through a memory map on its way to the disk.
+
+    Only the first such write into a page moves the file's time, until the page
+    is written out: the next one would not show. Nothing is waited for, and a
+    file without such pages costs a few microseconds. Linux only.
+    """
+    if _push is not None:
+        _push(fd, 0, 0, 2)  # SYNC_FILE_RANGE_WRITE
 
 
 def _read(fd: int, size: int, limit: int) -> bytes:
@@ -276,10 +293,10 @@ __all__ = [
     "Unreadable",
     "Walk",
     "changed_at",
-    "hides",
     "in_git",
     "look_at",
     "online_only",
+    "push_out",
     "racy",
     "read_whole",
     "stamp_of",

@@ -19,6 +19,7 @@ from .logging import get_logger
 from .undo_index import Index, NewerIndex
 from .undo_look import Look
 from .undo_paths import below
+from .undo_place import reach, split
 from .undo_room import Held, Off, Room, key_of, real
 from .undo_who import Call, booking
 
@@ -92,7 +93,7 @@ class Points:
         with self.room.board.lock:
             for session, call_id, paths, running in index.open_calls():
                 if self.watch.find(session, call_id) is None:
-                    call = Call(session, call_id, paths, running, cut=True)
+                    call = Call(session, call_id, paths, running, cut=True, top=self.top)
                     self.watch.since.append((call, False))
                     self._cut_off.append((session, call_id))
 
@@ -170,9 +171,9 @@ class Points:
         with self.lock:
             named = None if paths is None else below(self.top, paths)
             if kind == _BEGINS:
-                call = Call(session_id, call_id, named, look_began=arrived)
+                call = Call(session_id, call_id, named, look_began=arrived, top=self.top)
             elif call is None and kind in (*_ENDS, _GOES_ON):
-                call = Call(session_id, call_id, named, ended=arrived, cut=True)
+                call = Call(session_id, call_id, named, ended=arrived, cut=True, top=self.top)
                 self._announce(call)
             try:
                 number = self._look(session_id, seq, kind, call_id, call, named)
@@ -195,12 +196,18 @@ class Points:
                 call.ended = now
             return call
 
-    def _announce(self, call: Call) -> None:
+    def _announce(self, call: Call, *, here: bool = True) -> None:
         """Tell this folder's watch, and those of the folders near it, that *call* begins."""
         with self.room.board.lock:
-            self.watch.begin(call)
+            if here:
+                self.watch.begin(call)
             for watch, git_only in self.room.board.neighbours(self.top):
                 watch.begin(call, git_only)
+
+    def _over(self, call: Call) -> None:
+        with self.room.board.lock:
+            for watch, _ in [(self.watch, False), *self.room.board.neighbours(self.top)]:
+                watch.end(call)
 
     def _book(self, kind: str, call: Call | None) -> None:
         """What the point means for the open calls, whether or not a look was possible."""
@@ -210,12 +217,11 @@ class Points:
             call.began = time.time_ns()
             self._announce(call)
             return
-        with self.room.board.lock:
-            if kind == _GOES_ON:
+        if kind == _GOES_ON:
+            with self.room.board.lock:
                 call.running = True
-                return
-            for watch, _ in [(self.watch, False), *self.room.board.neighbours(self.top)]:
-                watch.end(call)
+            return
+        self._over(call)
 
     def _look(
         self,
@@ -232,6 +238,7 @@ class Points:
             named = self._paths_of(call, named)
         ended = call if kind in _ENDS and named is not None else None
         with held.gate.looking():
+            began = time.time_ns()
             look = self._find(index, held, named, ended is not None)
             whole = look.left is not None
             putting_back = index.putting_back()
@@ -247,8 +254,10 @@ class Points:
                         gap=self.watch.gap and ended is None,
                     )
                 index.enter(look.took, look.gone, look.left, changes)
+                index.enter_lost(point, look.lost)
                 if whole:
                     index.note("looked", "1")
+                    index.note("dropped", str(held.git.dropped()))
                     for cut in self._cut_off:
                         index.close_call(*cut)
                 if whole or kind == PUT_BACK_DONE:
@@ -264,7 +273,10 @@ class Points:
                 with self.room.board.lock:
                     if call is not None and kind in _ENDS:
                         self.watch.end(call)  # over before this look began
-                    self.watch.looked(booked)
+                    self.watch.looked(booked, began)
+            elif ended is not None:
+                with self.room.board.lock:
+                    self.watch.seen(ended)
             if putting_back:
                 self._sweep(look.halves)
         self.room.copier.add(held.big)
@@ -278,7 +290,13 @@ class Points:
         first = index.get("looked") is None
         try:
             if named is None or first:
-                look.whole(index.now(), first, index.left_out(), self._not_into())
+                look.whole(
+                    index.now(),
+                    first,
+                    index.left_out(),
+                    self._not_into(),
+                    index.get("dropped") != str(held.git.dropped()),
+                )
             else:
                 look.named(named, index.now_at, {} if after_a_tool else index.left_out())
             held.pack.flush()
@@ -297,7 +315,6 @@ class Points:
             # It made a folder of a path it named: everything has to be looked at.
             with self.room.board.lock:
                 call.paths = None
-                self.watch.since.append((call, False))
         return call.paths
 
     def _not_into(self) -> frozenset[bytes]:
@@ -306,8 +323,9 @@ class Points:
 
     def _sweep(self, halves: Sequence[bytes]) -> None:
         for path in halves:
-            with contextlib.suppress(OSError):
-                os.unlink(self.top + b"/" + path)
+            folder, name = split(path)
+            with contextlib.suppress(OSError), reach(self.top, folder) as place:
+                place.unlink(name)
 
 
 def _words(error: Exception) -> str:

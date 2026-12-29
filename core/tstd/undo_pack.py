@@ -13,7 +13,11 @@ cut off when the pack is opened next.
 the error goes to the caller. A whole pack stays whole.
 
 **Never wrong bytes.** A content is checked against its hash whenever it is
-read. One that fails (a broken disk, a power cut) counts as lost.
+read. One that fails (a broken disk, a power cut) is lost, and its entry goes:
+the same content is taken in anew where it still is.
+
+**Gone is gone.** A content that nothing names any more is written over with
+zeros at once, though its room may be given back later: it may be a password.
 
 Blocking, and safe from several threads.
 """
@@ -22,6 +26,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import itertools
 import os
 import sqlite3
 import threading
@@ -32,6 +37,8 @@ from pathlib import Path
 
 #: What stands for a content in the index: the first byte says what follows.
 SMALL, BIG, LINK, FOLDER, NOT_KEPT = b"s", b"b", b"l", b"d", b"x"
+#: The objects of a repository as a whole (:mod:`tstd.undo_objects`).
+OBJECTS = b"o"
 
 #: A new file is begun once the last one has this size. Freeing up rewrites
 #: one file at a time, so this is also the room that it needs.
@@ -46,12 +53,16 @@ create table if not exists meta(k text primary key, v text) without rowid;
 create table if not exists small(
   hash blob primary key, seg int not null, at int not null, len int not null, plain int not null
 ) without rowid;
+create table if not exists dead(seg int not null, at int not null, len int not null);
 create table if not exists big(
   id integer primary key autoincrement, file int not null, state text not null,
-  size int not null, ino text not null, mtime int not null, hash blob
+  size int not null, ino text not null, sure text not null, mtime int not null, hash blob
 );
 create index if not exists big_ino on big(ino);
 create index if not exists big_hash on big(hash);
+create table if not exists put_back(
+  id int not null, ino text not null, sure text not null, size int not null, mtime int not null
+);
 create table if not exists folders(name text primary key, path blob not null) without rowid;
 """
 
@@ -135,6 +146,7 @@ class Pack:
 
     def _cut_back(self) -> None:
         """Drop what a kill or a power cut left between the bytes and the database."""
+        self._wipe()
         ends = dict(self.db.execute("select seg, max(at + len) from small group by seg"))
         there = self._segments()
         for seg, path in there.items():
@@ -185,6 +197,11 @@ class Pack:
     def has(self, name: bytes) -> bool:
         row = self.db.execute("select 1 from small where hash=?", (name,)).fetchone()
         return row is not None
+
+    def sound(self, name: bytes) -> bool:
+        """Whether the content can be read, and is right."""
+        with self.lock:
+            return name in self._waiting or self._body(name) is not None
 
     def flush(self) -> None:
         """Write what waits, then enter it. On an error nothing of it was kept."""
@@ -251,9 +268,14 @@ class Pack:
                 handle.seek(at)
                 body = handle.read(length)
             data = body if plain else zlib.decompress(body)
-        except (OSError, zlib.error):
+        except (FileNotFoundError, zlib.error):
+            data = None
+        except OSError:  # it may pass: too many open files, say
             return None
-        return (data, body, bool(plain)) if digest(data) == name else None
+        if data is not None and digest(data) == name:
+            return data, body, bool(plain)
+        self.db.execute("delete from small where hash=?", (name,))
+        return None
 
     # ── Freeing up ───────────────────────────────────────────────────────
 
@@ -269,6 +291,10 @@ class Pack:
             self.flush()
             dead = [n for (n,) in self.db.execute("select hash from small") if n not in live]
             with writing(self.db):
+                self.db.executemany(
+                    "insert into dead select seg, at, len from small where hash=?",
+                    [(n,) for n in dead],
+                )
                 self.db.executemany("delete from small where hash=?", [(n,) for n in dead])
             alive = dict(self.db.execute("select seg, sum(len) from small group by seg"))
             for seg, path in sorted(self._segments().items()):
@@ -281,6 +307,22 @@ class Pack:
                 if seg in alive:
                     self._move(seg)
                 path.unlink()
+            self._wipe()
+
+    def _wipe(self) -> None:
+        """Write zeros over what was dropped. After a kill the next opening does it."""
+        there = self._segments()
+        rows = self.db.execute("select seg, at, len from dead order by seg, at").fetchall()
+        for seg, group in itertools.groupby(rows, key=lambda row: row[0]):
+            if seg not in there:
+                continue
+            with open(there[seg], "r+b") as handle:
+                size = there[seg].stat().st_size
+                for _seg, at, length in group:
+                    handle.seek(at)
+                    handle.write(bytes(max(0, min(length, size - at))))
+        if rows:
+            self.db.execute("delete from dead")
 
     def _move(self, seg: int) -> None:
         """Copy what lives in *seg* to the end. Each entry moves with its bytes or not at all."""
@@ -316,6 +358,7 @@ __all__ = [
     "FOLDER",
     "LINK",
     "NOT_KEPT",
+    "OBJECTS",
     "SMALL",
     "Pack",
     "connect",

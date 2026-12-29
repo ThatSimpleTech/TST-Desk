@@ -2,9 +2,9 @@
 
 A file is written beside its place under a name of its own and then renamed
 over it, so a kill leaves the old file or the new one, never half of one. The
-way to a file is walked folder by folder and never through a link: a command
-may have put a link where a folder was, and what lies behind it is not the
-project's.
+folder it lies in is held open meanwhile, and the way there never leads through
+a link (:mod:`tstd.undo_place`): a command may have put a link where a folder
+was, and what lies behind it is not the project's.
 
 Nothing that isn't meant is taken away: a folder goes only when it is empty,
 and a file that changed since it was last looked at stays (:class:`Changed`).
@@ -15,11 +15,15 @@ from __future__ import annotations
 import contextlib
 import os
 import secrets
-import shutil
 import stat
 from collections.abc import Callable
+from functools import partial
 
-from .undo_scan import HALF, UNSURE, WINDOWS, look_at, stamp_of
+from .undo_place import WINDOWS, Place, reach, split
+from .undo_scan import HALF, UNSURE, stamp_of
+
+#: Writes a content to a path where nothing is yet; says whether it could.
+Fill = Callable[[bytes], bool]
 
 
 class InTheWay(OSError):
@@ -30,134 +34,168 @@ class Changed(Exception):
     """The file is not as the last look found it."""
 
 
-def _check(top: bytes, path: bytes, stamp: str | None) -> os.stat_result | None:
-    st = look_at(top, path)
+def still(stamp: str, st: os.stat_result) -> bool:
+    """The change time is left out: a second name for the file, made or dropped, moves it."""
+    was, now = stamp.removeprefix(UNSURE).split(":"), stamp_of(st).split(":")
+    return was[:2] == now[:2] and was[3:] == now[3:]
+
+
+def _check(place: Place, name: bytes, stamp: str | None) -> os.stat_result | None:
+    st = place.lstat(name)
     if st is None:
         if stamp is not None:
             raise Changed
         return None
     if stat.S_ISDIR(st.st_mode):
         return st
-    if stamp is None or (stamp and not _still(stamp, st)):
+    if stamp is None or (stamp and not still(stamp, st)):
         raise Changed
     return st
 
 
-def _still(stamp: str, st: os.stat_result) -> bool:
-    """The change time is left out: a second name for the file, made or dropped, moves it."""
-    was, now = stamp.removeprefix(UNSURE).split(":"), stamp_of(st).split(":")
-    return was[:2] == now[:2] and was[3:] == now[3:]
+class Hands:
+    """One putting back's way to the project's folders.
 
-
-def remove(top: bytes, path: bytes, stamp: str | None) -> None:
-    """Take the file or link at *path* away, if it still is the one with *stamp*.
-
-    An empty stamp stands for a file that could not be read: it has none.
+    A folder that forbids what has to be done in it is opened up on the way,
+    and :meth:`done` gives it its rights back. *mode_of* says which rights a
+    folder has that must be made anew, or None.
     """
-    st = _check(top, path, stamp)
-    if st is None:
-        return
-    if stat.S_ISDIR(st.st_mode):
-        raise InTheWay("a folder is in the way")
-    full = top + b"/" + path
-    if WINDOWS and not st.st_mode & stat.S_IWRITE:  # Windows keeps a read-only file
-        os.chmod(full, stat.S_IWRITE)
-    os.unlink(full)
 
+    def __init__(self, top: bytes, mode_of: Callable[[bytes], int | None]) -> None:
+        self.top = top
+        self.mode_of = mode_of
+        self._opened: dict[bytes, int] = {}
 
-def remove_folder(top: bytes, path: bytes) -> bool:
-    """Take the folder at *path* away if it is empty."""
-    st = look_at(top, path)
-    if st is None or not stat.S_ISDIR(st.st_mode):
-        return False
-    try:
-        os.rmdir(top + b"/" + path)
-    except OSError:
-        return False
-    return True
+    def _open_up(self, rel: bytes, st: os.stat_result, set_mode: Callable[[int], None]) -> None:
+        mode = stat.S_IMODE(st.st_mode)
+        if WINDOWS or mode & stat.S_IRWXU == stat.S_IRWXU:
+            return
+        with contextlib.suppress(OSError):  # not ours: what comes next says so
+            set_mode(mode | stat.S_IRWXU)
+            self._opened.setdefault(rel, mode)
 
+    def folder(self, path: bytes, *, make: bool = False) -> Place:
+        """The folder at *path*, open. *make* it, and those above it, if it isn't there."""
+        here, rel = reach(self.top), b""
+        self._open_up(b"", here.stat(), here.set_own_mode)
+        for part in path.split(b"/") if path else ():
+            rel = rel + b"/" + part if rel else part
+            with here:
+                st = here.lstat(part)
+                if st is None and make:
+                    here.mkdir(part)
+                    mode = self.mode_of(rel)
+                    if mode is not None and not WINDOWS:
+                        here.set_mode(part, mode | stat.S_IRWXU)
+                elif st is not None and not stat.S_ISDIR(st.st_mode):
+                    raise InTheWay(f"{os.fsdecode(rel)} is not a folder")
+                elif st is not None:
+                    self._open_up(rel, st, partial(here.set_mode, part))
+                deeper = here.folder(part)
+            here = deeper
+        return here
 
-def remove_tree(top: bytes, path: bytes) -> None:
-    """Take the folder at *path* away with all that is in it: only for what is kept elsewhere."""
-    st = look_at(top, path)
-    if st is None or not stat.S_ISDIR(st.st_mode):
-        return
+    def done(self) -> None:
+        """Shut again what was opened up, the deepest first."""
+        for path, mode in sorted(self._opened.items(), reverse=True):
+            with contextlib.suppress(OSError):
+                self.set_rights(path, mode)
+        self._opened.clear()
 
-    def again(remove: Callable[[str], object], name: str, _error: object) -> None:
-        with contextlib.suppress(OSError):  # Windows keeps read-only files, as git's objects are
-            os.chmod(name, stat.S_IRWXU)
-            remove(name)
+    # ── One path at a time ───────────────────────────────────────────────
 
-    shutil.rmtree(os.fsdecode(top + b"/" + path), onerror=again)
+    def remove(self, path: bytes, stamp: str | None) -> None:
+        """Take the file or link at *path* away, if it still is the one with *stamp*.
 
-
-def make_folder(top: bytes, path: bytes, mode_of: Callable[[bytes], int | None]) -> None:
-    """The folder *path* and those above it, each with the rights it had."""
-    here, rel = top, b""
-    for part in path.split(b"/") if path else ():
-        here, rel = here + b"/" + part, rel + b"/" + part if rel else part
+        An empty stamp stands for a file that could not be read: it has none.
+        """
+        folder, name = split(path)
         try:
-            st = os.lstat(here)
-        except FileNotFoundError:
-            os.mkdir(here)
-            mode = mode_of(rel)
-            set_rights(top, rel, None if mode is None else mode | stat.S_IRWXU)
-            continue
-        if not stat.S_ISDIR(st.st_mode):
-            raise InTheWay(f"{os.fsdecode(rel)} is not a folder")
+            place = self.folder(folder)
+        except (FileNotFoundError, InTheWay):  # and the file with it
+            if stamp is None:
+                return
+            raise Changed from None
+        with place:
+            st = _check(place, name, stamp)
+            if st is None:
+                return
+            if stat.S_ISDIR(st.st_mode):
+                raise InTheWay("a folder is in the way")
+            if WINDOWS and not st.st_mode & stat.S_IWRITE:  # Windows keeps a read-only file
+                place.set_mode(name, stat.S_IWRITE)
+            place.unlink(name)
 
-
-def set_mode(top: bytes, path: bytes, stamp: str, mode: int) -> None:
-    """Give a file its older rights, if it still is the one with *stamp*."""
-    st = _check(top, path, stamp)
-    if st is None or not stat.S_ISREG(st.st_mode):
-        raise Changed
-    os.chmod(top + b"/" + path, mode)
-
-
-def set_rights(top: bytes, path: bytes, mode: int | None) -> None:
-    """Give the folder at *path* the rights it had. Windows has none for folders."""
-    st = look_at(top, path)
-    if st is not None and stat.S_ISDIR(st.st_mode) and mode is not None and not WINDOWS:
-        os.chmod(top + b"/" + path, mode)
-
-
-def put(
-    top: bytes,
-    path: bytes,
-    stamp: str | None,
-    fill: Callable[[bytes], bool],
-    mode: int | None,
-) -> bool:
-    """Have *fill* write the file at *path*, if what lies there still has *stamp*.
-
-    *fill* gets the name of a file that isn't there yet, and says whether it
-    could. Its folder must be there.
-    """
-    parent, _, name = path.rpartition(b"/")
-    folder = top + b"/" + parent if parent else top
-    half = folder + b"/" + HALF + secrets.token_hex(6).encode()
-    try:
-        if not fill(half):
+    def remove_folder(self, path: bytes) -> bool:
+        """Take the folder at *path* away if it is empty."""
+        folder, name = split(path)
+        try:
+            with self.folder(folder) as place:
+                place.rmdir(name)
+        except OSError:
             return False
-        if mode is not None and not os.path.islink(half):
-            os.chmod(half, mode)
-        st = _check(top, path, stamp)
-        if st is not None and stat.S_ISDIR(st.st_mode):
+        self._opened.pop(path, None)
+        return True
+
+    def remove_tree(self, path: bytes) -> None:
+        """Take the folder at *path* away with all in it: only for what is kept elsewhere."""
+        folder, name = split(path)
+        with self.folder(folder) as place:
+            st = place.lstat(name)
+            if st is not None and stat.S_ISDIR(st.st_mode):
+                place.rmtree(name)
+
+    def set_mode(self, path: bytes, stamp: str, mode: int) -> None:
+        """Give a file its older rights, if it still is the one with *stamp*."""
+        folder, name = split(path)
+        with self.folder(folder) as place:
+            st = _check(place, name, stamp)
+            if st is None or not stat.S_ISREG(st.st_mode):
+                raise Changed
+            place.set_mode(name, mode)
+
+    def set_rights(self, path: bytes, mode: int | None) -> None:
+        """Give the folder at *path* the rights it had. Windows has none for folders."""
+        if mode is None or WINDOWS:
+            return
+        self._opened.pop(path, None)
+        if not path:
+            with reach(self.top) as here:
+                here.set_own_mode(mode)
+            return
+        folder, name = split(path)
+        with self.folder(folder) as place:
+            st = place.lstat(name)
+            if st is not None and stat.S_ISDIR(st.st_mode):
+                place.set_mode(name, mode)
+
+    def put(self, path: bytes, stamp: str | None, fill: Fill, mode: int | None) -> bool:
+        """Have *fill* write the file at *path*, if what lies there still has *stamp*."""
+        folder, name = split(path)
+        half = HALF + secrets.token_hex(6).encode()
+        with self.folder(folder, make=True) as place:
             try:
-                os.rmdir(top + b"/" + path)
-            except OSError:
-                raise InTheWay("a folder that isn't empty is in the way") from None
-        elif st is not None and WINDOWS and not st.st_mode & stat.S_IWRITE:
-            os.chmod(top + b"/" + path, stat.S_IWRITE)
-        os.replace(half, folder + b"/" + name)
-    finally:
-        with contextlib.suppress(OSError):
-            os.unlink(half)
-    return True
+                if not fill(place.path(half)):
+                    return False
+                made = place.lstat(half)
+                if mode is not None and made is not None and stat.S_ISREG(made.st_mode):
+                    place.set_mode(half, mode)
+                st = _check(place, name, stamp)
+                if st is not None and stat.S_ISDIR(st.st_mode):
+                    try:
+                        place.rmdir(name)
+                    except OSError:
+                        raise InTheWay("a folder that isn't empty is in the way") from None
+                elif st is not None and WINDOWS and not st.st_mode & stat.S_IWRITE:
+                    place.set_mode(name, stat.S_IWRITE)
+                place.replace(name, half)
+            finally:
+                with contextlib.suppress(OSError):
+                    place.unlink(half)
+        return True
 
 
-def write_bytes(data: bytes) -> Callable[[bytes], bool]:
+def write_bytes(data: bytes) -> Fill:
     def fill(target: bytes) -> bool:
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
         with os.fdopen(os.open(target, flags, 0o600), "wb") as out:
@@ -167,7 +205,7 @@ def write_bytes(data: bytes) -> Callable[[bytes], bool]:
     return fill
 
 
-def write_link(text: bytes) -> Callable[[bytes], bool]:
+def write_link(text: bytes) -> Fill:
     def fill(target: bytes) -> bool:
         os.symlink(text, target)
         return True
@@ -175,16 +213,4 @@ def write_link(text: bytes) -> Callable[[bytes], bool]:
     return fill
 
 
-__all__ = [
-    "Changed",
-    "InTheWay",
-    "make_folder",
-    "put",
-    "remove",
-    "remove_folder",
-    "remove_tree",
-    "set_mode",
-    "set_rights",
-    "write_bytes",
-    "write_link",
-]
+__all__ = ["Changed", "Fill", "Hands", "InTheWay", "still", "write_bytes", "write_link"]

@@ -50,6 +50,9 @@ create table if not exists putting_back(
   path blob primary key, obj blob, mode int, session text not null
 ) without rowid;
 create table if not exists left_out(path blob primary key, why text not null) without rowid;
+create table if not exists left_gone(
+  path blob primary key, why text not null, point int not null
+) without rowid;
 """
 
 
@@ -131,6 +134,13 @@ class Index:
         row = self.db.execute("select stamp, mode, obj from now where path=?", (path,)).fetchone()
         return Known(*row) if row else None
 
+    def below(self, folder: bytes) -> list[bytes]:
+        """The paths in *folder*, at any depth, as the last look found them."""
+        rows = self.db.execute(
+            "select path from now where path > ? and path < ?", (folder + b"/", folder + b"0")
+        )
+        return [path for (path,) in rows]
+
     def enter(
         self,
         took: Iterable[tuple[bytes, Known]],
@@ -147,6 +157,19 @@ class Index:
         if left is not None:
             self.db.execute("delete from left_out")
             self.db.executemany("insert into left_out values(?,?)", left.items())
+            self.db.execute("delete from left_gone where path in (select path from left_out)")
+
+    def enter_lost(self, point: int, lost: Mapping[bytes, str]) -> None:
+        """What the last look had left out, and this one found gone: none of it can come back."""
+        self.db.executemany(
+            "insert or replace into left_gone values(?,?,?)",
+            ((path, why, point) for path, why in lost.items()),
+        )
+
+    def lost(self, since: int | None) -> dict[bytes, str]:
+        return dict(
+            self.db.execute("select path, why from left_gone where point > ?", (since or 0,))
+        )
 
     # ── Points and changes ───────────────────────────────────────────────
 
@@ -161,6 +184,10 @@ class Index:
     def session_of(self, point: int) -> str | None:
         """The chat a point belongs to; None when there is no such point (any more)."""
         row = self.db.execute("select session from points where id=?", (point,)).fetchone()
+        return row[0] if row else None
+
+    def time_of(self, point: int) -> float | None:
+        row = self.db.execute("select at from points where id=?", (point,)).fetchone()
         return row[0] if row else None
 
     def first_point(self, session: str, seq: int) -> int | None:
@@ -264,9 +291,13 @@ class Index:
         ]
 
     def put_back_begins(self, session: str, wanted: Iterable[tuple[bytes, State | None]]) -> None:
+        # "/" is no path: it says that one goes on, though it may be for folders only.
         self.db.executemany(
             "insert or replace into putting_back values(?,?,?,?)",
-            ((p, s.obj if s else None, s.mode if s else None, session) for p, s in wanted),
+            (
+                (p, s.obj if s else None, s.mode if s else None, session)
+                for p, s in [(b"/", None), *wanted]
+            ),
         )
 
     def putting_back(self) -> dict[bytes, tuple[State | None, str]]:
@@ -288,6 +319,7 @@ class Index:
             first = self.db.execute("select min(id) from points").fetchone()[0]
             if first is not None:
                 self.db.execute("delete from log where point <= ?", (first,))
+                self.db.execute("delete from left_gone where point <= ?", (first,))
                 self.db.execute("delete from who where id not in (select who from log)")
         if first is None and gone:  # nothing is left to go back to: the files needn't be kept
             self.forget_all()
@@ -300,7 +332,7 @@ class Index:
 
     def forget_all(self) -> None:
         with writing(self.db):
-            for table in ("points", "log", "who", "now", "left_out", "putting_back"):
+            for table in ("points", "log", "who", "now", "left_out", "left_gone", "putting_back"):
                 self.db.execute(f"delete from {table}")
             self.db.execute("delete from meta where k='looked'")
 

@@ -10,38 +10,39 @@ what they are, and the same call again does the rest.
 
 A file that changes between that point and its turn stays as it is, and is
 named. So is one whose older content is lost, and one whose present content
-could not be kept: what lies there is its only copy.
+could not be kept: what lies there is its only copy. The same holds for a
+repository's history.
 """
 
 from __future__ import annotations
 
 import os
 import sqlite3
+import stat
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import partial
 from typing import ParamSpec
 
-from .undo_back import (
-    Changed,
-    make_folder,
-    put,
-    remove,
-    remove_folder,
-    remove_tree,
-    set_mode,
-    set_rights,
-    write_bytes,
-    write_link,
-)
-from .undo_git import branch_ref, other_copies
-from .undo_index import State
-from .undo_pack import BIG, FOLDER, LINK, NOT_KEPT
-from .undo_scan import in_git, look_at
-from .undo_view import View
+from . import undo_big
+from .undo_back import Changed, Fill, Hands, still, write_bytes, write_link
+from .undo_copies import Copy, copies_of
+from .undo_git import branch_ref
+from .undo_index import Known, State
+from .undo_pack import BIG, FOLDER, LINK, NOT_KEPT, OBJECTS, SMALL
+from .undo_paths import shown
+from .undo_place import WINDOWS, look_at, reach, split
+from .undo_scan import Unreadable, in_git, read_whole
+from .undo_tools import under
+from .undo_view import View, of_git
 from .undo_who import by
 
 _P = ParamSpec("_P")
+
+#: The rights to list a folder and to go into it.
+_ENTER = stat.S_IRUSR | stat.S_IXUSR
+#: What stands for something that isn't one file.
+_FOLDERS = (FOLDER, OBJECTS)
 
 
 @dataclass(frozen=True)
@@ -53,7 +54,8 @@ class PutBack:
     when it could not be taken. ``not_done`` says why for each file that was
     asked for and stayed: ``changed`` meanwhile, ``only_copy`` (see above),
     ``in_use`` (a new repository that has other copies by now), one of the
-    words of ``Change.lost``, or what the system said.
+    words of ``Change.lost``, or what the system said. A repository whose
+    history is not all back stands there by its ``.git``.
     """
 
     before: int
@@ -73,10 +75,14 @@ class Putting:
         self.written: list[bytes] = []
         self.removed: list[bytes] = []
         self.failed: dict[bytes, str] = {}
+        self.asked: set[bytes] = set()
         self.folders: list[bytes] = []
         self.git: list[bytes] = []
         self.plan: dict[bytes, State | None] = {}
         self.stay: dict[bytes, bytes] = {}  # branches of other copies, and their commits
+        self.hands = Hands(top, self._folder_mode)
+        #: What git keeps for other copies, and at which point it was whole last (None: now).
+        self._theirs: dict[bytes, int | None] = {}
 
     # ── What there is to do ──────────────────────────────────────────────
 
@@ -84,6 +90,7 @@ class Putting:
         for path in paths:
             if path not in merged:
                 self._want(path, self.index.at(self.to, path))
+                self.asked.add(path)
         texts = {path: self.held.pack.keep(data) for path, data in merged.items()}
         self.held.pack.flush()
         for path, obj in texts.items():
@@ -97,27 +104,45 @@ class Putting:
         be at work: what git keeps for a copy that is there stays as it is, and
         so does the branch that the copy stands on.
         """
-        changed = {row.path for row in self.index.changes(self.to) if in_git(row.path)}
+        rows = self.index.changes(self.to)
+        changed = {row.path for row in rows if of_git(row)}
         for folder in folders:
             git = folder + b"/.git" if folder else b".git"
-            mine = [p for p in changed if p.startswith(git + b"/")]
+            mine = [p for p in changed if p == git or p.startswith(git + b"/")]
             if not mine:
                 continue
-            copies = other_copies(self.top + b"/" + git)
-            if copies and self.index.at(self.to, git) is None:
-                self.failed[git] = "in_use"  # the repository was made since, and copied
+            copies = copies_of(self.view, self.top, git, rows)
+            if self._folder_mode(git) is None and (why := self._must_stay(git, copies)):
+                self.failed[git] = why
                 continue
             self.git.append(git)
             own = branch_ref(partial(self.view.content_at, self.to), git)
-            for ref, commit in copies.values():
-                if ref is not None and commit is not None and ref != own:
-                    self.stay[git + b"/" + ref] = commit
+            for copy in copies:
+                self._theirs[copy.record] = copy.point
+                if copy.ref is not None and copy.commit is not None and copy.ref != own:
+                    self.stay[git + b"/" + copy.ref] = copy.commit
+                    self._theirs[git + b"/logs/" + copy.ref] = copy.point
             for path in mine:
-                part = path[len(git) + 1 :].split(b"/")
-                if path not in self.stay and not (
-                    part[0] == b"worktrees" and part[1:2] and (part[1] in copies)
-                ):
-                    self._want(path, self.index.at(self.to, path))
+                if path not in self.stay:
+                    self._want_of_git(path)
+
+    def _must_stay(self, git: bytes, copies: list[Copy]) -> str | None:
+        """Why a repository that was made since can't be taken away; None when it can."""
+        if copies:
+            return "in_use"
+        for path in [git, *self.index.below(git)]:
+            now = self.index.now_at(path)
+            if now is not None and now.obj[:1] == NOT_KEPT:
+                return self.view.why_lost(State(now.obj, now.mode))
+        return None
+
+    def _want_of_git(self, path: bytes) -> None:
+        for theirs, point in self._theirs.items():
+            if path == theirs or path.startswith(theirs + b"/"):
+                if point is not None:  # it was ruined since
+                    self._want(path, self.index.at(point, path))
+                return
+        self._want(path, self.index.at(self.to, path))
 
     def _want(self, path: bytes, wanted: State | None) -> None:
         now = self.index.now_at(path)
@@ -126,36 +151,61 @@ class Putting:
         if wanted is not None and (why := self.view.why_lost(wanted)):
             self.failed[path] = why
             return
-        if now is not None and now.obj[:1] == NOT_KEPT:
+        if now is not None and not self._is_kept(path, now):
             self.failed[path] = "only_copy"
             return
         self.plan[path] = wanted
+
+    def _is_kept(self, path: bytes, now: Known) -> bool:
+        """Whether what lies there now can be given back. Taken in again if the pack lost it."""
+        if now.obj[:1] == NOT_KEPT:
+            return False
+        if self.view.why_lost(State(now.obj, now.mode)) is None:
+            return True
+        if now.obj[:1] != SMALL:
+            return False
+        folder, name = split(path)
+        try:
+            with reach(self.top, folder) as place:
+                data, _st, _sure = read_whole(place.at(name), undo_big.BIG_BYTES, place.fd)
+        except (OSError, Unreadable):
+            return False
+        kept = self.held.pack.keep(data) == now.obj
+        self.held.pack.flush()
+        return kept
 
     # ── Doing it ─────────────────────────────────────────────────────────
 
     def run(self) -> None:
         with self.index.writing():
             self.index.put_back_begins(self.session, self.plan.items())
-        os.makedirs(self.top, exist_ok=True)  # a command may have deleted the project itself
+        self._try(b"", self._own_folder)
+        whole = {p for p, s in self.plan.items() if s is not None and s.obj[:1] in _FOLDERS}
+        for path in sorted(whole):  # a link or a file may lie where a folder was
+            now = self.index.now_at(path)
+            if path and now is not None and now.obj[:1] not in _FOLDERS:
+                self._try(path, self._remove, path)
         for ref, commit in self.stay.items():
             self._try(ref, self._pin, ref, commit)
         for git in self.git:
-            if self.index.at(self.to, git) is not None:
+            if self._folder_mode(git) is not None:
                 self._try(git, self._objects_back, git)
-        folders = [p for p, s in self.plan.items() if s is not None and s.obj == FOLDER]
-        files = {p: s for p, s in self.plan.items() if s is not None and s.obj != FOLDER}
+        files = {p: s for p, s in self.plan.items() if s is not None and p not in whole}
         # What goes makes room first: a folder may stand where a file was.
-        for path in sorted(self.plan.keys() - files.keys(), reverse=True):
+        for path in sorted(self.plan.keys() - files.keys() - whole, reverse=True):
             self._try(path, self._remove, path)
         self._folders_away()
-        folders = sorted({*folders, *self._folders_to_mend()})
-        for path in folders:
-            self._try(path, make_folder, self.top, path, self._folder_mode)
+        folders = {p for p in whole if self._folder_mode(p) is not None}
+        folders |= self._folders_taken()
+        for path in sorted(folders):
+            self._try(path, self._make, path)
+        folders |= self._shut(folders)
         for path, wanted in sorted(files.items()):
             self._try(path, self._write, path, wanted)
-        for path in reversed(folders):  # last: a folder may forbid writing into it
-            self._try(path, set_rights, self.top, path, self._folder_mode(path))
+        for path in sorted(folders, reverse=True):  # last: a folder may forbid writing into it
+            self._try(path, self.hands.set_rights, path, self._folder_mode(path))
             self.folders.append(path)
+        self.hands.done()
 
     def _try(
         self, path: bytes, do: Callable[_P, object], *args: _P.args, **kwargs: _P.kwargs
@@ -164,37 +214,55 @@ class Putting:
             do(*args, **kwargs)
         except Changed:
             self.failed[path] = "changed"
+        except Unreadable as e:
+            self.failed[path] = e.why
         except OSError as e:
             self.failed[path] = e.strerror or str(e)
         except sqlite3.Error as e:
             self.failed[path] = str(e)
 
+    def _own_folder(self) -> None:
+        """The project's folder itself: a command may have deleted it, or put a link there."""
+        st, known = look_at(self.top, b""), self.index.now_at(b"")
+        if st is not None and stat.S_ISLNK(st.st_mode):
+            if known is None or not still(known.stamp, st):
+                raise Changed
+            os.unlink(self.top)  # what it leads to stays as it is
+        os.makedirs(self.top, exist_ok=True)
+
     def _stamp(self, path: bytes) -> str | None:
         known = self.index.now_at(path)
         return None if known is None or known.obj == FOLDER else known.stamp
+
+    def _make(self, path: bytes) -> None:
+        self.hands.folder(path, make=True).close()
 
     def _remove(self, path: bytes) -> None:
         known = self.index.now_at(path)
         if known is None or known.obj == FOLDER:
             return  # a folder goes in _folders_away, if it is empty then
-        remove(self.top, path, known.stamp)
+        if known.obj[:1] == OBJECTS:
+            self.hands.remove_tree(path)
+        else:
+            self.hands.remove(path, known.stamp)
         self.removed.append(path)
 
     def _write(self, path: bytes, wanted: State) -> None:
         known = self.index.now_at(path)
         if known is not None and known.obj == wanted.obj and wanted.obj[:1] != LINK:
-            set_mode(self.top, path, known.stamp, wanted.mode)
+            self.hands.set_mode(path, known.stamp, wanted.mode)
             self.written.append(path)
             return
-        make_folder(self.top, path.rpartition(b"/")[0], self._folder_mode)
-        kind, rest = wanted.obj[:1], wanted.obj[1:]
-        fill: Callable[[bytes], bool] | None
-        if kind == BIG:
-            fill = partial(self.held.big.put, int(rest))
+        fill: Fill
+        if wanted.obj[:1] == BIG:
+            fill = partial(self.held.big.put, int(wanted.obj[1:]))
         else:
             data = self.view.content(wanted)
-            fill = data if data is None else (write_link if kind == LINK else write_bytes)(data)
-        if fill is not None and put(self.top, path, self._stamp(path), fill, wanted.mode):
+            if data is None:
+                self.failed[path] = "gone"
+                return
+            fill = write_link(data) if wanted.obj[:1] == LINK else write_bytes(data)
+        if self.hands.put(path, self._stamp(path), fill, wanted.mode):
             self.written.append(path)
         else:
             self.failed[path] = "gone"
@@ -215,43 +283,85 @@ class Putting:
                 away.add(path[:cut])
                 cut = path.rfind(b"/", 0, cut)
         for git in self.git:
-            if self.index.at(self.to, git) is None:  # the repository was made since
-                remove_tree(self.top, git)
+            stays = any(p.startswith(git + b"/") for p in self.failed)
+            if self._folder_mode(git) is None and not stays:  # the repository was made since
+                self._try(git, self.hands.remove_tree, git)
                 away.add(git.rpartition(b"/")[0] or git)
         for path in sorted(away, reverse=True):
-            if self._folder_mode(path) is None and remove_folder(self.top, path):
+            if self._folder_mode(path) is None and self.hands.remove_folder(path):
                 self.folders.append(path)
 
-    def _folders_to_mend(self) -> list[bytes]:
-        """Folders whose rights this chat changed, and empty ones it took away: no file
-        brings those back."""
-        found = []
-        for path, was in self._folders_of_this_chat():
-            now = self.index.now_at(path)
-            if was is not None and (now is None or (now.obj == FOLDER and now.mode != was.mode)):
-                found.append(path)
-        return found
+    def _folders_taken(self) -> set[bytes]:
+        """Empty folders that this chat took away: no file brings those back."""
+        return {
+            path
+            for path, was in self._folders_of_this_chat()
+            if was is not None and self.index.now_at(path) is None
+        }
 
     def _folders_of_this_chat(self) -> list[tuple[bytes, State | None]]:
         """The folders that this chat made or removed since, and what they were then."""
         found = {}
         for row in self.index.changes(self.to):
             folder = any(s is not None and s.obj == FOLDER for s in (row.before, row.after))
-            if folder and not in_git(row.path) and by(row.booked, self.session) == "this":
+            if folder and not of_git(row) and by(row.booked, self.session) == "this":
                 was = self.index.at(self.to, row.path)
                 found[row.path] = was if was is not None and was.obj == FOLDER else None
         return list(found.items())
 
+    def _shut(self, folders: set[bytes]) -> set[bytes]:
+        """Give back the rights of what lies in a folder that could not be entered.
+
+        No look got there since, and nobody else did: what isn't as the index
+        says was changed by whoever shut the folder. Files are mended here, the
+        folders are returned.
+        """
+        shut = {}
+        for path in folders:
+            now = self.index.now_at(path)
+            if now is not None and now.mode & _ENTER != _ENTER and not WINDOWS:
+                shut[path] = "read"
+        found: set[bytes] = set()
+        for path, known in sorted(self.index.now().items()) if shut else ():
+            if path not in shut and under(shut, path) and not in_git(path):
+                self._try(path, self._rights_below, path, known, found)
+        return found
+
+    def _rights_below(self, path: bytes, known: Known, found: set[bytes]) -> None:
+        was = self.index.at(self.to, path)
+        folder, name = split(path)
+        with self.hands.folder(folder) as place:
+            st = place.lstat(name)
+            if was is None or st is None or stat.S_IMODE(st.st_mode) == was.mode:
+                return
+            if stat.S_ISDIR(st.st_mode) and was.obj == FOLDER:
+                found.add(path)
+            elif stat.S_ISREG(st.st_mode) and was.obj == known.obj and still(known.stamp, st):
+                place.set_mode(name, was.mode)
+                self.written.append(path)
+
     def _pin(self, ref: bytes, commit: bytes) -> None:
         """Give a branch a file of its own, which counts more than git's list of branches."""
         if look_at(self.top, ref) is None:
-            make_folder(self.top, ref.rpartition(b"/")[0], self._folder_mode)
-            put(self.top, ref, None, write_bytes(commit + b"\n"), 0o644)
+            self.hands.put(ref, None, write_bytes(commit + b"\n"), 0o644)
 
     def _objects_back(self, git: bytes) -> None:
+        since = self.index.time_of(self.to) or 0.0
         with self.held.git_lock:
-            for objects in self.held.git.stores_in(self.top + b"/" + git):
-                self.held.git.bring_back(objects)
+            for below in self.held.git.stores_in(self.top + b"/" + git):
+                objects = git + b"/" + below
+                if self.index.at(self.to, objects) is None:
+                    continue
+                why = self.held.git.bring_back(
+                    self.top, objects, partial(self.hands.folder, make=True), since
+                )
+                self.failed.pop(objects, None)  # one word for all of it
+                if why is not None:
+                    self.failed[git] = why
+
+    def named(self) -> frozenset[bytes] | None:
+        """What will be touched; None when that isn't known beforehand: all of a ``.git``."""
+        return None if self.git else frozenset(self.plan.keys() | self._folders_taken())
 
     def touched(self) -> list[bytes]:
         return [*self.written, *self.removed, *self.folders]
@@ -259,16 +369,18 @@ class Putting:
     def result(self, before: int, after: int | None) -> PutBack:
         """What was done; the files of a repository are named by its folder only."""
 
-        def shown(paths: Iterable[bytes]) -> tuple[str, ...]:
-            return tuple(sorted(os.fsdecode(p) for p in paths if not in_git(p)))
+        def files(paths: Iterable[bytes]) -> tuple[str, ...]:
+            return tuple(sorted(shown(p) for p in paths if not in_git(p)))
 
         return PutBack(
             before=before,
             after=after,
-            written=shown(self.written),
-            removed=shown(self.removed),
-            not_done={os.fsdecode(p): why for p, why in sorted(self.failed.items())},
-            git=tuple(os.fsdecode(git[: -len(b"/.git")]) for git in self.git),
+            written=files([*self.written, *(p for p in self.folders if p in self.asked)]),
+            removed=files(self.removed),
+            not_done={shown(p): why for p, why in sorted(self.failed.items())},
+            git=tuple(
+                os.fsdecode(git[: -len(b"/.git")]) for git in self.git if git not in self.failed
+            ),
         )
 
 

@@ -14,28 +14,26 @@ command. So a file of :data:`BIG_BYTES` or more is
 
 A link that was written over before its copy was done holds the new content.
 Its size or time tells, and the content counts as lost: named, never put back.
+
+A file that is put back is never made one with another file of the project: the
+kept file is linked only while nobody else has a name for it, else copied.
 """
 
 from __future__ import annotations
 
 import contextlib
-import ctypes
 import errno
 import hashlib
 import os
 import shutil
-import sys
 import threading
-from collections import deque
 from collections.abc import Callable
 from pathlib import Path
 
 from .logging import get_logger
+from .undo_clone import clone, ino_of, open_file, second_name, sure_at, sure_of
 from .undo_pack import BIG, Pack, writing
-from .undo_scan import WINDOWS, Unreadable
-
-if sys.platform != "win32":
-    import fcntl
+from .undo_scan import Unreadable, push_out
 
 log = get_logger(__name__)
 
@@ -45,51 +43,12 @@ BIG_BYTES = 16 * 1024 * 1024
 KEEP_FREE = 0.1
 
 _CHUNK = 1 << 20
-#: Linux ``FICLONE``: share the blocks of another file (btrfs, xfs, bcachefs).
-_FICLONE = 0x40049409
 
 
 def room_for(folder: Path, size: int) -> bool:
     """Whether a tenth of the disk is still free with *size* bytes more on it."""
     usage = shutil.disk_usage(folder)
     return usage.free - size >= usage.total * KEEP_FREE
-
-
-def clone(source: bytes, target: bytes) -> bool:
-    """Make *target* a clone of *source*, or leave nothing and say False."""
-    if sys.platform == "darwin":
-        made = ctypes.CDLL(None, use_errno=True).clonefile
-        made.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint32]
-        made.restype = ctypes.c_int
-        return bool(made(source, target, 1) == 0)  # 1: a link is not followed
-    if sys.platform != "linux":
-        return False
-    src = os.open(source, os.O_RDONLY | os.O_NOFOLLOW)
-    try:
-        dst = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        try:
-            fcntl.ioctl(dst, _FICLONE, src)
-        except OSError:
-            os.unlink(target)
-            return False
-        finally:
-            os.close(dst)
-    finally:
-        os.close(src)
-    return True
-
-
-def second_name(source: bytes, target: bytes) -> None:
-    """A hard link. One to a link is not wanted; Windows knows no difference to ask for."""
-    if WINDOWS:
-        os.link(source, target)
-    else:
-        os.link(source, target, follow_symlinks=False)
-
-
-def _ino(st: os.stat_result) -> str:
-    """Which file this is, whatever its name; empty where the disk doesn't say."""
-    return f"{st.st_dev}:{st.st_ino}" if st.st_ino else ""
 
 
 class BigFiles:
@@ -126,7 +85,7 @@ class BigFiles:
     def keep(self, full: bytes, st: os.stat_result, stopped: Callable[[], bool]) -> bytes:
         """Take the file *full* in as it is now. Raises :class:`Unreadable` when it can't be."""
         with self.pack.lock:
-            known = self._known(st)
+            known = self._known(full, st)
             if known is not None:
                 return BIG + str(known).encode()
             db = self.pack.db
@@ -137,8 +96,11 @@ class BigFiles:
                 state, hashed, st = self._take(full, st, target, stopped)
                 with writing(db):
                     db.execute(
-                        "insert into big values(?,?,?,?,?,?,?)",
-                        (number, number, state, st.st_size, _ino(st), st.st_mtime_ns, hashed),
+                        "insert into big values(?,?,?,?,?,?,?,?)",
+                        (
+                            *(number, number, state, st.st_size),
+                            *(ino_of(st), sure_at(full), st.st_mtime_ns, hashed),
+                        ),
                     )
             except BaseException:
                 with contextlib.suppress(OSError):
@@ -146,15 +108,38 @@ class BigFiles:
                 raise
         return BIG + str(number).encode()
 
-    def _known(self, st: os.stat_result) -> int | None:
-        """This very file, taken in before: it was moved, or only its rights changed."""
-        if not _ino(st):
+    def _known(self, full: bytes, st: os.stat_result) -> int | None:
+        """This very file, taken in before: it was moved, or only its rights changed.
+
+        The number of a file that is gone is given to a new one. While the
+        store holds a link that can't be; else the file must be the same for
+        certain (:func:`_sure`).
+        """
+        ino = ino_of(st)
+        if not ino:
             return None
+        sure = sure_at(full)
+        which = (ino, st.st_size, st.st_mtime_ns)
+        for number, was in self.pack.db.execute(
+            "select id, sure from put_back where ino=? and size=? and mtime=?", which
+        ).fetchall():
+            if was == sure and self.why_lost(number) is None:
+                return int(number)
         rows = self.pack.db.execute(
-            "select id from big where ino=? and size=? and mtime=? order by id desc",
-            (_ino(st), st.st_size, st.st_mtime_ns),
+            "select id, file, sure from big where ino=? and size=? and mtime=? order by id desc",
+            which,
         ).fetchall()
-        return next((n for (n,) in rows if self.why_lost(n) is None), None)
+        for number, file, was in rows:
+            if self.why_lost(number) is None and (was == sure or self._is(file, st)):
+                return int(number)
+        return None
+
+    def _is(self, file: int, st: os.stat_result) -> bool:
+        """Whether the kept *file* is a second name of the one with *st*."""
+        try:
+            return os.path.samestat(os.lstat(self._file(file)), st)
+        except OSError:
+            return False
 
     def _take(
         self, full: bytes, st: os.stat_result, target: Path, stopped: Callable[[], bool]
@@ -172,6 +157,7 @@ class BigFiles:
                 raise
         try:
             second_name(full, os.fsencode(target))
+            self._push_out(target)
             return "link", None, os.lstat(target)
         except FileNotFoundError:
             raise
@@ -183,6 +169,16 @@ class BigFiles:
         if hashed is None:
             raise Unreadable("changing")
         return "whole", hashed, st
+
+    @staticmethod
+    def _push_out(target: Path) -> None:
+        """From here on every write into the linked file moves its time."""
+        with contextlib.suppress(OSError):  # it may not be readable, and is linked all the same
+            fd = open_file(os.fsencode(target))
+            try:
+                push_out(fd)
+            finally:
+                os.close(fd)
 
     # ── Using ────────────────────────────────────────────────────────────
 
@@ -224,7 +220,9 @@ class BigFiles:
         """Make *target* (which isn't there yet) this content; False when it is lost.
 
         Cloned, else linked: that takes no room, so it works on a full disk
-        too. The kept file is a link again then, and is copied anew.
+        too. The kept file is a link again then, and is copied anew. When a
+        file of the project is linked to it already, it is copied at once: the
+        two would be one file, and writing into one would change the other.
         """
         with self.pack.lock:
             row = self._row(number)
@@ -232,25 +230,44 @@ class BigFiles:
                 return False
             file, state, size, _mtime, hashed = row
             source = self._file(file)
-            if clone(os.fsencode(source), target):
-                return True
-            st = os.stat(source)
-            if state != "link":
-                with writing(self.pack.db):
-                    self.pack.db.execute(
-                        "update big set state='link', ino=?, mtime=? where file=?",
-                        (_ino(st), st.st_mtime_ns, file),
-                    )
-            try:
-                second_name(os.fsencode(source), target)
-                return True
-            except (OSError, NotImplementedError):
-                log.debug("undo: no link", extra={"extra_fields": {"size": size}})
-        made = _copy(os.fsencode(source), Path(os.fsdecode(target)), st, lambda: False)
-        if made is not None and hashed is not None and made != hashed:
-            os.unlink(target)  # the disk gave other bytes back than it was given
+            if not (clone(os.fsencode(source), target) or self._link(file, state, target)):
+                st = os.stat(source)
+                made = _copy(os.fsencode(source), Path(os.fsdecode(target)), st, lambda: False)
+                if made is None:
+                    return False
+                if hashed is not None and made != hashed:
+                    os.unlink(target)  # the disk gave other bytes back than it was given
+                    return False
+            st = os.lstat(target)
+            with writing(self.pack.db):  # so that the next look knows it, after a kill too
+                self.pack.db.execute(
+                    "insert into put_back values(?,?,?,?,?)",
+                    (number, ino_of(st), sure_at(target), size, st.st_mtime_ns),
+                )
+        return True
+
+    def _link(self, file: int, state: str, target: bytes) -> bool:
+        source = self._file(file)
+        st = os.stat(source)
+        if st.st_nlink != 1:
             return False
-        return made is not None
+        if state != "link":  # before there is a second name: a kill may come between
+            self._state(file, "link", ino_of(st), sure_at(os.fsencode(source)), st.st_mtime_ns)
+        try:
+            second_name(os.fsencode(source), target)
+            return True
+        except (OSError, NotImplementedError) as e:
+            log.debug("undo: no link", extra={"extra_fields": {"why": type(e).__name__}})
+        if state != "link":
+            self._state(file, state, "", "", st.st_mtime_ns)
+        return False
+
+    def _state(self, file: int, state: str, ino: str, sure: str, mtime: int) -> None:
+        with writing(self.pack.db):
+            self.pack.db.execute(
+                "update big set state=?, ino=?, sure=?, mtime=? where file=?",
+                (state, ino, sure, mtime, file),
+            )
 
     # ── The copy behind the scenes ───────────────────────────────────────
 
@@ -274,9 +291,6 @@ class BigFiles:
                 return "lost"
             if (st.st_size, st.st_mtime_ns) != row:
                 return "lost"
-            if st.st_nlink == 1:  # the project's own name for it is gone: it is ours alone
-                self._whole(file, file, None)
-                return "done"
         if not room_for(self.folder, st.st_size):
             return "room"
         half = self.folder / f"{file}.half"
@@ -287,33 +301,45 @@ class BigFiles:
 
         try:
             hashed = _copy(os.fsencode(source), half, st, over)
+            original = open_file(os.fsencode(source)) if hashed is not None else None
         except OSError as e:
             return "room" if e.errno == errno.ENOSPC else "lost"
-        if hashed is None:
+        if original is None:
             return "stopped" if over() else "lost"
+        try:
+            self._take_place(file, half, hashed, st.st_size, original)
+        finally:
+            os.close(original)
+        return "done"
+
+    def _take_place(
+        self, file: int, half: Path, hashed: bytes | None, size: int, original: int
+    ) -> None:
+        """Put the copy *half* in the link's place. *original* is the project's file, open."""
+        source = self._file(file)
         with self.pack.lock:
             still = self.pack.db.execute(
                 "select 1 from big where file=? and state='link'", (file,)
             ).fetchone()
             twin = self.pack.db.execute(
                 "select file from big where hash=? and size=? and state='whole'",
-                (hashed, st.st_size),
+                (hashed, size),
             ).fetchone()
             if still is None:  # freed up meanwhile
                 half.unlink()
             elif twin is not None:  # another copy of the repository has the same file
-                self._whole(file, twin[0], hashed)
+                self._whole(file, twin[0], hashed, sure_of(original))
                 source.unlink()
                 half.unlink()
             else:
                 os.replace(half, source)
-                self._whole(file, file, hashed)
-        return "done"
+                self._whole(file, file, hashed, sure_of(original))
 
-    def _whole(self, file: int, now_in: int, hashed: bytes | None) -> None:
+    def _whole(self, file: int, now_in: int, hashed: bytes | None, sure: str) -> None:
         with writing(self.pack.db):
             self.pack.db.execute(
-                "update big set state='whole', hash=?, file=? where file=?", (hashed, now_in, file)
+                "update big set state='whole', hash=?, file=?, sure=? where file=?",
+                (hashed, now_in, sure, file),
             )
 
     def drop(self, live: set[int]) -> None:
@@ -324,6 +350,7 @@ class BigFiles:
                 self.pack.db.executemany(
                     "delete from big where id=?", [(n,) for (n,) in rows if n not in live]
                 )
+                self.pack.db.execute("delete from put_back where id not in (select id from big)")
             if self._copying not in self.links():
                 self._copying = None  # it ends at its next piece, and leaves nothing
             self._sweep()
@@ -341,9 +368,9 @@ def _copy(
     Nothing is left of a copy that failed or was stopped.
     """
     hashed = hashlib.blake2b(digest_size=20)
-    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(source, flags)
+    fd = open_file(source)
     try:
+        push_out(fd)
         with open(target, "wb", buffering=0) as out:
             while chunk := os.read(fd, _CHUNK):
                 if stopped():
@@ -368,62 +395,4 @@ def _copy(
     return None
 
 
-class Copier:
-    """One thread that turns links into full copies, one file at a time, at low priority."""
-
-    def __init__(self) -> None:
-        self._queue: deque[tuple[BigFiles, int]] = deque()
-        self._changed = threading.Condition()
-        self._now: BigFiles | None = None
-        self._thread: threading.Thread | None = None
-
-    def add(self, big: BigFiles) -> None:
-        """See to every link of *big* that has no copy yet."""
-        links = big.links()
-        if not links or big.closing.is_set():
-            return
-        with self._changed:
-            known = {n for b, n in self._queue if b is big}
-            self._queue.extend((big, n) for n in links if n not in known)
-            if self._thread is None:
-                self._thread = threading.Thread(target=self._run, name="undo-copies", daemon=True)
-                self._thread.start()
-
-    def forget(self, big: BigFiles) -> None:
-        """Copy nothing more for *big*, and return once the copy under way has let go."""
-        big.closing.set()
-        with self._changed:
-            self._queue = deque((b, n) for b, n in self._queue if b is not big)
-            self._changed.wait_for(lambda: self._now is not big)
-
-    def settle(self, timeout: float | None = None) -> bool:
-        """Wait until every copy is made; False when the time ran out first."""
-        with self._changed:
-            return self._changed.wait_for(lambda: self._thread is None, timeout)
-
-    def _run(self) -> None:
-        if sys.platform == "linux":  # there a thread has a priority of its own
-            with contextlib.suppress(OSError):
-                os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 10)
-        while True:
-            with self._changed:
-                self._now = None
-                if not self._queue:
-                    self._thread = None
-                self._changed.notify_all()
-                if self._thread is None:
-                    return
-                big, number = self._queue.popleft()
-                self._now = big
-            try:
-                ended = big.copy(number, big.closing.is_set)
-            except Exception as e:  # a copy must never end the thread, nor the engine
-                ended = f"{type(e).__name__}: {e}"
-            if ended == "room" and big.told_room:  # it is tried again after each look
-                continue
-            big.told_room = ended == "room"
-            if ended not in ("done", "stopped"):
-                log.info("undo copy", extra={"extra_fields": {"file": number, "ended": ended}})
-
-
-__all__ = ["BIG_BYTES", "KEEP_FREE", "BigFiles", "Copier", "clone", "room_for", "second_name"]
+__all__ = ["BIG_BYTES", "KEEP_FREE", "BigFiles", "clone", "room_for", "second_name"]
