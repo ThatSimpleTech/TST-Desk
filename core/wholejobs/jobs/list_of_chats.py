@@ -3,7 +3,10 @@
 from collections.abc import Callable
 from typing import Any
 
-from wholejobs import Job, JobFailed, Message, equal, job, say
+from wholejobs import Job, JobFailed, Message, equal, job, lacks, say, true
+
+#: Shaped like keys, and none; in two parts, so that nobody's search for lost keys finds them.
+CUT_KEYS = ("AKIA" + "Q3EXAMPLE7NRZ2WK", "sk-or-" + "v1-" + "4d5c6b7a8f9e0d1c" * 4)
 
 Fits = Callable[[Message], bool]
 
@@ -102,3 +105,27 @@ async def chat_thrown_away_ends_everywhere(j: Job) -> None:
     await second.write("Is anybody here?")
     refused = await second.wait("error")
     equal(refused["code"], "session_not_found", "writing in the deleted chat")
+
+
+@job("A key that the end of a title cuts in two stands in no list and in no file, half neither.")
+async def key_at_the_end_of_a_title(j: Job) -> None:
+    said = "The garden's pictures are saved with this:"
+    window = await j.open_chat()
+    second = await j.window()
+    titles = {}
+    for key in CUT_KEYS:
+        # A title is the first 60 letters of the first message, so with much of the key, not all.
+        true(len(said) + 13 < 60 < len(said) + len(key), "the title does not end within the key")
+        j.model.will(say("Noted."))
+        chat = window.chat
+        await window.say(f"{said} {key}")
+        listed = (await second.ask("list_sessions", "session_list"))["sessions"]
+        titles[key] = next(row["title"] for row in listed if row["session_id"] == chat)
+        await window.new_chat()
+    for key, title in titles.items():
+        true(title.startswith(said), f"the title is not the beginning of the message: {title!r}")
+        half = f"{said} {key[:4]}"
+        lacks(title, half, "the title in the list")
+        lacks((j.data / "sessions.json").read_text(), half, "the list on the disk")
+        for each in (window, second):
+            lacks(str(each.messages), key[:12], "what a window was sent")

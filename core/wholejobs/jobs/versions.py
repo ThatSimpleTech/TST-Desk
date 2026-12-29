@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from wholejobs import WOKEN, Job, equal, holds, job, say, true
+from wholejobs import WOKEN, Job, call, equal, holds, job, say, true
 
 #: What each start writes anew, and the engine's log.
 _OF_THE_START = ("logs", "port.json", "starting.json", "tstd.lock")
@@ -98,3 +98,48 @@ async def data_of_another_version(j: Job) -> None:
     await window.show(chat)
     await window.say("Water them.")
     equal(window.answer(), "Done.", "the next answer")
+
+
+@job(
+    "A safety setting only a newer version knows closes what it is about, and the person is told.",
+    may_swap=WOKEN,
+)
+async def safety_setting_of_a_newer_version(j: Job) -> None:
+    j.put("notes.txt", "hello\n")
+    j.model.will(
+        call("shell", command="cat notes.txt"),
+        say("It says hello."),
+        call("shell", command="cat notes.txt", asked="Once more."),
+        say("Still hello."),
+    )
+    window = await j.open_chat()
+    # With the shipped settings a command that only reads runs without a question.
+    await window.say("What do the notes say?")
+    equal(window.all("approval_request"), [], "the questions before a command that only reads")
+    await j.engine.end()
+    await window.closed()
+    settings = j.data / "config.yaml"
+    known = settings.read_text()
+    holds(known, "\nshell:\n", "the settings")
+    settings.write_text(known.replace("\nshell:\n", "\nshell:\n  brand_new_lock: true\n", 1))
+    stamp = json.loads((j.data / "data_version.json").read_text())
+    (j.data / "data_version.json").write_text(json.dumps({**stamp, "written_by": "99.0.0"}))
+    # First the folder is only read; then the person goes on with this version.
+    for going_on in (False, True):
+        await j.start_again(window)
+        state = await window.ask("get_setup_state", "setup_state")
+        equal(len(state["config_fail_closed"]), 1, "how many things the window says are closed")
+        told = state["config_fail_closed"][0]
+        for part in ("shell.brand_new_lock", "99.0.0", "without asking"):
+            holds(told, part, "what is told of the unknown setting")
+        if not going_on:
+            await window.ask("plan_data_backup", "data_backup_plan")
+            done = await window.ask("continue_with_backup", "data_backup_done")
+            true(done["ok"], f"the backup: {done['error']}")
+            await j.engine.end()
+            await window.closed()
+    await window.show(window.chat)
+    await window.write("Once more.")
+    await window.approve()
+    await window.end()
+    equal(window.answer(), "Still hello.", "the answer after the leave")
