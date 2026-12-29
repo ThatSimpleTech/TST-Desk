@@ -667,6 +667,11 @@
 	   still, with the words about what is out of view over them. The tick box and
 	   the note are scrolled to. */
 	@media (max-width: 639px) and (min-device-height: 500px) {
+		.card:first-child {
+			/* One row of answers, until they were measured (unseen-lines). */
+			--answers-height: 56px;
+		}
+
 		.card:first-child :is(.actions, .decide) {
 			display: contents;
 		}
@@ -687,7 +692,7 @@
 		.card:first-child .more {
 			position: sticky;
 			z-index: 1;
-			bottom: calc(var(--answers-foot, calc(-1 * var(--space-3))) + var(--answers-height, 56px));
+			bottom: calc(var(--answers-foot, calc(-1 * var(--space-3))) + var(--answers-height));
 			margin: 0 calc(-1 * var(--space-4));
 			padding: 2px var(--space-4) 0;
 			background: var(--answers-ground, var(--color-lifted));
@@ -706,7 +711,7 @@
 		/* Whoever comes to them by key sees them above the answers. In the other
 		   looks the bar keeps that room (scroll-padding). */
 		:global(:root[data-look='classic']) .card:first-child :is(.note, .remember input) {
-			scroll-margin-bottom: calc(var(--answers-height, 56px) + var(--space-2));
+			scroll-margin-bottom: calc(var(--answers-height) + var(--space-2));
 		}
 	}
 

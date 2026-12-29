@@ -1225,6 +1225,11 @@
 		scroll-padding-bottom: 144px;
 	}
 
+	:root[data-look="modern"] {
+		/* No notice, no room for one. ToastStack sets it on the page while one stands. */
+		--toasts-height: calc(-1 * var(--space-6));
+	}
+
 	/* A notice has the width of the chat: while it stands, the chat ends above it,
 	   and its last line stays to be read. Not over a card that asks, which needs the
 	   height, nor over the button that goes to the last line. */
