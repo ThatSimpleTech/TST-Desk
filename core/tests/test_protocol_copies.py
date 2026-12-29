@@ -236,7 +236,8 @@ def _dump(sample: Any) -> str:
 
 
 def test_the_handshake_replies_are_what_their_models_say() -> None:
-    ack = json.loads(protocol.build_hello_ack("mid_0123456789abcdef", "desk"))
+    hello = protocol.build_hello_ack("mid_0123456789abcdef", "desk", engine_version="0.5.20")
+    ack = json.loads(hello)
     assert protocol.HelloAck.model_validate(ack).model_dump() == ack
     ok = json.loads(protocol.build_pair_ok("dev_1", "Pixel", "0" * 64, "desk", "mid_1"))
     assert protocol.PairOk.model_validate(ok).model_dump() == ok

@@ -19,6 +19,7 @@ from tstd.mock import MockProvider, Script
 from tstd.protocol import UserTurn
 from tstd.session_index import SessionIndex
 from tstd.sqlite_close import close_by
+from tstd.sqlite_look import from_a_copy, has_log
 from tstd.undo_index import Index
 from tstd.undo_pack import Pack, connect
 
@@ -79,6 +80,26 @@ def test_a_disk_that_answers_too_late_is_waited_for_once(
         close_by(_written(tmp_path / name), tmp_path / name, until)
         assert (tmp_path / f"{name}-wal").stat().st_size
     assert len(waits) == 1
+
+
+def test_a_left_log_is_read_with_no_file_made(tmp_path: Path) -> None:
+    path = tmp_path / "a.db"
+    assert not has_log(path)
+    close_by(_written(path), path, LATE)
+    path.with_name("a.db-shm").unlink()
+    there = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+    assert has_log(path)
+    copy = from_a_copy(path)
+    assert [x for (x,) in copy.execute("select x from t order by x")] == list(range(50))
+    copy.close()
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == there
+    for file in (path, path.with_name("a.db-wal")):
+        file.write_bytes(b"no database, but long enough to be read as one" * 20)
+    with pytest.raises(sqlite3.DatabaseError):
+        from_a_copy(path)
+    path.unlink()
+    with pytest.raises(sqlite3.OperationalError):
+        from_a_copy(path)
 
 
 def test_closed_again_and_again_nothing_is_lost(tmp_path: Path) -> None:
@@ -181,11 +202,9 @@ def test_what_a_newer_versions_quit_left_in_the_log_is_searched_too(
     index.observe(UserTurn(session_id="s1", turn_id="t1", content="about zoneinfo", seq=1))
     index.flush()
     index.close(until=LATE)
-    there = {p.name for p in tmp_path.iterdir()}
-    held = {p.name: p.read_bytes() for p in tmp_path.glob("*.db*") if not p.name.endswith("shm")}
+    there = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
     monkeypatch.setattr("tstd.session_index.read_only", lambda: object())
     index = SessionIndex(tmp_path)
     assert [hit.session_id for hit in index.search("zoneinfo")] == ["s1"]
     index.close()
-    assert {p.name for p in tmp_path.iterdir()} == there
-    assert {name: (tmp_path / name).read_bytes() for name in held} == held
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == there

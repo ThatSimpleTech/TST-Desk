@@ -25777,5 +25777,7 @@ Left as it was:
   log stays beside the file, as after a kill, and the next start reads it. With a quick disk nothing changes. With a busy
   one, a power cut in the seconds after a quit may cost the last commits of the undo and the search, as one does while
   the app runs. The audit log waits for the disk at every row.
-  Other options: never to empty them at a quit. But then an older version that only reads the folder doesn't find the last
-  words in the search, and SQLite makes a file beside the log to read it. Or a longer limit, which leaves the cause.
+  Other options: never to empty them at a quit, but then nobody who copies only the databases has everything. Or a longer
+  limit, which leaves the cause.
+- To read such a log SQLite makes a file beside it. In the folder of a newer version nothing may change, so there the
+  database and its log are copied to the temporary folder, read into memory, and the copy goes at once.
