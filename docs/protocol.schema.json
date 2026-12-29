@@ -1275,6 +1275,44 @@
     "enabled"
    ]
   },
+  "SetClosedSpace": {
+   "description": "Turn the closed-off space for commands on or off, or save its websites (TD-5592).\n\nMachine-wide, no session. On writes `sandbox.default`, `auto_allow` and `network` in config.yaml, and the app's list of websites when there is none yet; off writes `default` only. The daemon answers with `setup_state`. Only the computer itself may send it.",
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "set_closed_space"
+    },
+    "enabled": {
+     "anyOf": [
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "websites": {
+     "description": "The whole list: names as in `pypi.org`, or `name:port`.",
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    }
+   },
+   "required": [
+    "type"
+   ]
+  },
   "SetVoice": {
    "description": "Turn hold-to-talk dictation on or off (TD-4701).\n\nMachine-wide, no session. Writes `speech.enabled` in config.yaml, which the microphone reads (TD-5538). The daemon answers with `setup_state`. Default off. No always-on mic.",
    "type": "object",
@@ -3831,6 +3869,28 @@
    },
    "required": [
     "type"
+   ]
+  },
+  "ReachServer": {
+   "description": "Before the window opens `localhost:<port>` for a chat (TD-5592).\n\nWith commands in a closed-off space, their servers listen in there. The answer is `server_reached`. Only the computer itself may send it: the port is one of its own.",
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "reach_server"
+    },
+    "session_id": {
+     "type": "string"
+    },
+    "port": {
+     "maximum": 65535,
+     "minimum": 1,
+     "type": "integer"
+    }
+   },
+   "required": [
+    "type",
+    "session_id",
+    "port"
    ]
   },
   "FreeUpUndo": {
@@ -14217,6 +14277,31 @@
      ],
      "default": null
     },
+    "closed_space": {
+     "description": "TD-5592: commands run in a closed-off space. Additive; null from an engine without it.",
+     "anyOf": [
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "closed_space_websites": {
+     "description": "The websites commands reach from there; before it was ever on, what they will be.",
+     "items": {
+      "type": "string"
+     },
+     "type": "array",
+     "default": []
+    },
+    "closed_space_missing": {
+     "description": "Why it can't be turned on here, as a sentence; empty when it can.",
+     "default": "",
+     "type": "string"
+    },
     "cu_glow": {
      "description": "TD-3402: Screen-pane glow / agent cursor. Additive, default on.",
      "default": true,
@@ -17412,6 +17497,59 @@
    "required": [
     "type",
     "size_bytes"
+   ],
+   "x-left-out-when-null": [
+    "ts"
+   ],
+   "x-counted-on": [
+    "seq"
+   ]
+  },
+  "ServerReached": {
+   "description": "The port of this computer for a server in the chat's space. This connection only.",
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "server_reached"
+    },
+    "seq": {
+     "default": 1,
+     "type": "integer"
+    },
+    "ts": {
+     "description": "When the session's event log took it, Unix seconds (TD-5457). Kept on disk and in every replay; null or absent for an event logged before the daemon stamped them.",
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "session_id": {
+     "type": "string"
+    },
+    "port": {
+     "type": "integer"
+    },
+    "at": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    }
+   },
+   "required": [
+    "type",
+    "session_id",
+    "port"
    ],
    "x-left-out-when-null": [
     "ts"
@@ -21439,6 +21577,9 @@
      "$ref": "#/$defs/SetAwakeOnBattery"
     },
     {
+     "$ref": "#/$defs/SetClosedSpace"
+    },
+    {
      "$ref": "#/$defs/SetVoice"
     },
     {
@@ -21727,6 +21868,9 @@
      "$ref": "#/$defs/GetUndoSize"
     },
     {
+     "$ref": "#/$defs/ReachServer"
+    },
+    {
      "$ref": "#/$defs/FreeUpUndo"
     },
     {
@@ -21935,6 +22079,7 @@
      "set_load_global_memory": "#/$defs/SetLoadGlobalMemory",
      "set_coworker": "#/$defs/SetCoworker",
      "set_awake_on_battery": "#/$defs/SetAwakeOnBattery",
+     "set_closed_space": "#/$defs/SetClosedSpace",
      "set_voice": "#/$defs/SetVoice",
      "set_cu_indicators": "#/$defs/SetCuIndicators",
      "set_cu_policy": "#/$defs/SetCuPolicy",
@@ -22031,6 +22176,7 @@
      "plan_data_backup": "#/$defs/PlanDataBackup",
      "continue_with_backup": "#/$defs/ContinueWithBackup",
      "get_undo_size": "#/$defs/GetUndoSize",
+     "reach_server": "#/$defs/ReachServer",
      "free_up_undo": "#/$defs/FreeUpUndo",
      "export_usage": "#/$defs/ExportUsage",
      "get_audit_rows": "#/$defs/GetAuditRows",
@@ -22404,6 +22550,9 @@
      "$ref": "#/$defs/UndoSize"
     },
     {
+     "$ref": "#/$defs/ServerReached"
+    },
+    {
      "$ref": "#/$defs/UsageExported"
     },
     {
@@ -22627,6 +22776,7 @@
      "data_backup_plan": "#/$defs/DataBackupPlan",
      "data_backup_done": "#/$defs/DataBackupDone",
      "undo_size": "#/$defs/UndoSize",
+     "server_reached": "#/$defs/ServerReached",
      "usage_exported": "#/$defs/UsageExported",
      "audit_rows": "#/$defs/AuditRows",
      "audit_exported": "#/$defs/AuditExported",

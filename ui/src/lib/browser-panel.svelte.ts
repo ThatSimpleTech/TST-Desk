@@ -8,6 +8,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { isTauri } from "./open-file";
+import { reachable } from "./space-server";
 import type { PlaceRect } from "./browser-place";
 
 export interface BrowserTab {
@@ -164,7 +165,7 @@ async function command(tab: string, run: () => Promise<void>): Promise<boolean> 
 export async function openAddress(tab: string, text: string): Promise<boolean> {
 	const url = normalizeAddress(text);
 	if (url === null) return false;
-	return command(tab, () => invoke<void>("browser_open", { tab, url }));
+	return command(tab, async () => invoke<void>("browser_open", { tab, url: await reachable(tab, url) }));
 }
 
 export async function goTab(tab: string, action: BrowserAction): Promise<boolean> {

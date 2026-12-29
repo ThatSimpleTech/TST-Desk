@@ -216,21 +216,39 @@ class ClosedSpace:
     async def way_to(self, port: int) -> int | None:
         """The port of this computer that leads to a server at *port* in the space.
 
-        None when no server answers there: then this computer's own is meant.
+        None when no server listens there: then this computer's own is meant. The space's other
+        servers get their way too, where their number is free here, since a page often talks to
+        a second one.
         """
         box = self._box
-        if box is None or port == egress.BRIDGE_PORT:
+        if box is None:
+            return None
+        ports = box.ports()
+        if port not in ports:
             return None
         with contextlib.suppress(OSError):
-            return await box.forward(port) if await box.listens(port) else None
+            for other in ports - {port}:
+                if await box.forward(other) != other:
+                    await box.unforward(other)
+            return await box.forward(port)
         return None
+
+    async def _close_ways(self, box: ChatBox) -> None:
+        """A server that has ended gives its port back to this computer."""
+        ports = box.ports()
+        for port in box.ways - ports:
+            await box.unforward(port)
 
     # ── The end ───────────────────────────────────────────────────────────
 
     async def turn_ended(self) -> None:
         """The agent rests: a space with nothing alive in it isn't needed until the next turn."""
         async with self._opening:
-            if self._box is not None and not self._box.busy:
+            if self._box is None:
+                return
+            if self._box.busy:
+                await self._close_ways(self._box)
+            else:
                 await self._leave("")
 
     async def settings_changed(self) -> None:

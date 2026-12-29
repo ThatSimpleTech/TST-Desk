@@ -1244,6 +1244,13 @@ class Session:
             self._space = ClosedSpace(self)
         return self._space
 
+    async def way_to(self, port: int) -> int | None:
+        """The port of this computer that leads to a server at *port* in the chat's space, None
+        when there is none (TD-5592)."""
+        if self.space_of is not None:
+            return await self.space_of.way_to(port)
+        return await self._space.way_to(port) if self._space is not None else None
+
     async def rest_space(self) -> None:
         """The turn is over: a space with nothing alive in it closes until the next one."""
         if self._space is not None:

@@ -28,13 +28,14 @@ from ..browser import (
     render_page_read,
     session_driver,
 )
-from ..browser.address import local_address, local_file
+from ..browser.address import local_address, local_file, own_port, with_port
 from ..browser.candidates import candidate_from_node, select_candidate
 from ..browser.logins import LoginStore
 from ..browser.sites import SiteAsks, SiteGrants, site_of_url
 from ..cu_indicators import hide_real_display_for_screenshot
 from ..no_page import say_no_page
 from ..screen.frames import persist_screen_frame, save_for_model
+from ..session import Session
 from .browser_defs import register_browser_tools
 from .browser_sign_in import browser_sign_in
 from .results import HandlerRefusal
@@ -86,6 +87,22 @@ async def _read_access(session: object, url: str, driver: BrowserBackend) -> str
         # It looks where a link leads first: the folder alone doesn't show that it was one.
         isinstance(driver, ChromeBrowser),
     )
+
+
+_MOVED = (
+    "\n\nPort {inside} is taken on this computer, so the browser reaches the server in the "
+    "closed-off space at port {here}."
+)
+
+
+async def _reached(session: object, url: str) -> str:
+    """*url* as this computer reaches it: a server that a command started in the chat's
+    closed-off space has a port here (TD-5592), the same one when it was free."""
+    port = own_port(url)
+    if port is None or not isinstance(session, Session):
+        return url
+    at = await session.way_to(port)
+    return url if at in (None, port) else with_port(url, at)
 
 
 def _page(session: object, backend: BrowserBackend) -> BrowserDriver:
@@ -157,8 +174,11 @@ async def browser_navigate(
     tool_call_id: str = "",
 ) -> str:
     page = _page(session, driver)
+    moved = ""
     if url is not None and go is None:
-        address = local_address(url)
+        address = await _reached(session, local_address(url))
+        if address != local_address(url):
+            moved = _MOVED.format(inside=own_port(url), here=own_port(address))
         step = page.navigate(address, read_access=await _read_access(session, address, driver))
     elif go is not None and url is None:
         step = page.go(go)
@@ -169,7 +189,7 @@ async def browser_navigate(
     except BrowserError as exc:
         raise _refuse(exc) from exc
     await _refresh_frame(session, page, tool_call_id)
-    return await _answer(page, json.dumps(result))
+    return await _answer(page, json.dumps(result) + moved)
 
 
 async def browser_click(

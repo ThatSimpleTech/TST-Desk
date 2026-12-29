@@ -554,6 +554,7 @@ from .protocol import (
     PreviewMcpImport,
     PreviewRestoreFiles,
     ProviderRetry,
+    ReachServer,
     ReadAloudAudio,
     ReadAloudInfo,
     ReadAloudRequest,
@@ -590,6 +591,7 @@ from .protocol import (
     ScanLocalServers,
     SearchSessions,
     SendQueued,
+    ServerReached,
     SessionAttention,
     SessionEnding,
     SessionJobSource,
@@ -7571,6 +7573,11 @@ class Daemon:
             if self._recoveries():  # its rows name them, so somebody was told
                 await self._note_told(shown=True)
             return report.model_dump_json()
+
+        if isinstance(msg, ReachServer):
+            found = self.session_registry.get(msg.session_id)
+            at = await found.way_to(msg.port) if found is not None else None
+            return ServerReached(session_id=msg.session_id, port=msg.port, at=at).model_dump_json()
 
         if isinstance(msg, GetUndoSize | FreeUpUndo):
             return await self._handle_undo_space(msg)

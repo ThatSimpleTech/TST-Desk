@@ -7,6 +7,8 @@
 	// generated.
 	import { LiveMarkdown } from "../../markdown-live";
 	import { openExternal } from '../../external-link';
+	import { session } from "../../session-status.svelte.js";
+	import { reachable } from "../../space-server";
 	import { hydrateMermaid } from "../../markdown-mermaid";
 	// The hljs theme (TD-1609) and the message styles are adopted by the
 	// shadow root (message-root.ts), not the document.
@@ -66,7 +68,7 @@
 	});
 
 	async function openLink(url: string): Promise<void> {
-		await openExternal(url);
+		await openExternal(await reachable(session.sessionId, url));
 	}
 
 	// A right-click on a link gets the app's own menu, not the engine's

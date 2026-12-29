@@ -19,6 +19,7 @@ import { reducePairing } from "./pair-device.svelte.js";
 import { reduceDataBackup } from "./data-backup.svelte.js";
 import { reduceBrowserLogins } from "./browser-logins.svelte.js";
 import { reduceSupportBundle } from "./support-bundle.svelte.js";
+import { reduceSpaceServers } from "./space-server.js";
 import { reduceUndoSpace } from "./undo-space.svelte.js";
 import type {
 	AlertChannel,
@@ -498,6 +499,7 @@ function reduce(event: DaemonEventUnion): void {
 	reduceBrowserLogins(event);
 	reduceSupportBundle(event);
 	reduceUndoSpace(event);
+	reduceSpaceServers(event);
 	reduceKeyTests(event);
 	if (event.type === "error") {
 		settings.refreshingCards = false;

@@ -219,6 +219,7 @@ LOOPBACK_VERBS: frozenset[str] = frozenset(
         "reset_config_value",
         # TD-5592: what commands may reach on this computer, and that they no longer ask.
         "set_closed_space",
+        "reach_server",
         # SETMODEL-04: putting config.yaml's last copy back is the computer's call.
         "restore_last_good_config",
         # SECUX2-01: what a folder's own files may tell the agent is the

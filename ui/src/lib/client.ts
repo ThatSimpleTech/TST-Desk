@@ -156,6 +156,7 @@ const KNOWN_EVENT_TYPES = new Set([
   "data_backup_plan", // TD-5399
   "data_backup_done", // TD-5399
   "undo_size", // TD-5585
+  "server_reached", // TD-5592
   "usage_exported", // TD-1706
   "audit_rows", // TD-5421
   "audit_exported", // TD-5421

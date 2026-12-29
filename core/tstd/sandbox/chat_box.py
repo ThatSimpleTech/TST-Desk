@@ -62,6 +62,18 @@ class BoxEnded(OSError):
     """The box is gone, and with it its servers and its ``/tmp``."""
 
 
+def listening(net: Path) -> set[int]:
+    """The ports that servers listen on in the network that *net* (``/proc/<pid>/net``) shows."""
+    found = set()
+    for name in ("tcp", "tcp6"):
+        with contextlib.suppress(OSError):
+            for line in (net / name).read_text(encoding="ascii").splitlines()[1:]:
+                _, here, _, state, *_ = line.split()
+                if state == "0A":  # TCP_LISTEN
+                    found.add(int(here.rpartition(":")[2], 16))
+    return found
+
+
 class ChatBox:
     """The closed-off space of one chat. Made with :meth:`open`."""
 
@@ -374,6 +386,11 @@ class ChatBox:
             raise BoxEnded(self._ended)
         return self._passages[port][1]
 
+    @property
+    def ways(self) -> set[int]:
+        """The ports in the box that have a port of this computer."""
+        return set(self._passages)
+
     async def unforward(self, port: int) -> None:
         """Close the way to *port* in the box, and what goes through it."""
         async with self._opening:
@@ -381,16 +398,14 @@ class ChatBox:
             if passage is not None:
                 passage.close()
 
-    async def listens(self, port: int) -> bool:
-        """Whether something in the box answers at *port*.
-
-        Raises:
-            BoxEnded: The box is gone.
-        """
-        made = await self._dial(port)
-        if made is not None:
-            made.close()
-        return made is not None
+    def ports(self) -> set[int]:
+        """Where servers in the box listen. The bridge is none of them."""
+        with contextlib.suppress(OSError, ValueError, StopIteration):
+            info = Path(f"/proc/self/fdinfo/{self._first}").read_text(encoding="ascii")
+            pid = int(next(line for line in info.splitlines() if line.startswith("Pid:"))[4:])
+            if self._ended is None and pid > 0:
+                return listening(Path(f"/proc/{pid}/net")) - {egress.BRIDGE_PORT}
+        return set()
 
     async def _dial(self, port: int) -> socket.socket | None:
         """A connection to *port* in the box; a server may listen on either address."""

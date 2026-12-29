@@ -2783,6 +2783,20 @@ class GetUndoSize(ClientMessage):
     type: Literal["get_undo_size"] = "get_undo_size"
 
 
+#: @guide Ask for the port of this computer that leads to a server which a command started
+#: in the chat's closed-off space (TD-5592): answered by `server_reached`. Loopback only.
+class ReachServer(ClientMessage):
+    """Before the window opens ``localhost:<port>`` for a chat (TD-5592).
+
+    With commands in a closed-off space, their servers listen in there. The answer is
+    ``server_reached``. Only the computer itself may send it: the port is one of its own.
+    """
+
+    type: Literal["reach_server"] = "reach_server"
+    session_id: str
+    port: int = Field(ge=1, le=65535)
+
+
 #: @guide Forget everything that undo keeps, for all projects (TD-5585): answered by
 #: `undo_size` with `freed_bytes`. "Restore files to here" then knows older messages'
 #: file edits only, from git.
@@ -8320,6 +8334,18 @@ class UndoSize(DaemonEvent):
     freed_bytes: int | None = None
 
 
+#: @guide The port that leads to the server `reach_server` asked for (TD-5592). `at` is null
+#: when the chat has no server of that port in a closed-off space: then the port as it is.
+class ServerReached(DaemonEvent):
+    """The port of this computer for a server in the chat's space. This connection only."""
+
+    type: Literal["server_reached"] = "server_reached"
+    seq: int = 1
+    session_id: str
+    port: int
+    at: int | None = None
+
+
 #: @always rows
 #: @guide The rollups `get_usage` asked for, bucketed and broken out by tier (TD-1706).
 class UsageReport(DaemonEvent):
@@ -9587,6 +9613,7 @@ ClientMessageT = Annotated[
     | PlanDataBackup
     | ContinueWithBackup
     | GetUndoSize
+    | ReachServer
     | FreeUpUndo
     | ExportUsage
     | GetAuditRows
@@ -9751,6 +9778,7 @@ DaemonEventT = Annotated[
     | DataBackupPlan
     | DataBackupDone
     | UndoSize
+    | ServerReached
     | UsageExported
     | AuditRows
     | AuditExported
@@ -9982,6 +10010,7 @@ _KNOWN_CLIENT_TYPES = frozenset(
         "plan_data_backup",
         "continue_with_backup",
         "get_undo_size",
+        "reach_server",
         "free_up_undo",
         "export_usage",
         "get_audit_rows",
@@ -10144,6 +10173,7 @@ _KNOWN_EVENT_TYPES = frozenset(
         "data_backup_plan",
         "data_backup_done",
         "undo_size",
+        "server_reached",
         "usage_report",
         "usage_exported",
         "audit_rows",
