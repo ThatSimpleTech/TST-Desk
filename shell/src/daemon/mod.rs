@@ -41,6 +41,7 @@ mod start;
 mod system_exit;
 mod working;
 
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
@@ -363,15 +364,20 @@ async fn run_supervision(h: DaemonHandle) {
         emit(&h, "starting", None, restart);
 
         let spawn = h.spawn.clone();
-        let (mut watch, mut ws, port_file, pid) =
-            match acquire_daemon_with(&h.data_dir, move |dir| spawn(dir)).await {
-                Ok(acquired) => acquired,
-                Err(e) => {
-                    log::error!("{e}");
-                    again::pause(&h, &mut restart).await;
-                    continue;
-                }
-            };
+        let spawn = move |dir: &Path| spawn(dir);
+        let acquired = acquire_daemon_with(&h.data_dir, spawn, h.asked_to_stop()).await;
+        let (mut watch, mut ws, port_file, pid) = match acquired {
+            Ok(acquired) => acquired,
+            Err(why) if h.shutdown.load(Ordering::SeqCst) => {
+                log::info!("{why}");
+                break;
+            }
+            Err(e) => {
+                log::error!("{e}");
+                again::pause(&h, &mut restart).await;
+                continue;
+            }
+        };
         log::info!("connected to tstd (pid {pid}, port {})", port_file.port);
         let ours = matches!(watch, ChildWatch::Spawned { .. });
         h.child_pid
@@ -445,7 +451,9 @@ async fn run_supervision(h: DaemonHandle) {
                 finish_stopped(&h);
                 return;
             }
-            () = h.again.notified() => {
+            // Not another window's engine: its agents may be at work, and that
+            // window has the button too (TD-5605).
+            () = h.again.notified(), if ours => {
                 // The window heard nothing from it for a while and the person
                 // pressed the button (EN-88). It gets the usual time to stop.
                 emit(&h, "starting", None, 0);
@@ -611,11 +619,16 @@ impl ChildWatch {
     }
 }
 
-/// Attach when `port.json` names a live listener; otherwise spawn.
+const QUIT_WHILE_STARTING: &str = "the app was quit while tstd was starting";
+
+/// Attach when `port.json` names a live listener; otherwise spawn. *stop*
+/// resolves when the person quits, and ends the start (TD-5605).
 async fn acquire_daemon_with(
     data_dir: &Path,
     spawn: impl FnOnce(&Path) -> Result<tokio::process::Child, String>,
+    stop: impl Future<Output = ()>,
 ) -> Result<(ChildWatch, ClientWs, PortFile, u32), String> {
+    tokio::pin!(stop);
     if let Some(pf) = live_port_file(data_dir) {
         log::info!(
             "tstd already running at port {} (pid {}); attaching",
@@ -623,7 +636,11 @@ async fn acquire_daemon_with(
             pf.pid
         );
         let pid = pf.pid;
-        match connect_handshake(pf.port, &pf.token).await {
+        let answer = tokio::select! {
+            answer = connect_handshake(pf.port, &pf.token) => answer,
+            () = &mut stop => return Err(QUIT_WHILE_STARTING.into()),
+        };
+        match answer {
             Ok(ws) => return Ok((ChildWatch::Attached, ws, pf, pid)),
             // A crash leaves the file, and its pid can belong to some other
             // program by now. If it is a daemon after all, ours cannot have
@@ -632,7 +649,7 @@ async fn acquire_daemon_with(
         }
     }
 
-    start_or_join(data_dir, spawn(data_dir)?).await
+    start_or_join(data_dir, spawn(data_dir)?, stop).await
 }
 
 /// Connect to *child* once it listens, or to another window's daemon when
@@ -640,6 +657,7 @@ async fn acquire_daemon_with(
 async fn start_or_join(
     data_dir: &Path,
     mut child: tokio::process::Child,
+    stop: impl Future<Output = ()>,
 ) -> Result<(ChildWatch, ClientWs, PortFile, u32), String> {
     let Some(pid) = child.id() else {
         log::warn!("daemon exited before handing over its pid");
@@ -647,10 +665,12 @@ async fn start_or_join(
         return Err("daemon exited before handing over its pid".into());
     };
     log::info!("spawned tstd (pid {pid})");
+    tokio::pin!(stop);
     let connect = |pf: PortFile| async move { connect_handshake(pf.port, &pf.token).await };
     let start = tokio::select! {
         start = start::wait_for_daemon(data_dir, pid, PORT_FILE_TIMEOUT, connect) => start,
         why = start::ended(data_dir, &mut child) => Err(why),
+        () = &mut stop => Err(QUIT_WHILE_STARTING.into()),
     };
     let port_file = match start {
         Ok(start::Start::Ours(pf)) => pf,
@@ -669,6 +689,9 @@ async fn start_or_join(
             let pid = pf.pid;
             return Ok((ChildWatch::Attached, ws, pf, pid));
         }
+        // Windows has no signal that a starting engine hears, and killing it
+        // leaves what it unpacked. It ends by itself once the app is gone.
+        Err(e) if cfg!(windows) && e == QUIT_WHILE_STARTING => return Err(e),
         Err(e) => {
             reap_tree(&mut child, pid).await;
             return Err(e);
@@ -928,7 +951,8 @@ async fn graceful_shutdown(
         ChildWatch::Spawned { child } => {
             shutdown::shutdown_and_reap(ws, child, spawned_pid, SHUTDOWN_GRACE).await
         }
-        ChildWatch::Attached => shutdown::shutdown_attached(ws, spawned_pid, SHUTDOWN_GRACE).await,
+        // Another window's: never stopped from here (TD-5583, TD-5605).
+        ChildWatch::Attached => return,
     };
     match reap {
         shutdown::Reap::Exited { code } => {
@@ -970,7 +994,9 @@ pub fn best_effort_kill(handle: &DaemonHandle) {
 }
 
 fn emit(h: &DaemonHandle, state: &str, port: Option<u16>, restart: u32) {
-    let status = status_of(state, port, restart, h.status());
+    let mut status = status_of(state, port, restart, h.status());
+    // The window then has no button to start it again (TD-5605).
+    status["shared"] = (state == "connected" && h.child_pid().is_none()).into();
     *h.said.lock().unwrap() = status.clone();
     (h.tell)(&status);
 }

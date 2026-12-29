@@ -147,8 +147,10 @@ across a set-aside's new connection) and applies the key at start and on every c
 started again, three times quickly and then with a pause that grows to half an hour, for as long
 as the app is open (TD-5583). A daemon that runs but answers nothing is not restarted; the window
 says so and offers "Start the engine again" (`start_engine_again`). Closing the window hides it and
-leaves `tstd` running; Quit shuts down the daemon this host started and reaps the process group. A
-host that only attached closes its own connection and leaves the daemon to its owner. Quit and
+leaves `tstd` running; Quit shuts down the daemon this host started and reaps the process group, also
+while it is still starting. A host that only attached closes its own connection and leaves the daemon
+to its owner: it has no such button either, and its window says whose engine it is (`shared` in
+`daemon-status`, TD-5605). Quit and
 "Restart to update" ask first while turns are open. The host also exposes the
 daemon's port and token to the webview through a Tauri command, so the window never reads the
 port file itself. AGENTS.md §6

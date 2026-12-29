@@ -32,10 +32,10 @@ const WINDOWS_RUNS_TEXT: &[&str] = &[
     "bat", "cmd", "vbs", "vbe", "js", "jse", "mjs", "cjs", "wsf", "wsh", "ws", "hta", "sct", "py",
     "pyw", "sh", "bash", "zsh", "pl", "rb", "rbw", "php", "tcl", "ahk",
 ];
-/// The same for files that no text editor shows.
+/// Java runs these on every system where it is installed (TD-5605).
+const JAVA_RUNS: &[&str] = &["jar", "jnlp"];
+/// The same as the text Windows runs, for files that no text editor shows.
 const WINDOWS_RUNS_OTHER: &[&str] = &[
-    "jar",
-    "jnlp",
     "pif",
     "cpl",
     "msc",
@@ -84,6 +84,7 @@ fn show_on(os: &str, path: &Path, is_dir: bool) -> Show {
         .map(|(_, ext)| ext)
         .unwrap_or_default();
     match os {
+        _ if !is_dir && JAVA_RUNS.contains(&ext) => Show::InFolder,
         "windows" if !is_dir && WINDOWS_RUNS_TEXT.contains(&ext) => Show::TextEditor,
         "windows" if !is_dir && WINDOWS_RUNS_OTHER.contains(&ext) => Show::InFolder,
         "macos" if !is_dir && MACOS_RUNS_TEXT.contains(&ext) => Show::TextEditor,
@@ -221,6 +222,10 @@ mod tests {
             assert_eq!(show("windows", name), Show::Program, "{name}");
         }
         assert_eq!(show("macos", "a.command"), Show::TextEditor);
+        for os in ["linux", "macos"] {
+            assert_eq!(show(os, "build/Tool.JAR"), Show::InFolder, "{os}");
+            assert_eq!(show(os, "a.jnlp"), Show::InFolder, "{os}");
+        }
         // An editor is the program for these on the other systems.
         for name in ["index.js", "a.py", "a.sh", "a.bat"] {
             assert_eq!(show("linux", name), Show::Program, "{name}");

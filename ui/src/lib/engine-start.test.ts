@@ -6,7 +6,7 @@
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-type Status = { state: string; port: number | null; restart: number };
+type Status = { state: string; port: number | null; restart: number; shared?: boolean };
 
 const host = vi.hoisted(() => ({
   said: null as Status | null,
@@ -161,6 +161,20 @@ describe("an engine that runs and says nothing (EN-88)", () => {
     button()!.click();
     await vi.dynamicImportSettled();
     expect(host.asked).toContain("start_engine_again");
+  });
+
+  it("has no button for the engine of another TST Desk, and says whose it is (TD-5605)", async () => {
+    await connected();
+    host.tell!({ payload: { state: "connected", port: 4711, restart: 0, shared: true } });
+    await pass(65);
+    expect(label()).toBe("The other TST Desk’s engine isn’t answering");
+    expect(document.querySelector("[title]")!.getAttribute("title")).toContain("Start it again in the one opened first");
+    expect(button()).toBeNull();
+    // That one was closed, and this window has an engine of its own.
+    tell("connected");
+    await pass(65);
+    expect(label()).toBe("The engine isn’t answering");
+    expect(button()?.textContent).toBe("Start the engine again");
   });
 
   it("takes it back when the engine is heard again", async () => {

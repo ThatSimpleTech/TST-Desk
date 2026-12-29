@@ -86,6 +86,7 @@ mod tests {
     };
     use super::*;
     use futures_util::{SinkExt, StreamExt};
+    use std::future::pending;
     use std::process::{Child, Command};
 
     /// A process to stand for a daemon, and a data folder.
@@ -170,7 +171,7 @@ mod tests {
             spawn_daemon_with(&dir, &argv).unwrap()
         };
         let began = std::time::Instant::now();
-        let Err(why) = start_or_join(&dir, ends()).await else {
+        let Err(why) = start_or_join(&dir, ends(), pending()).await else {
             panic!("nobody listens");
         };
         assert!(why.contains("exit status: 3"), "{why}");
@@ -184,7 +185,7 @@ mod tests {
         let other = daemon();
         let beat = format!(r#"{{"pid": {}, "progress": 1}}"#, other.id());
         std::fs::write(dir.join("starting.json"), beat).unwrap();
-        let wait = start_or_join(&dir, ends());
+        let wait = start_or_join(&dir, ends(), pending());
         assert!(tokio::time::timeout(Duration::from_secs(3), wait)
             .await
             .is_err());
@@ -222,7 +223,7 @@ mod tests {
         );
         let argv = ["/bin/sh", "-c", &listens].map(String::from);
         let spawn = |dir: &Path| spawn_daemon_with(dir, &argv);
-        let started = acquire_daemon_with(&dir, spawn).await;
+        let started = acquire_daemon_with(&dir, spawn, pending()).await;
         end(other);
         let Ok((ChildWatch::Spawned { .. }, _, _, pid)) = &started else {
             panic!("our daemon did not start");
@@ -244,7 +245,7 @@ mod tests {
         let gives_up = r#"sleep 1; : > "$1/quit-by-itself""#;
         let argv = ["/bin/sh", "-c", gives_up].map(String::from);
         let ours = spawn_daemon_with(&dir, &argv).unwrap();
-        let joined = start_or_join(&dir, ours).await;
+        let joined = start_or_join(&dir, ours, pending()).await;
         let quit = dir.join("quit-by-itself");
         assert!(!quit.exists(), "it waited for ours before joining");
         for _ in 0..100 {

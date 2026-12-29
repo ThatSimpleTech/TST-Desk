@@ -18530,3 +18530,26 @@ the test of such a quit failed in 5 of 40 runs.
 - [x] A test holds that write back and quits meanwhile; without the change it fails
 
 **Size:** 1 · **Depends on:** TD-5303 · **Status:** Done
+
+### TD-5605 — The window keeps a key, a message and a file with the card and the chat they were meant for
+
+What two readers found in the window and the outer app of 0.5.21, and what the repairs before had left open.
+
+- [x] After a card is answered the focus goes to the next one, and a key that is held or pressed twice doesn't answer
+      that one or send the half message under it
+- [x] A card says how much of a long name, change or call is out of view, and a change of long lines breaks them
+- [x] The notice of the system has "Approve" only when the whole call stands in it
+- [x] Escape stops the voice before it stops the turn
+- [x] Two folders opened one after the other: what was written goes to the chat of the last one, and what was already
+      sent for the first is in the message box again
+- [x] A message sent while its file is still read waits for the file. A file that can't be read is said
+- [x] The offer to attach a pasted picture stays with its chat, and the microphone keeps the focus while it writes
+- [x] An answer that never comes is told: a refused model or server from another app, a merge whose connection ended,
+      a gap in the chat after messages were left out
+- [x] In Modern the message box stays with seven cards open, in a low window too
+- [x] "Browse…" for a job and "Choose folder…" say on a phone where a folder is picked
+- [x] A second TST Desk doesn't stop the engine of the first. Quit is heard while the engine starts. A click shows a
+      `.jar` in its folder on every system
+- [ ] The update of 0.5.20 to 0.5.21 on Windows still runs the old script; the release says what to do
+
+**Size:** 3 · **Depends on:** TD-5571 · **Status:** In review

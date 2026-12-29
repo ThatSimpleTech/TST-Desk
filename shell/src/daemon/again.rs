@@ -51,7 +51,7 @@ pub(super) async fn pause(h: &DaemonHandle, restart: &mut u32) {
 impl DaemonHandle {
     /// The button "Start the engine again": ends the pause between two
     /// tries, or stops the running engine and starts a new one. Does
-    /// nothing while a start is under way.
+    /// nothing while a start is under way, or to another window's engine.
     pub fn start_again(&self) {
         log::info!("the person asked for a new start of tstd");
         self.again.notify_waiters();

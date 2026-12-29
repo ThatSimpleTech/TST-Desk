@@ -5,6 +5,7 @@
 		bannerOffersEngineStart,
 		bannerOffersPairAgain,
 		bannerTone,
+		SHARED_IS_QUIET,
 	} from './connection-banner';
 	import { engine, startEngineAgain } from './engine-watch.svelte.js';
 	import { isTauri } from './open-file';
@@ -21,7 +22,7 @@
 		phone ? { unreachable: remoteAttach.unreachable, note: remoteAttach.note } : {},
 	);
 	// TD-5583: an engine on this computer that is silent or does not stay up.
-	let here = $derived(phone ? {} : { restart: daemon.restart, quiet: engine.quiet });
+	let here = $derived(phone ? {} : { restart: daemon.restart, quiet: engine.quiet, shared: daemon.shared });
 	let label = $derived(
 		bannerLabel(ws.state, daemon.state, phone ? remoteAttach.desktopName : null, remote, here),
 	);
@@ -42,7 +43,9 @@
 			? `${label} · restarted ${daemon.restart}×`
 			: label === 'Couldn’t start the daemon'
 				? 'The daemon started but the window never attached. Quit and reopen the app.'
-				: label,
+				: label === SHARED_IS_QUIET
+					? 'Two TST Desks are open and share one engine. Start it again in the one opened first: agents may be working in it.'
+					: label,
 	);
 </script>
 

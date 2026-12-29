@@ -67,6 +67,8 @@ export interface DaemonStatus {
   state: "starting" | "connected" | "crashed" | "stopping" | "stopped";
   port: number | null;
   restart: number;
+  /** Another TST Desk that is open started this engine (TD-5605). */
+  shared?: boolean;
 }
 
 let unlistenDaemon: UnlistenFn | null = null;
@@ -103,6 +105,7 @@ function takeHostStatus(status: DaemonStatus): void {
   daemon.state = status.state;
   daemon.port = status.port;
   daemon.restart = status.restart;
+  daemon.shared = status.shared ?? false;
   engineWatch.told(status.state);
   if (status.state === "connected") client?.wake();
 }
