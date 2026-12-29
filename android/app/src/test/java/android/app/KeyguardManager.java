@@ -8,6 +8,7 @@ public class KeyguardManager {
     public KeyguardDismissCallback asked;
 
     public boolean isKeyguardLocked() { return locked; }
+    public boolean isDeviceLocked() { return locked; }
     public void requestDismissKeyguard(Activity activity, KeyguardDismissCallback answer) { asked = answer; }
 
     public abstract static class KeyguardDismissCallback {

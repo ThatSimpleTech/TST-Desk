@@ -2,6 +2,7 @@ package com.thatsimpletech.tstdesk
 
 import android.annotation.SuppressLint
 import android.app.AlarmManager
+import android.app.KeyguardManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -110,6 +111,9 @@ class AlertDesk private constructor(private val context: Context) : AlertPlace {
             val manager = context.getSystemService(ConnectivityManager::class.java)
             return manager.getNetworkCapabilities(manager.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
         }
+
+    /** Not for a lock screen that only wants a swipe: there is nothing to prove. */
+    override val locked: Boolean get() = context.getSystemService(KeyguardManager::class.java).isDeviceLocked
 
     override fun shown(alert: Alert) = memory.shown(alert, up = notices.up().any { it.alert.id == alert.id })
 

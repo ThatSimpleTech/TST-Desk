@@ -145,6 +145,21 @@ class AlertPhoneTest {
     }
 
     @Test
+    fun onALockedPhoneNobodyElseCanSendTheButtonsPress() = withComputer { computer ->
+        computer.open = listOf(question())
+        wake(ACTION_OPENED)
+        until("it is up") { shown("a1") != null }
+        val line = computer.next()
+        lock.locked = true
+        // What a program with access to the notices can do: Android's own unlock is not asked for here.
+        button("a1", AlertButton.APPROVE)!!.actionIntent.send()
+        until("the notice says why") { shown("a1")?.line == AlertWords.UNLOCK_FIRST }
+        press("a1", AlertButton.DENY)
+        line.heard("deny")
+        assertTrue(line.texts.none { it.getString("type") == "approve" })
+    }
+
+    @Test
     fun switchedOffNothingGoesOutAndNothingWakesThePhone() = withComputer { computer ->
         computer.open = listOf(question())
         wake(ACTION_OPENED)

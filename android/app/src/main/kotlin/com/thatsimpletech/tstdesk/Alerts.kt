@@ -189,6 +189,7 @@ object AlertWords {
     const val SENDING = "Sending…"
     const val NOT_CONFIRMED = "Not confirmed. It may still have counted."
     const val PRESS_AGAIN = "That didn't count. Please answer again."
+    const val UNLOCK_FIRST = "Not sent. Unlock the phone, then press Approve again."
     const val OVER = "This question is over. The chat says how it ended."
     const val REFUSED = "This computer no longer knows this phone."
     const val COVERED = "TST Desk needs you"

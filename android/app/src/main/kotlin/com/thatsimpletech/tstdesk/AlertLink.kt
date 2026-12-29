@@ -25,6 +25,9 @@ interface AlertPlace {
     /** Whether a VPN is on, which on this phone is Tailscale. It decides what the person is told to try. */
     val vpn: Boolean
 
+    /** Whether the phone is locked and wants the finger, the face or the PIN. Approve doesn't go out then. */
+    val locked: Boolean
+
     /** Whether an alert has been shown here and needn't be shown again ([AlertMemory.shown]). */
     fun shown(alert: Alert): Boolean
 
@@ -55,7 +58,7 @@ interface AlertPlace {
 
 data class Waiting(val alert: Alert, val unsure: Boolean)
 
-/** How long the link waits, in milliseconds. The plan's numbers, but for [dial], [pauses], [settled] and [staysAwake]. */
+/** How long the link waits, in milliseconds. The plan's numbers, but for [dial], [pauses], [settled], [staysAwake] and [unlock]. */
 data class AlertTimes(
     /** The look: a line that doesn't answer in this time is dead. */
     val look: Long = 10_000,
@@ -72,6 +75,8 @@ data class AlertTimes(
     val settled: Long = 60_000,
     /** A sleeping phone counts no time. For a wait up to this long it is kept awake. */
     val staysAwake: Long = 15_000,
+    /** Right after the unlock Android can still call the phone locked. Approve waits this long for it. */
+    val unlock: Long = 3_000,
 )
 
 /**
@@ -462,6 +467,14 @@ class AlertLink(
             return
         }
         val unsure = unsure(alert.id)
+        // Where Android asks for the unlock, it has done so by now. A press that came another way ends here.
+        if (wish.approve && !unlocked(wish)) {
+            if (!replaced(wish)) {
+                place.diary("Approve on a locked phone")
+                place.show(alert, AlertWords.UNLOCK_FIRST, unsure)
+            }
+            return
+        }
         fun left() = ((wish.until - System.nanoTime()) / 1_000_000).coerceAtLeast(1)
         val computer = place.who
         val target = wanted()
@@ -475,13 +488,29 @@ class AlertLink(
         }
         // The person may have pressed again meanwhile: the last word goes out, or has time left of its own.
         val on = line
-        val last = synchronized(gate) { if (on == null) wishes[alert.id] else wishes.remove(alert.id) } ?: return
-        if (on == null && last !== wish) return
+        val last = synchronized(gate) {
+            val newest = wishes[alert.id] ?: return
+            // An Approve in the other one's place has its own turn: nobody has looked at the lock for it.
+            if (newest !== wish && (on == null || newest.approve)) return
+            if (on != null) wishes.remove(alert.id)
+            newest
+        }
         try {
             send(last, on, unsure)
         } finally {
             last.done()
         }
+    }
+
+    private fun replaced(wish: Wish) = synchronized(gate) { wishes[wish.alert.id] !== wish }
+
+    private fun unlocked(wish: Wish): Boolean {
+        val until = System.nanoTime() + times.unlock * 1_000_000
+        while (place.locked) {
+            if (System.nanoTime() > until || replaced(wish)) return false
+            Thread.sleep(50)
+        }
+        return true
     }
 
     private fun send(wish: Wish, on: Line?, unsure: Boolean) {

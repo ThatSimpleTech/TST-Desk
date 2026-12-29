@@ -28,6 +28,7 @@ class AlertLinkTest {
         @Volatile var notices = true
         @Volatile override var vpn = false
         @Volatile override var anew = false
+        @Volatile override var locked = false
         val up: MutableMap<String, Up> = java.util.concurrent.ConcurrentHashMap()
         val rung = java.util.concurrent.CopyOnWriteArrayList<String>()
         private val wiped = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
@@ -94,7 +95,7 @@ class AlertLinkTest {
     }
 
     private val quick = AlertTimes(
-        look = 800, firstPing = 500, press = 1_500, confirm = 700, dial = 1_500, pauses = listOf(0, 50), settled = 60_000,
+        look = 800, firstPing = 500, press = 1_500, confirm = 700, dial = 1_500, pauses = listOf(0, 50), settled = 60_000, unlock = 400,
     )
     private val computer = StandInComputer()
     private val phone = Phone(target(computer.port))
@@ -475,6 +476,59 @@ class AlertLinkTest {
         line.say(over("a1", "approved", "Approved on this phone."))
         eventually("Deny didn't count, and it says so") { phone.said == listOf("Approved on this phone.") }
         assertTrue(line.texts.none { it.optString("type") == "deny" })
+    }
+
+    private fun StandInComputer.Line.answers() = texts.map { it.getString("type") }.filter { it == "approve" || it == "deny" }
+
+    @Test
+    fun approveNeverGoesOutOnALockedPhone() {
+        computer.open = listOf(question("a1"))
+        val line = looked()
+        phone.locked = true
+        press(question("a1"), approve = true)
+        assertEquals(AlertWords.UNLOCK_FIRST, phone.up.getValue("a1").note)
+        press(question("a1"), approve = false)
+        eventually("Deny goes out") { line.answers().isNotEmpty() }
+        assertEquals(listOf("deny"), line.answers())
+    }
+
+    @Test
+    fun approveInThePlaceOfADenyWaitsForTheUnlockToo() {
+        computer.open = listOf(question("a1"))
+        val dead = looked()
+        dead.heard("alert_seen")
+        dead.dead = true
+        phone.locked = true
+        link.press(question("a1"), approve = false)
+        eventually("it asks the line") { dead.pings.isNotEmpty() }
+        press(question("a1"), approve = true)
+        assertEquals(AlertWords.UNLOCK_FIRST, phone.up.getValue("a1").note)
+        assertEquals(emptyList<String>(), computer.next().answers())
+    }
+
+    @Test
+    fun approveWaitsAMomentForAndroidToNoticeTheUnlock() {
+        computer.open = listOf(question("a1"))
+        val line = looked()
+        phone.locked = true
+        link.press(question("a1"), approve = true)
+        Thread.sleep(100)
+        phone.locked = false
+        line.heard("approve")
+        assertEquals(emptyList<String>(), phone.notes.toList())
+    }
+
+    @Test
+    fun denyDoesNotWaitForAnApproveThatWaitsForTheUnlock() {
+        computer.open = listOf(question("a1"))
+        val line = looked()
+        phone.locked = true
+        link.press(question("a1"), approve = true)
+        Thread.sleep(50)
+        link.press(question("a1"), approve = false)
+        eventually("Deny goes out") { line.answers().isNotEmpty() }
+        assertEquals(listOf("deny"), line.answers())
+        assertEquals(emptyList<String>(), phone.notes.toList())
     }
 
     @Test
