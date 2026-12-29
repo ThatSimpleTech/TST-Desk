@@ -328,7 +328,8 @@ class TestDisconnectResume:
                     err = msg
                     break
             assert err.get("code") == "no_pending_approval"
-            # The phone's alerts look for both in the sentence (cameTooLate in Alerts.kt).
+            assert (err["session_id"], err["tool_call_id"]) == (session_id, "bogus")
+            # A phone from before these fields looks for both in the sentence.
             assert "'bogus'" in err["message"] and f"'{session_id}'" in err["message"]
             await ws2.close()
         finally:

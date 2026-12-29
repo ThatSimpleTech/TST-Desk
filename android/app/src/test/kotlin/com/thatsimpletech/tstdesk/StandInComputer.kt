@@ -182,8 +182,13 @@ class StandInComputer(val alerts: Boolean = true, private val key: String = KEY)
         fun over(id: String, how: String, text: String = ""): JSONObject =
             JSONObject().put("type", "alert_over").put("id", id).put("how", how).put("text", text)
 
-        /** What the engine says to an answer that nobody waits for. */
-        fun tooLate(alert: Alert, code: String = "no_pending_approval"): JSONObject = JSONObject().put("type", "error").put("code", code).put(
+        /** What the engine says to an answer that nobody waits for: in fields, whatever its sentence is. */
+        fun tooLate(alert: Alert, code: String = "no_pending_approval"): JSONObject = JSONObject()
+            .put("type", "error").put("code", code).put("message", "Nobody waits for this.")
+            .put("session_id", alert.chat).put("tool_call_id", alert.call)
+
+        /** The same from an engine before these fields. */
+        fun tooLateInWords(alert: Alert, code: String = "no_pending_approval"): JSONObject = JSONObject().put("type", "error").put("code", code).put(
             "message",
             if (code == "no_pending_approval") "No pending approval '${alert.call}' in session '${alert.chat}'" else "Session '${alert.chat}' not found",
         )

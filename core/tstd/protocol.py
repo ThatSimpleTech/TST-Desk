@@ -3779,6 +3779,7 @@ class ErrorReply(BaseModel):
     message: str
     machine: str | None = None
     in_reply_to: str | None = None
+    tool_call_id: str | None = None
     proposal_id: str | None = None
     comment_ids: list[str] | None = None
     message_id: str | None = None
@@ -8754,8 +8755,10 @@ class Ping(BaseModel):
 #: template, an API key, an MCP server or its value, the email settings, a model's name
 #: or window size, the budget) names itself in `in_reply_to` and, when a field is at
 #: fault, carries `fields`: `{field: reason}` in plain words, never the value typed
-#: (TD-5537). Sent straight to one client, as most are, it has no `seq`: `ErrorReply` in
-#: `protocol.schema.json` (TD-5566).
+#: (TD-5537). `session_not_found` and `no_pending_approval` carry the `session_id`, and
+#: the `tool_call_id` when an answer to a call was refused, so a phone knows which of its
+#: presses came too late (TD-5599). Sent straight to one client, as most are, it has no
+#: `seq`: `ErrorReply` in `protocol.schema.json` (TD-5566).
 class Error(DaemonEvent):
     """A typed error, usually in response to a bad message.
 
@@ -8775,6 +8778,10 @@ class Error(DaemonEvent):
     #: knows it (a hub refusing a forwarded verb). Lets a download claim only
     #: its own refusals. Absent from older daemons.
     in_reply_to: str | None = None
+    #: TD-5599: the call that the refused answer was for, with ``no_pending_approval``
+    #: and with ``session_not_found`` when that was an answer to a call. A phone tells by
+    #: it that a press came too late. Absent from older daemons.
+    tool_call_id: str | None = None
     #: TD-5158: the steering proposal a refused accept, edit or reject named,
     #: so the window shows the refusal on that card even after the user has
     #: acted on another one. Absent from older daemons.
@@ -10493,6 +10500,7 @@ def build_error(
     session_id: str | None = None,
     machine: str | None = None,
     in_reply_to: str | None = None,
+    tool_call_id: str | None = None,
     proposal_id: str | None = None,
     comment_ids: list[str] | None = None,
     fields: dict[str, str] | None = None,
@@ -10507,7 +10515,8 @@ def build_error(
     ``session_id`` (optional, TD-1711) lets the UI attribute the error to
     the session whose message was refused. ``machine`` (TD-5015) marks an
     error that came from, or is about, a paired computer. ``in_reply_to``
-    (TD-5144) names the client message type the error answers, and
+    (TD-5144) names the client message type the error answers,
+    ``tool_call_id`` (TD-5599) the call that a refused answer was for,
     ``proposal_id`` (TD-5158) the steering proposal it was about, and
     ``comment_ids`` (TD-5132) the line comments a refused send carried.
     ``fields`` (TD-5537) gives the reason for each field of a refused form,
@@ -10525,6 +10534,8 @@ def build_error(
         payload["machine"] = machine
     if in_reply_to is not None:
         payload["in_reply_to"] = in_reply_to
+    if tool_call_id is not None:
+        payload["tool_call_id"] = tool_call_id
     if proposal_id is not None:
         payload["proposal_id"] = proposal_id
     if comment_ids is not None:

@@ -90,7 +90,9 @@ sealed interface FromComputer {
 
     /** [how]: `approved`, `denied`, or `over` for everything else that ends a question. */
     data class Over(val id: String, val how: String, val words: String) : FromComputer
-    data class Refusal(val code: String, val message: String = "") : FromComputer
+
+    /** [chat] and [call]: what the refused message was about. Empty from an engine before these fields. */
+    data class Refusal(val code: String, val message: String = "", val chat: String = "", val call: String = "") : FromComputer
 
     /** Anything this app doesn't know. */
     data object Other : FromComputer
@@ -106,7 +108,7 @@ sealed interface FromComputer {
                 }
                 "alert" -> Alert.of(json)?.let(::One) ?: Other
                 "alert_over" -> Over(json.text("id"), json.text("how"), json.text("text"))
-                "error" -> Refusal(json.text("code"), json.text("message"))
+                "error" -> Refusal(json.text("code"), json.text("message"), json.text("session_id"), json.text("tool_call_id"))
                 else -> Other
             }
         }
@@ -124,11 +126,15 @@ fun answerText(alert: Alert, approve: Boolean): String = JSONObject()
     .toString()
 
 /** Whether the computer says of [alert]'s answer that nobody waits for it: the question is over, or its chat is gone. */
-fun cameTooLate(said: FromComputer.Refusal, alert: Alert): Boolean = "'${alert.chat}'" in said.message && when (said.code) {
-    "no_pending_approval" -> "'${alert.call}'" in said.message
+fun cameTooLate(said: FromComputer.Refusal, alert: Alert): Boolean = named(said.chat, alert.chat, said) && when (said.code) {
+    "no_pending_approval" -> named(said.call, alert.call, said)
     "session_not_found" -> true
     else -> false
 }
+
+/** Its field names [id]; an older engine names it in the sentence alone. */
+private fun named(field: String, id: String, said: FromComputer.Refusal): Boolean =
+    if (field.isNotEmpty()) field == id else "'$id'" in said.message
 
 fun seenText(ids: Collection<String>): String =
     JSONObject().put("type", "alert_seen").put("ids", org.json.JSONArray(ids)).toString()

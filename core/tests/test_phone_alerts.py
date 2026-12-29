@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import json
 from collections.abc import AsyncIterator, Iterable
@@ -15,6 +16,7 @@ from websockets.frames import Frame, Opcode
 
 from tests.machine_helpers import PHONE_PATH, Clock, Fleet, ask, eventually, hello, recv, window
 from tests.test_approval_record import _park, _session
+from tstd import daemon as daemon_module
 from tstd import plan_review, questions
 from tstd.approval_record import TST_DESK, ApprovalDecision, Approver
 from tstd.autonomy import DecisionClass
@@ -654,7 +656,32 @@ async def test_a_phone_approves_from_its_alert_and_never_opened_the_chat(
         await _nothing(phone)
         # Too late: the phone is told so, and nothing runs twice.
         await tablet.send(json.dumps({**press, "type": "deny"}))
-        assert (await recv(tablet))["code"] == "no_pending_approval"
+        refused = await recv(tablet)
+        named = ("code", "session_id", "tool_call_id")
+        assert [refused[key] for key in named] == ["no_pending_approval", chat.id, "c1"]
+        # The same of a chat that is gone. The phone reads the fields, not the sentence.
+        await tablet.send(json.dumps({**press, "session_id": "gone"}))
+        refused = await recv(tablet)
+        assert [refused[key] for key in named] == ["session_not_found", "gone", "c1"]
+
+
+@pytest.mark.parametrize("code", ["session_not_found", "no_pending_approval"])
+def test_a_refusal_for_a_chat_names_it_in_a_field(code: str) -> None:
+    """Every place that sends one of the two. Whoever asked can tell which of its messages
+    it answers, and need not look for an id in a sentence."""
+    folder = Path(daemon_module.__file__).parent
+    sent = [
+        call
+        for file in ("daemon.py", "session_lifecycle.py")
+        for call in ast.walk(ast.parse((folder / file).read_text(encoding="utf-8")))
+        if isinstance(call, ast.Call)
+        and getattr(call.func, "id", "") == "build_error"
+        and isinstance(call.args[0], ast.Constant)
+        and call.args[0].value == code
+    ]
+    assert len(sent) >= 2
+    bare = [c.lineno for c in sent if "session_id" not in {word.arg for word in c.keywords}]
+    assert bare == [], f"lines without session_id for {code}"
 
 
 async def test_an_answer_at_the_computer_takes_the_alert_back(

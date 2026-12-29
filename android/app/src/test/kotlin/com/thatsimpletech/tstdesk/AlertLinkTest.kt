@@ -5,6 +5,7 @@ import com.thatsimpletech.tstdesk.StandInComputer.Companion.one
 import com.thatsimpletech.tstdesk.StandInComputer.Companion.over
 import com.thatsimpletech.tstdesk.StandInComputer.Companion.question
 import com.thatsimpletech.tstdesk.StandInComputer.Companion.tooLate
+import com.thatsimpletech.tstdesk.StandInComputer.Companion.tooLateInWords
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -247,25 +248,30 @@ class AlertLinkTest {
     }
 
     @Test
-    fun anAnswerThatCameTooLateIsNotUnsure() {
+    fun anAnswerThatCameTooLateIsNotUnsure() = cameTooLate { alert, code -> tooLate(alert, code) }
+
+    @Test
+    fun norIsItWithAnEngineThatSaysItInWordsAlone() = cameTooLate { alert, code -> tooLateInWords(alert, code) }
+
+    private fun cameTooLate(refusal: (Alert, String) -> JSONObject) {
         val line = looked()
         line.heard("hello")
         for (id in listOf("a1", "a10")) press(question(id), approve = true)
         repeat(2) { line.heard("approve") }
         line.say(over("a10", "approved"))
         // About another chat's call of the same name, then about this one.
-        line.say(tooLate(question("a1").copy(chat = "chat-2")))
-        line.say(tooLate(question("a10")))
+        line.say(refusal(question("a1").copy(chat = "chat-2"), "no_pending_approval"))
+        line.say(refusal(question("a10"), "no_pending_approval"))
         Thread.sleep(100)
         assertTrue(phone.said.isEmpty())
-        line.say(tooLate(question("a1")))
+        line.say(refusal(question("a1"), "no_pending_approval"))
         eventually("it is over") { phone.said == listOf(AlertWords.OVER) }
         // The computer's own word about it can come after that.
         line.say(over("a1", "approved", "Approved on the computer."))
         eventually("and says how") { phone.last["a1"] == "Approved on the computer." }
         press(question("a2"), approve = false)
         line.heard("deny")
-        line.say(tooLate(question("a2"), code = "session_not_found"))
+        line.say(refusal(question("a2"), "session_not_found"))
         eventually("the chat is gone") { phone.last["a2"] == AlertWords.OVER }
         assertQuiet(line)
     }

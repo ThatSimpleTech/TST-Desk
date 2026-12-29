@@ -5481,6 +5481,17 @@
      ],
      "default": null
     },
+    "tool_call_id": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
     "proposal_id": {
      "anyOf": [
       {
@@ -19106,6 +19117,18 @@
     },
     "in_reply_to": {
      "description": "TD-5144: the client message type this error answers, when the sender knows it (a hub refusing a forwarded verb). Lets a download claim only its own refusals. Absent from older daemons.",
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "tool_call_id": {
+     "description": "TD-5599: the call that the refused answer was for, with `no_pending_approval` and with `session_not_found` when that was an answer to a call. A phone tells by it that a press came too late. Absent from older daemons.",
      "anyOf": [
       {
        "type": "string"

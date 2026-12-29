@@ -2484,6 +2484,7 @@ export interface ErrorReply {
   message: string;
   machine?: string | null;
   in_reply_to?: string | null;
+  tool_call_id?: string | null;
   proposal_id?: string | null;
   comment_ids?: string[] | null;
   message_id?: string | null;
@@ -6239,6 +6240,10 @@ export interface Error extends DaemonEvent {
    *  refusing a forwarded verb). Lets a download claim only its own refusals. Absent from
    *  older daemons. */
   in_reply_to?: string | null;
+  /** TD-5599: the call that the refused answer was for, with `no_pending_approval` and with
+   *  `session_not_found` when that was an answer to a call. A phone tells by it that a
+   *  press came too late. Absent from older daemons. */
+  tool_call_id?: string | null;
   /** TD-5158: the steering proposal a refused accept, edit or reject named, so the window
    *  shows the refusal on that card even after the user has acted on another one. Absent
    *  from older daemons. */
