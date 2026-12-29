@@ -20,7 +20,8 @@
 
 	{#if undoSpace.asking}
 		<p class="hint" data-part="settings-hint hint" role="status">
-			Your files stay as they are now, but no chat can put back anything from before.
+			Your files stay as they are now. What changed until now can't be put back after this, except
+			the agent's own file edits in a project with git.
 		</p>
 		<div class="actions" data-part="settings-actions actions">
 			<button class="btn btn--primary" data-part="settings-button button button-primary" type="button" onclick={freeUp}
