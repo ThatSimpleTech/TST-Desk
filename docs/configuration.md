@@ -400,8 +400,10 @@ paths): a link that downloads saves the file to your Downloads folder.
 `browser_screenshot` saves an image of the page. `browser_navigate` opens any
 address the model gives: `http(s)://`, `file://`, `about:` and `data:`; a
 plain path such as `/Users/you/page.html` is opened as that file. Or it takes
-`go`: `back`, `forward` or `reload`. `browser_sign_in` types a saved login
-into the page's sign-in form (below). `browser_type` types
+`go`: `back`, `forward` or `reload`. On Windows and Linux the tools also say when
+the server answered 400 or higher, or when the page is blank because one of its
+scripts failed (`no_page`); that counts as no check of the work. `browser_sign_in`
+types a saved login into the page's sign-in form (below). `browser_type` types
 `text` at the focus and then presses an optional `key` (`Enter`, `Tab`,
 `Escape`, `Backspace`, `Delete`, the arrows, `Home`, `End`, `PageUp`,
 `PageDown`, `Space`); the typed text is never logged, only its length.

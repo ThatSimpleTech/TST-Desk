@@ -7,16 +7,19 @@ import contextlib
 import secrets
 import time
 from collections.abc import AsyncIterator, Sequence
+from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from .address import local_address
-from .chrome_check import LOOK_EVERY_S, CheckRun, Place, place_of
+from .chrome_check import LOOK_EVERY_S, CheckRun, Place, place_of, status_text
 from .chrome_code import ScriptFailed
+from .chrome_errors import PageError
 from .chrome_files import SITES, LocalSite, host_name
 from .chrome_input import key_events, text_events
 from .chrome_page import SAVED, ChromePage, PageGone
 from .chrome_pipe import PipeClosed, Refused
+from .chrome_scripts import SHOWS_FN
 from .chrome_start import START_WITHIN_S
 from .chrome_words import PageCheck, Size, Step
 from .page_read import SCRIPT_LIMITS, PageRead, parse_page_read
@@ -32,8 +35,17 @@ USUAL_SIZE = Size(1280, 720)
 #: TST Desk's own browser (``panel``).
 OP_WITHIN_S = 20.0
 LOAD_WITHIN_S = 30.0
+#: How many different mistakes of a page the answer to opening it lists; the rest by number.
+ERRORS_TOLD = 10
 
 NO_PAGE = "This chat has no page open in the browser yet. Say which address or file to open."
+
+
+def _told(error: PageError) -> str:
+    """One mistake of the page: "script: TypeError: x is null (app.js:3:5), 4 times"."""
+    place = f" ({error.where})" if error.where else ""
+    times = f", {error.count} times" if error.count > 1 else ""
+    return f"{error.kind}: {error.text}{place}{times}"
 
 
 class ChromeTab:
@@ -274,6 +286,8 @@ class ChromeTab:
     async def _load(self, page: ChromePage, address: str | None) -> dict[str, Any]:
         """Open *address*, or wait for what was begun; a slow page is told as loading."""
         loading = False
+        if address is not None:
+            page.errors.take()  # the last page's
         try:
             async with asyncio.timeout(LOAD_WITHIN_S):
                 if address is None:
@@ -288,7 +302,27 @@ class ChromeTab:
             result["downloads"] = saved
         if hidden := page.beside.take_hidden():
             result["note"] = hidden
+        errors, more = page.errors.take()
+        if errors:
+            result["errors"] = [_told(error) for error in errors[:ERRORS_TOLD]]
+        if more := more + len(errors[ERRORS_TOLD:]):
+            result["more_errors"] = more
         return result
+
+    async def no_page(self) -> str:
+        """Why the open page is none to judge the work by, or "" (TD-5591): the server
+        answered with an error, or a script broke and nothing is to be seen."""
+        page = self._page
+        if page is None or page.gone:
+            return ""
+        if page.status >= HTTPStatus.BAD_REQUEST:
+            return f"The server answered {status_text(page.status)}."
+        shows = True
+        if page.errors.broke:
+            with contextlib.suppress(BrowserError):
+                async with self._using() as page:
+                    shows = bool(await page.call(SHOWS_FN))
+        return "" if shows else f"The page is blank. A script in it failed: {page.errors.broke}."
 
     async def _where(self, page: ChromePage) -> dict[str, str]:
         info = (await page.run.pipe.ask("Target.getTargetInfo", {"targetId": page.target}))[

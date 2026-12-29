@@ -18728,6 +18728,8 @@ The driver, used by the older `browser_*` tools on Windows and Linux; nothing us
       sites as well, and the page stays
 - [x] A browser that dies is told at once to whoever waits, with how it ended. One that hangs is ended, though other
       chats have pages in it. The next call starts a new one and says so
+- [x] The older tools say when a page answered 404 or 500, or is blank because its script failed, and such a look is no
+      check of the work. `browser_navigate` tells the page's errors
 - [x] Nothing is left when the engine is killed, and its leftovers are deleted at the next start, the small folder
       Chrome keeps in the system's temporary one included
 - [x] Long files and pictures go through the pipe in pieces, so the engine goes on meanwhile

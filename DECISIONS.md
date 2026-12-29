@@ -25014,6 +25014,11 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
   file only the name is told, without that invitation. The price: a sign-in that needs a small window of its own
   doesn't work here.
 - A file that a page saves goes to the person's Downloads folder under a free name, as from the side panel on macOS.
+- The older tools (`browser_navigate`, `browser_read`, `browser_screenshot` and the others) say when the page isn't
+  there: the server answered 400 or higher, or a script of the page failed and nothing is to be seen. Such a look counts
+  as none for the work: neither a passed check nor a failed one. Other option: a failed check. An agent also reads pages
+  of other sites with these tools, and one that answers 403 says nothing about its work.
+- `browser_navigate` tells the first ten errors of the page and how many more there are, also when the page is there.
 - An error of the page doesn't make a check fail, it is told. A page can be fine and have one: a font that can't be
   reached from here, for instance.
 - A server's answer 400 or higher counts as "didn't open", though its page is shown and the steps are done. Other
