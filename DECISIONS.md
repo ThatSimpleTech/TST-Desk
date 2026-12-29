@@ -25855,3 +25855,24 @@ Left as it was:
   reason stands in the Plan pane. This replaces what TD-5579 says of a refused report. Such a report is sent as the chat
   shows it, beside what was written after it. Other option: send only what came after. A short "Sources: …" would then
   stand alone, without the report it belongs to.
+
+## 2026-12-29 — TD-5593: what the agent is told of a call that waits (Class B)
+
+- In real runs an agent took one held command for a stop of all commands, put its tests into one line with a part that
+  asks, and left later steps undone. The text now says that only this waits, which part of a line asks, and to go on.
+- A part asks when the same gate, given that part as a call of its own, would ask: the person's rules, those of the run
+  and of a helper, the list of what only reads, Class C and the sandbox. Other option: the rules of `policy.py` alone.
+  Then `ls` beside a `git push` would be named as asking. That is why the text is put together in the dispatcher, which
+  has all of them, and `session.py` gives the one for a whole call.
+- What follows an asking part behind `&&` or `||` waits with it, though it may be free by itself: in `./save.sh &&
+  python3 migrate.py` the second is not to run without the first.
+- A line is cut only at `;`, a new line, `&&` and `||`, and only when no part changes the shell for the next one or looks
+  at how the one before it ended. 4,000 made-up lines were run in bash and dash: in the 1,201 that were cut, each part
+  did the same alone as in its line. A heredoc, a group and `(cd x && …)` stay whole. Other option: read those too. That
+  is more code for lines that wait anyway.
+- Where a hook of the person has a say on commands the line is named as a whole: what the hook thinks of a part can't be
+  known without running it.
+- "In separate calls": a line of two free parts can still ask, when one is free by a rule and the other by the list of
+  what only reads.
+- The person is asked about the line as the agent wrote it, as before. After the yes it runs whole, with the parts that
+  ran already.

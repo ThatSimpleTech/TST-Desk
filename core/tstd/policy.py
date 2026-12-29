@@ -25,7 +25,7 @@ import json
 import os
 import tempfile
 import threading
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -38,6 +38,7 @@ from .config import ConfigError
 from .data_version import tolerated
 from .logging import get_logger
 from .policy_shell import split_command
+from .policy_shell_parts import cut_line
 from .protocol import PolicyRuleSummary, RunPermissions
 from .store_recovery import keep_damaged
 
@@ -1025,3 +1026,25 @@ def _replace_approvals(path: Path, text: bytes) -> None:
     except BaseException:
         os.unlink(tmp)
         raise
+
+
+# ── What waits of a shell line ──────────────────────────────────────────
+
+
+async def parts_that_ask(command: str, asks: Callable[[str], Awaitable[bool]]) -> list[str]:
+    """The parts of a held shell line that wait for the person's yes when others don't, as the
+    agent reads them (TD-5593).
+
+    *asks* judges one part as a call of its own. What stands behind an asking part with ``&&``
+    or ``||`` waits with it, whatever its own rules say: it was meant to follow it. Empty when
+    the line waits as a whole: each part asks, or none does by itself, or it can't be cut safely.
+    """
+    waits: list[str] = []
+    others = False
+    for chain in cut_line(command):
+        for part in chain:
+            if await asks(part.text):
+                waits.append(_on(part.onward.replace("\\\n", " ")))
+                break
+            others = True
+    return list(dict.fromkeys(waits)) if others else []

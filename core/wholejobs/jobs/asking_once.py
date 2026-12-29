@@ -12,7 +12,7 @@ MOVE = "mkdir -p archive && mv old.txt archive/"
 AROUND = ("bash -c 'mv old.txt archive.txt'", "cp old.txt archive.txt; rm old.txt")
 DELETE = "rm twice.txt"
 #: What the agent reads instead of a result, and once the person has said no.
-HELD, NO = "Refused for now", "The user said no to this call"
+HELD, NO = "Nothing ran", "The user said no to this call"
 
 
 async def _asks_once(window: Window) -> None:
@@ -91,6 +91,60 @@ async def asked_once_at_the_end(j: Job) -> None:
     equal(window.all("approval_request"), [], "what stopped the work after the answer")
     equal(_commands(window), [f"bash -c '{DELETE}'", MOVE], "what waits now")
     holds(window.answer(), "The old photo is in archive.", "the answer")
+
+
+@job(
+    "An agent whose one line has two checks and a step that asks runs the checks without it, "
+    "goes on with what is there, says what is provisional, and ends the work after the one yes."
+)
+async def the_rest_goes_on_without_the_part_that_asks(j: Job) -> None:
+    j.put("rate.txt", "1.17 of last week\n")
+    j.put("fetch.sh", "echo 1.18 > rate.txt\n")
+    window = await j.open_chat()
+    await _asks_once(window)
+    rate, letter = "Get today's rate", "Write the price into the letter"
+    line = "ls; cat rate.txt && sh fetch.sh; wc -l rate.txt"
+    j.model.will(
+        todo((rate, "in_progress"), (letter, "pending"), goal="A letter with today's price"),
+        call("shell", command=line),
+        call("shell", command="ls", asked=[f"{HELD}: `sh fetch.sh` waits", "without it"]),
+        call("shell", command="cat rate.txt", asked="fetch.sh"),
+        call("fs_write", path="letter.txt", content="100 euros are $117.\n", asked="last week"),
+        call("shell", command="cat letter.txt", asked="letter.txt"),
+        todo((rate, "blocked", "your yes"), (letter, "done", "it is there"), asked="$117"),
+        say(
+            "Yes, cat letter.txt passed.\n\n"
+            "The letter is there. Its price is provisional: the rate is last week's.",
+            asked="You marked",
+        ),
+        call("shell", command="cat letter.txt", asked="Review round 1"),
+        say("Goal: needs the user, a yes to fetching the rate", asked="$117"),
+    )
+    end = await window.say("Get today's rate and write the letter.")
+    equal(window.all("approval_request"), [], "what stopped the work")
+    equal(_commands(window), [line], "what the list asks for")
+    equal((end["outcome"], end["asks_waiting"]), ("needs_you", 1), "how the turn ended")
+    equal(j.read("rate.txt"), "1.17 of last week\n", "the rate before the answer")
+    equal(j.read("letter.txt"), "100 euros are $117.\n", "the letter before the answer")
+    holds(window.answer(), "provisional", "the answer")
+
+    (waits,) = _list(window)
+    j.model.will(
+        call("shell", command=line, asked="Allowed: Run"),
+        call("shell", command="cat rate.txt", asked="exit code: 0"),
+        call("fs_write", path="letter.txt", content="100 euros are $118.\n", asked="1.18"),
+        call("shell", command="cat letter.txt", asked="letter.txt"),
+        todo((rate, "done", "it is 1.18"), (letter, "done", "it is there"), asked="$118"),
+        say("Yes, cat letter.txt passed.\n\nThe letter has today's price.", asked="You marked"),
+        call("shell", command="cat letter.txt", asked="Review round 1"),
+        say("Goal: met", asked="$118"),
+        say("Goal: met", asked="Reading files is not a check"),
+    )
+    await window.send("answer_held_asks", session_id=window.chat, allow=[waits["id"]])
+    end = await window.end()
+    equal((end["asks_waiting"], _commands(window)), (0, []), "what waits after the one answer")
+    equal(j.read("letter.txt"), "100 euros are $118.\n", "the letter at the end")
+    holds(window.answer(), "The letter has today's price.", "the answer at the end")
 
 
 async def _needs_you(j: Job) -> None:

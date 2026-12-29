@@ -18854,6 +18854,9 @@ until somebody pressed Resume. Who left a chat alone found it waiting at the fir
       nowhere, before the answer and after it
 - [x] The list holds over a restart, and so does a yes that the agent has not read yet
 - [x] A scheduled job with this choice does not stand on a card through the night. Its run ends in "Needs you"
+- [x] The agent is told that only this call waits, and which parts of a command line ask: it runs the others without
+      them. It goes on with later steps as far as they can be prepared, says what is provisional, and sends, publishes
+      or deletes nothing that rests on what is missing. A line that can't be cut safely waits as a whole
 - [x] A limit the person typed for money, time or calls holds in a chat that works freely: for its own calls, its
       helpers, the advice of a stronger model and the pages that are read for it
 - [x] On the phone the list is the same, and who may press Approve may answer it

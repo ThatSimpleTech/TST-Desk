@@ -34,7 +34,7 @@ from ..autonomy.classifier import NETWORK_OFF
 from ..browser.sites import chat_sites, site_cards, site_reason
 from ..cu_verify import ActuationVerifier, StateProbe, Verification
 from ..desktop.protocol import DesktopError
-from ..held_asks import HELD_CODE
+from ..held_asks import HELD_CODE, held
 from ..hooks import after_tool, before_tool, hook_runner
 from ..late import jsonschema
 from ..logging import get_logger, redact_secrets
@@ -48,6 +48,7 @@ from ..policy import (
     PolicyDecision,
     PolicyRule,
     format_summary,
+    parts_that_ask,
     resolve_explained,
     with_run_rules,
     with_worker_rules,
@@ -688,12 +689,7 @@ class ToolDispatcher:
             run_permissions is not None and run_permissions.skip_all and not autonomy
         )
         decision = resolve_explained(
-            with_worker_rules(
-                with_run_rules(
-                    self.policy if self.policy is not None else PolicyConfig(), run_permissions
-                ),
-                self.worker_rules,
-            ),
+            self._rules(run_permissions),
             tool,
             arguments,
             gate_class,
@@ -827,11 +823,16 @@ class ToolDispatcher:
                         }
                     },
                 )
+                parts = (
+                    await self._parts_that_ask(tool_call_id, tool, arguments, session)
+                    if approval.held
+                    else []
+                )
                 return ToolResult(
                     tool_call_id=tool_call_id,
                     name=name,
                     status="error",
-                    output=approval.message,
+                    output=held(parts) if parts else approval.message,
                     error_code=HELD_CODE if approval.held else "approval_denied",
                     decision_class=decision_class,
                 )
@@ -1228,6 +1229,45 @@ class ToolDispatcher:
             return decision
         session.bwrap_promised.add(tool_call_id)
         return promoted
+
+    def _rules(self, run_permissions: RunPermissions | None) -> PolicyConfig:
+        """The workspace's rules, with those of this run and of this helper."""
+        own = self.policy if self.policy is not None else PolicyConfig()
+        return with_worker_rules(with_run_rules(own, run_permissions), self.worker_rules)
+
+    async def _parts_that_ask(
+        self, tool_call_id: str, tool: Tool, arguments: dict[str, Any], session: Any
+    ) -> list[str]:
+        """What the agent is told of a held shell line (TD-5593): the parts that ask, each judged
+        as :meth:`dispatch` would judge it as a call of its own. Empty: the line as a whole."""
+        command, hooks = arguments.get("command"), hook_runner(session)
+        if (
+            tool.name != "shell"
+            or tool.provenance is not None
+            or not isinstance(command, str)
+            or (self.ask_everything_fn is not None and self.ask_everything_fn(tool.name))
+            # What a hook would say of a part nobody knows without running it.
+            or (hooks and any(hook.matches(tool.name) for hook in hooks.active("before_tool")))
+        ):
+            return []
+        run_permissions = self.run_permissions_fn() if self.run_permissions_fn is not None else None
+        rules = self._rules(run_permissions)
+
+        async def asks(part: str) -> bool:
+            assert self.classifier is not None  # the whole line was classified
+            await asyncio.sleep(0)  # a line may have hundreds
+            alone = {**arguments, "command": part}
+            found = await self.classifier.classify(build_decision_request(tool, alone))
+            gate_class = found.decision_class or DecisionClass.B
+            decision = resolve_explained(rules, tool, alone, gate_class, self.workspace)
+            decision = self._sandbox_promotion(
+                tool_call_id, tool.name, alone, gate_class, decision, session
+            )
+            if isinstance(session, Session):  # nothing of this call runs
+                session.bwrap_promised.discard(tool_call_id)
+            return found.refused or decision.effect != "auto"
+
+        return await parts_that_ask(command, asks)
 
     async def dispatch_many(
         self,

@@ -48,10 +48,28 @@ VERSION = 1
 #: The ``error_code`` of a call that waits for the end, and of a question and a plan.
 HELD_CODE = "ask_held"
 
-HELD = (
-    "Refused for now: the user is asked at the end of this turn. Do what you can without it, "
-    "but not the same step under another name. Mark a step of your list that needs it as blocked."
-)
+
+def held(parts: Sequence[str] = ()) -> str:
+    """What the agent reads of a call that waits, a helper as well. *parts*: those of a shell
+    line that ask, when its others don't."""
+    first = "Nothing ran: this call waits for the user's yes, asked at the end of this turn."
+    if parts:
+        names = [f"`{part}`" for part in parts]
+        named = " and ".join([", ".join(names[:-1]), names[-1]] if names[1:] else names)
+        wait, them = ("wait", "them") if names[1:] else ("waits", "it")
+        first = (
+            f"Nothing ran: {named} {wait} for the user's yes, asked at the end of this "
+            f"turn. Run the others now without {them}, in separate calls."
+        )
+    return (
+        f"{first} Only this waits: other commands and tools still run. Don't try it again in this "
+        "turn, nor under another name. Go on with every later step as far as you can with what is "
+        "there, and say in your reply what is provisional. Send, publish or delete nothing that "
+        "rests on what is missing. Mark a step as blocked only if it can't go on."
+    )
+
+
+HELD = held()
 QUESTION_HELD = (
     "The user answers this at the end of this turn, not now. Go on with the answer you think "
     "likeliest, and name it in your reply."

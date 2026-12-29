@@ -5287,6 +5287,11 @@ lets the agent go on.
 
 - A yes is for that call only: the same tool with the same arguments, once, and until the end
   of the turn that reads the answer. Any other call asks again.
+- Only the call that asks waits. When a command line has several parts and only some of them
+  ask, the agent is told which, and runs the others without them. It goes on with later steps
+  as far as it can and says in its reply what is provisional. A line that can't be taken apart
+  safely waits as a whole: one with `cd x &&`, a variable set before, a group, a loop or a
+  program left running. A pipe or a `$( … )` stays in one piece.
 - After a No the agent is told to leave the step, and the same call is refused for the rest of
   that turn without being asked about again.
 - A question the agent asks meanwhile gets its own likeliest answer first; yours, on the list,
