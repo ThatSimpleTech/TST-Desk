@@ -611,7 +611,7 @@ async def test_the_json_reply_is_the_report(
                 *EDIT,
                 _say("So."),
             ],
-            "I'll fix it.\n\nIt is.\n\nSo.\n",
+            "I'll fix it.\n\nIt is right.\n\nSo.\n",
         ),
         ([_say("One", "r1"), *CHECK, _say("Two", "r1")], "One\n\nTwo\n"),
         # The second goes on from the first, which was cut at the output cap.

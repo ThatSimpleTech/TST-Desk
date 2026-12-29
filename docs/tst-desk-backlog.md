@@ -18565,7 +18565,8 @@ How a job ends:
 
 - [x] A question that needs no answer doesn't end it as "Needs you", and "then finish the rest" takes up the open steps
 - [x] Files git couldn't merge are named again in the next job while they are open
-- [x] `(npm test; rc=$?); exit $rc`, `sh -c` without `set -e` and lines like them give no false pass
+- [x] `(npm test; rc=$?); exit $rc`, `sh -c` without `set -e`, a code kept again behind `if` and lines like them give no
+      false pass
 - [x] A file that a script, `find -delete` or `xargs rm` takes away is a change, in a project with git
 - [x] `sed … -i` and an `awk` that writes are no looks
 - [x] A pass that speaks of failing tests ("no longer fail") counts, one that says they fail now doesn't

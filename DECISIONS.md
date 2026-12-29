@@ -24712,6 +24712,8 @@ How a job ends:
   told once at the end, as before.
 - What is set in a shell of its own is not known outside of it. `npm test; rc=$?; bash -c "exit $rc"` is therefore
   "not known", though it is right. A false pass is worse.
+- `npm test; rc=$?; if [ $rc -eq 0 ]; then npm run lint; rc=$?; fi; exit $rc`: the code speaks for the last command that
+  really kept it. The line was cut at the last `rc=$?`, so a failed `npm test` counted as passed.
 - A pass counts as "not reviewed" when a sentence begins by saying that tests fail now. Other option: any words about
   failing tests. "The tests no longer fail" was held back.
 - A fault that was mended, words from a file, and what the person wanted hold no report back.
