@@ -291,9 +291,13 @@ class StepChecks(WorkChecks):
         return news
 
     @property
-    def edited_since(self) -> str | None:
-        """The files edited since the last check, as a person knows them; None when nobody
-        knows them."""
+    def edited_since(self) -> frozenset[str] | None:
+        """The files edited since the last check; None when nobody knows them."""
+        return self._since
+
+    @property
+    def names_since(self) -> str | None:
+        """Those files as a person knows them."""
         root = self._root.resolve() if self._root is not None else None
         files = sorted(shown_file(file, root) for file in self._since or ())
         return named_files(files, _FILES_CHARS)

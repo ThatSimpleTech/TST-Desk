@@ -41,7 +41,12 @@ from .todo_notes import NOTE_PREFIX
 from .worker_jobs import is_worker_note
 
 APP_QUALITY = "Everything the request names is there and works."
-APP_CHECK = "Run or open the result and compare it with the request, point by point."
+APP_CHECK = (
+    "Open the result, or run it if that does nothing twice, and compare it with the request, "
+    "point by point."
+)
+#: As it was up to 0.5.20 (TD-5609): a chat from then still has it.
+_CHECK_BEFORE = "Run or open the result and compare it with the request, point by point."
 
 #: What the model is told of the goal the app wrote for it.
 APP_WROTE = (
@@ -58,7 +63,7 @@ _WROTE = re.compile(
         for part in APP_WROTE.format(
             goal=WorkGoal(request="\0", quality=APP_QUALITY, check=APP_CHECK)
         ).split("\0")
-    )
+    ).replace(re.escape(APP_CHECK), f"(?:{re.escape(APP_CHECK)}|{re.escape(_CHECK_BEFORE)})")
 )
 #: Stands for the middle of a request that is longer.
 _CUT = " … "

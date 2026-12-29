@@ -25157,3 +25157,29 @@ Left as it was:
 - Files kept as `.damaged-…` stay as they are when a chat is deleted, and the guide says that they can hold its title.
   Other option: delete them. They are the only copy of what was damaged.
 - The name of a usage export has microseconds, and the file is owner-only like the audit export.
+
+## 2026-12-29 — TD-5609: a check never does the work again (Class B)
+
+- Asked for a check, the agent is asked for a look at the result "with something that changes nothing". A step's own
+  check is named only when it plainly is a test, build, lint or type check, or only looks. `./send.sh`,
+  `./mail --sent`, `npm run deploy` and a check in words ("the script completes") are not named: what they do nobody
+  can tell. Other option: name every check, as before. That sent 13 letters twice.
+- "If one plainly is a test, run it again" stays for what failed: a test that failed has to run once more.
+- A step is left as it is only when all of this was seen: it did something the app cannot read, it edited nothing, it
+  was looked at afterwards, and it ran no test, build, lint or type check and used no browser or desktop tool. The
+  edit since then is of documents only (`.md`, `.txt`, `.rst`, `.adoc`, `.tex`, `.org`), and of none that the job had
+  read, written or named by the time of the look. In every other case the app asks, as before.
+- Why only documents: code, a page, settings or data may be what the step ran on. After `python app.py` and an edit of
+  `app.py` by the next step, "done" would be worth less than today. Other option: any file that another step writes.
+  Then an edited price list would leave the letters that quoted it as done.
+- What counts as a look after an action: a file or folder that was read or searched, a web page that was fetched, a
+  command that only looks, or *another* command that ended with 0 (`./mail --sent` after `./send.sh`). That the last
+  one looks is an assumption, and the app has always taken such a command for a check. The same program with the same
+  options but another name behind it (`./pay.sh ann`, `./pay.sh bob`) is the same action again and no look.
+- With several steps in progress, a call counts for each of them. A step that never was in progress has nothing to
+  show for itself, so the app asks. The same goes for a new message: what earlier turns did is not kept.
+- The edit stays unchecked. The step that made it is asked for its check, and so is the job at its end.
+- Of an action the chat's file keeps a short hash and no words: a command can hold a secret.
+- A step that the app opened again reads "Finish it" and not "Work it" in the list that rides along with each request.
+- The goal the app writes itself says "Open the result, or run it if that does nothing twice". A chat from an older
+  version keeps the old words and is still read.

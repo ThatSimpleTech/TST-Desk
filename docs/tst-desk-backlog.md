@@ -18884,3 +18884,25 @@ in the wrong moment was lost, and a cancelled turn read as cut off.
 - [x] Whole jobs for five faults that no job had noticed, and two tests that wait for the right moment
 
 **Size:** 5 · **Depends on:** TD-5568, TD-5569, TD-5571 · **Status:** In review
+
+### TD-5609 — A check never does the work again
+
+An agent sent 13 invitations with `./send.sh` and looked at the mail log. Then it wrote the report, and the app put the
+sending back: "Yes needs a check run after your last edit, and none ran. Run the check now." The check was the script
+that sends, so 13 people got a second invitation.
+
+- [x] Wherever the app asks for a check it asks for a look at the result that changes nothing, and says that what went
+      out would go out twice: the step put back, the edit that waits, the review rounds, the checks left at the end,
+      the advice, the guide, the tool that writes the list, the prompt and the goal that the app writes itself
+- [x] A step's check is named as a command to run only when it is plainly a test, build or lint, or only looks
+- [x] A step whose own work was an action and no edit, and that was looked at after it, isn't made old by the document
+      that another step writes. The app goes by the calls it saw while the step was in progress, not by its name
+- [x] Code, pages, settings and data make a step old as before, and so does every edit for a step that was tested,
+      built, linted, seen on a screen or that edited something itself
+- [x] The document is still unchecked, and its own step wants a look at it
+- [x] It holds after a restart, a retry and a new name for the step
+- [x] The recorded jobs, answer by answer: which steps still go back, and that no unchecked edit is let through
+- [x] Whole jobs: an agent that does word for word what the app says sends its letters once, and code that is edited
+      after its tests goes back
+
+**Size:** 5 · **Depends on:** TD-5481, TD-5502, TD-5580 · **Status:** In review

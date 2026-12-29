@@ -6,18 +6,21 @@ now". The step's check was the script that sends, so 13 people got it twice.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
+from tstd.app_goal import APP_CHECK
 from tstd.goal_end import review_part
 from tstd.goal_steps import NO_CHECK_YET, TurnGoalSteps
 from tstd.job_checks import LeftCheck
 from tstd.protocol import GoalCheck, TaskListItem, WorkGoal
 from tstd.provider import ChatMessage, content_as_text
 from tstd.session import Session
+from tstd.task_list import pinned_text
 from tstd.todo_loop import TurnTodoLoop
 from tstd.todo_notes import (
     ADVICE_CHECK,
@@ -30,6 +33,7 @@ from tstd.todo_notes import (
 )
 from tstd.tools.results import ToolResult
 from tstd.tools.task_list import PUNCH_LIST_DESCRIPTIONS, TASK_LIST_DESCRIPTIONS
+from tstd.turn_seal import CUT_CODE
 from tstd.work_checks import only_checks
 
 pytestmark = pytest.mark.goal_gate
@@ -51,6 +55,11 @@ def _write(path: str, content: str = "x\n") -> _Call:
 
 class Job:
     """One turn's list, played reply by reply as the loop hands them over."""
+
+    #: The error code of each tool or command that did not go through.
+    errors: ClassVar[dict[str, str]] = {}
+    #: What a command writes that does not say so.
+    scripts: ClassVar[dict[str, str]] = {}
 
     def __init__(self, root: Path, checks: Mapping[str, str] | None = None) -> None:
         self.root, self.checks = root, dict(checks or {})
@@ -85,12 +94,16 @@ class Job:
 
     def _run(self, name: str, arguments: dict[str, Any], codes: Mapping[str, int]) -> ToolResult:
         output = "ok"
+        if error := self.errors.get(str(arguments.get("command") or name)):
+            return ToolResult("c", name, "error", "Not finished", error_code=error)
         if name == "task_list":
             self.set(arguments["tasks"])
         elif name in ("fs_write", "fs_edit"):
             (self.root / arguments["path"]).parent.mkdir(parents=True, exist_ok=True)
             (self.root / arguments["path"]).write_text(arguments["content"])
         elif name == "shell":
+            if script := self.scripts.get(arguments["command"]):
+                (self.root / script).write_text("by the script")
             code = codes.get(arguments["command"], 0)
             output = f"exit code: {code}\n── stdout ──\nshown"
         return ToolResult("c", name, "success", output)
@@ -167,6 +180,14 @@ async def test_a_step_that_goes_back_is_told_to_look(tmp_path: Path) -> None:
     assert SEND not in note
 
 
+def test_the_list_does_not_say_to_work_it_again() -> None:
+    """It rides at the end of every request, behind what the app said of the step."""
+    item = TaskListItem(content=LETTERS, status="in_progress", check=SEND)
+    assert f"Next open item: 1. {LETTERS} (check: {SEND}). Work it, and" in pinned_text([item])
+    again = item.model_copy(update={"kept_open": True, "note": "No check ran"})
+    assert f"Next open item: 1. {LETTERS} (check: {SEND}). Finish it, and" in pinned_text([again])
+
+
 async def test_a_plain_check_is_still_named(tmp_path: Path) -> None:
     note = await _reopened(tmp_path, "npm test")
     assert note.endswith("and none ran. Run its check (npm test) now.")
@@ -222,9 +243,269 @@ def test_every_ask_for_a_check_says_it() -> None:
             assert "what went out would go out twice" in text
             assert "run the item's own check" not in text and "Run each item's check" not in text
     assert NOT_TWICE in ADVICE_CHECK
+    assert "run it if that does nothing twice" in APP_CHECK
     for guide in (CHECK_GUIDE, PUNCH_CHECK_GUIDE):
         assert "look at what arrived; the same command again would do it twice" in guide
-    for texts in (TASK_LIST_DESCRIPTIONS, PUNCH_LIST_DESCRIPTIONS):
+    for told in (TASK_LIST_DESCRIPTIONS, PUNCH_LIST_DESCRIPTIONS):
         for mode in ("enforce", "end_check"):
-            assert "a look at what arrived for anything sent, paid or deployed" in texts[mode]
-            assert "re-run" not in texts[mode]
+            assert "a look at what arrived for anything sent, paid or deployed" in told[mode]
+            assert "re-run" not in told[mode]
+
+
+# ── When a check is old ──────────────────────────────────────────────────
+
+LOOK = _shell(SENT)
+
+
+async def _sent_then(
+    job: Job, *did: _Call, then: _Call | None = None, codes: Mapping[str, int] | None = None
+) -> str:
+    """The first step does *did*, one reply each. One more reply writes the report, or does
+    *then*, marks that step done and begins the next. What the app then says to a yes."""
+    await job.reply({LETTERS: "in_progress", REPORT: "pending"})
+    for call in did:
+        await job.reply(call, codes=codes)
+    await job.reply(
+        then or _write("report.md"), {LETTERS: "done", REPORT: "in_progress"}, codes=codes
+    )
+    return await job.reply(_shell("pwd"), text=YES)
+
+
+async def test_a_report_does_not_make_the_letters_old(tmp_path: Path) -> None:
+    """The recorded run: sent, looked at, and then the next step's report."""
+    job = Job(tmp_path, {LETTERS: SEND})
+    assert await _sent_then(job, _shell(SEND), LOOK) == ""
+    assert job.answers == [(LETTERS, "closer")]
+    assert job.status(LETTERS) == "done"
+    assert SEND not in job.said and "A yes needs a check" not in job.said
+
+
+async def test_the_report_itself_still_wants_its_check(tmp_path: Path) -> None:
+    job = Job(tmp_path)
+    await _sent_then(job, _shell(SEND), LOOK)
+    assert job.steps.unchecked
+    assert "A yes needs a check that passed after your last edit" in await job.reply(
+        {REPORT: "done"}
+    )
+    note = await job.reply(_shell("pwd"), text="Yes, it lists all 13.")
+    assert f"Reopened: {REPORT}. Yes needs a check after your last edit (report.md)" in note
+    assert job.answers == [(LETTERS, "closer"), (REPORT, "not_sure")]
+
+
+async def test_two_steps_marked_at_once_are_told_apart(tmp_path: Path) -> None:
+    """What the app saw of a step decides: the second never had its turn."""
+    job = Job(tmp_path)
+    await job.reply({LETTERS: "in_progress", REPORT: "pending"}, _shell(SEND))
+    await job.reply(LOOK)
+    await job.reply(_write("report.md"), {LETTERS: "done", REPORT: "done"})
+    note = await job.reply(_shell("pwd"), text=YES)
+    assert job.answers == [(LETTERS, "closer"), (REPORT, "not_sure")]
+    assert (job.status(LETTERS), job.status(REPORT)) == ("done", "in_progress")
+    assert f"Reopened: {REPORT}." in note and LETTERS not in note
+
+
+@pytest.mark.parametrize(
+    "did",
+    [
+        [_shell(f"{SEND} && {SENT}")],
+        [_shell(SEND), ("fs_read", {"path": "sent.log"})],
+        [_shell(SEND), _shell("cat sent.log | wc -l")],
+        [_shell(SEND), LOOK, LOOK],
+        [_shell("./pay.sh ann"), _shell("./pay.sh bob"), _shell("./pay.sh --paid")],
+        [_shell("git push"), _shell("git log origin/main -1")],
+        [_shell("kubectl apply -f app.yaml"), _shell("kubectl get pods")],
+        [("mail__send", {"to": "all"}), ("mail__list_sent", {})],
+        [_shell(SEND), ("web_fetch", {"url": "https://example.com/sent"})],
+        [_shell(SEND), LOOK, _shell("rm -rf /tmp/w && mkdir /tmp/w")],
+    ],
+    ids=lambda did: " then ".join(str(call[1].get("command", call[0])) for call in did),
+)
+async def test_done_and_looked_at(tmp_path: Path, did: list[_Call]) -> None:
+    job = Job(tmp_path)
+    assert await _sent_then(job, *did) == ""
+    assert job.status(LETTERS) == "done"
+
+
+@pytest.mark.parametrize(
+    "did",
+    [
+        [_shell(SEND)],
+        [_shell(f"{SEND} | tail -3")],
+        [_shell("./pay.sh ann"), _shell("./pay.sh bob")],
+        [_shell(SEND), LOOK, _shell("git push")],
+        [("mail__send", {"to": "ann"}), ("mail__send", {"to": "bob"})],
+        # It only looked, and acted on nothing.
+        [LOOK],
+        [("fs_read", {"path": "sent.log"})],
+        [],
+    ],
+    ids=lambda did: " then ".join(str(call[1].get("command", call[0])) for call in did),
+)
+async def test_nothing_looked_at_what_it_did(tmp_path: Path, did: list[_Call]) -> None:
+    """The app cannot tell, so it asks, and for a look."""
+    job = Job(tmp_path)
+    note = await _sent_then(job, *did)
+    assert job.status(LETTERS) == "in_progress"
+    assert "Check the result now with something that changes nothing" in note
+    assert NOT_TWICE in note
+
+
+@pytest.mark.parametrize("look", ["cat sent.log", SENT])
+async def test_a_look_that_failed_shows_nothing(tmp_path: Path, look: str) -> None:
+    job = Job(tmp_path)
+    await _sent_then(job, _shell(SEND), _shell(look), codes={look: 1})
+    assert job.status(LETTERS) == "in_progress"
+
+
+async def test_a_check_that_fails_after_the_edit_still_reopens(tmp_path: Path) -> None:
+    job = Job(tmp_path)
+    await job.reply({LETTERS: "in_progress", REPORT: "pending"}, _shell(SEND))
+    await job.reply(LOOK)
+    begun = {LETTERS: "done", REPORT: "in_progress"}
+    await job.reply(_write("report.md"), begun, _shell("./count.sh"), codes={"./count.sh": 1})
+    note = await job.reply(_shell("pwd"), text=YES)
+    assert f"Reopened: {LETTERS}. Yes needs a check that passes" in note
+    assert "exited with code 1" in note and NOT_TWICE in note
+
+
+@pytest.mark.parametrize(
+    "did",
+    [
+        [_write("guests.csv"), _shell(SEND), LOOK],
+        [_shell("tail -n +6 all.csv > guests.csv"), _shell(SEND), LOOK],
+        [_shell("sed -i s/a/b/ send.sh"), _shell(SEND), LOOK],
+        [_shell(SEND), LOOK, _write("notes.md"), LOOK],
+        [_shell('eval "$(cat <<EOF'), _shell(SEND), LOOK],
+        [("delegate", {"task": "fix it"}), _shell(SEND), LOOK],
+        [_shell("npm test"), _shell(SEND), LOOK],
+        [_shell(SEND), _shell("make build")],
+        [_shell(SEND), _shell("ruff check ."), LOOK],
+        [_shell(SEND), ("browser_screenshot", {}), LOOK],
+    ],
+    ids=lambda did: " then ".join(str(call[1].get("command", call[0])) for call in did),
+)
+async def test_an_edit_makes_the_rest_old_as_before(tmp_path: Path, did: list[_Call]) -> None:
+    """A step that edited, or was tested, built, linted or seen on a screen."""
+    job = Job(tmp_path)
+    note = await _sent_then(job, *did)
+    assert job.status(LETTERS) == "in_progress"
+    assert f"Reopened: {LETTERS}. Yes needs a check after your last edit" in note
+
+
+async def test_a_script_that_changes_what_the_job_wrote_edits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The app sees that a file is not as the job left it, whatever changed it."""
+    monkeypatch.setattr(Job, "scripts", {"./gen.sh": "app.py"})
+    for wrote, status in (("app.py", "in_progress"), ("other.py", "done")):
+        job = Job(tmp_path)
+        await job.reply({"Write it": "in_progress"}, _write(wrote))
+        await job.reply(_shell("npm test"))
+        await job.reply({"Write it": "done"})
+        await job.reply(_shell("pwd"), text="Yes, the tests pass.")
+        assert job.status("Write it") == "done"
+        await _sent_then(job, _shell("./gen.sh"), _shell("ls -l app.py"))
+        assert job.status(LETTERS) == status
+
+
+@pytest.mark.parametrize(
+    "then",
+    [
+        _write("app.py"),
+        _write("web/index.html"),
+        _write("settings.json"),
+        _write("ledger.csv"),
+        _write("Makefile"),
+        _shell("echo x >> send.sh"),
+        _shell("sort report.md > a.md; sort guests.csv > b.csv"),
+        # Nobody knows which files.
+        ("delegate", {"task": "write the report"}),
+    ],
+    ids=lambda call: str(call[1].get("command") or call[1].get("path") or call[0]),
+)
+async def test_only_a_document_leaves_it_as_it_was(tmp_path: Path, then: _Call) -> None:
+    """Code, a page, settings or data may be what it ran on."""
+    job = Job(tmp_path)
+    await _sent_then(job, _shell(SEND), LOOK, then=then)
+    assert job.status(LETTERS) == "in_progress"
+
+
+async def test_what_was_refused_or_cut_off_shows_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A command that never ran did nothing, and one that a restart cut off may have."""
+    read: _Call = ("fs_read", {"path": "sent.log"})
+    listed: _Call = ("mail__list_sent", {})
+    for code, did in (
+        ("approval_denied", [_shell(SEND), LOOK]),
+        (CUT_CODE, [_shell(SEND)]),
+        (CUT_CODE, [_shell("./pay.sh"), read]),
+        (CUT_CODE, [_shell("./pay.sh"), listed]),
+    ):
+        monkeypatch.setattr(Job, "errors", dict.fromkeys((SEND, "fs_read", listed[0]), code))
+        job = Job(tmp_path)
+        await _sent_then(job, *did)
+        assert job.status(LETTERS) == "in_progress"
+    monkeypatch.setattr(Job, "errors", {SEND: CUT_CODE})
+    job = Job(tmp_path)
+    await _sent_then(job, _shell(SEND), LOOK)
+    assert job.status(LETTERS) == "done"
+
+
+@pytest.mark.parametrize(
+    "known",
+    [
+        ("fs_read", {"path": "letter.txt"}),
+        _shell("cat letter.txt"),
+        _shell("wc -w < letter.txt"),
+        _shell("./mail --all --body letter.txt"),
+        _shell("cat *.txt"),
+    ],
+    ids=lambda call: str(call[1].get("command") or call[0]),
+)
+async def test_a_document_that_the_job_knew_makes_it_old(tmp_path: Path, known: _Call) -> None:
+    """The letter that went out was edited: what arrived is not what stands there."""
+    for path, status in (("letter.txt", "in_progress"), ("report.md", "done")):
+        job = Job(tmp_path)
+        (tmp_path / "letter.txt").write_text("Dear all\n")
+        await _sent_then(job, known, _shell(SEND), LOOK, then=_write(path))
+        assert job.status(LETTERS) == status
+
+
+async def test_code_edited_after_the_tests_still_goes_back(tmp_path: Path) -> None:
+    job = Job(tmp_path, {LETTERS: "npm test"})
+    note = await _sent_then(job, _write("app.js"), _shell("npm test"), then=_write("app.js", "y"))
+    assert note.endswith("(app.js), and none ran. Run its check (npm test) now.")
+    assert job.status(LETTERS) == "in_progress"
+
+
+async def test_it_holds_after_a_restart_a_retry_and_a_new_name(tmp_path: Path) -> None:
+    job = Job(tmp_path)
+    await job.reply({LETTERS: "in_progress", REPORT: "pending"}, _shell(SEND))
+    await job.reply(LOOK)
+    place = json.loads(json.dumps(job.steps.place()))
+    assert "send" not in json.dumps(place["actions"]["steps"][LETTERS])
+    assert job.steps._actions.stands(LETTERS, [str(tmp_path / "report.md")])
+    restarted = TurnGoalSteps(job.session, "turn", place={"steps": place})
+    job.session.goal_steps = job.steps
+    retried = TurnGoalSteps(job.session, "turn", retry=True)
+    for steps in (retried, restarted):
+        assert steps._actions.stands(LETTERS, [str(tmp_path / "report.md")])
+        assert not steps._actions.stands(LETTERS, None)
+        steps.renamed(LETTERS, "Mail them")
+        assert steps._actions.stands("Mail them", [str(tmp_path / "report.md")])
+        assert not steps._actions.stands(LETTERS, [str(tmp_path / "report.md")])
+        steps.renamed("Mail them", LETTERS)
+    # Another message: nobody saw what the step did, so the app asks.
+    assert not TurnGoalSteps(job.session, "next")._actions.stands(LETTERS, [])
+
+
+async def test_what_follows_the_list_call_is_the_next_steps(tmp_path: Path) -> None:
+    """In one reply: the letters are done, the report begins, and is written and read."""
+    job = Job(tmp_path)
+    await job.reply({LETTERS: "in_progress", REPORT: "pending"}, _shell(SEND))
+    await job.reply(LOOK)
+    await job.reply({LETTERS: "done", REPORT: "in_progress"}, _write("report.md"))
+    assert await job.reply(_shell("pwd"), text=YES) == ""
+    assert job.answers == [(LETTERS, "closer")]
+    assert not job.steps._actions.stands(REPORT, [])

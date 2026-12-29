@@ -631,7 +631,9 @@ def pinned_text(
         tail = f"Next open item: {n}. {item.content}"
         if item.check:
             tail += f" (check: {item.check})"
-        tail += ". Work it, and keep the list current with task_list."
+        # One that the app opened again was worked: "Work it" sent its letters twice (TD-5609).
+        do = "Finish" if item.kept_open else "Work"
+        tail += f". {do} it, and keep the list current with task_list."
         tail += f" {before}" if before else ""
     elif before:
         tail = f"No item of this job is left to work. {before}"

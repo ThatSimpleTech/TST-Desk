@@ -117,6 +117,7 @@ from .logging import get_logger
 from .protocol import GoalAnswer, GoalCheck, TaskListItem, WorkGoal
 from .provider import ChatMessage, ToolDefinition
 from .sent_back import SentBack, asks_the_person, last_turn_left_calls_unrun
+from .step_actions import StepActions
 from .step_checks import LOOKS, SHOWED_NOTHING, StepChecks
 from .step_undo import StepPreimages, StepUndo, uncopied_labels
 from .task_list import (
@@ -520,6 +521,8 @@ class TurnGoalSteps:
         # A "yes" per item needs a check that passed after the last edit.
         self._loop = session.todo_loop
         self._checks = StepChecks(session, self._loop.work.files if self._loop else None)
+        # What each step did itself: another step's file does not make it old (TD-5609).
+        self._actions = StepActions()
         # Items by their text: how much had changed when each was reopened, and
         # what the ones left as done since then fall short in.
         self._reopened_at: dict[str, int] = {}
@@ -588,6 +591,7 @@ class TurnGoalSteps:
         files.edited |= failed._checks.files.edited
         self._checks = failed._checks
         self._checks.files = files
+        self._actions = failed._actions
         self._reopened_at = dict(failed._reopened_at)
         self._short = dict(failed._short)
         self._said_no = list(failed._said_no)
@@ -609,6 +613,7 @@ class TurnGoalSteps:
             "short": {name: list(short) for name, short in self._short.items()},
             "carried": sorted(self._carried),
             "checks": self._checks.place(),
+            "actions": self._actions.place(),
             "sent_back": self.sent_back.place(),
         }
 
@@ -632,6 +637,7 @@ class TurnGoalSteps:
         self._short = {name: ShortStep(*short) for name, short in place.get("short", {}).items()}
         self._carried = frozenset(place.get("carried", ()))
         self._checks.stand_at(place.get("checks", {}))
+        self._actions.stand_at(place.get("actions", {}))
         self.sent_back = SentBack.at(place.get("sent_back", {}))
         if midway := place.get("midway"):
             for name in _MIDWAY:
@@ -685,6 +691,7 @@ class TurnGoalSteps:
 
     def renamed(self, old: str, new: str) -> None:
         """The list knows *new* as the step it had as *old*: what is known of it goes along."""
+        self._actions.renamed(old, new)
         if old in self._reopened_at:
             self._reopened_at[new] = self._reopened_at.pop(old)
         if old in self._short:
@@ -811,7 +818,7 @@ class TurnGoalSteps:
         """The pending question, worded for its scope."""
         goal = self.session.work_goal
         if self.pending == "item":
-            if self.per_change:
+            if self.per_change or self._standing(self.pending_items) == self.pending_items:
                 return item_question(goal, self.pending_items)
             return item_check_question(goal, self.pending_items)
         return step_question(goal)
@@ -1004,6 +1011,7 @@ class TurnGoalSteps:
         # A check ends the wait for one; a look at the work is one here.
         if self._checks.track(ran, root) or self._ran_as_told(ran):
             self.needs_check = self._items_wait = False
+        self._actions.track(ran, self._before, self.session.task_list, root, self._checks.files)
         self._told_again = self._told_again or self._held_back
         if any(is_change(name, arguments, root) for name, arguments, _ in ran):
             self._never_ran = ""
@@ -1164,18 +1172,18 @@ class TurnGoalSteps:
         unchecked = answer == "closer" and not self.per_change and self.unchecked
         unchecked, self._looked_at = unchecked and not self._looked_at, False
         shortfall = self.shortfall if unchecked else None
+        if unchecked and (standing := self._standing(names)):
+            await self._accept(standing, stay, reason)
+            names = [name for name in names if name not in standing]
+            stay = [name for name in stay if name in names]
+            if not names:
+                return
         if unchecked:
             answer = "not_sure"
             said = f"Yes, but the last check {shortfall}" if shortfall else _UNCHECKED
             reason = f"{said}: {reason}"[:_REASON_CHARS] if reason else said
         if answer == "closer":
-            # A yes to the same work that was a no a moment ago settles nothing.
-            for name in names:
-                if name not in stay:
-                    self._short.pop(name, None)
-                    if name in self._said_no:
-                        self._said_no.remove(name)
-            await self._record("item", answer, reason, item="; ".join(names)[:200])
+            await self._accept(names, stay, reason)
             return
         if answer == "not_closer":
             # It said what is missing, so it may work on it.
@@ -1234,10 +1242,28 @@ class TurnGoalSteps:
         if unchecked:
             last = self._checks.last_command or ""
             again = only_checks(last, self._root()) or self._checks.waits
-            text += _yes_needs(run, shortfall, self._checks.edited_since, again=again)
+            text += _yes_needs(run, shortfall, self._checks.names_since, again=again)
         else:
             text += f" Check the result ({run or NOT_TWICE}), then finish it."
         self._held.append(text)
+
+    def _standing(self, names: Sequence[str]) -> list[str]:
+        """Those of *names* that the edits since the last check do not make old: each did
+        something and was looked at, and then another step wrote a document (TD-5609)."""
+        if not self.unchecked or self.shortfall is not None:
+            return []
+        files = self._checks.edited_since
+        return [name for name in names if self._actions.stands(name, files)]
+
+    async def _accept(self, names: Sequence[str], stay: Sequence[str], reason: str) -> None:
+        """A yes about *names*. To the same work that was a no a moment ago, that of *stay*,
+        it settles nothing."""
+        for name in names:
+            if name not in stay:
+                self._short.pop(name, None)
+                if name in self._said_no:
+                    self._said_no.remove(name)
+        await self._record("item", "closer", reason, item="; ".join(names)[:200])
 
     async def _undo(self) -> tuple[list[str], str | None]:
         """Put back the files the step changed: from its copies, or from the session branch.
