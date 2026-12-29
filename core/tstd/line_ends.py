@@ -331,6 +331,13 @@ class _Walk:
         return ends
 
     def _pipe(self) -> _Ends:
+        if self._peek() == "!":
+            self._at += 1
+            of_the_pipe = not self._by_first  # `PIPESTATUS` has the codes as they were
+            ends = self._lenient(self._pipe)
+            # `set -e` lets `! npm test` pass.
+            turned = replace(ends, zero=ends.failed, fail=None, soft=ends.zero)
+            return turned if of_the_pipe else ends
         by_first, self._by_first = self._by_first, False
         ends = self._command()
         while self._peek() == "|":
@@ -361,9 +368,6 @@ class _Walk:
             inner = self.line("}")
             self._skip("}")
             return inner
-        if token == "!":
-            turned = self._lenient(self._command)
-            return replace(turned, zero=turned.failed, fail=None, soft=turned.zero)
         if token == "if":
             return self._if()
         if token in ("for", "while", "until"):
@@ -434,7 +438,7 @@ class _Walk:
             return _follow(ends.zero, ends.fail, self._own(k))
         self._assigned(k)
         # `R=$(npm test)` ends with the code of the tests.
-        return _Ends(ends.fail, ends.zero) if _turned(part) else ends
+        return ends
 
     def _own(self, k: int) -> _Ends:
         """How the command itself ends, whatever ran in its ``$( … )``."""
@@ -479,10 +483,8 @@ class _Walk:
         if k in self._sure:
             return _Ends(zero=passed)
         failed = _Way({k: frozenset({_FAILED})}, frozenset({k}))
-        known, turned = self._known.get(k), _turned(part)
-        good, bad = None if known is False else passed, None if known else failed
-        # `set -e` lets `! npm test` pass.
-        return _Ends(zero=bad, soft=good) if turned else _Ends(good, bad)
+        known = self._known.get(k)
+        return _Ends(None if known is False else passed, None if known else failed)
 
     def _set(self, options: Sequence[str]) -> None:
         """``set -euo pipefail``, ``set +e``."""
@@ -506,27 +508,52 @@ def _compared(part: Part) -> tuple[str, bool] | None:
     return words[0], _COMPARES[words[1]] != ("!" in part.led)
 
 
-def _turned(part: Part) -> bool:
-    """``if ! npm test; then exit 1; fi``, wherever it stands; ``! test -e old.txt`` asks
-    whether that file is gone, so there the line's code is the answer."""
-    return "!" in part.led and (part.condition or plainly_a_check(bare(part.words)))
+def _turned(found: Sequence[Part], k: int) -> tuple[bool, bool]:
+    """Whether the ``!`` in front of the group that starts at *k*, and the one in front of
+    the command itself, turn a code round: ``if ! npm test | tail; then exit 1; fi``.
+
+    ``! test -e old.txt`` asks whether that file is gone, so there the line's code is the
+    answer."""
+    part, alone = found[k], _alone(found, k)
+    braces = [n + 1 for n, word in enumerate(part.led) if word == "{"]
+    own = 0 if alone else max(braces, default=0)
+    signs = [n for n, word in enumerate(part.led) if word == "!"]
+
+    def turns(places: range) -> bool:
+        return part.condition or any(plainly_a_check(bare(found[n].words)) for n in places)
+
+    group = alone or any(n < own for n in signs)
+    return (
+        bool(signs) and group and turns(range(k, _closed(found, k + alone))),
+        not alone and any(n >= own for n in signs) and turns(_piped(found, k)),
+    )
 
 
-def _turns_a_group(found: Sequence[Part], k: int) -> bool:
-    """Whether *k* is the ``!`` in front of a group, as :func:`_turned` reads one in front
-    of a command: ``if ! (cd web && npm test); then exit 1; fi``."""
-    part = found[k]
-    if "!" not in part.led or part.words or _assigns(part) or inner_of(found, k):
-        return False
-    group = range(k + 1, _closed(found, k + 1))
-    return part.condition or any(plainly_a_check(bare(found[n].words)) for n in group)
+def _piped(found: Sequence[Part], k: int) -> range:
+    """The places of the pipe that command *k* begins, with what stands in its words."""
+    end, left = k + 1, bool(found[k].closes)
+    for n in range(k + 1, len(found)):
+        if n < end or found[n].depth > found[k].depth:
+            continue  # in a group of the pipe, or in the words of the next command
+        if left or found[n].joint != "|" or found[n].depth < found[k].depth:
+            break
+        end = _closed(found, n)
+        left = sum(len(part.closes) - len(part.opens) for part in found[n:end]) > 0
+    return range(inner_of(found, k).start, end)
+
+
+def _alone(found: Sequence[Part], k: int) -> bool:
+    """Whether *k* has no command: ``!`` or ``do`` in front of a ``(``."""
+    return not (found[k].words or _assigns(found[k]) or inner_of(found, k))
 
 
 def _closed(found: Sequence[Part], k: int) -> int:
     """The place after the group that begins with command *k*."""
     open_now = 0
     for n in range(k, len(found)):
-        open_now += len(found[n].opens) - len(found[n].closes)
+        part = found[n]
+        opens = len(part.opens) + part.led.count("{") - part.opens.count("{")
+        open_now += opens - len(part.closes)
         if open_now <= 0:
             return n + 1
     return len(found)
@@ -544,8 +571,10 @@ def inner_of(found: Sequence[Part], k: int) -> range:
     return range(start, k)
 
 
-def line_tokens(found: Sequence[Part], span: range) -> Iterator[str | int]:
-    """The line as signs, brackets, keywords, and commands by their place.
+def line_tokens(
+    found: Sequence[Part], span: range, also: frozenset[str] = frozenset()
+) -> Iterator[str | int]:
+    """The line as signs, brackets, keywords (and those of *also*), and commands by their place.
 
     Of *span* only the commands as deep as its last: each reads its own inner ones.
     """
@@ -553,17 +582,23 @@ def line_tokens(found: Sequence[Part], span: range) -> Iterator[str | int]:
         return
     last = span[-1]
     places = [k for k in span if found[k].depth == found[last].depth]
-    turned = False
+    held = False
     for k in places:
         part = found[k]
-        if k != places[0] and not turned:
+        if k != places[0] and not held:
             yield part.joint or ";"
-        turned = _turns_a_group(found, k)
+        of_group, own = _turned(found, k)
+        held = of_group and _alone(found, k)
         yield from part.opens
-        yield from (word for word in part.led if word in KEYWORDS)
-        if turned:
-            yield "!"
-        elif part.words[:1] == ("for",):
+        # `do { npm test; }`: only a brace that comes first stands among what it opens.
+        led = part.led[1:] if part.led[:1] == ("{",) else part.led
+        for n, word in enumerate(led):
+            turns = word == "!" and (of_group if held or "{" in led[n:] else own)
+            if word in KEYWORDS or word in also or word == "{" or turns:
+                yield word
+        if held:
+            continue
+        if part.words[:1] == ("for",):
             yield "for"
             if inner_of(found, k):
                 yield k

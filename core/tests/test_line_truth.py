@@ -69,6 +69,23 @@ HIDING = [
     "npm test; ! npm test",
     "npm test | cat; [ $? -eq 0 ]",
     "n=0; until npm test; do n=1; break; done",
+    # `!` turns the code of the whole pipe, or group, that it stands in front of.
+    "! npm test | pytest",
+    "if ! npm test | pytest; then exit 1; fi",
+    "set -o pipefail; ! npm test | pytest",
+    "set -eo pipefail; if ! npm test | pytest; then false; fi && npm test; ls",
+    "! (npm test; ls) | pytest",
+    "! { npm test; pytest; }",
+    "! { ! npm test; pytest; }",
+    "if ! { npm test && pytest; }; then exit 1; fi",
+    "! x=$(npm test); pytest",
+    "set -e; ! x=$(npm test)",
+    "(! npm test) | pytest",
+    "! npm test | cat; [ ${PIPESTATUS[0]} -eq 0 ]",
+    # Groups after a word of the shell's.
+    "for i in 1 2; do { npm test; ls; }; done | pytest",
+    "if true; then { npm test; ls; } fi; pytest",
+    "while true; do { npm test; break; }; done && pytest",
 ]
 
 

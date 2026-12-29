@@ -130,8 +130,8 @@ _STOPS_EARLY = {
 }
 
 
-_OPENS = frozenset({"(", "{", "if", "while", "until", "for"})
-_CLOSES = frozenset({")", "}", "fi", "done"})
+_OPENS = frozenset({"(", "{", "if", "while", "until", "for", "case"})
+_CLOSES = frozenset({")", "}", "fi", "done", "esac"})
 #: A command with a shell of its own among its words.
 _INNER = re.compile(r"\$\(|`|[<>]\(")
 #: What stands before a command and is no part of what bash says that it runs.
@@ -403,7 +403,7 @@ def _never_ran(found: Sequence[Part], records: Sequence[_Record], root: Path | N
     line = {_of(part) for part in found}
     ran = {_key(record.command) for record in records}
     # What bash has in other words than the line could be the check.
-    unknown = "\n".join(r.command for r in records if _key(r.command) not in line)
+    unknown = "\n".join(_program(r.command) for r in records if _key(r.command) not in line)
     never = [
         _from(place.folder, shlex.join(place.part.words))
         for key, stands in _places(found, root).items()
@@ -521,20 +521,26 @@ def _pipes(found: Sequence[Part], span: range) -> list[_Pipe]:
     """The pipes among the commands of *span*, and those among their words."""
     pipes: list[_Pipe] = []
     open_now = [_Pipe([])]
-    for token in [*line_tokens(found, span), ";"]:
+    for token in [*line_tokens(found, span, frozenset({"esac"})), ";"]:
         now = open_now[-1]
         if isinstance(token, int):
             k = token if token >= 0 else ~token
-            pipes += _pipes(found, inner_of(found, k)) if inner_of(found, k) else ()
-            now.stands.append(k)
-        elif token in _OPENS:
+            words = _pipes(found, inner_of(found, k)) if inner_of(found, k) else []
+            # (`$( … )` itself comes as a group round its commands.)
+            pipes += [pipe for pipe in words if pipe.outer or pipe.stands != ["("]]
+            if found[k].words[:1] != ("case",):
+                now.stands.append(k)
+                continue
+            token = "case"
+        if token in _OPENS:
             now.stands.append(token)
             open_now.append(_Pipe([], now, len(now.stands) - 1))
         elif token not in ("|", "!"):
             now.background = token == "&"
             pipes.append(now)
             open_now[-1] = _Pipe([], now.outer, now.at)
-            if token in _CLOSES and len(open_now) > 1:
+            pattern = token == ")" and now.outer and now.outer.stands[now.at] == "case"
+            if token in _CLOSES and len(open_now) > 1 and not pattern:
                 open_now.pop()
     return pipes
 
@@ -551,6 +557,13 @@ def _key(command: str) -> tuple[str, ...]:
     """The same of a command as bash has it."""
     found = parts(command)
     return _of(found[-1]) if found else ()
+
+
+def _program(command: str) -> str:
+    """The program of a command as bash has it, or all of it when it cannot be read. The
+    commands in its words have records of their own."""
+    found = parts(command)
+    return " ".join(found[-1].words[:1]) if found else command
 
 
 def _from(folder: str, command: str) -> str:

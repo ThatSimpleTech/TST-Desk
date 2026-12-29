@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -14,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.shell_told import needs_bash
 from tstd import shell_watch
 from tstd.check_commands import Reading
 from tstd.job_checks import HIDDEN, JobChecks
@@ -25,17 +25,6 @@ from tstd.tools import shell as shell_module
 from tstd.tools.results import ToolResult
 from tstd.tools.shell import run_shell
 from tstd.tools.shell_job_tools import shell_job_output
-
-
-def _bash() -> bool:
-    bash = shutil.which("bash") if sys.platform != "win32" else None
-    if bash is None:
-        return False
-    asked = subprocess.run([bash, "-c", "((BASH_VERSINFO[0] >= 5))"], capture_output=True)
-    return asked.returncode == 0
-
-
-needs_bash = pytest.mark.skipif(not _bash(), reason="bash 5 says how the checks ended")
 
 #: `npm test 3` ends with 3: the last number that the program is given.
 PROGRAM = """#!/bin/sh
@@ -118,6 +107,12 @@ def _read(session: Session, command: str, output: str) -> Reading:
         ("npm test 1; if (cd web); then ls; fi", ["exit code 1 from: npm test 1"]),
         ("npm test 1; for f in $(ls); do echo $f; done", ["exit code 1 from: npm test 1"]),
         ("npm test 1 | (cat; ls); (cd web); echo done", []),
+        # A group is one command of the pipe, whatever its brackets are.
+        ("case x in x) ls;; esac | npm test 1; date", ["exit code 1 from: npm test 1"]),
+        ("! (x=$(date)) | npm test 1; date", ["exit code 1 from: npm test 1"]),
+        ("(echo $(ls missing)) | npm test 1; date", ["exit code 1 from: npm test 1"]),
+        ("for n in 1; do { npm test 1; ls; } | cat; done", ["exit code 1 from: npm test 1"]),
+        ("for n in 1; do { npm test 141; ls; } | true; done", []),
         # The words are true where the line is read wrong: this ran in web.
         (
             "(cd web; case x in x) npm test 1;; esac); ls",
@@ -179,6 +174,7 @@ async def test_the_folder_of_each_round_of_a_loop(session: Session) -> None:
         # Nobody knows why the line went past it.
         ("for d in $(ls missing); do pytest 0; done", True, True),
         ("ls missing && pytest 0; ls", True, True),
+        ("x=$(if ! npm test 0 | cat; then ls | pytest 0; fi)", True, False),
         # It was not needed.
         ("npm run lint 0 || pytest 0", False, False),
         ("ls; pytest 0", False, False),
@@ -327,6 +323,7 @@ def test_no_other_processes_run(tmp_path: Path, programs: Path) -> None:
         "t() { npm test; }; t; ls",
         "function t { npm test; }; t; ls",
         "{ npm test || t() { ls; }; t; } | pytest",
+        "(t() { npm test; ls; }; t) | pytest",
     ],
 )
 def test_what_is_not_watched(tmp_path: Path, programs: Path, command: str) -> None:

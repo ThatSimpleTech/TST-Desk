@@ -132,20 +132,22 @@ class Told:
 
     @property
     def names(self) -> frozenset[CheckName]:
-        return self.passed | self.failed.keys() | self.unended.keys() | self.never
+        return self.passed.union(self.failed, self.unended, self.never)
 
     def over(self, said: Reading) -> Reading:
         """*said* by the line's code, with what is known of each check in its place."""
-        unended = said.unended - self.names
         never = said.hidden & self.never
-        whys = [*([said.why] if unended else ()), *self.unended.values(), DID_NOT_RUN]
+        others = said.unended - self.names
+        unended = others.union(self.unended, never)
+        whys = [*([said.why] if others else ()), *self.unended.values(), DID_NOT_RUN]
         return Reading(
-            passed=said.passed - self.names | self.passed,
-            failed=said.failed - self.names | self.failed.keys(),
+            passed=(said.passed - self.names) | self.passed,
+            # (A `|` with the keys of a dict makes a set that others can change.)
+            failed=(said.failed - self.names).union(self.failed),
             hidden=said.hidden - self.names,
             surely=said.surely - self.names,
-            unended=unended | self.unended.keys() | never,
-            why=whys[0] if unended or self.unended or never else said.why,
+            unended=unended,
+            why=whys[0] if unended else said.why,
             guessed=said.guessed and not self.failed,
             codes=self.failed,
             passed_since=self.passed_since,
