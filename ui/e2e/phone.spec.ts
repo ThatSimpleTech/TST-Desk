@@ -92,18 +92,23 @@ test("the chat stays on screen with a list, and Approve is in view both ways up"
 	await deny.click();
 	await expect(card).toHaveCount(0);
 
-	// The last message, with the list written and nothing waiting. This job
-	// ends paused, and its notice takes room too until it is read.
+	// The last message, with the list written and nothing waiting. This job ends
+	// with its steps open: it doesn't pause (TD-5580), and its ending names them.
 	const last = page.getByText(runtime().reply).last();
-	const end = page.getByText("Paused: the agent stopped twice");
-	await expect(page.getByText("Session paused")).toBeVisible();
+	const end = page.getByRole("note", { name: "How the job ended" });
+	await expect(end).toContainText("Needs you");
+	await expect(end.getByRole("listitem")).toHaveText(["Not done: Find every greeting", "Not done: Change them"]);
+	await expect(page.getByText("Session paused")).toHaveCount(0);
 	await page.setViewportSize(SIDEWAYS);
 	await expect.poll(() => tappable(end)).toBe(true);
-	await page.getByRole("button", { name: "Dismiss Session paused" }).click();
-	for (const size of [SIDEWAYS, UPRIGHT]) {
-		await page.setViewportSize(size);
-		await expect.poll(() => tappable(last)).toBe(true);
-	}
+	await page.setViewportSize(UPRIGHT);
+	await expect.poll(() => tappable(end)).toBe(true);
+	await expect.poll(() => tappable(last)).toBe(true);
+	// On its side the ending fills the chat, and the reply is above it.
+	await page.setViewportSize(SIDEWAYS);
+	await expect.poll(() => tappable(end)).toBe(true);
+	await last.scrollIntoViewIfNeeded();
+	await expect.poll(() => tappable(last)).toBe(true);
 });
 
 for (const [name, share] of [
