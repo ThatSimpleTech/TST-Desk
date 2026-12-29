@@ -24836,12 +24836,14 @@ Left as it was:
 - "One row" is half of the smaller side of the screen, and Approve needs a command that fits in ten such rows. Android
   doesn't tell an app how wide a row of its notice is. Other option: guess closer. Then a cut command could pass as
   whole.
-- An alert that was shown is remembered (500 of them) and doesn't ring again when the line comes back. After a restart
-  of the phone or an update of the app the notices are gone, so what is still open rings once more.
+- An alert that was shown is remembered (500 of them) and doesn't ring again when the line comes back. What is still open
+  comes again, with its ring, when its notice is gone and the person did not wipe it away: the switch was off, Android's
+  own switch was, or the phone started anew. The phone looks for that at each look. Other option: forget what was shown
+  only when the switch goes on. Then Android's own switch would still lose a question.
 - A fourth kind of notice, "Finished or failed", so that a person can silence endings and still hear questions.
 - Of each chat only the newest ending stands. Other option: all of them, one below the other.
-- Whether an alert leaves by itself depends on the call that waits for it, not on its kind. A pause also needs the
-  person, but the computer names it only until the phone has shown it.
+- Whether an alert leaves by itself depends on whether the computer calls it open, not on its kind: a question, a pause
+  and a wait for the model server are, and such a notice also stays when it is tapped. An ending is not.
 - After "Not confirmed" the notice always ends with a sentence about what became of the question, also when it went as
   pressed. Other option: just leave. The person was told that it is uncertain.
 - When the computer refuses the phone, the service ends until the phone is paired again. Only opening the app or a

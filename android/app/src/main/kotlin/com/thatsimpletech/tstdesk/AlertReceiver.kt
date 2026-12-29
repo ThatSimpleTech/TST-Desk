@@ -19,6 +19,10 @@ class AlertReceiver : BroadcastReceiver() {
             desk.swiped = true
             return
         }
+        if (intent.action == AlertNotices.ACTION_WIPED) {
+            Alert.of(intent.getStringExtra(EXTRA_ALERT))?.let(desk::wiped)
+            return
+        }
         if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) desk.begun()
         val stays = desk.service != null || (desk.canShow() && !desk.refused && AlertService.start(context))
         val approve = intent.action == ACTION_APPROVE

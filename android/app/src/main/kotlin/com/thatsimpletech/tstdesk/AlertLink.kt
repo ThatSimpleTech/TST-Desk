@@ -25,12 +25,12 @@ interface AlertPlace {
     /** Whether a VPN is on, which on this phone is Tailscale. It decides what the person is told to try. */
     val vpn: Boolean
 
-    /** Whether an alert has rung here before. */
-    fun rang(id: String): Boolean
+    /** Whether an alert has been shown here and needn't be shown again ([AlertMemory.shown]). */
+    fun shown(alert: Alert): Boolean
 
     /**
-     * Shows an alert, or shows it again with [note] under it. It rings the
-     * first time only. [unsure]: an answer went out and was never confirmed;
+     * Shows an alert, or shows it again with [note] under it. It rings only
+     * when its notice isn't up. [unsure]: an answer went out and was never confirmed;
      * [waiting] tells it again, also after the app has been away.
      */
     fun show(alert: Alert, note: String? = null, unsure: Boolean = false)
@@ -109,6 +109,9 @@ class AlertLink(
     private val desk = Executors.newSingleThreadScheduledExecutor { work -> Thread(work, "alerts").apply { isDaemon = true } }
     private val looks = ArrayList<() -> Unit>()
     private val pressed = HashMap<String, Press>()
+
+    /** What the computer has named as open on this line and not taken back. */
+    private val open = LinkedHashMap<String, Alert>()
     @Volatile private var line: Line? = null
     @Volatile private var stopped = false
     private var tries = 0
@@ -191,7 +194,11 @@ class AlertLink(
 
     private fun lookOnce() {
         val target = wanted() ?: return
-        if (alive(target, times.look)) return state(LinkState.ON)
+        if (alive(target, times.look)) {
+            state(LinkState.ON)
+            // A notice may be gone meanwhile without the person, and this line names its question only once.
+            return open.values.toList().forEach(::one)
+        }
         hangUp()
         connect(target, times.dial)
     }
@@ -347,6 +354,7 @@ class AlertLink(
     /** What is true now: a question or a pause that isn't in here is over. */
     private fun all(from: Line, alerts: List<Alert>) {
         place.anew = false
+        open.clear()
         val here = alerts.map { it.id }.toSet()
         for (old in place.waiting()) {
             val id = old.alert.id
@@ -370,7 +378,8 @@ class AlertLink(
 
     /** False when it could not be shown: the computer keeps it then. */
     private fun one(alert: Alert): Boolean {
-        if (place.rang(alert.id)) return true
+        if (alert.open) open[alert.id] = alert
+        if (place.shown(alert)) return true
         if (!place.canShow()) return false
         place.diary("alert: ${alert.kind}")
         place.show(alert)
@@ -387,6 +396,7 @@ class AlertLink(
     }
 
     private fun over(said: FromComputer.Over) {
+        open.remove(said.id)
         val press = settled(said.id)
         // After "Not confirmed" it says in any case what became of it.
         val open = place.waiting().find { it.unsure && it.alert.id == said.id }?.alert ?: press?.alert

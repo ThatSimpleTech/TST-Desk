@@ -114,8 +114,9 @@ class AlertNotices(private val context: Context) {
             .setStyle(Notification.BigTextStyle().bigText(whole))
             .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(covered)
             .setOnlyAlertOnce(true).setShowWhen(true).setLocalOnly(true)
-            // A question stays until it is over; anything else is done with once it is opened.
-            .setAutoCancel(!alert.waits)
+            // A question or a pause stays until it is over; anything else is done with once it is opened.
+            .setAutoCancel(!alert.open)
+            .setDeleteIntent(wiped(alert))
             .setContentIntent(open(alert.chat, alert.id))
         // The small line beside the app's name. The covered notice hasn't it.
         if (alert.chatName.isNotEmpty()) built.setSubText(alert.chatName)
@@ -163,6 +164,16 @@ class AlertNotices(private val context: Context) {
         PendingIntent.FLAG_IMMUTABLE,
     )
 
+    /** Android sends this when the person takes the notice away, and not when it does so itself or this app does. */
+    private fun wiped(alert: Alert): PendingIntent = PendingIntent.getBroadcast(
+        context,
+        0,
+        Intent(context, AlertReceiver::class.java).setAction(ACTION_WIPED)
+            .setData(address(ACTION_WIPED, alert.chat, alert.id))
+            .putExtra(EXTRA_ALERT, alert.toJson()),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
     /** How many rows of an unfolded notice the text fills, measured with this phone's letters. */
     private fun rows(text: String): Double {
         val screen = context.resources.displayMetrics
@@ -172,6 +183,7 @@ class AlertNotices(private val context: Context) {
 
     companion object {
         const val ACTION_SWIPED = "com.thatsimpletech.tstdesk.alerts.SWIPED"
+        const val ACTION_WIPED = "com.thatsimpletech.tstdesk.alerts.WIPED"
         const val QUIET_ID = 1
         private const val REFUSED_ID = 2
         private const val ALERT_ID = 3

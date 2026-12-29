@@ -29,6 +29,7 @@ class AlertLinkTest {
         @Volatile override var anew = false
         val up: MutableMap<String, Up> = java.util.concurrent.ConcurrentHashMap()
         val rung = java.util.concurrent.CopyOnWriteArrayList<String>()
+        private val wiped = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
         val notes = java.util.concurrent.CopyOnWriteArrayList<String>()
         val said = java.util.concurrent.CopyOnWriteArrayList<String>()
         val states = java.util.concurrent.CopyOnWriteArrayList<LinkState>()
@@ -41,11 +42,19 @@ class AlertLinkTest {
                 field = value
                 up.clear()
                 rung.clear()
+                wiped.clear()
             }
 
-        override fun rang(id: String) = id in rung
+        /** The person takes the notice away. Whoever clears [up] is Android. */
+        fun wipe(id: String) {
+            up.remove(id)
+            wiped += id
+        }
+
+        override fun shown(alert: Alert) = alert.id in rung && (!alert.open || alert.id in up || alert.id in wiped)
         override fun show(alert: Alert, note: String?, unsure: Boolean) {
-            if (alert.id !in rung) rung += alert.id
+            if (alert.id !in up) rung += alert.id
+            wiped -= alert.id
             up[alert.id] = Up(alert, note, unsure)
             note?.let(notes::add)
         }
@@ -135,11 +144,33 @@ class AlertLinkTest {
         val line = looked()
         eventually("a1 rings") { phone.rung == listOf("a1") }
         // The person has swiped it away; the computer still has it open.
-        phone.up.clear()
+        phone.wipe("a1")
         line.close()
         assertEquals(listOf("a1"), ids(computer.next().heard("alert_seen")))
         assertEquals(listOf("a1"), phone.rung)
         assertTrue("it doesn't come back", phone.up.isEmpty())
+    }
+
+    /** The switch was off and on again, or Android's own switch for this app's notices. */
+    @Test
+    fun whatWentWithoutThePersonComesBack() {
+        val paused = question("p1").copy(title = "Paused", call = "", open = true)
+        computer.open = listOf(question("a1"), question("a2"), paused, ending("e1"))
+        val line = looked()
+        line.heard("alert_seen")
+        line.say(over("a2", "approved"))
+        eventually("a2 has left") { "a2" !in phone.up }
+        phone.up.clear()
+        // The line stands, so the computer has no reason to name them again.
+        link.look("test")
+        eventually("the two that are open are back") { phone.up.keys == setOf("a1", "p1") }
+        assertEquals(listOf("a1", "a2", "p1", "e1", "a1", "p1"), phone.rung)
+        phone.up.clear()
+        phone.wipe("p1")
+        computer.open = listOf(question("a1"), paused)
+        line.close()
+        computer.next().heard("alert_seen")
+        assertEquals("over a new line too, and not what the person took away", setOf("a1"), phone.up.keys)
     }
 
     @Test

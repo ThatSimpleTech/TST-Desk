@@ -211,6 +211,33 @@ class AlertsTest {
         assertNotEquals(memory.round, wish.round)
     }
 
+    private fun AlertMemory.has(id: String) = shown(StandInComputer.question(id), up = true)
+
+    @Test
+    fun whatIsOpenComesAgainUnlessThePersonHasWipedItAway() = inFolder { folder ->
+        val memory = AlertMemory(folder)
+        val asks = StandInComputer.question("a1")
+        val paused = asks.copy(id = "p1", call = "", open = true)
+        val ended = StandInComputer.ending("e1")
+        for (alert in listOf(asks, paused, ended)) {
+            assertFalse("never shown", memory.shown(alert, up = false))
+            memory.ring(alert.id)
+            assertTrue(memory.shown(alert, up = true))
+        }
+        // The switch was off, or Android's own: the notices went without the person.
+        assertFalse(memory.shown(asks, up = false) || memory.shown(paused, up = false))
+        assertTrue("an ending is told once", memory.shown(ended, up = false))
+        memory.wipe("a1")
+        memory.wipe("never seen")
+        assertTrue(AlertMemory(folder).shown(asks, up = false))
+        assertFalse(AlertMemory(folder).shown(asks.copy(id = "never seen"), up = false))
+        memory.ring("a1")
+        assertFalse("shown again since", AlertMemory(folder).shown(asks, up = false))
+        memory.wipe("a1")
+        memory.forget()
+        assertFalse(AlertMemory(folder).shown(asks, up = false))
+    }
+
     @Test
     fun whatHasRungIsKeptForThisComputerOnly() = inFolder { folder ->
         AlertMemory(folder).apply {
@@ -220,14 +247,14 @@ class AlertsTest {
         }
         val again = AlertMemory(folder)
         assertEquals("one", again.who)
-        assertTrue(again.rang("a1") && again.toldRefused)
+        assertTrue(again.has("a1") && again.toldRefused)
         again.begin("two")
-        assertFalse(again.rang("a1") || again.toldRefused)
+        assertFalse(again.has("a1") || again.toldRefused)
         again.ring("b1")
         again.forget()
         AlertMemory(folder).apply {
             assertEquals("two", who)
-            assertFalse(rang("b1"))
+            assertFalse(has("b1"))
         }
     }
 
@@ -235,8 +262,8 @@ class AlertsTest {
     fun theOldestRingsAreForgottenFirst() = inFolder { folder ->
         val memory = AlertMemory(folder)
         repeat(501) { memory.ring("a$it") }
-        assertFalse(memory.rang("a0"))
-        assertTrue(memory.rang("a1") && AlertMemory(folder).rang("a500"))
+        assertFalse(memory.has("a0"))
+        assertTrue(memory.has("a1") && AlertMemory(folder).has("a500"))
     }
 
     @Test

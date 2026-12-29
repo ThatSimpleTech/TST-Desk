@@ -77,6 +77,9 @@ class AlertMemory(folder: File) {
     private val file = SmallFile(File(folder, "rang.json"))
     private val ids = LinkedHashSet<String>()
 
+    /** Those of [ids] whose notice the person has wiped away. */
+    private val wiped = HashSet<String>()
+
     /** [AlertTarget.who]. Another computer begins with nothing. */
     var who: String = ""
         private set
@@ -101,34 +104,61 @@ class AlertMemory(folder: File) {
         val json = file.read()
         val list = json.optJSONArray("ids") ?: JSONArray()
         for (i in 0 until list.length()) ids += list.optString(i)
+        val gone = json.optJSONArray("wiped") ?: JSONArray()
+        for (i in 0 until gone.length()) wiped += gone.optString(i)
         who = json.optString("who")
         toldRefused = json.optBoolean("told_refused")
         round = json.optString("round")
     }
 
+    @Synchronized
     fun begin(computer: String) {
         who = computer
         ids.clear()
+        wiped.clear()
         toldRefused = false
         keep()
     }
 
     /** The phone has started anew and every notice is gone: what is still open rings again. */
+    @Synchronized
     fun forget() {
         ids.clear()
+        wiped.clear()
         keep()
     }
 
-    fun rang(id: String): Boolean = id in ids
+    /**
+     * Whether [alert] needn't be shown any more. What is still open comes again
+     * when its notice is not [up] and it wasn't the person who took it away: the
+     * switch was off, or Android's own switch for this app's notices.
+     */
+    @Synchronized
+    fun shown(alert: Alert, up: Boolean): Boolean = alert.id in ids && (up || !alert.open || alert.id in wiped)
 
+    /** Its notice is up. */
+    @Synchronized
     fun ring(id: String) {
-        if (!ids.add(id)) return
-        while (ids.size > KEPT) ids.remove(ids.first())
+        val again = wiped.remove(id)
+        if (!ids.add(id) && !again) return
+        while (ids.size > KEPT) ids.first().let { oldest ->
+            ids.remove(oldest)
+            wiped.remove(oldest)
+        }
         keep()
     }
 
+    @Synchronized
+    fun wipe(id: String) {
+        if (id in ids && wiped.add(id)) keep()
+    }
+
+    @Synchronized
     private fun keep() {
-        file.write(JSONObject().put("who", who).put("told_refused", toldRefused).put("round", round).put("ids", JSONArray(ids)))
+        file.write(
+            JSONObject().put("who", who).put("told_refused", toldRefused).put("round", round)
+                .put("ids", JSONArray(ids)).put("wiped", JSONArray(wiped)),
+        )
     }
 
     private companion object {

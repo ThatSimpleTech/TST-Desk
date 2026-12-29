@@ -76,6 +76,9 @@ class AlertDesk private constructor(private val context: Context) : AlertPlace {
         notices.clear()
     }
 
+    /** The person has wiped this one away: it doesn't come back, unless there is something new to say about it. */
+    fun wiped(alert: Alert) = memory.wipe(alert.id)
+
     /** After a restart of the phone or an update of the app no notice is left. */
     fun begun() = memory.forget()
 
@@ -108,7 +111,7 @@ class AlertDesk private constructor(private val context: Context) : AlertPlace {
             return manager.getNetworkCapabilities(manager.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
         }
 
-    override fun rang(id: String) = memory.rang(id)
+    override fun shown(alert: Alert) = memory.shown(alert, up = notices.up().any { it.alert.id == alert.id })
 
     override fun show(alert: Alert, note: String?, unsure: Boolean) {
         // Switched off this very moment: the app has taken the notices away already.
