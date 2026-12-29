@@ -68,16 +68,30 @@ fn set(enabled: bool) -> Result<Autostart, String> {
 }
 
 /// At each start: the app may have been moved, or renamed with its version.
-/// An entry that the person removed or switched off stays as it is.
 pub(crate) fn refresh() {
     let Ok(program) = program() else { return };
-    let text = entry_text(&program);
-    if matches!(system::read(), Entry::On(old) if old.trim() != text.trim()) {
-        match system::write(&text) {
-            Ok(()) => log::info!("start with the computer: the entry names this app again"),
-            Err(e) => log::warn!("start with the computer: {e}"),
-        }
+    let Some(text) = refreshed(&system::read(), &program.to_string_lossy()) else {
+        return;
+    };
+    match system::write(&text) {
+        Ok(()) => log::info!("start with the computer: the entry names this app again"),
+        Err(e) => log::warn!("start with the computer: {e}"),
     }
+}
+
+/// The entry with *program* in it, when it names another place. Only that is
+/// changed: an entry that the person removed or switched off stays so, and so
+/// does whatever else they wrote into it, a delay for instance.
+fn refreshed(entry: &Entry, program: &str) -> Option<String> {
+    let Entry::On(old) = entry else { return None };
+    let new = if cfg!(target_os = "macos") {
+        moved_launch_agent(old, program)
+    } else if cfg!(windows) {
+        moved_run_value(old, program)
+    } else {
+        moved_desktop_entry(old, program)
+    };
+    (new != *old).then_some(new)
 }
 
 fn state(data_dir: &Path) -> Autostart {
@@ -121,10 +135,14 @@ fn entry_text(program: &Path) -> String {
     }
 }
 
-/// `Exec` has two layers: a quoted word, in which four signs get a backslash,
-/// and the file's own rule that a backslash is written twice.
-fn desktop_entry(program: &str) -> String {
-    let file = |text: &str| text.replace('\\', r"\\");
+/// The file's own rule: a backslash is written twice.
+fn in_a_desktop_entry(text: &str) -> String {
+    text.replace('\\', r"\\")
+}
+
+/// `Exec` has a second layer: a quoted word, in which four signs get a
+/// backslash.
+fn exec_word(program: &str) -> String {
     let mut word = String::new();
     for sign in program.replace('%', "%%").chars() {
         if matches!(sign, '"' | '`' | '$' | '\\') {
@@ -132,14 +150,38 @@ fn desktop_entry(program: &str) -> String {
         }
         word.push(sign);
     }
+    format!("\"{}\"", in_a_desktop_entry(&word))
+}
+
+fn desktop_entry(program: &str) -> String {
     format!(
         "[Desktop Entry]\nType=Application\nName=TST Desk\n\
          Comment=Start TST Desk without a window\n\
-         Exec=\"{}\" {ARGUMENT}\nTryExec={}\nIcon=tst-desk\nTerminal=false\n\
+         Exec={} {ARGUMENT}\nTryExec={}\nIcon=tst-desk\nTerminal=false\n\
          StartupNotify=false\nX-GNOME-Autostart-enabled=true\n",
-        file(&word),
-        file(program),
+        exec_word(program),
+        in_a_desktop_entry(program),
     )
+}
+
+/// `TryExec` says for which place the entry was written.
+fn moved_desktop_entry(old: &str, program: &str) -> String {
+    const TRY: &str = "TryExec=";
+    let Some(before) = old.lines().find_map(|line| line.strip_prefix(TRY)) else {
+        return old.into();
+    };
+    let word = exec_word(&before.replace(r"\\", r"\"));
+    let lines = old.split_inclusive('\n').map(|line| {
+        if let Some(tried) = line.strip_prefix(TRY) {
+            let place = in_a_desktop_entry(program);
+            format!("{TRY}{}", tried.replacen(before, &place, 1))
+        } else if line.starts_with("Exec=") {
+            line.replacen(&word, &exec_word(program), 1)
+        } else {
+            line.into()
+        }
+    });
+    lines.collect()
 }
 
 /// A desktop's settings switch an entry off with one of these lines.
@@ -151,11 +193,15 @@ fn desktop_entry_is_on(text: &str) -> bool {
     })
 }
 
-fn launch_agent(program: &str) -> String {
-    let program = program
+fn in_a_launch_agent(program: &str) -> String {
+    program
         .replace('&', "&amp;")
         .replace('<', "&lt;")
-        .replace('>', "&gt;");
+        .replace('>', "&gt;")
+}
+
+fn launch_agent(program: &str) -> String {
+    let program = in_a_launch_agent(program);
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -180,6 +226,38 @@ fn launch_agent(program: &str) -> String {
 
 fn run_value(program: &str) -> String {
     format!("\"{program}\" {ARGUMENT}")
+}
+
+/// The first argument, when it is this app in some place: the person may have
+/// put another program before it.
+fn moved_launch_agent(old: &str, program: &str) -> String {
+    let first = || {
+        let list = old.find("<key>ProgramArguments</key>")?;
+        between(old, list, "<string>", "</string>")
+    };
+    moved(old, first(), '/', &in_a_launch_agent(program))
+}
+
+fn moved_run_value(old: &str, program: &str) -> String {
+    moved(old, between(old, 0, "\"", "\""), '\\', program)
+}
+
+/// Where in *text* the first word between *open* and *close* stands.
+fn between(text: &str, from: usize, open: &str, close: &str) -> Option<std::ops::Range<usize>> {
+    let start = from + text[from..].find(open)? + open.len();
+    let end = start + text[start..].find(close)?;
+    Some(start..end)
+}
+
+/// *text* with *program* at *place*, if the same file is named there.
+fn moved(text: &str, place: Option<std::ops::Range<usize>>, slash: char, program: &str) -> String {
+    let name = |path: &str| path.rsplit(slash).next().map(String::from);
+    match place {
+        Some(place) if name(&text[place.clone()]) == name(program) => {
+            format!("{}{program}{}", &text[..place.start], &text[place.end..])
+        }
+        _ => text.into(),
+    }
 }
 
 /// The data in what `reg query <key> /v <name>` prints.
@@ -307,6 +385,64 @@ mod tests {
         );
         let tries = text.lines().find(|l| l.starts_with("TryExec=")).unwrap();
         assert_eq!(tries, r#"TryExec=/home/a b/100% "$x"\\TST.AppImage"#);
+    }
+
+    /// Each start wrote the whole entry anew.
+    #[test]
+    fn what_the_person_wrote_into_a_desktop_entry_stays() {
+        let old = r#"/home/a b/50% "$x"\TST-0.5.20.AppImage"#;
+        let new = r#"/home/a b/50% "$x"\TST-0.5.21.AppImage"#;
+        let delay = "X-GNOME-Autostart-Delay=60\n";
+        let theirs = |program| {
+            let text = desktop_entry(program) + delay;
+            text.replace(" --background\n", " --background --other\n")
+        };
+        assert_eq!(moved_desktop_entry(&theirs(old), old), theirs(old));
+        assert_eq!(moved_desktop_entry(&theirs(old), new), theirs(new));
+        // Their own command is not this app's to change.
+        let own = theirs(old).replace("Exec=\"", "Exec=sh -c \"sleep 9; ");
+        let kept = moved_desktop_entry(&own, new);
+        assert!(kept.contains("Exec=sh -c \"sleep 9; "), "{kept}");
+        assert_eq!(
+            moved_desktop_entry("[Desktop Entry]\n", new),
+            "[Desktop Entry]\n"
+        );
+    }
+
+    #[test]
+    fn what_the_person_wrote_into_a_launch_agent_or_the_registry_stays() {
+        let app = |folder: &str| format!("{folder}/TST Desk.app/Contents/MacOS/tst-desk");
+        let (old, new) = (app("/Users/a/Down & up"), app("/Applications"));
+        let theirs = |program| {
+            let pause = "<key>ThrottleInterval</key>\n\t<integer>60</integer>\n</dict>";
+            launch_agent(program).replace("</dict>", pause)
+        };
+        assert_eq!(moved_launch_agent(&theirs(&old), &old), theirs(&old));
+        assert_eq!(moved_launch_agent(&theirs(&old), &new), theirs(&new));
+        let array = "<array>\n\t\t<string>/bin/sh</string>";
+        let own = theirs(&old).replace("<array>", array);
+        assert_eq!(moved_launch_agent(&own, &new), own);
+
+        let exe = |folder: &str| format!(r"{folder}\TST Desk\tst-desk.exe");
+        let (old, new) = (exe(r"C:\Old"), exe(r"C:\Program Files"));
+        let theirs = |program| run_value(program) + " --other";
+        assert_eq!(moved_run_value(&theirs(&old), &old), theirs(&old));
+        assert_eq!(moved_run_value(&theirs(&old), &new), theirs(&new));
+        let own = r#""C:\Windows\cmd.exe" /c start"#;
+        assert_eq!(moved_run_value(own, &new), own);
+    }
+
+    #[test]
+    fn an_entry_that_is_not_there_or_is_off_is_not_written_again() {
+        let (old, new) = ("/opt/old/tst-desk", "/opt/new/tst-desk");
+        let on = |program| Entry::On(entry_text(Path::new(program)));
+        assert_eq!(refreshed(&Entry::Missing, new), None);
+        assert_eq!(refreshed(&Entry::Off, new), None);
+        assert_eq!(refreshed(&on(new), new), None);
+        #[cfg(not(windows))]
+        assert_eq!(refreshed(&on(old), new), Some(entry_text(Path::new(new))));
+        #[cfg(windows)]
+        let _ = old;
     }
 
     #[test]
