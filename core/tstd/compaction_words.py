@@ -7,6 +7,7 @@ from the one before: after ten summaries it still says what the first message sa
 The section may fill a tenth of the model's window (``WINDOW_SHARE``). Over that the longest
 messages lose their middle first, and say so; a message is never cut below ``SHORTEST``
 characters. Only when even that many of each do not fit, the oldest are counted and no more.
+On a window of a few hundred tokens there is no section.
 
 Each message has its number in the chat, as the window counts them, and its length in
 characters, so that the section is read back exactly, whatever a message has in it.
@@ -71,7 +72,8 @@ class Words:
         return WORDS_MARK + "\n".join(lines)
 
     def fitted(self, room: int, counter: TokenCounter) -> Words:
-        """These words in at most *room* tokens."""
+        """These words in at most *room* tokens; none where not even the line above them
+        fits, on a window of a few hundred."""
         text = self.text()
         tokens = counter.count(text).count
         found = self
@@ -83,7 +85,7 @@ class Words:
             found = self._within(chars)
             text = found.text()
             tokens = counter.count(text).count
-        return found
+        return found if tokens <= room else Words()
 
     def _within(self, chars: int) -> Words:
         """These words in about *chars* characters, what stands around them counted."""

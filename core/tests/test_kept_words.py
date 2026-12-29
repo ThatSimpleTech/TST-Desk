@@ -321,3 +321,10 @@ def test_the_picture_of_a_message_is_named_and_not_repeated() -> None:
     text = _text(_fold(messages))
     assert user_words(text).said[0].text == "Like this one."
     assert data not in text
+
+
+def test_a_window_too_small_for_the_section_has_none() -> None:
+    """A tenth of 400 tokens is less than its head line: a summary never grows by it."""
+    words = Words((Said(1, "Add a page.", 11), Said(2, "x" * 900, 900)))
+    assert words.fitted(40, COUNTER) == Words()
+    assert words.fitted(90, COUNTER).said

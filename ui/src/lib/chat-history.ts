@@ -79,7 +79,7 @@ export function applyHistoryPart(
   if (at < 0) return;
   const row = state.messages[at];
   if (row.notice === "truncated") {
-    state.messages.splice(at, 1, ...historyRows(event, event.truncated, allocateId));
+    state.messages.splice(at, 1, ...historyRows(event, event.truncated ?? false, allocateId));
     return;
   }
   delete row.part;
