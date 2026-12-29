@@ -304,6 +304,7 @@ describe("files put back to before a turn", () => {
 		seq = events.length + 1;
 		const undone = back("one", { restored: ["src/app.py", "index.html"], undoes: gone.seq });
 		expect(listed([...events, gone, undone]).files).toEqual(before);
+		seq = events.length + 2;
 		const again = back("one", { restored: ["src/app.py"], removed: ["index.html"], undoes: undone.seq });
 		expect(listed([...events, gone, undone, again]).files).toEqual([]);
 	});

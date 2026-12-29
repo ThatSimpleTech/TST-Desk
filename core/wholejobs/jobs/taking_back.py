@@ -4,6 +4,7 @@ import os
 import shutil
 import stat
 from pathlib import Path
+from typing import Any
 
 from wholejobs import Job, Window, call, ending, equal, holds, job, lacks, say, todo, true
 
@@ -149,7 +150,7 @@ def _same(got: dict[str, tuple[int, bytes]], want: dict[str, tuple[int, bytes]],
     equal(sorted(odd - more), [], what)
 
 
-async def _put_back(window: Window, **which: object) -> dict[str, object]:
+async def _put_back(window: Window, **which: object) -> dict[str, Any]:
     """The person looks at what would change, ticks git where it is offered, and restores."""
     here = {"session_id": window.chat, **which}
     plan = await window.ask("preview_restore_files", "files_restore_preview", **here)
