@@ -25,9 +25,11 @@ from pathlib import Path
 from typing import Any, Literal
 
 from ..data_writes import write_off_loop
+from ..in_time import in_time
 from ..logging import get_logger
 from ..protocol import (
     ApprovalRequest,
+    CardState,
     QuestionRequest,
     SessionState,
     ToolResult,
@@ -65,7 +67,7 @@ class _Disk:
     deliver: bool
     channel: DeliverTo | None
     summary: str
-    outcome: TurnOutcome | None
+    card: CardState | None
 
 
 def pending_tool_summary(session: Session) -> str:
@@ -110,7 +112,7 @@ async def await_turn_or_approval(session: Session, budget: float) -> bool:
             break
         remaining = deadline - time.monotonic()
         try:
-            seen = await asyncio.wait_for(
+            seen = await in_time(
                 session.event_log.wait_for_new_event(seen),
                 timeout=min(max(remaining, 0.0), 0.25),
             )
@@ -291,15 +293,17 @@ async def follow_parked(
     await wait_for_parked_turn(session)
     status, summary = parked_outcome(session)
     # Local import: the runner imports this module to park.
-    from .runner import job_ending
+    from .runner import JobEnding, job_ending
 
+    ending = job_ending(session) if status == "ok" else JobEnding()
     return await _settle(
         data_dir,
         job_id,
         session_id=session.id,
         started_at=started_at,
         status=status,
-        outcome=job_ending(session)[0] if status == "ok" else None,
+        outcome=ending.outcome,
+        card=ending.card,
         summary=summary,
         deliver=deliver,
         trigger="schedule",
@@ -426,6 +430,7 @@ async def _settle(
     trigger: RunTrigger,
     scheduled_for: str | None,
     outcome: TurnOutcome | None = None,
+    card: CardState | None = None,
 ) -> bool:
     """History first, then the job, then one delivery if we still own it.
 
@@ -442,6 +447,7 @@ async def _settle(
         started_at=started_at,
         status=status,
         outcome=outcome,
+        card=card,
         summary=summary,
         trigger=trigger,
         scheduled_for=scheduled_for,
@@ -455,7 +461,7 @@ async def _settle(
             disk.summary,
             datetime.now(UTC),
             body=disk.summary,
-            outcome=disk.outcome,
+            card=disk.card,
             started_at=started_at,
             job_id=job_id,
         )
@@ -473,6 +479,7 @@ def _close_and_save(
     trigger: RunTrigger,
     scheduled_for: str | None,
     outcome: TurnOutcome | None,
+    card: CardState | None,
 ) -> _Disk:
     closed = close_waiting_run(
         data_dir,
@@ -481,6 +488,7 @@ def _close_and_save(
         session_id=session_id,
         status=status,
         outcome=outcome,
+        card=card,
         summary=summary,
         trigger=trigger,
         scheduled_for=scheduled_for,
@@ -498,6 +506,7 @@ def _close_and_save(
         if current.last_status == "waiting" and current.last_session_id == session_id:
             updates["last_status"] = final_status
             updates["last_outcome"] = closed.outcome
+            updates["last_card"] = closed.card
             updates["last_summary"] = normalize_summary(final_summary)
         return current.model_copy(update=updates)
 
@@ -507,5 +516,5 @@ def _close_and_save(
         deliver=saved is not None and closed.flipped,
         channel=None if saved is None else saved.deliver_to,
         summary=final_summary,
-        outcome=closed.outcome,
+        card=closed.card,
     )

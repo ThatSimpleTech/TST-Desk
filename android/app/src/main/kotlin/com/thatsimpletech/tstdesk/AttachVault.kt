@@ -39,20 +39,33 @@ interface BlobStore {
  * keeps the blob and reports "unavailable", so the next launch can still
  * read it. Dropping on any error is how the phone forgot its computer.
  */
-class AttachVault(private val sealer: Sealer, private val store: BlobStore) {
+class AttachVault(
+    private val sealer: Sealer,
+    private val store: BlobStore,
+    /** Told what is kept now, still sealed: after each save, and null after [clear]. The alerts take it over (TD-5599). */
+    private val onChange: (sealed: String?) -> Unit = {},
+) {
     /** What the last load() found, for `attachStatus()` (TD-5014). */
     @Volatile
     var status: String = STATUS_NONE
         private set
 
     fun load(): String? {
-        val stored = store.read()
-        if (stored == null) {
-            status = STATUS_NONE
-            return null
-        }
+        val (found, plain) = peek()
+        status = found
+        if (found == STATUS_UNREADABLE) store.remove()
+        return plain
+    }
+
+    /**
+     * What is saved, and how that went, without changing anything: neither the
+     * blob nor [status]. The alerts' own process reads this way (TD-5599), so
+     * that it never drops what the app may still open.
+     */
+    fun peek(): Pair<String, String?> {
+        val stored = store.read() ?: return STATUS_NONE to null
         val parts = stored.split(':')
-        if (parts.size != 2) return drop()
+        if (parts.size != 2) return STATUS_UNREADABLE to null
         val iv: ByteArray
         val sealed: ByteArray
         try {
@@ -60,22 +73,15 @@ class AttachVault(private val sealer: Sealer, private val store: BlobStore) {
             iv = decoder.decode(parts[0])
             sealed = decoder.decode(parts[1])
         } catch (_: IllegalArgumentException) {
-            return drop()
+            return STATUS_UNREADABLE to null
         }
         // Both sealers are AES-GCM. A blob without a 12-byte IV and a tag can
         // never open, and keeping it would report "unavailable" forever.
-        if (iv.size != GCM_IV_BYTES || sealed.size < GCM_TAG_BYTES) return drop()
+        if (iv.size != GCM_IV_BYTES || sealed.size < GCM_TAG_BYTES) return STATUS_UNREADABLE to null
         return try {
-            val plain = String(sealer.open(iv, sealed), Charsets.UTF_8)
-            status = STATUS_OK
-            plain
+            STATUS_OK to String(sealer.open(iv, sealed), Charsets.UTF_8)
         } catch (e: Exception) {
-            if (failedAuthentication(e)) {
-                drop()
-            } else {
-                status = STATUS_UNAVAILABLE
-                null
-            }
+            (if (failedAuthentication(e)) STATUS_UNREADABLE else STATUS_UNAVAILABLE) to null
         }
     }
 
@@ -93,13 +99,15 @@ class AttachVault(private val sealer: Sealer, private val store: BlobStore) {
             }
             sealOrNull(plain)
         } ?: return false
-        return try {
-            val encoder = Base64.getEncoder()
-            store.write("${encoder.encodeToString(iv)}:${encoder.encodeToString(sealed)}")
-            true
+        val encoder = Base64.getEncoder()
+        val blob = "${encoder.encodeToString(iv)}:${encoder.encodeToString(sealed)}"
+        try {
+            store.write(blob)
         } catch (_: Exception) {
-            false
+            return false
         }
+        onChange(blob)
+        return true
     }
 
     private fun sealOrNull(plain: ByteArray): Pair<ByteArray, ByteArray>? =
@@ -120,12 +128,7 @@ class AttachVault(private val sealer: Sealer, private val store: BlobStore) {
         } catch (_: Exception) {
             // A busy Keystore keeps the old key. It still seals the next save.
         }
-    }
-
-    private fun drop(): String? {
-        store.remove()
-        status = STATUS_UNREADABLE
-        return null
+        onChange(null)
     }
 
     companion object {
@@ -184,8 +187,12 @@ class AttachBridge(
     @JavascriptInterface fun attachStatus(): String = vault.status
 }
 
-/** AES-256-GCM with a key that never leaves the Android Keystore. */
-class KeystoreSealer(private val alias: String = "tstdesk.attach") : Sealer {
+/**
+ * AES-256-GCM with a key that never leaves the Android Keystore. Only the
+ * app's own process makes one ([makesKey]): two processes that each made a key
+ * at the same moment would leave a blob that neither opens (TD-5599).
+ */
+class KeystoreSealer(private val alias: String = "tstdesk.attach", private val makesKey: Boolean = true) : Sealer {
     /**
      * A new key only when the alias is absent (TD-5014). An alias that exists
      * but will not load is usually a busy Keystore at launch. Replacing it
@@ -198,6 +205,7 @@ class KeystoreSealer(private val alias: String = "tstdesk.attach") : Sealer {
             return ks.getKey(alias, null) as? SecretKey
                 ?: throw KeyStoreException("the saved attach key did not load")
         }
+        if (!makesKey) throw KeyStoreException("no attach key")
         val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         gen.init(
             KeyGenParameterSpec.Builder(

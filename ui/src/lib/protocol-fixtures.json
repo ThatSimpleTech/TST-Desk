@@ -2175,6 +2175,7 @@
     "outcome": null,
     "needs": [],
     "before": [],
+    "card": null,
     "not_loaded": null,
     "not_run": null,
     "failure": null,
@@ -2193,6 +2194,7 @@
     "outcome": null,
     "needs": [],
     "before": [],
+    "card": null,
     "not_loaded": null,
     "not_run": null,
     "failure": {
@@ -2228,6 +2230,11 @@
       }
     ],
     "before": [],
+    "card": {
+      "state": "needs_you",
+      "line": "Which login is for the host?",
+      "more": 1
+    },
     "not_loaded": null,
     "not_run": null,
     "failure": null,
@@ -2252,6 +2259,11 @@
       }
     ],
     "before": [],
+    "card": {
+      "state": "not_finished",
+      "line": "A test still fails, so it may not work.",
+      "more": 0
+    },
     "not_loaded": null,
     "not_run": null,
     "failure": null,
@@ -2276,6 +2288,11 @@
       }
     ],
     "before": [],
+    "card": {
+      "state": "done",
+      "line": "One part was left out.",
+      "more": 0
+    },
     "not_loaded": null,
     "not_run": null,
     "failure": null,
@@ -2305,6 +2322,11 @@
       }
     ],
     "before": [],
+    "card": {
+      "state": "not_finished",
+      "line": "Some of it is left. Write \"continue\" to go on.",
+      "more": 0
+    },
     "not_loaded": null,
     "not_run": null,
     "failure": null,
@@ -2329,6 +2351,11 @@
       }
     ],
     "before": [],
+    "card": {
+      "state": "not_finished",
+      "line": "Some of it is left. Write \"continue\" to go on.",
+      "more": 0
+    },
     "not_loaded": null,
     "not_run": null,
     "failure": null,
@@ -2353,6 +2380,11 @@
       }
     ],
     "before": [],
+    "card": {
+      "state": "unchecked",
+      "line": "CHANGELOG.md was changed after the last test.",
+      "more": 0
+    },
     "not_loaded": null,
     "not_run": null,
     "failure": null,
@@ -2382,6 +2414,11 @@
         "reason": "No login for the host"
       }
     ],
+    "card": {
+      "state": "done",
+      "line": "An older test still fails.",
+      "more": 0
+    },
     "not_loaded": null,
     "not_run": null,
     "failure": null,
@@ -2400,6 +2437,7 @@
     "outcome": null,
     "needs": [],
     "before": [],
+    "card": null,
     "not_loaded": null,
     "not_run": "Not run: npm run deploy",
     "failure": null,
@@ -2567,6 +2605,7 @@
     "message": "fail",
     "machine": null,
     "in_reply_to": null,
+    "tool_call_id": null,
     "proposal_id": null,
     "comment_ids": null,
     "message_id": null,
@@ -2582,6 +2621,7 @@
     "message": "fail",
     "machine": null,
     "in_reply_to": null,
+    "tool_call_id": null,
     "proposal_id": null,
     "comment_ids": null,
     "message_id": null,
@@ -2597,6 +2637,7 @@
     "message": "fail",
     "machine": null,
     "in_reply_to": "user_message",
+    "tool_call_id": null,
     "proposal_id": null,
     "comment_ids": null,
     "message_id": "3f2b8c1e-6a4d-4f7b-9c2e-1d5a7b9e0f13",
@@ -3151,7 +3192,7 @@
     "goal": {
       "request": "Fix the dates before 1970",
       "quality": "Everything the request names is there and works.",
-      "check": "Run or open the result and compare it with the request, point by point."
+      "check": "Open the result, or run it if that does nothing twice, and compare it with the request, point by point."
     },
     "by_app": true,
     "blocked_items": [],
@@ -3170,6 +3211,7 @@
     "reason": "the new regex rejects valid dates",
     "item": "Fix the date parser",
     "left": null,
+    "waits": false,
     "kept": false,
     "undone": [
       "src/dates.py"
@@ -3185,6 +3227,21 @@
     "reason": "the login for the release server",
     "item": null,
     "left": null,
+    "waits": false,
+    "kept": false,
+    "undone": [],
+    "undo_note": null
+  },
+  "goal_check_waits": {
+    "type": "goal_check",
+    "seq": 19,
+    "session_id": "sess-1",
+    "scope": "goal",
+    "answer": "needs_user",
+    "reason": "the bank's list, which comes on Friday",
+    "item": null,
+    "left": null,
+    "waits": true,
     "kept": false,
     "undone": [],
     "undo_note": null
@@ -3386,6 +3443,7 @@
         },
         "attention": null,
         "ended": null,
+        "card": null,
         "waiting_for_server": false
       }
     ]
@@ -3410,6 +3468,7 @@
         "worktree": null,
         "attention": null,
         "ended": null,
+        "card": null,
         "waiting_for_server": true
       }
     ]
@@ -3454,6 +3513,7 @@
         "worktree": null,
         "attention": null,
         "ended": null,
+        "card": null,
         "waiting_for_server": false
       },
       {
@@ -3472,6 +3532,7 @@
         "worktree": null,
         "attention": null,
         "ended": null,
+        "card": null,
         "waiting_for_server": false
       }
     ]
@@ -4716,6 +4777,11 @@
     "seq": 1,
     "reason": "cu_session_closed"
   },
+  "agent_browser_first_use": {
+    "type": "agent_browser_first_use",
+    "seq": 1,
+    "name": "Google Chrome"
+  },
   "design_hit": {
     "type": "design_hit",
     "seq": 1,
@@ -4769,7 +4835,12 @@
     "fix_screen_recording": "",
     "fix_accessibility": "",
     "reset_supported": false,
-    "reset_error": ""
+    "reset_error": "",
+    "agent_browser": {
+      "name": "Google Chrome",
+      "version": "159.0.8154.112",
+      "why": ""
+    }
   },
   "list_jobs": {
     "type": "list_jobs"
@@ -4925,6 +4996,7 @@
         "last_run": "2026-08-21T15:00:00+00:00",
         "last_status": "ok",
         "last_outcome": null,
+        "last_card": null,
         "last_summary": "3 threads need a reply",
         "last_session_id": "sess-1",
         "email_to": null,
@@ -4954,6 +5026,7 @@
         "trigger": "schedule",
         "status": "ok",
         "outcome": null,
+        "card": null,
         "summary": "3 threads need a reply",
         "session_id": "sess-1",
         "attempt": 2,
@@ -4968,6 +5041,7 @@
         "trigger": "schedule",
         "status": "missed",
         "outcome": null,
+        "card": null,
         "summary": "Skipped the 7:45 AM run \u2014 10 h late",
         "session_id": null,
         "attempt": null,
@@ -4982,6 +5056,7 @@
         "trigger": "schedule",
         "status": "waiting",
         "outcome": null,
+        "card": null,
         "summary": "Run `echo hi`",
         "session_id": "sess-park",
         "attempt": null,
@@ -4996,6 +5071,7 @@
         "trigger": "chained",
         "status": "ok",
         "outcome": null,
+        "card": null,
         "summary": "draft ready",
         "session_id": "sess-chain",
         "attempt": null,
@@ -5010,6 +5086,7 @@
         "trigger": "schedule",
         "status": "skipped",
         "outcome": null,
+        "card": null,
         "summary": "calendar",
         "session_id": null,
         "attempt": null,

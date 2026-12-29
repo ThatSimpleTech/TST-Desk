@@ -31,6 +31,86 @@ CASES: list[tuple[str, dict[str, bool], str, int, int, str]] = [
         "The menu is ready.",
     ),
     ("only the line", END, "Goal: met", 0, 0, ""),
+    (
+        "the line first, the report below it",
+        dict(goal=True),
+        "**Goal: met**\n\n---\n\n## The menu\nIt has three dishes.\nIt opens on Sunday.",
+        0,
+        0,
+        "## The menu\nIt has three dishes.\nIt opens on Sunday.",
+    ),
+    (
+        "the same at the job's end",
+        END,
+        "Goal: met\n\nThe disk is full, so nothing was saved.",
+        0,
+        0,
+        "The disk is full, so nothing was saved.",
+    ),
+    (
+        "the line first and last",
+        dict(goal=True, step=True),
+        "Goal: met\nThe menu is ready.\n\nGoal: met",
+        0,
+        0,
+        "The menu is ready.",
+    ),
+    (
+        "only the first line, not the second",
+        dict(goal=True),
+        "Goal: met\nGoal: met\nCrowd: 300",
+        0,
+        0,
+        "Goal: met\nCrowd: 300",
+    ),
+    (
+        "the line first, with nothing missing below it",
+        dict(goal=True),
+        "Goal: met\nNot done: nothing\nDone.",
+        0,
+        0,
+        "",
+    ),
+    (
+        "the line first, not alone on it",
+        dict(goal=True),
+        "Goal: met by Ana in minute 80\nCrowd: 300",
+        0,
+        0,
+        "Goal: met by Ana in minute 80\nCrowd: 300",
+    ),
+    (
+        "not met, above a report",
+        dict(goal=True),
+        "Goal: not met\n\nThe menu is ready.\n\n## Still open\nThe photo is missing.",
+        0,
+        0,
+        "The menu is ready.\n\n## Still open\nThe photo is missing.",
+    ),
+    (
+        "not met, above the list of what is missing",
+        dict(goal=True),
+        "Goal: not met\n- the photo\n- the price",
+        0,
+        0,
+        "",
+    ),
+    (
+        "the line first, and something is missing",
+        dict(goal=True),
+        "Goal: not met, the photo\nThe menu is ready.",
+        0,
+        0,
+        "Goal: not met, the photo\nThe menu is ready.",
+    ),
+    (
+        "the line first, nobody asked",
+        dict(),
+        "Goal: met\nThe menu is ready.",
+        0,
+        0,
+        "Goal: met\nThe menu is ready.",
+    ),
     ("round without a change", END, "Review round 1: all fine.\n\nGoal: met", 0, 0, ""),
     ("round, but it answers something else", END, "The disk is full.", 0, 0, "The disk is full."),
     (
@@ -488,11 +568,24 @@ _PARTS = (
 )
 
 
+#: An answer about the goal that may stand alone on the first line, above a report.
+_ALONE = (
+    "Goal: met",
+    "**Goal: met**",
+    "> Goal: met.",
+    "goal met",
+    "Goal: not met",
+    "Goal: waiting",
+)
+
+
 def test_a_streamed_reply_is_sorted_like_the_whole_one() -> None:
     """Made-up replies of all of these, in pieces of any size."""
     draw = random.Random(5607)
     for n in range(6000):
         lines = draw.choices(_PARTS, k=draw.randint(1, 6))
+        if n % 3 == 0:
+            lines = [draw.choice(_ALONE), *lines]
         reply = "".join(line + draw.choice(("\n", "\n", "\n\n", " ")) for line in lines)
         reply = reply if draw.random() < 0.3 else reply.rstrip()
         flags = {name: draw.random() < 0.5 for name in ("step", "goal", "last_check", "changed")}
@@ -506,6 +599,9 @@ def test_a_streamed_reply_is_sorted_like_the_whole_one() -> None:
         assert said(out).split() == said(whole).split(), case
         assert _letters(said(out) + _hidden(out)) == _letters(reply), case
         assert [kind for kind, _ in out].count("new") == [k for k, _ in whole].count("new"), case
+
+
+_BELOW = "The menu is ready.\nIt opens on Sunday."
 
 
 @pytest.mark.parametrize("size", [1, 4, 1000])
@@ -526,6 +622,10 @@ def test_a_streamed_reply_is_sorted_like_the_whole_one() -> None:
             "Made in a day.\nGoal: 3 units an hour.\nIt runs.",
         ),
         ("The menu is re", "ady.\n\nGoal: met", "The menu is ready."),
+        ("Goal: m", "et\n\nThe menu is ready.\nIt opens on Sunday.", _BELOW),
+        ("Goal: met", "\n\nThe menu is ready.\nIt opens on Sunday.", _BELOW),
+        ("Goal: met\n\nThe menu is", " ready.\nIt opens on Sunday.", _BELOW),
+        ("Goal: met\n\nThe menu is ready.\nIt op", "ens on Sunday.", _BELOW),
     ],
 )
 def test_a_reply_that_was_cut_goes_on_in_the_same_sorting(
@@ -542,6 +642,17 @@ def test_a_reply_that_was_cut_goes_on_in_the_same_sorting(
         or said(out).replace("Go", "", 1).split() == wanted.split()
     )
     assert later.shown == said(out)
+
+
+def test_a_cut_in_the_first_line_takes_nothing_from_the_report_below_it() -> None:
+    """Letters of that line that the cut let out are not the report's first ones."""
+    first = "> Goal: met. **Goal:** met -"
+    second = "-- goal met\n\nGoal: waiting, the run\nIt is long."
+    quiet = QuietReply(Asked(step=True, goal=True))
+    out = [*quiet.feed(first), *quiet.close(cut=True)]
+    later = quiet.going_on()
+    out += [*later.feed(second), *later.close()]
+    assert said(out).endswith("Goal: waiting, the run\nIt is long.")
 
 
 def _told_in_order(part: str, whole: str) -> bool:

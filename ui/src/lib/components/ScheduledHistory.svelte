@@ -6,7 +6,7 @@
 	// project recent uses. selectRow returns without a word when the id is
 	// gone, so the missing case is said here instead.
 	import { showHome } from '../projects.svelte.js';
-	import { jobRunLabel, sessionMissingCopy } from '../scheduled';
+	import { jobRunLabel, runCard, sessionMissingCopy } from '../scheduled';
 	import { scheduled, toggleJobHistory } from '../scheduled.svelte.js';
 	import { findOrFetchSession, selectRow } from '../sessions.svelte.js';
 	import { states } from '../looks/parts';
@@ -52,12 +52,12 @@
 						<span
 							class="when"
 							data-part="scheduled-history-when"
-							class:failed={run.status === 'failed'}
+							class:failed={run.status === 'failed' || runCard(run) === 'not_finished'}
 							class:missed={run.status === 'missed'}
 							class:skipped={run.status === 'skipped'}
 							class:waiting={run.status === 'waiting'}
-							class:needs-you={run.outcome === 'needs_you'}
-							data-state={states({ failed: run.status === 'failed', missed: run.status === 'missed', skipped: run.status === 'skipped', waiting: run.status === 'waiting', 'needs-you': run.outcome === 'needs_you' })}>{jobRunLabel(run)}</span
+							class:needs-you={runCard(run) === 'needs_you'}
+							data-state={states({ failed: run.status === 'failed' || runCard(run) === 'not_finished', missed: run.status === 'missed', skipped: run.status === 'skipped', waiting: run.status === 'waiting', 'needs-you': runCard(run) === 'needs_you' })}>{jobRunLabel(run)}</span
 						>
 						{#if run.summary}
 							<p class="summary" data-part="scheduled-history-summary">{run.summary}</p>

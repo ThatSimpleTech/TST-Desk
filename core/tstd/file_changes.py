@@ -201,6 +201,11 @@ class FileChanges:
         """Whether the latest batch is known to have changed *path*."""
         return path in self._after and self._after[path] != self._before[path]
 
+    def made(self, file: str, root: Path | None) -> bool:
+        """Whether nothing was at *file* before the latest batch, as somebody read."""
+        places = [place for place in self.where(file, root) if place in self._before]
+        return bool(places) and all(self._before[place] is None for place in places)
+
     def by_tool(self, path: str, root: Path | None) -> bool:
         """Whether a file tool's write to *path* changed it."""
         place = resolved(path, root)

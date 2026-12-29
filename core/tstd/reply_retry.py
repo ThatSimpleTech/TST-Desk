@@ -39,7 +39,6 @@ keep TD-5146's rule: a timeout, a stall included, is returned, not resent.
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
@@ -47,6 +46,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from .config import ProviderRetryConfig
 from .credit import CREDIT_CODES
+from .in_time import in_time
 from .logging import get_logger
 from .output_cap import (
     LENGTH_FINISH,
@@ -396,7 +396,7 @@ async def stream_reply(
             },
         )
         with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(session.wait_for_turn_abort(), delay)
+            await in_time(session.wait_for_turn_abort(), delay)
         if _stopping(session):
             return _stopped(result, session)
 

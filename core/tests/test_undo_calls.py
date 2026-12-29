@@ -430,7 +430,10 @@ async def test_a_slow_look_takes_commands_out_for_that_turn_only(
     second = await chat.says("second")
     middle = chat.snapshot()
     await chat.shell("echo three > a.txt; rm b.txt")
-    assert await chat.changed(second) == {"a.txt": ("changed", "this"), "b.txt": ("removed", "this")}
+    assert await chat.changed(second) == {
+        "a.txt": ("changed", "this"),
+        "b.txt": ("removed", "this"),
+    }
     preview = await chat.asks("second")
     assert preview["not_covered"] == []
     await chat.restores(preview)

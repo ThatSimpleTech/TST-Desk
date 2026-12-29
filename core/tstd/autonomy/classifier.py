@@ -68,7 +68,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from itertools import pairwise
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..connectors.github_classify import GITHUB_READ_TOOLS
 from ..policy_shell import host_dialects
@@ -78,6 +78,9 @@ from .charter import CHARTER_RELATIVE_PARTS
 from .cmd_targets import cmd_write_targets
 from .container_paths import host_path
 from .destructive import Danger, at_home, read_danger, unplaceable
+
+if TYPE_CHECKING:
+    from ..browser.served import ServedPage
 
 # ── Decision classes (spec §12.2) ─────────────────────────────────────
 
@@ -304,6 +307,9 @@ class DecisionRequest:
         signed_in_site: A browser action's site, set by the dispatcher
             only when the person is signed in there and has not allowed it
             for this chat or always (TD-5471). It asks once.
+        page: The page from the disk a browser tool opens, set by the
+            dispatcher with the folder it is served from, which is among
+            the ``reads`` then (TD-5591).
     """
 
     tool_name: str
@@ -318,6 +324,7 @@ class DecisionRequest:
     has_path_host_metadata: bool = False
     read_only: bool = False
     signed_in_site: str | None = None
+    page: ServedPage | None = None
 
 
 # ── Rule table ─────────────────────────────────────────────────────────

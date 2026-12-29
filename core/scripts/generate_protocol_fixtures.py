@@ -33,6 +33,8 @@ from tstd.protocol import (
     AddModel,
     AddPin,
     AfterWriteRun,
+    AgentBrowser,
+    AgentBrowserFirstUse,
     Alert,
     AlertCard,
     AlertOver,
@@ -379,6 +381,7 @@ from tstd.protocol import (
     Transcribe,
     Transcript,
     TrustWorkspaceConfig,
+    TurnCard,
     TurnComplete,
     TurnFailure,
     TurnNeed,
@@ -1368,6 +1371,7 @@ FIXTURES = {
             TurnNeed(kind="blocked", text="Deploy the page", reason="No login for the host"),
             TurnNeed(kind="check", text="npm test", reason="exited with code 1"),
         ],
+        card=TurnCard(state="needs_you", line="Which login is for the host?", more=1),
         seq=14,
     ),
     "turn_complete_unchecked": TurnComplete(
@@ -1378,6 +1382,7 @@ FIXTURES = {
         duration=2.5,
         outcome="unchecked",
         needs=[TurnNeed(kind="unsettled", text="npm test", reason="exited with code 1")],
+        card=TurnCard(state="not_finished", line="A test still fails, so it may not work."),
         seq=14,
     ),
     "turn_complete_dropped": TurnComplete(
@@ -1394,6 +1399,7 @@ FIXTURES = {
                 reason="No caller uses the old name",
             )
         ],
+        card=TurnCard(state="done", line="One part was left out."),
         seq=14,
     ),
     "turn_complete_left_open": TurnComplete(
@@ -1407,6 +1413,7 @@ FIXTURES = {
             TurnNeed(kind="unclear", text="The agent did not say whether the goal is met"),
             TurnNeed(kind="left", text="The approved plan", reason="1. Write page.html."),
         ],
+        card=TurnCard(state="not_finished", line='Some of it is left. Write "continue" to go on.'),
         seq=14,
     ),
     "turn_complete_short": TurnComplete(
@@ -1423,6 +1430,7 @@ FIXTURES = {
                 reason="Fell short: the phone number is missing",
             )
         ],
+        card=TurnCard(state="not_finished", line='Some of it is left. Write "continue" to go on.'),
         seq=14,
     ),
     "turn_complete_changed": TurnComplete(
@@ -1433,6 +1441,7 @@ FIXTURES = {
         duration=2.5,
         outcome="unchecked",
         needs=[TurnNeed(kind="changed", text="CHANGELOG.md")],
+        card=TurnCard(state="unchecked", line="CHANGELOG.md was changed after the last test."),
         seq=14,
     ),
     "turn_complete_from_before": TurnComplete(
@@ -1446,6 +1455,7 @@ FIXTURES = {
             TurnNeed(kind="unsettled", text="npm test", reason="exited with code 1"),
             TurnNeed(kind="blocked", text="Deploy the page", reason="No login for the host"),
         ],
+        card=TurnCard(state="done", line="An older test still fails."),
         seq=14,
     ),
     "turn_complete_not_run": TurnComplete(
@@ -1907,6 +1917,14 @@ FIXTURES = {
         scope="goal",
         answer="needs_user",
         reason="the login for the release server",
+        seq=19,
+    ),
+    "goal_check_waits": GoalCheck(
+        session_id="sess-1",
+        scope="goal",
+        answer="needs_user",
+        reason="the bank's list, which comes on Friday",
+        waits=True,
         seq=19,
     ),
     "shell_jobs": ShellJobs(
@@ -2754,6 +2772,7 @@ FIXTURES = {
     # TD-3407: episode open/close. Session-scoped; it lives in the session log.
     "cu_session": CuSession(session_id="sess-1", active=True, seq=24),
     "focus_window": FocusWindow(reason="cu_session_closed"),
+    "agent_browser_first_use": AgentBrowserFirstUse(name="Google Chrome"),
     "design_hit": DesignHit(
         session_id="sess-1",
         x=12.0,
@@ -2782,6 +2801,7 @@ FIXTURES = {
         xtest_applies=False,
         no_display="",
         no_display_applies=False,
+        agent_browser=AgentBrowser(name="Google Chrome", version="159.0.8154.112"),
     ),
     "list_jobs": ListJobs(),
     "get_code_feed": GetCodeFeed(),

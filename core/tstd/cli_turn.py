@@ -61,7 +61,7 @@ from .cli_approvals import prompt_approval
 from .cli_questions import prompt_questions
 from .cli_questions import summary as question_summary
 from .logging import REDACTED
-from .turn_outcome import ending_line
+from .turn_card import card_line
 from .turn_report import CORRECTED, LiveText, TurnReport, go_on, holds
 
 Status = Literal["success", "refused", "approval_needed", "error"]
@@ -124,6 +124,8 @@ class TurnOutcome:
     ending: str | None = None
     needs: list[dict[str, Any]] = field(default_factory=list)
     before: list[dict[str, Any]] = field(default_factory=list)
+    # TD-5607: what a person is told of it, as the window's card shows it.
+    card: dict[str, Any] | None = None
     # TD-5524: what never ran because no goal was written.
     not_run: str | None = None
 
@@ -143,6 +145,7 @@ class TurnOutcome:
             "cost": self.cost,
             "error": error,
             "outcome": self.ending,
+            "card": self.card,
             "needs": self.needs,
             "before": self.before,
             "not_run": self.not_run,
@@ -231,6 +234,7 @@ class _TurnReader:
     ending: str | None = None
     needs: list[dict[str, Any]] = field(default_factory=list)
     before: list[dict[str, Any]] = field(default_factory=list)
+    card: dict[str, Any] | None = None
     not_run: str | None = None
     refusals: list[_Refusal] = field(default_factory=list)
     tool_names: dict[str, str] = field(default_factory=dict)
@@ -255,6 +259,7 @@ class _TurnReader:
             ending=self.ending,
             needs=self.needs,
             before=self.before,
+            card=self.card,
             not_run=self.not_run,
         )
 
@@ -523,11 +528,12 @@ class _TurnReader:
         self.finish_text()
         self.cost = float(event.get("cost") or 0.0)
         self.ending = event.get("outcome")
+        self.card = event.get("card")
         self.needs = [need for need in event.get("needs") or [] if isinstance(need, dict)]
         # TD-5521: stderr, like the done-check's line; stdout stays the reply.
         self.before = [need for need in event.get("before") or [] if isinstance(need, dict)]
         self.not_run = event.get("not_run")
-        line = ending_line(self.ending, self.needs, self.before, self.not_run)
+        line = card_line(event)
         if line is not None and self.output == "text":
             print(line, file=sys.stderr)
         if event.get("failed"):

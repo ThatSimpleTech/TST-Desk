@@ -16,7 +16,7 @@
 		editTarget,
 		roleView,
 	} from "../settings.svelte.js";
-	import { cardLine, cardNote, imagesLine } from "../model-card";
+	import { cardLine, cardNote, imagesLine, windowLine } from "../model-card";
 	import { modelLabel } from "../effort";
 	import { MODELS_DOC_URL, openDoc } from "../docs-links";
 	import { openAddModel } from "../onboarding.svelte.js";
@@ -141,6 +141,14 @@
 		});
 	}
 
+	// TD-5595: what a small window is good for. The default model's stands under its name, so
+	// here it is said for another model, and for a role with another window than the Brain's.
+	function windowHint(tier: string): string | null {
+		const own = roles.cards[tier]?.context_window;
+		const said = tier === "brain" ? target === settings.activePreset : own === roles.cards.brain?.context_window;
+		return said ? null : windowLine(own);
+	}
+
 	// TD-5419: what the organisation's policy pins in the model being edited.
 	// A pin anywhere in it holds Refresh, which rewrites every role's card.
 	const presetManaged = $derived(target !== null && isManaged(settings.managed, `presets.${target}`));
@@ -161,6 +169,9 @@
 	<p class="hint" data-part="settings-hint hint">
 		Default: <strong>{modelLabel(settings.activePreset, settings.presetLabels)}</strong>
 	</p>
+	{#if windowLine(settings.tierCards.brain?.context_window)}
+		<p class="hint" data-part="settings-hint hint">{windowLine(settings.tierCards.brain?.context_window)}</p>
+	{/if}
 {/if}
 <div class="actions" data-part="settings-actions actions">
 	<button class="btn" data-part="settings-button button" type="button" onclick={addModel} disabled={addManaged}>Add a model</button>
@@ -288,6 +299,9 @@
 					id="{uid}-{tier}-window"
 					words={windowRefused.fields.context_window ?? (windowRefused.message || undefined)}
 				/>
+				{#if windowHint(tier)}
+					<p class="hint role" data-part="settings-hint hint">{windowHint(tier)}</p>
+				{/if}
 				{#if typeof roles.cards[tier].prompt_cache === "boolean"}
 					<label class="field" data-part="settings-field form-field">
 						<span class="field-name" data-part="settings-field-name field-label">Prompt caching</span>

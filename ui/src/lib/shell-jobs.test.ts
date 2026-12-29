@@ -14,7 +14,9 @@ const mocks = vi.hoisted(() => ({
 	handlers: [] as ((e: DaemonEventUnion) => void)[],
 }));
 
-vi.mock("./connection-status.svelte.js", () => ({
+vi.mock("./connection-status.svelte.js", async (importOriginal) => ({
+	// The Plan pane reads how the chat's last job ended (TD-5607).
+	...(await importOriginal<typeof import("./connection-status.svelte.js")>()),
 	onEvent: (handler: (e: DaemonEventUnion) => void) => {
 		mocks.handlers.push(handler);
 		return () => {

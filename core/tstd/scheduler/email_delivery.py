@@ -23,8 +23,9 @@ from typing import Protocol
 from ..data_writes import write_off_loop
 from ..logging import get_logger
 from ..notify.email import EmailNotifyError
-from ..protocol import DaemonEvent, StopCheck, TurnOutcome, UserTurn
-from ..turn_outcome import FROM_BEFORE, NEED_TEXT_CHARS, ending_line
+from ..protocol import CardState, DaemonEvent, StopCheck, UserTurn
+from ..turn_card import TITLES
+from ..turn_outcome import NEED_TEXT_CHARS
 from ..turn_report import TurnReport, holds
 from .history import set_run_delivery
 from .models import DeliverTo, DeliveryStatus, Job, normalize_summary
@@ -33,7 +34,6 @@ from .store import transform_job
 log = get_logger("tstd.scheduler.email")
 
 #: What a message says of a text that the done-check did not accept.
-STILL_FAILS = "The done-check still fails: {items}."
 NOT_ACCEPTED = "The done-check sent this text back ({items}):"
 WRITTEN_SINCE = "Written after that:"
 
@@ -66,7 +66,8 @@ def final_assistant_text(events: Iterable[DaemonEvent]) -> str:
 
     A text the done-check did not accept says so (TD-5579): a message has only its text,
     and the refused report went out as if it had passed. One that it accepted later, said
-    again or as it stood, does not (TD-5605).
+    again or as it stood, does not (TD-5605). Nor does a job whose done-check fails to the
+    end: its card tells how it ended, and the reason stands in the Plan pane (TD-5607).
     """
     report = TurnReport()
     judged = TurnReport()  # what the check reads: after a refusal, what is written since
@@ -92,11 +93,9 @@ def final_assistant_text(events: Iterable[DaemonEvent]) -> str:
             accepted = judged.parts()
             refused = [t for t in refused if not any(holds(one, t) for one in accepted)]
     parts = report.parts()
-    if still:
-        return "\n\n".join([STILL_FAILS.format(items=items), *parts])
     old = [part for part in parts if any(holds(text, part) for text in refused)]
     since = [part for part in parts if part not in old]
-    if not old:
+    if still or not old:
         return "\n\n".join(parts)
     said = [NOT_ACCEPTED.format(items=items), *old]
     if since:
@@ -115,15 +114,15 @@ async def deliver_job(
     body: str | None = None,
     started_at: str | None = None,
     job_id: str | None = None,
-    outcome: TurnOutcome | None = None,
+    card: CardState | None = None,
 ) -> None:
     """Deliver one receipt. Email uses the bound sender when there is one."""
-    ending = ending_line(outcome, []) if channel != "window" else None
-    if ending is not None and not summary.startswith((f"{ending}:", ending + FROM_BEFORE)):
-        # The window shows how a job ended beside the receipt; a message has
-        # only its text. One that names what is left opens with that already.
-        summary = f"{ending}\n{summary}"
-        body = f"{ending}\n\n{body.strip()}" if body and body.strip() else None
+    if card is not None and channel != "window":
+        # The window shows the card's title beside the receipt; a message has only its
+        # text. What stands below the title opens the receipt already.
+        title = TITLES[card]
+        summary = f"{title}\n{summary}"
+        body = f"{title}\n{body.strip()}" if body and body.strip() else None
     if channel != "email" or (job is None and job_id is None):
         await deliver(channel, summary)
         return

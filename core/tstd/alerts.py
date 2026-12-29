@@ -33,7 +33,7 @@ from .protocol import (
 from .protocol import SessionState as SessionStateEvent
 from .questions import question_text
 from .reveal import has_hidden
-from .turn_outcome import outcome_title
+from .turn_card import below_title, title_of
 
 #: What a banner shows without being opened: about two lines, as in the window.
 WHOLE_CHARS = 100
@@ -83,18 +83,15 @@ def alert_for(event: DaemonEvent) -> AlertText | None:
 
 
 def ending_card(event: TurnComplete | AutonomySummary) -> tuple[str, str]:
-    """The title and the one sentence of an ending, for every place that tells it.
-
-    The sentence is empty for now: the ending card's own (TD-5596) goes here,
-    and nowhere else.
-    """
+    """The title and the one sentence of an ending, for every place that tells it: those of
+    the card at the end of the turn (TD-5607)."""
     if isinstance(event, AutonomySummary):
         # Not why it stopped, for the reason a pause does not say it.
         met = event.reason == DOD_MET
         return ("Unattended run complete" if met else "Unattended run stopped"), ""
     if event.failed:
         return "Turn failed", ""
-    return outcome_title(event.outcome) or "Turn complete", ""
+    return title_of(event.model_dump()) or "Turn complete", below_title(event)
 
 
 def _ending_kind(event: TurnComplete | AutonomySummary) -> AlertKind | None:
@@ -104,7 +101,7 @@ def _ending_kind(event: TurnComplete | AutonomySummary) -> AlertKind | None:
         return None  # no news to the person who pressed Stop
     if event.failed:
         return "failed"
-    return "needs_you" if event.outcome == "needs_you" else "ended"
+    return "needs_you" if event.card is not None and event.card.state == "needs_you" else "ended"
 
 
 def goes_on_unattended(event: DaemonEvent, *, charter: bool) -> bool:

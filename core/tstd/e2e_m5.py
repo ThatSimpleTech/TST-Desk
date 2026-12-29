@@ -29,6 +29,7 @@ from . import cli_run
 from .daemon import Daemon
 from .e2e_checks import HarnessResult
 from .e2e_harness import _send, _wait_for_port_file
+from .in_time import in_time
 from .mock import MockProvider, Script
 from .protocol import PROTOCOL_VERSION
 
@@ -53,7 +54,7 @@ async def _recv_event(ws: Any, timeout_secs: float) -> dict[str, Any]:
     deadline = time.monotonic() + timeout_secs
     while True:
         remaining = max(0.1, deadline - time.monotonic())
-        raw = await asyncio.wait_for(ws.recv(), timeout=remaining)
+        raw = await in_time(ws.recv(), timeout=remaining)
         if isinstance(raw, bytes):
             raw = raw.decode()
         parsed = json.loads(raw)
@@ -300,7 +301,7 @@ async def run_m5(workspace: Path, data_dir: Path) -> HarnessResult:
         if not daemon_task.done():
             daemon._shutdown_event.set()
             with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(daemon_task, timeout=10.0)
+                await in_time(daemon_task, timeout=10.0)
             if not daemon_task.done():
                 daemon_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):

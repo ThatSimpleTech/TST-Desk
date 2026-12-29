@@ -8,6 +8,7 @@ import json
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from ..in_time import in_time
 from ..logging import get_logger
 from .calls import (
     CallTimedOut,
@@ -211,7 +212,7 @@ class StdioMcpClient:
             message["params"] = params
         try:
             await self._write(message)
-            return await asyncio.wait_for(future, timeout=wait)
+            return await in_time(future, timeout=wait)
         finally:
             self._pending.pop(req_id, None)
 
@@ -323,7 +324,7 @@ class StdioMcpClient:
                     proc.stdin.close()
             proc.terminate()
             try:
-                await asyncio.wait_for(proc.wait(), timeout=5.0)
+                await in_time(proc.wait(), timeout=5.0)
             except TimeoutError:
                 proc.kill()
                 await proc.wait()

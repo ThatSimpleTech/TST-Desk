@@ -18734,7 +18734,7 @@ The app has a browser of its own on macOS only. On Windows and Linux no `browser
 said so. So the agent wrote its own scripts to look at a page, and 171 recorded calls switched Chrome's own protection
 off in them.
 
-The driver, used by the older `browser_*` tools on Windows and Linux; nothing uses `check(...)` yet:
+The driver:
 
 - [x] The person's Chrome, Edge, Chromium or Brave is found where it usually lies, or it says why there is none: not
       there, a snap or flatpak, forbidden by the administrator, run as root
@@ -18757,6 +18757,8 @@ The driver, used by the older `browser_*` tools on Windows and Linux; nothing us
       sites as well, and the page stays
 - [x] A browser that dies is told at once to whoever waits, with how it ended. One that hangs is ended, though other
       chats have pages in it. The next call starts a new one and says so
+- [x] A page from the disk that Chrome wrongly doesn't let through to a server on this computer is loaded once more,
+      and nothing is told of the first time
 - [x] The older tools say when a page answered 404 or 500, or is blank because its script failed, and such a look is no
       check of the work. `browser_navigate` tells the page's errors
 - [x] Nothing is left when the engine is killed, and its leftovers are deleted at the next start, the small folder
@@ -18773,20 +18775,33 @@ The driver, used by the older `browser_*` tools on Windows and Linux; nothing us
 
 The scripts of such a page can read all the other files of its folder and send them anywhere (`DECISIONS.md`).
 
-Still to come: the tool and what it says to the agent, its place in the work checks, the page's end with the turn, the
-line in Settings, the key `computer_use.browser_program`, and Windows, where the driver is written but hasn't run.
+The tool, and what a person gets:
 
-- [ ] The agent has one tool, `browser_check`, that does this in one call and says to use it instead of a script
-- [ ] When a page lies outside the workspace, the question to the person names the whole folder the page can read
-- [ ] A check that fails is an ending: an `expect` that is false, a step that can't be done, a page that doesn't open
-- [ ] A chat's page closes when its turn ends
+- [x] The agent has one tool, `browser_check`, that does this in one call and says to use it instead of a script. The
+      answer begins with what is wrong. The todo list's guide names it while there is a browser
+- [x] When a page lies outside the workspace, the question to the person names the whole folder the page can read:
+      "The page can read everything in the folder /home/ana/notes, except hidden files". The last words are left out
+      where another browser opens the page
+- [x] A check that fails is an ending: an `expect` that is false, a step that can't be done, a page that doesn't open.
+      It is named with its page, and the same page has to pass before the job is done. Other pages answer nothing for it
+- [x] A chat's page closes when its turn ends, also by Stop. A helper has a page of its own, which ends with the helper
+- [x] On macOS the side panel shows the web, as before. Pages from the disk open in the agent's Chrome, so that hidden
+      files stay back there too
+- [x] Settings, Computer use: "Browser for the agent: Google Chrome 159", or why there is none
+- [x] One line, once on a computer, when the agent first uses the person's browser
+- [x] What it types stands nowhere but in the page: its length is in the chat, the log and a helper's report
+- [x] The key `computer_use.browser_program`, in the file only
+- [x] A picture of the screen in the data folder is for its owner alone, as every file there
+
+Still to come:
+
 - [ ] A picture is loaded in a frame that is closed off (`sandbox`) and has its text in the page itself (`srcdoc`). Now
       it is missing, with "net::ERR_NAME_NOT_RESOLVED"
 - [ ] A worker that another worker starts runs. Now it doesn't, and the agent isn't told
-- [ ] Settings, Computer use: "Browser for the agent: Google Chrome 159", or why there is none
-- [ ] The packaged app opens a page on Windows and macOS
+- [ ] The packaged app opens a page on Windows and macOS: the check stands in the packaging job and hasn't run
+- [ ] Several pages at a time in one chat
 
-**Size:** 8 · **Depends on:** TD-5471 · **Status:** In progress
+**Size:** 8 · **Depends on:** TD-5471 · **Status:** In review
 
 ### TD-5592 — A closed-off space that stays open for a chat
 
@@ -18875,6 +18890,47 @@ app counted the edits and not what was there afterwards.
 
 **Size:** 8 · **Depends on:** TD-5571, TD-5585 · **Status:** In review
 
+### TD-5595 — Screenshots that fit, and a small start for small models
+
+A screenshot is about a megabyte, and every request carries the whole chat. After some twenty the host refused the
+request as too big. The older ones were made smaller then, and the provider read the chat again at full price.
+
+- [x] A tool's picture of 200 kB and more joins the chat as a JPEG with the same number of pixels, once, if that is
+      smaller. It never changes after that
+- [x] A picture that is partly see-through, moves, is damaged or of a rare kind stays as it came. So do a file on the
+      disk and what the user attaches
+- [x] Helpers get the same
+- [x] A whole job with thirty screenshots of a megabyte each: every request begins as the one before it
+- [x] A model with a window of 32,768 tokens or less starts with files, shell, its list and questions to the user, and
+      finds the other tools by what they are for. The tools for background commands come when one starts
+- [x] It is told the folders of a large project and how many files each holds, in 3 % of its window
+- [x] For every model `exit_plan_mode` is sent only in plan mode, and `load_skill` only when there is a skill
+- [x] When a model is added and in Settings → Model one sentence says what less than 32,000 tokens are good for.
+      Nothing is blocked
+- [x] The first request to a 16,000 token model in a project of 3,000 files takes less than half of what it may hold,
+      and a whole job reads, edits, checks and ends there without a fold
+
+**Size:** 8 · **Depends on:** TD-5556, TD-5588 · **Status:** In review
+
+### TD-5596 — A long wait doesn't cost the whole chat again
+
+A provider remembers a chat for some five minutes. While a build runs longer, or an approval waits, it forgets, and the
+next step reads everything again at the full price. In the recorded chats 42 of 42 waits over five minutes lost it.
+
+- [x] While a tool runs, the user is asked or background workers are waited for, the last request goes out again every
+      four minutes with room for one word. The answer is thrown away, and the chat shows nothing of it
+- [x] What the calls cost is in the chat's sum, under its spend cap and in the audit log, and not in the turn's cost
+- [x] They end before they cost as much as reading the chat once, on Stop, after the computer slept, and when a call
+      fails
+- [x] Where a call finds the chat forgotten, gets a long answer or is refused, the model gets no more of them until TST
+      Desk starts again. What a server refuses about such a call changes nothing about the chat's own requests
+- [x] The call never waits for a server's slot and never holds the turn up
+- [x] Only for models in `keep_prompt_warm`. The list has the one that passed a paid test, Kimi K3.2 Flash on OpenRouter
+- [ ] Between two messages of the user nothing is kept: nobody knows whether there will be a next one
+- [ ] A helper's own steps are not kept, and neither is a turn that waits on after a restart
+
+**Size:** 5 · **Depends on:** TD-5588, TD-5595 · **Status:** In review
+
 ### TD-5597 — What the user said once holds for the whole job, also after the chat was shortened
 
 A long chat is shortened for the model. Its summary was written from the newest messages, and the oldest, with what
@@ -18936,18 +18992,53 @@ one for each ended turn, so ten rounds of an unattended run sent ten. The comput
       person has written in the chat, wherever that was
 - [x] A pause and a wait for the model server leave the phone when they are over, however long it was away
 - [x] An alert says which chat it is about
-- [x] A phone may answer without opening the chat. A second answer changes nothing and is told so
+- [x] A phone may answer without opening the chat. A second answer changes nothing and is told so: the refusal names
+      the chat and the call in fields of their own (`session_id`, `tool_call_id`)
+- [x] A question that waited when the engine started anew is the same question for the phone: its notice stays, doesn't
+      ring again, and its buttons work at once
 - [x] A round of an unattended run that went well rings nobody, on any channel. One that failed does, and the end
 - [x] No text by Slack, ntfy, Discord, Telegram or email says how the work gets on: a pause says that the chat waits
 - [x] ntfy is told not to hand messages on through Google (`X-Firebase: no`)
 - [x] Whole jobs `answered-from-the-pocket` and `rounds-do-not-ring`
-- [ ] The alert's sentence about an ending is the one of the ending card, once that card is there: until then the
-      title alone (`alerts.ending_card`)
+- [x] The alert's sentence about an ending is the one of the ending card (`alerts.ending_card`)
 - [ ] "The first version is ready" as a kind of its own, once per job, comes with that event
 
 The service, the notices and the switch on the phone are the Android half of this story.
 
 **Size:** 8 · **Depends on:** TD-5441, TD-5507, TD-5579 · **Status:** In review
+
+### TD-5599 — Answer on the phone's alert, without Google: the phone
+
+Away from the computer, a person learned only from a chat service that the agent waits, and had to open the app, find
+the chat and answer there. The phone app now has a connection of its own for this, and the answer is on the alert.
+
+- [x] Settings, "This device": the switch "Alerts from this computer", off at first. Android asks twice: for notices
+      and for running in the background. The switch says how the connection stands, and what is missing
+- [x] An alert for a command has Approve, Deny and Open; one that is not whole in the notice Deny and Open; a
+      dangerous one no buttons. A command wider than one row rings without a pop-up and is whole when unfolded
+- [x] On a locked phone Approve asks for finger, face or PIN. Android 8 to 11 through a small screen of its own
+- [x] A press goes out only on a line that has just answered. "Not sent." means that it never arrives later, "Not
+      confirmed." that it may have counted, and then the phone looks again and says what is true
+- [x] Answered elsewhere, the alert leaves. Pressed here and ended otherwise, it says how it ended
+- [x] The phone looks at its line every 15 minutes, when the network changes and when the app opens, and dials again. A
+      press doesn't wait for such a look, and until it is out the last press counts
+- [x] Whatever takes a notice away but the person, an open question comes back: the switch off and on, or Android's own
+- [x] Approve pops up only under the command itself, never under a sentence such as "Not confirmed"
+- [x] A second tap on a question that is over does nothing, and one that came too late is told how it ended
+- [x] The notice names the chat; "Paused" leaves once the chat goes on; switched on again, the phone doesn't ring for what
+      ended meanwhile
+- [x] The app looks at the lock itself: a press that reaches it without Android's unlock doesn't approve on a locked phone
+- [x] The switch names each kind of alert that is off in Android's settings, and the other kinds go on
+- [x] Tests hold the unlock before Approve and the whole line under it, in the plain rules and in the phone's own classes
+- [x] A tap opens the chat, also when the app was closed. A chat that is gone is said to be gone
+- [x] Paired anew, the alerts take the new key; "Forget this computer" and a removed phone end them; an older TST Desk
+      on the computer is named as such
+- [x] No library was added, and the web view sends no usage numbers to Google
+- [ ] Two nights and the ten-minute test on a real phone: nothing here has been tried on one yet
+
+The messages and the computer's side are the engine's half of this story.
+
+**Size:** 8 · **Depends on:** TD-5441, TD-5507 · **Status:** In review
 
 ### TD-5603 — Agents go on when the window is gone (the outer app)
 
@@ -19093,6 +19184,7 @@ else. The app still asks and still reads the answers, and the to-do loop decides
 - [x] No line about the goal, and no answer about a step or an item, in the chat, a chat opened again, its older
       messages, a copied reply, reading aloud, the search, a notice, a mail, Telegram or a scheduled report. Also when
       the line comes in pieces, is cut and continued, is bold, in a code block, or in Spanish or German
+- [x] A reply that begins with "Goal: met" or "Goal: not met", alone on the first line and with the report below it, shows the report only
 - [x] What the agent writes about its checks in the last check goes to the reply's thinking and the chat's log. The
       agent's own conversation keeps every word
 - [x] A corrected report stands below the first one, under "This replaces the reply above:", and only it is sent on
@@ -19102,10 +19194,20 @@ else. The app still asks and still reads the answers, and the to-do loop decides
 - [x] The agent is asked to weigh the goal in its thinking, to say what works, what doesn't and what it needs, and to
       put a new report below "New reply:"
 - [x] A blocked step has `ask` (what the person must decide, give or do) or `waits_for`, a sentence that the ending
-      says. For what comes by itself it adds "Write to me when it is finished.", because nothing wakes the agent
+      says. Nothing wakes the agent for what comes by itself, so its card has "Go on now"
 - [x] A restart at any moment from the report to the turn's end keeps the report. An older log opens as before
 - [x] The banner of a paused chat and the card of a run that stopped don't say how the work got on
-- [ ] The card: a title and one sentence, with the rest in the panel
+- [x] The card is a title and at most one plain sentence: "Needs you", "Not finished", "Waiting", "Done, not checked"
+      or "Done". It names no step, no goal and no reason of the app's own
+- [x] A tap on its title opens the Plan pane, with the question above each step, the checks that failed, the files
+      changed since, and what is left from an earlier job
+- [x] The notice, the alerts, a mail, the row of a scheduled job, the list of chats, the status line, a screen reader
+      and `tst run` say the same title and sentence
+- [x] Nothing stands below the card. What never ran because no goal was written is in the Plan pane, and a notice, an
+      alert and a mail hold the reply and the card alone: also no "The done-check still fails: ...". `tst run` still
+      prints what never ran, because a terminal has no Plan pane
+- [x] An older chat gets its cards when it is opened, and its file stays as it is. An older engine's ending shows its
+      title
 - [ ] The same for jobs without a person at the window, for helpers and for Grok
 
 **Size:** 13 · **Depends on:** TD-5466, TD-5555, TD-5587, TD-5589 · **Status:** In progress
@@ -19134,6 +19236,32 @@ refused every merge from a chat's own copy.
 `docker run image sh -c '…'`, `python -c`): TD-5610.
 
 **Size:** 8 · **Depends on:** TD-5571, TD-5574, TD-5581, TD-5605 · **Status:** In review
+
+### TD-5609 — A check never does the work again
+
+An agent sent 13 invitations with `./send.sh` and looked at the mail log. Then it wrote the report, and the app put the
+sending back: "Yes needs a check run after your last edit, and none ran. Run the check now." The check was the script
+that sends, so 13 people got a second invitation.
+
+- [x] Wherever the app asks for a check it asks for a look at the result that changes nothing, and says that what went
+      out would go out twice: the step put back, the edit that waits, the review rounds, the checks left at the end,
+      the advice, the guide, the tool that writes the list, the prompt and the goal that the app writes itself
+- [x] A step's check is named as a command to run only when every word of it says that it tests, builds, lints or
+      only looks: `./check_and_send.sh` and `npm run build:deploy` are not
+- [x] A step whose own work was an action and no edit, and that was looked at after it, isn't made old by the report
+      that another step writes. The app goes by the calls it saw while the step was in progress, not by its name
+- [x] A second script is no look at the first, and what changed since the step acted counts, whatever test passed since
+- [x] Code, pages, settings, data and every document that was there, or that lies among others, make a step old as
+      before, and so does every edit for a step that was tested, built, linted, seen on a screen or that edited
+      something itself
+- [x] A step that already did something is not told to be worked again: not under the list, and not when the turn ends
+- [x] The document is still unchecked, and its own step wants a look at it
+- [x] It holds after a restart, a retry and a new name for the step
+- [x] The recorded jobs, answer by answer: which steps still go back, and that no unchecked edit is let through
+- [x] Whole jobs: an agent that does word for word what the app says sends its letters once, and code that is edited
+      after its tests goes back
+
+**Size:** 5 · **Depends on:** TD-5481, TD-5502, TD-5580 · **Status:** In review
 
 ### TD-5610 — Five small things the builders had left open
 

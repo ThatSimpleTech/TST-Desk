@@ -23,7 +23,7 @@ import base64
 import functools
 import json
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -103,6 +103,7 @@ from .fallback import BackupChain, TurnBackups, announce_switch, backup_wanted
 from .goal_steps import GATE_CODE, NO_GOAL, PUNCH_NO_GOAL, TurnGoalSteps, sets_goal
 from .hooks import HOOK_BLOCKED_NOTE, with_hook_context
 from .image_fit import fit_images
+from .keep_warm import KeepWarm, kept_warm
 from .keychain import KeychainError
 from .last_request import FullReads
 from .local_time import with_sent_note
@@ -218,6 +219,7 @@ from .todo_loop import (
     request_messages,
     worded_for,
 )
+from .todo_notes import with_page_check
 from .tools import ToolDispatcher, ToolRegistry
 from .tools.aliases import rename_calls
 from .tools.arguments import parse_arguments
@@ -226,9 +228,11 @@ from .tools.boundary import PathGuard
 from .tools.consult import offered_tools
 from .tools.delegate_named import with_named_workers, with_worker_mentions
 from .tools.dispatch import build_decision_request, canonicalize_path_fields
+from .tools.pictures import with_compact_pictures
 from .tools.results import ToolResult as DispatchResult
 from .tools.tool_search import TOOL_SEARCH_NAME
 from .tools.typed_text import mask_typed_text
+from .turn_card import goal_answer, make_card
 from .turn_fold import FoldState, fold_long_turn
 from .turn_images import drop_unsendable_images
 from .turn_outcome import TurnEnding, turn_ending, waits_for_answer
@@ -612,6 +616,17 @@ async def _emit_turn_complete(
     if not failed and error_code is None:
         ending = waits_for_answer(ending, session.asks.need())
     duration = time.time() - turn_start
+    card = None
+    if ending is not None:
+        goal = goal_answer(session.event_log.all_events)
+        card = make_card(
+            ending.outcome,
+            ending.needs,
+            ending.before,
+            goal,
+            session.task_list,
+            held=session.asks.waiting,
+        )
     await session.event_log.add(
         TurnComplete(
             session_id=session.id,
@@ -624,6 +639,7 @@ async def _emit_turn_complete(
             outcome=ending.outcome if ending is not None else None,
             needs=ending.needs if ending is not None else [],
             before=ending.before if ending is not None else [],
+            card=card,
             not_loaded=session.not_loaded,
             not_run=not_run,
             failure=failure,
@@ -896,7 +912,7 @@ async def _stream_and_parse(
         ),
         session.router.fast_extra_body if session.router is not None else None,
     )
-    asked = time.time()
+    asked, clock = time.time(), time.monotonic()
     stream = _stream_turn(
         provider,
         model_slug,
@@ -1047,6 +1063,18 @@ async def _stream_and_parse(
             on_usage(usage)
     elif began and tracker.full_reads is not None:
         tracker.full_reads.answering(server, model_slug, time.time())
+    if tracker.keep_warm is not None:
+        # TD-5596: what a long wait would have the provider forget.
+        sent = ChatCompletionRequest(
+            model=model_slug,
+            messages=list(messages),
+            tools=tool_definitions,
+            extra_body=level,
+            cache_prompt=cache_prompt,
+        )
+        tracker.keep_warm.answered(
+            provider, sent, usage, tier, tier_cfg, took=time.monotonic() - clock
+        )
 
     # TD-5569: arguments can spell half a character too, and every reader of
     # them (a path, a file's text) would fail on it.
@@ -1619,37 +1647,38 @@ async def _build_assistant_tool_call(
 def _cu_offered(
     definitions: list[ProviderToolDefinition] | None,
     *,
-    browser: bool = True,
+    browser: Collection[str] | None = None,
     github: bool = True,
 ) -> list[ProviderToolDefinition] | None:
     """CU-01: desktop tools are not offered while computer use is off or stopped.
 
-    TD-5471: nor the browser tools while *browser* is false, that is while
-    the browser is not there (no TST Desk app, or the stand-in mock). TD-5579:
+    TD-5471: nor a browser tool that *browser* doesn't name, that is while its
+    browser is not there (no TST Desk app, no Chrome, or the stand-in mock); None
+    is all of them. TD-5579:
     nor the GitHub tools while *github* is false: nobody is signed in there.
     """
     closed = cu_gate.closed_reason() is not None
-    if definitions is None or (not closed and browser and github):
+    if definitions is None or (not closed and browser is None and github):
         return definitions
 
     def hidden(name: str) -> bool:
         return (
             (closed and cu_gate.is_gated_tool(name))
-            or (not browser and is_browser_tool(name))
+            or (browser is not None and is_browser_tool(name) and name not in browser)
             or (not github and name in GITHUB_TOOLS)
         )
 
     return [d for d in definitions if d.function is None or not hidden(d.function.name)]
 
 
-async def browser_offered(dispatcher: ToolDispatcher | None) -> bool:
-    """Whether this turn offers the browser tools (TD-5471).
+async def browser_offered(dispatcher: ToolDispatcher | None) -> frozenset[str] | None:
+    """The browser tools this turn offers (TD-5471), or None for all of them.
 
     The dispatcher's browser answers; one with no browser handlers bound,
-    as in most tests, offers them.
+    as in most tests, offers them all.
     """
-    check = dispatcher.browser_available if dispatcher is not None else None
-    return check is None or await check()
+    check = dispatcher.browser_tools_there if dispatcher is not None else None
+    return None if check is None else await check()
 
 
 async def github_offered(dispatcher: ToolDispatcher | None, session: Session) -> bool:
@@ -1703,7 +1732,9 @@ def _batch_calls(
 
 #: The goal gate's texts for a call made before there is a goal. Its other
 #: texts (answer first, check first) share ``GATE_CODE``.
-_NO_GOAL_YET = frozenset({NO_GOAL, PUNCH_NO_GOAL})
+_NO_GOAL_YET = frozenset(
+    with_page_check(text, there) for text in (NO_GOAL, PUNCH_NO_GOAL) for there in (False, True)
+)
 
 
 async def _dispatch_and_append_results(
@@ -1860,14 +1891,17 @@ async def _dispatch_and_append_results(
                     await place.was_cut()
                 r = told
             await say(r)
-            ended[r.tool_call_id] = r
+            # TD-5595: the model gets a large picture in its final form from the start. The
+            # log, which has no pictures, doesn't wait for that.
+            ended[r.tool_call_id] = await with_compact_pictures(r)
             # After the last one the conversation is saved in any case, below.
             if await append_ended() and must_stay and upcoming is not None:
                 await session.conversation_changed()
 
     await append_ended()
     if to_run:
-        await dispatcher.dispatch_many(to_run, session, on_result=on_result)
+        async with kept_warm(session):
+            await dispatcher.dispatch_many(to_run, session, on_result=on_result)
         # A call that no other one waits for any more, when one before it was left out.
         for call_id, _, arguments in dispatch_items:
             if call_id in ended:
@@ -2388,6 +2422,7 @@ async def agent_loop(
     tracker = CostTracker(config)
     tracker.full_reads = FullReads()
     tracker.full_reads.go_on_from(session.event_log.all_events)
+    tracker.keep_warm = KeepWarm(session, tracker, config)
     # JOURNEY1-14: carry what this chat spent before this loop started, so
     # the meter and the spend cap go on across a restart. Before the tracker
     # is published, so nothing recorded meanwhile is counted twice. A read
@@ -2853,7 +2888,8 @@ async def agent_loop(
         """
         nonlocal todo_end
         if owes_the_turn(session):
-            await wait_for_workers(session)
+            async with kept_warm(session):
+                await wait_for_workers(session)
             if session.cancel_requested:
                 return "over"
             if session.stop_turn_requested:
@@ -3139,6 +3175,8 @@ async def agent_loop(
         workers = await load_workers_async(session.workspace_path)
         # TD-5471: asked once per turn; the answer holds for its model calls.
         browser_here = await browser_offered(tool_dispatcher)
+        # Named in the notes only where it is really there; None says nothing of it (TD-5591).
+        session.page_checks = "browser_check" in (browser_here or ())
         github_here = await github_offered(tool_dispatcher, session)
         turn_tool_definitions = worded_for(
             with_named_workers(
@@ -3759,6 +3797,8 @@ async def agent_loop(
                 plan_mode=router.plan_mode,
                 ultracode=router.ultracode,
                 workers_named=bool(named_workers),
+                skills=assembled.has_skills,
+                jobs=bool(session.shell_jobs.list()),
             )
             reoffer = _reoffer(mcp_deferral, tool_definitions, session, tier, messages, wanted)
             tool_definitions = reoffer(tier_cfg, counter)

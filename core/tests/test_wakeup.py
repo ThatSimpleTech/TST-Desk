@@ -15,11 +15,10 @@ from tests.test_autonomy_loop import _wire_autonomy, make_charter
 from tests.test_checkpoint import _git, make_repo
 from tests.test_dispatch import make_config
 from tests.test_loop import start_loop as start_text_loop
-from tstd.autonomy.breakers import (
-    ABOUT_PROGRESS,
-)
+from tstd.autonomy.breakers import FILE_THRASH, TESTS_RED, TOOL_LOOP
 from tstd.autonomy.dod import DodItemResult, DodPoll
 from tstd.autonomy.ledger import DecisionLedger, LedgerEntry
+from tstd.autonomy.revert import DRIFT_STOP
 from tstd.autonomy.runner import (
     DOD_MET,
     WAITS_FOR_YOU,
@@ -98,7 +97,8 @@ class TestAdvanceEmits:
         assert await advance_autonomy(session) is False
         events = _summaries(session)
         assert events and events[0].reason == "breaker: validator drift"
-        assert "breaker: validator drift" in notified[0]
+        assert notified[0].startswith("Autonomy stopped: The run is waiting for you\n")
+        assert "breaker" not in notified[0]
 
 
 class TestInteractiveNeverEmits:
@@ -209,7 +209,7 @@ class TestNotifyChannels:
             assert "Branch:" in body
             assert "Ledger:" in body
 
-    @pytest.mark.parametrize("reason", ABOUT_PROGRESS)
+    @pytest.mark.parametrize("reason", (TESTS_RED, FILE_THRASH, TOOL_LOOP, DRIFT_STOP))
     def test_how_the_work_got_on_stays_out_of_the_text(self, reason: str) -> None:
         summary = AutonomySummary(
             session_id="s", reason=reason, branch="b", ledger_path=LEDGER_RELATIVE_PATH, seq=1

@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 from urllib.parse import parse_qs, urlsplit
 
+from ..in_time import in_time
 from .microsoft_models import TIMEOUT_MESSAGE, Callback, MicrosoftError
 
 _PAGE = (
@@ -106,7 +107,7 @@ class LoopbackAuth:
         if future is None:
             raise MicrosoftError("Sign-in could not listen on this machine.")
         try:
-            return await asyncio.wait_for(future, timeout_seconds)
+            return await in_time(future, timeout_seconds)
         except TimeoutError:
             raise MicrosoftError(TIMEOUT_MESSAGE, phase="expired") from None
         finally:
@@ -134,7 +135,7 @@ class LoopbackAuth:
                 await _write(writer, _MISSED)
                 return
             try:
-                raw = await asyncio.wait_for(reader.read(_READ_LIMIT), timeout=5)
+                raw = await in_time(reader.read(_READ_LIMIT), timeout=5)
             except TimeoutError:
                 raw = b""
             callback = callback_from_request(raw)

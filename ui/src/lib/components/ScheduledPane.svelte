@@ -33,7 +33,8 @@
 		jobFormCopy,
 		jobMeta,
 		jobMissed,
-		jobNeedsYou,
+		jobCard,
+		jobLeft,
 		jobSkipped,
 		jobSpent,
 		jobWaiting,
@@ -172,15 +173,16 @@
 </script>
 
 {#snippet card(row: JobEntry)}
+	{@const end = jobCard(row)}
 	<div
 		class="card"
 		data-part="scheduled-card card"
-		class:card-failed={jobFailed(row)}
+		class:card-failed={jobFailed(row) || end === 'not_finished'}
 		class:card-missed={jobMissed(row)}
 		class:card-skipped={jobSkipped(row)}
 		class:card-waiting={jobWaiting(row)}
-		class:card-needs-you={jobNeedsYou(row)}
-		data-state={states({ failed: jobFailed(row), missed: jobMissed(row), skipped: jobSkipped(row), waiting: jobWaiting(row), 'needs-you': jobNeedsYou(row) })}
+		class:card-needs-you={end === 'needs_you'}
+		data-state={states({ failed: jobFailed(row) || end === 'not_finished', missed: jobMissed(row), skipped: jobSkipped(row), waiting: jobWaiting(row), 'needs-you': end === 'needs_you' })}
 	>
 		<span class="card-name" data-part="scheduled-card-name">{row.instruction}</span>
 		{#if row.origin === 'agent'}
@@ -210,18 +212,18 @@
 		<span
 			class="card-run"
 			data-part="scheduled-card-run"
-			class:run-failed={jobFailed(row) && !row.running}
+			class:run-failed={(jobFailed(row) || end === 'not_finished') && !row.running}
 			class:run-missed={jobMissed(row) && !row.running}
 			class:run-skipped={jobSkipped(row) && !row.running}
 			class:run-waiting={jobWaiting(row) && !row.running}
-			class:run-needs-you={jobNeedsYou(row) && !row.running}
-			data-state={states({ failed: jobFailed(row) && !row.running, missed: jobMissed(row) && !row.running, skipped: jobSkipped(row) && !row.running, waiting: jobWaiting(row) && !row.running, 'needs-you': jobNeedsYou(row) && !row.running })}>{jobActivity(row)}</span
+			class:run-needs-you={end === 'needs_you' && !row.running}
+			data-state={states({ failed: (jobFailed(row) || end === 'not_finished') && !row.running, missed: jobMissed(row) && !row.running, skipped: jobSkipped(row) && !row.running, waiting: jobWaiting(row) && !row.running, 'needs-you': end === 'needs_you' && !row.running })}>{jobActivity(row)}</span
 		>
 		{#if row.last_summary}
 			<p class="card-summary" data-part="scheduled-card-summary">{row.last_summary}</p>
 		{/if}
 		<ScheduledHistory jobId={row.id} />
-		{#if (jobWaiting(row) || jobNeedsYou(row)) && row.last_session_id}
+		{#if (jobWaiting(row) || jobLeft(row)) && row.last_session_id}
 			{#if missing[row.last_session_id]}
 				<p class="gone" data-part="scheduled-gone">{sessionMissingCopy()}</p>
 			{:else}

@@ -44,7 +44,7 @@ _ASKS = frozenset(
     | {"mysql", "psql", "redis-cli", "sqlite3", "ssh", "test", "wget"}
 )
 #: Tools with a command that checks: `cargo test`, `go vet`, `terraform validate`.
-_TOOLS = TASK_RUNNERS | frozenset(
+CHECK_TOOLS = TASK_RUNNERS | frozenset(
     {"cargo", "dart", "dotnet", "flutter", "go", "golangci-lint", "mix", "playwright"}
     | {"prettier", "ruff", "swift", "terraform", "tofu", "vite"}
 )
@@ -112,7 +112,7 @@ def given_code(words: Sequence[str]) -> bool:
 def known_check(words: Sequence[str]) -> bool:
     """Whether *words* begin with a program known by its name and say that they check:
     ``npm test`` in ``docker run --rm node:20 npm test``, not the ``test`` in it."""
-    known = words[0] in CHECK_PROGRAMS | _TOOLS or INTERPRETERS.match(words[0])
+    known = words[0] in CHECK_PROGRAMS | CHECK_TOOLS or INTERPRETERS.match(words[0])
     return bool(known) and plainly_a_check(words)
 
 
@@ -135,7 +135,7 @@ _KINDS = {
 def kinds_of(words: Sequence[str]) -> frozenset[str]:
     """Which kinds of check *words* name: ``npm run test:lint`` tests and lints."""
     for word in words:
-        tokens = {*_tokens(word), word}
+        tokens = {*name_tokens(word), word}
         found = {kind for kind, names in _KINDS.items() if names & tokens}
         if {"type", "check"} <= tokens:
             found.add("typecheck")
@@ -160,15 +160,16 @@ def _any_says(words: Iterable[str]) -> bool:
 
 
 def _says(name: str) -> bool:
-    return any(token in _WORDS | CHECK_PROGRAMS for token in _tokens(name))
+    return any(token in _WORDS | CHECK_PROGRAMS for token in name_tokens(name))
 
 
 def _named_for_it(file: str) -> bool:
     """Whether a file is named for a check: ``run_tests.sh`` and ``check_invoice.py``
     are, ``seed_test_data.py`` is not."""
-    tokens = _tokens(file.rsplit(".", 1)[0])
+    tokens = name_tokens(file.rsplit(".", 1)[0])
     return any(token in _WORDS | CHECK_PROGRAMS for token in (*tokens[:1], *tokens[-1:]))
 
 
-def _tokens(name: str) -> list[str]:
+def name_tokens(name: str) -> list[str]:
+    """The words that a name is made of: ``run_tests.sh`` is run, tests and sh."""
     return [token.lower() for token in _TOKEN.findall(name)]

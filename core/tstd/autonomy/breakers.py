@@ -31,8 +31,9 @@ if TYPE_CHECKING:
 TESTS_RED = "breaker:tests_red"
 FILE_THRASH = "breaker:file_thrash"
 TOOL_LOOP = "breaker:tool_loop"
-#: These say how the work got on. No alert and no message carries them.
-ABOUT_PROGRESS = (TESTS_RED, FILE_THRASH, TOOL_LOOP)
+#: How these stops and the one for drift begin. They say how the work got on, so no alert
+#: and no message carries them.
+ABOUT_PROGRESS = "breaker:"
 
 DEFAULT_TESTS_RED_N = 3
 DEFAULT_FILE_THRASH_N = 15

@@ -65,13 +65,15 @@ _THEN = (
 
 _CHECKS = (
     "check is the real check that shows the item works: tests or a build for code, using it for "
-    "an app, screenshots for anything visual, a run on real data for R&D, a re-read for writing. "
+    "an app, screenshots for anything visual, a run on real data for R&D, a re-read for writing, "
+    "a look at what arrived for anything sent, paid or deployed. "
 )
 
 _PUNCH_CHECKS = (
     "check is the real check that shows the item works: tests or a build for code, using it for "
     "an app, screenshots and close-ups of each named part for anything visual, measured gaps and "
-    "contacts for 3D, a run on real data for R&D, a re-read for writing. "
+    "contacts for 3D, a run on real data for R&D, a re-read for writing, a look at what arrived "
+    "for anything sent, paid or deployed. "
 )
 
 #: TD-5597. A chat needs no list for it: "and never touch the css folder" can come with a
@@ -92,8 +94,8 @@ TASK_LIST_DESCRIPTIONS: dict[str, str] = {
     + _THEN
     + _RULES_TOO
     + _CHECKS
-    + "The turn cannot end with items open. When all are closed, review rounds re-run the checks "
-    "until one finds nothing.",
+    + "The turn cannot end with items open. When all are closed, review rounds check the work "
+    "again until one finds nothing.",
     "end_check": _GOAL_AND_LIST
     + _FIRST_CALL
     + _THEN
@@ -131,8 +133,8 @@ def task_list_description(mode: str, review: str) -> str:
 #: The same words in every mode (TD-5597): a rule holds whatever the to-do loop does.
 _RULES = (
     'What the user says holds for the whole chat ("never touch the css folder"), each copied '
-    "word for word from their message. The app keeps them at the end of every request. Send "
-    "only new ones; without tasks the list stays as it is."
+    "word for word from their message. Send only new ones: the app keeps them. Without tasks "
+    "the list stays as it is."
 )
 _LIFTED = "Rules the user has taken back in a newer message. Without their words the rule stays."
 _LIFTED_ITEM: dict[str, Any] = {
@@ -155,7 +157,7 @@ def _parameters(*, by_number: bool) -> dict[str, Any]:
     ``loop.enforcement`` has it send the whole list each time."""
     part = {"type": "string", "minLength": 1, "maxLength": GOAL_PART_MAX_CHARS}
     waiting = {
-        name: {"type": "string", "description": "Only of a blocked item; up to 300 characters."}
+        name: {"type": "string", "description": "Of a blocked item, up to 300 characters."}
         for name in ("ask", "waits_for")
     }
     number = {

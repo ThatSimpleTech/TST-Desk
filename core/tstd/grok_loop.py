@@ -31,6 +31,7 @@ from .grok_acp import (
     prompt_image_supported,
 )
 from .grok_home import acp_mcp_servers, media_kind, resolve_workspace_file, sniff_local_url
+from .in_time import in_time
 from .local_time import with_sent_note
 from .logging import get_logger
 from .protocol import (
@@ -669,7 +670,7 @@ async def _interrupt_prompt(
         with contextlib.suppress(GrokEngineError):
             await acp.cancel(grok_id)
     try:
-        await asyncio.wait_for(prompt_task, timeout=PROMPT_CANCEL_GRACE_S)
+        await in_time(prompt_task, timeout=PROMPT_CANCEL_GRACE_S)
         return
     except TimeoutError:
         prompt_task.cancel()

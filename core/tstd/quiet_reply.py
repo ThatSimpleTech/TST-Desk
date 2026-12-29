@@ -2,8 +2,9 @@
 
 The app asks the agent two things that no person wants to read: whether a finished step does
 its part, answered on the first line of a reply, and at the end how the goal stands, answered
-on the last. The agent weighs both in its thinking, and what it writes about them is for the
-app alone. The person reads the result.
+on the last (that answer alone on the first line, with the report below it, goes too). The
+agent weighs both in its thinking, and what it writes about them is for the app alone. The
+person reads the result.
 
 :func:`sort_reply` is the whole rule, for a reply that has ended. :class:`QuietReply` gives
 the same while the reply streams: it holds back only what may still turn out to be for the
@@ -16,10 +17,17 @@ A reply is never lost: what the rule can't tell is shown.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
-from .goal_end import goal_line_begins, goal_span, partial_goal_line, read_goal
+from .goal_end import (
+    goal_line_begins,
+    goal_span,
+    is_goal_alone,
+    partial_goal_line,
+    read_goal,
+    report_below_goal,
+)
 from .goal_steps import read_answer
 from .late import late_re as re
 
@@ -63,6 +71,13 @@ _MONTH = re.compile(
     r"(?:jan|feb|m\u00e4r|mar|apr|ma[iy]|jun|jul|aug|sep|o[ck]t|nov|de[cz]|ene|abr|ago|dic)\w*\b",
     re.IGNORECASE,
 )
+#: After a number and a full stop ("it says 14. Which one?") these begin a new sentence.
+_ASKS = re.compile(
+    r"[\u00bf\"'(]*(?:which|what|who|when|where|why|how|is|are|do|does|should|shall|can|may|will|"
+    r"welche\w*|was|wer|wann|wo|wie|soll\w*|ist|sind|darf|"
+    r"qu\u00e9|cu\u00e1l|qui\u00e9n|cu\u00e1ndo|d\u00f3nde|c\u00f3mo)\b",
+    re.IGNORECASE,
+)
 
 
 def _open(text: str) -> bool:
@@ -74,16 +89,22 @@ def _open(text: str) -> bool:
     )
 
 
-def sentences(line: str) -> list[str]:
+def sentences(line: str, *, for_card: bool = False) -> list[str]:
     """The sentences of one line, with nothing cut out. In doubt after a number one ends:
-    what is cut off there is shown."""
+    what is cut off there is shown. The card (*for_card*) shows one alone, so for it a number
+    ends one only before a question."""
     found: list[str] = []
     start = 0
     for gap in _SPACE.finditer(line):
         short = _NO_END.search(line[max(0, gap.start() - 12) : gap.start()])
         after = line[gap.end() :]
         if short is not None and not (
-            short.group()[0].isdigit() and not after[:1].islower() and not _MONTH.match(after)
+            short.group()[0].isdigit()
+            and (
+                _ASKS.match(after)
+                if for_card
+                else not after[:1].islower() and not _MONTH.match(after)
+            )
         ):
             continue
         if _open(line[: gap.end()]) or (
@@ -197,11 +218,17 @@ def _behind_answer(reply: str, left: str) -> str:
 
 
 def sort_reply(
-    reply: str, asked: Asked, *, calls: bool = False, cut: bool = False, repeat: bool = False
+    reply: str,
+    asked: Asked,
+    *,
+    calls: bool = False,
+    cut: bool = False,
+    repeat: bool = False,
+    first: bool = True,
 ) -> Pieces:
     """For whom each piece of *reply* is. *calls*: tool calls came with it. *cut*: the output
     limit or Stop ended it. *repeat*: it only says the report or the app's note again
-    (:func:`tstd.goal_end.says_nothing_new`)."""
+    (:func:`tstd.goal_end.says_nothing_new`). *first*: it begins with its first line."""
     if asked.last_check:
         found = _NEW_REPLY.search(reply)
         if found:
@@ -209,6 +236,14 @@ def sort_reply(
             if any(kind == "say" for kind, _ in rest):
                 return [("think", reply[: found.end()]), ("new", ""), *rest]
             return [("think", reply)]
+    if first and (asked.goal or asked.last_check) and not (asked.step and answers_step(reply)):
+        begins = report_below_goal(reply)
+        if begins is not None:
+            below = replace(asked, step=False)
+            sorted_below = sort_reply(
+                reply[begins:], below, calls=calls, cut=cut, repeat=repeat, first=False
+            )
+            return [("think", reply[:begins]), *sorted_below]
     if asked.last_check and not asked.changed:
         beside = _without_line(reply)
         if (
@@ -220,7 +255,7 @@ def sort_reply(
                 or not (_CHECKS.search(beside) or _less(reply, beside, asked.stands))
             )
         ):
-            return sort_reply(reply, Asked(step=asked.step, goal=True))
+            return sort_reply(reply, Asked(step=asked.step, goal=True), first=False)
         if (
             calls
             or cut
@@ -339,6 +374,9 @@ class QuietReply:
         self._new = False  # "New reply:" has come
         self._new_said = False
         self._head = asked.last_check or asked.step  # how it begins is still open
+        self._top = True  # whether its first line answers about the goal, above a report
+        self._beside = 0  # how much of that line a cut let out, before a report had begun
+        self._above = 0  # the same, once such a report has begun: it is no part of it
         self._line = ""  # from the beginning of the last line that is out
         self._given = 0  # how much of that is out
         self._fenced = False  # a code block had begun before that line
@@ -392,6 +430,18 @@ class QuietReply:
         if not (self.asked.goal or self._new):
             fresh, self._line, self._given = self._line[self._given :], "", 0
             return self._say(fresh, out)
+        if self._top:
+            begins = self._below_goal()
+            if begins is None:
+                return out
+            self._top = False
+            if begins:
+                self._line = self._line[begins:]
+                self._above = self._beside
+                if self._above == len(self.shown):
+                    self._ruled = []
+                self._given = self._out_of(self._line)  # it was cut before that was known
+                self._ruled = [self._line[: self._given]]
         end = _solid(self._line[: self._held()])
         if end <= self._given:
             return out
@@ -417,7 +467,7 @@ class QuietReply:
     def _out_of(self, text: str) -> int:
         """How much of *text* the person has, all from its beginning. What a cut has let out
         may count or not: "Go" turned out to be the goal line, or not to be it."""
-        return max(_same(text, "".join(self._ruled)), _same(text, self.shown))
+        return max(_same(text, "".join(self._ruled)), _same(text, self.shown[self._above :]))
 
     def _begun(self) -> str | None:
         """What the reply begins with for the person, or None while that is open."""
@@ -433,7 +483,20 @@ class QuietReply:
         if (answer or len(line.split()) <= _FEW_WORDS) and not (newline and rest.strip()):
             return None
         parts = _opening(whole, self.asked) if answer else None
+        self._top = self._top and not answer
         return whole if parts is None else _behind_answer(whole, parts[1])
+
+    def _below_goal(self) -> int | None:
+        """Where the reply begins for the person when its first line only says how the goal
+        stands, above a report, 0 when it doesn't, or None while that is open."""
+        line, newline, _ = self._line.lstrip().partition("\n")
+        if not newline:
+            marks = _MARKS.match(line)
+            return None if _is_label(line[marks.end() if marks else 0 :]) else 0
+        if not is_goal_alone(line):
+            return 0
+        # A line that has not ended may still belong to the answer: "Not done: nothing".
+        return report_below_goal(self._line[: self._line.rfind("\n") + 1])
 
     def _held(self) -> int:
         """From where on the text may be the goal line."""
@@ -475,7 +538,10 @@ class QuietReply:
         later._ruled, later._in_line = [*self._ruled], [*self._in_line]
         later._chars = self._chars
         later._new, later._new_said = self._new, self._new_said
-        later._head = self._head
+        later._head, later._top = self._head, self._top
+        later._beside, later._above = self._beside, self._above
+        if self._top and report_below_goal(self._line or self.whole) is None:
+            later._beside = len(self.shown)
         line = self._line
         if self._cut_line:  # cut once more before that line ended
             before = line[: len(line) - len(self._cut_line)] if self._begins_anew() else line

@@ -42,6 +42,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 from urllib.parse import urlsplit
 
+from ..in_time import in_time
 from ..logging import get_logger
 
 log = get_logger("tstd.sandbox.proxy")
@@ -229,7 +230,7 @@ class EgressProxy:
 
     async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
-            head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), HEAD_TIMEOUT)
+            head = await in_time(reader.readuntil(b"\r\n\r\n"), HEAD_TIMEOUT)
         except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, TimeoutError):
             await _answer(writer, 400, "The request head was incomplete or too long.")
             return
@@ -253,9 +254,7 @@ class EgressProxy:
             await _answer(writer, refused.status, refused.reason)
             return
         try:
-            up_reader, up_writer = await asyncio.wait_for(
-                self._connect(address, port), CONNECT_TIMEOUT
-            )
+            up_reader, up_writer = await in_time(self._connect(address, port), CONNECT_TIMEOUT)
         except (OSError, TimeoutError) as exc:
             reason = f"Could not connect to {host}:{port}: {exc.__class__.__name__}"
             await self._decide(grant, host, port, "deny", reason, address)
@@ -290,7 +289,7 @@ class EgressProxy:
                 raise Refused(403, f"{name} is refused: {why}.", host=name, port=port)
             return name
         try:
-            answers = await asyncio.wait_for(self._resolve(name, port), CONNECT_TIMEOUT)
+            answers = await in_time(self._resolve(name, port), CONNECT_TIMEOUT)
         except (OSError, TimeoutError) as exc:
             raise Refused(502, f"{name} did not resolve: {exc}", host=name, port=port) from exc
         if not answers:

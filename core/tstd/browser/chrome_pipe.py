@@ -30,6 +30,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, BinaryIO, NamedTuple, Protocol
 
+from ..in_time import in_time
 from ..logging import get_logger
 
 log = get_logger("tstd.browser")
@@ -391,12 +392,12 @@ class ChromePipe:
         self._closing = True
         self._out.put(None)
         try:
-            await asyncio.wait_for(self._over.wait(), within_s)
+            await in_time(self._over.wait(), within_s)
         except TimeoutError:
             self._process.kill()
             # What was killed is cleared away by the reading thread.
             with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(self._over.wait(), END_WITHIN_S)
+                await in_time(self._over.wait(), END_WITHIN_S)
 
     # -- the two threads ----------------------------------------------------
 

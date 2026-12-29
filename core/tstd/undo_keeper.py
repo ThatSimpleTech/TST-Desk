@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 from .data_version import read_only
 from .data_writes import write_off_loop
+from .in_time import in_time
 from .logging import get_logger
 from .undo_calls import ChatUndo, folders_of
 from .undo_store import UndoStore
@@ -114,7 +115,7 @@ class UndoKeeper:
 
 async def _is_set_within(event: asyncio.Event, seconds: float) -> bool:
     with contextlib.suppress(TimeoutError):
-        await asyncio.wait_for(event.wait(), timeout=seconds)
+        await in_time(event.wait(), timeout=seconds)
     return event.is_set()
 
 

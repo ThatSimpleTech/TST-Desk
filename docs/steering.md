@@ -162,6 +162,10 @@ folder that is not a repo is walked instead, and that walk skips hidden director
 `.local`, `.npm` and the like), which on a home folder are nearly every file. The agent can
 still list or read anything the map leaves out; the map only saves it a first look.
 
+A model with a window of 32,768 tokens or less gets the folders with the number of files in each
+when the list of files would take more than 3% of its window (TD-5595). When even the folders are
+too many, the deeper ones are counted in the ones above them.
+
 ### When an edit takes effect
 
 Steering is re-resolved at the top of every turn. Save the file and the next message picks it

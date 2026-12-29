@@ -13,6 +13,17 @@
         android:required="false" />
     <!-- TD-5145: open an APK the agent sent in Android's installer. Android still asks the user every time. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- TD-5599: alerts from this computer, over the app's own connection. The first two are asked for
+         only when the switch in Settings is turned on; the others Android gives without asking. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <!-- Android wants this one from an app that stays connected to a device. Nothing here changes the network. -->
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <application
         android:allowBackup="false"
@@ -26,6 +37,10 @@
         <meta-data
             android:name="android.webkit.WebView.EnableSafeBrowsing"
             android:value="false" />
+        <!-- TD-5599: and Android's web view sends Google no usage numbers from this app. -->
+        <meta-data
+            android:name="android.webkit.WebView.MetricsOptOut"
+            android:value="true" />
 
         <!-- singleTask: a pairing link reuses the running viewer instead of stacking a second one. -->
         <activity
@@ -59,6 +74,31 @@
         <activity
             android:name="com.journeyapps.barcodescanner.CaptureActivity"
             tools:node="remove" />
+
+        <!-- TD-5599: the alerts have a process of their own, so that the page and its busy connection
+             don't stay awake with them all night. -->
+        <service
+            android:name=".AlertService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice"
+            android:process=":alerts" />
+        <receiver
+            android:name=".AlertReceiver"
+            android:exported="false"
+            android:process=":alerts">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+        <!-- Approve on Android 8 to 11: asks for the finger or the PIN, then sends. It shows nothing itself. -->
+        <activity
+            android:name=".ApproveActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:process=":alerts"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <!-- TD-5145: files the agent sent, read-only, shared per intent with the app that opens them. -->
         <provider

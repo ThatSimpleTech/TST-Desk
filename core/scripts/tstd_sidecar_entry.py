@@ -50,6 +50,13 @@ if __name__ == "__main__":
         from tstd.sandbox.box_runner import run
 
         raise SystemExit(run(int(sys.argv[2])))
+    if sys.argv[1:2] == ["--page-check"]:
+        # TD-5591: the packaging job sees whether this package can look at a page.
+        from pathlib import Path
+
+        from tstd.browser.packed_check import run as look
+
+        raise SystemExit(look(Path(sys.argv[2])))
     from tstd.daemon import main
 
     main()

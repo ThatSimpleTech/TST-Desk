@@ -38,10 +38,11 @@ from .cli_questions import prompt_questions
 from .config import DEFAULT_MAX_RUN_SECONDS
 from .credit import CREDIT_CODES, QUOTA_EXHAUSTED
 from .goal_end import FOR_THE_APP
+from .in_time import in_time
 from .logging import user_data_dir
 from .protocol import PROTOCOL_VERSION
 from .provider import RetryConfig, worst_case_retry_seconds
-from .turn_outcome import ending_line
+from .turn_card import card_line
 from .turn_report import CORRECTED
 from .ws import read_port_file
 
@@ -221,7 +222,7 @@ async def _recv_event(ws: Any, timeout_secs: float | None) -> dict[str, Any]:
             raw = await ws.recv()
         else:
             remaining = max(0.1, deadline - time.monotonic())
-            raw = await asyncio.wait_for(ws.recv(), timeout=remaining)
+            raw = await in_time(ws.recv(), timeout=remaining)
         if isinstance(raw, bytes):
             raw = raw.decode()
         if not isinstance(raw, str):
@@ -332,10 +333,7 @@ def _visible_event_line(event: dict[str, Any]) -> str | None:
             detail = (event.get("failure") or {}).get("detail")
             code = f"turn failed: {event.get('error_code') or 'turn_failed'}"
             return f"{code}: {detail}" if detail else code
-        # TD-5521: how the job ended, and what it leaves for the person.
-        needs, before = event.get("needs") or [], event.get("before") or []
-        not_run = event.get("not_run")
-        return ending_line(event.get("outcome"), needs, before, not_run) or "turn complete"
+        return card_line(event) or "turn complete"
     return None
 
 
