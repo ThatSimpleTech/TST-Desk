@@ -747,7 +747,6 @@ from .scheduler.templates import (
 from .scheduler.workspace import require_folder, resolve_workspace_name
 from .sent_files import SentFiles, read_chunk
 from .session import (
-    SHUTDOWN_REASON,
     TERMINAL_STATES,
     QueuedUserMessage,
     Session,
@@ -807,6 +806,7 @@ from .turn_attachments import turn_attachments
 from .turn_seal import (
     INTERRUPTED_BY_RESTART,
     REVIEW_CUT_BY_RESTART,
+    SHUTDOWN_REASON,
     cut_calls,
     open_review,
     open_turn,
@@ -7421,7 +7421,8 @@ class Daemon:
         if loaded.conversation is not None:
             conversation = loaded.conversation
             goes_on = cut and await self._goes_on_waiting(sess, record, conversation)
-            sess.conversation[:] = repair_cut_conversation(conversation) if cut else conversation
+            # A cancelled turn's calls got no reply either, and it is not cut (TD-5606).
+            sess.conversation[:] = repair_cut_conversation(conversation)
         # A chat that was talked in has a log: it is damaged or gone (TD-5574).
         no_log = not loaded.events and bool(window_user_turns(sess.conversation))
         if no_log:

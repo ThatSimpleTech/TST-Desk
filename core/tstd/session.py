@@ -81,7 +81,7 @@ from .size_recovery import SizeLimits
 from .task_list import follow_branch
 from .turn_fold import FoldState
 from .turn_retry import ends_in_failure_line, last_turn, last_turn_failed
-from .turn_seal import crashed_turn
+from .turn_seal import TASK_CANCELLED, crashed_turn
 from .valid_text import valid_structure
 from .worker_jobs import WorkerJobs, stopper
 from .workspace_trust import TrustStore, WorkspaceConfigView
@@ -103,11 +103,6 @@ if TYPE_CHECKING:
     from .tools.registry import Tool
 
 log = get_logger("tstd.session")
-
-# The reason a clean stop gives each loop it ends (TD-5018). Like a revive's
-# ``running``, it is the daemon's lifecycle, not use of the chat: neither
-# moves the row's ``updated_at`` (TD-5201).
-SHUTDOWN_REASON = "daemon shutdown"
 
 
 @dataclass(frozen=True)
@@ -2566,7 +2561,7 @@ class SessionRunner:
                 await self.session.set_state("complete")
         except asyncio.CancelledError:
             if self.session.state not in ("complete", "failed", "cancelled"):
-                await self.session.set_state("cancelled", reason="task cancelled")
+                await self.session.set_state("cancelled", reason=TASK_CANCELLED)
         except Exception as e:
             log.exception(
                 "session loop failed",

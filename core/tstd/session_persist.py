@@ -30,7 +30,7 @@ from .protocol import DaemonEvent, EventUnreadable, HandshakeError, parse_daemon
 from .provider import ChatMessage, FunctionCall, MessageContent, ToolCall
 from .store_recovery import keep_damaged, note_kept, set_aside
 from .tools.typed_text import mask_typed_json
-from .turn_seal import began_before
+from .turn_seal import began_before, ends_by_cancel
 from .valid_text import valid_json, valid_json_text
 
 log = get_logger("tstd.session_persist")
@@ -263,7 +263,7 @@ def chat_message_from_dict(data: dict[str, Any]) -> ChatMessage:
 
 @dataclass(frozen=True)
 class LogTail:
-    """The end of a chat's log (PERF-02): (seq, type) per line, oldest first."""
+    """The end of a chat's log (PERF-02): (seq, kind) per line, oldest first."""
 
     events: tuple[tuple[int, str], ...]
     # The tail reaches the start of the log: nothing older is missing.
@@ -274,9 +274,18 @@ class LogTail:
         return self.events[-1][0] if self.events else 0
 
 
-# The events that start and end a turn.
+# The events that start and end a turn. A turn that was cancelled ends in a
+# ``session_state``, whose kind is then "cancelled" (TD-5606).
 _TURN_STARTS = frozenset({"user_turn", "turn_retried"})
-_TURN_EDGES = _TURN_STARTS | {"turn_complete"}
+_TURN_EDGES = _TURN_STARTS | {"turn_complete", "cancelled"}
+
+
+def _kind(row: dict[str, Any]) -> Any:
+    """The type of a log's line, or "cancelled" where that ended a turn."""
+    kind = row.get("type")
+    if kind == "session_state" and ends_by_cancel(row.get("state"), row.get("reason")):
+        return "cancelled"
+    return kind
 
 
 def _turn_edge(raw: bytes) -> str | None:
@@ -287,17 +296,17 @@ def _turn_edge(raw: bytes) -> str | None:
         row = json.loads(raw)
     except ValueError:
         return None
-    kind = row.get("type") if isinstance(row, dict) else None
+    kind = _kind(row) if isinstance(row, dict) else None
     return kind if kind in _TURN_EDGES else None
 
 
 def _seq_and_kind(raw: bytes) -> tuple[int, str] | None:
-    """The line's seq and type; None when it is no event."""
+    """The line's seq and kind; None when it is no event."""
     try:
         row = json.loads(raw)
     except ValueError:
         return None
-    seq, kind = (row.get("seq"), row.get("type")) if isinstance(row, dict) else (None, None)
+    seq, kind = (row.get("seq"), _kind(row)) if isinstance(row, dict) else (None, None)
     if isinstance(seq, int) and not isinstance(seq, bool) and isinstance(kind, str):
         return seq, kind
     return None
@@ -660,7 +669,7 @@ class SessionPersist:
         return RebuiltConversation(messages, kept_as)
 
     def tail(self, session_id: str) -> LogTail | None:
-        """The end of the chat's log: (seq, type) of each line, read from its tail only.
+        """The end of the chat's log: (seq, kind) of each line, read from its tail only.
 
         PERF-02: what start-up needs to know about a chat it does not revive
         (its last seq, whether a turn was cut off, whether search is behind)
@@ -689,7 +698,7 @@ class SessionPersist:
                 row = json.loads(raw)
             except ValueError:
                 return None
-            seq, kind = (row.get("seq"), row.get("type")) if isinstance(row, dict) else (None, None)
+            seq, kind = (row.get("seq"), _kind(row)) if isinstance(row, dict) else (None, None)
             if isinstance(seq, int) and not isinstance(seq, bool) and isinstance(kind, str):
                 events.append((seq, kind))
         if not events and size > 0:
