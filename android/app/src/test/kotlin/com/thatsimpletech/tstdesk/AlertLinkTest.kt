@@ -433,6 +433,35 @@ class AlertLinkTest {
         }
         Thread.sleep(300)
         assertEquals("the last word, once", listOf("deny call-a1"), sent())
+        assertEquals("of a2 only", 1, phone.notes.count { it == "Not sent. Is Tailscale on?" })
+    }
+
+    @Test
+    fun aLookGoesOnAfterAPressThatHadNothingToSend() {
+        val dead = looked()
+        dead.say(one(question("a1")))
+        eventually("a1 is up") { "a1" in phone.up }
+        dead.say(over("a1", "approved"))
+        eventually("a1 is over") { phone.up.isEmpty() }
+        lookingAt(dead)
+        press(question("a1"), approve = true)
+        assertFalse("no answer on the new line", computer.next().also { it.heard("hello") }.texts.any { it.has("tool_call_id") })
+    }
+
+    @Test
+    fun aChangedMindGoesOutOnTheLineTheFirstPressHasMade() {
+        computer.open = listOf(question("a1"))
+        val dead = looked()
+        dead.heard("alert_seen")
+        dead.dead = true
+        link.press(question("a1"), approve = true)
+        eventually("it asks the line") { dead.pings.isNotEmpty() }
+        link.press(question("a1"), approve = false)
+        val line = computer.next()
+        val sent = { line.texts.map { it.getString("type") }.filter { it == "approve" || it == "deny" } }
+        eventually("an answer has gone out") { sent().isNotEmpty() }
+        Thread.sleep(300)
+        assertEquals(listOf("deny"), sent())
     }
 
     @Test
@@ -745,7 +774,9 @@ class AlertLinkTest {
 
     @Test
     fun switchedOffNothingGoesOn() {
-        val line = looked()
+        computer.open = listOf(ending("e1"))
+        // Read to the end: a computer that is still writing would word the reset otherwise.
+        val line = looked().also { it.heard("alert_seen") }
         link.stop()
         assertEquals("Connection reset", line.ended.poll(3, TimeUnit.SECONDS))
         link.look("test")
