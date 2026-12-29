@@ -7,6 +7,8 @@ every letter comes out once, on one side.
 from __future__ import annotations
 
 import random
+from collections import Counter
+from time import process_time
 
 import pytest
 
@@ -424,8 +426,8 @@ CASES: list[tuple[str, dict[str, bool], str, int, int, str]] = [
 ]
 
 
-def _letters(text: str) -> list[str]:
-    return sorted("".join(text.split()).casefold())
+def _letters(text: str) -> Counter[str]:
+    return Counter("".join(text.split()).casefold())
 
 
 def _hidden(pieces: Pieces) -> str:
@@ -540,6 +542,55 @@ def test_a_reply_that_was_cut_goes_on_in_the_same_sorting(
         or said(out).replace("Go", "", 1).split() == wanted.split()
     )
     assert later.shown == said(out)
+
+
+def _told_in_order(part: str, whole: str) -> bool:
+    letters = iter("".join(whole.split()).casefold())
+    return all(letter in letters for letter in "".join(part.split()).casefold())
+
+
+def test_a_reply_cut_anywhere_is_told_once_and_whole() -> None:
+    """Made-up replies that the output limit cut once or twice, at any letter."""
+    draw = random.Random(5607)
+    parts = [*_PARTS, "***", "| a | b |", "|---|---|"]
+    for n in range(4000):
+        lines = draw.choices(parts, k=draw.randint(1, 6))
+        reply = "".join(line + draw.choice(("\n", "\n", "\n\n", " ")) for line in lines).strip()
+        if len(reply) < 3:
+            continue
+        flags = {name: draw.random() < 0.5 for name in ("step", "goal", "last_check", "changed")}
+        asked = Asked(**flags, made=draw.random() < 0.7, news=draw.random() < 0.5)
+        cuts = sorted(draw.sample(range(1, len(reply)), draw.choice((1, 1, 2))))
+        size = draw.choice((1, 2, 3, 5, 8, 13, 40))
+        quiet, out = QuietReply(asked), []
+        for begin, end in zip([0, *cuts], [*cuts, None], strict=True):
+            quiet = quiet.going_on() if begin else quiet
+            text = reply[begin:end]
+            out += [p for i in range(0, len(text), size) for p in quiet.feed(text[i : i + size])]
+            out += quiet.close(cut=end is not None)
+        case = (n, reply, cuts, asked, size)
+        # A goal line that the cut ended and the agent wrote anew stays with the app.
+        ruled = said(sort_reply(reply, asked)).splitlines()
+        ruled = [line for line in ruled if "goal" not in line.casefold()]
+        assert _told_in_order("".join(ruled), said(out)), case
+        assert not _letters(reply) - _letters(said(out) + _hidden(out)), case
+        twice = (_letters(said(out)) - _letters(reply)).total()
+        # What stood behind "Goal: met, but" is out when the reply is cut, and the whole line is
+        # shown should more follow below it. A first line may turn out to be no answer.
+        sure = "goal" not in reply.casefold() and not asked.step and not asked.last_check
+        assert twice < (1 if sure else 60), case
+
+
+@pytest.mark.parametrize("asked", [Asked(goal=True), Asked(goal=True, last_check=True)])
+@pytest.mark.parametrize("line", ["The invoice was read, added up and noted. ", "=", "One line.\n"])
+def test_a_very_long_reply_costs_no_more_per_letter(asked: Asked, line: str) -> None:
+    """It took up to 19 seconds of the engine's time, in which no chat went on."""
+    text = (line * 100_000)[:100_000]
+    quiet, began = QuietReply(asked), process_time()
+    out = [p for i in range(0, len(text), 20) for p in quiet.feed(text[i : i + 20])]
+    out += quiet.close()
+    assert process_time() - began < 2
+    assert _letters(said(out) + _hidden(out)) == _letters(text)
 
 
 def test_a_check_that_was_cut_is_shown_whole_when_it_tells_the_person_something() -> None:

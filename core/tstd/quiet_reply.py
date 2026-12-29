@@ -277,6 +277,13 @@ _ENDS = re.compile(r"[.!?:;)\u2026][ \t]*[*_`]{0,3}\Z")
 _FENCE = re.compile(r"[ \t]*(?:`{3,}|~{3,})")
 #: A first line of so few words may still become "Not closer, keep: ...".
 _FEW_WORDS = 4
+#: While more letters than this wait for their side, they are read again only when they have
+#: grown by a fiftieth; and of a line with more letters out, only the end is kept. A reply of
+#: one long line took minutes without that.
+_LONG = 2_000
+_GROWN = 50
+#: So much of what is out stays in front of the rest: the end of a sentence tells something.
+_LEFT_OF_IT = 200
 
 
 def _is_label(text: str) -> bool:
@@ -323,7 +330,10 @@ class QuietReply:
         self.asked = asked
         self._parts: list[str] = []
         self._said: list[str] = []  # what the person has of it
-        self._thought = ""  # what went to the app before the reply was cut
+        self._ruled: list[str] = []  # of that, what the rule gives them as far as it is known
+        self._fresh: list[str] = []  # what came since the last look
+        self._fresh_chars = self._chars = 0
+        self._thought = ""  # what went to the app
         self._cut_line = ""  # the goal line that the cut left unfinished
         self._own = 0  # how many of the parts came before the cut
         self._new = False  # "New reply:" has come
@@ -332,6 +342,7 @@ class QuietReply:
         self._line = ""  # from the beginning of the last line that is out
         self._given = 0  # how much of that is out
         self._fenced = False  # a code block had begun before that line
+        self._in_line: list[str] = []  # like _ruled, when the line that the cut left goes on
 
     @property
     def whole(self) -> str:
@@ -344,15 +355,29 @@ class QuietReply:
     def feed(self, text: str) -> Pieces:
         """What is new for the person and can't be changed by anything that comes."""
         self._parts.append(text)
+        self._fresh.append(text)
+        self._fresh_chars += len(text)
+        self._chars += len(text)
+        waiting = len(self._line) - self._given
+        if self._head or self._cut_line:
+            waiting = self._chars - self._fresh_chars
+        if waiting > _LONG and self._fresh_chars * _GROWN < waiting:
+            return []
+        return self._look()
+
+    def _look(self) -> Pieces:
+        text, self._fresh, self._fresh_chars = "".join(self._fresh), [], 0
         if self._cut_line:
             text = self._own_text()
             if "\n" not in text.strip():
                 return []  # whether the line that was cut goes on is told by the end of it
             if self._begins_anew():
                 self._line = self._line[: len(self._line) - len(self._cut_line)]
+                self._given = min(self._given, len(self._line))
                 self._parts = [self._joined()]
                 text = f"\n{text}"
             self._cut_line = ""
+            self._ruled = [*self._in_line]
         out: Pieces = []
         if self._head:
             body = self._begun()
@@ -360,9 +385,12 @@ class QuietReply:
                 return []
             self._head = False
             text = body
+            if self._said:  # it was cut before that was known
+                self._given = self._out_of(body)
+                self._ruled = [body[: self._given]]
         self._line += text
         if not (self.asked.goal or self._new):
-            fresh, self._line = self._line, ""
+            fresh, self._line, self._given = self._line[self._given :], "", 0
             return self._say(fresh, out)
         end = _solid(self._line[: self._held()])
         if end <= self._given:
@@ -379,9 +407,17 @@ class QuietReply:
             self._new_said = True
             above = self.whole
             found = _NEW_REPLY.search(above)
-            out += [("think", above[: found.end()] if found else ""), ("new", "")]
+            line = above[: found.end()] if found else ""
+            out += [("think", line[_same(line, self._thought) :]), ("new", "")]
+            self._thought = line
         self._said.append(text)
+        self._ruled.append(text)
         return [*out, ("say", text)]
+
+    def _out_of(self, text: str) -> int:
+        """How much of *text* the person has, all from its beginning. What a cut has let out
+        may count or not: "Go" turned out to be the goal line, or not to be it."""
+        return max(_same(text, "".join(self._ruled)), _same(text, self.shown))
 
     def _begun(self) -> str | None:
         """What the reply begins with for the person, or None while that is open."""
@@ -428,20 +464,31 @@ class QuietReply:
             fences = sum(1 for line in gone.split("\n") if _FENCE.match(line))
             self._fenced ^= fences % 2 == 1
             self._line, self._given = self._line[start:], self._given - start
+        if self._given > _LONG:  # "x": words stood before it, so no line begins here
+            self._line = f"x{self._line[self._given - _LEFT_OF_IT :]}"
+            self._given = _LEFT_OF_IT + 1
 
     def going_on(self) -> QuietReply:
         """The sorting for the reply that goes on where this one was cut."""
         later = QuietReply(self.asked)
         later._parts, later._said = [*self._parts], [*self._said]
-        later._own = len(self._parts)
+        later._ruled, later._in_line = [*self._ruled], [*self._in_line]
+        later._chars = self._chars
         later._new, later._new_said = self._new, self._new_said
         later._head = self._head
-        later._line, later._given, later._fenced = self._line, self._given, self._fenced
-        pieces = sort_reply(self.whole, self.asked, cut=True)
-        later._thought = "".join(text for kind, text in pieces if kind == "think")
+        line = self._line
+        if self._cut_line:  # cut once more before that line ended
+            before = line[: len(line) - len(self._cut_line)] if self._begins_anew() else line
+            line = f"{before}\n{self._own_text()}" if before != line else line + self._own_text()
+            later._parts = [self._joined()]
+        later._line, later._given = line, min(self._given, len(line))
+        later._fenced, later._thought = self._fenced, self._thought
+        later._own = len(later._parts)
         if (self.asked.goal or self._new) and not self._head:
-            begin = partial_goal_line(self._line)
-            later._cut_line = "" if begin is None else self._line[begin:]
+            begin = partial_goal_line(line)
+            later._cut_line = "" if begin is None else line[begin:]
+            if begin is None:
+                later._ruled = [*self._in_line]
         return later
 
     def _own_text(self) -> str:
@@ -460,15 +507,16 @@ class QuietReply:
 
     def close(self, *, calls: bool = False, cut: bool = False, repeat: bool = False) -> Pieces:
         """The reply ended: what was held, each letter to one side."""
+        out: Pieces = self._look() if self._fresh else []
         pieces = sort_reply(self._joined(), self.asked, calls=calls, cut=cut, repeat=repeat)
         # What is out already. Were it ever something else than the beginning of what the rule
         # says now, the person reads all that differs.
-        out_already = {"say": _same(said(pieces), self.shown), "think": 0}
         thought = "".join(text for kind, text in pieces if kind == "think")
-        if self._new_said:  # with what stood above the new report
-            out_already["think"] = len(pieces[0][1])
-        out_already["think"] = max(out_already["think"], _same(thought, self._thought))
-        out: Pieces = []
+        out_already = {
+            "say": self._out_of(said(pieces)),
+            "think": len(self._thought) if thought.startswith(self._thought) else 0,
+        }
+        before = len(self._ruled)
         for kind, text in pieces:
             if kind == "new":
                 if self._new_said:
@@ -482,7 +530,14 @@ class QuietReply:
                     continue
                 if kind == "say":
                     self._said.append(text)
+                    self._ruled.append(text)
             out.append((kind, text))
+        if not self._cut_line:
+            # Should the reply go on: so much of the line that is kept is out now as well.
+            rest = _same(self._line[self._given :], "".join(self._ruled[before:]))
+            self._in_line = [*self._ruled[:before], self._line[self._given : self._given + rest]]
+            self._given += rest
+        self._ruled, self._thought = [said(pieces)], thought
         return out
 
 
