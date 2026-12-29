@@ -25227,6 +25227,10 @@ Left as it was:
   computer busy. While a turn waits for the person it stays. The next turn opens it again, at 1280x720.
 - `browser_sign_in` isn't offered with the agent's Chrome: its profile is empty, and a password typed there would go
   with it. In the side panel it is as before.
+- A page from the disk that Chrome doesn't let through to a server on this computer is loaded once more, before the first
+  step. The driver has allowed it, and Chrome 159 says no all the same: 23 times in 4,000 pages here, none in 4,000 with
+  the second load. The agent would have been sent after a mistake that isn't there. Only an opening is made good, not a
+  page that a step goes to, and a page that asks the server for something while it loads asks twice then.
 - One page in a chat at a time, for now. Two pages side by side need a name for each, in every tool.
 - The line that the agent uses the person's browser stays until it is dismissed. It comes once, and a note that goes
   after six seconds would be missed. It waits for a window with the chat open.

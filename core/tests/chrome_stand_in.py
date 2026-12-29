@@ -131,6 +131,9 @@ class StandIn:
             place = {"url": address, "lineNumber": 0, "columnNumber": 6}
             thrown = {"exceptionId": 1, "text": "Uncaught", "exception": wrong, **place}
             self.event(session, "Runtime.exceptionThrown", exceptionDetails=thrown)
+        if self.plan.get("not_let", 0) > 0 and address != "about:blank":
+            self.plan["not_let"] -= 1
+            self.not_let(session)
         if "waits" in address:
             for number, kind, part in (("1", "Image", "pic.png"), ("2", "Fetch", "news.json")):
                 asked = {"url": f"{address}{part}"}
@@ -145,6 +148,19 @@ class StandIn:
         elif "hangs" not in address:
             self.event(session, "Page.frameStoppedLoading", frameId=frame)
         return {"frameId": frame, "loaderId": self.new("load")}
+
+    def on_Page_reload(self, _id: int, session: str, _params: Any) -> dict[str, Any]:
+        self.on_Page_navigate(0, session, {"url": self.address[session]})
+        return {}
+
+    def not_let(self, session: str) -> None:
+        """The page asks a server on this computer for something, and Chrome says no."""
+        refused = {"corsError": "LocalNetworkAccessPermissionDenied", "failedParameter": ""}
+        failed = {"type": "Fetch", "errorText": "net::ERR_FAILED", "corsErrorStatus": refused}
+        entry = {"source": "network", "level": "error", "text": "net::ERR_FAILED"}
+        entry["url"] = "http://127.0.0.1:3000/news"
+        self.event(session, "Log.entryAdded", entry=entry)
+        self.event(session, "Network.loadingFailed", requestId="7", **failed)
 
     def on_Runtime_evaluate(self, number: int, session: str, params: dict[str, Any]) -> Any:
         code = params["expression"]
