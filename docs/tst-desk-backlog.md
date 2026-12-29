@@ -19314,6 +19314,8 @@ so it asked again and again, or ended its turn with a promise that nothing kept.
 - [x] A scheduled run, `tst run`, an unattended run and a helper leave no command running when they end
 - [x] After a crash the next start ends the commands that were left, by process id and start time, so that none of
       them holds a port
+- [x] An update waits for a command that the chat or its turn waits for, and not for a turn that waits for a time;
+      "Stop everything" wakes nobody after the next start
 - [x] A model with a small window gets `wait_for` with the other two tools for background commands, once one runs
 - [x] Whole jobs: a command that outlives its time and is waited for, the same with the engine killed and with a quit
       in between, Stop while it waits, a command that ends while the person writes, a turn that ends waiting, and a
