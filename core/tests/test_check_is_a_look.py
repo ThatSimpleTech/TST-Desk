@@ -13,7 +13,7 @@ from typing import Any, ClassVar
 
 import pytest
 
-from tstd.app_goal import APP_CHECK
+from tstd.app_goal import APP_CHECK, APP_QUALITY, APP_WROTE, noted_goal
 from tstd.goal_end import review_part
 from tstd.goal_steps import NO_CHECK_YET, TurnGoalSteps
 from tstd.job_checks import LeftCheck
@@ -250,6 +250,17 @@ def test_every_ask_for_a_check_says_it() -> None:
         for mode in ("enforce", "end_check"):
             assert "a look at what arrived for anything sent, paid or deployed" in told[mode]
             assert "re-run" not in told[mode]
+
+
+@pytest.mark.parametrize(
+    "check",
+    [APP_CHECK, "Run or open the result and compare it with the request, point by point."],
+    ids=["as it is", "up to 0.5.20"],
+)
+def test_the_goal_the_app_wrote_is_read_back_from_older_chats_too(check: str) -> None:
+    goal = WorkGoal(request="Invite all", quality=APP_QUALITY, check=check)
+    found = noted_goal(APP_WROTE.format(goal=goal))
+    assert found is not None and found.request == "Invite all"
 
 
 # ── When a check is old ──────────────────────────────────────────────────
