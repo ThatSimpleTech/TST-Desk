@@ -4,6 +4,7 @@
 	// Edit then Save, is the only thing that creates it, and the daemon does
 	// the write; Dismiss schedules nothing.
 	import AlertChannelNote from './AlertChannelNote.svelte';
+	import { cardAnswer } from '../card-answers';
 	import { dismissProposal, forget, save } from '../schedule-proposal-store.svelte.js';
 	import {
 		nextRunsCopy,
@@ -29,7 +30,18 @@
 	const folded = $derived(isFolded(proposal.proposalId));
 	let card: HTMLElement | undefined = $state();
 
-	let editing = $state<ScheduleEdit | null>(null);
+	// It is kept: the card goes with its chat, and Save would stand for the job as
+	// it was proposed (TD-5611).
+	const kept = untrack(() =>
+		cardAnswer<ScheduleEdit>(
+			proposal.sessionId,
+			`schedule:${proposal.proposalId}`,
+			[proposal.instruction, proposal.cadence, proposal.workspace],
+			{ instruction: '', cadence: '' },
+		),
+	);
+	let editing = $state<ScheduleEdit | null>(kept.was);
+	$effect(() => kept.keep(editing));
 	const draft = $derived(proposal.open ? editing : null);
 	const oneOff = $derived(proposal.cadence === null);
 

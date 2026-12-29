@@ -26,6 +26,7 @@ import {
   type PendingApproval,
 } from './approval';
 import { isBridged } from './bridged-id';
+import { forgetAnswers } from './card-answers';
 import { onDaemonEvent, sendToDaemon } from './connection-status.svelte.js';
 import { sessionMachineUp } from './machines.svelte.js';
 import type { ClientMessageUnion } from './protocol';
@@ -61,10 +62,11 @@ onDaemonEvent((event) => {
   } else if (event.type === 'tool_result') {
     if (boundSessionId === null || event.session_id !== boundSessionId) return;
     sentRemote.delete(event.tool_call_id);
-    decided.delete(event.tool_call_id);
+    if (decided.delete(event.tool_call_id) || isPending(event.tool_call_id)) forget(event.tool_call_id);
     dismiss(event.tool_call_id);
     // TD-5268: a child's cards go when the call that started the child returns.
     for (const card of pending.filter((p) => settledBy(p, event.tool_call_id))) {
+      forget(card.toolCallId);
       dismiss(card.toolCallId);
     }
   } else if (event.type === 'error' && event.code === 'machine_unreachable') {
@@ -96,6 +98,11 @@ export function bindApprovals(sessionId: string | null): void {
   pending.splice(0, pending.length);
   sentRemote.clear();
   decided.clear();
+}
+
+/** What was typed and ticked on it is of no more use (TD-5611). */
+function forget(toolCallId: string): void {
+  forgetAnswers(boundSessionId, [`approval:${toolCallId}`]);
 }
 
 function dismiss(toolCallId: string): void {

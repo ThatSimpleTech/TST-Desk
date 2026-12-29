@@ -1,14 +1,36 @@
 <script lang="ts">
 	// The card of HeldAsksBar: one row for each thing that waits. A command or a
 	// file is shown as it will run, as on the approval card, with its reason.
-	// One press answers every row, so the card says how much of the list was not
-	// in view yet, as the approval card does for a long command.
+	// One press answers every row that was in view, so the card says how much of
+	// the list was not, as the approval card does for a long command. The list can
+	// change while the card stands open: it says so, what is new has no answer yet,
+	// and a press that was meant for the list before does nothing (TD-5611).
 	import { onMount, untrack } from 'svelte';
-	import { SvelteMap } from 'svelte/reactivity';
 	import { callParts, diffHeadline, workerLine } from '../approval';
 	import { classifyDiffLine, diffLines } from '../entry-view';
-	import { answerLabels, cardTitle, goLabel, isHalf, isQuestion, newChoice, type Choice } from '../held-asks';
-	import { canAnswerHeld, held, sendAnswers } from '../held-asks-store.svelte.js';
+	import {
+		answerLabels,
+		canGo,
+		cardTitle,
+		changeLine,
+		goLabel,
+		isQuestion,
+		isTouched,
+		marked,
+		newChoice,
+		openLine,
+		type Choice,
+	} from '../held-asks';
+	import {
+		canAnswerHeld,
+		held,
+		heldChoices,
+		heldPress,
+		listShown,
+		sendAnswers,
+		setChoice,
+		takeFromOtherWindow,
+	} from '../held-asks-store.svelte.js';
 	import { approvalWaitCopy } from '../machines';
 	import { machineNameFor } from '../machines.svelte.js';
 	import { isFolded, takePlace, unfold } from '../proposal-fold.svelte.js';
@@ -16,26 +38,59 @@
 	import { ANSWER_TEXT_MAX, toggle } from '../question';
 	import { REDACTED } from '../redact';
 	import { hasHidden, reveal } from '../reveal';
-	import { UnseenLines } from '../unseen-lines.svelte.js';
+	import { onceInView, UnseenLines, type CameBy } from '../unseen-lines.svelte.js';
 	import CardSign from './CardSign.svelte';
 	import Icon from './Icon.svelte';
 	import ProposalLine from './ProposalLine.svelte';
 	import Markdown from './chat/Markdown.svelte';
 
-	const asks = untrack(() => held.asks);
-	const title = cardTitle(asks);
-	const choices = new SvelteMap<string, Choice>(asks.map((ask) => [ask.id, newChoice(ask)]));
+	const asks = $derived(held.asks);
+	const title = $derived(cardTitle(asks));
+	const choiceOf = (ask: HeldAsk): Choice => heldChoices.get(ask.id) ?? newChoice(ask, true);
 
 	let el: HTMLElement | undefined = $state();
-	let touched = $state(false);
-	untrack(() => takePlace({ kind: 'held', id: 'held', card: () => el, touched: () => touched }));
+	untrack(() =>
+		takePlace({ kind: 'held', id: 'held', card: () => el, touched: () => asks.some((ask) => isTouched(choiceOf(ask))) }),
+	);
 	const folded = $derived(isFolded('held'));
+
+	// What the last change of the list was, until the person does something here.
+	let changed = $state('');
+	/** The list as it stands open: what the next one is compared with. */
+	let onScreen: ReadonlySet<string> | null = null;
+	$effect.pre(() => {
+		const ids = new Set(asks.map((ask) => ask.id));
+		if (folded) {
+			onScreen = null;
+			return;
+		}
+		untrack(() => {
+			if (onScreen !== null) heldPress.changed();
+			const { came, gone } = listShown(onScreen);
+			onScreen = ids;
+			if (came + gone > 0) changed = changeLine(came, gone);
+		});
+	});
+
+	function onStorage(event: StorageEvent): void {
+		if (!takeFromOtherWindow(event)) return;
+		heldPress.changed();
+		changed = 'Your answers were changed in another window.';
+	}
 
 	const waiting = $derived(
 		canAnswerHeld() ? null : approvalWaitCopy(machineNameFor(held.sessionId ?? '') ?? ''),
 	);
 	const locked = $derived(held.sent || waiting !== null);
-	const half = $derived(asks.some((ask) => isHalf(choices.get(ask.id)!)));
+	const ready = $derived(canGo(asks, heldChoices));
+
+	// What the list says about itself, over the button. Once there was something to
+	// say its line keeps its place: the rows would move under the finger.
+	const news = $derived([changed, openLine(asks, heldChoices)].filter(Boolean).join(' '));
+	let hadNews = $state(false);
+	$effect.pre(() => {
+		if (news !== '') hadNews = true;
+	});
 
 	const unseen = new UnseenLines();
 
@@ -46,14 +101,31 @@
 	});
 
 	function set(ask: HeldAsk, change: Partial<Choice>): void {
-		touched = true;
-		choices.set(ask.id, { ...choices.get(ask.id)!, ...change });
+		changed = '';
+		setChoice(ask, change);
 	}
 
 	function setDraft(ask: HeldAsk, at: number, change: (draft: Choice['drafts'][number]) => Choice['drafts'][number]): void {
-		set(ask, { drafts: choices.get(ask.id)!.drafts.map((draft, i) => (i === at ? change(draft) : draft)) });
+		set(ask, { drafts: choiceOf(ask).drafts.map((draft, i) => (i === at ? change(draft) : draft)), said: false });
+	}
+
+	function inView(ask: HeldAsk, by: CameBy): void {
+		if (choiceOf(ask).seen) return;
+		setChoice(ask, { seen: true });
+		if (by === 'room') heldPress.changed();
+	}
+
+	function go(): void {
+		changed = '';
+		sendAnswers();
 	}
 </script>
+
+<svelte:window onstorage={onStorage} />
+
+{#snippet fresh(ask: HeldAsk)}
+	{#if choiceOf(ask).later}<span class="new" data-part="asks-new">{' · new'}</span>{/if}
+{/snippet}
 
 {#snippet call(ask: HeldAsk)}
 	{@const parts = callParts(ask)}
@@ -91,10 +163,10 @@
 
 {#snippet questions(ask: HeldAsk)}
 	{#each ask.questions as question, at (at)}
-		{@const draft = choices.get(ask.id)!.drafts[at]}
+		{@const draft = choiceOf(ask).drafts[at]}
 		<fieldset class="question" data-part="question" data-state={question.multi_select ? 'several' : undefined} disabled={locked}>
-			<legend class="name" data-part="question-ask">
-				<span data-part="question-text">{question.question}</span>
+			<legend class="name" data-part="question-ask" {@attach at === ask.questions.length - 1 && onceInView((by) => inView(ask, by))}>
+				<span data-part="question-text">{question.question}</span>{@render fresh(ask)}
 				{#if question.multi_select}<span class="hint" data-part="question-hint hint">Pick any that apply</span>{/if}
 			</legend>
 			<div class="options" data-part="question-options">
@@ -128,6 +200,18 @@
 			/>
 		</fieldset>
 	{/each}
+	{#if choiceOf(ask).later}
+		{@const left = choiceOf(ask).said}
+		<button
+			type="button"
+			class="pick leave"
+			data-part="asks-pick asks-leave choice"
+			data-state={left ? 'active' : undefined}
+			aria-pressed={left}
+			disabled={locked}
+			onclick={() => set(ask, { said: !left, drafts: newChoice(ask).drafts })}>Leave it to the agent</button
+		>
+	{/if}
 {/snippet}
 
 <article
@@ -137,6 +221,7 @@
 	tabindex="-1"
 	aria-label={title}
 	bind:this={el}
+	{@attach heldPress.watch}
 >
 	<p class="announce" data-part="question-announce" role="status">{#if announced}{title}{/if}</p>
 	{#if folded}
@@ -150,14 +235,14 @@
 
 		<ul class="list" data-part="asks-list" {@attach unseen.watch}>
 			{#each asks as ask (ask.id)}
-				{@const allow = choices.get(ask.id)!.allow}
+				{@const allow = marked(choiceOf(ask))}
 				<li class="row" data-part="asks-row" data-kind={ask.kind}>
 					{#if isQuestion(ask)}
 						{@render questions(ask)}
 					{:else}
-						<div class="top">
+						<div class="top" {@attach onceInView((by) => inView(ask, by))}>
 							<span class="name" data-part="approval-title">
-								{reveal(ask.summary)}{#if ask.decision_class === 'C' && ask.kind === 'call'}<span class="danger" data-part="asks-danger">{' · dangerous'}</span>{/if}
+								{reveal(ask.summary)}{#if ask.decision_class === 'C' && ask.kind === 'call'}<span class="danger" data-part="asks-danger">{' · dangerous'}</span>{/if}{@render fresh(ask)}
 							</span>
 							<span class="answer" data-part="asks-answer choices" role="group" aria-label={`Your answer to: ${ask.summary}`}>
 								{#each answerLabels(ask) as { yes, label } (label)}
@@ -168,7 +253,7 @@
 										data-state={allow === yes ? 'active' : undefined}
 										aria-pressed={allow === yes}
 										disabled={locked}
-										onclick={() => set(ask, { allow: yes })}
+										onclick={() => set(ask, { allow: yes, said: true })}
 									>
 										{label}
 									</button>
@@ -191,12 +276,13 @@
 					{unseen.count} more {unseen.count === 1 ? 'line' : 'lines'} to scroll to
 				</p>
 			{/if}
+			{#if hadNews}<p class="hint" class:more--seen={news === ''} data-part="asks-news hint" role="status">{news}</p>{/if}
 			{#if held.notice !== null}<p class="notice" data-part="question-notice notice" role="alert">{held.notice}</p>{/if}
 			{#if waiting !== null}<p class="hint" data-part="question-waiting" role="status">{waiting}</p>{/if}
 			{#if held.sent}<p class="hint" data-part="question-waiting" role="status">Sending your answer…</p>{/if}
 			<div class="buttons" data-part="question-buttons actions">
-				<button class="go" data-part="question-send button button-primary" type="button" disabled={locked || half} onclick={() => sendAnswers(choices)}>
-					{goLabel(asks, choices)}
+				<button class="go" data-part="question-send button button-primary" type="button" disabled={locked || !ready} onclick={go}>
+					{goLabel(asks, heldChoices)}
 				</button>
 			</div>
 		</footer>
@@ -282,6 +368,14 @@
 	.danger,
 	.notice {
 		color: var(--color-err);
+	}
+
+	.new {
+		color: var(--color-ask-ink);
+	}
+
+	.leave {
+		align-self: flex-start;
 	}
 
 	.answer {

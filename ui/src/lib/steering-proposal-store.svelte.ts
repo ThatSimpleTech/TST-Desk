@@ -18,6 +18,7 @@ import {
   STEERING_VERBS,
   type PendingSteeringProposal,
 } from "./steering-proposal";
+import { forgetAnswers } from "./card-answers";
 import { onDaemonEvent, sendToDaemon } from "./connection-status.svelte.js";
 
 export const pending = $state<PendingSteeringProposal[]>([]);
@@ -94,7 +95,9 @@ function close(proposalId: string): void {
   closed.add(proposalId);
   answered.delete(proposalId);
   const idx = indexOf(proposalId);
-  if (idx !== -1) pending.splice(idx, 1);
+  if (idx === -1) return;
+  pending.splice(idx, 1);
+  forgetAnswers(boundSessionId, [`steering:${proposalId}`]);
 }
 
 function setNotice(proposalId: string, notice: string | null): void {

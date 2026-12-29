@@ -11,6 +11,7 @@
 // the question ended: a `bad_answer` refusal comes back to the same card
 // as a notice and the person fixes it there.
 
+import { forgetAnswers } from "./card-answers";
 import { onDaemonEvent, sendToDaemon } from "./connection-status.svelte.js";
 import { sessionMachineUp } from "./machines.svelte.js";
 import { answerMessage, declineMessage, questionFromEvent, type Draft, type PendingQuestion } from "./question";
@@ -41,7 +42,7 @@ onDaemonEvent((event) => {
   } else if (event.type === "turn_complete") {
     // A question never outlives its turn.
     if (event.session_id !== boundSessionId) return;
-    pending.splice(0, pending.length);
+    for (const card of [...pending]) remove(card.toolCallId);
   } else if (event.type === "error" && event.in_reply_to === "answer_question") {
     if (event.session_id != null && event.session_id !== boundSessionId) return;
     const target = lastSent;
@@ -73,7 +74,9 @@ function indexOf(toolCallId: string): number {
 
 function remove(toolCallId: string): void {
   const idx = indexOf(toolCallId);
-  if (idx !== -1) pending.splice(idx, 1);
+  if (idx === -1) return;
+  pending.splice(idx, 1);
+  forgetAnswers(boundSessionId, [`question:${toolCallId}`]);
 }
 
 /** False while the card's session is on a computer that isn't connected. */

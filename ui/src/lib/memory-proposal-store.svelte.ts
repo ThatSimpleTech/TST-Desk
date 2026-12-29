@@ -15,6 +15,7 @@ import {
   rejectMessage,
   type PendingMemoryProposal,
 } from "./memory-proposal";
+import { forgetAnswers } from "./card-answers";
 import type { MemoryFileEdit } from "./protocol";
 import { onDaemonEvent, sendToDaemon } from "./connection-status.svelte.js";
 
@@ -70,7 +71,9 @@ function isPending(proposalId: string): boolean {
 
 function dismiss(proposalId: string): void {
   const idx = pending.findIndex((p) => p.proposalId === proposalId);
-  if (idx !== -1) pending.splice(idx, 1);
+  if (idx === -1) return;
+  pending.splice(idx, 1);
+  forgetAnswers(boundSessionId, [`memory:${proposalId}`]);
 }
 
 /** Accept the parked proposal. The card leaves when the send lands;
