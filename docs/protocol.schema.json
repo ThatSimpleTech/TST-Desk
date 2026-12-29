@@ -7748,6 +7748,54 @@
     "ts"
    ]
   },
+  "FullReadReason": {
+   "description": "Why a provider read again what a chat had sent before (TD-5588). \"model\": another model went on with the chat; \"level\": the thinking level changed; \"tools\", \"instructions\": the tools or the system prompt; \"summary\": older steps were summed up; \"picture\", \"result\", \"message\": an older one changed; \"pause\": over five minutes since the last answer; \"forgotten\": nothing of that, the provider did not have it any more.",
+   "type": "string",
+   "enum": [
+    "model",
+    "level",
+    "tools",
+    "instructions",
+    "summary",
+    "picture",
+    "result",
+    "message",
+    "pause",
+    "forgotten"
+   ]
+  },
+  "FullRead": {
+   "description": "What a chat paid in full again for one reason (TD-5588).",
+   "type": "object",
+   "properties": {
+    "reason": {
+     "$ref": "#/$defs/FullReadReason"
+    },
+    "times": {
+     "minimum": 1,
+     "type": "integer"
+    },
+    "tokens": {
+     "description": "Tokens that had been sent before and were read anew, over all those times.",
+     "minimum": 1,
+     "type": "integer"
+    },
+    "extra_cost": {
+     "description": "Dollars more than if the provider had remembered them, at the model's prices. 0 when it has none.",
+     "default": 0.0,
+     "minimum": 0,
+     "type": "number"
+    }
+   },
+   "required": [
+    "reason",
+    "times",
+    "tokens"
+   ],
+   "x-counted-on": [
+    "extra_cost"
+   ]
+  },
   "CostUpdate": {
    "description": "Accrued cost for the session.",
    "type": "object",
@@ -7812,6 +7860,14 @@
      "description": "The models those calls went to, sorted (TD-5458).",
      "items": {
       "type": "string"
+     },
+     "type": "array",
+     "default": []
+    },
+    "full_reads": {
+     "description": "Why the provider read again, at full price, what this chat had sent before (TD-5588): one line for each reason, the dearest first. Empty when it never happened or the provider says nothing of its memory. Older daemons omit it.",
+     "items": {
+      "$ref": "#/$defs/FullRead"
      },
      "type": "array",
      "default": []

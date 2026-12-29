@@ -104,6 +104,7 @@ from .goal_steps import GATE_CODE, NO_GOAL, PUNCH_NO_GOAL, TurnGoalSteps, sets_g
 from .hooks import HOOK_BLOCKED_NOTE, with_hook_context
 from .image_fit import fit_images
 from .keychain import KeychainError
+from .last_request import FullReads
 from .local_time import with_sent_note
 from .local_worker import (
     effective_tier,
@@ -887,20 +888,22 @@ async def _stream_and_parse(
     # the complete cumulative figure rather than a partial first one.
     usage: Usage | None = None
 
+    level = with_fast(
+        with_effort(
+            tier_cfg.extra_body,
+            session.router.effort if session.router is not None else DEFAULT_EFFORT,
+            tier_supports=tier_cfg.reasoning_effort,
+        ),
+        session.router.fast_extra_body if session.router is not None else None,
+    )
+    asked = time.time()
     stream = _stream_turn(
         provider,
         model_slug,
         messages,
         tool_definitions,
         max_tokens=tier_cfg.max_output_tokens,
-        extra_body=with_fast(
-            with_effort(
-                tier_cfg.extra_body,
-                session.router.effort if session.router is not None else DEFAULT_EFFORT,
-                tier_supports=tier_cfg.reasoning_effort,
-            ),
-            session.router.fast_extra_body if session.router is not None else None,
-        ),
+        extra_body=level,
         cache_prompt=cache_prompt,
         on_retry=on_retry,
         one_try=session.server_wait.one_try,
@@ -1016,13 +1019,28 @@ async def _stream_and_parse(
     # badly — they were spent either way, and a cancelled or failed call
     # that bills nothing is the one way an audit ledger can understate real
     # consumption.
+    server = tier_cfg.base_url
     if usage is not None:
         tracker.record(tier, usage, tier_cfg)
+        if tracker.full_reads is not None:
+            tracker.full_reads.note(
+                server,
+                model_slug,
+                messages,
+                tool_definitions,
+                level,
+                usage,
+                asked=asked,
+                ended=time.time(),
+                price=tracker.price_of_reading_again(tier, usage, tier_cfg),
+            )
         # TD-1006: the cost meter updates as costs accrue — one
         # cost_update per recorded call, not one per turn.
         await session.event_log.add(tracker.emit_cost_update(session.id))
         if on_usage is not None:
             on_usage(usage)
+    elif began and tracker.full_reads is not None:
+        tracker.full_reads.answering(server, model_slug, time.time())
 
     # TD-5569: arguments can spell half a character too, and every reader of
     # them (a path, a file's text) would fail on it.
@@ -2297,6 +2315,8 @@ async def agent_loop(
     # it (TD-1708).  This name is an alias — never rebind the list.
     messages = session.conversation
     tracker = CostTracker(config)
+    tracker.full_reads = FullReads()
+    tracker.full_reads.go_on_from(session.event_log.all_events)
     # JOURNEY1-14: carry what this chat spent before this loop started, so
     # the meter and the spend cap go on across a restart. Before the tracker
     # is published, so nothing recorded meanwhile is counted twice. A read

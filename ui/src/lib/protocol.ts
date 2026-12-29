@@ -3062,6 +3062,34 @@ export interface VerifyResult extends DaemonEvent {
   pending?: boolean;
 }
 
+/** Why a provider read again what a chat had sent before (TD-5588). "model": another model
+ *  went on with the chat; "level": the thinking level changed; "tools", "instructions": the
+ *  tools or the system prompt; "summary": older steps were summed up; "picture", "result",
+ *  "message": an older one changed; "pause": over five minutes since the last answer;
+ *  "forgotten": nothing of that, the provider did not have it any more. */
+export type FullReadReason =
+  | "model"
+  | "level"
+  | "tools"
+  | "instructions"
+  | "summary"
+  | "picture"
+  | "result"
+  | "message"
+  | "pause"
+  | "forgotten";
+
+/** What a chat paid in full again for one reason (TD-5588). */
+export interface FullRead {
+  reason: FullReadReason;
+  times: number;
+  /** Tokens that had been sent before and were read anew, over all those times. */
+  tokens: number;
+  /** Dollars more than if the provider had remembered them, at the model's prices. 0 when
+   *  it has none. */
+  extra_cost: number;
+}
+
 /** Accrued cost for the session. */
 export interface CostUpdate extends DaemonEvent {
   type: "cost_update";
@@ -3084,6 +3112,10 @@ export interface CostUpdate extends DaemonEvent {
   unpriced_calls?: number;
   /** The models those calls went to, sorted (TD-5458). */
   unpriced_models?: string[];
+  /** Why the provider read again, at full price, what this chat had sent before (TD-5588):
+   *  one line for each reason, the dearest first. Empty when it never happened or the
+   *  provider says nothing of its memory. Older daemons omit it. */
+  full_reads?: FullRead[];
 }
 
 export type TierName = "brain" | "worker" | "validator";

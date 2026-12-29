@@ -1698,7 +1698,8 @@
       "worker": 0.1
     },
     "unpriced_calls": 0,
-    "unpriced_models": []
+    "unpriced_models": [],
+    "full_reads": []
   },
   "boundary_update": {
     "type": "boundary_update",
