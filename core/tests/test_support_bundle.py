@@ -35,7 +35,13 @@ from tstd.cli_support import NO_TTY, _support_bundle
 from tstd.config import ensure_user_config
 from tstd.daemon import Daemon
 from tstd.protocol import DiagnosticCheck, DiagnosticsReport, HandshakeError, parse_daemon_event
-from tstd.support_bundle import LOG_TAIL_LINES, doctor_entry, hide_input_values, log_tail
+from tstd.support_bundle import (
+    LOG_TAIL_LINES,
+    doctor_entry,
+    folder_listing,
+    hide_input_values,
+    log_tail,
+)
 
 ENTRY_NAMES = [
     "doctor.json",
@@ -616,6 +622,14 @@ async def test_the_browser_profile_is_a_count_and_a_size(daemon: Daemon) -> None
     assert not any(name.startswith("browser-profile/") for name in listing)
     every = b"".join(members.values()).decode("utf-8")
     assert SITE not in every and "IndexedDB" not in every
+
+
+def test_the_agents_chrome_is_a_count_and_a_size(tmp_path: Path) -> None:
+    """Its profile lies there while it runs, and after a kill until the next start (TD-5591)."""
+    site = tmp_path / "browser-run" / "run-x" / "profile" / f"https_www.{SITE}.example_0"
+    site.mkdir(parents=True)
+    (site / "000003.log").write_bytes(b"s" * 40)
+    assert folder_listing(tmp_path) == [{"name": "browser-run", "files": 1, "size_bytes": 40}]
 
 
 def _doctor(workspace: Path, *rows: tuple[str, str, str]) -> list[dict[str, Any]]:

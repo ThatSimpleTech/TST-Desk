@@ -20,6 +20,7 @@ from ..browser import (
     BrowserBackend,
     BrowserDriver,
     BrowserError,
+    ChromeBrowser,
     GoAction,
     PanelBrowserDriver,
     backend_available,
@@ -58,23 +59,30 @@ def _refuse(exc: BrowserError) -> HandlerRefusal:
     return HandlerRefusal(exc.code, exc.message)
 
 
-def _access_folder(local: str, workspace: str | None) -> str:
-    """What a local page may read: the workspace when it is in it, else its folder."""
+def _access_folder(local: str, workspace: str | None, own: bool) -> str | None:
+    """What a local page may read: the workspace when it is in it, else its folder.
+
+    With *own* the browser finds that folder itself, and gets None.
+    """
     target = os.path.realpath(local)
     if workspace:
         root = os.path.realpath(workspace)
         if target == root or target.startswith(root + os.sep):
             return root
-    return os.path.dirname(target)
+    return None if own else os.path.dirname(target)
 
 
-async def _read_access(session: object, url: str) -> str | None:
+async def _read_access(session: object, url: str, driver: BrowserBackend) -> str | None:
     local = local_file(url)
     if local is None:
         return None
     workspace = getattr(session, "workspace_path", None)
     return await asyncio.to_thread(
-        _access_folder, local, workspace if isinstance(workspace, str) else None
+        _access_folder,
+        local,
+        workspace if isinstance(workspace, str) else None,
+        # It looks where a link leads first: the folder alone doesn't show that it was one.
+        isinstance(driver, ChromeBrowser),
     )
 
 
@@ -141,7 +149,7 @@ async def browser_navigate(
     page = _page(session, driver)
     if url is not None and go is None:
         address = local_address(url)
-        step = page.navigate(address, read_access=await _read_access(session, address))
+        step = page.navigate(address, read_access=await _read_access(session, address, driver))
     elif go is not None and url is None:
         step = page.go(go)
     else:

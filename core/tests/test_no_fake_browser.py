@@ -12,6 +12,8 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from tests.test_security_suite import make_dispatcher
 from tstd.browser import PanelBrowserDriver
 from tstd.browser.factory import browser_driver_from_config
@@ -41,7 +43,11 @@ async def test_the_stand_in_refuses_says_why_and_is_not_offered(tmp_path: Path) 
         assert "nothing was opened" in result.output
 
 
-async def test_the_shipped_default_is_the_apps_own_browser(tmp_path: Path) -> None:
+async def test_the_shipped_default_is_the_apps_own_browser(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Only the macOS app has one; elsewhere it is Chrome (test_browser_backend, TD-5591).
+    monkeypatch.setattr("tstd.browser.factory.sys.platform", "darwin")
     config = check_config_text(default_config_yaml(), tmp_path / "config.yaml")
     driver = browser_driver_from_config(config, tmp_path)
     assert isinstance(driver, PanelBrowserDriver)

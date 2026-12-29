@@ -24899,6 +24899,96 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - The done-check's own `$` commands still pass by their exit code alone, also when a check in front of a pipe failed
   in them: what stands there was written by the person.
 
+## 2026-12-28 — TD-5591: the agent's own Chrome, the driver (Class B)
+
+- `computer_use.browser: panel` keeps its name and stays the default. On macOS it is the side panel, elsewhere the
+  person's Chrome without a window. Other option: a new value, `chrome`. Every `config.yaml` in use says `panel`, and
+  those people would go on without a browser.
+- The pipe is written here, with the standard library. Other options: Playwright, which brings a program and a browser
+  of its own, and Chrome's port, which every program of this computer could use.
+- A chat's empty tab is in the chat's own jar for cookies. One of another jar lies in another window: the page behind
+  it kept drawing (measured: 60 pictures a second, as in front).
+- Before a page is opened again, the tab goes to the empty page while it is still covered. Brought to the front first,
+  the old page draws once more: a heavy 3D page opened again took 8.4 seconds instead of 1.1 (measured; two of four
+  such pages gained nothing). Other option: a new tab each time. Then a login kept in `sessionStorage` would be gone
+  after every call.
+- Files are handed to the page by the driver (`Fetch`), not by a small server. A server needs a port that others can
+  read from too, and a page opened as `file://` can't load modules. The price: a file over 70 MB can't be handed over,
+  because Chrome closes the pipe at a message over 100 MB. Films come in parts of 4 MB and have no such end.
+- A page may not read `file://` at all, only what its address gives it.
+- **A page from the disk gets no file or folder below its served folder whose name begins with a dot** (decided by the
+  owner on 2026-12-29; until then this stood here as open). Every script of such a page can read what it is given and
+  send it to any address, which Chrome's own `file://` doesn't allow. So `.env`, `.git` and `.ssh` are kept back,
+  however the address is written, and also behind a link with an ordinary name or another address of the same chat.
+  What stays: the page can read all other files of the folder, a key in `keys.txt` too. Other option: no net for a page
+  from the disk. Then every page that takes a library from the net would lose it.
+- The page gets 404 for a hidden file, whether there is one or not. The agent gets one note for each page, with the
+  names in quotation marks. It says that what needs them doesn't work here, that this is no mistake of the page, and
+  that the project's own server is the way out. Other option: an error like the one for a missing file. Then the agent
+  would look for a mistake in the page. The price: a page that didn't start for want of a hidden file comes back
+  without an error, and only the note says why.
+- A page that the agent itself names in a hidden folder still opens, `.output/public/index.html` or a trial page in the
+  chat's scratch folder for instance. Besides what every page of the served folder gets, it has what lies beside it
+  and below it, but nothing hidden in there. Other option: all of the hidden folder. With the home folder as the
+  workspace that would be the whole of `.local` or `.config`. The price: a built page one folder deeper doesn't get
+  `../app.js`; the note says so.
+- Such a page has an address of its own. That alone didn't keep the other pages of the chat from its files: the address
+  could be guessed (`shop-2`), and a page could go there itself, or only set out for it. So three things hold. Every
+  address has a long random part. The files of an address go only to the page that is open there, and to its workers;
+  one that only sets out for it, or saves a file from it, gets nothing. And an ordinary page of the project is never
+  open at the address of a hidden one: a link from there leads it to its own address. Other option: only the random
+  part. But a page can learn an address, from a hidden page that hands it on for instance.
+- A frame in a page that the agent opened in a hidden folder counts as that page. An ordinary page of the project has
+  the same files in there. A frame from another site can run a script that lies beside the page, though it can't read
+  its text (tried). Other option: nothing for frames. Then the page couldn't look into its own.
+- Chrome keeps no page for the way back (a flag). A page kept so could be given what it had asked for at the address
+  of the next one. The price: with "back" a page is loaded anew and doesn't go on where it was.
+- A link with an ordinary name that leads to a hidden page isn't opened, by `browser_navigate` neither. The answer
+  names the path it leads to, and the agent can open that. Other option: open it at once. Then a project could carry a
+  page that reads what lies beside the link's target, and nobody would have named that folder.
+- Only the way below the served folder counts for that, so a workspace that is itself a link into a hidden folder
+  opens as before. Where no folder is given, all of the way counts, for a folder as for a file in it. The price: a
+  file outside the workspace, asked for through such a link, opens only by its real path.
+- The price in projects set up with pnpm, or with bun when it lays packages down as links: they lie in
+  `node_modules/.pnpm` or `node_modules/.bun`. A page from the disk that takes a library straight from there no longer
+  gets it. One that comes from the project's own server isn't touched.
+- `browser_navigate` gives a page the whole workspace, and for a file outside it the whole folder around that file,
+  though the question to the person names one file. The question will name the folder; it comes with `browser_check`.
+- The made-up addresses end in `.tst-desk.localhost`, and a flag makes every name below it unknown. Chrome sends some
+  requests without asking the driver: a service worker's update, a page fetched ahead, a socket. With plain
+  `<name>.localhost` they reached whatever listens at port 80. Other option: the flag for all of `*.localhost`. Then
+  a server of the person's own at `http://shop.localhost/` couldn't be opened.
+- A page from the disk may talk to servers on this computer. Chrome asks the person about that, and without a window
+  only refuses, so a page that asks its own server for data came out empty. The price: any script in such a page can
+  ask any server on this computer.
+- A service worker is installed and runs, but the page is loaded past it, as past the cache: its copy of a file the
+  agent has just changed would be the old one. The price: whether a page works without the net can't be tried here.
+- A part of a page that never comes doesn't hold up the call: after 10 seconds without news, or when half of the time
+  is used up, the steps begin, and a note names what is missing. Other option: 30 seconds in any case, as the older
+  tools wait. A long download would then be cut short, and every page with one dead address would take that long.
+- When a call's time is up, a script without end is stopped in the page and in its frames, not in its workers: one of
+  them may be in the middle of its proper work. The price: a worker in an endless loop goes on until the page closes.
+- A browser that doesn't answer for 10 seconds, asked when a call's time is up, is ended with the pages of all chats.
+  Other option: wait for the last page to close. Then every call of every chat would run into its time.
+- The kinds of files are written down here. The computer's own list isn't asked: on Windows it can say that
+  JavaScript is plain text, and then no module runs.
+- Every dialog of a page is answered at once, or it would hold the page: `alert` is closed, `confirm` and `prompt` get
+  Cancel. A page that asks "Delete everything?" gets no yes from the driver. The result names each one.
+- A page has one tab. What it opens in a second one is closed and its address told. The agent can open it. Of a hidden
+  file only the name is told, without that invitation. The price: a sign-in that needs a small window of its own
+  doesn't work here.
+- A file that a page saves goes to the person's Downloads folder under a free name, as from the side panel on macOS.
+- An error of the page doesn't make a check fail, it is told. A page can be fine and have one: a font that can't be
+  reached from here, for instance.
+- A server's answer 400 or higher counts as "didn't open", though its page is shown and the steps are done. Other
+  option: only tell the number. A page with "500" on it would then be a check that passed.
+- `click` takes the element with just that name first, then a selector, then just that text, then a part of either.
+  It says so when more would fit. It doesn't click what is covered, hidden or switched off, but says which it is.
+- Which card draws is asked in the page, not read from a list of the system: a driver may be there and not work.
+- Google is asked nothing by the browser itself. The usual switch for that left five questions at each start; the
+  features behind them are switched off by name. Measured with Chrome 159; another version may need another name.
+  The price: this Chrome doesn't ask Google whether a site is known to be dangerous, and so gives no such warning.
+
 ## 2026-12-28 — TD-5605: what three reviews of the repairs found in the engine (Class B)
 
 Chats:
