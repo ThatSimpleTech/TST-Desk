@@ -122,7 +122,7 @@ IN_TEXT = (
         form=_some,
     ),
     MayDiffer(
-        "undo point",
+        "undo_point",
         r'(?<="undo_point":)\s*\d+',
         "The number of a look at the project's files. The first one of a project is the clock's.",
         paired=True,
