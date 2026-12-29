@@ -124,7 +124,10 @@ def _both(before: list[_Piece], now: list[_Piece], after: list[_Piece]) -> list[
     gone = _new(now, before)  # taken out since, so it stays out
     stays = {p.text for i, p in enumerate(before) if i not in gone}
     out = {before[i].text for i in gone} - stays
-    result = _sections([p for p in after if p.level or p.text not in out])
+    added = _new(before, after)  # and no other line that says the same
+    result = _sections(
+        [p for i, p in enumerate(after) if p.level or i in added or p.text not in out]
+    )
     fresh, at = _new(before, now), 0
     headings: dict[_Path, _Piece] = {}
     for section in _sections(now):

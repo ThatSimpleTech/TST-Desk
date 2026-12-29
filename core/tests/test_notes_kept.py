@@ -248,6 +248,13 @@ async def test_a_note_over_the_cap_is_told_and_stays_open(tmp_path: Path) -> Non
         # A section taken out since stays out, but not from over a new line.
         ("# A\n- z\n", "# A\n- a\n# B\n- b\n", "# A\n- c\n# B\n- b\n", "# A\n- c\n- z\n"),
         ("# A\n", "# A\n# B\n- b\n", "# A\n# B\n- b\n- new\n", "# A\n# B\n- new\n"),
+        # One "- y" was taken out since. The change writes another one: that is not the same line.
+        (
+            "# A\n- x\n- z\n- y\n",
+            "# A\n- y\n- x\n- z\n- y\n",
+            "# A\n- y\n- none\n- y\n- x\n- z\n",
+            "# A\n- none\n- y\n- x\n- z\n",
+        ),
     ],
 )
 def test_a_change_is_put_onto_what_was_written_since(
