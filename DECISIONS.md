@@ -24549,3 +24549,4 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - Which card draws is asked in the page, not read from a list of the system: a driver may be there and not work.
 - Google is asked nothing by the browser itself. The usual switch for that left five questions at each start; the
   features behind them are switched off by name. Measured with Chrome 159; another version may need another name.
+  The price: this Chrome doesn't ask Google whether a site is known to be dangerous, and so gives no such warning.
