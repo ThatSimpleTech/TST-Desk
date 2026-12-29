@@ -516,7 +516,8 @@ describe("a message sent after a small move at the end (TD-5469)", () => {
       const { c, content, auto } = nudged(4);
       c.setClientWidth(500);
       content.grow();
-      c.setScrollHeight(1400); // its rows, measured a frame later
+      vi.advanceTimersByTime(850); // a frame, on a slow computer
+      c.setScrollHeight(1400); // its rows, measured
       content.grow();
       expect(auto.pinned).toBe(false);
       expect(c.scrollTop).toBe(896);
@@ -539,7 +540,7 @@ describe("a message sent after a small move at the end (TD-5469)", () => {
       const later = nudged(4);
       later.c.setClientWidth(500);
       later.content.grow();
-      vi.advanceTimersByTime(1000);
+      vi.advanceTimersByTime(3000);
       later.c.setScrollHeight(1400);
       later.content.grow();
       later.auto.messageSent();

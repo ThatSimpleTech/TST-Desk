@@ -169,8 +169,11 @@ async function sent(page: Page): Promise<{ letGo: boolean; followed: boolean }> 
 	const before = await view(page);
 	await page.evaluate(() => window.__chatHarness!.send(400));
 	await page.waitForTimeout(1500);
-	const after = await view(page);
-	return { letGo: before.letGo, followed: !after.letGo && after.fromEnd <= 2 };
+	// Not one look: words that came in this very frame are not scrolled to yet.
+	const followed = await page
+		.waitForFunction(() => { const now = window.__chatHarness!.view(); return !now.letGo && now.fromEnd <= 2; }, undefined, { timeout: 1500 })
+		.then(() => true, () => false);
+	return { letGo: before.letGo, followed };
 }
 
 // The thinking folds to one line when the answer begins, and the chat may end

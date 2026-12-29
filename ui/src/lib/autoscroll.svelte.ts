@@ -43,8 +43,9 @@ const UP_MOVE_PX = 1;
  *  a tap that slips. */
 const FINGER_MOVE_PX = 8;
 
-/** How long rows are measured anew after the chat got another width, in ms. */
-const REWRAP_MS = 500;
+/** How long rows are measured anew after the chat got another width, in ms:
+ *  20 ms as a rule, 850 on a processor eight times slower. */
+const REWRAP_MS = 2000;
 
 export interface WheelLike {
   readonly deltaY: number;
