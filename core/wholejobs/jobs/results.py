@@ -7,12 +7,18 @@ from wholejobs import WOKEN, Answer, Job, Message, Window, call, equal, holds, j
 from wholejobs import wait as until
 from wholejobs.jobs.alerts import _hello, _pocket, _rang
 
-WRITE, STYLE = "Write the cards", "Give them colours"
+WRITE, STYLE = "Write cards.html", "Give the cards colours"
 PAGE = "<h1>Pancakes</h1>\n"
 #: Two files that only a command touches.
 COMMAND = "echo 'h1 {}' > style.css && rm old.txt"
-CHECK = "grep -c Pancakes cards.html"
+CHECK = "sh look.sh"
+LOOK = "grep -c Pancakes cards.html\n"
 ASKED = "Make cards.html of my recipes."
+
+
+def _begin(j: Job) -> None:
+    j.put("old.txt", "old\n")
+    j.put("look.sh", LOOK)
 
 
 def _cards(report: str) -> tuple[Answer, ...]:
@@ -66,7 +72,7 @@ async def _refused(window: Window, chat: str, path: str, *, send: bool) -> str:
     may_swap=WOKEN,
 )
 async def result_is_shown(j: Job) -> None:
-    j.put("old.txt", "old\n")
+    _begin(j)
     j.put("mine.txt", "mine\n")
     j.model.will(*_cards("The cards are in cards.html."), *_checked())
     window = await j.open_chat()
@@ -116,7 +122,7 @@ async def result_is_shown(j: Job) -> None:
     "again while it is being checked."
 )
 async def first_version_is_told_once(j: Job) -> None:
-    j.put("old.txt", "old\n")
+    _begin(j)
     j.model.will(
         *_cards("The cards are in cards.html."),
         say(until("it is being checked"), "Goal: met", asked="Review round 1"),
@@ -150,7 +156,7 @@ async def first_version_is_told_once(j: Job) -> None:
 
 @job("'Good enough' ends the check, and the end shows the first version as the result.")
 async def good_enough_ends_it(j: Job) -> None:
-    j.put("old.txt", "old\n")
+    _begin(j)
     j.model.will(
         *_cards("The cards are in cards.html."),
         say(until("never"), "Goal: met", asked="Review round 1"),
@@ -160,6 +166,8 @@ async def good_enough_ends_it(j: Job) -> None:
     await window.write(ASKED)
     first = await _first_version(window)
     equal(first["result"], ["cards.html"], "the first version")
+    asked = len(_cards("")) + 1
+    await window.until(lambda: len(j.model.calls) == asked or None, "the model asked to check")
     await window.send("stop_turn", session_id=window.chat, good_enough=True)
     end = await window.end()
     equal(end["error_code"], "stopped", "how the turn ended")
