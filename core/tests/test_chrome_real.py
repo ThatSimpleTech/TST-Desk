@@ -1372,3 +1372,18 @@ async def test_the_page_from_outside_the_workspace_reads_what_the_question_named
     assert len(desk.asked.cards) == 1
     assert "1 run " in result.output and "milk" in result.output
     assert "not yours" not in result.output
+
+
+def test_the_packed_engine_tries_its_browser_on_a_page(tmp_path: Path) -> None:
+    """``tstd --page-check``, as the packaging job calls it on each system."""
+    entry = Path(__file__).parents[1] / "scripts" / "tstd_sidecar_entry.py"
+    code = (
+        f"import runpy, sys; sys.path[:0] = {[p for p in sys.path if p]!r}; "
+        "import tstd.browser.chrome as chrome; chrome.ways_to_draw = lambda: ('software',); "
+        f"runpy.run_path({str(entry)!r}, run_name='__main__')"
+    )
+    argv = [sys.executable, "-c", code, "--page-check", str(tmp_path)]
+    done = subprocess.run(argv, capture_output=True, text=True, timeout=120, check=False)
+    seen = json.loads((tmp_path / "page-check.json").read_text())
+    assert (done.returncode, seen["good"], seen["errors"]) == (0, True, []), (seen, done.stderr)
+    assert not list((tmp_path / "data" / "browser-run").glob("*"))
