@@ -18548,7 +18548,7 @@ as a goal was judged by what the agent said of the tests.
 - [x] A tool that knows how its own check ended says so (`check_code`), and the step, the job and the log keep it
 - [x] Whoever judges a goal in words gets the last five commands, how each ended, its last twenty lines and what
       changed since, marked as data. Without a run "every test passes" isn't met
-- [x] `! npm test | tail`, `! (npm test; ls)` and `! x=$(npm test)` are read as the shell reads them
+- [x] `! npm test | tail`, `! x=$(npm test)`, `npm test &> out.log` and `npm test; > made` are read as bash reads them
 
 Known only from the line's own code and what it prints, as before: on Windows and with the bash 3.2 of macOS, in the
 container of a run left alone, for a check sent to the background with `&` or stopped by `| head`, and on a line that
