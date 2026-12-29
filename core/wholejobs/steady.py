@@ -99,6 +99,13 @@ def _picture(match: re.Match[str], _span: Span | None) -> str | None:
 
 IN_TEXT = (
     MayDiffer(
+        "undo_point",
+        r'(?<="undo_point":)\s*\d+',
+        "The number of a look at the project's files. The first one of a project is the clock's, "
+        "and each next one is one more: it looks like a time, and is none.",
+        paired=True,
+    ),
+    MayDiffer(
         "time",
         rf"\d{{4}}-\d\d-\d\d[T ]{_CLOCK}(?:Z|[+-]\d\d:\d\d)?"
         r"|(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, \d{4}-\d\d-\d\d \d\d:\d\d"
@@ -120,12 +127,6 @@ IN_TEXT = (
         r'(?<="free_bytes":)\s*\d+|(?<="size_bytes":)\s*\d+(?=,\s*"target":)',
         "How much is free on the disk, and how long a backup is that has the engine's log in it.",
         form=_some,
-    ),
-    MayDiffer(
-        "undo_point",
-        r'(?<="undo_point":)\s*\d+',
-        "The number of a look at the project's files. The first one of a project is the clock's.",
-        paired=True,
     ),
     MayDiffer(
         "id",

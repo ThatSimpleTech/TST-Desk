@@ -407,11 +407,13 @@ class Checkpointer:
         # git status hashes stat-dirty files through their filter (TD-5157).
         # It would also run status inside each submodule, under that
         # submodule's own config, which the pins do not cover: a submodule
-        # counts only when its commit moved, which reads no work tree.
+        # counts only when its commit moved, which reads no work tree. And
+        # it would write what it found into the person's index (TD-5585).
         try:
             pins = await filter_pins(self._workspace, sanitized_env())
             rc, out, _ = await self._git(
-                *pins, "status", "--porcelain", "--ignore-submodules=dirty"
+                "--no-optional-locks",
+                *(*pins, "status", "--porcelain", "--ignore-submodules=dirty"),
             )
         except GitRawError:
             return None  # a driver that cannot be switched off: no status run

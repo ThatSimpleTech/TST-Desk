@@ -6,7 +6,7 @@ import stat
 from pathlib import Path
 from typing import Any
 
-from wholejobs import Job, Window, call, ending, equal, holds, job, lacks, say, todo, true
+from wholejobs import WOKEN, Job, Window, call, ending, equal, holds, job, lacks, say, todo, true
 
 STEP = "Greet the evening"
 CHECK = "test -s new.txt"
@@ -157,6 +157,8 @@ async def _put_back(window: Window, **which: object) -> dict[str, Any]:
     equal(plan["covers"], "project", "what the undo knows")
     unsure = [file["path"] for file in plan["files"] if file["hand_edited"]]
     equal(unsure, [], "the files that the undo leaves to the person")
+    others = [state for state in plan["git_state"] if state["by"] != "this"]
+    equal(others, [], "the repositories that somebody else may have changed")
     git = [state["folder"] for state in plan["git_state"]]
     done = await window.ask(
         "restore_files", "files_restored", plan_id=plan["plan_id"], git_state=git, **here
@@ -223,6 +225,7 @@ async def _many_commands(j: Job, *, git: bool) -> None:
 
 @job(
     "A long chat of many commands is put back byte for byte, and so is the undo, without git.",
+    may_swap=WOKEN,
     long=True,
 )
 async def commands_are_put_back(j: Job) -> None:
@@ -231,6 +234,7 @@ async def commands_are_put_back(j: Job) -> None:
 
 @job(
     "A long chat of many commands is put back byte for byte, with git's own state.",
+    may_swap=WOKEN,
     long=True,
 )
 async def commands_are_put_back_with_git(j: Job) -> None:

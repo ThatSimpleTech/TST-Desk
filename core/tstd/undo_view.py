@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Literal
 
+from .own_files import without_own_lines
 from .undo_git import head
 from .undo_index import Index, Row, State
 from .undo_pack import BIG, FOLDER, LINK, NOT_KEPT, SMALL
@@ -235,7 +236,7 @@ class View:
         chat = self.chat_of(a, b)
         rows: dict[bytes, list[Row]] = {}
         for row in self.index.changes(a, b):
-            if of_git(row) and not _tells_nothing(row.path):
+            if of_git(row) and not _tells_nothing(row.path) and not self._is_the_apps(row):
                 rows.setdefault(row.path, []).append(row)
         words: dict[bytes, list[By]] = {}
         files: dict[bytes, set[bytes]] = {}
@@ -258,6 +259,18 @@ class View:
                 )
             )
         return found
+
+    def _is_the_apps(self, row: Row) -> bool:
+        """Whether no more came than the app's own lines in the list of what git leaves out."""
+        if not row.path.endswith(b"/info/exclude"):
+            return False
+        said = []
+        for state in (as_file(row.before), as_file(row.after)):
+            content = self.content(state) if state is not None else b""
+            if content is None:  # nobody can say any more what stood there
+                return False
+            said.append(without_own_lines(content))
+        return said[0] == said[1]
 
     def content_at(self, point: int, path: bytes) -> bytes | None:
         return self.content(as_file(self.index.at(point, path)))

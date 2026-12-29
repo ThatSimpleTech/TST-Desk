@@ -10,6 +10,7 @@ mid-rebase.
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -176,6 +177,20 @@ class TestNeverMain:
 
         assert _git(repo, "status", "--porcelain") == status_before
         assert (repo / "b.txt").read_text() == "hello\n"
+
+    async def test_the_look_for_uncommitted_changes_leaves_the_index_alone(
+        self, tmp_path: Path
+    ) -> None:
+        """``git status`` writes the times it found into git's index unless told not to: to the
+        undo that was a change of the repository by nobody (TD-5585)."""
+        repo = make_repo(tmp_path)
+        kept = next(p for p in repo.iterdir() if p.is_file())
+        os.utime(kept, (1_600_000_000, 1_600_000_000))  # the same content at another time
+        (repo / "new.txt").write_text("new\n")
+        before = (repo / ".git" / "index").read_bytes()
+        outcome = await _checkpoint_file(make_checkpointer(repo), repo / "new.txt")
+        assert outcome.notice is not None  # it looked
+        assert (repo / ".git" / "index").read_bytes() == before
 
     def test_session_branch_guard(self) -> None:
         assert session_branch("abc-123") == "tst/session/abc-123"

@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from tests.undo_kit import Project
+from tstd.own_files import leave_out_of_commits
 from tstd.undo_git import repository_of
 from tstd.undo_store import close_all
 
@@ -224,6 +225,27 @@ def test_a_commit_in_a_copy_is_not_the_other_chats(project: Project, copy: Proje
     copy.call(lambda: commit(copy, "a.txt", "again\n"))
     last = project.turn()
     assert [s.by for s in project.store.git_states(later, last)] == ["other_chat"]
+
+
+def test_the_apps_own_lines_in_gits_list_say_nothing(project: Project) -> None:
+    """TST Desk names its files in ``.git/info/exclude`` when it writes the first of them. That
+    is no reason to doubt who made the commit."""
+    start = project.turn()
+    leave_out_of_commits(project.top)
+    assert "/.tst/" in (project.top / ".git/info/exclude").read_text()
+    assert project.store.git_states(start, project.turn()) == []
+    end = project.call(lambda: commit(project, "a.txt", "by a command\n"))
+    assert [s.by for s in project.store.git_states(start, end)] == ["this"]
+
+
+def test_a_persons_line_in_gits_list_is_theirs(project: Project) -> None:
+    """Also when the app's lines came in the same moment."""
+    start = project.turn()
+    leave_out_of_commits(project.top)
+    with (project.top / ".git/info/exclude").open("a") as exclude:
+        exclude.write("mine/\n")
+    end = project.call(lambda: commit(project, "a.txt", "by a command\n"))
+    assert [s.by for s in project.store.git_states(start, end)] == ["unsure"]
 
 
 @pytest.mark.parametrize("packed", [False, True], ids=["loose", "packed"])
