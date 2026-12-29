@@ -18914,10 +18914,17 @@ else. The app still asks and still reads the answers, and the to-do loop decides
 - [x] The agent is asked to weigh the goal in its thinking, to say what works, what doesn't and what it needs, and to
       put a new report below "New reply:"
 - [x] A blocked step has `ask` (what the person must decide, give or do) or `waits_for`, a sentence that the ending
-      says. For what comes by itself it adds "Write to me when it is finished.", because nothing wakes the agent
+      says. Nothing wakes the agent for what comes by itself, so its card has "Go on now"
 - [x] A restart at any moment from the report to the turn's end keeps the report. An older log opens as before
 - [x] The banner of a paused chat and the card of a run that stopped don't say how the work got on
-- [ ] The card: a title and one sentence, with the rest in the panel
+- [x] The card is a title and at most one plain sentence: "Needs you", "Not finished", "Waiting", "Done, not checked"
+      or "Done". It names no step, no goal and no reason of the app's own
+- [x] A tap on its title opens the Plan pane, with the question above each step, the checks that failed, the files
+      changed since, and what is left from an earlier job
+- [x] The notice, the alerts, a mail, the row of a scheduled job, the list of chats, the status line, a screen reader
+      and `tst run` say the same title and sentence
+- [x] An older chat gets its cards when it is opened, and its file stays as it is. An older engine's ending shows its
+      title
 - [ ] The same for jobs without a person at the window, for helpers and for Grok
 
 **Size:** 13 · **Depends on:** TD-5466, TD-5555, TD-5587, TD-5589 · **Status:** In progress

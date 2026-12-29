@@ -25234,3 +25234,23 @@ Left as it was:
   of 100,000 letters took 8 seconds of the engine's time.
 - A run or a chat that stopped because its work got nowhere says in the window "The run is waiting for you" and "The
   chat is waiting for you". What was counted stands in the log.
+
+## 2026-12-29 — TD-5607: the card is a title and one sentence (Class B)
+
+- The engine makes the card (`card` on `turn_complete`, `core/tstd/turn_card.py`), and every place shows it. Other
+  option: each place makes its own words from `needs`, as before. The window, the mail and the schedule then said the
+  same ending in three ways. `outcome`, `needs` and `before` stay, for the to-do loop and for older windows.
+- Two new titles. "Not finished" is for what the agent can go on with, "Needs you" only for what the person has to
+  give, "Waiting" for what comes without either. All three were "Needs you" before.
+- The marks on top of the list of chats and who gets a mail are decided as before, but any of the three marks the chat.
+  Some endings that are "Not finished" now were "Done, not checked" before and had no mark.
+- The sentence is the agent's only where it asks, says what it waits for or says what is missing. The others are fixed
+  sentences of the app's, in English.
+- A sentence of the agent's is whole, however long: the card wraps. Other option: cut it. Half a question can't be
+  answered.
+- An older log gets its cards when it is read, and its file isn't written for that. An ending from before `ask` has the
+  words of the agent's last answer about the goal, or else "One part could not be done here."
+- "Not run: npm run deploy" stands below the card as it did: it is the only place that says so.
+- What the card leaves out stands in the Plan pane: failed checks, files changed since and work left from before are
+  below the list there. While a turn runs they are hidden, because they are about the turn before.
+- "Go on now" is only on the last message of a chat, and it sends "Continue".

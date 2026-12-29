@@ -1372,10 +1372,9 @@ asked not to.
   same step gets a place of its own on the list, and so does one whose step is finished. What only stands before a
   colon ("Review: prices", "Review: contact page") does not make two steps the same.
 - `Goal: waiting, <what>`: nothing is left to do now, and what is missing comes without you, such as a letter. The
-  job ends in the same way. Nothing in the app wakes the agent for it, so the ending says "Write to me when it is
-  finished."
+  job ends in the same way. Nothing in the app wakes the agent for it, so the card "Waiting" has "Go on now".
 - A blocked step has its reason in `note` and one sentence to you: `ask` says what you are to decide, give or do,
-  `waits_for` what else it waits for. The ending says that sentence, or the reason when there is none.
+  `waits_for` what else it waits for. The card says that sentence.
 - An item that stayed done though it fell short (see `goal_check`) is named in that question with its
   reason. `Goal: met` settles it; without that, the job's ending names it as "Left as done".
 - No such line: the agent is asked for it twice (once in a turn without a list). Then the job ends at
@@ -1438,9 +1437,25 @@ done from here is `blocked`. The last two say why. A step that is still open and
 agent sends its list again stays on it. The end of the turn names what was dropped, and an approved
 plan with no step on the list is named as "Left open" too.
 
+**The card at the end** is a title and at most one plain sentence (TD-5607). The first of these that fits is shown:
+
+| Title | When | The sentence |
+|---|---|---|
+| Needs you | a blocked step has an `ask`, the agent says that it needs you, or there is no goal | the agent's question; "2 more things" below it when there are more |
+| Not finished | the goal is not met, a check fails, a file has two versions, a file was never written, or steps are open | what is missing in the agent's words, or one of the app's own, such as "A test still fails, so it may not work." |
+| Waiting | what is missing comes without you (`waits_for`) | what it waits for, with "Go on now", because nothing wakes the agent |
+| Done, not checked | nothing shows that the result is right | why, such as "notes.md was changed after the last test." |
+| Done | a check passed after the last change | none, or "One part was left out." or "An older test still fails." |
+
+A plain answer has no card. A turn that failed, was cut off or was stopped says so as before. The card names no
+step and repeats neither the goal nor a reason of the app's own. All of that is one tap on the title away, in the
+Plan pane: each step with its question and its reason, the checks that failed, the files changed since, and what is
+left from an earlier job. The notice, the alerts, a mail, the row of a scheduled job, the list of chats, the line
+above the message box, a screen reader and `tst run` say the same title and sentence.
+
 **What the end of a turn leads to** depends on whose the steps are that are not done
 (`core/tstd/turn_end.py` has the whole table). Nothing here waits for you: the turn ends, and
-its ending names what is open:
+its card says it, and the Plan pane names what is open:
 
 - Steps the agent put on its list, or took up: it is sent back to them, and the turn ends as
   "Needs you" when it ends again and did nothing in between.
@@ -2133,7 +2148,7 @@ Stop on a running job's card ends the turn by hand (TD-5533). The receipt says `
 
 The time a run is for is written down before the run begins (TD-5579). When that cannot be saved, as on a full disk, the job does not run and says why once; it runs when there is room again. When TST Desk is killed or cannot save before a run ends, the job goes on to its next time instead of running again, and its card says `cut off`. Quitting TST Desk during a run leaves the job due at the next start.
 
-What a finished job sends, in the window, to Slack and by email, is its report, once: the agent's last reply before the app asks it to check or compare its work and, below it, its last later reply that says something else. A repeat is left out, and when one of the two holds the other, only the longer one is sent. What it says next to a tool call is not a reply, except next to the one that ticks off the last open step. The lines that say whether the goal is met, and the line that answers the app's question about a step (§2 `loop`), are left out; when the agent said nothing else, that answer is sent. A text that the done-check sent back says so, and a job whose done-check still fails at the end opens with that (TD-5579). `tst run` gives the same report as the `reply` of `--output json`; its text output shows what the agent says as it comes, up to that point, and then the rest of the report.
+What a finished job sends, in the window, to Slack and by email, is its report, once: the agent's last reply before the app asks it to check or compare its work and, below it, its last later reply that says something else. A repeat is left out, and when one of the two holds the other, only the longer one is sent. What it says next to a tool call is not a reply, except next to the one that ticks off the last open step. The lines that say whether the goal is met, and the line that answers the app's question about a step (§2 `loop`), are left out; when the agent said nothing else, that answer is sent. A text that the done-check sent back says so, and a job whose done-check still fails at the end opens with that (TD-5579). Above the report stands the sentence of the card that the run ended with, and its title beside or above that (§2 `loop`, TD-5607). `tst run` gives the same report as the `reply` of `--output json`; its text output shows what the agent says as it comes, up to that point, and then the rest of the report.
 
 `tst run --timeout SECONDS` replaces this base for one command. The provider retry allowance is still added when the config can be read, the same as before. When it runs out the command fails with `timeout` and the turn goes on in its chat, unless its model server is failing just then: such a turn is stopped, so that nothing is done after the command gave up. The command does not wait for a model server that is down ("When the model server stays away"). The wait is the same when `tst run --session` or `--continue` sends into an existing session (TD-5111); see architecture.md for its output modes and exit codes.
 
