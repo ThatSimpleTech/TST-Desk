@@ -104,6 +104,9 @@
 
 <SheetGroup>
 <UndoSpacePanel />
+</SheetGroup>
+
+<SheetGroup>
 <SupportBundlePanel />
 </SheetGroup>
 
