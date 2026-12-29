@@ -171,7 +171,7 @@ class AlertLink(
             wishes.remove(alert.id)?.done()
             wishes[alert.id] = Wish(alert, approve, System.nanoTime() + times.press * 1_000_000, then)
             endWait?.let { end ->
-                run { sending(alert) }
+                sending(alert)
                 if (!answering) end()
             }
         }
