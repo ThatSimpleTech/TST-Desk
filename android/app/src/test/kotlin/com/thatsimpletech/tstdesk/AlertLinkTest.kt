@@ -1,0 +1,433 @@
+package com.thatsimpletech.tstdesk
+
+import com.thatsimpletech.tstdesk.StandInComputer.Companion.ending
+import com.thatsimpletech.tstdesk.StandInComputer.Companion.one
+import com.thatsimpletech.tstdesk.StandInComputer.Companion.over
+import com.thatsimpletech.tstdesk.StandInComputer.Companion.question
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/**
+ * TD-5599: what the phone does with alerts and presses, over a real socket to
+ * a computer played by [StandInComputer]. Only the waits are shorter here.
+ */
+class AlertLinkTest {
+    /** The phone around the link: what its notices show, and how often each rang. */
+    private class Phone(@Volatile var saved: Saved) : AlertPlace {
+        class Up(val alert: Alert, val note: String?, val unsure: Boolean)
+
+        @Volatile var notices = true
+        @Volatile override var vpn = false
+        val up: MutableMap<String, Up> = java.util.concurrent.ConcurrentHashMap()
+        val rung = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val notes = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val said = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val states = java.util.concurrent.CopyOnWriteArrayList<LinkState>()
+        val lines = java.util.concurrent.CopyOnWriteArrayList<String>()
+
+        override fun saved() = saved
+        override fun canShow() = notices
+        override var who = ""
+            set(value) {
+                field = value
+                up.clear()
+                rung.clear()
+            }
+
+        override fun rang(id: String) = id in rung
+        override fun show(alert: Alert, note: String?, unsure: Boolean) {
+            if (alert.id !in rung) rung += alert.id
+            up[alert.id] = Up(alert, note, unsure)
+            note?.let(notes::add)
+        }
+
+        override fun waiting() = up.values.filter { it.alert.waits }.map { Waiting(it.alert, it.unsure) }
+        override fun leave(id: String) {
+            up.remove(id)
+        }
+
+        override fun say(alert: Alert, words: String) {
+            up.remove(alert.id)
+            said += words
+        }
+
+        override fun state(state: LinkState) {
+            states += state
+        }
+
+        override fun awake() = AutoCloseable {}
+        override fun diary(line: String) {
+            lines += line
+        }
+    }
+
+    private val quick = AlertTimes(
+        look = 800, firstPing = 500, press = 1_500, confirm = 700, dial = 1_500, pauses = listOf(0, 50), settled = 60_000,
+    )
+    private val computer = StandInComputer()
+    private val phone = Phone(target(computer.port))
+    private val link = AlertLink(phone, quick)
+
+    @After
+    fun done() {
+        link.stop()
+        computer.close()
+    }
+
+    private fun target(port: Int, key: String = StandInComputer.KEY, device: String = "phone-1") =
+        Saved.Computer(AlertTarget("127.0.0.1", port, key, device))
+
+    private fun eventually(what: String, withinMs: Long = 4_000, holds: () -> Boolean) {
+        val until = System.nanoTime() + withinMs * 1_000_000
+        while (!holds()) {
+            if (System.nanoTime() > until) throw AssertionError("$what. Diary: ${phone.lines}")
+            Thread.sleep(5)
+        }
+    }
+
+    private fun looked(): StandInComputer.Line {
+        val done = CountDownLatch(1)
+        link.look("test") { done.countDown() }
+        assertTrue(done.await(5, TimeUnit.SECONDS))
+        return computer.next()
+    }
+
+    private fun press(alert: Alert, approve: Boolean) {
+        val done = CountDownLatch(1)
+        link.press(alert, approve) { done.countDown() }
+        assertTrue(done.await(5, TimeUnit.SECONDS))
+    }
+
+    private fun ids(seen: JSONObject): List<String> = seen.getJSONArray("ids").map(Any::toString)
+
+    @Test
+    fun onConnectingItShowsWhatIsOpenAndConfirmsIt() {
+        computer.open = listOf(question("a1"), ending("e1", "failed"))
+        val line = looked()
+        val hello = line.heard("hello")
+        assertEquals("[\"alerts\"]", hello.getJSONArray("features").toString())
+        assertEquals(1, hello.getInt("version"))
+        assertEquals(listOf("a1", "e1"), ids(line.heard("alert_seen")))
+        assertEquals(listOf("a1", "e1"), phone.rung)
+        assertEquals(LinkState.ON, phone.states.last())
+    }
+
+    @Test
+    fun eachAlertRingsOnceAlsoOverANewLine() {
+        computer.open = listOf(question("a1"))
+        val line = looked()
+        eventually("a1 rings") { phone.rung == listOf("a1") }
+        // The person has swiped it away; the computer still has it open.
+        phone.up.clear()
+        line.close()
+        assertEquals(listOf("a1"), ids(computer.next().heard("alert_seen")))
+        assertEquals(listOf("a1"), phone.rung)
+        assertTrue("it doesn't come back", phone.up.isEmpty())
+    }
+
+    @Test
+    fun oneThatIsAnsweredOnTheComputerLeaves() {
+        val line = looked()
+        line.say(one(question("a1")))
+        eventually("a1 is up") { "a1" in phone.up }
+        line.say(over("a1", "approved", "Approved on the computer."))
+        eventually("a1 has left") { phone.up.isEmpty() }
+        assertTrue(phone.said.isEmpty())
+    }
+
+    @Test
+    fun approveAndDenyNameTheChatAndTheCall() {
+        val line = looked()
+        for ((id, approve) in listOf("a1" to true, "a2" to false)) {
+            line.say(one(question(id)))
+            eventually("$id is up") { id in phone.up }
+            press(question(id), approve)
+            val sent = line.heard(if (approve) "approve" else "deny")
+            assertEquals("chat-1", sent.getString("session_id"))
+            assertEquals("call-$id", sent.getString("tool_call_id"))
+            line.say(over(id, if (approve) "approved" else "denied"))
+            eventually("$id has left") { phone.up.isEmpty() }
+        }
+        assertTrue(phone.said.isEmpty() && phone.notes.isEmpty())
+    }
+
+    @Test
+    fun aSecondPressOnTheWayIsNotSentTwice() {
+        val line = looked()
+        press(question("a1"), approve = true)
+        press(question("a1"), approve = false)
+        line.heard("approve")
+        line.say(over("a1", "approved"))
+        press(question("a2"), approve = false)
+        assertEquals("call-a2", line.heard("deny").getString("tool_call_id"))
+    }
+
+    @Test
+    fun ifItEndedOtherwiseItSaysHow() {
+        val line = looked()
+        line.say(one(question("a1")))
+        press(question("a1"), approve = true)
+        line.say(over("a1", "denied", "Denied on the computer."))
+        eventually("it says how") { phone.said == listOf("Denied on the computer.") }
+        press(question("a2"), approve = false)
+        line.say(over("a2", "over"))
+        eventually("without words from the computer") { phone.said.last() == AlertWords.OVER }
+    }
+
+    @Test
+    fun aPressOnADeadLineGoesOutOnANewOne() {
+        computer.open = listOf(question("a1"))
+        val dead = looked()
+        dead.heard("alert_seen")
+        dead.dead = true
+        press(question("a1"), approve = true)
+        assertEquals("the phone asked the line first", 1, dead.pings.size)
+        val fresh = computer.next()
+        assertEquals("call-a1", fresh.heard("approve").getString("tool_call_id"))
+        assertTrue("nothing went into the dead one", dead.texts.none { it.optString("type") == "approve" })
+        // The list on the new line was written before the computer read the answer: no "didn't count".
+        fresh.heard("alert_seen")
+        fresh.say(over("a1", "approved"))
+        eventually("it leaves") { phone.up.isEmpty() }
+        assertEquals(listOf(AlertWords.SENDING), phone.notes)
+    }
+
+    @Test
+    fun whatCouldNotBeSentSaysSoAndNeverArrivesLater() {
+        computer.open = listOf(question("a1"))
+        val dead = looked()
+        dead.heard("alert_seen")
+        computer.deaf = true
+        val since = System.nanoTime()
+        press(question("a1"), approve = true)
+        assertTrue("all together no longer than the press may take", (System.nanoTime() - since) / 1_000_000 < 3_000)
+        assertEquals("Not sent. Is Tailscale on?", phone.up.getValue("a1").note)
+        assertFalse(phone.up.getValue("a1").unsure)
+        computer.deaf = false
+        link.look("test")
+        eventually("on again") { phone.states.last() == LinkState.ON }
+        val lines = generateSequence { computer.lines.poll(100, TimeUnit.MILLISECONDS) }.toList()
+        assertTrue((lines + dead).none { line -> line.texts.any { it.optString("type") == "approve" } })
+        // The buttons are still there, and the next press works.
+        press(question("a1"), approve = true)
+        lines.last().heard("approve")
+    }
+
+    @Test
+    fun withTailscaleOnTheSentenceIsAnother() {
+        looked()
+        computer.leave()
+        phone.vpn = true
+        press(question("a1"), approve = false)
+        assertEquals("Not sent. If the computer is awake, switch Tailscale off and on.", phone.up.getValue("a1").note)
+        assertEquals(LinkState.UNREACHED, phone.states.last())
+    }
+
+    @Test
+    fun unconfirmedAndStillOpenAsksAgain() {
+        computer.open = listOf(question("a1"))
+        val line = looked()
+        line.heard("alert_seen")
+        press(question("a1"), approve = true)
+        line.heard("approve")
+        val fresh = computer.next()
+        fresh.heard("alert_seen")
+        assertEquals(listOf(AlertWords.NOT_CONFIRMED, AlertWords.PRESS_AGAIN), phone.notes)
+        assertFalse(phone.up.getValue("a1").unsure)
+        assertEquals("one ring in all", listOf("a1"), phone.rung)
+        press(question("a1"), approve = true)
+        fresh.heard("approve")
+    }
+
+    @Test
+    fun unconfirmedAndGoneSaysThatItIsOver() {
+        computer.open = listOf(question("a1"))
+        val line = looked()
+        line.heard("alert_seen")
+        press(question("a1"), approve = true)
+        line.heard("approve")
+        computer.open = emptyList()
+        computer.next()
+        eventually("it says so") { phone.said == listOf(AlertWords.OVER) }
+        assertTrue(phone.up.isEmpty())
+    }
+
+    @Test
+    fun unconfirmedWithTheComputerGoneCanBePressedAgain() {
+        computer.open = listOf(question("a1"))
+        val line = looked()
+        line.heard("alert_seen")
+        press(question("a1"), approve = true)
+        line.heard("approve")
+        computer.leave()
+        eventually("not confirmed") { AlertWords.NOT_CONFIRMED in phone.notes }
+        press(question("a1"), approve = true)
+        assertEquals("Not sent. Is Tailscale on?", phone.up.getValue("a1").note)
+        assertTrue("the first press may still have counted", phone.up.getValue("a1").unsure)
+    }
+
+    @Test
+    fun aPhoneThatWasAwayStillKnowsThatAPressIsUnsure() {
+        phone.who = (phone.saved as Saved.Computer).target.who
+        phone.show(question("a1"), AlertWords.NOT_CONFIRMED, unsure = true)
+        phone.show(question("a2"), AlertWords.NOT_CONFIRMED, unsure = true)
+        phone.show(question("a3"))
+        computer.open = listOf(question("a1"))
+        looked().heard("alert_seen")
+        assertEquals(AlertWords.PRESS_AGAIN, phone.up.getValue("a1").note)
+        assertEquals(listOf(AlertWords.OVER), phone.said)
+        assertEquals("nobody pressed on a3, so it just leaves", setOf("a1"), phone.up.keys)
+    }
+
+    @Test
+    fun anOlderEngineIsLeftAlone() {
+        StandInComputer(alerts = false).use { older ->
+            phone.saved = target(older.port)
+            link.look("test")
+            val line = older.next()
+            assertTrue(line.ended.poll(3, TimeUnit.SECONDS) != null)
+            eventually("it says so") { phone.states.last() == LinkState.OLD_ENGINE }
+            assertNull("no second call before the next look", older.lines.poll(300, TimeUnit.MILLISECONDS))
+            press(question("a1"), approve = true)
+            assertEquals("Not sent. Update TST Desk on the computer first.", phone.up.getValue("a1").note)
+        }
+    }
+
+    @Test
+    fun aRefusedKeyEndsIt() {
+        phone.saved = target(computer.port, key = "removed")
+        link.look("test")
+        computer.next()
+        eventually("it says so") { phone.states.last() == LinkState.REFUSED }
+        assertNull(computer.lines.poll(300, TimeUnit.MILLISECONDS))
+        // The page has dropped the key meanwhile: nothing left to call with.
+        phone.saved = Saved.Refused
+        press(question("a1"), approve = true)
+        assertTrue(phone.up.isEmpty())
+        assertNull(computer.lines.poll(100, TimeUnit.MILLISECONDS))
+    }
+
+    @Test
+    fun otherRefusalsAreNotTheEnd() {
+        phone.saved = target(computer.port, key = "not now")
+        computer.refusesWith = "devices_unavailable"
+        link.look("test")
+        repeat(3) { computer.next() }
+        eventually("only the look goes on") { phone.states.last() == LinkState.UNREACHED }
+        computer.refusesWith = "version_unsupported"
+        link.look("test")
+        eventually("the app is too old") { phone.states.last() == LinkState.OLD_APP }
+    }
+
+    @Test
+    fun pairedAnewItTakesTheNewKeyAndForgetsTheOldNotices() {
+        computer.open = listOf(question("a1"))
+        val old = looked()
+        old.heard("alert_seen")
+        phone.saved = target(computer.port, device = "phone-2")
+        val fresh = looked()
+        assertEquals("Connection reset", old.ended.poll(3, TimeUnit.SECONDS))
+        assertEquals(listOf("a1"), ids(fresh.heard("alert_seen")))
+        assertEquals("the new pairing's own ring", listOf("a1"), phone.rung)
+    }
+
+    @Test
+    fun aPressForTheOldComputerGoesNowhere() {
+        looked()
+        phone.saved = target(computer.port, device = "phone-2")
+        press(question("a1"), approve = true)
+        assertTrue(phone.up.isEmpty())
+        val line = computer.lines.poll(200, TimeUnit.MILLISECONDS)
+        assertTrue(line == null || line.texts.none { it.optString("type") == "approve" })
+    }
+
+    @Test
+    fun withoutNoticesThereIsNoLine() {
+        phone.notices = false
+        link.look("test")
+        eventually("it says so") { phone.states.lastOrNull() == LinkState.NO_NOTICES }
+        assertNull(computer.lines.poll(200, TimeUnit.MILLISECONDS))
+    }
+
+    @Test
+    fun whatCannotBeShownIsNotConfirmed() {
+        val line = looked()
+        phone.notices = false
+        line.say(one(question("a1")))
+        Thread.sleep(200)
+        assertTrue(line.texts.none { "a1" in it.toString() })
+    }
+
+    @Test
+    fun aBrokenLineIsDialledAgainAndThenOnlyByTheLook() {
+        looked().close()
+        computer.next()
+        eventually("on again") { phone.states.count { it == LinkState.ON } == 2 }
+        computer.leave()
+        eventually("it says that it can't reach the computer") { phone.states.last() == LinkState.UNREACHED }
+        val tried = { phone.lines.count { it.startsWith("no connection") } }
+        Thread.sleep(300)
+        assertEquals(1, tried())
+        link.look("test")
+        eventually("the look tries again") { tried() > 1 }
+    }
+
+    @Test
+    fun theLookFindsADeadLine() {
+        val line = looked()
+        line.dead = true
+        link.look("alarm")
+        computer.next().heard("hello")
+        assertEquals("asked first", 1, line.pings.size)
+        eventually("on again") { phone.states.last() == LinkState.ON }
+    }
+
+    @Test
+    fun theLookLeavesALivingLineAlone() {
+        val line = looked()
+        repeat(5) { link.look("network") }
+        val done = CountDownLatch(1)
+        link.look("last") { done.countDown() }
+        assertTrue(done.await(5, TimeUnit.SECONDS))
+        assertTrue("several at once are one", line.pings.size <= 2)
+        assertTrue(computer.lines.isEmpty())
+    }
+
+    @Test
+    fun strangeTextsAreNotTheEnd() {
+        val line = looked()
+        for (text in listOf("", "[]", "null", "{", """{"type":"alert"}""", """{"type":"alerts"}""", """{"type":"alerts","alerts":[1,null,{}]}""")) {
+            line.frame(1, text.toByteArray())
+        }
+        line.say(JSONObject().put("type", "session_state").put("sessions", JSONArray()))
+        line.say(one(question("a1")))
+        eventually("the next one still comes") { "a1" in phone.up }
+    }
+
+    @Test
+    fun switchedOffNothingGoesOn() {
+        val line = looked()
+        link.stop()
+        assertEquals("Connection reset", line.ended.poll(3, TimeUnit.SECONDS))
+        link.look("test")
+        assertNull(computer.lines.poll(300, TimeUnit.MILLISECONDS))
+    }
+
+    @Test
+    fun theDiaryHoldsNoCommandAndNoKey() {
+        computer.open = listOf(question("a1", text = "secret-command"))
+        val line = looked()
+        press(question("a1", text = "secret-command"), approve = true)
+        line.heard("approve")
+        assertTrue(phone.lines.none { "secret-command" in it || StandInComputer.KEY in it || "chat-1" in it })
+        assertFalse(StandInComputer.KEY in (phone.saved as Saved.Computer).target.toString())
+    }
+}

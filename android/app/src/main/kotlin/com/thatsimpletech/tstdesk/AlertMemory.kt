@@ -1,0 +1,123 @@
+package com.thatsimpletech.tstdesk
+
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+
+/*
+ * What the alerts keep between starts (TD-5599). They run in a process of
+ * their own, so nothing here is held in memory for the other one: each file
+ * has one writer, is replaced whole, and is read anew.
+ */
+
+/** A small JSON file. Unreadable or missing is empty. */
+class SmallFile(private val file: File) {
+    fun read(): JSONObject = try {
+        JSONObject(file.readText())
+    } catch (_: IOException) {
+        JSONObject()
+    } catch (_: JSONException) {
+        JSONObject()
+    }
+
+    fun write(json: JSONObject): Boolean = try {
+        file.parentFile?.mkdirs()
+        val fresh = File(file.path + ".new")
+        fresh.writeText(json.toString())
+        Files.move(fresh.toPath(), file.toPath(), REPLACE_EXISTING, ATOMIC_MOVE)
+        true
+    } catch (_: IOException) {
+        false
+    }
+}
+
+/**
+ * What the app has decided: the switch in Settings, and the saved computer,
+ * sealed as it is in [AttachVault]. Android's own preferences can't be read by
+ * another process with certainty. The app's process writes it.
+ */
+class AlertWish(folder: File) {
+    private val file = SmallFile(File(folder, "wish.json"))
+
+    val on: Boolean get() = file.read().optBoolean("on")
+
+    /** For the alerts' process, which only reads. */
+    val computer: BlobStore = object : BlobStore {
+        override fun read(): String? = file.read().optString("computer").ifEmpty { null }
+        override fun write(value: String) = error("the app writes this")
+        override fun remove() = error("the app writes this")
+    }
+
+    fun write(on: Boolean, sealed: String?): Boolean =
+        file.write(JSONObject().put("on", on).put("computer", if (on) sealed.orEmpty() else ""))
+}
+
+/** How the connection stands, for the switch. The alerts' process writes it. */
+class AlertStanding(folder: File) {
+    private val file = SmallFile(File(folder, "standing.json"))
+
+    fun read(): LinkState = LinkState.entries.find { it.name == file.read().optString("state") } ?: LinkState.CONNECTING
+
+    fun write(state: LinkState) = file.write(JSONObject().put("state", state.name))
+}
+
+/** Which alerts have rung, and for which computer. The alerts' process writes it. */
+class AlertMemory(folder: File) {
+    private val file = SmallFile(File(folder, "rang.json"))
+    private val ids = LinkedHashSet<String>()
+
+    /** [AlertTarget.who]. Another computer begins with nothing. */
+    var who: String = ""
+        private set
+
+    /** "This computer no longer knows this phone" is said once. */
+    var toldRefused = false
+        set(value) {
+            if (field == value) return
+            field = value
+            keep()
+        }
+
+    init {
+        val json = file.read()
+        val list = json.optJSONArray("ids") ?: JSONArray()
+        for (i in 0 until list.length()) ids += list.optString(i)
+        who = json.optString("who")
+        toldRefused = json.optBoolean("told_refused")
+    }
+
+    fun begin(computer: String) {
+        who = computer
+        ids.clear()
+        toldRefused = false
+        keep()
+    }
+
+    /** The phone has started anew and every notice is gone: what is still open rings again. */
+    fun forget() {
+        ids.clear()
+        keep()
+    }
+
+    fun rang(id: String): Boolean = id in ids
+
+    fun ring(id: String) {
+        if (!ids.add(id)) return
+        while (ids.size > KEPT) ids.remove(ids.first())
+        keep()
+    }
+
+    private fun keep() {
+        file.write(JSONObject().put("who", who).put("told_refused", toldRefused).put("ids", JSONArray(ids)))
+    }
+
+    private companion object {
+        /** The computer sends only what is open or unconfirmed, so older ones don't come back. */
+        const val KEPT = 500
+    }
+}

@@ -163,7 +163,9 @@ const val FILES_KEY_CALLBACK = "__tstDeskOnFilesKey"
 
 // TD-5535: asked on Back; true when the page closed something.
 const val BACK_CALLBACK = "__tstDeskOnBack"
-private val PAGE_CALLBACKS = setOf(SCAN_CALLBACK, PAIR_LINK_CALLBACK, FILE_CALLBACK, FILES_KEY_CALLBACK)
+private val PAGE_CALLBACKS = setOf(
+    SCAN_CALLBACK, PAIR_LINK_CALLBACK, FILE_CALLBACK, FILES_KEY_CALLBACK, ALERTS_CALLBACK, OPEN_CHAT_CALLBACK,
+)
 
 /**
  * Script that calls one fixed page callback with a JSON literal and says
