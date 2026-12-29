@@ -830,9 +830,10 @@ from .workspace_trust import (
 )
 from .worktree import CHECK_OUT_LIMIT, SessionWorktree, WorktreeError
 from .worktree_config import config_home, refresh_config, same_config_folders
-from .worktree_results import shown as shown_path
+from .worktree_results import names_to_tick
 from .worktree_session import (
     WorktreeHasChanges,
+    bring_back,
     discard,
     finish_checkout,
     open_worktree,
@@ -4527,6 +4528,9 @@ class Daemon:
         """
         groups: dict[str, list[str]] = {"running": [], "paused": [], "awaiting_approval": []}
         for sess in await self.session_registry.list_sessions():
+            if sess.folder_busy is not None:  # a copy being merged back ends by itself (TD-5605)
+                groups["running"].append(sess.id)
+                continue
             if not sess.turn_in_flight:
                 continue
             # A turn that waits for its model server may wait for hours, and a
@@ -4548,7 +4552,8 @@ class Daemon:
         while stop is None or not stop():
             sessions = await self.session_registry.list_sessions()
             if not any(
-                s.turn_in_flight and s.state == "running" and not s.server_wait.waiting
+                s.folder_busy is not None
+                or (s.turn_in_flight and s.state == "running" and not s.server_wait.waiting)
                 for s in sessions
             ):
                 return
@@ -4825,6 +4830,8 @@ class Daemon:
             async with self._start_within("checking out a worktree", CHECK_OUT_LIMIT):
                 await finish_checkout(worktree)
             await self._session_store.set_worktree(record.session_id, worktree.to_record())
+        elif worktree is not None:
+            await bring_back(worktree)
         rebuilt = None
         if (
             loaded is not None
@@ -9349,7 +9356,7 @@ class Daemon:
                 title = record.title or f"Session {sid[:8]}"
                 note = await close_worktree(wt, msg.action, title=title, files=msg.files)
             except WorktreeHasChanges as e:
-                loose = [shown_path(path) for path in e.found.paths]
+                loose = list(names_to_tick(e.found.paths))
                 return build_error("worktree_has_changes", str(e), session_id=sid, files=loose)
             except WorktreeError as e:
                 return build_error("worktree_failed", str(e), session_id=sid)
@@ -9400,7 +9407,8 @@ class Daemon:
                     starred=record.session_id in starred,
                     title=record.title,
                     preset=record.preset,
-                    busy=sess.turn_in_flight if sess is not None else False,
+                    # TD-5605: also while its copy is merged back, which a quit would cut.
+                    busy=sess is not None and (sess.turn_in_flight or sess.folder_busy is not None),
                     # A chat being revived has no loop yet that could say it.
                     waiting_for_server=(
                         found is not None and found[3]

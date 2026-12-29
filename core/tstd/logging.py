@@ -567,8 +567,31 @@ _SECRET_NAME_END_ANY_CASE = re.compile(
 )
 # A value may hold a mask a pattern above already made ("AKIA…abc+/="
 # becomes "[REDACTED]abc+/="): the value still goes whole, as secret_spans says.
-# A command-line flag's value, after a space: --password X, --token X.
-_FLAG_VALUE = re.compile(rf"[ \t]++[\"']?(?![-$({{<])((?:{_ASSIGNED})++)")
+# What stands between a command-line flag and its value besides "=": blanks, with
+# the line broken there by a shell's mark for that, or the next string of a list
+# (["login", "--password", "X"]), as it is or in JSON (TD-5605).
+_FLAG_GAP = (
+    r"(?:(?:[ \t]|[\\`^]\r?\n|\\{3,}(?:r\\+)?n)++[\"']?"
+    r"|\\*+[\"'][ \t]*+,\s*+\\*+[\"'])"
+)
+_FLAG_VALUE = re.compile(rf"{_FLAG_GAP}(?![-$({{<])((?:{_ASSIGNED})++)")
+# Words that name a secret only as a flag: --pass X, --client-private-key X.
+_FLAG_WORDS = ("pass", "access-key", "private-key", "secret-key")
+_FLAG_NAME_CHARS = 64  # the most of a flag's name that is read before the word
+# A path, or the name of a place where the secret is: --private-key C:\keys\a1.pem,
+# -pass file:/run/a1.
+_FLAG_PLACE = re.compile(
+    r"(?:env|file|fd):.*|(?:~|\.\.?|[A-Za-z]:)?(?:[/\\][A-Za-z0-9._-]+)+[/\\]?"
+)
+_LONG_HEX = re.compile(r"0[xX][0-9a-fA-F]{32,}")
+_FLAG_WORD = re.compile(
+    "[-_](?:"
+    + "|".join(
+        "".join(f"[{c.upper()}{c.lower()}]" if c.isalpha() else c for c in word)
+        for word in _FLAG_WORDS
+    )
+    + ")"
+)
 # A separator and a key with its "=": ;user=, &id=.
 _NEXT_KEY = re.compile(r"[,;&][ \t]*+[A-Za-z_][A-Za-z0-9_.-]*+=")
 _ANY_CASE_LEAD = (
@@ -662,6 +685,8 @@ def _looks_like_code(
     """
     if not any(c.isdigit() or c in "/+=" for c in value):
         return True
+    if flag and _LONG_HEX.fullmatch(value):  # a key, not a number (TD-5605)
+        return False
     # A comparison: a===b, t!==null, n>=1. Not a key's "==" padding at its end.
     if any(op in value.rstrip("=") for op in ("==", "!=", ">=", "<=")):
         return True
@@ -864,6 +889,18 @@ _ESCAPE_ENDS = frozenset("nrt\"'\\")
 _ARN = re.compile(r"arn:aws[a-z-]*+:[^\s\"'`,;&=]++")
 
 
+def _is_flag(text: str, start: int) -> bool:
+    """Is the word at *start* the end of a command-line flag's name: ``--db-password``,
+    ``-password``? A line of a diff begins with one "-" too."""
+    at = start
+    least = max(0, start - _FLAG_NAME_CHARS)
+    while at > least and (text[at - 1] == "-" or _is_name_char(text[at - 1])):
+        at -= 1
+    if text.startswith("--", at):
+        return at < start
+    return text.startswith("-", at) and at < start and text[at - 1 : at] != "\n"
+
+
 def _any_case_assignments(text: str) -> list[tuple[int, int]]:
     """Where the values of the any-case secret assignments in *text* are, in order.
 
@@ -882,6 +919,10 @@ def _any_case_assignments(text: str) -> list[tuple[int, int]]:
     else:  # a few characters change length when lower-cased ("İ"); positions would drift
         for m in _SECRET_NAME_END_ANY_CASE.finditer(text):
             starts.setdefault(m.end(), m.start())
+    only_flags = {
+        m.end(): m.start() + 1 for m in _FLAG_WORD.finditer(text) if m.end() not in starts
+    }
+    starts |= only_flags
     found: list[tuple[int, int]] = []
     arns = [m.span() for m in _ARN.finditer(text)] if "arn:" in text else []
     arn_at = 0
@@ -894,10 +935,14 @@ def _any_case_assignments(text: str) -> list[tuple[int, int]]:
             arn_at += 1
         if arn_at < len(arns) and arns[arn_at][0] <= start:  # a word inside an ARN
             continue
+        flag = _is_flag(text, start)
+        if end in only_flags and not flag:
+            continue
         match = _ANY_CASE_VALUE.match(text, end)
-        flag = match is None and text.endswith("--", 0, start)  # --password X
-        if flag:
+        if match is None and flag:  # --password X
             match = _FLAG_VALUE.match(text, end)
+        elif flag:
+            flag = text.startswith("=", end)  # --password=X
         if match is None:
             continue
         value_at, read_to = match.span(1)
@@ -929,6 +974,8 @@ def _any_case_assignments(text: str) -> list[tuple[int, int]]:
             continue
         lead = text[end:value_at]
         annotation = lead.lstrip(" \t").startswith(":") and not quoted
+        if end in only_flags and _FLAG_PLACE.fullmatch(value):
+            continue
         if not _looks_like_code(value, annotation, quoted, flag):
             found.append((value_at, read_to))
     return found
@@ -1323,10 +1370,12 @@ _STREAM_SCHEME = re.compile(r"(?i)[a-z][a-z0-9+.-]{1,20}://\Z")
 _STREAM_USERINFO = re.compile(r"[^\s/?#@\"'<>]++")
 # A credential's name and what stands between it and its value, for each of the
 # assignment rules: the upper-case one may have line breaks there.
-_STREAM_NAME = rf"(?:{_SECRET_NAME_END_ANY_CASE.pattern})"
-_STREAM_NAME_END = re.compile(rf"(?:{_STREAM_NAME}|(?i:bearer))\Z")
+_STREAM_NAME = rf"(?:{_SECRET_NAME_END_ANY_CASE.pattern}|{_FLAG_WORD.pattern})"
+_STREAM_NAMED = re.compile(rf"(?:{_STREAM_NAME}|(?i:bearer))(?:[\s=:>?,\"'`^\]]|\\++[rn]?)*+\Z")
 _STREAM_LEAD = _ANY_CASE_LEAD.replace(r"[ \t]", r"\s")
-_STREAM_VALUE_LEAD = re.compile(rf"{_STREAM_NAME}{_STREAM_LEAD}|(?<=--){_STREAM_NAME}[ \t]++[\"']?")
+_STREAM_VALUE_LEAD = re.compile(
+    rf"{_STREAM_NAME}{_STREAM_LEAD}|(?<=-)[A-Za-z0-9_-]{{0,{_FLAG_NAME_CHARS}}}?{_STREAM_NAME}{_FLAG_GAP}"
+)
 # A value that has not ended yet; a quoted one runs to its quote.
 _STREAM_VALUE = re.compile(r"(?![$({\[<])[^\s\"'(){}\[\],;&]++")
 _STREAM_QUOTED = {q: re.compile(rf"(?![$<])[^\s(\[{{{q}]++") for q in "\"'"}
@@ -1351,7 +1400,7 @@ def _is_no_key(value: str) -> bool:
 def _open_values(text: str) -> Iterator[int]:
     """Where the values begin that a credential's name stands before and that run
     to the end of *text*."""
-    if "=" in text or ":" in text or "--" in text:
+    if "=" in text or ":" in text or "-" in text:
         for lead in _STREAM_VALUE_LEAD.finditer(text):
             at = lead.end()
             quote = text[at - 1]
@@ -1408,8 +1457,7 @@ def _still_read(text: str) -> str:
     last word, and all before it that may name a value ("password = ", "Bearer ")."""
     cut = max(text.rfind(" "), text.rfind("\n")) + 1
     before = text[max(0, cut - _STREAM_CONTEXT) : cut].rstrip()
-    name = before.rstrip("=:>?").rstrip().rstrip("\\\"']")
-    if before and not _STREAM_NAME_END.search(name, max(0, len(name) - 16)):
+    if before and not _STREAM_NAMED.search(before):
         return text[cut:]
     return text
 

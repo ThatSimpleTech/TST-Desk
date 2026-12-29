@@ -45,7 +45,11 @@ class Verifier:
         self._from_keychain = bool(ring.keychain)
         trusted = ring.keychain if self._from_keychain else (ring.file,) if ring.file else ()
         self._keys = {k.key_id: k for k in trusted}
-        self._folder_key_id = ring.file.key_id if ring.file is not None else None
+        # The first row signed with the data folder's key though the keychain holds one:
+        # written in a run that could not use the keychain, or by somebody else. The
+        # walk goes on, so that a row that was changed is told before it (TD-5605).
+        self._folder_key = ring.file if self._from_keychain else None
+        self._folder_signed: BadRow | None = None
         self.rows = 0
         self.unsigned = 0
         self.unsigned_since: float | None = None
@@ -86,7 +90,7 @@ class Verifier:
             bad = self._table(table, genesis.get(table))
             if bad is not None:
                 return self._found(bad)
-        return self._found(None)
+        return self._found(self._folder_signed)
 
     def _signature(
         self, table: str, rowid: int | None, message: str, mac: Any, key_id: Any, when: Any
@@ -100,9 +104,10 @@ class Verifier:
         if not _is_hex(mac, HEX64) or not _is_hex(key_id, HEX16):
             return BadRow(table, rowid, "has a malformed signature")
         key = self._keys.get(key_id)
+        if key is None and self._folder_key is not None and key_id == self._folder_key.key_id:
+            key = self._folder_key
+            self._folder_signed = self._folder_signed or BadRow(table, rowid, FOLDER_KEY_WHY)
         if key is None:
-            if self._from_keychain and key_id == self._folder_key_id:
-                return BadRow(table, rowid, FOLDER_KEY_WHY)
             if self._from_keychain:
                 return BadRow(table, rowid, "is signed with an integrity key this computer lacks")
             self.unchecked += 1

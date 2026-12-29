@@ -45,7 +45,7 @@ from typing import IO, Any, Literal, cast
 from .audit_chain import ChainReport
 from .audit_doctor import audit_doctor_row, audit_in_memory_row
 from .audit_tamper import TamperNote
-from .audit_verify import UNANCHORED_WHY
+from .audit_verify import FOLDER_KEY_WHY, UNANCHORED_WHY
 from .audit_wire import ROW_COLUMNS, AuditChainCheck, AuditRow, ChainStatus
 from .logging import redact_structure
 
@@ -72,7 +72,7 @@ def _now() -> str:
 def _status(report: ChainReport) -> ChainStatus:
     """The documented order: a changed or set-aside log is broken before anything else."""
     bad = report.first_bad
-    unanchored = bad is not None and bad.why == UNANCHORED_WHY
+    unanchored = bad is not None and bad.why in (UNANCHORED_WHY, FOLDER_KEY_WHY)
     if (bad is not None and not unanchored) or report.set_aside or report.unreadable:
         return "broken"
     if report.not_checked is not None or unanchored or report.unchecked:

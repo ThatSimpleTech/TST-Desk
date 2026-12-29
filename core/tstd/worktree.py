@@ -42,9 +42,9 @@ from .worktree_results import (
     ignored_results,
     inner_repos,
     marked_edits,
+    names_to_tick,
     own_tst,
     record_given,
-    shown,
 )
 
 #: Branches the daemon creates for worktrees: ``tst/wt/<name>``.
@@ -424,6 +424,11 @@ async def uncommitted(wt_top: Path, env: Mapping[str, str]) -> list[str]:
     return [path for _xy, path in await _status(wt_top, env)]
 
 
+async def uncommitted_paths(wt_top: Path, env: Mapping[str, str]) -> list[tuple[str, bool]]:
+    """The same, each with whether git does not know the file yet."""
+    return [(path, xy == "??") for xy, path in await _status(wt_top, env)]
+
+
 async def commit_all(
     wt_top: Path,
     message: str,
@@ -434,15 +439,12 @@ async def commit_all(
 ) -> str | None:
     """Commit every uncommitted path in a worktree on its branch; ``None`` when clean.
 
-    *only* names the ones to take, as the person was :func:`shown` them:
+    *only* names the ones to take, as the person saw them (:func:`names_to_tick`):
     what they left out, or was not there yet, stays uncommitted (TD-5581).
     *check* sees the files as they are about to be committed, and may refuse.
     """
-    paths = [
-        wt_top / path
-        for path in await uncommitted(wt_top, env)
-        if only is None or shown(path) in only
-    ]
+    named = names_to_tick(await uncommitted(wt_top, env))
+    paths = [wt_top / path for name, path in named.items() if only is None or name in only]
     if not paths:
         return None
     return await commit_on_head(wt_top, paths, message, env=env, check=check)

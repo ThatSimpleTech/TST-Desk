@@ -26,7 +26,9 @@ from tstd import audit_key
 from tstd.audit import MIGRATIONS, AuditStore
 from tstd.audit_chain import CHAIN_COLUMNS, CHAINED_TABLES
 from tstd.audit_doctor import KEY_NOT_IN_KEYCHAIN, audit_doctor_row
+from tstd.audit_export import chain_check
 from tstd.audit_queries import export_csv, export_jsonl
+from tstd.keychain import KeychainUnavailable
 
 posix_only = pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
 
@@ -253,8 +255,52 @@ def test_no_key_store_at_all_still_records_unsigned_rows(db: Path) -> None:
         # so they fail Doctor's row; recording itself carried on.
         assert row.status == "fail"
         assert "no signature" in row.detail and row.fix
+        # TD-5605: what it means for the person, before what else it could mean.
+        assert row.detail.startswith("No change was found") and "expected" in row.fix
+        assert "once the OS keychain can be used" in row.fix
     finally:
         store.close()
+
+
+@pytest.mark.parametrize("starts", ["on off on", "off on on"])
+def test_a_start_without_the_key_store_is_no_change_of_the_log(
+    db: Path, monkeypatch: pytest.MonkeyPatch, starts: str
+) -> None:
+    """TD-5605: Doctor and every export said for good that somebody had changed it."""
+    keychain = FakeKeychain(monkeypatch)
+    for number, how in enumerate(starts.split()):
+        with monkeypatch.context() as patch:
+            if how == "off":
+
+                async def none(*_args: object, **_kwargs: object) -> str:
+                    raise KeychainUnavailable("Cannot autolaunch D-Bus")
+
+                patch.setattr("tstd.keychain.get_audit_secret", none)
+                patch.setattr("tstd.keychain.store_audit_secret", none)
+            store = AuditStore(db)
+            try:
+                store.append_session(f"s{number}", "/ws", float(number))
+                report = store.verify_chain()
+            finally:
+                store.close()
+    assert keychain.key_for("audit-integrity-key-") is not None
+    row, check = audit_doctor_row(report), chain_check(report)
+    assert row.status == "fail" and "data-folder key" in row.detail
+    assert "was changed" not in row.detail and "No change was found" in row.detail
+    assert row.fix is not None and "this is expected" in row.fix
+    assert check.status == "unchecked"
+    assert report.rows_checked >= 3  # to its end, not up to the first such row
+
+    # A row that was changed is told all the same, also one after those.
+    _raw(db, "UPDATE sessions SET workspace_path = '/other' WHERE rowid = 3")
+    store = AuditStore(db)
+    try:
+        report = store.verify_chain()
+    finally:
+        store.close()
+    assert report.first_bad is not None and report.first_bad.rowid == 3
+    assert "was changed" in audit_doctor_row(report).detail
+    assert chain_check(report).status == "broken"
 
 
 def test_file_signed_rows_fail_once_the_keychain_holds_the_key(

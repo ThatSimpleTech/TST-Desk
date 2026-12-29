@@ -27,13 +27,13 @@ Turn = list[DaemonEvent]
 class _Branches:
     """The turns of the active branch, and of each version left behind."""
 
-    def __init__(self, *, before: int | None) -> None:
-        # One place for each of the turns *before* the log.
-        self.turns: list[Turn] = [[] for _ in range(before or 0)]
+    def __init__(self, *, whole: bool, before: int = 0) -> None:
+        # One place for each of the turns *before* the log, whose number is known.
+        self.turns: list[Turn] = [[] for _ in range(before)]
         # What was logged before the first message, or before the first the log has.
         self.first: Turn = []
         # False until the turns can be numbered.
-        self._counted = before is not None
+        self._counted = whole
         # Whether a branch came that could not be numbered: turns were left out.
         self.lost = False
         # Each edited turn's versions, as the session keeps them: every one is
@@ -115,7 +115,7 @@ def counted_branch(
     # Most chats have one branch: then that is all there is to it.
     if not any(isinstance(event, ConversationReset) for event in own):
         return own, False
-    branches = _Branches(before=before)
+    branches = _Branches(whole=before is not None, before=before or 0)
     for event in own:
         if isinstance(event, ConversationReset):
             branches.reset(event)
