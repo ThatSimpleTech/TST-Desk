@@ -653,15 +653,24 @@ async def test_the_end_of_all_work_wakes_nobody_after_the_next_start(
     if not opened:
         data = tmp_path / "copy"
 
+        restored = Daemon._ensure_restored
+
         async def no_look(_self: Daemon) -> int:
             return 0
 
+        async def killed_here(self: Daemon, sid: str) -> Any:
+            """The app gives the engine five seconds: it may get no further than this."""
+            _crash(data, tmp_path / "killed")
+            return await restored(self, sid)
+
         with monkeypatch.context() as early:
             early.setattr(Daemon, "_survey_waiting", no_look)
+            early.setattr(Daemon, "_ensure_restored", killed_here)
             async with _daemon(data, []) as (daemon, mock):
                 assert daemon.session_registry.get(chat.id) is None
                 await daemon._end_all_work(TST_DESK)
                 assert mock.calls == []
+        data = tmp_path / "killed"
     async with _daemon(data, []) as (daemon, mock):
         assert daemon.session_registry.get(chat.id) is None
         await daemon._ensure_restored(chat.id)
