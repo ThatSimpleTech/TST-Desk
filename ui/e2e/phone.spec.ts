@@ -92,18 +92,29 @@ test("the chat stays on screen with a list, and Approve is in view both ways up"
 	await deny.click();
 	await expect(card).toHaveCount(0);
 
-	// The last message, with the list written and nothing waiting. This job
-	// ends paused, and its notice takes room too until it is read.
+	// The last message, with the list written and nothing waiting. The job ends
+	// with its steps open and says so under the reply (TD-5580). A notice takes
+	// room too until it is read; this job brings none, so the app is asked for one.
 	const last = page.getByText(runtime().reply).last();
-	const end = page.getByText("Paused: the agent stopped twice");
-	await expect(page.getByText("Session paused")).toBeVisible();
+	const end = page.getByRole("note", { name: "How the job ended" }).getByText("Not done: Change them");
+	await expect(end).toBeVisible();
+	await expect(page.getByText("Session paused")).toHaveCount(0);
+	await page.evaluate(`import("/src/lib/notifications.svelte.ts").then((app) =>
+		app.notify("walk", { severity: "banner", title: "Something to read", body: "It stays until it is read." }))`);
+	await expect(page.getByText("Something to read")).toBeVisible();
 	await page.setViewportSize(SIDEWAYS);
 	await expect.poll(() => tappable(end)).toBe(true);
-	await page.getByRole("button", { name: "Dismiss Session paused" }).click();
+	await page.getByRole("button", { name: "Dismiss Something to read" }).click();
 	for (const size of [SIDEWAYS, UPRIGHT]) {
 		await page.setViewportSize(size);
-		await expect.poll(() => tappable(last)).toBe(true);
+		await expect.poll(() => tappable(end)).toBe(true);
 	}
+	await expect.poll(() => tappable(last)).toBe(true);
+	// On its side the steps under the reply fill the chat: the reply is scrolled to.
+	await page.setViewportSize(SIDEWAYS);
+	await expect.poll(() => tappable(end)).toBe(true);
+	await last.scrollIntoViewIfNeeded();
+	await expect.poll(() => tappable(last)).toBe(true);
 });
 
 for (const [name, share] of [
