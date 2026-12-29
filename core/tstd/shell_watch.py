@@ -562,8 +562,8 @@ def _key(command: str) -> tuple[str, ...]:
 def _program(command: str) -> str:
     """The program of a command as bash has it, or all of it when it cannot be read. The
     commands in its words have records of their own."""
-    found = parts(command)
-    return " ".join(found[-1].words[:1]) if found else command
+    found = [part for part in parts(command) or () if not part.depth]
+    return " ".join(word for part in found for word in part.words[:1]) if found else command
 
 
 def _from(folder: str, command: str) -> str:

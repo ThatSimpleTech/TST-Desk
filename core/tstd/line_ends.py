@@ -25,6 +25,8 @@ from .shell_parts import Part
 _PASSED, _FAILED, _SKIPPED = "passed", "failed", "skipped"
 
 KEYWORDS = frozenset({"if", "then", "elif", "else", "fi", "while", "until", "do", "done"})
+#: What begins a group and is read as a command.
+_LOOPS = (("for",), ("case",))
 #: Programs that only ever end with 0.
 _ALWAYS_PASS = frozenset({":", "break", "continue", "echo", "printf", "true"})
 #: ``exit $rc``, where the line saved ``rc=$?`` earlier.
@@ -530,15 +532,17 @@ def _turned(found: Sequence[Part], k: int) -> tuple[bool, bool]:
 
 
 def _piped(found: Sequence[Part], k: int) -> range:
-    """The places of the pipe that command *k* begins, with what stands in its words."""
-    end, left = k + 1, bool(found[k].closes)
+    """The places of the pipe that command *k* begins, with what stands in its words. *k* may
+    begin a loop."""
+    end = _closed(found, k, len(found[k].opens)) if found[k].words[:1] in _LOOPS else k + 1
+    left = bool(found[k].closes) and end == k + 1
     for n in range(k + 1, len(found)):
         if n < end or found[n].depth > found[k].depth:
             continue  # in a group of the pipe, or in the words of the next command
         if left or found[n].joint != "|" or found[n].depth < found[k].depth:
             break
         end = _closed(found, n)
-        left = sum(len(part.closes) - len(part.opens) for part in found[n:end]) > 0
+        left = sum(map(_opened, found[n:end])) < 0
     return range(inner_of(found, k).start, end)
 
 
@@ -547,16 +551,23 @@ def _alone(found: Sequence[Part], k: int) -> bool:
     return not (found[k].words or _assigns(found[k]) or inner_of(found, k))
 
 
-def _closed(found: Sequence[Part], k: int) -> int:
-    """The place after the group that begins with command *k*."""
-    open_now = 0
+def _closed(found: Sequence[Part], k: int, outer: int = 0) -> int:
+    """The place after the group that begins with command *k*, and in *outer* others."""
+    open_now = -outer
     for n in range(k, len(found)):
-        part = found[n]
-        opens = len(part.opens) + part.led.count("{") - part.opens.count("{")
-        open_now += opens - len(part.closes)
+        open_now += _opened(found[n])
         if open_now <= 0:
             return n + 1
     return len(found)
+
+
+def _opened(part: Part) -> int:
+    """How many groups more *part* begins than it ends."""
+    begins = len(part.opens) + part.led.count("{") - part.opens.count("{")
+    begins += sum(word in ("if", "while", "until") for word in part.led)
+    ends = len(part.closes) + sum(word in ("fi", "done", "esac") for word in part.led)
+    # (The `)` of `case x in x) npm test` ends nothing.)
+    return begins - ends + (part.words[:1] in _LOOPS) + (part.words[:1] == ("case",))
 
 
 def _assigns(part: Part) -> bool:

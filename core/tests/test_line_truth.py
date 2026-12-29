@@ -46,6 +46,7 @@ TOLD = [
     "set -e\nfor d in a b; do npm test; done",
     "until npm test; do exit 1; done",
     "files=(a b); npm test ${files[@]}",
+    "npm test &> out.log && pytest",
 ]
 #: Lines that hide something: what is said must be true, whatever each check ended with.
 HIDING = [
@@ -81,6 +82,8 @@ HIDING = [
     "! x=$(npm test); pytest",
     "set -e; ! x=$(npm test)",
     "(! npm test) | pytest",
+    "! for i in 1 2; do npm test; done; pytest",
+    "! while npm test; do pytest; break; done | cat; ls",
     "! npm test | cat; [ ${PIPESTATUS[0]} -eq 0 ]",
     # Groups after a word of the shell's.
     "for i in 1 2; do { npm test; ls; }; done | pytest",
@@ -91,6 +94,8 @@ HIDING = [
     "(npm test) || > made; pytest",
     "(npm test)\n> made",
     "(npm test; pytest) > made",
+    "npm test &> out.log; pytest",
+    "(npm test; pytest) &> out.log",
 ]
 
 

@@ -84,6 +84,8 @@ def _read(session: Session, command: str, output: str) -> Reading:
         ("npm test 1 && echo good; date > made", ["exit code 1 from: npm test 1"]),
         ("if npm test 2; then echo good; fi", ["exit code 2 from: npm test 2"]),
         ("npm test 1; exec ls", ["exit code 1 from: npm test 1"]),
+        ("npm test 1 &> made; ls", ["exit code 1 from: npm test 1 &> made"]),
+        ("npm test 1 &>> made; ls", ["exit code 1 from: npm test 1 &>> made"]),
         ("npm test 1; > made", ["exit code 1 from: npm test 1"]),
         ("> made | npm test 1; date", ["exit code 1 from: npm test 1"]),
         (
