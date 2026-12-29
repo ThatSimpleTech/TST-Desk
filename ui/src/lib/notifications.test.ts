@@ -199,8 +199,8 @@ describe("error copy", () => {
     const spec = sessionStateCopy("paused", "progress guard: 12 tool calls without a reply");
     expect(spec?.severity).toBe("banner");
     expect(spec?.title).toBe("Turn paused");
-    expect(spec?.body).toContain("progress guard:");
     expect(spec?.body).toContain("Resume");
+    expect(spec?.body).not.toMatch(/progress|repeated|without a reply/);
   });
 
   it("transport and parse failures get tailored toasts, not the fallback", () => {

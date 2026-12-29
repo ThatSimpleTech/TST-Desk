@@ -25226,3 +25226,11 @@ Left as it was:
   agent names a new reason at the end, it takes the place of the older sentence.
 - "Goal: waiting" is read as a need of the person's: nothing is left to do now. The ending asks them to write when it
   is finished.
+- A reply that the output limit cut goes on where it stopped: what was let out at the cut is not said again. When the
+  cut fell into "Goal: met, but ..." and more text follows below it, that one line may stand twice. Other option:
+  leave it out the second time. A letter too many is better than one too few.
+- While more than 2,000 letters wait for their side, they are read again only once they have grown by a fiftieth, and
+  of a long line only the last 200 letters that are out are kept. Other option: look at each piece, as before. A line
+  of 100,000 letters took 8 seconds of the engine's time.
+- A run or a chat that stopped because its work got nowhere says in the window "The run is waiting for you" and "The
+  chat is waiting for you". What was counted stands in the log.

@@ -18916,6 +18916,7 @@ else. The app still asks and still reads the answers, and the to-do loop decides
 - [x] A blocked step has `ask` (what the person must decide, give or do) or `waits_for`, a sentence that the ending
       says. For what comes by itself it adds "Write to me when it is finished.", because nothing wakes the agent
 - [x] A restart at any moment from the report to the turn's end keeps the report. An older log opens as before
+- [x] The banner of a paused chat and the card of a run that stopped don't say how the work got on
 - [ ] The card: a title and one sentence, with the rest in the panel
 - [ ] The same for jobs without a person at the window, for helpers and for Grok
 
