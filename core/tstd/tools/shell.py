@@ -73,6 +73,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from .. import shell_sandbox
+from ..autonomy import containers
 from ..autonomy.sandbox import WORKSPACE_DEST as _AUTONOMY_WORKSPACE
 from ..full_output import FullOutput
 from ..host_shell import host_shell
@@ -417,6 +418,9 @@ def _kill_process_group(proc: asyncio.subprocess.Process) -> str | None:
     running (TD-1406, Windows CI).  ``proc.kill()`` still runs after, so
     the direct child dies even if the helper cannot.
 
+    A command of an unattended run has a container, which outlives the
+    process that is killed here, so that is removed too (TD-5602).
+
     Returns None when the kill was delivered (or the processes were
     already gone).  macOS occasionally vetoes same-uid kills with EPERM —
     the refusal attaches to the process group, no userspace retry or
@@ -431,6 +435,8 @@ def _kill_process_group(proc: asyncio.subprocess.Process) -> str | None:
             pass
         except OSError:
             return note or "process kill refused by the OS; it may still be running"
+        finally:
+            containers.end(proc)
         return note
     try:
         os.killpg(proc.pid, signal.SIGKILL)
@@ -438,6 +444,8 @@ def _kill_process_group(proc: asyncio.subprocess.Process) -> str | None:
         return None  # already gone
     except PermissionError:
         return "group kill refused by the OS (EPERM); processes may still be running"
+    finally:
+        containers.end(proc)
     return None
 
 
@@ -453,8 +461,10 @@ async def _kill_process_group_offloaded(proc: asyncio.subprocess.Process) -> str
     more than it saves.
     """
     if sys.platform != "win32":
-        return _kill_process_group(proc)
-    return await asyncio.to_thread(_kill_process_group, proc)
+        note = _kill_process_group(proc)
+    else:
+        note = await asyncio.to_thread(_kill_process_group, proc)
+    return note or await containers.ended(proc)
 
 
 @dataclass
@@ -614,7 +624,14 @@ def _open_shell_process(
             creationflags=_CREATE_NEW_PROCESS_GROUP | _CREATE_NO_WINDOW,
         )
         return spawn if channel is None else _with_channel(spawn, channel)
-    from ..autonomy.sandbox import SandboxError, autonomy_shell_argv
+    return _in_container(session, command, cap, env)
+
+
+async def _in_container(
+    session: Session, command: str, cap: ShellMemoryCap | None, env: dict[str, str]
+) -> asyncio.subprocess.Process:
+    """Start *command* in a container, as one of the run's (``autonomy/containers.py``)."""
+    from ..autonomy.sandbox import SandboxError
 
     cfg = session.config
     if cfg is None:
@@ -623,25 +640,17 @@ def _open_shell_process(
     if session.charter is not None:
         network = session.charter.boundary.network
     try:
-        argv = autonomy_shell_argv(
+        return await session.containers.run(
             Path(session.workspace_path),
             command,
-            runtime=cfg.autonomy.runtime,
-            image=cfg.autonomy.image,
+            cfg.autonomy,
             network=network,
             memory_mb=cap.mb if cap is not None else None,
+            env=env,
+            creationflags=_CREATE_NEW_PROCESS_GROUP,
         )
     except SandboxError as e:
         raise ValueError(str(e)) from e
-    return asyncio.create_subprocess_exec(
-        *argv,
-        env=env,
-        stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        start_new_session=True,
-        creationflags=_CREATE_NEW_PROCESS_GROUP,
-    )
 
 
 def sandbox_note(session: Session) -> str:
@@ -774,6 +783,8 @@ async def spawn_shell(
     Raises:
         ValueError: The shell could not be started.
     """
+    if session.contained:
+        await session.containers.ready()
     # Spawn under a shield so a cancellation landing mid-spawn does not
     # cancel the spawn coroutine itself — the OS child may already exist,
     # and losing the handle would orphan the whole process group (TD-605
