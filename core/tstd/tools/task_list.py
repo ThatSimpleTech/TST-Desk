@@ -294,7 +294,7 @@ async def task_list(
         await log_task_list(session)
         return about_rules
     if tasks is None:
-        raise HandlerRefusal("task_list_invalid", _NOTHING_SENT)
+        raise HandlerRefusal("invalid_arguments", _NOTHING_SENT)
     loop, before = session.todo_loop, session.task_list
     changes = sends_changes(session, tasks, goal)
     merged: MergedList | None = None
