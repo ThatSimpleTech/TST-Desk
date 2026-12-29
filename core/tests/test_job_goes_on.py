@@ -416,7 +416,7 @@ async def test_a_run_that_waits_for_a_yes_waits_on_with_its_card(
         line = await _settled(data)
         assert (line.status, line.summary) == ("ok", READ)
         assert _begun(work) == ["begun"]
-        assert _job(data).parked_session_id is None
+        await _until(lambda: _job(data).parked_session_id is None)  # after the history
 
 
 async def test_a_card_whose_turn_cannot_come_back_was_never_answered(
