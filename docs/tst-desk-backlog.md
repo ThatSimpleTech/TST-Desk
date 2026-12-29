@@ -18903,8 +18903,8 @@ until somebody pressed Resume. Who left a chat alone found it waiting at the fir
 
 - [x] A step that an unattended run may not take is refused, the agent is told, and it goes on with the rest. The
       message at the end names what was refused, by whom, and what waits for the person
-- [x] That a run or a chat gets no further stops nothing. The agent alone is told; the chat, the notice and the alert
-      say nothing of it
+- [x] The two stops for want of progress are gone, and so is the pause of a chat after equal calls. The agent alone is
+      told; the chat, the notice and the alert say nothing of it
 - [x] A third choice, "Ask me once, at the end", under the message box and in a scheduled job. What would ask is
       refused for now, the work goes on, and one list at the end shows each command and file as it would run or
       change, each question and the plan. One button answers all of it and lets the agent go on
@@ -18918,6 +18918,7 @@ until somebody pressed Resume. Who left a chat alone found it waiting at the fir
 - [x] On the phone the list is the same, and who may press Approve may answer it
 - [ ] A chat or a job on the Grok engine can't ask at the end: Grok stops at each question. The menu says so
 - [ ] Three stops of an unattended run stay as the specification has them: no line of the definition of done green for
-      three steps, one file written 15 times, the same calls three times
+      three steps, one file written 15 times, the same calls three times. So does the check for drift (12.6), one of
+      whose three questions is whether progress is real: twice in a row, and the run stops
 
 **Size:** 13 · **Depends on:** TD-5118, TD-5586, TD-5587 · **Status:** In review
