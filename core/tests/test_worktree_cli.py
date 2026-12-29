@@ -51,6 +51,7 @@ async def test_a_run_in_a_repo_names_its_worktree_on_stderr(
         "needs",
         "before",
         "not_run",
+        "card",
     }
     for err in (first.err, second.err):
         assert f"tst/wt/{sess.id[:8]}" in err
