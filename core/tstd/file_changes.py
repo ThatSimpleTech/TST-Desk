@@ -18,11 +18,14 @@ import asyncio
 import hashlib
 import os
 import stat
+import subprocess
 import time
 from collections.abc import Collection, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from .git_safe import git_command
 from .shell_edits import UNREAD, FileWrite, LineWrites, ShellEdits, line_writes, shell_edits
 from .step_undo import MAX_COPY_BYTES
 
@@ -49,6 +52,8 @@ class FileChanges:
         self._lines: dict[str, LineWrites] = {}
         self._before: dict[Path, _State | None] = {}
         self._after: dict[Path, _State | None] = {}
+        # What the batch was to take away and git keeps: files of the work.
+        self._kept: frozenset[Path] = frozenset()
         # What changed and no call says that it writes it, by the call that did.
         self._unsaid: dict[str, tuple[str, ...]] = {}
         # What each file held when it was last read, its stamp then, and whether that
@@ -61,7 +66,7 @@ class FileChanges:
         """Read what *calls* are about to change; *also* are files to look out for besides."""
         self._root, self._lines, self._before = root, {}, {}
         self._known = self.edited | {f for f in (resolved(file, root) for file in also) if f}
-        self._after, self._unsaid, self._places = {}, {}, {}
+        self._after, self._unsaid, self._places, self._kept = {}, {}, {}, frozenset()
         if any(name in WRITES or name.startswith("shell") for name, _ in calls):
             await asyncio.to_thread(self._look, list(calls), root)
 
@@ -70,6 +75,9 @@ class FileChanges:
             if name == "shell":
                 command = str(arguments.get("command") or "")
                 self._lines[command] = line_writes(command, root)
+        gone = [w.file for line in self._lines.values() for w in line.writes if w.gone]
+        places = {place for file in gone if (place := placed(file, root)) is not None}
+        self._kept = _kept_by_git(places, root) if places else frozenset()
         self._before = self._states(self._known.union(*(self._said(*call) for call in calls)))
 
     async def after(self, calls: Sequence[Call]) -> None:
@@ -170,6 +178,10 @@ class FileChanges:
         line = self._lines.get(command)
         if line is None:
             return shell_edits(command, root)
+        # A file of the work that is gone is a change like any other (TD-5580): `rm out.txt`
+        # after the tests is none.
+        writes = [replace(w, gone=w.gone and not self._was_work(w)) for w in line.writes]
+        line = replace(line, writes=tuple(writes))
         edits = line.edits(self._happened, self._unsaid.get(command, ()))
         places = [self.where(file, root)[0] for file in (*edits.before, *edits.after)]
         self.edited |= {path for path in places if path and not _is_folder(self._after.get(path))}
@@ -187,6 +199,10 @@ class FileChanges:
         if write.gone:  # one that a later command made again is no change
             return self._before[place] is not None and self._after[place] is None
         return self._after[place] != self._before[place]
+
+    def _was_work(self, write: FileWrite) -> bool:
+        place = placed(write.file, self._root)
+        return place in self._kept and self._after.get(place) is None
 
     def by_job(self, arguments: Mapping[str, Any], command: str, root: Path | None) -> ShellEdits:
         """What reading the background job of *command* adds to what its start said: what it
@@ -255,6 +271,24 @@ def placed(file: str, root: Path | None) -> Path | None:
 def _where(file: str, root: Path | None) -> tuple[Path | None, Path | None]:
     place = placed(file, root)
     return place, resolved(str(place), root) if place is not None else None
+
+
+def _kept_by_git(places: Collection[Path], root: Path) -> frozenset[Path]:
+    """Those of *places* that git keeps, or that are folders with such a file in them."""
+    from .tools.shell import sanitized_env
+
+    top = root.resolve()
+    inside = [place.relative_to(top).as_posix() for place in places if place.is_relative_to(top)]
+    if not inside:
+        return frozenset()
+    spec = [f":(literal){name}" for name in inside]
+    command = git_command("-C", str(top), "ls-files", "-z", "--", *spec)
+    try:
+        done = subprocess.run(command, capture_output=True, env=sanitized_env(), timeout=30)
+    except (OSError, subprocess.SubprocessError):  # no git
+        return frozenset()
+    kept = [top / os.fsdecode(name) for name in done.stdout.split(b"\0") if name]
+    return frozenset(places) & {path for file in kept for path in (file, *file.parents)}
 
 
 def _stamp(found: os.stat_result) -> tuple[int, ...]:

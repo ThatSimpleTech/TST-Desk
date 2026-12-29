@@ -32,10 +32,12 @@ from collections.abc import Awaitable, Callable, Sequence
 from typing import TYPE_CHECKING, Literal
 
 from .autonomy.dod import (
+    JUDGED_CHARS,
     DodItemResult,
     DodPoll,
     dispatch_check_command,
     dod_worker_prompt,
+    judged_part,
     last_assistant_text,
     parse_dod_verdict,
     poll_definition_of_done,
@@ -359,7 +361,8 @@ class TurnStopCheck:
         )
 
     def _report(self) -> str:
-        """What the turn told the person, its latest part first: the worker reads a beginning.
+        """What the turn told the person, its latest part first, and that one with its end: the
+        worker reads no more than :data:`JUDGED_CHARS`.
 
         The sentence before a call is no part of it, nor is the goal line. Once an item in
         words has failed, it is what the agent wrote since, or else what failed.
@@ -373,7 +376,8 @@ class TurnStopCheck:
                 continue
             if any(i.via == "worker" and i.decided and not i.passed for i in event.items):
                 report.begin_again()
-        return "\n\n".join(reversed(report.parts()))
+        *older, latest = report.parts() or [""]
+        return "\n\n".join([judged_part(latest), *reversed(older)])[:JUDGED_CHARS]
 
     async def _ask_worker(self, item: str) -> tuple[bool | None, str]:
         if self.ask_worker is None:

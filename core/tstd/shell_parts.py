@@ -10,6 +10,7 @@ command.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Literal
 
@@ -38,10 +39,13 @@ _SUM = re.compile(r"(\$|\bfor\s*)?\(\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)\)
 _TEST = re.compile(r"\[\[(\s(?:(?!\[\[\s)[^\n])*?\s)\]\]")
 #: A sum of one variable, and one that counts it up.
 _ONE_NAME = re.compile(r"\s*\$?([A-Za-z_]\w*)\s*")
+_NOT_ZERO = re.compile(r"\s*\$?([A-Za-z_]\w*)\s*(?:!=|>)\s*0\s*")
 _COUNTS_UP = re.compile(r"\s*(?:\$?(\w+)\s*(?:\+\+|\+=?\s*[1-9]\d*)|\+\+\s*(\w+))\s*")
 #: Two words side by side are a command: ``((cd api && npm test) || true)``.
 _COMMAND = re.compile(r"\w\s+[\w\"'$]|\$\(|`")
 _HOLDS_ONE = re.compile(r"[$<>]\(|`")
+#: ``files=(a b)``, where the scanner stops too.
+_LIST = re.compile(r"(?:(?<=[;&|\n \t])|^)([A-Za-z_]\w*\+?)=\([^()`]*\)")
 _SIGNS = re.compile(r"[()|&;<>]+")
 
 
@@ -62,6 +66,11 @@ class Part:
     background: bool = False
     #: The text a heredoc feeds it.
     fed: tuple[str, ...] = ()
+    #: The last text the line feeds it as the program gets it, which is the script of a
+    #: ``bash <<'EOF'`` or a ``bash <<< "npm test"``.
+    stdin: str = ""
+    #: The file it reads instead: ``python3 < check.py``.
+    source: str = ""
     #: What stands before the program: ``then``, ``FOO=1``, ``timeout 60``.
     led: tuple[str, ...] = ()
     #: The brackets of the groups that begin with it, and of those that end with it.
@@ -177,6 +186,8 @@ def _in_plain_words(command: str) -> str:
             return f"${name.group(1)}"
         if up := _COUNTS_UP.fullmatch(sum_):  # more than 0: `fail=$((fail + 1))`
             return "1" if sign else f"{up.group(1) or up.group(2)}=1"
+        if not sign and (name := _NOT_ZERO.fullmatch(sum_)):
+            return f"[ ${name.group(1)} -ne 0 ]"
         return "$_" if sign else "[ _ ]"
 
     def test(found: re.Match[str]) -> str:
@@ -192,7 +203,17 @@ def _scanned(command: str) -> Scanner:
         command = _in_plain_words(command)
     scanner = Scanner(command, dialect, 0)
     scanner.run()
+    if not scanner.complete and dialect == "posix" and _LIST.search(command):
+        scanner = Scanner(_LIST.sub(r"\1=_", command), dialect, 0)
+        scanner.run()
     return scanner
+
+
+def leaves_a_list_out(command: str) -> bool:
+    """Whether *command* sets an array, whose words are in none of its :func:`parts`:
+    ``A=(rm -rf /etc); "${A[@]}"``."""
+    found = host_dialects()[-1] == "posix" and _LIST.search(command) is not None
+    return found and _scanned(command).text != _in_plain_words(command)
 
 
 def _holds(outer: Seg, inner: Seg) -> bool:
@@ -214,7 +235,7 @@ def _joint(gap: str) -> Joint:
 
 def _part(seg: Seg, joint: Joint, *, background: bool = False) -> Part:
     posix = host_dialects()[-1] == "posix"
-    words, targets, sources = _without_redirects(seg.raw_words(), posix)
+    words, targets, feeds = _without_redirects(seg.raw_words(), posix)
     start = peel_all(words)
     ran = words[start:]
     if not ran and any(word.startswith("-") for word in words):
@@ -228,16 +249,21 @@ def _part(seg: Seg, joint: Joint, *, background: bool = False) -> Part:
         condition=not _CONDITIONS.isdisjoint(words[:start]),
         background=background,
         fed=tuple(seg.bodies),
+        stdin=_fed_text(feeds, seg.bodies),
+        source=unquote(feeds[-1][1], posix) if feeds and feeds[-1][0] == "<" else "",
         led=tuple(words[:start]),
-        sources=tuple(sources),
+        sources=tuple(unquote(word, posix) for sign, word in feeds if sign == "<"),
     )
 
 
-def _without_redirects(raw: list[str], posix: bool) -> tuple[list[str], list[str], list[str]]:
-    """*raw* without its redirects and quotes, and the files the redirects write and read."""
+def _without_redirects(
+    raw: list[str], posix: bool
+) -> tuple[list[str], list[str], list[tuple[str, str]]]:
+    """*raw* without its redirects and quotes, the files the redirects write, and the sign
+    and the word of those that feed it."""
     words: list[str] = []
     targets: list[str] = []
-    sources: list[str] = []
+    feeds: list[tuple[str, str]] = []
     sign = ""  # of a redirect whose target comes next
     for piece in (piece for word in raw for piece in _cut(word, posix)):
         redirect = _REDIRECT.match(piece)
@@ -248,11 +274,11 @@ def _without_redirects(raw: list[str], posix: bool) -> tuple[list[str], list[str
         if redirect is not None:
             sign, target = redirect.groups()
         if target:
+            feeds += [(sign, target)] if sign.startswith("<") else []
             target = unquote(target, posix)
             targets += [target] if _to_a_file(sign, target) else []
-            sources += [target] if sign == "<" else []
             sign = ""
-    return words, targets, sources
+    return words, targets, feeds
 
 
 def _expanded(word: str, posix: bool) -> list[str]:
@@ -267,6 +293,36 @@ def _expanded(word: str, posix: bool) -> list[str]:
             return [word]
         i = ends or i + 1
     return brace_words(word) or [word]
+
+
+#: What the shell puts in for a name, or for the last exit code, in a text it reads first.
+_PUT_IN = re.compile(r"\\([$`\\])|\$(?:(\?)|\{PIPESTATUS\[0\]\}|\{?([A-Za-z_]\w*)\}?)")
+
+
+def _fed_text(feeds: Sequence[tuple[str, str]], bodies: Sequence[str]) -> str:
+    """What the last of *feeds* gives the program to read; "" for a file.
+
+    The body of ``<<EOF`` without quotes is read by the shell that starts the program:
+    a ``$?`` in it is the code of what ran before, and a name that only the text itself
+    sets is empty, so ``exit $?`` there is ``exit 0``.
+    """
+    sign, word = feeds[-1] if feeds else ("", "")
+    if sign == "<<<":
+        return unquote(word, True)
+    if sign not in ("<<", "<<-") or not bodies:
+        return ""
+    text = bodies[-1].rpartition("\n")[0]  # its closing line comes with it
+    if any(mark in word for mark in "'\"\\"):
+        return text
+    own = set(re.findall(r"(?<![\w$])([A-Za-z_]\w*)=", text))
+
+    def put(found: re.Match[str]) -> str:
+        escaped, _, name = found.groups()
+        if escaped or name:
+            return escaped or ("$_" if name in own else found.group())
+        return "0"
+
+    return _PUT_IN.sub(put, text)
 
 
 def _to_a_file(sign: str, target: str) -> bool:

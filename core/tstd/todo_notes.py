@@ -211,7 +211,7 @@ ADVICE = (
     "the work. In this round, use what helps to fix what is not right, then {check}. If it still "
     "cannot be done, mark the item blocked with the reason and say so in your final reply."
 )
-#: The same for a model that stopped twice with items open, before the turn pauses.
+#: The same for a model that stopped twice with items open, before the turn ends.
 ADVICE_OPEN_QUESTION = (
     "The agent stopped twice with todo items still open and did nothing in between. What is most "
     "likely holding it up, and what exactly should it do next? If an item cannot be done from "
@@ -259,9 +259,3 @@ REVIEW_TEXTS: dict[LoopReview, ReviewTexts] = {
     "basic": ReviewTexts(LIST_ASK, REVIEW, RUN_CHECKS, END_CHECK),
     "punch_list": ReviewTexts(PUNCH_LIST_ASK, PUNCH_REVIEW, PUNCH_RUN_CHECKS, PUNCH_END_CHECK),
 }
-
-PAUSE_REASON = (
-    "The model stopped twice with {open} todo item{s} still open and did nothing in between. "
-    "Write a message to go on with it, Resume to send it back to the next item, or Stop to end "
-    "the turn."
-)

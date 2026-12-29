@@ -33,7 +33,7 @@ All of it is read from the log, so it survives a restart and follows the branch.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -48,11 +48,13 @@ from .plain_checks import INTERPRETERS, kinds_of
 from .protocol import (
     DaemonEvent,
     StopCheck,
+    TaskList,
     TaskListItem,
     ToolCall,
     TurnComplete,
     TurnNeed,
     UserTurn,
+    WorkGoal,
 )
 from .protocol import ToolResult as ToolResultEvent
 from .task_list import explained, names_step, shares_word
@@ -124,7 +126,8 @@ class LastEnding:
         told: dict[str, TurnNeed] = {}
         for event in (*self._before, *self._since):
             if isinstance(event, TurnComplete):
-                told.update({need.text: need for need in event.before if need.kind in _STEPS})
+                named = [need for need in event.before if need.kind in _STEPS | {"short"}]
+                told.update({need.text: need for need in named})
                 for need in event.needs:
                     told.pop(need.text, None)
             elif isinstance(event, UserTurn) and event.steer is None:
@@ -132,6 +135,16 @@ class LastEnding:
                     told.clear()
         now = words_of(self._since)
         return {n: need for n, need in told.items() if not any(names_step(w, n) for w in now)}
+
+    def goal_of(self, steps: Collection[str]) -> WorkGoal | None:
+        """The goal of the last job that ended with one of *steps* still to do, or None."""
+        for n, job in reversed(list(enumerate(self._jobs, start=1))):
+            ended = job[-1] if job else None
+            needs = ended.needs if isinstance(ended, TurnComplete) else []
+            if any(need.kind in _STEPS and need.text in steps for need in needs):
+                lists = [e for events in self._jobs[:n] for e in events if isinstance(e, TaskList)]
+                return lists[-1].goal if lists else None
+        return None
 
     def may_bring(self, step: TaskListItem) -> bool:
         """Whether a message since then may bring what *step* waits for: it has a word of it.

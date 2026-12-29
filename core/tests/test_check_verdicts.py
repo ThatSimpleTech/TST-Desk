@@ -207,6 +207,42 @@ def test_a_stated_pass_is_a_pass(name: str, written: str) -> None:
     assert read(reply) == "passed", reply
 
 
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "Verdict: pass, but 2 tests fail",
+        "Overall: pass\nTests: FAILED",
+        "verdict: pass\nThe tests are still failing on Windows.",
+        "verdict: pass\n2 of 12 tests fail.",
+        "Verdict: pass. There are 3 failing unit tests.",
+        "PASS\n10 passed, 2 failed in 3.1s",
+        "PASS\n**Tests:** \u274c failing",
+    ],
+)
+def test_a_pass_that_names_failing_tests_is_not_checked(reply: str) -> None:
+    """The two do not go together, so nobody knows which was meant (TD-5549)."""
+    assert _review(reply) == "not checked"
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "verdict: pass\n0 of 12 tests fail",
+        "Verdict: pass\n0 tests failed",
+        "PASS: no failing tests",
+        "verdict: pass\nWithout the guard 2 tests fail.",
+        "verdict: pass\n2 tests failed before the change. All pass now.",
+        "verdict: pass\nTests: failed 0, passed 12",
+        "verdict: pass\nThe new tests don't fail when the net is down.",
+        "verdict: pass\nIt adds a test that fails without the fix.",
+        "PASS\n12 passed, 0 failed",
+        "verdict: pass\nA failed upload is tried again, and the tests cover it.",
+    ],
+)
+def test_a_pass_that_says_no_test_fails_stays_a_pass(reply: str) -> None:
+    assert _review(reply) == "passed"
+
+
 _TABLE = "| Claim | Finding |\n|---|---|\n| 1. adds a total | in the diff |"
 
 

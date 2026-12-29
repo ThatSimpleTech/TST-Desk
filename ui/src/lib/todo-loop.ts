@@ -1,9 +1,9 @@
 // The todo loop's steps on the reply they belong to (TD-5459). The daemon
 // sends a `todo_loop` event each time it asks for a list, sends the model
-// back to an open item, starts or ends a review round, or pauses the turn,
-// and when the agent writes or changes its goal (TD-5466). A `goal_check`
-// event is the agent's answer about a step, an item or the whole work against
-// that goal.
+// back to an open item, or starts or ends a review round (before TD-5580 also
+// when it paused the turn), and when the agent writes or changes its goal
+// (TD-5466). A `goal_check` event is the agent's answer about a step, an item
+// or the whole work against that goal.
 
 import type { GoalNote, TodoNote } from "./chat-message";
 import type { GoalCheck, TodoLoop } from "./protocol";

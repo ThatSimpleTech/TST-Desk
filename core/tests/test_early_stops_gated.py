@@ -36,7 +36,6 @@ from tests.test_goal_end import (
     _lists,
     _needs,
     _told,
-    _until,
 )
 from tests.test_shell_tools import make_shell_dispatcher
 from tests.test_todo_loop import _call, _kinds, _notes
@@ -320,7 +319,8 @@ async def test_what_is_missing_goes_on_the_list(
         assert _goal(session) == [("not_closer", missing), ("closer", None)]
     else:
         # The step is open and nothing is done about it, twice: the rule for any open step.
-        await _until(lambda: "paused" in _kinds(session))
+        ended = await _done(session)
+        assert ended.outcome == "needs_you" and ("open", missing) in _needs(ended)
         assert session.task_list[-1].status == "pending"
     assert _kinds(session).count(asked) == (2 if acts and asked == "review_started" else 1)
     added = [i.content for e in _lists(session) for i in e.items if i.by_app]

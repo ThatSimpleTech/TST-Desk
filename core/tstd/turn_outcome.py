@@ -15,10 +15,13 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from .goal_end import NEVER_MADE, NO_ANSWER
 from .protocol import TaskListItem, TurnComplete, TurnNeed, TurnOutcome
+from .unmerged import UNMERGED
+from .work_checks import named_files, shown_file
 
 if TYPE_CHECKING:
     from .goal_steps import TurnGoalSteps
@@ -82,11 +85,14 @@ def turn_ending(
     work = todo.work
     never_made = _never_made(todo)
     asked = stop_check.outcome or steps.gave_up_on_goal
-    if not (work.edited or never_made or todo.touched or asked):
+    unmerged = _unmerged(todo)
+    if not (work.edited or never_made or todo.touched or asked or unmerged):
         # It only answered, and did not say whether the older work was asked for; or it
         # worked where the app sees no file change, and ended without a clear answer.
         only = [*_unclear(todo), *_own_plan(todo)]
         older = _older(todo, todo.older_open()) if todo.older_left else _off_the_list(todo)
+        if todo.told_on:  # "Continue", and it only ran the check again (TD-5580)
+            older = [*_left("check", work.failing), *older]
         return TurnEnding(None, only, older) if only or older else None
     work.set_gone_aside()
     needs = [*_goal(steps), *_items(todo), *_checks(todo, stop_check)]
@@ -94,7 +100,7 @@ def turn_ending(
     open_checks = [] if settled else work.unsettled
     unsettled = _left("unsettled", open_checks)
     counts = todo.left_named()
-    left = [*_unclear(todo), *never_made, *_let_go(todo), *_still_open(counts)]
+    left = [*_unclear(todo), *never_made, *unmerged, *_let_go(todo), *_still_open(counts)]
     dropped = _dropped(todo)
     short = _short(steps, [*needs, *dropped])
     named = [*needs, *unsettled, *short, *left, *dropped]
@@ -106,7 +112,11 @@ def turn_ending(
         *_left("check", (check for check in work.from_before if not check.unsettled)),
         *_left("unsettled", (check for check in work.from_before if check.unsettled)),
         *_older(todo, [item for item in todo.older_open() if item not in counts]),
+        *_older_short(todo, steps),
     ]
+    # A check of this job is not told again as one from before (TD-5580).
+    checks = {need.text for need in named if need.kind in ("check", "unsettled")}
+    before = [n for n in before if n.kind not in ("check", "unsettled") or n.text not in checks]
     if needs or given_up:
         return TurnEnding("needs_you", named, before)
     if unsettled or left:
@@ -189,6 +199,14 @@ def _never_made(todo: TurnTodoLoop) -> list[TurnNeed]:
     ]
 
 
+def _unmerged(todo: TurnTodoLoop) -> list[TurnNeed]:
+    """The files that a git command of this turn left with a conflict in them."""
+    root = Path(todo.session.workspace_path) if todo.session.workspace_path else None
+    files = [shown_file(str(file), root) for file in todo.unmerged.left]
+    text = named_files(files, NEED_TEXT_CHARS)
+    return [TurnNeed(kind="left", text=text, reason=UNMERGED)] if text else []
+
+
 def _first_line(plan: str) -> str:
     return plan.strip().split("\n")[0].lstrip("# ")[:_REASON_CHARS]
 
@@ -221,6 +239,16 @@ def _short(steps: TurnGoalSteps, needs: list[TurnNeed]) -> list[TurnNeed]:
         for name, step in steps.short.items()
         if name not in said
     ]
+
+
+def _older_short(todo: TurnTodoLoop, steps: TurnGoalSteps) -> list[TurnNeed]:
+    """The same of an earlier job, named once like its open steps."""
+    left = [
+        TurnNeed(kind="short", text=name, reason=" ".join(step.why.split())[:_REASON_CHARS])
+        for name, step in steps.older_short.items()
+    ]
+    told = todo.told_steps() if left else {}
+    return [need for need in left if need.text not in told]
 
 
 def _dropped(todo: TurnTodoLoop) -> list[TurnNeed]:

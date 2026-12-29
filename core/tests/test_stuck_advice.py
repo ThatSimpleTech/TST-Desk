@@ -1,5 +1,5 @@
 """A stuck job gets the stronger model's advice: before its last review round, when the
-agent gives up on a check that fails, and before the turn pauses.
+agent gives up on a check that fails, and before a turn ends with items open.
 
 Each test runs the real agent loop against the scripted mock provider: the
 team's brain opens the chat, its worker does the work, and the brain's next
@@ -443,12 +443,12 @@ async def test_stop_while_the_agent_that_gave_up_waits_for_advice(tmp_path: Path
     assert len(mock.calls) == calls
 
 
-# ── Before the turn pauses with items open ───────────────────────────────
+# ── Before the turn ends with items open ───────────────────────────────
 
 STOPS_TWICE = [_write("margin: 3px"), _say("I will stop here."), _say("There is nothing to add.")]
 
 
-async def test_advice_comes_before_the_first_pause(tmp_path: Path) -> None:
+async def test_advice_comes_before_the_turn_ends(tmp_path: Path) -> None:
     check = _unit(tmp_path, 0)
     worker = [
         *STOPS_TWICE,
@@ -480,22 +480,13 @@ async def test_advice_comes_before_the_first_pause(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("advice", [ADVICE, "  "], ids=["with advice", "without"])
-async def test_a_model_that_stops_again_pauses_as_before(tmp_path: Path, advice: str) -> None:
+async def test_a_model_that_stops_again_ends_as_before(tmp_path: Path, advice: str) -> None:
     session, mock = await _start(tmp_path, [*STOPS_TWICE, _say("No.")], [_say(advice)])
-    async with asyncio.timeout(10):
-        while "paused" not in _loop_kinds(session):  # noqa: ASYNC110
-            await asyncio.sleep(0.02)
+    ended = await wait_for_turn(session, 1, 10.0)
     given = ["advice_given", "sent_back"] if advice == ADVICE else ["advice_failed"]
-    assert _loop_kinds(session) == ["sent_back", "advice_asked", *given, "paused"]
+    assert _loop_kinds(session) == ["sent_back", "advice_asked", *given]
     assert len([c for c in mock.calls if not c.tools]) == 1
-    await session.stop_turn()
-    await wait_for_turn(session, 1, 5.0)
-
-
-async def _paused(session: Session, times: int = 1) -> None:
-    async with asyncio.timeout(10):
-        while _loop_kinds(session).count("paused") < times:  # noqa: ASYNC110
-            await asyncio.sleep(0.02)
+    assert ended.outcome == "needs_you"
 
 
 async def test_try_again_is_the_same_turn_and_continue_a_new_one(tmp_path: Path) -> None:
@@ -508,18 +499,12 @@ async def test_try_again_is_the_same_turn_and_continue_a_new_one(tmp_path: Path)
     await wait_for_turn(session, 1, 20.0)
     assert _loop_kinds(session) == ["sent_back", "advice_asked", "advice_given", "sent_back"]
     assert session.retry_turn() is None
-    await _paused(session)
-    assert _loop_kinds(session)[4:] == ["sent_back", "paused"]
-    await session.stop_turn()
-    await wait_for_turn(session, 2, 5.0)
+    await wait_for_turn(session, 2, 10.0)
+    assert _loop_kinds(session)[4:] == ["sent_back"]
     await session.add_user_message("continue")
-    await _paused(session, 2)
-    assert _loop_kinds(session)[6:] == [
-        *("sent_back", "advice_asked", "advice_given", "sent_back", "paused")
-    ]
+    await wait_for_turn(session, 3, 10.0)
+    assert _loop_kinds(session)[5:] == [*("sent_back", "advice_asked", "advice_given", "sent_back")]
     assert len([c for c in mock.calls if not c.tools]) == 2
-    await session.stop_turn()
-    await wait_for_turn(session, 3, 5.0)
 
 
 async def test_a_scheduled_run_asks_before_it_ends_with_items_open(tmp_path: Path) -> None:

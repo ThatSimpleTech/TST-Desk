@@ -666,8 +666,8 @@ file, never the audit log. `host` is the only host a notifier may reach;
 the keychain URL's host must match it or the send is dropped.
 
 What each channel sends comes from one table, `tstd/alert_text.py`
-(TD-5507): a chat that pauses until you lift it (a spend cap, open list
-items, repeated calls) sends one alert that starts with `Paused:` and gives
+(TD-5507): a chat that pauses until you lift it (a spend cap, repeated
+calls) sends one alert that starts with `Paused:` and gives
 the reason, on every channel that is on. An approval, a question, a plan to
 review and a finished or failed turn send as before. A turn that starts to
 wait for its model server sends one alert per outage (`Waiting for the model
@@ -743,11 +743,12 @@ With email enabled, alerts go to your own mailbox too (TD-5507):
 `from_address`, or the signed-in Microsoft or Google mailbox when that is
 blank. Every pause is mailed. An approval, a question or a plan to review is
 mailed only from unattended work (a scheduled job or a charter run), and so
-is a charter run's stop. A finished turn is never mailed, with two exceptions
-(TD-5521), both chats that end as "Needs you". One has used up its review
-rounds (`loop.review_rounds`); it paused there before. In the other the last
+is a charter run's stop. A finished turn is never mailed, with three exceptions
+(TD-5521), all chats that end as "Needs you". One has used up its review
+rounds (`loop.review_rounds`); it paused there before. In another the last
 review round changed no file, and its check failed, gave no result or never
-ran.
+ran. In the third the agent stopped twice with todo items open and did nothing
+in between; that was a pause before, too.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
@@ -1234,14 +1235,14 @@ nothing else: not the conversation, not the workspace, and it has no tools.
   round (`loop.review_rounds`) comes and a check still fails, an item is
   blocked, or the agent said a second time in one round that something is
   missing; when the agent ends a job earlier while a check still fails; or
-  when the turn is about to pause with items open. A check that only an
+  when it stopped twice with items open and did nothing in between. A check that only an
   earlier job left, and that has not run since, brings no such call unless
   your message goes on with that job, as "continue" does also when that check is
   all that is left. When the job counts such a check, the comparison at its end names
   it, and asks the agent to run it. The app asks the brain what to
   do differently and gives the answer to the model doing the work, which goes
   on with the next round or the open item. When no advice comes, the turn goes
-  on, ends or pauses as it would have. The brain sees the request, the
+  on or ends as it would have. The brain sees the request, the
   goal, the todo list, the checks that have not passed with the end of what
   they printed, the last reply and the turn's file changes: at most 16,000
   characters, with keys taken out. It happens at most once a turn, the same turn
@@ -1311,7 +1312,7 @@ compare the ways of running a turn.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `enforcement` | `enforce`, `remind`, `off` or `end_check` | `enforce` | `enforce`: the model writes a goal (the request in its words, what top quality means, how it will be checked) before any call that changes the work (a change without one comes back unrun; ignored twice, one request offers only `task_list`, and if that brings no goal the app writes it from the user's own message and the work goes on; in a chat the model may also answer in words, and the ending then says what did not run, TD-5524; in a chat that has had a goal, the first five replies of a turn that change something run without one, so a small follow-up needs no goal and no list; with `review: basic`, and under `end_check`, a chat is asked for a goal only once), and is asked whether the work meets it, as `goal_check` sets; work that begins with no todo list is asked for one, starting with every item the user's message names (such a follow-up at the sixth reply with changes); the list rides at the end of every request with the next open item; a turn that ends with items open is sent back to the next one (twice in a row with nothing done in between pauses it until you write a message or press Resume, or ends it as "Needs you" in the last round allowed); and when every item is done or blocked, review rounds re-run each item's check until a round changes no file outside the scratch folder, or `review_rounds` rounds have run. `remind`: nothing is blocked or pinned; the next request carries a one-line reminder when work began with no list, or the list has not changed in 10 tool calls, and the model decides when it is done. `off`: the `task_list` tool is offered, nothing more; an unquoted `off` works too (YAML reads it, like `no` or `false`, as false, which counts as `off`). `end_check`: the goal is required before any change, the list is asked for and pinned, and the first time the model ends the turn it is asked once to check the work against the request. The tool's description is worded for the mode. |
+| `enforcement` | `enforce`, `remind`, `off` or `end_check` | `enforce` | `enforce`: the model writes a goal (the request in its words, what top quality means, how it will be checked) before any call that changes the work (a change without one comes back unrun; ignored twice, one request offers only `task_list`, and if that brings no goal the app writes it from the user's own message and the work goes on; in a chat the model may also answer in words, and the ending then says what did not run, TD-5524; in a chat that has had a goal, the first five replies of a turn that change something run without one, so a small follow-up needs no goal and no list; with `review: basic`, and under `end_check`, a chat is asked for a goal only once), and is asked whether the work meets it, as `goal_check` sets; work that begins with no todo list is asked for one, starting with every item the user's message names (such a follow-up at the sixth reply with changes); the list rides at the end of every request with the next open item; a turn that ends with items open is sent back to the next one (twice in a row with nothing done in between ends it as "Needs you", with the open items named; "continue" goes on with them); and when every item is done or blocked, review rounds re-run each item's check until a round changes no file outside the scratch folder, or `review_rounds` rounds have run. `remind`: nothing is blocked or pinned; the next request carries a one-line reminder when work began with no list, or the list has not changed in 10 tool calls, and the model decides when it is done. `off`: the `task_list` tool is offered, nothing more; an unquoted `off` works too (YAML reads it, like `no` or `false`, as false, which counts as `off`). `end_check`: the goal is required before any change, the list is asked for and pinned, and the first time the model ends the turn it is asked once to check the work against the request. The tool's description is worded for the mode. |
 | `goal_check` | `per_item` or `per_change` | `per_item` | Used only with `enforcement: enforce`. `per_item`: when the model marks a todo item done, it is asked once whether the item does its own part of the goal, to the goal's quality (what other items still have to do does not count against it), and which check it ran or what falls short (yes, no or not sure). Yes counts only when a check that passed ran after the last edit (a write, an edit, a delegate or a workflow). A command passes when it exits 0; one that exits with another code leaves the item open with that code in its note, and edits still run so the model can fix what it found (TD-5502). A check sent to the background counts once `shell_job_output` shows it ended with 0. An exit code that the command prints last (`npm test; echo "exit=$?"`) is the check's own. After a pipe that is the code of its last command; the first one's, `${PIPESTATUS[0]}`, counts only with bash, since no other shell knows it, and the shell tool runs `/bin/sh`, which on many systems is not bash. A check is a shell command the read-only list does not cover (tests, a build, a script), a browser or desktop tool, or a look: reading, listing or searching with the file tools, or a command of the read-only list that exits 0. After edits to known files the look has to be at one of them or at a folder that holds one (a search that finds nothing, or whose filter leaves the file out, shows none); with no edit since the last check, or after a delegate or a workflow, any look counts. A look never makes up for a check that failed since the last edit, nor for a test or a build that still runs in the background, and it is no check for how the job ends (below). A yes with no such check counts as not sure. The answer is the first word of the reply with a comma, colon, dash, full stop or line end after it ("Yes, the tests pass"); "No problem" or "Yes the tests pass" is no answer, and the model is asked again, in both settings. No or not sure reopens the item with the reason in its note, once for each change; nothing is undone. When the model marks the same item done again (the same text, or the same words in another order) and no change was seen since it was reopened, it stays done, its note keeps what fell short, and the comparison with the goal at the end of the job names it; until that says the goal is met, this job, and a later one that goes on with the same list, ends at best as "Done, not checked". Marked done anew once something has changed, it is asked about again, and a yes settles it too; where only a check was missing, so does a test or a build that passes later. It is not asked about with the items that are marked done after it. A change is an edit after which the files are not as before, a delegate or workflow that took effect, or a check that ended differently than its own last run (the first check counts, and so does the first that fails after others passed). Files in the chat's scratch folder or in a temp folder outside the workspace are none, and a command that does not say which files it changes (`git checkout`, `tar`) counts each time. `per_change`: after each step that changed the work, the model answers whether it brought the project closer (closer, not closer or not sure); a step that is not closer is undone from its checkpoint unless the model says why it stays (outside a git repository, the file tools' changes in that step are undone from copies kept in the chat's data folder), and marking an item done is asked as well. In both, after a not sure, edits wait until a check runs or the model answers no: then it has said what is missing and may work on it. A look that finds nothing, or that a file is not there, lets edits run as well, and so does the item's own check when the app named it and it was run word for word, or, once an edit came back for want of an item's check, any look; none of these is a check for a yes. An item that stays done lets edits run too. In `per_change`, a step answered not sure stays open until its check or the next change, whose batch joins it: the answer after that is for both, and not closer undoes both. A look lets edits run and asks nothing again. Not sure once more, with no change seen since the last not sure (a change as above), leaves the step as it is, and the work goes on; the next question about a step comes with the next change. |
 | `review` | `punch_list` or `basic` | `punch_list` | How the todo list is written and checked under `enforce` and `end_check` (TD-5482); `remind` and `off` read the same under either. `punch_list`: every concrete thing the request names is its own item with a check, down to a detail or a placement ("the sign hangs above the door"). Each review round (and `end_check`'s one check) starts with the whole when the result is visual (TD-5555): a fresh screenshot of the view a person opens on, compared with the last one, and a todo item for each change that would make it clearly better, surroundings included. After a small change to something that exists it only sees whether that fits the rest. It then re-reads the request and adds any missing item, and checks each item on the work as it is now, by the kind of work the model sees: for visual, UI or 3D work, fresh screenshots and close-ups of each named part from several angles, compared with earlier ones, and for 3D a script that reports the gaps and contacts between objects (what should rest on something touches it, what should not intersect does not); for code, the tests that cover each item; for an app, launching it and using each flow. Only a shell command the read-only list does not cover, or a browser or desktop tool, counts as a round's check, and a command only when it exits 0 (TD-5502): a round with none is asked once to run its checks or fix what the command found. Reading files alone is no check, and neither is a command that failed, was refused, ran out of time or is still running in the background; one sent to the background counts once `shell_job_output` shows it ended with 0. `basic`: the wording from before this setting, and any tool call counts. Use it to compare the two. |
 | `review_rounds` | integer, 0 or more | `5` | Used by `enforcement: enforce`. The most review rounds a turn gets: after that many, the turn ends even when the last round still changed files (TD-5485), and as "Needs you" when an item is still open or blocked, or a test, build, lint or type check that failed has not passed since (TD-5521). Some models keep making small edits round after round, and a round that changes the work otherwise earns another. The same command line run again in a later round is no change. `0` means no limit. |
@@ -1401,9 +1402,9 @@ blocked one still waits. A step that your message seems to name, with all of its
 comparison. Whether you ask for it, or say to leave it, is for the agent to say: it does the step, or says
 `Goal: met` and the step is named as from before like the others. Without either the job ends at best as "Done, not checked". Their goal is not the new job's either: the agent writes
 one for your message, or the app does. "Continue", "yes, continue", "keep going",
-"finish it" and the like, as the whole message, make them this turn's work, with an approved plan that
-is still open and what a job left without a clear end. A message you type into a pause counts the same
-way: "continue" goes on with the open steps, any other is what the turn is about from there. After any
+"finish it" and the like, or "sigue" and "continúa con el trabajo" in Spanish, as the whole message, make them this turn's work, with an approved plan that
+is still open and what a job left without a clear end. A message you type into a chat that paused over
+repeated calls counts the same way: "continue" goes on with the open steps, any other is what the turn is about from there. After any
 other message that the agent only answered, in fewer than three calls, it is asked, out of sight,
 whether the message wants that work: if so, it takes the work up; if not, the turn ends there. That
 question comes once for the same work, and again when something in it changed or when a message names one of the
@@ -1419,10 +1420,11 @@ agent sends its list again stays on it. The end of the turn names what was dropp
 plan with no step on the list is named as "Left open" too.
 
 **What the end of a turn leads to** depends on whose the steps are that are not done
-(`core/tstd/turn_end.py` has the whole table). A finished job never pauses:
+(`core/tstd/turn_end.py` has the whole table). Nothing here waits for you: the turn ends, and
+its ending names what is open:
 
-- Steps the agent put on its list, or took up: it is sent back to them, and pauses for you when it
-  ends again and did nothing in between.
+- Steps the agent put on its list, or took up: it is sent back to them, and the turn ends as
+  "Needs you" when it ends again and did nothing in between.
 - Steps that are open because of the app: it opened them again after the agent had ticked them off, or
   kept them when a later list left them out. After `Goal: met` with work done since, those of this job are done.
   Without work the agent is asked about them once, by name. When it says `Goal: met` again, the job ends
@@ -4505,9 +4507,10 @@ clears the streak. Waiting is not a loop: a batch that reads a background job
 polls show nothing new (TD-5504). If the model makes
 the same call four more times after the note, a turn you can resume pauses as a last resort;
 Resume, on the banner, clears the streak and continues the same turn. So does a message: what you
-write into a chat paused for this, or because the agent stopped twice with todo items open, is the
-next thing the agent reads, and the turn goes on. One that waited already goes in instead of the
-pause, and messages are read in the order you wrote them. (A pause at one of the three caps above waits for
+write into a chat paused for this is the next thing the agent reads, and the turn goes on. One that
+waited already goes in instead of the pause, and messages are read in the order you wrote them.
+An agent that stops twice in a row with todo items open and nothing done in between pauses nothing:
+the turn ends, and its ending line names the open items. Write `continue` to go on with them. (A pause at one of the three caps above waits for
 Resume; what you write meanwhile is read after it.) A turn nobody can resume,
 a `tst run --on-ask deny-and-continue` turn or a scheduled job's, is never paused for this: it
 gets the note again after every four more, and its own time and budget limits still apply.

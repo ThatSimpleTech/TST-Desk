@@ -699,6 +699,51 @@ _BULLET = re.compile(r"^\s*(?:[-*\u2022]|\d+[.)])\s+")
 _HEADING = re.compile(r"^\s*(?:#{1,6}\s|\*\*[^*\n]+(?:\*\*\W*$|:\*\*|\*\*:))")
 
 
+#: Plain words for work that is still to do: "The export is not implemented yet." Of what is
+#: not there only words for making it: "is not ready yet" may say how the page behaves.
+_MADE = r"(?:implemented|built|written|coded|programmed)"
+_NOT_MADE = re.compile(
+    r"(?<!that\s)(?<!which\s)\b(?:"
+    rf"(?:is|are|has|have)(?:n['\u2019]t|\s+not)\s+(?:been\s+)?{_MADE}\s+yet"
+    rf"|(?:is|are|has|have)\s+(?:still\s+not|not\s+yet)\s+(?:been\s+)?{_MADE}"
+    rf"|still\s+(?:needs?|has|have)\s+to\s+be\s+{_MADE}"
+    r"|(?:a[u\u00fa]n|todav[i\u00ed]a)\s+no\s+(?:est[a\u00e1]n?|se\s+han?|han?\s+sido)\s+"
+    r"(?:implementad|constru[i\u00ed]d|escrit|programad)[ao]s?"
+    r"|faltan?\s+(?:por\s+)?(?:implementar|programar|escribir)"
+    # Or it is there and not right: "The total is still wrong." Not "It still fails": as a
+    # step on the list that says nothing.
+    r"|(?<!\bit\s)(?<!\bthis\s)(?<!\bthey\s)(?:(?:is|are)\s+still\s+"
+    r"(?:wrong|incorrect|broken|failing)"
+    r"|still\s+(?:fails?|do(?:es)?(?:n['\u2019]t|\s+not)\s+(?:work|pass)))"
+    r"|siguen?\s+(?:mal|fallando|rot[ao]s?|sin\s+funcionar)"
+    r"|(?:a[u\u00fa]n|todav[i\u00ed]a)\s+(?:fallan?|no\s+funcionan?|est[a\u00e1]n?\s+mal))\b",
+    re.IGNORECASE,
+)
+#: The same without "yet", where the reply names a next step.
+_UNMADE = re.compile(rf"\b(?:is|are)(?:n['\u2019]t|\s+not)\s+{_MADE}\b", re.IGNORECASE)
+_NEXT_STEP = re.compile(r"\bnext\s+steps?\b", re.IGNORECASE)
+#: With one of these a sentence says when something happens, or why it did.
+_TELLS = re.compile(
+    r"\b(?:if|when|while|until|unless|because|whether|si|cuando|mientras|hasta|porque)\b",
+    re.IGNORECASE,
+)
+_FENCED = re.compile(r"^[ \t]*(`{3,}|~{3,}).*?(?:^[ \t]*\1|\Z)", re.MULTILINE | re.DOTALL)
+_QUOTED = re.compile(r"^\s*>.*|`[^`]+`|\"[^\"]+\"|\u201c[^\u201d]+\u201d|\u00ab[^\u00bb]+\u00bb")
+
+
+def _not_made(reply: str) -> str | None:
+    """The first sentence of *reply* that says something is still to be made or put right."""
+    text = _FENCED.sub("", reply)
+    goes_on = _NEXT_STEP.search(text) is not None
+    for sentence in re.split(r"(?<=[.!?])\s+|\n", text):
+        said = _QUOTED.sub("it", sentence)
+        if _TELLS.search(said):
+            continue
+        if _NOT_MADE.search(said) or (goes_on and _UNMADE.search(said)):
+            return _clean(_BULLET.sub("", sentence))
+    return None
+
+
 def _entries(lines: Sequence[str], *, begun: bool) -> list[str]:
     """The lines of one part: its paragraph, or its list with or without gaps.
 
@@ -718,7 +763,7 @@ def _entries(lines: Sequence[str], *, begun: bool) -> list[str]:
 
 
 def not_done_part(reply: str) -> str | None:
-    """What *reply* names under "Not done", or None when it names nothing there.
+    """What *reply* names under "Not done", or says is not made or not right yet, or None.
 
     "None of the steps was carried out" is something; a line that says no more than
     "none", "no", "n/a" or that nothing is missing is not.
@@ -730,7 +775,7 @@ def not_done_part(reply: str) -> str | None:
         named = [_clean(line) for line in lines if not _is_empty(line)]
         if named:
             return "; ".join(named)[:_WHAT_CHARS]
-    return None
+    return _not_made(reply)
 
 
 def not_asked_for(reply: str) -> bool:
@@ -745,7 +790,7 @@ def nothing_to_do(reply: str) -> bool:
 
 #: A whole message that plainly says to go on with the work the chat has. "ok", "yes"
 #: and "do it" may answer something else, also in front of "continue", so they are not
-#: here: the agent is asked.
+#: here: the agent is asked. Nor is "adelante" alone, which is "go ahead".
 _WORK = r"(?:it|this|that|(?:the|your)\s+(?:plan|work|rest|job|task|list|(?:next\s+)?steps?))"
 _GO_ON = re.compile(
     r"\W*(?:(?:yes|please|and|now|just|then|thanks|thank\s+you)\W+)*"
@@ -758,6 +803,25 @@ _GO_ON = re.compile(
 )
 
 
+_TRABAJO = (
+    r"(?:ell[oa]|es[oa]|est[oa]|l[oa]\s+dem[a\u00e1]s|lo\s+que\s+(?:falta|queda)|"
+    r"(?:el|la|los|las|tu|tus)\s+"
+    r"(?:plan|trabajo|resto|tarea|lista|(?:siguientes?\s+)?pasos?(?:\s+siguientes?)?))"
+)
+#: The same in Spanish (TD-5580).
+_SIGUE = re.compile(
+    r"\W*(?:(?:s[i\u00ed]|por\s+favor|y|ahora|entonces|(?:muchas\s+)?gracias)\W+)*"
+    r"(?:(?:sig[au]e?|contin[u\u00fa][ae]|pros[i\u00ed]g(?:ue|a)|reanuda)(?:\s+adelante)?"
+    rf"(?:\s+(?:con|en)\s+{_TRABAJO}|\s+(?:por\s+|desde\s+)?donde\s+"
+    r"(?:lo\s+dejaste|te\s+quedaste|ibas|paraste))?"
+    rf"|adelante\s+con\s+{_TRABAJO}"
+    r"|(?:termina|acaba)\s+(?:el\s+resto|la\s+lista|lo\s+que\s+(?:falta|queda))"
+    r"|term[i\u00ed]nal[oa]|ac[a\u00e1]bal[oa])"
+    r"(?:\W+(?:por\s+favor|ahora|entonces|(?:muchas\s+)?gracias))*\W*",
+    re.IGNORECASE,
+)
+
+
 def says_go_on(message: str) -> bool:
     """Whether the whole of *message* tells the agent to go on with the open work."""
-    return _GO_ON.fullmatch(message) is not None
+    return any(words.fullmatch(message) is not None for words in (_GO_ON, _SIGUE))

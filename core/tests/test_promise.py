@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from tests.chat_turns import left_before
-from tests.test_goal_end import MET, OPEN, _asked, _done, _items, _needs, _run, _until, _write
+from tests.test_goal_end import MET, OPEN, _asked, _done, _items, _needs, _run, _write
 from tests.test_todo_loop import _brain, _call, _kinds, _list, _quick, _say
 from tstd.goal_end import nothing_to_do, promise_question
 from tstd.mock import Script
@@ -105,9 +105,9 @@ async def test_it_is_asked_once_a_turn(tmp_path: Path) -> None:
     """Also when the first time was before the turn had its list."""
     script = [_say(PROMISE), _list(("Page", "pending")), _say(PROMISE), _say("I will do it now.")]
     session, _ = await _run(tmp_path, script, "Build it.")
-    await _until(lambda: "paused" in _kinds(session))
-    assert _kinds(session) == ["promise_asked", "sent_back", "paused"]
-    await session.cancel("done")
+    ended = await _done(session)
+    assert _kinds(session) == ["promise_asked", "sent_back"]
+    assert (ended.outcome, _needs(ended)) == ("needs_you", [("open", "Page")])
 
 
 async def test_a_second_promise_ends_the_turn(tmp_path: Path) -> None:

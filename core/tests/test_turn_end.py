@@ -83,7 +83,7 @@ async def test_an_own_step_is_sent_back_at_the_first_end(chat: Chat) -> None:
 
 
 async def test_an_own_step_that_is_only_promised_is_asked_for_once(chat: Chat) -> None:
-    """The promise question comes before the pause, and only once."""
+    """The promise question comes before the turn ends, and only once."""
     ended = await chat.send(
         JOB,
         *_built("pending"),
@@ -98,27 +98,31 @@ async def test_an_own_step_that_is_only_promised_is_asked_for_once(chat: Chat) -
     assert chat.kinds()[1:4] == ["sent_back", "promise_asked", "review_started"]
     assert ended.outcome == "checked"
 
-    await chat.pause(
+    ended = await chat.send(
         "Write next.html too.",
         listed(("Write next.html", "in_progress"), goal=GOAL),
         say("I'll write it now."),
         say("I'll write it next."),
         say("I'll write it in a moment."),
     )
-    assert chat.kinds() == ["sent_back", "promise_asked", "paused"]
+    assert chat.kinds() == ["sent_back", "promise_asked"]
+    assert (ended.outcome, named(ended)) == ("needs_you", [("open", "Write next.html")])
 
 
 @pytest.mark.parametrize("reply", ["Hm, the page.", "Everything is there.\n\nGoal: met"])
-async def test_an_own_step_pauses_the_turn_when_nothing_follows(chat: Chat, reply: str) -> None:
+async def test_an_own_step_ends_the_turn_when_nothing_follows(chat: Chat, reply: str) -> None:
     """Also with "Goal: met": the step is the agent's own to tick off."""
-    await chat.pause(JOB, *_built("pending"), say("The page is there."), say(reply))
-    assert chat.kinds()[1:] == ["sent_back", "paused"]
+    ended = await chat.send(JOB, *_built("pending"), say("The page is there."), say(reply))
+    assert chat.kinds()[1:] == ["sent_back"]
+    assert (ended.outcome, named(ended)) == ("needs_you", [("open", TEST)])
     # "continue" goes on with it, as its own.
-    await chat.pause("continue", say("Yes."), say("Hm."))
-    assert chat.kinds() == ["sent_back", "paused"]
+    ended = await chat.send("continue", say("Yes."), say("Hm."))
+    assert chat.kinds() == ["sent_back"]
+    assert (ended.outcome, named(ended)) == ("needs_you", [("open", TEST)])
+    assert chat.pauses() == 0
 
 
-def test_met_leads_to_a_pause_only_over_a_step_of_the_agents_own() -> None:
+def test_met_is_stuck_only_over_a_step_of_the_agents_own() -> None:
     """Whatever else is left, in any mix, and whatever the turn did before."""
     kinds = ("app", "waits", "answered", "older")
     flags = ("listed", "acted", "works", "sent_back", "compared", "older_new", "quiet")
@@ -234,16 +238,18 @@ async def test_nor_does_another_job_and_then_continue(chat: Chat, restart: bool)
     ids=["no line", "not met", "a promise"],
 )
 async def test_without_met_it_is_like_a_step_of_the_agents_own(chat: Chat, replies: list) -> None:
-    await chat.pause(JOB, *OPENED, *replies)
+    ended = await chat.send(JOB, *OPENED, *replies)
     promised = ["promise_asked"] if len(replies) == 2 else []
-    assert chat.kinds()[-2 - len(promised) :] == ["sent_back", *promised, "paused"]
+    assert chat.kinds()[-1 - len(promised) :] == ["sent_back", *promised]
+    assert ended.outcome == "needs_you" and ("open", TEST) in named(ended)
 
 
 async def test_a_step_the_agent_names_again_is_its_own(chat: Chat) -> None:
     """It is on a list of the agent's once more, so it is the agent's to tick off."""
     again = listed(("The whole site", "done"), (TEST, "in_progress"))
-    await chat.pause(JOB, *LEFT_OUT, again, _met("There."), _met("It is there."))
-    assert chat.kinds()[-1] == "paused"
+    ended = await chat.send(JOB, *LEFT_OUT, again, _met("There."), _met("It is there."))
+    assert chat.kinds()[-1] == "sent_back"
+    assert (ended.outcome, named(ended)) == ("needs_you", [("open", TEST)])
 
 
 # ── Blocked steps ────────────────────────────────────────────────────────
@@ -392,27 +398,29 @@ async def test_a_need_beside_an_older_one_is_told(chat: Chat) -> None:
     assert ended.outcome == "needs_you"
 
 
-# ── A message typed into the pause ───────────────────────────────────────
+# ── The message after a turn that got stuck ──────────────────────────────
 
 STUCK = [*_built("pending"), say("The page is there."), say("Hm.")]
 
 
 async def _stuck(chat: Chat) -> None:
-    await chat.pause(JOB, *STUCK)
+    ended = await chat.send(JOB, *STUCK)
+    assert (ended.outcome, named(ended)) == ("needs_you", [("open", TEST)])
 
 
 @pytest.mark.parametrize("message", ["Thanks, that is enough.", "Why did you stop?"])
-async def test_a_message_into_the_pause_is_answered_and_the_turn_ends(
-    chat: Chat, message: str
-) -> None:
+async def test_a_message_after_it_is_answered_and_the_turn_ends(chat: Chat, message: str) -> None:
     await _stuck(chat)
     ended = await chat.send(message, say("One page is still to write."), say("Not asked for"))
     assert chat.kinds() == ["older_asked"]
-    assert ("open", TEST) in left_before(ended)
+    # It only answered. The ending before it named the step, and so does that of the next job.
+    assert (ended.outcome, named(ended), left_before(ended)) == (None, [], [])
     assert chat.steps() == [(PAGE, "done"), (TEST, "pending")]
+    ended = await chat.send("Make the page blue.", write("blue", "page.html"), say("It is blue."))
+    assert ("open", TEST) in left_before(ended)
 
 
-async def test_other_work_asked_for_in_the_pause_is_the_job(chat: Chat) -> None:
+async def test_other_work_asked_for_after_it_is_the_job(chat: Chat) -> None:
     await _stuck(chat)
     ended = await chat.send(
         "Forget the page. Write hello.txt instead.", write("hi", "hello.txt"), say("Written.")
@@ -423,12 +431,12 @@ async def test_other_work_asked_for_in_the_pause_is_the_job(chat: Chat) -> None:
 
 
 @restarts
-async def test_go_on_in_the_pause_goes_on_with_the_steps(chat: Chat, restart: bool) -> None:
+async def test_go_on_after_it_goes_on_with_the_steps(chat: Chat, restart: bool) -> None:
     await _stuck(chat)
-    await chat.pause("continue", say("Yes."), say("Hm."))
-    assert chat.kinds() == ["sent_back", "paused"]
-    ended = await chat.send("Thanks, that is enough.", say("Fine."), say("Not asked for"))
-    assert ("open", TEST) in left_before(ended)
+    await chat.send("continue", say("Yes."), say("Hm."))
+    assert chat.kinds() == ["sent_back"]
+    await chat.send("Thanks, that is enough.", say("Fine."), say("Not asked for"))
+    assert chat.steps()[1] == (TEST, "pending")
     await _again(chat, restart)
     done = listed((PAGE, "done"), (TEST, "done"))
     ended = await chat.send("continue", write(path="test.html"), done, say("It is."), CHECK, MET)

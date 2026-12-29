@@ -717,7 +717,7 @@ def _shell_target_paths(command: str, danger: Danger, boundary: Boundary) -> lis
     """The files the shell call writes, as far as its words say."""
     if boundary.workspace_root is None:
         return []
-    tokens = list(danger.written) if danger.cut else _shell_write_targets(command)
+    tokens = [*danger.written, *(() if danger.cut else _shell_write_targets(command))]
     if "cmd" in host_dialects():
         # Windows runs it through cmd /c, where \ separates folders (TD-5157).
         tokens += [*_shell_write_targets(command), *cmd_write_targets(command)]

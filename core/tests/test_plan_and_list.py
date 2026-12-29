@@ -333,8 +333,16 @@ async def test_a_verify_list_does_not_replace_the_steps_before_it(
         ("Make the evening backup by hand", "pending"),
     ]
     assert "Still on the list, because your list left them out" in _said(session)
-    # It cannot end: sent back, then paused for the person.
-    assert _kinds(session)[-2:] == ["sent_back", "paused"]
+    # It is sent back, and then ends with them named: it is not done.
+    assert _kinds(session)[-1] == "sent_back"
+    ended = await _done(session)
+    assert ended.outcome == "needs_you"
+    assert [need.text for need in ended.needs if need.kind == "open"] == [
+        "Refactor score and stats",
+        "Run the whole test suite and mend it",
+        "Make the morning backup by hand",
+        "Make the evening backup by hand",
+    ]
 
 
 async def test_the_same_words_are_the_same_step_and_leave_no_double(tmp_path: Path) -> None:
@@ -425,7 +433,7 @@ async def test_an_empty_list_does_not_wipe_open_steps(tmp_path: Path) -> None:
     assert _items(session) == [("Footer", "pending")]
 
 
-async def test_a_weak_model_that_never_sends_the_kept_steps_is_paused_not_ended(
+async def test_a_weak_model_that_never_sends_the_kept_steps_ends_with_them_named(
     tmp_path: Path,
 ) -> None:
     short = [_list((f"Round {n}", "done")) for n in range(3)]
@@ -438,8 +446,9 @@ async def test_a_weak_model_that_never_sends_the_kept_steps_is_paused_not_ended(
             _say("All done."),
         ],
     )
-    await asyncio.sleep(1.2)
-    assert "paused" in _kinds(session)
+    ended = await _done(session)
+    assert ended.outcome == "needs_you"
+    assert [n.text for n in ended.needs if n.kind == "open"] == ["Header", "Footer"]
     assert [c for c, s in _items(session) if s == "pending"] == ["Header", "Footer"]
     # Nothing was refused, and a step is on the list once.
     assert len({c for c, _ in _items(session)}) == len(_items(session))
@@ -567,6 +576,10 @@ async def _until(found: Callable[[], Any]) -> None:
     raise TimeoutError
 
 
+def _needs(ended: Any) -> list[tuple[str, str]]:
+    return [(need.kind, need.text) for need in ended.needs]
+
+
 def _done(session: Session, n: int = 1) -> Any:
     return wait_for_turn(session, n, 20)
 
@@ -623,7 +636,7 @@ async def test_a_new_list_without_a_goal_does_not_take_over_the_old_one(tmp_path
             _say("Later."),
         ],
     )
-    await _until(lambda: "paused" in _kinds(session))
+    await _done(session)
     results = [content_as_text(m.content) for m in session.conversation if m.role == "tool"]
     assert "The old job" not in results[0]
     assert "Not run: write the goal first" in results[FREE_CHANGES + 1]
@@ -686,9 +699,10 @@ async def test_an_old_step_the_agent_works_on_is_this_turns(
         "The footer first, then the rest.",
         [_list(*sent), WRITE, _say("The footer is next."), _say("The footer is next.")],
     )
-    await _until(lambda: "paused" in _kinds(session))
-    # "The footer is next." is asked for the work once more before the pause.
-    assert _kinds(session) == ["sent_back", "promise_asked", "paused"]
+    ended = await _done(session)
+    # "The footer is next." is asked for the work once more before the end.
+    assert _kinds(session) == ["sent_back", "promise_asked"]
+    assert ended.outcome == "needs_you" and ("open", "Footer") in _needs(ended)
     # The goal is still the one of the job it goes on with, so the edit ran.
     assert session.work_goal == OLD_GOAL and (tmp_path / "index.html").exists()
 
@@ -698,8 +712,9 @@ async def test_continue_with_open_steps_is_held_to_them(tmp_path: Path, message:
     session, mock = await _chat(
         tmp_path, OPEN, message, [_say("I will do the footer next."), _say("Next: the footer.")]
     )
-    await _until(lambda: "paused" in _kinds(session))
-    assert _kinds(session) == ["sent_back", "paused"]
+    ended = await _done(session)
+    assert _kinds(session) == ["sent_back"]
+    assert (ended.outcome, _needs(ended)) == ("needs_you", [("open", "Footer")])
     first = _text(_brain(mock)[0])
     assert "Next open item: 2. Footer" in first and "The old job" in first
 
@@ -845,11 +860,11 @@ async def test_stop_keeps_the_list_and_go_on_picks_it_up(tmp_path: Path) -> None
     await _done(session)
     kinds = _kinds(session)
     await session.add_user_message("go on")
-    await _until(lambda: "paused" in _kinds(session))
+    await _done(session, 2)
     assert [c for c, _ in _items(session)] == ["Header", "Footer"]
     # Stopping asks nothing; "go on" holds the agent to the steps again.
     assert "sent_back" not in kinds
-    assert _kinds(session)[len(kinds) :] == ["sent_back", "paused"]
+    assert _kinds(session)[len(kinds) :] == ["sent_back"]
 
 
 @pytest.mark.parametrize(
@@ -869,8 +884,9 @@ async def test_a_failed_turn_tried_again_owns_the_list_it_had_written(
     assert (await _done(session)).failed
     assert session.retry_turn() is None
     if held:
-        await _until(lambda: "paused" in _kinds(session))
-        assert _kinds(session)[-3:] == ["sent_back", "promise_asked", "paused"]
+        done = await _done(session, 2)
+        assert _kinds(session)[-2:] == ["sent_back", "promise_asked"]
+        assert done.outcome == "needs_you" and ("open", "Footer") in _needs(done)
     else:
         done = await _done(session, 2)
         assert not done.failed and "sent_back" not in _kinds(session)
@@ -883,8 +899,9 @@ async def test_a_failed_continue_tried_again_still_goes_on(tmp_path: Path) -> No
     )
     assert (await _done(session)).failed
     assert session.retry_turn() is None
-    await _until(lambda: "paused" in _kinds(session))
-    assert _kinds(session) == ["sent_back", "promise_asked", "paused"]
+    ended = await _done(session, 2)
+    assert _kinds(session) == ["sent_back", "promise_asked"]
+    assert (ended.outcome, _needs(ended)) == ("needs_you", [("open", "Footer")])
 
 
 # ── New functions and fields ─────────────────────────────────────────────

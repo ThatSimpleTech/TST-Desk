@@ -14,6 +14,7 @@ import pytest
 
 from tests.chat_turns import GOAL, Chat, listed, named, say, shell, write
 from tests.test_shell_tools import _python
+from tstd.goal_end import MET_BUT_NOT_DONE
 
 pytestmark = [
     pytest.mark.goal_gate,
@@ -145,3 +146,14 @@ async def test_a_script_makes_it_after_continue(chat: Chat, restart: bool) -> No
     script = shell(f"{sys.executable} make.py")
     ended = await chat.send("continue", script, CHECK, say("It is there now."))
     assert ended.outcome == "checked" and named(ended) == []
+
+
+async def test_met_beside_words_that_say_what_is_not_built_is_not_checked(chat: Chat) -> None:
+    """The check passed, and the reply says itself that a part is not there (TD-5580)."""
+    said = "The page is there. The export is not implemented yet. The next step is to add it."
+    script = [STARTED, PAGE, CHECK, DONE, YES, BUILT, CHECK, *[say(f"{said}\nGoal: met")] * 3]
+    ended = await chat.send("Build the page with an export.", *script)
+    lacks = "The export is not implemented yet"
+    assert (ended.outcome, named(ended)) == ("unchecked", [("unclear", lacks)])
+    # The agent is told once what does not fit, before the turn ends so.
+    assert sum(MET_BUT_NOT_DONE.format(what=lacks) in note for note in chat.asked()) == 1

@@ -989,7 +989,8 @@ class Session:
         self.autonomy_class_c = False
         self.autonomy_class_b = False
         # TD-5521: the review round that ended the turn changed no file, and
-        # its check failed or never ran.
+        # its check failed or never ran; or the turn ended because the agent
+        # stopped twice with steps open. Both are mailed.
         self.quiet_round_open = False
         self.autonomy_stop_reason: str | None = None
         self.autonomy_notify: Callable[[str], Awaitable[None]] | None = None

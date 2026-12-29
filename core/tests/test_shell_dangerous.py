@@ -328,3 +328,18 @@ def test_every_way_to_change_a_steering_file_is_class_c(command: str) -> None:
 )
 def test_what_a_command_does_with_the_files_that_count(command: str, rule: str) -> None:
     assert _rate(command)[1] == rule
+
+
+@pytest.mark.parametrize(
+    ("command", "rule"),
+    [
+        ('A=(rm -rf /etc); "${A[@]}"', "shell-dangerous"),
+        ('declare -a A=(rm -rf /etc)\n"${A[@]}"', "shell-dangerous"),
+        ("files=(a b); cd / && rm -rf etc", "shell-dangerous"),
+        ("files=(a b); cd docs && echo hi > ../AGENTS.md", "shell-steering-write"),
+        ('files=(src/a.py src/b.py); ruff check "${files[@]}"', "shell-floor"),
+    ],
+)
+def test_a_line_with_an_array_is_read_by_its_words_too(command: str, rule: str) -> None:
+    """The reader of the checks leaves an array's words out (TD-5580); this one may not."""
+    assert _rate(command)[1] == rule

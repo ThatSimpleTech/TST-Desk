@@ -5333,8 +5333,8 @@ class TaskList(DaemonEvent):
 
 #: What the todo loop did (TD-5459): asked for a list, sent the model back to an open
 #: item, started or finished a review round, asked the setup's stronger model about a
-#: stuck job, or paused. ``older_asked``: it asked whether the message wants the work
-#: still open from before. ``compared``: the end of a turn without a list is compared
+#: stuck job, or paused (no longer, TD-5580). ``older_asked``: it asked whether the message
+#: wants the work still open from before. ``compared``: the end of a turn without a list is compared
 #: with the request. ``promise_asked``: it asked about words that stood for work: a
 #: promise, or a call that never ran. The chat shows none of the three, nor the line
 #: that answers them (app-ask.ts).
@@ -5385,11 +5385,12 @@ TodoLoopKind = Literal[
 #: asks for it, or it ends in words while a call had come back unrun for want of a goal;
 #: a client shows neither the question nor the "Nothing to do now" that answers it),
 #: `advice_asked` (the job is still not right before its last review round, when the
-#: model gives up earlier while a check fails, or when the turn is about to pause, so
+#: model gives up earlier while a check fails, or when it ended twice with items open, so
 #: the app asked the setup's stronger model, named in `model`, once a turn),
 #: `advice_given` (its answer is in `advice` and goes to the working model with the next
-#: round or the open item), `advice_failed` (it gave none), `paused` (the model ended
-#: twice with items open and no tool call in between, so the turn waits for Resume),
+#: round or the open item), `advice_failed` (it gave none), `paused` (only in
+#: chats from before TD-5580: the model ended twice with items open and no tool call in
+#: between, and the turn waited for Resume; it ends now, and its ending names the items),
 #: `goal_set` or `goal_changed` (the model wrote or changed the goal heading its list,
 #: carried in `goal`, so a goal never changes unseen; TD-5466). On `goal_set`, `by_app`
 #: is true when the model wrote none and the app wrote it from the user's own message
@@ -5412,9 +5413,9 @@ class TodoLoop(DaemonEvent):
     Each end names the items left ``blocked_items``. ``review_limit`` (TD-5485):
     round ``round`` was the last ``loop.review_rounds`` allows, so the turn
     ends although it changed the work, or although ``open_items`` are left
-    and the model stopped twice (TD-5521). ``paused``: the model ended
-    twice in a row with items open and nothing done in between, so the
-    turn waits for the user. ``older_asked``: the turn only answered, and the
+    and the model stopped twice (TD-5521). ``paused``, only in chats from before
+    TD-5580: the model ended twice in a row with items open and nothing done in
+    between, and the turn waited for the user. ``older_asked``: the turn only answered, and the
     model was asked whether the message wants the ``open_items`` still open from
     before it, or the approved plan; a client shows neither that nor the "Not asked
     for" that answers it, which an ``assistant_retract`` withdraws.
@@ -5425,7 +5426,7 @@ class TodoLoop(DaemonEvent):
     want of a goal; no client shows a row for that either.
     ``advice_asked``: the last review round comes and the job is still not right (a
     check fails, an item is blocked, something is missing for the second time), the model
-    gives up earlier while a check fails, or the turn is about to pause, so
+    gives up earlier while a check fails, or it ended twice with items open, so
     the app asked the stronger ``model``, once a turn; ``advice_given`` holds its
     ``advice``, which goes to the working model with the next round or the open item, and
     ``advice_failed`` says it gave none.

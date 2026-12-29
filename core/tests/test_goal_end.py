@@ -888,7 +888,7 @@ async def test_steps_a_later_list_left_out_are_asked_about_once(
     assert not session.todo_loop.older  # taken up
 
 
-async def test_steps_left_out_that_get_words_alone_still_pause_the_turn(tmp_path: Path) -> None:
+async def test_steps_left_out_that_get_words_alone_are_named(tmp_path: Path) -> None:
     """No "Goal: met" and no work: nothing says that they are covered."""
     script = [
         _list(("Run the first tests", "in_progress"), ("Run the long tests", "pending")),
@@ -896,9 +896,11 @@ async def test_steps_left_out_that_get_words_alone_still_pause_the_turn(tmp_path
         *[_say("Everything is verified."), _say("I verified all of it.")],
     ]
     session, _ = await _run(tmp_path, script, rounds=1)
-    await _until(lambda: "paused" in _kinds(session))
+    ended = await _done(session)
     assert _asked(session, LEFT_OUT_ASKED) == 1
-    await session.cancel("done")
+    assert ended.outcome == "needs_you"
+    steps = [("open", "Run the first tests"), ("open", "Run the long tests")]
+    assert [need for need in _needs(ended) if need in steps] == steps
 
 
 async def test_a_step_left_out_that_is_ticked_off_is_reviewed_as_usual(tmp_path: Path) -> None:
@@ -941,7 +943,7 @@ async def test_met_for_the_first_time_after_that_question_is_still_reviewed(tmp_
     assert len(_brain(mock)) == len(script)
 
 
-async def test_a_step_of_its_own_last_list_still_pauses_the_turn(tmp_path: Path) -> None:
+async def test_a_step_of_its_own_last_list_is_named(tmp_path: Path) -> None:
     """Beside one that a later list left out."""
     script = [
         _list(("Page", "in_progress"), ("Test page", "pending")),
@@ -950,10 +952,10 @@ async def test_a_step_of_its_own_last_list_still_pauses_the_turn(tmp_path: Path)
         *[_say(MET)] * 2,
     ]
     session, _ = await _run(tmp_path, script)
-    await _until(lambda: "paused" in _kinds(session))
-    assert _kinds(session) == ["sent_back", "paused"]
+    ended = await _done(session)
+    assert _kinds(session) == ["sent_back"]
     assert _asked(session, LEFT_OUT_ASKED) == 0
-    await session.cancel("done")
+    assert ended.outcome == "needs_you" and ("open", "Create the tests") in _needs(ended)
 
 
 async def test_a_failed_turn_tried_again_knows_which_steps_were_left_out(tmp_path: Path) -> None:
@@ -1521,6 +1523,40 @@ def test_reading_the_line(reply: str, state: str | None, what: str) -> None:
     ],
 )
 def test_reading_what_is_not_done(reply: str, part: str | None) -> None:
+    assert not_done_part(reply) == part
+
+
+@pytest.mark.parametrize(
+    ("reply", "part"),
+    [
+        (
+            "The page is there. The export is not implemented yet. The next step is to add it.",
+            "The export is not implemented yet",
+        ),
+        ("- It works.\n- The `csv` button isn't built yet", "The `csv` button isn't built yet"),
+        ("The export still needs to be implemented.", "The export still needs to be implemented"),
+        ("The export is not implemented.\nNext step: add it.", "The export is not implemented"),
+        ("La exportación aún no está implementada.", "La exportación aún no está implementada"),
+        ("Falta implementar la exportación.", "Falta implementar la exportación"),
+        ("The tests pass. The total is still wrong.", "The total is still wrong"),
+        ("The upload still does not work.", "The upload still does not work"),
+        ("El total sigue mal.", "El total sigue mal"),
+        ("La subida todav\u00eda no funciona.", "La subida todav\u00eda no funciona"),
+        # What the page does, what somebody else said, or what was left out on purpose.
+        ("It shows a red line when the total is still wrong.", None),
+        ("I checked whether the upload still fails, and it does not.", None),
+        ("The button is grey while the table is not built yet.", None),
+        ("The list shows the pages that are not written yet.", None),
+        ('The row says "not implemented yet: is not implemented yet".', None),
+        ("```\nexport is not implemented yet\n```\nThis output is gone now.", None),
+        ("The export was not implemented yet, now it is.", None),
+        ("Dark mode is not implemented, as you asked.", None),
+        ("The upload is not ready yet.", None),
+        ("It fails because the parser is not written yet.", None),
+    ],
+)
+def test_reading_what_is_not_made(reply: str, part: str | None) -> None:
+    """Plain words count as a "Not done" part does (TD-5580)."""
     assert not_done_part(reply) == part
 
 

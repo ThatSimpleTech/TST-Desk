@@ -159,7 +159,8 @@ ROWS = [
         for notes in [_write("Hello", path="notes.txt")]
         for name, look in LOOKS.items()
     ],
-    Row("15 saved code", [BUILD, SAVED], "unchecked", [SAVED], FAILS),
+    # The line leaves with the code it saved, so it says how the tests ended (TD-5580).
+    Row("15 saved code", [BUILD, SAVED], "needs_you", [SAVED], FAILS),
     Row("15 counted", [BUILD, COUNTED], "needs_you", [COUNTED]),
     Row("15 page", [BUILD, PAGE], "needs_you", [PAGE]),
     # The same line ends with 0 once that is mended, and the build passed too.

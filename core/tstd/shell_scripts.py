@@ -1,4 +1,5 @@
-"""The commands of a script that a line hands to a shell: ``bash -c "…"``, ``eval "…"`` (TD-5521).
+"""The commands of a script that a line hands to a shell: ``bash -c "…"``, ``eval "…"``,
+``bash <<'EOF'`` (TD-5521, TD-5580).
 
 ``docker compose exec app sh -c "npm test" | tail`` runs the tests as
 ``npm test | tail`` does, so the script's commands are read in the place of the
@@ -7,14 +8,18 @@ command that runs them, as the group they are.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import replace
 
 from .command_runners import bare
+from .plain_checks import INTERPRETERS
 from .policy_shell_words import SHELLS, program_name, run_strings
 from .shell_parts import Part, parts
 
 _LEADS = frozenset({"if", "then", "elif", "else", "while", "until", "do"})
+#: Names for what a program is fed.
+_FED = frozenset({"-", "/dev/stdin", "/dev/fd/0"})
 
 
 def with_scripts(found: Sequence[Part]) -> list[Part] | None:
@@ -22,7 +27,13 @@ def with_scripts(found: Sequence[Part]) -> list[Part] | None:
     None when one of the scripts cannot be cut."""
     opened: list[Part] = []
     for part in found:
-        script = _script(bare(part.words))
+        words = bare(part.words)
+        script = _script(words)
+        if script is None and _reads_its_script(words):
+            script = _fed_script(words, part.stdin) if program_name(words[0]) in SHELLS else None
+            if part.source:  # `python3 < check.py` runs what `python3 check.py` does
+                kept = [word for word in part.words if word not in _FED]
+                part = replace(part, words=(*kept, part.source))
         cut = parts(script) if script else []
         inner = with_scripts(cut) if cut is not None else None
         if inner is None:
@@ -38,6 +49,21 @@ def _script(words: Sequence[str]) -> str | None:
         return None  # what it runs is not known until it runs
     scripts = run_strings(list(words), True)
     return scripts[0][0] if scripts else None
+
+
+def _reads_its_script(words: Sequence[str]) -> bool:
+    """Whether an interpreter is given no script, so that it runs what it is fed. In
+    ``bash run.sh <<EOF`` the text is for the script."""
+    if not words or not INTERPRETERS.match(words[0]):
+        return False
+    options = words[1:] if "-s" not in words else words[1 : words.index("-s")]
+    return all(word in _FED or re.match(r"[-+]", word) for word in options)
+
+
+def _fed_script(options: Sequence[str], text: str) -> str | None:
+    """*text*, which the line feeds a shell with these *options*: ``bash <<'EOF'``."""
+    strict = any(re.match(r"-[a-z]*e", word) for word in options)
+    return f"set -e\n{text}" if text and strict else text or None
 
 
 def _in_place(shell: Part, inner: Sequence[Part]) -> list[Part]:

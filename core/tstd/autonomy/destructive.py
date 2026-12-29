@@ -34,7 +34,7 @@ from pathlib import Path, PurePath
 
 from ..policy_shell import host_dialects
 from ..policy_shell_words import SHELLS, brace_words, past_git_options, program_name, run_strings
-from ..shell_parts import Part, parts
+from ..shell_parts import Part, leaves_a_list_out, parts
 
 _SEPARATORS = frozenset({"|", "&", ";", "||", "&&", "|&", ";;", "(", ")"})
 _REDIRECTS = frozenset({">", ">>", "&>", "&>>", ">&", ">|", "<", "<<", "<<<"})
@@ -105,7 +105,7 @@ class Danger:
     cleans: bool = False
     #: It installs a package for the whole computer.
     installs: bool = False
-    #: The line could be cut into its commands.
+    #: The line could be cut into its commands, every word of it.
     cut: bool = False
     #: The targets that the line's words show without cutting it.
     plain: list[str] = field(default_factory=list)
@@ -229,7 +229,8 @@ def _read_words(command: str, danger: Danger) -> None:
 
 
 def _read_parts(command: str, root: Path | None, folder: str, danger: Danger, level: int) -> bool:
-    """Each command of the line where it runs, from *folder* on; False if it can't be cut."""
+    """Each command of the line where it runs, from *folder* on; False if it can't be cut, or
+    not all of it: what an array holds may be a command (TD-5580 cuts the rest)."""
     from ..check_commands import folders_of  # local import: no cycle
     from ..shell_edits import group_begins
 
@@ -250,7 +251,7 @@ def _read_parts(command: str, root: Path | None, folder: str, danger: Danger, le
         for script in _scripts(part):
             if level == _MAX_SCRIPTS or not _read_parts(script, root, here, danger, level + 1):
                 _read_words(script, danger)
-    return True
+    return not leaves_a_list_out(command)
 
 
 def _scripts(part: Part) -> list[str]:
