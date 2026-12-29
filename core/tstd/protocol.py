@@ -472,6 +472,18 @@ class RemoveRule(ClientMessage):
     text: str = Field(min_length=1)
 
 
+#: @guide More of an old chat than `conversation_history` had room for (TD-5597): `part` is
+#: its `older`, or the `whole` of a message whose text is cut. Answered to this window
+#: with `history_part`, or `history_not_found` when the chat changed so that nobody can
+#: tell what the key meant. Reads that chat only. Forwarded for bridged ids.
+class LoadHistory(ClientMessage):
+    """Ask for older messages of a chat, or for the whole of one (TD-5597)."""
+
+    type: Literal["load_history"] = "load_history"
+    session_id: str
+    part: str = Field(min_length=1)
+
+
 #: Lines one diff comment may span (TD-5132).
 LINE_COMMENT_MAX_LINES = 200
 
@@ -8139,6 +8151,9 @@ class HistoryMessage(BaseModel):
     #: Additive (TD-5605): as on ``user_turn``, for a message of the person. None when
     #: nothing is hidden in it, or the daemon predates it.
     masked: bool | None = None
+    #: Additive (TD-5597): ``text`` is cut, and ``load_history`` with this gives all of it.
+    #: None when it is whole, or the daemon predates it.
+    whole: str | None = None
 
 
 #: @always messages, user_turns, truncated
@@ -8146,7 +8161,9 @@ class HistoryMessage(BaseModel):
 #: messages from before the window (user, assistant with its tool calls but not their
 #: results, compaction summaries), each string redacted and then capped, image bytes
 #: never sent; `user_turns` numbers the window's turns from the session's start, `null`
-#: with no messages when the two could not be lined up (TD-5201).
+#: with no messages when the two could not be lined up (TD-5201). When `truncated`,
+#: additive `older` is what `load_history` gives the messages before these for, and a
+#: message with a cut text has such a key in `whole` (TD-5597).
 class ConversationHistory(DaemonEvent):
     """The conversation from before the replayed window (TD-5201).
 
@@ -8171,6 +8188,29 @@ class ConversationHistory(DaemonEvent):
     messages: list[HistoryMessage] = Field(default_factory=list)
     user_turns: int | None = Field(default=None, ge=0)
     truncated: bool = False
+    #: TD-5597: asks for what was left out. None when nothing was, and from an older daemon.
+    older: str | None = None
+
+
+#: @always messages
+#: @guide Answers `load_history` (TD-5597): the messages that come right before the ones
+#: the window has, as in `conversation_history`, or the one whose text was cut, whole.
+#: `part` is the key that was asked for. `older` asks for what comes before these, absent
+#: when that is all. Connection-scoped, never logged.
+class HistoryPart(DaemonEvent):
+    """More of the conversation from before the replayed window (TD-5597).
+
+    A window that has a row for every message of ``conversation_history`` puts these
+    in front of the first; for the key of a cut text it puts the one message in that
+    row's place. ``seq`` is fixed at 1.
+    """
+
+    type: Literal["history_part"] = "history_part"
+    seq: int = 1
+    session_id: str
+    part: str
+    messages: list[HistoryMessage] = Field(default_factory=list)
+    older: str | None = None
 
 
 class ArtifactEntry(BaseModel):
@@ -9044,6 +9084,7 @@ ClientMessageT = Annotated[
     | RemoveQueued
     | EditRule
     | RemoveRule
+    | LoadHistory
     | SubmitLineComments
     | Approve
     | Deny
@@ -9322,6 +9363,7 @@ DaemonEventT = Annotated[
     | SupportBundleSaved
     | LogTrimmed
     | ConversationHistory
+    | HistoryPart
     | ArtifactReady
     | ArtifactList
     | Artifact
@@ -9425,6 +9467,7 @@ _KNOWN_CLIENT_TYPES = frozenset(
         "remove_queued",
         "edit_rule",
         "remove_rule",
+        "load_history",
         "submit_line_comments",
         "approve",
         "deny",
@@ -9703,6 +9746,7 @@ _KNOWN_EVENT_TYPES = frozenset(
         "support_bundle_saved",
         "log_trimmed",
         "conversation_history",
+        "history_part",
         "artifact_ready",
         "artifact_list",
         "artifact",

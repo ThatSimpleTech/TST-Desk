@@ -242,6 +242,13 @@ export interface RemoveRule extends ClientMessage {
   text: string;
 }
 
+/** Ask for older messages of a chat, or for the whole of one (TD-5597). */
+export interface LoadHistory extends ClientMessage {
+  type: "load_history";
+  session_id: string;
+  part: string;
+}
+
 /** One file a user message carried, as its chip shows it (CHAT-02). */
 export interface TurnAttachment {
   name: string;
@@ -2198,6 +2205,7 @@ export type ClientMessageUnion =
   | RemoveQueued
   | EditRule
   | RemoveRule
+  | LoadHistory
   | SubmitLineComments
   | Approve
   | Deny
@@ -5803,6 +5811,9 @@ export interface HistoryMessage {
   /** Additive (TD-5605): as on `user_turn`, for a message of the person. null when nothing
    *  is hidden in it, or the daemon predates it. */
   masked?: boolean | null;
+  /** Additive (TD-5597): `text` is cut, and `load_history` with this gives all of it. null
+   *  when it is whole, or the daemon predates it. */
+  whole?: string | null;
 }
 
 /** The conversation from before the replayed window (TD-5201).
@@ -5823,6 +5834,21 @@ export interface ConversationHistory extends DaemonEvent {
   messages: HistoryMessage[];
   user_turns: number | null;
   truncated: boolean;
+  /** TD-5597: asks for what was left out. null when nothing was, and from an older daemon. */
+  older?: string | null;
+}
+
+/** More of the conversation from before the replayed window (TD-5597).
+ *
+ *  A window that has a row for every message of `conversation_history` puts these in front
+ *  of the first; for the key of a cut text it puts the one message in that row's place.
+ *  `seq` is fixed at 1. */
+export interface HistoryPart extends DaemonEvent {
+  type: "history_part";
+  session_id: string;
+  part: string;
+  messages: HistoryMessage[];
+  older?: string | null;
 }
 
 /** One artifact on `artifact_list` (TD-3201). Path, not bytes.
@@ -6570,6 +6596,7 @@ export type DaemonEventUnion =
   | SupportBundleSaved
   | LogTrimmed
   | ConversationHistory
+  | HistoryPart
   | ArtifactReady
   | ArtifactList
   | Artifact

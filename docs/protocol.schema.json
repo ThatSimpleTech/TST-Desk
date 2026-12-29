@@ -465,6 +465,27 @@
     "text"
    ]
   },
+  "LoadHistory": {
+   "description": "Ask for older messages of a chat, or for the whole of one (TD-5597).",
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "load_history"
+    },
+    "session_id": {
+     "type": "string"
+    },
+    "part": {
+     "minLength": 1,
+     "type": "string"
+    }
+   },
+   "required": [
+    "type",
+    "session_id",
+    "part"
+   ]
+  },
   "TurnAttachment": {
    "description": "One file a user message carried, as its chip shows it (CHAT-02).",
    "type": "object",
@@ -17449,6 +17470,18 @@
       }
      ],
      "default": null
+    },
+    "whole": {
+     "description": "Additive (TD-5597): `text` is cut, and `load_history` with this gives all of it. null when it is whole, or the daemon predates it.",
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
     }
    },
    "required": [
@@ -17509,6 +17542,18 @@
     "truncated": {
      "default": false,
      "type": "boolean"
+    },
+    "older": {
+     "description": "TD-5597: asks for what was left out. null when nothing was, and from an older daemon.",
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
     }
    },
    "required": [
@@ -17523,6 +17568,67 @@
     "messages",
     "user_turns",
     "truncated"
+   ]
+  },
+  "HistoryPart": {
+   "description": "More of the conversation from before the replayed window (TD-5597).\n\nA window that has a row for every message of `conversation_history` puts these in front of the first; for the key of a cut text it puts the one message in that row's place. `seq` is fixed at 1.",
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "history_part"
+    },
+    "seq": {
+     "default": 1,
+     "type": "integer"
+    },
+    "ts": {
+     "description": "When the session's event log took it, Unix seconds (TD-5457). Kept on disk and in every replay; null or absent for an event logged before the daemon stamped them.",
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "session_id": {
+     "type": "string"
+    },
+    "part": {
+     "type": "string"
+    },
+    "messages": {
+     "items": {
+      "$ref": "#/$defs/HistoryMessage"
+     },
+     "type": "array",
+     "default": []
+    },
+    "older": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    }
+   },
+   "required": [
+    "type",
+    "session_id",
+    "part"
+   ],
+   "x-left-out-when-null": [
+    "ts"
+   ],
+   "x-counted-on": [
+    "seq",
+    "messages"
    ]
   },
   "ArtifactEntry": {
@@ -20373,6 +20479,9 @@
      "$ref": "#/$defs/RemoveRule"
     },
     {
+     "$ref": "#/$defs/LoadHistory"
+    },
+    {
      "$ref": "#/$defs/SubmitLineComments"
     },
     {
@@ -20895,6 +21004,7 @@
      "remove_queued": "#/$defs/RemoveQueued",
      "edit_rule": "#/$defs/EditRule",
      "remove_rule": "#/$defs/RemoveRule",
+     "load_history": "#/$defs/LoadHistory",
      "submit_line_comments": "#/$defs/SubmitLineComments",
      "approve": "#/$defs/Approve",
      "deny": "#/$defs/Deny",
@@ -21386,6 +21496,9 @@
      "$ref": "#/$defs/ConversationHistory"
     },
     {
+     "$ref": "#/$defs/HistoryPart"
+    },
+    {
      "$ref": "#/$defs/ArtifactReady"
     },
     {
@@ -21587,6 +21700,7 @@
      "support_bundle_saved": "#/$defs/SupportBundleSaved",
      "log_trimmed": "#/$defs/LogTrimmed",
      "conversation_history": "#/$defs/ConversationHistory",
+     "history_part": "#/$defs/HistoryPart",
      "artifact_ready": "#/$defs/ArtifactReady",
      "artifact_list": "#/$defs/ArtifactList",
      "artifact": "#/$defs/Artifact",

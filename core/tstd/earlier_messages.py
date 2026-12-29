@@ -19,8 +19,9 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from .chat_history import blocked_turns
-from .chat_history_rows import TEXT_CAP, TOTAL_CAP, cap
+from .chat_history_rows import TEXT_CAP, TOTAL_CAP, cap, whole_key
 from .hooks import HOOK_BLOCKED_NOTE
+from .logging import redact_secrets
 from .protocol import (
     AssistantDelta,
     AssistantReasoning,
@@ -206,7 +207,15 @@ def with_earlier(
 
     They have no ``user_index``: the conversation holds no such turn to fork. Without a
     numbering (``user_turns`` None) they are all there is to show from before the window.
+    What does not fit is asked for with ``older`` (TD-5597).
     """
+    joined = _joined(history, earlier, window)
+    return joined if joined.truncated else joined.model_copy(update={"older": None})
+
+
+def _joined(
+    history: ConversationHistory, earlier: Earlier | None, window: Sequence[DaemonEvent]
+) -> ConversationHistory:
     earlier = settled(earlier, window)
     if earlier is None:
         return history
@@ -216,13 +225,14 @@ def with_earlier(
         return history
     if history.user_turns is None:
         messages, cut = _shaped(rows, TOTAL_CAP)
+        older = earlier_key(rows[-len(messages)]) if cut and messages else None
         cut = cut or rows[0].turn != 0
-        return history.model_copy(update={"messages": messages, "truncated": cut})
-    turns = _numbered(rows, history.user_turns if earlier.last_seq + 1 == begins else None)
+        return history.model_copy(update={"messages": messages, "truncated": cut, "older": older})
+    turns = turn_numbers(rows, history.user_turns if earlier.last_seq + 1 == begins else None)
     return _among(history, history.user_turns, rows, turns)
 
 
-def _numbered(rows: Sequence[EarlierRow], turns_before: int | None) -> list[int | None]:
+def turn_numbers(rows: Sequence[EarlierRow], turns_before: int | None) -> list[int | None]:
     """The turn each row belongs to. Unnumbered rows that reach up to the window are
     counted from *turns_before*, the turns before it, back."""
     numbers: list[int | None] = [row.turn for row in rows]
@@ -250,7 +260,8 @@ def _among(
     turns: Sequence[int | None],
 ) -> ConversationHistory:
     """*rows* put where their turns belong: before the summary that stands for them, and
-    in front of a history cut at its start."""
+    in front of a history cut at its start. Once some do not fit, nothing older goes in
+    front of those that do: then what is missing is all in one place (TD-5597)."""
     messages = history.messages
     summed = 0
     begins = turns_before
@@ -277,15 +288,41 @@ def _among(
     room = TOTAL_CAP - sum(len(message.text) for message in messages)
     merged: list[HistoryMessage] = []
     cut = False
+    older = history.older
     for at in range(len(messages), -1, -1):
-        shaped, left_out = _shaped(places.get(at, []), room)
+        here = places.get(at, [])
+        shaped, cut = _shaped(here, room)
         room -= sum(len(message.text) for message in shaped)
-        cut = cut or left_out
         merged = [*shaped, *messages[at : at + 1], *merged]
+        if shaped:
+            older = earlier_key(here[-len(shaped)])
+        elif cut and at:
+            older = f"z{_turns_to(messages, begins, at)}"
+        if cut:
+            break
     whole = turns[0] == 0 and not cut
     return history.model_copy(
-        update={"messages": merged, "truncated": cut or (history.truncated and not whole)}
+        update={
+            "messages": merged,
+            "truncated": cut or (history.truncated and not whole),
+            "older": older,
+        }
     )
+
+
+def earlier_key(row: EarlierRow) -> str:
+    """What the part of the chat before *row* is asked for with."""
+    return f"s{row.seq}"
+
+
+def _turns_to(messages: Sequence[HistoryMessage], begins: int, at: int) -> int:
+    """The last turn that the summary at *at* stands for."""
+    following = begins
+    for message in messages[: at + 1]:
+        if message.user_index is not None:
+            following = message.user_index + 1
+        following += message.folded_turns
+    return following - 1
 
 
 def _begins_with_reply(messages: Sequence[HistoryMessage]) -> bool:
@@ -309,12 +346,21 @@ def _shaped(rows: Iterable[EarlierRow], room: int) -> tuple[list[HistoryMessage]
     """The newest of *rows* that fit in *room* characters, and whether others did not."""
     shaped: list[HistoryMessage] = []
     for row in reversed(list(rows)):
-        text = cap(row.said, TEXT_CAP)
-        if len(text) > room:
+        message = shaped_row(row)
+        if len(message.text) > room:
             shaped.reverse()
             return shaped, True
-        room -= len(text)
-        role: Literal["user", "assistant"] = "assistant" if row.text is None else "user"
-        shaped.append(HistoryMessage(role=role, text=text, masked=row.masked or None))
+        room -= len(message.text)
+        shaped.append(message)
     shaped.reverse()
     return shaped, False
+
+
+def shaped_row(row: EarlierRow) -> HistoryMessage:
+    """*row* as the window gets it."""
+    said = row.said
+    role: Literal["user", "assistant"] = "assistant" if row.text is None else "user"
+    whole = whole_key(said, redact_secrets(said))
+    return HistoryMessage(
+        role=role, text=cap(said, TEXT_CAP), masked=row.masked or None, whole=whole
+    )

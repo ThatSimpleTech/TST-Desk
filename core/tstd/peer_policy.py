@@ -83,6 +83,9 @@ MACHINE_PEER_VERBS: frozenset[str] = frozenset(
         # chat's agent, like a message. It grants nothing and blocks nothing.
         "edit_rule",
         "remove_rule",
+        # TD-5597: older messages of a chat that an attach already shows the
+        # newest of. It reads that chat and changes nothing.
+        "load_history",
         "stop_turn",
         "cancel",
         "resume",

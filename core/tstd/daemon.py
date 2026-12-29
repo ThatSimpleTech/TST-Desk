@@ -333,6 +333,7 @@ from .notify.discord import schedule as schedule_discord_notify
 from .notify.ntfy import schedule as schedule_ntfy_notify
 from .notify.slack import schedule as schedule_slack_notify
 from .notify.telegram import schedule as schedule_telegram_notify
+from .older_history import history_part
 from .ollama import OllamaServer, Settled, settle_window, tier_changes
 from .own_files import leave_out_old_log
 from .peer_policy import PeerView, outbound_event, service_hosts
@@ -507,6 +508,7 @@ from .protocol import (
     ListPins,
     ListPolicyRules,
     ListSessions,
+    LoadHistory,
     LogTrimmed,
     McpExcludedToolSummary,
     McpImportPreview,
@@ -5946,6 +5948,9 @@ class Daemon:
         if isinstance(msg, EditRule | RemoveRule):
             return await self._change_rule(msg)
 
+        if isinstance(msg, LoadHistory):
+            return await self._load_history(msg, _connection)
+
         if isinstance(msg, SubmitLineComments):
             return await self._submit_line_comments(msg)
 
@@ -7902,6 +7907,36 @@ class Daemon:
             extra={"extra_fields": {"session_id": msg.session_id}},
         )
         return None
+
+    async def _load_history(self, msg: LoadHistory, connection: Any) -> str:
+        """More of a chat than its first frame had room for (TD-5597)."""
+        found = self.session_registry.get(msg.session_id)
+        if found is None:
+            return build_error(
+                "session_not_found",
+                f"Session {msg.session_id!r} not found",
+                in_reply_to=msg.type,
+            )
+        # Off the loop, from a copy, as the first frame is made.
+        earlier = await asyncio.to_thread(self._session_persist.load_earlier, found.id)
+        answer = await asyncio.to_thread(
+            history_part,
+            found.id,
+            list(found.conversation),
+            earlier,
+            found.event_log.all_events,
+            msg.part,
+        )
+        if answer is None:
+            return build_error(
+                "history_not_found",
+                "This chat changed since it was opened. Open it again to see its older messages.",
+                session_id=msg.session_id,
+                in_reply_to=msg.type,
+            )
+        peer = self.ws_server.peer_view(connection)
+        hosts = service_hosts(self.config.model_dump()) if peer.machine else frozenset()
+        return outbound_event(answer, peer, hosts).model_dump_json()
 
     async def _change_rule(self, msg: EditRule | RemoveRule) -> str | None:
         """Word one of the chat's rules anew, or take it off (TD-5597).

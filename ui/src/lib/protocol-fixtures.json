@@ -4135,7 +4135,8 @@
         "tools": [],
         "user_index": null,
         "folded_turns": 2,
-        "masked": null
+        "masked": null,
+        "whole": "w0f1e2d3c4b5a6978"
       },
       {
         "role": "user",
@@ -4143,7 +4144,8 @@
         "tools": [],
         "user_index": 2,
         "folded_turns": 0,
-        "masked": null
+        "masked": null,
+        "whole": null
       },
       {
         "role": "assistant",
@@ -4159,11 +4161,36 @@
         ],
         "user_index": null,
         "folded_turns": 0,
-        "masked": null
+        "masked": null,
+        "whole": null
       }
     ],
     "user_turns": 3,
-    "truncated": true
+    "truncated": true,
+    "older": "z1"
+  },
+  "load_history": {
+    "type": "load_history",
+    "session_id": "sess-1",
+    "part": "z1"
+  },
+  "history_part": {
+    "type": "history_part",
+    "seq": 1,
+    "session_id": "sess-1",
+    "part": "z1",
+    "messages": [
+      {
+        "role": "user",
+        "text": "Make some notes",
+        "tools": [],
+        "user_index": null,
+        "folded_turns": 0,
+        "masked": null,
+        "whole": null
+      }
+    ],
+    "older": "s901"
   },
   "conversation_history_unaligned": {
     "type": "conversation_history",
@@ -4171,7 +4198,8 @@
     "session_id": "sess-1",
     "messages": [],
     "user_turns": null,
-    "truncated": false
+    "truncated": false,
+    "older": null
   },
   "artifact_ready": {
     "type": "artifact_ready",
@@ -4812,6 +4840,7 @@
     "fork_from",
     "get_instruction_stack",
     "list_sessions",
+    "load_history",
     "memory_accept",
     "memory_edit",
     "memory_reject",

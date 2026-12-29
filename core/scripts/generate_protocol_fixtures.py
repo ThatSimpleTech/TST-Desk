@@ -158,6 +158,7 @@ from tstd.protocol import (
     GrokSessionList,
     Hello,
     HistoryMessage,
+    HistoryPart,
     HistoryTool,
     HookInfo,
     HookRun,
@@ -191,6 +192,7 @@ from tstd.protocol import (
     ListPins,
     ListPolicyRules,
     ListSessions,
+    LoadHistory,
     LocalServer,
     LocalServers,
     LogTrimmed,
@@ -2494,7 +2496,12 @@ FIXTURES = {
     "conversation_history": ConversationHistory(
         session_id="sess-1",
         messages=[
-            HistoryMessage(role="summary", text="Earlier turns, summarized.", folded_turns=2),
+            HistoryMessage(
+                role="summary",
+                text="Earlier turns, summarized.",
+                folded_turns=2,
+                whole="w0f1e2d3c4b5a6978",
+            ),
             HistoryMessage(role="user", text="Read the notes", user_index=2),
             HistoryMessage(
                 role="assistant",
@@ -2510,6 +2517,15 @@ FIXTURES = {
         ],
         user_turns=3,
         truncated=True,
+        older="z1",
+    ),
+    # TD-5597: what the frame above had no room for.
+    "load_history": LoadHistory(session_id="sess-1", part="z1"),
+    "history_part": HistoryPart(
+        session_id="sess-1",
+        part="z1",
+        messages=[HistoryMessage(role="user", text="Make some notes")],
+        older="s901",
     ),
     # TD-5201: the same when the two could not be lined up: no rows, no number.
     "conversation_history_unaligned": ConversationHistory(session_id="sess-1", user_turns=None),

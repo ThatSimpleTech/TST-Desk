@@ -46,6 +46,7 @@ export const BRIDGED_VERBS: ReadonlySet<string> = new Set([
   "remove_queued",
   "edit_rule",
   "remove_rule",
+  "load_history",
   "stop_turn",
   "cancel",
   "resume",

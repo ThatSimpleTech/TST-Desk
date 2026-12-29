@@ -149,6 +149,7 @@ PHONE_OPEN: frozenset[str] = frozenset(
         "list_pins",
         "list_policy_rules",
         "list_sessions",
+        "load_history",
         "memory_accept",
         "memory_edit",
         "memory_reject",
