@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from .protocol import (
@@ -34,6 +34,7 @@ from .protocol import (
     TodoLoop,
     build_error,
 )
+from .strands import Strand, here
 from .task_list import carry_text as task_carry_text
 
 if TYPE_CHECKING:
@@ -58,6 +59,7 @@ class PendingPlan:
 
     future: asyncio.Future[PlanReply]
     plan: str
+    strand: Strand | None = field(default_factory=here)
 
 
 def reviewed_before(session: Session, tool_call_id: str) -> PlanReply | None:

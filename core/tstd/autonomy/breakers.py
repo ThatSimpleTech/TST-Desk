@@ -29,6 +29,8 @@ FILE_THRASH = "breaker:file_thrash"
 NO_DOD_PROGRESS = "breaker:no_dod_progress"
 TOOL_LOOP = "breaker:tool_loop"
 SEMANTIC_NO_PROGRESS = "breaker:no_semantic_progress"
+#: These say how the work got on. No alert and no message carries them.
+ABOUT_PROGRESS = (TESTS_RED, FILE_THRASH, NO_DOD_PROGRESS, TOOL_LOOP, SEMANTIC_NO_PROGRESS)
 
 DEFAULT_TESTS_RED_N = 3
 DEFAULT_FILE_THRASH_N = 15

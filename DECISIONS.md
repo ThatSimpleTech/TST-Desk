@@ -25111,6 +25111,62 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - A turn that changes nothing gets no list. Only the settings that compare nothing at the end still ask at the third
   call. Other option: ask nobody. There the list is all that holds a long turn together.
 
+## 2026-12-29 — TD-5598: the computer stays awake while an agent works (Class B)
+
+- The lock is the system's own against going to sleep by itself, not against sleep. Other option: block sleep whole.
+  Then Sleep in the menu and the lid would do nothing, and on Linux it needs a password from outside the desktop.
+- It is let go 30 s after the last work, and work is looked at every 15 s. Other option: let go at once. A computer
+  that nobody touched for an hour sleeps the moment it is let go: between two rounds of an unattended run, and before
+  the alert about the end is out.
+- A turn that waits for its model server holds it: the turn goes on by itself. One that waits for a person doesn't,
+  unless another call of the same reply still works. Each thing a turn does at the same time is counted for that: the
+  chat's state says "waiting" as soon as one of them asks.
+- While a question waits and a paired phone's alert connection is open, the computer stays awake on mains, whatever
+  the switch says: asleep, it would never hear the press. Without such a phone it may sleep.
+- A background command holds it as long as it runs, a server in a project too. Other option: only while a turn runs.
+  Then a long build that the agent left running would stop.
+- On Linux every program for it that is installed is started: GNOME, KDE and systemd each listen to their own. One
+  that ends by itself is told once in the log and tried again with the next work.
+- "Plugged in" is read by systemd's rule: one supply that is on means mains, and battery only when none is on and a
+  battery drains. A supply that is off says nothing by itself: a desktop's USB-C port that gives power reads "off" too.
+  The battery of a mouse says nothing. Compared with `systemd-ac-power` over 254 made-up computers: the same each time.
+- The setting is a key of config.yaml, so an organisation can pin it. There is no "Never".
+
+## 2026-12-29 — TD-5599: a phone's alerts come from the engine itself (Class B)
+
+- The phone holds a connection to the computer for its alerts, and nothing goes through Google or any other server.
+  Other options: Firebase, Web Push, or ntfy alone. The first two go through Google; ntfy can't bring an answer back
+  safely. The price: the phone runs a small service, and an alert can come late while it sleeps.
+- That connection carries alerts and nothing else, is not shown as "Connected", and is no person who is there. Other
+  option: let the phone's usual connection stay open. It gets every event of every chat and a ping each 15 seconds.
+- Its ping comes every 240 seconds and has as long for an answer. A dead line is noticed up to 8 minutes late here;
+  nothing is lost by it, because the engine sends again what the phone hasn't confirmed.
+- Open alerts are in memory only. An ending from before a restart of the engine is in the chat, and doesn't ring.
+- The end of an alert (a question, a pause, a wait for the model server) is told to a phone each time it connects,
+  until it was sent on a line that still stood 20 minutes later. A dead line is found in about 8, so by then the phone
+  has read it. Other option: tell it for 20 minutes and no longer, as at first. Then a phone that was away for a night
+  went on showing "Paused".
+- What still is so is named in each list, seen or not, and marked `open`. So a phone can take away what the list no
+  longer names, also after a restart of the engine, which knows nothing of the old alerts.
+- "Needs you" and "Unattended run stopped" leave with the chat's next turn: that is the answer. "Turn complete" and
+  "Turn failed" are news and stay until they were read or a newer ending comes.
+- A phone's first alert connection brings what waits now, not the endings before it. Other option: all of them. Nobody
+  who switches alerts on wants to hear of yesterday. That it had its first one is kept at the device's entry. The same
+  holds after they were off for a while. Only the phone knows that, so it says so (`alerts_begin`).
+- An alert carries its chat's name, which the phone shows as the small line beside the app's name, under Android's own
+  setting for private notices on a locked screen.
+- An alert never gives the reason of a pause or a stop, and no figures. The chat has them.
+- The texts by Slack, ntfy, Discord, Telegram and email name a spend cap, as before, and nothing about how the work
+  gets on: a pause for that says "The chat is waiting for you", and an unattended run that stopped for it the same.
+- An approval's own end is told by the chat where it lets go of it, not by the audit log's record: a chat that is
+  closed never reaches that.
+- `Approve` stands only on a text of at most 100 characters that shows every argument, the rule of the computer's own
+  notices. One file of cases is read by the tests of both.
+- A round of an unattended run that went well sends no text through Slack, ntfy, Discord or Telegram any more either.
+  Other option: only the phone is quiet. Nine of ten such texts said only that the run goes on. Email is as before.
+- ntfy messages are sent with `X-Firebase: no`. In the ntfy app from Google's store they can come up to 15 minutes
+  later. Other option: on time, through Google.
+
 ## 2026-12-28 — TD-5605: what three reviews of the repairs found in the engine (Class B)
 
 Chats:

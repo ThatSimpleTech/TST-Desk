@@ -151,6 +151,7 @@ async def test_the_answer_is_not_older_than_a_list_built_meanwhile(
     [
         ({"type": "set_workspace_pin", "path": "/ws/one", "pinned": True}, None, ["/ws/one"]),
         ({"type": "set_coworker", "enabled": False}, "coworker_enabled", False),
+        ({"type": "set_awake_on_battery", "enabled": True}, "awake_on_battery", True),
         ({"type": "set_remote_attach", "enabled": True}, "remote_attach_enabled", True),
     ],
 )

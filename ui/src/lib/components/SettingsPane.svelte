@@ -11,6 +11,7 @@
 		closeSettings,
 		setSection,
 		setTheme,
+		setAwakeOnBattery,
 		setCoworker,
 		setRemoteAttach,
 		rotateRemoteToken,
@@ -193,6 +194,27 @@
 						>
 					</div>
 					<p class="hint" data-part="settings-hint hint" id="{uid}-switch-1-help">Stay running when the window closes. Quit always exits.</p>
+					{#if settings.awakeOnBattery !== null}
+						<div class="keep-running" data-part="settings-block settings-tick">
+							<p class="keep-title" data-part="settings-title title" id="{uid}-switch-awake">Keep the computer awake on battery too</p>
+							<button
+								class="choice"
+								data-part="settings-switch switch"
+								class:choice--active={settings.awakeOnBattery}
+								data-state={settings.awakeOnBattery ? 'on' : 'off'}
+								type="button"
+								role="switch"
+								aria-labelledby="{uid}-switch-awake"
+								aria-describedby="{uid}-switch-awake-help"
+								aria-checked={settings.awakeOnBattery}
+								onclick={() => setAwakeOnBattery(!settings.awakeOnBattery)}
+								>{settings.awakeOnBattery ? 'On' : 'Off'}</button
+							>
+						</div>
+						<p class="hint" data-part="settings-hint hint" id="{uid}-switch-awake-help">
+							While an agent works, or a server it left running, the computer does not go to sleep by itself. Off means only while it is plugged in.
+						</p>
+					{/if}
 					<DictationSwitch />
 					</SheetGroup>
 					<SheetGroup title="Computer use">

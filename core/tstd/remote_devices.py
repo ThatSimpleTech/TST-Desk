@@ -243,6 +243,8 @@ class _Device:
     last_seen: str | None = None
     # TD-5015: a v1 entry without kind is a phone; kind grants no privilege.
     kind: DeviceKind = "phone"
+    # TD-5599: it has had an alert connection since it was paired.
+    alerts: bool = False
 
 
 def _timestamp(value: object) -> str | None:
@@ -273,7 +275,10 @@ def _device_from(raw: object) -> _Device | None:
     kind = raw.get("kind", "phone")
     if kind not in ("phone", "machine"):
         return None
-    return _Device(device_id, sanitize_device_name(name), digest, paired_at, last_seen, kind)
+    alerts = raw.get("alerts") is True
+    return _Device(
+        device_id, sanitize_device_name(name), digest, paired_at, last_seen, kind, alerts
+    )
 
 
 def _entries(data: Any) -> list[Any] | None:
@@ -417,6 +422,7 @@ class RemoteDeviceRegistry:
                     "paired_at": d.paired_at,
                     "last_seen": d.last_seen,
                     "kind": d.kind,
+                    **({"alerts": True} if d.alerts else {}),
                 }
                 for d in devices
             ],
@@ -516,6 +522,25 @@ class RemoteDeviceRegistry:
             )
             return False
         self._last_written[device_id] = now
+        return True
+
+    def begins_alerts(self, device_id: str) -> bool:
+        """Whether this is the device's first alert connection since it was paired (TD-5599).
+
+        Kept in the file, so a phone that comes back after a restart is not
+        taken for one that has just switched its alerts on.
+        """
+        device = self._devices.get(device_id)
+        if device is None or device.alerts:
+            return False
+        device.alerts = True
+        try:
+            self.save()
+        except OSError:
+            log.warning(
+                "could not record that a remote device has alerts",
+                extra={"extra_fields": {"device_id": device_id}},
+            )
         return True
 
     def name_of(self, device_id: str) -> str | None:

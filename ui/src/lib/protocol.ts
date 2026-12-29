@@ -53,8 +53,10 @@ export interface Hello extends ClientMessage {
   version: number;
   /** Opt-ins (TD-5015, max 8). `"machines"` makes this connection a viewer: its
    *  session_list also carries other computers' rows and it gets `machine_list`.
-   *  `"history"` (TD-5201) asks attach for `conversation_history` after `log_trimmed`. An
-   *  older daemon ignores the field. */
+   *  `"history"` (TD-5201) asks attach for `conversation_history` after `log_trimmed`.
+   *  `"alerts"` (TD-5599), from a paired phone: this connection carries its alerts and
+   *  nothing else. With `"alerts_begin"` as well: they were switched off meanwhile, so the
+   *  endings from before are not sent. An older daemon ignores the field. */
   features?: string[];
 }
 
@@ -357,6 +359,15 @@ export interface Approve extends ClientMessage {
   via?: ApprovalVia | null;
 }
 
+/** The phone has shown these alerts (TD-5599).
+ *
+ *  A line that is dead reports no error, so only this says that an alert arrived. What is
+ *  never named here comes again with the next `alerts`. */
+export interface AlertSeen extends ClientMessage {
+  type: "alert_seen";
+  ids: string[];
+}
+
 /** Deny a pending tool call. `via` as for `Approve`. */
 export interface Deny extends ClientMessage {
   type: "deny";
@@ -497,6 +508,15 @@ export interface SetJudgments extends ClientMessage {
  *  with `setup_state`. Default on. */
 export interface SetCoworker extends ClientMessage {
   type: "set_coworker";
+  enabled: boolean;
+}
+
+/** Keep the computer awake while an agent works on battery too (TD-5598).
+ *
+ *  Machine-wide, no session. Writes `power.stay_awake` in config.yaml. The daemon answers
+ *  with `setup_state`. Default off: on mains power only. */
+export interface SetAwakeOnBattery extends ClientMessage {
+  type: "set_awake_on_battery";
   enabled: boolean;
 }
 
@@ -2185,6 +2205,7 @@ export type ClientMessageUnion =
   | RemoveQueued
   | SubmitLineComments
   | Approve
+  | AlertSeen
   | Deny
   | AlwaysAllow
   | AlwaysAllowTool
@@ -2202,6 +2223,7 @@ export type ClientMessageUnion =
   | SetSkipAllApprovals
   | SetLoadGlobalMemory
   | SetCoworker
+  | SetAwakeOnBattery
   | SetVoice
   | SetCuIndicators
   | SetCuPolicy
@@ -2370,6 +2392,9 @@ export interface HelloAck {
   message_ids?: boolean;
   /** TD-5530: this daemon takes `retry_turn`. Absent from an older daemon. */
   retry_turn?: boolean;
+  /** TD-5599: this daemon sends a paired phone its alerts, on a connection that asks for
+   *  them. False on one that asked and is no paired phone. Absent from an older daemon. */
+  alerts?: boolean;
 }
 
 /** Out-of-band reply to `pair` (TD-5014), like `hello_ack`.
@@ -4834,6 +4859,9 @@ export interface SetupState extends DaemonEvent {
   /** TD-2905: keep running when the window closes. Additive, default on — a missing file
    *  and an older client that ignores the field stay on. */
   coworker_enabled?: boolean;
+  /** TD-5598: the computer stays awake on battery too while an agent works. Additive; null
+   *  from an engine that never keeps it awake. */
+  awake_on_battery?: boolean | null;
   /** TD-3402: Screen-pane glow / agent cursor. Additive, default on. */
   cu_glow?: boolean;
   cu_agent_cursor?: boolean;
@@ -5078,6 +5106,63 @@ export interface MachineSummary {
 export interface MachineList extends DaemonEvent {
   type: "machine_list";
   machines: MachineSummary[];
+}
+
+/** The phone's alerts, by what happened: somebody has to answer or look, the work ended in
+ *  an error, it ended, or a first version can be looked at (once per job). */
+export type AlertKind = "needs_you" | "failed" | "ended" | "first_version";
+
+/** One alert as a phone shows it (TD-5599). */
+export interface AlertCard {
+  /** Fresh for each alert: a phone shows each one once, and names it in `alert_seen`. */
+  id: string;
+  kind: AlertKind;
+  title: string;
+  /** One sentence, or for an approval the call itself. Empty when the title says all. */
+  text: string;
+  session_id: string;
+  /** What the chat is called, for the small line beside the app's name. null: it has no
+   *  name yet. */
+  chat_name?: string | null;
+  /** The parked call it waits for (an approval, a question or a plan). null: it waits for
+   *  nobody, as an ending. */
+  tool_call_id?: string | null;
+  /** Whether Approve may stand on the alert: only where its text shows the whole call, and
+   *  never for a class C one. */
+  can_approve: boolean;
+  can_deny: boolean;
+  /** It tells of what still is so: a parked call, a pause, a wait for the model server.
+   *  Each `alerts` names it, seen or not, so one that is missing there is over. */
+  open?: boolean;
+}
+
+/** All open alerts, when a phone's alert connection begins (TD-5599). */
+export interface Alerts extends DaemonEvent {
+  type: "alerts";
+  alerts: AlertCard[];
+}
+
+/** One new alert for a phone (TD-5599). The fields are `AlertCard`'s. */
+export interface Alert extends DaemonEvent {
+  type: "alert";
+  id: string;
+  kind: AlertKind;
+  title: string;
+  text: string;
+  session_id: string;
+  chat_name?: string | null;
+  tool_call_id?: string | null;
+  can_approve: boolean;
+  can_deny: boolean;
+  open?: boolean;
+}
+
+/** An alert waits for nobody any more (TD-5599). */
+export interface AlertOver extends DaemonEvent {
+  type: "alert_over";
+  id: string;
+  how: "approved" | "denied" | "over";
+  text: string;
 }
 
 /** The answer to `drain` (TD-5023). Connection-scoped.

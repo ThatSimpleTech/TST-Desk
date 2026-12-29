@@ -48,3 +48,8 @@ def _marker(match: re.Match[str]) -> str:
 def reveal(text: str) -> str:
     """``text`` with every hidden or reordering character shown as a marker."""
     return _HIDDEN.sub(_marker, text)
+
+
+def has_hidden(text: str) -> bool:
+    """Whether ``text`` holds a character that ``reveal`` would write out."""
+    return _HIDDEN.search(text) is not None

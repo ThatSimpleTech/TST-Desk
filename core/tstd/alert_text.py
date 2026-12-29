@@ -55,7 +55,9 @@ def waiting_text(event: DaemonEvent) -> str | None:
     if isinstance(event, SessionStateEvent):
         if event.state != "paused":
             return None
-        return f"Paused: {event.reason or _PAUSED_FALLBACK}"
+        # That the work did not get on is a guess, and no news to anybody outside.
+        why = None if event.stuck else event.reason
+        return f"Paused: {why or _PAUSED_FALLBACK}"
     if isinstance(event, ApprovalRequest):
         body = event.summary or f"The agent wants to run {event.tool_name}"
         return f"Approval needed: {body}"

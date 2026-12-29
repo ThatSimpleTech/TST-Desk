@@ -23,6 +23,11 @@ if TYPE_CHECKING:
 
 log = get_logger("tstd.notify.ntfy")
 
+#: TD-5599: ntfy.sh hands a message on through Google for the app from Google's
+#: store; this asks it not to. That app then fetches it itself, up to 15 minutes
+#: later. A server of one's own that has no Firebase ignores it.
+_HEADERS = {"X-Firebase": "no"}
+
 
 def _destination_url(config: ModelConfig, topic_url: str) -> str | None:
     """Return *topic_url* only when its host is the configured destination."""
@@ -73,7 +78,7 @@ async def send(
         async with httpx.AsyncClient(
             timeout=timeout, transport=transport or direct_transport(dest)
         ) as client:
-            response = await client.post(dest, content=message)
+            response = await client.post(dest, content=message, headers=_HEADERS)
             response.raise_for_status()
     except httpx.HTTPError:
         # httpx error text often includes the request URL — do not log it.

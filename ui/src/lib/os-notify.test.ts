@@ -5,6 +5,8 @@
 // unfocused approval, unfocused turn complete, silence when focused,
 // and a single lazy permission ask.
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import fixtures from "./protocol-fixtures.json";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import type { ClientMessageUnion, DaemonEventUnion, JobEntry } from "./protocol";
@@ -32,6 +34,10 @@ import {
 	type OsNotifyBridge,
 } from "./os-notify.svelte.js";
 import { machines } from "./machines.svelte.js";
+
+const BUTTON_CASES = JSON.parse(
+	readFileSync(resolve(process.cwd(), "../core/tests/fixtures/alert_buttons.json"), "utf-8"),
+) as { name: string; approve: boolean; deny: boolean }[];
 
 function approval(): DaemonEventUnion {
 	return {
@@ -142,6 +148,15 @@ describe("noticeFor", () => {
 		expect(notice({ ...none, level: "full", outside: false, line: "Runs in the sandbox" })?.body).toBe("Run `npm test`");
 		// Together they have to fit, or the end of the words is not on the banner.
 		expect(notice(none, "npm run build -- --mode production --out dist/site --quiet")?.actions?.[0]?.title).toBe("Open");
+	});
+
+	// The phone's alert follows the same rule in the engine (core/tstd/alerts.py),
+	// and both are held to one file of cases (TD-5599).
+	it.each(BUTTON_CASES)("puts the phone alert's buttons on the banner: $name", (one) => {
+		const event = { ...approval(), diff: null, ...one } as unknown as DaemonEventUnion;
+		const buttons = noticeFor(event)?.actions?.map((action) => action.id) ?? [];
+		expect(buttons.includes("approve")).toBe(one.approve);
+		expect(buttons.includes("deny")).toBe(one.deny);
 	});
 
 	it("does not put Approve on a class-C card — those open the window", () => {

@@ -668,14 +668,22 @@ file, never the audit log. `host` is the only host a notifier may reach;
 the keychain URL's host must match it or the send is dropped.
 
 What each channel sends comes from one table, `tstd/alert_text.py`
-(TD-5507): a chat that pauses until you lift it (a spend cap, repeated
-calls) sends one alert that starts with `Paused:` and gives
-the reason, on every channel that is on. An approval, a question, a plan to
+(TD-5507): a chat that pauses until you lift it sends one alert that starts
+with `Paused:`, on every channel that is on. It names a spend cap. Of a pause
+for repeated calls it says only that the chat is waiting for you: no message
+tells how the work gets on (TD-5599). An approval, a question, a plan to
 review and a finished or failed turn send as before. A turn that starts to
 wait for its model server sends one alert per outage (`Waiting for the model
 server:`), whose end is the turn's own alert. A turn you stopped
 yourself sends nothing. A chat whose loop crashed ends its turn with
-`loop_crashed`, so it alerts as a failed turn.
+`loop_crashed`, so it alerts as a failed turn. In an unattended run a round
+that went well sends nothing, on any channel; a round that failed does, and
+so does the run's end (TD-5599).
+
+A paired phone needs none of these channels: with its alerts switched on it
+gets them over its own connection to this computer, and nothing goes through
+Google or any other server (TD-5599, "A phone's alerts" in
+[architecture.md](architecture.md)).
 
 A channel counts as on when `enabled` is true, `host` is set and its secret
 is stored (for email: what a send with that `method` needs). With none on,
@@ -708,6 +716,10 @@ report; the alert about the same ending goes only to the other channels (TD-5579
 | `enabled` | bool | `false` | When false, no alert is POSTed. |
 | `host` | string | *empty* | Allowed destination hostname. Empty disables even if `enabled` is true. Typical public instance is ntfy.sh. |
 | `timeout_seconds` | float > 0 | `5` | How long a topic POST may run. Failures are logged and never fail the turn. |
+
+Each message is sent with `X-Firebase: no`, so ntfy.sh does not hand it on
+through Google (TD-5599). The ntfy app from Google's store then fetches it by
+itself, up to 15 minutes later.
 
 #### `notify.discord`
 
@@ -3294,6 +3306,8 @@ voice:
   base_url: ""
   credential: ""
   timeout_seconds: 30
+power:
+  stay_awake: mains
 ```
 
 ### `hooks`
@@ -3395,6 +3409,21 @@ Hold-to-talk dictation (TD-4701). This block only names a transcription endpoint
 | `base_url` | string | *empty* | OpenAI-compatible `/v1` root. `tstd` POSTs `{base_url}/audio/transcriptions`. Empty names none. The host is configuration, never Python. |
 | `credential` | string | *empty* | Named key from the catalog: a lowercase slug, never another keychain item's name. Required when `base_url` is off-box; omit on loopback. |
 | `timeout_seconds` | float > 0 | `30` | How long to wait for the transcription response. |
+
+### `power`
+
+Whether the computer stays awake while an agent works (TD-5598). A turn, a helper, a review
+and a background command keep it awake, a server that the agent left running too, and also
+while a turn waits for its model server. A turn that only waits for you does not, unless a
+paired phone that shows alerts is connected and the computer is plugged in: asleep, it would
+never hear your answer. Half a minute after the last work the computer may sleep
+again. A closed lid, Sleep in the menu and the screen's own switching off are left alone.
+macOS holds it with `caffeinate`, Windows with its own request, and Linux with each of
+`gnome-session-inhibit`, `kde-inhibit` and `systemd-inhibit` that is installed.
+
+| Key | Type | Default | Effect |
+|---|---|---|---|
+| `stay_awake` | `mains` or `always` | `mains` | `mains`: only while the computer is plugged in. `always`: on battery too. The "Keep the computer awake on battery too" switch in Settings → Appearance writes this key. |
 
 ### A preset
 

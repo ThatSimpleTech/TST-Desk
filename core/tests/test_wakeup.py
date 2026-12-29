@@ -15,6 +15,13 @@ from tests.test_autonomy_loop import _wire_autonomy, make_charter
 from tests.test_checkpoint import _git, make_repo
 from tests.test_dispatch import make_config
 from tests.test_loop import start_loop as start_text_loop
+from tstd.autonomy.breakers import (
+    FILE_THRASH,
+    NO_DOD_PROGRESS,
+    SEMANTIC_NO_PROGRESS,
+    TESTS_RED,
+    TOOL_LOOP,
+)
 from tstd.autonomy.dod import DodItemResult, DodPoll
 from tstd.autonomy.ledger import DecisionLedger, LedgerEntry
 from tstd.autonomy.runner import (
@@ -205,6 +212,17 @@ class TestNotifyChannels:
             assert DOD_MET in body
             assert "Branch:" in body
             assert "Ledger:" in body
+
+    @pytest.mark.parametrize(
+        "reason", [TESTS_RED, FILE_THRASH, NO_DOD_PROGRESS, TOOL_LOOP, SEMANTIC_NO_PROGRESS]
+    )
+    def test_how_the_work_got_on_stays_out_of_the_text(self, reason: str) -> None:
+        summary = AutonomySummary(
+            session_id="s", reason=reason, branch="b", ledger_path=LEDGER_RELATIVE_PATH, seq=1
+        )
+        text = format_notify_text(summary)
+        assert text.startswith("Autonomy stopped: The run is waiting for you\n\nBranch: b")
+        assert "breaker" not in text
 
     def test_format_notify_text_includes_sections(self) -> None:
         text = format_notify_text(

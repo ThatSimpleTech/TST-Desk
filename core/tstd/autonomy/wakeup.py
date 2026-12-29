@@ -31,6 +31,7 @@ CHANGED_PATH_CAP = 80
 REFUSAL_CAP = 20
 _GIT_TIMEOUT = 30.0
 _LEDGER_ENTRIES = 3
+_WAITS = "The run is waiting for you"
 
 
 async def deliver_wakeup(session: Session) -> None:
@@ -79,11 +80,14 @@ async def build_wakeup_summary(session: Session) -> AutonomySummary:
 
 def format_notify_text(summary: AutonomySummary) -> str:
     """Human body for slack/ntfy — richer than a one-line stop reason."""
+    from .breakers import ABOUT_PROGRESS
     from .runner import DOD_MET
 
     prefix = "Autonomy complete" if summary.reason == DOD_MET else "Autonomy stopped"
+    # How the work got on is a guess, and no news to anybody outside.
+    guess = summary.reason.startswith(ABOUT_PROGRESS)
     lines = [
-        f"{prefix}: {summary.reason}",
+        f"{prefix}: {_WAITS if guess else summary.reason}",
         "",
         f"Branch: {summary.branch or '(none)'}",
         f"Ledger: {summary.ledger_path}",

@@ -143,6 +143,12 @@
     "tool_call_id": "tc-1",
     "via": null
   },
+  "alert_seen": {
+    "type": "alert_seen",
+    "ids": [
+      "al_0123456789abcdef"
+    ]
+  },
   "deny": {
     "type": "deny",
     "session_id": "sess-1",
@@ -248,6 +254,10 @@
   },
   "set_coworker": {
     "type": "set_coworker",
+    "enabled": true
+  },
+  "set_awake_on_battery": {
+    "type": "set_awake_on_battery",
     "enabled": true
   },
   "set_voice": {
@@ -3151,6 +3161,7 @@
     "chat_permissions": false,
     "load_global_memory": false,
     "coworker_enabled": true,
+    "awake_on_battery": false,
     "cu_glow": true,
     "cu_agent_cursor": true,
     "cu_show_on_real_display": false,
@@ -3488,6 +3499,57 @@
         "detail": "Can't reach desk. Trying again in 30 s."
       }
     ]
+  },
+  "alerts": {
+    "type": "alerts",
+    "seq": 1,
+    "alerts": [
+      {
+        "id": "al_0123456789abcdef",
+        "kind": "needs_you",
+        "title": "Approve?",
+        "text": "npm publish",
+        "session_id": "s1",
+        "chat_name": null,
+        "tool_call_id": "tc-1",
+        "can_approve": true,
+        "can_deny": true,
+        "open": false
+      },
+      {
+        "id": "al_1123456789abcdef",
+        "kind": "ended",
+        "title": "Done and checked",
+        "text": "",
+        "session_id": "s2",
+        "chat_name": null,
+        "tool_call_id": null,
+        "can_approve": false,
+        "can_deny": false,
+        "open": false
+      }
+    ]
+  },
+  "alert": {
+    "type": "alert",
+    "seq": 1,
+    "id": "al_2123456789abcdef",
+    "kind": "needs_you",
+    "title": "Has a question",
+    "text": "Which branch?",
+    "session_id": "s1",
+    "chat_name": null,
+    "tool_call_id": "tc-2",
+    "can_approve": false,
+    "can_deny": false,
+    "open": false
+  },
+  "alert_over": {
+    "type": "alert_over",
+    "seq": 1,
+    "id": "al_0123456789abcdef",
+    "how": "denied",
+    "text": "Denied on the computer."
   },
   "drain_result": {
     "type": "drain_result",
@@ -4756,6 +4818,7 @@
     "version": 1,
     "message_ids": true,
     "retry_turn": true,
+    "alerts": true,
     "machine_id": "mid_0123456789abcdef",
     "desktop_name": "desk"
   },

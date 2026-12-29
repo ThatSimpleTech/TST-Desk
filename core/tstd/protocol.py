@@ -182,7 +182,10 @@ class Hello(ClientMessage):
     #: Opt-ins (TD-5015, max 8). ``"machines"`` makes this connection a viewer: its
     #: session_list also carries other computers' rows and it gets ``machine_list``.
     #: ``"history"`` (TD-5201) asks attach for ``conversation_history`` after
-    #: ``log_trimmed``. An older daemon ignores the field.
+    #: ``log_trimmed``. ``"alerts"`` (TD-5599), from a paired phone: this connection
+    #: carries its alerts and nothing else. With ``"alerts_begin"`` as well: they were
+    #: switched off meanwhile, so the endings from before are not sent. An older daemon
+    #: ignores the field.
     features: list[Annotated[str, Field(max_length=32)]] = Field(default_factory=list, max_length=8)
 
 
@@ -682,6 +685,20 @@ class Approve(ClientMessage):
     via: Literal["card", "os_notification"] | None = None
 
 
+#: @guide The alerts a phone has shown, by `id`. An ending is dropped once it
+#: is here; a question stays among the alerts until it is answered. Sent on the phone's
+#: alert connection (TD-5599).
+class AlertSeen(ClientMessage):
+    """The phone has shown these alerts (TD-5599).
+
+    A line that is dead reports no error, so only this says that an alert
+    arrived. What is never named here comes again with the next ``alerts``.
+    """
+
+    type: Literal["alert_seen"] = "alert_seen"
+    ids: list[str]
+
+
 #: @guide Deny a parked tool call, with an optional reason and `via`, as for `approve`.
 class Deny(ClientMessage):
     """Deny a pending tool call. ``via`` as for :class:`Approve`."""
@@ -913,6 +930,20 @@ class SetCoworker(ClientMessage):
     """
 
     type: Literal["set_coworker"] = "set_coworker"
+    enabled: bool
+
+
+#: @guide Keep the computer awake while an agent works on battery too, or on mains power
+#: only (the default). Machine-wide; writes `power.stay_awake` in config.yaml. Acked with
+#: `setup_state` (TD-5598).
+class SetAwakeOnBattery(ClientMessage):
+    """Keep the computer awake while an agent works on battery too (TD-5598).
+
+    Machine-wide, no session. Writes ``power.stay_awake`` in config.yaml. The
+    daemon answers with ``setup_state``. Default off: on mains power only.
+    """
+
+    type: Literal["set_awake_on_battery"] = "set_awake_on_battery"
     enabled: bool
 
 
@@ -3609,6 +3640,10 @@ class HelloAck(BaseModel):
     message_ids: bool = False
     #: TD-5530: this daemon takes ``retry_turn``. Absent from an older daemon.
     retry_turn: bool = False
+    #: TD-5599: this daemon sends a paired phone its alerts, on a connection that asks
+    #: for them. False on one that asked and is no paired phone. Absent from an older
+    #: daemon.
+    alerts: bool = False
 
 
 #: @reply
@@ -6918,7 +6953,8 @@ class ReadAloudInfo(BaseModel):
 #: @own this_device_full_trust
 #: @guide Onboarding state, and the ack for `set_api_key` / `set_preset` / `set_engine`
 #: / `set_tier_slug` / `refresh_model_cards` / `set_skip_all_approvals` /
-#: `set_load_global_memory` / `set_coworker` / `set_voice` / `set_cu_indicators` /
+#: `set_load_global_memory` / `set_coworker` / `set_awake_on_battery` / `set_voice` /
+#: `set_cu_indicators` /
 #: `set_workspace_pin` / `set_remote_attach` / `rotate_remote_token` / `cancel_pairing`
 #: / `remove_remote_device` / `set_mcp_server` / `delete_mcp_server` / `set_mcp_secret`
 #: / `delete_mcp_secret` / `set_phone_permission` / `set_judgments` /
@@ -7020,6 +7056,9 @@ class SetupState(DaemonEvent):
     #: TD-2905: keep running when the window closes. Additive, default on —
     #: a missing file and an older client that ignores the field stay on.
     coworker_enabled: bool = True
+    #: TD-5598: the computer stays awake on battery too while an agent works. Additive;
+    #: null from an engine that never keeps it awake.
+    awake_on_battery: bool | None = None
     #: TD-3402: Screen-pane glow / agent cursor. Additive, default on.
     cu_glow: bool = True
     cu_agent_cursor: bool = True
@@ -7315,6 +7354,91 @@ class MachineList(DaemonEvent):
     type: Literal["machine_list"] = "machine_list"
     seq: int = 1
     machines: list[MachineSummary] = Field(default_factory=list)
+
+
+#: The phone's alerts, by what happened: somebody has to answer or look, the work ended
+#: in an error, it ended, or a first version can be looked at (once per job).
+AlertKind = Literal["needs_you", "failed", "ended", "first_version"]
+
+
+#: @always text, can_approve, can_deny
+class AlertCard(BaseModel):
+    """One alert as a phone shows it (TD-5599)."""
+
+    #: Fresh for each alert: a phone shows each one once, and names it in ``alert_seen``.
+    id: str
+    kind: AlertKind
+    title: str
+    #: One sentence, or for an approval the call itself. Empty when the title says all.
+    text: str = ""
+    session_id: str
+    #: What the chat is called, for the small line beside the app's name. None: it has no
+    #: name yet.
+    chat_name: str | None = None
+    #: The parked call it waits for (an approval, a question or a plan). None: it waits
+    #: for nobody, as an ending.
+    tool_call_id: str | None = None
+    #: Whether Approve may stand on the alert: only where its text shows the whole call,
+    #: and never for a class C one.
+    can_approve: bool = False
+    can_deny: bool = False
+    #: It tells of what still is so: a parked call, a pause, a wait for the model server.
+    #: Each ``alerts`` names it, seen or not, so one that is missing there is over.
+    open: bool = False
+
+
+#: @window no
+#: @guide Everything that is open for a paired phone, on its alert connection only
+#: (TD-5599): the approvals, questions and plans that wait, the chats that are paused or
+#: wait for their model server, and each chat's newest ending that this phone has not
+#: named in `alert_seen`. Sent once, as the first message after `hello_ack` and any
+#: `alert_over` the phone may have missed. An alert with `open` that the phone shows and
+#: this list does not name is over. One without it is news, and the list ends none.
+class Alerts(DaemonEvent):
+    """All open alerts, when a phone's alert connection begins (TD-5599)."""
+
+    type: Literal["alerts"] = "alerts"
+    seq: int = 1
+    alerts: list[AlertCard]
+
+
+#: @window no
+#: @always text, can_approve, can_deny
+#: @guide One new alert, on a paired phone's alert connection only (TD-5599): `kind`
+#: (`needs_you`, `failed`, `ended`, `first_version`), the title and one sentence, the
+#: chat and its name, the parked call it waits for, whether Approve and Deny may stand on
+#: it, and whether it tells of something that still is so (`open`). The phone answers with
+#: plain `approve` and `deny`, on the same connection.
+class Alert(DaemonEvent):
+    """One new alert for a phone (TD-5599). The fields are :class:`AlertCard`'s."""
+
+    type: Literal["alert"] = "alert"
+    seq: int = 1
+    id: str
+    kind: AlertKind
+    title: str
+    text: str = ""
+    session_id: str
+    chat_name: str | None = None
+    tool_call_id: str | None = None
+    can_approve: bool = False
+    can_deny: bool = False
+    open: bool = False
+
+
+#: @window no
+#: @guide An alert is over, on a paired phone's alert connection only (TD-5599): `how`
+#: is `approved`, `denied`, or `over` for one that nobody answered (stopped, timed out,
+#: the chat is gone) or that waits no longer. `text` says it in one sentence, for a
+#: phone whose own press came too late.
+class AlertOver(DaemonEvent):
+    """An alert waits for nobody any more (TD-5599)."""
+
+    type: Literal["alert_over"] = "alert_over"
+    seq: int = 1
+    id: str
+    how: Literal["approved", "denied", "over"]
+    text: str
 
 
 #: @window no
@@ -9005,6 +9129,7 @@ ClientMessageT = Annotated[
     | RemoveQueued
     | SubmitLineComments
     | Approve
+    | AlertSeen
     | Deny
     | AlwaysAllow
     | AlwaysAllowTool
@@ -9022,6 +9147,7 @@ ClientMessageT = Annotated[
     | SetSkipAllApprovals
     | SetLoadGlobalMemory
     | SetCoworker
+    | SetAwakeOnBattery
     | SetVoice
     | SetCuIndicators
     | SetCuPolicy
@@ -9258,6 +9384,9 @@ DaemonEventT = Annotated[
     | McpImportPreview
     | MachineList
     | DrainResult
+    | Alerts
+    | Alert
+    | AlertOver
     | ApiKeyValidated
     | EndpointModels
     | LocalServers
@@ -9384,6 +9513,7 @@ _KNOWN_CLIENT_TYPES = frozenset(
         "remove_queued",
         "submit_line_comments",
         "approve",
+        "alert_seen",
         "deny",
         "always_allow",
         "always_allow_tool",
@@ -9402,6 +9532,7 @@ _KNOWN_CLIENT_TYPES = frozenset(
         "set_load_global_memory",
         "set_judgments",
         "set_coworker",
+        "set_awake_on_battery",
         "set_voice",
         "set_cu_indicators",
         "set_cu_policy",
@@ -9637,6 +9768,9 @@ _KNOWN_EVENT_TYPES = frozenset(
         "mcp_import_preview",
         "machine_list",
         "drain_result",
+        "alerts",
+        "alert",
+        "alert_over",
         "api_key_validated",
         "endpoint_models",
         "local_servers",
@@ -9844,7 +9978,9 @@ def parse_hello(raw: str) -> Hello:
     return msg
 
 
-def build_hello_ack(machine_id: str | None = None, desktop_name: str | None = None) -> str:
+def build_hello_ack(
+    machine_id: str | None = None, desktop_name: str | None = None, *, alerts: bool = True
+) -> str:
     """Build the server's handshake acknowledgement.
 
     ``machine_id`` and ``desktop_name`` (TD-5015) say which computer this
@@ -9852,13 +9988,16 @@ def build_hello_ack(machine_id: str | None = None, desktop_name: str | None = No
     me". Sent only after the token checked out. ``message_ids`` (TD-5508):
     this daemon takes a ``user_message``'s ``message_id``, and passes it on
     for a chat on another computer; one that does not would drop it there.
-    ``retry_turn`` (TD-5530): it can run a failed turn again.
+    ``retry_turn`` (TD-5530): it can run a failed turn again. ``alerts``
+    (TD-5599): it sends a paired phone its alerts; False tells a client
+    that asked for them and is no paired phone that none will come.
     """
     payload: dict[str, Any] = {
         "type": "hello_ack",
         "version": PROTOCOL_VERSION,
         "message_ids": True,
         "retry_turn": True,
+        "alerts": alerts,
     }
     if machine_id is not None:
         payload["machine_id"] = machine_id

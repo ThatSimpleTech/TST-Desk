@@ -46,6 +46,7 @@ from . import (
 )
 from .abortable import TurnAborted, call_until_abort
 from .alert_channels import channels_on, schedule_email_alert, send_email_alert
+from .alerts import goes_on_unattended
 from .approval_record import TST_DESK, Approver, Via, approver_of
 from .artifacts import ArtifactError, ArtifactRecord, ArtifactStore, artifact_ready_for, to_entry
 from .attachment_handlers import Extractions
@@ -335,6 +336,7 @@ from .notify.telegram import schedule as schedule_telegram_notify
 from .ollama import OllamaServer, Settled, settle_window, tier_changes
 from .own_files import leave_out_old_log
 from .peer_policy import PeerView, outbound_event, service_hosts
+from .phone_alerts import PhoneAlerts
 from .phone_never import never_refusal
 from .phone_permissions import (
     APPROVAL_SWITCHES,
@@ -385,6 +387,7 @@ from .protocol import (
     AddGrokPreset,
     AddModel,
     AddPin,
+    AlertSeen,
     AlwaysAllow,
     AlwaysAllowTool,
     AnswerQuestion,
@@ -584,6 +587,7 @@ from .protocol import (
     SessionList,
     SessionSummary,
     SetApiKey,
+    SetAwakeOnBattery,
     SetBrainEveryMessage,
     SetBranch,
     SetConfigValue,
@@ -814,6 +818,8 @@ from .shutdown_budget import (
 from .shutdown_phases import ShutdownPhases
 from .speech import transcribe as transcribe_speech
 from .start_heartbeat import StartHeartbeat
+from .stay_awake import StayAwake, is_asking, is_working
+from .stay_awake import write_setting as write_stay_awake
 from .steering_proposals import decide as decide_steering
 from .steering_proposals import expire_restored as expire_restored_steering
 from .store_recovery import (
@@ -1127,6 +1133,7 @@ _WRITES_CONFIG = frozenset(
         "refresh_model_cards",
         "remove_remote_device",
         "set_api_key",
+        "set_awake_on_battery",
         "set_brain_every_message",
         "set_credential",
         "set_email_notify",
@@ -1912,6 +1919,14 @@ class Daemon:
         self._start_step("opened workspace trust")
         self.load_global_memory = load_global_memory(self.data_dir)
         self.coworker_enabled = load_coworker(self.data_dir)
+        self.awake = StayAwake(
+            lambda: any(map(is_working, self.session_registry.all_sessions())),
+            lambda: self.config.power.stay_awake == "always",
+            lambda: (
+                self.phone_alerts.listening
+                and any(map(is_asking, self.session_registry.all_sessions()))
+            ),
+        )
         self.read_aloud = ReadAloud(
             self.data_dir, lambda: self.config.read_aloud, self._tell_read_aloud
         )
@@ -1953,7 +1968,7 @@ class Daemon:
         # TD-5441: full trust for a paired device, given at this computer.
         # Removing a device, from anywhere, takes its full trust with it.
         self.device_trust = DeviceTrustStore(self.data_dir, self.remote_devices)
-        self.remote_devices.on_removed = self.device_trust.forget
+        self.remote_devices.on_removed = self._device_removed
         self.pairing = PairingCodes()
         self.ws_server = WebSocketServer(
             self.data_dir,
@@ -1967,6 +1982,9 @@ class Daemon:
             on_paired=self._on_device_paired,
             on_device_presence=self._on_device_presence,
             on_handshake=self._on_handshake,
+        )
+        self.phone_alerts = PhoneAlerts(
+            self.ws_server.deliver, self.remote_devices.begins_alerts, self._chat_name
         )
         # TD-5015: paired computers. Only the bridge's links dial, only to
         # paired Tailscale hosts (dial_policy is the tests' seam).
@@ -2358,6 +2376,7 @@ class Daemon:
             chat_permissions=True,
             load_global_memory=self.load_global_memory,
             coworker_enabled=self.coworker_enabled,
+            awake_on_battery=self.config.power.stay_awake == "always",
             cu_glow=self.cu_indicators.glow,
             cu_agent_cursor=self.cu_indicators.agent_cursor,
             cu_show_on_real_display=self.cu_indicators.show_on_real_display,
@@ -2598,6 +2617,7 @@ class Daemon:
         _name_log_hosts(self.config)
         # TD-5424: the OS certificate store, network.ca_file, network.proxy.
         network_trust.apply(self.config.network.ca_file, self.config.network.proxy)
+        self.awake.setting_changed()
         # TD-5422: rows committed from now on are forwarded as the file says.
         self._audit_forward.set_mode(self.config.audit.forward)
         if reconnect_mcp and self.config.network != network_before:
@@ -4491,6 +4511,7 @@ class Daemon:
         for task in list(self._streaming_tasks.values()):
             if not task.done():
                 task.cancel()
+        await phases.run("stay_awake", self.awake.close())
         if self._streaming_tasks:
             await phases.run(
                 "streaming",
@@ -5364,6 +5385,8 @@ class Daemon:
             await live.turn_place.over()
         if live is not None:
             self._tell_work(live)
+            if not self.awake.watching and (is_working(live) or is_asking(live)):
+                self.awake.look()
         if live is not None and not isinstance(event, ProviderRetry):
             await self._keep_server_wait(live, event)
         if live is not None and isinstance(event, GoalCheck | TaskList | TurnComplete):
@@ -5385,18 +5408,21 @@ class Daemon:
             self._tasks.append(
                 asyncio.create_task(self._emit_cu_permissions(announce, first_run=first_run))
             )
-        task = schedule_slack_notify(self.config, event) if told != "slack" else None
-        if task is not None:
-            self._tasks.append(task)
-        task = schedule_ntfy_notify(self.config, event) if told != "ntfy" else None
-        if task is not None:
-            self._tasks.append(task)
-        task = schedule_discord_notify(self.config, event)
-        if task is not None:
-            self._tasks.append(task)
-        task = schedule_telegram_notify(self.config, event)
-        if task is not None:
-            self._tasks.append(task)
+        if live is not None:
+            self.phone_alerts.heard(live, event, charter=charter)
+        if not goes_on_unattended(event, charter=charter):
+            task = schedule_slack_notify(self.config, event) if told != "slack" else None
+            if task is not None:
+                self._tasks.append(task)
+            task = schedule_ntfy_notify(self.config, event) if told != "ntfy" else None
+            if task is not None:
+                self._tasks.append(task)
+            task = schedule_discord_notify(self.config, event)
+            if task is not None:
+                self._tasks.append(task)
+            task = schedule_telegram_notify(self.config, event)
+            if task is not None:
+                self._tasks.append(task)
         waiting = self.session_registry.get(session_id) if isinstance(session_id, str) else None
         task = schedule_email_alert(
             self.config,
@@ -6293,6 +6319,9 @@ class Daemon:
             )
             return None
 
+        if isinstance(msg, AlertSeen):
+            self.phone_alerts.seen(self.ws_server.device_of(_connection), msg.ids)
+            return None
         if isinstance(msg, _CardAnswer) and by is None:
             by = self._approver(_connection, getattr(msg, "via", None))
             found = self.session_registry.get(msg.session_id)
@@ -6580,6 +6609,9 @@ class Daemon:
             save_coworker(self.data_dir, msg.enabled)
             await self._tell_other_windows_the_catalog()
             return (await self._setup_state_event()).model_dump_json()
+
+        if isinstance(msg, SetAwakeOnBattery):
+            return await self._handle_set_awake_on_battery(msg)
 
         if isinstance(msg, SetVoice):
             return await self._handle_set_voice(msg)
@@ -8203,6 +8235,8 @@ class Daemon:
             else None
         )
         sess.event_log.subscribe(self._on_session_event)  # type: ignore[arg-type]
+        sess.approval_over = self.phone_alerts.approval_over
+        sess.on_side_work = self.awake.look
 
         saved_tools = list(sess.loaded_mcp_tools)
 
@@ -9764,6 +9798,7 @@ class Daemon:
         for connection in list(self._attached_clients.get(session_id, set())):
             self._cleanup_attach(connection, session_id, (id(connection), session_id))
         self._attached_clients.pop(session_id, None)
+        self.phone_alerts.forget(session_id)
         self.state.active_sessions = max(0, self.state.active_sessions - 1)
 
     def _handle_get_hooks(self, msg: GetHooks) -> str:
@@ -10371,6 +10406,18 @@ class Daemon:
             )
         try:
             write_switch(self.config_path, msg.enabled)
+            self._reload_user_config()
+        except (ConfigEditRefused, ConfigError) as e:
+            return build_error("bad_request", str(e))
+        return (await self._setup_state_event()).model_dump_json()
+
+    async def _handle_set_awake_on_battery(self, msg: SetAwakeOnBattery) -> str:
+        """The switch "Keep the computer awake on battery too": ``power.stay_awake`` (TD-5598)."""
+        refused = managed_guard.locked_refusal(self.config, ["power.stay_awake"])
+        if refused is not None:
+            return build_error("managed_by_policy", refused)
+        try:
+            write_stay_awake(self.config_path, msg.enabled)
             self._reload_user_config()
         except (ConfigEditRefused, ConfigError) as e:
             return build_error("bad_request", str(e))
@@ -10994,10 +11041,26 @@ class Daemon:
         open_ones = self.ws_server.viewer_connections()
         await self._note_told(shown=any(map(self._shows_recoveries, open_ones)))
 
+    def _chat_name(self, session_id: str) -> str | None:
+        """What the chats' list calls it. None: it has no name yet."""
+        record = self._session_store.get(session_id)
+        return (record.title or record.auto_title or None) if record is not None else None
+
+    def _device_removed(self, device_id: str) -> None:
+        self.device_trust.forget(device_id)
+        self.ws_server.cut_off(device_id)
+        self.phone_alerts.removed(device_id)
+
     async def _on_handshake(self, connection: Any) -> None:
+        device = self.ws_server.device_of(connection)
+        peer = self.ws_server.peer_view(connection)
+        if device is not None and peer.alerts:
+            await self.phone_alerts.connected(connection, device, anew=peer.alerts_begin)
+            self.awake.look()
+            return
         await self.hub.on_handshake(connection)
         await self._tell_kept_files(exclude=connection)
-        if self.ws_server.peer_view(connection).loopback:
+        if peer.loopback:
             found = self._store_recoveries()
             for event in found:
                 with contextlib.suppress(Exception):
@@ -11013,6 +11076,7 @@ class Daemon:
 
     async def _on_connection_closed(self, connection: Any) -> None:
         """Clean up all subscriptions for a disconnected client."""
+        self.phone_alerts.closed(connection)
         await self.hub.on_closed(connection)
         self.read_aloud.stop(connection)
         # Clean up any attach subscriptions for this connection

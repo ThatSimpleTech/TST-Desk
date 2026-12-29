@@ -18818,6 +18818,50 @@ app counted the edits and not what was there afterwards.
 
 **Size:** 8 · **Depends on:** TD-5571, TD-5585 · **Status:** In review
 
+### TD-5598 — The computer stays awake while an agent works
+
+A computer nobody touches goes to sleep after a while, and the work stopped with it.
+
+- [x] While a turn, a helper, a review or a background command runs, the computer doesn't go to sleep by itself, also
+      while a turn waits for its model server
+- [x] A turn that only waits for the person holds nothing, unless another call of the same reply still works, or a
+      paired phone's alert connection is open that can bring the answer (while plugged in)
+- [x] A closed lid, Sleep in the menu and the screen's own switching off work as before
+- [x] Only while the computer is plugged in. A switch in Settings → Appearance, beside "Keep running in background",
+      makes it so on battery too (`power.stay_awake`)
+- [x] It ends with the engine, however the engine ends. Whole job `awake-while-it-works`
+- [ ] Tried by hand on a Mac and on Windows
+
+**Size:** 3 · **Depends on:** — · **Status:** In review
+
+### TD-5599 — Answer on the phone's alert, without Google: the engine
+
+Away from the computer the person learned that the agent waits only by one-way texts through Slack, ntfy or the like,
+one for each ended turn, so ten rounds of an unattended run sent ten. The computer's own notices need its window.
+
+- [x] A paired phone keeps one connection for its alerts alone. It gets nothing else there, isn't shown as
+      "Connected", and at rest exchanges a few small messages in ten minutes
+- [x] An alert says of what kind it is (it needs you, it failed, it ended), and whether Approve and Deny may stand on
+      it. Approve only where the text shows all that the call does, by the same rule as the computer's own notices
+- [x] A question stays until it is over, in whatever way: answered on any device, stopped, timed out, its chat closed.
+      Every phone that was asked is told how, and so is one whose line was dead then
+- [x] Of each chat the newest ending stays until the phone says that it has shown it. "Needs you" leaves once the
+      person has written in the chat, wherever that was
+- [x] A pause and a wait for the model server leave the phone when they are over, however long it was away
+- [x] An alert says which chat it is about
+- [x] A phone may answer without opening the chat. A second answer changes nothing and is told so
+- [x] A round of an unattended run that went well rings nobody, on any channel. One that failed does, and the end
+- [x] No text by Slack, ntfy, Discord, Telegram or email says how the work gets on: a pause says that the chat waits
+- [x] ntfy is told not to hand messages on through Google (`X-Firebase: no`)
+- [x] Whole jobs `answered-from-the-pocket` and `rounds-do-not-ring`
+- [ ] The alert's sentence about an ending is the one of the ending card, once that card is there: until then the
+      title alone (`alerts.ending_card`)
+- [ ] "The first version is ready" as a kind of its own, once per job, comes with that event
+
+The service, the notices and the switch on the phone are the Android half of this story.
+
+**Size:** 8 · **Depends on:** TD-5441, TD-5507, TD-5579 · **Status:** In review
+
 ### TD-5605 — What the reviews of the repairs found, in the engine and in the window
 
 Four readers tried to break the seven repair parts. In the engine they found work that could still be lost, a "Done

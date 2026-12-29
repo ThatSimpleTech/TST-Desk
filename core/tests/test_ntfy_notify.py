@@ -128,6 +128,8 @@ class TestSend:
         assert str(captured[0].url) == url
         assert captured[0].method == "POST"
         assert captured[0].read() == b"Approval needed: Run `echo hi`"
+        # TD-5599: ntfy.sh is asked not to hand it on through Google.
+        assert captured[0].headers["X-Firebase"] == "no"
 
     async def test_host_mismatch_does_not_post(self) -> None:
         captured: list[httpx.Request] = []
