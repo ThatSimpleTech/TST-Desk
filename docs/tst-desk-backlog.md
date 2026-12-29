@@ -18354,9 +18354,9 @@ the command, the message box or Stop out of the window, and a long command could
       proposal is answered once, however often its button is pressed
 - [x] The card says how many lines of a command or a change were not in view yet, and that a key was taken out of
       the text. The system notice has "Approve" only when it shows the whole call, otherwise "Open"
-- [x] With one to seven waiting cards the title, the answers, the message box and Stop stay in view, with the
-      keyboard up and on its side too, and so do the first lines of the command where the window has room for them.
-      What does not fit is scrolled to
+- [x] On a phone, upright or on its side, with one to seven waiting requests the title, the first line of the
+      command, the answers, the message box and Stop are in view, on a phone 390 px wide with the keyboard up too.
+      On a smaller one the keyboard leaves no room for all of it: the rest is scrolled to
 - [x] With letters at 130 % and 200 % nothing in a request is wider than the phone, and only the answers stand still
 - [x] After an answer, a deletion or a "sure?" the keyboard's place is at what comes next, and Tab goes the way the
       eye goes

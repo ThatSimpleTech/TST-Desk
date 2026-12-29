@@ -30,4 +30,12 @@ describe("a card that asks, with large letters on a phone", () => {
 		expect(label).toContain("flex-wrap: wrap");
 		expect(label).toContain("overflow-wrap: anywhere");
 	});
+
+	it("keeps the note and the tick box above the answers when the focus comes to them, in Classic too", () => {
+		const own = rule("ApprovalCard", "\t:global(:root[data-look='classic']) .card:first-child :is(.note, .remember input)");
+		expect(own).toContain("scroll-margin-bottom: calc(var(--answers-height");
+		for (const look of ["modern-chat", "retro"]) {
+			expect(readFileSync(`src/lib/looks/${look}.css`, "utf8")).toMatch(/scroll-padding-bottom: \d+px/);
+		}
+	});
 });

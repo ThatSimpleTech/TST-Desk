@@ -692,6 +692,12 @@
 			min-width: 0;
 			margin-top: calc(-1 * var(--space-1));
 		}
+
+		/* Whoever comes to them by key sees them above the answers. In the other
+		   looks the bar keeps that room (scroll-padding). */
+		:global(:root[data-look='classic']) .card:first-child :is(.note, .remember input) {
+			scroll-margin-bottom: calc(var(--answers-height, 56px) + var(--space-2));
+		}
 	}
 
 	/* A phone on its side has the width for one row of them. The other looks have
