@@ -7,6 +7,7 @@
 // put that in front of the replay, or say plainly that it cannot be shown,
 // instead of showing a chat with a history as the New chat screen.
 
+import { CORRECTED } from "./chat-message";
 import type { ChatMessage, NoticeKind, ToolBlock } from "./chat-message";
 import type { ChatState } from "./chat-store";
 import type { ChatRecovered, ConversationHistory, HistoryMessage } from "./protocol";
@@ -96,7 +97,9 @@ function historyRow(message: HistoryMessage, id: string): ChatMessage {
     at: null,
     restored: true,
     tools: tools.length > 0 ? tools : undefined,
+    // It takes the place of the reply above it (TD-5607).
     parts: [
+      ...(message.corrects ? [{ kind: "moved" as const, line: CORRECTED }] : []),
       ...(message.text === "" ? [] : [{ kind: "text" as const, text: message.text }]),
       ...tools.map((tool) => ({ kind: "tool" as const, tool })),
     ],

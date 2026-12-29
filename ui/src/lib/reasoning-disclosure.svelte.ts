@@ -91,6 +91,8 @@ export interface ThinkingFoldState {
   text: string;
   /** Set once the step moved on, or the row was sealed. */
   ms?: number;
+  /** Nothing but what the agent wrote for the app (TD-5607). */
+  forApp?: boolean;
 }
 
 function thinkingKey(messageId: string, index: number): string {
@@ -126,6 +128,7 @@ export function toggleThinkingPart(
 
 /** "Thinking" while live, then how long it ran. */
 export function thinkingPartLabel(part: ThinkingFoldState): string {
+  if (part.forApp) return "Thought";
   if (part.ms === undefined) return "Thinking";
   return `Thought for ${formatDuration(part.ms / 1000)}`;
 }

@@ -58,6 +58,7 @@
 	import OpenFolderButton from "../OpenFolderButton.svelte";
 	import { taskListFor } from "../../task-list-store.svelte.js";
 	import { showTaskStrip } from "../../task-list";
+	import { jobEnded } from "../../turn-ending";
 	import { chatStatus } from "../../work-status.svelte.js";
 	import GoalStrip from "./GoalStrip.svelte";
 	import { goalFor } from "../../goal-store.svelte.js";
@@ -332,7 +333,7 @@
 		     Renders nothing while there is no unfinished list. -->
 		<!-- TD-5124: the goal /goal set; gone once a done-check meets it. -->
 		<GoalStrip goal={goalFor(session.sessionId)} />
-		<TaskStrip items={tasks} {status} />
+		<TaskStrip items={tasks} {status} ended={jobEnded(chat.messages)} />
 		<!-- TD-5155: what a restart left held, above the pane's own queue.
 		     Renders nothing while nothing is held. -->
 		<HeldMessages

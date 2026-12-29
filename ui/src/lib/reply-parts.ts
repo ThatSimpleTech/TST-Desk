@@ -4,17 +4,21 @@
 // told the reader nothing: a run of finished calls to one tool folds into one
 // row, "fs_read × 12", that opens to the calls.
 //
-// The loop's own notes (a goal set, an item that meets it, a review round)
-// stood between the agent's sentences, about seven of them for a one-line
-// fix. They gather in one line under the reply that opens to all of them.
-// What the person must know stays where it happened: a pause, a changed goal,
-// an item reopened, a step undone, a stronger model asked for advice (its
-// answer stands with the notes). The agent's one-line answer to a question
-// only the loop asked goes with the note that repeats it.
+// The loop's own notes (a goal set, a review round) stood between the agent's
+// sentences, about seven of them for a one-line fix. They gather in one line
+// under the reply that opens to all of them. What the person must know stays
+// where it happened: a pause, a changed goal, a step undone, a stronger model
+// asked for advice (its answer stands with the notes).
+//
+// The reply is the result (TD-5607): what the agent answered about a step, an
+// item or the goal stands in none of these rows, only in its thinking. Once the
+// job has ended, all that came below its report folds into one row, "From the
+// last check", with the notes: up to 20 rows stood there.
 //
 // The parts themselves are untouched; this only groups what is drawn. `index`
 // is a part's place in the reply, which its fold state is keyed by.
 
+import { CORRECTED } from "./chat-message";
 import type { ChatPart, GoalNote, TodoNote, ToolBlock } from "./chat-message";
 
 export type NotePart = Extract<ChatPart, { kind: "todo" } | { kind: "goal" }>;
@@ -29,6 +33,8 @@ export interface ReplyLayout {
 	notes: NotePart[];
 	/** What closes the reply, under that line: how the job ended. */
 	closing: ChatPart[];
+	/** Of a job that has ended: what the agent did after its report, for the same line. */
+	after: ReplyRow[];
 }
 
 /** Calls that keep a row of their own: each has its own job, file or question
@@ -59,13 +65,40 @@ function quietTodo(note: TodoNote): boolean {
 	return !LOUD_TODO.has(note.kind) && !note.byApp;
 }
 
-function quietGoal(note: GoalNote): boolean {
-	if (note.answer === "closer" || note.answer === "unanswered") return true;
-	return note.scope === "step" && note.answer === "not_sure";
+function isQuiet(part: ChatPart): part is NotePart {
+	return part.kind === "todo" && quietTodo(part.todo);
 }
 
-function isQuiet(part: ChatPart): part is NotePart {
-	return (part.kind === "todo" && quietTodo(part.todo)) || (part.kind === "goal" && quietGoal(part.goal));
+/** An answer about a step or the goal says how far the work is: only that a step
+ *  was undone, which changed the person's files, stays. */
+function isForApp(part: ChatPart): boolean {
+	return part.kind === "goal" && (part.goal.scope !== "step" || part.goal.undone.length === 0);
+}
+
+/** What a row under the report is that folds away: thinking, and calls that have nothing
+ *  of their own to show. */
+function foldsAfter(row: ReplyRow): boolean {
+	if (row.kind === "run") return true;
+	return row.part.kind === "reasoning" || (row.part.kind === "tool" && !OWN_ROW.has(row.part.tool.name));
+}
+
+const isText = (row: ReplyRow): boolean => row.kind === "part" && row.part.kind === "text" && row.part.text !== "";
+const isCorrection = (row: ReplyRow): boolean =>
+	row.kind === "part" && row.part.kind === "moved" && row.part.line === CORRECTED;
+
+/** Take out of *rows* what the last check left below the report, and between a wrong report
+ *  and the one that takes its place. */
+function afterReport(rows: ReplyRow[]): ReplyRow[] {
+	const last = rows.findLastIndex(isText);
+	if (last < 0) return [];
+	const anew = rows.findLastIndex(isCorrection);
+	const report = rows.findLastIndex((row, at) => at < anew && isText(row));
+	const after: ReplyRow[] = [];
+	for (let at = rows.length - 1; at >= 0; at -= 1) {
+		if (!(at > last || (report >= 0 && at > report && at < anew)) || !foldsAfter(rows[at])) continue;
+		after.unshift(...rows.splice(at, 1));
+	}
+	return after;
 }
 
 /** "Yes.", "**Answer:** not closer, keep:": the most that stands before the
@@ -101,7 +134,8 @@ function repeatedAnswers(parts: readonly ChatPart[]): Map<number, string> {
 		if (part.kind === "goal") {
 			// The comparison before the end is read off the agent's own reply, so
 			// no line of that reply was only an answer.
-			note = part.goal.scope === "goal" ? null : part.goal;
+			// One that sorts its replies has taken the answer out already (TD-5607).
+			note = part.goal.scope === "goal" || part.clean ? null : part.goal;
 		} else if (part.kind === "text") {
 			// Only once the agent has said something after it: the last thing a
 			// reply says is never taken away.
@@ -122,6 +156,7 @@ export function replyRows(parts: readonly ChatPart[], rowComplete: boolean): Rep
 	const closing: ChatPart[] = [];
 	const answers = parts.some((part) => part.kind === "goal") ? repeatedAnswers(parts) : null;
 	parts.forEach((part, index) => {
+		if (isForApp(part)) return;
 		if (isQuiet(part)) {
 			notes.push(part);
 			return;
@@ -149,16 +184,13 @@ export function replyRows(parts: readonly ChatPart[], rowComplete: boolean): Rep
 		}
 		rows.push({ kind: "run", index, name: part.tool.name, blocks: [part.tool] });
 	});
-	return {
-		// One call is no run: it keeps the fold it always had.
-		rows: rows.map((row) =>
-			row.kind === "run" && row.blocks.length === 1
-				? { kind: "part", index: row.index, part: { kind: "tool", tool: row.blocks[0] } }
-				: row,
-		),
-		notes,
-		closing,
-	};
+	const after = rowComplete && closing.some((part) => part.kind === "ending") ? afterReport(rows) : [];
+	// One call is no run: it keeps the fold it always had.
+	const single = (row: ReplyRow): ReplyRow =>
+		row.kind === "run" && row.blocks.length === 1
+			? { kind: "part", index: row.index, part: { kind: "tool", tool: row.blocks[0] } }
+			: row;
+	return { rows: rows.map(single), notes, closing, after: after.map(single) };
 }
 
 /** "fs_read × 12", with how many failed. */

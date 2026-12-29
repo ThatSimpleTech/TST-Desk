@@ -30,6 +30,8 @@ export interface ReplyAuthor {
   model: string;
   /** It goes on from where the response before it was cut (TD-5502). */
   continues?: boolean;
+  /** The engine took out what the agent wrote for the app (TD-5607). */
+  clean?: boolean;
 }
 
 export interface ChatMessage {
@@ -96,6 +98,9 @@ export interface ChatMessage {
   /** The `message_id` this window sent the row with (TD-5508). The daemon's
    *  `user_turn` for it carries the same id as its `turn_id`. */
   sentId?: string;
+  /** Where in `text` the report begins that takes the place of the one above it
+   *  (TD-5607): copying and reading aloud begin there. */
+  standsFrom?: number;
   /** Where the latest model response began on this assistant row, so an
    *  `assistant_retract` can take it back off (TD-5159, chat-retract.ts). */
   responseMark?: ResponseMark;
@@ -124,7 +129,9 @@ export interface FailedTurn extends TurnFailure {
  *  segment renders intact. Thinking splits the same way, so each step's
  *  thinking sits right before what that step did, and the live step's is
  *  the last thing on the row. `moved` says that the account behind the model
- *  is empty and which backup answers from there; `steers` that a file the
+ *  is empty and which backup answers from there, or that a new report stands
+ *  below (TD-5607); a `goal` is `clean` when the engine took the answer it
+ *  repeats out of the text; `steers` that a file the
  *  agent wrote loads in later chats (TD-5579). */
 export type ChatPart =
   | { kind: "text"; text: string }
@@ -132,7 +139,7 @@ export type ChatPart =
   | { kind: "tool"; tool: ToolBlock }
   | { kind: "check"; check: CheckBlock }
   | { kind: "todo"; todo: TodoNote }
-  | { kind: "goal"; goal: GoalNote }
+  | { kind: "goal"; goal: GoalNote; clean?: boolean }
   | { kind: "moved"; line: string }
   | { kind: "resumed" }
   | { kind: "steers"; written: WrittenSteering }
@@ -157,6 +164,16 @@ export interface ThinkingPart {
   text: string;
   startedAt?: number;
   ms?: number;
+  /** Nothing but what the agent wrote for the app (TD-5607): no time was measured. */
+  forApp?: boolean;
+}
+
+/** What stands above a report that takes the place of the one before it (TD-5607). */
+export const CORRECTED = "This replaces the reply above:";
+
+/** The text of a reply that still stands: what copying and reading aloud take. */
+export function standingText(message: Pick<ChatMessage, "text" | "standsFrom">): string {
+  return message.standsFrom === undefined ? message.text : message.text.slice(message.standsFrom).trimStart();
 }
 
 /** What the todo loop did at this point in the reply (TD-5459), from a
