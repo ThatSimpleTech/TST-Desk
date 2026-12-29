@@ -16,6 +16,7 @@ from .net import is_private_or_loopback_url
 
 if TYPE_CHECKING:
     from .config import ModelConfig, TierConfig
+    from .keep_warm import KeepWarm
     from .last_request import FullReads
     from .protocol import CostUpdate
     from .provider import Usage
@@ -304,6 +305,8 @@ class CostTracker:
         self._prices: ModelConfig | None = None
         #: TD-5588: what the provider read again and why. The chat's loop sets it.
         self.full_reads: FullReads | None = None
+        # The chat's last request, for the calls that keep it remembered (TD-5596).
+        self.keep_warm: KeepWarm | None = None
 
     def carry(self, prior: PriorSpend) -> None:
         """Count what this chat spent before this loop started (JOURNEY1-14)."""
@@ -399,14 +402,17 @@ class CostTracker:
         self._notify(record, is_classifier=False)
         return cost
 
+    def prices_now(self, tier: TierName, cfg: TierConfig | None = None) -> TierConfig:
+        """*cfg*, or *tier*'s own entry, with the prices the catalog has now (TD-5468)."""
+        tier_cfg = cfg or self._config.tier(tier)
+        return tier_cfg if self._prices is None else current_prices(tier_cfg, tier, self._prices)
+
     def price_of_reading_again(
         self, tier: TierName, usage: Usage, cfg: TierConfig | None = None
     ) -> float:
         """What each token of *usage*'s call that was not remembered cost more than one
         that was (TD-5588), in dollars."""
-        tier_cfg = cfg or self._config.tier(tier)
-        if self._prices is not None:
-            tier_cfg = current_prices(tier_cfg, tier, self._prices)
+        tier_cfg = self.prices_now(tier, cfg)
         bill = prompt_bill(usage, tier_cfg)
         if not bill.uncached_tokens:
             return 0.0
@@ -482,9 +488,7 @@ class CostTracker:
         source: str = "",
     ) -> tuple[CallRecord, float]:
         """Build a CallRecord for *usage* and compute its dollar cost."""
-        tier_cfg = cfg or self._config.tier(tier)
-        if self._prices is not None:
-            tier_cfg = current_prices(tier_cfg, tier, self._prices)
+        tier_cfg = self.prices_now(tier, cfg)
         cost = compute_call_cost(usage, tier_cfg)
         bill = prompt_bill(usage, tier_cfg)
         uncached = bill.uncached_tokens

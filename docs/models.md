@@ -301,6 +301,16 @@ runs such a model. By hand it is `prompt_cache: false` on the role.
 A gateway of your own that passes the marker on needs a rule: see
 `prompt_caching` in [configuration.md](configuration.md).
 
+### A long wait in the middle of a turn
+
+A provider forgets a chat after some five minutes. When a build runs longer,
+or an approval waits for you, the next step would read the whole chat again at
+the full price. For Kimi K3.2 Flash on OpenRouter TST Desk keeps it awake: it
+sends the last request again every four minutes and asks for one word. That
+costs a 29th of reading the chat anew and ends before it costs more. It is on
+for that one model, because it was measured with it. To add a model or to turn
+it off, see `keep_prompt_warm` in [configuration.md](configuration.md).
+
 ## Grok as one of your models
 
 If you use the Grok CLI, it can sit on the picker beside your models. Its

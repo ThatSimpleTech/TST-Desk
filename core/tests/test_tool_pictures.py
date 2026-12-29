@@ -19,7 +19,6 @@ from tests.test_image_fit import screenshot_png
 from tests.test_image_steps import _looks_at, _Wire
 from tests.test_loop import wait_for_turn
 from tests.test_size_recovery import _config, _run
-from tstd.config import TierConfig
 from tstd.image_fit import image_bytes
 from tstd.mock import MockProvider, Script
 from tstd.protocol import ToolResult as ToolResultEvent
@@ -226,7 +225,8 @@ async def test_a_helper_gets_a_large_picture_in_its_final_form(
         }
     )
     runtime = _bind_runtime(parent, dispatcher, mock)
-    seeing: TierConfig = runtime.config.presets[runtime.config.active_preset].worker
+    seeing = runtime.config.presets[runtime.config.active_preset].worker
+    assert seeing is not None
     monkeypatch.setattr(seeing, "vision", True)
 
     await run_worker_child(parent=parent, task="Look at shot.png")

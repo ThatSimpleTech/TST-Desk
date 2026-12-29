@@ -24,13 +24,18 @@ from tstd.context import PromptAssembler
 from tstd.context.manifest import WorkspaceManifest, manifest_config_for_window
 from tstd.context.tokens import CHARS_PER_TOKEN, HeuristicTokenCounter
 from tstd.loop import agent_loop
-from tstd.mcp.deferral import CORE_TOOLS, NOT_YET, SMALL_WINDOW, core_tools
+from tstd.mcp.deferral import CORE_TOOLS, NOT_YET, core_tools
 from tstd.mock import MockProvider, Script
 from tstd.model_setup import default_max_output
 from tstd.provider import ChatMessage
 from tstd.router import TierRouter
 from tstd.session import Session, SessionRunner
-from tstd.small_window import FOLDERS_WINDOW_PERCENT, PURPOSES, SMALL_CORE_TOOLS
+from tstd.small_window import (
+    FOLDERS_WINDOW_PERCENT,
+    PURPOSES,
+    SMALL_CORE_TOOLS,
+    SMALL_WINDOW,
+)
 from tstd.todo_loop import worded_for
 from tstd.tools.registry import Tool
 

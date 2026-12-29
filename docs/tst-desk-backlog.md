@@ -18905,4 +18905,23 @@ request as too big. The older ones were made smaller then, and the provider read
 - [x] The first request to a 16,000 token model in a project of 3,000 files takes less than half of what it may hold,
       and a whole job reads, edits, checks and ends there without a fold
 
-**Size:** 5 · **Depends on:** TD-5556, TD-5588 · **Status:** In review
+**Size:** 8 · **Depends on:** TD-5556, TD-5588 · **Status:** In review
+
+### TD-5596 — A long wait doesn't cost the whole chat again
+
+A provider remembers a chat for some five minutes. While a build runs longer, or an approval waits, it forgets, and the
+next step reads everything again at the full price. In the recorded chats 42 of 42 waits over five minutes lost it.
+
+- [x] While a tool runs, the user is asked or background workers are waited for, the last request goes out again every
+      four minutes with room for one word. The answer is thrown away, and the chat shows nothing of it
+- [x] What the calls cost is in the chat's sum, under its spend cap and in the audit log, and not in the turn's cost
+- [x] They end before they cost as much as reading the chat once, on Stop, after the computer slept, and when a call
+      fails
+- [x] Where a call finds nothing remembered, gets a long answer or is refused, the model gets no more of them until TST
+      Desk starts again. What a server refuses about such a call changes nothing about the chat's own requests
+- [x] The call never waits for a server's slot and never holds the turn up
+- [x] Only for models in `keep_prompt_warm`. The list has the one that passed a paid test, Kimi K3.2 Flash on OpenRouter
+- [ ] Between two messages of the user nothing is kept: nobody knows whether there will be a next one
+- [ ] A helper's own steps are not kept, and neither is a turn that waits on after a restart
+
+**Size:** 5 · **Depends on:** TD-5588, TD-5595 · **Status:** In review

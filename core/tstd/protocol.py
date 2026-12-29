@@ -4741,7 +4741,8 @@ class FullRead(BaseModel):
 #: with no prices whose host reported no cost, which the figures above count as 0, so
 #: the meter shows a floor (`$1.20+`) and says the spend cap cannot see them (TD-5458).
 #: `full_reads` says why the provider read again at full price what the chat had sent
-#: before (TD-5588).
+#: before (TD-5588). The calls that keep a provider's memory while a turn waits
+#: (`keep_prompt_warm`, TD-5596) count in this session's spend and not in the turn's.
 class CostUpdate(DaemonEvent):
     """Accrued cost for the session."""
 

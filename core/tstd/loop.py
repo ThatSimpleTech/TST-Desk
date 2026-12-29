@@ -103,6 +103,7 @@ from .fallback import BackupChain, TurnBackups, announce_switch, backup_wanted
 from .goal_steps import GATE_CODE, NO_GOAL, PUNCH_NO_GOAL, TurnGoalSteps, sets_goal
 from .hooks import HOOK_BLOCKED_NOTE, with_hook_context
 from .image_fit import fit_images
+from .keep_warm import KeepWarm, kept_warm
 from .keychain import KeychainError
 from .last_request import FullReads
 from .local_time import with_sent_note
@@ -915,7 +916,7 @@ async def _stream_and_parse(
         ),
         session.router.fast_extra_body if session.router is not None else None,
     )
-    asked = time.time()
+    asked, clock = time.time(), time.monotonic()
     stream = _stream_turn(
         provider,
         model_slug,
@@ -1060,6 +1061,18 @@ async def _stream_and_parse(
             on_usage(usage)
     elif began and tracker.full_reads is not None:
         tracker.full_reads.answering(server, model_slug, time.time())
+    if tracker.keep_warm is not None:
+        # TD-5596: what a long wait would have the provider forget.
+        sent = ChatCompletionRequest(
+            model=model_slug,
+            messages=list(messages),
+            tools=tool_definitions,
+            extra_body=level,
+            cache_prompt=cache_prompt,
+        )
+        tracker.keep_warm.answered(
+            provider, sent, usage, tier, tier_cfg, took=time.monotonic() - clock
+        )
 
     # TD-5569: arguments can spell half a character too, and every reader of
     # them (a path, a file's text) would fail on it.
@@ -1865,7 +1878,8 @@ async def _dispatch_and_append_results(
 
     await append_ended()
     if to_run:
-        await dispatcher.dispatch_many(to_run, session, on_result=on_result)
+        async with kept_warm(session):
+            await dispatcher.dispatch_many(to_run, session, on_result=on_result)
         # A call that no other one waits for any more, when one before it was left out.
         for call_id, _, arguments in dispatch_items:
             if call_id in ended:
@@ -2386,6 +2400,7 @@ async def agent_loop(
     tracker = CostTracker(config)
     tracker.full_reads = FullReads()
     tracker.full_reads.go_on_from(session.event_log.all_events)
+    tracker.keep_warm = KeepWarm(session, tracker, config)
     # JOURNEY1-14: carry what this chat spent before this loop started, so
     # the meter and the spend cap go on across a restart. Before the tracker
     # is published, so nothing recorded meanwhile is counted twice. A read
@@ -2855,7 +2870,8 @@ async def agent_loop(
         """
         nonlocal todo_end
         if owes_the_turn(session):
-            await wait_for_workers(session)
+            async with kept_warm(session):
+                await wait_for_workers(session)
             if session.cancel_requested:
                 return "over"
             if session.stop_turn_requested:

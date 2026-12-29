@@ -135,6 +135,7 @@ with the reason under the field. Line endings stay as the file has them.
 | `workflow` | mapping | see below | Limits for the `workflow` tool, which runs workers side by side while a session's Ultracode switch is on (TD-5195). Omitted means the defaults: 3 at once, 8 a call. |
 | `model_refresh` | mapping | see below | Refresh every model's prices, windows and slug spelling in the background (TD-5197), while Settings → About → Check online in the background is on. Omitted means on, every 24 hours. |
 | `prompt_caching` | list of rules | the shipped list | Hosts and models that keep a prompt for the next request only when asked to (TD-5526, §2 `prompt_caching`): Claude models on OpenRouter and with a key from Anthropic. TST Desk asks by itself where a rule matches. Set `[]` to never ask. Omitted in an older user copy is filled from the shipped file at load. |
+| `keep_prompt_warm` | list of rules | the shipped list | Models whose server is asked again for one word every few minutes while a turn waits long, so that it does not forget the chat (TD-5596, §2 `keep_prompt_warm`). The shipped list has one model, Kimi K3.2 Flash on OpenRouter. Set `[]` to never do it. Omitted in an older user copy is filled from the shipped file at load. |
 | `vision_models` | list of name patterns | the shipped list | Model names that take images, for a tier with no `vision` line whose server has not said (TD-5435, §2 `vision_models`). Set `[]` to stop matching names. Omitted in an older user copy is filled from the shipped file at load. |
 | `shell` | mapping | see below | The read-only shell list (TD-5103): commands that run without asking. Omitted in an older user copy means the whole built-in list, on. Config can shrink it or switch it off, never add to it. |
 | `remote` | mapping | see below | Opt-in Tailscale bind. Omitted in an older user copy is filled from the shipped file at load. Empty `bind` is loopback only. |
@@ -1624,6 +1625,58 @@ prompt_caching:
 
 Your list replaces the shipped one, so repeat the shipped rules you still
 need.
+
+### `keep_prompt_warm`
+
+A server that keeps a prompt forgets it after some five minutes. A build, an
+approval or a question to you often takes longer, and then the next step reads
+the whole chat again at the full price. For the models listed here TST Desk
+sends the last request again every `seconds` while the turn waits, with room
+for one word of answer (`max_tokens: 1`), and throws the answer away
+(TD-5596):
+
+| Key | Type | Default | Effect |
+|---|---|---|---|
+| `host` | string | *required* | The host name in the tier's address, such as `openrouter.ai`. |
+| `models` | list of name patterns | *required* | The models, by name without the `provider/` prefix, ignoring case. `*` and `?` are wildcards. |
+| `seconds` | float > 0 | `240` | How long after one call the next goes out. Shorter than what the server keeps a prompt for: most say 300 seconds. |
+
+The calls count toward the chat's spend and its spend cap, not toward the cost
+of the turn, and the audit log has each of them with the source `keep`.
+Nothing of them shows in the chat. They go out while a command or another tool
+runs, while an approval or a question waits for you, and while the turn waits
+for its background workers; not between two of your messages, and not for the
+steps of a helper.
+
+They end by themselves:
+
+- when the next one would bring them to what reading the chat once costs more.
+  With the shipped model that is after 28 calls, some 110 minutes;
+- when you press Stop, when the chat's spend cap is reached, when the computer
+  slept, and when the call fails for a while (a rate limit, a server that is
+  down);
+- for that model until TST Desk starts again, when a call found nothing
+  remembered, was answered with more than 50 tokens or was refused.
+
+A tier is only kept when its `cache_read_price` is above zero and below its
+`input_price`; `prompt_cache: false` turns it off for the tier. When every slot
+of the server is taken (`model_concurrency`), the call waits for none.
+
+The shipped list has the models it was measured with. With Kimi K3.2 Flash on
+OpenRouter 98.6 % of a chat of 17,650 tokens were still remembered after 20
+minutes, and nothing without the calls; one of them cost a 29th of reading the
+chat anew. A server that does not start its five minutes anew when a prompt is
+read gains nothing by it: there the first calls find nothing and end.
+
+<!-- verify: model -->
+```yaml
+keep_prompt_warm:
+  - host: openrouter.ai
+    models: [kimi-k3.2-flash]
+    seconds: 240
+```
+
+Your list replaces the shipped one here too.
 
 ### `vision_models`
 
@@ -3429,7 +3482,7 @@ for a session with the `set_tier` message.
 | `output_price` | float ≥ 0 | *required* | Dollars per **million** completion tokens. |
 | `cache_read_price` | float ≥ 0 | *required* | Dollars per **million** prompt tokens served from cache. |
 | `cache_write_price` | float ≥ 0 | unset | Dollars per **million** prompt tokens the provider stores in its cache on a call, when it charges more for those than `input_price` (1.25 times input on Anthropic models). Counted from the response's `prompt_tokens_details.cache_write_tokens`. Unset charges them at `input_price`, which is what the meter did before this key existed (TD-5280). The model-card refresh fills it in when the host's list has it, or a `prompt_caching` rule knows it and the entry has none (TD-5526). |
-| `prompt_cache` | bool | `true` | Ask for prompt caching where a `prompt_caching` rule matches the model (TD-5526, §2). `false` stops asking; a model on Anthropic's own server is then asked through Chat Completions. Settings' **Prompt caching** switch writes it. No effect on a model without a rule. |
+| `prompt_cache` | bool | `true` | Ask for prompt caching where a `prompt_caching` rule matches the model (TD-5526, §2). `false` stops asking; a model on Anthropic's own server is then asked through Chat Completions. Settings' **Prompt caching** switch writes it. `false` also stops the calls of `keep_prompt_warm` (§2). No effect on a model without a rule. |
 | `context_window` | int > 0 | *required* | The compaction budget — see below. For a model added from Ollama, the walkthrough's test writes the window Ollama reports for it. |
 | `max_output_tokens` | int > 0 | *required* | Sent as `max_tokens` on the tier's requests, and the answer reservation subtracted from `context_window` — see below. A turn's reply that spends all of it thinking, or stops inside a tool call, is asked once more with a larger cap, and a larger cap that worked is where the session's later calls to that model start; see "A reply that spends the whole cap thinking" below (TD-5233, TD-5461). |
 | `vision` | bool or unset | unset | Whether PNG/JPEG/GIF/WebP attachments are accepted on user turns routed to this tier (TD-4705), and whether `fs_read` returns an image file, or PDF page images on request, as an image the model sees (TD-5130). `true` or `false` always wins. Unset follows the model (TD-5435): on when its server's model list says it takes images, otherwise when its name matches `vision_models`, otherwise off — see §2 `vision_models`. Set `true` for a model that reads images but neither says so; set `false` to keep images away from one that does. |

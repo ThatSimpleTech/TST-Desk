@@ -25183,3 +25183,23 @@ Left as it was:
 - The sentence about a small window stands below 32,000 tokens, not up to 32,768: there it would say of itself that it
   goes better from 32,000 up. Under 12,000 tokens it says "questions and single files". It is a sentence, not a lock.
 - With `tools.core_set: false` every tool goes in every request, also to a small model, as that setting says.
+
+## 2026-12-29 — TD-5596: small calls that keep a provider's memory while a turn waits (Class B)
+
+- Only models that passed a paid test have a line in `keep_prompt_warm`: today Kimi K3.2 Flash on OpenRouter. Whether a
+  hit starts the five minutes anew differs from provider to provider, and where it doesn't the calls cost and save
+  nothing. Other option: every model with a price for remembered text.
+- The list is a setting of its own and not a field of `prompt_caching`, because such a rule also sends a marker, and may
+  move the model to another API. There is no switch in Settings; `prompt_cache: false` turns it off, too.
+- The calls of one wait end when the next would bring them to what reading the chat once costs more: 28 with that
+  model's prices. A wait nobody can know the length of costs at most twice that way.
+- Counted is from when the last call ended. The first one counts from when the last reply was asked for, at the earliest
+  a quarter of the time after its end: a reply that took two minutes may have used them up already.
+- Nothing remembered, more than 50 tokens of answer or a refusal turn it off for that server and model until the next
+  start, and not in `config.yaml`. The one miss that comes by chance in some two thousand calls does that as well.
+- A small call that is under way when the tool ends is given up, and what it cost is not known then. The turn's next
+  request would otherwise wait for it, or for its slot. With the prices above it is a fiftieth of a cent.
+- It takes no place in the line for a server's slots. All taken, it looks again after five seconds for as long as the
+  provider can still remember.
+- Such a request is marked `aside`: what the server refuses about `max_tokens: 1` is not learned (TD-5516), or the limit
+  would be left out of the chat's own requests.
