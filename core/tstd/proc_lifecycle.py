@@ -15,6 +15,8 @@ import os
 from collections.abc import Callable
 from typing import Any, cast
 
+from .in_time import in_time
+
 # A child that survives SIGKILL must not pin the daemon. The shell tool
 # already bounds its post-kill wait at five seconds; git and sandbox
 # children share that grace. Keychain passes a shorter one (TD-1105).
@@ -33,14 +35,8 @@ async def finish_subprocess(
     ``TimeoutError`` and ``CancelledError`` propagate only after the
     transport has been closed, or after *reap_timeout* has elapsed.
     """
-    task = asyncio.current_task()
-    cancels = task.cancelling() if task is not None else 0
     try:
-        ended = await asyncio.wait_for(proc.communicate(input=stdin), timeout=timeout)
-        # Python 3.11's ``wait_for`` drops a cancel that lands as the child ends.
-        if task is not None and task.cancelling() > cancels:
-            raise asyncio.CancelledError
-        return ended
+        return await in_time(proc.communicate(input=stdin), timeout=timeout)
     except (TimeoutError, asyncio.CancelledError):
         await reap_subprocess(proc, timeout=reap_timeout)
         raise

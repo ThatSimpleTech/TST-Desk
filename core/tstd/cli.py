@@ -38,6 +38,7 @@ from .cli_questions import prompt_questions
 from .config import DEFAULT_MAX_RUN_SECONDS
 from .credit import CREDIT_CODES, QUOTA_EXHAUSTED
 from .goal_end import FOR_THE_APP
+from .in_time import in_time
 from .logging import user_data_dir
 from .protocol import PROTOCOL_VERSION
 from .provider import RetryConfig, worst_case_retry_seconds
@@ -223,7 +224,7 @@ async def _recv_event(ws: Any, timeout_secs: float | None) -> dict[str, Any]:
             raw = await ws.recv()
         else:
             remaining = max(0.1, deadline - time.monotonic())
-            raw = await asyncio.wait_for(ws.recv(), timeout=remaining)
+            raw = await in_time(ws.recv(), timeout=remaining)
         if isinstance(raw, bytes):
             raw = raw.decode()
         if not isinstance(raw, str):

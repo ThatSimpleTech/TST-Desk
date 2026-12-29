@@ -36,6 +36,7 @@ from .compaction import ContextMeter, window_user_turns
 from .event_memory import share_repeated
 from .held_asks import HELD, HELD_CODE, IMPORT_HELD, REFUSED, HeldAsks, call_key
 from .hooks import HookRunner
+from .in_time import in_time
 from .local_time import SentAt, sent_now
 from .logging import KeyStreams, get_logger, redact_structure
 from .message_ids import AcceptedMessages
@@ -1975,7 +1976,7 @@ class Session:
                     # Shield the future so expiry does not cancel it; a
                     # late approve/deny then resolves nothing (done check
                     # in resolve_approval) instead of raising.
-                    approved, detail = await asyncio.wait_for(asyncio.shield(fut), timeout)
+                    approved, detail = await in_time(asyncio.shield(fut), timeout)
                 except TimeoutError:
                     timed_out, approved, detail = True, False, None
         except asyncio.CancelledError:

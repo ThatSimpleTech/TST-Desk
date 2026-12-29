@@ -15,6 +15,8 @@ import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
+from .in_time import in_time
+
 
 class DrainHold:
     """When new local turns are refused, or wait (TD-5023).
@@ -90,7 +92,7 @@ class DrainHold:
         while self.between_steps:
             left = None if self._closed or self._ends is None else self._ends - self._clock()
             with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(self._changed.wait(), left)
+                await in_time(self._changed.wait(), left)
 
 
 __all__ = ["DrainHold"]

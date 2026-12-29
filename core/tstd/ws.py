@@ -45,6 +45,7 @@ from . import __version__
 from .attachments import WS_MAX_FRAME_BYTES
 from .data_version import read_only
 from .identity import load_or_mint_machine_id
+from .in_time import in_time
 from .logging import get_logger
 from .net_log import host_class
 from .peer_policy import ALERTS_FEATURE, LOOPBACK_PLAIN, PeerView, classify
@@ -175,7 +176,7 @@ async def _close_client(
         OSError,
     ):
         try:
-            await asyncio.wait_for(conn.close(code, reason), _SHUTDOWN_CLOSE_SECONDS)
+            await in_time(conn.close(code, reason), _SHUTDOWN_CLOSE_SECONDS)
         except TimeoutError:
             transport = getattr(conn, "transport", None)
             if transport is not None:
@@ -999,7 +1000,7 @@ class WebSocketServer:
         # `pair` from a remote peer redeeming a code (TD-5014).
         device_id: str | None = None
         try:
-            raw = await asyncio.wait_for(websocket.recv(), timeout=self._handshake_timeout)
+            raw = await in_time(websocket.recv(), timeout=self._handshake_timeout)
             if not isinstance(raw, str):
                 raise HandshakeError("bad_request", "Handshake must be text")
             if handshake_type(raw) == "pair":

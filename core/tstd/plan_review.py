@@ -21,6 +21,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from .in_time import in_time
 from .protocol import (
     DaemonEvent,
     GoalAnswer,
@@ -119,7 +120,7 @@ async def _wait(fut: asyncio.Future[PlanReply], limit: float | None) -> PlanRepl
     try:
         # Shielded so expiry leaves the future alone: a late review then
         # finds it gone from the map and is refused, never half-applied.
-        return await asyncio.wait_for(asyncio.shield(fut), limit)
+        return await in_time(asyncio.shield(fut), limit)
     except TimeoutError:
         return PlanReply("timed_out")
 
