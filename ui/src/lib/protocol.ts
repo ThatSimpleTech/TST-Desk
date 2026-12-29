@@ -4401,6 +4401,14 @@ export interface SteeringFileDiff {
   after?: string | null;
 }
 
+/** A scheduled job before a change that the agent proposes (TD-5602). */
+export interface JobAsItIs {
+  instruction: string;
+  cadence?: string | null;
+  next_run?: string | null;
+  timezone?: string | null;
+}
+
 /** The agent proposed a scheduled job; nothing is scheduled yet (TD-5263).
  *
  *  The card shows `instruction` whole, when it would run and the `workspace`, which is the
@@ -4418,6 +4426,11 @@ export interface ScheduleProposal extends DaemonEvent {
   next_run?: string | null;
   timezone?: string | null;
   next_runs?: string[];
+  job_id?: string | null;
+  stop?: boolean;
+  paused?: boolean;
+  asks_again?: boolean;
+  was?: JobAsItIs | null;
 }
 
 /** How a schedule proposal ended (TD-5263).

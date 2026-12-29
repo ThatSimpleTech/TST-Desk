@@ -683,7 +683,7 @@ def register_builtin_handlers(
     dispatcher.register_handler("show_artifact", partial(show_artifact, service=shown_artifacts))
     dispatcher.register_handler("propose_steering_edit", propose_steering_edit)
     # TD-5263: the job list is read from the daemon's own data dir.
-    dispatcher.register_handler("schedule_propose", schedule_propose)
+    dispatcher.register_handler("schedule_propose", partial(schedule_propose, data_dir=data_dir))
     dispatcher.register_handler("schedule_list", partial(schedule_list, data_dir=data_dir))
     dispatcher.register_handler("task_list", task_list)
     dispatcher.register_handler("ask_user", ask_user)

@@ -3129,6 +3129,8 @@ class GetCodeFeed(ClientMessage):
 #: too. Templates may carry it (TD-3819). Does not run the job. Acked with `job_list`
 #: (TD-3805). From a paired phone, every save but a pause of an existing job (`id` with
 #: `paused: true`) is the phone permission `unattended_runs` (TD-5298).
+#: With `proposal_id` of a proposal that changes a job, that change is saved, with the
+#: `instruction` and the `cadence` as the person edited them on the card (TD-5602).
 class SaveJob(ClientMessage):
     """Create or replace a scheduled job (TD-3805, TD-3810).
 
@@ -6527,6 +6529,15 @@ class SteeringFileDiff(BaseModel):
     after: str | None = None
 
 
+class JobAsItIs(BaseModel):
+    """A scheduled job before a change that the agent proposes (TD-5602)."""
+
+    instruction: str
+    cadence: str | None = None
+    next_run: str | None = None
+    timezone: str | None = None
+
+
 #: @guide The agent proposed a scheduled job with `schedule_propose`; nothing is
 #: scheduled. Carries `proposal_id`, the whole `instruction`, `cadence` or `next_run`,
 #: `timezone`, `next_runs` (the next few times, UTC) and `workspace`, which is the
@@ -6534,7 +6545,12 @@ class SteeringFileDiff(BaseModel):
 #: model, `timezone` is the one the person's last message was sent from (TD-5534). Only
 #: the person's Save creates the job, by sending `save_job` with `proposal_id` and
 #: `proposal_session_id`; the daemon then marks the job `origin: agent` itself, and such
-#: a job does not run under skip-all (TD-5263).
+#: a job does not run under skip-all (TD-5263). With `job_id` it changes that job of the
+#: same project instead (TD-5602): the fields are the job as it would be, `was` is the job
+#: as it is, `paused` whether it would be paused, and `asks_again` that its `permissions`
+#: go from `free` back to `ask`, because the agent gives it other work. `stop` pauses it
+#: and changes nothing else; `instruction` is empty then, and `was` has it. Save is the
+#: same message, without an `id`.
 class ScheduleProposal(DaemonEvent):
     """The agent proposed a scheduled job; nothing is scheduled yet (TD-5263).
 
@@ -6555,6 +6571,11 @@ class ScheduleProposal(DaemonEvent):
     next_run: str | None = None
     timezone: str | None = None
     next_runs: list[str] = Field(default_factory=list)
+    job_id: str | None = None
+    stop: bool = False
+    paused: bool = False
+    asks_again: bool = False
+    was: JobAsItIs | None = None
 
 
 #: @guide How a schedule proposal ended: `saved` (with `job_id`), `dismissed`, or

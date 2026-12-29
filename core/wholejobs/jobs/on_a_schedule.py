@@ -2,7 +2,7 @@
 
 import asyncio
 
-from wholejobs import Job, call, equal, holds, job, say, todo
+from wholejobs import Job, Message, call, equal, holds, job, say, todo
 
 REPORT, SEND = "Write report.txt", "Send it"
 CHECK = "test -s report.txt"
@@ -68,3 +68,78 @@ async def scheduled_job_runs(j: Job) -> None:
     told = [(run["trigger"], run["outcome"], run["card"]) for run in listed["runs"]]
     equal(told, [("schedule", "needs_you", "needs_you")], "the runs of the job")
     equal(j.read("report.txt"), "well\n", "the report")
+
+
+@job(
+    "Asked for another hour and then for a pause, the agent proposes each, and the job changes "
+    "only on the person's yes."
+)
+async def agent_changes_a_job(j: Job) -> None:
+    window = await j.open_chat()
+    text = "Read the mail and write mail.txt."
+    saved = await window.ask(
+        "save_job",
+        "job_list",
+        instruction=text,
+        workspace=str(j.work),
+        cadence="0 7 * * *",
+        timezone="UTC",
+        deliver_to="window",
+    )
+    job_id = str(saved["saved"])
+
+    async def entry() -> tuple[object, ...]:
+        (row,) = (await window.ask("list_jobs", "job_list"))["jobs"]
+        return row["id"], row["instruction"], row["cadence"], row["paused"]
+
+    async def answer(card: Message, kind: str, **more: object) -> None:
+        fields = {"proposal_id": card["proposal_id"], **more}
+        await window.send(kind, **fields)
+        await window.wait("schedule_proposal_decision")
+
+    async def yes(card: Message) -> None:
+        # What the window sends: the card as it shows it, and never the job's id.
+        await answer(
+            card,
+            "save_job",
+            proposal_session_id=window.chat,
+            workspace=card["workspace"],
+            instruction=card["instruction"],
+            cadence=card["cadence"],
+            next_run=card["next_run"],
+            timezone=card["timezone"],
+        )
+
+    before = (job_id, text, "0 7 * * *", False)
+    j.model.will(
+        call("schedule_list", asked="an hour later"),
+        call("schedule_propose", job_id=job_id, cadence="0 8 * * *", asked=job_id),
+        say("It is proposed.", asked=f"Job {job_id} is as it was"),
+    )
+    await window.say("Make the mail job an hour later.")
+    card = window.all("schedule_proposal")[-1]
+    equal((card["job_id"], card["stop"]), (job_id, False), "which job the card names")
+    equal((card["was"]["cadence"], card["cadence"]), ("0 7 * * *", "0 8 * * *"), "its hours")
+    equal(await entry(), before, "the job before the person's yes")
+    await yes(card)
+    after = (job_id, text, "0 8 * * *", False)
+    equal(await entry(), after, "the job after it")
+
+    j.model.will(
+        call("schedule_propose", job_id=job_id, stop=True, asked="while I am away"),
+        say("The pause is proposed.", asked=f"Job {job_id} is as it was"),
+    )
+    await window.say("No mail job while I am away, please.")
+    card = window.all("schedule_proposal")[-1]
+    equal((card["stop"], card["was"]["instruction"]), (True, text), "the card for the pause")
+    await answer(card, "dismiss_schedule_proposal", session_id=window.chat)
+    equal(await entry(), after, "the job after a no")
+
+    j.model.will(
+        call("schedule_propose", job_id=job_id, stop=True, asked="do pause it"),
+        say("Proposed once more.", asked=f"Job {job_id} is as it was"),
+    )
+    await window.say("I was wrong, do pause it.")
+    await yes(window.all("schedule_proposal")[-1])
+    equal(await entry(), (*after[:3], True), "the job after the yes to the pause")
+    equal(j.files(), {}, "what ran meanwhile")
