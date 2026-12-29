@@ -10107,7 +10107,7 @@ class Daemon:
         return (await self._setup_state_event()).model_dump_json()
 
     async def _handle_set_awake_on_battery(self, msg: SetAwakeOnBattery) -> str:
-        """The switch "Stay awake on battery too": ``power.stay_awake`` (TD-5598)."""
+        """The switch "Keep the computer awake on battery too": ``power.stay_awake`` (TD-5598)."""
         refused = managed_guard.locked_refusal(self.config, ["power.stay_awake"])
         if refused is not None:
             return build_error("managed_by_policy", refused)
