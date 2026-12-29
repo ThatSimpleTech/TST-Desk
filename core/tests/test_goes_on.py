@@ -21,7 +21,8 @@ import pytest
 from tests.machine_helpers import loopback_serve
 from tests.test_dispatch import make_config, wait_for_turn
 from tests.test_server_wait import _call, _say, _turns, _until
-from tstd import plan_review, questions, session_persist
+from tstd import plan_review, questions, session_lifecycle, session_persist
+from tstd.boundary_config import BoundaryConfig, CapsSection
 from tstd.config import ModelConfig
 from tstd.daemon import Daemon
 from tstd.mock import MockProvider, Script
@@ -717,6 +718,48 @@ async def test_after_a_second_crash_at_the_same_step_it_waits_for_the_person(
         session = _chat(daemon, sid)  # one more restart meanwhile does not let it go on
         await _until(lambda: session.state == "paused")
         assert not mock.calls
+
+
+@pytest.mark.parametrize("ending", ["stop", "crash"])
+@pytest.mark.parametrize("why", ["guard", "cap"])
+async def test_a_paused_turn_is_paused_again_until_the_person_resumes_it(
+    tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch, why: str, ending: str
+) -> None:
+    """Nothing is asked of the model in the pause, before the restart and after it."""
+    data, copy, calls = tmp_path / "d", tmp_path / "copy", 0
+    caps = CapsSection(max_iterations=2 if why == "cap" else None)
+    read = session_lifecycle.boundary_from_mapping
+
+    def with_caps(*args: Any) -> BoundaryConfig:
+        config = read(*args)
+        config.caps = caps
+        return config
+
+    monkeypatch.setattr(session_lifecycle, "boundary_from_mapping", with_caps)
+
+    def again(messages: list[ChatMessage]) -> Script:
+        nonlocal calls
+        calls += 1
+        return _call("fs_read", path="same.txt") if calls < 40 else _say("Done.")
+
+    (work / "same.txt").write_text("the same\n")
+    async with _daemon(data, again, ask=True) as (daemon, _):
+        session = await _asked(daemon, work, "Go.")
+        await _until(lambda: session.state == "paused")
+        _crash(data, copy)
+        before = [e for e in _of(session, SessionState) if e.state == "paused"][-1].reason
+        asked = calls
+    calls = 39
+    async with _daemon(copy if ending == "crash" else data, again, ask=True) as (daemon, _):
+        session = _chat(daemon, session.id)
+        await _until(lambda: session.state == "paused")
+        await asyncio.sleep(0.1)
+        assert calls == 39 and asked >= 2
+        assert [e for e in _of(session, SessionState) if e.state == "paused"][-1].reason == before
+        caps.max_iterations = None
+        await session.resume()
+        assert not (await _ended(session, 1)).failed
+        assert calls == 40
 
 
 @pytest.mark.parametrize("what", ["folder gone", "damaged", "newer", "not the turn"])

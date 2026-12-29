@@ -155,10 +155,9 @@ server) or `waiting for approval`.
 
 A paused turn or one parked on an approval never finishes by itself, so by
 default it does not hold the deploy up (TD-5155): `tst drain` lists it
-under "Waiting on the user" and still exits 0. The restart seals it as
-"Cut off by a restart" with a Continue chip (TD-5018), except a turn that
-waits for its model server, which goes on waiting. Any message the
-daemon had accepted for that session comes back held above the composer,
+under "Waiting on the user" and still exits 0. After the restart the turn is
+there again and waits on: the pause, the card or the model server (TD-5587).
+Any message the daemon had accepted for that session comes back held above the composer,
 with Send and Remove; nothing is sent by itself. Attached images do not
 survive the restart: a held message keeps its text and says how many
 images it lost. Pass `--strict` to exit 2 for paused and approval turns
@@ -167,8 +166,8 @@ too, when you would rather wait for the person.
 The hold refuses only verbs that start a turn. Continue (`resume`),
 Approve and Deny still pass, so a person who clicks one between `tst drain`
 returning 0 and the stop sets that turn running again, and the restart
-then cuts it. Nothing is lost (TD-5018 seals the cut turn and offers
-Continue), but the turn has to be picked up again. Stop the daemon promptly
+then cuts it. The turn goes on by itself afterwards (TD-5587), but a command
+that ran at that moment ends in the middle. Stop the daemon promptly
 after `tst drain` returns, or use `--strict` when someone may be at the
 window (TD-5158).
 
