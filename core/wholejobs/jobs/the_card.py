@@ -62,11 +62,31 @@ async def card_asks(j: Job) -> None:
     await _shown(window, end, {"state": "needs_you", "line": ask, "more": 0, "wakes": False})
 
 
-@job("What comes by itself is no question: the card says that it waits, and who writes then.")
+@job("What comes by itself is no question: the card says what for, and the person says when.")
 async def card_waits(j: Job) -> None:
     comes = "The web address is being set up until Friday."
     _writes(j, _blocked(waits_for=comes))
     j.model.will(say(f"Goal: waiting, {comes}", asked="exit code: 0"))
+    window = await j.open_chat()
+    end = await window.say(PLEASE, approving=True)
+    await _shown(window, end, {"state": "waiting", "line": comes, "more": 0, "wakes": False})
+    # "It's finished, go on" sends this word, and the step that waited is the job's again.
+    j.model.will(
+        todo((PAGE, "done", "check.sh passed"), (ONLINE, "done", "it is there"), asked="Continue"),
+        say("Yes, check.sh passed.\n\nThe page is online.", asked="You marked"),
+        call("shell", command=CHECK, asked="Review round 1"),
+        say("Goal: met", asked="exit code: 0"),
+    )
+    end = await window.say("Continue", approving=True)
+    equal(end["card"]["state"], "done", "the card once it is finished")
+
+
+@job("An agent that waits and does not say for what asks to be written to.")
+async def card_waits_for_nothing_named(j: Job) -> None:
+    _writes(j, todo((PAGE, "done", "check.sh passed"), (ONLINE, "done", "it is on its way")))
+    j.model.will(
+        say("Goal: waiting", asked="exit code: 0"), say("Goal: waiting", asked="end again")
+    )
     window = await j.open_chat()
     end = await window.say(PLEASE, approving=True)
     line = "Write to me when it is finished."

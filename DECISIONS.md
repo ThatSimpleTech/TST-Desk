@@ -25652,7 +25652,7 @@ Left as it was:
 - "Not run: npm run deploy" stands below the card as it did: it is the only place that says so.
 - What the card leaves out stands in the Plan pane: failed checks, files changed since and work left from before are
   below the list there. While a turn runs they are hidden, because they are about the turn before.
-- "Go on now" is only on the last message of a chat, and it sends "Continue".
+- The button on the card "Waiting" is only on the last message of a chat, and it sends "Continue".
 
 ## 2026-12-29 — TD-5608: checks and merges (Class B)
 
@@ -25800,9 +25800,14 @@ Left as it was:
   the person's limit for the whole of it.
 - What a chat waits for at the end of a turn are the commands named in the agent's sentence, or else those that outlived
   their time or were waited for before. A server that was started in the background is neither.
-- A card that waits and that nothing will wake says "Write to me when it is finished." What the agent waits for then
-  stands with the step in the Plan pane. If the person stops the command that would have woken the chat, "Go on now" is
-  back.
+- The card "Waiting" says what for also when nothing will wake the chat. Its button then reads "It's finished, go on":
+  "Go on now", as on a wait that runs, sounded as if the work went on by itself later. "Write to me when it is
+  finished." is left for an agent that named nothing. If the person stops the command that would have woken the chat,
+  the button is there too.
+- The button sends "Continue", as before. That is true in the chat, and the engine reads it as a go-ahead for the
+  steps that wait. It doesn't know "It's finished, go on" as one.
+- A turn that ends "Waiting" and that a command will wake rings nowhere: not in the window, not on the phone, not by
+  Slack, ntfy, Discord, Telegram or mail. Nobody has to act. The woken turn rings when it ends.
 - A chat that a command will wake reads "Waiting" in the list, without a mark. It is at work for the question before a
   quit.
 - An update (TD-5603) waits for a command that the chat or its open turn waits for, since a restart would end it. It does

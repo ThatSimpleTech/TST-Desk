@@ -3610,8 +3610,8 @@ export type CardState = "needs_you" | "not_finished" | "waiting" | "unchecked" |
  *  own: `state` is the title and `line` the one plain sentence below it, null when the
  *  title says all. `needs_you` asks them something and `waiting` says what comes without
  *  them, both in the agent's words. `more` counts what else is asked of them. `wakes`: the
- *  app goes on by itself once that has come (TD-5602). A `waiting` without it asks them to
- *  write. */
+ *  app goes on by itself once that has come (TD-5602), and rings then, not now. A `waiting`
+ *  without it has a button for them to say that it has. */
 export interface TurnCard {
   state: CardState;
   line: string | null;

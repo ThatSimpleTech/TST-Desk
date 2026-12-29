@@ -2,7 +2,8 @@
 	// How the job on this reply ended (TD-5607): the card the engine made, a
 	// title and at most one plain sentence. The title opens the Plan pane, which
 	// has the rest: the tasks, a check that failed, what an earlier job left.
-	// Where nothing wakes the agent for what it waits for, there is a button.
+	// Where nothing wakes the agent for what it waits for, there is a button. It
+	// sends "Continue", which the engine reads as a go-ahead for the steps that wait.
 	import type { TurnEnding } from '../../chat-message';
 	import { canSend } from '../../chat-store';
 	import { chat, continueTurn } from '../../chat-store.svelte.js';
@@ -39,7 +40,7 @@
 			<button type="button" class="more" data-part="turn-ending-more" onclick={openPlan}>{moreThings(card.more)}</button>
 		{/if}
 		{#if card.state === 'waiting' && newest && !goesOnByItself(card, shellJobsFor(chat.sessionId))}
-			<button type="button" class="go" data-part="turn-ending-go button" disabled={!sendable} onclick={continueTurn}>Go on now</button>
+			<button type="button" class="go" data-part="turn-ending-go button" disabled={!sendable} onclick={continueTurn}>It's finished, go on</button>
 		{/if}
 	</div>
 {/if}

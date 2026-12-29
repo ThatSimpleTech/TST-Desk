@@ -125,7 +125,7 @@ def make_card(
     blocked steps have the agent's sentence to the person. *held* is what the chat asks of
     them at the end: it goes first, and a step that waits for it needs no words of its own.
     *wakes*: a turn begins by itself once what the chat waits for is over (TD-5602). Without
-    it the card says that the person has to write.
+    it the card has a button for the person to say that it is.
     """
 
     def of(*kinds: str) -> list[TurnNeed]:
@@ -141,11 +141,12 @@ def make_card(
     ]
     wordless = not held and len(blocked) > len(asks) + len(waits)
     answer, words = (goal.answer, one_sentence(goal.reason)) if goal is not None else ("", "")
-    if answer == "needs_user" and words:
-        # The goal line's words stand for the steps that have none of their own.
+    if answer == "needs_user":
+        # The goal line's words stand for the steps that have none of their own; "" is a wait
+        # for something that nobody named.
         if goal is not None and goal.waits:
             waits, wordless = waits or [words], wordless and bool(waits)
-        elif not (asks or held):
+        elif words and not (asks or held):
             asks, wordless = [words], False
     if of("goal"):
         asks.append(NO_GOAL)
@@ -161,10 +162,9 @@ def make_card(
         return TurnCard(state="needs_you", line=asks[0], more=len(asks) - 1 + bool(why))
     if why:
         return TurnCard(state="not_finished", line=why[0])
-    if waits and wakes:
-        return TurnCard(state="waiting", line=waits[0], more=len(waits) - 1, wakes=True)
     if waits:
-        return TurnCard(state="waiting", line=WRITE_WHEN_READY)
+        line = waits[0] or (None if wakes else WRITE_WHEN_READY)
+        return TurnCard(state="waiting", line=line, more=len(waits) - 1, wakes=wakes)
     if not outcome:
         return None
     if outcome != "checked":
@@ -241,12 +241,6 @@ def goal_answer(events: Sequence[DaemonEvent]) -> GoalCheck | None:
         if _begins(event) or isinstance(event, TurnComplete):
             return None
     return None
-
-
-def waiting_words(goal: GoalCheck | None, items: Iterable[TaskListItem]) -> str:
-    """All that the agent says it waits for."""
-    steps = [item.waits_for or "" for item in items if item.status == "blocked"]
-    return " ".join([*steps, goal.reason or "" if goal is not None and goal.waits else ""])
 
 
 def with_cards(events: list[DaemonEvent]) -> list[DaemonEvent]:
