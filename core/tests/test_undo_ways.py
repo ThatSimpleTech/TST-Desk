@@ -168,6 +168,16 @@ def test_rights_of_a_folder_stay_when_nobody_asks(project: Project) -> None:
     assert (project.top / "src").stat().st_mode & 0o777 == 0o500
 
 
+def test_a_file_where_a_folder_was_stays_when_nobody_asks(project: Project) -> None:
+    start = project.turn()
+    project.shell("rm -r src; echo n > src; chmod 640 src")
+    done = project.store.put_back("A", 9, start, ["src/main.py"])
+    assert "src/main.py" in done.not_done
+    assert set(done.not_done.values()) == {"src is not a folder"}
+    assert project.text("src") == "n\n"
+    assert (project.top / "src").stat().st_mode & 0o777 == 0o640
+
+
 def test_an_undo_of_folders_only_can_be_taken_back(project: Project) -> None:
     start = project.turn()
     was = project.snapshot()
