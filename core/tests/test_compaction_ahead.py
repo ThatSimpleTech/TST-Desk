@@ -1300,7 +1300,7 @@ async def test_the_loop_keeps_the_summary_that_stop_left_running(tmp_path: Path)
     session, runner = await _start(
         tmp_path,
         mock,
-        one_model_config(window=5500),
+        one_model_config(window=5500, fold_at_tokens=0),  # the turn itself is not folded
         tool_registry=dispatcher.registry,
         tool_dispatcher=dispatcher,
     )
