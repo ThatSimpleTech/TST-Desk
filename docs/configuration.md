@@ -3429,6 +3429,16 @@ call is priced for the model and endpoint it went to, by the chat's own entry fi
 entries that price the same model differently each keep their own. Calls already recorded keep
 the cost they had, and a call recorded as unpriced stays counted that way.
 
+**What was read again at full price (TD-5588).** A provider with a prompt cache charges
+`cache_read_price` for the part of a request that it remembers from the one before, up to the
+first thing that differs. When at least 10,000 tokens that the chat had sent before were not
+remembered, the card under the cost names the reason, how often it came and what it cost more
+than from the cache: another model went on, the thinking level, the tools, the instructions or
+the file list changed, older steps were summed up, an older picture, result or message changed,
+a pause of over 5 minutes, or none of these. A provider that does not report cached tokens gets
+no line, and what helpers (`delegate`, `workflow`, `consult`) send is not looked at. After a
+restart the sums go on; of the last request before it only the pause can be named.
+
 **`context_window` is a compaction budget; `max_output_tokens` is also the output cap.**
 `context_window` is never sent. `max_output_tokens` is sent as `max_tokens` on the turn and a
 delegated worker's requests (TD-5008); the validator review, the supervisor

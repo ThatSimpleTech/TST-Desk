@@ -167,6 +167,11 @@ def test_a_change_after_the_place_where_the_memory_ended_is_not_the_reason() -> 
     assert _why(changed, 1_000, at=9_999.0) == [("pause", 1)]
 
 
+def test_the_list_at_the_end_is_never_the_reason() -> None:
+    """A provider that remembers in large blocks may miss the last ones."""
+    assert _why(MORE, 38_000) == [("forgotten", 1)]
+
+
 def test_the_reasons_add_up_the_dearest_first() -> None:
     reads = FullReads()
     _call(reads, CHAT, 0)

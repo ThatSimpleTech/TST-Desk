@@ -168,8 +168,9 @@ def full_read(
 def _first_difference(
     before: Sequence[Part], now: Sequence[Part]
 ) -> tuple[FullReadReason, float] | None:
-    """What differs first, and which share of *before* stands ahead of it."""
-    for at, (old, new) in enumerate(zip(before, now, strict=False)):
+    """What differs first, and which share of *before* stands ahead of it. The last part of
+    *before* does not count: nothing stood after it, and the list in view always differs."""
+    for at, (old, new) in enumerate(zip(before[:-1], now, strict=False)):
         if old.mark == new.mark:
             continue
         if at < 3:  # the tools and the system message: nothing before them counts
