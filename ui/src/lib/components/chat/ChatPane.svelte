@@ -209,7 +209,7 @@
 			stalled: chat.turnStalled,
 			serverWait: chat.serverWait !== null,
 			error: chat.lastTurnError,
-			outcome: chat.lastTurnOutcome,
+			card: chat.lastTurnCard,
 			undelivered,
 			caughtUp: chat.caughtUp && ws.state === "connected",
 		});

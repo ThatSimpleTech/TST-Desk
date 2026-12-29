@@ -1,92 +1,137 @@
-// How a job ended (TD-5521), for the chat, the desktop notice and a screen
+// How a job ended (TD-5521), for the chat, the notice, the lists and a screen
 // reader.
 //
-// Pure helpers: the daemon decides the ending and sends it on
-// `turn_complete`; this only words it. A turn that was no job has none, but
-// can still name steps of the list.
+// Pure helpers. The engine works out the ending and makes its card (TD-5607): a
+// title and at most one plain sentence. The window only shows it. What is
+// behind it, a failed check or a file changed since, stands in the Plan pane.
 
 import type { ChatMessage, TurnEnding } from "./chat-message";
-import type { TurnComplete, TurnNeed, TurnOutcome } from "./protocol";
+import type { CardState, TaskListItem, TurnCard, TurnComplete, TurnNeed, TurnOutcome } from "./protocol";
 
-const TITLES: Record<TurnOutcome, string> = {
-  checked: "Done and checked",
-  unchecked: "Done, not checked",
+const TITLES: Record<CardState, string> = {
   needs_you: "Needs you",
+  not_finished: "Not finished",
+  waiting: "Waiting",
+  unchecked: "Done, not checked",
+  done: "Done",
 };
+
+/** An engine from before the card, or a run it kept, has the outcome alone. */
+const OF_OUTCOME: Record<TurnOutcome, CardState> = {
+  checked: "done",
+  unchecked: "unchecked",
+  needs_you: "needs_you",
+};
+
+/** The state a card shows, by *card* or else by the older *outcome*. */
+export function cardState(card: CardState | null | undefined, outcome?: TurnOutcome | null): CardState | null {
+  return card ?? (outcome ? (OF_OUTCOME[outcome] ?? null) : null);
+}
+
+/** The card of a turn, or null for one that has none: a plain answer, or a
+ *  turn that failed, was stopped or was cut off. */
+export function cardOf(event: Pick<TurnComplete, "card" | "outcome">): TurnCard | null {
+  if (event.card !== undefined) return event.card;
+  const state = cardState(null, event.outcome);
+  return state === null ? null : { state, line: null, more: 0 };
+}
 
 export function endingFromEvent(event: TurnComplete): TurnEnding | null {
   const needs = event.needs ?? [];
   const before = event.before ?? [];
-  if (event.outcome == null && needs.length === 0 && before.length === 0) return null;
-  return { outcome: event.outcome ?? null, needs, before };
+  const card = cardOf(event);
+  return card === null && needs.length === 0 && before.length === 0 ? null : { card, needs, before };
 }
 
-/** Whether the newest message is a job's reply that says how the job ended. */
+/** Whether the newest message is a reply that says how its job ended. */
 export function jobEnded(messages: readonly Pick<ChatMessage, "parts">[]): boolean {
   const parts = messages[messages.length - 1]?.parts ?? [];
-  return parts.some((part) => part.kind === "ending" && part.ending.outcome !== null);
+  return parts.some((part) => part.kind === "ending" && part.ending.card !== null);
 }
 
-export function endingTitle(ending: { outcome: TurnOutcome }): string {
-  // An outcome a newer daemon added reads as its own name, not as nothing.
-  return TITLES[ending.outcome] ?? String(ending.outcome);
+export function cardTitle(state: CardState): string {
+  // A state a newer engine added reads as its own name, not as nothing.
+  return TITLES[state] ?? String(state);
 }
 
-const NEEDS: Record<TurnNeed["kind"], string> = {
-  goal: "No goal",
+/** What else is asked of the person: "2 more things". */
+export function moreThings(more: number): string {
+  return more === 1 ? "1 more thing" : `${more} more things`;
+}
+
+/** What stands below the title, in one line: "Which day? 2 more things." */
+export function belowTitle(card: TurnCard): string {
+  return [card.line ?? "", card.more > 0 ? `${moreThings(card.more)}.` : ""].filter((text) => text !== "").join(" ");
+}
+
+/** The whole card in one line, for a screen reader: "Needs you: Which day?" */
+export function cardLine(card: TurnCard): string {
+  const below = belowTitle(card);
+  return below === "" ? cardTitle(card.state) : `${cardTitle(card.state)}: ${below}`;
+}
+
+/** Whether the Plan pane has more about it than the card says. */
+export function hasMore(ending: TurnEnding): boolean {
+  return ending.card?.state !== "done" || ending.needs.length + ending.before.length > 0;
+}
+
+// ── Behind the card: the Plan pane ───────────────────────────────────────
+
+/** One thing on the pane: what it is, its name and the reason. */
+export interface LeftRow {
+  label: string;
+  text: string;
+  /** A command, which stands there as code. */
+  code: boolean;
+  reason: string | null;
+}
+
+export interface LeftGroup {
+  title: string;
+  rows: LeftRow[];
+}
+
+const LABELS: Record<TurnNeed["kind"], string> = {
+  goal: "",
   blocked: "Blocked",
   open: "Not done",
-  check: "Check still fails",
-  unsettled: "Has not passed",
-  changed: "Files changed after the last check passed",
-  short: "Left as done",
+  check: "Failed",
+  unsettled: "No result",
+  changed: "Changed after the last test",
+  short: "Falls short",
   dropped: "Dropped",
-  left: "Left open",
-  unclear: "Not clear",
+  left: "Not finished",
+  unclear: "",
 };
 
-export function needLabel(need: TurnNeed): string {
-  return NEEDS[need.kind] ?? "Left";
-}
-
-/** A check's report can run over many lines; the last says how it ended. */
-function inBrackets(need: TurnNeed): string {
-  const reason = (need.reason ?? "").trim().split("\n").pop() ?? "";
-  return reason === "" ? "" : ` (${reason})`;
-}
-
-function withReason(need: TurnNeed): string {
-  return `${need.text}${inBrackets(need)}`;
-}
-
-/** `needs` with the checks that failed first, for a text that is cut short. */
-export function failedFirst(needs: readonly TurnNeed[]): TurnNeed[] {
-  const failed = (need: TurnNeed) =>
-    need.kind === "check" || (need.kind === "unsettled" && (need.reason ?? "").startsWith("exited with"));
-  return [...needs.filter(failed), ...needs.filter((need) => !failed(need))];
-}
-
-/** One need on one line, for a notice. */
-export function needLine(need: TurnNeed): string {
-  return `${needLabel(need)}: ${withReason(need)}`;
-}
-
-/** Whether a need is a command, which the chat shows as code. */
-export function isCheck(need: TurnNeed): boolean {
+function isCheck(need: TurnNeed): boolean {
   return need.kind === "check" || need.kind === "unsettled";
 }
 
-/** What an earlier job left as the chat lists it: each check on its own, and the
- *  work that is still open on one line together. */
-export function listedBefore(before: readonly TurnNeed[]): { checks: TurnNeed[]; open: string } {
-  const open = before.filter((need) => !isCheck(need));
-  return { checks: before.filter(isCheck), open: open.map(withReason).join("; ") };
+function leftRow(need: TurnNeed): LeftRow {
+  const failed = need.kind === "unsettled" && (need.reason ?? "").startsWith("exited with");
+  const label = failed ? LABELS.check : (LABELS[need.kind] ?? "");
+  return { label, text: need.text, code: isCheck(need), reason: need.reason ?? null };
 }
 
-/** The checks an earlier job left, for a notice. The work it left open is no news
- *  of this job. */
-export function beforeLine(before: readonly TurnNeed[]): string {
-  const checks = failedFirst(before.filter(isCheck));
-  const left = checks.map((need) => `${need.text} has not passed${inBrackets(need)}`);
-  return left.length === 0 ? "" : `From before: ${left.join("; ")}`;
+/** The newest ending in the chat that has something to say, or null. */
+export function lastEnding(messages: readonly Pick<ChatMessage, "parts">[]): TurnEnding | null {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const part = messages[i].parts?.findLast((one) => one.kind === "ending");
+    if (part?.kind === "ending") return part.ending;
+  }
+  return null;
+}
+
+/** What the pane shows below the list of tasks. A step stands on that list with
+ *  its reason already, so only what is not on it comes here. */
+export function leftGroups(ending: TurnEnding, items: readonly TaskListItem[]): LeftGroup[] {
+  const listed = new Set(items.map((item) => item.content));
+  const aCheck = (need: TurnNeed) => isCheck(need) || need.kind === "changed";
+  const others = ending.needs.filter((need) => !aCheck(need) && !listed.has(need.text));
+  return [
+    { title: "Checks", rows: ending.needs.filter(aCheck).map(leftRow) },
+    { title: "Also left", rows: others.map(leftRow) },
+    { title: "From an earlier job", rows: ending.before.map(leftRow) },
+  ].filter((group) => group.rows.length > 0);
 }

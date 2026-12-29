@@ -219,7 +219,8 @@ describe("checks, notes and blocked items", () => {
     expect(rows.map((r) => r.getAttribute("data-status"))).toEqual(["done", "in_progress", "blocked"]);
     expect(rows[0].querySelector(".note")?.textContent).toBe("Matches the mockup");
     expect(rows[1].querySelector(".check")?.textContent).toBe("Check: screenshot at 375 and 1280");
-    expect(rows[2].querySelector(".note")?.textContent).toBe("Blocked: Needs the user's login");
+    expect(rows[2].querySelector(".note")?.textContent).toBe("Needs the user's login");
+    expect(rows[2].querySelector(".status")?.textContent).toBe("Blocked");
     expect(rows[2].querySelector(".mark")?.textContent).toBe("⊘");
   });
 

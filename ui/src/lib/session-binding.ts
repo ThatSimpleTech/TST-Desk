@@ -140,7 +140,7 @@ export function applyBind(
   ctx.wait.end();
   state.lastTurnDuration = null;
   state.lastTurnError = null;
-  state.lastTurnOutcome = null;
+  state.lastTurnCard = null;
   state.reviewRunning = false;
   state.review = null;
   // The activity lane scopes to the same session (TD-1009). Bind it before

@@ -12,9 +12,9 @@ import type {
   StopCheck,
   StopCheckItem,
   TodoLoopKind,
+  TurnCard,
   TurnFailure,
   TurnNeed,
-  TurnOutcome,
   WorkGoal,
   WorkerStep,
 } from "./protocol";
@@ -198,10 +198,11 @@ export interface TodoNote {
 }
 
 /** How the job on this reply ended (TD-5521), from its `turn_complete`,
- *  which replays on attach. No outcome: the turn was no job, and only names
- *  steps of the list. */
+ *  which replays on attach. */
 export interface TurnEnding {
-  outcome: TurnOutcome | null;
+  /** What the person is shown (TD-5607). None: the turn was no job, and only the
+   *  Plan pane has something about it. */
+  card: TurnCard | null;
   needs: TurnNeed[];
   /** Checks an earlier job left, which did not decide the outcome. */
   before: TurnNeed[];
@@ -215,6 +216,8 @@ export interface GoalNote {
   reason: string | null;
   item: string | null;
   kept: boolean;
+  /** It waits for something that comes without the person (TD-5607). */
+  waits?: boolean;
   undone: string[];
   undoNote: string | null;
 }

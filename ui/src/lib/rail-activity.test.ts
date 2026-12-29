@@ -98,6 +98,25 @@ describe("rowActivity", () => {
 		expect(rowWord(row({ busy: true, ended: "failed" }))).toBe("Working");
 	});
 
+	it.each([
+		["needs_you", "needs_you", "Needs you", "warning"],
+		["not_finished", "not_finished", "Not finished", "danger"],
+		["waiting", "waits", "Waiting", "muted"],
+	] as const)("a chat that ended %s has the mark and the title of its card (TD-5607)", (card, activity, word, tone) => {
+		const told = row({ attention: "needs_you", ended: "needs_you", card });
+		expect(rowActivity(told)).toBe(activity);
+		expect([rowWord(told), activityTone(rowActivity(told))]).toEqual([word, tone]);
+		// Opened: no mark, and the word stays true.
+		const seen = row({ attention: null, ended: "needs_you", card });
+		expect([rowActivity(seen), rowWord(seen)]).toEqual(["finished", word]);
+	});
+
+	it("a quiet chat says how its job ended, and a cut off one that it was cut off", () => {
+		expect(rowWord(row({ ended: null, card: "unchecked" }))).toBe("Done, not checked");
+		expect(rowWord(row({ ended: null, card: "done" }))).toBe("Done");
+		expect(rowWord(row({ ended: "cut_off", card: "done" }))).toBe("Cut off");
+	});
+
 	it("bound overlay does not leak onto another row", () => {
 		const other = row({ sessionId: "other", state: "running", busy: false });
 		expect(

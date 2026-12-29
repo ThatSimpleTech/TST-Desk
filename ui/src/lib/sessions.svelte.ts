@@ -74,6 +74,7 @@ import type {
 	DaemonEventUnion,
 	SessionAttention,
 	SessionEnding,
+	CardState,
 	SessionSearchHit,
 	SessionSummary,
 	SessionWorktreeInfo,
@@ -133,6 +134,8 @@ export interface SessionRow {
 	attention?: SessionAttention | null;
 	/** How its last turn ended when that was not well (TD-5522), daemon truth. */
 	ended?: SessionEnding | null;
+	/** The title of its last ending's card (TD-5607), daemon truth. */
+	card?: CardState | null;
 }
 
 export const sessions = $state({
@@ -310,6 +313,7 @@ function reduce(event: DaemonEventUnion): void {
 				worktree: s.worktree ?? null,
 				attention: s.attention ?? null,
 				ended: s.ended ?? null,
+				card: s.card ?? null,
 			}))
 			.sort((a, b) => {
 				if (a.starred !== b.starred) return a.starred ? -1 : 1;

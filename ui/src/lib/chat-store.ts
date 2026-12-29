@@ -33,7 +33,7 @@ import type {
   SessionState,
   SessionSummary,
   SetPlan,
-  TurnOutcome,
+  TurnCard,
   UserMessage,
 } from "./protocol";
 
@@ -84,9 +84,9 @@ export interface ChatState {
    *  sealed after a restart cut it off, and the pane offers Continue for it
    *  (TD-5019). */
   lastTurnError: string | null;
-  /** How that turn's job ended (TD-5521), or null for a turn that was no
-   *  job. Cleared with lastTurnError. */
-  lastTurnOutcome: TurnOutcome | null;
+  /** The card of that turn's end (TD-5607), or null for a turn that has none.
+   *  Cleared with lastTurnError. */
+  lastTurnCard: TurnCard | null;
   /** The daemon's replay_done for this chat has come since it was bound: what
    *  arrives now is live, not the log replayed (TD-5411). */
   caughtUp: boolean;
@@ -223,7 +223,7 @@ export function createChatState(): ChatState {
     serverWait: null,
     lastTurnDuration: null,
     lastTurnError: null,
-    lastTurnOutcome: null,
+    lastTurnCard: null,
     caughtUp: false,
     draft: "",
     refusedSend: null,
@@ -335,7 +335,7 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
     wait.begin();
     state.lastTurnDuration = null;
     state.lastTurnError = null;
-    state.lastTurnOutcome = null;
+    state.lastTurnCard = null;
     return true;
   }
 
@@ -357,7 +357,7 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
       wait.begin();
       state.lastTurnDuration = null;
       state.lastTurnError = null;
-      state.lastTurnOutcome = null;
+      state.lastTurnCard = null;
     }
     return true;
   }
@@ -619,7 +619,7 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
       state.review = null;
       state.lastTurnDuration = null;
       state.lastTurnError = null;
-      state.lastTurnOutcome = null;
+      state.lastTurnCard = null;
       state.draft = "";
       sending.length = 0;
       earlyFiles.clear();
