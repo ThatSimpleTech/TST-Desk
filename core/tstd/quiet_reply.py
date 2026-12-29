@@ -43,7 +43,7 @@ class Asked:
     changed: bool = False
     #: Files changed in this job. If none did, the reply is the work.
     made: bool = True
-    #: A file changed since the person last read something.
+    #: A file changed, or the person wrote, since they last read something.
     news: bool = False
     #: How many letters the report has that stands.
     stands: int = 0

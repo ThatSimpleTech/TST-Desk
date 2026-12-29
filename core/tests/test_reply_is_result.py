@@ -16,7 +16,7 @@ import pytest
 
 from tests.machine_helpers import loopback_serve
 from tests.test_dispatch import make_config
-from tests.test_goal_end import _done, _run, _shell, _write
+from tests.test_goal_end import _done, _kinds, _run, _shell, _until, _write
 from tests.test_goes_on import Moments, _asked, _chat, _daemon, _ended, _moved, moments, work
 from tests.test_todo_loop import _brain, _list, _say
 from tstd import reply_sides
@@ -32,8 +32,17 @@ from tstd.protocol import (
     AssistantRetract,
     DaemonEvent,
     GoalCheck,
+    HookRun,
+    QuestionAnswer,
+    QuestionAnswered,
+    SteerPoint,
+    StopCheck,
+    StopCheckItem,
     TodoLoop,
+    ToolCall,
+    ToolResult,
     TurnComplete,
+    UserTurn,
 )
 from tstd.provider import ChatMessage, content_as_text, shown_text
 from tstd.quiet_reply import Pieces, QuietReply
@@ -343,6 +352,99 @@ async def test_a_restart_at_the_last_line_never_takes_the_report_back(
             assert _rows(chat.conversation) == REPORT, at
         checked += 1
     assert checked > 3
+
+
+# ── somebody else speaks to the agent while the app waits for its line ───
+
+TOTAL = "The total is 119 euros."
+
+
+async def test_the_answer_to_a_message_sent_during_the_last_check_is_shown(tmp_path: Path) -> None:
+    """It is shorter than the report, no file changed, and "Goal: met" stands below it."""
+    waits = _shell("until [ -e sent ]; do sleep 0.02; done")
+    script = [*JOB, _say(REPORT), waits, _say(f"{TOTAL}\n\nGoal: met"), *[_say("Goal: met")] * 3]
+    session, _ = await _run(tmp_path, script)
+    await _until(lambda: "review_started" in _kinds(session))
+    await session.add_user_message("What does it cost in all?", steer=True)
+    (tmp_path / "sent").write_text("")
+    await _done(session)
+    assert _chat_text(session.event_log.all_events) == f"{REPORT}\n\n{TOTAL}"
+
+
+def _call(name: str, **arguments: Any) -> ToolCall:
+    return ToolCall(session_id="s", tool_call_id=name, name=name, arguments=arguments, seq=1)
+
+
+def _result(name: str, code: str | None = None) -> ToolResult:
+    ids = dict(session_id="s", tool_call_id=name, output="", seq=1)
+    return ToolResult(**ids, status="error" if code else "success", error_code=code)
+
+
+def _failed(outcome: Any, via: Any) -> StopCheck:
+    item = StopCheckItem(item="The reply is in Spanish", source="goal", via=via, passed=False)
+    return StopCheck(session_id="s", outcome=outcome, attempt=1, max_retries=3, items=[item], seq=1)
+
+
+def _hook(event: Any, result: Any) -> HookRun:
+    ids = dict(session_id="s", hook_id="user:stop:0", source="user", command="check", seq=1)
+    return HookRun(**ids, event=event, result=result, reason="Name the price.", duration_ms=1)
+
+
+_POINT = SteerPoint(turn_id="t", step=3)
+_ANSWERS = [QuestionAnswer(text="In euros. What is the total?")]
+_ASKED = dict(session_id="s", tool_call_id="ask_user", seq=1)
+
+#: Who speaks, the events, and whether the agent's next words are for the person.
+SPOKE: list[tuple[str, list[DaemonEvent], bool]] = [
+    ("nobody", [], False),
+    ("the person", [UserTurn(session_id="s", turn_id="u", content="?", steer=_POINT, seq=1)], True),
+    (
+        "the person, asked by the agent",
+        [
+            _call("ask_user"),
+            QuestionAnswered(**_ASKED, outcome="answered", answers=_ANSWERS),
+            _result("ask_user"),
+        ],
+        True,
+    ),
+    (
+        "nobody, asked by the agent",
+        [_call("ask_user"), QuestionAnswered(**_ASKED, outcome="timed_out"), _result("ask_user")],
+        False,
+    ),
+    (
+        "the person, who says no",
+        [_call("shell", command="ls"), _result("shell", "approval_denied")],
+        True,
+    ),
+    ("the check of the goal", [_failed("retry", "worker")], True),
+    ("the check of the goal, with a command", [_failed("retry", "shell")], True),
+    ("a check that sends nothing back", [_failed("unchecked", "worker")], False),
+    ("a stop hook", [_hook("stop", "block")], True),
+    ("a stop hook that lets it end", [_hook("stop", "ok")], False),
+    ("a hook of a call", [_hook("before_tool", "block")], False),
+]
+
+
+@pytest.mark.parametrize(
+    ("spoke", "shown"), [row[1:] for row in SPOKE], ids=[row[0] for row in SPOKE]
+)
+def test_what_answers_somebody_else_is_no_answer_to_the_app(
+    spoke: list[DaemonEvent], shown: bool
+) -> None:
+    def reply(name: str, text: str) -> list[DaemonEvent]:
+        author = AssistantModel(session_id="s", response_id=name, tier="brain", model="m", seq=1)
+        return [author, AssistantDelta(session_id="s", response_id=name, delta=text, seq=1)]
+
+    log = [
+        UserTurn(session_id="s", turn_id="t", content="Make the page.", seq=1),
+        *[_call("fs_write", path="page.html"), _result("fs_write")],
+        *reply("a", REPORT),
+        TodoLoop(session_id="s", kind="review_started", round=1, asks_goal=True, seq=1),
+        *spoke,
+        *reply("b", f"{TOTAL}\n\nGoal: met"),
+    ]
+    assert _chat_text(reply_sides.sort_log(log)) == (f"{REPORT}\n\n{TOTAL}" if shown else REPORT)
 
 
 # ── chats of an older version ────────────────────────────────────────────

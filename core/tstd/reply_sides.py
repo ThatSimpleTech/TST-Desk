@@ -23,6 +23,9 @@ from .protocol import (
     AssistantRetract,
     DaemonEvent,
     GoalCheck,
+    HookRun,
+    QuestionAnswered,
+    StopCheck,
     TaskList,
     TodoLoop,
     ToolCall,
@@ -62,6 +65,20 @@ def _note(message: ChatMessage) -> str:
     return sign + note
 
 
+def _someone_spoke(event: DaemonEvent) -> bool:
+    """Whether the agent's next words answer somebody else than the app's last question: the
+    person, a check of ``/goal`` that failed, or a stop hook."""
+    if isinstance(event, UserTurn):
+        return event.steer is not None
+    if isinstance(event, QuestionAnswered):
+        return event.outcome == "answered"
+    if isinstance(event, ToolResult):
+        return event.error_code == "approval_denied" and event.worker_id is None
+    if isinstance(event, StopCheck):
+        return event.outcome == "retry"
+    return isinstance(event, HookRun) and event.event == "stop" and event.result == "block"
+
+
 def has_been_asked(conversation: Iterable[ChatMessage]) -> bool:
     """Whether a note of the app's in *conversation* asked how the goal stands."""
     return any(asks_for_goal(_note(message)) for message in conversation)
@@ -77,7 +94,7 @@ class ReplySides:
         self._start()
 
     def _start(self) -> None:
-        self.noted = False  # it asked at the job's end
+        self.noted = False  # it asked at the job's end, and nobody has spoken since
         self.report = 0  # how many letters the report has: the last reply without calls
         self.changed = False  # a file changed since it asked
         self.made = False  # a file changed in this turn
@@ -90,6 +107,12 @@ class ReplySides:
 
     def take(self, event: DaemonEvent) -> None:
         """The chat's next event."""
+        self._read(event)
+        if _someone_spoke(event):
+            self._said()
+            self.noted, self.news = False, True
+
+    def _read(self, event: DaemonEvent) -> None:
         if isinstance(event, AssistantDelta):
             if event.response_id is not None and event.delta.strip():
                 if event.response_id != self._saying:
@@ -298,6 +321,7 @@ def continued(asked: Asked, before: str) -> QuietReply:
 
 _ENDS_REPLY = (
     *(ToolCall, GoalCheck, TodoLoop, TurnComplete, UserTurn, AssistantModel, AssistantRetract),
+    *(StopCheck, HookRun),
 )
 
 
