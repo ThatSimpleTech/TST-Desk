@@ -360,6 +360,9 @@ SAME = [
     "npm test 0; eval 'echo $BASH_SUBSHELL; (echo $BASH_SUBSHELL)'; echo $(echo $BASH_SUBSHELL)",
     "npm test 0; [ -t 0 ]; echo $?; read x; echo $?; caller; echo $?",
     "umask 777; npm test 0; echo a > unread; ls",
+    # A line that hands on all variables it sets, as before a .env file is read.
+    "set -a; a=1; npm test 1 | cat; env | sed 's/=.*//' | sort; (cd web; env | wc -l); ls",
+    "set -a; . ./.env; env | sed 's/=.*//' | sort; npm test 0",
 ]
 
 
@@ -371,6 +374,7 @@ def test_a_command_runs_as_it_did(tmp_path: Path, programs: Path, command: str) 
     for watched in (False, True):
         ws = tmp_path / ("b" if watched else "a") / "ws"
         (ws / "web").mkdir(parents=True)
+        (ws / ".env").write_text("KEY=of-the-project\n", encoding="utf-8")
         watch = watch_line(command, ws, env) if watched else None
         assert (watch is not None) is watched
         given = {**env, "BASH_ENV": str(watch.path)} if watch is not None else env
@@ -464,6 +468,52 @@ async def test_a_loop_that_never_ends_is_not_written_down(
     monkeypatch.setattr(shell_watch, "MAX_LOG_BYTES", 100)
     assert "from:" not in await run_shell(session, command)
     assert not _left_behind(session)
+
+
+@needs_bash
+async def test_an_inner_shell_that_stopped_writing_says_nothing_of_its_checks(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rounds = "for i in 1 2 3 4 5 6; do true; true; done"
+    command = f"date; (npm test; touch fails; {rounds}; npm test; date) | cat; ls"
+    assert "exit code 1 from: npm test" in await run_shell(session, command)
+    (Path(session.workspace_path) / "fails").unlink()
+    monkeypatch.setattr(shell_watch, "MAX_COMMANDS", 10)
+    assert "from:" not in await run_shell(session, command)
+
+
+@needs_bash
+@pytest.mark.parametrize("inner", [False, True])
+async def test_the_commands_of_functions_are_counted_too(
+    session: Session, monkeypatch: pytest.MonkeyPatch, inner: bool
+) -> None:
+    """A line with functions isn't watched, but a file it reads has some: one with a long loop
+    took ten times as long to the end of it."""
+    lib = "many() { local i; for i in 1 2 3 4 5 6; do true; true; done; true $?; }\n"
+    lib += f"{'(many; many)' if inner else 'many'} > made\n"
+    (Path(session.workspace_path) / "lib.sh").write_text(lib, encoding="utf-8")
+    command = ". ./lib.sh; npm test 1; ls"
+    assert "exit code 1 from: npm test 1" in await run_shell(session, command)
+    monkeypatch.setattr(shell_watch, "MAX_IN_FUNCTIONS", 10)
+    output = await run_shell(session, command)
+    # What an inner shell stopped writing says nothing of the line's own checks.
+    assert ("exit code 1 from: npm test 1" in output) is inner
+    assert "did not run" not in output
+    assert not _left_behind(session)
+
+
+@needs_bash
+def test_a_long_loop_in_a_function_is_soon_left_alone(tmp_path: Path, programs: Path) -> None:
+    lib = "many() { local i=0; while ((i < 40000)); do i=$((i + 1)); done; }\n"
+    (tmp_path / "lib.sh").write_text(lib + "many\ntrap > traps\n", encoding="utf-8")
+    command = ". ./lib.sh; npm test 1; ls"
+    watch = watch_line(command, tmp_path, dict(os.environ))
+    assert watch is not None
+    env = {**os.environ, "BASH_ENV": str(watch.path)}
+    subprocess.run(["bash", "-c", command], cwd=tmp_path, env=env, capture_output=True, timeout=60)
+    assert "DEBUG" not in (tmp_path / "traps").read_text(encoding="utf-8")
+    assert watch.path.read_bytes().count(b"\0cut\0") == 1
+    watch.close()
 
 
 @needs_bash

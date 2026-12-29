@@ -63,6 +63,10 @@ _log = logging.getLogger(__name__)
 #: A shell stops writing after this many commands: a loop that waits for a server has
 #: thousands. Nothing is said then of what that shell ran.
 MAX_COMMANDS = 2000
+#: The same for the commands of functions (a sourced file has them), which are counted and
+#: not written down. A long loop in one takes ten times as long when it is watched, and so
+#: many cost less than half a second.
+MAX_IN_FUNCTIONS = 20_000
 #: A command longer than this is cut, and not known again.
 MAX_COMMAND_CHARS = 1000
 #: No more than this is read of what a line wrote.
@@ -81,13 +85,16 @@ _WOULD_SEE = re.compile(
 _LEAVES_RUNNING = re.compile(r"(?<![&>|<])&(?![&>])")
 
 #: What bash reads before the command. A line's wrappers (a memory limit, the sandbox) are
-#: shells too, and pass it on.
+#: shells too, and pass it on. Its variables are arrays, which no program is given, after
+#: ``set -a`` neither.
 _SCRIPT = """\
 if [[ $BASH_EXECUTION_STRING == {command} ]]; then
 if ((BASH_VERSINFO[0] < 5)); then
 unset BASH_ENV
 else
-__tst_first=$_ __tst_file={file} __tst_deep=0 __tst_shell=$BASHPID __tst_n=0
+__tst_first=$_
+declare -a __tst_file=({file}) __tst_shell=($BASHPID) __tst_deep=(0) __tst_n=(0)
+declare -a __tst_in=(0) __tst_last
 unset BASH_ENV
 __tst_ran() {{
 local IFS=' ' what=$1
@@ -97,7 +104,7 @@ __tst_deep=$BASH_SUBSHELL __tst_shell+=.$BASHPID __tst_n=0
 {in_groups}
 fi
 ((__tst_n += 1))
-if [[ ! -e $__tst_file ]] || ((__tst_n > {most})); then
+if [[ $what == cut || ! -e $__tst_file ]] || ((__tst_n > {most})); then
 trap - DEBUG
 what=cut
 fi
@@ -107,7 +114,8 @@ fi
 trap '__tst_ran end' EXIT
 set -T
 trap '__tst_last=${{__tst_first-$_}} __tst_codes=("${{PIPESTATUS[@]}}"); unset __tst_first
-[[ -n ${{FUNCNAME-}} ]] || __tst_ran ran "${{__tst_codes[@]}}"; : "$__tst_last"' DEBUG
+if [[ -z ${{FUNCNAME-}} ]]; then __tst_ran ran "${{__tst_codes[@]}}"
+elif ((++__tst_in > {inside})); then __tst_ran cut; fi; : "$__tst_last"' DEBUG
 fi
 fi
 """
@@ -243,6 +251,7 @@ class ShellWatch:
             file=shlex.quote(name),
             in_groups="" if _LEAVES_RUNNING.search(command) else "trap '__tst_ran end' EXIT",
             most=MAX_COMMANDS,
+            inside=MAX_IN_FUNCTIONS,
             chars=MAX_COMMAND_CHARS,
         ).encode()
         self._begins = len(text)

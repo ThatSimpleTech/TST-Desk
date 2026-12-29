@@ -30,16 +30,16 @@ from tstd.session import Session
 
 
 class Obeys(MockProvider):
-    """Makes the file a message says after "run touch ", then says "Done."."""
+    """Runs the command that a message says after "run ", then says "Done."."""
 
     async def chat_completion_stream(
         self, request: ChatCompletionRequest
     ) -> AsyncIterator[StreamChunk]:
         last = request.messages[-1]
         said = last.content if isinstance(last.content, str) else ""
-        name = said.partition("run touch ")[2].split()
-        if last.role == "user" and name:
-            call = json.dumps({"command": f"touch {name[0]}"})
+        command = said.partition("run ")[2].partition("\n")[0].strip()
+        if last.role == "user" and command:
+            call = json.dumps({"command": command})
             script = Script(kind="tool_call", tool_name="shell", tool_arguments=call)
         else:
             script = Script(kind="text", content="Done.")

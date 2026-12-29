@@ -1,4 +1,4 @@
-"""TD-5574: a window is told the person's messages and the endings once they are saved.
+"""TD-5574: a window is told what is in the chat once it is saved.
 
 The windows were woken as soon as an event had its number, and the write came after: a kill
 between the two lost a message the person had already seen in the chat.
@@ -118,20 +118,23 @@ async def test_a_message_and_an_ending_are_saved_before_a_window_has_them(tmp_pa
         assert '"hello"' in saved
 
 
-async def test_a_piece_of_an_answer_comes_at_once_and_in_its_place(tmp_path: Path) -> None:
+async def test_a_piece_of_an_answer_is_saved_before_a_window_has_it_and_in_its_place(
+    tmp_path: Path,
+) -> None:
+    """TD-5587: shown and not saved, it stayed in the window after a crash, beside the whole
+    answer that came then, and the engine gave its number to another event."""
     async with _window(tmp_path, []) as (daemon, ws, session):
         disk = _SlowDisk(daemon)
         piece = asyncio.create_task(session.event_log.add(_piece(session, "so ")))
-        assert (await _next(ws, SHOWN))["delta"] == "so "
-        # What comes after a message that is not saved yet waits with it.
+        waiting = asyncio.create_task(_next(ws, SHOWN))
         user = asyncio.create_task(session.event_log.add(_user(session, "wait")))
         await asyncio.sleep(0)
         more = asyncio.create_task(session.event_log.add(_piece(session, "then ")))
-        waiting = asyncio.create_task(_next(ws, SHOWN))
         await asyncio.sleep(0.2)
         assert not waiting.done()
         disk.go.set()
-        assert (await waiting)["type"] == "user_turn"
+        assert (await waiting)["delta"] == "so "
+        assert (await _next(ws, SHOWN))["type"] == "user_turn"
         assert (await _next(ws, SHOWN))["delta"] == "then "
         await asyncio.gather(piece, user, more)
 
