@@ -241,6 +241,19 @@ class AlertLinkTest {
     }
 
     @Test
+    fun aNoticeWipedAwayAfterThePressComesBackOnlyWithNews() {
+        computer.open = listOf(question("a1"))
+        val dead = looked()
+        dead.heard("alert_seen")
+        computer.deaf = true
+        link.press(question("a1"), approve = true)
+        eventually("it asks the line") { dead.pings.isNotEmpty() }
+        phone.wipe("a1")
+        eventually("the person has to know this") { "a1" in phone.up }
+        assertEquals(listOf("Not sent. Is Tailscale on?"), phone.notes)
+    }
+
+    @Test
     fun whatCouldNotBeSentSaysSoAndNeverArrivesLater() {
         computer.open = listOf(question("a1"))
         val dead = looked()

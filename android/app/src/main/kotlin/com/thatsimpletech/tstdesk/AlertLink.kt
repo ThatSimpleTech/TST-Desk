@@ -165,7 +165,7 @@ class AlertLink(
             wishes.remove(alert.id)?.done()
             wishes[alert.id] = Wish(alert, approve, System.nanoTime() + times.press * 1_000_000, then)
             endWait?.let { end ->
-                place.show(alert, AlertWords.SENDING, unsure(alert.id))
+                sending(alert)
                 if (!answering) end()
             }
         }
@@ -446,7 +446,7 @@ class AlertLink(
         if (place.who != computer) return
         if (target != null && !alive(target, minOf(times.firstPing, left()))) {
             hangUp()
-            place.show(alert, AlertWords.SENDING, unsure)
+            sending(alert)
             tries = 0
             if (connect(target, left()) && !alive(target, left())) hangUp()
         }
@@ -480,6 +480,11 @@ class AlertLink(
 
     /** An answer went out before, and nobody knows whether it counted. */
     private fun unsure(id: String) = id in pressed || place.waiting().any { it.unsure && it.alert.id == id }
+
+    /** On its notice only: one that the person has wiped away meanwhile comes back with news, not with this. */
+    private fun sending(alert: Alert) {
+        if (place.waiting().any { it.alert.id == alert.id }) place.show(alert, AlertWords.SENDING, unsure(alert.id))
+    }
 
     /** What became of a press is known now. */
     private fun settled(id: String): Press? = pressed.remove(id)?.also { it.wait?.cancel() }

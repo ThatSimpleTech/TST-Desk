@@ -145,20 +145,22 @@ class StandInComputer(val alerts: Boolean = true, private val key: String = KEY)
     @Volatile var refusesWith = "auth_failed"
     @Volatile var answersWith: String? = null
 
-    init {
-        Thread {
-            while (true) {
-                val socket = try {
-                    server.accept()
-                } catch (_: IOException) {
-                    break
-                }
-                val line = Line(socket)
-                all += line
-                lines += line
-                Thread(line::serve).apply { isDaemon = true }.start()
+    private val accepts = Thread {
+        while (true) {
+            val socket = try {
+                server.accept()
+            } catch (_: IOException) {
+                break
             }
-        }.apply { isDaemon = true }.start()
+            val line = Line(socket)
+            all += line
+            lines += line
+            Thread(line::serve).apply { isDaemon = true }.start()
+        }
+    }.apply { isDaemon = true }
+
+    init {
+        accepts.start()
     }
 
     fun next(withinMs: Long = 3_000): Line = lines.poll(withinMs, TimeUnit.MILLISECONDS) ?: throw AssertionError("the phone didn't call")
@@ -166,6 +168,8 @@ class StandInComputer(val alerts: Boolean = true, private val key: String = KEY)
     /** The address stays, nobody listens. */
     fun leave() {
         server.close()
+        // Until this thread has left its call, the port still takes one more line.
+        accepts.join()
         all.forEach { runCatching { it.close() } }
     }
 

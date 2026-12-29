@@ -157,6 +157,20 @@ fun alertButtons(alert: Alert, fits: Boolean): List<AlertButton> {
     )
 }
 
+/** Android's channels for the alerts. The person can silence each of them alone. */
+enum class NoticeKind(val channel: String) { NEEDS_YOU("needs_you"), NEEDS_YOU_LONG("needs_you_long"), ENDINGS("endings") }
+
+/**
+ * Only [NoticeKind.NEEDS_YOU] pops up, and a pop-up shows the buttons under one
+ * short line. So Approve pops up only when that line is the command itself, and
+ * whole: neither a [note] in its place nor more than [oneRow].
+ */
+fun noticeKind(alert: Alert, buttons: List<AlertButton>, note: String?, oneRow: Boolean): NoticeKind = when {
+    !alert.needsYou -> NoticeKind.ENDINGS
+    AlertButton.APPROVE in buttons && (note != null || !oneRow) -> NoticeKind.NEEDS_YOU_LONG
+    else -> NoticeKind.NEEDS_YOU
+}
+
 // ── The words ────────────────────────────────────────────────────────────
 
 /** How the connection stands. */

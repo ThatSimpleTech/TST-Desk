@@ -39,6 +39,21 @@ class AlertsTest {
     }
 
     @Test
+    fun approvePopsUpOnlyAboveTheCommandItself() {
+        fun kind(alert: Alert, note: String?, oneRow: Boolean = true) =
+            noticeKind(alert, alertButtons(alert, fits = true), note, oneRow)
+        assertEquals(NoticeKind.NEEDS_YOU, kind(question(), note = null))
+        assertEquals("a longer one may be cut", NoticeKind.NEEDS_YOU_LONG, kind(question(), note = null, oneRow = false))
+        // A pop-up shows one short line above the buttons, and with a note that line is the note.
+        for (note in listOf(AlertWords.SENDING, AlertWords.NOT_CONFIRMED, AlertWords.PRESS_AGAIN, "Not sent. Is Tailscale on?")) {
+            assertEquals(note, NoticeKind.NEEDS_YOU_LONG, kind(question(), note))
+        }
+        val dangerous = question().copy(canApprove = false, canDeny = false)
+        assertEquals("no Approve, nothing to mistake", NoticeKind.NEEDS_YOU, kind(dangerous, note = null, oneRow = false))
+        assertEquals(NoticeKind.ENDINGS, kind(StandInComputer.ending(), note = null))
+    }
+
+    @Test
     fun aPauseWaitsForNoAnswer() {
         val paused = question().copy(title = "Paused", call = "")
         assertTrue("it rings like a question", paused.needsYou)

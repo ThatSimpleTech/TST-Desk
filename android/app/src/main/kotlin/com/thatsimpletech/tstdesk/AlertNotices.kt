@@ -30,10 +30,10 @@ class AlertNotices(private val context: Context) {
     init {
         for ((id, name, importance) in listOf(
             Triple(QUIET, "Connection", NotificationManager.IMPORTANCE_LOW),
-            Triple(NEEDS_YOU, "Needs you", NotificationManager.IMPORTANCE_HIGH),
+            Triple(NoticeKind.NEEDS_YOU.channel, "Needs you", NotificationManager.IMPORTANCE_HIGH),
             // Rings, but doesn't pop up: a pop-up shows the buttons and may cut the line above them to one row.
-            Triple(NEEDS_YOU_LONG, "Needs you, longer commands", NotificationManager.IMPORTANCE_DEFAULT),
-            Triple(ENDINGS, "Finished or failed", NotificationManager.IMPORTANCE_DEFAULT),
+            Triple(NoticeKind.NEEDS_YOU_LONG.channel, "Needs you, longer commands", NotificationManager.IMPORTANCE_DEFAULT),
+            Triple(NoticeKind.ENDINGS.channel, "Finished or failed", NotificationManager.IMPORTANCE_DEFAULT),
         )) {
             manager.createNotificationChannel(NotificationChannel(id, name, importance))
         }
@@ -41,7 +41,7 @@ class AlertNotices(private val context: Context) {
 
     /** Whether the person lets this app show its questions, in Android's own settings. */
     fun allowed(): Boolean = manager.areNotificationsEnabled() &&
-        manager.getNotificationChannel(NEEDS_YOU)?.importance != NotificationManager.IMPORTANCE_NONE
+        manager.getNotificationChannel(NoticeKind.NEEDS_YOU.channel)?.importance != NotificationManager.IMPORTANCE_NONE
 
     /** The one that stays while the alerts are on. */
     fun quiet(state: LinkState, vpn: Boolean): Notification {
@@ -62,7 +62,7 @@ class AlertNotices(private val context: Context) {
     fun refused() {
         manager.notify(
             REFUSED_ID,
-            Notification.Builder(context, ENDINGS).setSmallIcon(R.drawable.ic_alert)
+            Notification.Builder(context, NoticeKind.ENDINGS.channel).setSmallIcon(R.drawable.ic_alert)
                 .setContentTitle(AlertWords.REFUSED).setContentText("Scan the code on the computer again.")
                 .setAutoCancel(true).setShowWhen(true).setLocalOnly(true)
                 .setContentIntent(open("", REFUSED_ID.toString())).build(),
@@ -76,12 +76,8 @@ class AlertNotices(private val context: Context) {
         }
         val rows = rows(alert.text)
         val buttons = alertButtons(alert, fits = rows <= FULL_ROWS)
-        val channel = when {
-            !alert.needsYou -> ENDINGS
-            AlertButton.APPROVE in buttons && rows > ONE_ROW -> NEEDS_YOU_LONG
-            else -> NEEDS_YOU
-        }
-        val built = plain(alert, channel, listOfNotNull(alert.text.ifEmpty { null }, note).joinToString("\n"), note ?: alert.text)
+        val kind = noticeKind(alert, buttons, note, oneRow = rows <= ONE_ROW)
+        val built = plain(alert, kind, listOfNotNull(alert.text.ifEmpty { null }, note).joinToString("\n"), note ?: alert.text)
         built.extras.putBoolean(EXTRA_UNSURE, unsure)
         buttons.forEach { built.addAction(button(it, alert)) }
         manager.notify(alert.id, ALERT_ID, built.build())
@@ -89,7 +85,7 @@ class AlertNotices(private val context: Context) {
 
     /** The last words about a question. */
     fun say(alert: Alert, words: String) =
-        manager.notify(alert.id, ALERT_ID, plain(alert.closed(), ENDINGS, "${alert.text}\n$words", words).build())
+        manager.notify(alert.id, ALERT_ID, plain(alert.closed(), NoticeKind.ENDINGS, "${alert.text}\n$words", words).build())
 
     fun leave(id: String) = manager.cancel(id, ALERT_ID)
 
@@ -105,10 +101,10 @@ class AlertNotices(private val context: Context) {
         manager.cancel(REFUSED_ID)
     }
 
-    private fun plain(alert: Alert, channel: String, whole: String, folded: String): Notification.Builder {
-        val covered = Notification.Builder(context, channel).setSmallIcon(R.drawable.ic_alert)
-            .setContentTitle(if (channel == ENDINGS) AlertWords.COVERED_ENDING else AlertWords.COVERED).build()
-        val built = Notification.Builder(context, channel).setSmallIcon(R.drawable.ic_alert)
+    private fun plain(alert: Alert, kind: NoticeKind, whole: String, folded: String): Notification.Builder {
+        val covered = Notification.Builder(context, kind.channel).setSmallIcon(R.drawable.ic_alert)
+            .setContentTitle(if (kind == NoticeKind.ENDINGS) AlertWords.COVERED_ENDING else AlertWords.COVERED).build()
+        val built = Notification.Builder(context, kind.channel).setSmallIcon(R.drawable.ic_alert)
             .setContentTitle(alert.title).setContentText(folded)
             // The long form: folded there are no buttons, unfolded there is everything.
             .setStyle(Notification.BigTextStyle().bigText(whole))
@@ -189,9 +185,6 @@ class AlertNotices(private val context: Context) {
         private const val ALERT_ID = 3
         private const val APP = "app"
         private const val QUIET = "link"
-        private const val NEEDS_YOU = "needs_you"
-        private const val NEEDS_YOU_LONG = "needs_you_long"
-        private const val ENDINGS = "endings"
 
         /** The size of a notice's text, and the part of the screen's width one row of it surely has. */
         private const val NOTICE_SP = 14f

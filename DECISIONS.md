@@ -24857,3 +24857,7 @@ Left as it was:
   notices. When the phone is waiting for the computer at that moment, the notice says "Sending…" at once.
 - Until an answer has gone out, the last press on that alert counts. After it, a second press goes nowhere, and if the
   question ended otherwise than the person pressed last, the notice says how.
+- A notice with Approve pops up only while its short line is the command itself. With another sentence there, such as
+  "Not confirmed. It may still have counted.", it only rings. A notice that was wiped away after the press comes back when
+  there is something to know, and not to say "Sending…". Other option: command and sentence in one line. That is more
+  than one row nearly always.
