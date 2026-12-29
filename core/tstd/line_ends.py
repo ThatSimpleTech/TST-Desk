@@ -24,9 +24,12 @@ from .shell_parts import Part
 #: What a command had done when the line ended.
 _PASSED, _FAILED, _SKIPPED = "passed", "failed", "skipped"
 
-KEYWORDS = frozenset({"if", "then", "elif", "else", "fi", "while", "until", "do", "done"})
+KEYWORDS = frozenset({"if", "then", "elif", "else", "fi", "while", "until", "do", "done", "esac"})
 #: What begins a group and is read as a command.
 _LOOPS = (("for",), ("case",))
+#: What begins a group, and what ends one.
+OPENS = frozenset({"(", "{", "if", "while", "until", "for", "case"})
+CLOSES = frozenset({")", "}", "fi", "done", "esac"})
 #: Programs that only ever end with 0.
 _ALWAYS_PASS = frozenset({":", "break", "continue", "echo", "printf", "true"})
 #: ``exit $rc``, where the line saved ``rc=$?`` earlier.
@@ -381,6 +384,8 @@ class _Walk:
                 return _loop(self._after(asked, False, body))
             again = self._after(replace(asked, zero=None), False, body)
             return _until(_loop(again), asked.zero)
+        if token == "case":
+            return self._case()
         return _NOTHING
 
     def _question(self, until: str) -> _Ends:
@@ -410,6 +415,16 @@ class _Walk:
         may = then.zero.did if then.zero and asked.zero else ()
         assumed = _Way({k: frozenset({_PASSED}) for k in may})
         return _join(ran, _follow(None, asked.failed, _Ends(zero=assumed)))
+
+    def _case(self) -> _Ends:
+        """``case $1 in a) npm test ;; b) pytest ;; esac``: one of them has run. A single one
+        is read as having run, as the ``then`` of an ``if`` is."""
+        asked, ways = self._command(), _Ends()
+        self._skip(";;")
+        while True:
+            ways = _join(ways, self.line(";;", "esac"))
+            if self._take() != ";;":
+                return self._after(asked, False, ways)
 
     def _assigned(self, k: int) -> _Ends:
         """``rc=$?`` keeps a code; any other value is not known."""
@@ -446,7 +461,7 @@ class _Walk:
         """How the command itself ends, whatever ran in its ``$( … )``."""
         part = self._found[k]
         last, self._last = self._last, None
-        if not part.words or part.words[0] == "for":
+        if not part.words or part.words[:1] in _LOOPS:
             return _NOTHING
         program, code = part.words[0], part.words[1:2]
         if program in ("exit", "return"):
@@ -526,7 +541,7 @@ def _turned(found: Sequence[Part], k: int) -> tuple[bool, bool]:
 
     group = alone or any(n < own for n in signs)
     return (
-        bool(signs) and group and turns(range(k, _closed(found, k + alone))),
+        bool(signs) and group and turns(range(k, closed(found, k + alone)[0])),
         not alone and any(n >= own for n in signs) and turns(_piped(found, k)),
     )
 
@@ -534,15 +549,15 @@ def _turned(found: Sequence[Part], k: int) -> tuple[bool, bool]:
 def _piped(found: Sequence[Part], k: int) -> range:
     """The places of the pipe that command *k* begins, with what stands in its words. *k* may
     begin a loop."""
-    end = _closed(found, k, len(found[k].opens)) if found[k].words[:1] in _LOOPS else k + 1
-    left = bool(found[k].closes) and end == k + 1
+    end, left = k + 1, bool(found[k].closes)
+    if found[k].words[:1] in _LOOPS:
+        end, left = closed(found, k, len(found[k].opens))
     for n in range(k + 1, len(found)):
         if n < end or found[n].depth > found[k].depth:
             continue  # in a group of the pipe, or in the words of the next command
         if left or found[n].joint != "|" or found[n].depth < found[k].depth:
             break
-        end = _closed(found, n)
-        left = sum(map(_opened, found[n:end])) < 0
+        end, left = closed(found, n)
     return range(inner_of(found, k).start, end)
 
 
@@ -551,23 +566,37 @@ def _alone(found: Sequence[Part], k: int) -> bool:
     return not (found[k].words or _assigns(found[k]) or inner_of(found, k))
 
 
-def _closed(found: Sequence[Part], k: int, outer: int = 0) -> int:
-    """The place after the group that begins with command *k*, and in *outer* others."""
-    open_now = -outer
+def closed(
+    found: Sequence[Part], k: int, outer: int = 0, *, whole: bool = False
+) -> tuple[int, bool]:
+    """The place after the group that begins with command *k*, inside of the first *outer*
+    brackets there, or after the *whole* line, and whether a group ends there that began
+    before."""
+    open_now: list[str] = []
+    left = False
     for n in range(k, len(found)):
-        open_now += _opened(found[n])
-        if open_now <= 0:
-            return n + 1
-    return len(found)
+        for sign in list(signs_of(found[n]))[outer if n == k else 0 :]:
+            if sign in OPENS:
+                open_now.append(sign)
+            elif open_now and not (sign == ")" and open_now[-1] == "case"):
+                open_now.pop()
+            else:
+                left = left or not open_now
+        if not (open_now or whole):
+            return n + 1, left
+    return len(found), left
 
 
-def _opened(part: Part) -> int:
-    """How many groups more *part* begins than it ends."""
-    begins = len(part.opens) + part.led.count("{") - part.opens.count("{")
-    begins += sum(word in ("if", "while", "until") for word in part.led)
-    ends = len(part.closes) + sum(word in ("fi", "done", "esac") for word in part.led)
-    # (The `)` of `case x in x) npm test` ends nothing.)
-    return begins - ends + (part.words[:1] in _LOOPS) + (part.words[:1] == ("case",))
+def signs_of(part: Part) -> Iterator[str]:
+    """What *part* begins and ends, as it stands there: ``(``, ``if``, ``done``. The ``)``
+    behind a pattern of a ``case`` is among it."""
+    yield from part.opens
+    # `do { npm test; }`: only a brace that comes first stands among what it opens.
+    led = part.led[1:] if part.led[:1] == ("{",) else part.led
+    yield from (word for word in led if word in OPENS or word in CLOSES)
+    if part.words[:1] in _LOOPS:
+        yield part.words[0]
+    yield from part.closes
 
 
 def _assigns(part: Part) -> bool:
@@ -584,44 +613,56 @@ def inner_of(found: Sequence[Part], k: int) -> range:
     return range(start, k)
 
 
-def line_tokens(
-    found: Sequence[Part], span: range, also: frozenset[str] = frozenset()
-) -> Iterator[str | int]:
-    """The line as signs, brackets, keywords (and those of *also*), and commands by their place.
+def line_tokens(found: Sequence[Part], span: range) -> list[str | int]:
+    """The line as signs, brackets, keywords, and commands by their place. Each clause of a
+    ``case`` begins with ``;;``, and its pattern is left out.
 
     Of *span* only the commands as deep as its last: each reads its own inner ones.
     """
     if not span:
-        return
+        return []
     last = span[-1]
     places = [k for k in span if found[k].depth == found[last].depth]
+    tokens: list[str | int] = []
+    #: What is open, and how many tokens stood there then.
+    open_now: list[tuple[str, int]] = []
     held = False
     for k in places:
         part = found[k]
         if k != places[0] and not held:
-            yield part.joint or ";"
+            tokens.append(part.joint or ";")
         of_group, own = _turned(found, k)
         held = of_group and _alone(found, k)
-        yield from part.opens
+        tokens += part.opens
         # `do { npm test; }`: only a brace that comes first stands among what it opens.
         led = part.led[1:] if part.led[:1] == ("{",) else part.led
         for n, word in enumerate(led):
             turns = word == "!" and (of_group if held or "{" in led[n:] else own)
-            if word in KEYWORDS or word in also or word == "{" or turns:
-                yield word
-        if held:
-            continue
-        if part.words[:1] == ("for",):
-            yield "for"
-            if inner_of(found, k):
-                yield k
-        elif part.words or inner_of(found, k):
-            yield k
-        elif _assigns(part):
-            yield ~k  # `x=1` is a command that ends with 0
-        yield from part.closes
+            if word in KEYWORDS or word == "{" or turns:
+                tokens.append(word)
+        if part.words[:1] in _LOOPS and not held:
+            tokens.append(part.words[0])
+        if inner_of(found, k) or (part.words and part.words[0] != "for"):
+            tokens.append(k)
+        elif not held and _assigns(part):
+            tokens.append(~k)  # `x=1` is a command that ends with 0
+        for sign in signs_of(part):
+            if sign in OPENS:
+                open_now.append((sign, len(tokens)))
+                continue
+            of_case, begun = open_now[-1] if open_now else ("", 0)
+            if sign == ")" and of_case == "case":
+                # `;; b | c)`: the pattern is no command.
+                while len(tokens) > begun and tokens.pop() != ";":
+                    pass
+                tokens.append(";;")
+                continue
+            del open_now[-1:]
+            if sign in (")", "}"):
+                tokens.append(sign)
     if found[last].background:
-        yield "&"
+        tokens.append("&")
+    return tokens
 
 
 def _either(*ways: _Way | None) -> _Way | None:

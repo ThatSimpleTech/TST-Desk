@@ -84,6 +84,11 @@ def _read(session: Session, command: str, output: str) -> Reading:
         ("npm test 1 && echo good; date > made", ["exit code 1 from: npm test 1"]),
         ("if npm test 2; then echo good; fi", ["exit code 2 from: npm test 2"]),
         ("npm test 1; exec ls", ["exit code 1 from: npm test 1"]),
+        ("case b in a) npm test 0;; b) pytest 1; ls;; esac", ["exit code 1 from: pytest 1"]),
+        (
+            "case a in a|b) npm test 0; ls;; c) pytest 1;; esac | tail -3; ls",
+            ["exit code 0 from: npm test 0"],
+        ),
         ("npm test 1 &> made; ls", ["exit code 1 from: npm test 1 &> made"]),
         ("npm test 0 &> made", ["exit code 0 from: npm test 0 &> made"]),
         ("npm test 1 &>> made; ls", ["exit code 1 from: npm test 1 &>> made"]),
@@ -188,6 +193,7 @@ async def test_the_folder_of_each_round_of_a_loop(session: Session) -> None:
         # Nobody knows why the line went past it.
         ("for d in $(ls missing); do pytest 0; done", True, True),
         ("ls missing && pytest 0; ls", True, True),
+        ("case a in a) npm test 0;; b) pytest 0; ls;; esac", True, True),
         ("x=$(if ! npm test 0 | cat; then ls | pytest 0; fi)", True, False),
         # It was not needed.
         ("npm run lint 0 || pytest 0", False, False),

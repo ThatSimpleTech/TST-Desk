@@ -53,7 +53,7 @@ from .check_commands import (
     read_line,
 )
 from .host_shell import host_shell
-from .line_ends import KEYWORDS, inner_of, line_tokens
+from .line_ends import CLOSES, KEYWORDS, OPENS, closed, inner_of, line_tokens
 from .policy_shell_words import program_name
 from .shell_parts import Part, as_bash, parts
 
@@ -130,8 +130,6 @@ _STOPS_EARLY = {
 }
 
 
-_OPENS = frozenset({"(", "{", "if", "while", "until", "for", "case"})
-_CLOSES = frozenset({")", "}", "fi", "done", "esac"})
 #: A command with a shell of its own among its words.
 _INNER = re.compile(r"\$\(|`|[<>]\(")
 #: What stands before a command and is no part of what bash says that it runs.
@@ -312,16 +310,14 @@ def watch_line(command: str, root: Path | None, env: Mapping[str, str]) -> Shell
 
 def _has_functions(command: str, found: Sequence[Part]) -> bool:
     """Whether the line has a function, which is no command where it stands: ``f() { ls; }``
-    or ``function f``. Its ``)`` ends nothing, as does that of the second word of a ``case``."""
-    depth = 0
+    or ``function f``. Its ``)`` ends nothing."""
     for part in found:
-        depth += part.opens.count("(") - part.closes.count(")") + (part.words[:1] == ("case",))
-        if depth < 0 or "function" in part.led:
+        if "function" in part.led:
             return True
         name = part.words[0] if len(part.words) == 1 and ")" in part.closes else ""
         if name and re.search(rf"{re.escape(name)}\s*\(\s*\)", command):
             return True
-    return False
+    return closed(found, 0, whole=True)[1]
 
 
 def names_of(text: str, root: Path | None) -> frozenset[CheckName]:
@@ -523,26 +519,23 @@ def _pipes(found: Sequence[Part], span: range) -> list[_Pipe]:
     """The pipes among the commands of *span*, and those among their words."""
     pipes: list[_Pipe] = []
     open_now = [_Pipe([])]
-    for token in [*line_tokens(found, span, frozenset({"esac"})), ";"]:
+    for token in [*line_tokens(found, span), ";"]:
         now = open_now[-1]
         if isinstance(token, int):
             k = token if token >= 0 else ~token
             words = _pipes(found, inner_of(found, k)) if inner_of(found, k) else []
             # (`$( … )` itself comes as a group round its commands.)
             pipes += [pipe for pipe in words if pipe.outer or pipe.stands != ["("]]
-            if found[k].words[:1] != ("case",):
+            if found[k].words[:1] != ("case",):  # (which `case` itself came before)
                 now.stands.append(k)
-                continue
-            token = "case"
-        if token in _OPENS:
+        elif token in OPENS:
             now.stands.append(token)
             open_now.append(_Pipe([], now, len(now.stands) - 1))
         elif token not in ("|", "!"):
             now.background = token == "&"
             pipes.append(now)
             open_now[-1] = _Pipe([], now.outer, now.at)
-            pattern = token == ")" and now.outer and now.outer.stands[now.at] == "case"
-            if token in _CLOSES and len(open_now) > 1 and not pattern:
+            if token in CLOSES and len(open_now) > 1:
                 open_now.pop()
     return pipes
 
