@@ -9,8 +9,9 @@
 // macOS also carries the host's own diagnosis (TD-4823): how the app is
 // signed, whether a grant is stale (Settings shows ON for an older
 // build), and a reset action — a window action, never a tool.
-// Settings, Computer use also asks when it opens, for its own lines: that
-// answer opens no panel (TD-5591).
+// Settings, Computer use also asks when it opens, for its own lines (TD-5591).
+// An answer this window asked for opens no panel: a button that wants one
+// opens it itself, and it may be closed again before the answer is there.
 
 import { onEvent, sendToDaemon } from "./connection-status.svelte.js";
 import { isTauri } from "./open-file";
@@ -57,8 +58,8 @@ export const cuPermissions = $state({
 });
 
 let started = false;
-/** Settings asked for its lines, and the answer has yet to come. */
-let quiet = false;
+/** The answers this window asked for that have yet to come. */
+let asked = 0;
 
 /** Register the reducer. Unsubscribe for tests. */
 export function startCuPermissions(): () => void {
@@ -106,7 +107,7 @@ export function resetCuPermissions(): void {
 	cuPermissions.resetSupported = false;
 	cuPermissions.resetError = "";
 	cuPermissions.agentBrowser = null;
-	quiet = false;
+	asked = 0;
 	started = false;
 }
 
@@ -145,7 +146,7 @@ function applyReport(event: CuPermissions): void {
 	cuPermissions.agentBrowser = event.agent_browser ?? null;
 	cuPermissions.probing = false;
 	// The first desktop call's report explains itself, whoever asked meanwhile.
-	if (quiet && !event.first_run) quiet = false;
+	if (asked > 0 && !event.first_run) asked -= 1;
 	else cuPermissions.open = true;
 }
 
@@ -170,7 +171,14 @@ function reduce(event: DaemonEventUnion): void {
 
 /** Settings, Computer use opened: ask for what its lines say, and open nothing. */
 export function askCuPermissions(): void {
-	quiet = sendToDaemon({ type: "check_cu_permissions" });
+	ask("check_cu_permissions");
+}
+
+/** Send one of the questions a report answers, and whether it went out. */
+function ask(type: "check_cu_permissions" | "reset_cu_permissions"): boolean {
+	const sent = sendToDaemon({ type });
+	if (sent) asked += 1;
+	return sent;
 }
 
 /** "Google Chrome 159": the agent's browser with its main version. */
@@ -182,15 +190,13 @@ export function agentBrowserName(browser: AgentBrowser): string {
 export function openCuPermissions(): void {
 	cuPermissions.open = true;
 	cuPermissions.probing = true;
-	const sent = sendToDaemon({ type: "check_cu_permissions" });
-	if (!sent) cuPermissions.probing = false;
+	if (!ask("check_cu_permissions")) cuPermissions.probing = false;
 }
 
 /** Retry: re-probe without waiting on TCC or a grant dialog that does not exist. */
 export function retryCuPermissions(): void {
 	cuPermissions.probing = true;
-	const sent = sendToDaemon({ type: "check_cu_permissions" });
-	if (!sent) cuPermissions.probing = false;
+	if (!ask("check_cu_permissions")) cuPermissions.probing = false;
 }
 
 /**
@@ -201,8 +207,7 @@ export function retryCuPermissions(): void {
 export function resetCuGrants(): void {
 	cuPermissions.probing = true;
 	cuPermissions.resetError = "";
-	const sent = sendToDaemon({ type: "reset_cu_permissions" });
-	if (!sent) cuPermissions.probing = false;
+	if (!ask("reset_cu_permissions")) cuPermissions.probing = false;
 }
 
 export function closeCuPermissions(): void {
