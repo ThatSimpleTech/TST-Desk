@@ -37,6 +37,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, TypeVar
 
+from .check_commands import read_line
 from .data_writes import write_off_loop
 from .file_changes import WRITES, FileChanges
 from .git_safe import git_command
@@ -219,6 +220,8 @@ class JobPoints(WorkPoints):
         # Such a look came after the last edit; and when the calls with that edit began.
         self.seen = False
         self.edited_at = 0.0
+        #: How many files the job changed, by the last answer of :meth:`as_checked`.
+        self.files = 0
         # The calls under way: when they began, where the log stood, and the point before.
         self._began = 0.0
         self._logged = 0
@@ -234,10 +237,15 @@ class JobPoints(WorkPoints):
     # ── The calls of a reply ─────────────────────────────────────────────
 
     async def before(
-        self, calls: Sequence[tuple[str, Mapping[str, Any]]], root: Path, *, one_step: bool
+        self,
+        calls: Sequence[tuple[str, Mapping[str, Any]]],
+        root: Path,
+        *,
+        one_step: bool,
+        listed: bool,
     ) -> None:
         """The *calls* of a reply are about to run. *one_step*: the job may end without a
-        review, so how it began and what each check saw are kept."""
+        review, so how it began is kept, and, once it is *listed*, what each check saw."""
         events = self._session.event_log.all_events
         self._began, self._logged = time.time(), events[-1].seq if events else 0
         self._before = None
@@ -246,7 +254,7 @@ class JobPoints(WorkPoints):
         if self.job is None and any(is_change(name, args, root) for name, args in calls):
             self._before = await self.take()
             self.job = self._before or ""
-        elif any(is_check(name, args, root) for name, args in calls):
+        elif listed and any(is_check(name, args, root) for name, args in calls):
             self._before = await self.take()
 
     async def after(
@@ -263,12 +271,19 @@ class JobPoints(WorkPoints):
         looked = await asyncio.to_thread(_any_look, since, root, self.edited_at)
         self.seen = self.seen or looked
         if one_step and (passed or looked):
-            # The one before the calls, where there is no edit among them: a command that
-            # changed the work and did not say so is no check of how it is now.
-            now = await self.take() if edits or self._before is None else self._before
-            self.passed = now if passed else self.passed
-            self.looked = now if looked else self.looked
+            saw = await self._seen_by(ran[edits[-1] :] if edits else ran, root, edited=bool(edits))
+            self.passed = saw if passed else self.passed
+            self.looked = saw if looked else self.looked
         self._before = None
+
+    async def _seen_by(self, ran: Sequence[Ran], root: Path, *, edited: bool) -> str | None:
+        """What a check or a look among the calls *ran*, the last edit first, saw of the work.
+        None when that can't be told: a command that changed the work and did not say so is
+        no check of how it is now."""
+        commands = [c for c in ran if c.name == "shell" and is_change(c.name, c.arguments, root)]
+        if not commands or (edited and all(_only_tests(c.arguments, root) for c in commands)):
+            return await self.take()
+        return None if edited else self._before
 
     def _note(self, call: Ran, root: Path, files: FileChanges) -> None:
         """What the round has to know of one call."""
@@ -353,7 +368,10 @@ class JobPoints(WorkPoints):
         changes = await self.changed(self.job, now) if self.job else None
         if changes is None and ran_changes:
             return False
-        files = {*map(str, edited), *(change.path for change in changes or ())}
+        root = Path(self._session.workspace_path)
+        files = {_inside(str(file), root) or str(file) for file in edited}
+        files |= {change.path for change in changes or ()}
+        self.files = len(files)
         if not files:
             return only_checks  # what else ran did something that no look here shows
         if not any(_suffix(file) in LOOKED_AT for file in files):
@@ -368,6 +386,12 @@ class JobPoints(WorkPoints):
         paths = [change.path for change in changes]
         ignored = await asyncio.to_thread(_ignored, paths, self._session.workspace_path)
         return ignored.issuperset(paths)
+
+
+def _only_tests(arguments: Mapping[str, Any], root: Path) -> bool:
+    """Whether each check of a command line is plainly a test, a build or a lint."""
+    line = read_line(str(arguments.get("command") or ""), root)
+    return line is None or line.names <= line.plain
 
 
 def _read(point: str) -> tuple[int, str]:

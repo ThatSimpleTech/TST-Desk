@@ -38,6 +38,7 @@ class Ran(NamedTuple):
     arguments: Mapping[str, Any]
     does: Callable[[Path], object] = lambda root: None
     status: str = "success"
+    picture: bytes | None = None
 
 
 def _write(path: str, text: str, *, status: str = "success") -> Ran:
@@ -73,7 +74,7 @@ class Job:
         for one in calls:
             one.does(self.root)
         results = [
-            ToolResult(tool_call_id=str(n), name=c.name, status=c.status, output="exit code: 0")
+            ToolResult(str(n), c.name, c.status, "exit code: 0", image_png=c.picture)
             for n, c in enumerate(calls)
         ]
         await self.loop.after_batch([], said, results)

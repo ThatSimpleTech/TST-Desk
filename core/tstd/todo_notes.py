@@ -55,8 +55,8 @@ PUNCH_LIST_ASK = (
     f"{NOTE_PREFIX} This turn is doing real work and has no todo list yet. Before the next "
     "step, write it with task_list: first every concrete thing the user's message names, each "
     'as its own item with its check (each deliverable, detail and placement, such as "the '
-    'sign hangs above the door"), so nothing named is dropped, then your own steps. '
-    + PUNCH_CHECK_GUIDE
+    'sign hangs above the door"), so nothing named is dropped, then your own steps. What one '
+    "check proves is one step. " + PUNCH_CHECK_GUIDE
 )
 
 #: After either of these when the list still has open items from before the message.

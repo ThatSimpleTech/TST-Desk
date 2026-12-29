@@ -63,11 +63,13 @@ def _shell(code: str) -> tuple[str, dict[str, Any]]:
 CHECK = _shell("print('ok')")
 SAVED = _batch(_shell("open('report.md', 'w').write('x')"))
 READS = [_batch(("fs_read", {"path": "a.txt"}))] * 3
+#: With two steps, so that they are asked about and a review comes.
 REPORT_DONE = [
-    _batch(_steps(Report="in_progress"), _write("report.md")),
+    _batch(_steps(Report="in_progress", Numbers="pending"), _write("report.md")),
     _batch(CHECK),
-    _batch(_steps(Report="done")),
+    _batch(_steps(Report="done", Numbers="done")),
 ]
+ONE_STEP = [_batch(_steps(Report="in_progress"), _write("report.md")), _batch(CHECK)]
 TWO_BEGUN = [_batch(_steps(Report="in_progress", Table="pending")), _batch(_write("report.md"))]
 
 #: What the model does, and the report. It says "Goal: met" to all that follows.
@@ -77,7 +79,11 @@ SHAPES: dict[str, tuple[list[Script], str]] = {
         LONG,
     ),
     "beside the last tick": (
-        [*REPORT_DONE[:2], _batch(_steps(Report="done"), beside=LONG), _say(PASSED)],
+        [
+            *REPORT_DONE[:2],
+            _batch(_steps(Report="done", Numbers="done"), beside=LONG),
+            _say(PASSED),
+        ],
         LONG,
     ),
     "then one more step": (
@@ -149,6 +155,18 @@ SHAPES: dict[str, tuple[list[Script], str]] = {
     ),
     "corrected in the round, in words only": (
         [*REPORT_DONE, _say(f"{ADDS_UP}\n\n{OLD}"), _batch(CHECK), _say(NEW + MET)],
+        f"{OLD}\n\n{NEW}",
+    ),
+    "of one step, in the reply that ends it": (
+        [*ONE_STEP, _batch(_steps(Report="done")), _say(LONG + MET)],
+        LONG,
+    ),
+    "of one step, beside its tick": (
+        [*ONE_STEP, _batch(_steps(Report="done"), beside=LONG)],
+        LONG,
+    ),
+    "of one step, corrected in the reply that ends it": (
+        [*ONE_STEP, _batch(_steps(Report="done"), beside=OLD), _say(NEW + MET)],
         f"{OLD}\n\n{NEW}",
     ),
 }

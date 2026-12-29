@@ -9,7 +9,7 @@ CHECK = "test -s two.txt"
 
 
 def _work(who: str) -> tuple[Answer, ...]:
-    """Two commands that change something, then the way to a good end, which runs a third twice."""
+    """Two commands that change something, a third that looks at it, and the way to a good end."""
     return (
         todo((STEP, "in_progress"), goal="Two lists", asked=f"Fill the lists for {who}"),
         call("shell", command=f"echo {who} >> one.txt"),
@@ -45,7 +45,7 @@ async def one_chat_works_freely(j: Job) -> None:
     j.model.will(*_work("Ada"))
     end = await window.say("Fill the lists for Ada", approving=True)
     equal(end["outcome"], "checked", "how the turn ended in the chat that asks")
-    equal(_cards(window), 4, "the cards in the chat that asks")
+    equal(_cards(window), 3, "the cards in the chat that asks")
 
     free = await window.new_chat()
     told = await window.ask(
@@ -70,7 +70,7 @@ async def one_chat_works_freely(j: Job) -> None:
     await window.show(asks)
     j.model.will(*_work("Di"))
     await window.say("Fill the lists for Di", approving=True)
-    equal(_cards(window), 8, "the cards of the chat that asks after all this")
+    equal(_cards(window), 6, "the cards of the chat that asks after all this")
     equal(j.read("one.txt"), "Ada\nBo\nCy\nDi\n", "what all four turns have done")
 
 

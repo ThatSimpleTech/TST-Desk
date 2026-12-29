@@ -33,8 +33,7 @@ CHECK = "diff plan.txt beds.txt"
 #: What has no message any more, without the steps of the work. The long answer still has some.
 TOLD = [
     ("user", QUESTION.replace(KEY, GONE).replace(CUT_KEY, GONE)[:SHOWN].rstrip() + " …"),
-    ("assistant", f"Yes, {CHECK} passed.\n\nTulips, near the gate."),
-    ("assistant", "Goal: met"),
+    ("assistant", "Tulips, near the gate.\n\nGoal: met"),
     ("user", "Count very far."),
 ]
 

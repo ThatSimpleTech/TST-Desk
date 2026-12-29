@@ -6,11 +6,12 @@ was looking. This module makes the list steer the turn:
 
 - **Ask for it.** On an interactive turn with no list, the first call that
   changes something (a write, an edit, a shell command off the read-only
-  list, a delegate) or the third tool call asks the model for its list,
-  starting with every item the user's message names. Once per turn. In a
-  chat that has had a goal, the sixth reply with changes does: a small
-  follow-up needs no goal and no list, and its end is compared once. The
-  settings that compare nothing never ask for a second goal or list.
+  list, a delegate) asks the model for its list, starting with every item
+  the user's message names. Once per turn. In a chat that has had a goal,
+  the sixth reply with changes does: a small follow-up needs no goal and no
+  list, and its end is compared once. A turn that changes nothing is not
+  asked. The settings that compare nothing ask at the third tool call, too,
+  and never for a second goal or list.
 - **Pin it.** Every request ends with the current list and the next open
   item (:func:`request_messages`). It is added to the request only, after
   any trim, so it never goes stale in the conversation.
@@ -28,11 +29,15 @@ was looking. This module makes the list steer the turn:
   a delegate or a workflow) is followed by another once the list is
   finished again. A round that changed nothing ends the turn, whatever it
   did to the list or its scratch folder: a model may add an item for the
-  review itself, and write a new check script, every round. After
+  review itself, and write a new check script, every round. Whether it
+  changed something is read from the files (:mod:`tstd.work_points`): what it
+  put in and took out again is no change. After
   ``loop.review_rounds`` rounds (5 by default; 0 means no count) the turn
   ends even when the last round changed the work: some models keep making
   small edits round after round. The user's Stop, or two ends without work
-  as above, ends it sooner.
+  as above, ends it sooner. A job of one step gets no review once a check
+  passed on the work as it is, and, where a person looks at it, the agent did:
+  its end is only compared with the goal.
 - **Ask a stronger model.** Where one is set up it is asked once a turn, also
   when a failed turn is tried again, for advice (:mod:`tstd.stuck_advice`):
   before the last round of a job that is still not right, when the agent gives
@@ -279,7 +284,7 @@ _PLACE = (
     *("compared", "goal_answer", "goal_asks", "goal_said_met", "not_done_told", "go_ahead_told"),
     *("line_asked", "line_read", "reply_before", "promise_asked", "names_dropped"),
     *("_same_list", "_short_named", "short_told", "older_told", "older_twice", "by_number"),
-    "looks",
+    *("looks", "change_began"),
 )
 #: The same, for what it knows of single steps.
 _PLACE_MAPS = ("from_before", "reasons", "opened_at", "first_run")
@@ -663,6 +668,9 @@ class TurnTodoLoop:
         # since the list last changed.
         self.work_began = False
         self.calls_since_list = 0
+        # A change ran, or one that came back unrun. Where the end is compared, only that
+        # asks for a list: a question that changes nothing gets an answer (TD-5594).
+        self.change_began = False
         # ``end_check``: the one check was asked for.
         self.end_checked = False
         # The round that ended the turn had no clear result: the job is not
@@ -1042,7 +1050,9 @@ class TurnTodoLoop:
                 self._short_named[new] = self._short_named.pop(old)
             if self.session.goal_steps is not None:
                 self.session.goal_steps.renamed(old, new)
-        self._had_steps |= {i.content for i in merged.items if i.content not in self._from_before}
+        # A finished step from before that is worked again is one of this job.
+        was = self._from_before
+        self._had_steps |= {i.content for i in merged.items if was.get(i.content) != i.status}
         return self._sent(items, says) or had_list or self.own_goal
 
     def goes_on_with(self, name: str) -> bool:
@@ -1155,11 +1165,33 @@ class TurnTodoLoop:
     # ── A job of one step ────────────────────────────────────────────────
 
     def _one_step(self) -> bool:
-        """Whether this job may still end without a review: it goes on with nothing from
-        before the message, and never had two steps of its own on the list."""
+        """Whether this job may still end without a review: it goes on with nothing that was
+        left before the message, and never had two steps of its own on the list."""
         if not self.compares or self.review_round or len(self._had_steps) > 1:
             return False
-        return not (self.goes_on or self._same_list or self.open_plan)
+        return not (self.goes_on or self.open_plan or self._taken_up())
+
+    async def _is_small(self) -> bool:
+        """Whether this job was one step, that is done, and the work is as the last check
+        that passed saw it. Then its end is compared with the goal, and no review comes."""
+        if not (self.listed and self._one_step()):
+            return False
+        before = set(self._from_before) - self._had_steps
+        own = [item for item in self.session.task_list if item.content not in before]
+        if len(own) != 1 or own[0].status != "done" or own[0].by_app:
+            return False
+        if self.work.left or not self.work.passed_as_it_is:
+            return False
+        edited, checks = self.work.files.edited, not self.change_replies
+        return await self.points.as_checked(edited, ran_changes=self.changed, only_checks=checks)
+
+    async def compare_with_tick(self, messages: list[ChatMessage]) -> bool:
+        """The tick that finishes a job of one step asks for the comparison with the goal, and
+        not about the step: the closing words answer both."""
+        if self.compared or not await self._is_small():
+            return False
+        await self._do("compare", self._left(), messages, "", None)
+        return True
 
     # ── Steps a new list leaves out ──────────────────────────────────────
 
@@ -1208,7 +1240,9 @@ class TurnTodoLoop:
             await self.work.files.before(calls, root, self.never_made)
             await self.unmerged.before(calls, root)
             if self.active():
-                await self.points.before(calls, root, one_step=self._one_step())
+                listed = self.listed or any(name == "task_list" for name, _ in calls)
+                one_step = self._one_step()
+                await self.points.before(calls, root, one_step=one_step, listed=listed)
 
     def ran_already(self, calls: Sequence[tuple[str, Mapping[str, Any]]], saved: bool) -> None:
         """Those of the batch that ran before a restart: nobody can see any more what the
@@ -1279,7 +1313,7 @@ class TurnTodoLoop:
         has_list = bool(self.session.task_list) and not (self.compares and self.old_job)
         if self.mode == "remind" or has_list or self.list_asked:
             return
-        if not self.work_began:
+        if not (self.change_began if self.compares else self.work_began):
             return
         if self.compares and self.had_goal and self.change_replies <= FREE_CHANGES:
             return
@@ -1302,6 +1336,7 @@ class TurnTodoLoop:
             result.error_code != GATE_CODE or changes_the_work(name, arguments, root)
             for name, arguments, result in changes
         )
+        self.change_began = self.change_began or began
         if began or self.tool_calls >= LIST_ASK_AFTER_CALLS:
             self.work_began = True
         self.change_replies += any(
@@ -1579,9 +1614,10 @@ class TurnTodoLoop:
             promises=self.compares and says_next(reply, worked=self._has_work(reply)),
             nothing_now=self.promise_asked and nothing_to_do(reply),
         )
+        small = await self._is_small()
         while True:
             left = self._left()
-            move = next_move(left, answer, self._so_far())
+            move = next_move(left, answer, self._so_far(small=small))
             if move == "needs_user" and said is not None:
                 await self._put_needs(said.what)
             elif move == "leave_app":
@@ -1589,7 +1625,17 @@ class TurnTodoLoop:
             elif move == "leave_answered":
                 self._older |= {step.content for step in left.answered}
             else:
-                return await self._do(move, left, messages, reply, said)
+                break
+        end = await self._do(move, left, messages, reply, said)
+        if small and move == "judge" and end == "end":
+            # Big work that was written as one step would show here.
+            fields = {
+                "session_id": self.session.id,
+                "files": self.points.files,
+                "replies_with_changes": self.change_replies,
+            }
+            log.info("a job of one step ends without a review", extra={"extra_fields": fields})
+        return end
 
     def _has_work(self, reply: str) -> bool:
         """Whether "The chart is next." at the end of *reply* can mean work: the turn made a
@@ -1643,7 +1689,7 @@ class TurnTodoLoop:
             return False
         return not adds_words(f"{need} {why or ''}", step.content, self._reasons.get(step.content))
 
-    def _so_far(self) -> Turn:
+    def _so_far(self, *, small: bool = False) -> Turn:
         """What the turn did and was asked, as the table reads it."""
         steps = self.session.goal_steps
         # What came back waits for the answer when the reply asks the person something.
@@ -1663,6 +1709,7 @@ class TurnTodoLoop:
             compared=self.compared,
             older_new=self._older_new(),
             quiet=self._quiet,
+            small=small,
         )
 
     async def _do(

@@ -167,7 +167,9 @@ PUNCH_NO_GOAL = (
     "user's request in your words; quality: what top quality means for this task; check: how "
     "it will be checked) and your todo list: first every concrete thing the user's message "
     "names, each as its own item with its check (each deliverable, detail and placement), then "
-    "your own steps. " + PUNCH_CHECK_GUIDE + " Then make this call again."
+    "your own steps. What one check proves is one step. "
+    + PUNCH_CHECK_GUIDE
+    + " Then make this call again."
 )
 
 #: After ``NO_GOAL`` the second time (TD-5524).
@@ -1039,6 +1041,12 @@ class TurnGoalSteps:
                 self.step_seq = self._batch_seq
             self._step_tools = tools
             self.deferred_items.extend(newly_done)
+        elif (
+            newly_done
+            and self.session.todo_loop is not None
+            and await self.session.todo_loop.compare_with_tick(messages)
+        ):
+            return
         elif newly_done or self.deferred_items:
             # A question that only got a look so far is still open: its items come along.
             waits = self.pending_items if self.pending == "item" else []

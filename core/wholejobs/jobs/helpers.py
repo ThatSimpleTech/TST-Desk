@@ -4,11 +4,11 @@ from wholejobs import (
     Job,
     Request,
     call,
-    ending,
     equal,
     holds,
     job,
     lacks,
+    reviewed,
     say,
     todo,
     together,
@@ -34,7 +34,7 @@ async def helper_does_a_part(j: Job) -> None:
         call("tool_search", query="select:delegate"),
         together(say("I ask a helper."), call("delegate", task=ASK, kind="research")),
         call("shell", command=CHECK, asked="It has 3 lines."),
-        *ending(STEP, CHECK, "long.txt has 3 lines."),
+        *reviewed(STEP, CHECK, "long.txt has 3 lines."),
     )
     window = await j.open_chat()
     end = await window.say("How many lines does long.txt have?", approving=True)
