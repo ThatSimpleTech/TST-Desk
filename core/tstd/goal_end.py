@@ -713,7 +713,7 @@ _NOT_MADE = re.compile(
     # Or it is there and not right: "The total is still wrong." Not "It still fails": as a
     # step on the list that says nothing.
     r"|(?<!\bit\s)(?<!\bthis\s)(?<!\bthey\s)(?:(?:is|are)\s+still\s+"
-    r"(?:wrong|incorrect|broken|failing|missing)"
+    r"(?:wrong|incorrect|broken|failing)"
     r"|still\s+(?:fails?|do(?:es)?(?:n['\u2019]t|\s+not)\s+(?:work|pass)))"
     r"|siguen?\s+(?:mal|fallando|rot[ao]s?|sin\s+funcionar)"
     r"|(?:a[u\u00fa]n|todav[i\u00ed]a)\s+(?:fallan?|no\s+funcionan?|est[a\u00e1]n?\s+mal))\b",
