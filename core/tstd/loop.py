@@ -1699,10 +1699,10 @@ async def _dispatch_and_append_results(
     A call in *refused* comes back unrun with its text (TD-5466).
     *collected* receives the results in call order.
 
-    Each result is in the chat's log as soon as its call has ended, and in the
-    conversation once those before it have too: a restart in the middle finds
-    every call that ran, also one that others were still running beside
-    (TD-5587). *left* is what such a restart left of these calls.
+    The result of a call that ran is in the chat's log as soon as the call has
+    ended, and in the conversation once those before it have too: a restart in
+    the middle finds every call that ran, also one that others were still
+    running beside (TD-5587). *left* is what such a restart left of these calls.
     """
     # Build (tool_call_id, name, arguments) list for batch dispatch
     dispatch_items: list[tuple[str, str, dict[str, Any]]] = []
@@ -1737,18 +1737,19 @@ async def _dispatch_and_append_results(
                 error_code=GATE_CODE,
             )
     to_run = [item for item in dispatch_items if item[0] not in ended]
+    known = frozenset(ended)  # nothing runs for these: the log has them in call order
     in_order = iter(dispatch_items)
     upcoming = next(in_order, None)
     one_by_one = asyncio.Lock()
 
-    def append_ended() -> bool:
+    async def append_ended() -> bool:
         """Append the results that are next in call order. Whether there were any."""
         nonlocal upcoming
         found = False
         while upcoming is not None and upcoming[0] in ended:
             call_id, _, arguments = upcoming
             upcoming = next(in_order, None)
-            append(ended.pop(call_id), arguments)
+            await append(ended.pop(call_id), arguments)
             found = True
         return found
 
@@ -1797,8 +1798,10 @@ async def _dispatch_and_append_results(
         if place is not None:
             place.has_result(r.tool_call_id, r.error_code)
 
-    def append(r: DispatchResult, args: Mapping[str, Any]) -> None:
+    async def append(r: DispatchResult, args: Mapping[str, Any]) -> None:
         """Append one result as a tool role message."""
+        if r.tool_call_id in known:
+            await say(r)
         results.append(r)
         if r.tool_call_id not in left.told:
             messages.append(
@@ -1835,19 +1838,16 @@ async def _dispatch_and_append_results(
             await say(r)
             ended[r.tool_call_id] = r
             # After the last one the conversation is saved in any case, below.
-            if append_ended() and must_stay and upcoming is not None:
+            if await append_ended() and must_stay and upcoming is not None:
                 await session.conversation_changed()
 
-    for call_id, _, _ in dispatch_items:
-        if call_id in ended:
-            await say(ended[call_id])
-    append_ended()
+    await append_ended()
     if to_run:
         await dispatcher.dispatch_many(to_run, session, on_result=on_result)
         # A call that no other one waits for any more, when one before it was left out.
         for call_id, _, arguments in dispatch_items:
             if call_id in ended:
-                append(ended.pop(call_id), arguments)
+                await append(ended.pop(call_id), arguments)
     if collected is not None:
         collected.extend(results)
     if top:
