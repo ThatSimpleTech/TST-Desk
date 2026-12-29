@@ -296,6 +296,7 @@ async def task_list(
     if tasks is None:
         raise HandlerRefusal("invalid_arguments", _NOTHING_SENT)
     loop, before = session.todo_loop, session.task_list
+    keeps = loop.keeps if loop is not None else (lambda item: item.status in UNFINISHED)
     changes = sends_changes(session, tasks, goal)
     merged: MergedList | None = None
     items: Sequence[TaskListItem] = ()
@@ -304,7 +305,7 @@ async def task_list(
             sent, sent_goal = read_changes(tasks, goal)
             shown = loop.shown if loop is not None else ()
             other_job = loop is not None and loop.old_job
-            merged = change_list(before, sent, shown, other_job=other_job)
+            merged = change_list(before, sent, shown, other_job=other_job, keeps=keeps)
             if merged is None:  # a new job's list, each item with a number of its own
                 changes = False
                 new = [{"status": "pending", **{k: v for k, v in t.items() if v}} for t in tasks]
@@ -314,7 +315,6 @@ async def task_list(
     except ListRefused as refused:
         raise HandlerRefusal("task_list_invalid", str(refused)) from None
     if merged is None:
-        keeps = loop.keeps if loop is not None else (lambda item: item.status in UNFINISHED)
         merged = merge_left_out(before, items, keeps)
     elif merged.unknown and not merged.named and sent_goal is None:
         why = f"{merged_text(merged)} The list is:\n{render_tasks(before)}"

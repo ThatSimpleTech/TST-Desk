@@ -24521,7 +24521,8 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 
 - The person's own messages and the endings of turns and chats go to a window after they are on the disk; the pieces
   of an answer still go at once. What comes after a message that is being saved waits with it, because a window takes
-  the numbers in order. Other option: save everything first. Each piece would wait for the disk.
+  the numbers in order. Other option: save everything first. Each piece would wait for the disk. (TD-5587 took it: the
+  wait is a few milliseconds.)
 - A Stop that comes between a message and the start of its turn is for that turn. One that lands as a turn ends is for
   the turn that ended, as before, and doesn't stop the next one.
 - After Stop no further call of the same batch begins, and the fixed wait of 0.05 s before each call is gone: the loop
@@ -24784,6 +24785,14 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
   person would believe that their choice stands.
 - The line at the first use is shown once on each device and kept in the window, not in the engine. Other option: once
   for each project. The line says the same everywhere.
+- While the engine runs it goes by the `approvals.yaml` it knows and puts back what something else writes there, after
+  each call and when it stops. The tools that write files were refused there, a command was not: one line from a chat
+  that works freely let every chat work freely from the next start. Whoever edits the file by hand does it while TST
+  Desk is off. What stays open: a command that still runs after TST Desk has stopped. Only a closed-off space that has
+  the app's own data outside ends that.
+- The menu says that "never" rules and limits hold, not "your rules": a rule that says ask is what "Work freely" lifts.
+- A phone with "Unattended runs" alone may change and start a job that works freely, as before. The switch on the
+  Devices page says so now.
 
 ## 2026-12-29 — TD-5587: a cut turn goes on by itself (Class B)
 
@@ -24810,6 +24819,21 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - After a restart the chat shows an open card at once, and the turn opens it a moment later. An answer that comes in
   between is kept until then. Other option: the error "no pending approval", and the card again. Whoever pressed
   Approve and went away would find the work standing still.
+- A person's message is saved in the conversation first, then in the log, and then leaves the queue. So the agent has
+  whatever the chat shows, pictures too. Each message in the conversation names its line in the log; when TST Desk died
+  between the two, the start adds the line, or holds the message if the turn can't go on. Other option: the log first
+  and the text put back from the queue, as before. The queue has no pictures, and nobody looked there for a message
+  sent into a running turn: 5 of 135 were lost in a trial with many hard stops.
+- A result is in the log as soon as its call has ended, also while calls before it still run. In the conversation it
+  keeps the order of the calls, as the model servers ask.
+- A window is told an event when it is saved, the pieces of an answer too, which TD-5574 had left out. Since a turn goes
+  on by itself, a piece that was shown and not saved stayed beside the whole answer, and its number went to another
+  event. Measured on a busy computer (load 40): half of the pieces wait less than 0.7 ms with one chat and 11 ms with
+  thirty at once, 99 of 100 less than 31 ms. Other option: the window reads the whole chat again after each start.
+- `turn.json` has a checksum. Other option: check the kind of each of its hundred values. A file that isn't what TST
+  Desk wrote is damaged, whatever is wrong in it.
+- A helper's open card gets its end at the start: "Not run: TST Desk restarted while this call waited for approval."
+  So do its other open calls, and an open card of a turn that is closed there.
 
 ## 2026-12-28 — TD-5588: three small leaks of cost (Class B)
 
@@ -24836,9 +24860,11 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - A new item in a call of changes has `n: 0`. Other option: no number at all. A call that only adds an item would then be
   a whole list of one item, and the finished steps would go.
 - Once a call of a turn had a number, later ones of that turn without one are changes too. A model that has begun with
-  changes and forgets the number means a change. The next message begins anew.
+  changes and forgets the number means a change. The next message begins anew. When such a call names steps of the list
+  and leaves open ones out, they stay, and the answer names them: it may have been meant as the whole list.
 - A text comes before a number. Models number lists of their own; a step that is named by its text is that step whatever
-  number stands beside it. A number with a new text renames the step when the two share a word; else it is a new item,
+  number stands beside it. A number with a new text renames the step when the new text still has every word of the old
+  one, small words aside: "Test search" becomes "Test search and sorting". Else it is a new item, the step stays,
   and the answer says so.
 - A number that no item has: the rest of the call is saved, the answer names the number and brings the whole list. A call
   of nothing but such numbers is refused. Other option: refuse each call with one. The changes beside it would be lost.
@@ -24848,8 +24874,12 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
   takes the place of a list.
 - A goal with an empty `tasks` changes the goal alone, where the chat has a list of this job. An empty `tasks` without a
   goal clears the list, as before.
+- A finished step that is named by its number with other words and not as done is a new item, too. As a rename the
+  finished step would be gone with its check, and the new one would carry a check that it never had.
 - A list holds 50 items, as before. New ones take the place of the oldest finished ones, and the answer says that the
-  numbers are new. Open steps never go; new ones without room are named.
+  numbers are new. Open steps never go; new ones without room are named. What the same call finished stays, so that the
+  app can ask about it and the person sees it ticked: the new item waits for the next call. Other option: room for it at
+  once. The step just done went without a word.
 - Finished steps stay on the list until then. An agent that wrote its list anew left many of them out, so a pinned list
   can now have more lines, each of a number and a name.
 - "Saved:" begins the answer to changes, "Task list saved:" the one to a whole list: a chat that is read back without its
@@ -24889,6 +24919,12 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - `npm test &> out.log` is one command only where bash itself said how it ended. In the `sh` of a container it can
   leave the tests running and end with 0, so a line that nobody told about stays unknown, as before.
 - At most 2,000 commands of a line are written down, 1,000 characters of each. Past that nothing is said.
+- The commands of functions, which a sourced file may have, are not written down but counted, and after 20,000 of them
+  the shell goes on unwatched. A long loop in one took 3.4 seconds instead of 0.2, and now takes 0.75 (measured, load
+  50). Other option: count them to the 2,000. Then loading a version manager in front of the tests could be enough to
+  lose what they said.
+- What the app's script keeps in the shell are lists, which bash hands to no program. After `set -a`, common before a
+  `.env` file, each program of the line had two variables more.
 - Whoever judges a goal in words gets five commands, tests and builds before others, the last 20 lines and at most
   1,500 characters of each, and 300 characters of file names. The words of the app stand below the agent's reply.
 - That a goal about tests is RED without a run is said in that text. Other option: a rule in the code that looks for
@@ -24978,6 +25014,11 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
   file only the name is told, without that invitation. The price: a sign-in that needs a small window of its own
   doesn't work here.
 - A file that a page saves goes to the person's Downloads folder under a free name, as from the side panel on macOS.
+- The older tools (`browser_navigate`, `browser_read`, `browser_screenshot` and the others) say when the page isn't
+  there: the server answered 400 or higher, or a script of the page failed and nothing is to be seen. Such a look counts
+  as none for the work: neither a passed check nor a failed one. Other option: a failed check. An agent also reads pages
+  of other sites with these tools, and one that answers 403 says nothing about its work.
+- `browser_navigate` tells the first ten errors of the page and how many more there are, also when the page is there.
 - An error of the page doesn't make a check fail, it is told. A page can be fine and have one: a font that can't be
   reached from here, for instance.
 - A server's answer 400 or higher counts as "didn't open", though its page is shown and the steps are done. Other

@@ -149,3 +149,18 @@ FOCUSED_FN = """() => {
   const el = document.activeElement;
   return Boolean(el) && el !== document.body && el !== document.documentElement;
 }"""
+
+#: Whether the window shows anything: a letter, a picture, a field, a background picture.
+#: ``innerText`` leaves out what a component of the page draws in its shadow.
+SHOWS_FN = """() => {
+  const things = 'img,canvas,svg,video,iframe,object,embed,input,textarea,select,button';
+  const shows = (root) => [...root.querySelectorAll('*')].some((el) => {
+    if (el.matches('script,style,template,noscript')) return false;
+    if (el.shadowRoot && shows(el.shadowRoot)) return true;
+    const box = el.getBoundingClientRect();
+    if (!box.width || !box.height) return false;
+    return el.matches(things) || getComputedStyle(el).backgroundImage !== 'none'
+      || [...el.childNodes].some((node) => node.nodeType === 3 && node.data.trim());
+  });
+  return shows(document);
+}"""

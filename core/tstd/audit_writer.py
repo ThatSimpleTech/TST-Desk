@@ -23,7 +23,7 @@ import asyncio
 import contextlib
 import time
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -465,6 +465,12 @@ class AuditWriter:
                 self._on_tool_call(sid, event)
             elif isinstance(event, ToolResult):
                 self._pending_calls.get(sid, {}).pop(event.tool_call_id, None)
+
+    def knows(self, sid: str, calls: Iterable[ToolCallEvent]) -> None:
+        """Calls from before a restart that get their result now, each under its name."""
+        for call in calls:
+            if call.tool_call_id not in self._pending_calls.get(sid, {}):
+                self._on_tool_call(sid, call)
 
     def _on_tool_call(self, sid: str, event: ToolCallEvent) -> None:
         calls = self._pending_calls.setdefault(sid, {})

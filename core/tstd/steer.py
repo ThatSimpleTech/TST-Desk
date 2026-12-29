@@ -63,9 +63,11 @@ async def inject_steers(
 ) -> int:
     """Append the messages sent to steer this turn. Returns how many joined.
 
-    Each is logged as a ``user_turn`` with its steer point, then the
-    conversation is saved, and only then does the queue file let it go
-    (TD-5155), so a stop in between finds it in the log or the file.
+    For each the conversation is saved, then it is logged as a ``user_turn``
+    with its steer point, and only then does the queue file let it go
+    (TD-5155). So a message that the chat shows is one the agent has, and a
+    stop in between finds in the file what the chat has yet to show
+    (``queued_messages.not_in_the_log``, TD-5587).
     Each goes in marked as a steer, so context fitting keeps it inside
     this turn rather than treating it as a turn of its own.
     """
@@ -98,7 +100,10 @@ async def inject_steers(
                 session.person_zone = queued.sent.zone
                 provider = with_sent_note(provider, queued.sent)
             content = with_hook_context(provider, prompt_hooks.context.strip())
-            messages.append(ChatMessage(role="user", content=content, steer=True))
+            messages.append(
+                ChatMessage(role="user", content=content, steer=True, turn_id=queued.id)
+            )
+            await session.conversation_changed()
         await session.event_log.add(
             UserTurn(
                 session_id=session.id,
@@ -118,7 +123,6 @@ async def inject_steers(
             await session.event_log.end_reply()
     if joined and session.todo_loop is not None:
         session.todo_loop.wrote(joined)
-    await session.conversation_changed()
     for queued in steers:
         await session.user_turn_logged(queued)
     log.info(
