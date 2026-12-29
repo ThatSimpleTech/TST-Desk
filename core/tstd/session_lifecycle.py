@@ -30,7 +30,7 @@ from .boundary_config import (
     boundary_source,
     configured_spend_from_mapping,
 )
-from .config import ConfigError
+from .config import ConfigError, SandboxDefaults
 from .data_writes import write_off_loop
 from .logging import get_logger, redact_secrets, secret_spans
 from .policy import PolicyConfig, UnknownPolicyKey, policy_from_mapping
@@ -435,7 +435,24 @@ def reload_session_boundary(
     # TD-5295: the user's sandbox defaults under the workspace's own section.
     cfg.sandbox = effective_sandbox(cfg.sandbox, session.sandbox_defaults)
     session.boundary_config = cfg
+    session.space_settings_changed()
     return error
+
+
+def follow_sandbox_defaults(
+    session: Session, defaults: SandboxDefaults, websites: tuple[str, ...]
+) -> None:
+    """An open chat takes the person's setting for the closed-off space (TD-5592).
+
+    Without reading the project's file again: what of it counts is what was judged before.
+    """
+    session.sandbox_defaults, session.space_websites = defaults, websites
+    view = session.config_view
+    own = session.boundary_config.sandbox
+    if view is not None:
+        own = boundary_from_mapping(view.path, view.effective).sandbox
+    session.boundary_config.sandbox = effective_sandbox(own, defaults)
+    session.space_settings_changed()
 
 
 def reload_session_policy(

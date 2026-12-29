@@ -912,6 +912,7 @@ class Session:
         self.space_websites: tuple[str, ...] = ()
         self.space_of: Session | None = None
         self._space: ClosedSpace | None = None
+        self._space_changing: asyncio.Task[None] | None = None
         self.config_view: WorkspaceConfigView | None = None
         # TD-5139: the language-server problems this session's model was
         # last told, per (server, file), so a write reports only new ones.
@@ -1242,6 +1243,16 @@ class Session:
 
             self._space = ClosedSpace(self)
         return self._space
+
+    async def rest_space(self) -> None:
+        """The turn is over: a space with nothing alive in it closes until the next one."""
+        if self._space is not None:
+            await self._space.turn_ended()
+
+    def space_settings_changed(self) -> None:
+        """What a space may do changed: one with the old walls or websites doesn't stay."""
+        if self._space is not None and self._space.open:
+            self._space_changing = asyncio.create_task(self._space.settings_changed())
 
     async def close_space(self) -> None:
         """End the space, if it has one of its own, with everything that runs in it."""

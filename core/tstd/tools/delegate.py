@@ -616,6 +616,8 @@ async def _child_loop(
     child.browser_sites = parent.browser_sites
     child.trust_store = parent.trust_store
     child.sandbox_defaults = parent.sandbox_defaults
+    child.space_websites = parent.space_websites
+    child.space_of = parent if worktree is None else None
     child.config_view = parent.config_view
     # TD-5134: the parent's hooks, whose runs land on the parent's audited log.
     child.hooks = parent.hooks

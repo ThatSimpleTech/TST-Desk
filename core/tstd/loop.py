@@ -608,6 +608,7 @@ async def _emit_turn_complete(
     session.reasoning_echo.end_turn()
     # TD-5593: what waited for the end, in the chat before the turn's end is.
     await session.asks.turn_ended()
+    await session.rest_space()
     if not failed and error_code is None:
         ending = waits_for_answer(ending, session.asks.need())
     duration = time.time() - turn_start
