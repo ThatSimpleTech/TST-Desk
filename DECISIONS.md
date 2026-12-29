@@ -25740,3 +25740,56 @@ Left as it was:
   words may be the only place that says what is missing. Other option: every goal line. A report's own "Goal: not met,
   40 of 50 sold" would go.
 - The app doesn't read that line as the answer. It reads the end of the reply, as before, and asks when nothing is there.
+
+## 2026-12-29 — TD-5592: commands of a chat in the closed-off space, its walls, its network and the switch (Class B)
+
+- The switch writes `sandbox.default: on`, `auto_allow: true` and `network: allowlist`, and the list of websites the
+  first time. Off sets `default: off` only. Other option: a key of its own for the whole. Then `sandbox:` and the switch
+  could say different things, and an administrator's `lock: sandbox.default` wouldn't hold it.
+- The list stands in a section of its own, `closed_space.websites`, not in `sandbox`. `sandbox` refuses unknown keys, so
+  an older version would run at its most restrictive setting after a downgrade; an unknown section it passes over.
+- The switch can be changed on the computer itself only, not from a phone, like the other settings that decide what may
+  run there.
+- 15 websites: npm's and yarn's registry, PyPI and its files, crates.io (2), Go's proxy and checksums, RubyGems (2),
+  GitHub and its four download addresses. They are those that installing needs. Not Maven, Gradle, Docker Hub, the
+  headers of Node, or a CDN. A name counts for itself: no wildcards, because `*.github.io` is everybody's.
+- One space for a chat, and its helpers share it, because a helper is asked to test the server that the chat started. A
+  helper with a copy of its own has its own.
+- At the end of a turn a space with nothing alive in it is closed. Opening one takes about a fifth of a second (measured), `/tmp` and
+  the downloads are on the disk, and nobody has to find a time limit. While a server runs it stays.
+- When it had to be opened anew, the result of the next command says why and what stopped. It isn't said in the chat.
+- 30 seconds to open the space or to start a command in it, then one more try, then the command fails with the reason.
+  Other option: no limit. A runner that was stopped from outside would hold the chat for good.
+- `outside: true` is an argument of the command and part of what a yes is for: a yes inside is none outside. Other
+  option: a tool of its own. Rules, hooks and the words a person knows would have to be made twice.
+- `git push` leaves by itself, since it can't work in there and everybody means it so. `git fetch` and `pull` over https
+  work, as GitHub is on the list. A push inside a script isn't seen and fails in there.
+- Under `sandbox.default: require` nothing leaves and the argument isn't offered: who set that wants no way round it.
+- `.git` is open but for `config`, `config.worktree`, `hooks`, `commondir`, `worktrees` and `modules`: what starts a
+  program or leads git elsewhere. Other option: `.git` shut as a whole, as before, with `git commit` on the list of
+  what leaves. That is the card that everybody gets.
+- Links in the parts of `.git` that git writes to without looking are taken away after each command and when the last
+  program ends. A program that still runs can put one there until then. Linux has no wall for that: the right to make
+  links can only be taken for a whole tree, and npm needs them beside it.
+- In a project that is a subfolder of a repository, or a submodule, `.git` lies outside the project and stays shut.
+- Downloads: `<data>/box/<project>/caches`, for all chats of a project, by the variables each tool reads. Other option:
+  the person's own caches, writable. A command could put a changed package there for every other project. They are
+  deleted when the engine starts and the project has no chat any more.
+- `~/.npmrc` is laid over with a copy without its tokens. It can't be hidden as a whole: it names the registry.
+- Added to what can't be read: `.config/tst-secrets`, `.config/git/credentials`, `.config/containers/auth.json`,
+  `.pypirc`, and the credentials of cargo and gem. They are sign-ins like those that were on the list.
+- The address of the way to the websites has no key in it. The connection itself comes out of the space and carries what
+  it may do. Other option: keep the key. npm and others write the address into their logs.
+- A port of the space is led out only when somebody opens it: the side panel, a link in the chat, the agent's browser or
+  the page check. Other option: every port at once. A program in there could then stand in for a service of this
+  computer whose number is free just now.
+- A saved "yes" has the app's signature (HMAC with the key of the audit log), for every chat, whatever the switch says.
+  A row whose signature is wrong is dropped. Without the key from the key store only the yes is dropped and the
+  question stays. A program that can read the key, or that puts back an older signed file of the same chat, isn't
+  stopped by it.
+- With the switch off, a chat that works freely gets no walls round the app's folder. Tried: a space whose only wall is
+  that folder. In it `ssh` refuses its own settings, `sudo` doesn't work, and a program can't make a sandbox of its
+  own. Docker and the user's systemd get round it. So it would break ordinary work and hold nobody.
+- The page check in a run with the network off opens a page of the project in a second Chrome. Its proxy, and every
+  name, lead nowhere, for servers of this computer too, and a call's datagrams are off. Other option: stop each request
+  in the driver. It doesn't see sockets, calls and what is fetched ahead.

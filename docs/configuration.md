@@ -430,8 +430,10 @@ content that is wider than the window, and pictures. A page that didn't open
 that isn't true are a failed check, like a command that ends with 1: the job
 is not done until the same page passes. A look without an `expect` at a page
 that stays blank because its script failed counts as no check. Without the agent's
-Chrome the tool is not offered. In a run with the network off it is refused,
-as every tool that can reach the network is.
+Chrome the tool is not offered. In a run with the network off it opens a
+file or folder of the project only, in a Chrome of its own that reaches
+nothing else: no website and no server on this computer. An address is
+refused there, as every other tool that can reach the network is.
 
 The other tools: `browser_read` returns the page's URL, title and visible text (up
 to 12,000 characters) and the clickable elements in view (up to 200), each
