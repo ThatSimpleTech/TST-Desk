@@ -1,6 +1,8 @@
-""" "Ask me once, at the end": nothing stops the work, and one answer lets the rest go on."""
+"""A chat and a job that ask once, at the end: one answer lets the rest go on."""
 
-from wholejobs import Job, Message, Window, call, equal, holds, job, say, todo
+import asyncio
+
+from wholejobs import Job, Message, Window, call, ending, equal, holds, job, say, todo
 
 LIST, PHOTOS = "Write the list", "Put the old photo away"
 #: A command that only reads asks nobody.
@@ -89,3 +91,59 @@ async def asked_once_at_the_end(j: Job) -> None:
     equal(window.all("approval_request"), [], "what stopped the work after the answer")
     equal(_commands(window), [f"bash -c '{DELETE}'", MOVE], "what waits now")
     holds(window.answer(), "The old photo is in archive.", "the answer")
+
+
+async def _needs_you(j: Job) -> None:
+    """Until the schedule says that the run needs its person; the job's time ends a wait for
+    nothing."""
+    while True:
+        if '"needs_you"' in (j.data / "scheduler/jobs.json").read_text("utf-8"):
+            return
+        await asyncio.sleep(0.05)
+
+
+@job(
+    "A scheduled job that asks at the end is over in the night, says what it needs, and does it "
+    "after the answer in the morning.",
+    long=True,
+)
+async def job_asks_once_in_the_morning(j: Job) -> None:
+    window = await j.open_chat()
+    j.model.will(
+        todo((LIST, "in_progress"), goal="A list"),
+        call("shell", command="echo old > list.txt"),
+        todo((LIST, "blocked", "your yes"), asked=HELD),
+        say("The list waits for your yes.", asked="No item is left to work"),
+        say("Goal: needs the user, a yes to writing the list", asked="Goal: needs the user"),
+    )
+    await window.ask(
+        "save_job",
+        "job_list",
+        instruction="Write the list",
+        workspace=str(j.work),
+        next_run="2026-01-05T09:00:00+00:00",
+        deliver_to="window",
+        permissions="at_end",
+    )
+    await window.leave()
+    await _needs_you(j)
+    await j.saved()
+    await window.come_back()
+    (entry,) = (await window.ask("list_jobs", "job_list"))["jobs"]
+    equal((entry["last_status"], entry["last_outcome"]), ("ok", "needs_you"), "the receipt")
+    await window.show(entry["last_session_id"])
+    equal((window.all("approval_request"), j.files()), ([], {}), "what the night did")
+    (waits,) = _list(window)
+    equal(waits["summary"], "Run `echo old > list.txt`", "what the list asks for")
+    j.model.will(
+        call("shell", command="echo old > list.txt", asked="Allowed: Run"),
+        call("shell", command=CHECK, asked="exit code: 0"),
+        *ending(LIST, CHECK, "The list is there."),
+        say("Goal: met", asked="Reading files is not a check"),
+    )
+    night = window.last_seq()
+    await window.send(
+        "answer_held_asks", session_id=window.chat, allow=[waits["id"]], deny=[], answers={}
+    )
+    await window.wait("turn_complete", fits=lambda m: m["seq"] > night)
+    equal(j.read("list.txt"), "old\n", "what the morning did")
