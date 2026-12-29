@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 
 from .address import local_address, local_file
 from .chrome_code import ScriptFailed, Value, run_code
-from .chrome_files import index_missing
+from .chrome_files import index_missing, leads_to_hidden, named_in
 from .chrome_input import key_events, parse_key, text_events
 from .chrome_page import SAVED, ChromePage, PageGone
 from .chrome_pipe import PipeClosed, Refused
@@ -49,6 +49,8 @@ class Place:
     folder: str = ""
     #: What follows the file's name in the address: "?level=2#top".
     rest: str = ""
+    #: The hidden things of the folder that the page has all the same.
+    named: tuple[str, ...] = ()
 
 
 def place_of(asked: str, folder: str | None) -> Place:
@@ -56,7 +58,8 @@ def place_of(asked: str, folder: str | None) -> Place:
 
     Raises:
         BrowserError: ``not_found`` when there is no such file, ``bad_request``
-            when *folder* doesn't hold it or the address isn't one.
+            when *folder* doesn't hold it, when it is a link to something
+            hidden, or when the address isn't one.
     """
     asked = asked.strip()
     address = local_address(asked)
@@ -83,10 +86,16 @@ def place_of(asked: str, folder: str | None) -> Place:
     root = os.path.realpath(os.path.expanduser(folder)) if folder else ""
     if root and real != root and not real.startswith(root.rstrip(os.sep) + os.sep):
         raise BrowserError("bad_request", f"{file} isn't in the folder {folder}.")
+    if leads_to_hidden(file, real, root):
+        raise BrowserError(
+            "bad_request",
+            f"{file} is a link to {real}, which is hidden: a name in it begins with a dot. "
+            "Open it by that path if you want it.",
+        )
     if os.path.isdir(real) and not os.path.isfile(os.path.join(real, "index.html")):
         raise BrowserError("not_found", index_missing(real))
     root = root or (real if os.path.isdir(real) else str(Path(real).parent))
-    return Place(file=real, folder=root, rest=rest)
+    return Place(file=real, folder=root, rest=rest, named=named_in(root, real))
 
 
 class CheckRun:

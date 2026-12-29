@@ -5,10 +5,12 @@ port. So the page gets an address of its own, ``http://<name>.tst-desk.localhost
 and the driver answers each request to it from one folder. Nothing outside
 that folder is handed out, links that lead out of it included.
 
-Inside it nothing is held back: the page's scripts can read every file of the
-folder, ``.env`` and ``.git`` too, and send what they read to any address, as
-they could on a server that serves the folder. Chrome's own ``file://`` allows
-neither. Which folder a page gets is the caller's decision.
+Nor is anything below it whose name begins with a dot, or that lies in such a
+folder: ``.env``, ``.git``. The page's scripts can read all the rest, and send
+it to any address, as they could on a server that serves the folder; Chrome's
+own ``file://`` allows neither. Which folder a page gets is the caller's
+decision. A page the agent itself named in a hidden folder opens all the same,
+with what lies beside and below it (:func:`named_in`).
 """
 
 from __future__ import annotations
@@ -70,6 +72,12 @@ WEB_TYPES: dict[str, str] = {
 }
 _OTHER_TYPES = mimetypes.MimeTypes()  # the list Python carries, not the computer's
 _RANGE = re.compile(r"bytes=(\d*)-(\d*)")
+#: Letters nobody sees. Some disks pass over them in a name (HFS+ of older Macs),
+#: so that a name with one of them before the dot opens the hidden file.
+_UNSEEN = re.compile(
+    "[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e"
+    "\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\U000e0000-\U000e0fff]+"
+)
 
 
 @dataclass
@@ -83,6 +91,8 @@ class Answer:
     file: BinaryIO | None = None
     #: Why there is no file, for the agent; the page only sees the code.
     why: str = ""
+    #: The hidden file or folder that was asked for, as the agent is told it.
+    hidden: str = ""
 
     def params(self, request_id: str) -> dict[str, Any]:
         """As ``Fetch.fulfillRequest`` wants it, without the content of ``file``."""
@@ -120,12 +130,52 @@ def content_type(path: str, file: BinaryIO | None = None) -> str:
     return kind
 
 
+def is_hidden(name: str) -> bool:
+    """Whether the name of a file or folder begins with a dot."""
+    return name not in (".", "..") and _UNSEEN.sub("", name).startswith(".")
+
+
+def named_in(folder: str, real: str) -> tuple[str, ...]:
+    """The hidden things of *folder* that a page has because the agent named *real* there.
+
+    That is the folder it lies in, when that one is hidden or lies in a hidden
+    one, and the page itself, when its own name begins with a dot. Blocking.
+    """
+    own = real if os.path.isdir(real) else os.path.dirname(real)
+    named: tuple[str, ...] = ()
+    for path in (own, real):
+        if LocalSite("", folder, named).hides(path):
+            named = (*named, path)
+    return named
+
+
+def leads_to_hidden(asked: str, real: str, folder: str = "") -> bool:
+    """Whether *real*, where *asked* leads, is hidden and *asked* doesn't say so. Blocking.
+
+    It has a link with an ordinary name then. What is above *folder* doesn't
+    count, nor, without one, what the link and its target have in common.
+    """
+    if not folder:
+        try:
+            beside = os.path.realpath(os.path.dirname(asked.rstrip(os.sep)))
+            folder = os.path.commonpath([beside, real])
+        except ValueError:  # another drive of Windows
+            folder = Path(real).anchor
+    said = Path(asked).parts
+    names = (_below(folder, real) or "").split(os.sep)
+    return any(is_hidden(name) and name not in said for name in names)
+
+
 @dataclass(frozen=True)
 class LocalSite:
     """One folder under one address."""
 
     host: str
     folder: str
+    #: What :func:`named_in` gave for the page it was made for. Pages with
+    #: something of that kind have an address of their own, which keeps it from
+    #: the scripts of the other pages of the folder.
+    named: tuple[str, ...] = ()
 
     @property
     def origin(self) -> str:
@@ -153,32 +203,57 @@ class LocalSite:
         return address.removeprefix(f"{self.origin}/") if address != f"{self.origin}/" else "/"
 
     def _inside(self, real: str) -> bool:
-        root = self.folder.rstrip(os.sep) + os.sep
-        return real == self.folder or real.startswith(root)
+        return _below(self.folder, real) is not None
 
-    def answer(self, method: str, address: str, headers: Mapping[str, str]) -> Answer:
-        """The file for one request. Blocking: call it off the loop."""
+    def hides(self, path: str) -> bool:
+        """Whether *path*, a full one, is a hidden thing of this folder that nobody named."""
+        ways = [_below(root, path) for root in (self.folder, *self.named)]
+        rest = [way for way in ways if way is not None]
+        return bool(rest) and all(any(map(is_hidden, way.split(os.sep))) for way in rest)
+
+    def answer(
+        self, method: str, address: str, headers: Mapping[str, str], page: LocalSite | None = None
+    ) -> Answer:
+        """The file for one request. Blocking: call it off the loop.
+
+        *page* is the site of the page that asks, where that is another one: what
+        is hidden from it there isn't handed to it by this address either.
+        """
         if method not in ("GET", "HEAD"):
             return Answer(405, why=f"nothing here takes a {method}: the page has no server")
         asked = unquote(urlsplit(address).path)
+        names = [name for name in re.split(r"[/\\]", asked) if name]
+        path = os.path.join(self.folder, *names)
+        if self.hides(path):
+            # Without a look at the disk: the page can't even learn whether it is there.
+            return Answer(404, hidden="/".join(names))
         if "\0" in asked or "\\" in asked:
             return Answer(404, why="not a file's name")
-        path = os.path.join(self.folder, *(p for p in asked.split("/") if p))
         real = os.path.realpath(path)
-        if not self._inside(real):
-            return Answer(404, why=f"it leads out of the folder {self.folder}")
+        if refused := self._kept_back(names, real, page):
+            return refused
         if os.path.isdir(real):
             if not asked.endswith("/"):
                 return Answer(301, {"Location": f"{quote(asked)}/"})
             real = os.path.realpath(os.path.join(real, "index.html"))
-            if not self._inside(real):
-                return Answer(404, why=f"it leads out of the folder {self.folder}")
+            if refused := self._kept_back([*names, "index.html"], real, page):
+                return refused
         try:
             return self._file(real, {k.lower(): v for k, v in headers.items()}, method)
         except (FileNotFoundError, NotADirectoryError):
             return Answer(404, why="there is no such file")
         except OSError as exc:
             return Answer(403, why=f"the file can't be read: {exc.strerror or exc}")
+
+    def _kept_back(self, names: list[str], real: str, page: LocalSite | None) -> Answer | None:
+        """The refusal when what the *names* lead to, *real*, isn't for the page, or None."""
+        if not self._inside(real):
+            return Answer(404, why=f"it leads out of the folder {self.folder}")
+        for site in (self, page):
+            if site is not None and site.hides(real):
+                rest = (_below(site.folder, real) or "").replace(os.sep, "/")
+                return Answer(404, hidden=f"{'/'.join(names)} (which is {rest})")
+        return None
 
     def _file(self, real: str, headers: Mapping[str, str], method: str) -> Answer:
         if not stat.S_ISREG(os.stat(real).st_mode):
@@ -214,6 +289,14 @@ class LocalSite:
         told["Content-Type"] = content_type(real)
         told["Content-Range"] = f"bytes {first}-{first + len(body) - 1}/{size}"
         return Answer(206, told, b"" if method == "HEAD" else body)
+
+
+def _below(root: str, path: str) -> str | None:
+    """What *path* has after the folder *root*, "" for the folder itself; None outside it."""
+    if path == root:
+        return ""
+    begin = root.rstrip(os.sep) + os.sep
+    return path[len(begin) :] if path.startswith(begin) else None
 
 
 def _at_once(path: str, flags: int) -> int:

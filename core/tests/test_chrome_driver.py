@@ -96,6 +96,10 @@ def how(result: PageCheck) -> list[tuple[bool, str]]:
     return [(step.ok, step.message) for step in result.sizes[0].steps]
 
 
+def real(path: Path) -> str:
+    return os.path.realpath(path)
+
+
 async def until(true: Callable[[], bool]) -> None:
     async with asyncio.timeout(10):
         while not true():  # noqa: ASYNC110 - nothing tells when it is so
@@ -394,6 +398,60 @@ async def test_a_file_that_isnt_there_and_a_folder_that_doesnt_hold_it(
             await tab.check(str(asked), folder=str(folder) if folder else None)
         assert refused.value.code == code
     assert not bench.log.exists()  # and no browser was started for it
+
+
+async def test_a_page_in_a_hidden_folder_has_an_address_of_its_own(
+    bench: Bench, tab: ChromeTab, tmp_path: Path
+) -> None:
+    drafts = tmp_path / "site" / ".drafts"
+    drafts.mkdir(parents=True)
+    pages = [drafts.parent / "index.html", drafts / "a.html", drafts / "b.html", drafts / ".c.html"]
+    for asked in (*pages, *pages):
+        asked.write_text("x")
+        await tab.check(str(asked), folder=str(drafts.parent))
+    assert bench.opened()[:4] == [
+        "http://site.tst-desk.localhost/index.html",
+        "http://site-2.tst-desk.localhost/.drafts/a.html",
+        "http://site-2.tst-desk.localhost/.drafts/b.html",
+        "http://site-3.tst-desk.localhost/.drafts/.c.html",
+    ]
+    assert bench.opened()[4:] == bench.opened()[:4]
+    await tab.check(str(pages[1]))  # nobody gave a wider folder: its own is all it has
+    assert bench.opened()[-1] == "http://drafts.tst-desk.localhost/a.html"
+
+
+async def test_a_link_to_a_hidden_page_says_where_it_leads(
+    bench: Bench, tab: ChromeTab, tmp_path: Path
+) -> None:
+    site = tmp_path / "site"
+    built = site / ".output" / "public"
+    built.mkdir(parents=True)
+    (site / "pages").mkdir()
+    (built / "index.html").write_text("x")
+    (site / "dist").symlink_to(built)
+    (site / "pages" / "shop.html").symlink_to("../.output/public/index.html")
+    behind = tmp_path / ".disks" / "one"
+    behind.mkdir(parents=True)
+    (behind / "index.html").write_text("x")
+    (tmp_path / "code").symlink_to(behind)
+    page, folder = real(built / "index.html"), str(site)
+    for asked, given in (
+        (site / "pages" / "shop.html", None),
+        (site / "pages" / "shop.html", folder),
+        (site / "dist", None),
+        (f"{(site / 'dist').as_uri()}/", None),
+        (site / "dist", folder),
+        (site / "dist" / "index.html", folder),
+    ):
+        with pytest.raises(BrowserError, match="hidden") as refused:
+            await tab.check(str(asked), folder=given)
+        assert refused.value.code == "bad_request"
+        assert f"is a link to {os.path.dirname(page)}" in refused.value.message
+    assert not bench.log.exists()
+    # Its own path is a yes, and where the whole project lies is nobody's secret.
+    for asked, given in ((page, folder), (tmp_path / "code" / "index.html", tmp_path / "code")):
+        assert (await tab.check(str(asked), folder=str(given))).ok
+    assert (await tab.check(str(tmp_path / "code" / "index.html"))).ok
 
 
 async def test_two_folders_of_one_name_have_two_addresses(

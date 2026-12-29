@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from typing import TYPE_CHECKING, Any
+from urllib.parse import quote
 
 from .chrome_downloads import downloads_folder, keep_download
 from .chrome_errors import TEXT_CAP
@@ -36,6 +37,9 @@ class Beside:
         #: What there is to tell, and how often it happened.
         self._notes: dict[str, int] = {}
         self._left_out = 0
+        #: The hidden files the page asked for in vain, and how many of them were told.
+        self._hidden: list[str] = []
+        self._hidden_told = 0
         self.downloads: list[str] = []
         #: How many files it has begun to save.
         self.begun = 0
@@ -55,7 +59,30 @@ class Beside:
         if self._left_out:
             told.append(f"{self._left_out} more notes of this kind were left out.")
         self._notes, self._left_out = {}, 0
-        return told
+        return [*told, hidden] if (hidden := self.take_hidden()) else told
+
+    # -- hidden files ------------------------------------------------------
+
+    def on_hidden(self, name: str) -> None:
+        """The page asked for *name*, which is hidden, and didn't get it."""
+        shown = name if name.isprintable() else quote(name)
+        if shown not in self._hidden and len(self._hidden) <= NOTES_KEPT:
+            self._hidden.append(shown if len(self._hidden) < NOTES_KEPT else "others")
+
+    def new_page(self) -> None:
+        """Another page is opened, or the same anew: what it asks for is told again."""
+        del self._hidden[: self._hidden_told]
+        self._hidden_told = 0
+
+    def take_hidden(self) -> str:
+        """What the page asked for in vain since that was last told, or ""."""
+        new, self._hidden_told = self._hidden[self._hidden_told :], len(self._hidden)
+        if not new:
+            return ""
+        return (
+            f"The page asked for something hidden and didn't get it: {_cut(', '.join(new))}. "
+            "A page from the disk gets no file or folder whose name begins with a dot."
+        )
 
     # -- dialogs -----------------------------------------------------------
 

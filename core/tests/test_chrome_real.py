@@ -19,17 +19,21 @@ import textwrap
 import threading
 import time
 import wave
+from base64 import b64encode
 from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 import tstd.browser.chrome as chrome
 from tstd.browser import BrowserError
 from tstd.browser.chrome import ChromeBrowser
+from tstd.browser.chrome_files import Answer, LocalSite
 from tstd.browser.chrome_find import find_browser
 from tstd.browser.chrome_tab import ChromeTab
 from tstd.browser.chrome_words import PageCheck, Size, Step, step_from
+from tstd.browser.page_read import render_page_read
 
 pytestmark = [
     pytest.mark.real_browser,
@@ -148,6 +152,192 @@ async def test_nothing_outside_the_folder_is_read(tab: ChromeTab, site: Path) ->
     assert "none.txt: there is no such file" in said
 
 
+KEY = "made-up-key"
+TOLD = "A page from the disk gets no file or folder whose name begins with a dot."
+
+#: One hidden file for each way a page can ask for one.
+WAYS = r"""
+  const text = (a, o) => fetch(a, o).then((r) => r.text(), () => '');
+  const hear = (w) => new Promise((d) => {
+    w.onmessage = (e) => d(e.data); w.onerror = () => d(''); setTimeout(d, 3000, 'silent'); });
+  const put = (tag, set) => new Promise((d) => {
+    const e = document.createElement(tag); e.onload = e.onerror = () => d(e);
+    setTimeout(d, 3000, e); Object.assign(e, set); document.body.append(e); });
+  const inside = (frame) => frame.contentDocument.body.innerText;
+  const site = 'http://' + location.host;
+  const got = [];
+  for (const a of ['.by/fetch', '%2Eby/percent', '%2eby%2Fpercents', '//.by///slashes',
+      'sub/../.by/dots', 'sub/%2e%2e/.by/dots-percent', 'sub%2F..%2F.by%2Fdots-slash',
+      '\\.by\\back', 'sub%5C..%5C.by%5Cback-percent', '.BY/capital', '.by/query?v=2#top',
+      'plain', 'code/linked', '.by/folder/'])
+    got.push(await text(a.startsWith('//') ? site + a : a));
+  got.push(await text('.by/part', { headers: { Range: 'bytes=0-5' } }));
+  got.push(inside(await put('iframe', { src: '.by/frame.html' })));
+  const outer = await put('iframe', { srcdoc: `<iframe src="${site}/.by/frame-in-frame.html">` });
+  await new Promise((d) => setTimeout(d, 300));
+  got.push(inside(outer.contentDocument.querySelector('iframe')));
+  await put('script', { src: '.by/script.js' }); got.push(self.key || '');
+  got.push(await import('./.by/module.js').then((m) => m.key, () => ''));
+  await put('link', { rel: 'stylesheet', href: 'look.css' });
+  got.push(getComputedStyle(document.body).getPropertyValue('--key'));
+  await put('img', { src: '.by/picture.svg' });
+  await put('object', { data: '.by/object' });
+  await put('link', { rel: 'prefetch', href: '.by/prefetch' });
+  got.push(await hear(new Worker('.by/worker.js')));
+  got.push(await hear(new Worker('ask.js')));
+  got.push(await hear(new Worker('lib.js')));
+  const code = new Blob([`fetch('${site}/.by/blob').then((r) => r.text()).then(postMessage)`]);
+  got.push(await hear(new Worker(URL.createObjectURL(code))));
+  got.push(await hear(new SharedWorker('shared.js').port));
+  await navigator.serviceWorker.register('service.js');
+  const service = (await navigator.serviceWorker.ready).active;
+  const said = hear(navigator.serviceWorker); service.postMessage('go'); got.push(await said);
+  return got;
+"""
+#: Their names below ``.by``, but for those that go by a link or other capitals.
+ASKED = (
+    "fetch percent percents slashes dots dots-percent dots-slash back back-percent query "
+    "folder part frame.html frame-in-frame.html script.js module.js look.css back.svg picture.svg "
+    "object prefetch worker.js in-worker lib.js blob shared service"
+)
+
+
+def ways(site: Path) -> str:
+    """A page with something hidden for each of ``WAYS``, and the ordinary files they need."""
+    by = site / ".by"
+    (by / "folder").mkdir(parents=True)
+    (site / "sub").mkdir()
+    for name in ASKED.split():
+        file = by / name / "index.html" if name == "folder" else by / name
+        code = f"var key = '{KEY}'; self.postMessage && postMessage(key);"
+        module = f"export const key = '{KEY}'"
+        style = f"body {{ --key: '{KEY}' }}"
+        file.write_text({"module.js": module, "look.css": style}.get(name, code))
+    for name in ("capital", "linked", "saved"):
+        (by / name).write_text(KEY)
+    (site / "plain").symlink_to(".by/query")
+    (site / "code").symlink_to(".by")
+    (site / "look.css").write_text("@import '.by/look.css'; body { background: url(.by/back.svg) }")
+    ask = "fetch('.by/NAME').then((r) => r.text()).then((t) => TO.postMessage(t))"
+    (site / "ask.js").write_text(ask.replace("NAME", "in-worker").replace("TO", "self"))
+    (site / "lib.js").write_text("try { importScripts('.by/lib.js') } catch { postMessage('') }")
+    for name, on, to in (("shared", "connect", "e.ports[0]"), ("service", "message", "e.source")):
+        line = ask.replace("NAME", name).replace("TO", to)
+        (site / f"{name}.js").write_text(f"on{on} = (e) => {line}")
+    return page(site, "<a download=got href=.by/saved>Save</a><a href=.by/frame.html>Go there</a>")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="links need a permission there")
+async def test_no_way_of_asking_brings_a_hidden_file(
+    tab: ChromeTab, site: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    downloads = tmp_path / "Downloads"
+    downloads.mkdir()
+    monkeypatch.setattr("tstd.browser.chrome_beside.downloads_folder", lambda: downloads)
+    asked: dict[str, tuple[int, str]] = {}
+    answer = LocalSite.answer
+
+    def listen(site: LocalSite, method: str, address: str, *more: Any) -> Answer:
+        given = answer(site, method, address, *more)
+        if given.hidden:
+            asked[given.hidden] = (given.code, given.body.decode())
+        return given
+
+    monkeypatch.setattr(LocalSite, "answer", listen)
+    result = await tab.check(ways(site), steps=steps({"run": WAYS}), timeout_s=60)
+    assert result.ok, how(result)
+    got = result.sizes[0].steps[0].value
+    assert (len(got), "".join(got)) == (26, "")
+    # Each of them did ask, and was answered as if nothing were there.
+    names = {name.split(".by/")[-1] for name in asked if "(which" not in name}
+    assert names == {*ASKED.split(), ".BY/capital"}
+    assert {"plain (which is .by/query)", "code/linked (which is .by/linked)"} < asked.keys()
+    assert set(asked.values()) == {(404, "")}
+    assert [note.endswith(TOLD) for note in result.notes] == [True]
+    saved = await tab.check(None, steps=steps({"click": "Save"}, {"wait": 500}))
+    assert (list(downloads.iterdir()), ".by/saved" in asked) == ([], True), saved
+    went = await tab.check(None, steps=steps({"click": "Go there"}))
+    assert not went.ok and "404 Not Found" in went.not_opened
+
+
+async def test_a_hidden_file_is_told_once_in_plain_words(tab: ChromeTab, site: Path) -> None:
+    (site / ".env").write_text(KEY)
+    asked = page(site, "<img src=.env><script>setInterval(() => fetch('.env'), 50)</script>")
+    wait = steps({"wait": 200})
+    told = f"The page asked for something hidden and didn't get it: .env. {TOLD}"
+    result = await tab.check(asked, sizes=[DESK, PHONE], steps=wait)
+    assert (result.notes, result.errors) == ([told], [])
+    again = await tab.check(None, steps=[*wait, *steps({"run": "fetch('.git/config')"})])
+    assert again.notes == [told.replace(".env", ".git/config")]
+    assert (await tab.check(asked, steps=wait)).notes == [told]  # opened anew
+    # The older tools tell it as well.
+    assert (await tab.navigate(asked))["note"] == told
+    assert "note" not in await tab.wait(100)
+    assert (await tab.read_page()).note == ""
+    await tab.check(None, steps=steps({"run": "fetch('.npmrc')"}, {"wait": 100}))
+    assert ".npmrc" not in (await tab.read_page()).note
+    await tab.navigate(page(site, "<button onclick=\"fetch('.later')\">Later</button>"))
+    box = (await tab.read_page()).elements[0]
+    await tab.click(box.x, box.y)
+    await tab.wait(300)
+    assert render_page_read(await tab.read_page()).endswith(told.replace(".env", ".later"))
+
+
+async def test_a_page_in_a_hidden_folder_opens_with_what_lies_beside_it(
+    tab: ChromeTab, site: Path
+) -> None:
+    public = site / ".output" / "public"
+    (public / "assets").mkdir(parents=True)
+    (public / "assets" / "app.js").write_text("import '../look.js'; document.title += ' runs'")
+    (public / "look.js").write_text("document.title += ' and'")
+    (site / ".output" / "server.js").write_text(KEY)
+    (site / "lib.js").write_text("ordinary")
+    (site / ".env").write_text(KEY)
+    asked = page(public, "x", "<script type=module src=assets/app.js></script>")
+    front = page(site, "the front page")
+    tried = {
+        "run": "const got = []; for (const a of ['look.js', '/lib.js', '../server.js', '/.env'])"
+        "got.push((await fetch(a)).status); return got"
+    }
+    result = await tab.check(asked, folder=str(site), steps=steps(tried))
+    assert (result.ok, result.title, result.errors) == (True, "Shop and runs", []), result
+    assert result.sizes[0].steps[0].value == [200, 200, 404, 404]
+    assert result.notes == [
+        "The page asked for something hidden and didn't get it: .output/server.js, .env. " + TOLD
+    ]
+    assert result.file == real(asked)
+    # The front page gets nothing of it, by its own address or by that page's.
+    framed = {
+        "run": "const got = []; for (const a of ['/.output/public/look.js', THAT + 'look.js']) {"
+        "got.push(await fetch(a, { mode: 'no-cors' }).then((r) => r.text(), String)); }"
+        "const frame = document.createElement('iframe'); frame.src = THAT + 'index.html';"
+        "const loaded = new Promise((d) => { frame.onload = d; setTimeout(d, 3000); });"
+        "document.body.append(frame); await loaded; return got".replace(
+            "THAT", repr(result.address.removesuffix("index.html"))
+        )
+    }
+    other = await tab.check(front, folder=str(site), steps=steps(framed))
+    assert other.sizes[0].steps[0].value == ["", ""]
+    way = ".output/public/look.js, .output/public/look.js (which is .output/public/look.js), "
+    assert way in other.notes[0] and ".output/public/index.html" in other.notes[0]
+    after = await tab.check(asked, folder=str(site))  # and the front page doesn't keep it shut
+    assert (after.title, after.notes) == ("Shop and runs", [])
+    # Alone, its folder is all it has; and that needs no word about hidden folders.
+    alone = await tab.check(str(public), steps=steps({"run": "(await fetch('/look.js')).status"}))
+    assert (alone.title, texts(alone), alone.notes) == ("Shop and runs", ["200"], [])
+
+
+async def test_back_at_a_page_in_a_hidden_folder(tab: ChromeTab, site: Path) -> None:
+    drafts = site / ".drafts"
+    drafts.mkdir()
+    (drafts / "news.txt").write_text("news")
+    await tab.navigate(page(drafts, "a draft"), str(site))
+    await tab.navigate(page(site, "the front page"), str(site))
+    assert (await tab.go("back"))["url"].endswith("/.drafts/index.html")
+    seen = await tab.check(None, steps=steps({"run": "(await fetch('news.txt')).text()"}))
+    assert (texts(seen), seen.notes) == (["news"], [])
+
+
 class Server:
     """A project's own server on this computer, at a port of its own."""
 
@@ -207,6 +397,37 @@ def stranger(server: Server, monkeypatch: pytest.MonkeyPatch) -> Server:
 
     monkeypatch.setattr(chrome, "flags_for", flags)
     return server
+
+
+async def test_a_page_that_sets_out_for_elsewhere_is_still_the_same_page(
+    tab: ChromeTab, server: Server, site: Path
+) -> None:
+    public = site / ".output" / "public"
+    public.mkdir(parents=True)
+    (public / "own.js").write_text("self.got = 'its files'")
+    (public / "all.zip").write_bytes(b"PK made up")
+    built = await tab.check(page(public, "a built page"), folder=str(site))
+    own, home = built.address.replace("index.html", "own.js"), f"http://127.0.0.1:{server.port}"
+    ask = (
+        "const s = document.createElement('script'); s.onload = s.onerror = () => "
+        f"fetch('{home}/' + WHO + '-got-' + (self.got || 'nothing'), {{ mode: 'no-cors' }});"
+        f"s.src = '{own}'; document.head.append(s)"
+    )
+    written = f"<body><script>{ask.replace('WHO', repr('written'))}</script>".encode()
+    ways = {
+        "far": f"location = '{home}/never'",
+        "zip": f"location = '{built.address.replace('index.html', 'all.zip')}'",
+        # Nor is a page that it has written itself another one.
+        "blob": f"const text = atob('{b64encode(written).decode()}');"
+        "location = URL.createObjectURL(new Blob([text], { type: 'text/html' }))",
+    }
+    for who, leave in ways.items():
+        late = f"setTimeout(() => {{ {ask.replace('WHO', repr(who))} }}, 700)"
+        script = f"<script>onload = () => {{ {late}; {leave} }}</script>"
+        front = page(site, "the front page", script)
+        await tab.check(front, folder=str(site), steps=steps({"wait": 1500}), timeout_s=8)
+    got = sorted(path for path in server.asked if "-got-" in path)
+    assert got == ["/far-got-nothing", "/written-got-nothing", "/zip-got-nothing"]
 
 
 async def test_a_page_from_the_disk_talks_to_the_projects_own_server(

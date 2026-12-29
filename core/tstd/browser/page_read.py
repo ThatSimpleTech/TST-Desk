@@ -83,6 +83,8 @@ class PageRead(BaseModel):
     view: PageView = Field(default_factory=PageView)
     #: Files this tab saved to Downloads, absolute paths, newest last.
     downloads: list[str] = Field(default_factory=list)
+    #: What the browser itself has to tell about the page.
+    note: str = ""
 
     @property
     def text_cut(self) -> bool:
@@ -183,4 +185,6 @@ def render_page_read(page: PageRead) -> str:
         lines.extend(["", "Downloaded by this tab (newest last):", *shown])
         if len(page.downloads) > len(shown):
             lines.append(f"{len(page.downloads) - len(shown)} earlier downloads not listed.")
+    if page.note:
+        lines.extend(["", page.note])
     return "\n".join(lines)

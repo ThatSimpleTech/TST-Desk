@@ -115,6 +115,9 @@ class ChromePage:
         self.documents = 0
         self.failure = ""
         self._document = ""
+        #: The address of the page that is there, and whose files its parts are given.
+        #: Only while a page of this chat's folders is on its way are they two.
+        self._there = self._at = ""
         self._empty = True
         self._size = (0, 0)
         #: The tab that is to be in front: the page's while it is looked at, else the empty one.
@@ -483,11 +486,19 @@ class ChromePage:
                     await self.run.pipe.ask("Browser.setPermission", asked)
                     break
 
+    def _site_of(self, address: str) -> LocalSite | None:
+        """The folder behind *address*, if it is one of this chat's.
+
+        A page that such a page has written itself (``blob:``) is its own too.
+        """
+        address = address.removeprefix("blob:")
+        return next((s for s in self.sites.values() if s.path_of(address) is not None), None)
+
     async def _answer(self, session: str, params: dict[str, Any]) -> None:
         number, request = params["requestId"], params["request"]
         address = str(request["url"])
         pipe = self.run.pipe
-        site = next((s for s in self.sites.values() if s.path_of(address) is not None), None)
+        site = self._site_of(address)
         if site is None:
             # Only what a page is given may be read, and this wasn't given to it.
             self.errors.explain(address, "a page can't read files of the computer by file://")
@@ -497,11 +508,15 @@ class ChromePage:
                 session,
             )
             return
+        page = self._site_of(self._at)
         async with self._at_once:
             given = await asyncio.to_thread(
-                site.answer, request["method"], address, request.get("headers") or {}
+                site.answer, request["method"], address, request.get("headers") or {}, page
             )
-            if given.why:
+            if given.hidden:
+                self.beside.on_hidden(given.hidden)
+                self.errors.leave_out(address)
+            elif given.why:
                 self.errors.explain(address, given.why)
             # What a shared worker loads is asked for in its own session, once there is one.
             if self._shared:
@@ -532,6 +547,10 @@ class ChromePage:
             self.beside.on_download_begun(params)
         elif method == "Page.downloadProgress":
             self.beside.on_download(params)
+        elif method == "Page.frameNavigated":
+            if params["frame"]["id"] == self.target:
+                self._there = self._at = str(params["frame"]["url"])
+                self.beside.new_page()
         elif session == self.session and params.get("frameId") == self.target:
             if method in ("Page.frameStartedLoading", "Page.frameStoppedLoading"):
                 begins = method == "Page.frameStartedLoading"
@@ -555,10 +574,17 @@ class ChromePage:
                 self.errors.document, self._document = address, part
                 self.status, self.failure = 0, ""
                 self.documents += 1
+                self.beside.new_page()
+                if self._site_of(address):
+                    # Its parts may be asked for before Chrome says that it is there. Any
+                    # other address changes nothing yet: a page could set out for one that
+                    # never answers, and go on as if it weren't one of these folders.
+                    self._at = address
         elif method == "Network.responseReceived" and itself:
             self.status = int(params["response"]["status"])
         elif method == "Network.loadingFailed" and part == self._document:
             self.failure = str(params.get("errorText") or "")
+            self._at = self._there
         if part in self._missing:
             self._news = asyncio.get_running_loop().time()
             if method in ("Network.loadingFinished", "Network.loadingFailed"):

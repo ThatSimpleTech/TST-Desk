@@ -18389,14 +18389,18 @@ The driver, used by the older `browser_*` tools on Windows and Linux; nothing us
       Chrome keeps in the system's temporary one included
 - [x] Long files and pictures go through the pipe in pieces, so the engine goes on meanwhile
 - [x] A graphics card is used where there is one, tried once for each version of the browser and kept in `browser.json`
+- [x] A page from the disk gets no file or folder whose name begins with a dot, `.env` or `.git` for instance, however
+      it asks: other spellings of the address, a frame, a worker, a style, a download, a link that leads to one. One
+      note for each page names what was asked for, so that the agent doesn't have to guess
+- [x] A page that the agent names in a hidden folder still opens, with what lies beside it and below it
 
-Open, for the owner: the scripts of a page from the disk can read every file of its folder, `.env`, `.git` or `.ssh`
-too, and send them anywhere (`DECISIONS.md`).
+The scripts of such a page can read all the other files of its folder and send them anywhere (`DECISIONS.md`).
 
 Still to come: the tool and what it says to the agent, its place in the work checks, the page's end with the turn, the
 line in Settings, the key `computer_use.browser_program`, and Windows, where the driver is written but hasn't run.
 
 - [ ] The agent has one tool, `browser_check`, that does this in one call and says to use it instead of a script
+- [ ] When a page lies outside the workspace, the question to the person names the whole folder the page can read
 - [ ] A check that fails is an ending: an `expect` that is false, a step that can't be done, a page that doesn't open
 - [ ] A chat's page closes when its turn ends
 - [ ] Settings, Computer use: "Browser for the agent: Google Chrome 159", or why there is none

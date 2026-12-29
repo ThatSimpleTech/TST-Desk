@@ -24534,11 +24534,28 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
   read from too, and a page opened as `file://` can't load modules. The price: a file over 70 MB can't be handed over,
   because Chrome closes the pipe at a message over 100 MB. Films come in parts of 4 MB and have no such end.
 - A page may not read `file://` at all, only what its address gives it.
-- **What that costs, open for the owner:** every script of such a page can read every file of its folder, `.env`,
-  `.git` and `.ssh` too, and send it to any address. Chrome's own `file://` allows neither. `browser_navigate` gives
-  a page the whole workspace, and for a file outside it the whole folder around that file, though the person said yes
-  to one file. A shell in the sandbox doesn't see `~/.ssh` even when the workspace is the home folder; a page does.
-  Other options: not to hand out names that begin with a dot, or no net for a page from the disk.
+- **A page from the disk gets no file or folder below its served folder whose name begins with a dot** (decided by the
+  owner on 2026-12-29; until then this stood here as open). Every script of such a page can read what it is given and
+  send it to any address, which Chrome's own `file://` doesn't allow. So `.env`, `.git` and `.ssh` are kept back,
+  however the address is written, and also behind a link with an ordinary name or another address of the same chat.
+  What stays: the page can read all other files of the folder, a key in `keys.txt` too. Other option: no net for a page
+  from the disk. Then every page that takes a library from the net would lose it.
+- The page gets 404 for a hidden file, whether there is one or not. The agent gets one note for each page, with the
+  names. Other option: an error like the one for a missing file. Then the agent would look for a mistake in the page.
+- A page that the agent itself names in a hidden folder still opens, `.output/public/index.html` or a trial page in the
+  chat's scratch folder for instance. Besides what every page of the served folder gets, it has what lies beside it
+  and below it, but nothing hidden in there. Other option: all of the hidden folder. With the home folder as the
+  workspace that would be the whole of `.local` or `.config`. The price: a built page one folder deeper doesn't get
+  `../app.js`; the note says so.
+- Such a page has an address of its own, so that no other page from the disk gets at its files.
+- A link with an ordinary name that leads to a hidden page isn't opened. The answer names the path it leads to, and the
+  agent can open that. Other option: open it at once. Then a project could carry a page that reads what lies beside
+  the link's target, and nobody would have named that folder.
+- The price in projects set up with pnpm: the packages in `node_modules` are links into `node_modules/.pnpm`. A page
+  from the disk that takes a library straight from there no longer gets it. One that comes from the project's own
+  server isn't touched.
+- `browser_navigate` gives a page the whole workspace, and for a file outside it the whole folder around that file,
+  though the question to the person names one file. The question will name the folder; it comes with `browser_check`.
 - The made-up addresses end in `.tst-desk.localhost`, and a flag makes every name below it unknown. Chrome sends some
   requests without asking the driver: a service worker's update, a page fetched ahead, a socket. With plain
   `<name>.localhost` they reached whatever listens at port 80. Other option: the flag for all of `*.localhost`. Then

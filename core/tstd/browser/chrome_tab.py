@@ -72,10 +72,14 @@ class ChromeTab:
         own folder when ``None``), and nothing outside it. It may talk to
         servers on this computer, as the project's own page may.
 
-        The caller decides whether that folder may be read, and that means all
-        of it, by whatever scripts the page has: ``.env``, ``.git`` or ``.ssh``
-        in it are handed to them too, and nothing keeps a script from sending
-        them away. With ``None`` that is all that lies beside the file.
+        The caller decides whether that folder may be read, and that means by
+        whatever scripts the page has, and nothing keeps a script from sending
+        away what it reads. With ``None`` that is all that lies beside the file
+        and below. No file or folder in it whose name begins with a dot is
+        handed out, ``.env`` and ``.git`` for instance, and a note names what the
+        page asked for in vain. When *address* itself lies in a hidden folder of
+        *folder*, the page also has what is beside it and below, but no further
+        hidden things in there.
 
         *sizes* are gone through one after the other, and all *steps* in each.
         With an *address* the page is opened anew in each size, as somebody
@@ -155,13 +159,14 @@ class ChromeTab:
         """The address to open for *place*; its folder is made known to the page."""
         if not place.file:
             return place.address
-        site = next((s for s in self._sites.values() if s.folder == place.folder), None)
+        same = (place.folder, place.named)
+        site = next((s for s in self._sites.values() if (s.folder, s.named) == same), None)
         if site is None:
             name = host_name(place.folder)
             taken, number = f"{name}.{SITES}", 2
             while taken in self._sites:
                 taken, number = f"{name}-{number}.{SITES}", number + 1
-            site = self._sites[taken] = LocalSite(taken, place.folder)
+            site = self._sites[taken] = LocalSite(taken, place.folder, place.named)
         await page.answer_for_files()
         await page.allow_local_servers()
         address = await asyncio.to_thread(site.address_of, place.file)
@@ -270,8 +275,11 @@ class ChromeTab:
             loading = True
         told = await self._where(page)
         result: dict[str, Any] = {**told, "loading": loading}
-        saved = page.beside.downloads
-        return result | ({"downloads": saved} if saved else {})
+        if saved := page.beside.downloads:
+            result["downloads"] = saved
+        if hidden := page.beside.take_hidden():
+            result["note"] = hidden
+        return result
 
     async def _where(self, page: ChromePage) -> dict[str, str]:
         info = (await page.run.pipe.ask("Target.getTargetInfo", {"targetId": page.target}))[
@@ -344,7 +352,9 @@ class ChromeTab:
     async def read_page(self) -> PageRead:
         async with self._using() as page:
             read = parse_page_read(await page.call(READ_PAGE_FN, SCRIPT_LIMITS))
-            return read.model_copy(update={"downloads": list(page.beside.downloads)})
+            beside = page.beside
+            more = {"downloads": list(beside.downloads), "note": beside.take_hidden()}
+            return read.model_copy(update=more)
 
     async def hit_test(self, x: float, y: float) -> dict[str, Any]:
         async with self._using() as page:

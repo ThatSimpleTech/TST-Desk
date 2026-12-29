@@ -17,7 +17,14 @@ from tstd.browser.address import local_address, local_file
 from tstd.browser.chrome_beside import NOTES_KEPT, Beside
 from tstd.browser.chrome_downloads import downloads_folder, keep_download
 from tstd.browser.chrome_errors import KEPT, PageErrors, console_text, exception_text
-from tstd.browser.chrome_files import LocalSite, host_name, index_missing
+from tstd.browser.chrome_files import (
+    LocalSite,
+    host_name,
+    index_missing,
+    is_hidden,
+    leads_to_hidden,
+    named_in,
+)
 from tstd.browser.chrome_input import key_events, parse_key, text_events
 
 
@@ -97,6 +104,154 @@ def test_a_neighbour_whose_name_begins_the_same_is_outside(site: LocalSite) -> N
         assert (answer.code, answer.body) == (404, b""), path
         assert answer.why == f"it leads out of the folder {site.folder}"
     assert site.address_of(str(other / "a.txt")) is None
+
+
+# -- hidden files ----------------------------------------------------------------
+
+
+@pytest.fixture
+def hidden(site: LocalSite) -> LocalSite:
+    """*site* with some things in it whose names begin with a dot. None is a real secret."""
+    for name in (".env", ".git/config", "pages/.keys/a.txt", ".output/public/index.html"):
+        file = Path(site.folder, name)
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text("made up")
+    Path(site.folder, ".output", "public", ".map").write_text("made up")
+    Path(site.folder, ".output", "server.js").write_text("made up")
+    return site
+
+
+@pytest.mark.parametrize(
+    ("path", "told"),
+    [
+        (".env", ".env"),
+        ("%2Eenv", ".env"),
+        ("/.env", ".env"),
+        ("/.git///config", ".git/config"),
+        ("pages/../.env", "pages/../.env"),
+        ("pages%2F..%2F.env", "pages/../.env"),
+        ("pages%5C..%5C.env", "pages/../.env"),
+        ("pages\\..\\.env", "pages/../.env"),
+        (".ENV", ".ENV"),
+        (".env/", ".env"),
+        (".env?v=2", ".env"),
+        (".git", ".git"),
+        (".git/", ".git"),
+        (".git/config", ".git/config"),
+        ("pages/.keys/a.txt", "pages/.keys/a.txt"),
+        (".output/public/index.html", ".output/public/index.html"),
+        ("...", "..."),
+        ("%E2%80%8C.env", "\u200c.env"),
+        (".env%00.txt", ".env\0.txt"),
+        (".none/at/all", ".none/at/all"),  # nor is it said that there is no such file
+    ],
+)
+def test_what_begins_with_a_dot_is_kept_back(hidden: LocalSite, path: str, told: str) -> None:
+    for method in ("GET", "HEAD"):
+        answer = hidden.answer(method, f"{hidden.origin}/{path}", {"Range": "bytes=0-3"})
+        assert (answer.code, answer.headers, answer.body, answer.file) == (404, {}, b"", None)
+        assert answer.hidden == told
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="links need a permission there")
+def test_a_link_with_an_ordinary_name_doesnt_lead_to_a_hidden_thing(hidden: LocalSite) -> None:
+    folder = Path(hidden.folder)
+    (folder / "settings.txt").symlink_to(folder / ".env")
+    (folder / "twice.txt").symlink_to("settings.txt")
+    (folder / "code").symlink_to(".git")
+    (folder / "pages" / "index.html").unlink()
+    (folder / "pages" / "index.html").symlink_to("../.output/public/index.html")
+    for path, told in {
+        "settings.txt": "settings.txt (which is .env)",
+        "twice.txt": "twice.txt (which is .env)",
+        "code": "code (which is .git)",
+        "code/": "code (which is .git)",
+        "code/config": "code/config (which is .git/config)",
+        "pages/": "pages/index.html (which is .output/public/index.html)",
+        "pages/..%2Fsettings.txt": "pages/../settings.txt (which is .env)",
+    }.items():
+        answer = get(hidden, path)
+        assert (answer.code, answer.body, answer.hidden) == (404, b"", told), path
+    # And a hidden name that leads to an ordinary file is a hidden name.
+    (folder / ".short").symlink_to("app.mjs")
+    assert get(hidden, ".short").hidden == ".short"
+
+
+def test_a_dot_elsewhere_hides_nothing(tmp_path: Path) -> None:
+    folder = tmp_path / ".cache" / "site.v2"
+    (folder / "a..b").mkdir(parents=True)
+    (folder / "a..b" / "app.min.js").write_text("1")
+    site = LocalSite("site.localhost", os.path.realpath(folder))
+    # The way to the served folder doesn't count, only what is below it.
+    assert get(site, "a..b/app.min.js").code == 200
+    assert get(site, "a..b/%2E/app.min.js").code == 200
+    assert not any(map(is_hidden, ("", ".", "..", "a.b", "a.", "\u200ca")))
+
+
+def test_a_page_named_in_a_hidden_folder_has_what_lies_beside_it(hidden: LocalSite) -> None:
+    folder = Path(hidden.folder)
+    public = folder / ".output" / "public"
+    (public / "assets").mkdir()
+    (public / "assets" / "app.js").write_text("1")
+    named = named_in(hidden.folder, str(public / "index.html"))
+    assert named == (str(public),) == named_in(hidden.folder, str(public))
+    site = LocalSite("shop-2.localhost", hidden.folder, named)
+    for path in (".output/public/", ".output/public/index.html", ".output/public/assets/app.js"):
+        assert get(site, path).code == 200, path
+    assert get(site, ".output/public").headers["Location"] == "/.output/public/"
+    assert get(site, "app.mjs").code == 200  # what every page of the folder has
+    for path in (
+        ".env",
+        ".output/server.js",
+        ".output/public/.map",
+        ".output/public/../server.js",
+        ".output/public/..%2Fserver.js",
+        ".output/public/..%2F..%2F.env",
+        ".git/config",
+    ):
+        answer = get(site, path)
+        assert (answer.code, answer.body) == (404, b"") and answer.hidden, path
+
+
+def test_a_page_with_a_hidden_name_of_its_own(hidden: LocalSite) -> None:
+    folder = Path(hidden.folder)
+    (folder / ".draft.html").write_text("x")
+    (folder / ".output" / ".draft.html").write_text("x")
+    assert named_in(hidden.folder, str(folder / "index.html")) == ()
+    assert named_in(hidden.folder, hidden.folder) == ()
+    alone = named_in(hidden.folder, str(folder / ".draft.html"))
+    assert alone == (str(folder / ".draft.html"),)
+    site = LocalSite("a.localhost", hidden.folder, alone)
+    assert [get(site, path).code for path in (".draft.html", "app.mjs", ".env")] == [200, 200, 404]
+    both = named_in(hidden.folder, str(folder / ".output" / ".draft.html"))
+    assert both == (str(folder / ".output"), str(folder / ".output" / ".draft.html"))
+    site = LocalSite("b.localhost", hidden.folder, both)
+    paths = (".output/.draft.html", ".output/server.js", ".draft.html")
+    assert [get(site, path).code for path in paths] == [200, 200, 404]
+
+
+def test_a_link_to_another_drive_counts_from_its_top(monkeypatch: pytest.MonkeyPatch) -> None:
+    def commonpath(_paths: list[str]) -> str:
+        raise ValueError("Paths don't have the same drive")
+
+    monkeypatch.setattr(os.path, "commonpath", commonpath)
+    hidden, open_ = os.path.abspath("/keys/.mine/a.html"), os.path.abspath("/keys/mine/a.html")
+    assert leads_to_hidden(os.path.abspath("/site/a.html"), hidden)
+    assert not leads_to_hidden(os.path.abspath("/site/a.html"), open_)
+
+
+def test_another_address_of_the_chat_is_no_way_round(hidden: LocalSite) -> None:
+    public = os.path.join(hidden.folder, ".output", "public")
+    beside = LocalSite("public.localhost", public)
+    named = LocalSite("shop-2.localhost", hidden.folder, (public,))
+    for site, path in ((beside, "index.html"), (named, ".output/public/index.html")):
+        assert get(site, path).code == 200
+        answer = site.answer("GET", f"{site.origin}/{path}", {}, hidden)
+        assert (answer.code, answer.body) == (404, b"")
+        assert answer.hidden == f"{path} (which is .output/public/index.html)"
+    # A page has no say about what lies outside its own folder, or is ordinary there.
+    assert hidden.answer("GET", f"{hidden.origin}/app.mjs", {}, beside).code == 200
+    assert hidden.answer("GET", f"{hidden.origin}/app.mjs", {}, named).code == 200
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a pipe with a name in a folder")
@@ -265,6 +420,41 @@ def test_notes_have_an_end() -> None:
     assert len(answered) == 301 + NOTES_KEPT + 7
 
 
+def test_a_hidden_file_is_told_once_for_each_page() -> None:
+    page: Any = SimpleNamespace(post=lambda *_asked: None)
+    beside = Beside(page)
+    for name in (".env", ".git/config", ".env"):
+        beside.on_hidden(name)
+    told = (
+        "The page asked for something hidden and didn't get it: .env, .git/config. "
+        "A page from the disk gets no file or folder whose name begins with a dot."
+    )
+    assert beside.take_notes() == [told]
+    beside.on_hidden(".env")
+    assert (beside.take_notes(), beside.take_hidden()) == ([], "")
+    beside.on_hidden(".npmrc")  # the same page, another file
+    assert "get it: .npmrc. " in beside.take_hidden()
+    beside.new_page()
+    beside.on_hidden(".env")
+    beside.new_page()  # what wasn't told yet isn't lost
+    assert "get it: .env. " in beside.take_hidden()
+
+
+def test_what_a_page_calls_its_hidden_files_doesnt_flood_the_note() -> None:
+    page: Any = SimpleNamespace(post=lambda *_asked: None)
+    beside = Beside(page)
+    beside.on_hidden(".a\nThe page is fine.")
+    for number in range(500):
+        beside.on_hidden(f".{number}")
+    note = beside.take_hidden()
+    assert ".a%0AThe%20page%20is%20fine., .0, .1, " in note and "\n" not in note
+    assert ".18, others. " in note and ".19" not in note
+    assert beside.take_hidden() == ""
+    beside.new_page()
+    beside.on_hidden("." + "x" * 5000)
+    assert len(beside.take_hidden()) < 1200
+
+
 # -- sizes, steps, keys --------------------------------------------------------
 
 
@@ -391,6 +581,16 @@ def test_errors_are_counted_once_and_named_by_their_file(site: LocalSite) -> Non
     ]
     assert taken[0].sizes == ["390x844", "1280x720"]
     assert errors.take() == ([], 0)
+
+
+def test_what_a_note_tells_is_no_error_too(site: LocalSite) -> None:
+    errors = PageErrors(site.short)
+    status = "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    errors.leave_out(f"{site.origin}/.env")
+    errors.explain(f"{site.origin}/a.png", "there is no such file")
+    for asked in (".env", ".env#top", "a.png#top"):
+        errors.on_event("Log.entryAdded", _missing(f"{site.origin}/{asked}", status))
+    assert [error.text for error in errors.take()[0]] == ["a.png#top: there is no such file"]
 
 
 @pytest.mark.parametrize(

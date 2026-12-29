@@ -51,6 +51,8 @@ class PageErrors:
         self._short = short
         self._seen: dict[tuple[str, str, str], PageError] = {}
         self._why: dict[str, str] = {}
+        #: Addresses that a note tells about.
+        self._noted: set[str] = set()
         #: By the browser's own number, for a promise somebody waits for after all.
         self._thrown: dict[int, PageError] = {}
         self.dropped = 0
@@ -65,6 +67,7 @@ class PageErrors:
         taken = [error for error in self._seen.values() if error.count > 0]
         dropped = self.dropped
         self._seen, self._why, self._thrown, self.dropped = {}, {}, {}, 0
+        self._noted.clear()
         return taken, dropped
 
     def add(self, kind: ErrorKind, text: str, where: str = "") -> PageError | None:
@@ -90,6 +93,10 @@ class PageErrors:
     def explain(self, address: str, why: str) -> None:
         """Why the driver had no file for *address*; Chrome's own message follows later."""
         self._why[address] = why
+
+    def leave_out(self, address: str) -> None:
+        """A note tells why nothing came for *address*: Chrome's own message isn't told too."""
+        self._noted.add(address)
 
     # -- the browser's events ----------------------------------------------
 
@@ -123,8 +130,11 @@ class PageErrors:
             address = self.document or address
         if address.split("?")[0].endswith("/favicon.ico"):
             return  # Chrome asks for it by itself; no page needs one
+        asked = address.split("#")[0]  # the driver is never told of a #place
+        if asked in self._noted:
+            return
         status = _STATUS.search(text)
-        why = self._why.get(address, "")
+        why = self._why.get(asked, "")
         if status is None:
             self.add("load", f"{self._short(address)}: {why or text}")
             return
