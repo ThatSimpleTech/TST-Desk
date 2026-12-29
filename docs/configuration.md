@@ -2068,7 +2068,7 @@ can only be changed on the computer itself, not from a phone.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `websites` | list of names, or `null` | `null` | Websites that a command in the space may reach while `sandbox.network` is `allowlist`, for every workspace, on top of a workspace's own `boundary.network`. `null`: the list that ships, public package registries and GitHub's downloads. An empty list: none. A name allows ports 80 and 443, `name:port` that port; subdomains are names of their own. **A listed website can also receive data**: a command there can send it whatever it can read, which is the project and any file of yours that is not hidden. |
+| `websites` | list of names, or `null` | `null` | Websites that a command in the space may reach while `sandbox.network` is `allowlist`, for every workspace, on top of a workspace's own `boundary.network`. `null` or an empty list: none. The switch writes the app's own list here the first time: public package registries and GitHub's downloads. A name allows ports 80 and 443, `name:port` that port; subdomains are names of their own. **A listed website can also receive data**: a command there can send it whatever it can read, which is the project and any file of yours that is not hidden. |
 
 <!-- verify: model -->
 ```yaml

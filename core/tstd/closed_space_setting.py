@@ -53,9 +53,12 @@ def is_on(config: ModelConfig) -> bool:
 
 
 def websites(config: ModelConfig) -> list[str]:
-    """The list as Settings shows it: before the first time, what it will be."""
+    """The list as Settings shows it: before the first time, what it will be. Who turned the
+    sandbox on by hand has no list until there is one, and is shown none."""
     listed = config.closed_space.websites
-    return list(WEBSITES) if listed is None else list(listed)
+    if listed is None:
+        return [] if is_on(config) else list(WEBSITES)
+    return list(listed)
 
 
 def why_not(status: BackendStatus) -> str:

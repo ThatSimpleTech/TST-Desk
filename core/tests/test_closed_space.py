@@ -131,6 +131,19 @@ async def test_turning_it_on_changes_three_lines_and_writes_the_list(
         assert told["closed_space_websites"] == ["pypi.org", "my.registry:4873"]
 
 
+async def test_who_had_the_sandbox_on_gets_no_websites_by_an_update(
+    tmp_path: Path, folder: Path
+) -> None:
+    async with desk(tmp_path / "data", Scripted()) as d:
+        theirs = "sandbox:\n  default: 'on'\n  network: allowlist\n"
+        d.daemon.config_path.write_text(theirs, encoding="utf-8")
+        told = await switch(d)
+        assert (told["closed_space"], told["closed_space_websites"]) == (True, [])
+        chat = await d.chat(folder)
+        assert chat.boundary_config.sandbox.network == "allowlist"
+        assert chat.space_websites == ()
+
+
 @pytest.mark.parametrize("name", ["https://pypi.org/simple", "two names", "*.org", ""])
 async def test_only_a_name_is_a_website(tmp_path: Path, folder: Path, name: str) -> None:
     async with desk(tmp_path / "data", Scripted()) as d:
