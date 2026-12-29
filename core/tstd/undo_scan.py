@@ -21,8 +21,10 @@ never change once written and are linked as they are (:mod:`tstd.undo_git`).
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import os
+import signal
 import stat
 import sys
 import time
@@ -33,6 +35,11 @@ from typing import Any, cast
 from .undo_place import WINDOWS, Place, look_at, reach
 from .undo_tools import is_tools, whose
 from .worktree_results import _SHARED_TST
+
+if sys.platform == "linux":
+    import fcntl
+
+    _F_SETSIG = 10  # not in Python's fcntl
 
 #: The disk's clock ticks this coarsely at worst: a file written twice within
 #: one tick has one stamp for two contents. A younger stamp is read again.
@@ -265,11 +272,27 @@ def push_out(fd: int) -> None:
     """Send what programs wrote into the file through a memory map on its way to the disk.
 
     Only the first such write into a page moves the file's time, until the page
-    is written out: the next one would not show. Nothing is waited for, and a
-    file without such pages costs a few microseconds. Linux only.
+    is written out: the next one would not show. Nothing is waited for, and it
+    is done only where a program has the file open for writing. Linux only.
     """
-    if _push is not None:
+    if _push is not None and _is_written_to(fd):
         _push(fd, 0, 0, 2)  # SYNC_FILE_RANGE_WRITE
+
+
+def _is_written_to(fd: int) -> bool:
+    """Whether a program has the file open, or mapped, for writing; True when nobody can say.
+
+    Linux gives a read lease only when none has. It is handed back at once.
+    Who opens the file in between waits for that, and Linux tells this process
+    with a signal: one that does nothing, for the usual one would end it.
+    """
+    if sys.platform == "linux":
+        with contextlib.suppress(OSError):
+            fcntl.fcntl(fd, _F_SETSIG, signal.SIGURG)
+            fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_RDLCK)
+            fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_UNLCK)
+            return False
+    return True
 
 
 def _read(fd: int, size: int, limit: int) -> bytes:

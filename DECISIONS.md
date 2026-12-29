@@ -24523,7 +24523,9 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
   against 15.6 s), repositories inside the project are covered, and git need not be installed.
 - A look goes by size, times and inode; a file is read only when one of them moved. Not noticed: a program that writes
   into a file of 16 MB or more and then sets the old time again. Writes through a memory map move the time late; on
-  Linux the look has them written out first, elsewhere such a change can be missed.
+  Linux the look has them written out first, where a program has the file open for writing (a read lease tells).
+  Doing it for every file cost a second and more after a command that wrote 5,000. Elsewhere such a change can be
+  missed.
 - Folders are held open while the store reads and writes in them, and each step goes from an open folder to the next,
   never through a link. So a command that swaps a folder for a link meanwhile leads nowhere. macOS and Windows have no
   such way for every step; there a moment is left between the check and the writing.
