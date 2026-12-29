@@ -18542,7 +18542,8 @@ was the end of the work. Only a turn that was waiting for its model server went 
 - [x] Half an answer is taken back and asked for again. An answer that ran out of room is gone on from
 - [x] A command or a change that was running isn't run again: the agent reads that it was cut and looks first. Reading
       is done again without a word. A call that never began says so
-- [x] An open approval card, question or plan is there again, once. An answer that was given before the restart is used
+- [x] An open approval card, question or plan is there again, once. An answer that was given before the restart is used,
+      and so is one that comes before the turn has opened the card again
 - [x] What a person stopped stays stopped, also when TST Desk ends right after the click
 - [x] After a second crash at the same step the turn waits for Resume, with the alert that a pause sends. A stop of TST
       Desk and a turn that only waited don't count as crashes

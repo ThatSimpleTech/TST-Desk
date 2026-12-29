@@ -559,7 +559,8 @@ itself and does the cut step from there:
   result says that it may have partly run (`cut_by_restart`), and the calls behind
   it say that they never ran (`not_begun`), so that the agent looks first. Calls
   that change and send nothing run again (`runs_again` in `tools/registry.py`).
-- An approval card, a question or a plan is asked again under its old id.
+- An approval card, a question or a plan is asked again under its old id. The chat shows it
+  before that, from the log: an answer that comes in between is kept until the turn asks.
 - The log gets `turn_resumed`, which the chat shows as one line with Stop.
 
 `cuts` counts the crashes at one step. After the second one the turn is paused, with
