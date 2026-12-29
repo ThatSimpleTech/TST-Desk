@@ -11,7 +11,7 @@ from typing import Protocol
 # the keys it does not enforce as gaps; one gap makes the level partial.
 PROMISES: dict[str, str] = {
     "writes": "writes land only in the workspace and a private temp folder",
-    "pins": "steering files, .tst and .git cannot be changed, replaced or renamed away",
+    "pins": "steering files, .tst and git's settings and hooks cannot be changed or replaced",
     "hidden": "keys, credentials and TST Desk's own data cannot be read",
     "keychain": "the system keychain cannot be asked for a secret",
     "daemon": "TST Desk's data folder and its port cannot be reached",

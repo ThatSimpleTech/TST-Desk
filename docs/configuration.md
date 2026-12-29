@@ -1931,13 +1931,35 @@ otherwise a command that runs without asking would run on the host.
 | `on_partial` | `ask` \| `refuse` | `ask` | Where the sandbox only partly holds (Doctor's `sandbox` row says which promise is missing): `ask` puts a command that would have run unasked on an approval card that names the gap; `refuse` refuses it. |
 | `auto_allow` | bool | `false` | Inside a full sandbox, a command that would otherwise ask runs without asking, for every workspace. Same limits as the workspace key (§4.13). |
 | `hidden_paths` | list of paths | `[]` | Added to the built-in list of paths no sandboxed command may read, for every workspace. |
-| `network` | `deny` \| `allowlist` | `deny` | What a sandboxed command may reach (TD-5306). `deny`: nothing; every namespace is unshared. `allowlist`: only the hosts on the workspace's `boundary.network`, through the sandbox's egress proxy. A bare host allows ports 80 and 443; `host:port` allows that port; an IP address only when listed. The command gets `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` (and lower case) pointing at `127.0.0.1:3128` inside its own namespace, with a token for that command only; a tool that ignores them has no route at all. The proxy refuses a name that resolves to this computer, a link-local address or one of its own addresses. Every connection, allowed or refused, is a row in the audit database's `network_egress` table with the tool call. A refused host answers 403 naming `boundary.network`. Needs Python 3 on the computer (the packaged app looks for `python3`); without it the network stays off. SSH (`git@…`) and tools that ignore proxy variables cannot connect. For every workspace that does not set its own. |
+| `network` | `deny` \| `allowlist` | `deny` | What a sandboxed command may reach (TD-5306). `deny`: nothing; every namespace is unshared. `allowlist`: only the websites of `closed_space.websites` and the hosts on the workspace's `boundary.network`, through the sandbox's egress proxy. A bare host allows ports 80 and 443; `host:port` allows that port; an IP address only when listed. The command gets `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` (and lower case) pointing at `127.0.0.1:3128` inside the space, which nothing outside it can reach; a tool that ignores them has no route at all. The proxy refuses a name that resolves to this computer, a link-local address or one of its own addresses. Every connection, allowed or refused, is a row in the audit database's `network_egress` table with the tool call. A refused host answers 403, and the command's result names it. SSH (`git@…`) and tools that ignore proxy variables cannot connect. For every workspace that does not set its own. |
 
 <!-- verify: model -->
 ```yaml
 sandbox:
   default: "on"
   on_partial: ask
+```
+
+### `closed_space`
+
+The websites that commands reach from the closed-off space (TD-5592). **Settings → Policy → "Run
+commands in a closed-off space"** is the switch for the whole of it, off unless you turn it on.
+It writes `sandbox.default: on`, `sandbox.auto_allow: true` and `sandbox.network: allowlist`, and
+this list the first time; it leaves every other key of `sandbox` as it is. Off sets
+`sandbox.default: off`. Linux with bubblewrap only: elsewhere the switch is grey and says why. It
+can only be changed on the computer itself, not from a phone.
+
+| Key | Type | Default | Effect |
+|---|---|---|---|
+| `websites` | list of names, or `null` | `null` | Websites that a command in the space may reach while `sandbox.network` is `allowlist`, for every workspace, on top of a workspace's own `boundary.network`. `null`: the list that ships, public package registries and GitHub's downloads. An empty list: none. A name allows ports 80 and 443, `name:port` that port; subdomains are names of their own. **A listed website can also receive data**: a command there can send it whatever it can read, which is the project and any file of yours that is not hidden. |
+
+<!-- verify: model -->
+```yaml
+closed_space:
+  websites:
+    - registry.npmjs.org
+    - pypi.org
+    - files.pythonhosted.org
 ```
 
 ### `provider_retry`
@@ -5585,34 +5607,59 @@ Off by default. With `enabled: true`, every interactive `shell` command runs und
 [bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`) on Linux. Autonomy runs keep
 their Podman container (§2 `autonomy`); this section does not touch them.
 
+**One space per chat (TD-5592).** A chat's commands share one space: a server that one command
+starts answers the next at `localhost`. It opens with the first command and ends with the chat, with
+its folder or its settings, when TST Desk ends, and at the end of a turn when nothing runs in it.
+When it had to be opened anew, the next command's result says so and what stopped. Helpers of a
+chat share it, unless they work in a copy of their own.
+
 Inside the sandbox:
 
-- **Writes reach only the workspace and a private `/tmp`.** The rest of the filesystem is
-  read-only, and `/tmp` is a fresh empty tmpfs that is gone when the command ends.
-  `AGENTS.md`, `CLAUDE.md`, `.tst/` and the whole `.git` are read-only too, so a command
-  cannot edit steering, rewrite this file's policy, or plant a git hook or `core.fsmonitor`
-  that your next `git status` on the host runs. Each is a mount point inside, so it cannot be
-  renamed away either. A guarded name that is missing, or is a symlink, is checked after the
-  command: whatever the command put there is moved aside to `<name>.sandbox-blocked-<time>`
-  (never deleted), a replaced symlink is put back, and the result says `blocked:`. Because
-  `.git` is read-only, git commands that write (`git add`, `git commit`, `git checkout`) fail
-  inside; put them on `exclude` to run them on the host through the gate. A *new* steering
-  file in a subfolder can still be written.
-- **There is no network and no host socket.** Every namespace is unshared (TCP/IP, loopback
-  and abstract sockets are gone), and a seccomp filter refuses `socket(AF_UNIX)` and io_uring,
-  so a command cannot reach a host daemon through a socket file either: `/run/docker.sock`,
-  tailscaled, the system D-Bus. `socketpair` still works. A command that needs the network or
-  a local daemon (`npm install`, `git push`, `docker`, Python's `multiprocessing` with the
-  `forkserver` start method) goes on `exclude`. x86_64 and aarch64 only; elsewhere a command
-  that would be sandboxed is refused.
+- **Writes reach only the workspace and the chat's own `/tmp`.** The rest of the filesystem is
+  read-only. `/tmp` is a folder of the chat's that lasts until the chat or TST Desk ends.
+  `AGENTS.md`, `CLAUDE.md` and `.tst/` are read-only too, so a command cannot edit steering or
+  rewrite this file's policy. Each is a mount point inside, so it cannot be renamed away either. A
+  guarded name that is missing, or is a symlink, is checked after the command: whatever the
+  command put there is moved aside to `<name>.sandbox-blocked-<time>` (never deleted), a replaced
+  symlink is put back, and the result says `blocked:`. A *new* steering file in a subfolder can
+  still be written.
+- **`.git` is open, but for its settings and hooks.** `git add`, `commit`, `switch`, `merge` and
+  `stash` work. `.git/config`, `config.worktree`, `hooks`, `commondir` and the like are read-only,
+  so a command cannot plant a hook or `core.fsmonitor` that your next `git status` on the host
+  runs, and `.git` cannot be renamed. The same goes for the shared git folder of a linked copy.
+  `git config`, `git remote add` and `git submodule` therefore need to run outside. A link that a
+  command leaves where git writes is removed, and the result says `blocked:`; while a background
+  program still runs it can put one there until the next command ends. Where the workspace is a
+  subfolder of a repository, or a submodule, `.git` stays read-only as a whole.
+- **Downloads are kept per project.** npm, pip, uv, cargo, go and others get cache folders of
+  their own in TST Desk's data folder (`box/`), not your own caches. They go when the project
+  has no chat any more.
+- **There is no network and no host socket**, but for the websites that `network: allowlist`
+  opens. Every namespace is unshared (TCP/IP, loopback and abstract sockets are gone), and a
+  seccomp filter refuses `socket(AF_UNIX)` and io_uring, so a command cannot reach a host daemon
+  through a socket file either: `/run/docker.sock`, tailscaled, the system D-Bus. `socketpair`
+  still works. A server on your computer, such as a database at `localhost:5432`, is not reachable.
+  x86_64 and aarch64 only; elsewhere a command that would be sandboxed is refused.
+- **A server in there can be opened from here.** When the browser panel, a link in the chat or the
+  agent's browser opens `localhost:<port>` and a server of the chat listens there, TST Desk leads
+  that port of this computer to it, on `127.0.0.1` and `::1`. If the number is taken here, another
+  is used and the agent is told.
 - **Keys are unreadable.** `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.local/share/keyrings`,
-  `~/.password-store`, `~/.netrc`, `~/.git-credentials`, `~/.config/gh`, `~/.config/gcloud`,
-  `~/.azure`, `~/.docker`, `~/.kube`, TST Desk's data dir and your runtime dir
-  (`$XDG_RUNTIME_DIR`: the D-Bus socket the Secret Service keychain answers on, and the ssh
-  and gpg agents) are covered by an empty, unreadable folder. A file such as `~/.netrc` reads
-  as empty.
-- The command's result says `ran in the shell sandbox (bwrap, full)` under the exit code: the
+  `~/.password-store`, `~/.netrc`, `~/.git-credentials`, `~/.config/git/credentials`,
+  `~/.config/gh`, `~/.config/gcloud`, `~/.config/tst-secrets`, `~/.config/containers/auth.json`,
+  `~/.azure`, `~/.docker`, `~/.kube`, `~/.pypirc`, cargo's and gem's `credentials`, TST Desk's
+  data dir (chats, undo and saved answers among it) and your runtime dir (`$XDG_RUNTIME_DIR`: the
+  D-Bus socket the Secret Service keychain answers on, and the ssh and gpg agents) are covered and
+  cannot be read. `~/.npmrc` is there without its tokens. Variables of the environment TST Desk
+  was started with are passed on as before, a token among them too.
+- The command's result says `ran in the closed-off space (bwrap, full)` under the exit code: the
   backend, and how strongly it holds here (TD-5294).
+
+**Going outside (TD-5592).** While commands run in there without asking, the shell tool has one more
+argument, `outside: true`, for what must leave: another website, another folder, docker, `git
+push`. Such a command runs on your computer and goes the way of any other: it asks, waits for the
+end of the turn, or runs, as the chat's permissions say. A plain `git push` is taken out by itself.
+With `sandbox.default: require` nothing leaves and the argument is not offered.
 
 **How strongly it holds (TD-5294).** TD-5294 tries the sandbox for real when the daemon starts,
 again whenever Doctor opens, and again after bubblewrap itself fails to start a command. Installing
@@ -5636,7 +5683,7 @@ sandbox is off for this workspace or the command is excluded.
 | `enabled` | bool | `false` | Run interactive shell commands in the sandbox. On a host without `bwrap`, or off Linux, a command that would be sandboxed is refused, never run on the host. |
 | `auto_allow` | bool | `false` | Inside the sandbox, a command that would otherwise ask runs without asking. Only the default ask of a Class A or B call: an `ask` rule of your own still asks, Class C still asks, a `never` rule still refuses, a hook can still ask, and a line policy cannot split with confidence (§4.4) still asks. A repo-shipped file that sets it waits for your trust (§4.8). |
 | `exclude` | list of globs | `[]` | Commands matching one run outside the sandbox, on the host, through the normal gate (so they ask as usual). Matched against each command of the line the way `ask` and `never` rules are, so `docker *` also catches `cd x && sudo docker build .`. |
-| `network` | `deny` \| `allowlist` | `deny` | What a sandboxed command may reach (TD-5306). `deny`: nothing; every namespace is unshared. `allowlist`: only the hosts on the workspace's `boundary.network`, through the sandbox's egress proxy. A bare host allows ports 80 and 443; `host:port` allows that port; an IP address only when listed. The command gets `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` (and lower case) pointing at `127.0.0.1:3128` inside its own namespace, with a token for that command only; a tool that ignores them has no route at all. The proxy refuses a name that resolves to this computer, a link-local address or one of its own addresses. Every connection, allowed or refused, is a row in the audit database's `network_egress` table with the tool call. A refused host answers 403 naming `boundary.network`. Needs Python 3 on the computer (the packaged app looks for `python3`); without it the network stays off. SSH (`git@…`) and tools that ignore proxy variables cannot connect. Unset follows the user-level `sandbox.network`. A repo-shipped `allowlist` waits for your trust (§4.8). |
+| `network` | `deny` \| `allowlist` | `deny` | What a sandboxed command may reach (TD-5306). `deny`: nothing; every namespace is unshared. `allowlist`: only the websites of `closed_space.websites` and the hosts on the workspace's `boundary.network`, through the sandbox's egress proxy. A bare host allows ports 80 and 443; `host:port` allows that port; an IP address only when listed. The command gets `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` (and lower case) pointing at `127.0.0.1:3128` inside the space, which nothing outside it can reach; a tool that ignores them has no route at all. The proxy refuses a name that resolves to this computer, a link-local address or one of its own addresses. Every connection, allowed or refused, is a row in the audit database's `network_egress` table with the tool call. A refused host answers 403, and the command's result names it. SSH (`git@…`) and tools that ignore proxy variables cannot connect. Unset follows the user-level `sandbox.network`. A repo-shipped `allowlist` waits for your trust (§4.8). |
 | `hidden_paths` | list of paths | `[]` | More files or folders to make unreadable inside, on top of the list above. `~` is expanded. |
 
 <!-- verify: workspace -->
@@ -5658,7 +5705,7 @@ host; running it again asks.
 
 A background job (`background: true`, or a command `on_timeout: "background"` moves to a job,
 TD-5137) runs in the sandbox under the same rule. Its guard check runs when the job ends, and
-any `blocked:` note goes to the job's output.
+any `blocked:` note goes to the job's output. A background job keeps the space open between turns.
 
 ---
 
