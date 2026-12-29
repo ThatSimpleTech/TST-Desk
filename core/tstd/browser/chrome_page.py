@@ -55,6 +55,8 @@ FILES_AT_ONCE = 32
 #: What Chrome calls the permission to talk to servers on this computer; the
 #: second is the older word. It asks nobody without a window and only refuses.
 LOCAL_SERVERS = ("loopback-network", "local-network-access")
+#: How Chrome says that a page was not let through to one.
+NOT_LET = "LocalNetworkAccessPermissionDenied"
 
 
 class PageGone(Exception):
@@ -105,6 +107,8 @@ class ChromePage:
         self._leaving = False
         #: It never finished loading, and is gone on with all the same.
         self._unfinished = False
+        #: It wasn't let through to a server on this computer.
+        self._not_let = False
         #: The parts of the page that were asked for and have not come, by the
         #: browser's number: whose session asked, and the address. A frame of
         #: another site is asked for in one session and may come in another.
@@ -258,8 +262,11 @@ class ChromePage:
     async def goto(self, address: str, until: float | None = None) -> str:
         """Open *address* anew and wait until it has loaded; "" or why it didn't open.
 
-        *until* as for :meth:`loaded`.
+        *until* as for :meth:`loaded`. A page of this chat's folders that Chrome didn't let
+        through to a server on this computer is loaded once more: it was allowed to, and Chrome
+        (159) says no all the same about once in a hundred times.
         """
+        before = self.errors.so_far()
         self._loading_begins()
         self.status, self.errors.broke, begun = 0, "", self.beside.begun
         self._empty = False
@@ -273,10 +280,14 @@ class ChromePage:
             # The same page with another #place: Chrome only jumps there.
             await self.ask("Page.reload")
         await self.loaded(until)
+        if self._not_let and self._site_of(address):
+            self.errors.back_to(before)
+            await self.reload()
+            await self.loaded(until)
         return ""
 
     def _loading_begins(self) -> None:
-        self._loading, self._unfinished = True, False
+        self._loading, self._unfinished, self._not_let = True, False, False
         self._missing.clear()
         self._news = self._began = asyncio.get_running_loop().time()
 
@@ -620,6 +631,9 @@ class ChromePage:
             self.failure = str(params.get("errorText") or "")
             self._coming = ""  # or it was a file to save, and the page stays
             self.changed.set()
+        elif method == "Network.loadingFailed" and session == self.session:
+            refused = params.get("corsErrorStatus") or {}
+            self._not_let = self._not_let or refused.get("corsError") == NOT_LET
         if part in self._missing:
             self._news = asyncio.get_running_loop().time()
             if method in ("Network.loadingFinished", "Network.loadingFailed"):

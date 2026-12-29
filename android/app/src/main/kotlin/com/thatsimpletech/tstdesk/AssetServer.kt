@@ -27,6 +27,7 @@ class AssetServer(
     private val files: (String) -> ByteArray?,
 ) {
     private var socket: ServerSocket? = null
+    private var accepts: Thread? = null
     private val running = AtomicBoolean(false)
 
     @Volatile
@@ -47,7 +48,7 @@ class AssetServer(
         port = server.localPort
         if (port != remembered) ports.remember(port)
         running.set(true)
-        thread(name = "tst-asset-server", isDaemon = true) {
+        accepts = thread(name = "tst-asset-server", isDaemon = true) {
             while (running.get()) {
                 val client = try {
                     server.accept()
@@ -72,6 +73,9 @@ class AssetServer(
         } catch (_: Exception) {
             // Closing the listening socket is what unblocks accept.
         }
+        // Until that thread has left its call the port is still taken, and the next start would get another one:
+        // another origin, without what the page has saved.
+        accepts?.join(LEAVES_MS)
     }
 
     private fun serve(client: Socket) {
@@ -151,6 +155,9 @@ class AssetServer(
 
         /** Below this an app cannot bind, so a remembered value there is junk. */
         const val MIN_REMEMBERED_PORT = 1024
+
+        /** Far more than the accepting thread needs to see that its socket is closed. */
+        private const val LEAVES_MS = 1_000L
     }
 }
 

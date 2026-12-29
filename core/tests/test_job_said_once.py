@@ -155,7 +155,7 @@ async def test_a_job_that_needs_the_person_is_mailed_once(
     await daemon.run_due_jobs(_NOW)
     await asyncio.sleep(0.4)
     assert (alerts, len(reports)) == ([], 1)
-    assert reports[0].startswith("Needs you: blocked: Publish it (No login)")
+    assert reports[0].startswith("Not finished\nOne part could not be done here.\n")
     await daemon._shutdown()
 
 

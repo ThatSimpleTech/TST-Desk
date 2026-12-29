@@ -717,10 +717,7 @@ class TestWorkerCheckAndGoal:
         ("verdicts", "message"),
         [
             (["RED", "GREEN"], "Sources: the two pages."),
-            (
-                ["RED", "RED"],
-                "The done-check still fails: name the sources.\n\nSources: the two pages.",
-            ),
+            (["RED", "RED"], "Sources: the two pages."),
             (["GREEN"], "Prices rose."),
         ],
         ids=["met later", "never met", "met at once"],

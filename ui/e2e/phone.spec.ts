@@ -93,28 +93,37 @@ test("the chat stays on screen with a list, and Approve is in view both ways up"
 	await expect(card).toHaveCount(0);
 
 	// The last message, with the list written and nothing waiting. This job ends
-	// with its steps open: it doesn't pause (TD-5580), and its ending names them.
+	// with its steps open: it doesn't pause (TD-5580), and its card says that some of it
+	// is left, not which steps (TD-5607).
 	// A notice takes room too until it is read; this job brings none, so the app is
 	// asked for one.
 	const last = page.getByText(runtime().reply).last();
 	const end = page.getByRole("note", { name: "How the job ended" });
-	const step = end.getByText("Not done: Change them");
-	await expect(end).toContainText("Needs you");
-	await expect(end.getByRole("listitem")).toHaveText(["Not done: Find every greeting", "Not done: Change them"]);
+	const title = end.getByRole("button", { name: "Not finished. Open the tasks" });
+	const line = end.getByText('Some of it is left. Write "continue" to go on.');
+	await expect(title).toBeVisible();
+	await expect(end).not.toContainText("Change them");
 	await expect(page.getByText("Session paused")).toHaveCount(0);
 	await page.evaluate(`import("/src/lib/notifications.svelte.ts").then((app) =>
 		app.notify("walk", { severity: "banner", title: "Something to read", body: "It stays until it is read." }))`);
 	await expect(page.getByText("Something to read")).toBeVisible();
 	await page.setViewportSize(SIDEWAYS);
-	await expect.poll(() => tappable(step)).toBe(true);
+	await expect.poll(() => tappable(line)).toBe(true);
 	await page.getByRole("button", { name: "Dismiss Something to read" }).click();
 	for (const size of [SIDEWAYS, UPRIGHT]) {
 		await page.setViewportSize(size);
-		await expect.poll(() => tappable(end)).toBe(true);
-		await expect.poll(() => tappable(step)).toBe(true);
+		await expect.poll(() => tappable(title)).toBe(true);
+		await expect.poll(() => tappable(line)).toBe(true);
 	}
 	await expect.poll(() => tappable(last)).toBe(true);
-	// On its side the ending fills the chat, and the reply is above it.
+	// A tap on the title opens the tasks, which name the steps, and Back returns to the chat.
+	await title.click();
+	const tasks = page.getByRole("region", { name: "Task list" });
+	await expect(tasks.getByText("Change them")).toBeVisible();
+	await expect(tasks.getByText("Not done")).toHaveCount(2);
+	expect(await back(page)).toBe(true);
+	await expect(tasks).toBeHidden();
+	// On its side the ending stands at the bottom of the chat, and the reply is above it.
 	await page.setViewportSize(SIDEWAYS);
 	await expect.poll(() => tappable(end)).toBe(true);
 	await last.scrollIntoViewIfNeeded();

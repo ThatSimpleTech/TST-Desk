@@ -30,7 +30,7 @@ from ..chat_permissions import read_permissions
 from ..form_refusal import sentence
 from ..late_model import BaseModel
 from ..logging import redact_secrets
-from ..protocol import ChatPermissions, TurnOutcome
+from ..protocol import CardState, ChatPermissions, TurnOutcome
 from .calendar_path import CalendarPathError, normalize_skip_calendar, normalize_skip_match
 from .grace import GraceError, parse_grace
 from .limit import MaxRunError, parse_max_run
@@ -54,6 +54,14 @@ def _known_outcome(value: object) -> object:
 
 
 KnownOutcome = Annotated[TurnOutcome | None, BeforeValidator(_known_outcome)]
+
+
+def _known_card(value: object) -> object:
+    """The same for the title of a card."""
+    return value if value in get_args(CardState) else None
+
+
+KnownCard = Annotated[CardState | None, BeforeValidator(_known_card)]
 
 #: A run summary is a receipt, not a transcript. Anything longer is cut so
 #: jobs.json cannot grow without bound on a job that fires every minute.
@@ -276,6 +284,8 @@ class Job(BaseModel):
     # How the job of an ``ok`` run ended (TD-5521). None when its turn was no
     # job, on every other status, and on a receipt written before the field.
     last_outcome: KnownOutcome = None
+    # The title of the card it ended with (TD-5607): what a person is shown.
+    last_card: KnownCard = None
     last_summary: str | None = None
     last_session_id: str | None = None
     # Mail outcome for the last fire (TD-3820). Separate from ``last_status``

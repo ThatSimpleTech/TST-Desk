@@ -61,8 +61,10 @@ async def scheduled_job_runs(j: Job) -> None:
     (entry,) = listed["jobs"]
     equal(entry["last_outcome"], "needs_you", "the receipt")
     equal((entry["paused"], entry["next_run"]), (True, None), "when a job for one hour runs again")
-    holds(entry["last_summary"], f"Needs you: blocked: {SEND} ({why})", "what the receipt says")
+    equal(entry["last_card"], "needs_you", "the title beside the receipt")
+    receipt = "An address.\nThe report is written, not sent."
+    equal(entry["last_summary"], receipt, "what the receipt says")
     listed = await window.ask("list_job_runs", "job_runs", job_id=saved["saved"])
-    told = [(run["trigger"], run["outcome"]) for run in listed["runs"]]
-    equal(told, [("schedule", "needs_you")], "the runs of the job")
+    told = [(run["trigger"], run["outcome"], run["card"]) for run in listed["runs"]]
+    equal(told, [("schedule", "needs_you", "needs_you")], "the runs of the job")
     equal(j.read("report.txt"), "well\n", "the report")

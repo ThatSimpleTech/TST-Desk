@@ -236,7 +236,7 @@ async def test_a_blocked_item_is_asked_about_before_the_last_round(tmp_path: Pat
     ran = await _run(tmp_path, worker, review_rounds=1)
     assert ran.kinds[:2] == ["advice_asked", "advice_given"]
     assert "reason: no font fits the space" in ran.context
-    assert "run its check again" in ran.notes()
+    assert "check the result again" in ran.notes()
 
 
 # ── The agent gives up while a check fails ───────────────────────────────

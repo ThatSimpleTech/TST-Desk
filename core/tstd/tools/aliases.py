@@ -87,6 +87,13 @@ _ARGUMENTS: dict[str, dict[str, str]] = {
         **dict.fromkeys(("timeout", "timeout_seconds", "timeout_sec"), "timeout_secs"),
         **dict.fromkeys(("run_in_background", "is_background"), "background"),
     },
+    "browser_check": {
+        **dict.fromkeys((*_PATHS, "path", "url", "page", "address"), "open"),
+        **dict.fromkeys(("root", "directory", "dir"), "folder"),
+        **dict.fromkeys(("viewports", "viewport_sizes"), "sizes"),
+        "actions": "steps",
+        **dict.fromkeys(("timeout", "timeout_seconds", "timeout_sec"), "timeout_secs"),
+    },
     "task_list": {"todos": "tasks", "items": "tasks"},
     "web_search": {"q": "query", "search_term": "query"},
     "web_fetch": {"prompt": "question"},

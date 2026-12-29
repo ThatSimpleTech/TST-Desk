@@ -12,9 +12,9 @@ import type {
   StopCheck,
   StopCheckItem,
   TodoLoopKind,
+  TurnCard,
   TurnFailure,
   TurnNeed,
-  TurnOutcome,
   WorkGoal,
   WorkerStep,
 } from "./protocol";
@@ -151,7 +151,6 @@ export type ChatPart =
   | { kind: "resumed" }
   | { kind: "steers"; written: WrittenSteering }
   | { kind: "ending"; ending: TurnEnding }
-  | { kind: "not_run"; text: string }
   | { kind: "not_loaded"; files: string };
 
 /** The files of a `steering_written` event: their paths in `folder`, and how
@@ -205,13 +204,16 @@ export interface TodoNote {
 }
 
 /** How the job on this reply ended (TD-5521), from its `turn_complete`,
- *  which replays on attach. No outcome: the turn was no job, and only names
- *  steps of the list. */
+ *  which replays on attach. */
 export interface TurnEnding {
-  outcome: TurnOutcome | null;
+  /** What the person is shown (TD-5607). None: the turn was no job, and only the
+   *  Plan pane has something about it. */
+  card: TurnCard | null;
   needs: TurnNeed[];
   /** Checks an earlier job left, which did not decide the outcome. */
   before: TurnNeed[];
+  /** What never ran for want of a goal, in the engine's words (TD-5579). */
+  notRun: string | null;
 }
 
 /** The agent's answer about a step or an item against its goal (TD-5466),
@@ -222,6 +224,8 @@ export interface GoalNote {
   reason: string | null;
   item: string | null;
   kept: boolean;
+  /** It waits for something that comes without the person (TD-5607). */
+  waits?: boolean;
   undone: string[];
   undoNote: string | null;
 }

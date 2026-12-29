@@ -1027,6 +1027,9 @@ class Session:
         # worker tier's. ``fs_read`` reads both. False until set.
         self.tool_vision = False
         self.tool_max_images = -1
+        # TD-5591: whether the running turn offers ``browser_check``, so that
+        # the notes on how to check a page name it. Set by the loop.
+        self.page_checks = False
         # Catalog preset this loop is using (TD-1721). Name on the
         # session record; ``config`` is a snapshot of that catalog
         # entry, not a fork written back to Settings.
@@ -1974,8 +1977,10 @@ class Session:
     def _let_go_of_approval(self, tool_call_id: str, timed_out: bool = False) -> None:
         """An approval is over, however it ended, also cut off while its card was opening."""
         record = self._pending_approvals.pop(tool_call_id, None)
+        decided = record.decided if record is not None else None
+        if decided is None and not timed_out and self.leaves_turn_open:
+            return  # nobody answered: it is asked again when TST Desk is back
         if self.approval_over is not None:
-            decided = record.decided if record is not None else None
             self.approval_over(self.id, tool_call_id, decided, timed_out)
 
     def _record_cut_card(

@@ -20,6 +20,7 @@
 
 import pkg from "../../package.json";
 import {
+	agentBrowserNotice,
 	checkpointNoticeCopy,
 	daemonErrorCopy,
 	machineErrorCopy,
@@ -178,6 +179,9 @@ export function notifyEvent(event: DaemonEventUnion): void {
 			// TD-5585: what holds for the whole chat is a line in it instead.
 			if (staysInChat(event)) break;
 			notify(`checkpoint:${event.code}`, checkpointNoticeCopy(event.code, event.message));
+			break;
+		case "agent_browser_first_use":
+			notify("agent-browser", agentBrowserNotice(event.name));
 			break;
 		case "event_unreadable":
 			// ERR2B-05: once per chat in this window, however many lines were

@@ -5481,6 +5481,17 @@
      ],
      "default": null
     },
+    "tool_call_id": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
     "proposal_id": {
      "anyOf": [
       {
@@ -5566,6 +5577,7 @@
     "session_id",
     "machine",
     "in_reply_to",
+    "tool_call_id",
     "proposal_id",
     "comment_ids",
     "message_id",
@@ -9171,6 +9183,50 @@
     "text"
    ]
   },
+  "CardState": {
+   "description": "What the card at the end of a turn says in its title (TD-5607): \"Needs you\", \"Not finished\", \"Waiting\", \"Done, not checked\" and \"Done\".",
+   "type": "string",
+   "enum": [
+    "needs_you",
+    "not_finished",
+    "waiting",
+    "unchecked",
+    "done"
+   ]
+  },
+  "TurnCard": {
+   "description": "The card that ends a turn, made by the engine alone (TD-5607).\n\nEvery place that tells the person how a turn ended shows this, and none has words of its own: `state` is the title and `line` the one plain sentence below it, null when the title says all. `needs_you` asks them something and `waiting` says what comes without them, both in the agent's words. `more` counts what else is asked of them.",
+   "type": "object",
+   "properties": {
+    "state": {
+     "$ref": "#/$defs/CardState"
+    },
+    "line": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "more": {
+     "description": "How many more things there are of the kind (\"2 more things\").",
+     "default": 0,
+     "minimum": 0,
+     "type": "integer"
+    }
+   },
+   "required": [
+    "state"
+   ],
+   "x-counted-on": [
+    "line",
+    "more"
+   ]
+  },
   "TurnFailure": {
    "description": "What went wrong at the model's provider, for the window's card (TD-5530).\n\n`detail` is the sentence for it and `raw` the provider's own reply, cut short, when it had one. `credential` is the stored key the call uses, empty when it sends none, so the window can take a new one. The model never reads any of this.\n\n`credential` and `host` are empty for a chat on another computer.",
    "type": "object",
@@ -9215,7 +9271,7 @@
    ]
   },
   "TurnComplete": {
-   "description": "Summary of a completed turn.\n\n`tokens`, `cost` and `duration` cover the whole turn — every provider call it made, tool round-trips included — not just the call that produced the final response (TD-1806).\n\n`failed` marks a turn that ended on a provider/keychain error rather than a model response; `error_code` carries the typed cause (e.g. `auth_failed`, `rate_limited`, `missing_api_key`) so clients can show tailored copy (TD-1008). A reply with no answer fails the turn too: `output_cap_thinking` when it spent the whole output cap thinking, after one retry with a larger cap where there was room (TD-5233), and `empty_completion` when it ended without writing anything and did not stop at the cap.\n\n`outcome` says how a job ended (TD-5521), and `needs` what it leaves for the person: what `needs_you` waits for, or the failed checks that make it `unchecked`. `before` is what an earlier job left and what says nothing of this one: checks, steps, an approved plan, an end that was not clear. A check and a step are named there once. None of it changes the outcome, and it may come with a turn that has none. `outcome` is `null` for a turn that was no job (a question answered), one that failed on an error or was stopped, plan mode, unattended steps, the grok engine and older daemons.\n\n`not_loaded` names the project files the turn started without, because the folder's trust card was unanswered or declined (TD-5529): \"AGENTS.md and 2 more\". `null` when it had them all.\n\n`not_run` says what the turn left unrun because no goal was written (TD-5524): \"Not run: npm run deploy\". `null` when nothing was left so.\n\n`failure` says more about a call to a model that failed (TD-5530). Before it existed the same sentence was logged as an `assistant_delta` starting \"I encountered an error: \".",
+   "description": "Summary of a completed turn.\n\n`tokens`, `cost` and `duration` cover the whole turn — every provider call it made, tool round-trips included — not just the call that produced the final response (TD-1806).\n\n`failed` marks a turn that ended on a provider/keychain error rather than a model response; `error_code` carries the typed cause (e.g. `auth_failed`, `rate_limited`, `missing_api_key`) so clients can show tailored copy (TD-1008). A reply with no answer fails the turn too: `output_cap_thinking` when it spent the whole output cap thinking, after one retry with a larger cap where there was room (TD-5233), and `empty_completion` when it ended without writing anything and did not stop at the cap.\n\n`outcome` says how a job ended (TD-5521), and `needs` what it leaves for the person: what `needs_you` waits for, or the failed checks that make it `unchecked`. `before` is what an earlier job left and what says nothing of this one: checks, steps, an approved plan, an end that was not clear. A check and a step are named there once. None of it changes the outcome, and it may come with a turn that has none. `outcome` is `null` for a turn that was no job (a question answered), one that failed on an error or was stopped, plan mode, unattended steps, the grok engine and older daemons.\n\n`card` is the title and the sentence the person is shown for all of that (TD-5607), `null` when there is nothing to say.\n\n`not_loaded` names the project files the turn started without, because the folder's trust card was unanswered or declined (TD-5529): \"AGENTS.md and 2 more\". `null` when it had them all.\n\n`not_run` says what the turn left unrun because no goal was written (TD-5524): \"Not run: npm run deploy\". `null` when nothing was left so.\n\n`failure` says more about a call to a model that failed (TD-5530). Before it existed the same sentence was logged as an `assistant_delta` starting \"I encountered an error: \".",
    "type": "object",
    "properties": {
     "type": {
@@ -9303,6 +9359,18 @@
      },
      "type": "array",
      "default": []
+    },
+    "card": {
+     "description": "What the person is shown of the ending (TD-5607). Null for a turn without a card, and absent from an older engine.",
+     "anyOf": [
+      {
+       "$ref": "#/$defs/TurnCard"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
     },
     "not_loaded": {
      "description": "The project files this turn started without (TD-5529): \"AGENTS.md and 2 more\".",
@@ -10146,7 +10214,7 @@
    ]
   },
   "GoalCheck": {
-   "description": "The model answered whether its work brought the project closer to its goal (TD-5466).\n\n`scope`: `step` after a step that changed the work, `item` after it marked an item done, `goal` for the whole work before the turn ends: `closer` says that the goal is met, `not_closer` that `reason` is missing and on the list now, `needs_user` that `reason` cannot be done without the user, and `not_sure` that the reply called the goal met and named `reason` as not done. `answer` is `closer` (for an item: it does its own part of the goal), `not_closer`, `not_sure`, or `unanswered` when the model did not answer after being asked again. `reason` is the model's why. `left`, for a goal: what the chat's jobs have left missing without a clear end, \"\" when none said what, null when nothing is. An item that is not `closer` is reopened, unless `kept`: no change was seen since it was last reopened, so it stays done and the comparison with the goal settles it. A `not_closer` step is undone from the chat's undo (TD-5478, TD-5585), unless `kept` (the model said why it stays): `undone` lists the files put back, and `undo_note` says why nothing was undone, or what was not. A `not_sure` step waits for its check, unless `kept`: no change was seen since the last not sure, so it is left as it is. An item that falls short is reopened; `kept`, it stays done, since nothing changed after it was reopened last (TD-5521).",
+   "description": "The model answered whether its work brought the project closer to its goal (TD-5466).\n\n`scope`: `step` after a step that changed the work, `item` after it marked an item done, `goal` for the whole work before the turn ends: `closer` says that the goal is met, `not_closer` that `reason` is missing and on the list now, `needs_user` that `reason` cannot be done without the user, and `not_sure` that the reply called the goal met and named `reason` as not done. `answer` is `closer` (for an item: it does its own part of the goal), `not_closer`, `not_sure`, or `unanswered` when the model did not answer after being asked again. `reason` is the model's why. `left`, for a goal: what the chat's jobs have left missing without a clear end, \"\" when none said what, null when nothing is. An item that is not `closer` is reopened, unless `kept`: no change was seen since it was last reopened, so it stays done and the comparison with the goal settles it. A `not_closer` step is undone from the chat's undo (TD-5478, TD-5585), unless `kept` (the model said why it stays): `undone` lists the files put back, and `undo_note` says why nothing was undone, or what was not. A `not_sure` step waits for its check, unless `kept`: no change was seen since the last not sure, so it is left as it is. An item that falls short is reopened; `kept`, it stays done, since nothing changed after it was reopened last (TD-5521). `waits`, with `needs_user`: `reason` comes without the user.",
    "type": "object",
    "properties": {
     "type": {
@@ -10218,6 +10286,11 @@
       }
      ],
      "default": null
+    },
+    "waits": {
+     "description": "With `needs_user`: `reason` is not theirs to give, it comes by itself (TD-5607). Absent from an older engine.",
+     "default": false,
+     "type": "boolean"
     },
     "kept": {
      "default": false,
@@ -13102,6 +13175,18 @@
      ],
      "default": null
     },
+    "card": {
+     "description": "The title of the card its last turn ended with (TD-5607), until it runs again: the row's word, in place of what `attention` and `ended` say of `needs_you`. Null when it had none, and absent from an older engine.",
+     "anyOf": [
+      {
+       "$ref": "#/$defs/CardState"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
     "waiting_for_server": {
      "description": "Its turn waits for the model server and goes on by itself when that answers (`provider_retry.waiting`): `busy`, with nothing for the person to do. Additive: False in an older engine's list.",
      "default": false,
@@ -13121,6 +13206,7 @@
     "starred"
    ],
    "x-engine-checks": [
+    "`card`: An unknown word is read as null, as the two below are.",
     "`ended`: An unknown word is read as null: a newer build's word costs the word, not the row.",
     "`attention`: An unknown word is read as null: a newer build's reason costs the word, not the row."
    ]
@@ -15148,7 +15234,7 @@
    "type": "object",
    "properties": {
     "id": {
-     "description": "Fresh for each alert: a phone shows each one once, and names it in `alert_seen`.",
+     "description": "A phone shows each one once, and names it in `alert_seen`. Fresh for each alert but a question's: that keeps its own when the engine starts anew and asks it again.",
      "type": "string"
     },
     "kind": {
@@ -19042,6 +19128,18 @@
      ],
      "default": null
     },
+    "tool_call_id": {
+     "description": "TD-5599: the call that the refused answer was for, with `no_pending_approval` and with `session_not_found` when that was an answer to a call. A phone tells by it that a press came too late. Absent from older daemons.",
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
     "proposal_id": {
      "description": "TD-5158: the steering proposal a refused accept, edit or reject named, so the window shows the refusal on that card even after the user has acted on another one. Absent from older daemons.",
      "anyOf": [
@@ -19479,6 +19577,65 @@
     "styles"
    ]
   },
+  "AgentBrowser": {
+   "description": "The person's own Chrome, Edge, Chromium or Brave, as the agent uses it (TD-5591).",
+   "type": "object",
+   "properties": {
+    "name": {
+     "description": "\"Google Chrome\", and \"159.0.8154.112\"; both empty when none was found.",
+     "default": "",
+     "type": "string"
+    },
+    "version": {
+     "default": "",
+     "type": "string"
+    },
+    "why": {
+     "description": "Why it can't be used, or \"\".",
+     "default": "",
+     "type": "string"
+    }
+   }
+  },
+  "AgentBrowserFirstUse": {
+   "description": "The agent's own browser was used on this computer for the first time (TD-5591).\n\nConnection-scoped, with seq fixed at 1, and never written to a session log: a chat that is shown again doesn't say it again.",
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "agent_browser_first_use"
+    },
+    "seq": {
+     "default": 1,
+     "type": "integer"
+    },
+    "ts": {
+     "description": "When the session's event log took it, Unix seconds (TD-5457). Kept on disk and in every replay; null or absent for an event logged before the daemon stamped them.",
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "name": {
+     "description": "\"Google Chrome\".",
+     "type": "string"
+    }
+   },
+   "required": [
+    "type",
+    "name"
+   ],
+   "x-left-out-when-null": [
+    "ts"
+   ],
+   "x-counted-on": [
+    "seq"
+   ]
+  },
   "CuPermissions": {
    "description": "Computer-use OS permission / integrity report (TD-3302, TD-3303).\n\nConnection-scoped (seq is fixed at 1). `first_run` is true when this is the first desktop CU attempt for this platform on this machine.\n\nmacOS carries granted/denied for Screen Recording and Accessibility plus System Settings deep links. Windows has no grant dialog — the same event names the two silent failure modes (UIPI, secure desktop) with empty settings URLs. Linux X11 is the same kind of honesty (no TCC analog); Wayland and missing XTEST are named limits, not a grant dialog (TD-2001).",
    "type": "object",
@@ -19635,6 +19792,18 @@
     "reset_error": {
      "default": "",
      "type": "string"
+    },
+    "agent_browser": {
+     "description": "TD-5591: the Chrome in which the agent looks at pages. Left out when another browser was chosen, or by an older engine.",
+     "anyOf": [
+      {
+       "$ref": "#/$defs/AgentBrowser"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
     }
    },
    "required": [
@@ -19880,6 +20049,18 @@
      ],
      "default": null
     },
+    "last_card": {
+     "description": "The title of the card that run ended with (TD-5607): what the row shows. Null without one, and absent from an older engine.",
+     "anyOf": [
+      {
+       "$ref": "#/$defs/CardState"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
     "last_summary": {
      "anyOf": [
       {
@@ -20098,6 +20279,18 @@
      "anyOf": [
       {
        "$ref": "#/$defs/TurnOutcome"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "card": {
+     "description": "As `JobEntry.last_card` (TD-5607).",
+     "anyOf": [
+      {
+       "$ref": "#/$defs/CardState"
       },
       {
        "type": "null"
@@ -22458,6 +22651,9 @@
      "$ref": "#/$defs/FocusWindow"
     },
     {
+     "$ref": "#/$defs/AgentBrowserFirstUse"
+    },
+    {
      "$ref": "#/$defs/DesignHit"
     },
     {
@@ -22645,6 +22841,7 @@
      "cu_kill_state": "#/$defs/CuKillState",
      "cu_session": "#/$defs/CuSession",
      "focus_window": "#/$defs/FocusWindow",
+     "agent_browser_first_use": "#/$defs/AgentBrowserFirstUse",
      "design_hit": "#/$defs/DesignHit",
      "cu_permissions": "#/$defs/CuPermissions",
      "job_list": "#/$defs/JobList",

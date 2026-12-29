@@ -35,11 +35,16 @@ from typing import TYPE_CHECKING, Any, Literal, cast, get_args
 from .cost import CallRecord
 from .logging import get_logger
 from .protocol import (
+    ApprovalRequest,
     AssistantDelta,
     AssistantReasoning,
     AssistantRetract,
     CostUpdate,
     DaemonEvent,
+    PlanReview,
+    PlanReviewed,
+    QuestionAnswered,
+    QuestionRequest,
     ToolCall,
     ToolResult,
     TurnResumed,
@@ -571,6 +576,10 @@ def count_cut(
         stood.waiting = {"for": "person", "why": why}
 
 
+#: What waits for the person, and what says that it no longer does.
+_ASKS = ApprovalRequest | QuestionRequest | PlanReview
+_ANSWERS = QuestionAnswered | PlanReviewed | ToolResult
+
 #: What the end of a step logs. Done again from the same place it comes again, and the
 #: chat has it already.
 SAID_AGAIN = frozenset(
@@ -612,6 +621,23 @@ async def take_up(session: Session, place: TurnPlace) -> None:
     if stood.waiting is None and session.server_wait.code is None:
         await place.say_resumed()
     session.event_log.expect_again(again)
+
+
+def asks_again(session: Session, place: TurnPlace) -> list[DaemonEvent]:
+    """What the chat asked the person before the restart, and will ask them again as soon as
+    the turn has come to it. Nothing while the turn itself waits for them."""
+    if place.file.waiting is not None:
+        return []
+    left = {call for call in place.file.asks if place.will_ask(call)}
+    found: list[DaemonEvent] = []
+    for event in reversed(session.event_log.all_events):
+        if not left:
+            break
+        if isinstance(event, _ASKS | _ANSWERS) and event.tool_call_id in left:
+            left.remove(event.tool_call_id)
+            if isinstance(event, _ASKS):
+                found.append(event)
+    return found[::-1]
 
 
 def shown_as(events: Sequence[DaemonEvent]) -> str | None:

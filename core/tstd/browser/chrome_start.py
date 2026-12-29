@@ -154,6 +154,7 @@ class Choices:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.path.with_suffix(".tmp")
             tmp.write_text(json.dumps(asdict(choice), indent=2) + "\n", encoding="utf-8")
+            tmp.chmod(0o600)  # like every file in the data folder
             os.replace(tmp, self.path)
         except OSError as exc:
             log.warning("%s not written: %s", CHOICE_FILE, exc)

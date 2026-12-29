@@ -63,6 +63,7 @@ async def killed_in_the_last_line(j: Job) -> None:
     await window.come_back()
     end = await window.end()
     equal((end["failed"], end["outcome"], end["needs"]), (False, "checked", []), "how it ended")
+    equal(end["card"], {"state": "done", "line": None, "more": 0}, "the card")
     equal(window.answer(), REPORT, "the answer")
     # A window that opens the chat afterwards reads the same.
     await window.show(window.chat)
@@ -85,6 +86,7 @@ async def corrected_report(j: Job) -> None:
     window = await j.open_chat()
     end = await window.say(ASKED, approving=True)
     equal((end["outcome"], end["needs"]), ("checked", []), "how it ended")
+    equal(end["card"], {"state": "done", "line": None, "more": 0}, "the card")
     equal(window.answer(), REPORT + NEW, "the two reports")
     equal([m["corrects"] for m in window.all("assistant_model") if m["corrects"]], [True], "marks")
     for word in ("Goal:", "New reply:", "My report was wrong."):
