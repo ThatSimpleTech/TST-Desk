@@ -77,6 +77,14 @@ def test_ruined_objects_are_seen_and_come_back(project: Project, command: str) -
     assert whole(project) == was
 
 
+def test_a_repository_that_is_not_all_back_is_not_called_back(project: Project) -> None:
+    start = project.turn()
+    project.shell("rm .git/HEAD; echo '#' >> .git/config; chmod 0 .git/config")
+    done = project.store.put_back("A", 9, start, [], git=[""])
+    assert (done.git, dict(done.not_done)) == ((), {".git/config": "only_copy"})
+    assert project.text(".git/HEAD") == "ref: refs/heads/main\n"
+
+
 def test_an_object_written_over_in_place_is_named(project: Project) -> None:
     """The kept one is the same file: it went too, and nobody says that it came back."""
     objects = (project.top / ".git/objects").glob("??/*")

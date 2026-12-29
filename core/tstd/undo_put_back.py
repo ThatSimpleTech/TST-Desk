@@ -55,7 +55,8 @@ class PutBack:
     asked for and stayed: ``changed`` meanwhile, ``only_copy`` (see above),
     ``in_use`` (a new repository that has other copies by now), one of the
     words of ``Change.lost``, or what the system said. A repository whose
-    history is not all back stands there by its ``.git``.
+    history is not all back stands there by its ``.git``; ``git`` names only
+    those of which everything is as it was.
     """
 
     before: int
@@ -379,7 +380,9 @@ class Putting:
             removed=files(self.removed),
             not_done={shown(p): why for p, why in sorted(self.failed.items())},
             git=tuple(
-                os.fsdecode(git[: -len(b"/.git")]) for git in self.git if git not in self.failed
+                os.fsdecode(git[: -len(b"/.git")])
+                for git in self.git
+                if not any((p + b"/").startswith(git + b"/") for p in self.failed)
             ),
         )
 
