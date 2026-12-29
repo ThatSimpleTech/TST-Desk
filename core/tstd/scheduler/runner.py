@@ -185,6 +185,10 @@ class InFlight:
         """Whether Stop was asked for and the turn has not ended yet."""
         return self.running(job_id) and self._runs[job_id].stop_asked.is_set()
 
+    def stop_all(self, by: Approver = TST_DESK) -> None:
+        for job_id in list(self._runs):
+            self.stop(job_id, by)
+
     def stop(self, job_id: str, by: Approver = TST_DESK) -> None:
         """Ask for the run's turn to end. Nothing running is nothing to stop."""
         if self.running(job_id):

@@ -966,6 +966,8 @@ class Session:
         self.held_between_steps = False
         # TD-5603: an unattended run between two of its turns (``at_work``).
         self._run_goes_on = False
+        # The engine ends, and all work with it (``put_away``).
+        self._takes_no_more = False
         # Set by the daemon: that run waits for the person after all, which
         # no event says.
         self.on_rest: Callable[[], None] | None = None
@@ -1246,6 +1248,11 @@ class Session:
         return not waits and self._state not in ("paused", "awaiting_approval")
 
     @property
+    def is_stopping(self) -> bool:
+        """The turn was stopped, or its end is not in the log yet."""
+        return self._at_turn or self.stop_turn_requested
+
+    @property
     def stays_between_steps(self) -> bool:
         """The turn must not begin its next step: TST Desk is about to restart, and goes on
         with the turn from here (TD-5603). Never for a turn that a restart would not take up."""
@@ -1460,6 +1467,20 @@ class Session:
         # After the state change, so a loop parked on the pause wakes
         # into ``running`` and seals the turn.
         self._resume_event.set()
+
+    async def put_away(self, by: Approver = TST_DESK) -> None:
+        """Stop what the chat does, before the engine ends (``shutdown`` with ``stop_work``).
+
+        No other turn begins: a message that waits stays in the queue file, and after the next
+        start it waits there for the person's Send (TD-5603).
+        """
+        self._takes_no_more = True
+        if not self.at_work:
+            return
+        async with self._queue_lock:
+            self._waiting = [replace(m, came_in_hold=False) for m in self._waiting]
+            await self._write_queue()
+        await self.stop_turn(by=by)
 
     def open_turn_place(self, turn_id: str, stood: TurnFile | None = None) -> TurnPlace:
         """The place of the turn that begins, or of the one that *stood* there when TST Desk
@@ -2535,8 +2556,10 @@ class Session:
                 # continue) until it is done.
                 await asyncio.sleep(0.05)
                 continue
-            self.held_between_steps = self._next_waits_for_restart()
+            self.held_between_steps = self._takes_no_more or self._next_waits_for_restart()
             if self.held_between_steps:
+                if self._takes_no_more:
+                    self.acknowledge_stop_turn()  # no turn is left to stop
                 await asyncio.sleep(0.05)
                 continue
             try:

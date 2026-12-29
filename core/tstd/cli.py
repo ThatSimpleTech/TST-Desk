@@ -72,6 +72,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     from .cli_machines import add_machine_commands
     from .cli_pairing import add_pairing_commands
     from .cli_run import add_run_command, check_run_args
+    from .cli_stop import add_stop_command
     from .cli_support import add_support_command
 
     parser = argparse.ArgumentParser(
@@ -96,6 +97,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     add_pairing_commands(sub, _add_data_dir)
     add_machine_commands(sub, _add_data_dir)
     add_drain_command(sub, _add_data_dir)
+    add_stop_command(sub, _add_data_dir)
     add_audit_commands(sub, _add_data_dir)
     add_support_command(sub, _add_data_dir)
     trust_p = sub.add_parser(
@@ -592,6 +594,10 @@ def main(argv: list[str] | None = None) -> int:
             from .cli_drain import run_drain_command
 
             return run_drain_command(args, data_dir)
+        if args.command == "stop":
+            from .cli_stop import run_stop_command
+
+            return run_stop_command(args, data_dir)
         if args.command == "audit":
             from .cli_audit import run_audit_command
 

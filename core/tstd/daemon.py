@@ -1273,6 +1273,11 @@ def _works(sess: Session) -> bool:
     return sess.folder_busy is not None or sess.in_a_step
 
 
+def _stops(sess: Session) -> bool:
+    """:func:`_works`, or a turn that was stopped has yet to end, wherever it stood (TD-5603)."""
+    return _works(sess) or sess.is_stopping
+
+
 def _busy_now(sess: Session) -> bool:
     """:func:`_works`, or a model call beside the chat's turns that nothing makes again:
     a review, ``/compact``, the summary for the memory (TD-5603)."""
@@ -1762,6 +1767,8 @@ class Daemon:
         # wins (TD-5021).
         self._shutdown_reason: str | None = None
         self._shutdown_trigger: str | None = None
+        #: Who asked to end all work with the engine (``shutdown`` with ``stop_work``, TD-5603).
+        self._ends_work: Approver | None = None
         # Refuses new local turns during a drain and for all of shutdown
         # (TD-5023).
         self._drain = DrainHold()
@@ -4459,7 +4466,11 @@ class Daemon:
         if self._shutdown_reason == "drain" and self._shutdown_trigger is not None:
             fields["trigger"] = self._shutdown_trigger
         log.info("shutting down", extra={"extra_fields": fields})
-        await self._wait_for_open_turns(SHUTDOWN_SETTLE_SECONDS)
+        busy = _works
+        if self._ends_work is not None:
+            await self._end_all_work(self._ends_work)
+            busy = _stops
+        await self._wait_for_open_turns(SHUTDOWN_SETTLE_SECONDS, busy=busy)
         phases = ShutdownPhases()
         # TD-5574: the turns' own rows first, before anything else takes of the 5 s.
         if self._audit_writer is not None:
@@ -4491,6 +4502,61 @@ class Daemon:
             await phases.run("session_index", asyncio.to_thread(self._close_session_index))
             phases.log_if_slow()
         log.info("shutdown complete")
+
+    async def _end_all_work(self, by: Approver) -> None:
+        """Stop every turn as the person's Stop does, so that none goes on after the next
+        start (TD-5603): also those that this engine has not taken up yet."""
+        self._in_flight.stop_all(by)
+        await self._put_chats_away(by)
+        # First what says that they go on, for all: the engine may be killed after 5 s.
+        stood = [
+            record
+            for record in list(self._restore_pending.values())
+            if read_only() is None and await self._forget_place(record)
+        ]
+        for lock in list(self._restore_locks.values()):
+            async with lock:
+                pass
+        for record in stood:
+            try:
+                await self._ensure_restored(record.session_id)
+            except Exception:  # it is sealed when the chat is next used
+                log.exception(
+                    "a stopped chat could not be opened",
+                    extra={"extra_fields": {"session_id": record.session_id}},
+                )
+        await self._put_chats_away(by)
+
+    async def _put_chats_away(self, by: Approver) -> None:
+        chats = self.session_registry.all_sessions()
+        ended = await asyncio.gather(*(sess.put_away(by) for sess in chats), return_exceptions=True)
+        for sess, error in zip(chats, ended, strict=True):
+            if isinstance(error, Exception):
+                log.error(
+                    "a chat could not be stopped",
+                    extra={"extra_fields": {"session_id": sess.id, "error": str(error)}},
+                )
+
+    async def _forget_place(self, record: SessionRecord) -> bool:
+        """Whether a start would go on with this chat. It does so no more."""
+        sid = record.session_id
+        store = self._session_persist
+        rows = await asyncio.to_thread(store.load_queue, sid)
+        came = any(row.pop("came_in_hold", False) for row in rows)
+        stands = await asyncio.to_thread(store.load_turn, sid) is not None
+        if not (came or stands or record.server_wait is not None):
+            return False
+        try:
+            await write_off_loop(store.save_turn, sid, None)
+            if came:
+                await write_off_loop(store.save_queue, sid, rows)
+            await self._session_store.set_server_wait(sid, None)
+        except OSError as e:
+            log.error(
+                "a chat's place could not be removed",
+                extra={"extra_fields": {"session_id": sid, "error": str(e)}},
+            )
+        return True
 
     async def _shutdown_subsystems(self, phases: ShutdownPhases) -> None:
         """Close sockets, sessions, and writers. Does not wait on the provider."""
@@ -7764,8 +7830,13 @@ class Daemon:
             return await decide_steering(found, msg)
 
         if isinstance(msg, Shutdown):
+            if msg.stop_work:
+                self._ends_work = self._approver(_connection)
             self._request_shutdown("websocket")
-            log.info("shutdown requested via websocket")
+            log.info(
+                "shutdown requested via websocket",
+                extra={"extra_fields": {"stop_work": msg.stop_work}},
+            )
             return None
 
         if isinstance(msg, SetCuKill):
@@ -8077,8 +8148,8 @@ class Daemon:
                 cost=cost,
                 tier=tier,
                 duration=0,
-                failed=True,
-                error_code=INTERRUPTED_BY_RESTART,
+                failed=self._ends_work is None,
+                error_code=INTERRUPTED_BY_RESTART if self._ends_work is None else "stopped",
                 seq=1,
             )
         )

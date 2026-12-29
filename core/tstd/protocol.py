@@ -1834,11 +1834,15 @@ class EndSession(ClientMessage):
 
 
 #: @guide Ask the daemon to shut down cleanly. Sent by the supervising host.
+#: `stop_work` stops every open turn first, as the person's Stop does (TD-5603).
 #: `loopback_only` from any phone, granted or not (TD-5301).
 class Shutdown(ClientMessage):
     """Ask the daemon to shut down cleanly (sent by the supervising host)."""
 
     type: Literal["shutdown"] = "shutdown"
+    #: TD-5603: end all work first, as Stop does in each chat, so that none of it goes on
+    #: after the next start. Without it, open turns go on then.
+    stop_work: bool = False
 
 
 #: @guide Before a restart: wait up to `timeout_s` for open turns (not for one that
