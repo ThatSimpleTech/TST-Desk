@@ -33,6 +33,11 @@ from tstd.protocol import (
     AddModel,
     AddPin,
     AfterWriteRun,
+    Alert,
+    AlertCard,
+    AlertOver,
+    Alerts,
+    AlertSeen,
     AlwaysAllow,
     AnswerQuestion,
     ApiKeyValidated,
@@ -470,6 +475,7 @@ FIXTURES = {
         session_id="sess-1", content="Also run the linter", steer=True
     ),
     "approve": Approve(session_id="sess-1", tool_call_id="tc-1"),
+    "alert_seen": AlertSeen(ids=["al_0123456789abcdef"]),
     "deny": Deny(session_id="sess-1", tool_call_id="tc-1", reason="not safe"),
     "deny_no_reason": Deny(session_id="sess-1", tool_call_id="tc-1"),
     # TD-5421: the OS notification's buttons say so, for the audit log.
@@ -2140,6 +2146,34 @@ FIXTURES = {
             ),
         ]
     ),
+    # What waits for the person, as a paired phone gets it when its alert
+    # connection begins: a call that Approve may stand on, and an ending (TD-5599).
+    "alerts": Alerts(
+        alerts=[
+            AlertCard(
+                id="al_0123456789abcdef",
+                kind="needs_you",
+                title="Approve?",
+                text="npm publish",
+                session_id="s1",
+                tool_call_id="tc-1",
+                can_approve=True,
+                can_deny=True,
+            ),
+            AlertCard(
+                id="al_1123456789abcdef", kind="ended", title="Done and checked", session_id="s2"
+            ),
+        ]
+    ),
+    "alert": Alert(
+        id="al_2123456789abcdef",
+        kind="needs_you",
+        title="Has a question",
+        text="Which branch?",
+        session_id="s1",
+        tool_call_id="tc-2",
+    ),
+    "alert_over": AlertOver(id="al_0123456789abcdef", how="denied", text="Denied on the computer."),
     # A drain that timed out with one turn still working and one parked on
     # an approval; the hold runs on (TD-5023).
     "drain_result": DrainResult(

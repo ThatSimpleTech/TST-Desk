@@ -182,7 +182,8 @@ class Hello(ClientMessage):
     #: Opt-ins (TD-5015, max 8). ``"machines"`` makes this connection a viewer: its
     #: session_list also carries other computers' rows and it gets ``machine_list``.
     #: ``"history"`` (TD-5201) asks attach for ``conversation_history`` after
-    #: ``log_trimmed``. An older daemon ignores the field.
+    #: ``log_trimmed``. ``"alerts"`` (TD-5599), from a paired phone: this connection
+    #: carries its alerts and nothing else. An older daemon ignores the field.
     features: list[Annotated[str, Field(max_length=32)]] = Field(default_factory=list, max_length=8)
 
 
@@ -680,6 +681,20 @@ class Approve(ClientMessage):
     #: notification's button. Recorded in the audit log; absent means the card.
     #: @name ApprovalVia
     via: Literal["card", "os_notification"] | None = None
+
+
+#: @guide The alerts a phone has shown, by `id`. An ending is dropped once it
+#: is here; a question stays among the alerts until it is answered. Sent on the phone's
+#: alert connection (TD-5599).
+class AlertSeen(ClientMessage):
+    """The phone has shown these alerts (TD-5599).
+
+    A line that is dead reports no error, so only this says that an alert
+    arrived. What is never named here comes again with the next ``alerts``.
+    """
+
+    type: Literal["alert_seen"] = "alert_seen"
+    ids: list[str]
 
 
 #: @guide Deny a parked tool call, with an optional reason and `via`, as for `approve`.
@@ -3569,6 +3584,10 @@ class HelloAck(BaseModel):
     message_ids: bool = False
     #: TD-5530: this daemon takes ``retry_turn``. Absent from an older daemon.
     retry_turn: bool = False
+    #: TD-5599: this daemon sends a paired phone its alerts, on a connection that asks
+    #: for them. False on one that asked and is no paired phone. Absent from an older
+    #: daemon.
+    alerts: bool = False
 
 
 #: @reply
@@ -7196,6 +7215,81 @@ class MachineList(DaemonEvent):
     machines: list[MachineSummary] = Field(default_factory=list)
 
 
+#: The phone's alerts, by what happened: somebody has to answer or look, the work ended
+#: in an error, it ended, or a first version can be looked at (once per job).
+AlertKind = Literal["needs_you", "failed", "ended", "first_version"]
+
+
+#: @always text, can_approve, can_deny
+class AlertCard(BaseModel):
+    """One alert as a phone shows it (TD-5599)."""
+
+    #: Fresh for each alert: a phone shows each one once, and names it in ``alert_seen``.
+    id: str
+    kind: AlertKind
+    title: str
+    #: One sentence, or for an approval the call itself. Empty when the title says all.
+    text: str = ""
+    session_id: str
+    #: The parked call it waits for (an approval, a question or a plan). None: it waits
+    #: for nobody, as an ending.
+    tool_call_id: str | None = None
+    #: Whether Approve may stand on the alert: only where its text shows the whole call,
+    #: and never for a class C one.
+    can_approve: bool = False
+    can_deny: bool = False
+
+
+#: @window no
+#: @guide Everything that is open for a paired phone, on its alert connection only
+#: (TD-5599): the approvals, questions and plans that wait, and each chat's newest
+#: ending that this phone has not named in `alert_seen`. Sent once, as the first message
+#: after `hello_ack` and any `alert_over` the phone may have missed. An alert the phone
+#: shows and this list does not name is over.
+class Alerts(DaemonEvent):
+    """All open alerts, when a phone's alert connection begins (TD-5599)."""
+
+    type: Literal["alerts"] = "alerts"
+    seq: int = 1
+    alerts: list[AlertCard]
+
+
+#: @window no
+#: @always text, can_approve, can_deny
+#: @guide One new alert, on a paired phone's alert connection only (TD-5599): `kind`
+#: (`needs_you`, `failed`, `ended`, `first_version`), the title and one sentence, the
+#: chat, the parked call it waits for, and whether Approve and Deny may stand on it. The
+#: phone answers with plain `approve` and `deny`, on the same connection.
+class Alert(DaemonEvent):
+    """One new alert for a phone (TD-5599). The fields are :class:`AlertCard`'s."""
+
+    type: Literal["alert"] = "alert"
+    seq: int = 1
+    id: str
+    kind: AlertKind
+    title: str
+    text: str = ""
+    session_id: str
+    tool_call_id: str | None = None
+    can_approve: bool = False
+    can_deny: bool = False
+
+
+#: @window no
+#: @guide An alert is over, on a paired phone's alert connection only (TD-5599): `how`
+#: is `approved`, `denied`, or `over` for one that nobody answered (stopped, timed out,
+#: the chat is gone) or that waits no longer. `text` says it in one sentence, for a
+#: phone whose own press came too late.
+class AlertOver(DaemonEvent):
+    """An alert waits for nobody any more (TD-5599)."""
+
+    type: Literal["alert_over"] = "alert_over"
+    seq: int = 1
+    id: str
+    how: Literal["approved", "denied", "over"]
+    text: str
+
+
 #: @window no
 #: @always running, paused, awaiting_approval, hold_until
 #: @guide Reply to `drain`, to that connection only: `drained` (no turn open at all),
@@ -8878,6 +8972,7 @@ ClientMessageT = Annotated[
     | RemoveQueued
     | SubmitLineComments
     | Approve
+    | AlertSeen
     | Deny
     | AlwaysAllow
     | AnswerQuestion
@@ -9128,6 +9223,9 @@ DaemonEventT = Annotated[
     | McpImportPreview
     | MachineList
     | DrainResult
+    | Alerts
+    | Alert
+    | AlertOver
     | ApiKeyValidated
     | EndpointModels
     | LocalServers
@@ -9254,6 +9352,7 @@ _KNOWN_CLIENT_TYPES = frozenset(
         "remove_queued",
         "submit_line_comments",
         "approve",
+        "alert_seen",
         "deny",
         "always_allow",
         "answer_question",
@@ -9504,6 +9603,9 @@ _KNOWN_EVENT_TYPES = frozenset(
         "mcp_import_preview",
         "machine_list",
         "drain_result",
+        "alerts",
+        "alert",
+        "alert_over",
         "api_key_validated",
         "endpoint_models",
         "local_servers",
@@ -9711,7 +9813,9 @@ def parse_hello(raw: str) -> Hello:
     return msg
 
 
-def build_hello_ack(machine_id: str | None = None, desktop_name: str | None = None) -> str:
+def build_hello_ack(
+    machine_id: str | None = None, desktop_name: str | None = None, *, alerts: bool = True
+) -> str:
     """Build the server's handshake acknowledgement.
 
     ``machine_id`` and ``desktop_name`` (TD-5015) say which computer this
@@ -9719,13 +9823,16 @@ def build_hello_ack(machine_id: str | None = None, desktop_name: str | None = No
     me". Sent only after the token checked out. ``message_ids`` (TD-5508):
     this daemon takes a ``user_message``'s ``message_id``, and passes it on
     for a chat on another computer; one that does not would drop it there.
-    ``retry_turn`` (TD-5530): it can run a failed turn again.
+    ``retry_turn`` (TD-5530): it can run a failed turn again. ``alerts``
+    (TD-5599): it sends a paired phone its alerts; False tells a client
+    that asked for them and is no paired phone that none will come.
     """
     payload: dict[str, Any] = {
         "type": "hello_ack",
         "version": PROTOCOL_VERSION,
         "message_ids": True,
         "retry_turn": True,
+        "alerts": alerts,
     }
     if machine_id is not None:
         payload["machine_id"] = machine_id

@@ -223,6 +223,11 @@ class PendingApproval:
     decided: tuple[ApprovalResult, Approver] | None = None
 
 
+#: The chat's id, the call's, who decided it and how (None: nobody), and whether its
+#: time ran out (TD-5599).
+ApprovalOver = Callable[[str, str, tuple[ApprovalResult, Approver] | None, bool], None]
+
+
 def _same_messages(a: list[ChatMessage], b: list[ChatMessage]) -> bool:
     """Whether *b* holds the very messages of *a*, in order (TD-5128)."""
     return len(a) == len(b) and all(x is y for x, y in zip(a, b, strict=True))
@@ -850,6 +855,8 @@ class Session:
         # TD-5421: where each decided approval is recorded (the audit writer
         # sets it when it attaches); None records nothing.
         self.approval_recorder: Callable[[ApprovalDecision], None] | None = None
+        #: TD-5599: told of every approval that waits no longer, however it ended.
+        self.approval_over: ApprovalOver | None = None
         # TD-5423: a worker's calls whose card was still open when its run
         # was stopped. The relay answers each such call ``approval_stopped``
         # (and takes it out), so Activity can tell a card nobody answered
@@ -1521,7 +1528,7 @@ class Session:
         self._record_cut_card(tool_call_id, fut, record)
         if worker is not None and (not fut.done() or fut.cancelled()):
             self._cut_worker_cards.add(tool_call_id)
-        self._pending_approvals.pop(tool_call_id, None)
+        self._let_go_of_approval(tool_call_id)
         await self.leave_awaiting("approval resolved")
         if worker is not None:
             await self.workers.asking(worker.id, False)
@@ -1677,7 +1684,7 @@ class Session:
             self._record_cut_card(tool_call_id, fut, record)
             raise
         finally:
-            self._pending_approvals.pop(tool_call_id, None)
+            self._let_go_of_approval(tool_call_id, timed_out)
             await self.leave_awaiting("approval resolved")
 
         if self.approval_recorder is not None:
@@ -1692,6 +1699,13 @@ class Session:
                 False, f"Approval timed out after {timeout}s — treated as denial"
             )
         return ApprovalOutcome(False, f"Denied by user: {detail}" if detail else "Denied by user")
+
+    def _let_go_of_approval(self, tool_call_id: str, timed_out: bool = False) -> None:
+        """An approval is over, however: every way out of one comes through here."""
+        record = self._pending_approvals.pop(tool_call_id, None)
+        if self.approval_over is not None:
+            decided = record.decided if record is not None else None
+            self.approval_over(self.id, tool_call_id, decided, timed_out)
 
     def _record_cut_card(
         self,

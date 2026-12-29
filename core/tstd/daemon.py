@@ -46,6 +46,7 @@ from . import (
 )
 from .abortable import TurnAborted, call_until_abort
 from .alert_channels import channels_on, schedule_email_alert, send_email_alert
+from .alerts import goes_on_unattended
 from .approval_record import TST_DESK, Approver, Via, approver_of
 from .artifacts import ArtifactError, ArtifactRecord, ArtifactStore, artifact_ready_for, to_entry
 from .attachment_handlers import Extractions
@@ -323,6 +324,7 @@ from .notify.telegram import schedule as schedule_telegram_notify
 from .ollama import OllamaServer, Settled, settle_window, tier_changes
 from .own_files import leave_out_old_log
 from .peer_policy import PeerView, outbound_event, service_hosts
+from .phone_alerts import PhoneAlerts
 from .phone_never import never_refusal
 from .phone_permissions import (
     APPROVAL_SWITCHES,
@@ -370,6 +372,7 @@ from .protocol import (
     AddGrokPreset,
     AddModel,
     AddPin,
+    AlertSeen,
     AlwaysAllow,
     AnswerQuestion,
     ApiKeyValidated,
@@ -1941,6 +1944,7 @@ class Daemon:
             on_device_presence=self._on_device_presence,
             on_handshake=self._on_handshake,
         )
+        self.phone_alerts = PhoneAlerts(self.ws_server.deliver, self.remote_devices.begins_alerts)
         # TD-5015: paired computers. Only the bridge's links dial, only to
         # paired Tailscale hosts (dial_policy is the tests' seam).
         # TD-5279: what a paired phone may change. Off unless the person at
@@ -5339,18 +5343,21 @@ class Daemon:
             self._tasks.append(
                 asyncio.create_task(self._emit_cu_permissions(announce, first_run=first_run))
             )
-        task = schedule_slack_notify(self.config, event) if told != "slack" else None
-        if task is not None:
-            self._tasks.append(task)
-        task = schedule_ntfy_notify(self.config, event) if told != "ntfy" else None
-        if task is not None:
-            self._tasks.append(task)
-        task = schedule_discord_notify(self.config, event)
-        if task is not None:
-            self._tasks.append(task)
-        task = schedule_telegram_notify(self.config, event)
-        if task is not None:
-            self._tasks.append(task)
+        if live is not None:
+            self.phone_alerts.heard(live, event, charter=charter)
+        if not goes_on_unattended(event, charter=charter):
+            task = schedule_slack_notify(self.config, event) if told != "slack" else None
+            if task is not None:
+                self._tasks.append(task)
+            task = schedule_ntfy_notify(self.config, event) if told != "ntfy" else None
+            if task is not None:
+                self._tasks.append(task)
+            task = schedule_discord_notify(self.config, event)
+            if task is not None:
+                self._tasks.append(task)
+            task = schedule_telegram_notify(self.config, event)
+            if task is not None:
+                self._tasks.append(task)
         waiting = self.session_registry.get(session_id) if isinstance(session_id, str) else None
         task = schedule_email_alert(
             self.config,
@@ -6213,6 +6220,10 @@ class Daemon:
                     }
                 },
             )
+            return None
+
+        if isinstance(msg, AlertSeen):
+            self.phone_alerts.seen(self.ws_server.device_of(_connection), msg.ids)
             return None
 
         if isinstance(msg, (Approve, Deny)):
@@ -8000,6 +8011,7 @@ class Daemon:
             else None
         )
         sess.event_log.subscribe(self._on_session_event)  # type: ignore[arg-type]
+        sess.approval_over = self.phone_alerts.approval_over
 
         saved_tools = list(sess.loaded_mcp_tools)
 
@@ -9486,6 +9498,7 @@ class Daemon:
         for connection in list(self._attached_clients.get(session_id, set())):
             self._cleanup_attach(connection, session_id, (id(connection), session_id))
         self._attached_clients.pop(session_id, None)
+        self.phone_alerts.forget(session_id)
         self.state.active_sessions = max(0, self.state.active_sessions - 1)
 
     def _handle_get_hooks(self, msg: GetHooks) -> str:
@@ -10720,6 +10733,10 @@ class Daemon:
         await self._note_told(shown=any(map(self._shows_recoveries, open_ones)))
 
     async def _on_handshake(self, connection: Any) -> None:
+        device = self.ws_server.device_of(connection)
+        if device is not None and self.ws_server.peer_view(connection).alerts:
+            await self.phone_alerts.connected(connection, device)
+            return
         await self.hub.on_handshake(connection)
         await self._tell_kept_files(exclude=connection)
         if self.ws_server.peer_view(connection).loopback:
@@ -10738,6 +10755,7 @@ class Daemon:
 
     async def _on_connection_closed(self, connection: Any) -> None:
         """Clean up all subscriptions for a disconnected client."""
+        self.phone_alerts.closed(connection)
         await self.hub.on_closed(connection)
         self.read_aloud.stop(connection)
         # Clean up any attach subscriptions for this connection

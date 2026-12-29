@@ -1,0 +1,540 @@
+"""A paired phone's alerts: kept, sent on a connection of their own, and taken back (TD-5599)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import AsyncIterator, Iterable
+from pathlib import Path
+from typing import Any
+
+import pytest
+from websockets.asyncio.client import ClientConnection, connect
+
+from tests.machine_helpers import PHONE_PATH, Clock, Fleet, ask, eventually, hello, recv, window
+from tests.test_approval_record import _park, _session
+from tstd.approval_record import TST_DESK, Approver
+from tstd.autonomy import DecisionClass
+from tstd.autonomy.runner import DOD_MET
+from tstd.daemon import Daemon
+from tstd.phone_alerts import TELL_AGAIN_SECONDS, PhoneAlerts, approval_end
+from tstd.policy import PolicyConfig
+from tstd.protocol import (
+    ApprovalRequest,
+    AutonomySummary,
+    DaemonEvent,
+    PlanReview,
+    PlanReviewed,
+    ProviderRetry,
+    ProviderWait,
+    Question,
+    QuestionAnswered,
+    QuestionOption,
+    QuestionRequest,
+    SessionState,
+    TurnComplete,
+)
+from tstd.session import Session
+from tstd.tools import Tool
+from tstd.ws import ALERT_PING_SECONDS
+
+COMPUTER = Approver("window")
+
+
+class Line:
+    """A phone's connection, as far as the keeper knows one."""
+
+    def __init__(self) -> None:
+        self.got: list[dict[str, Any]] = []
+
+    def types(self) -> list[str]:
+        return [frame["type"] for frame in self.got]
+
+
+class Desk:
+    """The keeper with stand-in connections and a chat of its own."""
+
+    def __init__(self, workspace: Path) -> None:
+        self.clock = Clock()
+        self.known: set[str] = set()
+        self.alerts = PhoneAlerts(self._deliver, self._begins, self.clock)
+        self.chat = Session(str(workspace))
+        self.chat.approval_over = self.alerts.approval_over
+
+    async def _deliver(self, frames: Iterable[tuple[Any, str]]) -> int:
+        sent = [(line, json.loads(frame)) for line, frame in frames]
+        for line, frame in sent:
+            line.got.append(frame)
+        return len(sent)
+
+    def _begins(self, device: str) -> bool:
+        first = device not in self.known
+        self.known.add(device)
+        return first
+
+    async def dial(self, device: str = "pixel") -> Line:
+        line = Line()
+        await self.alerts.connected(line, device)
+        return line
+
+    async def says(self, event: DaemonEvent, *, charter: bool = False) -> None:
+        self.alerts.heard(self.chat, event, charter=charter)
+        await asyncio.sleep(0)
+
+    def ended(self, **more: Any) -> TurnComplete:
+        return TurnComplete(
+            session_id=self.chat.id, tokens=1, cost=0, tier="brain", duration=1, seq=1, **more
+        )
+
+    def asks(self, call: str = "c1") -> ApprovalRequest:
+        return ApprovalRequest(
+            session_id=self.chat.id,
+            tool_call_id=call,
+            tool_name="shell",
+            arguments={"command": "npm publish"},
+            decision_class="B",
+            summary="Run `npm publish`",
+            reason="class B",
+            seq=1,
+        )
+
+    def wonders(self, call: str = "q1") -> QuestionRequest:
+        options = [QuestionOption(label="main"), QuestionOption(label="next")]
+        asked = [Question(question="Which branch?", options=options)]
+        return QuestionRequest(session_id=self.chat.id, tool_call_id=call, questions=asked, seq=1)
+
+
+@pytest.fixture
+def desk(tmp_path: Path) -> Desk:
+    return Desk(tmp_path)
+
+
+# ── What is kept ──────────────────────────────────────────────────────
+
+
+async def test_an_alert_goes_out_at_once_with_the_fields_agreed_with_the_phone(desk: Desk) -> None:
+    line = await desk.dial()
+    assert line.got == [{"type": "alerts", "seq": 1, "alerts": []}]
+    await desk.says(desk.asks())
+    alert = line.got[-1]
+    assert alert.pop("id").startswith("al_")
+    assert alert == {
+        "type": "alert",
+        "seq": 1,
+        "kind": "needs_you",
+        "title": "Approve?",
+        "text": "npm publish",
+        "session_id": desk.chat.id,
+        "tool_call_id": "c1",
+        "can_approve": True,
+        "can_deny": True,
+    }
+
+
+async def test_a_question_comes_again_until_it_is_over_though_it_was_seen(desk: Desk) -> None:
+    line = await desk.dial()
+    await desk.says(desk.asks())
+    asked = line.got[-1]["id"]
+    desk.alerts.seen("pixel", [asked])
+    desk.alerts.closed(line)
+    again = await desk.dial()
+    assert [alert["id"] for alert in again.got[-1]["alerts"]] == [asked]
+    desk.alerts.approval_over(desk.chat.id, "c1", ("approved", COMPUTER), False)
+    await asyncio.sleep(0)
+    assert again.got[-1] == {
+        "type": "alert_over",
+        "seq": 1,
+        "id": asked,
+        "how": "approved",
+        "text": "Approved on the computer.",
+    }
+    # A phone whose line broke at that moment reads how it ended, before the list
+    # that no longer names it.
+    later = await desk.dial()
+    assert later.types() == ["alert_over", "alerts"]
+    assert later.got[-1]["alerts"] == []
+    desk.clock.advance(TELL_AGAIN_SECONDS + 1)
+    assert (await desk.dial()).types() == ["alerts"]
+    # A phone that was never asked is not told either.
+    assert (await desk.dial("other")).types() == ["alerts"]
+
+
+async def test_the_newest_ending_waits_for_each_phone(desk: Desk) -> None:
+    lines = {name: await desk.dial(name) for name in ("pixel", "tablet")}
+    for line in lines.values():
+        desk.alerts.closed(line)
+    await desk.says(desk.ended())
+    await desk.says(desk.ended(outcome="checked"))
+    pixel = await desk.dial("pixel")
+    [ending] = pixel.got[-1]["alerts"]
+    assert (ending["kind"], ending["title"]) == ("ended", "Done and checked")
+    # Not said to have been seen: the line may have died under it.
+    assert len((await desk.dial("pixel")).got[-1]["alerts"]) == 1
+    desk.alerts.seen("pixel", [ending["id"], "al_unknown"])
+    desk.alerts.seen(None, [ending["id"]])
+    assert (await desk.dial("pixel")).got[-1]["alerts"] == []
+    assert len((await desk.dial("tablet")).got[-1]["alerts"]) == 1
+
+
+async def test_switching_alerts_on_does_not_ring_for_what_has_ended(desk: Desk) -> None:
+    await desk.says(desk.ended())
+    await desk.says(desk.asks())
+    line = await desk.dial("new phone")
+    assert [alert["title"] for alert in line.got[-1]["alerts"]] == ["Approve?"]
+
+
+async def test_a_question_and_a_plan_are_over_with_their_events(desk: Desk) -> None:
+    line = await desk.dial()
+    for outcome, how, text in (
+        ("answered", "over", "Answered."),
+        ("declined", "over", "Declined."),
+        ("stopped", "over", "The work was stopped."),
+        ("timed_out", "over", "The time to answer ran out."),
+        ("cancelled", "over", "Nobody waits for this answer any more."),
+    ):
+        await desk.says(desk.wonders())
+        end: Any = {"session_id": desk.chat.id, "tool_call_id": "q1", "outcome": outcome, "seq": 1}
+        await desk.says(QuestionAnswered(**end))
+        assert [line.got[-1]["how"], line.got[-1]["text"]] == [how, text]
+    for outcome, how in (("approved", "approved"), ("rejected", "denied"), ("stopped", "over")):
+        plan: Any = {"session_id": desk.chat.id, "tool_call_id": "p1", "seq": 1}
+        await desk.says(PlanReview(plan="1. x", **plan))
+        await desk.says(PlanReviewed(outcome=outcome, **plan))
+        assert line.got[-1]["how"] == how
+    assert (await desk.dial()).got[-1]["alerts"] == []
+
+
+async def test_a_question_whose_turn_was_cut_off_goes_with_the_turn(desk: Desk) -> None:
+    line = await desk.dial()
+    await desk.says(desk.wonders())
+    await desk.says(desk.asks())
+    await desk.says(desk.ended(failed=True, error_code="stopped"))
+    assert line.types() == ["alerts", "alert", "alert", "alert_over"]
+    assert line.got[-1]["id"] == line.got[1]["id"]
+    # The approval can be a helper's: only the session says when that is over.
+    assert [a["tool_call_id"] for a in (await desk.dial()).got[-1]["alerts"]] == ["c1"]
+
+
+async def test_a_pause_leaves_when_the_chat_goes_on(desk: Desk) -> None:
+    line = await desk.dial()
+    await desk.chat.set_state("running")
+    await desk.chat.set_state("paused", reason="Spend cap reached")
+    paused = SessionState(session_id=desk.chat.id, state="paused", reason="Spend cap", seq=1)
+    await desk.says(paused)
+    assert line.got[-1]["title"] == "Paused"
+    await desk.says(SessionState(session_id=desk.chat.id, state="paused", seq=1))
+    await desk.chat.resume()
+    await desk.says(SessionState(session_id=desk.chat.id, state="running", seq=1))
+    assert [line.got[-1]["type"], line.got[-1]["text"]] == ["alert_over", "The chat went on."]
+    assert (await desk.dial()).got[-1]["alerts"] == []
+
+
+async def test_a_wait_for_the_server_leaves_when_it_answers(desk: Desk) -> None:
+    line = await desk.dial()
+    await desk.chat.set_state("running")
+    now = desk.ended().ts or 0
+    wait = ProviderWait(failure="It said no.", since=now, next_try=now, tries=1)  # type: ignore[arg-type]
+    down = ProviderRetry(session_id=desk.chat.id, attempt=4, of=4, code="x", waiting=wait, seq=1)
+    desk.chat.server_wait.code = "x"
+    await desk.says(down)
+    assert line.got[-1]["title"] == "Waiting for the model server"
+    await desk.says(down.model_copy(update={"waiting": wait.model_copy(update={"tries": 2})}))
+    assert line.types() == ["alerts", "alert"]
+    desk.chat.server_wait.code = None
+    await desk.says(SessionState(session_id=desk.chat.id, state="running", seq=1))
+    assert line.types() == ["alerts", "alert", "alert_over"]
+
+
+async def test_a_deleted_chat_takes_its_alerts_along(desk: Desk) -> None:
+    line = await desk.dial()
+    await desk.says(desk.ended())
+    await desk.says(desk.asks())
+    desk.alerts.forget(desk.chat.id)
+    await asyncio.sleep(0)
+    assert line.types() == ["alerts", "alert", "alert", "alert_over", "alert_over"]
+    assert (await desk.dial()).got[-1]["alerts"] == []
+
+
+async def test_ten_rounds_with_one_failure_ring_twice(desk: Desk) -> None:
+    line = await desk.dial()
+    for number in range(10):
+        failed = {"failed": True, "error_code": "model_error"} if number == 4 else {}
+        await desk.says(desk.ended(**failed), charter=True)
+    end = AutonomySummary(
+        session_id=desk.chat.id, reason=DOD_MET, branch="b", ledger_path="l", seq=1
+    )
+    await desk.says(end, charter=True)
+    assert [f["title"] for f in line.got[1:]] == ["Turn failed", "Unattended run complete"]
+
+
+async def test_a_key_in_an_alert_is_taken_out(desk: Desk) -> None:
+    line = await desk.dial()
+    key = "sk-ant-api03-" + "a1B2" * 12
+    await desk.says(desk.asks().model_copy(update={"summary": f"Run `deploy {key}`"}))
+    assert key not in json.dumps(line.got)
+
+
+async def test_a_fault_here_never_reaches_the_chat(desk: Desk) -> None:
+    desk.alerts._deliver = None  # type: ignore[assignment]
+    desk.alerts._lines[object()] = "pixel"
+    desk.alerts.heard(desk.chat, desk.asks(), charter=False)
+    desk.alerts.approval_over(desk.chat.id, "c1", None, False)
+
+
+# ── Every way an approval ends ────────────────────────────────────────
+
+
+def test_who_ended_it_is_said_in_words() -> None:
+    assert [
+        approval_end((result, by))[1]
+        for result, by in (
+            ("approved", Approver("os_notification")),
+            ("always_allowed", Approver("cli")),
+            ("skip_all", TST_DESK),
+            ("denied", Approver("phone", "Pixel")),
+            ("denied", Approver("paired_computer", "Studio")),
+            ("approved", Approver("remote_token")),
+        )
+    ] == [
+        "Approved on the computer.",
+        "Approved on the computer.",
+        "Approved.",
+        "Denied on Pixel.",
+        "Denied on Studio.",
+        "Approved on another device.",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("way", "how", "text"),
+    [
+        ("approve", "approved", "Approved on the computer."),
+        ("deny", "denied", "Denied on the computer."),
+        ("always allow", "approved", "Approved on the computer."),
+        ("skip all", "approved", "Approved on the computer."),
+        ("time runs out", "over", "The time to answer ran out."),
+        ("stop", "over", "The work was stopped."),
+        ("chat closed", "over", "Nobody waits for this answer any more."),
+        ("helper stopped", "over", "Nobody waits for this answer any more."),
+    ],
+)
+async def test_every_end_of_an_approval_reaches_the_phone(
+    desk: Desk, way: str, how: str, text: str
+) -> None:
+    line = await desk.dial()
+    chat = desk.chat
+
+    async def listen(event: DaemonEvent, _log: object) -> None:
+        desk.alerts.heard(chat, event, charter=False)
+
+    chat.event_log.subscribe(listen)
+    if way == "time runs out":
+        chat.policy = PolicyConfig(approval_timeout_seconds=0.05)
+        await chat.set_state("running")
+        shell = Tool(name="shell")
+        await chat.request_approval("c", shell, {"command": "ls"}, DecisionClass.B, "ls", "class B")
+    else:
+        task = await _park(chat, "c")
+        if way in ("approve", "deny"):
+            chat.resolve_approval("c", way == "approve", by=COMPUTER)
+        elif way == "always allow":
+            chat.resolve_approval("c", True, by=COMPUTER, outcome="always_allowed")
+        elif way == "skip all":
+            chat.resolve_skippable_approvals(COMPUTER)
+        elif way == "stop":
+            await chat.stop_turn(by=COMPUTER)
+        elif way == "chat closed":
+            await chat.cancel()
+        else:
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    await asyncio.sleep(0)
+    overs = [frame for frame in line.got if frame["type"] == "alert_over"]
+    assert [(over["how"], over["text"]) for over in overs] == [(how, text)]
+    assert overs[0]["id"] == line.got[1]["id"]
+
+
+async def test_a_card_cut_while_it_was_opening_leaves_no_alert(desk: Desk) -> None:
+    chat = desk.chat
+    line = await desk.dial()
+    opening = asyncio.Event()
+
+    async def slow(event: DaemonEvent, _log: object) -> None:
+        desk.alerts.heard(chat, event, charter=False)
+        if isinstance(event, ApprovalRequest):
+            opening.set()
+            await asyncio.sleep(10)
+
+    chat.event_log.subscribe(slow)
+    await chat.set_state("running")
+    shell = Tool(name="shell")
+    task = asyncio.create_task(
+        chat.request_approval("c", shell, {"command": "ls"}, DecisionClass.B, "ls", "class B")
+    )
+    await asyncio.wait_for(opening.wait(), 5)
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    await asyncio.sleep(0)
+    assert line.types() == ["alerts", "alert", "alert_over"]
+    assert (await desk.dial()).got[-1]["alerts"] == []
+
+
+# ── The connection, with the real engine ──────────────────────────────
+
+
+@pytest.fixture
+async def daemon(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Daemon]:
+    data = tmp_path / "a"
+    data.mkdir()
+    fleet = Fleet(monkeypatch)
+    try:
+        yield await fleet.start(data)
+    finally:
+        await fleet.close()
+
+
+async def _chat(daemon: Daemon, tmp_path: Path) -> Session:
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    return await _session(daemon, workspace)
+
+
+async def _nothing(ws: ClientConnection, within: float = 0.3) -> None:
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(ws.recv(), within)
+
+
+def _alert_line(daemon: Daemon, key: str) -> Any:
+    return window(daemon, ["alerts"], token=key, path=PHONE_PATH)
+
+
+async def test_a_phone_approves_from_its_alert_and_never_opened_the_chat(
+    daemon: Daemon, tmp_path: Path
+) -> None:
+    chat = await _chat(daemon, tmp_path)
+    key = daemon.remote_devices.add("Pixel")[1]
+    other = daemon.remote_devices.add("Tablet")[1]
+    async with _alert_line(daemon, key) as phone, _alert_line(daemon, other) as tablet:
+        assert (await recv(phone))["alerts"] == []
+        assert (await recv(tablet))["alerts"] == []
+        task = await _park(chat, "c1")
+        alert = await recv(phone)
+        assert [alert["type"], alert["tool_call_id"]] == ["alert", "c1"]
+        assert (await recv(tablet))["id"] == alert["id"]
+        press = {"type": "approve", "session_id": chat.id, "tool_call_id": "c1"}
+        await phone.send(json.dumps(press))
+        assert (await asyncio.wait_for(task, 5)).approved
+        for line in (phone, tablet):
+            over = await recv(line)
+            assert [over["id"], over["how"]] == [alert["id"], "approved"]
+            assert over["text"] == "Approved on Pixel."
+        # Nothing else came: no event of the chat, no list, no state.
+        await _nothing(phone)
+        # Too late: the phone is told so, and nothing runs twice.
+        await tablet.send(json.dumps({**press, "type": "deny"}))
+        assert (await recv(tablet))["code"] == "no_pending_approval"
+
+
+async def test_an_answer_at_the_computer_takes_the_alert_back(
+    daemon: Daemon, tmp_path: Path
+) -> None:
+    chat = await _chat(daemon, tmp_path)
+    key = daemon.remote_devices.add("Pixel")[1]
+    async with _alert_line(daemon, key) as phone, window(daemon, ["local_card"]) as desk:
+        await recv(phone)
+        task = await _park(chat, "c1")
+        alert = await recv(phone)
+        press = {"type": "deny", "session_id": chat.id, "tool_call_id": "c1"}
+        await desk.send(json.dumps(press))
+        await asyncio.wait_for(task, 5)
+        over = await recv(phone)
+    assert [over["id"], over["how"], over["text"]] == [
+        alert["id"],
+        "denied",
+        "Denied on the computer.",
+    ]
+
+
+async def test_an_ending_waits_for_a_phone_that_was_away(daemon: Daemon, tmp_path: Path) -> None:
+    chat = await _chat(daemon, tmp_path)
+    key = daemon.remote_devices.add("Pixel")[1]
+    async with _alert_line(daemon, key) as phone:
+        await recv(phone)
+    await chat.event_log.add(
+        TurnComplete(session_id=chat.id, tokens=1, cost=0, tier="brain", duration=1, seq=1)
+    )
+    async with _alert_line(daemon, key) as phone:
+        [ending] = (await recv(phone))["alerts"]
+        assert ending["title"] == "Turn complete"
+        await phone.send(json.dumps({"type": "alert_seen", "ids": [ending["id"]]}))
+        await _nothing(phone)
+    async with _alert_line(daemon, key) as phone:
+        assert (await recv(phone))["alerts"] == []
+
+
+async def test_the_alert_connection_is_quiet_and_counts_for_nobody(
+    daemon: Daemon, tmp_path: Path
+) -> None:
+    device, key = daemon.remote_devices.add("Pixel")
+    daemon.ws_server._ping_interval = 0.05
+    async with _alert_line(daemon, key) as phone:
+        await recv(phone)
+        server = daemon.ws_server
+        [conn] = server._device_of
+        assert (conn.ping_interval, conn.ping_timeout) == (ALERT_PING_SECONDS, ALERT_PING_SECONDS)
+        assert not server.everyone_elsewhere()
+        assert server.connected_device_ids() == set()
+        assert server.connections_of(device.id) == []
+        assert await server.broadcast('{"type": "job_list"}') == 0
+        # A chat is opened and changes its state: none of it is for this line.
+        await _chat(daemon, tmp_path)
+        await _nothing(phone)
+        async with window(daemon, token=key, path=PHONE_PATH):
+            # The app itself, open on the same phone, counts as before.
+            assert server.connected_device_ids() == {device.id}
+            assert server.everyone_elsewhere()
+        # A removed phone loses this line too.
+        await ask_remove(daemon, device.id)
+        with pytest.raises(Exception, match="1008"):
+            await asyncio.wait_for(phone.recv(), 5)
+    await eventually(lambda: not daemon.phone_alerts._lines)
+
+
+async def ask_remove(daemon: Daemon, device_id: str) -> None:
+    async with window(daemon) as ws:
+        await ask(ws, {"type": "remove_remote_device", "device_id": device_id}, "setup_state")
+
+
+async def test_only_a_paired_phone_gets_alerts(daemon: Daemon) -> None:
+    machine = daemon.remote_devices.add("Studio", kind="machine")[1]
+    legacy = daemon.ws_server.remote_token
+    assert legacy
+    asked: dict[str, tuple[str | None, str]] = {
+        "window": (None, "/"),
+        "legacy": (legacy, PHONE_PATH),
+        "machine": (machine, PHONE_PATH),
+    }
+    for token, path in asked.values():
+        async with connect(f"ws://127.0.0.1:{daemon.ws_server.port}{path}") as ws:
+            await ws.send(hello(token or daemon.ws_server.token, ["alerts"]))
+            ack = await recv(ws)
+            assert [ack["type"], ack["alerts"]] == ["hello_ack", False]
+            assert daemon.phone_alerts._lines == {}
+            await ws.send(json.dumps({"type": "alert_seen", "ids": ["al_1"]}))
+    async with connect(f"ws://127.0.0.1:{daemon.ws_server.port}/") as ws:
+        await ws.send(hello(daemon.ws_server.token))
+        # Every other client reads here that this engine has alerts at all.
+        assert (await recv(ws))["alerts"] is True
+
+
+async def test_a_deleted_chat_and_an_older_phone(daemon: Daemon, tmp_path: Path) -> None:
+    chat = await _chat(daemon, tmp_path)
+    key = daemon.remote_devices.add("Pixel")[1]
+    async with _alert_line(daemon, key) as phone, window(daemon, token=key, path=PHONE_PATH) as old:
+        await recv(phone)
+        await chat.event_log.add(
+            TurnComplete(session_id=chat.id, tokens=1, cost=0, tier="brain", duration=1, seq=1)
+        )
+        assert (await recv(phone))["type"] == "alert"
+        await ask(old, {"type": "delete_session", "session_id": chat.id}, "session_list")
+        assert (await recv(phone))["text"] == "The chat was deleted."

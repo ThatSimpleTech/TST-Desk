@@ -673,7 +673,14 @@ review and a finished or failed turn send as before. A turn that starts to
 wait for its model server sends one alert per outage (`Waiting for the model
 server:`), whose end is the turn's own alert. A turn you stopped
 yourself sends nothing. A chat whose loop crashed ends its turn with
-`loop_crashed`, so it alerts as a failed turn.
+`loop_crashed`, so it alerts as a failed turn. In an unattended run a round
+that went well sends nothing, on any channel; a round that failed does, and
+so does the run's end (TD-5599).
+
+A paired phone needs none of these channels: with its alerts switched on it
+gets them over its own connection to this computer, and nothing goes through
+Google or any other server (TD-5599, "A phone's alerts" in
+[architecture.md](architecture.md)).
 
 A channel counts as on when `enabled` is true, `host` is set and its secret
 is stored (for email: what a send with that `method` needs). With none on,
@@ -706,6 +713,10 @@ report; the alert about the same ending goes only to the other channels (TD-5579
 | `enabled` | bool | `false` | When false, no alert is POSTed. |
 | `host` | string | *empty* | Allowed destination hostname. Empty disables even if `enabled` is true. Typical public instance is ntfy.sh. |
 | `timeout_seconds` | float > 0 | `5` | How long a topic POST may run. Failures are logged and never fail the turn. |
+
+Each message is sent with `X-Firebase: no`, so ntfy.sh does not hand it on
+through Google (TD-5599). The ntfy app from Google's store then fetches it by
+itself, up to 15 minutes later.
 
 #### `notify.discord`
 

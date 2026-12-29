@@ -313,6 +313,11 @@ def _left(kind: Literal["check", "unsettled"], checks: Iterable[LeftCheck]) -> l
     return [TurnNeed(kind=kind, text=check.command, reason=check.reason) for check in checks]
 
 
+def outcome_title(outcome: str | None) -> str | None:
+    """How a job ended, in its title alone. None for a turn that was no job."""
+    return _TITLES.get(outcome or "")
+
+
 def ending_line(
     outcome: str | None,
     needs: Iterable[Mapping[str, Any]],
@@ -324,7 +329,7 @@ def ending_line(
     *needs*, *before* and *not_run* are the event's as JSON has them, which is
     what a client reads.
     """
-    title = _TITLES.get(outcome or "")
+    title = outcome_title(outcome)
     if title is None:
         return not_run
     # What failed goes first, so that the cut never takes it. That the agent did not

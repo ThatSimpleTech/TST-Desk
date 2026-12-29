@@ -53,8 +53,9 @@ export interface Hello extends ClientMessage {
   version: number;
   /** Opt-ins (TD-5015, max 8). `"machines"` makes this connection a viewer: its
    *  session_list also carries other computers' rows and it gets `machine_list`.
-   *  `"history"` (TD-5201) asks attach for `conversation_history` after `log_trimmed`. An
-   *  older daemon ignores the field. */
+   *  `"history"` (TD-5201) asks attach for `conversation_history` after `log_trimmed`.
+   *  `"alerts"` (TD-5599), from a paired phone: this connection carries its alerts and
+   *  nothing else. An older daemon ignores the field. */
   features?: string[];
 }
 
@@ -355,6 +356,15 @@ export interface Approve extends ClientMessage {
   session_id: string;
   tool_call_id: string;
   via?: ApprovalVia | null;
+}
+
+/** The phone has shown these alerts (TD-5599).
+ *
+ *  A line that is dead reports no error, so only this says that an alert arrived. What is
+ *  never named here comes again with the next `alerts`. */
+export interface AlertSeen extends ClientMessage {
+  type: "alert_seen";
+  ids: string[];
 }
 
 /** Deny a pending tool call. `via` as for `Approve`. */
@@ -2163,6 +2173,7 @@ export type ClientMessageUnion =
   | RemoveQueued
   | SubmitLineComments
   | Approve
+  | AlertSeen
   | Deny
   | AlwaysAllow
   | AnswerQuestion
@@ -2347,6 +2358,9 @@ export interface HelloAck {
   message_ids?: boolean;
   /** TD-5530: this daemon takes `retry_turn`. Absent from an older daemon. */
   retry_turn?: boolean;
+  /** TD-5599: this daemon sends a paired phone its alerts, on a connection that asks for
+   *  them. False on one that asked and is no paired phone. Absent from an older daemon. */
+  alerts?: boolean;
 }
 
 /** Out-of-band reply to `pair` (TD-5014), like `hello_ack`.
@@ -4996,6 +5010,55 @@ export interface MachineSummary {
 export interface MachineList extends DaemonEvent {
   type: "machine_list";
   machines: MachineSummary[];
+}
+
+/** The phone's alerts, by what happened: somebody has to answer or look, the work ended in
+ *  an error, it ended, or a first version can be looked at (once per job). */
+export type AlertKind = "needs_you" | "failed" | "ended" | "first_version";
+
+/** One alert as a phone shows it (TD-5599). */
+export interface AlertCard {
+  /** Fresh for each alert: a phone shows each one once, and names it in `alert_seen`. */
+  id: string;
+  kind: AlertKind;
+  title: string;
+  /** One sentence, or for an approval the call itself. Empty when the title says all. */
+  text: string;
+  session_id: string;
+  /** The parked call it waits for (an approval, a question or a plan). null: it waits for
+   *  nobody, as an ending. */
+  tool_call_id?: string | null;
+  /** Whether Approve may stand on the alert: only where its text shows the whole call, and
+   *  never for a class C one. */
+  can_approve: boolean;
+  can_deny: boolean;
+}
+
+/** All open alerts, when a phone's alert connection begins (TD-5599). */
+export interface Alerts extends DaemonEvent {
+  type: "alerts";
+  alerts: AlertCard[];
+}
+
+/** One new alert for a phone (TD-5599). The fields are `AlertCard`'s. */
+export interface Alert extends DaemonEvent {
+  type: "alert";
+  id: string;
+  kind: AlertKind;
+  title: string;
+  text: string;
+  session_id: string;
+  tool_call_id?: string | null;
+  can_approve: boolean;
+  can_deny: boolean;
+}
+
+/** An alert waits for nobody any more (TD-5599). */
+export interface AlertOver extends DaemonEvent {
+  type: "alert_over";
+  id: string;
+  how: "approved" | "denied" | "over";
+  text: string;
 }
 
 /** The answer to `drain` (TD-5023). Connection-scoped.

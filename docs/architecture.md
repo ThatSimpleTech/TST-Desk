@@ -729,9 +729,11 @@ viewer, `"bridge"` says this is another computer's hub, and `"history"` asks att
 `conversation_history` (TD-5201: the window asks, `tst attach` does not; a hub's lanes ask and the
 hub passes it on only to a viewer that asked), and `"replay_done"` asks attach to mark the end of
 its replay with `replay_done` (TD-5411, the window), and `"replay_events"` asks for that replay in `replay_events`, many events
-to a frame (TD-5578, the window). Unknown names are ignored. `message_ids: true`
-in the ack says this daemon confirms a `user_message` by its id and drops a copy (TD-5508), and
-`retry_turn: true` that it can run a failed turn again (TD-5530).
+to a frame (TD-5578, the window), and `"alerts"` makes a paired phone's connection one for its
+alerts alone (TD-5599, below). Unknown names are ignored. `message_ids: true`
+in the ack says this daemon confirms a `user_message` by its id and drops a copy (TD-5508),
+`retry_turn: true` that it can run a failed turn again (TD-5530), and `alerts: true` that it sends
+phones their alerts; it is false on a connection that asked for alerts and is no paired phone.
 
 A phone that is not paired yet sends `pair` instead of `hello` as its first frame (TD-5014).
 The daemon checks the one-time code, mints that device a key, answers with a bare `pair_ok`
@@ -741,6 +743,30 @@ accepts the key of any paired device or the older `remote-token`. A phone pairin
 its current key as `replaces`, and the entry it verifies is removed once the new key is minted.
 When `remote-devices.yaml` cannot be read, a device-key hello gets `devices_unavailable`, which
 the phone treats as "retry", not as a refusal; only `auth_failed` means the key is gone.
+
+### A phone's alerts
+
+A paired phone keeps one more connection, for its alerts alone (TD-5599). It says `hello` with the
+feature `alerts` and its own key, and gets `hello_ack`, an `alert_over` for each question that ended
+in the last 20 minutes and that it had been sent, and one `alerts` with everything that is open.
+From then on it gets an `alert` for each new one and an `alert_over` when one is over, and nothing
+else: no broadcast, no chat, no `ping`. The library's own ping comes every 240 seconds, and the
+phone has as long to answer. The connection does not count as "Connected" in Settings, and the
+engine does not take it for a person who is there.
+
+`tstd/alerts.py` turns an event into an alert: `kind` (`needs_you`, `failed`, `ended`,
+`first_version`), a title, one sentence, and whether Approve and Deny may stand on it. Approve may
+only where the text shows all that the call does, by the rule of the window's own notices
+(`os-notify.ts`; both are held to `core/tests/fixtures/alert_buttons.json`), and a class C call has
+no buttons. `tstd/phone_alerts.py` keeps the alerts, in memory only:
+
+- An approval, a question or a plan stays until it is over, however that came about: answered on
+  any device, stopped, timed out, or its chat closed. `alert_over` says how. A phone answers with
+  plain `approve` and `deny` on the same connection; the audit log names it as any other phone.
+- Of each chat the newest ending stays until the phone has named it in `alert_seen`, because a dead
+  line reports no error. An ending from before a restart of the engine is only in the chat.
+- A phone's first alert connection gets what is open, not the endings from before it. That it has
+  had one stands as `alerts: true` at the device in `remote-devices.yaml`.
 
 ### Sequence numbers and replay
 
@@ -941,6 +967,7 @@ it is back (TD-5508). Any other action is not kept for later: the window says th
 | `remove_queued` | yes | Drop a message a restart left held, unsent (TD-5155). An id that is no longer held is `queued_not_found`. |
 | `submit_line_comments` | yes | Send the Files pane's diff comments to the agent as one message (TD-5132). Each of `comments` (1 to 50) names a file by its absolute path, a range of lines in the file after its latest write (`start_line`..`end_line`, from 1, at most 200 lines), the person's `body`, its window-made `id`, the commented `lines` as the diff showed them, and optionally `base_seq`, the seq of the `tool_result` whose diff the comment was made on (echoed as sent). Every path must be inside the session's workspace, or the whole submission is refused with `line_comment_outside_workspace`. The daemon reads each file: where the commented lines still match, the model gets them with three lines of code either side from disk; where the file has changed or cannot be read, or a policy rule makes reading it ask, it gets only the reviewed lines, marked as such. Text over 200,000 characters is refused with `line_comments_too_large`. The message is queued like `user_message` (`session_not_running`, `message_not_saved`, `daemon_draining`, and `session_busy` while the session restores files or closes its worktree, TD-5161), every refusal names `in_reply_to`, and its `user_turn` carries the comments in `line_comments`. Not forwarded for another computer's session. |
 | `approve` | yes | Approve a parked tool call. `via` (`card` or `os_notification`, optional) says where a window's answer came from, for the audit log's `approvals` row (TD-5421); believed only from this computer's window. |
+| `alert_seen` | — | The alerts a phone has shown, by `id`. An ending is dropped once it is here; a question stays among the alerts until it is answered. Sent on the phone's alert connection (TD-5599). |
 | `deny` | yes | Deny a parked tool call, with an optional reason and `via`, as for `approve`. |
 | `always_allow` | yes | Approve and save the narrowest policy rule that would have allowed it, with glob characters made literal. Refused for class-C calls (`class_c_not_always_allowable`), and with `not_always_allowable` for a chained shell command or one policy cannot split with confidence (TD-5101). A delegate or workflow child's call is approved once and answered `not_always_allowable` too, with no rule saved: its card offers no Always allow (`proposed_always_allow` is null), because the rule is for the whole workspace (TD-5281). While the workspace config is not trusted (TD-5113) it approves the call once, saves nothing and replies `workspace_config_untrusted`. When an `ask` or `never` rule with the same tool and args is saved, it saves nothing, approves the call once (`ask`) or denies it (`never`), and replies `policy_rule_stricter` (TD-5149). |
 | `answer_question` | yes | Answer the questions an `ask_user` call parked (TD-5121): one answer per question, in order, each the option labels picked (one unless the question is `multi_select`) and/or the person's own `text`; or `declined: true` to skip them all. A bad answer is refused with `bad_answer` and the questions stay parked; none waiting is `no_pending_question`. Like `approve`, any attached client may answer, a phone included; it is forwarded for bridged ids and, like an approval, never queued while a lane connects. Skip-all never answers one. |
@@ -1197,6 +1224,9 @@ are stamped by a session's event log, `connection` events fix it at 1, and `ping
 | `mcp_import_preview` | connection | Reply to `preview_mcp_import`: per server its proposed `id`, `transport`, `command` or `url`, `off_box`, `exists`, `refused` (why it cannot be imported), `not_imported` keys, `notes`, and per value its `name`, `target` and `disposition` (`keychain`, `literal`, `needs_input`). Never a value. `error` is set when the text could not be read, with a position and not the text (TD-5253). |
 | `machine_list` | connection | The paired computers: id, name, host, port, `status` (`connected`, `connecting`, `unreachable`, `refused`, `locked`, `outdated`), last seen, paired at, `same_computer` for a self-pair, and a `detail` line. Never a key. The reply to the four machine verbs, and pushed to viewers when one changes; never sent to a machine peer (TD-5015). |
 | `drain_result` | connection | Reply to `drain`, to that connection only: `drained` (no turn open at all), the session ids still `running`, `paused` for the person (the progress guard or a cap, TD-5155) or in `awaiting_approval` (ids only), and `hold_until` (null once released) (TD-5023). Only `running` turns can finish by themselves; `tst drain` exits 0 when none is left unless `--strict`. |
+| `alerts` | connection | Everything that is open for a paired phone, on its alert connection only (TD-5599): the approvals, questions and plans that wait, and each chat's newest ending that this phone has not named in `alert_seen`. Sent once, as the first message after `hello_ack` and any `alert_over` the phone may have missed. An alert the phone shows and this list does not name is over. |
+| `alert` | connection | One new alert, on a paired phone's alert connection only (TD-5599): `kind` (`needs_you`, `failed`, `ended`, `first_version`), the title and one sentence, the chat, the parked call it waits for, and whether Approve and Deny may stand on it. The phone answers with plain `approve` and `deny`, on the same connection. |
+| `alert_over` | connection | An alert is over, on a paired phone's alert connection only (TD-5599): `how` is `approved`, `denied`, or `over` for one that nobody answered (stopped, timed out, the chat is gone) or that waits no longer. `text` says it in one sentence, for a phone whose own press came too late. |
 | `api_key_validated` | connection | The result of a key probe. `credential` echoes the request's, so Settings → API keys shows the verdict on that key's row; null when the request named none (TD-5200). Sent within 20 s (`KEY_TEST_LIMIT_S`): a server that has not answered by then is reported as no answer. Replies come in request order, and the window ties each verdict to its request by that order, which also places an older daemon's unnamed verdict. Never carries the key. |
 | `endpoint_models` | connection | A server's model list for "Add a model", or why it could not be read. Never carries the key. |
 | `local_servers` | connection | The servers on this computer that answered `scan_local_servers` with models, in config order, and every URL asked. |

@@ -89,6 +89,7 @@ PHONE_OPT_IN: dict[str, str] = {
 # ``remove_remote_device``); being here only means the policy passes them on.
 PHONE_OPEN: frozenset[str] = frozenset(
     {
+        "alert_seen",
         "add_grok_preset",
         "add_pin",
         "always_allow",

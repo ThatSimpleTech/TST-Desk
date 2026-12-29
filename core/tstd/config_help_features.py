@@ -202,7 +202,8 @@ FEATURE_HELP: dict[str, str | tuple[str, str]] = {
     "RemoteConfig.port": "Listener port while remote attach is on: 0, or 1024 to 65535. 0 "
     "reuses the last port. Applies at the next start.",
     "NotifyConfig.slack": "Slack incoming webhook.",
-    "NotifyConfig.ntfy": "ntfy topic.",
+    "NotifyConfig.ntfy": "ntfy topic. Sent without Google, so an alert can come up to 15 "
+    "minutes later in the ntfy app from Google's store.",
     "NotifyConfig.discord": "Discord incoming webhook.",
     "NotifyConfig.telegram": "Telegram bot message.",
     "NotifyConfig.email": "Email for scheduled job reports.",

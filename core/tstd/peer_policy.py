@@ -58,6 +58,9 @@ REPLAY_DONE_FEATURE = "replay_done"
 # TD-5578: a client that reads a replay in ``replay_events``, many events to a
 # message. The window asks; an older one, a CLI or a hub gets them one by one.
 REPLAY_EVENTS_FEATURE = "replay_events"
+# TD-5599: a paired phone's connection for its alerts alone. It carries no broadcast
+# and no other push, so a phone that lies asleep is woken for nothing else.
+ALERTS_FEATURE = "alerts"
 # A client that applies Code feed deltas (TD-5442): its pushes carry only what changed.
 CODE_FEED_DELTA_FEATURE = "code_feed_delta"
 
@@ -260,6 +263,8 @@ class PeerView:
     replay_events: bool = False
     # A viewer that applies Code feed deltas (TD-5442).
     feed_delta: bool = False
+    # A paired phone's connection for its alerts alone (TD-5599).
+    alerts: bool = False
 
     @property
     def loopback(self) -> bool:
@@ -277,9 +282,10 @@ def classify(remote: bool, device_kind: DeviceKind | None, features: Iterable[st
     """
     wanted = set(features)
     machine = device_kind == "machine" or BRIDGE_FEATURE in wanted
-    viewer = not machine and VIEWER_FEATURE in wanted and (not remote or device_kind == "phone")
-    history = HISTORY_FEATURE in wanted
     phone = remote and not machine and device_kind == "phone"
+    alerts = phone and ALERTS_FEATURE in wanted
+    viewer = not (machine or alerts) and VIEWER_FEATURE in wanted and (not remote or phone)
+    history = HISTORY_FEATURE in wanted
     local_card = LOCAL_CARD_FEATURE in wanted and not remote and not machine
     local_card_asked = LOCAL_CARD_FEATURE in wanted and not machine
     return PeerView(
@@ -293,6 +299,7 @@ def classify(remote: bool, device_kind: DeviceKind | None, features: Iterable[st
         replay_done=REPLAY_DONE_FEATURE in wanted,
         replay_events=REPLAY_EVENTS_FEATURE in wanted and not machine,
         feed_delta=CODE_FEED_DELTA_FEATURE in wanted,
+        alerts=alerts,
     )
 
 

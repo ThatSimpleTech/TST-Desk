@@ -1,0 +1,292 @@
+"""The alerts a paired phone gets on its own quiet connection (TD-5599).
+
+A phone keeps one connection for its alerts (``hello`` feature ``alerts``).
+Each alert goes out on it as it comes, and stays here as well: a line that is
+dead reports no error, so the engine never learns that an alert was lost.
+
+- A question (an approval, an ``ask_user`` question, a plan) stays until it is
+  over, whoever ended it and however. The phones are told how.
+- Of each chat the newest ending stays, for every phone that has not said
+  ``alert_seen``.
+
+A phone that connects is sent all of that in one list. Nothing is written to
+disk: after a restart of the engine a question that still waits is asked again,
+and an ending from before it is only in the chat.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import secrets
+import time
+from collections.abc import Awaitable, Callable, Iterable, Iterator
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, Literal
+
+from .alerts import AlertText, alert_for, goes_on_unattended
+from .approval_record import ApprovalResult, Approver
+from .logging import get_logger
+from .protocol import (
+    Alert,
+    AlertCard,
+    AlertOver,
+    Alerts,
+    ApprovalRequest,
+    DaemonEvent,
+    PlanReviewed,
+    ProviderRetry,
+    QuestionAnswered,
+    TurnComplete,
+    scrub_wire_json,
+)
+from .protocol import SessionState as SessionStateEvent
+
+if TYPE_CHECKING:
+    from .session import Session
+
+log = get_logger("tstd.phone_alerts")
+
+#: How long the end of a question is told again to a phone that connects. A phone
+#: whose line broke while it answered dials again at once, or at its next look,
+#: which is 15 minutes away; it then reads how the question ended.
+TELL_AGAIN_SECONDS = 20 * 60.0
+
+How = Literal["approved", "denied", "over"]
+Deliver = Callable[[Iterable[tuple[Any, str]]], Awaitable[int]]
+
+_NOBODY_WAITS = "Nobody waits for this answer any more."
+_WENT_ON = "The chat went on."
+_QUESTION_ENDS: dict[str, tuple[How, str]] = {
+    "answered": ("over", "Answered."),
+    "declined": ("over", "Declined."),
+    "approved": ("approved", "The plan is approved."),
+    "rejected": ("denied", "The plan is rejected."),
+    "stopped": ("over", "The work was stopped."),
+    "timed_out": ("over", "The time to answer ran out."),
+}
+
+
+def approval_end(
+    decided: tuple[ApprovalResult, Approver] | None, *, timed_out: bool = False
+) -> tuple[How, str]:
+    """How an approval ended, and the one sentence that says it."""
+    if decided is None:
+        return _QUESTION_ENDS["timed_out"] if timed_out else ("over", _NOBODY_WAITS)
+    result, by = decided
+    if result in ("stopped", "timed_out"):
+        return _QUESTION_ENDS[result]
+    if result == "denied":
+        return "denied", f"Denied{_where(by)}."
+    return "approved", f"Approved{_where(by)}."
+
+
+def _where(by: Approver) -> str:
+    if by.kind in ("window", "os_notification", "cli"):
+        return " on the computer"
+    if by.kind in ("phone", "paired_computer") and by.name:
+        return f" on {by.name}"
+    return " on another device" if by.kind == "remote_token" else ""
+
+
+@dataclass
+class _Kept:
+    """One alert that is not over, or an ending that not every phone has seen."""
+
+    id: str
+    session_id: str
+    said: AlertText
+    #: What the chat is in, where the alert is about that: over once it is not.
+    state: Literal["paused", "server_down"] | None = None
+    #: An approval: the session itself says when it is over (``approval_over``).
+    approval: bool = False
+    #: The phones it was sent to, and those that have shown it.
+    sent: set[str] = field(default_factory=set)
+    seen: set[str] = field(default_factory=set)
+
+    def card(self) -> dict[str, Any]:
+        said = self.said
+        return {
+            "id": self.id,
+            "kind": said.kind,
+            "title": said.title,
+            "text": said.text,
+            "session_id": self.session_id,
+            "tool_call_id": said.tool_call_id,
+            "can_approve": said.can_approve,
+            "can_deny": said.can_deny,
+        }
+
+
+@dataclass(frozen=True)
+class _Over:
+    """A question that is over, for a phone that may have missed it."""
+
+    frame: str
+    at: float
+    sent: frozenset[str]
+
+
+class PhoneAlerts:
+    """Keeps the alerts and sends them to the phones that are connected for them."""
+
+    def __init__(
+        self,
+        deliver: Deliver,
+        begins: Callable[[str], bool],
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._deliver = deliver
+        #: Whether this is the phone's first alert connection since it was paired.
+        self._begins = begins
+        self._clock = clock
+        # What waits for an answer, by chat and call.
+        self._questions: dict[tuple[str, str], _Kept] = {}
+        # What tells of a chat as a whole: its newest ending, a pause, or that
+        # it waits for its model server.
+        self._chats: dict[str, _Kept] = {}
+        self._over: list[_Over] = []
+        self._lines: dict[Any, str] = {}
+        self._sends: set[asyncio.Task[int]] = set()
+
+    # ── the phones ───────────────────────────────────────────────────
+
+    async def connected(self, connection: Any, device_id: str) -> None:
+        """A phone's alert connection has begun: send it all that is open."""
+        if self._begins(device_id):
+            # It rings for what comes now, not for every chat that ended today.
+            for kept in self._chats.values():
+                if kept.state is None:
+                    kept.seen.add(device_id)
+        self._lines[connection] = device_id
+        self._forget_old()
+        frames = [over.frame for over in self._over if device_id in over.sent]
+        open_now = [
+            *self._questions.values(),
+            *(kept for kept in self._chats.values() if device_id not in kept.seen),
+        ]
+        for kept in open_now:
+            kept.sent.add(device_id)
+        frames.append(_frame(Alerts(alerts=[AlertCard(**kept.card()) for kept in open_now])))
+        await self._deliver([(connection, frame) for frame in frames])
+
+    def closed(self, connection: Any) -> None:
+        self._lines.pop(connection, None)
+
+    def seen(self, device_id: str | None, ids: Iterable[str]) -> None:
+        """The phone has shown these. A question stays: it still waits."""
+        if device_id is None:
+            return
+        named = set(ids)
+        for kept in self._chats.values():
+            if kept.id in named:
+                kept.seen.add(device_id)
+
+    # ── the chats ────────────────────────────────────────────────────
+
+    def heard(self, session: Session, event: DaemonEvent, *, charter: bool) -> None:
+        """An event of a chat: a new alert, the end of one, or neither."""
+        with _on_its_own():
+            self._heard(session, event, charter)
+
+    def _heard(self, session: Session, event: DaemonEvent, charter: bool) -> None:
+        if isinstance(event, QuestionAnswered | PlanReviewed):
+            how, text = _QUESTION_ENDS.get(event.outcome, ("over", _NOBODY_WAITS))
+            self._end(self._questions.pop((session.id, event.tool_call_id), None), how, text)
+            return
+        if isinstance(event, TurnComplete | SessionStateEvent):
+            self._drop_cut_questions(session)
+        said = None if goes_on_unattended(event, charter=charter) else alert_for(event)
+        if said is None:
+            self._state_over(session)
+            return
+        kept = _Kept(f"al_{secrets.token_hex(8)}", session.id, said)
+        kept.approval = isinstance(event, ApprovalRequest)
+        if said.tool_call_id is not None:
+            self._questions[(session.id, said.tool_call_id)] = kept
+        else:
+            if isinstance(event, SessionStateEvent):
+                kept.state = "paused"
+            elif isinstance(event, ProviderRetry):
+                kept.state = "server_down"
+            before = self._chats.pop(session.id, None)
+            if before is not None and before.state is not None:
+                self._end(before, "over", _WENT_ON)
+            self._chats[session.id] = kept
+        kept.sent.update(self._lines.values())
+        frame = _frame(Alert(**kept.card()))
+        self._send([(connection, frame) for connection in self._lines])
+
+    def _state_over(self, session: Session) -> None:
+        """Take a pause, or a wait for the model server, away once it is over."""
+        kept = self._chats.get(session.id)
+        if kept is None or kept.state is None:
+            return
+        if kept.state == "paused" and session.state == "paused":
+            return
+        if kept.state == "server_down" and session.server_down is not None:
+            return
+        del self._chats[session.id]
+        self._end(kept, "over", _WENT_ON)
+
+    def _drop_cut_questions(self, session: Session) -> None:
+        """A question whose turn was cut off under it never says that it ended."""
+        waiting = {*session.pending_questions, *session.pending_plans}
+        for key, kept in list(self._questions.items()):
+            if key[0] == session.id and not kept.approval and key[1] not in waiting:
+                del self._questions[key]
+                self._end(kept, "over", _NOBODY_WAITS)
+
+    def approval_over(
+        self,
+        session_id: str,
+        tool_call_id: str,
+        decided: tuple[ApprovalResult, Approver] | None,
+        timed_out: bool,
+    ) -> None:
+        """An approval waits for nobody any more, however that came about."""
+        with _on_its_own():
+            kept = self._questions.pop((session_id, tool_call_id), None)
+            how, text = approval_end(decided, timed_out=timed_out)
+            self._end(kept, how, text)
+
+    def forget(self, session_id: str) -> None:
+        """The chat is deleted: nothing of it is left to open."""
+        with _on_its_own():
+            gone = [key for key in self._questions if key[0] == session_id]
+            kept = [self._questions.pop(key) for key in gone]
+            for alert in (*kept, self._chats.pop(session_id, None)):
+                self._end(alert, "over", "The chat was deleted.")
+
+    def _end(self, kept: _Kept | None, how: How, text: str) -> None:
+        if kept is None or not kept.sent:
+            return
+        frame = _frame(AlertOver(id=kept.id, how=how, text=text))
+        self._forget_old()
+        self._over.append(_Over(frame, self._clock(), frozenset(kept.sent)))
+        self._send([(conn, frame) for conn, dev in self._lines.items() if dev in kept.sent])
+
+    def _forget_old(self) -> None:
+        since = self._clock() - TELL_AGAIN_SECONDS
+        self._over = [over for over in self._over if over.at >= since]
+
+    def _send(self, frames: list[tuple[Any, str]]) -> None:
+        """Send without waiting: a phone that reads slowly holds no chat up."""
+        if not frames:
+            return
+        task = asyncio.ensure_future(self._deliver(frames))
+        self._sends.add(task)
+        task.add_done_callback(self._sends.discard)
+
+
+@contextlib.contextmanager
+def _on_its_own() -> Iterator[None]:
+    """A fault in an alert is logged and never takes the chat's own work down."""
+    try:
+        yield
+    except Exception:
+        log.exception("phone alert failed")
+
+
+def _frame(event: DaemonEvent) -> str:
+    return scrub_wire_json(event.model_dump_json())

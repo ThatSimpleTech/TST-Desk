@@ -78,7 +78,7 @@
      "type": "integer"
     },
     "features": {
-     "description": "Opt-ins (TD-5015, max 8). `\"machines\"` makes this connection a viewer: its session_list also carries other computers' rows and it gets `machine_list`. `\"history\"` (TD-5201) asks attach for `conversation_history` after `log_trimmed`. An older daemon ignores the field.",
+     "description": "Opt-ins (TD-5015, max 8). `\"machines\"` makes this connection a viewer: its session_list also carries other computers' rows and it gets `machine_list`. `\"history\"` (TD-5201) asks attach for `conversation_history` after `log_trimmed`. `\"alerts\"` (TD-5599), from a paired phone: this connection carries its alerts and nothing else. An older daemon ignores the field.",
      "items": {
       "maxLength": 32,
       "type": "string"
@@ -778,6 +778,25 @@
     "type",
     "session_id",
     "tool_call_id"
+   ]
+  },
+  "AlertSeen": {
+   "description": "The phone has shown these alerts (TD-5599).\n\nA line that is dead reports no error, so only this says that an alert arrived. What is never named here comes again with the next `alerts`.",
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "alert_seen"
+    },
+    "ids": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "type",
+    "ids"
    ]
   },
   "Deny": {
@@ -5122,6 +5141,11 @@
     },
     "retry_turn": {
      "description": "TD-5530: this daemon takes `retry_turn`. Absent from an older daemon.",
+     "default": false,
+     "type": "boolean"
+    },
+    "alerts": {
+     "description": "TD-5599: this daemon sends a paired phone its alerts, on a connection that asks for them. False on one that asked and is no paired phone. Absent from an older daemon.",
      "default": false,
      "type": "boolean"
     }
@@ -14244,6 +14268,240 @@
     "machines"
    ]
   },
+  "AlertKind": {
+   "description": "The phone's alerts, by what happened: somebody has to answer or look, the work ended in an error, it ended, or a first version can be looked at (once per job).",
+   "type": "string",
+   "enum": [
+    "needs_you",
+    "failed",
+    "ended",
+    "first_version"
+   ]
+  },
+  "AlertCard": {
+   "description": "One alert as a phone shows it (TD-5599).",
+   "type": "object",
+   "properties": {
+    "id": {
+     "description": "Fresh for each alert: a phone shows each one once, and names it in `alert_seen`.",
+     "type": "string"
+    },
+    "kind": {
+     "$ref": "#/$defs/AlertKind"
+    },
+    "title": {
+     "type": "string"
+    },
+    "text": {
+     "description": "One sentence, or for an approval the call itself. Empty when the title says all.",
+     "default": "",
+     "type": "string"
+    },
+    "session_id": {
+     "type": "string"
+    },
+    "tool_call_id": {
+     "description": "The parked call it waits for (an approval, a question or a plan). null: it waits for nobody, as an ending.",
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "can_approve": {
+     "description": "Whether Approve may stand on the alert: only where its text shows the whole call, and never for a class C one.",
+     "default": false,
+     "type": "boolean"
+    },
+    "can_deny": {
+     "default": false,
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "id",
+    "kind",
+    "title",
+    "session_id"
+   ],
+   "x-counted-on": [
+    "text",
+    "can_approve",
+    "can_deny"
+   ]
+  },
+  "Alerts": {
+   "description": "All open alerts, when a phone's alert connection begins (TD-5599).",
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "alerts"
+    },
+    "seq": {
+     "default": 1,
+     "type": "integer"
+    },
+    "ts": {
+     "description": "When the session's event log took it, Unix seconds (TD-5457). Kept on disk and in every replay; null or absent for an event logged before the daemon stamped them.",
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "alerts": {
+     "items": {
+      "$ref": "#/$defs/AlertCard"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "type",
+    "alerts"
+   ],
+   "x-left-out-when-null": [
+    "ts"
+   ],
+   "x-counted-on": [
+    "seq"
+   ]
+  },
+  "Alert": {
+   "description": "One new alert for a phone (TD-5599). The fields are `AlertCard`'s.",
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "alert"
+    },
+    "seq": {
+     "default": 1,
+     "type": "integer"
+    },
+    "ts": {
+     "description": "When the session's event log took it, Unix seconds (TD-5457). Kept on disk and in every replay; null or absent for an event logged before the daemon stamped them.",
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "id": {
+     "type": "string"
+    },
+    "kind": {
+     "$ref": "#/$defs/AlertKind"
+    },
+    "title": {
+     "type": "string"
+    },
+    "text": {
+     "default": "",
+     "type": "string"
+    },
+    "session_id": {
+     "type": "string"
+    },
+    "tool_call_id": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "can_approve": {
+     "default": false,
+     "type": "boolean"
+    },
+    "can_deny": {
+     "default": false,
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "type",
+    "id",
+    "kind",
+    "title",
+    "session_id"
+   ],
+   "x-left-out-when-null": [
+    "ts"
+   ],
+   "x-counted-on": [
+    "seq",
+    "text",
+    "can_approve",
+    "can_deny"
+   ]
+  },
+  "AlertOver": {
+   "description": "An alert waits for nobody any more (TD-5599).",
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "alert_over"
+    },
+    "seq": {
+     "default": 1,
+     "type": "integer"
+    },
+    "ts": {
+     "description": "When the session's event log took it, Unix seconds (TD-5457). Kept on disk and in every replay; null or absent for an event logged before the daemon stamped them.",
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "id": {
+     "type": "string"
+    },
+    "how": {
+     "enum": [
+      "approved",
+      "denied",
+      "over"
+     ],
+     "type": "string"
+    },
+    "text": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "type",
+    "id",
+    "how",
+    "text"
+   ],
+   "x-left-out-when-null": [
+    "ts"
+   ],
+   "x-counted-on": [
+    "seq"
+   ]
+  },
   "DrainResult": {
    "description": "The answer to `drain` (TD-5023). Connection-scoped.\n\n`drained` is true when no turn on this computer is still open. `running`, `paused` and `awaiting_approval` are session ids and nothing else. Only `running` turns are still working; a turn paused for the person (the progress guard or a cap, TD-5155) or parked on an approval is waiting on the user, so it is listed, not waited on. `hold_until` is when new turns are taken again (ISO 8601 UTC), or null when no hold is up.\n\nSeq is fixed at 1. Absent from the window's `DaemonEventUnion`: only the connection that sent `drain` gets one, and the window never sends it.",
    "type": "object",
@@ -20058,6 +20316,9 @@
      "$ref": "#/$defs/Approve"
     },
     {
+     "$ref": "#/$defs/AlertSeen"
+    },
+    {
      "$ref": "#/$defs/Deny"
     },
     {
@@ -20571,6 +20832,7 @@
      "remove_queued": "#/$defs/RemoveQueued",
      "submit_line_comments": "#/$defs/SubmitLineComments",
      "approve": "#/$defs/Approve",
+     "alert_seen": "#/$defs/AlertSeen",
      "deny": "#/$defs/Deny",
      "always_allow": "#/$defs/AlwaysAllow",
      "answer_question": "#/$defs/AnswerQuestion",
@@ -20984,6 +21246,15 @@
      "$ref": "#/$defs/DrainResult"
     },
     {
+     "$ref": "#/$defs/Alerts"
+    },
+    {
+     "$ref": "#/$defs/Alert"
+    },
+    {
+     "$ref": "#/$defs/AlertOver"
+    },
+    {
      "$ref": "#/$defs/ApiKeyValidated"
     },
     {
@@ -21229,6 +21500,9 @@
      "mcp_import_preview": "#/$defs/McpImportPreview",
      "machine_list": "#/$defs/MachineList",
      "drain_result": "#/$defs/DrainResult",
+     "alerts": "#/$defs/Alerts",
+     "alert": "#/$defs/Alert",
+     "alert_over": "#/$defs/AlertOver",
      "api_key_validated": "#/$defs/ApiKeyValidated",
      "endpoint_models": "#/$defs/EndpointModels",
      "local_servers": "#/$defs/LocalServers",

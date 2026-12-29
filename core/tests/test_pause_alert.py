@@ -261,6 +261,35 @@ async def test_a_charter_run_that_crashes_is_mailed(tmp_path: Path, sent: Sent) 
     await _close(daemon, session)
 
 
+async def test_ten_rounds_of_an_unattended_run_ring_for_the_one_that_failed(
+    tmp_path: Path, sent: Sent
+) -> None:
+    """TD-5599: each round ends a turn, and nine alerts of ten said only that it goes on."""
+    daemon, session = await _open(tmp_path, *WEBHOOKS)
+    session.autonomy = True
+    for number in range(10):
+        failed = number == 4
+        await session.event_log.add(
+            TurnComplete(
+                session_id=session.id,
+                tokens=1,
+                cost=0,
+                tier="worker",
+                duration=0.1,
+                failed=failed,
+                error_code="model_error" if failed else None,
+                seq=1,
+            )
+        )
+    await _settle()
+    assert sorted(sent) == sorted((name, "Turn failed: model_error") for name in WEBHOOKS)
+    # The run tells its own end, once.
+    sent.clear()
+    await daemon._notify_unattended_stop("Autonomy complete: definition of done met")
+    assert len(sent) == len(WEBHOOKS)
+    await _close(daemon, session)
+
+
 def _loop(session: Session, kind: TodoLoopKind) -> TodoLoop:
     return TodoLoop(session_id=session.id, kind=kind, round=5, round_limit=5, seq=1)
 

@@ -5,6 +5,10 @@
 import { describe, it, expect } from "vitest";
 import fixtures from "./protocol-fixtures.json";
 import type {
+  Alert,
+  AlertOver,
+  Alerts,
+  AlertSeen,
   Hello,
   HelloAck,
   OpenWorkspace,
@@ -264,6 +268,12 @@ describe("Client message fixtures match TypeScript types", () => {
     expect(m.type).toBe("approve");
     expect(isString(m.session_id)).toBe(true);
     expect(isString(m.tool_call_id)).toBe(true);
+  });
+
+  it("alert_seen", () => {
+    const m = fixtures.alert_seen as AlertSeen;
+    expect(m.type).toBe("alert_seen");
+    expect(m.ids.every(isString)).toBe(true);
   });
 
   it("deny", () => {
@@ -682,6 +692,7 @@ describe("Client message fixtures match TypeScript types", () => {
     const m = fixtures.hello_ack as HelloAck;
     expect(m.type).toBe("hello_ack");
     expect(isNumber(m.version)).toBe(true);
+    expect(m.alerts).toBe(true);
   });
 });
 
@@ -693,6 +704,20 @@ describe("Daemon event fixtures match TypeScript types", () => {
     expect(m.type).toBe("session_state");
     expect(m.state).toBe("running");
     expect(isNumber(m.seq)).toBe(true);
+  });
+
+  // The window never gets these three: they go to a phone's alert connection (TD-5599).
+  it("alerts, alert and alert_over", () => {
+    const open = fixtures.alerts as Alerts;
+    expect(open.type).toBe("alerts");
+    expect(open.alerts.map((one) => [one.kind, one.title, one.text, one.tool_call_id, one.can_approve])).toEqual([
+      ["needs_you", "Approve?", "npm publish", "tc-1", true],
+      ["ended", "Done and checked", "", null, false],
+    ]);
+    const one = fixtures.alert as Alert;
+    expect([one.type, one.kind, one.session_id, one.can_approve, one.can_deny]).toEqual(["alert", "needs_you", "s1", false, false]);
+    const over = fixtures.alert_over as AlertOver;
+    expect([over.type, over.how, over.text]).toEqual(["alert_over", "denied", "Denied on the computer."]);
   });
 
   it("session_state_paused", () => {
@@ -1669,7 +1694,7 @@ describe("Daemon event fixtures match TypeScript types", () => {
 describe("All fixtures have required shape", () => {
   it("every client message has a type field", () => {
     const clientTypes = [
-      "hello", "open_workspace", "user_message", "user_message_steer", "fork_from", "set_branch", "preview_restore_files", "restore_files", "approve", "deny",
+      "hello", "open_workspace", "user_message", "user_message_steer", "fork_from", "set_branch", "preview_restore_files", "restore_files", "approve", "alert_seen", "deny",
       "deny_no_reason", "approve_from_notification", "always_allow", "answer_question", "answer_question_declined", "review_plan", "review_plan_reject", "list_policy_rules", "revoke_policy_rule",
       "trust_workspace_config",
       "set_skip_all_approvals",

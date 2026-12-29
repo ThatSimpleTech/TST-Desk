@@ -1,0 +1,287 @@
+[
+  {
+    "name": "a whole command",
+    "arguments": {
+      "command": "npm publish"
+    },
+    "summary": "Run `npm publish`",
+    "approve": true,
+    "deny": true,
+    "text": "npm publish"
+  },
+  {
+    "name": "numbers, false and null say nothing",
+    "arguments": {
+      "command": "npm test",
+      "timeout_s": 120,
+      "background": false,
+      "cwd": null
+    },
+    "summary": "Run `npm test`",
+    "approve": true,
+    "deny": true,
+    "text": "npm test"
+  },
+  {
+    "name": "100 characters with the engine's words",
+    "arguments": {
+      "command": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    "summary": "Run `xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx`",
+    "approve": true,
+    "deny": true,
+    "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+    "name": "one character more",
+    "arguments": {
+      "command": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    "summary": "Run `xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx`",
+    "approve": false,
+    "deny": true,
+    "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+    "name": "a character that counts twice",
+    "arguments": {
+      "command": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ud83d\ude00"
+    },
+    "summary": "Run `xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ud83d\ude00`",
+    "approve": true,
+    "deny": true
+  },
+  {
+    "name": "the same, one too long",
+    "arguments": {
+      "command": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ud83d\ude00"
+    },
+    "summary": "Run `xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ud83d\ude00`",
+    "approve": false,
+    "deny": true
+  },
+  {
+    "name": "a long command",
+    "arguments": {
+      "command": "git commit -m \"word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \" && git push --force"
+    },
+    "summary": "Run `git commit -m \"word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \" && git push --force`",
+    "approve": false,
+    "deny": true
+  },
+  {
+    "name": "a second line",
+    "arguments": {
+      "command": "ls\nrm -rf ~"
+    },
+    "summary": "Run `ls\nrm -rf ~`",
+    "approve": false,
+    "deny": true
+  },
+  {
+    "name": "another folder that nobody sees",
+    "arguments": {
+      "command": "make",
+      "cwd": "/srv/other"
+    },
+    "summary": "Run `make`",
+    "approve": false,
+    "deny": true
+  },
+  {
+    "name": "a key that was taken out",
+    "arguments": {
+      "command": "deploy --token [REDACTED]"
+    },
+    "summary": "Run `deploy --token [REDACTED]`",
+    "approve": false,
+    "deny": true
+  },
+  {
+    "name": "a character that turns the text around",
+    "arguments": {
+      "command": "echo \u202efr mr"
+    },
+    "summary": "Run `echo \u202efr mr`",
+    "approve": false,
+    "deny": true
+  },
+  {
+    "name": "a list and a number",
+    "arguments": {
+      "id": 7,
+      "labels": [
+        "a",
+        "b"
+      ]
+    },
+    "summary": "Call tag({\"id\":7,\"labels\":[\"a\",\"b\"]})",
+    "approve": true,
+    "deny": true,
+    "text": "Call tag({\"id\":7,\"labels\":[\"a\",\"b\"]})"
+  },
+  {
+    "name": "a switch that is on and not shown",
+    "arguments": {
+      "command": "make",
+      "background": true
+    },
+    "summary": "Run `make`",
+    "approve": false,
+    "deny": true
+  },
+  {
+    "name": "a nested value",
+    "arguments": {
+      "to": {
+        "name": "\u00e9",
+        "on": true
+      }
+    },
+    "summary": "Call send({\"to\":{\"name\":\"\u00e9\",\"on\":true}})",
+    "approve": true,
+    "deny": true
+  },
+  {
+    "name": "what is written stands on the card only",
+    "arguments": {
+      "path": "src/app.py",
+      "content": "print(1)"
+    },
+    "summary": "Write src/app.py",
+    "approve": false,
+    "deny": true,
+    "text": "Write src/app.py"
+  },
+  {
+    "name": "a file that is emptied",
+    "arguments": {
+      "path": "src/app.py",
+      "content": ""
+    },
+    "summary": "Write src/app.py",
+    "approve": false,
+    "deny": true
+  },
+  {
+    "name": "a text that is in the path",
+    "arguments": {
+      "path": "src/app.py",
+      "content": "src/app.py"
+    },
+    "summary": "Write src/app.py",
+    "approve": false,
+    "deny": true
+  },
+  {
+    "name": "a word of the engine's",
+    "arguments": {
+      "path": "src/app.py",
+      "content": "Write"
+    },
+    "summary": "Write src/app.py",
+    "approve": false,
+    "deny": true
+  },
+  {
+    "name": "a change",
+    "arguments": {
+      "path": "src/app.py"
+    },
+    "summary": "Write src/app.py",
+    "diff": "--- a/src/app.py\n+++ b/src/app.py\n@@ -1 +0,0 @@\n-all of it\n",
+    "approve": false,
+    "deny": true
+  },
+  {
+    "name": "a file that is read",
+    "arguments": {
+      "path": "a.md"
+    },
+    "summary": "Read a.md",
+    "approve": true,
+    "deny": true,
+    "text": "Read a.md"
+  },
+  {
+    "name": "an empty text that is shown",
+    "arguments": {
+      "to": "x",
+      "text": ""
+    },
+    "summary": "Call note({\"text\":\"\",\"to\":\"x\"})",
+    "approve": true,
+    "deny": true
+  },
+  {
+    "name": "a doubled text",
+    "arguments": {
+      "from": "x",
+      "to": "x"
+    },
+    "summary": "Call move({\"from\":\"x\",\"to\":\"x\"})",
+    "approve": true,
+    "deny": true
+  },
+  {
+    "name": "outside the sandbox",
+    "arguments": {
+      "command": "npm test"
+    },
+    "summary": "Run `npm test`",
+    "sandbox": {
+      "level": "none",
+      "backend": "none",
+      "outside": true,
+      "gaps": [],
+      "line": "Runs on your computer, outside the sandbox"
+    },
+    "approve": true,
+    "deny": true,
+    "text": "npm test. Runs on your computer, outside the sandbox"
+  },
+  {
+    "name": "in the sandbox",
+    "arguments": {
+      "command": "npm test"
+    },
+    "summary": "Run `npm test`",
+    "sandbox": {
+      "level": "full",
+      "backend": "bubblewrap",
+      "outside": false,
+      "gaps": [],
+      "line": "Runs in the sandbox"
+    },
+    "approve": true,
+    "deny": true,
+    "text": "npm test"
+  },
+  {
+    "name": "outside, and together too long",
+    "arguments": {
+      "command": "npm run build -- --mode production --out dist/site --quiet"
+    },
+    "summary": "Run `npm run build -- --mode production --out dist/site --quiet`",
+    "sandbox": {
+      "level": "none",
+      "backend": "none",
+      "outside": true,
+      "gaps": [],
+      "line": "Runs on your computer, outside the sandbox"
+    },
+    "approve": false,
+    "deny": true
+  },
+  {
+    "name": "a dangerous one",
+    "arguments": {
+      "command": "rm -rf build"
+    },
+    "summary": "Run `rm -rf build`",
+    "decision_class": "C",
+    "approve": false,
+    "deny": false,
+    "text": "rm -rf build"
+  }
+]
