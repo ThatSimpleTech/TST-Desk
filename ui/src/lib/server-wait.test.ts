@@ -255,11 +255,12 @@ describe("a turn that waits for its model server", () => {
     // Old news is not read out.
     expect(spoken()).toBe("");
 
-    // What comes then is the rest of the same reply.
+    // What comes then goes on in the same reply, as a paragraph of its own: a
+    // broken-off answer was taken back, so this is the model's next one (TD-5582).
     emit({ type: "assistant_delta", delta: " It is there.", response_id: "r2" });
     expect(card()).toBeNull();
     const replies = chat.messages.filter((message) => message.role === "assistant");
-    expect(replies.map((message) => message.text)).toEqual(["Looking. It is there."]);
+    expect(replies.map((message) => message.text)).toEqual(["Looking.\n\n It is there."]);
   });
 
   it("goes when a stop ends the session for good", async () => {
