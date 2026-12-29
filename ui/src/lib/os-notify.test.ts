@@ -37,7 +37,7 @@ import { machines } from "./machines.svelte.js";
 
 const BUTTON_CASES = JSON.parse(
 	readFileSync(resolve(process.cwd(), "../core/tests/fixtures/alert_buttons.json"), "utf-8"),
-) as { name: string; approve: boolean; deny: boolean }[];
+) as { name: string; summary: string; approve: boolean; deny: boolean; text?: string }[];
 
 function approval(): DaemonEventUnion {
 	return {
@@ -114,7 +114,13 @@ describe("noticeFor", () => {
 
 	it("offers Approve when all of it is there", () => {
 		expect(asks({ command: "npm test", timeout_s: 120, background: false, cwd: null }, "Run `npm test`")).toEqual(["Approve", "Deny"]);
-		expect(asks({ id: 7, labels: ["a", "b"] }, 'Call tag({"id":7,"labels":["a","b"]})')).toEqual(["Approve", "Deny"]);
+		expect(asks({ path: "a.md" }, "Read a.md")).toEqual(["Approve", "Deny"]);
+	});
+
+	it("offers Open where the words say what a tool does, not with what (TD-5612)", () => {
+		expect(asks({ id: 7, labels: ["a", "b"] }, 'Call tag({"id":7,"labels":["a","b"]})')).toEqual(["Open", "Deny"]);
+		expect(asks({ to: "x", text: "" }, 'Call note({"text":"","to":"x"})')).toEqual(["Open", "Deny"]);
+		expect(asks({}, "Call browser_screenshot({})")).toEqual(["Approve", "Deny"]);
 	});
 
 	it("offers Open for a file that is emptied, and for a text that only happens to be in the path (TD-5605)", () => {
@@ -132,10 +138,9 @@ describe("noticeFor", () => {
 		expect(write({ content: "Write" })).toEqual(["Open", "Deny"]);
 	});
 
-	it("takes every text of a call that stands there, an empty or a doubled one too (TD-5605)", () => {
-		expect(asks({ to: "x", text: "" }, 'Call note({"text":"","to":"x"})')).toEqual(["Approve", "Deny"]);
-		expect(asks({ from: "x", to: "x" }, 'Call move({"from":"x","to":"x"})')).toEqual(["Approve", "Deny"]);
-		expect(asks({ path: "a.md" }, "Read a.md")).toEqual(["Approve", "Deny"]);
+	it("takes every text of a call that stands there, a doubled one too (TD-5605)", () => {
+		expect(asks({ command: "ls", cwd: "ls" }, "Run `ls`")).toEqual(["Open", "Deny"]);
+		expect(asks({ command: "cp a a", cwd: "a" }, "Run `cp a a`")).toEqual(["Open", "Deny"]);
 	});
 
 	it("says that a command runs outside the sandbox, as the card does (TD-5605)", () => {
@@ -157,6 +162,7 @@ describe("noticeFor", () => {
 		const buttons = noticeFor(event)?.actions?.map((action) => action.id) ?? [];
 		expect(buttons.includes("approve")).toBe(one.approve);
 		expect(buttons.includes("deny")).toBe(one.deny);
+		if (one.text !== undefined && one.summary.startsWith("Call ")) expect(noticeFor(event)?.body).toBe(one.text);
 	});
 
 	it("does not put Approve on a class-C card — those open the window", () => {

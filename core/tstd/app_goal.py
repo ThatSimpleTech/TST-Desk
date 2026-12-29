@@ -25,6 +25,7 @@ from .attachments import IMAGE_NOTE_OPENING
 from .autonomy.runner import CONTINUE_PREFIX
 from .branch_log import branch_events, jobs
 from .chat_history_rows import typed_text
+from .clip_text import keep_end, keep_start
 from .goal_end import NO_ANSWER
 from .held_asks import GO_ON, is_answer
 from .protocol import (
@@ -171,7 +172,7 @@ def _left_by(earlier: Sequence[Sequence[DaemonEvent]], room: int) -> str:
     chars = min(_LEFT_CHARS, room - len(" " + _LEFT.format("")))
     if not asked or chars < min(len(asked), _LEAST_CHARS):
         return ""
-    return " " + _LEFT.format(asked[:chars].rstrip())
+    return " " + _LEFT.format(keep_start(asked, chars, "").rstrip())
 
 
 def _is_work(need: TurnNeed) -> bool:
@@ -302,4 +303,4 @@ def _cut(line: str, room: int) -> str:
     if len(line) <= room:
         return line
     half = (room - len(_CUT)) // 2
-    return f"{line[:half].rstrip()}{_CUT}{line[-half:].lstrip()}"
+    return f"{keep_start(line, half, '').rstrip()}{_CUT}{keep_end(line, half).lstrip()}"

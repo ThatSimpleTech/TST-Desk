@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
+from ..clip_text import one_line
 from .registry import Tool, ToolRegistry
 from .results import HandlerRefusal
 
@@ -131,9 +132,7 @@ def _rows(data_dir: Path, project: str) -> list[str]:
         if not same:
             continue
         when = job.cadence or (f"once at {job.next_run}" if job.next_run else "not set")
-        text = " ".join(job.instruction.split())
-        if len(text) > _INSTRUCTION_SHOWN:
-            text = text[: _INSTRUCTION_SHOWN - 1] + "…"
+        text = one_line(job.instruction, _INSTRUCTION_SHOWN)
         rows.append(
             f"- {job.id}: {when}; next {job.next_run or 'none'}; "
             f"{'paused' if job.paused else 'on'}; last {job.last_status or 'never run'}: {text}"

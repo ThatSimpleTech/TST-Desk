@@ -21,6 +21,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
+from .clip_text import keep_start
 from .in_time import in_time
 from .logging import get_logger
 from .own_files import leave_out_of_commits
@@ -349,7 +350,7 @@ class AcpClient:
                 except json.JSONDecodeError:
                     log.warning(
                         "ACP stdout was not JSON",
-                        extra={"extra_fields": {"line": text[:200]}},
+                        extra={"extra_fields": {"line": keep_start(text, 200, "")}},
                     )
                     continue
                 if not isinstance(message, dict):
@@ -371,7 +372,9 @@ class AcpClient:
                     break
                 text = line.decode("utf-8", errors="replace").rstrip()
                 if text:
-                    log.info("grok stderr", extra={"extra_fields": {"line": text[:500]}})
+                    log.info(
+                        "grok stderr", extra={"extra_fields": {"line": keep_start(text, 500, "")}}
+                    )
         except asyncio.CancelledError:
             return
 

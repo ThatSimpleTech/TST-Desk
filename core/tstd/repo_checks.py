@@ -28,6 +28,7 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 
+from .clip_text import keep_end, keep_start
 from .data_writes import write_off_loop
 from .git_raw import GitRawError, checked_git, run_git
 from .git_safe import git_command
@@ -117,7 +118,7 @@ def _what_is_missing(said: str, code: int | None) -> str | None:
     """
     for line in said.splitlines():
         if _NOT_THERE.search(line.strip()):
-            return line.strip()[:_LINE_CHARS]
+            return keep_start(line.strip(), _LINE_CHARS, "")
     return "" if code == _NO_SUCH_PROGRAM else None
 
 
@@ -172,7 +173,7 @@ async def pre_commit(top: Path, index_env: Mapping[str, str]) -> str:
     await write_off_loop(drop, kept)
     if proc.returncode != 0:
         whole = out.decode("utf-8", "replace").strip()
-        said = whole[-_SAID_CHARS:]
+        said = keep_end(whole, _SAID_CHARS)
         refusal = (
             f"the repository's own check (pre-commit) refused the files:\n{said}"
             if said

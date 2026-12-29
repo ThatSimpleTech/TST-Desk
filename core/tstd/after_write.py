@@ -44,6 +44,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from .clip_text import keep_end, keep_start
 from .config import ConfigError
 from .hooks_config import AfterWriteHook, HooksConfig
 from .in_time import in_time
@@ -77,7 +78,8 @@ def clip_output(text: str, limit: int = OUTPUT_CHARS) -> str:
         return text
     tail = limit - _OUTPUT_HEAD
     cut = len(text) - _OUTPUT_HEAD - tail
-    return f"{text[:_OUTPUT_HEAD]}\n[... {cut} characters cut ...]\n{text[-tail:]}"
+    head, end = keep_start(text, _OUTPUT_HEAD, ""), keep_end(text, tail)
+    return f"{head}\n[... {cut} characters cut ...]\n{end}"
 
 
 def workspace_hooks(data: dict[str, Any] | None) -> list[AfterWriteHook]:

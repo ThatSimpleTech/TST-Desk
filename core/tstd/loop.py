@@ -61,6 +61,7 @@ from .autonomy.wakeup import deliver_wakeup
 from .autonomy.worker import JudgmentAudit
 from .browser.backend import is_browser_tool
 from .call_ids import own_ids
+from .clip_text import keep_start
 from .compaction import ContextMeter, budget_threshold, estimate_tokens
 from .compaction_files import FileAccess
 from .compaction_model import compact_auto
@@ -413,7 +414,7 @@ def _nobody_can_resume(session: Session) -> bool:
 async def _pause_as_stuck(session: Session, reason: str) -> None:
     """Pause a turn that does not get on, until the person resumes it or writes: then the
     todo loop counts from their message."""
-    await session.pause_at_cap(reason[:_GUARD_REASON_LIMIT], stuck=True)
+    await session.pause_at_cap(keep_start(reason, _GUARD_REASON_LIMIT, ""), stuck=True)
     await session.wait_for_resume()
     if session.todo_loop is not None:
         session.todo_loop.in_pause = session.message_waits

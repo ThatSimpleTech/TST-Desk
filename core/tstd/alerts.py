@@ -18,6 +18,8 @@ from typing import Any
 
 from .alert_text import GOES_ON
 from .autonomy.runner import DOD_MET
+from .call_words import call_words
+from .clip_text import keep_start
 from .logging import REDACTED
 from .plan_review import plan_review_text
 from .protocol import (
@@ -114,7 +116,7 @@ def goes_on_unattended(event: DaemonEvent, *, charter: bool) -> bool:
 
 
 def _approval(event: ApprovalRequest) -> AlertText:
-    summary = event.summary
+    summary = call_words(event.summary)
     # What the card warns of stands here too: Approve is below it (TD-5605).
     sandbox = event.sandbox
     warning = sandbox.line if sandbox is not None and sandbox.level != "full" else ""
@@ -125,7 +127,9 @@ def _approval(event: ApprovalRequest) -> AlertText:
         ". ".join(filter(None, (_call(summary), warning)))
         or f"The agent wants to run {event.tool_name}",
         event.tool_call_id,
+        # What a tool does in plain words says nothing of its arguments.
         can_approve=class_b
+        and (summary == event.summary or not event.arguments)
         and shows_all(event.arguments, summary, warning=warning, diff=event.diff),
         can_deny=class_b,
     )
@@ -198,7 +202,4 @@ def _length(text: str) -> int:
 
 
 def _banner(text: str) -> str:
-    clean = text.strip()
-    if len(clean) <= _BANNER_CHARS:
-        return clean
-    return f"{clean[: _BANNER_CHARS - 1].rstrip()}\u2026"
+    return keep_start(text.strip(), _BANNER_CHARS)

@@ -41,6 +41,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
+from .clip_text import keep_start
 from .held_asks import is_answer
 from .late import late_re as re
 from .protocol import TaskListItem
@@ -300,7 +301,8 @@ def short_steps(short: Mapping[str, str]) -> str:
 
 def short_reason(short: Mapping[str, str]) -> str:
     """The same on one line, as the record of an answer takes it."""
-    return "; ".join(f'"{name}": {why}' for name, why in short.items())[:_WHAT_CHARS]
+    said = "; ".join(f'"{name}": {why}' for name, why in short.items())
+    return keep_start(said, _WHAT_CHARS, "")
 
 
 def _short_part(short: Mapping[str, str] | None) -> str:
@@ -568,7 +570,7 @@ def _clean(text: str) -> str:
     """*text* on one line, without the marks around it and its last full stop."""
     line = " ".join(_LEAD.sub("", text).split()).rstrip(" .*_")
     # A code mark without its partner goes: "`npm test` fails" keeps both.
-    return (line.strip("`") if line.count("`") % 2 else line)[:_WHAT_CHARS]
+    return keep_start(line.strip("`") if line.count("`") % 2 else line, _WHAT_CHARS, "")
 
 
 def _adds_nothing(text: str) -> bool:
@@ -758,12 +760,12 @@ def met_without(reply: str, gone: Sequence[str]) -> GoalSaid:
     says of them counts."""
     line = _goal_line(reply)
     words = _clean(reply[line.start("rest") :]) if line is not None else ""
-    return GoalSaid("met", words, ", ".join(gone[:_NAMED])[:_WHAT_CHARS])
+    return GoalSaid("met", words, keep_start(", ".join(gone[:_NAMED]), _WHAT_CHARS, ""))
 
 
 def not_found(said: GoalSaid) -> str:
     """Why such a job is not called checked, as the record of an answer takes it."""
-    return f'{NOT_FOUND}: {said.gone} ("{said.what}")'[:_WHAT_CHARS]
+    return keep_start(f'{NOT_FOUND}: {said.gone} ("{said.what}")', _WHAT_CHARS, "")
 
 
 def clean_met(said: GoalSaid, reply: str) -> bool:
@@ -954,7 +956,7 @@ def not_done_part(reply: str) -> str | None:
         lines = [_BULLET.sub("", line) for line in [beside, *below]]
         named = [_clean(line) for line in lines if not _is_empty(line)]
         if named:
-            return "; ".join(named)[:_WHAT_CHARS]
+            return keep_start("; ".join(named), _WHAT_CHARS, "")
     return _not_made(reply)
 
 

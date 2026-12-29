@@ -12,6 +12,7 @@ from typing import Any
 
 from pydantic import ConfigDict, Field, ValidationError
 
+from ..clip_text import keep_start
 from ..late_model import BaseModel
 from .protocol import BrowserError
 
@@ -111,7 +112,7 @@ def element_from_box(n: int, raw: dict[str, Any]) -> PageElement:
         tag=item.tag[:40],
         type=item.type[:40],
         role=item.role[:40],
-        name=item.name[:NAME_CAP],
+        name=keep_start(item.name, NAME_CAP, ""),
         x=round(box.x + box.width / 2),
         y=round(box.y + box.height / 2),
         w=round(box.width),
@@ -136,8 +137,8 @@ def parse_page_read(raw: object) -> PageRead:
         raise BrowserError("script_error", "The page's text could not be read.") from exc
     return PageRead(
         url=data.url,
-        title=data.title[:300],
-        text=data.text[:TEXT_CAP],
+        title=keep_start(data.title, 300, ""),
+        text=keep_start(data.text, TEXT_CAP, ""),
         text_chars=max(data.text_chars, len(data.text)),
         elements=elements,
         elements_cut=len(data.elements) > ELEMENTS_CAP,

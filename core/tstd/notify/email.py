@@ -28,6 +28,7 @@ from datetime import UTC, datetime
 from email.message import EmailMessage
 from typing import TYPE_CHECKING
 
+from ..clip_text import one_line
 from ..late import smtplib
 from ..logging import get_logger
 from .email_html import local_when, render_report_html
@@ -69,8 +70,7 @@ class ReportChrome:
 
 def job_title(instruction: str) -> str:
     """First 60 characters of the instruction. Jobs have no display name."""
-    label = " ".join(instruction.split())
-    return label[:60] if label else "Scheduled job"
+    return one_line(instruction, 60, "") or "Scheduled job"
 
 
 def email_subject(instruction: str, when: datetime, timezone_name: str | None) -> str:

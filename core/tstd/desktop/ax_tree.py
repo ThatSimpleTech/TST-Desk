@@ -12,6 +12,8 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
+from ..clip_text import keep_start
+
 #: Roles whose subtree is folded unless it is the snapshot root.
 FOLDED_ROLES = frozenset({"menu"})
 #: Nameless nodes in these states are noise.
@@ -97,7 +99,7 @@ def _line(node: dict[str, Any], depth: int, refs: bool) -> str:
     parts = [str(node.get("role") or "?")]
     name = str(node.get("name") or "").strip()
     if name:
-        parts.append(json.dumps(name[:_VALUE_CHARS], ensure_ascii=False))
+        parts.append(json.dumps(keep_start(name, _VALUE_CHARS, ""), ensure_ascii=False))
     ref = node.get("ref_id")
     if ref and refs:
         parts.append(str(ref))
@@ -106,7 +108,9 @@ def _line(node: dict[str, Any], depth: int, refs: bool) -> str:
         parts.append("[" + ",".join(states) + "]")
     value = node.get("value")
     if isinstance(value, (str, int, float)) and not isinstance(value, bool) and str(value):
-        parts.append("= " + json.dumps(str(value)[:_VALUE_CHARS], ensure_ascii=False))
+        parts.append(
+            "= " + json.dumps(keep_start(str(value), _VALUE_CHARS, ""), ensure_ascii=False)
+        )
     if node.get("folded"):
         parts.append(
             f"({node['folded']} items folded" + (f"; snapshot root={ref} to open)" if refs else ")")

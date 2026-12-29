@@ -17,6 +17,7 @@ import os
 from collections.abc import Sequence
 from pathlib import Path
 
+from .clip_text import one_line
 from .git_raw import GitRawError, checked_git, run_git
 from .logging import get_logger
 from .protocol import (
@@ -47,7 +48,7 @@ async def _settle_folder(path: Path, branch: str | None, task: str) -> str:
     if not await asyncio.to_thread(path.is_dir):
         return ""
     try:
-        line = task.strip().splitlines()[0][:72] if task.strip() else "delegated task"
+        line = one_line(task.strip().partition("\n")[0], 72, "") or "delegated task"
         out = await checked_git(
             path, "rev-parse", "--path-format=absolute", "--git-common-dir", env=env
         )

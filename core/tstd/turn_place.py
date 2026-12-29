@@ -32,6 +32,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal, cast, get_args
 
+from .clip_text import keep_start
 from .cost import CallRecord
 from .logging import get_logger
 from .protocol import (
@@ -537,7 +538,7 @@ def _in_words(name: str, arguments: str) -> str:
         found = None
     said = found.get("command") or found.get("path") if isinstance(found, dict) else None
     words = f"{name}: {said}" if said else name
-    return words if len(words) <= 120 else f"{words[:119]}…"
+    return keep_start(words, 120)
 
 
 def count_cut(

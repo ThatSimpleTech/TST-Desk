@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from ..clip_text import keep_end, keep_start
 from .typed_text import types_text
 
 #: The one key a call's arguments get when they are not a JSON object: the
@@ -36,10 +37,11 @@ def raw_problem(name: str, raw: str) -> str:
         # A string left open runs to the end of the text, wherever it started.
         cut = e.msg.startswith("Unterminated string") or e.pos >= len(raw.rstrip())
         if cut:
-            where, near = f"they are cut off after {len(raw)} characters", raw[-_SHOWN:]
+            where, near = f"they are cut off after {len(raw)} characters", keep_end(raw, _SHOWN)
         else:
             where = f"{e.msg} at character {e.pos + 1} of {len(raw)}"
-            near = raw[max(0, e.pos - _SHOWN // 2) : e.pos + _SHOWN // 2]
+            near = keep_end(raw[: e.pos], _SHOWN // 2)
+            near += keep_start(raw[e.pos :], _SHOWN // 2, "")
         # CU-08: text meant for a password field is not repeated.
         shown = "" if types_text(name) else f", at: {near}"
         return f"{head} are not valid JSON: {where}{shown}\n{tail}"

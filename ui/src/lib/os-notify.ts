@@ -5,6 +5,7 @@
 // does not know about Tauri.
 
 import { machineOf } from "./bridged-id";
+import { callWords } from "./call-words";
 import { namedTurnFailureCopy } from "./error-copy";
 import type { DaemonEventUnion, JobEntry } from "./protocol";
 import { redact, REDACTED } from "./redact";
@@ -43,11 +44,14 @@ export function noticeFor(event: DaemonEventUnion, nameOf?: MachineNamer): OsNot
 		// The daemon redacts at event-log insertion; this is the same belt
 		// the diagnostics report gets — a notification banner is a human-
 		// facing surface too (TD-4801).
-		const summary = redact(event.summary);
+		const said = redact(event.summary);
+		const summary = callWords(said);
 		// What the card warns of stands here too: Approve is below it (TD-5605).
 		const sandbox = event.sandbox && event.sandbox.level !== "full" ? event.sandbox.line : "";
 		const body = [summary, sandbox].filter((text) => text !== "").join(". ");
-		const whole = body.length <= _WHOLE_CHARS && !event.diff && standsWhole(event.arguments, summary);
+		// What a tool does in plain words says nothing of its arguments.
+		const plain = summary !== said && Object.keys(event.arguments ?? {}).length > 0;
+		const whole = !plain && body.length <= _WHOLE_CHARS && !event.diff && standsWhole(event.arguments, summary);
 		return {
 			title: onWhere("Approval needed", event.session_id, nameOf),
 			body: body || `The agent wants to run ${event.tool_name}`,

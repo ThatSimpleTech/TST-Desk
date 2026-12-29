@@ -7,6 +7,7 @@ four copies of this mapping, none of which knew that a chat can pause.
 
 from __future__ import annotations
 
+from .call_words import call_words
 from .plan_review import plan_review_text
 from .protocol import (
     ApprovalRequest,
@@ -61,7 +62,7 @@ def waiting_text(event: DaemonEvent) -> str | None:
         guess = event.reason is not None and event.reason.startswith(_GUARD)
         return f"Paused: {_PAUSED_FALLBACK if guess else event.reason or _PAUSED_FALLBACK}"
     if isinstance(event, ApprovalRequest):
-        body = event.summary or f"The agent wants to run {event.tool_name}"
+        body = call_words(event.summary) or f"The agent wants to run {event.tool_name}"
         return f"Approval needed: {body}"
     if isinstance(event, QuestionRequest):
         return f"Question: {question_text(event)}"

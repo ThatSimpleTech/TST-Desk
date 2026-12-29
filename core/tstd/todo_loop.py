@@ -112,6 +112,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 from .branch_log import branch_events
+from .clip_text import keep_start
 from .compaction import estimate_tokens
 from .config import DEFAULT_REVIEW_ROUNDS, LoopEnforcement, LoopReview
 from .context.tokens import TokenCounter
@@ -403,7 +404,7 @@ def sent_back_text(
 def _fits(what: str) -> str:
     """*what* as the text of a step on the list."""
     limit = ITEM_MAX_CHARS["content"]
-    return what if len(what) <= limit else what[: limit - 1] + "\u2026"
+    return what if len(what) <= limit else keep_start(what, limit)
 
 
 def _with_text(content: Any, text: str) -> Any:
@@ -2294,7 +2295,7 @@ class TurnTodoLoop:
         content = _fits(what)
         if content != what:
             note = f"{note}: {what}" if note else what
-        note = note[: ITEM_MAX_CHARS["note"]] if note else None
+        note = keep_start(note, ITEM_MAX_CHARS["note"], "") if note else None
         items, goal = list(session.task_list), session.work_goal
         if self.old_job:
             # The first item of another job: the finished steps are not its, nor is the

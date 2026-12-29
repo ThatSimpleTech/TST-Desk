@@ -27,6 +27,8 @@ from typing import TYPE_CHECKING, Any
 from pydantic import ValidationError
 
 from .approval_record import APPROVER_KINDS, Approver, decision_for
+from .call_words import call_words
+from .clip_text import keep_start
 from .logging import get_logger
 from .protocol import (
     AnswerHeldAsks,
@@ -171,9 +173,7 @@ class HeldAsks:
         if not waiting:
             return None
         more = f" and {len(waiting) - 1} more" if len(waiting) > 1 else ""
-        first = waiting[0].summary
-        if len(first) > _NEED_CHARS - len(more):
-            first = first[: _NEED_CHARS - len(more) - 1] + "…"
+        first = keep_start(call_words(waiting[0].summary), _NEED_CHARS - len(more))
         return TurnNeed(kind="ask", text=f"{first}{more}")
 
     async def tell(self) -> None:

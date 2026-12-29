@@ -59,7 +59,16 @@ class Asked:
 
 # ── Sentences ────────────────────────────────────────────────────────────
 
-_SPACE = re.compile(r"(?<=[.!?\u2026])[\"')\u201d]*\s+")
+#: The marks that end a sentence. Chinese and Japanese put no space behind theirs.
+_WIDE_ENDS = "\u3002\uff01\uff1f\uff61"
+ENDS = f".!?\u2026\u061f\u06d4\u0964\u0965{_WIDE_ENDS}"
+#: The marks that end a question, in Arabic, Chinese and Japanese too.
+ASKS = "?\u061f\uff1f"
+#: What may stand behind the mark: the end of a quotation or a bracket.
+CLOSES = "\"')\u201d\u00bb\u300d\u300f\uff09"
+_SPACE = re.compile(
+    rf"(?<=[{ENDS}])[{CLOSES}]*\s+|(?<=[{_WIDE_ENDS}])[{CLOSES}]*(?=[^{ENDS}{CLOSES}\s])"
+)
 #: What stands before a full stop that ends no sentence: a number ("3. Mai"), one letter, a
 #: short title or abbreviation.
 _NO_END = re.compile(
@@ -83,7 +92,7 @@ _ASKS = re.compile(
 def _open(text: str) -> bool:
     """Whether a quotation, a bracket or a piece of code has begun in *text* and not ended."""
     quotes = ("\u201e", "\u201c") if "\u201e" in text else ("\u201c", "\u201d")
-    pairs = (quotes, ("(", ")"))
+    pairs = (quotes, ("(", ")"), ("\uff08", "\uff09"), ("\u300c", "\u300d"), ("\u300e", "\u300f"))
     return text.count("`") % 2 == 1 or any(
         text.rfind(begin) > text.rfind(end) for begin, end in pairs if begin in text
     )
@@ -91,8 +100,8 @@ def _open(text: str) -> bool:
 
 def sentences(line: str, *, for_card: bool = False) -> list[str]:
     """The sentences of one line, with nothing cut out. In doubt after a number one ends:
-    what is cut off there is shown. The card (*for_card*) shows one alone, so for it a number
-    ends one only before a question."""
+    what is cut off there is shown. The card (*for_card*) makes one of them, so for it a number
+    ends one only before a question, and nothing does before a small letter ("Inc. before")."""
     found: list[str] = []
     start = 0
     for gap in _SPACE.finditer(line):
@@ -108,7 +117,7 @@ def sentences(line: str, *, for_card: bool = False) -> list[str]:
         ):
             continue
         if _open(line[: gap.end()]) or (
-            line[: gap.start()].endswith("\u2026") and after[:1].islower()
+            after[:1].islower() and (for_card or line[: gap.start()].endswith("\u2026"))
         ):
             continue
         found.append(line[start : gap.end()].strip())
@@ -193,7 +202,7 @@ def _opening(reply: str, asked: Asked, *, news: bool = False) -> tuple[str, str]
     if found is None:
         return None
     first, *more = sentences(line)
-    if "?" in first:
+    if any(mark in first for mark in ASKS):
         return None
     left = " ".join(more)
     but = _BUT.search(first)

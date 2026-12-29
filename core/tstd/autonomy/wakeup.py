@@ -15,6 +15,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ..clip_text import keep_start
 from ..git_safe import git_command
 from ..logging import get_logger, redact_secrets
 from ..protocol import AutonomySummary
@@ -164,9 +165,7 @@ def _ledger_excerpt(workspace: Path) -> str:
     if not entries:
         return ""
     text = "\n\n".join(format_entry(entry) for entry in entries[-_LEDGER_ENTRIES:])
-    if len(text) > LEDGER_EXCERPT_CAP:
-        return text[: LEDGER_EXCERPT_CAP - 1] + "…"
-    return text
+    return keep_start(text, LEDGER_EXCERPT_CAP)
 
 
 def _changed_paths(workspace: Path, branch: str) -> list[str]:
