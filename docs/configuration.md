@@ -3133,6 +3133,14 @@ TD-5160). The argv never bind-mounts `$HOME`, `~/.ssh`, cloud
 creds, the OS keychain, or the user-data-dir; there is no extra-mount
 API. Firecracker is a follow-up, not this key.
 
+Each command has a container of its own, with a name (`tst-desk-...`).
+While a command runs in the background, the later ones and those of the
+run's helpers share its network (`--network=container:<name>`), so a test
+reaches on `localhost` the server the agent started, and the outside
+stays as shut as the charter has it. A command that is stopped, or that
+runs out of its time, has its container removed (`rm --force`), because
+ending `podman run` alone leaves it running (TD-5602).
+
 A helper the run starts (`delegate`, and every `workflow` task and
 checker) is under the same wall (TD-5506): its shell and its hooks run in
 the same kind of container, with the same clean environment, network and

@@ -208,6 +208,8 @@ def container_argv(
     memory_mb: int | None = None,
     interactive: bool = False,
     env: Mapping[str, str] | None = None,
+    name: str | None = None,
+    join: str | None = None,
 ) -> list[str]:
     """Argv that execs *inner* with only *workspace* bind-mounted.
 
@@ -222,6 +224,9 @@ def container_argv(
     one when RAM is known. *interactive* keeps stdin open (``-i``), for a
     hook that reads its payload there (TD-5134). *env* is set inside the
     container with ``--env``; nothing else of the host's environment is.
+    *name* is what the container is called, and one that is removed by it ends at once.
+    *join* names the container whose network this one shares instead of having its own
+    (TD-5602, ``containers.py``), so *network* is that one's.
     """
     if not inner:
         raise SandboxError("container command is empty")
@@ -240,7 +245,11 @@ def container_argv(
     elif ":" in ws_text:
         raise SandboxError("workspace path cannot contain colon")
     argv = [runtime, "run", "--rm"]
-    if _network_denied(network):
+    if name is not None:
+        argv.extend([f"--name={name}", "--stop-timeout=0"])
+    if join is not None:
+        argv.append(f"--network=container:{join}")
+    elif _network_denied(network):
         argv.append("--network=none")
     if memory_mb is not None:
         if memory_mb < 1:
@@ -282,12 +291,15 @@ def autonomy_shell_argv(
     memory_mb: int | None = None,
     interactive: bool = False,
     env: Mapping[str, str] | None = None,
+    name: str | None = None,
+    join: str | None = None,
 ) -> list[str]:
     """Argv that runs *command* inside the sandbox via ``/bin/sh -c``.
 
     The inner shell is the *image's* ``/bin/sh``, not the host's. Used by
     the product shell tool on autonomous sessions (TD-4301), and by hooks
-    there (TD-5134), which pass *interactive* and *env*. *memory_mb* is
+    there (TD-5134), which pass *interactive* and *env*. *name* and *join* are
+    :func:`container_argv`'s. *memory_mb* is
     the session's ``caps.shell_memory_mb``; None is half of RAM.
     """
     if not command.strip():
@@ -304,6 +316,8 @@ def autonomy_shell_argv(
         memory_mb=memory_mb if memory_mb is not None else default_shell_memory_mb(),
         interactive=interactive,
         env=env,
+        name=name,
+        join=join,
     )
 
 

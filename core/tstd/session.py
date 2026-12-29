@@ -30,6 +30,7 @@ from .approval_record import (
 )
 from .autonomy.charter import Charter
 from .autonomy.classifier import DecisionClass
+from .autonomy.containers import Containers
 from .autonomy.judgment import JudgmentBackend
 from .autonomy.kept import run_over
 from .boundary_config import BoundaryConfig
@@ -1070,6 +1071,8 @@ class Session:
         # own, so ``autonomy`` stays false; read ``contained`` for where its
         # commands run.
         self.parent_contained = False
+        # TD-5602: the containers of those commands; a helper has the run's.
+        self.containers = Containers()
         # TD-5137: True while a scheduled job's turn runs in this session
         # (scheduler ``run_turn_on_daemon``). Nobody watches that turn, so
         # it cannot start background shell jobs. Cleared when the run
