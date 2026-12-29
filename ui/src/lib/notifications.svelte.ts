@@ -33,6 +33,7 @@ import {
 	newerDataNotice,
 	failClosedNotice,
 } from "./error-copy";
+import { hub } from "./hub.svelte.js";
 import { claimedInline } from "./inline-errors";
 import { managedBrokenNotice } from "./managed";
 import { phoneChangeNotice, phoneLapseNotice } from "./phone-permissions";
@@ -59,10 +60,6 @@ const toastTimers = new Map<number, ReturnType<typeof setTimeout>>();
 /** Recent events, kept for the diagnostics report. Types + seqs only. */
 const MAX_RECENT_EVENTS = 25;
 const recentEvents: { type: string; seq: number | null }[] = [];
-
-/** Versions from the daemon's `ready` event, for the diagnostics report. */
-let daemonVersion: string | null = null;
-let protocolVersion: number | null = null;
 
 /**
  * Raise a notice. An existing notice with the same key is replaced (and a
@@ -139,10 +136,6 @@ export function notifyEvent(event: DaemonEventUnion): void {
 	if (recentEvents.length > MAX_RECENT_EVENTS) recentEvents.shift();
 
 	switch (event.type) {
-		case "ready":
-			daemonVersion = event.version;
-			protocolVersion = event.protocol_version;
-			break;
 		case "turn_complete":
 			if (!event.failed) {
 				// TD-5233: a turn that answered means "ran out of room to answer"
@@ -271,7 +264,7 @@ export interface ConnectionSnapshot {
 export function buildDiagnostics(conn: ConnectionSnapshot): string {
 	const lines = [
 		"## tst-desk diagnostics",
-		`app: ui ${pkg.version}, daemon ${daemonVersion ?? "unknown"}, protocol ${protocolVersion ?? "unknown"}`,
+		`app: ui ${pkg.version}, protocol ${hub.protocol ?? "unknown"}`,
 		`connection: ws ${conn.ws}, daemon ${conn.daemonState}${conn.daemonRestart > 0 ? ` (restarted ${conn.daemonRestart}x)` : ""}`,
 		`session: ${session.state}${session.reason ? ` (${redact(session.reason)})` : ""}, tier ${session.tier}${session.tierOverride ? ` [pinned: ${session.tierOverride}]` : ""}`,
 		`cost: turn $${session.cost.turn.toFixed(4)}, session $${session.cost.session.toFixed(4)}, total $${session.cost.total.toFixed(4)}`,

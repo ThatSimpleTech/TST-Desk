@@ -21,12 +21,14 @@ from pathlib import Path
 from typing import Any, cast
 
 from .config import DEFAULT_LOG_MAX_EVENTS
+from .conversation_rebuild import rebuilt_conversation
 from .data_version import read_only
+from .earlier_messages import Earlier, add_events
 from .event_memory import share_repeated
 from .logging import get_logger, redact_secrets
 from .protocol import DaemonEvent, EventUnreadable, HandshakeError, parse_daemon_event
 from .provider import ChatMessage, FunctionCall, MessageContent, ToolCall
-from .store_recovery import keep_damaged
+from .store_recovery import keep_damaged, note_kept, set_aside
 from .tools.typed_text import mask_typed_json
 from .turn_seal import began_before
 from .valid_text import valid_json, valid_json_text
@@ -37,6 +39,8 @@ _EVENTS = "events.jsonl"
 # How much of a log's end the start-up check reads (PERF-02).
 _TAIL_BYTES = 64 * 1024
 _CONVERSATION = "conversation.json"
+# The messages from the part of the log that was let go (TD-5574).
+_EARLIER = "earlier.json"
 # Messages the daemon accepted that no turn has started yet (TD-5155).
 _QUEUED = "queued.json"
 # The ids of the messages the daemon accepted, one a line (TD-5508).
@@ -141,6 +145,14 @@ class LoadedSession:
 
     events: list[DaemonEvent]
     conversation: list[ChatMessage] | None
+
+
+@dataclass(frozen=True)
+class RebuiltConversation:
+    """A chat's messages made anew from its log, and what the damaged file is called now."""
+
+    messages: list[ChatMessage]
+    kept_as: str  # "" when there was no file
 
 
 def chat_message_to_dict(message: ChatMessage) -> dict[str, Any]:
@@ -310,6 +322,9 @@ class SessionPersist:
         # Per session, what the last append left on disk (TD-5193). Guarded
         # by the write lock; rebuilt from the file when missing or stale.
         self._on_disk: dict[str, _OnDisk] = {}
+        # The chats that were deleted (TD-5574): a last write that comes after the
+        # deletion must not make the folder again, with one line in it.
+        self._removed: set[str] = set()
 
     def dir_for(self, session_id: str) -> Path:
         return self._root / session_id
@@ -322,10 +337,20 @@ class SessionPersist:
         fabricated history.
         """
         path = self.dir_for(session_id)
-        path.mkdir(parents=True, exist_ok=True)
+        with self._write_lock:
+            self._removed.discard(session_id)
+            path.mkdir(parents=True, exist_ok=True)
         convo = path / _CONVERSATION
         if not convo.exists():
             self._write_json(convo, [])
+
+    def _folder(self, session_id: str) -> bool:
+        """Make the chat's folder when it has none (the write lock held); False when the
+        chat was deleted, and nothing is written for it any more."""
+        if session_id in self._removed:
+            return False
+        self.dir_for(session_id).mkdir(parents=True, exist_ok=True)
+        return True
 
     def append_event(self, session_id: str, event: DaemonEvent) -> AppendResult:
         """Append one already-redacted event and keep the file inside the cap.
@@ -346,10 +371,11 @@ class SessionPersist:
         if read_only() is not None:  # UPGRADE-02: a newer version's folder
             return AppendResult(earliest_seq=1, trimmed=False)
         path = self.dir_for(session_id)
-        path.mkdir(parents=True, exist_ok=True)
         events_path = path / _EVENTS
         line = event.model_dump_json() + "\n"
         with self._write_lock:
+            if not self._folder(session_id):
+                return AppendResult(earliest_seq=1, trimmed=False)
             known = self._on_disk.pop(session_id, None)
             # Created 0600 in the same syscall: no world-readable instant.
             fd = os.open(events_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
@@ -402,7 +428,10 @@ class SessionPersist:
         kept = self._window(loaded)
         written = True
         if out_of_order or len(kept) < len(loaded):
-            written = self._rewrite_events(path, kept)
+            # What the person and the replies said is kept first (TD-5574): a log
+            # that cannot be shortened now is the next append's work again.
+            gone = loaded[: len(loaded) - len(kept)]
+            written = self._keep_messages(session_id, gone) and self._rewrite_events(path, kept)
         with contextlib.suppress(OSError):
             # Half a line at the end (a crash): the next append sees to it.
             if written and read is not None and not _ends_mid_line(path):
@@ -413,6 +442,50 @@ class SessionPersist:
                     last_seq=kept[-1].seq if kept else 0,
                 )
         return kept, len(kept) < len(loaded)
+
+    def _keep_messages(self, session_id: str, gone: list[DaemonEvent]) -> bool:
+        """Put the messages in *gone* into the chat's own file of them (TD-5574)."""
+        if not gone or read_only() is not None:
+            return True
+        path = self.dir_for(session_id) / _EARLIER
+        try:
+            earlier = add_events(self._read_earlier(path), gone)
+            _replace_with(path, earlier.model_dump_json(exclude_defaults=True))
+        except OSError as e:
+            log.warning(  # the log stays as long as it is, until the next try
+                "failed to rotate session events",
+                extra={
+                    "extra_fields": {"session_id": session_id, "error": str(e), "file": _EARLIER}
+                },
+            )
+            return False
+        return True
+
+    @staticmethod
+    def _read_earlier(path: Path) -> Earlier | None:
+        try:
+            return Earlier.model_validate_json(path.read_bytes())
+        except FileNotFoundError:
+            return None
+        except ValueError as e:
+            log.warning(
+                "a chat's earlier messages are unreadable",
+                extra={"extra_fields": {"path": str(path), "error": str(e)}},
+            )
+            keep_damaged(path, "earlier", e)
+            return None
+
+    def load_earlier(self, session_id: str) -> Earlier | None:
+        """What was said before the log begins, or None (TD-5574)."""
+        try:
+            with self._write_lock:
+                return self._read_earlier(self.dir_for(session_id) / _EARLIER)
+        except OSError as e:
+            log.warning(
+                "a chat's earlier messages could not be read",
+                extra={"extra_fields": {"session_id": session_id, "error": str(e)}},
+            )
+            return None
 
     def save_conversation(self, session_id: str, messages: list[ChatMessage]) -> None:
         """Replace the snapshot. Under the write lock, like every other writer."""
@@ -427,9 +500,9 @@ class SessionPersist:
             if row.get("role") == "system" and isinstance(row.get("content"), str):
                 row["content"] = redact_secrets(row["content"])
         path = self.dir_for(session_id)
-        path.mkdir(parents=True, exist_ok=True)
         with self._write_lock:
-            self._write_json(path / _CONVERSATION, payload)
+            if self._folder(session_id):
+                self._write_json(path / _CONVERSATION, payload)
 
     def save_queue(self, session_id: str, entries: list[dict[str, Any]]) -> None:
         """Replace the queued-message file; an empty queue removes it (TD-5155).
@@ -443,8 +516,11 @@ class SessionPersist:
                 and a send it cannot save is refused (TD-5158).
         """
         path = self.dir_for(session_id)
-        path.mkdir(parents=True, exist_ok=True)
         with self._write_lock:
+            if not self._folder(session_id):
+                if entries:
+                    raise FileNotFoundError(f"chat {session_id} was deleted")
+                return
             if entries:
                 _replace_with(path / _QUEUED, json.dumps(entries))
                 return
@@ -487,8 +563,9 @@ class SessionPersist:
         if read_only() is not None:  # UPGRADE-02: a newer version's folder
             return
         path = self.dir_for(session_id)
-        path.mkdir(parents=True, exist_ok=True)
         with self._write_lock:
+            if not self._folder(session_id):
+                return
             fd = os.open(path / _ACCEPTED, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
             try:
                 _write_all(fd, f"\n{message_id}")
@@ -512,8 +589,9 @@ class SessionPersist:
     def save_loaded_tools(self, session_id: str, names: list[str]) -> None:
         """Replace the loaded-MCP-tool list; an empty list removes it (TD-5127)."""
         path = self.dir_for(session_id)
-        path.mkdir(parents=True, exist_ok=True)
         with self._write_lock:
+            if not self._folder(session_id):
+                return
             if names:
                 _replace_with(path / _MCP_TOOLS, json.dumps(names))
                 return
@@ -555,6 +633,31 @@ class SessionPersist:
             events, _ = self._read_and_settle(session_id, events_path)
         conversation = self._load_conversation(path / _CONVERSATION)
         return LoadedSession(events=events, conversation=conversation)
+
+    def rebuild_conversation(
+        self, session_id: str, events: list[DaemonEvent]
+    ) -> RebuiltConversation | None:
+        """The messages of a chat whose saved ones are damaged or gone, from its log (TD-5574).
+
+        They are saved in place of the file, which is kept beside it under another name.
+        None, and nothing is touched, when the log has none of the person's messages, when
+        the file cannot be kept, or in a newer version's folder: the chat stays to be read.
+        """
+        if read_only() is not None:
+            return None
+        messages = rebuilt_conversation(events, self.load_earlier(session_id))
+        if not messages:
+            return None
+        path = self.dir_for(session_id) / _CONVERSATION
+        kept_as = ""
+        if path.exists():
+            kept = set_aside(path)
+            if kept is None:
+                return None
+            note_kept(kept, "conversation")
+            kept_as = kept.name
+        self.save_conversation(session_id, messages)
+        return RebuiltConversation(messages, kept_as)
 
     def tail(self, session_id: str) -> LogTail | None:
         """The end of the chat's log: (seq, type) of each line, read from its tail only.
@@ -635,8 +738,15 @@ class SessionPersist:
         path = self.dir_for(session_id)
         with self._write_lock:
             self._on_disk.pop(session_id, None)
+            self._removed.add(session_id)
         if path.is_dir():
-            shutil.rmtree(path)
+            try:
+                shutil.rmtree(path)
+            except OSError:
+                # What is left is still the chat's; it can be deleted again.
+                with self._write_lock:
+                    self._removed.discard(session_id)
+                raise
 
     @staticmethod
     def _read_events(path: Path) -> list[DaemonEvent] | None:
@@ -650,7 +760,8 @@ class SessionPersist:
         if not path.is_file():
             return []
         events: list[DaemonEvent] = []
-        dropped: list[tuple[int | None, str]] = []  # (seq if known, kind) since the last event
+        # (seq if known, kind, time if known) since the last event
+        dropped: list[tuple[int | None, str, float | None]] = []
         try:
             # A line at a time (TD-5572): the whole text, and all of its lines
             # beside it, took three times the file's size at once.
@@ -742,32 +853,35 @@ class SessionPersist:
             )
 
 
-def _salvage(line: str) -> tuple[int | None, str]:
-    """The seq and type an unreadable line still shows, if any."""
+def _salvage(line: str) -> tuple[int | None, str, float | None]:
+    """The seq, type and time an unreadable line still shows, if any."""
     try:
         raw = json.loads(line)
-    except json.JSONDecodeError:
-        return None, ""
+    except ValueError:
+        return None, "", None
     if not isinstance(raw, dict):
-        return None, ""
+        return None, "", None
     seq = raw.get("seq")
     kind = raw.get("type")
+    at = raw.get("ts")
     return (
         seq if isinstance(seq, int) and not isinstance(seq, bool) and seq > 0 else None,
         kind if isinstance(kind, str) else "",
+        float(at) if isinstance(at, int | float) and not isinstance(at, bool) else None,
     )
 
 
 def _placeholders(
     events: list[DaemonEvent],
-    dropped: list[tuple[int | None, str]],
+    dropped: list[tuple[int | None, str, float | None]],
     next_seq: int | None,
     path: Path,
 ) -> list[DaemonEvent]:
     """One ``event_unreadable`` per seq the dropped lines held.
 
     Between the last good event and the next one, every missing seq gets a
-    placeholder; a line that still shows its seq lends it its type. After
+    placeholder; a line that still shows its seq lends it its type and its
+    time, else it has the time of the event before it (TD-5574). After
     the last good event, only lines whose seq can be read are filled.
     """
     last = events[-1].seq if events else 0
@@ -775,11 +889,16 @@ def _placeholders(
         (str(e.session_id) for e in reversed(events) if hasattr(e, "session_id")),
         path.parent.name,
     )
-    kinds = {seq: kind for seq, kind in dropped if seq is not None}
+    kinds = {seq: kind for seq, kind, _ in dropped if seq is not None}
+    times = {seq: at for seq, _, at in dropped if seq is not None and at is not None}
+    before = events[-1].ts if events else None
     if next_seq is None:
         wanted = sorted(s for s in kinds if s > last)
     else:
         wanted = list(range(last + 1, next_seq))
     return [
-        EventUnreadable(seq=seq, session_id=session_id, kind=kinds.get(seq, "")) for seq in wanted
+        EventUnreadable(
+            seq=seq, session_id=session_id, kind=kinds.get(seq, ""), ts=times.get(seq, before)
+        )
+        for seq in wanted
     ]

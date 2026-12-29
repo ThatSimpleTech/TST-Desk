@@ -39,6 +39,7 @@ from .identity import MACHINE_ID_RE
 from .keychain import machine_key_account as machine_key_account
 from .logging import get_logger
 from .remote_devices import iso_utc, sanitize_device_name
+from .store_recovery import note_kept
 
 log = get_logger("tstd.machines")
 
@@ -236,6 +237,7 @@ class MachineRegistry:
             "computers file unreadable; set aside and starting empty",
             extra={"extra_fields": {"path": str(target)}},
         )
+        note_kept(target, "computers")  # the windows say why (TD-5574)
 
     def _write(self, records: Iterable[MachineRecord]) -> None:
         if read_only() is not None:  # UPGRADE-02: a newer version's folder

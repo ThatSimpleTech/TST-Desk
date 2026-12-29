@@ -128,7 +128,10 @@ function reduce(event: DaemonEventUnion): void {
 		return;
 	}
 	if (event.type === "setup_state" && importing) {
-		// The ack. The text may hold a token: drop it, and the typed values.
+		// Pushed (null) because another window changed a setting: not the ack
+		// (TD-5574). An engine from before TD-5537 leaves the field out.
+		if (event.in_reply_to !== undefined && event.in_reply_to !== "import_mcp_servers") return;
+		// The text may hold a token: drop it, and the typed values.
 		const count = mcpImport.rows.filter((row) => row.chosen).length;
 		resetMcpImport();
 		mcpImport.done = count === 1 ? "Imported 1 server." : `Imported ${count} servers.`;

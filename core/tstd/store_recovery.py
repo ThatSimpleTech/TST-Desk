@@ -23,7 +23,7 @@ import json
 import os
 import shutil
 from collections.abc import Iterable
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -131,6 +131,45 @@ def kept_files(data_dir: Path, workspaces: Iterable[str], since: int = 0) -> lis
         elif any(kept.is_relative_to(home) for home in homes):
             found.append(replace(row, kept_as=str(kept)))
     return found
+
+
+#: What no window has been told yet (TD-5574): a daemon that ran without one took it along.
+UNTOLD_FILE = "recoveries.json"
+
+
+def load_untold(data_dir: Path) -> list[Recovery]:
+    """The recoveries of earlier runs that no window came to hear of."""
+    try:
+        raw = json.loads((data_dir / UNTOLD_FILE).read_text(encoding="utf-8"))
+        rows = [Recovery(**row) for row in raw]
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError, TypeError) as e:
+        log.warning(
+            "the untold recoveries are unreadable", extra={"extra_fields": {"error": str(e)}}
+        )
+        return []
+    # One whose kept file was deleted since is seen to, as in ``kept_files``.
+    return [row for row in rows if not row.kept_as or (data_dir / row.kept_as).exists()]
+
+
+def keep_untold(data_dir: Path, rows: Iterable[Recovery]) -> None:
+    """Keep *rows* for the first window, also one of a later run; without any, no file."""
+    if read_only() is not None:  # UPGRADE-02: a newer version's folder
+        return
+    # What a run keeps in memory only is no news to the next one.
+    kept = [asdict(row) for row in rows if not row.memory_only]
+    path = data_dir / UNTOLD_FILE
+    try:
+        if not kept:
+            path.unlink(missing_ok=True)
+            return
+        tmp = path.with_name(f".{path.name}.tmp")
+        tmp.write_text(json.dumps(kept), encoding="utf-8")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except OSError as e:
+        log.warning("could not keep the recoveries", extra={"extra_fields": {"error": str(e)}})
 
 
 def _free_name(path: Path, name: str) -> Path:

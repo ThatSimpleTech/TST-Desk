@@ -19,6 +19,7 @@ from tstd.session import Session
 from tstd.shell_edits import line_writes
 from tstd.step_checks import StepChecks
 from tstd.tools.results import ToolResult
+from tstd.work_checks import WorkChecks
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX command lines")
 
@@ -236,3 +237,29 @@ def test_the_words_of_a_line_say_what_it_writes(tmp_path: Path) -> None:
     several = line_writes("cat a > b 2>&1; ls 2> /dev/null; tee c >> d", tmp_path)
     assert [(w.at, w.file) for w in several.writes] == [(0, "b"), (2, "d"), (2, "c")]
     assert not line_writes("npm run dev > dev.log 2>&1 &", tmp_path).writes
+
+
+async def test_what_a_script_changed_is_looked_up_beside_the_chats(
+    work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TD-5574: after 5,000 changed files every chat stood still for half a second."""
+    names = [f"src/{n}.txt" for n in range(20)]
+    checks = WorkChecks(Session(str(work)))
+    for name in names:
+        (work / name).write_text("a")
+        checks.files.by_tool(name, work)
+    call, on_the_loop = _sh("python change_all.py"), []
+    real = os.path.realpath
+
+    def realpath(path: Any, **more: Any) -> Any:
+        if threading.current_thread() is threading.main_thread():
+            on_the_loop.append(str(path))
+        return real(path, **more)
+
+    await checks.files.before([call], work)
+    for name in names:
+        (work / name).write_text("b")
+    monkeypatch.setattr(file_changes.os.path, "realpath", realpath)
+    await checks.files.after([call])
+    checks.track([(*call, ToolResult("c", "shell", "success", "exit code: 0"))], work)
+    assert (checks.edits, on_the_loop) == (20, [])

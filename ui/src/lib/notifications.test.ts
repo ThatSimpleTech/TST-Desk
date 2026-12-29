@@ -7,7 +7,8 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import pkg from "../../package.json";
-import type { DaemonEventUnion } from "./protocol";
+import { noteHandshake } from "./hub.svelte.js";
+import type { DaemonEventUnion, HelloAck } from "./protocol";
 import { checkpointNoticeCopy, sessionStateCopy, turnFailureCopy } from "./error-copy";
 import { redact } from "./redact";
 import {
@@ -441,14 +442,13 @@ describe("diagnostics", () => {
 
   it("buildDiagnostics redacts paths and content but keeps state and events", () => {
     const running = sessionState("running");
-    notifyEvent({ type: "ready", version: "0.3.1", protocol_version: 1, seq: 0 } as DaemonEventUnion);
+    noteHandshake({ type: "hello_ack", version: 1 } as HelloAck);
     // The real sink feeds both reducers; drive the session store directly.
     ingestEvent(running);
     notifyEvent(running);
     notifyEvent(turnComplete("auth_failed"));
     const report = buildDiagnostics({ ws: "connected", daemonState: "connected", daemonRestart: 0 });
 
-    expect(report).toContain("daemon 0.3.1");
     expect(report).toContain("protocol 1");
     expect(report).toContain("ws connected");
     expect(report).toContain("session: running");
@@ -459,7 +459,6 @@ describe("diagnostics", () => {
   });
 
   it("copyDiagnostics writes the report through the clipboard", async () => {
-    notifyEvent({ type: "ready", version: "0.3.1", protocol_version: 1, seq: 0 } as DaemonEventUnion);
     const written: string[] = [];
     const ok = await copyDiagnostics(
       { ws: "connected", daemonState: "connected", daemonRestart: 0 },

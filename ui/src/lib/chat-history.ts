@@ -9,7 +9,7 @@
 
 import type { ChatMessage, NoticeKind, ToolBlock } from "./chat-message";
 import type { ChatState } from "./chat-store";
-import type { ConversationHistory, HistoryMessage } from "./protocol";
+import type { ChatRecovered, ConversationHistory, HistoryMessage } from "./protocol";
 
 function noticeRow(id: string, notice: NoticeKind, text = "", foldedTurns?: number): ChatMessage {
   return { id, role: "notice", notice, text, complete: true, at: null, foldedTurns };
@@ -17,10 +17,21 @@ function noticeRow(id: string, notice: NoticeKind, text = "", foldedTurns?: numb
 
 /** The window about to replay does not reach back to the chat's start. In an
  *  empty pane, say so; a history that arrives next takes the line's place.
- *  A message sent before any of it came (TD-5511) does not count. */
-export function noteTrimmed(state: ChatState, allocateId: () => string): void {
-  if (state.messages.some((m) => !unconfirmed(m))) return;
-  state.messages.unshift(noticeRow(allocateId(), "trimmed"));
+ *  A message sent before any of it came (TD-5511) does not count.
+ *  In a pane that went on from event `from`, what comes next does not follow
+ *  what it shows (TD-5574): say so there, and number no turn from here on. */
+export function noteTrimmed(state: ChatState, allocateId: () => string, from = 1): void {
+  let at = state.messages.length - 1;
+  while (at >= 0 && unconfirmed(state.messages[at])) at -= 1;
+  if (at < 0) {
+    state.messages.unshift(noticeRow(allocateId(), "trimmed"));
+    return;
+  }
+  const last = state.messages[at];
+  if (from <= 1 || last.role === "notice") return;
+  if (last.role === "assistant") last.complete = true;
+  state.messages.splice(at + 1, 0, noticeRow(allocateId(), "gap"));
+  state.userTurnBase = null;
 }
 
 /** Rows from the saved conversation, ahead of the replay. Only into a pane
@@ -36,7 +47,8 @@ export function applyHistory(
   if (state.messages.some((m) => m.role !== "notice" && !unconfirmed(m))) return;
   const sent = state.messages.filter(unconfirmed);
   state.userTurnBase = event.user_turns;
-  if (event.user_turns === null) {
+  // What the engine kept of the older messages (TD-5574) shows without numbers, too.
+  if (event.user_turns === null && event.messages.length === 0) {
     noteTrimmed(state, allocateId);
     return;
   }
@@ -120,6 +132,15 @@ export function numberUnconfirmed(state: ChatState): void {
   for (const row of state.messages) if (unconfirmed(row)) row.userIndex = next++;
 }
 
+/** One of the chat's two files was damaged, and the chat goes on (TD-5574). */
+export function recoveredCopy(event: Pick<ChatRecovered, "lost" | "kept_as">): string {
+  if (event.lost === "log") {
+    return "The record of this chat was damaged. Its messages are shown from the agent's memory, without the steps between.";
+  }
+  const kept = event.kept_as ? ` The damaged file was kept as ${event.kept_as}.` : "";
+  return `What the agent knew of this chat could not be read, so it was made again from the record of the chat. Results of older steps may be shortened, and pictures are gone from it.${kept}`;
+}
+
 /** What a notice row says. The summary's own text sits behind its fold. */
 export function noticeCopy(
   row: Pick<ChatMessage, "notice" | "foldedTurns"> & { text?: string },
@@ -128,7 +149,8 @@ export function noticeCopy(
     const turns = row.foldedTurns ?? 0;
     return `${turns} earlier ${turns === 1 ? "turn was" : "turns were"} summarized to save room.`;
   }
-  if (row.notice === "handover") return row.text ?? "";
+  if (row.notice === "handover" || row.notice === "recovered") return row.text ?? "";
   if (row.notice === "truncated") return "Older messages in this chat are not shown.";
+  if (row.notice === "gap") return "Some messages may be missing here. Open the chat again to see what is kept.";
   return "Earlier messages in this chat can't be shown.";
 }

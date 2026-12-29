@@ -4,7 +4,7 @@
 // rides the connection fan-out and sends accept/reject back.
 
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import type { Error, MemoryProposal } from "./protocol";
+import type { Error, MemoryDecision, MemoryProposal } from "./protocol";
 
 const connection = vi.hoisted(() => {
   const handlers = new Set<(event: unknown) => void>();
@@ -51,7 +51,7 @@ function proposal(overrides: Partial<MemoryProposal> = {}): MemoryProposal {
   };
 }
 
-function emit(event: MemoryProposal | Error): void {
+function emit(event: MemoryProposal | MemoryDecision | Error): void {
   for (const handler of connection.handlers) handler(event);
 }
 
@@ -70,6 +70,17 @@ describe("event stream", () => {
     expect(pending[0]?.proposalId).toBe("mp-1");
     expect(pending[0]?.files[0]?.path).toBe(".tst/memory/MEMORY.md");
     expect(pending[0]?.files[0]?.diff).toContain("+new");
+  });
+
+  it("closes a card that was decided, here or in another window (TD-5574)", () => {
+    const decided: MemoryDecision = {
+      type: "memory_decision", seq: 22, session_id: "s1", proposal_id: "mp-1", decision: "rejected",
+    };
+    emit(proposal());
+    emit({ ...decided, session_id: "other" });
+    expect(pending).toHaveLength(1);
+    emit(decided);
+    expect(pending).toHaveLength(0);
   });
 
   it("replaces the card when a newer proposal arrives", () => {

@@ -526,10 +526,16 @@ drift.
 | `interrupted` | *(terminal)* |
 
 `interrupted` is a tombstone for a session whose **model conversation was not
-saved**. The registry still knows the id and workspace. Events that reached
-disk can be replayed so the window shows what we actually have. The loop does
-not start, and a new message is refused — continuing without the conversation
-would be inventing context. A session that has both `events.jsonl` and
+saved** and cannot be made again. The registry still knows the id and workspace.
+Events that reached disk can be replayed so the window shows what we actually have.
+The loop does not start, and a new message is refused — continuing without the
+conversation would be inventing context.
+
+When `conversation.json` is damaged or gone and the log has messages of the person,
+the daemon makes the conversation again from them, the replies and `earlier.json`
+(the messages of the part of the log that was let go), keeps the damaged file beside
+it, and says so in the chat with `chat_recovered` (TD-5574). What the tools gave back
+is not in it. A session that has both `events.jsonl` and
 `conversation.json` is revived as `running` instead. When its last
 `user_turn` has no `turn_complete` (a restart cut the turn), revive seals it
 once: each unanswered tool call gets a "Not finished" tool reply, and the log
@@ -725,11 +731,6 @@ accepts the key of any paired device or the older `remote-token`. A phone pairin
 its current key as `replaces`, and the entry it verifies is removed once the new key is minted.
 When `remote-devices.yaml` cannot be read, a device-key hello gets `devices_unavailable`, which
 the phone treats as "retry", not as a refusal; only `auth_failed` means the key is gone.
-
-`ready` is declared in `DaemonEventT` and carries the daemon and protocol versions, but **no code
-in `core/tstd` constructs it**, so it is not on the wire in v0.1. It is documented below because
-it is part of the parseable surface every client must handle; do not write a client that waits
-for it. The version information a client actually needs came back in `hello_ack`.
 
 ### Sequence numbers and replay
 
@@ -1105,7 +1106,6 @@ are stamped by a session's event log, `connection` events fix it at 1, and `ping
 
 | Event | Seq | Purpose |
 |---|---|---|
-| `ready` | connection | Daemon and protocol versions. Declared and parseable, but not emitted in v0.1. |
 | `browser_logins` | connection | The saved logins (site, url, username; never a password), answering `browser_logins_list`, `browser_logins_import` and `browser_login_remove` (TD-5472). After an import, `imported`, `skipped` and `import_path`. Sent only to the connection that asked. |
 | `browser_import_file_deleted` | connection | Answer to `browser_import_file_delete`: `path`, `ok`, and `error` when it could not be deleted (TD-5472). |
 | `session_state` | session | A session state transition, with an optional reason. Additive `engine` (`native` \| `grok`) names the loop this session started with. Additive `stuck` with `paused`: the app paused the turn because it was stuck, so a `user_message` goes on with it; the window then sends the first message that waits in its own queue. |
@@ -1164,6 +1164,7 @@ are stamped by a session's event log, `connection` events fix it at 1, and `ping
 | `autonomy_start` | connection | Reply to `start_autonomy`: signed, ready, optional `session_id` of the daemon-owned run, or the refusal (TD-4003, TD-4101). |
 | `autonomy_summary` | session | Unattended-run wrap-up: stop reason, turns, spend, refusals (TD-4303), and `steering_proposals`, the steering edits the run proposed that wait for the user (TD-5140). |
 | `memory_proposal` | session | Distill produced file diffs the user must accept, edit, or reject (TD-2401). |
+| `memory_decision` | session | The proposal of that id is decided, so its card does not come back with the log (TD-5574): the user's `accepted`, `edited` or `rejected`, or the daemon's `expired`, for one the user decided after a restart had dropped it (nothing written). What was written is not in it. The log of a chat from before TD-5574 has none. |
 | `steering_proposal` | session | The agent proposed a steering edit with `propose_steering_edit`; nothing is written until the user decides (TD-5140). Shaped like `memory_proposal`: a proposal id, then action (`create` or `replace`), path, diff, before and after per file. `replaces` names a stale proposal this fresh diff supersedes; `autonomy` marks one an unattended run parked for its summary. Only emitted when the event's secret scrub leaves it unchanged, so the card shows exactly what Accept writes. |
 | `schedule_proposal` | session | The agent proposed a scheduled job with `schedule_propose`; nothing is scheduled. Carries `proposal_id`, the whole `instruction`, `cadence` or `next_run`, `timezone`, `next_runs` (the next few times, UTC) and `workspace`, which is the proposing session's project and never the model's choice. Without a zone from the model, `timezone` is the one the person's last message was sent from (TD-5534). Only the person's Save creates the job, by sending `save_job` with `proposal_id` and `proposal_session_id`; the daemon then marks the job `origin: agent` itself, and such a job does not run under skip-all (TD-5263). |
 | `schedule_proposal_decision` | session | How a schedule proposal ended: `saved` (with `job_id`), `dismissed`, or `expired` when a restart dropped it (TD-5263). |
@@ -1177,8 +1178,9 @@ are stamped by a session's event log, `connection` events fix it at 1, and `ping
 | `pairing_code` | connection | Reply to `start_pairing`: the code (and `ABCD-2345` display form), host, port, desktop name, the `tstdesk://pair` link, a QR of it as standalone SVG, and when it expires (TD-5014). |
 | `pairing_completed` | connection | A phone redeemed the code. Carries that device's summary (never its key). Sent to the computer's own loopback windows only (TD-5014). |
 | `phone_change` | connection | A paired phone used a phone permission: `device_name`, `capability` and a one-sentence `summary` (for an MCP server the command or address; for a value its name, never the value). Sent to the computer's own loopback windows only, each time (TD-5279). |
-| `store_recovered` | connection | `sessions.json`, `scheduler/jobs.json` or `audit.db` could not be read at start (ERR2B-04, ERR2B-06), or `sessions.json` was gone: `store` (`sessions`, `jobs` or `audit`), `kept_as` (the damaged file's new name beside it, never written again; empty for a `sessions.json` that was gone, TD-5568), `from_backup` (rows read back from `<name>.bak`, which every save keeps) `rebuilt` (chats rebuilt from their own `sessions/<id>/` folders) and `memory_only` (the audit log could not be opened at all, so this run keeps it in memory). A small file is told the same way (TD-5569): the `stars`, `pins`, folder `trust`, a `project_pins` file, a chat's `queue`, `chat_files` or `grok` conversation, the job `templates`, the `phone_key` or a `setting`. It starts anew, and `kept_as` is its path in the data folder, for `project_pins` the whole path. Sent to each of the computer's own windows when it connects, for as long as the daemon runs, and to the open ones when a file is found damaged later; Doctor shows a `store:<name>` row too. |
+| `store_recovered` | connection | `sessions.json`, `scheduler/jobs.json` or `audit.db` could not be read at start (ERR2B-04, ERR2B-06), or `sessions.json` was gone: `store` (`sessions`, `jobs` or `audit`), `kept_as` (the damaged file's new name beside it, never written again; empty for a `sessions.json` that was gone, TD-5568), `from_backup` (rows read back from `<name>.bak`, which every save keeps) `rebuilt` (chats rebuilt from their own `sessions/<id>/` folders) and `memory_only` (the audit log could not be opened at all, so this run keeps it in memory). A small file is told the same way (TD-5569): the `stars`, `pins`, folder `trust`, a `project_pins` file, a chat's `queue`, `chat_files` or `grok` conversation, the job `templates`, the `phone_key` or a `setting`. It starts anew, and `kept_as` is its path in the data folder, for `project_pins` the whole path. So are the paired `phones` and `computers`, a chat's `conversation` (made again from its log, see `chat_recovered`) and its `earlier` messages, those from before its log (TD-5574). Sent to each of the computer's own windows when it connects, for as long as the daemon runs, and to the open ones when a file is found damaged later; Doctor shows a `store:<name>` row too. |
 | `event_unreadable` | session | A line of a chat's saved `events.jsonl` could not be read, or names an event this build does not know (ERR2B-05). Made on load at the seq that line held, so a replay has no hole; `kind` is the event's type when the line still names one, else empty. The window says so once per chat. |
+| `chat_recovered` | session | One of a chat's two files could not be read, and the chat goes on with what the other one has (TD-5574). `lost` says which: `conversation` (what the model knows of the chat; made again from the log, so results of older steps may be shortened and pictures are gone) or `log` (what a window shows; it was empty, and what the conversation has comes as `conversation_history`). `kept_as` is the damaged file's new name in the chat's folder, empty when it was gone. Session-scoped, in the log, once per loss; the window shows it as a line of the chat. |
 | `phone_permission_lapsed` | connection | A timed phone permission ran out: `capability`, `label` (its Settings name) and `expired_at`. Sent once per grant when the daemon's expiry timer fires, to the computer's own windows only, never a phone or another computer; a grant switched off by hand sends none. The policy already refuses at the expiry instant; this is how the computer is told (TD-5302). |
 | `mcp_import_preview` | connection | Reply to `preview_mcp_import`: per server its proposed `id`, `transport`, `command` or `url`, `off_box`, `exists`, `refused` (why it cannot be imported), `not_imported` keys, `notes`, and per value its `name`, `target` and `disposition` (`keychain`, `literal`, `needs_input`). Never a value. `error` is set when the text could not be read, with a position and not the text (TD-5253). |
 | `machine_list` | connection | The paired computers: id, name, host, port, `status` (`connected`, `connecting`, `unreachable`, `refused`, `locked`, `outdated`), last seen, paired at, `same_computer` for a self-pair, and a `detail` line. Never a key. The reply to the four machine verbs, and pushed to viewers when one changes; never sent to a machine peer (TD-5015). |

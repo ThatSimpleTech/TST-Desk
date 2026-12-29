@@ -20,6 +20,7 @@ import json
 from collections.abc import Sequence
 from typing import Any
 
+from .compaction import is_window_turn
 from .hooks import HOOK_NOTE_HEADER
 from .local_time import SENT_NOTE_PREFIX
 from .logging import redact_secrets
@@ -39,7 +40,7 @@ def newest_rows(
 ) -> tuple[list[HistoryMessage], bool]:
     """The chat's messages, in order, and whether older ones were left out.
 
-    No system prompt, no done-check feedback, no tool results. *owners*
+    No system prompt, no done-check feedback, no helper's note, no tool results. *owners*
     holds the message of each user turn (a summary once per turn it
     stands for); *first* is the window's first turn.
     """
@@ -70,9 +71,9 @@ def _row(
     if index == 0 and message.role == "system":
         return None
     if message.role == "user":
-        if message.check:
+        if not is_window_turn(message):
             return None
-        text = _cap(_user_text(message.content), TEXT_CAP)
+        text = cap(_user_text(message.content), TEXT_CAP)
         return HistoryMessage(role="user", text=text, user_index=turn_of.get(index))
     if message.role == "assistant":
         return _assistant_row(message)
@@ -82,7 +83,7 @@ def _row(
     folded = sum(1 for turn, owner in enumerate(owners) if owner == index and turn < first)
     if not folded:
         return None
-    text = _cap(content_as_text(message.content), TEXT_CAP)
+    text = cap(content_as_text(message.content), TEXT_CAP)
     return HistoryMessage(role="summary", text=text, folded_turns=folded)
 
 
@@ -96,7 +97,7 @@ def _assistant_row(message: ChatMessage) -> HistoryMessage | None:
         for call in message.tool_calls or []
         if call.function is not None
     ]
-    text = _cap(content_as_text(message.content).strip(), TEXT_CAP)
+    text = cap(content_as_text(message.content).strip(), TEXT_CAP)
     if not text and not tools:
         return None
     return HistoryMessage(role="assistant", text=text, tools=tools)
@@ -183,26 +184,26 @@ def _arguments(raw: str) -> dict[str, Any]:
     try:
         parsed = json.loads(raw) if raw else {}
     except ValueError:
-        return {"arguments": _cap(raw, ARGUMENT_CAP)}
+        return {"arguments": cap(raw, ARGUMENT_CAP)}
     if not isinstance(parsed, dict):
-        return {"arguments": _cap(raw, ARGUMENT_CAP)}
+        return {"arguments": cap(raw, ARGUMENT_CAP)}
     capped = _cap_strings(parsed, depth=0)
     return capped if isinstance(capped, dict) else {}
 
 
 def _cap_strings(value: object, depth: int) -> object:
     if isinstance(value, str):
-        return _cap(value, ARGUMENT_CAP)
+        return cap(value, ARGUMENT_CAP)
     if depth >= 4:
         return value if isinstance(value, int | float | bool) or value is None else "…"
     if isinstance(value, dict):
-        return {_cap(str(k), ARGUMENT_CAP): _cap_strings(v, depth + 1) for k, v in value.items()}
+        return {cap(str(k), ARGUMENT_CAP): _cap_strings(v, depth + 1) for k, v in value.items()}
     if isinstance(value, list):
         return [_cap_strings(v, depth + 1) for v in value]
     return value
 
 
-def _cap(text: str, limit: int) -> str:
+def cap(text: str, limit: int) -> str:
     """*text* redacted, then cut to *limit*: never the other way round."""
     text = redact_secrets(text)
     if len(text) <= limit:

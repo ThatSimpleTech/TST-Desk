@@ -71,7 +71,6 @@ import type {
   SteeringReject,
   Shutdown,
   ListSessions,
-  Ready,
   SessionState,
   AssistantDelta,
   AssistantReasoning,
@@ -682,14 +681,6 @@ describe("Client message fixtures match TypeScript types", () => {
 // ── Daemon events ─────────────────────────────────────────────────────
 
 describe("Daemon event fixtures match TypeScript types", () => {
-  it("ready", () => {
-    const m = fixtures.ready as Ready;
-    expect(m.type).toBe("ready");
-    expect(isString(m.version)).toBe(true);
-    expect(isNumber(m.protocol_version)).toBe(true);
-    expect(isNumber(m.seq)).toBe(true);
-  });
-
   it("session_state", () => {
     const m = fixtures.session_state as SessionState;
     expect(m.type).toBe("session_state");
@@ -1736,13 +1727,13 @@ describe("All fixtures have required shape", () => {
 
   it("every daemon event has a type and seq field", () => {
     const eventTypes = [
-      "ready", "session_state", "conversation_reset", "files_restore_preview", "files_restored", "user_turn", "user_turn_steer", "user_turn_run_permissions", "assistant_delta", "assistant_reasoning", "assistant_delta_response", "assistant_retract", "assistant_retract_goal_met", "tool_call", "tool_result",
+      "session_state", "conversation_reset", "files_restore_preview", "files_restored", "user_turn", "user_turn_steer", "user_turn_run_permissions", "assistant_delta", "assistant_reasoning", "assistant_delta_response", "assistant_retract", "assistant_retract_goal_met", "tool_call", "tool_result",
       "tool_result_truncated", "tool_result_diff", "tool_result_read_only", "tool_result_denied",
       "shell_output", "tool_progress", "approval_request", "approval_request_always_allow", "question_request", "question_answered", "plan_review", "plan_reviewed", "plan_reviewed_rejected", "plan_pinned", "plan_pinned_open", "decision_logged",
       "checkpoint_notice", "verify_result", "cost_update", "boundary_update", "boundary_update_config_trust", "turn_complete", "turn_complete_dropped", "turn_complete_left_open", "turn_retried", "provider_retry", "provider_retry_waiting",
       "tier_state", "tier_state_plan", "tier_state_ultracode", "context_compacted", "context_compacted_manual", "context_compacted_inflight_trim", "context_compacted_clear_stale", "context_compacted_size_refusal", "context_compacted_fold", "context_usage", "task_list", "task_list_dropped", "todo_loop", "todo_loop_advice", "todo_loop_older_asked", "todo_loop_compared", "todo_loop_goal_changed", "todo_loop_goal_by_app", "goal_check", "goal_check_goal", "shell_jobs", "stop_check", "session_goal", "worktree_state", "worktree_state_closed", "session_list_worktree", "session_list_waiting", "steering_reloaded", "rule_activated", "tier_switched",
       "model_fallback", "context_usage_fallback", "tier_state_fallback",
-      "instruction_stack", "instruction_files", "command_list", "context_pins", "session_search_results", "memory_files", "charter", "autonomy_start", "autonomy_summary", "memory_proposal", "steering_proposal", "steering_decision", "session_list", "policy_rules", "error",
+      "instruction_stack", "instruction_files", "command_list", "context_pins", "session_search_results", "memory_files", "charter", "autonomy_start", "autonomy_summary", "memory_proposal", "memory_decision", "chat_recovered", "steering_proposal", "steering_decision", "session_list", "policy_rules", "error",
       "error_with_session", "setup_state", "api_key_validated", "endpoint_models", "local_servers", "model_tested",
       "config_editor", "config_value_rejected",
       "diagnostics_report", "usage_report", "usage_exported", "audit_rows", "audit_exported",

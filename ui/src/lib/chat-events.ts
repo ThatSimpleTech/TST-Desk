@@ -7,7 +7,7 @@
 import { endSafeStart, holdsAutoBind } from "./safe-start.svelte.js";
 import type { BranchSnaps } from "./chat-fork";
 import { applyHeldList, clearHeldPending } from "./chat-held";
-import { applyHistory, nextUserIndex, noteTrimmed, numberUnconfirmed, unconfirmed } from "./chat-history";
+import { applyHistory, nextUserIndex, noteTrimmed, numberUnconfirmed, recoveredCopy, unconfirmed } from "./chat-history";
 import { markResponse, withdrawResponse } from "./chat-retract";
 import { clearFailure, noteFailure } from "./chat-failure";
 import type { Delivery } from "./chat-delivery";
@@ -467,7 +467,18 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
     case "log_trimmed":
       // TD-5201: the replay starts past the chat's start. Never the New
       // chat screen for a chat that had messages.
-      if (event.session_id === state.sessionId) noteTrimmed(state, ctx.allocateId);
+      if (event.session_id === state.sessionId) noteTrimmed(state, ctx.allocateId, event.requested_from_seq);
+      return;
+    case "chat_recovered":
+      if (event.session_id !== state.sessionId) return;
+      state.messages.push({
+        id: ctx.allocateId(),
+        role: "notice",
+        notice: "recovered",
+        text: recoveredCopy(event),
+        complete: true,
+        at: eventMs(event),
+      });
       return;
     case "conversation_history":
       if (event.session_id === state.sessionId) applyHistory(state, event, ctx.allocateId);

@@ -169,6 +169,7 @@ class TestAppendIsAWrite:
         for seq in range(1, 6):
             persist.append_event(SID, _delta(seq))
         persist.remove(SID)
+        persist.prepare(SID)  # a late append alone makes no folder (TD-5574)
         assert persist.append_event(SID, _delta(9)) == AppendResult(earliest_seq=9, trimmed=False)
         assert _disk_seqs(persist) == [9]
 

@@ -5,7 +5,7 @@
 // Pure and DOM-free so the component stays presentational and this logic
 // unit-tests under vitest's node environment.
 
-import { HELD_BACK } from './chat-message';
+import { HELD_BACK, NOT_RUN } from './chat-message';
 import { formatUsd } from './cost-format';
 import { formatDuration } from './duration';
 import type { IconName } from './icons';
@@ -78,6 +78,8 @@ export function entryTone(entry: TimelineEntry): EntryTone {
       if (entry.details.error_code === 'approval_denied') return 'warning';
       // Held back by the work loop, not broken (TD-5536).
       if (entry.details.error_code === HELD_BACK) return 'warning';
+      // The person pressed Stop before it ran (TD-5574).
+      if (entry.details.error_code === NOT_RUN) return 'warning';
       return entry.details.status === 'error' ? 'danger' : 'success';
     case 'compaction':
     case 'approval':

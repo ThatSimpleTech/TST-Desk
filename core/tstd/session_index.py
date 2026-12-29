@@ -114,6 +114,14 @@ INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', '{SCHEMA_VERSIO
 """
 
 
+#: What SQLite says of a file that is damaged, not busy, missing or full.
+_DAMAGED = frozenset({sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB})
+
+
+def _damaged(error: BaseException) -> bool:
+    return (getattr(error, "sqlite_errorcode", 0) & 0xFF) in _DAMAGED
+
+
 class IndexUnavailable(Exception):
     """The index could not be opened (no FTS5, an unreadable file, a newer schema)."""
 
@@ -540,8 +548,24 @@ class SessionIndex:
                     "session index search failed",
                     extra={"extra_fields": {"error": str(e)}},
                 )
+                if _damaged(e):
+                    self._give_up_damaged(e)
                 raise IndexUnavailable(str(e) or type(e).__name__) from e
         return []
+
+    def _give_up_damaged(self, error: sqlite3.Error) -> None:
+        """A search met the damage (read lock held): off now, and made anew from the
+        chats' logs at the next start, which finds no file (TD-5574)."""
+        if self._reader is not None:
+            self._reader.close()
+            self._reader = None
+        with self._lock:
+            if self._conn is not None:
+                self._conn.close()
+                self._conn = None
+            self._live.clear()
+            self._failed = str(error)
+            self._discard()
 
     def _ranked(
         self,
@@ -601,7 +625,7 @@ class SessionIndex:
         if self._failed is not None:
             raise IndexUnavailable(self._failed)
         try:
-            self._conn = self._open()
+            self._conn = self._open_or_make_anew()
         except (sqlite3.Error, OSError, IndexUnavailable) as e:
             self._failed = str(e) or type(e).__name__
             log.warning(
@@ -614,7 +638,7 @@ class SessionIndex:
     def _read_db(self) -> sqlite3.Connection:
         """The search connection; opened after :meth:`_db` made the file."""
         if self._reader is None:
-            reader = sqlite3.connect(self._path, check_same_thread=False)
+            reader = self._connect()
             try:
                 reader.execute("PRAGMA query_only=ON")
             except BaseException:
@@ -623,7 +647,51 @@ class SessionIndex:
             self._reader = reader
         return self._reader
 
+    def _open_or_make_anew(self) -> sqlite3.Connection:
+        """The file, or a new one in place of a damaged one (TD-5574).
+
+        A damaged file turned the search over all chats off for good. It is
+        only a view of the chats' logs, and the start-up catch-up fills the
+        new one from them. The damaged one is not kept: it would go on
+        holding the words of chats that are deleted later.
+        """
+        try:
+            return self._open()
+        except sqlite3.Error as e:
+            if not _damaged(e) or read_only() is not None:
+                raise
+            log.warning(
+                "session index damaged; making it anew from the chats' logs",
+                extra={"extra_fields": {"path": str(self._path), "error": str(e)}},
+            )
+            self._discard()
+            return self._open()
+
+    def _discard(self) -> None:
+        """Delete the file and what SQLite keeps beside it."""
+        if read_only() is not None:  # UPGRADE-02: a newer version's folder
+            return
+        for end in ("-wal", "-shm", ""):
+            with contextlib.suppress(OSError):
+                self._path.with_name(INDEX_FILE + end).unlink(missing_ok=True)
+
+    def _connect(self) -> sqlite3.Connection:
+        """A connection; one that writes nothing, not even beside the file, in a newer
+        version's folder (UPGRADE-02, TD-5574)."""
+        if read_only() is None:
+            return sqlite3.connect(self._path, check_same_thread=False)
+        uri = f"{self._path.absolute().as_uri()}?mode=ro&immutable=1"
+        return sqlite3.connect(uri, uri=True, check_same_thread=False)
+
     def _open(self) -> sqlite3.Connection:
+        if read_only() is not None:
+            conn = self._connect()
+            try:
+                self._check_schema(conn)
+            except BaseException:
+                conn.close()
+                raise
+            return conn
         self._path.parent.mkdir(parents=True, exist_ok=True)
         # Created 0600 before SQLite opens it; the -wal and -shm files
         # SQLite makes beside it copy the main file's mode.
@@ -631,31 +699,36 @@ class SessionIndex:
         os.close(fd)
         with contextlib.suppress(OSError):
             os.chmod(self._path, 0o600)
-        conn = sqlite3.connect(self._path, check_same_thread=False)
+        conn = self._connect()
         try:
             conn.execute("PRAGMA journal_mode=WAL")
             # The log on disk is the record; a power cut that loses the
             # last commits is repaired by the next catch-up.
             conn.execute("PRAGMA synchronous=NORMAL")
-            row = conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name='meta'"
-            ).fetchone()
-            if row is not None:
-                found = conn.execute(
-                    "SELECT value FROM meta WHERE key = 'schema_version'"
-                ).fetchone()
-                if found is not None and int(found[0]) > SCHEMA_VERSION:
-                    raise IndexUnavailable(
-                        f"index schema {found[0]} is newer than this TST Desk ({SCHEMA_VERSION})"
-                    )
+            has_schema = self._check_schema(conn)
             conn.executescript(f"BEGIN;{_SCHEMA}COMMIT;")
-            if row is None:
+            if not has_schema:
                 _note_words(conn, "none")
                 conn.commit()
         except BaseException:
             conn.close()
             raise
         return conn
+
+    @staticmethod
+    def _check_schema(conn: sqlite3.Connection) -> bool:
+        """Whether the file has tables; refuses those of a newer version."""
+        row = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='meta'"
+        ).fetchone()
+        if row is None:
+            return False
+        found = conn.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+        if found is not None and int(found[0]) > SCHEMA_VERSION:
+            raise IndexUnavailable(
+                f"index schema {found[0]} is newer than this TST Desk ({SCHEMA_VERSION})"
+            )
+        return True
 
     def _live_for(self, conn: sqlite3.Connection, session_id: str) -> _Live:
         live = self._live.get(session_id)

@@ -42,6 +42,7 @@ from .data_version import read_only
 from .late import segno
 from .logging import get_logger
 from .protocol import PairingCode, RemoteDeviceSummary
+from .store_recovery import note_kept
 
 log = get_logger("tstd.remote_devices")
 
@@ -395,6 +396,7 @@ class RemoteDeviceRegistry:
             "remote devices file unreadable; set aside and starting empty",
             extra={"extra_fields": {"path": str(target)}},
         )
+        note_kept(target, "phones")  # the windows say why all have to be paired again (TD-5574)
 
     def save(self) -> None:
         """Atomic temp + rename, chmod 0600."""

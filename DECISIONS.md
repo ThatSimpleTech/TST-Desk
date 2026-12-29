@@ -24516,3 +24516,30 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - Other events take the waiting pieces with them into the log. Other option: they wait too. A Stop or a question
   would come a tenth of a second late.
 - Answers from the Grok CLI are not joined: it hands over its text in its own way, and that wasn't measured.
+
+## 2026-12-28 — TD-5574: the chat itself: stop, order, what is kept and what every window is told (Class B)
+
+- The person's own messages and the endings of turns and chats go to a window after they are on the disk; the pieces
+  of an answer still go at once. What comes after a message that is being saved waits with it, because a window takes
+  the numbers in order. Other option: save everything first. Each piece would wait for the disk.
+- A Stop that comes between a message and the start of its turn is for that turn. One that lands as a turn ends is for
+  the turn that ended, as before, and doesn't stop the next one.
+- After Stop no further call of the same batch begins, and the fixed wait of 0.05 s before each call is gone: the loop
+  gives way once and looks.
+- Messages the log lets go of are written into `earlier.json` before the log is shortened. When that fails the log
+  stays as long as it is until the next try. Other option: count the person's messages apart in the log's limit. One
+  long chat would then have a log without end.
+- A damaged conversation is made again from the log, with what was said and without what the tools gave back, and the
+  chat says so. Before, it could be read but not continued.
+- A damaged search index is deleted and made anew, not kept beside the new one: it would go on holding the words of
+  chats that are deleted later, and all of it comes from the chats' logs.
+- That a file was found damaged is told until a window on this computer or a Doctor report showed it, over a restart
+  too. `tst` in a terminal and a phone don't count: neither shows it.
+- Every answer that carries the settings is sent to the other windows, at the one place that all answers pass. Other
+  option: each of some 25 switches tells them itself, and the next new one forgets it. A question for the settings
+  tells nobody.
+- A memory note that was decided is closed in the chat's log (`memory_decision`). A note whose proposal a restart took
+  away gets `expired` at the first click, because nothing can accept it any more.
+- `ready` was declared and never sent; it is gone. The copied diagnostics take the protocol number from the handshake.
+- At a quit the turns' rows are the first thing written, and the audit log closes after the last model call. No time
+  was added to the 5 s.

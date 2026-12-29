@@ -15,8 +15,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import time
+from collections.abc import Sequence
 from dataclasses import replace
 
+from ..protocol import WorkerStep
 from ..session import Session
 from ..worker_jobs import CURRENT_JOB, WorkerJob
 from .delegate import ChildTask, bound_runtime, run_child_task
@@ -212,9 +214,24 @@ async def _run(
 
 
 def _had(job: WorkerJob) -> str:
+    """What a stopped worker leaves: its last words, what it did last, and where its
+    files are (TD-5574). Its last words alone were nothing for one that had only
+    read and run things so far, and the branch with its files was not named."""
     replies = [s.text for s in job.steps if s.kind == "reply"]
-    why = job.stopped or "stopped"
-    return replies[-1] if replies else f"Worker stopped: {why}."
+    # What was said last when its worktree was settled, if it had one.
+    files = [s.text for s in job.steps[-1:] if job.worktree_path and s.kind == "note"]
+    parts = replies[-1:] or [f"Worker stopped: {job.stopped or 'stopped'}."]
+    if lines := _last_steps([s for s in job.steps if s.kind in ("tool_call", "tool_result")]):
+        parts.append("Its last steps:\n" + "\n".join(lines))
+    return "\n\n".join([*parts, *files])
+
+
+def _last_steps(steps: Sequence[WorkerStep]) -> list[str]:
+    lines = []
+    for step in steps[-_STEPS_SHOWN:]:
+        text = " ".join(step.text.split())[:_STEP_CHARS]
+        lines.append(f"  {step.kind}{f' {step.tool}' if step.tool else ''}: {text}")
+    return lines
 
 
 def _describe(job: WorkerJob, *, steps: bool) -> str:
@@ -226,10 +243,7 @@ def _describe(job: WorkerJob, *, steps: bool) -> str:
     )
     if not steps:
         return head
-    lines = [head]
-    for step in job.steps[-_STEPS_SHOWN:]:
-        text = " ".join(step.text.split())[:_STEP_CHARS]
-        lines.append(f"  {step.kind}{f' {step.tool}' if step.tool else ''}: {text}")
+    lines = [head, *_last_steps(job.steps)]
     if not job.live:
         lines.append(f"Summary:\n{job.summary}")
     return "\n".join(lines)

@@ -15,7 +15,7 @@ from collections.abc import Awaitable, Callable, Iterable, Iterator
 from contextlib import AbstractAsyncContextManager
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
-from itertools import pairwise
+from itertools import chain, pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, cast
 
@@ -62,6 +62,7 @@ from .protocol import (
     ToolResult,
     TurnAttachment,
     TurnComplete,
+    UserTurn,
     WorkerJobInfo,
     WorkerResult,
     WorkGoal,
@@ -329,6 +330,11 @@ class SessionEventLog:
         self._seq = 0
         self._lock = asyncio.Lock()
         self._new_event = asyncio.Event()
+        # The numbers of the events a window is told only once they are saved
+        # (TD-5574). What comes after one waits with it: a window reads the
+        # log in order.
+        self._unsaved: set[int] = set()
+        self._first: list[EventSubscriber] = []
         self._subscribers: list[EventSubscriber] = []
         # A key split across a stream's chunks (TD-5451): each chunk is read
         # after what came before it in its stream.
@@ -343,14 +349,19 @@ class SessionEventLog:
         self._quiet: dict[tuple[str, str | None, str | None], asyncio.TimerHandle] = {}
         self._quiet_sends: set[asyncio.Task[None]] = set()
 
-    def subscribe(self, callback: EventSubscriber) -> None:
-        """Register a callback to be notified of new events."""
-        self._subscribers.append(callback)
+    def subscribe(self, callback: EventSubscriber, *, first: bool = False) -> None:
+        """Register a callback to be notified of new events, *first* before the others.
+
+        A list of its own for those: put at the front of the others while they are
+        being told of an event, it would have one of them told twice.
+        """
+        (self._first if first else self._subscribers).append(callback)
 
     def unsubscribe(self, callback: EventSubscriber) -> None:
         """Remove a previously registered callback."""
-        with contextlib.suppress(ValueError):
-            self._subscribers.remove(callback)
+        for told in (self._first, self._subscribers):
+            with contextlib.suppress(ValueError):
+                told.remove(callback)
 
     async def add(self, event: DaemonEvent) -> DaemonEvent:
         """Append an event, stamping it with the next monotonic seq.
@@ -434,13 +445,36 @@ class SessionEventLog:
         async with self._lock:
             for event in events:
                 self._stamp(event)
+            seqs = [event.seq for event in events]
         # Notify subscribers outside the lock so they can read the log
-        for event in events:
-            for sub in self._subscribers:
-                try:
-                    await sub(event, self)
-                except Exception:
-                    log.exception("event subscriber failed")
+        try:
+            for event in events:
+                for sub in chain(self._first, self._subscribers):
+                    try:
+                        await sub(event, self)
+                    except Exception:
+                        log.exception("event subscriber failed")
+                self.saved(event)
+        finally:
+            # Also when nothing saves this log, or the write was given up.
+            if not self._unsaved.isdisjoint(seqs):
+                self._unsaved.difference_update(seqs)
+                self._wake()
+
+    def saved(self, event: DaemonEvent) -> None:
+        """*event* is on disk, so the windows may be told (TD-5574)."""
+        if event.seq in self._unsaved:
+            self._unsaved.discard(event.seq)
+            self._wake()
+
+    @property
+    def shown_seq(self) -> int:
+        """The last number a window may be told: all before it that has to be saved is."""
+        return min(self._unsaved) - 1 if self._unsaved else self._seq
+
+    def _wake(self) -> None:
+        self._new_event.set()
+        self._new_event = asyncio.Event()
 
     def _stamp(self, event: DaemonEvent) -> None:
         """Give *event* the next seq and store it (the lock held)."""
@@ -456,8 +490,9 @@ class SessionEventLog:
             event.ts = time.time()
         share_repeated(event)
         self._events.append(event)
-        self._new_event.set()
-        self._new_event = asyncio.Event()
+        if self._subscribers and _saved_first(event):
+            self._unsaved.add(event.seq)
+        self._wake()
 
     def _scrub_stream(self, event: DaemonEvent) -> tuple[list[DaemonEvent], DaemonEvent | None]:
         """A streamed chunk, scrubbed after the rest of its stream (TD-5451).
@@ -553,14 +588,13 @@ class SessionEventLog:
         return False
 
     async def wait_for_new_event(self, seen_seq: int) -> int:
-        """Wait until a new event beyond `seen_seq` is available.
+        """Wait until a window may be told an event beyond `seen_seq`.
 
-        Returns the new last_seq.
+        Returns the last such number (``shown_seq``).
         """
-        if self._seq > seen_seq:
-            return self._seq
-        await self._new_event.wait()
-        return self._seq
+        while self.shown_seq <= seen_seq:
+            await self._new_event.wait()
+        return self.shown_seq
 
     @property
     def last_seq(self) -> int:
@@ -568,8 +602,8 @@ class SessionEventLog:
 
     @property
     def earliest_seq(self) -> int:
-        """Smallest seq still in the window. ``1`` when the log is empty."""
-        return self._events[0].seq if self._events else 1
+        """Smallest seq still in the window; the next one's when the log is empty."""
+        return self._events[0].seq if self._events else self._seq + 1
 
     @property
     def all_events(self) -> list[DaemonEvent]:
@@ -592,6 +626,21 @@ class SessionEventLog:
         self._events = ordered
         self._ordered = True
         self._seq = max(event.seq for event in ordered) if ordered else 0
+
+    def begins_later(self) -> None:
+        """This empty log had events once (TD-5574): what comes now is not its first, so a
+        window that opens the chat is told so and sent what the conversation has."""
+        if not self._events and self._seq == 0:
+            self._seq = 1
+
+
+def _saved_first(event: DaemonEvent) -> bool:
+    """Whether *event* goes to disk before any window is told (TD-5574): the person's own
+    messages and how a turn or a chat ended. A kill between the two lost a message the
+    person had seen in the chat. An answer's pieces are shown at once, as they come."""
+    if isinstance(event, SessionStateEvent):
+        return event.state in ("complete", "failed", "cancelled")
+    return isinstance(event, UserTurn | ConversationReset | TurnComplete)
 
 
 def _seq_of(event: DaemonEvent) -> int:
@@ -643,6 +692,10 @@ class Session:
         self._cancel_event = asyncio.Event()
         # Stop the in-flight turn without ending the session (TD-5003).
         self._stop_turn_event = asyncio.Event()
+        # Whether the loop is at a turn now, and whether the Stop that is set
+        # came before it took up a message on its way (TD-5574).
+        self._at_turn = False
+        self._stop_next_turn = False
         self._user_message_queue: asyncio.Queue[QueuedUserMessage] = asyncio.Queue()
         # TD-5155: what the daemon accepted and no turn has logged yet
         # (``_waiting``, in queue order), and what a restart brought back
@@ -1021,6 +1074,7 @@ class Session:
 
         if isinstance(event, TurnComplete):
             self._open_turns = max(0, self._open_turns - 1)
+            self._at_turn = False
             self._steer_turn = None
             self.run_permissions = None
             self.server_wait.over()
@@ -1185,7 +1239,9 @@ class Session:
 
         ``cancel`` ends the session. This does not. An idle session ignores
         it, so a click that lands as the turn finishes cannot kill the next
-        one. A paused turn returns to ``running``; the loop then seals the
+        one. A message sent and not taken up yet is not idle: the Stop is for
+        its turn, also in a chat whose loop is only starting (TD-5574). A
+        paused turn returns to ``running``; the loop then seals the
         turn instead of continuing it. A running after-write review is not
         idle: Stop ends it (TD-5151).
         """
@@ -1194,8 +1250,11 @@ class Session:
         side = self.side_work_in_flight
         if self._state == "running" and not (self.turn_in_flight or self.review_in_flight or side):
             return
-        if self._state not in ("running", "awaiting_approval", "paused") and not side:
+        starting = self._state == "idle" and self.turn_in_flight
+        if self._state not in ("running", "awaiting_approval", "paused") and not (side or starting):
             return
+        if self.turn_in_flight and not self._at_turn and not self.review_in_flight:
+            self._stop_next_turn = True
         self._stop_turn_event.set()
         for pending in self._pending_approvals.values():
             if not pending.future.done():
@@ -1211,7 +1270,21 @@ class Session:
 
     def acknowledge_stop_turn(self) -> None:
         """Drop the stop flag once the loop has finished that turn."""
+        self._stop_next_turn = False
         self._stop_turn_event.clear()
+
+    def take_up_turn(self) -> None:
+        """The loop took a message off the queue: its turn begins (TD-5574).
+
+        A Stop still set is the last turn's, landed as that ended, and is
+        dropped. One that came with no turn running, while this message was
+        on its way, was pressed to stop this one and stays.
+        """
+        self._at_turn = True
+        if self._stop_next_turn:
+            self._stop_next_turn = False
+        else:
+            self._stop_turn_event.clear()
 
     @property
     def stop_turn_requested(self) -> bool:
@@ -2501,7 +2574,10 @@ class SessionRunner:
         """
         session = self.session
         try:
+            from .worker_turn import inject_worker_notes
+
             await session.workers.stop_all("the turn failed")
+            await inject_worker_notes(session, session.conversation)
             sealed = crashed_turn(
                 session.event_log.all_events,
                 session_id=session.id,

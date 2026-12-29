@@ -58,7 +58,6 @@ export const CONNECTION_SCOPED: ReadonlySet<string> = new Set([
  * mirrors `DaemonEventUnion` explicitly and must be kept in sync with it.
  */
 const KNOWN_EVENT_TYPES = new Set([
-  "ready",
   "session_state",
   "conversation_reset",
   "files_restore_preview", // TD-5125
@@ -115,6 +114,7 @@ const KNOWN_EVENT_TYPES = new Set([
   "autonomy_start",
   "autonomy_summary", // TD-4303
   "memory_proposal",
+  "memory_decision", // TD-5574
   "steering_proposal", // TD-5140
   "steering_decision", // TD-5140
   "session_list",
@@ -125,6 +125,7 @@ const KNOWN_EVENT_TYPES = new Set([
   "phone_change", // TD-5279
   "store_recovered", // ERR2B-04
   "event_unreadable", // ERR2B-05
+  "chat_recovered", // TD-5574
   "phone_permission_lapsed", // TD-5302
   "schedule_proposal", // TD-5263
   "schedule_proposal_decision",
@@ -593,7 +594,7 @@ export class ProtocolClient {
     socket.onopen = () => {
       if (this.socket !== socket) return;
       this.lastFrameAt = Date.now();
-      // hello carries the auth token; the daemon replies hello_ack then ready.
+      // hello carries the auth token; the daemon replies hello_ack.
       socket.send(
         JSON.stringify({ type: "hello", token: info!.token, version: this.opts.protocolVersion ?? 1, features }),
       );

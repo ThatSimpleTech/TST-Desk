@@ -54,12 +54,14 @@ class FileChanges:
         # What each file held when it was last read, its stamp then, and whether that
         # stamp was old enough to tell the next change.
         self._read: dict[Path, tuple[str, tuple[int, ...], bool]] = {}
+        # Where the files of ``_unsaid`` lie: :func:`placed`, and :func:`resolved` of that.
+        self._places: dict[str, tuple[Path | None, Path | None]] = {}
 
     async def before(self, calls: Sequence[Call], root: Path, also: Sequence[str] = ()) -> None:
         """Read what *calls* are about to change; *also* are files to look out for besides."""
         self._root, self._lines, self._before = root, {}, {}
         self._known = self.edited | {f for f in (resolved(file, root) for file in also) if f}
-        self._after, self._unsaid = {}, {}
+        self._after, self._unsaid, self._places = {}, {}, {}
         if any(name in WRITES or name.startswith("shell") for name, _ in calls):
             await asyncio.to_thread(self._look, list(calls), root)
 
@@ -73,15 +75,24 @@ class FileChanges:
     async def after(self, calls: Sequence[Call]) -> None:
         """Read the same files again, once *calls* have run: those of the batch that took
         effect and may have changed files."""
-        if not self._before:
-            return
-        self._after = await asyncio.to_thread(self._states, self._before)
+        if self._before:
+            await asyncio.to_thread(self._look_again, list(calls))
+
+    def _look_again(self, calls: Sequence[Call]) -> None:
+        self._after = self._states(self._before)
         said = set[Path]().union(*(self._said(*call) for call in calls))
         unsaid = sorted(str(path) for path in self._known - said if self.changed(path))
         if calls and unsaid:
             scripts = [call for call in calls if self._may_write_more(*call)]
             _, arguments = scripts[-1] if scripts else calls[0]
             self._unsaid[_key(arguments)] = tuple(unsaid)
+            # Here and not on the thread that serves all chats: a command may change
+            # thousands of files (TD-5574).
+            self._places = {file: _where(file, self._root) for file in unsaid}
+
+    def where(self, file: str, root: Path | None) -> tuple[Path | None, Path | None]:
+        """Where *file* lies, the name as it stands and with every link followed."""
+        return self._places.get(file) or _where(file, root)
 
     def _states(self, paths: Collection[Path]) -> dict[Path, _State | None]:
         return {path: self._state(path) for path in paths}
@@ -160,7 +171,7 @@ class FileChanges:
         if line is None:
             return shell_edits(command, root)
         edits = line.edits(self._happened, self._unsaid.get(command, ()))
-        places = [placed(file, root) for file in (*edits.before, *edits.after)]
+        places = [self.where(file, root)[0] for file in (*edits.before, *edits.after)]
         self.edited |= {path for path in places if path and not _is_folder(self._after.get(path))}
         return edits
 
@@ -239,6 +250,11 @@ def placed(file: str, root: Path | None) -> Path | None:
         return Path(os.path.realpath(folder), name)
     except (OSError, ValueError):
         return None
+
+
+def _where(file: str, root: Path | None) -> tuple[Path | None, Path | None]:
+    place = placed(file, root)
+    return place, resolved(str(place), root) if place is not None else None
 
 
 def _stamp(found: os.stat_result) -> tuple[int, ...]:

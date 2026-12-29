@@ -52,4 +52,15 @@ describe("store_recovered", () => {
     const pins = storeRecoveredNotice({ store: "project_pins", kept_as: "/w/.tst/context/pins.yaml.damaged-x", from_backup: 0, rebuilt: 0 });
     expect(pins.body).toContain("kept as /w/.tst/context/pins.yaml.damaged-x and will not");
   });
+
+  it("says what became of the paired devices and of a chat's memory (TD-5574)", () => {
+    const row = { from_backup: 0, rebuilt: 0 };
+    const phones = storeRecoveredNotice({ ...row, store: "phones", kept_as: "remote-devices.yaml.corrupt-1" });
+    expect(phones.title).toBe("The list of paired phones could not be read");
+    expect(phones.body).toContain("They have to be paired again. The unreadable file was kept as remote-devices.yaml.corrupt-1");
+    const chat = storeRecoveredNotice({ ...row, store: "conversation", kept_as: "sessions/s/conversation.json.damaged-1" });
+    expect(chat.title).toBe("What the agent knew of a chat could not be read");
+    expect(chat.body).toContain("made again from the record of the chat");
+    expect(chat.body).not.toContain("Nothing could be recovered");
+  });
 });

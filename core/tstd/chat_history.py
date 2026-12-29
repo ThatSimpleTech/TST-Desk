@@ -22,7 +22,7 @@ from collections.abc import Sequence
 
 from .attachments import IMAGE_NOTE_OPENING
 from .chat_history_rows import has_images, newest_rows, plain, typed_text
-from .compaction import summary_user_turns
+from .compaction import is_window_turn, summary_user_turns
 from .hooks import HOOK_BLOCKED_NOTE
 from .logging import redact_structure
 from .protocol import (
@@ -103,7 +103,7 @@ def _turn_owners(conversation: Sequence[ChatMessage]) -> list[int]:
         if index == 0 and message.role == "system":
             continue
         if message.role == "user":
-            if not message.check:
+            if is_window_turn(message):
                 owners.append(index)
             continue
         folded = summary_user_turns(message)
@@ -265,7 +265,7 @@ def _last_reply_before(conversation: Sequence[ChatMessage], owner: int) -> int:
         role = conversation[index].role
         if role == "assistant":
             return index
-        if role == "user" and not conversation[index].check:
+        if is_window_turn(conversation[index]):
             break
     return owner
 
@@ -295,7 +295,7 @@ def _streamed_boundary(
         joined = ""
         for index in range(len(conversation) - 1, -1, -1):
             message = conversation[index]
-            if message.role == "user" and not message.check:
+            if is_window_turn(message):
                 break
             if message.role != "assistant":
                 continue
@@ -309,6 +309,6 @@ def _streamed_boundary(
     if not finished:
         return len(conversation)
     for index in range(len(conversation) - 1, -1, -1):
-        if conversation[index].role == "user" and not conversation[index].check:
+        if is_window_turn(conversation[index]):
             return index + 1
     return None

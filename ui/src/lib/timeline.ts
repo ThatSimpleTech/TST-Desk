@@ -20,7 +20,7 @@
 // activity kinds shown here.
 
 import type { ContextCompacted, DaemonEventUnion, AfterWriteRun, ModelFallback, SessionState, TurnComplete, UserTurn } from "./protocol";
-import { HELD_BACK } from "./chat-message";
+import { HELD_BACK, NOT_RUN } from "./chat-message";
 import { formatTokens } from "./context-gauge";
 import { wasForApp } from "./app-ask";
 
@@ -339,9 +339,11 @@ export function eventToEntry(event: DaemonEventUnion): TimelineEntry | null {
               ? "Waiting for the goal first"
               : event.error_code === HELD_BACK
                 ? "Not run yet"
-                : event.status === "success"
-                  ? "Result"
-                  : "Error",
+                : event.error_code === NOT_RUN
+                  ? "Not run"
+                  : event.status === "success"
+                    ? "Result"
+                    : "Error",
         preview: truncate(event.output),
         details: {
           status: event.status,

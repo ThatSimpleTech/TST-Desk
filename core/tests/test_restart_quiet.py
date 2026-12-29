@@ -61,8 +61,13 @@ async def _seed(
     await store._persist()
     persist = SessionPersist(data_dir)
     persist.prepare(sid)
+    # Without its conversation a chat goes on from its log (TD-5574): one that is
+    # only read has nothing in the log to go on from either.
+    first: DaemonEvent = AssistantDelta(session_id=sid, delta="oh ", seq=1)
+    if conversation:
+        first = UserTurn(session_id=sid, turn_id="t1", content=f"hello {sid}", seq=1)
     turn: list[DaemonEvent] = [
-        UserTurn(session_id=sid, turn_id="t1", content=f"hello {sid}", seq=1),
+        first,
         AssistantDelta(session_id=sid, delta="hi", seq=2),
         TurnComplete(session_id=sid, tokens=1, cost=0, tier="brain", duration=0.1, seq=3),
     ]

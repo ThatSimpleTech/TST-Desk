@@ -298,3 +298,68 @@ def test_in_a_newer_versions_folder_the_damaged_file_stays(
     assert [p.name for p in tmp_path.iterdir()] == ["session_stars.yaml"]
     assert path.read_bytes() == NOT_TEXT
     assert [row.kept_as for row in kept_files(tmp_path, ())] == ["session_stars.yaml"]
+
+
+@pytest.mark.parametrize(
+    ("name", "store"), [("remote-devices.yaml", "phones"), ("computers.yaml", "computers")]
+)
+async def test_the_paired_phones_and_computers_that_are_lost_are_told(
+    tmp_path: Path, fleet: Fleet, name: str, store: str
+) -> None:
+    """TD-5574: they had to be paired again, and nothing said why."""
+    data = tmp_path / "data"
+    await _a_chat(data, tmp_path / "ws")
+    (data / name).write_bytes(BROKEN)
+    daemon = await fleet.start(data)
+    async with window(daemon) as ws:
+        told = await ask(ws, {"type": "run_diagnostics"}, "store_recovered")
+        assert told["store"] == store
+        assert (data / told["kept_as"]).read_bytes() == BROKEN
+        report = await recv_until(ws, lambda f: f["type"] == "diagnostics_report")
+        [row] = [c for c in report["checks"] if c["name"] == f"store:{store}"]
+        assert row["detail"].startswith(name) and told["kept_as"] in row["detail"]
+
+
+async def test_what_a_run_without_a_window_found_is_told_by_the_next(
+    tmp_path: Path, fleet: Fleet, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TD-5574: a scheduled job's start found the damage, and nobody ever heard of it."""
+    data = tmp_path / "data"
+    await _a_chat(data, tmp_path / "ws")
+    (data / "session_stars.yaml").write_bytes(BROKEN)
+
+    async def seen(daemon: Any, features: list[str] | None = None) -> list[str]:
+        async with window(daemon, features) as ws:
+            await ws.send(json.dumps({"type": "list_sessions"}))
+            stores = []
+            while (frame := await recv_until(ws, lambda _: True))["type"] != "session_list":
+                if frame["type"] == "store_recovered":
+                    stores.append(frame["store"])
+            return stores
+
+    async def next_run(daemon: Any) -> Any:
+        await fleet.stop(daemon)
+        monkeypatch.setattr(store_recovery, "_KEPT", [])  # another process
+        return await fleet.start(data)
+
+    daemon = await next_run(await fleet.start(data))
+    assert await seen(daemon) == ["stars"]  # `tst` reads past it: it is no window
+    daemon = await next_run(daemon)
+    assert await seen(daemon, ["history"]) == ["stars"]
+
+    # Found after that window went: the next run says it, and not the old one again.
+    (data / "sessions" / "s1" / "queued.json").write_bytes(BROKEN)
+    store_recovery.note_kept(data / "sessions" / "s1" / "queued.json", "queue")
+    await seen(daemon)
+    await eventually((data / store_recovery.UNTOLD_FILE).exists)
+    daemon = await next_run(daemon)
+    assert await seen(daemon, ["history"]) == ["queue"]
+    daemon = await next_run(daemon)
+    assert await seen(daemon, ["history"]) == []
+    assert not (data / store_recovery.UNTOLD_FILE).exists()
+
+
+def test_an_untold_file_that_cannot_be_read_stops_nothing(tmp_path: Path) -> None:
+    for damage in (NOT_TEXT, BROKEN, b"3", b'[{"store": "stars"}]'):
+        (tmp_path / store_recovery.UNTOLD_FILE).write_bytes(damage)
+        assert store_recovery.load_untold(tmp_path) == []

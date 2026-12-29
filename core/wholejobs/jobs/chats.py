@@ -1,5 +1,6 @@
 """The list of chats and the search in them."""
 
+import asyncio
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -248,7 +249,7 @@ async def search_in_chats(j: Job) -> None:
     equal(await search("wheelbarrow"), [], "what is found of a deleted chat")
     await finds("oranges", (kitchen, "assistant"))
 
-    # With a broken index the search says so, and the app is there all the same.
+    # A broken index is made anew from the chats, and the app is there all the same.
     await j.engine.end()
     await window.closed()
     for part in j.data.glob("session_index.db*"):
@@ -256,6 +257,11 @@ async def search_in_chats(j: Job) -> None:
     (j.data / "session_index.db").write_text("no database at all, just text\n" * 40)
     window.chat = ""
     await j.start_again(window)
-    found = await window.ask("search_sessions", "session_search_results", query="marmalade")
-    equal((found["hits"], found["available"]), ([], False), "a search in a broken index")
+    async with asyncio.timeout(60):  # the chats are read into it beside the window
+        names = j.files_with("Marmalade")
+        while not any("session_index" in name for name in names):
+            await asyncio.sleep(0.05)
+            names = j.files_with("Marmalade")
+    await finds("marmalade", (kitchen, "assistant"))
+    equal(await search("wheelbarrow"), [], "what the new index finds of a deleted chat")
     equal([row["session_id"] for row in await _rows(window)], [kitchen], "the list of chats")

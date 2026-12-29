@@ -414,9 +414,14 @@ def _closed_on_a_fault(closed: ConnectionClosed) -> str | None:
     return f"{int(sent.code)} {sent.reason}".strip()
 
 
+#: Printed by ``tst attach`` where the chat's log no longer has what came next.
+MESSAGES_MISSING = "(some messages are missing here)"
+
+
 async def _stream_attached(ws: Any, session_id: str) -> int:
     """Replay + live. Stays on the socket until detach or the daemon drops."""
     printed = False
+    seen = 0  # the number of the last event; a frame outside the log has 1
     try:
         while True:
             event = await _recv_event(ws, None)
@@ -430,6 +435,17 @@ async def _stream_attached(ws: Any, session_id: str) -> int:
                 continue
             if event.get("session_id") != session_id:
                 continue
+            seq = event.get("seq")
+            if typ == "log_trimmed" or (isinstance(seq, int) and 0 < seen < seq - 1):
+                # TD-5574: a piece was missing in the text, and nothing said so.
+                _finish_assistant_line(printed)
+                printed = False
+                print(MESSAGES_MISSING)
+            if typ == "log_trimmed":
+                seen = 0  # what comes next is where the log begins now
+                continue
+            if isinstance(seq, int):
+                seen = max(seen, seq)
             if typ == "approval_request":
                 _finish_assistant_line(printed)
                 printed = False

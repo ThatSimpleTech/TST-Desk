@@ -729,6 +729,18 @@ const STORES: Record<Exclude<StoreRecovered["store"], "audit" | "setting">, stri
   grok: "A chat's link to its Grok conversation",
   templates: "Your job templates file",
   phone_key: "The key for phones",
+  // TD-5574
+  phones: "The list of paired phones",
+  computers: "The list of paired computers",
+  conversation: "What the agent knew of a chat",
+  earlier: "The older messages of a chat",
+};
+
+/** TD-5574: what became of it, where that is neither rows read back nor nothing. */
+const WHAT_NOW: Partial<Record<StoreRecovered["store"], string>> = {
+  conversation: "It was made again from the record of the chat, and the chat goes on.",
+  phones: "They have to be paired again.",
+  computers: "They have to be paired again.",
 };
 
 export function storeRecoveredNotice(event: {
@@ -758,7 +770,9 @@ export function storeRecoveredNotice(event: {
   const back: string[] = [];
   if (event.from_backup > 0) back.push(`${event.from_backup} from the last good copy`);
   if (event.rebuilt > 0) back.push(`${event.rebuilt} rebuilt from their folders`);
-  const recovered = back.length > 0 ? `Recovered ${back.join(" and ")}.` : "Nothing could be recovered from it.";
+  const recovered =
+    WHAT_NOW[event.store] ??
+    (back.length > 0 ? `Recovered ${back.join(" and ")}.` : "Nothing could be recovered from it.");
   if (!event.kept_as) {
     // TD-5568: the file was gone, so there is nothing that was kept.
     return { severity: "banner", title: `${what} was missing`, body: recovered };

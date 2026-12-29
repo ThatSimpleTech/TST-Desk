@@ -23,7 +23,7 @@
 
 // Never import from ./chat-store here: it imports this module for
 // resetDisclosures, and the cycle leaves one side undefined at init.
-import { HELD_BACK } from "./chat-message";
+import { HELD_BACK, NOT_RUN } from "./chat-message";
 import { formatDuration } from "./duration";
 import { toolTarget } from "./tool-step";
 
@@ -213,6 +213,7 @@ export function toolLabel(block: ToolFoldState): string {
   let name = block.name;
   if (block.waitsFor === "goal") name += " waiting for the goal first";
   else if (block.errorCode === HELD_BACK) name += " not run yet";
+  else if (block.errorCode === NOT_RUN) name += " not run";
   else if (block.status === "error") name += " failed";
   // What the call works on (TD-5195, TD-5522): a path, a command, "3 tasks".
   const detail = toolTarget(block.name, block.arguments);
