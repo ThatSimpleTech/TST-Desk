@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from tstd.run_again import may_run_again
+from tstd.run_again import may_run_again, only_asks, service_asks
+from tstd.shell_parts import parts
 
 #: They check, build or look, and nothing else, whoever wrote the project.
 PLAIN = """
@@ -133,3 +134,48 @@ def test_a_command_that_was_cut_short_is_not_known() -> None:
     assert may_run_again("npm test && npm run build")
     assert not may_run_again("npm test && npm run build\u2026")
     assert not may_run_again("pytest -q tests/a.py \u2026")
+
+
+ASKS = """
+./mail --sent
+./mail list
+python3 tools/pay.py --paid
+kubectl get pods
+gh run list
+aws s3 ls s3://site
+aws s3api list-objects --bucket site
+curl -fsSL https://example.com/
+"""
+
+#: The word is there, and it is a name, a value or a part of another word.
+DOES = """
+./send.sh
+./send.sh --list guests.csv
+./send.sh list ann
+./mail --sent-again
+./mark paid
+python3 list.py
+python3 -c "print(1)" list
+docker stop status-page
+heroku ps:scale web=1
+gh pr create --title list
+npm run list
+curl -X POST https://example.com/send
+curl -sd to=ann https://example.com/send
+curl https://example.com/send?to=ann
+"""
+
+
+@pytest.mark.parametrize("command", _lines(ASKS))
+def test_these_say_that_they_only_ask(command: str) -> None:
+    assert [only_asks(part) for part in parts(command) or ()] == [True]
+
+
+@pytest.mark.parametrize("command", _lines(DOES))
+def test_these_may_do_something(command: str) -> None:
+    assert [only_asks(part) for part in parts(command) or ()] == [False]
+
+
+def test_a_tool_of_a_service_goes_by_its_first_word() -> None:
+    assert all(map(service_asks, ("list_sent", "getMessage", "search")))
+    assert not any(map(service_asks, ("send", "mark_read", "get_or_create", "listen", "")))

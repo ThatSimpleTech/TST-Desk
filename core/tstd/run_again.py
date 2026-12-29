@@ -82,7 +82,7 @@ _ASKS = frozenset(
     {"count", "describe", "find", "get", "history", "list", "ls", "ps", "read", "search"}
     | {"show", "status", "view"}
 )
-#: What an option of a script asks for: ``--sent``, ``--paid``.
+#: What an option of a script asks for: ``--sent``, ``--paid``. ``./mark paid`` pays.
 _ASKED_FOR = _ASKS | {"delivered", "deployed", "imported", "paid", "posted", "published", "sent"}
 #: Programs whose first or second word is such a verb: ``kubectl get pods``, ``gh run list``.
 _BY_VERB = frozenset(
@@ -156,7 +156,8 @@ def only_asks(part: Part) -> bool:
             rest = rest[1:]
         rest = rest[1:]
     # One word and nothing behind it: `./send.sh --list guests.csv` sends to that list.
-    return len(rest) == 1 and rest[0].lstrip("-").lower() in _ASKED_FOR
+    said = rest[0].removeprefix("--") if len(rest) == 1 else ""
+    return said in (_ASKED_FOR if rest[:1] != [said] else _ASKS)
 
 
 def service_asks(tool: str) -> bool:

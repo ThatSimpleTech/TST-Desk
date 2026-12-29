@@ -1161,12 +1161,11 @@ class TurnGoalSteps:
         )
 
     def _standing(self, names: Sequence[str]) -> list[str]:
-        """Those of *names* that the edits since the last check do not make old: each did
-        something and was looked at, and then another step wrote a document (TD-5609)."""
+        """Those of *names* that no edit since made old: each did something and was looked at,
+        and then another step wrote its report (TD-5609)."""
         if not self.unchecked or self.shortfall is not None:
             return []
-        files = self._checks.edited_since
-        return [name for name in names if self._actions.stands(name, files)]
+        return [name for name in names if self._actions.stands(name)]
 
     async def _accept(self, names: Sequence[str], stay: Sequence[str], reason: str) -> None:
         """A yes about *names*. To the same work that was a no a moment ago, that of *stay*,

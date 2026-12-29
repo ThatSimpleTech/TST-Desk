@@ -291,11 +291,6 @@ class StepChecks(WorkChecks):
         return news
 
     @property
-    def edited_since(self) -> frozenset[str] | None:
-        """The files edited since the last check; None when nobody knows them."""
-        return self._since
-
-    @property
     def names_since(self) -> str | None:
         """Those files as a person knows them."""
         root = self._root.resolve() if self._root is not None else None
