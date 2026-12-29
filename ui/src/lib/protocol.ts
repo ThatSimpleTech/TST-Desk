@@ -3179,7 +3179,8 @@ export interface ChatPermissionsChanged extends DaemonEvent {
  *
  *  `kind`: `call` is a tool call that would have asked, `import` a file from outside the
  *  project that its instructions name, `question` an `ask_user` call with its `questions`,
- *  `plan` a finished `plan`. `arguments` and `diff` are as on `approval_request`. */
+ *  `plan` a finished `plan`. `arguments`, `diff`, `sandbox` and `worker` are as on
+ *  `approval_request`. */
 export interface HeldAsk {
   id: string;
   kind: "call" | "import" | "question" | "plan";
@@ -3189,6 +3190,8 @@ export interface HeldAsk {
   decision_class: "A" | "B" | "C";
   arguments: Record<string, unknown>;
   diff?: string | null;
+  sandbox?: ApprovalSandbox | null;
+  worker?: ApprovalWorker | null;
   questions: Question[];
   plan: string;
 }

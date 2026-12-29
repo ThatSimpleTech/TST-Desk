@@ -32,6 +32,7 @@
 	import { restartSafely } from '../safe-start.svelte.js';
 	import QuestionBar from './QuestionBar.svelte';
 	import PlanReviewBar from './PlanReviewBar.svelte';
+	import HeldAsksBar from './HeldAsksBar.svelte';
 	import ScheduleProposalBar from './ScheduleProposalBar.svelte';
 	import SteeringProposalBar from './SteeringProposalBar.svelte';
 	import MemoryProposalBar from './MemoryProposalBar.svelte';
@@ -754,6 +755,7 @@
 <ApprovalWaitingNotice />
 <QuestionBar />
 <PlanReviewBar />
+<HeldAsksBar />
 <SteeringProposalBar />
 <ScheduleProposalBar />
 <WorkspaceTrustCard />

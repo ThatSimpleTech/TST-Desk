@@ -203,6 +203,7 @@ export function jobMeta(job: JobEntry, timeZone?: string, jobs?: readonly JobEnt
 	if (job.engine) parts.push(job.engine);
 	// The card of a job the agent proposed has the choice itself on it.
 	if (job.permissions === "free" && job.origin !== "agent") parts.push("works freely");
+	if (job.permissions === "at_end" && job.origin !== "agent") parts.push("asks at the end");
 	// The row stores an id. The instruction is on the list the pane already has.
 	if (job.then) parts.push(`→ ${childLabel(job.then, jobs)}`);
 	return parts.join(" · ");
@@ -387,7 +388,8 @@ export function saveFromDraft(
 	const maxRun = draft.max_run.trim();
 	if (maxRun !== "") payload.max_run = maxRun;
 	// Not said is "Ask me", so an older engine never sees a field it does not know.
-	if (draft.permissions === "free") Object.assign(payload, choiceFields("free"));
+	if (draft.permissions === "free" || draft.permissions === "at_end")
+		Object.assign(payload, choiceFields(draft.permissions));
 	// Only an email job names an address. A window create must not grow a field.
 	if (draft.deliver_to === "email") payload.email_to = draft.email_to.trim();
 	return payload;

@@ -4825,8 +4825,8 @@ class HeldAsk(BaseModel):
 
     ``kind``: ``call`` is a tool call that would have asked, ``import`` a file from outside
     the project that its instructions name, ``question`` an ``ask_user`` call with its
-    ``questions``, ``plan`` a finished ``plan``. ``arguments`` and ``diff`` are as on
-    ``approval_request``.
+    ``questions``, ``plan`` a finished ``plan``. ``arguments``, ``diff``, ``sandbox`` and
+    ``worker`` are as on ``approval_request``.
     """
 
     id: str
@@ -4837,6 +4837,8 @@ class HeldAsk(BaseModel):
     decision_class: Literal["A", "B", "C"] = "B"
     arguments: dict[str, Any] = Field(default_factory=dict)
     diff: str | None = None
+    sandbox: ApprovalSandbox | None = None
+    worker: ApprovalWorker | None = None
     questions: list[Question] = Field(default_factory=list)
     plan: str = ""
 

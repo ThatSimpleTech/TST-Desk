@@ -85,9 +85,11 @@ def is_answer(message: str) -> bool:
     return first == GO_ON and all(line.startswith(_LINES) for line in others)
 
 
-def call_key(tool: str, arguments: Mapping[str, Any]) -> str:
-    """The fingerprint of a call: equal only for the same tool with the same arguments."""
-    said = json.dumps([tool, arguments], sort_keys=True, ensure_ascii=False, default=str)
+def call_key(tool: str, arguments: Mapping[str, Any], *, in_copy: bool = False) -> str:
+    """The fingerprint of a call: equal only for the same tool with the same arguments, and
+    for a helper that works *in_copy*, not in the project itself, only for such a helper."""
+    call = [tool, arguments, "copy"] if in_copy else [tool, arguments]
+    said = json.dumps(call, sort_keys=True, ensure_ascii=False, default=str)
     return hashlib.sha256(said.encode("utf-8", "surrogatepass")).hexdigest()
 
 
@@ -341,7 +343,7 @@ class Told:
         parts = [ANSWER_NOTE_PREFIX]
         if self._allowed:
             parts.append(
-                "You may make each of these calls once now, exactly as you made it before. "
+                "Each of these calls may be made once now, exactly as it was made before. "
                 "With other arguments it asks again.\n"
                 + "\n".join(f"- {_as_called(ask)}" for ask in self._allowed)
             )
@@ -375,10 +377,13 @@ def _named(asks: Sequence[HeldAsk]) -> str:
 
 
 def _as_called(ask: HeldAsk) -> str:
+    who = ""
+    if ask.worker is not None:
+        who = " (by a worker in its own copy)" if ask.worker.worktree_branch else " (by a worker)"
     said = json.dumps(ask.arguments, ensure_ascii=False)
     if len(said) > _ARGUMENT_CHARS:
-        return f"{ask.tool_name}: {ask.summary} (the same arguments as in your call)"
-    return f"{ask.tool_name} {said}"
+        return f"{ask.tool_name}: {ask.summary} (the same arguments as in the call){who}"
+    return f"{ask.tool_name} {said}{who}"
 
 
 async def hold_question(session: Session, tool_call_id: str, questions: Sequence[Question]) -> None:

@@ -37,6 +37,7 @@ const NEEDS: Record<TurnNeed["kind"], string> = {
   dropped: "Dropped",
   left: "Left open",
   unclear: "Not clear",
+  ask: "Waits for your answer",
 };
 
 export function needLabel(need: TurnNeed): string {

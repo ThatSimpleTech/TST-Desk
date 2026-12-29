@@ -8061,7 +8061,7 @@
    ]
   },
   "HeldAsk": {
-   "description": "One thing a chat with \"Ask me once, at the end\" held for the end (TD-5593).\n\n`kind`: `call` is a tool call that would have asked, `import` a file from outside the project that its instructions name, `question` an `ask_user` call with its `questions`, `plan` a finished `plan`. `arguments` and `diff` are as on `approval_request`.",
+   "description": "One thing a chat with \"Ask me once, at the end\" held for the end (TD-5593).\n\n`kind`: `call` is a tool call that would have asked, `import` a file from outside the project that its instructions name, `question` an `ask_user` call with its `questions`, `plan` a finished `plan`. `arguments`, `diff`, `sandbox` and `worker` are as on `approval_request`.",
    "type": "object",
    "properties": {
     "id": {
@@ -8104,6 +8104,28 @@
      "anyOf": [
       {
        "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "sandbox": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/ApprovalSandbox"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "worker": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/ApprovalWorker"
       },
       {
        "type": "null"

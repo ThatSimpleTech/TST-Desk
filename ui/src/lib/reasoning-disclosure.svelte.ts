@@ -23,7 +23,7 @@
 
 // Never import from ./chat-store here: it imports this module for
 // resetDisclosures, and the cycle leaves one side undefined at init.
-import { CUT, HELD_BACK, NOT_BEGUN, NOT_RUN } from "./chat-message";
+import { ASK_HELD, CUT, HELD_BACK, NOT_BEGUN, NOT_RUN } from "./chat-message";
 import { formatDuration } from "./duration";
 import { toolTarget } from "./tool-step";
 
@@ -213,6 +213,7 @@ export function toolLabel(block: ToolFoldState): string {
   let name = block.name;
   if (block.waitsFor === "goal") name += " waiting for the goal first";
   else if (block.errorCode === HELD_BACK) name += " not run yet";
+  else if (block.errorCode === ASK_HELD) name += " asked at the end";
   else if (block.errorCode === NOT_RUN || block.errorCode === NOT_BEGUN) name += " not run";
   else if (block.errorCode === CUT) name += " cut off";
   else if (block.status === "error") name += " failed";

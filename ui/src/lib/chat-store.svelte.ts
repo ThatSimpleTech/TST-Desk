@@ -24,6 +24,7 @@ import { OUTBOX_KEY_PREFIX } from "./message-outbox";
 import { notify } from "./notifications.svelte.js";
 import { bindApprovals } from "./approval-store.svelte.js";
 import { bindDecisions } from "./decisions.svelte.js";
+import { bindHeldAsks } from "./held-asks-store.svelte.js";
 import { bindMemoryProposal } from "./memory-proposal-store.svelte.js";
 import { bindPlanReviews } from "./plan-review-store.svelte.js";
 import { bindReviewComments } from "./review-comments.svelte.js";
@@ -53,6 +54,7 @@ const store = createChatStore(
       bindApprovals(sessionId);
       bindQuestions(sessionId);
       bindPlanReviews(sessionId);
+      bindHeldAsks(sessionId);
       bindReviewComments(sessionId);
       bindMemoryProposal(sessionId);
       bindSteeringProposal(sessionId);

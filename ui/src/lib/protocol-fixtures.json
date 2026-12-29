@@ -1680,6 +1680,8 @@
           "command": "npm publish"
         },
         "diff": null,
+        "sandbox": null,
+        "worker": null,
         "questions": [],
         "plan": ""
       },
@@ -1692,6 +1694,8 @@
         "decision_class": "B",
         "arguments": {},
         "diff": null,
+        "sandbox": null,
+        "worker": null,
         "questions": [
           {
             "question": "Which database?",

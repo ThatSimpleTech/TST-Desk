@@ -16,6 +16,7 @@ from tests.free_chats import Desk, cards, desk, ended, lines
 from tests.machine_helpers import eventually, recv_until
 from tstd.app_goal import own_words
 from tstd.approval_record import ApprovalDecision
+from tstd.autonomy.classifier import DecisionClass
 from tstd.goal_end import says_go_on
 from tstd.held_asks import ANSWER_NOTE_PREFIX, GO_ON, call_key
 from tstd.mock import MockProvider, Script
@@ -23,6 +24,7 @@ from tstd.peer_policy import APPROVAL_VERBS, MACHINE_PEER_VERBS
 from tstd.phone_verbs import PHONE_OPEN, required_capability
 from tstd.policy import PolicyRule
 from tstd.protocol import (
+    ApprovalWorker,
     AsksWaiting,
     HeldAsk,
     ToolResult,
@@ -32,6 +34,7 @@ from tstd.protocol import (
 )
 from tstd.provider import ChatCompletionRequest, StreamChunk, content_as_text
 from tstd.session import Session
+from tstd.tools import Tool
 
 __all__ = ["lines"]
 
@@ -241,6 +244,42 @@ async def test_a_refusal_is_never_gone_round(tmp_path: Path, folder: Path) -> No
         await ended(chat, 2)
         assert not (folder / "no.txt").exists()
         assert cards(chat) == [] and listed(chat) == [], "a no is not asked about again"
+
+
+async def test_a_yes_for_a_helpers_own_copy_is_none_for_the_project(
+    tmp_path: Path, folder: Path
+) -> None:
+    """The same command does something else there."""
+    copy = ApprovalWorker(
+        id="w1", parent_call_id="d1", via="delegate", kind="worker", worktree_branch="tst/w1"
+    )
+    model = Scripted(say("It waits."), run("touch one.txt"), say("Done."))
+    async with at_end(tmp_path / "data", folder, model) as (d, chat):
+        await chat.add_user_message("Make it.")
+        await ended(chat)
+
+        async def asks(call_id: str, worker: ApprovalWorker | None) -> bool:
+            tool = Tool(name="shell")
+            said = await chat.request_approval(
+                call_id,
+                tool,
+                {"command": "touch one.txt"},
+                DecisionClass.B,
+                "Run it",
+                "",
+                worker=worker,
+            )
+            return said.approved
+
+        assert not await asks("w1_0", copy)
+        await chat.asks.tell()
+        [held] = listed(chat)
+        assert held.worker == copy
+        await answer(d, chat, allow=[held.id])
+        await ended(chat, 2)
+        assert 'touch one.txt"} (by a worker in its own copy)' in model.read[-1]
+        assert codes(chat) == ["ask_held"] and not (folder / "one.txt").exists()
+        assert [a.worker for a in listed(chat)] == [None], "the agent's own call waits for its own"
 
 
 async def test_what_waits_and_a_yes_outlive_a_restart(tmp_path: Path, folder: Path) -> None:

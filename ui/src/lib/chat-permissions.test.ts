@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// TD-5586: "Ask me / Work freely" under the message box. The control shows what
+// TD-5586: the choice whether a chat asks, under the message box. The control shows what
 // the engine says of this chat, never what was clicked; it says why "Work
 // freely" is closed before the click; and the line at first use is said once.
 
@@ -24,7 +24,7 @@ import { resetSettings, settings } from "./settings.svelte.js";
 const sent: unknown[] = [];
 let apps: ReturnType<typeof mount>[] = [];
 
-function says(permissions: "ask" | "free", sessionId = "s1"): void {
+function says(permissions: "ask" | "at_end" | "free", sessionId = "s1"): void {
 	ingestEvent({ type: "chat_permissions", session_id: sessionId, permissions, seq: 9 });
 }
 
@@ -81,16 +81,17 @@ afterEach(async () => {
 });
 
 describe("the choice under the message box", () => {
-	it("asks until the engine says otherwise, and shows two choices", async () => {
+	it("asks until the engine says otherwise, and shows three choices", async () => {
 		await tick();
 		expect(text(chip())).toBe("Ask me");
 		chip()!.click();
 		await tick();
 		expect(rows().map((row) => text(row.querySelector('[data-part~="model-label"]')))).toEqual([
 			"Ask me",
+			"Ask me once, at the end",
 			"Work freely",
 		]);
-		expect(rows().map((row) => row.getAttribute("aria-checked"))).toEqual(["true", "false"]);
+		expect(rows().map((row) => row.getAttribute("aria-checked"))).toEqual(["true", "false", "false"]);
 	});
 
 	it("sends the choice for this chat and follows the engine's answer, not the click", async () => {
@@ -124,9 +125,30 @@ describe("the choice under the message box", () => {
 	});
 
 	it("shows a choice this version does not know as the one that asks", async () => {
-		ingestEvent({ type: "chat_permissions", session_id: "s1", permissions: "at_end", seq: 9 });
+		const newer = "on_sundays" as unknown as "ask";
+		ingestEvent({ type: "chat_permissions", session_id: "s1", permissions: newer, seq: 9 });
 		await tick();
 		expect(text(chip())).toBe("Ask me");
+	});
+
+	it("asks once, at the end (TD-5593)", async () => {
+		await tick();
+		await pick("Ask me once");
+		expect(sent).toEqual([{ type: "set_permissions", session_id: "s1", permissions: "at_end" }]);
+		says("at_end");
+		await tick();
+		expect(text(chip())).toBe("Ask me once, at the end");
+		expect(chip()!.dataset.state).toBeUndefined();
+	});
+
+	it("says why a Grok chat cannot ask at the end", async () => {
+		session.engine = "grok";
+		await tick();
+		chip()!.click();
+		await tick();
+		const [, atEnd, free] = rows();
+		expect([atEnd.disabled, free.disabled]).toEqual([true, false]);
+		expect(text(atEnd)).toContain("Not with the Grok engine");
 	});
 
 	it("is not there with an engine that does not know it", async () => {
@@ -176,13 +198,13 @@ describe("what stands above it", () => {
 		await tick();
 		chip()!.click();
 		await tick();
-		const [ask, free] = rows();
-		expect(ask.disabled).toBe(false);
+		const [ask, atEnd, free] = rows();
+		expect([ask.disabled, atEnd.disabled]).toEqual([false, false]);
 		expect(free.disabled).toBe(true);
 		expect(text(free)).toContain("Managed by your organisation (/etc/example/policy.yaml).");
 	});
 
-	it("closes Work freely on a phone without the permission, and leaves Ask me", async () => {
+	it("closes Work freely on a phone without the permission, and leaves the two that ask", async () => {
 		shell.desktop = false;
 		says("free");
 		await tick();
@@ -192,7 +214,8 @@ describe("what stands above it", () => {
 		await tick();
 		chip()!.click();
 		await tick();
-		const free = rows()[1];
+		const [, atEnd, free] = rows();
+		expect(atEnd.disabled).toBe(false);
 		expect(free.disabled).toBe(true);
 		expect(text(free)).not.toContain("Runs without asking");
 	});

@@ -49,6 +49,7 @@ const BY_THE_WINDOW: readonly MessageType[] = [
 const TOLD_IN_PLACE: readonly MessageType[] = [
 	"add_machine",
 	"add_model",
+	"answer_held_asks",
 	"answer_question",
 	"browser_import_file_delete",
 	"browser_login_remove",

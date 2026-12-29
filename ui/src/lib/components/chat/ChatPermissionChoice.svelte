@@ -1,9 +1,9 @@
 <script lang="ts">
-	// "Ask me / Work freely" for the chat on screen (TD-5586), a chip beside the
+	// Whether the chat on screen asks before it acts (TD-5586), a chip beside the
 	// model's with a menu like its own: the shared hooks (`model-chip`,
 	// `model-menu`) give it the same look in every design. While approvals are
 	// off for all chats it says that, and leads to the switch that decides.
-	import { FREE_FOR_ALL, permissionLabel, PERMISSION_CHOICES } from "../../chat-permissions";
+	import { FREE_FOR_ALL, permissionLabel, PERMISSION_CHOICES, whyNotAtEnd } from "../../chat-permissions";
 	import { choosePermissions, freeClosed } from "../../chat-permissions.svelte.js";
 	import { machineNameFor } from "../../machines.svelte.js";
 	import type { ChatPermissions } from "../../protocol";
@@ -19,7 +19,11 @@
 	const shown = $derived(elsewhere === null ? settings.chatPermissions : session.permissions === "free");
 	const forAll = $derived(elsewhere === null && settings.skipAllApprovals);
 	const label = $derived(forAll ? FREE_FOR_ALL : permissionLabel(session.permissions));
-	const closed = $derived(freeClosed());
+	const closed: Record<ChatPermissions, string> = $derived({
+		ask: "",
+		at_end: whyNotAtEnd(session.engine),
+		free: freeClosed(),
+	});
 
 	// The menu belongs to the chat it was opened in.
 	$effect(() => {
@@ -87,7 +91,7 @@
 				{:else}
 					{#each PERMISSION_CHOICES as choice (choice.id)}
 						{@const picked = choice.id === session.permissions}
-						{@const shut = choice.id === "free" && !picked && closed !== ""}
+						{@const shut = !picked && closed[choice.id] !== ""}
 						<button
 							class="item"
 							data-part="permission-item model-item menu-item"
@@ -99,7 +103,7 @@
 						>
 							<span class="text" data-part="model-text">
 								<span class="label" data-part="model-label">{choice.label}</span>
-								<span class="sub" data-part="model-sub">{shut ? closed : choice.sub}</span>
+								<span class="sub" data-part="model-sub">{shut ? closed[choice.id] : choice.sub}</span>
 							</span>
 							<span class="check" data-part="model-check" aria-hidden="true">{picked ? "✓" : ""}</span>
 						</button>

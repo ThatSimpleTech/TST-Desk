@@ -1594,7 +1594,8 @@ class Session:
         # answered the way Stop answers the cards already open.
         if self.stop_turn_requested or self.cancel_requested:
             return ApprovalOutcome(False, "Denied by user: stopped")
-        key = call_key(tool.name, arguments)
+        in_copy = worker is not None and worker.worktree_branch is not None
+        key = call_key(tool.name, arguments, in_copy=in_copy)
         answered = await self._answered_at_end(key, tool_call_id)
         if answered is not None:
             return answered
@@ -1611,6 +1612,8 @@ class Session:
                 decision_class=cast(Any, decision_class.value),
                 arguments=mask_typed_text(tool.name, arguments),
                 diff=preview_write_diff(tool.name, arguments, Path(self.workspace_path)),
+                sandbox=self._approval_sandbox(tool.name, arguments),
+                worker=worker,
             )
             await self.asks.hold(held, key)
             return ApprovalOutcome(False, HELD, unattended=True, held=True)

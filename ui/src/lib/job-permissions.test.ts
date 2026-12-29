@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// TD-5586: "Ask me / Work freely" for a scheduled job: in its form, and on the
+// TD-5586: whether a scheduled job asks: in its form, and on the
 // card of a job the agent proposed, where it takes the place of the tick that
 // only said whether the job follows the switch for all chats (TD-5263).
 
@@ -123,6 +123,7 @@ describe("what a job holds", () => {
 		expect(jobChoice(job({ origin: "agent" }))).toBe("ask");
 		expect(jobChoice(job({ origin: "agent", allow_skip_all: true }))).toBe("");
 		expect(jobChoice(job({ origin: "agent", permissions: "free" }))).toBe("free");
+		expect(jobChoice(job({ origin: "agent", permissions: "at_end" }))).toBe("at_end");
 	});
 
 	it("shows the switch for all chats only on a job nobody chose for", () => {
@@ -130,6 +131,9 @@ describe("what a job holds", () => {
 		expect(shownChoice("", true)).toBe("all");
 		expect(shownChoice("ask", true)).toBe("ask");
 		expect(shownChoice("free", true)).toBe("free");
+		expect(shownChoice("at_end", false)).toBe("at_end");
+		expect(shownChoice("at_end", true)).toBe("all");
+		expect(shownChoice("at_end", true, "agent")).toBe("at_end");
 		expect(mayAsk("agent", true)).toBe(true);
 		expect(mayAsk(undefined, true)).toBe(false);
 	});
@@ -138,11 +142,14 @@ describe("what a job holds", () => {
 		expect(choiceFields("free")).toEqual({ permissions: "free" });
 		expect(choiceFields("ask", "agent")).toEqual({ permissions: "ask", allow_skip_all: false });
 		expect(choiceFields("free", "agent")).toEqual({ permissions: "free", allow_skip_all: true });
+		expect(choiceFields("at_end")).toEqual({ permissions: "at_end" });
+		expect(choiceFields("at_end", "agent")).toEqual({ permissions: "at_end", allow_skip_all: false });
 	});
 
 	it("says on the row that a job works freely", () => {
 		expect(jobMeta(job({ permissions: "free" }), "UTC")).toContain("works freely");
 		expect(jobMeta(job(), "UTC")).not.toContain("works freely");
+		expect(jobMeta(job({ permissions: "at_end" }), "UTC")).toContain("asks at the end");
 	});
 });
 
@@ -169,6 +176,14 @@ describe("the job form", () => {
 		await press("Save");
 		expect(saves()[0].instruction).toBe("Evening brief");
 		expect("permissions" in saves()[0]).toBe(false);
+	});
+
+	it("can ask at the end, and says what that does (TD-5593)", async () => {
+		await edit(job());
+		await choose("at_end");
+		expect(document.body.textContent).toContain("A run does what it can, ends, and lists what it needs from you.");
+		await press("Save");
+		expect(saves()[0].permissions).toBe("at_end");
 	});
 
 	it("takes the choice back", async () => {

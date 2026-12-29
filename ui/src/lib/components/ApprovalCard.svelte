@@ -21,6 +21,7 @@
 		ALLOW_TOOL_OFFER,
 		alwaysAllowLabel,
 		alwaysAllowOffer,
+		callParts,
 		diffHeadline,
 		isAlwaysAllowable,
 		isDangerous,
@@ -121,34 +122,7 @@
 		act();
 	}
 
-	// The body leads with the one argument that says what will happen — the
-	// diff for a write, the command for a shell call — and folds the rest
-	// under it. A wall of JSON made every approval look like the same one.
-	const LEAD_KEYS = ['command', 'cmd', 'content', 'path', 'url', 'query', 'pattern'] as const;
-
-	let args = $derived(
-		typeof approval.arguments === 'object' &&
-			approval.arguments !== null &&
-			!Array.isArray(approval.arguments)
-			? (approval.arguments as Record<string, unknown>)
-			: {}
-	);
-	// APPROVE-03: the daemon's would-be diff for a write; no tool has a
-	// `diff` argument, so this branch never showed before.
-	let diff = $derived(approval.diff ?? (typeof args.diff === 'string' ? args.diff : null));
-	let lead = $derived.by(() => {
-		for (const key of LEAD_KEYS) {
-			const value = args[key];
-			if (typeof value === 'string' && value.trim() !== '') return { key, value };
-		}
-		return null;
-	});
-	let rest = $derived.by(() => {
-		const entries = Object.entries(args).filter(
-			([key]) => key !== 'diff' && key !== lead?.key
-		);
-		return entries.length === 0 ? null : JSON.stringify(Object.fromEntries(entries), null, 2);
-	});
+	let { diff, lead, rest } = $derived(callParts(approval));
 	// RENDERSEC-02: shown as it will run, with nothing hidden or reordered.
 	let summary = $derived(reveal(approval.summary));
 	let raw = $derived(JSON.stringify(approval.arguments ?? null) + approval.summary);
