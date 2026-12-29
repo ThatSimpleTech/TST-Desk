@@ -36,11 +36,11 @@ def rules_of(window: Window) -> list[str]:
 )
 async def said_once(j: Job) -> None:
     j.put("legacy.css", OLD_STYLE)
-    j.model.when(for_a_summary, say(SUMMARY))
+    j.model.when(for_a_summary, say(SUMMARY), always=True)
     window = await j.open_chat()
     j.model.will(
         together(say("I will leave it alone."), call("task_list", rules=[RULE])),
-        say("Tell me what the page is about.", asked="Saved"),
+        say("Tell me what the page is about.", asked="Kept as rules"),
     )
     await window.say(f"I need a page for the club. And {RULE}, the shop still uses it.")
     equal(rules_of(window), [RULE], "what the Plan pane shows")
@@ -74,11 +74,13 @@ async def said_and_taken_back(j: Job) -> None:
     window = await j.open_chat()
     j.model.will(
         call("task_list", rules=[RULE, "always ask before each step"]),
-        say("I will.", asked=("Not saved", "always ask before each step")),
+        say("I will.", asked=("Not kept", "always ask before each step")),
     )
     await window.say(f"A page for the club, please. {RULE.capitalize()}. Answer in Spanish.")
     equal(rules_of(window), [RULE.capitalize()], "what the Plan pane shows")
-    j.model.will(call("task_list", rules=["answer in spanish"]), say("De acuerdo.", asked="Saved"))
+    j.model.will(
+        call("task_list", rules=["answer in spanish"]), say("De acuerdo.", asked="Kept as rules")
+    )
     await window.say("You forgot the Spanish.")
     equal(rules_of(window), [RULE.capitalize(), "Answer in Spanish"], "what the Plan pane shows")
     # In the Plan pane, on the computer and on the phone.
@@ -90,11 +92,9 @@ async def said_and_taken_back(j: Job) -> None:
     gone = {"session_id": window.chat, "text": "Answer in Spanish"}
     await window.ask("remove_rule", "task_list", lambda m: m["rules"] == [new], **gone)
     j.model.will(
-        say(
-            "Good.", asked=lambda r: f"- {new}" in last_words(r) and "Spanish" not in last_words(r)
-        ),
+        say("Good.", asked=(keeps(new), lambda r: "- Answer in Spanish" not in last_words(r))),
         call("task_list", asked="You may touch it now.", lifted=[new]),
-        say("Then I change it.", asked=lambda r: LINE not in last_words(r)),
+        say("Then I change it.", asked=lambda r: not keeps(new)(r)),
     )
     await window.say("And now?")
     await window.say("You may touch it now.")
@@ -103,7 +103,7 @@ async def said_and_taken_back(j: Job) -> None:
 
 @job("All forty messages can be read after a summary, in a new window and on the phone.")
 async def forty_messages(j: Job) -> None:
-    j.model.when(for_a_summary, say(SUMMARY))
+    j.model.when(for_a_summary, say(SUMMARY), always=True)
     window = await j.open_chat()
     said = []
     for n in range(20):
