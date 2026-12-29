@@ -650,15 +650,18 @@
     "session_id": "sess-1"
   },
   "shutdown": {
-    "type": "shutdown"
+    "type": "shutdown",
+    "stop_work": false
   },
   "drain": {
     "type": "drain",
+    "between_steps": false,
     "timeout_s": 120,
     "hold_s": 120
   },
   "drain_release": {
     "type": "drain",
+    "between_steps": false,
     "timeout_s": 0,
     "hold_s": 0
   },

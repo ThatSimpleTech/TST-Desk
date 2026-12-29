@@ -154,7 +154,9 @@ to its owner: it has no such button either, and its window says whose engine it 
 
 A daemon can outlive its host (TD-5603). The host starts it with `--outlive`; one that does not know
 the option ends with exit status 2 and is started without it. When the host is gone, such a daemon
-goes on until its open turns end. The next host finds it by `port.json`. Whose daemon it is, the lock
+goes on while a chat is at work (`Session.at_work`), a job runs, or a window or `tst` on this computer
+is connected, and until it has looked which chats go on after its start. Then it ends. A phone alone
+doesn't keep it, nor does a background command. The next host finds it by `port.json`. Whose daemon it is, the lock
 on `window.lock` says: the host that holds it looks after the daemon, restarts it and stops it on
 Quit, and the system gives the lock back when that host dies. A daemon of another version, told by
 `engine_version` in `hello_ack`, is replaced: `drain` with `between_steps` holds it between two steps,
@@ -256,7 +258,8 @@ All three are the same property stated three ways: *the session is not the conne
 ### How a client finds the daemon
 
 The daemon writes `port.json` into its data directory (`write_port_file`, `core/tstd/ws.py`)
-carrying exactly three fields: the port, an auth token, and the daemon's pid. It is written to a
+carrying the port, an auth token and the daemon's pid, and `outlive: true` when it goes on with its
+work after its host is gone (`--outlive`, TD-5603). It is written to a
 temporary name, chmod'd `0600`, and moved into place with `os.replace`, so a host polling for it
 never sees a half-written file. The token is 64 hex characters and is regenerated on every
 `start()`, so it rotates with each daemon restart.
@@ -1134,8 +1137,8 @@ it is back (TD-5508). Any other action is not kept for later: the window says th
 | `steering_edit` | yes | Write an agent-proposed steering edit with the user's own `content` (Edit, then Save). Same checks as `steering_accept`; empty content is refused (`steering_edit_empty`), and so is content the session log's secret scrub would change (`steering_secret_shaped`), since the logged diff must show what was written. Loopback only (TD-5140). |
 | `steering_reject` | yes | Reject an agent-proposed steering edit. Writes nothing; logged as a `steering_decision` (TD-5140). Not a machine-peer verb. |
 | `end_session` | yes | Run distill for this session (TD-2302). Not a kill. |
-| `shutdown` | — | Ask the daemon to shut down cleanly. Sent by the supervising host. `loopback_only` from any phone, granted or not (TD-5301). |
-| `drain` | — | Before a restart: wait up to `timeout_s` for open turns (not for one that waits for its model server: it goes on after the restart), then refuse every verb that starts a turn (`user_message`, `send_queued`, `submit_line_comments`, `fork_from`, `run_grok_command`, `approve_grok_plan`, `start_autonomy`, `run_job`) with `daemon_draining` (and `in_reply_to`, the refused verb) for `hold_s` more. Due jobs wait too; approve, deny, stop and resume still pass. `0`/`0` releases, and a release, a later drain or shutdown ends a drain's wait early. Loopback only (`loopback_only` for a phone or a paired computer). Answered with `drain_result`. Sent by `tst drain` (TD-5023). |
+| `shutdown` | — | Ask the daemon to shut down cleanly. Sent by the supervising host. `stop_work` stops every open turn first, as the person's Stop does (TD-5603). `loopback_only` from any phone, granted or not (TD-5301). |
+| `drain` | — | Before a restart: wait up to `timeout_s` for open turns (not for one that waits for its model server: it goes on after the restart), then refuse every verb that starts a turn (`user_message`, `send_queued`, `submit_line_comments`, `fork_from`, `run_grok_command`, `approve_grok_plan`, `start_autonomy`, `run_job`) with `daemon_draining` (and `in_reply_to`, the refused verb) for `hold_s` more. Due jobs wait too; approve, deny, stop and resume still pass. `0`/`0` releases, and a release, a later drain or shutdown ends a drain's wait early. Loopback only (`loopback_only` for a phone or a paired computer). Answered with `drain_result`. Sent by `tst drain` (TD-5023). With `between_steps` (additive, TD-5603) open turns needn't end: each waits at its next step, as `paused`, and `user_message`, `send_queued`, `submit_line_comments`, `fork_from` and `retry_turn` are taken; their turns begin after the hold. With `running` empty nothing is lost by a restart. Sent by the app before an update. |
 | `list_sessions` | — | Ask for the current session list. A viewer's list also carries every paired computer's cached rows, answered from the cache without dialing (TD-5015). |
 | `new_session` | yes | Create a fresh session in an existing session's workspace: the folder it was opened on, never its worktree, so a git folder gets another worktree (TD-5126). An optional `preset` opens the new session on that catalog preset, with its engine, instead of the active one (TD-5235); it changes neither the active preset nor the anchor session. Every refusal names `in_reply_to` (TD-5527), so the window gives the message box back to the chat in view at once. |
 | `archive_session` | yes | File a session away, or restore it. Never a kill. |
