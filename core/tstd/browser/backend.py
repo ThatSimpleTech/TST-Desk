@@ -98,7 +98,7 @@ async def backend_available(backend: BrowserBackend) -> bool:
 
 async def close_session_tab(backend: BrowserBackend, session_id: str) -> None:
     """Close a deleted chat's tab. Best effort: a closed or absent app is fine."""
-    await close_turn_tab(backend, session_id)
+    await forget_page(backend, session_id)
     panel = side_panel(backend)
     if panel is None:
         return
@@ -129,3 +129,12 @@ async def close_turn_tab(backend: BrowserBackend, session_id: str) -> None:
     chrome = agents_chrome(backend)
     if chrome is not None:
         await chrome.tab(session_id).close()
+
+
+async def forget_page(backend: BrowserBackend, session_id: str) -> None:
+    """Close the page in the agent's Chrome of a chat that never comes again."""
+    if isinstance(backend, PanelAndChrome):
+        backend.goes_to(session_id, chrome=False)
+    chrome = agents_chrome(backend)
+    if chrome is not None:
+        await chrome.forget(session_id)

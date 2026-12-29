@@ -27,6 +27,7 @@ from ..browser import (
     agents_chrome,
     backend_available,
     chrome_opens,
+    forget_page,
     render_page_read,
     session_driver,
     side_panel,
@@ -397,15 +398,6 @@ async def _site_to_ask(
     return await asks.site_to_ask(name, arguments, session)
 
 
-async def _page_over(driver: BrowserBackend, chat: str) -> None:
-    """A helper is done, so nobody goes on with its page."""
-    if isinstance(driver, PanelAndChrome):
-        driver.goes_to(chat, chrome=False)
-    chrome = agents_chrome(driver)
-    if chrome is not None:
-        await chrome.forget(chat)
-
-
 async def _no_saved_sites() -> set[str]:
     return set()
 
@@ -443,7 +435,7 @@ def register_browser_handlers(
         dispatcher.register_handler(CHECK, check)
     dispatcher.browser_tools_there = _none_there if stands_in else partial(_there, driver)
     dispatcher.browser_page = partial(_page_to_open, driver)
-    dispatcher.browser_page_over = partial(_page_over, driver)
+    dispatcher.browser_page_over = partial(forget_page, driver)
     panel = side_panel(driver)
     if panel is not None and grants is not None:
         saved = logins.sites if logins is not None else _no_saved_sites

@@ -121,5 +121,10 @@ async def test_only_chromes_page_ends_with_the_turn(
     assert isinstance(both.tab("chat-1"), PanelTab)
     closed.clear()
     for backend in (chrome, panel, both, MockBrowserDriver()):
+        chrome.tab("chat-1")
         await close_session_tab(backend, "chat-1")
     assert [type(tab) for tab in closed] == [ChromeTab, PanelTab, ChromeTab, PanelTab]
+    # A deleted chat never comes again: once its page is closed, nothing of it is kept.
+    chrome.tab("chat-1")
+    await close_session_tab(both, "chat-1")
+    assert chrome._tabs == {}

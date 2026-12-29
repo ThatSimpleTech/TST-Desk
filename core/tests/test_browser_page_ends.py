@@ -92,10 +92,12 @@ async def test_the_person_is_told_once_that_the_agent_uses_their_browser(
     daemon: Daemon, bench: Bench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     told: list[tuple[str, dict[str, Any]]] = []
+    windows = 0
 
-    async def broadcast(payload: str, *, audience: str = "all", **_: Any) -> None:
-        if json.loads(payload)["type"] == "agent_browser_first_use":
+    async def broadcast(payload: str, *, audience: str = "all", **_: Any) -> int:
+        if json.loads(payload)["type"] == "agent_browser_first_use" and windows:
             told.append((audience, json.loads(payload)))
+        return windows
 
     monkeypatch.setattr(daemon.ws_server, "broadcast", broadcast)
     session = await _chat(daemon, tmp_path / "one")
@@ -111,8 +113,8 @@ async def test_the_person_is_told_once_that_the_agent_uses_their_browser(
     assert told == []  # another tool's: no page was opened yet
     await chrome.tab(session.id).check(WEB)
     await result()
-    assert told == []  # nobody has the chat open; it waits
-    daemon._attached_clients[session.id] = {object()}  # type: ignore[assignment]
+    assert told == []  # no window is open; it waits for one
+    windows = 1
     await result()
     await result()
     line = {"type": "agent_browser_first_use", "seq": 1, "name": "Google Chrome"}
@@ -121,7 +123,6 @@ async def test_the_person_is_told_once_that_the_agent_uses_their_browser(
     daemon._browser_told = False
     await result()
     assert len(told) == 1
-    daemon._attached_clients.clear()
 
 
 async def _shown(daemon: Daemon) -> Any:

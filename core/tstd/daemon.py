@@ -5400,7 +5400,7 @@ class Daemon:
         if task is not None:
             self._tasks.append(task)
         if isinstance(event, ToolResultEvent) and not self._browser_told:
-            await self._tell_browser_used(event.session_id)
+            await self._tell_browser_used()
         ended = isinstance(event, TurnComplete) or (
             isinstance(event, SessionStateEvent) and event.state in TERMINAL_STATES
         )
@@ -5463,22 +5463,25 @@ class Daemon:
         # TD-5123: the pinned plan's newest event is its only copy too.
         await keep_pinned_plan_visible(session)
 
-    async def _tell_browser_used(self, session_id: str) -> None:
+    async def _tell_browser_used(self) -> None:
         """One line, once on this computer: the agent uses the person's own browser (TD-5591).
 
-        It waits for a chat that somebody has open.
+        It waits until a window of this computer is there to show it.
         """
         chrome = agents_chrome(self.browser_driver)
-        if chrome is None or not chrome.is_running or not self._attached_clients.get(session_id):
+        if chrome is None or not chrome.is_running or read_only() is not None:
             return
         self._browser_told = True
         told = self.data_dir / BROWSER_TOLD_FILE
-        if read_only() is not None or await asyncio.to_thread(told.exists):
-            return
         try:
-            await asyncio.to_thread(told.touch, 0o600)
+            if await asyncio.to_thread(told.exists):
+                return
             line = AgentBrowserFirstUse(name=(await chrome.describe()).name)
-            await self.ws_server.broadcast(line.model_dump_json(), audience="loopback")
+            shown = await self.ws_server.broadcast(line.model_dump_json(), audience="loopback")
+            if shown:
+                await asyncio.to_thread(told.touch, 0o600)
+            else:
+                self._browser_told = False
         except Exception:
             log.exception("could not tell that the agent uses the browser")
 
