@@ -18534,7 +18534,7 @@ the test of such a quit failed in 5 of 40 runs.
 ### TD-5588 — Three small leaks of cost
 
 A provider that remembers a chat charges little for what it was sent before. In seven recorded long jobs the person
-paid some 6 dollars more for text that was read again, and could not see why. Two more leaks were the app's own: the
+paid nearly 7 dollars more for text that was read again, and could not see why. Two more leaks were the app's own: the
 tool that hands over a file was looked up at the end of the work, which changed the start of the request; and an edit
 that came in one reply with the answer to the app's question was sent back, to be written once more.
 

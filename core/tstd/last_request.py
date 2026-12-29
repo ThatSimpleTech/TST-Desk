@@ -144,11 +144,9 @@ def full_read(
     *remembered*: how much of it the provider took from its memory. *waited*: the seconds
     since the last answer ended. Without *same_model* another one answered *before*.
     """
-    known = {part.mark for part in before.parts}
-    new = sum(part.size for part in now.parts if part.mark not in known) if known else 0
-    size = sum(part.size for part in now.parts) or 1
-    again = now.prompt_tokens * (size - new) // size
-    lost = min(before.prompt_tokens, again) - remembered
+    known = bool(before.parts)
+    again = _sent_before(before.parts, now.parts) if known else 1.0
+    lost = min(before.prompt_tokens, int(again * now.prompt_tokens)) - remembered
     if lost < WORTH_TELLING:
         return None
     if not same_model:
@@ -163,6 +161,21 @@ def full_read(
         if same * before.prompt_tokens - remembered < lost / 2:
             return why, lost
     return "pause" if waited > PAUSE_SECONDS else "forgotten", lost
+
+
+def _sent_before(before: Sequence[Part], now: Sequence[Part]) -> float:
+    """Which share of *now* was in *before*: the parts that are the same, and those that
+    changed in their place, up to their old size. A new summary is new text."""
+    known = {part.mark for part in before}
+    # Were steps summed up, the messages stand in other places.
+    in_place = len(before) - 1 if before[2] == now[2] and len(now) >= len(before) else 2
+    sent = 0
+    for at, part in enumerate(now):
+        if part.mark in known:
+            sent += part.size
+        elif at < in_place:
+            sent += min(part.size, before[at].size)
+    return sent / (sum(part.size for part in now) or 1)
 
 
 def _first_difference(

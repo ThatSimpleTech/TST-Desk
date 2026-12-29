@@ -159,6 +159,18 @@ def test_new_text_is_not_read_again() -> None:
     assert [(line.reason, line.tokens) for line in reads.lines()] == [("forgotten", 100_000)]
 
 
+def test_what_changed_in_its_place_had_been_sent() -> None:
+    """One picture of many was made smaller: all of them, and what follows, are read again."""
+    look = {"type": "text", "text": "x" * 30_000}
+    before = ChatMessage(role="user", content=[*(_picture("one").content or []), look])
+    after = ChatMessage(role="user", content=[*(_picture("two").content or []), look])
+    reads = FullReads()
+    _call(reads, [*CHAT[:4], before, CHAT[-1], LIST], 0, size=40_000)
+    _call(reads, [*CHAT[:4], after, CHAT[-1], LIST, LIST], 20_000, at=20.0, size=40_000)
+    (line,) = reads.lines()
+    assert line.reason == "picture" and 19_000 < line.tokens <= 20_000
+
+
 def test_a_change_after_the_place_where_the_memory_ended_is_not_the_reason() -> None:
     late = len(CHAT) - 1
     changed = [*CHAT[:late], _step(5, "[cleared]")[1], *_step(6, "done")]
