@@ -55,8 +55,8 @@ PUNCH_LIST_ASK = (
     f"{NOTE_PREFIX} This turn is doing real work and has no todo list yet. Before the next "
     "step, write it with task_list: first every concrete thing the user's message names, each "
     'as its own item with its check (each deliverable, detail and placement, such as "the '
-    'sign hangs above the door"), so nothing named is dropped, then your own steps. '
-    + PUNCH_CHECK_GUIDE
+    'sign hangs above the door"), so nothing named is dropped, then your own steps. What one '
+    "check proves is one step. " + PUNCH_CHECK_GUIDE
 )
 
 #: After either of these when the list still has open items from before the message.
@@ -142,6 +142,12 @@ PUNCH_CHECKS_LEFT = (
 PUNCH_CHECKS_UNENDED = (
     f"{NOTE_PREFIX} No check this review round has passed: the last one {{state}}. Get its "
     "result, or run the check another way. If it cannot run, say so in your reply."
+)
+#: The round's changes were taken out again, and no check had passed before them (TD-5594).
+NONE_SINCE_CHANGE = (
+    f"{NOTE_PREFIX} The files are again as they were when this round began, and no check has "
+    "passed on them. Run each item's check now on the work as it is. Then add an item for any "
+    "problem, or end the turn as asked above."
 )
 CHECK_STILL_RUNS = "is still running in the background"
 CHECK_NOT_RUN = "was refused, failed to start or did not run to its end"

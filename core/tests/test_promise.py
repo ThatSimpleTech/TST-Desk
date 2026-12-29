@@ -96,7 +96,7 @@ async def test_an_answer_that_took_many_looks_ends_with_that_line(tmp_path: Path
     session, mock = await _run(tmp_path, script, "How will you fix it? Do not change anything.")
     ended = await _done(session)
     assert (ended.outcome, ended.needs) == (None, [])
-    assert _kinds(session) == ["list_asked", "promise_asked"]
+    assert _kinds(session) == ["promise_asked"]
     assert content_as_text(session.conversation[-1].content) == "I'll make the header blue."
     assert len(_brain(mock)) == len(script)
 

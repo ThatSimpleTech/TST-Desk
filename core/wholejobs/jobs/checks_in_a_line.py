@@ -68,9 +68,7 @@ async def pass_in_front_of_a_pipe(j: Job) -> None:
         call("fs_write", path="b.txt", content="b\n"),
         call("shell", command=PIPED),
         todo((STEP, "done", "the tests pass"), asked=f"exit code 0 from: {TEST}"),
-        say("Yes, the tests pass.\n\na.txt is there.", asked="You marked"),
-        call("shell", command=PIPED, asked="Review round 1"),
-        say("Goal: met", asked=f"exit code 0 from: {TEST}"),
+        say("a.txt is there.\n\nGoal: met", asked="Before you end, compare"),
     )
     equal((end["outcome"], end["needs"]), ("checked", []), "how the turn ended")
 
@@ -95,9 +93,7 @@ async def goal_needs_a_run(j: Job) -> None:
         todo((STEP, "in_progress"), goal="every test passes", asked="every test passes"),
         call("shell", command=TEST),
         todo((STEP, "done", "the tests pass"), asked="exit code: 0"),
-        say("Yes, the tests pass: 12 of them.\n\nEvery test passes.", asked="You marked"),
-        call("shell", command=TEST, asked="Review round 1"),
-        say("Goal: met", asked="exit code: 0"),
+        say("Every test passes, 12 of them.\n\nGoal: met", asked="Before you end, compare"),
     )
     j.put("a.txt", "a\n")
     window = await j.open_chat()

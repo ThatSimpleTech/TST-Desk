@@ -183,6 +183,7 @@ class Room:
                 chosen = first.read_text(encoding="ascii")
         named.parent.mkdir(parents=True, exist_ok=True)
         half = named.with_suffix(".half")
+        half.touch(0o600)
         half.write_text(chosen, encoding="ascii")
         os.replace(half, named)
         return chosen

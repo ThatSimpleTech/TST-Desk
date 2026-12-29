@@ -18792,6 +18792,32 @@ list of websites; the switch in Settings.
 
 **Size:** 8 · **Depends on:** TD-5138, TD-5306, TD-5116 · **Status:** In progress
 
+### TD-5594 — A small job ends after its check, and a round that left things as they were is the last one
+
+A job of one step went through the whole review: of the time of the recorded small jobs a third came after the first
+final answer. And a review round that put something in and took it out again was followed by another round, for the
+app counted the edits and not what was there afterwards.
+
+- [x] A job of one step ends once a check passed on the work as it is. Its end is compared with the goal, in the reply
+      that the tick asks for anyway: six calls to the model where there were eight
+- [x] "Not met" puts what is missing on the list, and the whole review follows, as it does for every bigger job
+- [x] A script that made the change is not its own check: the files must be the same before and after the check
+- [x] A page, a picture or a document that was changed must also have been looked at, or the review comes
+- [x] A turn that changes nothing is asked for no list, however much it reads
+- [x] The list's texts say that what one check proves is one step
+- [x] Whether a round changed the work is read from the files when it ends. What was put in and taken out again starts
+      no other round; a page built of files in the scratch folder does, though no call named it
+- [x] A command that writes something else on each run starts no round, nor does what only the person changed
+- [x] Nothing passed on the files that a round put back: then the agent is asked for the check, and no round comes
+- [x] Where nobody can look, the calls count as before. A restart keeps what a round began with
+- [x] The files of the undo store can be read by their owner only, as its folder
+- [ ] In a chat's first job a question that is answered by running a command ("do the tests pass?") still gets a goal
+      and a list
+- [ ] From the second round on the agent is not yet told what passed and hasn't changed since: that text is
+      tried out first
+
+**Size:** 8 · **Depends on:** TD-5571, TD-5585 · **Status:** In review
+
 ### TD-5605 — What the reviews of the repairs found, in the engine and in the window
 
 Four readers tried to break the seven repair parts. In the engine they found work that could still be lost, a "Done

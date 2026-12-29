@@ -644,19 +644,14 @@ async def test_a_new_list_without_a_goal_does_not_take_over_the_old_one(tmp_path
 
 
 async def test_the_ask_for_a_list_says_that_the_old_steps_stay(tmp_path: Path) -> None:
-    """In a chat that never had a goal, as an older version saved it."""
-    (tmp_path / "a.txt").write_text("a")
-    look = _call("fs_read", path="a.txt")
+    """In a chat that never had a goal, as an older version saved it. The app writes it."""
+    change, words = _call("fs_write", path="b.txt", content="b"), _say("I write b.txt.")
     session, _ = await _chat(
-        tmp_path,
-        OPEN,
-        "What did you change so far?",
-        [look, look, look, *[_say("The header.")] * 3],
-        goal=None,
+        tmp_path, OPEN, "Write b.txt.", [change, words, words, change, *[words] * 3], goal=None
     )
     await _done(session)
-    assert _kinds(session)[0] == "list_asked"
-    ask = next(text for text in _notes(session) if "todo list" in text)
+    assert _kinds(session).count("list_asked") == 1
+    ask = next(text for text in _notes(session) if "has no todo list yet" in text)
     assert "stay on the list by themselves" in ask
     assert "answer it and leave the list as it is" in ask
 

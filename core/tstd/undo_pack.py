@@ -69,6 +69,8 @@ create table if not exists folders(name text primary key, path blob not null) wi
 
 def connect(path: Path) -> sqlite3.Connection:
     """A database for one owner at a time: the caller holds its own lock around it."""
+    with contextlib.suppress(FileExistsError):  # SQLite gives the files beside it its rights
+        os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
     db = sqlite3.connect(path, isolation_level=None, check_same_thread=False, timeout=10)
     try:
         db.execute("pragma journal_mode=wal")

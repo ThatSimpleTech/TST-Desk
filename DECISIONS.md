@@ -25083,6 +25083,34 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - The seccomp filter moves from file number 9 to the next lower free one when 9 is taken. Other option: a number from
   20 up. dash, which is `sh` on Debian and Ubuntu, only takes one digit there and reads `20<` as the word `20`.
 
+## 2026-12-29 — TD-5594: a small job ends after its check, and rounds count by the files (Class B)
+
+- A job is small when it never had more than one step of its own on the list, goes on with nothing that was left before
+  and carries out no plan. Other option: count files or calls. The agent's own list says what the parts are, and each
+  part has its check. The price: big work written as one step misses its review. The log says how many files such a
+  job changed.
+- Whether the check speaks of the work as it is, two looks of the undo store say: before the calls with the check
+  that passed, and at the end. Other option: the words of the calls. `python fix.py` counts as a check that passed, and
+  may have made the change itself.
+- Where nobody can look, a job of one step is reviewed as before, and a round counts by its calls as before. Other
+  option: trust the words there, too.
+- After a change to a page, a picture or a document the agent must have seen a picture of the work, or read the
+  document, after the last change. A picture file that is older than that change is none. Other option: a passed check
+  is enough. A check does not see that a roof floats.
+- Its end is compared with the goal instead of a question about the step: one reply answers both. Other option: end
+  with no question at all. Then nobody says what the message also asked for.
+- What a round changed is what differs at its end, and only when the agent wrote a file, sent a helper or ran a
+  command line that is new in this job and isn't plainly a test, a build or a lint. Other option: every difference. A
+  person's own edits and a command that writes the time would start rounds without end.
+- What no look can see counts as before: a file outside the project or in a folder that a tool fills, a place in a
+  command that nobody can read, an edit that failed. A file that git ignores counts when a call names it.
+- A round took its change out again and a check had passed before it: the job is as checked as it was then. Had none
+  passed, the agent is asked for the check once. Other option: another round, as before.
+- The turn waits 3 seconds for a look at most, the number from which on the undo store does not cover the commands in
+  a folder. The first look into a big project goes on by itself, and that turn counts by its calls.
+- A turn that changes nothing gets no list. Only the settings that compare nothing at the end still ask at the third
+  call. Other option: ask nobody. There the list is all that holds a long turn together.
+
 ## 2026-12-28 — TD-5605: what three reviews of the repairs found in the engine (Class B)
 
 Chats:

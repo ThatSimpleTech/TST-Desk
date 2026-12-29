@@ -47,7 +47,7 @@ _FIRST_CALL = (
 _PUNCH_FIRST_CALL = (
     "First call: goal, and tasks with every concrete thing the user names as its own item (each "
     'deliverable, detail and placement, such as "the sign hangs above the door"), then your own '
-    "steps. "
+    "steps. What one check proves is one step. "
 )
 
 _THEN = (

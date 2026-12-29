@@ -1,6 +1,6 @@
 """A plan first: nothing is changed before the person agreed, and then it is carried out."""
 
-from wholejobs import Job, Message, Window, call, ending, equal, job, say, todo
+from wholejobs import Job, Message, Window, call, equal, job, reviewed, say, todo
 
 CHECK = "sh check.sh"
 LINKED = "grep -q pancakes.html index.html && test -s pancakes.html && echo linked\n"
@@ -67,7 +67,7 @@ async def changed_plan_is_the_one_that_counts(j: Job) -> None:
         todo((PAGE, "in_progress"), goal="One page", asked=["edited and approved", mine]),
         call("fs_write", path="pancakes.html", content="Flour\n"),
         call("shell", command=CHECK),
-        *ending(PAGE, CHECK, "The page is there."),
+        *reviewed(PAGE, CHECK, "The page is there."),
     )
     window = await planning(j)
     await window.write("Make a small cookbook. Make me a plan first.")

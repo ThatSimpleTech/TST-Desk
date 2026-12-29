@@ -1118,7 +1118,7 @@ async def test_an_answer_that_took_a_jobs_calls_is_compared(tmp_path: Path) -> N
 
     asked = content_as_text(_brain(mock)[-1].messages[-1].content)
     assert '"Write test.html"' in asked
-    assert _kinds(session) == ["list_asked", "compared"]
+    assert _kinds(session) == ["compared"]
     assert (ended.outcome, ended.needs) == (None, [])
     assert session.task_list == OPEN
     assert len(_brain(mock)) == len(script)

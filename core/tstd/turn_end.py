@@ -26,6 +26,8 @@ app, no own        anything else                as own, only that the first note
 answered, no more  "met", or no call at all     ``name_answered``, once
 answered, no more  "met" again                  ``leave_answered``: an older step from then on
 waits, or none     anything                     ``review``: the rounds, then the goal
+none, one step     the work is as its check     ``compare`` with its message, once; ``judge``,
+                   that passed saw it           and no review
 older, or none     the turn worked              ``compare`` with its message, once; ``judge``
 older, or none     the turn only answered       ``ask_older``, once for the same work, and when
                                                 the message names a step of it
@@ -154,6 +156,8 @@ class Turn:
     older_new: bool = False
     #: The app's question got no answer, so nothing is asked.
     quiet: bool = False
+    #: The job was one step, and the work is as the check of it that passed saw it (TD-5594).
+    small: bool = False
 
 
 def not_asked(steps: Iterable[TaskListItem], turn: Turn) -> list[TaskListItem]:
@@ -185,6 +189,8 @@ def next_move(left: Left, reply: Reply, turn: Turn) -> Move:
         if not_asked(left.answered, turn):
             return "name_answered"
         return "leave_answered" if reply.met else "end"
+    if turn.small and not turn.quiet:
+        return "judge" if turn.compared else "compare"
     if turn.listed and not (turn.list_of_app and reply.met):
         # Asked about its steps and with no call made, there is no work to review.
         return "judge" if reply.met and turn.asked_about and not turn.calls else "review"

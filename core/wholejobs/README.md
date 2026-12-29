@@ -80,7 +80,8 @@ asks once more than that, or an answer is left over, the job is red.
 | `call_text("fs_read", '{"path": ', '"notes.txt"}')` | the same, with the arguments in pieces, right or wrong |
 | `together(say("I look."), call(...), call(...))` | words and calls, or several calls, in one answer |
 | `todo(("Step", "in_progress"), goal="...")` | writes its list, with a goal the first time |
-| `*ending("Step", "sh check.sh", "Done.")` | the four calls that bring a list of one step to a good end |
+| `*ending("Step", "sh check.sh", "Done.")` | the two calls that bring a list of one step to a good end |
+| `*reviewed("Step", "sh check.sh", "Done.")` | the four that do it where a review comes |
 | `say("One. ", wait("half"), "Two.")` | stops in the middle until the job says `j.model.go_on("half")` |
 | `say("One. ", pause(2), "Two.")` | is slow, by the clock; `wait` needs none |
 | `say("One. ", cut())` | the connection drops |
@@ -104,7 +105,8 @@ then red at that place and not somewhere later.
 - `await j.another_model()` is a second server: `await window.add_model(KEY, that, "Backup")`.
 
 With the shipped settings a command that changes something needs a goal first, asks for leave,
-and is followed by questions of the app's ("You marked ... done", "Review round 1"). A turn with
+and is followed by questions of the app's ("Before you end, compare", or, with several steps,
+"You marked ... done" and "Review round 1"). A turn with
 three calls is asked how the goal stands, too: answer `say("Goal: met")`. See `jobs/work.py` for
 the whole way, and write `approving=True` where the leave is not the point.
 

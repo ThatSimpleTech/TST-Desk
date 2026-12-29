@@ -392,7 +392,7 @@ async def test_a_question_with_three_reads_is_answered_once(tmp_path: Path) -> N
     ended = await _tell(session, "What did you change so far?")
 
     assert ended.outcome is None and session.task_list == seed
-    assert _kinds(session) == ["list_asked", "compared"]
+    assert _kinds(session) == ["compared"]
     assert len(mock.calls) == 5
 
 

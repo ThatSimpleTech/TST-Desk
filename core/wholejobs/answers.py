@@ -142,11 +142,22 @@ def todo(
 
 
 def ending(step: str, check: str, text: str) -> tuple[Answer, ...]:
-    """How a model brings a list of one step to its good end; four calls.
+    """How a model brings a list of one step to its good end; two calls.
 
     *check* is a command that ran after the last change. The model ticks the step off,
-    says that the check passed and gives its report *text*, runs the check once more in
-    the review, and says that the goal is met.
+    is asked to compare the work with the goal, and gives its report *text*.
+    """
+    return (
+        todo((step, "done", f"{check} passed")),
+        say(f"{text}\n\nGoal: met", asked="Before you end, compare"),
+    )
+
+
+def reviewed(step: str, check: str, text: str) -> tuple[Answer, ...]:
+    """The same where a review comes, as when a person looks at the work; four calls.
+
+    The model ticks the step off, says that the check passed and gives its report *text*,
+    runs the check once more in the review, and says that the goal is met.
     """
     return (
         todo((step, "done", f"{check} passed")),
