@@ -32,7 +32,7 @@ const REASON_TEXT: Record<CuStopReason, string> = {
 	stopped: "Stopped: you pressed Escape twice",
 };
 
-/** The one-line reason beside "CU stopped", or null for a plain stop. */
+/** The one-line reason beside "Computer use stopped", or null for a plain stop. */
 export function stopReasonText(reason: CuStopReason | null): string | null {
 	return reason === null ? null : REASON_TEXT[reason];
 }

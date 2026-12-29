@@ -105,6 +105,17 @@ describe("the loop's notes on a reply", () => {
     expect(texts(other)).toHaveLength(2);
   });
 
+  // The engine keeps 500 characters of a reason, so the line stood on in the reply.
+  it("take a long answer off too, whose note was cut", () => {
+    const reason = `all 41 tests passed ${"and the page of each order opens 🙂 ".repeat(20)}`;
+    const note = [...reason].slice(0, 500).join("");
+    const parts = [text(`Yes: ${reason}\n\nThe orders page loads.`), goal("Orders", note)];
+    expect(texts(parts)).toEqual(["The orders page loads."]);
+    // One a character shorter was not cut: the line says more than the note.
+    const whole = [text(`Yes: ${reason}\n\nThe orders page loads.`), goal("Orders", [...note].slice(0, 499).join(""))];
+    expect(texts(whole)[0]).toContain("all 41 tests passed");
+  });
+
   it("put how the job ended last, under the notes", () => {
     const ending = { kind: "ending", ending: {} } as unknown as ChatPart;
     const { rows, closing } = replyRows([text("Done."), ending, { kind: "not_loaded", files: "AGENTS.md" }], true);

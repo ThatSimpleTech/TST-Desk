@@ -264,6 +264,8 @@ describe("accountRow", () => {
 	it("reports key presence, never a key", () => {
 		expect(accountRow("budget", false).note).toBe("No key");
 		expect(accountRow("budget", true).note).toBe("Key stored");
+		expect(accountRow("budget", false, { keyStoreLocked: true }).note).toBe("Key store locked");
+		expect(accountRow("local", false, { keyStoreLocked: true, keyRequired: false }).note).toBe("No key needed");
 	});
 
 	it("skips punctuation when picking the initial", () => {

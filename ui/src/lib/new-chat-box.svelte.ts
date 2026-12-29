@@ -1,19 +1,24 @@
 // The message box while a new chat opens (TD-5527).
 //
-// New chat asks the engine for one, and the answer opens it. Until then the
-// pane still shows the chat before it, so what was typed, or sent with Enter,
-// went to that chat. Those words are for the new one: they wait here, and go
-// back to the box in view when no chat could be opened. The composer keeps the
-// files staged meanwhile the same way.
+// New chat asks the engine for one, and so does opening a folder (TD-5547);
+// the answer opens it. Until then the pane still shows the chat before it, so
+// what was typed, or sent with Enter, went to that chat. Those words are for
+// the new one: they wait here, and go back to the box in view when no chat
+// could be opened. The composer keeps the files staged meanwhile the same way.
 
 import type { NewAttachment } from "./attachments";
-import { chat } from "./chat-store.svelte.js";
+import { addToDraft, chat } from "./chat-store.svelte.js";
+import { appendWords } from "./draft-store";
 
-/** A message Enter sent before its chat was there. */
+/** The new chat's box, where a box is named by its chat: it has none yet. */
+export const NEW_CHAT = "new chat";
+
+/** A message Enter sent before its chat was there. `send` answers false when
+ *  the chat that opened cannot take it: its text then goes into the box. */
 interface WaitingSend {
   text: string;
   files: readonly NewAttachment[];
-  send: () => void;
+  send: () => boolean | void;
 }
 
 const box = $state({
@@ -45,6 +50,13 @@ export function boxText(): string {
 export function setBoxText(text: string): void {
   if (isNewChatBox()) box.text = text;
   else chat.draft = text;
+}
+
+/** Put words that came late into the box they were meant for (TD-5552): a
+ *  chat's own, in view or not, or the one of the chat being opened. */
+export function addWordsTo(id: string, words: string): void {
+  if (id === NEW_CHAT) box.text = appendWords(box.text, words);
+  else addToDraft(id, words);
 }
 
 /** Send *message* once its chat is there. */

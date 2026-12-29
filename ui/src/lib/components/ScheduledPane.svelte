@@ -213,6 +213,7 @@
 					class="action"
 					data-part="scheduled-action button"
 					type="button"
+					aria-label={`Open session: last run of ${row.instruction.split("\n")[0]}`}
 					onclick={() => openSession(row.last_session_id)}
 				>
 					Open session

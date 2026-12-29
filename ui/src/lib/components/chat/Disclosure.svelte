@@ -95,7 +95,7 @@
 		-webkit-background-clip: text;
 		background-clip: text;
 		color: transparent;
-		animation: fold-shimmer 1.6s linear infinite;
+		animation: fold-shimmer 1.6s steps(24) infinite; /* 15 a second, not 60: WebKit sleeps between steps */
 	}
 
 	@keyframes fold-shimmer {

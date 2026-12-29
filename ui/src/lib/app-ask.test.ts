@@ -1,3 +1,5 @@
+// @vitest-environment jsdom
+//
 // The app's own questions at the end of a turn ("does the message want the older
 // work?", "is the goal met?", "do it now") and the answers that are only a line
 // for the app: the chat shows neither, live or on a replay, and still shows every
@@ -8,6 +10,7 @@ import { createAppAsk, mayBeForApp } from "./app-ask";
 import { createChatState, createChatStore, type ChatDeps } from "./chat-store";
 import type { DaemonEventUnion, TodoLoopKind } from "./protocol";
 import fixtures from "./protocol-fixtures.json";
+import { renderMarkdown } from "./markdown";
 import { eventToEntry } from "./timeline";
 
 let seq = 1;
@@ -56,6 +59,29 @@ const ANSWERS: [TodoLoopKind, string, string, string][] = [
   ["promise_asked", "Nothing to ", "do now", "nothing_to_do"],
 ];
 
+// Two answers of one turn were set against each other: "...reads the year.No, ...",
+// and one after a table went into its cells, which are not drawn (TD-5582).
+describe("another reply in the same turn", () => {
+  it("stands in a paragraph of its own, also after a table", () => {
+    const { state, seen } = chat();
+    seen(delta("\n\n| tea | 3 |\n| - | - |\n| bread | 4 |", "r1"), delta("Tea has", "r2"), delta(" no price.", "r2"), ended());
+    const [part] = state.messages[state.messages.length - 1].parts!;
+    if (part.kind !== "text") throw new Error("no text");
+    expect(renderMarkdown(part.text)).toContain("<p>Tea has no price.</p>");
+  });
+
+  it("goes on in the same line when it was cut at the length limit", () => {
+    const { seen } = chat();
+    const cut = ev({ type: "assistant_model", response_id: "r2", tier: "brain", model: "m", continues: true });
+    expect(seen(cut, delta(" And the mon", "r2"), delta("th.", "r2")).pop()).toBe("It reads the year. And the month.");
+  });
+
+  it("is a paragraph of its own in what is copied, too, when a step came between", () => {
+    const { seen } = chat();
+    expect(seen(toolCall(), delta("It is a leap year.", "r2")).pop()).toBe("It reads the year.\n\nIt is a leap year.");
+  });
+});
+
 describe("the app's questions at the end of a turn", () => {
   it.each(ANSWERS)("%s: shows neither the question nor its answer, and asks nothing again", (kind, one, two, why) => {
     const { state, seen } = chat();
@@ -101,26 +127,26 @@ describe("the app's questions at the end of a turn", () => {
     expect(texts).toEqual([
       "It reads the year.",
       "It reads the year.",
-      "It reads the year.Not yet: ",
-      "It reads the year.Not yet: on it.",
+      "It reads the year.\n\nNot yet: ",
+      "It reads the year.\n\nNot yet: on it.",
     ]);
   });
 
   it("shows a goal that is not met", () => {
     const { seen } = chat();
     const texts = seen(asked("compared"), delta("Goal: ", "r2"), delta("not met, the footer", "r2"), ended());
-    expect(texts.pop()).toBe("It reads the year.Goal: not met, the footer");
+    expect(texts.pop()).toBe("It reads the year.\n\nGoal: not met, the footer");
   });
 
   it("loses no words that a tool call or the end of the turn follows", () => {
     const first = chat();
-    expect(first.seen(asked(), delta("No", "r2"), toolCall()).pop()).toBe("It reads the year.No");
+    expect(first.seen(asked(), delta("No", "r2"), toolCall()).pop()).toBe("It reads the year.\n\nNo");
     const second = chat();
-    expect(second.seen(asked(), delta("No", "r2"), ended()).pop()).toBe("It reads the year.No");
+    expect(second.seen(asked(), delta("No", "r2"), ended()).pop()).toBe("It reads the year.\n\nNo");
     // Nothing withdrew it: it is the only answer there is.
     const third = chat();
     expect(third.seen(asked("compared"), delta("Goal: met", "r2"), ended()).pop()).toBe(
-      "It reads the year.Goal: met",
+      "It reads the year.\n\nGoal: met",
     );
   });
 
@@ -132,7 +158,7 @@ describe("the app's questions at the end of a turn", () => {
 
   it("holds nothing in a turn without a question", () => {
     const { seen } = chat();
-    expect(seen(delta("Not", "r2"))).toEqual(["It reads the year.Not"]);
+    expect(seen(delta("Not", "r2"))).toEqual(["It reads the year.\n\nNot"]);
     seen(asked(), ended(), ev({ type: "user_turn", turn_id: "t2", content: "and now?" }));
     expect(seen(delta("Not", "r3"))).toEqual(["Not"]);
   });

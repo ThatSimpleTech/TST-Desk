@@ -18,6 +18,8 @@
 		ariaLabel?: string;
 		buttonClass?: string;
 		disabled?: boolean;
+		/** What a look calls the other buttons of this row, for the same size. */
+		parts?: string;
 		onconfirm: () => void;
 	}
 
@@ -28,14 +30,14 @@
 		ariaLabel,
 		buttonClass = 'btn btn--danger',
 		disabled = false,
+		parts = '',
 		onconfirm,
 	}: Props = $props();
 
 	// The page that asks says how the button looks; a look needs it in words.
 	const part = $derived(
-		buttonClass === 'link'
-			? 'confirm-button link-button'
-			: 'confirm-button button button-danger',
+		(buttonClass === 'link' ? 'confirm-button link-button' : 'confirm-button button button-danger') +
+			(parts && ` ${parts}`),
 	);
 
 	let asking = $state(false);
@@ -94,7 +96,7 @@
 			onpointerdown={press}
 			onclick={confirm}>{confirmLabel}</button
 		>
-		<button class="btn" data-part="confirm-cancel button" data-autofocus type="button" onclick={cancel}
+		<button class="btn" data-part={`confirm-cancel button${parts && ` ${parts}`}`} data-autofocus type="button" onclick={cancel}
 			>{look.current === 'modern' ? 'Keep' : 'Cancel'}</button
 		>
 	</span>

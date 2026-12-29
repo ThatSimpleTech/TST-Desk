@@ -209,6 +209,8 @@ class KeychainBackend(ABC):
         """
         try:
             await self.get_secret(account, service)
+        except KeychainLockedError:
+            raise  # as on macOS: it cannot be looked for, which is not "none" (TD-5582)
         except KeychainError:
             return False
         return True

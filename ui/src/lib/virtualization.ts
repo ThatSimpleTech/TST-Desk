@@ -29,7 +29,10 @@ export function computeWindow(
   if (itemCount <= 0 || rowHeight <= 0 || viewportHeight <= 0) {
     return { start: 0, end: 0, topPad: 0, bottomPad: 0 };
   }
-  const firstVisible = Math.floor(scrollTop / rowHeight);
+  // Never past the last full screen: the place may be a longer list's, and the
+  // padding above rows that are not there would keep the list scrolled to it.
+  const lastFirst = Math.max(0, itemCount - Math.floor(viewportHeight / rowHeight));
+  const firstVisible = Math.min(Math.floor(scrollTop / rowHeight), lastFirst);
   const start = Math.max(0, firstVisible - overscan);
   const visibleRows = Math.ceil(viewportHeight / rowHeight) + overscan * 2;
   const end = Math.min(itemCount, start + visibleRows);

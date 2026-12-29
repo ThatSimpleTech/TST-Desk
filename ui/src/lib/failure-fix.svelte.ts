@@ -12,7 +12,7 @@ import { onDaemonEvent, sendToDaemon } from "./connection-status.svelte.js";
 import { claimInline } from "./inline-errors";
 import { openModelPicker } from "./model-picker-open.svelte.js";
 import { onboarding, openAddModel } from "./onboarding.svelte.js";
-import { carryToNew, pendingNewAnchor } from "./pending-new-session";
+import { carryToNew, newChatPending, pendingNewAnchor } from "./pending-new-session";
 import type { DaemonEventUnion, Error as ErrorEvent } from "./protocol";
 import { newSession } from "./sessions.svelte.js";
 import { session, switchModel, useForNewChats } from "./session-status.svelte.js";
@@ -101,7 +101,7 @@ function openOnBuiltIn(): void {
 }
 
 function sendInNewChat(model: string): void {
-	const opening = pendingNewAnchor() !== null;
+	const opening = newChatPending();
 	if (newSession(model)) carryMessage();
 	// The other ways it fails have words of their own in the window.
 	end(opening ? STILL_OPENING : "");

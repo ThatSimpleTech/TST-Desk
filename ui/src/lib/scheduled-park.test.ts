@@ -134,6 +134,8 @@ describe("parked approval on the scheduled pane (TD-3815)", () => {
 		expect(card?.textContent).not.toContain("Missed");
 
 		mocks.sessions.rows = [{ sessionId: "sess-park" }];
+		// The history below has buttons with the same words (TD-5582).
+		expect(button("Open session", card ?? document.body).ariaLabel).toBe(`Open session: last run of ${job().instruction}`);
 		button("Open session", card ?? document.body).click();
 		await settle();
 		await tick();

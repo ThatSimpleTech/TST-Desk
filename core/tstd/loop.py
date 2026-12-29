@@ -3371,6 +3371,7 @@ async def agent_loop(
                         assembled.steering,
                         seq=1,
                         last_cached_tokens=tracker.last_cached_prompt_tokens,
+                        last_prompt_tokens=tracker.last_prompt_tokens,
                         cache_observed=tracker.cache_observed,
                         memory=session.last_memory,
                         skills=list_workspace_skills(

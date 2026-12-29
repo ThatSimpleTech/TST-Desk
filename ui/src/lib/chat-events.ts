@@ -195,6 +195,23 @@ function appendText(row: ChatMessage, delta: string, nowMs: number = Date.now())
   }
 }
 
+/** The first words of another response of the model stand in a paragraph of
+ *  their own. Set against the words before them, two answers read as one, and a
+ *  second one after a table was taken for more of its cells, which are not drawn
+ *  (TD-5582). Not when it goes on from where the one before was cut. */
+function beginResponse(state: ChatState, row: ChatMessage, responseId: string | null | undefined): void {
+  const mark = row.responseMark;
+  if (!responseId || mark?.id !== responseId || mark.text !== row.text.length) return;
+  if (!state.authors[responseId]?.continues) newParagraph(row);
+}
+
+function newParagraph(row: ChatMessage): void {
+  if (row.text === "") return;
+  const last = row.parts?.[row.parts.length - 1];
+  if (last?.kind === "text") last.text += "\n\n";
+  row.text += "\n\n";
+}
+
 /** Append a tool call to the row's flat list and to its ordered parts. The
  *  part holds the block the list stored, so both are one object and a later
  *  result or file is visible wherever the row is read from. */
@@ -250,7 +267,10 @@ function holdEarlyFile(ctx: ChatEventContext, toolCallId: string, ref: SentFileR
 /** Show a reply's start that was held as a possible line for the app. */
 function showHeld(ctx: ChatEventContext, event: { ts?: number | null }): void {
   const held = ctx.appAsk.rest();
-  if (held !== "") appendText(currentAssistant(ctx, eventMs(event)), held, clockOf(event));
+  if (held === "") return;
+  const row = currentAssistant(ctx, eventMs(event));
+  newParagraph(row);
+  appendText(row, held, clockOf(event));
 }
 
 function sealInFlightAssistant(state: ChatState, nowMs: number = Date.now()): void {
@@ -521,7 +541,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       if (event.session_id !== state.sessionId) return;
       // JOURNEY1-10: who writes this response. A change of tier mid-chat is
       // the hand-over the person should see, in both routing modes.
-      const author = { tier: event.tier, model: event.model };
+      const author = { tier: event.tier, model: event.model, ...(event.continues ? { continues: true } : {}) };
       state.authors[event.response_id] = author;
       if (state.lastTier !== null && state.lastTier !== event.tier) {
         // A hand-over mid-turn: the reply so far is the other tier's and
@@ -555,6 +575,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         // keyed list never re-mounts the row while streaming.
         markResponse(last, event.response_id);
         authorFrom(state, last, event.response_id);
+        beginResponse(state, last, event.response_id);
         appendText(last, shown, clockOf(event));
         // The first content token seals the thinking phase: stamp the
         // elapsed once, so the disclosure can stop counting (TD-1902).

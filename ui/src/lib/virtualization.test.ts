@@ -34,6 +34,15 @@ describe("computeWindow", () => {
     expect(w.bottomPad).toBe(0);
   });
 
+  it("shows the rows of a short list when a longer one was scrolled just before", () => {
+    const w = computeWindow(10, ROW, 32 * 100, 640);
+    expect(w).toEqual({ start: 0, end: 10, topPad: 0, bottomPad: 0 });
+    const longer = computeWindow(40, ROW, 32 * 100, 640);
+    expect(longer).toEqual({ start: 15, end: 40, topPad: 15 * ROW, bottomPad: 0 });
+    // The last screen of a list is as it was.
+    expect(computeWindow(1000, ROW, 1000 * ROW - 640, 640).end).toBe(1000);
+  });
+
   it("renders fewer rows than the full list for a large session", () => {
     const w = computeWindow(1000, ROW, 32 * 500, 640);
     const rendered = w.end - w.start;

@@ -15,6 +15,7 @@
 		accountRow(settings.activePreset, settings.hasApiKey, {
 			labels: settings.presetLabels,
 			keyRequired: settings.keyRequired,
+			keyStoreLocked: settings.keyStoreLocked,
 			hasModel: settings.hasModel,
 		})
 	);

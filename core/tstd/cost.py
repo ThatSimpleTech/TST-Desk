@@ -524,6 +524,11 @@ class CostTracker:
             return None
         return self._calls[-1].cached_prompt_tokens
 
+    @property
+    def last_prompt_tokens(self) -> int | None:
+        """All prompt tokens of the call ``last_cached_prompt_tokens`` is about (TD-5582)."""
+        return self._calls[-1].prompt_tokens if self._calls else None
+
     def turn_uncached_tokens(self) -> int:
         """Total uncached prompt tokens in the current turn."""
         return sum(c.uncached_prompt_tokens for c in self._turn_calls)

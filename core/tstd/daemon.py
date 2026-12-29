@@ -1040,10 +1040,11 @@ def _name_refused(reply: str | None, message_id: str) -> str | None:
 
 #: Forms whose text the window keeps until the engine has taken it (TD-5537),
 #: the two other steps a failed turn's card waits for (TD-5530), and a new
-#: chat, whose message box waits for it (TD-5527).
+#: chat or a folder's, whose message box waits for it (TD-5527, TD-5547).
 _FORMS = frozenset(
     {
         "new_session",
+        "open_workspace",
         "save_job",
         "save_job_template",
         "set_api_key",
@@ -1939,6 +1940,8 @@ class Daemon:
         )
         # TD-4835: keychain presence cache — see _credential_is_stored.
         self._stored_probe_cache: dict[str, bool] = {}
+        # The last look at the credentials found the key store locked (TD-5582).
+        self._key_store_locked = False
         # Shared across sessions so the kill-switch is process-wide.
         # Empty computer_use.command is the mock; a command is stdio MCP.
         self.desktop_driver: DesktopDriver = desktop_driver_from_config(
@@ -2029,7 +2032,7 @@ class Daemon:
     def _cu_closed_reason(self) -> str | None:
         """Why the daemon's own desktop and browser tools may not run now, or None."""
         if self._cu_killed:
-            return "computer use is stopped (Stop CU)"
+            return "computer use is stopped (Stop computer use)"
         if not self.cu_policy.enabled:
             return "computer use is switched off in Settings"
         return None
@@ -2133,6 +2136,7 @@ class Daemon:
             client = await ProviderClient.from_keychain(
                 base_url, provider_name=cred_id, timeout_config=timeouts, retry_config=retry_cfg
             )
+            await self._key_store_opened()
         # TD-5269: every client for one server shares that server's count.
         self._gates.configure(self.config.model_concurrency)
         client.gate = self._gates.for_url(base_url)
@@ -2270,6 +2274,7 @@ class Daemon:
         return SetupState(
             seq=1,
             has_api_key=has_api_key,
+            key_store_locked=self._key_store_locked and not has_api_key,
             key_required=key_required,
             presets=sorted(self.config.presets),
             active_preset=self.config.active_preset,
@@ -2464,6 +2469,9 @@ class Daemon:
             return cached
         try:
             stored = await api_key_is_stored(credential_id)
+        except KeychainLockedError:
+            stored = False
+            self._key_store_locked = True
         except (KeychainError, FileNotFoundError):
             stored = False
         self._stored_probe_cache[credential_id] = stored
@@ -2471,6 +2479,13 @@ class Daemon:
 
     def _invalidate_stored_probe(self) -> None:
         self._stored_probe_cache.clear()
+        self._key_store_locked = False
+
+    async def _key_store_opened(self) -> None:
+        """The store answered: what was noted while it was locked holds no longer."""
+        if self._key_store_locked:
+            self._invalidate_stored_probe()
+            await self._tell_windows_the_setup(exclude=None)
 
     async def _mcp_secret_is_stored(self, server_id: str, entry: str) -> bool:
         """Presence of one MCP value's item (TD-5110), cached like a credential's.
@@ -3154,6 +3169,7 @@ class Daemon:
             client = await ProviderClient.from_keychain(
                 tier_cfg.base_url, provider_name=credential, timeout_config=tier_cfg.timeouts()
             )
+            await self._key_store_opened()
         else:
             client = await self._build_client(tier_cfg)
         client.refused = self._refused_settings
@@ -3209,7 +3225,10 @@ class Daemon:
                 extra={"extra_fields": {"credential": credential, "limit_s": KEY_TEST_LIMIT_S}},
             )
             return verdict(False, f"No answer from {where} within {KEY_TEST_LIMIT_S:g} seconds.")
+        except KeychainLockedError as e:
+            return verdict(False, str(e))
         except KeychainError as e:
+            await self._key_store_opened()  # it could look, and there is no such key
             return verdict(False, str(e))
         except ModelDiscoveryError as e:
             return verdict(False, str(e))
@@ -5049,6 +5068,12 @@ class Daemon:
         except Exception:
             log.exception("failed to push scheduled job list")
 
+    async def name_chat(self, session_id: str, words: str) -> None:
+        """Name a chat that has no name yet after its first message."""
+        if await self._session_store.maybe_set_title(session_id, words):
+            # Every window's list shows the name at once (TD-5527).
+            self._announce_list()
+
     def _announce_list(self) -> None:
         """Send every window the fresh session list: a row changed (TD-5523).
 
@@ -5761,9 +5786,7 @@ class Daemon:
                 await found.accepted.add(msg.message_id)
             # Title from the user's text, not the rendered body — an
             # attachment-only message must stay untitled (TD-3001).
-            if await self._session_store.maybe_set_title(msg.session_id, msg.content):
-                # Every window's list shows the name at once (TD-5527).
-                self._announce_list()
+            await self.name_chat(msg.session_id, msg.content)
             if found.router is not None and found.router.fast:
                 # The switch may have ended Fast on its own (idle, media); the toggle follows.
                 self._tasks.append(asyncio.create_task(self._sync_fast(found)))
@@ -9418,6 +9441,7 @@ class Daemon:
             assembled.steering,
             seq=1,
             last_cached_tokens=(tracker.last_cached_prompt_tokens if tracker is not None else None),
+            last_prompt_tokens=(tracker.last_prompt_tokens if tracker is not None else None),
             # No tracker means no call has been made, which is the same
             # "nothing observed yet" the tracker itself reports (TD-1811).
             cache_observed=(tracker.cache_observed if tracker is not None else False),

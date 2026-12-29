@@ -821,6 +821,7 @@ FIXTURES = {
         removed=["src/new.py"],
         left_alone=["notes.md"],
         lfs_pointers=[],
+        root="/home/me/project",
         seq=9,
     ),
     "session_state_paused": SessionState(

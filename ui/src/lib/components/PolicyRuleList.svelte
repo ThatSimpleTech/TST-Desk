@@ -61,7 +61,7 @@
 	<div>
 		<p class="skip-title" data-part="settings-title title" id="{uid}-switch-1">Dangerously skip permissions</p>
 		<p class="hint" data-part="settings-hint hint" id="{uid}-switch-1-help">
-			Run tool calls without asking (explicit never rules still block).
+			Run tool calls without asking, for all chats on this computer. Explicit never rules still block.
 		</p>
 	</div>
 	<button
@@ -85,8 +85,9 @@
 	<div class="skip-confirm" data-part="settings-skip-confirm" role="alertdialog" aria-label="Turn off approvals?" {@attach question}>
 		<p class="skip-question" data-part="settings-skip-question">
 			Turn off approvals for every session on this computer? Commands and file
-			changes then run without anyone confirming them, including Class C and ones
-			outside the project folder, until you turn this back on.
+			changes then run without anyone confirming them,
+			including steps that can do lasting harm and ones outside the project folder,
+			until you turn this back on.
 		</p>
 		<div class="skip-actions" data-part="settings-skip-actions actions">
 			<button

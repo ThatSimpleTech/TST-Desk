@@ -77,7 +77,7 @@ test("a picked theme is there in the first frame of Modern and Retro", async ({ 
 	expect((await start("classic")).look).toBe("classic");
 });
 
-test("Tab reaches the folder and Stop CU after everything else in Modern, before it in Classic", async ({ page }) => {
+test("Tab reaches the folder and Stop computer use after everything else in Modern, before it in Classic", async ({ page }) => {
 	/** Which of these Tab still comes to, in order, from the search field over the list to the end of the page. */
 	const after = async (): Promise<string[]> => {
 		const search = page.getByRole("textbox", { name: "Filter sessions" });

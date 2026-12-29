@@ -1,5 +1,5 @@
 // One row at the foot of a phone (TD-5567). Modern's foot line holds the
-// folder, the size of the context, the cost and Stop CU, and now and then more.
+// folder, the size of the context, the cost and Stop computer use, and now and then more.
 // Where it does not all fit, things give way in a fixed order, and no number is
 // ever cut:
 //
@@ -8,7 +8,7 @@
 //   short-folder  the folder's name ends in dots
 //   no-window     "/ 256k" goes, and "of $10.00" after the cost
 //   no-done       "Done" goes: the end of the chat says it too
-//   no-word       the word beside the sign of Stop CU goes, the sign stays
+//   no-word       the word beside the sign of Stop computer use goes, the sign stays
 //   short-words   "grok" goes before the name of its model; that name and "Stop
 //                 reading" end in dots
 //   two-rows      very large letters only: a second row, sooner than cut a number

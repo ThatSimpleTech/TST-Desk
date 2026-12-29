@@ -317,7 +317,7 @@
 	:root[data-look="modern"] [data-part~="dot"]:is([data-state~="working"], [data-state~="waiting_server"], [data-state~="info"]),
 	:root[data-look="modern"] [data-part~="facts-status"]:is([data-state~="working"], [data-state~="checking"], [data-state~="waiting_server"]) [data-part~="facts-dot"],
 	:root[data-look="modern"] [data-part~="connection-pill"][data-state~="info"] [data-part~="connection-dot"] {
-		animation: modern-turns 1.2s linear infinite;
+		animation: modern-turns 1.2s steps(18) infinite; /* 15 a second, not 60: see dot-pulse in app.css */
 	}
 }
 
@@ -560,7 +560,7 @@
 	color: var(--color-ink-secondary);
 }
 
-/* The words of the status and Stop CU sit on the line of the numbers. */
+/* The words of the status and Stop computer use sit on the line of the numbers. */
 :root[data-look="modern"] [data-part~="foot"] :is([data-part~="facts-status"], [data-part~="screen-stop"], [data-part~="reading-stop"], [data-part~="facts-chip"]) {
 	position: relative;
 	top: 1px;

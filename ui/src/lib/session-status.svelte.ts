@@ -15,6 +15,7 @@ import { DEFAULT_ATTACHMENT_LIMITS } from "./attachments";
 import { isBridged } from "./bridged-id";
 import type { ProtocolClient } from "./client";
 import type { ContextReading } from "./context-gauge";
+import { folderOpening } from "./folder-opening";
 import { persistLastWorkspace } from "./last-workspace";
 import { DEFAULT_EFFORT, LEGACY_ULTRACODE } from "./effort";
 import type {
@@ -271,6 +272,7 @@ export function openWorkspace(path: string): void {
   if (client?.openWorkspace(path) === false) return;
   pendingPath = path;
   void persistLastWorkspace(path);
+  folderOpening(path);
 }
 
 /** Trust or decline the followed session's workspace config (TD-5113).

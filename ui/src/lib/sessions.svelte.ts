@@ -45,6 +45,8 @@ import { showHome, showProjects, showArtifacts, showScheduled, showCode, project
 import { firstWaitingId, railFunctions, type RailSurface } from "./rail";
 import { rowActivity, rowWord, type BoundTurn, type RowActivity } from "./rail-activity";
 import { showCancel } from "./chat-store";
+import { onFolderOpening } from "./folder-opening";
+import { modal } from "./modal-open.svelte.js";
 import { isBridged, machineOf } from "./bridged-id";
 import { sessionOrderAcross } from "./machines";
 import { machines, sessionMachineUp } from "./machines.svelte.js";
@@ -54,7 +56,10 @@ import { claimInline } from "./inline-errors";
 import {
 	answersPendingNew,
 	failsPendingNew,
+	newChatPending,
+	pendingFolder,
 	pendingNewAnchor,
+	setPendingFolder,
 	setPendingNew,
 	takeCarried,
 } from "./pending-new-session";
@@ -183,12 +188,14 @@ export function startSessions(): () => void {
 		// The reply to a new_session comes on the socket that sent it.
 		else setPendingNew(null);
 	});
+	onFolderOpening(awaitFolderChat);
 	// The rail can mount after the handshake completed; catch that case.
 	if (ws.state === "connected") refresh();
 	return () => {
 		started = false;
 		offEvents();
 		offStates();
+		onFolderOpening(null);
 	};
 }
 
@@ -380,23 +387,29 @@ function reduce(event: DaemonEventUnion): void {
 	// session_state — before the refreshed list names it. Focus immediately.
 	if (event.session_id !== chat.sessionId && answersPendingNew(event.session_id)) {
 		const anchor = pendingNewAnchor();
+		const folder = pendingFolder();
 		const carried = takeCarried();
 		const typed = takeNewChatBox();
 		setPendingNew(null);
 		// The new session shares the anchor's workspace by definition; the
 		// anchor's row is the authoritative path, session-status the fallback.
 		const workspacePath =
+			folder ??
 			sessions.rows.find((r) => r.sessionId === anchor)?.workspacePath ??
 			session.workspacePath ??
 			undefined;
 		snapshotBoundActivity();
 		selectChatSession(event.session_id, event.state);
 		focusSession(event.session_id, event.state, workspacePath);
-		focusComposer();
+		// What waited is read with the chat's own engine: "/plan" is a command
+		// of the built-in one, and words to Grok (TD-5553).
+		session.engine = event.engine ?? null;
+		if (folder === null) focusComposer();
+		else cursorToFolderChat();
 		if (carried?.send) sendUserMessage(carried.text);
-		for (const message of typed.sends) message.send();
+		const back = typed.sends.filter((message) => message.send() === false).map((message) => message.text);
 		const kept = carried?.send === false ? carried.text : "";
-		setBoxText([kept, typed.text].filter((part) => part.trim() !== "").join("\n\n"));
+		setBoxText([kept, ...back, typed.text].filter((part) => part.trim() !== "").join("\n\n"));
 		refresh();
 		return;
 	}
@@ -564,7 +577,7 @@ export function boundTurn(): BoundTurn {
  *  anchor on, so the wired directory picker runs instead of silently
  *  no-op'ing — the chosen path goes through new_session_in_workspace. */
 export function newSession(preset?: string): boolean {
-	if (pendingNewAnchor() !== null) return false;
+	if (newChatPending()) return false;
 	// A bound session on another computer grows there; unbound, the fallback
 	// anchor is this computer's own newest row (TD-5015).
 	const anchor = chat.sessionId ?? sessions.rows.find((r) => !isBridged(r.sessionId))?.sessionId ?? null;
@@ -595,6 +608,25 @@ function awaitNewChat(anchor: string): void {
 	openNewChatBox();
 	showHome();
 	focusComposer();
+}
+
+/** An open_workspace for *path* went out (TD-5547): the engine answers with a
+ *  chat in that folder, as it does to New chat, and until then what is typed
+ *  is for that chat. With another chat still on its way, that one has the box. */
+function awaitFolderChat(path: string): void {
+	if (newChatPending()) return;
+	setPendingFolder(
+		path,
+		sessions.rows.map((r) => r.sessionId),
+	);
+	openNewChatBox();
+	showHome();
+	cursorToFolderChat();
+}
+
+/** The first steps open a folder too, from a dialog that keeps the cursor. */
+function cursorToFolderChat(): void {
+	if (!modal.open) focusComposer();
 }
 
 /** Directory picker for the no-anchor fallback, wired by the shell.
@@ -701,7 +733,7 @@ export function newSessionInWorkspace(workspacePath: string): boolean {
 		showHome();
 		return true;
 	}
-	if (pendingNewAnchor() !== null) return false;
+	if (newChatPending()) return false;
 	if (!sendToDaemon({ type: "new_session", session_id: anchor.sessionId })) return false;
 	awaitNewChat(anchor.sessionId);
 	return true;
@@ -711,7 +743,7 @@ export function newSessionInWorkspace(workspacePath: string): boolean {
  *  in the workspace `anchorId` lives in, on that computer. The hub forwards
  *  new_session with the anchor's raw id; the reply is focused on sight. */
 export function newSessionFrom(anchorId: string): boolean {
-	if (pendingNewAnchor() !== null) return false;
+	if (newChatPending()) return false;
 	if (!sessions.rows.some((r) => r.sessionId === anchorId)) return false;
 	if (!sessionMachineUp(anchorId)) return false;
 	if (!sendToDaemon({ type: "new_session", session_id: anchorId })) return false;

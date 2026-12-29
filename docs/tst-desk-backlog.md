@@ -17727,11 +17727,11 @@ another request (`open_workspace`), answered elsewhere in the window, and there 
 the chat in view until the new one opens. The same goes for a slash command of the Grok engine picked
 in that moment.
 
-- [ ] Typing, or pressing Enter, while a folder opens is for the chat that opens
-- [ ] A command picked from the list in that moment runs in the new chat
-- [ ] When the folder cannot be opened, the words are back in the box
+- [x] Typing, or pressing Enter, while a folder opens is for the chat that opens
+- [x] A command picked from the list in that moment runs in the new chat
+- [x] When the folder cannot be opened, the words are back in the box
 
-**Size:** 2 · **Depends on:** TD-5527 · **Status:** Ready
+**Size:** 2 · **Depends on:** TD-5527 · **Status:** In review (TD-5582)
 
 ### TD-5548 — A strict chat template takes what joins a running turn
 
@@ -17798,10 +17798,10 @@ file lands there and goes out with that chat's message; the first chat keeps its
 It takes a slow source: a held-back file of 200 ms and a photo from the window's own camera did it, a local
 file of 32 MB is read in about a tenth of a second. It was so before TD-5527.
 
-- [ ] The file goes to the chat whose box it was picked in, also when that chat is no longer in view
-- [ ] The same for a photo taken in the window and for dictated words that arrive late
+- [x] The file goes to the chat whose box it was picked in, also when that chat is no longer in view
+- [x] The same for a photo taken in the window and for dictated words that arrive late
 
-**Size:** 2 · **Depends on:** TD-5527 · **Status:** Ready
+**Size:** 2 · **Depends on:** TD-5527 · **Status:** In review (TD-5582)
 
 ### TD-5553 — `/plan` sent while a Grok chat opens arrives whole
 
@@ -17811,10 +17811,10 @@ window sends the waiting message before it has noted which engine the chat runs 
 `ChatPane.svelte`, `fanOut` in `connection-status.svelte.ts`). Picking a Grok chat from the list and sending
 before its state has arrived did the same before TD-5527. TD-5547 is about the same moment.
 
-- [ ] A waiting message is sent once the chat's engine is known, and "/plan build a shed" reaches Grok whole
-- [ ] In a chat on the built-in engine it still switches plan mode on
+- [x] A waiting message is sent once the chat's engine is known, and "/plan build a shed" reaches Grok whole
+- [x] In a chat on the built-in engine it still switches plan mode on
 
-**Size:** 1 · **Depends on:** TD-5527 · **Status:** Ready
+**Size:** 1 · **Depends on:** TD-5527 · **Status:** In review (TD-5582)
 
 ### TD-5554 — A suggestion pressed while a chat opens is in the box
 
@@ -17822,10 +17822,10 @@ After New chat, a suggestion such as "Review this repo" pressed before the new c
 box of the chat before it: the box in view stays empty, and the suggestion replaces what the other chat had
 unsent. `ChatPane.svelte` sets `chat.draft` there instead of going through `setBoxText`.
 
-- [ ] The suggestion is in the box at once and goes to the new chat
-- [ ] The chat before it keeps its unsent words
+- [x] The suggestion is in the box at once and goes to the new chat
+- [x] The chat before it keeps its unsent words
 
-**Size:** 1 · **Depends on:** TD-5527 · **Status:** Ready
+**Size:** 1 · **Depends on:** TD-5527 · **Status:** In review (TD-5582)
 
 ### TD-5555 — A review looks at the whole picture first
 

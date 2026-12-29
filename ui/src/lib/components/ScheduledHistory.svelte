@@ -66,7 +66,7 @@
 							{#if missing[run.session_id]}
 								<p class="gone" data-part="scheduled-history-gone">{sessionMissingCopy()}</p>
 							{:else}
-								<button class="action" data-part="scheduled-history-action button" type="button" onclick={() => openSession(run.session_id)}>
+								<button class="action" data-part="scheduled-history-action button" type="button" aria-label={`Open session: ${jobRunLabel(run)}`} onclick={() => openSession(run.session_id)}>
 									Open session
 								</button>
 							{/if}

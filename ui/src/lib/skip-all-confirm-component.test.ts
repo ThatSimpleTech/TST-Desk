@@ -58,7 +58,7 @@ describe("turning approvals off", () => {
     press(skipSwitch());
     const ask = target.querySelector('[role="alertdialog"]');
     expect(ask?.textContent).toContain("Turn off approvals for every session on this computer?");
-    expect(ask?.textContent).toContain("including Class C");
+    expect(ask?.textContent).toContain("including steps that can do lasting harm");
     expect(mocks.sent).toEqual([]);
   });
 

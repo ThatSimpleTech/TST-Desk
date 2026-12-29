@@ -8,7 +8,7 @@
 // is left from inside the frame.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { FRAME_FOCUS_POLL_MS, createLoop, windowFrameHost } from "./loop";
+import { FRAME_FOCUS_POLL_MS, REST_AFTER_MS, createLoop, windowFrameHost, type WindowHostOptions } from "./loop";
 
 beforeEach(() => {
 	vi.useFakeTimers();
@@ -94,12 +94,53 @@ describe("windowFrameHost", () => {
 		};
 	}
 
-	function loopIn(fake: ReturnType<typeof fakeWindow>, restUnfocused?: boolean) {
+	/** Without the watch for an empty chair, unless a test is about it. */
+	function loopIn(fake: ReturnType<typeof fakeWindow>, restUnfocused?: boolean, options: WindowHostOptions = { restAfterMs: null }) {
 		const paints: number[] = [];
-		const host = windowFrameHost(fake.win as unknown as Window, restUnfocused === undefined ? {} : { restUnfocused });
+		const host = windowFrameHost(fake.win as unknown as Window, restUnfocused === undefined ? options : { restUnfocused, ...options });
 		const loop = createLoop(host, { fps: 12, paint: (clock) => paints.push(clock) });
 		return { loop, paints };
 	}
+
+	it("holds still once nobody has touched the window for a while, and carries on at the next sign of somebody", () => {
+		const fake = fakeWindow();
+		const { loop, paints } = loopIn(fake, undefined, {});
+		loop.run(true);
+		fake.play(1);
+		// A pointer move half way counts from there.
+		vi.advanceTimersByTime(REST_AFTER_MS / 2);
+		fake.win.dispatchEvent(new Event("pointermove"));
+		vi.advanceTimersByTime(REST_AFTER_MS - 1);
+		expect(loop.running()).toBe(true);
+		vi.advanceTimersByTime(1);
+		expect(loop.running()).toBe(false);
+		expect(fake.queue.size).toBe(0);
+		const still = loop.clockMs();
+		fake.play(5);
+		expect(loop.clockMs()).toBe(still);
+		// The same spot, then on.
+		fake.win.dispatchEvent(new Event("keydown"));
+		expect(loop.running()).toBe(true);
+		fake.play(1 / 60);
+		expect(paints.at(-1)).toBe(still);
+		fake.play(1);
+		expect(loop.clockMs()).toBeGreaterThan(still);
+		// And it watches again from there.
+		vi.advanceTimersByTime(REST_AFTER_MS);
+		expect(loop.running()).toBe(false);
+		loop.dispose();
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it("goes on without anybody where the host does not rest out of focus (ripples, previews)", () => {
+		const fake = fakeWindow();
+		const { loop } = loopIn(fake, false, {});
+		loop.run(true);
+		expect(vi.getTimerCount()).toBe(0);
+		vi.advanceTimersByTime(REST_AFTER_MS * 2);
+		expect(loop.running()).toBe(true);
+		loop.dispose();
+	});
 
 	it("holds still while another window has the focus, and carries on from the same spot", () => {
 		const fake = fakeWindow();

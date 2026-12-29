@@ -217,6 +217,8 @@ class SessionHost(Protocol):
         engine: Literal["native", "grok"] | None = None,
     ) -> str | None: ...
 
+    async def name_chat(self, session_id: str, words: str) -> None: ...
+
     @property
     def session_registry(self) -> object: ...
 
@@ -786,6 +788,8 @@ async def _await_scheduled_turn(
 ) -> TurnResult:
     """Send the job's message and wait for the turn, a park or the limit."""
     pin = current_scheduled_pin()
+    # In the list like a chat somebody typed in, not one more "New chat" (TD-5582).
+    await host.name_chat(session_id, message)
     sent = await asyncio.to_thread(sent_now, pin.timezone)
     await session.add_user_message(QueuedUserMessage(display=message, provider=message, sent=sent))
     # The job's own limit wins. Otherwise the config. An approval returns

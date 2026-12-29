@@ -508,11 +508,20 @@
 
 @media (prefers-reduced-motion: no-preference) {
 	:root[data-look="modern"] [data-part~="message-cursor"] {
-		animation: modern-writes 1.4s ease-in-out infinite;
+		animation: modern-writes 1.4s step-end infinite;
 	}
 }
 
+/* Held steps, not a curve: see dot-pulse in app.css. */
 @keyframes modern-writes {
+	0%, 100% { opacity: 1; }
+	6.25%, 93.75% { opacity: 0.977; }
+	12.5%, 87.5% { opacity: 0.903; }
+	18.75%, 81.25% { opacity: 0.78; }
+	25%, 75% { opacity: 0.625; }
+	31.25%, 68.75% { opacity: 0.47; }
+	37.5%, 62.5% { opacity: 0.347; }
+	43.75%, 56.25% { opacity: 0.273; }
 	50% { opacity: 0.25; }
 }
 

@@ -26,9 +26,11 @@ vi.mock("./connection-status.svelte.js", () => ({
     };
   },
   onConnectionState: (handler: (s: string) => void) => {
-    mocks.stateHandler = handler;
+    // The key checks listen too: every one of them hears it.
+    const others = mocks.stateHandler;
+    mocks.stateHandler = (state) => (others?.(state), handler(state));
     return () => {
-      mocks.stateHandler = null;
+      mocks.stateHandler = others;
     };
   },
   sendToDaemon: (msg: ClientMessageUnion) => {
@@ -70,6 +72,7 @@ import {
   scanLocalServers,
   chooseLocalServer,
 } from "./onboarding.svelte.js";
+import { claimedInline } from "./inline-errors.js";
 
 function send(msg: ClientMessageUnion): ClientMessageUnion[] {
   return mocks.sent.filter((m) => m.type === msg.type);
@@ -455,6 +458,68 @@ describe("Add a model (TD-5172)", () => {
     expect(onboarding.model.adding).toBe(false);
     expect(onboarding.model.addError).toBe("That name is taken");
     expect(onboarding.model.sub).toBe("label");
+  });
+
+  /** Up to the step in which each request is on its way. */
+  const asked = {
+    list_endpoint_models: () => setModelUrl("http://127.0.0.1:8000/v1"),
+    scan_local_servers: () => scanLocalServers(),
+    test_model: () => testModel(),
+    add_model: () => {
+      setModelUrl("http://127.0.0.1:8000/v1");
+      emit(listed());
+      pickModel({ id: "local-model" });
+      addModel("Local", "");
+    },
+  };
+  const said = {
+    list_endpoint_models: () => [onboarding.model.listing, onboarding.model.listError],
+    scan_local_servers: () => [onboarding.model.scanning, onboarding.model.listError],
+    test_model: () => [onboarding.model.testing, onboarding.model.test?.detail],
+    add_model: () => [onboarding.model.adding, onboarding.model.addError],
+  };
+  const kinds = Object.keys(asked) as (keyof typeof asked)[];
+
+  it.each(kinds)("a refused %s stops waiting and says why, once", (kind) => {
+    start();
+    openAddModel();
+    asked[kind]();
+    expect(said[kind]()[0]).toBe(true);
+    const error = {
+      type: "error", code: "managed_by_policy", message: "Your organization does not allow that server.", in_reply_to: kind,
+    } as DaemonEventUnion;
+    emit(error);
+    expect(said[kind]()).toEqual([false, "Your organization does not allow that server."]);
+    expect(claimedInline(error)).toBe(true);
+  });
+
+  it.each(kinds)("%s whose connection ended stops waiting and says so", (kind) => {
+    start();
+    openAddModel();
+    asked[kind]();
+    mocks.stateHandler?.("reconnecting");
+    expect(said[kind]()).toEqual([false, expect.stringContaining("The connection was lost")]);
+    // The state asked for after the reconnect is no answer to a save that was lost.
+    const step = onboarding.model.sub;
+    mocks.stateHandler?.("connected");
+    emit(setupState(true));
+    expect(onboarding.model.sub).toBe(step);
+  });
+
+  it("another chat's error is not the answer to a save", () => {
+    start();
+    openAddModel();
+    asked.add_model();
+    emit({ type: "error", seq: 1, session_id: "s1", code: "provider_error", message: "No credit left" } as DaemonEventUnion);
+    expect(said.add_model()).toEqual([true, ""]);
+  });
+
+  it("a test that could not be sent says so", () => {
+    start();
+    openAddModel();
+    mocks.sendOk = false;
+    testModel();
+    expect(onboarding.model.test).toMatchObject({ ok: false, detail: expect.stringContaining("not connected") });
   });
 
   it("closing drops a typed key", () => {

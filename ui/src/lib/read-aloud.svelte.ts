@@ -13,6 +13,9 @@ import { speakable } from "./speakable";
 const AHEAD = 2;
 const WAV_HEADER = 44; // the daemon's WAV is always a plain one: header, then samples
 const SAMPLE_RATE = 24_000;
+/** How long the sound output may take to begin. Without one, WebKit on Linux
+ *  leaves `resume()` open and says "interrupted" for good. */
+export const OUTPUT_MS = 5_000;
 
 export const readAloud = $state({
 	/** null until the daemon has said; an older one never does. */
@@ -41,6 +44,7 @@ let run: Run | null = null;
 let runs = 0;
 let wanted: { messageId: string; markdown: string } | null = null;
 let audio: AudioContext | null = null;
+let silence: ReturnType<typeof setTimeout> | undefined;
 
 /** Start the sound output. Called from the tap: a phone allows it only then. */
 function wake(): AudioContext {
@@ -85,6 +89,7 @@ export function stopReadAloud(): void {
 	if (run === null) return;
 	const { playing } = run;
 	run = null;
+	clearTimeout(silence);
 	for (const source of playing) {
 		source.onended = null;
 		source.stop();
@@ -105,7 +110,13 @@ function play(messageId: string, markdown: string): void {
 	const pieces = speakable(markdown);
 	readAloud.messageId = messageId;
 	readAloud.speaking = false;
-	wake();
+	const output = wake();
+	silence = setTimeout(() => {
+		if (output.state === "running") return;
+		fail("There is no sound output on this device, so the reply cannot be read aloud.");
+		void output.close();
+		audio = null; // the next tap looks for one again
+	}, OUTPUT_MS);
 	run = { id: ++runs, pieces, asked: 0, finished: 0, until: 0, playing: new Set() };
 	if (pieces.length === 0) {
 		fail("There is nothing to read in this reply: it is all code, tables or links.");

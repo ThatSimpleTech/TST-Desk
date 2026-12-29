@@ -37,10 +37,12 @@ describe("frames in the window", () => {
 	const all = frames();
 
 	it("are found by this test", () => {
-		// Two today: the artifact preview and the Grok preview.
+		// The artifact preview, and the Grok preview's two: a server on this
+		// computer or a PDF, and a page the agent wrote.
 		expect(Object.keys(SOURCES).length).toBeGreaterThan(50);
 		expect(all.map((f) => f.file).sort()).toEqual([
 			"./lib/components/ArtifactPane.svelte",
+			"./lib/components/PreviewPane.svelte",
 			"./lib/components/PreviewPane.svelte",
 		]);
 	});

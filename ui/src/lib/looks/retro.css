@@ -2437,7 +2437,9 @@
 :root[data-look="retro"] [data-part~="stack-totals"] {
 	flex: none;
 	bottom: -6px;
-	height: 34px;
+	/* Two lines where the pane is narrow. */
+	height: auto;
+	min-height: 34px;
 	margin: auto -6px -6px;
 	border: 6px solid var(--color-lifted);
 }

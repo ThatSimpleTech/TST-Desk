@@ -94,7 +94,7 @@
 		height: 40px;
 		border-radius: var(--radius-sm);
 		background: var(--color-sunken);
-		animation: pulse 1.6s ease-in-out infinite;
+		animation: pulse 1.6s step-end infinite;
 	}
 
 	.line {
@@ -104,10 +104,17 @@
 		white-space: nowrap;
 	}
 
+	/* Held steps, not a curve: see dot-pulse in app.css. */
 	@keyframes pulse {
-		50% {
-			opacity: 0.5;
-		}
+		0%, 100% { opacity: 1; }
+		6.25%, 93.75% { opacity: 0.984; }
+		12.5%, 87.5% { opacity: 0.935; }
+		18.75%, 81.25% { opacity: 0.854; }
+		25%, 75% { opacity: 0.75; }
+		31.25%, 68.75% { opacity: 0.646; }
+		37.5%, 62.5% { opacity: 0.565; }
+		43.75%, 56.25% { opacity: 0.516; }
+		50% { opacity: 0.5; }
 	}
 
 	@media (prefers-reduced-motion: reduce) {

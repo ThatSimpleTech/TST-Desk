@@ -42,6 +42,8 @@ export interface ShortcutContext {
 	moreOpen?: boolean;
 	/** Focus is in the composer: the one place Escape cancels a turn (TD-5406). */
 	composerFocused?: boolean;
+	/** A reply is being read aloud. */
+	readingAloud?: boolean;
 }
 
 export type ShortcutAction =
@@ -51,6 +53,7 @@ export type ShortcutAction =
 	| "close-row-menu"
 	| "close-more"
 	| "cancel-turn"
+	| "stop-reading"
 	| "open-settings"
 	| "open-palette"
 	| "toggle-design"
@@ -112,7 +115,8 @@ export function resolveShortcut(
 		// users press it to close a tooltip or a popover, and it used to
 		// throw away a running, paid turn. The Stop button cancels from
 		// anywhere.
-		return context.turnLive && context.composerFocused === true ? "cancel-turn" : null;
+		if (context.turnLive && context.composerFocused === true) return "cancel-turn";
+		return context.readingAloud === true ? "stop-reading" : null;
 	}
 	// ⌘, on macOS, Ctrl+, elsewhere — opens settings (TD-1703). It used to
 	// reopen the wizard; the wizard is first-run only now, so the key that

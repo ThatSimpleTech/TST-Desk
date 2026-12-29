@@ -71,6 +71,9 @@ function isQuiet(part: ChatPart): part is NotePart {
 /** "Yes.", "**Answer:** not closer, keep:": the most that stands before the
  *  reason in an answer line. */
 const LEAD_CHARS = 32;
+/** The daemon keeps this much of a reason (`goal_steps.py`): a note that long
+ *  can be the start of a longer line (TD-5582). */
+const REASON_CHARS = 500;
 const ANSWER_ONLY = /^\W*(?:answer\W+)?(?:yes|no|closer|not closer|not sure|unsure)\W*$/i;
 
 /** The text without its first line when that line is only the answer the note
@@ -81,8 +84,10 @@ function withoutAnswer(text: string, note: GoalNote): string | null {
 	if (at < 0) return null;
 	const line = lines[at].trim();
 	const reason = (note.reason ?? "").trim();
+	const cut = [...(note.reason ?? "")].length >= REASON_CHARS;
+	const said = cut ? line.indexOf(reason) : line.length - reason.length;
 	const repeated =
-		reason === "" ? ANSWER_ONLY.test(line) : line.endsWith(reason) && line.length - reason.length <= LEAD_CHARS;
+		reason === "" ? ANSWER_ONLY.test(line) : line.startsWith(reason, said) && said >= 0 && said <= LEAD_CHARS;
 	return repeated ? lines.slice(at + 1).join("\n").trim() : null;
 }
 

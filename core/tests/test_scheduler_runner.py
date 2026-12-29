@@ -375,6 +375,9 @@ async def test_a_run_stamps_a_receipt_on_the_job(tmp_path: Path) -> None:
     # The session that ran it, so the pane can point the user at the work.
     assert stored.last_session_id
     assert daemon.session_registry.get(stored.last_session_id) is not None
+    # And its chat has a name in the list, not "New chat" (TD-5582).
+    records = {r.session_id: r for r in daemon._session_store.records()}
+    assert records[stored.last_session_id].title == stored.instruction
 
 
 async def test_a_scheduled_turn_is_marked_unattended_only_while_it_runs(
