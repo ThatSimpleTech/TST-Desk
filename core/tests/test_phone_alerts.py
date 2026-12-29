@@ -13,6 +13,7 @@ from websockets.asyncio.client import ClientConnection, connect
 
 from tests.machine_helpers import PHONE_PATH, Clock, Fleet, ask, eventually, hello, recv, window
 from tests.test_approval_record import _park, _session
+from tstd import plan_review, questions
 from tstd.approval_record import TST_DESK, Approver
 from tstd.autonomy import DecisionClass
 from tstd.autonomy.runner import DOD_MET
@@ -34,7 +35,7 @@ from tstd.protocol import (
     SessionState,
     TurnComplete,
 )
-from tstd.session import Session
+from tstd.session import Session, SessionEventLog
 from tstd.tools import Tool
 from tstd.ws import ALERT_PING_SECONDS
 
@@ -202,6 +203,32 @@ async def test_a_question_and_a_plan_are_over_with_their_events(desk: Desk) -> N
         await desk.says(PlanReviewed(outcome=outcome, **plan))
         assert line.got[-1]["how"] == how
     assert (await desk.dial()).got[-1]["alerts"] == []
+
+
+async def test_an_answered_question_and_plan_say_so_in_the_chats_own_order(desk: Desk) -> None:
+    """The chat runs again, and says so, before the event that tells the answer."""
+
+    async def hears(event: DaemonEvent, _log: SessionEventLog) -> None:
+        desk.alerts.heard(desk.chat, event, charter=False)
+
+    desk.chat.event_log.subscribe(hears)
+    line = await desk.dial()
+    await desk.chat.set_state("running")
+    options = [QuestionOption(label="main"), QuestionOption(label="next")]
+    asked = [Question(question="Which branch?", options=options)]
+    question = asyncio.create_task(questions.ask(desk.chat, "q1", asked))
+    await eventually(lambda: "alert" in line.types())
+    desk.chat.pending_questions["q1"].future.set_result(questions.QuestionReply("declined"))
+    await question
+    await asyncio.sleep(0)
+    assert [frame["text"] for frame in line.got if frame["type"] == "alert_over"] == ["Declined."]
+
+    plan = asyncio.create_task(plan_review.review(desk.chat, "p1", "1. x"))
+    await eventually(lambda: line.types().count("alert") == 2)
+    desk.chat.pending_plans["p1"].future.set_result(plan_review.PlanReply("rejected"))
+    await plan
+    await asyncio.sleep(0)
+    assert line.got[-1]["text"] == "The plan is rejected."
 
 
 async def test_a_question_whose_turn_was_cut_off_goes_with_the_turn(desk: Desk) -> None:

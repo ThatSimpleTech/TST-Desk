@@ -57,6 +57,7 @@ Deliver = Callable[[Iterable[tuple[Any, str]]], Awaitable[int]]
 
 _NOBODY_WAITS = "Nobody waits for this answer any more."
 _WENT_ON = "The chat went on."
+_AT_WORK = ("running", "awaiting_approval")
 _QUESTION_ENDS: dict[str, tuple[How, str]] = {
     "answered": ("over", "Answered."),
     "declined": ("over", "Declined."),
@@ -194,7 +195,9 @@ class PhoneAlerts:
             how, text = _QUESTION_ENDS.get(event.outcome, ("over", _NOBODY_WAITS))
             self._end(self._questions.pop((session.id, event.tool_call_id), None), how, text)
             return
-        if isinstance(event, TurnComplete | SessionStateEvent):
+        # An answered question has the chat running again before it says how it ended.
+        goes_on = isinstance(event, SessionStateEvent) and event.state in _AT_WORK
+        if isinstance(event, TurnComplete | SessionStateEvent) and not goes_on:
             self._drop_cut_questions(session)
         said = None if goes_on_unattended(event, charter=charter) else alert_for(event)
         if said is None:
