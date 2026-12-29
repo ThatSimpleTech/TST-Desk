@@ -774,6 +774,7 @@ from .session_persist import (
     AppendResult,
     LoadedSession,
     LogTail,
+    LogUnreadError,
     RebuiltConversation,
     SessionPersist,
 )
@@ -818,6 +819,7 @@ from .voice import (
     transcribe_audio,
 )
 from .worker_restore import restore_workers
+from .worker_turn import inject_worker_notes
 from .workspace_pins import load_workspace_pins, save_workspace_pins
 from .workspace_trust import (
     TrustStore,
@@ -1037,6 +1039,9 @@ def _name_refused(reply: str | None, message_id: str) -> str | None:
         return reply
     return json.dumps({**frame, "message_id": message_id})
 
+
+#: Messages about a chat that its row in the list answers (TD-5605).
+_ROW_ONLY = (ArchiveSession, DeleteSession, RenameSession, SetSessionStar)
 
 #: Forms whose text the window keeps until the engine has taken it (TD-5537),
 #: the two other steps a failed turn's card waits for (TD-5530), and a new
@@ -4773,14 +4778,14 @@ class Daemon:
         is off the waiting list by then but not registered yet, and a window
         that attached in that gap was told the chat did not exist.
         """
+        lock = self._restore_locks.get(session_id)
+        if lock is not None and session_id not in self._restore_pending:
+            async with lock:
+                pass
+        # Still waiting, or waiting again: its log could not be read (TD-5605).
         record = self._restore_pending.get(session_id)
         if record is not None:
             await self._restore_one(record)
-            return
-        lock = self._restore_locks.get(session_id)
-        if lock is not None:
-            async with lock:
-                pass
 
     async def _restore_one(self, record: SessionRecord) -> None:
         lock = self._restore_locks.setdefault(record.session_id, asyncio.Lock())
@@ -4788,7 +4793,12 @@ class Daemon:
             async with lock:
                 if self._restore_pending.pop(record.session_id, None) is None:
                     return
-                await self._restore_record(record)
+                try:
+                    await self._restore_record(record)
+                except LogUnreadError:
+                    # Nothing was made of it: the next use of the chat reads it again.
+                    self._restore_pending[record.session_id] = record
+                    raise
                 self._memory_back.soon()
         finally:
             # A waiter still queued keeps its own reference and only waits;
@@ -4816,7 +4826,12 @@ class Daemon:
                 await finish_checkout(worktree)
             await self._session_store.set_worktree(record.session_id, worktree.to_record())
         rebuilt = None
-        if loaded is not None and loaded.conversation is None and loaded.events:
+        if (
+            loaded is not None
+            and loaded.conversation is None
+            and loaded.events
+            and not loaded.unread
+        ):
             # TD-5574: it could be read but never continued.
             rebuilt = await asyncio.to_thread(
                 self._session_persist.rebuild_conversation, record.session_id, loaded.events
@@ -5467,7 +5482,22 @@ class Daemon:
         # now, alone; nothing else waits for the rest.
         sid = getattr(msg, "session_id", None)
         if isinstance(sid, str) and self._restore_waiting(sid):
-            await self._ensure_restored(sid)
+            try:
+                await self._ensure_restored(sid)
+            except LogUnreadError as e:
+                log.warning("a chat was not opened", extra={"extra_fields": {"error": str(e)}})
+                # What only its row knows goes on without the log, above all deleting it.
+                if not isinstance(msg, _ROW_ONLY):
+                    refused = build_error(
+                        "chat_not_read",
+                        "This chat could not be read just now, and nothing in it was changed. "
+                        "Open it again in a moment.",
+                        session_id=sid,
+                        in_reply_to=msg.type,
+                        comment_ids=_comment_ids(msg),
+                    )
+                    sent = msg.message_id if isinstance(msg, UserMessage) else None
+                    return refused if sent is None else _name_refused(refused, sent)
 
         # TD-5508: a copy of a message this session already took is only
         # confirmed again. Before every refusal below: they are for a new
@@ -6653,6 +6683,7 @@ class Daemon:
                 persist=self._session_persist,
             )
             if refusal is None:
+                self._restore_pending.pop(msg.session_id, None)
                 await write_off_loop(self._session_index.forget, msg.session_id)
                 self._clear_deleted_words()
                 self.session_stars = [i for i in self.session_stars if i != msg.session_id]
@@ -7421,7 +7452,8 @@ class Daemon:
         if loaded.conversation is not None:
             conversation = loaded.conversation
             goes_on = cut and await self._goes_on_waiting(sess, record, conversation)
-            sess.conversation[:] = repair_cut_conversation(conversation) if cut else conversation
+            # Also a call that a broken loop left open, in a turn that was sealed since.
+            sess.conversation[:] = repair_cut_conversation(conversation)
         # A chat that was talked in has a log: it is damaged or gone (TD-5574).
         no_log = not loaded.events and bool(window_user_turns(sess.conversation))
         if no_log:
@@ -7456,7 +7488,11 @@ class Daemon:
         if rebuilt is not None:
             await sess.event_log.add(
                 ChatRecovered(
-                    session_id=session_id, lost="conversation", kept_as=rebuilt.kept_as, seq=1
+                    session_id=session_id,
+                    lost="conversation",
+                    kept_as=rebuilt.kept_as,
+                    gaps=rebuilt.gaps,
+                    seq=1,
                 )
             )
         elif no_log:
@@ -7489,6 +7525,8 @@ class Daemon:
         await sess.shell_jobs.expire_restored(loaded.events)
         # TD-5299: and its background workers.
         await restore_workers(sess, loaded.events)
+        # Before the next message, which the first model call then answers knowing it.
+        await inject_worker_notes(sess, sess.conversation)
         await self._seal_cut_review(sess, loaded.events)
         await self._emit_working_context(sess, config_source(sess), unless_logged=True)
         if goes_on:

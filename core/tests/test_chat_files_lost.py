@@ -1,4 +1,5 @@
 """TD-5574: a chat goes on when one of its two files is damaged or gone, and says so.
+TD-5605: a file that only cannot be read for a moment is left as it is.
 
 With a damaged ``conversation.json`` a chat could be read and never continued, though its log
 still had the messages; with an empty log it opened as if nothing had been said in it.
@@ -7,7 +8,10 @@ still had the messages; with an empty log it opened as if nothing had been said 
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
+import os
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -19,8 +23,11 @@ from tstd.protocol import (
     DaemonEvent,
     TurnComplete,
     UserTurn,
+    WorkerJobInfo,
+    WorkerJobs,
+    WorkerResult,
 )
-from tstd.provider import ChatMessage
+from tstd.provider import ChatCompletionRequest, ChatMessage, FunctionCall, ToolCall
 from tstd.session_persist import SessionPersist
 from tstd.session_store import SessionStore
 
@@ -160,3 +167,176 @@ def test_a_line_that_cannot_be_read_has_a_time(tmp_path: Path) -> None:
         ("event_unreadable", 1002.0),
         ("event_unreadable", 1001.0),
     ]
+
+
+def _unreadable(monkeypatch: pytest.MonkeyPatch, name: str, number: int) -> None:
+    """Every attempt to read a file called *name* fails with *number*."""
+    real = Path.open
+
+    def fails(self: Path, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
+        if self.name == name and "r" in mode:
+            raise OSError(number, os.strerror(number))
+        return real(self, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", fails)
+
+
+@pytest.mark.parametrize("number", [errno.EMFILE, errno.EIO, errno.EACCES])
+async def test_a_good_memory_that_cannot_be_read_now_is_not_made_anew(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, number: int
+) -> None:
+    data_dir = await _seed(tmp_path)
+    file = data_dir / "sessions" / SID / "conversation.json"
+    before = file.read_bytes()
+    with monkeypatch.context() as patch:
+        _unreadable(patch, "conversation.json", number)
+        frames, state, _ = await _open(data_dir)
+        assert state == "interrupted"  # it can be read, as before TD-5574
+        assert [f["type"] for f in frames if f["type"] == "assistant_delta"]
+    assert file.read_bytes() == before
+    assert not list(file.parent.glob("*.damaged-*"))
+    frames, state, messages = await _open(data_dir)
+    assert state == "running" and messages[-1] == ("assistant", "Three beds.")
+    assert not [f for f in frames if f["type"] == "chat_recovered"]
+
+
+def test_a_memory_is_not_made_anew_without_the_earlier_messages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """They are there and only cannot be read now: without them it would lack them for good."""
+    persist = SessionPersist(tmp_path)
+    persist.prepare(SID)
+    folder = tmp_path / "sessions" / SID
+    (folder / "conversation.json").write_text("{")
+    (folder / "earlier.json").write_text("{}")
+    events = _numbered(_user("later"), _says("yes"), _end(), first=9)
+
+    def fails(self: Path) -> bytes:
+        raise OSError(errno.EMFILE, os.strerror(errno.EMFILE))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_bytes", fails)
+        assert persist.rebuild_conversation(SID, events) is None
+    assert (folder / "conversation.json").read_text() == "{"
+    assert persist.rebuild_conversation(SID, events) is not None
+
+
+async def test_a_good_log_that_cannot_be_read_now_gets_no_second_beginning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = await _seed(tmp_path)
+    file = data_dir / "sessions" / SID / "events.jsonl"
+    before = file.read_bytes()
+    async with _daemon(data_dir) as daemon, _client(daemon, ["history", "replay_done"]) as ws:
+        with monkeypatch.context() as patch:
+            _unreadable(patch, "events.jsonl", errno.EMFILE)
+            await ws.send(json.dumps({"type": "attach", "session_id": SID, "from_seq": 1}))
+            while (refused := await _recv(ws))["type"] != "error":
+                pass
+            assert (refused["type"], refused["code"]) == ("error", "chat_not_read")
+            note = {"type": "user_message", "session_id": SID, "content": "hi"}
+            note["message_id"] = sent = str(uuid.uuid4())
+            await ws.send(json.dumps(note))
+            while (refused := await _recv(ws))["type"] != "error":
+                pass
+            assert (refused["code"], refused["message_id"]) == ("chat_not_read", sent)
+        assert file.read_bytes() == before
+        # The next look finds it as it was, in the same run.
+        await ws.send(json.dumps({"type": "attach", "session_id": SID, "from_seq": 1}))
+        frames = []
+        while (frame := await _recv(ws))["type"] != "replay_done":
+            frames.append(frame)
+    assert [f["seq"] for f in frames if "seq" in f][:3] == [1, 2, 3]
+    assert not [f for f in frames if f["type"] == "chat_recovered"]
+
+
+async def test_a_chat_whose_log_cannot_be_read_can_be_deleted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = await _seed(tmp_path)
+    async with _daemon(data_dir) as daemon, _client(daemon, []) as ws:
+        _unreadable(monkeypatch, "events.jsonl", errno.EIO)
+        await ws.send(json.dumps({"type": "delete_session", "session_id": SID}))
+        while (listed := await _recv(ws))["type"] != "session_list":
+            assert listed["type"] != "error"
+        assert listed["sessions"] == []
+        assert SID not in daemon._restore_pending
+    assert not (data_dir / "sessions" / SID).exists()
+
+
+async def test_a_window_that_stayed_open_hears_the_chat_whose_log_is_lost(tmp_path: Path) -> None:
+    """It throws away every number up to the last it saw, and the search passes over them."""
+    data_dir = await _seed(tmp_path)
+    (data_dir / "sessions" / SID / "events.jsonl").unlink()
+    async with _daemon(data_dir) as daemon, _client(daemon, ["history", "replay_done"]) as ws:
+        await ws.send(json.dumps({"type": "attach", "session_id": SID, "from_seq": 90_001}))
+        frames = []
+        while (frame := await _recv(ws))["type"] != "replay_done":
+            frames.append(frame)
+        [told] = [f for f in frames if f["type"] == "chat_recovered"]
+        assert frames[0]["type"] == "log_trimmed"
+        assert told["seq"] >= frames[0]["earliest_seq"] > 90_000
+        session = daemon.session_registry.get(SID)
+        assert session is not None
+        await session.event_log.add(_user("are the herbs in"))
+        await asyncio.to_thread(daemon._session_index.flush)
+        hits = await asyncio.to_thread(daemon._session_index.search, "herbs")
+    assert hits
+
+
+def test_what_a_newer_version_saved_with_a_message_is_kept(tmp_path: Path) -> None:
+    persist = SessionPersist(tmp_path)
+    persist.prepare(SID)
+    call = {"id": "c", "type": "function", "function": {"name": "fs_read", "arguments": "{}"}}
+    rows = [
+        {"role": "user", "content": "hi", "mood": "curious"},
+        {"role": "assistant", "content": "yes", "tool_calls": [{**call, "signature": {"a": 1}}]},
+    ]
+    file = tmp_path / "sessions" / SID / "conversation.json"
+    file.write_text(json.dumps(rows))
+    loaded = persist.load(SID)
+    assert loaded is not None and loaded.conversation is not None
+    persist.save_conversation(SID, [*loaded.conversation, ChatMessage(role="user", content="go")])
+    assert json.loads(file.read_text()) == [*rows, {"role": "user", "content": "go"}]
+    # No model server ever sees it.
+    sent = [ChatCompletionRequest._message_to_dict(m) for m in loaded.conversation]
+    assert "mood" not in sent[0] and "signature" not in sent[1]["tool_calls"][0]
+
+
+async def test_a_helpers_result_is_told_before_the_next_message(tmp_path: Path) -> None:
+    """TD-5605: the app was quit before the turn had read it."""
+    data_dir = await _seed(tmp_path)
+    worker = WorkerJobInfo(
+        worker_id="w-1", label="look", kind="research", task="t", state="running", started_at=1.0
+    )
+    ended = worker.model_copy(update={"state": "done"})
+    result = {"worker_id": "w-1", "state": "done", "summary": "under the mat"}
+    late = [
+        _user("where is it"),
+        WorkerJobs(session_id=SID, workers=[worker], seq=1),
+        WorkerResult(session_id=SID, seq=1, **result),
+        WorkerJobs(session_id=SID, workers=[ended], seq=1),
+    ]
+    persist = SessionPersist(data_dir)
+    for event in _numbered(*late, first=4):
+        persist.append_event(SID, event)
+    for _ in range(2):
+        _, _, messages = await _open(data_dir)
+        told = [text for _, text in messages if "under the mat" in str(text)]
+        assert told == ["[Worker w-1 (look) finished. Summary:\nunder the mat]"]
+
+
+async def test_a_call_that_a_broken_loop_left_open_gets_a_reply(tmp_path: Path) -> None:
+    """Without one every later request is refused. The turn has ended, so it was no cut one."""
+    data_dir = await _seed(tmp_path)
+    call = ToolCall(id="c1", function=FunctionCall(name="fs_read", arguments="{}"))
+    talk = [
+        ChatMessage(role="user", content="plan the beds"),
+        ChatMessage(role="assistant", tool_calls=[call]),
+        ChatMessage(role="user", content="[Worker w-1 (look) finished.]", steer=True),
+    ]
+    SessionPersist(data_dir).save_conversation(SID, talk)
+    _, _, messages = await _open(data_dir)
+    at = next(i for i, m in enumerate(messages) if m == ("assistant", None, ["c1"]))
+    assert messages[at + 1][0] == "tool" and "Not finished" in messages[at + 1][1]
+    assert messages[at + 2][0] == "user"

@@ -8,7 +8,7 @@
 
 import { describe, it, expect } from "vitest";
 import { createChatState, createChatStore, type ChatDeps } from "./chat-store";
-import { noticeCopy } from "./chat-history";
+import { noticeCopy, recoveredCopy } from "./chat-history";
 import type { ConversationHistory, DaemonEventUnion, HistoryMessage } from "./protocol";
 
 const SID = "older";
@@ -389,6 +389,8 @@ describe("numbers a restored chat's turns the daemon's way (TD-5201)", () => {
     expect(rest).toEqual([]);
     expect(noticeCopy(kept)).toMatch(/made again from the record.*kept as c\.damaged-1\./);
     expect(noticeCopy(gone)).not.toContain("kept as");
+    expect(noticeCopy(gone)).not.toContain("before an edit");
+    expect(recoveredCopy({ lost: "conversation", kept_as: "", gaps: true })).toContain("before an edit may be missing");
     expect(noticeCopy(log)).toContain("shown from the agent's memory");
     expect(numbers(state)[0]).toBe(0);
   });

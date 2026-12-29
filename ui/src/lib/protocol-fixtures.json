@@ -3356,7 +3356,8 @@
     "seq": 10,
     "session_id": "s1",
     "lost": "conversation",
-    "kept_as": "conversation.json.damaged-20261228T040000Z"
+    "kept_as": "conversation.json.damaged-20261228T040000Z",
+    "gaps": false
   },
   "store_recovered": {
     "type": "store_recovered",

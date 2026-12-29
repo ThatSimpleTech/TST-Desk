@@ -133,12 +133,13 @@ export function numberUnconfirmed(state: ChatState): void {
 }
 
 /** One of the chat's two files was damaged, and the chat goes on (TD-5574). */
-export function recoveredCopy(event: Pick<ChatRecovered, "lost" | "kept_as">): string {
+export function recoveredCopy(event: Pick<ChatRecovered, "lost" | "kept_as"> & Partial<Pick<ChatRecovered, "gaps">>): string {
   if (event.lost === "log") {
     return "The record of this chat was damaged. Its messages are shown from the agent's memory, without the steps between.";
   }
   const kept = event.kept_as ? ` The damaged file was kept as ${event.kept_as}.` : "";
-  return `What the agent knew of this chat could not be read, so it was made again from the record of the chat. Results of older steps may be shortened, and pictures are gone from it.${kept}`;
+  const gaps = event.gaps ? " Messages from before an edit may be missing from it, too." : "";
+  return `What the agent knew of this chat could not be read, so it was made again from the record of the chat. Results of older steps may be shortened, and pictures are gone from it.${gaps}${kept}`;
 }
 
 /** What a notice row says. The summary's own text sits behind its fold. */

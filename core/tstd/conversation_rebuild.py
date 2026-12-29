@@ -11,10 +11,11 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
+from dataclasses import dataclass
 
-from .branch_log import branch_events
+from .branch_log import counted_branch
 from .chat_history_rows import typed_text
-from .earlier_messages import Earlier, EarlierRow
+from .earlier_messages import Earlier, EarlierRow, settled, turns_before
 from .protocol import (
     AssistantDelta,
     AssistantRetract,
@@ -65,14 +66,31 @@ class _Step:
         ]
 
 
+@dataclass(frozen=True)
+class Rebuilt:
+    """The messages, and whether some from before an edit are missing (TD-5605): the turns of
+    a log that lost its beginning in an older version have no numbers, so nobody can say
+    which of them the edit left standing."""
+
+    messages: list[ChatMessage]
+    gaps: bool = False
+
+
 def rebuilt_conversation(
     events: Sequence[DaemonEvent], earlier: Earlier | None
 ) -> list[ChatMessage]:
     """The messages of the branch the chat is on; none when the log has none of the person's."""
+    return rebuilt(events, earlier).messages
+
+
+def rebuilt(events: Sequence[DaemonEvent], earlier: Earlier | None) -> Rebuilt:
+    """``rebuilt_conversation``, and what is known to be missing."""
+    earlier = settled(earlier, events)
     messages = _before(events, earlier)
+    branch, gaps = counted_branch(events, turns_before(earlier, events))
     step = _Step()
     open_turn = False
-    for event in branch_events(events):
+    for event in branch:
         if isinstance(event, UserTurn):
             messages += step.messages()
             step = _Step()
@@ -99,7 +117,9 @@ def rebuilt_conversation(
             step = _Step()
             open_turn = False
     messages += step.messages()
-    return messages if any(message.role == "user" for message in messages) else []
+    if not any(message.role == "user" for message in messages):
+        return Rebuilt([])
+    return Rebuilt(messages, gaps)
 
 
 def _before(events: Sequence[DaemonEvent], earlier: Earlier | None) -> list[ChatMessage]:

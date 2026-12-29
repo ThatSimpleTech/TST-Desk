@@ -7563,6 +7563,11 @@
      "description": "The damaged file's new name in the chat's folder; empty when it was gone.",
      "default": "",
      "type": "string"
+    },
+    "gaps": {
+     "description": "Some of the messages from before an edit may be missing: the log lost its beginning in an older version, and nobody can number what came before the edit.",
+     "default": false,
+     "type": "boolean"
     }
    },
    "required": [

@@ -26,14 +26,15 @@ from tstd.autonomy import DecisionClass
 from tstd.config import DelegateBackgroundConfig
 from tstd.mock import MockProvider, Script
 from tstd.protocol import ToolResult as ToolResultEvent
-from tstd.protocol import WorkerJobInfo, WorkerJobs, WorkerResult
+from tstd.protocol import TurnComplete, UserTurn, WorkerJobInfo, WorkerJobs, WorkerResult
 from tstd.provider import ChatCompletionRequest
 from tstd.router import TierRouter
-from tstd.session import Session
+from tstd.session import SHUTDOWN_REASON, Session
 from tstd.tools.delegate import handle_delegate
 from tstd.tools.delegate_background import delegate_output, delegate_stop
 from tstd.tools.results import HandlerRefusal
 from tstd.worker_restore import restore_workers
+from tstd.worker_turn import inject_worker_notes
 
 
 def _settings(parent: Session, **over: object) -> None:
@@ -229,6 +230,53 @@ async def test_a_restart_interrupts_live_workers_once(tmp_path: Path) -> None:
     assert "w-3" in note and "interrupted by a restart" in note
     new = session.workers.new(call_id="c", label="", kind="research", task="t", agent=None)
     assert new.id == "w-4"
+
+
+@pytest.mark.parametrize("how", ["quit", "kill"])
+@pytest.mark.parametrize("found", ["the key is under the mat", None])
+async def test_a_worker_the_model_had_not_heard_of_is_told_after_a_restart(
+    tmp_path: Path, how: str, found: str | None
+) -> None:
+    """TD-5605: the chat said that its result will arrive as a note. *found* is what a worker
+    had that was done; without it the end of the app cut the worker."""
+    session = Session(str(tmp_path))
+    await session.set_state("running")
+    jobs = session.workers
+    await session.event_log.add(UserTurn(session_id="s", turn_id="1", content="one", seq=1))
+    old = jobs.new(call_id="a", label="old", kind="research", task="t", agent=None)
+    old.state = "running"
+    await jobs.changed(old)
+    await jobs.settle(old, "done", "told long ago")
+    await inject_worker_notes(session, session.conversation)
+    await session.event_log.add(UserTurn(session_id="s", turn_id="2", content="two", seq=1))
+    heard = jobs.new(call_id="b", label="heard", kind="research", task="t", agent=None)
+    late = jobs.new(call_id="c", label="look", kind="research", task="t", agent=None)
+    heard.state = late.state = "running"
+    await jobs.changed(late)
+    await jobs.settle(heard, "done", "told just now")
+    await inject_worker_notes(session, session.conversation)
+    if found is not None:
+        await jobs.settle(late, "done", found)
+    if how == "quit":
+        await session.cancel(SHUTDOWN_REASON)
+    events, talk = session.event_log.all_events, session.conversation
+    for _ in range(2):  # a second start before the next message changes nothing
+        after = Session(str(tmp_path))
+        after.event_log.replace(events)
+        after.conversation[:] = talk
+        await restore_workers(after, events)
+        events = [*after.event_log.all_events, _sealed(after.event_log.last_seq + 1)]
+        [note] = after.workers.take_notes()
+        assert note.startswith("[Worker w-3 (look)")
+    assert found is None or found in note
+    if found is None and how == "quit":
+        assert "stopped: TST Desk quit" in note
+
+
+def _sealed(seq: int) -> TurnComplete:
+    return TurnComplete(
+        session_id="s", tokens=0, cost=0, tier="brain", duration=0, failed=True, seq=seq
+    )
 
 
 def test_the_read_and_stop_tools_are_class_a_only_as_builtins() -> None:

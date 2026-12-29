@@ -34,6 +34,11 @@ CUT_BY_RESTART = (
     "Not finished: TST Desk restarted during this call. It may have partly run; "
     "check before running it again."
 )
+# The same for a call whose loop raised, in a daemon that goes on (TD-5605).
+CUT_BY_CRASH = (
+    "Not finished: something in TST Desk failed during this call. It may have partly run; "
+    "check before running it again."
+)
 INTERRUPTED_BY_RESTART = "interrupted_by_restart"
 # The loop itself raised, so it never reported the turn it was in (TD-5507).
 LOOP_CRASHED = "loop_crashed"
@@ -131,19 +136,32 @@ def cut_calls(messages: Sequence[ChatMessage]) -> list[ToolCall]:
     return [call for call in messages[index].tool_calls or [] if call.id not in answered]
 
 
-def repair_cut_conversation(messages: Sequence[ChatMessage]) -> list[ChatMessage]:
-    """*messages* with a reply for every tool call the trailing assistant left open.
+def repair_cut_conversation(
+    messages: Sequence[ChatMessage], reply: str = CUT_BY_RESTART
+) -> list[ChatMessage]:
+    """*messages* with *reply* for every tool call that was left open.
 
-    Only the last assistant message with tool calls can be cut: every
-    earlier one was answered before the loop sent the next request. Tool
-    replies that did land stay where they are, and the missing ones are
-    appended in call order. A conversation with nothing open comes back
-    unchanged.
+    Mostly the last assistant message was cut. A loop that raised left one
+    further up, with a helper's note or the person's next message behind it
+    (TD-5605). Tool replies that did land stay where they are, and the missing
+    ones follow them in call order. A conversation with nothing open comes
+    back unchanged.
     """
-    return [
-        *messages,
-        *(
-            ChatMessage(role="tool", content=CUT_BY_RESTART, tool_call_id=call.id)
-            for call in cut_calls(messages)
-        ),
-    ]
+    whole: list[ChatMessage] = []
+    waiting: list[ToolCall] = []
+
+    def close() -> None:
+        whole.extend(
+            ChatMessage(role="tool", content=reply, tool_call_id=call.id) for call in waiting
+        )
+        waiting.clear()
+
+    for message in messages:
+        if message.role == "tool":
+            waiting[:] = [call for call in waiting if call.id != message.tool_call_id]
+        else:
+            close()
+            waiting.extend(message.tool_calls or [] if message.role == "assistant" else [])
+        whole.append(message)
+    close()
+    return whole
