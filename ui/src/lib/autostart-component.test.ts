@@ -15,8 +15,9 @@ const host = vi.hoisted(() => ({
 
 vi.mock("./open-file", async (orig) => ({ ...(await orig<object>()), isTauri: () => true }));
 vi.mock("@tauri-apps/api/core", () => ({
-	invoke: async (name: string, args?: { enabled?: boolean }) => {
-		host.asked.push(args?.enabled === undefined ? name : `${name} ${args.enabled}`);
+	invoke: async (name: string, args?: { enabled?: boolean; now?: boolean }) => {
+		const value = args?.enabled ?? args?.now;
+		host.asked.push(value === undefined ? name : `${name} ${value}`);
 		if (name === "set_autostart") {
 			if (host.refuse !== "") throw host.refuse;
 			host.state = { ...host.state, asked: true, enabled: args!.enabled! };
@@ -37,6 +38,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 import { autostart, startAutostart } from "./autostart.svelte";
 import AutostartQuestion from "./components/AutostartQuestion.svelte";
+import SettingsAbout from "./components/SettingsAbout.svelte";
 import StartAndStop from "./components/StartAndStop.svelte";
 import { chat } from "./chat-store.svelte.js";
 import { onboarding } from "./onboarding.svelte.js";
@@ -67,10 +69,11 @@ function show(component: Component): void {
 
 const said = (): string => document.body.textContent!.replace(/\s+/g, " ").trim();
 
-async function press(name: string): Promise<void> {
+/** *clicks*: so often in a row, as the browser counts a double click. */
+async function press(name: string, clicks = 1): Promise<void> {
 	const button = [...document.querySelectorAll("button")].find((b) => b.textContent === name);
 	if (button === undefined) throw new Error(`no button "${name}" in: ${said()}`);
-	button.click();
+	button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: clicks }));
 	await vi.waitFor(() => Promise.resolve());
 	await new Promise((done) => setTimeout(done, 0));
 	flushSync();
@@ -160,9 +163,26 @@ describe("an update that waits", () => {
 		flushSync();
 		expect(said()).toContain("Restarts after this step: npm test ");
 		await press("Restart now");
-		expect(host.asked.filter((name) => name === "restart_to_update")).toHaveLength(2);
+		expect(host.asked).toEqual(["restart_to_update false", "restart_to_update true"]);
 		await press("Later");
 		expect(host.asked.at(-1)).toBe("update_later");
 		expect(said()).toBe("");
 	});
+
+	for (const [where, component] of [
+		["the card", UpdateBanner],
+		["the settings", SettingsAbout],
+	] as [string, Component][]) {
+		it(`is not cut short by a double click in ${where}`, async () => {
+			update.status = ready;
+			show(component);
+			await press("Restart to update", 1);
+			await press("Restart now", 2);
+			expect(host.asked).toEqual(["restart_to_update false"]);
+			// A press of its own, and the keyboard's, which counts none.
+			await press("Restart now", 1);
+			await press("Restart now", 0);
+			expect(host.asked.slice(1)).toEqual(["restart_to_update true", "restart_to_update true"]);
+		});
+	}
 });

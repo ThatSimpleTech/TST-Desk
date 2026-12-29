@@ -12,6 +12,7 @@
 		checkForUpdates,
 		openReleasePage,
 		openUpdateInstaller,
+		restartNow,
 		restartToUpdate,
 		setAutomaticUpdates,
 		update,
@@ -90,7 +91,7 @@
 {/if}
 
 {#if status?.phase === 'ready' && status.can_apply}
-	<button class="choice choice--active" data-part="settings-button button button-primary" type="button" onclick={restartToUpdate}>{actionLabel(status.waiting ? 'restart_now' : 'restart')}</button>
+	<button class="choice choice--active" data-part="settings-button button button-primary" type="button" onclick={status.waiting ? restartNow : restartToUpdate}>{actionLabel(status.waiting ? 'restart_now' : 'restart')}</button>
 {/if}
 {#if status?.phase === 'ready' && status.can_open_installer}
 	<button class="choice choice--active" data-part="settings-button button button-primary" type="button" onclick={openUpdateInstaller}>Open installer</button>

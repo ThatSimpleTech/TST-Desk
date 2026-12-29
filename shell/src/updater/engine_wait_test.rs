@@ -135,9 +135,10 @@ fn the_new_version_opens_when_the_old_engine_has_ended() {
                 text(&note),
                 &engine,
                 "--background",
+                "--keep-working",
             ],
         );
-        assert_eq!(install.order(), [end, "app --background"]);
+        assert_eq!(install.order(), [end, "app --background --keep-working"]);
         ended.join().unwrap();
         assert!(!note.exists());
     }
@@ -178,9 +179,11 @@ fn the_mac_script_waits_for_it_too() {
         text(&note),
         &gone(),
         "--background",
+        "--keep-working",
     ];
     install.run(super::apply::MACOS_HELPER, &args);
-    assert_eq!(install.order(), [format!("{opened} --args --background")]);
+    let opened = format!("{opened} --args --background --keep-working");
+    assert_eq!(install.order(), [opened]);
 }
 
 /// Its number may belong to some other program by then.
@@ -214,5 +217,13 @@ fn the_windows_script_waits_before_it_installs() {
     let script = super::apply::WINDOWS_HELPER;
     let wait = script.find("Get-Process -Id $EnginePid").unwrap();
     assert!(wait < script.find("$program = ").unwrap());
-    assert!(script.contains(r#"-ArgumentList "--background""#));
+    for argument in ["--background", "--keep-working"] {
+        let switch = super::apply::windows_switches(&[argument]);
+        let name = switch[0].trim_start_matches('-');
+        assert!(script.contains(&format!("[switch]${name}")));
+        let given = format!(r#"if (${name}) {{ $again += "{argument}" }}"#);
+        assert!(script.contains(&given), "{given}");
+    }
+    assert!(super::apply::windows_switches(&[]).is_empty());
+    assert!(script.contains("-ArgumentList $again"));
 }

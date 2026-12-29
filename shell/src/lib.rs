@@ -13,6 +13,9 @@ pub mod cu_identity;
 pub mod daemon;
 mod edit_menu;
 mod finishing;
+mod host;
+#[cfg(all(test, unix))]
+mod host_tests;
 mod nav_guard;
 mod open_check;
 mod quick_entry;
@@ -231,7 +234,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
                 let _ = open_desk_window(app);
             }
             // The item then says "Stop everything and quit".
-            "tray-quit" if finishing::is_on() => stop_and_quit(app),
+            "tray-quit" if finishing::OF_THE_APP.is_on() => quit_question::stop_and_quit(app),
             "tray-quit" => quit_question::quit(app),
             _ => {}
         })
@@ -247,12 +250,6 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
         })
         .build(app)?;
     Ok(())
-}
-
-/// Quits without a question, and what was at work ends for good.
-pub(crate) fn stop_and_quit(app: &tauri::AppHandle) {
-    app.state::<DaemonHandle>().stop_everything();
-    request_quit(app);
 }
 
 /// Quits without a question; a person's Quit is [`quit_question::quit`].
@@ -418,6 +415,7 @@ pub fn run() {
     #[cfg(target_os = "linux")]
     sound_env::before_start();
     let background = background::asked(std::env::args_os());
+    let keep_working = background::keeps_working(std::env::args_os());
     let mut context = tauri::generate_context!();
     let mut kept = StateFlags::all();
     if background {
@@ -492,6 +490,9 @@ pub fn run() {
             // WEBKIT-03: only with TST_DESK_SMOKE_REPORT set (package.yml).
             smoke::start(app.handle());
             tauri::async_runtime::spawn_blocking(autostart::refresh);
+            if keep_working {
+                finishing::begin(app.handle());
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

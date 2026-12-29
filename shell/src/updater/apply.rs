@@ -197,8 +197,8 @@ pub fn extract_macos_app(_dmg: &Path, _dest_dir: &Path) -> Result<PathBuf, Strin
 // by a crash, and it is asked once more before it is killed.
 
 pub(super) const MACOS_HELPER: &str = r#"#!/bin/bash
-# Args: pid, staged.app, dest.app, version, note, engine's pid or 0,
-# --background or nothing. Paths are arguments so nothing here is expanded.
+# Args: pid, staged.app, dest.app, version, note, engine's pid or 0, then what
+# the app is started with. Paths are arguments so nothing here is expanded.
 set -uo pipefail
 pid="$1"
 src="$2"
@@ -206,7 +206,7 @@ dest="$3"
 version="$4"
 note="$5"
 engine="${6:-0}"
-background="${7:-}"
+if [ "$#" -gt 6 ]; then shift 6; else set --; fi
 is_engine() {
   case "$(ps -ww -o args= -p "$engine" 2>/dev/null)" in
     *--parent-pid*) return 0 ;;
@@ -258,8 +258,8 @@ if why="$(mv "$dest" "$old" 2>&1)"; then
 else
   failed "${why:-the old app could not be moved aside}"
 fi
-if [ -n "$background" ]; then
-  open "$dest" --args "$background"
+if [ "$#" -gt 0 ]; then
+  open "$dest" --args "$@"
 else
   open "$dest"
 fi
@@ -274,7 +274,7 @@ version="$4"
 record="$5"
 note="${6:-/dev/null}"
 engine="${7:-0}"
-background="${8:-}"
+if [ "$#" -gt 7 ]; then shift 7; else set --; fi
 is_engine() {
   case "$(ps -ww -o args= -p "$engine" 2>/dev/null)" in
     *--parent-pid*) return 0 ;;
@@ -332,7 +332,7 @@ if [ "$newest" = "$version" ]; then
   fi
 fi
 exec 9>&-
-nohup "$dest" ${background:+"$background"} >/dev/null 2>&1 &
+nohup "$dest" "$@" >/dev/null 2>&1 &
 exit 0
 "#;
 
@@ -345,7 +345,8 @@ pub(super) const WINDOWS_HELPER: &str = r#"param(
   [Parameter(Mandatory = $true)][string]$Version,
   [Parameter(Mandatory = $true)][string]$Note,
   [int]$EnginePid = 0,
-  [switch]$Background
+  [switch]$Background,
+  [switch]$KeepWorking
 )
 function Write-Failure([string]$Why) {
   Write-Output $Why
@@ -393,10 +394,13 @@ $candidates = @(
   "${env:ProgramFiles(x86)}\TST Desk\tst-desk.exe",
   "$env:LOCALAPPDATA\TST Desk\tst-desk.exe"
 )
+$again = @()
+if ($Background) { $again += "--background" }
+if ($KeepWorking) { $again += "--keep-working" }
 foreach ($exe in $candidates) {
   if (Test-Path -LiteralPath $exe) {
-    if ($Background) {
-      Start-Process -FilePath $exe -ArgumentList "--background"
+    if ($again) {
+      Start-Process -FilePath $exe -ArgumentList $again
     } else {
       Start-Process -FilePath $exe
     }
@@ -405,6 +409,17 @@ foreach ($exe in $candidates) {
 }
 exit $code
 "#;
+
+/// [`WINDOWS_HELPER`] takes them as switches: PowerShell reads a value that
+/// begins with a dash as a name.
+pub(super) fn windows_switches(arguments: &[&str]) -> Vec<&'static str> {
+    let switches = [
+        (crate::background::ARGUMENT, "-Background"),
+        (crate::background::KEEP_WORKING, "-KeepWorking"),
+    ];
+    let given = switches.iter().filter(|(name, _)| arguments.contains(name));
+    given.map(|(_, switch)| *switch).collect()
+}
 
 fn write_script(dir: &Path, name: &str, body: &str) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("could not write the updater: {e}"))?;
@@ -432,8 +447,8 @@ fn helper_log(dir: &Path) -> Result<std::fs::File, String> {
 /// this window's *stage*: bash reads a script as it runs it, so a second
 /// window must not rewrite the one a first is running.
 ///
-/// *engine* is the engine's process, if this window has one, and *background*
-/// opens the new version without a window (TD-5603).
+/// *engine* is the engine's process, if this window has one, and *arguments*
+/// are what the new version is started with ([`crate::background`], TD-5603).
 #[allow(clippy::too_many_arguments)]
 pub fn spawn_helper(
     kind: PackageKind,
@@ -443,7 +458,7 @@ pub fn spawn_helper(
     src: &Path,
     dest: Option<&Path>,
     engine: Option<u32>,
-    background: bool,
+    arguments: &[&str],
 ) -> Result<u32, String> {
     let engine = engine.unwrap_or(0).to_string();
     let pid = std::process::id().to_string();
@@ -472,10 +487,9 @@ pub fn spawn_helper(
             if kind == PackageKind::AppImage {
                 cmd.arg(stage::opened_record(updates_dir, dest));
             }
-            cmd.arg(stage::failure_note(updates_dir)).arg(&engine);
-            if background {
-                cmd.arg(crate::background::ARGUMENT);
-            }
+            cmd.arg(stage::failure_note(updates_dir))
+                .arg(&engine)
+                .args(arguments);
             // TD-5427: the new version decides about compositing itself.
             crate::webview_watch::drop_own_variable(&mut cmd);
             #[cfg(unix)]
@@ -503,7 +517,7 @@ pub fn spawn_helper(
                 .arg("-Note")
                 .arg(stage::failure_note(updates_dir))
                 .args(["-EnginePid", &engine])
-                .args(background.then_some("-Background"))
+                .args(windows_switches(arguments))
                 .stdin(Stdio::null())
                 .stdout(log)
                 .stderr(err);

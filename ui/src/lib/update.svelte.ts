@@ -41,8 +41,18 @@ export async function downloadUpdate(): Promise<void> {
 	await invokeStatus("download_update");
 }
 
+/** Between two steps of the agents. Asked again, it goes on waiting for that. */
 export async function restartToUpdate(): Promise<void> {
-	await invokeStatus("restart_to_update");
+	await invokeStatus("restart_to_update", { now: false });
+}
+
+/**
+ * "Restart now" cuts a step off, and stands where "Restart to update" was:
+ * the second press of a double click there is none on this one (TD-5603).
+ */
+export async function restartNow(press: MouseEvent): Promise<void> {
+	if (press.detail > 1) return;
+	await invokeStatus("restart_to_update", { now: true });
 }
 
 export async function openUpdateInstaller(): Promise<void> {
