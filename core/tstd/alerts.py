@@ -101,6 +101,8 @@ def _ending_kind(event: TurnComplete | AutonomySummary) -> AlertKind | None:
         return None  # no news to the person who pressed Stop
     if event.failed:
         return "failed"
+    if event.card is not None and event.card.wakes:
+        return None  # a command goes on from here, and the turn that it wakes rings (TD-5602)
     return "needs_you" if event.card is not None and event.card.state == "needs_you" else "ended"
 
 

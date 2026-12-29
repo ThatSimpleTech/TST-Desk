@@ -342,6 +342,22 @@ async def test_an_ending_that_needs_nobody_stays_news(desk: Desk) -> None:
     assert line.types() == ["alerts", "alert", "alert"]
 
 
+async def test_a_turn_that_will_be_woken_rings_when_the_woken_one_ends(desk: Desk) -> None:
+    """TD-5602: a command that the chat waits for goes on with it, and nobody has to act."""
+    line = await desk.dial()
+    build = TurnCard(state="waiting", line="The build is running.", wakes=True)
+    await desk.says(desk.ended(outcome="needs_you", card=build))
+    assert line.types() == ["alerts"]
+    assert (await desk.dial()).got[-1]["alerts"] == []
+    await desk.says(desk.writes().model_copy(update={"from_app": True}))
+    await desk.says(desk.ended(outcome="checked", card=TurnCard(state="done")))
+    assert (line.types(), line.got[-1]["title"]) == (["alerts", "alert"], "Done")
+    # Nothing wakes this one: it is for the person to go on with it.
+    alone = build.model_copy(update={"wakes": False})
+    await desk.says(desk.ended(outcome="needs_you", card=alone))
+    assert (line.got[-1]["title"], line.got[-1]["text"]) == ("Waiting", "The build is running.")
+
+
 async def test_switching_alerts_on_does_not_ring_for_what_has_ended(desk: Desk) -> None:
     await desk.says(desk.ended())
     await desk.says(desk.asks())

@@ -115,6 +115,34 @@ async def answered_from_the_pocket(j: Job) -> None:
     equal(await _hello(line), [], "the alerts after the phone has shown the last one")
 
 
+@job("A turn that ends while a build runs rings nobody. The one that the build's end begins rings.")
+async def a_wait_that_goes_on_does_not_ring(j: Job) -> None:
+    def rang() -> list[tuple[str, str]]:
+        return [one for one in _rang(line) if one[1] != "Approve?"]
+
+    build = "while [ ! -e go ]; do sleep 0.1; done; [ -e none ]"
+    waits = "Goal: waiting, the build is running."
+    j.model.will(
+        call("shell", command=build, timeout_secs=1),
+        todo((STEP, "done", "it is there"), goal="It is built", asked="still running after 1s"),
+        say("Yes, it is there.\n\nI look at it once it is built.", asked="You marked"),
+        *[say(waits, asked="of these lines")] * 2,
+    )
+    window = await j.open_chat()
+    line = await _pocket(j, window)
+    end = await window.say("Build it.", approving=True)
+    equal((end["card"]["state"], end["card"]["wakes"]), ("waiting", True), "the card")
+    equal(rang(), [], "what rang for it")
+    j.model.will(
+        say("The build failed.", asked="exited with code 1"),
+        say("Goal: met", asked="These steps are blocked"),
+    )
+    j.put("go", "")
+    await window.end()
+    await line.until(lambda: rang() or None, "alert once the woken turn has ended")
+    equal(rang(), [("ended", "Done, not checked")], "what rang for the woken turn")
+
+
 @job("Ten rounds of a run left alone ring once, at its end, and one that failed rings once.")
 async def rounds_do_not_ring(j: Job) -> None:
     def judged(item: str) -> Any:

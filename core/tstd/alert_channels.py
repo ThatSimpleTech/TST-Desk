@@ -128,7 +128,9 @@ def schedule_email_alert(
         return asyncio.create_task(send_email_alert(config, crashed), name="email-alert")
     needs_you = isinstance(event, TurnComplete) and event.outcome == "needs_you"
     if not unattended and needs_you and (quiet_round_open or rounds_used_up(event, log)):
-        ended = message_for(event) or "Needs you"
+        ended = message_for(event)
+        if ended is None:
+            return None
         return asyncio.create_task(send_email_alert(config, ended), name="email-alert")
     if not unattended and not isinstance(event, SessionStateEvent):
         return None
