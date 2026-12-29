@@ -34,6 +34,8 @@
 	import { states } from '../looks/parts';
 	import { look } from '../looks/store.svelte.js';
 	import { APPROVALS, isFolded, takePlace, unfold } from '../proposal-fold.svelte.js';
+	import { REDACTED } from '../redact';
+	import { UnseenLines } from '../unseen-lines.svelte.js';
 	import CardSign from './CardSign.svelte';
 	import ProposalLine from './ProposalLine.svelte';
 
@@ -140,7 +142,12 @@
 	});
 	// RENDERSEC-02: shown as it will run, with nothing hidden or reordered.
 	let summary = $derived(reveal(approval.summary));
-	let hidden = $derived(hasHidden(JSON.stringify(approval.arguments ?? null) + approval.summary));
+	let raw = $derived(JSON.stringify(approval.arguments ?? null) + approval.summary);
+	let hidden = $derived(hasHidden(raw));
+	// The daemon took it out of what is shown, not out of what runs.
+	let secret = $derived((raw + (diff ?? '')).includes(REDACTED));
+	let named = $derived(diff === null && (lead?.key === 'command' || lead?.key === 'cmd') ? 'command' : 'call');
+	const unseen = new UnseenLines();
 
 	function decide(): void {
 		if (remember && alwaysAllowable) alwaysAllow(approval);
@@ -215,12 +222,12 @@
 		<div class="body" data-part="approval-body">
 			{#if diff !== null}
 				<p class="diff-head" data-part="approval-diff-head">{diffHeadline(diff)}</p>
-				<pre class="code diff" data-part="approval-code code" aria-label="Proposed change">{#each diffLines(diff) as line}<span class="diff-line diff-line--{classifyDiffLine(line)}" data-part="approval-diff-line" data-state={classifyDiffLine(line)}>{reveal(line)}</span>{'\n'}{/each}</pre>
+				<pre class="code diff" data-part="approval-code code" aria-label="Proposed change" {@attach unseen.watch}>{#each diffLines(diff) as line}<span class="diff-line diff-line--{classifyDiffLine(line)}" data-part="approval-diff-line" data-state={classifyDiffLine(line)}>{reveal(line)}</span>{'\n'}{/each}</pre>
 			{/if}
 			{#if lead !== null}
 				<div class="lead" data-part="approval-lead">
 					<span class="key" data-part="approval-key">{lead.key}</span>
-					<pre class="code" data-part="approval-code code">{reveal(lead.value)}</pre>
+					<pre class="code" data-part="approval-code code" {@attach diff === null && unseen.watch}>{reveal(lead.value)}</pre>
 				</div>
 			{/if}
 			{#if rest !== null}
@@ -232,6 +239,11 @@
 			{#if hidden}
 				<p class="hidden-warn" data-part="approval-hidden-warn">
 					This call contains hidden or reordering characters. They are shown as ⟨…⟩ markers.
+				</p>
+			{/if}
+			{#if secret}
+				<p class="hidden-warn" data-part="approval-hidden-warn">
+					This {named} contains a key or password. It is shown as {REDACTED}.
 				</p>
 			{/if}
 			<p class="reason" data-part="approval-reason">{approval.reason}</p>
@@ -249,6 +261,11 @@
 		</div>
 
 		<footer class="actions" data-part="approval-actions card-actions actions">
+			{#if unseen.long}
+				<p class="more" class:more--seen={unseen.count === 0} data-part="approval-more" data-state={unseen.count === 0 ? 'seen' : undefined}>
+					{unseen.count} more {unseen.count === 1 ? 'line' : 'lines'} to scroll to
+				</p>
+			{/if}
 			{#if alwaysAllowable}
 				<label class="remember" data-part="approval-remember check-label" title={ruleLabel}>
 					<input
@@ -520,6 +537,17 @@
 		border-radius: 0 0 var(--radius-lg) var(--radius-lg);
 	}
 
+	/* Once the end was in view it keeps its place, so the answers keep theirs. */
+	.more {
+		margin: 0;
+		font-size: var(--text-xs);
+		color: var(--color-warn);
+	}
+
+	.more--seen {
+		visibility: hidden;
+	}
+
 	.remember {
 		display: inline-flex;
 		align-items: center;
@@ -544,7 +572,7 @@
 
 	.note {
 		flex: 1;
-		min-width: 12rem;
+		min-width: min(12rem, 100%);
 		font-size: var(--text-sm);
 		padding: var(--space-2) var(--space-3);
 		border: var(--border-width) solid var(--color-hairline);
@@ -622,5 +650,76 @@
 	.btn--deny:hover {
 		color: var(--color-err);
 		border-color: var(--color-err);
+	}
+
+	/* On a phone what is asked needs the height, the more so with large letters or
+	   with the keyboard up: where the card does not fit, the answers alone stand
+	   still, with the words about what is out of view over them. The tick box and
+	   the note are scrolled to. */
+	@media (max-width: 639px) and (min-device-height: 500px) {
+		.card:first-child :is(.actions, .decide) {
+			display: contents;
+		}
+
+		.card:first-child .buttons {
+			position: sticky;
+			z-index: 1;
+			flex: none;
+			bottom: var(--answers-foot, calc(-1 * var(--space-3)));
+			flex-wrap: wrap;
+			justify-content: flex-end;
+			margin: calc(-1 * var(--space-3)) calc(-1 * var(--space-4)) calc(-1 * var(--space-4));
+			padding: var(--space-2) var(--space-4) var(--space-4);
+			background: var(--answers-ground, var(--color-lifted));
+			border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+		}
+
+		.card:first-child .more {
+			position: sticky;
+			z-index: 1;
+			bottom: calc(var(--answers-foot, calc(-1 * var(--space-3))) + var(--answers-height, 56px));
+			margin: 0 calc(-1 * var(--space-4));
+			padding: 2px var(--space-4) 0;
+			background: var(--answers-ground, var(--color-lifted));
+		}
+
+		.card:first-child .remember {
+			margin-top: var(--space-2);
+		}
+
+		.card:first-child .note {
+			flex: none;
+			min-width: 0;
+			margin-top: calc(-1 * var(--space-1));
+		}
+
+		/* Whoever comes to them by key sees them above the answers. In the other
+		   looks the bar keeps that room (scroll-padding). */
+		:global(:root[data-look='classic']) .card:first-child :is(.note, .remember input) {
+			scroll-margin-bottom: calc(var(--answers-height, 56px) + var(--space-2));
+		}
+	}
+
+	/* A phone on its side has the width for one row of them. The other looks have
+	   a place of their own for the answers there. */
+	@media (pointer: coarse) and (max-device-height: 499px) {
+		:global(:root[data-look='classic']) .actions {
+			flex-flow: row wrap;
+			align-items: center;
+			gap: var(--space-1) var(--space-3);
+			padding-top: var(--space-1);
+		}
+
+		:global(:root[data-look='classic']) .more {
+			flex: 1 0 100%;
+		}
+
+		:global(:root[data-look='classic']) .decide {
+			flex: 1 1 22rem;
+		}
+
+		:global(:root[data-look='classic']) .remember {
+			align-self: center;
+		}
 	}
 </style>

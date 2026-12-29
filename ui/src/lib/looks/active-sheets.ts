@@ -27,7 +27,9 @@ export function useSheetsOf(id: LookId, doc: Document | undefined = globalThis.d
 			if (!("media" in rule)) continue;
 			const group = rule as CSSMediaRule;
 			const look = lookIn(group);
-			if (look === null) continue;
+			// Classic has no sheets: such a block is a rule of a component, and
+			// what it waits for (a phone, a contrast theme) is its own (TD-5575).
+			if (look === null || look === "classic") continue;
 			const wanted = look === id ? "all" : OFF;
 			if (group.media.mediaText !== wanted) group.media.mediaText = wanted;
 		}

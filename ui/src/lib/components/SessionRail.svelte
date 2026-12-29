@@ -71,6 +71,19 @@
 	// Modern lays the window out as a grid, where only a width counts (TD-5567).
 	import { look } from '../looks/store.svelte.js';
 
+	interface Props {
+		/** Only where the list is a panel over the chat, as on a phone: puts the
+		 *  panel away, once a chat was picked or by its own button. */
+		onclose?: () => void;
+	}
+	let { onclose }: Props = $props();
+
+	function pick(id: string): void {
+		selectRow(id);
+		// The chat that is open already changes nothing else.
+		onclose?.();
+	}
+
 	onMount(() => startSessions());
 
 	// TD-4826: the rail's width is user-adjustable, so the conversation pane can
@@ -327,7 +340,7 @@
 				type="button"
 				title="Hide sessions"
 				aria-label="Hide sessions"
-				onclick={toggleCollapsed}><Icon name="panel-left" size={16} /></button
+				onclick={onclose ?? toggleCollapsed}><Icon name="panel-left" size={16} /></button
 			>
 		</div>
 		<RailFunctions />
@@ -386,7 +399,7 @@
 						{filtering}
 						archivedView={sessions.showArchived}
 						starredOnly={sessions.showStarredOnly}
-						onselect={(id) => selectRow(id)}
+						onselect={pick}
 					/>
 				{/each}
 			{:else}
@@ -397,7 +410,7 @@
 							<RailSessionRow
 								{row}
 								active={row.sessionId === chat.sessionId}
-								onselect={() => selectRow(row.sessionId)}
+								onselect={() => pick(row.sessionId)}
 							/>
 						{/each}
 					</div>

@@ -298,6 +298,74 @@ describe("what Tab goes round in", () => {
 	});
 
 
+	describe("a row of a list that goes with the focus in it (W-FO1)", () => {
+		let node: HTMLElement;
+		let close: { destroy(): void };
+		const row = (name: string): HTMLElement => node.querySelector<HTMLElement>(`#${name}`)!;
+		const remove = (name: string): HTMLButtonElement => row(name).querySelector<HTMLButtonElement>("button:last-child")!;
+
+		beforeEach(async () => {
+			node = document.createElement("div");
+			node.innerHTML =
+				'<button>Close</button><h2>Saved rules</h2><div id="list"><ul>' +
+				["a", "b", "c"].map((n) => `<li id="${n}"><button>Test</button><button>Remove ${n}</button></li>`).join("<!---->") +
+				'</ul></div><h2>Memory</h2><button id="memory">On</button>';
+			host.appendChild(node);
+			close = modal(node);
+			await settle();
+		});
+
+		afterEach(() => close.destroy());
+
+		it("gives it to the next row, then to the one before, then to the heading over the list", async () => {
+			remove("b").focus();
+			row("b").remove();
+			await settle();
+			expect(document.activeElement).toBe(remove("c"));
+			row("c").remove();
+			await settle();
+			expect(document.activeElement).toBe(remove("a"));
+			// The last one takes the list along.
+			node.querySelector("#list")!.innerHTML = "<p>No saved rules.</p>";
+			await settle();
+			expect(document.activeElement?.textContent).toBe("Saved rules");
+		});
+
+		it("takes it from nobody: another control, and what is no row", async () => {
+			remove("b").focus();
+			remove("a").focus();
+			row("b").remove();
+			await settle();
+			expect(document.activeElement).toBe(remove("a"));
+			row("memory").focus();
+			row("memory").remove();
+			await settle();
+			expect(document.activeElement).toBe(document.body);
+		});
+
+		it("Tab from a control that can no longer hold it goes on from there", () => {
+			const button = remove("b");
+			button.focus();
+			button.blur();
+			button.disabled = true;
+			const tab = (shiftKey: boolean): void => void document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true }));
+			tab(false);
+			expect(document.activeElement).toBe(row("c").querySelector("button"));
+			(document.activeElement as HTMLElement).blur();
+			tab(true);
+			expect(document.activeElement).toBe(row("b").querySelector("button"));
+		});
+	});
+
+	it("Decisions opens on the filter that is on (W-EY8)", async () => {
+		openDecisions();
+		apps.push(mount(DecisionsPane, { target: host }));
+		await settle();
+		await settle();
+		expect(document.activeElement?.getAttribute("aria-pressed")).toBe("true");
+		expect(document.activeElement?.textContent?.trim()).toBe("All");
+	});
+
 	it("reaches a fold that is the last thing in the dialog, both ways", () => {
 		host.innerHTML = '<div id="box"><button id="a">A</button><details><summary id="last">Setup guide</summary><button>x</button></details></div>';
 		const box = host.querySelector<HTMLElement>("#box")!;

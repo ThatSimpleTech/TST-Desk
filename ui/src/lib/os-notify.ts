@@ -7,7 +7,8 @@
 import { machineOf } from "./bridged-id";
 import { namedTurnFailureCopy } from "./error-copy";
 import type { DaemonEventUnion, JobEntry } from "./protocol";
-import { redact } from "./redact";
+import { redact, REDACTED } from "./redact";
+import { hasHidden } from "./reveal";
 import { jobNeedsYou } from "./scheduled";
 import { GOES_ON, SERVER_WAIT } from "./server-wait";
 import { beforeLine, endingTitle, failedFirst, needLine } from "./turn-ending";
@@ -30,26 +31,28 @@ export interface OsNotice {
 	kind: "approval" | "question" | "turn" | "scheduled";
 	sessionId?: string;
 	toolCallId?: string;
-	/** Class B approvals can Approve/Deny from the banner. Class C must open the card. */
-	actions?: ReadonlyArray<{ id: "approve" | "deny"; title: string }>;
+	/** Class B approvals can Approve/Deny from the banner. Class C must open the card,
+	 *  and so must a call whose banner does not show all of it: "Open" for "Approve". */
+	actions?: ReadonlyArray<{ id: "approve" | "open" | "deny"; title: string }>;
 }
 
 /** What the OS should say for this event, or null if it is not a notify. */
 export function noticeFor(event: DaemonEventUnion, nameOf?: MachineNamer): OsNotice | null {
 	if (event.type === "approval_request") {
 		const classB = event.decision_class === "B";
+		// The daemon redacts at event-log insertion; this is the same belt
+		// the diagnostics report gets — a notification banner is a human-
+		// facing surface too (TD-4801).
+		const body = redact(event.summary);
 		return {
 			title: onWhere("Approval needed", event.session_id, nameOf),
-			// The daemon redacts at event-log insertion; this is the same belt
-			// the diagnostics report gets — a notification banner is a human-
-			// facing surface too (TD-4801).
-			body: redact(event.summary) || `The agent wants to run ${event.tool_name}`,
+			body: body || `The agent wants to run ${event.tool_name}`,
 			kind: "approval",
 			sessionId: event.session_id,
 			toolCallId: event.tool_call_id,
 			actions: classB
 				? [
-						{ id: "approve", title: "Approve" },
+						standsWhole(event.arguments, body) ? { id: "approve", title: "Approve" } : { id: "open", title: "Open" },
 						{ id: "deny", title: "Deny" },
 					]
 				: undefined,
@@ -109,6 +112,20 @@ export function noticeFor(event: DaemonEventUnion, nameOf?: MachineNamer): OsNot
 		};
 	}
 	return null;
+}
+
+/** What a system's banner shows without being opened: about two lines. */
+const _WHOLE_CHARS = 100;
+
+/** Whether *body* shows all that the call does: one short line with every text of
+ *  the call in it, none of it hidden. The new text of a file never is. */
+function standsWhole(args: unknown, body: string): boolean {
+	if (body === "" || body.length > _WHOLE_CHARS || /[\r\n]/.test(body)) return false;
+	if (body.includes(REDACTED) || hasHidden(body)) return false;
+	return Object.values(args ?? {}).every((value) => {
+		if (value === null || value === false || typeof value === "number") return true;
+		return body.includes(typeof value === "string" ? value : JSON.stringify(value));
+	});
 }
 
 /** A failed turn's banner names the cause in the words the window's own

@@ -108,6 +108,8 @@ describe("schedule proposal card", () => {
     expect((connection.sent[0] as { instruction: string }).instruction).toBe(
       "Only check the lockfile.",
     );
+    // Until the daemon has answered, nothing more goes out for this card.
+    emit({ type: "error", seq: 1, code: "job_invalid", message: "No such time.", in_reply_to: "save_job" });
     click("Cancel");
     click("Dismiss");
     expect(connection.sent[1]).toEqual({
@@ -115,6 +117,24 @@ describe("schedule proposal card", () => {
       session_id: "s1",
       proposal_id: PROPOSAL.proposal_id,
     });
+  });
+
+  it("a double click saves once; after a refusal, or a connection that came back, Save works again", () => {
+    emit(PROPOSAL);
+    click("Save");
+    click("Save");
+    click("Dismiss");
+    expect(connection.sent).toHaveLength(1);
+    emit({ type: "error", seq: 1, code: "job_invalid", message: "No such time.", in_reply_to: "save_job" });
+    expect(target.textContent).toContain("No such time.");
+    click("Save");
+    expect(connection.sent).toHaveLength(2);
+    // The connection broke before the daemon had it: the chat's past brings no decision.
+    emit({ type: "replay_done", seq: 9, session_id: "s1", message_ids: true });
+    click("Save");
+    expect(connection.sent).toHaveLength(3);
+    emit(SAVED);
+    expect(buttons()).toEqual([]);
   });
 
   it("a proposal the daemon no longer holds says so and only offers Dismiss", () => {

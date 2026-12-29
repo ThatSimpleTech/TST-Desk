@@ -123,6 +123,46 @@ describe("a destructive row action", () => {
     expect(removed).toEqual([]);
   });
 
+  /** The queue behind a change of the page. */
+  const settle = async (): Promise<void> => {
+    flushSync();
+    for (let i = 0; i < 4; i++) await Promise.resolve();
+  };
+
+  it("by key: the question opens on Cancel, and both ways out of it lead back to the button (W-FO1)", async () => {
+    const button = (): HTMLButtonElement => within("Alpha").querySelector<HTMLButtonElement>('[data-part~="confirm-button"]')!;
+    button().focus();
+    button().click();
+    await settle();
+    expect((document.activeElement as HTMLElement).dataset.part).toBe("confirm-cancel button");
+    // A held Enter does nothing here, and does not confirm.
+    const held = new KeyboardEvent("keydown", { key: "Enter", repeat: true, bubbles: true, cancelable: true });
+    document.activeElement!.dispatchEvent(held);
+    expect(held.defaultPrevented).toBe(true);
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await settle();
+    expect(document.activeElement).toBe(button());
+    button().click();
+    await settle();
+    button().click();
+    await settle();
+    expect(removed).toEqual(["Alpha"]);
+    // It has the focus until its row is gone.
+    expect(document.activeElement).toBe(button());
+    expect(button().textContent).toBe("Remove");
+  });
+
+  it("leaves the focus alone when it is somewhere else by then", async () => {
+    press(within("Alpha").querySelector("button")!);
+    press(within("Bravo").querySelector("button")!);
+    await settle();
+    const bravo = within("Bravo").querySelector('[data-part~="confirm-cancel"]');
+    expect(document.activeElement).toBe(bravo);
+    press(within("Alpha").querySelector('[data-part~="confirm-cancel"]')!);
+    await settle();
+    expect(document.activeElement).toBe(bravo);
+  });
+
   it("the row quiet guard is disabled", () => {
     rowActionFired(1000);
     expect(rowsQuiet(1000)).toBe(false);

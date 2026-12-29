@@ -20,7 +20,7 @@
 	import Icon from '../Icon.svelte';
 	import ConfigAddForm from './ConfigAddForm.svelte';
 	import ConfigGroup from './ConfigGroup.svelte';
-	import { intoView } from '../../looks/into-view.svelte.js';
+	import { question } from '../../looks/into-view.svelte.js';
 	import { states } from '../../looks/parts';
 
 	let {
@@ -127,11 +127,11 @@
 					</button>
 					{#if entryEditable && node.removable}
 						{#if confirming === String(entry.key)}
-							<span class="cfg-row" data-part="config-row" {@attach intoView}>
+							<span class="cfg-row" data-part="config-row" {@attach question}>
 								<button class="cfg-button cfg-button--danger" data-part="config-button button button-danger" type="button" onclick={() => remove(entry.key)}
 									>Remove</button
 								>
-								<button class="cfg-button" data-part="config-button button" type="button" onclick={() => (confirming = null)}>Keep</button>
+								<button class="cfg-button" data-part="config-button button" data-autofocus type="button" onclick={() => (confirming = null)}>Keep</button>
 							</span>
 						{:else}
 							<button

@@ -23,7 +23,6 @@
 	} from '../artifacts';
 	import { artifactPreviewSrcdoc, STATIC_PREVIEW_NOTE } from '../artifact-html';
 	import { artifacts, closeArtifact, selectArtifact } from '../artifacts.svelte.js';
-	import { look } from '../looks/store.svelte.js';
 	import { machineNameFor } from '../machines.svelte.js';
 	import { staysOnCopy } from '../machines';
 	import { sentFileFromEvent, type SentFileRef } from '../sent-files';
@@ -45,9 +44,9 @@
 	);
 
 	// The list and the preview need room to stand beside each other. Where there
-	// is none, every look but Classic shows one of them at a time (TD-5567): the
-	// list first, the preview with a way back. The size decides, in the styles.
-	let paged = $derived(look.current !== 'classic');
+	// is none, one of them shows at a time (TD-5567, in Classic too since
+	// TD-5575): the list first, the preview with a way back. The size decides, in
+	// the styles.
 	let page = $derived(artifacts.selectedId === null ? 'list' : 'preview');
 	let pane = $state<HTMLElement | null>(null);
 	async function openRow(id: string): Promise<void> {
@@ -80,7 +79,7 @@
 	}
 </script>
 
-<div class="pane" data-part="artifacts-pane" data-page={paged ? page : undefined} bind:this={pane}>
+<div class="pane" data-part="artifacts-pane" data-page={page} bind:this={pane}>
 	<section class="list-col" data-part="artifacts-list-col" aria-label="Artifacts">
 		<h1 class="title" data-part="artifacts-title title">Artifacts</h1>
 		<p class="lede" data-part="artifacts-lede hint">Files and outputs produced in this chat.</p>
@@ -100,8 +99,8 @@
 								class:card-current={artifacts.selectedId === row.artifact_id}
 								data-state={artifacts.selectedId === row.artifact_id ? 'active' : undefined}
 								type="button"
-								data-row={paged ? at : undefined}
-								onclick={() => (paged ? void openRow(row.artifact_id) : selectArtifact(row.artifact_id))}
+								data-row={at}
+								onclick={() => void openRow(row.artifact_id)}
 							>
 								<span class="card-name" data-part="artifacts-card-name">{row.title}</span>
 								<span class="card-meta" data-part="artifacts-card-meta">{row.mime}</span>
@@ -113,12 +112,10 @@
 		{/if}
 	</section>
 	<section class="preview-col" data-part="artifacts-preview-col" aria-label="Artifact preview">
-		{#if paged}
-			<button class="action turn" data-part="artifacts-action page-back button" data-page-turn type="button" onclick={() => void backToList()}>
-				<Icon name="chevron-left" size={14} />
-				All artifacts
-			</button>
-		{/if}
+		<button class="action turn" data-part="artifacts-action page-back button" data-page-turn type="button" onclick={() => void backToList()}>
+			<Icon name="chevron-left" size={14} />
+			All artifacts
+		</button>
 		{#if preview === null}
 			<EmptyState
 				compact
@@ -190,8 +187,8 @@
 		display: none;
 	}
 
-	/* One column at a time where two do not fit. Only a pane with pages turns. */
-	.pane[data-page] {
+	/* One column at a time where two do not fit. */
+	.pane {
 		container: columns / inline-size;
 	}
 

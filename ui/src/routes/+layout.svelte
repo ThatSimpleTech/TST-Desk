@@ -67,4 +67,10 @@
 		height: 100vh;
 		overflow: hidden;
 	}
+
+	/* Cards that wait can need more than the window has: what does not fit is
+	   scrolled to, and never out of reach. */
+	.app-frame:has(> :global([data-part~='bar'])) {
+		overflow-y: auto;
+	}
 </style>

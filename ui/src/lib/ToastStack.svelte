@@ -18,6 +18,16 @@
 		return watchClearance((px) => (clear = px));
 	});
 
+	// A look can give the stack a row of its own where there is no room beside the
+	// chat, as Modern does on a phone: this is how high that row is (TD-5575).
+	let height = $state(0);
+	$effect(() => {
+		if (toasts.length === 0) return;
+		const { style } = document.documentElement;
+		style.setProperty('--toasts-height', `${height}px`);
+		return () => void style.removeProperty('--toasts-height');
+	});
+
 	// Clear of read aloud's Stop, which sits below an open dialog (TD-5538).
 	const overStop = $derived(modal.open && readAloud.messageId !== null);
 </script>
@@ -31,6 +41,7 @@
 		class:over-stop={overStop}
 		data-state={overStop ? 'raised' : undefined}
 		style:--clear="{clear}px"
+		bind:offsetHeight={height}
 		role="status"
 		aria-live="polite"
 		data-modal-live

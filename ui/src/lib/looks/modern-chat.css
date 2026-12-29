@@ -1216,11 +1216,20 @@
 		scroll-padding-bottom: 144px;
 	}
 
+	/* A notice has the width of the chat: while it stands, the chat ends above it,
+	   and its last line stays to be read. Not over a card that asks, which needs the
+	   height, nor over the button that goes to the last line. */
+	:root[data-look="modern"] main:not(:has(> :is([data-part~="bar"], [data-part~="bar-folded"]))) [data-part~="chat-list"]:not(:has([data-part~="chat-jump"])) {
+		margin-bottom: calc(var(--toasts-height, -1 * var(--space-6)) + var(--space-6));
+	}
+
 	/* Under a card that asks there may be less room than the greeting needs: it
 	   scrolls, and does not lie on the message box. */
 	:root[data-look="modern"] [data-part~="chat-empty"] {
 		justify-content: safe center;
 		overflow-y: auto;
+		/* It begins where the words of a chat begin. */
+		padding-left: 20px;
 	}
 
 	/* The answer to a request takes the width, as the answers to a question do. */
@@ -1557,11 +1566,23 @@
 	}
 
 	:root[data-look="modern"] main:has(> [data-part~="bar-folded"]) [data-part~="approval-buttons"] {
-		order: -1;
+		order: -2;
+	}
+
+	/* Tab goes in the order one sees: the answers, the note, the tick box. */
+	:root[data-look="modern"] main:has(> [data-part~="bar-folded"]) [data-part~="approval-actions"] {
+		reading-flow: flex-visual;
 	}
 
 	:root[data-look="modern"] main:has(> [data-part~="bar-folded"]) [data-part~="approval-note"] {
+		order: -1;
 		flex: none;
+	}
+
+	/* The column is higher than the card is then, and what stands still in it does
+	   not come into view by scrolling. */
+	:root[data-look="modern"] main:has(> [data-part~="bar-folded"]) [data-part~="approval-card"] [data-part~="approval-actions"]:has([data-part~="approval-note"]:focus) {
+		position: static;
 	}
 }
 
@@ -1572,6 +1593,14 @@
 
 :root[data-look="modern"] [data-part~="composer"] {
 	container: composer / inline-size;
+}
+
+/* While the text is one line the choices stand in the middle of the box: their
+   menus open over the box, not across its edge. */
+@container composer (min-width: 476px) {
+	:root[data-look="modern"] [data-part~="composer-entry"]:not([data-state~="tall"]) :is([data-part~="model-menu"], [data-part~="composer-attach-menu"]) {
+		bottom: calc(100% + 25px);
+	}
 }
 
 @container composer (max-width: 475px) {
@@ -1764,11 +1793,25 @@
 		max-height: calc(32vh + 60px);
 	}
 
-	/* On a small phone the lines come off the open card once the chat has given
-	   its height: the last line and the foot stay in the window. */
-	:root[data-look="modern"] main > [data-part~="bar"]:has(~ [data-part~="bar-folded"]),
-	:root[data-look="modern"] main > [data-part~="bar-folded"] ~ [data-part~="bar"] {
-		flex-shrink: 1;
+	/* The chat behind gives its height first, down to the message box with Stop.
+	   Then the open card gives of its own, down to its name, two lines of what is
+	   asked and the answers. What the window still has no room for, the lines
+	   last, is scrolled to (routes/+layout.svelte). */
+	:root[data-look="modern"] main > [data-part~="shell-body"]:has(~ :is([data-part~="bar"], [data-part~="bar-folded"])) {
+		flex: 1 1 calc(110 / 24 * 1lh);
+	}
+
+	:root[data-look="modern"] main > [data-part~="bar"] {
+		flex: 0 100 auto;
+	}
+
+	:root[data-look="modern"] main > [data-part~="bar"]:has(> [data-part~="card"]:not([data-state~="folded"])) {
+		min-height: min(200px, 100vh - 160px);
+	}
+
+	/* Three lines or more, and each is one line. */
+	:root[data-look="modern"] main:has(> [data-part~="bar-folded"] ~ [data-part~="bar-folded"] ~ [data-part~="bar-folded"]) > [data-part~="bar-folded"] {
+		margin-top: 4px;
 	}
 
 	:root[data-look="modern"] main[data-state~="backdrop"] > [data-part~="bar-folded"] {
@@ -1796,11 +1839,94 @@
 	:root[data-look="modern"] [data-part~="proposal-line"] > :is([data-part~="proposal-line-title"], [data-part~="proposal-line-about"]) {
 		grid-column: 2;
 	}
+
+	:root[data-look="modern"] main:has(> [data-part~="bar-folded"] ~ [data-part~="bar-folded"] ~ [data-part~="bar-folded"]) > [data-part~="bar-folded"] [data-part~="proposal-line"] {
+		display: flex;
+		min-height: 44px;
+	}
+}
+
+/* The answers alone stand still (ApprovalCard.svelte), and keep their places. */
+@media (max-width: 639px) and (min-device-height: 500px) {
+	:root[data-look="modern"] [data-part~="approval-card"] {
+		--answers-foot: 0px;
+		--answers-ground: var(--color-ground);
+	}
+
+	:root[data-look="modern"] [data-part~="approval-card"]:first-child [data-part~="approval-remember"] {
+		margin-top: 2px;
+	}
+
+	:root[data-look="modern"] [data-part~="approval-card"]:first-child [data-part~="approval-buttons"] {
+		margin-top: calc(-1 * var(--space-2));
+	}
+}
+
+/* A small phone, or the keyboard is up: the name of the chat is one line and has
+   the facts beside it, and the name of a request that waits is one line too, so
+   that what is asked has the height. */
+@media (max-width: 639px) and (max-height: 699px) and (min-device-height: 500px) {
+	:root[data-look="modern"] [data-part~="proposal-line"] {
+		column-gap: var(--space-2);
+	}
+
+	:root[data-look="modern"] [data-part~="proposal-line-title"] {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	:root[data-look="modern"] [data-part~="approval-card"] {
+		gap: var(--space-2);
+		padding-top: 10px;
+	}
+
+	:root[data-look="modern"] [data-part~="approval-head-text"] {
+		display: grid;
+		flex: 1;
+		grid-template-columns: minmax(0, 1fr) auto;
+		column-gap: var(--space-2);
+	}
+
+	:root[data-look="modern"] [data-part~="approval-head-text"] > * {
+		grid-column: 1 / -1;
+	}
+
+	:root[data-look="modern"] [data-part~="approval-head-text"] > [data-part~="approval-chat"] {
+		grid-row: 1;
+		grid-column: 1;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	:root[data-look="modern"] [data-part~="approval-head-text"] > [data-part~="approval-meta"] {
+		grid-row: 1;
+		grid-column: 2;
+	}
+}
+
+/* The keyboard is up: the card may have the height of the chat behind it, a line
+   is one line, and the message box one types in keeps its place. */
+@media (max-width: 639px) and (max-height: 599px) {
+	:root[data-look="modern"] main > [data-part~="shell-body"]:has(~ :is([data-part~="bar"], [data-part~="bar-folded"])) {
+		flex-shrink: 0;
+	}
+
+	:root[data-look="modern"] main > [data-part~="bar"] {
+		max-height: none;
+	}
+
+	:root[data-look="modern"] [data-part~="proposal-line"] {
+		display: flex;
+		min-height: 40px;
+	}
 }
 
 /* On its side the answers stand beside the name, as in a wide window, and a line
-   is one line. The height is short: the lines come off the open card, and the
-   message box stays. */
+   is one line. The height is short: the lines come off the open card as far as
+   its name, what is asked and the answers have room, and the message box stays.
+   The lines there is no room for are scrolled to. */
 @media (pointer: coarse) and (max-device-height: 499px) {
 	:root[data-look="modern"] main > [data-part~="approval-bar"] > [data-part~="approval-card"] ~ [data-part~="approval-card"] [data-part~="approval-actions"] {
 		align-self: end;
@@ -1812,14 +1938,12 @@
 		min-height: 44px;
 	}
 
-	:root[data-look="modern"] main > [data-part~="shell-body"]:has(~ [data-part~="bar-folded"]) {
-		flex: 1 1 76px;
+	:root[data-look="modern"] main > [data-part~="shell-body"]:has(~ :is([data-part~="bar"], [data-part~="bar-folded"])) {
+		flex: 1 0 76px;
 	}
 
-	:root[data-look="modern"] main > [data-part~="bar"]:has(~ [data-part~="bar-folded"]),
-	:root[data-look="modern"] main > [data-part~="bar-folded"] ~ [data-part~="bar"] {
-		flex: 0 100 auto;
-		min-height: 24vh;
+	:root[data-look="modern"] main > [data-part~="bar"]:has(> [data-part~="card"]:not([data-state~="folded"])) {
+		min-height: 150px;
 	}
 
 	:root[data-look="modern"] main > :where([data-part~="bar"]):has(> [data-state~="folded"]) {

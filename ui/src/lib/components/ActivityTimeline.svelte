@@ -173,9 +173,9 @@
 
 	.chips {
 		display: flex;
+		flex-wrap: wrap;
 		gap: var(--space-1);
 		min-width: 0;
-		overflow-x: auto;
 	}
 
 	/* Same pill as the Usage pane's period picker. */

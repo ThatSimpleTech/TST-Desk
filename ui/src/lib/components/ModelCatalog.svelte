@@ -7,7 +7,7 @@
 	import { onEvent, sendToDaemon } from "../connection-status.svelte.js";
 	import { modelDescription, modelLabel } from "../effort";
 	import { copyLabel, LABEL_MAX, renameTarget } from "../model-catalog";
-	import { intoView } from "../looks/into-view.svelte.js";
+	import { question } from "../looks/into-view.svelte.js";
 	import { settings } from "../settings.svelte.js";
 	import { isManaged, managedNote } from "../managed";
 	import ManagedNote from "./ManagedNote.svelte";
@@ -141,7 +141,7 @@
 							/>{/if}
 					</div>
 					{#if confirming === name}
-						<div class="actions" data-part="settings-actions actions" data-state="asking" {@attach intoView}>
+						<div class="actions" data-part="settings-actions actions" data-state="asking" {@attach question}>
 							<span class="ask" data-part="settings-ask">Remove {label(name)}?</span>
 							<button
 								class="btn btn--danger"
@@ -153,6 +153,7 @@
 							<button
 								class="btn"
 								data-part="settings-button button"
+								data-autofocus
 								type="button"
 								aria-label={`Keep ${label(name)}`}
 								onclick={() => (confirming = null)}>Keep</button

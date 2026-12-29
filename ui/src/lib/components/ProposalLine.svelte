@@ -48,8 +48,10 @@
 		cursor: pointer;
 	}
 
+	/* A long name has a second row before the arrow is pushed out. */
 	.title {
-		flex: none;
+		flex: 0 1 auto;
+		min-width: 0;
 		font-size: var(--text-base);
 		font-weight: var(--weight-medium);
 	}

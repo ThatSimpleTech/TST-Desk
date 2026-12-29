@@ -388,8 +388,16 @@
 		min-height: 0;
 		display: flex;
 		flex-direction: column;
+		/* Cards that wait can leave less than the message box needs: what does not
+		   fit is cut at the top, and Stop is the last to go. */
+		justify-content: flex-end;
 		width: min(var(--chat-width), 100%);
 		margin-inline: auto;
+	}
+
+	/* It has no place in the column: at its end it would add a line to scroll to. */
+	.column > .sr-only {
+		top: 0;
 	}
 
 	.empty {

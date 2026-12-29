@@ -573,28 +573,146 @@ describe.each<LookId>(["modern", "retro"])("a double press in %s", (look) => {
     tap(part("steering-accept")[0], { clientY: 596 }, "mouse");
     expect(decided()).toEqual([]);
   });
+});
 
-  it("answers request after request as fast as they are pressed", () => {
+/** One card stands where the last one stood, or all are whole (Classic): what
+ *  comes up under the finger was not read (W-DBL). */
+describe.each<LookId>(["classic", "modern", "retro"])("a double press on a request in %s", (look) => {
+  beforeEach(() => void (now += 60_000));
+
+  const approved = (): unknown[] => connection.sent.map((msg) => (msg as { tool_call_id: string }).tool_call_id);
+
+  it("answers that one, and not the next request that came up under it", () => {
     open(look);
     come(approval("a"), approval("b"), approval("c"));
+    tap(part("approval-approve")[0]);
+    now += 150;
+    tap(part("approval-approve")[0], { clientX: 304, clientY: 566, detail: 2 });
+    expect(approved()).toEqual(["a"]);
+    // The next one may come only when the first is through.
+    now += 100;
+    tap(part("approval-approve")[0]);
+    expect(approved()).toEqual(["a"]);
+  });
+
+  it("loses no press of who answers many: half a second apart, on another spot, or by key", () => {
+    open(look);
+    come(...["a", "b", "c", "d", "e", "f"].map(approval));
     for (let i = 0; i < 3; i++) {
       tap(part("approval-approve")[0]);
-      now += 80;
+      now += 500;
     }
-    // The next one may come only when the last is through.
-    come(approval("d"));
+    expect(approved()).toEqual(["a", "b", "c"]);
+    now += 60_000;
+    tap(part("approval-deny")[0], { clientX: 120 });
+    now += 80;
     tap(part("approval-approve")[0]);
-    expect(decided()).toEqual(["approve", "approve", "approve", "approve"]);
+    part("approval-approve")[0].click();
+    expect(approved()).toEqual(["a", "b", "c", "d", "e", "f"]);
+  });
+
+  it("counts again half a second after the answer, however often it was pressed meanwhile", () => {
+    open(look);
+    come(approval("a"), approval("b"));
+    for (const wait of [100, 100, 100, 100, 100]) {
+      tap(part("approval-approve")[0]);
+      now += wait;
+    }
+    expect(approved()).toEqual(["a"]);
+    tap(part("approval-approve")[0]);
+    expect(approved()).toEqual(["a", "b"]);
+  });
+
+  it("a press beside the answers does not hold back the answer after it", () => {
+    open(look);
+    come(approval("a"), approval("b"));
+    tap(part("approval-note")[0]);
+    now += 60;
+    tap(part("approval-approve")[0]);
+    expect(approved()).toEqual(["a"]);
   });
 });
 
-it("Classic counts every press, as before", () => {
+it("Classic: the second press does not answer a plan that came up under a request", () => {
   open("classic");
   come(approval("a"), plan);
   now += 60_000;
   tap(part("approval-approve")[0]);
+  now += 120;
+  tap(part("plan-review-go")[0]);
+  expect(decided()).toEqual(["approve"]);
+  now += 510;
   tap(part("plan-review-go")[0]);
   expect(decided()).toEqual(["approve", "review_plan"]);
+});
+
+it("brings the field one types in into view when the keyboard has taken its place (W-JO1)", () => {
+  open("modern");
+  come(approval("a"));
+  const seen = vi.fn();
+  Element.prototype.scrollIntoView = seen;
+  window.dispatchEvent(new Event("resize"));
+  part("approval-approve")[0].focus();
+  window.dispatchEvent(new Event("resize"));
+  expect(seen).not.toHaveBeenCalled();
+  part("approval-note")[0].focus();
+  window.dispatchEvent(new Event("resize"));
+  expect(seen.mock.contexts).toEqual([part("approval-note")[0]]);
+  expect(seen).toHaveBeenCalledWith({ block: "nearest" });
+});
+
+/** W-FO2: the card that had the focus is gone with the answer. */
+describe.each<LookId>(["classic", "modern", "retro"])("the focus after an answer in %s", (look) => {
+  let box: HTMLTextAreaElement;
+
+  beforeEach(() => {
+    now += 60_000;
+    const composer = document.createElement("div");
+    composer.className = "composer";
+    box = composer.appendChild(document.createElement("textarea"));
+    document.body.appendChild(composer);
+  });
+
+  afterEach(() => box.parentElement?.remove());
+
+  /** Enter on a button: the browser makes a click of it, with no pointer behind it. */
+  async function byKey(button: HTMLElement): Promise<void> {
+    button.focus();
+    button.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    button.click();
+    flushSync();
+    await tick();
+    await tick();
+  }
+
+  it("goes to the message box when a key answered the last card", async () => {
+    open(look);
+    come(approval("a"), approval("b"));
+    await byKey(part("approval-deny")[0]);
+    // Another one waits: no key may answer it unread, and the next Tab is in it.
+    expect(document.activeElement).toBe(document.body);
+    await byKey(part("approval-deny")[0]);
+    expect(decided()).toEqual(["deny", "deny"]);
+    expect(document.activeElement).toBe(box);
+  });
+
+  it("stays where a pointer left it, and leaves who types elsewhere alone", async () => {
+    open(look);
+    come(approval("a"));
+    part("approval-approve")[0].focus();
+    tap(part("approval-approve")[0], {}, "mouse");
+    await tick();
+    expect(document.activeElement).not.toBe(box);
+    come(approval("b"));
+    const field = page.appendChild(document.createElement("input"));
+    part("approval-approve")[0].focus();
+    field.focus();
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    come({ type: "tool_result", ...S, tool_call_id: "b" });
+    await tick();
+    expect(part("approval-card")).toEqual([]);
+    expect(document.activeElement).toBe(field);
+  });
 });
 
 it.each<LookId>(["modern", "retro"])("a dangerous request says so on its line in %s, for the ear too", async (look) => {

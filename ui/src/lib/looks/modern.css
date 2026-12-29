@@ -1611,6 +1611,12 @@
 		flex: none;
 	}
 
+	/* The notice of a safe start is one of the round things here. */
+	:root[data-look="modern"] [data-part~="safe-start"] {
+		border: 0;
+		border-radius: var(--radius-lg);
+	}
+
 	/* What the connection says stands with the tools, not before the name. */
 	:root[data-look="modern"] [data-part~="header-spacer"] { order: 1; min-width: var(--space-3); }
 	:root[data-look="modern"] :is([data-part~="connection"], [data-part~="connection-pair-again"], [data-part~="safe-start"]) { order: 2; }
@@ -1888,6 +1894,11 @@
 		height: 44px;
 	}
 
+	/* They reach the edge of the screen: the ring of the keyboard stands inside. */
+	:root[data-look="modern"] [data-part~="header-button"]:focus-visible {
+		outline-offset: -2px;
+	}
+
 	:root[data-look="modern"] [data-part~="header-button"][aria-pressed="true"] {
 		background: transparent;
 	}
@@ -1989,6 +2000,7 @@
 	}
 
 	:root[data-look="modern"] [data-part~="foot"] :is([data-part~="context-button"], [data-part~="cost-button"]) {
+		justify-content: center;
 		min-width: 44px;
 		min-height: 28px;
 		margin-block: -3px;

@@ -92,6 +92,25 @@ describe("noticeFor", () => {
 		]);
 	});
 
+	const asks = (args: Record<string, unknown>, summary: string) =>
+		noticeFor({ ...approval(), arguments: args, summary } as DaemonEventUnion)?.actions?.map((action) => action.title);
+
+	it("offers Open, not Approve, when the banner does not show all of the call", () => {
+		const long = `git commit -m "${"word ".repeat(30)}" && git push --force`;
+		expect(asks({ command: long }, `Run \`${long}\``)).toEqual(["Open", "Deny"]);
+		expect(asks({ command: "ls\nrm -rf ~" }, "Run `ls\nrm -rf ~`")).toEqual(["Open", "Deny"]);
+		// What is written stands on the card only.
+		expect(asks({ path: "src/app.py", content: "print(1)" }, "Write src/app.py")).toEqual(["Open", "Deny"]);
+		expect(asks({ command: "make", cwd: "/srv/other" }, "Run `make`")).toEqual(["Open", "Deny"]);
+		expect(asks({ command: "deploy --token [REDACTED]" }, "Run `deploy --token [REDACTED]`")).toEqual(["Open", "Deny"]);
+		expect(asks({ command: "echo \u202Efr mr" }, "Run `echo \u202Efr mr`")).toEqual(["Open", "Deny"]);
+	});
+
+	it("offers Approve when all of it is there", () => {
+		expect(asks({ command: "npm test", timeout_s: 120, background: false, cwd: null }, "Run `npm test`")).toEqual(["Approve", "Deny"]);
+		expect(asks({ id: 7, labels: ["a", "b"] }, 'Call tag({"id":7,"labels":["a","b"]})')).toEqual(["Approve", "Deny"]);
+	});
+
 	it("does not put Approve on a class-C card — those open the window", () => {
 		const n = noticeFor({ ...approval(), decision_class: "C" } as DaemonEventUnion);
 		expect(n?.actions).toBeUndefined();
