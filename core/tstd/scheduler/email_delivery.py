@@ -34,7 +34,6 @@ from .store import transform_job
 log = get_logger("tstd.scheduler.email")
 
 #: What a message says of a text that the done-check did not accept.
-STILL_FAILS = "The done-check still fails: {items}."
 NOT_ACCEPTED = "The done-check sent this text back ({items}):"
 WRITTEN_SINCE = "Written after that:"
 
@@ -67,7 +66,8 @@ def final_assistant_text(events: Iterable[DaemonEvent]) -> str:
 
     A text the done-check did not accept says so (TD-5579): a message has only its text,
     and the refused report went out as if it had passed. One that it accepted later, said
-    again or as it stood, does not (TD-5605).
+    again or as it stood, does not (TD-5605). Nor does a job whose done-check fails to the
+    end: its card tells how it ended, and the reason stands in the Plan pane (TD-5607).
     """
     report = TurnReport()
     judged = TurnReport()  # what the check reads: after a refusal, what is written since
@@ -93,11 +93,9 @@ def final_assistant_text(events: Iterable[DaemonEvent]) -> str:
             accepted = judged.parts()
             refused = [t for t in refused if not any(holds(one, t) for one in accepted)]
     parts = report.parts()
-    if still:
-        return "\n\n".join([STILL_FAILS.format(items=items), *parts])
     old = [part for part in parts if any(holds(text, part) for text in refused)]
     since = [part for part in parts if part not in old]
-    if not old:
+    if still or not old:
         return "\n\n".join(parts)
     said = [NOT_ACCEPTED.format(items=items), *old]
     if since:

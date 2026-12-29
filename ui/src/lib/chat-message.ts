@@ -151,7 +151,6 @@ export type ChatPart =
   | { kind: "resumed" }
   | { kind: "steers"; written: WrittenSteering }
   | { kind: "ending"; ending: TurnEnding }
-  | { kind: "not_run"; text: string }
   | { kind: "not_loaded"; files: string };
 
 /** The files of a `steering_written` event: their paths in `folder`, and how
@@ -213,6 +212,8 @@ export interface TurnEnding {
   needs: TurnNeed[];
   /** Checks an earlier job left, which did not decide the outcome. */
   before: TurnNeed[];
+  /** What never ran for want of a goal, in the engine's words (TD-5579). */
+  notRun: string | null;
 }
 
 /** The agent's answer about a step or an item against its goal (TD-5466),

@@ -247,13 +247,12 @@ describe("noticeFor", () => {
 		expect(noticeFor(short as DaemonEventUnion)).toBeNull();
 	});
 
-	it("says what never ran, in the words of the chat (TD-5579)", () => {
-		const sentBack = "Nothing was changed: 1 change was sent back because no goal was written";
-		expect(ended({ not_run: sentBack })).toMatchObject({ title: "Turn complete", body: sentBack });
+	it("holds the card and nothing else: what never ran is on the Plan pane", () => {
 		const not_run = "Not run: npm run deploy";
-		expect(ended({ outcome: "checked", not_run })).toMatchObject({ title: "Done", body: not_run });
+		expect(ended({ not_run })).toMatchObject({ title: "Turn complete", body: "The agent finished a turn" });
+		expect(ended({ outcome: "checked", not_run })).toMatchObject({ title: "Done", body: "The agent finished the job" });
 		const card = { state: "unchecked", line: "No test shows yet that it is right.", more: 0 };
-		expect(ended({ outcome: "unchecked", card, not_run })?.body).toBe(`${card.line} ${not_run}`);
+		expect(ended({ outcome: "unchecked", card, not_run })?.body).toBe(card.line);
 	});
 
 	it("says why a turn failed in the window's words, not the raw code (TD-5233)", () => {

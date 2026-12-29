@@ -16,6 +16,7 @@ from tests.test_dispatch import make_config, start_loop, wait_for_turn
 from tests.test_shell_tools import _python, make_shell_dispatcher
 from tests.test_stop_check import _boundary
 from tstd.alert_text import message_for
+from tstd.alerts import ending_card
 from tstd.cli import _visible_event_line
 from tstd.cli_turn import _TurnReader as _Reader
 from tstd.config import LoopConfig, LoopEnforcement
@@ -347,13 +348,17 @@ async def test_the_alert_and_the_command_line_say_what_the_card_says(
     assert done.as_json()["before"] == [n.model_dump() for n in event.before]
 
 
-async def test_the_alert_and_the_command_line_say_what_never_ran(
+async def test_the_command_line_says_what_never_ran_and_no_message_does(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     event = _ended(None).model_copy(update={"not_run": NOT_RUN})
-    assert message_for(event) == NOT_RUN
+    # A message holds the card and nothing else of the ending; the window has it in its Plan
+    # pane. A terminal has no pane.
+    assert message_for(event) == "Turn complete: The agent finished a turn"
     done_job = _ended("checked", TurnCard(state="done")).model_copy(update={"not_run": NOT_RUN})
-    assert message_for(done_job) == f"Done. {NOT_RUN}"
+    assert message_for(done_job) == "Done"
+    assert ending_card(done_job) == ("Done", "")
+    assert _visible_event_line(done_job.model_dump()) == f"Done. {NOT_RUN}"
     assert _visible_event_line(event.model_dump()) == NOT_RUN
     text = _Reader(session_id="s1", output="text", ours=True, content=None)
     done = await text.feed(None, event.model_dump())

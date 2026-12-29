@@ -209,7 +209,7 @@ it("counts what the button will do", () => {
 it("names what waits on the Plan pane, behind the card that ends the turn", () => {
 	const text = "Run `npm publish` and 1 more";
 	const card = { state: "needs_you", line: "May the agent run npm publish?", more: 1 } as const;
-	expect(leftGroups({ card, needs: [{ kind: "ask", text, reason: null }], before: [] }, [])).toEqual([
+	expect(leftGroups({ card, needs: [{ kind: "ask", text, reason: null }], before: [], notRun: null }, [])).toEqual([
 		{ title: "Also left", rows: [{ label: "Waits for your answer", text, code: false, reason: null }] },
 	]);
 });

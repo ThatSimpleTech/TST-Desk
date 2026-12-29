@@ -161,7 +161,7 @@ export function replyRows(parts: readonly ChatPart[], rowComplete: boolean): Rep
 			notes.push(part);
 			return;
 		}
-		if (part.kind === "ending" || part.kind === "not_run" || part.kind === "not_loaded") {
+		if (part.kind === "ending" || part.kind === "not_loaded") {
 			closing.push(part);
 			return;
 		}

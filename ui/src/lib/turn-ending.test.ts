@@ -165,14 +165,14 @@ describe("the card at the end of a chat", () => {
     expect(show(ended({ outcome: null, needs: [], before, card: null }))).toBeNull();
   });
 
-  it("says what never ran below the card, or alone", () => {
-    const line = "Nothing was changed: 1 change was sent back because no goal was written";
-    expect(show(ended({ outcome: null, needs: [], card: null, not_run: line }))).toBeNull();
-    expect(words(target.querySelector(".not-run"))).toBe(line);
-    const { state, apply } = chat();
-    apply(ended({ outcome: "unchecked", card: card("unchecked"), not_run: "Not run: npm run deploy" }));
-    const parts = state.messages[state.messages.length - 1].parts;
-    expect(parts?.map((part) => part.kind)).toEqual(["text", "ending", "not_run"]);
+  it("has nothing below it: what never ran is on the Plan pane", () => {
+    const not_run = "Not run: npm run deploy";
+    expect(show(ended({ outcome: null, needs: [], card: null, not_run }))).toBeNull();
+    expect(target.textContent).not.toContain(not_run);
+    const row = show(ended({ outcome: "checked", needs: [], card: card("done"), not_run }));
+    expect(words(row)).toBe("Done");
+    expect(row?.querySelector(".open"), "the way to the pane").not.toBeNull();
+    expect(target.textContent).not.toContain(not_run);
   });
 
   it("is the reply's last part, and the next message takes it off the status line", () => {
@@ -258,20 +258,28 @@ describe("what is behind the card, on the Plan pane", () => {
     ]);
   });
 
+  it.each([
+    ["with its card", card("done")],
+    ["of a turn that was no job", null],
+  ])("has what never ran, %s", (_, of) => {
+    const not_run = "Not run: npm run deploy";
+    expect(pane(ended({ outcome: null, needs: [], card: of, not_run })).slice(-2)).toEqual(["Also left", not_run]);
+  });
+
   it("says while the job runs what it works on", () => {
     expect(pane().slice(-1)).toEqual(["▸ Write the footer In progress"]);
   });
 
   it("loses nothing that has no step on the list", () => {
-    const rows = leftGroups({ card: null, needs: NEEDS, before: [] }, []).flatMap((group) => group.rows);
+    const rows = leftGroups({ card: null, needs: NEEDS, before: [], notRun: null }, []).flatMap((group) => group.rows);
     expect(rows.map((row) => row.text).sort()).toEqual(NEEDS.map((need) => need.text).sort());
-    const listed = leftGroups({ card: null, needs: NEEDS, before: [] }, [item("Deploy the page"), item("Write the footer")]);
+    const listed = leftGroups({ card: null, needs: NEEDS, before: [], notRun: null }, [item("Deploy the page"), item("Write the footer")]);
     expect(listed.map((group) => [group.title, group.rows.length])).toEqual([["Checks", 1], ["Also left", 1]]);
   });
 
   it("has the engine's own example of an earlier job", () => {
     const from = fixtures.turn_complete_from_before as TurnComplete;
-    const groups = leftGroups({ card: from.card ?? null, needs: [], before: from.before ?? [] }, []);
+    const groups = leftGroups({ card: from.card ?? null, needs: [], before: from.before ?? [], notRun: null }, []);
     expect(groups.map((group) => group.title)).toEqual(["From an earlier job"]);
     expect(groups[0].rows).toHaveLength(from.before!.length);
   });

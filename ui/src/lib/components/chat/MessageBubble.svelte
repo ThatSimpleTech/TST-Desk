@@ -212,8 +212,6 @@
 				{#each reply.closing as part, i (i)}
 					{#if part.kind === "ending"}
 						<TurnEndingRow ending={part.ending} messageId={message.id} />
-					{:else if part.kind === "not_run"}
-						<p class="closing-note not-run" data-part="message-note" role="note">{part.text}</p>
 					{:else if part.kind === "not_loaded"}
 						<p class="closing-note not-loaded" data-part="message-note" role="note">Ran without {part.files}</p>
 					{/if}

@@ -40,8 +40,8 @@ def message_for(event: DaemonEvent) -> str | None:
         if event.failed:
             detail = event.error_code or "The turn did not finish"
             return f"Turn failed: {detail}"
-        # A job says how it ended in the words of its card (TD-5607); any turn says
-        # what never ran (TD-5579), as the chat does.
+        # A job says how it ended in the words of its card (TD-5607), and no more: what
+        # never ran (TD-5579) stands in the Plan pane.
         return card_line_of(event) or "Turn complete: The agent finished a turn"
     if isinstance(event, ProviderRetry):
         # Once per outage: the turn goes on by itself, so nobody has to act.

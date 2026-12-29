@@ -292,26 +292,27 @@ def more_things(more: int) -> str:
 
 
 def card_line(event: Mapping[str, Any]) -> str | None:
-    """The ending on one line, for an alert and the command line: the card, and what never ran
-    for want of a goal (TD-5579), which stands below the card in the chat as well. None for a
-    turn that has neither."""
-    title, below, not_run = title_of(event), _below(event), event.get("not_run")
-    if title is None:
-        return not_run
-    line = f"{title}: {below}" if below else title
-    return f"{line.rstrip('.')}. {not_run}" if not_run else line
+    """The ending on one line for the command line: the card, and what never ran for want of a
+    goal (TD-5579). A terminal has no Plan pane, where the window has that. None for a turn
+    that has neither."""
+    line, not_run = _on_one_line(event), event.get("not_run")
+    return f"{line.rstrip('.')}. {not_run}" if line and not_run else line or not_run
+
+
+def _on_one_line(event: Mapping[str, Any]) -> str | None:
+    title, below = title_of(event), _below(event)
+    return f"{title}: {below}" if title and below else title
 
 
 def _as_json(event: TurnComplete) -> dict[str, Any]:
-    card = event.card.model_dump() if event.card is not None else None
-    return {"card": card, "not_run": event.not_run}
+    return {"card": event.card.model_dump() if event.card is not None else None}
 
 
 def card_line_of(event: TurnComplete) -> str | None:
-    """:func:`card_line` for the event itself."""
-    return card_line(_as_json(event))
+    """The card on one line for a message: nothing else of the ending stands in one."""
+    return _on_one_line(_as_json(event))
 
 
 def below_title(event: TurnComplete) -> str:
     """What stands below the title, for a place that has the title already."""
-    return " ".join(filter(None, (_below(_as_json(event)), event.not_run)))
+    return _below(_as_json(event))

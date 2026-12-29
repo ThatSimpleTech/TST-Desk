@@ -39,8 +39,10 @@ export function cardOf(event: Pick<TurnComplete, "card" | "outcome">): TurnCard 
 export function endingFromEvent(event: TurnComplete): TurnEnding | null {
   const needs = event.needs ?? [];
   const before = event.before ?? [];
+  const notRun = event.not_run ?? null;
   const card = cardOf(event);
-  return card === null && needs.length === 0 && before.length === 0 ? null : { card, needs, before };
+  const nothing = card === null && needs.length === 0 && before.length === 0 && notRun === null;
+  return nothing ? null : { card, needs, before, notRun };
 }
 
 /** Whether the newest message is a reply that says how its job ended. */
@@ -72,7 +74,7 @@ export function cardLine(card: TurnCard): string {
 
 /** Whether the Plan pane has more about it than the card says. */
 export function hasMore(ending: TurnEnding): boolean {
-  return ending.card?.state !== "done" || ending.needs.length + ending.before.length > 0;
+  return ending.card?.state !== "done" || ending.needs.length + ending.before.length > 0 || ending.notRun !== null;
 }
 
 // ── Behind the card: the Plan pane ───────────────────────────────────────
@@ -130,9 +132,10 @@ export function leftGroups(ending: TurnEnding, items: readonly TaskListItem[]): 
   const listed = new Set(items.map((item) => item.content));
   const aCheck = (need: TurnNeed) => isCheck(need) || need.kind === "changed";
   const others = ending.needs.filter((need) => !aCheck(need) && !listed.has(need.text));
+  const notRun = ending.notRun === null ? [] : [{ label: "", text: ending.notRun, code: false, reason: null }];
   return [
     { title: "Checks", rows: ending.needs.filter(aCheck).map(leftRow) },
-    { title: "Also left", rows: others.map(leftRow) },
+    { title: "Also left", rows: [...others.map(leftRow), ...notRun] },
     { title: "From an earlier job", rows: ending.before.map(leftRow) },
   ].filter((group) => group.rows.length > 0);
 }

@@ -19202,6 +19202,9 @@ else. The app still asks and still reads the answers, and the to-do loop decides
       changed since, and what is left from an earlier job
 - [x] The notice, the alerts, a mail, the row of a scheduled job, the list of chats, the status line, a screen reader
       and `tst run` say the same title and sentence
+- [x] Nothing stands below the card. What never ran because no goal was written is in the Plan pane, and a notice, an
+      alert and a mail hold the reply and the card alone: also no "The done-check still fails: ...". `tst run` still
+      prints what never ran, because a terminal has no Plan pane
 - [x] An older chat gets its cards when it is opened, and its file stays as it is. An older engine's ending shows its
       title
 - [ ] The same for jobs without a person at the window, for helpers and for Grok

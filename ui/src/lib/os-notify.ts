@@ -96,22 +96,21 @@ export function noticeFor(event: DaemonEventUnion, nameOf?: MachineNamer): OsNot
 		};
 	}
 	if (event.type === "turn_complete") {
-		// TD-5607: a job says how it ended as its card does, a title and one sentence.
+		// TD-5607: a job says how it ended as its card does, a title and one sentence. What
+		// never ran (TD-5579) stands in the Plan pane.
 		const card = event.failed ? null : cardOf(event);
-		// TD-5579: what never ran, in the words of the line in the chat.
-		const notRun = event.failed ? "" : (event.not_run ?? "");
 		if (card !== null) {
 			// Without a sentence: all is said, or an older engine sent none.
 			const alone = card.state === "done" ? "The agent finished the job" : "The agent finished a turn";
 			return {
 				title: onWhere(cardTitle(card.state), event.session_id, nameOf),
-				body: banner(`${belowTitle(card)} ${notRun}`) || alone,
+				body: banner(belowTitle(card)) || alone,
 				kind: "turn",
 			};
 		}
 		return {
 			title: onWhere(event.failed ? "Turn failed" : "Turn complete", event.session_id, nameOf),
-			body: event.failed ? failedTurnBody(event.error_code) : banner(notRun) || "The agent finished a turn",
+			body: event.failed ? failedTurnBody(event.error_code) : "The agent finished a turn",
 			kind: "turn",
 		};
 	}
