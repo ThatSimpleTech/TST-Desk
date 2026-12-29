@@ -619,6 +619,9 @@ async def _child_loop(
     child.config_view = parent.config_view
     # TD-5134: the parent's hooks, whose runs land on the parent's audited log.
     child.hooks = parent.hooks
+    # TD-5585: a helper's changes are the chat's. In a worktree of its own it
+    # doesn't work in the chat's folder.
+    child.undo = parent.undo if worktree is None else None
     child.cost_tracker = tracker
     child.touched_paths = parent.touched_paths
     # TD-5506: an unattended run's helper works in the same container, with

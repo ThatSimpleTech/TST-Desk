@@ -71,6 +71,12 @@ def leave_out_of_commits(workspace: str | Path) -> None:
         log.warning("could not leave the app's own files out of commits", extra=fields)
 
 
+def without_own_lines(exclude: bytes) -> bytes:
+    """An ``info/exclude`` without what :func:`leave_out_of_commits` wrote into it."""
+    own = {_LEAD, *(f"**/.tst/{name}" for name in LEFT_OUT)}
+    return b"\n".join(line for line in exclude.splitlines() if line.decode("latin-1") not in own)
+
+
 def leave_out_old_log(workspace: str | Path) -> None:
     """The same for a project whose log of decisions an older version began."""
     if (Path(workspace) / ".tst" / LEFT_OUT[0]).is_file():

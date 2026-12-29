@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from tests.undo_chat import attach_undo
 from tstd.desktop.mock import MockDesktopDriver
 from tstd.grok_acp import GrokEngineError
 from tstd.grok_loop import (
@@ -385,6 +386,41 @@ async def test_grok_loop_emits_preview_and_mode(tmp_path: Path) -> None:
     assert modes[0].mode == "plan"  # type: ignore[attr-defined]
     costs = [e for e in session.event_log.events_from(1) if e.type == "cost_update"]
     assert costs[0].turn_cost == 0.02  # type: ignore[attr-defined]
+
+
+@pytest.mark.asyncio
+async def test_what_grok_changed_is_the_chats(tmp_path: Path) -> None:
+    """Grok writes with tools of its own, so its whole turn is one change (TD-5585)."""
+    top = tmp_path / "work"
+    top.mkdir()
+    (top / "old.txt").write_text("old\n")
+    session = Session(str(top))
+    undo = attach_undo(session, tmp_path / "data")
+    await session.set_state("running")
+    fake = FakeAcp()
+
+    async def works(session_id: str, text: str, images: Any = None) -> dict[str, Any]:
+        (top / "old.txt").unlink()
+        (top / "new.txt").write_text("by Grok\n")
+        return {"stopReason": "end_turn"}
+
+    fake.prompt = works  # type: ignore[method-assign]
+    task = asyncio.create_task(grok_loop(session, client=fake, binary=""))  # type: ignore[arg-type]
+    await session.add_user_message("tidy up")
+    await _wait_for_turn_complete(session)
+    await undo.settle()
+    (turn,) = [e for e in session.event_log.events_from(1) if isinstance(e, UserTurn)]
+    before = await undo.anchor(turn.seq)
+    assert before is not None
+    now = await asyncio.to_thread(before.store.point, session.id, undo.seq, "look", "")
+    assert now is not None
+    changes = await asyncio.to_thread(before.store.changed, before.point, now)
+    assert {c.path: (c.how, c.by) for c in changes} == {
+        "old.txt": ("removed", "this"),
+        "new.txt": ("added", "this"),
+    }
+    await session.cancel()
+    await asyncio.wait_for(task, timeout=2)
 
 
 @pytest.mark.asyncio

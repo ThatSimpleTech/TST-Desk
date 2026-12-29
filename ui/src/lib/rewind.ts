@@ -6,7 +6,9 @@
 // files the person ticked. The daemon's `files_restored` closes the loop.
 // Edit and resend (AC 3) rides the same flow with the edited text kept in
 // `resend`, sent as a fork once the files are back. If it never goes out,
-// closing the dialog hands it back to the row's edit box.
+// closing the dialog hands it back to the row's edit box. A restore can be
+// taken back the same way (TD-5585): `undoes` names it, and the dialog shows
+// what that would change.
 //
 // The store (rewind-store.svelte.ts) owns the wiring; everything here takes
 // the state and an event, so it unit-tests without a socket.
@@ -19,6 +21,7 @@ import type {
   RestoreFileEntry,
   RestoreFiles,
 } from "./protocol";
+import { notDone } from "./restore-groups";
 
 export type RewindPhase = "closed" | "loading" | "ready" | "restoring" | "done" | "error";
 
@@ -29,14 +32,25 @@ export interface RewindState {
   /** The row's place among user turns, for the resend's fork. */
   userIndex: number | null;
   preview: FilesRestorePreview | null;
-  /** Hand-edited files the person ticked to restore anyway. */
+  /** Files that others changed too, which the person ticked to restore anyway. */
   ticked: string[];
+  /** Repositories whose own state (branch, commits) goes back too. */
+  gitTicked: string[];
+  /** The restore that this one takes back, null for a restore to a message. */
+  undo: UndoOf | null;
   result: FilesRestored | null;
   error: string | null;
   /** Edit and resend: the edited text, forked once the files are back. */
   resend: string | null;
   /** The edited text went out as a fork after the restore. */
   resent: boolean;
+}
+
+/** A finished restore, to be taken back: its place in the log, and the
+ *  repositories it had put back. */
+export interface UndoOf {
+  seq: number;
+  gitState: string[];
 }
 
 /** What the reducer asks the store to do next. */
@@ -52,6 +66,8 @@ export function createRewindState(): RewindState {
     userIndex: null,
     preview: null,
     ticked: [],
+    gitTicked: [],
+    undo: null,
     result: null,
     error: null,
     resend: null,
@@ -66,6 +82,7 @@ export function openRewind(
   turnId: string,
   userIndex: number | null,
   resend: string | null = null,
+  undo: UndoOf | null = null,
 ): PreviewRestoreFiles {
   Object.assign(state, createRewindState(), {
     phase: "loading",
@@ -73,8 +90,14 @@ export function openRewind(
     turnId,
     userIndex,
     resend,
+    undo,
   });
-  return { type: "preview_restore_files", session_id: sessionId, turn_id: turnId };
+  return {
+    type: "preview_restore_files",
+    session_id: sessionId,
+    turn_id: turnId,
+    ...(undo !== null ? { undoes: undo.seq } : {}),
+  };
 }
 
 /** Edit and resend's text that never went out, and the row it belongs to. */
@@ -100,22 +123,40 @@ export function closeRewind(state: RewindState): UnsentEdit | null {
 /** The restore request for the preview on screen, or null when there is none. */
 export function restoreRequest(state: RewindState): RestoreFiles | null {
   const preview = state.preview;
-  if (state.phase !== "ready" || preview === null || preview.files.length === 0) return null;
-  const handEdited = new Set(preview.files.filter((f) => f.hand_edited).map((f) => f.path));
+  if (state.phase !== "ready" || preview === null || !hasWork(state)) return null;
+  const asks = new Set(tickable(preview).map((f) => f.path));
   state.phase = "restoring";
   return {
     type: "restore_files",
     session_id: preview.session_id,
     turn_id: preview.turn_id,
     plan_id: preview.plan_id,
-    include_hand_edited: state.ticked.filter((path) => handEdited.has(path)),
+    include_hand_edited: state.ticked.filter((path) => asks.has(path)),
+    ...(state.gitTicked.length > 0 ? { git_state: [...state.gitTicked] } : {}),
+    ...(state.undo !== null ? { undoes: state.undo.seq } : {}),
   };
 }
 
+/** Whether Restore would do anything, with the ticks as they are. */
+export function hasWork(state: RewindState): boolean {
+  return restoreCount(state) > 0 || state.gitTicked.length > 0;
+}
+
 export function toggleTicked(state: RewindState, path: string): void {
-  state.ticked = state.ticked.includes(path)
-    ? state.ticked.filter((p) => p !== path)
-    : [...state.ticked, path];
+  setTicked(state, [path], !state.ticked.includes(path));
+}
+
+/** Tick or untick these files, as a whole folder of them. */
+export function setTicked(state: RewindState, paths: readonly string[], on: boolean): void {
+  const changed = new Set(paths);
+  const others = state.ticked.filter((path) => !changed.has(path));
+  state.ticked = on ? [...others, ...changed] : others;
+}
+
+export function toggleGit(state: RewindState, folder: string): void {
+  state.gitTicked = state.gitTicked.includes(folder)
+    ? state.gitTicked.filter((f) => f !== folder)
+    : [...state.gitTicked, folder];
 }
 
 /** True for an error this dialog asked for, so no global notice repeats it. */
@@ -137,6 +178,9 @@ export function reduceRewind(state: RewindState, event: DaemonEventUnion): Rewin
   if (event.type === "files_restore_preview") {
     if (state.phase !== "loading" || !sameTurn(state, event)) return null;
     state.preview = event;
+    // Taking back a restore that put a repository back takes that back too.
+    const had = state.undo?.gitState ?? [];
+    state.gitTicked = (event.git_state ?? []).map((g) => g.folder ?? "").filter((f) => had.includes(f));
     state.phase = "ready";
     return null;
   }
@@ -149,31 +193,31 @@ export function reduceRewind(state: RewindState, event: DaemonEventUnion): Rewin
   return null;
 }
 
-function sameTurn(state: RewindState, event: { session_id: string; turn_id: string }): boolean {
+function sameTurn(
+  state: RewindState,
+  event: { session_id: string; turn_id: string; undoes?: number | null },
+): boolean {
+  if ((event.undoes ?? null) !== (state.undo?.seq ?? null)) return false;
   return event.session_id === state.sessionId && event.turn_id === state.turnId;
 }
 
-/** The files a restore would leave as they are unless ticked. */
-export function handEdited(preview: FilesRestorePreview | null): RestoreFileEntry[] {
-  return preview === null ? [] : preview.files.filter((f) => f.hand_edited);
+/** The files a restore leaves as they are unless ticked. One that can't come back has no tick. */
+function tickable(preview: FilesRestorePreview): RestoreFileEntry[] {
+  return preview.files.filter((f) => f.hand_edited && f.lost == null);
 }
 
 /** How many files Restore would change, with the ticks as they are. */
 export function restoreCount(state: RewindState): number {
   const files = state.preview?.files ?? [];
-  return files.filter((f) => !f.hand_edited || state.ticked.includes(f.path)).length;
+  const ticked = new Set(state.ticked);
+  return files.filter((f) => f.lost == null && (!f.hand_edited || ticked.has(f.path))).length;
 }
 
-/** The row's verb for what restoring does to one file. */
-export function changeLabel(change: RestoreFileEntry["change"]): string {
-  switch (change) {
-    case "delete":
-      return "Delete (the agent made it)";
-    case "recreate":
-      return "Bring back (the agent deleted it)";
-    default:
-      return "Undo the agent's changes";
-  }
+/** What the Restore button says it does. */
+export function restoreLabel(state: RewindState): string {
+  const n = restoreCount(state);
+  const what = n === 0 && state.gitTicked.length > 0 ? "the git state" : files(n);
+  return `Restore ${what}${state.resend !== null ? " and resend" : ""}`;
 }
 
 function files(n: number): string {
@@ -185,11 +229,15 @@ export function restoredSummary(result: FilesRestored): string {
   const parts: string[] = [];
   if (result.restored.length > 0) parts.push(`Put back ${files(result.restored.length)}`);
   if (result.removed.length > 0) parts.push(`removed ${files(result.removed.length)}`);
+  if ((result.git_state ?? []).length > 0) parts.push(`${parts.length > 0 ? "put" : "Put"} back the git state`);
   let line = parts.length === 0 ? "Nothing was changed" : parts.join(", ");
   line += ".";
   if (result.left_alone.length > 0) {
-    line += ` Left ${files(result.left_alone.length)} you changed by hand untouched.`;
+    // The undo store also knows what other chats changed (TD-5585).
+    const whose = result.undo_point == null ? " you changed by hand" : " that others changed";
+    line += ` Left ${files(result.left_alone.length)}${whose} untouched.`;
   }
+  if ((result.not_done ?? []).length > 0) line += ` ${notDone(result.not_done ?? [])}`;
   if (result.lfs_pointers.length > 0) {
     line += ` ${files(result.lfs_pointers.length)} came back as a git-lfs pointer; run git lfs checkout.`;
   }

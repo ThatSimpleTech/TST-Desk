@@ -27,7 +27,7 @@ from pathlib import Path
 from types import FrameType
 
 from tests.undo_kit import Project, Snapshot
-from tstd import undo_big, undo_pack
+from tstd import undo_big, undo_clone, undo_pack
 from tstd.undo_scan import HALF
 from tstd.undo_store import close_all
 
@@ -38,7 +38,7 @@ BIG = 40_000
 def prepare() -> None:
     """Small sizes, so that every path of the code is walked with a few files."""
     undo_big.BIG_BYTES = 30_000
-    undo_big._CHUNK = 15_000
+    undo_clone._CHUNK = 15_000
     undo_big.room_for = lambda folder, size: True
     undo_pack.BATCH_BYTES = 4_000
     undo_pack.SEGMENT_BYTES = 9_000

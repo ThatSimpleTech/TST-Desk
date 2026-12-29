@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
+from fnmatch import fnmatchcase
 
 from . import box, leaks
 from .job import KEY, Job
@@ -60,10 +61,18 @@ def _key_told(job: Job) -> Iterator[str]:
                 yield f"the key stands in the file {path.relative_to(folder)}"
 
 
+#: What the undo keeps of a large file or of git is the project's own file under a second name.
+_SECOND_NAME = (
+    "It is the project's file, so it has its rights. Nobody else gets there: the folder `undo` "
+    "lets only the person in, see `taking_back.py`."
+)
+
 #: Files of the data folder that others may read, or a folder of such, and why that is so.
 _MAY_BE_OPEN = {
     "worktrees/": "A chat's own copy of the project. Git makes its files, with the rights they "
     "have in the project's folder, too.",
+    "undo/packs/*/git/": _SECOND_NAME,
+    "undo/packs/*/big/": _SECOND_NAME,
 }
 
 
@@ -75,4 +84,4 @@ def _open_to_others(job: Job) -> Iterator[str]:
 
 
 def _may_be_open(name: str) -> bool:
-    return any(name == may or (may[-1] == "/" and name.startswith(may)) for may in _MAY_BE_OPEN)
+    return any(fnmatchcase(name, may + "*" if may[-1] == "/" else may) for may in _MAY_BE_OPEN)

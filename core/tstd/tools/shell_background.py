@@ -28,6 +28,7 @@ from ..shell_jobs import ShellJob
 from ..shell_watch import ShellWatch
 from . import shell_memory
 from .ask_user import denies_every_ask
+from .covered import running_call
 from .results import HandlerRefusal
 from .shell import (
     _drain,
@@ -65,7 +66,7 @@ async def _kill_and_reap(proc: asyncio.subprocess.Process) -> str | None:
 
 
 def _new_job(session: Session, command: str, proc: asyncio.subprocess.Process) -> ShellJob:
-    job = session.shell_jobs.new_job(command, lambda: _kill_and_reap(proc))
+    job = session.shell_jobs.new_job(command, lambda: _kill_and_reap(proc), running_call())
     job.full = FullOutput(session.scratch_path, job.job_id)
     return job
 
@@ -97,6 +98,8 @@ async def _watch(
     if job.full is not None:
         await job.full.finish()
     await session.shell_jobs.finished(job, proc.returncode)
+    if session.undo is not None:
+        session.undo.job_ended(job.call_id)
 
 
 async def start_job(

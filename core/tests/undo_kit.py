@@ -68,23 +68,27 @@ class Project:
         return self.store.changed(a, b)
 
     def snapshot(self, git: bool = False) -> Snapshot:
-        """Everything in the folder: kind, rights and content of each path."""
-        found: Snapshot = {}
-        for here, folders, names in os.walk(self.top):
-            if not git and ".git" in folders:
-                folders.remove(".git")
-            for name in [*folders, *names]:
-                full = os.path.join(here, name)
-                st = os.lstat(full)
-                rel = os.path.relpath(full, self.top)
-                if stat.S_ISLNK(st.st_mode):
-                    found[rel] = ("link", 0, os.fsencode(os.readlink(full)))
-                elif stat.S_ISDIR(st.st_mode):
-                    found[rel] = ("folder", stat.S_IMODE(st.st_mode), b"")
-                elif stat.S_ISREG(st.st_mode):
-                    with open(full, "rb") as handle:
-                        found[rel] = ("file", stat.S_IMODE(st.st_mode), handle.read())
-        return found
+        return snapshot_of(self.top, git)
+
+
+def snapshot_of(top: Path, git: bool = False) -> Snapshot:
+    """Everything in the folder *top*: kind, rights and content of each path."""
+    found: Snapshot = {}
+    for here, folders, names in os.walk(top):
+        if not git and ".git" in folders:
+            folders.remove(".git")
+        for name in [*folders, *names]:
+            full = os.path.join(here, name)
+            st = os.lstat(full)
+            rel = os.path.relpath(full, top)
+            if stat.S_ISLNK(st.st_mode):
+                found[rel] = ("link", 0, os.fsencode(os.readlink(full)))
+            elif stat.S_ISDIR(st.st_mode):
+                found[rel] = ("folder", stat.S_IMODE(st.st_mode), b"")
+            elif stat.S_ISREG(st.st_mode):
+                with open(full, "rb") as handle:
+                    found[rel] = ("file", stat.S_IMODE(st.st_mode), handle.read())
+    return found
 
 
 def fill(p: Project) -> None:

@@ -88,8 +88,11 @@ async def data_of_another_version(j: Job) -> None:
     equal((done["ok"], done["error"]), (True, ""), "the backup")
     holds(done["target"], "99.0.0", "where the backup is")
     copied = _kept(Path(done["target"]))
-    missing = sorted(name for name in before if copied.get(name) != before[name])
-    equal(missing, [], "what is not in the backup as it was")
+    missing = {name for name in before if copied.get(name) != before[name]}
+    # Undo's own store is a second copy of the projects, and may be larger than all the rest.
+    undo = {name for name in before if name.startswith("undo/")}
+    true(undo, "the chat's commands left nothing for undo, so the next line shows nothing")
+    equal(sorted(missing ^ undo), [], "what is not in the backup as it was, or is there of undo's")
     await j.engine.end()
     await window.closed()
     await j.start_again(window)

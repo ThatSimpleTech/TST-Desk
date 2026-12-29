@@ -121,6 +121,21 @@ def test_links_and_empty_folders_are_copied(tmp_path: Path) -> None:
     assert os.readlink(done.target / "config.link") == "config.yaml"
 
 
+def test_what_undo_keeps_is_not_copied(tmp_path: Path) -> None:
+    """It is a second copy of the projects, and may be larger than all the rest (TD-5585)."""
+    data = _newer_folder(tmp_path)
+    before = data_backup.plan(data, "0.9.0")
+    (data / "undo" / "p1").mkdir(parents=True)
+    (data / "undo" / "p1" / "pack").write_bytes(b"x" * 5000)
+    (data / "sessions" / "s1" / "undo").mkdir()
+    chosen = data_backup.plan(data, "0.9.0")
+    assert (chosen.files, chosen.size_bytes) == (before.files, before.size_bytes)
+    # Only the store itself: a folder of that name elsewhere is copied.
+    assert {e.rel.as_posix() for e in chosen.entries} - {
+        e.rel.as_posix() for e in before.entries
+    } == {"sessions/s1/undo"}
+
+
 def test_a_later_build_drops_the_carried_marker(tmp_path: Path) -> None:
     data = _newer_folder(tmp_path)
     assert data_backup.continue_with_backup(

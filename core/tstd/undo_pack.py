@@ -35,6 +35,8 @@ import zlib
 from collections.abc import Iterator
 from pathlib import Path
 
+from .undo_place import owner_only
+
 #: What stands for a content in the index: the first byte says what follows.
 SMALL, BIG, LINK, FOLDER, NOT_KEPT = b"s", b"b", b"l", b"d", b"x"
 #: The objects of a repository as a whole (:mod:`tstd.undo_objects`).
@@ -46,7 +48,8 @@ SEGMENT_BYTES = 64 * 1024 * 1024
 #: Written and entered in one go. A first look that is cut off keeps what
 #: was entered so far.
 BATCH_BYTES = 8 * 1024 * 1024
-_SAMPLE = 16 * 1024
+#: A piece out of the middle tells whether packing a file is worth its time.
+SAMPLE_BYTES = 16 * 1024
 
 _SCHEMA = """
 create table if not exists meta(k text primary key, v text) without rowid;
@@ -69,8 +72,9 @@ create table if not exists folders(name text primary key, path blob not null) wi
 
 def connect(path: Path) -> sqlite3.Connection:
     """A database for one owner at a time: the caller holds its own lock around it."""
-    with contextlib.suppress(FileExistsError):  # SQLite gives the files beside it its rights
-        os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    # Made here and not by sqlite, which lets others read it. Its -wal and -shm get its rights.
+    with contextlib.suppress(FileExistsError):
+        os.close(owner_only(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL))
     db = sqlite3.connect(path, isolation_level=None, check_same_thread=False, timeout=10)
     try:
         db.execute("pragma journal_mode=wal")
@@ -115,12 +119,13 @@ def digest(data: bytes) -> bytes:
     return hashlib.blake2b(data, digest_size=20).digest()
 
 
-def _shrinks(data: bytes) -> bool:
-    """Whether packing is worth its time: a piece out of the middle tells a photo or an archive."""
-    if len(data) < 16 * _SAMPLE:
-        return True
-    piece = data[len(data) // 2 :][:_SAMPLE]
+def shrinks(piece: bytes) -> bool:
+    """Whether packing takes something off; it doesn't for a photo or an archive."""
     return len(zlib.compress(piece, 1)) < 0.95 * len(piece)
+
+
+def _worth_packing(data: bytes) -> bool:
+    return len(data) < 16 * SAMPLE_BYTES or shrinks(data[len(data) // 2 :][:SAMPLE_BYTES])
 
 
 class Pack:
@@ -182,7 +187,7 @@ class Pack:
         name = digest(data)
         with self.lock:
             if name not in self._waiting and not self.has(name):
-                packed = zlib.compress(data, 1) if _shrinks(data) else data
+                packed = zlib.compress(data, 1) if _worth_packing(data) else data
                 if len(packed) < len(data):
                     self._put(name, packed, plain=False)
                 else:
@@ -361,10 +366,12 @@ __all__ = [
     "LINK",
     "NOT_KEPT",
     "OBJECTS",
+    "SAMPLE_BYTES",
     "SMALL",
     "Pack",
     "connect",
     "digest",
     "disk_use",
+    "shrinks",
     "writing",
 ]

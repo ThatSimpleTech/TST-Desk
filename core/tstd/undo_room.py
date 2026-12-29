@@ -32,6 +32,7 @@ from .undo_git import repository_of
 from .undo_index import Index, NewerIndex
 from .undo_objects import GitObjects
 from .undo_pack import BIG, SMALL, Pack, connect
+from .undo_place import write_own
 from .undo_who import Board
 
 log = get_logger(__name__)
@@ -183,8 +184,7 @@ class Room:
                 chosen = first.read_text(encoding="ascii")
         named.parent.mkdir(parents=True, exist_ok=True)
         half = named.with_suffix(".half")
-        half.touch(0o600)
-        half.write_text(chosen, encoding="ascii")
+        write_own(half, chosen.encode("ascii"))
         os.replace(half, named)
         return chosen
 
@@ -241,6 +241,23 @@ class Room:
             held.big.drop(big)
             with held.git_lock:
                 held.git.drop(min(oldest, default=None))
+
+    def drop_big(self, held: Held, numbers: set[int]) -> None:
+        """Drop these big files of *held*, but for one that a folder's index names after all."""
+        with held.gate.tidying():
+            rows = held.pack.db.execute("select name from folders").fetchall()
+            for (key,) in rows:
+                if not self.has_index(key):
+                    continue
+                try:
+                    index = Index(self.index_folder(key) / "index.db")
+                except (sqlite3.Error, OSError, NewerIndex):
+                    return
+                try:
+                    numbers = {n for n in numbers if not index.names(BIG + str(n).encode())}
+                finally:
+                    index.close()
+            held.big.forget(numbers)
 
     def close(self) -> None:
         with self.lock:

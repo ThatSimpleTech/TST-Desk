@@ -36,7 +36,7 @@ import shutil
 import sqlite3
 import threading
 import time
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from pathlib import Path
 
 from .undo_pack import LINK
@@ -64,13 +64,16 @@ class UndoStore(Points):
     """Undo for one folder. See the module's text."""
 
     @classmethod
-    def for_project(cls, data_dir: Path, path: Path) -> UndoStore:
+    def for_project(cls, data_dir: Path, path: Path, *, as_is: bool = False) -> UndoStore:
         """The one store of the folder *path*. Nothing is written before its first point.
 
         It stays the store of *path* when a command puts a link there: what lay
         in the folder can come back, and what the link leads to isn't the project.
+        With *as_is* the *path* is the real one, found out earlier: a link that
+        lies there now is such a one.
         """
-        home, folder = Path(os.path.realpath(data_dir)), real(path)
+        home = Path(os.path.realpath(data_dir))
+        folder = os.path.abspath(os.fsencode(path)) if as_is else real(path)
         with _shared:
             store = _stores.get((home, os.path.abspath(os.fsencode(path))))
             store = store or _stores.get((home, folder))
@@ -98,6 +101,22 @@ class UndoStore(Points):
         try:
             with self._view() as view:
                 return view.index.first_point(session_id, since_seq)
+        except PointGone:
+            return None
+
+    def turn_point(self, session_id: str, seq: int) -> int | None:
+        """The point of the message with the number *seq* in the chat's log, if it has one."""
+        try:
+            with self._view() as view:
+                return view.index.turn_point(session_id, seq)
+        except PointGone:
+            return None
+
+    def before_calls(self, session_id: str, calls: Collection[str]) -> int | None:
+        """How things were before the first of these calls of the chat's that has points."""
+        try:
+            with self._view() as view:
+                return view.index.before_calls(session_id, calls)
         except PointGone:
             return None
 
@@ -134,13 +153,18 @@ class UndoStore(Points):
 
         ``tool``: a tool makes it again; ``own``: the app's data; ``read``: it
         can't be read; ``room``: a history that could not be kept; ``link``: the
-        project's own folder was replaced by one (it is "." here). What is gone
-        is named as long as there is a point from before, or for *since* that
-        point only.
+        project's own folder was replaced by one (it is "." here); ``slow``: the
+        project (".") takes too long to look through, so nothing is known of
+        what commands did. What is gone, and what commands did while the
+        project was too slow, is named as long as there is a point from before,
+        or for *since* that point only.
         """
         with self._view() as view:
             left = {**view.index.lost(since), **view.index.left_out()}
             top = view.index.now_at(b"")
+            slow = view.index.get("slow")
+            if self.slow or slow == "" or (slow is not None and int(slow) > (since or 0)):
+                left[b""] = "slow"
             if top is not None and top.obj[:1] == LINK:
                 left[b""] = "link"
             return {shown(path): said(why) for path, why in left.items()}
@@ -165,7 +189,7 @@ class UndoStore(Points):
         texts = dict(zip(names(list(merged or {})), (merged or {}).values(), strict=True))
         folders = [os.fsencode(folder) for folder in git]
         with self.lock:
-            before = self.point(session_id, seq, PUT_BACK, "")
+            before = self._put_back_begins(session_id, seq, frozenset([*wanted, *texts]))
             if before is None:
                 raise CannotPutBack(self._why_off or "")
             try:
@@ -183,6 +207,15 @@ class UndoStore(Points):
             # git's objects are looked at as a whole only.
             named = None if putting.git else frozenset(putting.touched())
             return putting.result(before, self._after_putting_back(session_id, seq, named))
+
+    def _put_back_begins(self, session: str, seq: int, wanted: frozenset[bytes]) -> int | None:
+        if not self.slow:
+            return self.point(session, seq, PUT_BACK, "")
+        try:
+            return self._look(session, seq, PUT_BACK, "", None, wanted)
+        except FAILS as e:
+            self._failed(e)
+            return None
 
     @contextlib.contextmanager
     def _told(self, session: str, putting: Putting) -> Iterator[None]:

@@ -38,13 +38,12 @@ from .file_rewind_log import RewindError, _branch_tip, _Commit, _touched_since
 from .git_raw import GitRawError, checked_git, repo_top, run_git, temp_index
 from .git_restore import restore_blobs
 from .git_stage import stage_paths
+from .restore_diff import cut_short, is_name_only
 
-__all__ = ["RewindError", "apply_rewind", "plan_rewind"]
+__all__ = ["RewindError", "apply_rewind", "git_env", "plan_rewind"]
 
 Change = Literal["modify", "delete", "recreate"]
 
-#: The shown diff stops here; the file list is always whole.
-MAX_DIFF_CHARS = 200_000
 _LITERAL = "--literal-pathspecs"
 
 
@@ -89,7 +88,7 @@ class RewindResult:
 EMPTY_PLAN = RewindPlan(plan_id="none", files=(), diff="", diff_truncated=False)
 
 
-def _git_env() -> dict[str, str]:
+def git_env() -> dict[str, str]:
     from .tools.shell import sanitized_env
 
     env = sanitized_env()
@@ -110,7 +109,7 @@ async def plan_rewind(workspace: Path, session_id: str, since_seq: int) -> Rewin
     Nothing on disk or in git changes, beyond loose objects for the files
     hashed to compare them.
     """
-    env = _git_env()
+    env = git_env()
     top = await _top(workspace, env)
     tip = await _branch_tip(top, session_id, env)
     if tip is None:
@@ -137,7 +136,8 @@ async def plan_rewind(workspace: Path, session_id: str, since_seq: int) -> Rewin
     )
     if not files:
         return EMPTY_PLAN
-    diff, truncated = await _patch(top, target, current, env)
+    hidden = [path for path, _code in rows if is_name_only(path)]
+    diff, truncated = await _patch(top, target, current, hidden, env)
     digest = hashlib.sha256(
         "\0".join([tip, target, current, *sorted(f.path for f in files if f.hand_edited)]).encode()
     ).hexdigest()[:20]
@@ -177,7 +177,7 @@ async def apply_rewind(
     left = tuple(f.path for f in plan.files if f.hand_edited and f.path not in ticked)
     if not chosen:
         return RewindResult(restored=(), removed=(), left_alone=left, pointers=())
-    env = _git_env()
+    env = git_env()
     top = await _top(workspace, env)
     written = await restore_blobs(
         top,
@@ -295,8 +295,14 @@ async def _raw_diff(top: Path, a: str, b: str, env: Mapping[str, str]) -> list[t
     return rows
 
 
-async def _patch(top: Path, target: str, current: str, env: Mapping[str, str]) -> tuple[str, bool]:
-    """The changes a restore undoes: from each file's target to how it is now."""
+async def _patch(
+    top: Path, target: str, current: str, hidden: Sequence[str], env: Mapping[str, str]
+) -> tuple[str, bool]:
+    """The changes a restore undoes: from each file's target to how it is now.
+
+    *hidden* files are left out: they hold keys, and are shown by name only.
+    """
+    without = ["--", ".", *(f":(exclude,literal){path}" for path in hidden)] if hidden else []
     out = await checked_git(
         top,
         "diff-tree",
@@ -308,13 +314,10 @@ async def _patch(top: Path, target: str, current: str, env: Mapping[str, str]) -
         "--no-color",
         target,
         current,
+        *without,
         env=env,
     )
-    text = out.decode("utf-8", errors="replace")
-    if len(text) <= MAX_DIFF_CHARS:
-        return text, False
-    cut = text.rfind("\n", 0, MAX_DIFF_CHARS)
-    return text[: cut if cut > 0 else MAX_DIFF_CHARS], True
+    return cut_short(out.decode("utf-8", errors="replace"))
 
 
 def _change(code: str) -> Change:

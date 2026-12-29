@@ -19,6 +19,7 @@ import pytest
 from tests.chat_turns import GOAL, Chat, listed, named, say, shell, write
 from tests.shell_told import told
 from tests.test_ending_table import BUILD, TEST, project
+from tests.undo_chat import attach_undo
 from tstd import work_points
 from tstd.protocol import UserTurn
 from tstd.session import Session
@@ -64,8 +65,10 @@ class Job:
 
     def __init__(self, root: Path, data: Path | None) -> None:
         self.root = root
+        self.ran = 0
         self.session = Session(str(root))
-        self.session.undo_home = data
+        if data is not None:
+            attach_undo(self.session, data)
         self.loop = TurnTodoLoop(self.session, message="Build the page.")
 
     async def reply(self, *calls: Ran) -> None:
@@ -73,12 +76,24 @@ class Job:
         said = [(c.name, c.arguments) for c in calls]
         await self.loop.see_files(said)
         for one in calls:
-            one.does(self.root)
+            await self._run(one)
         results = [
             ToolResult(str(n), c.name, c.status, c.output, image_png=c.picture)
             for n, c in enumerate(calls)
         ]
         await self.loop.after_batch([], said, results)
+
+    async def _run(self, one: Ran) -> None:
+        """The call, between its two points as the dispatcher takes them."""
+        undo, file = self.session.undo, one.arguments.get("path")
+        if undo is None or not (file or one.name == "shell"):
+            one.does(self.root)
+            return
+        self.ran += 1
+        paths = [str(self.root / file)] if file else None
+        await undo.begins(f"call {self.ran}", paths)
+        one.does(self.root)
+        undo.ended(f"call {self.ran}", paths)
 
     async def begins(self) -> None:
         await self.loop._next_round([])
@@ -302,14 +317,18 @@ async def test_a_restart_keeps_what_the_round_began_with(job: Job, root: Path, d
     assert await again.changed()  # an older version kept no look
 
 
-async def test_whose_change_it_was_counts_once_the_store_is_told(
-    job: Job, root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(work_points.WorkPoints, "calls_are_booked", True)
+async def test_whose_change_it_was_counts(job: Job, root: Path) -> None:
+    """The store is told of each call (TD-5585): what the person changes meanwhile is theirs."""
+    look = _run("python look.py", lambda root: None)
     await job.begins()
-    await job.reply(_run("python look.py", _puts("scene.js", "mine()")))
-    # The store books it to the person: it was told of no call.
+    await job.reply(look)
+    assert job.session.undo is not None
+    await job.session.undo.settle()
+    (root / "scene.js").write_text("mine()", encoding="utf-8")
     assert not await job.changed()
+    await job.begins()
+    await job.reply(_run("python draw.py", _puts("scene.js", "its()")))
+    assert await job.changed()
 
 
 async def test_a_look_reads_a_file_as_it_was(job: Job, root: Path) -> None:
@@ -344,7 +363,7 @@ def _begin() -> list[Any]:
 async def _chat(project: Path, *script: Any) -> tuple[Chat, Any]:
     chat = Chat(project)
     data = project.parent / "data"
-    chat.session.undo_home = data
+    attach_undo(chat.session, data)
     ended = await chat.send("Fix the total.", *script)
     await chat.close()
     close_all(data)

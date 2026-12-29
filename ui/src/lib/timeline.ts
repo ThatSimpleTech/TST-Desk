@@ -90,6 +90,8 @@ function truncate(s: string, max = 140): string {
 /** One line for a tool's reported progress: "3 of 10 · rendering", "40%", "12". */
 export function formatProgress(event: { progress: number; total?: number | null; message?: string | null }): string {
   const { progress, total, message } = event;
+  // Nothing is counted: the undo waits for its first copy (TD-5585).
+  if (progress === 0 && total == null && message) return truncate(message, 80);
   let amount: string;
   if (typeof total === "number" && total > 0) {
     amount = total === 100 || total === 1 ? `${Math.round((progress / total) * 100)}%` : `${progress} of ${total}`;
@@ -490,16 +492,20 @@ export function eventToEntry(event: DaemonEventUnion): TimelineEntry | null {
         id: `restore:${event.seq}`,
         kind: "restore",
         seq: event.seq,
-        title: "Files restored",
+        title: event.undoes == null ? "Files restored" : "Restore undone",
         preview:
-          `${changed} file(s) back to before an earlier message` +
-          (left > 0 ? ` · ${left} changed by hand left alone` : ""),
+          `${changed} file(s) back to before ${event.undoes == null ? "an earlier message" : "the restore"}` +
+          (left > 0 ? ` · ${left} changed by ${event.undo_point == null ? "hand" : "others"} left alone` : ""),
         details: {
           turn_id: event.turn_id,
           restored: event.restored,
           removed: event.removed,
           left_alone: event.left_alone,
           lfs_pointers: event.lfs_pointers,
+          ...(event.undo_point == null ? {} : { undo_point: event.undo_point }),
+          ...(event.undoes == null ? {} : { undoes: event.undoes }),
+          ...((event.git_state ?? []).length > 0 ? { git_state: event.git_state } : {}),
+          ...((event.not_done ?? []).length > 0 ? { not_done: event.not_done } : {}),
           ...(event.root ? { root: event.root } : {}),
         },
       };

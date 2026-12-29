@@ -755,7 +755,7 @@
    ]
   },
   "PreviewRestoreFiles": {
-   "description": "Ask what \"Restore files to here\" would undo for one user turn (TD-5125).\n\n`turn_id` is that turn's `user_turn` id. Answered on this connection with `files_restore_preview`. Writes nothing. Refused mid-turn.",
+   "description": "Ask what \"Restore files to here\" would undo for one user turn (TD-5125).\n\n`turn_id` is that turn's `user_turn` id. `undoes` asks for taking a restore back instead: the `seq` of its `files_restored`, whose `turn_id` this is (TD-5585). Answered on this connection with `files_restore_preview`. Writes nothing. Refused mid-turn.",
    "type": "object",
    "properties": {
     "type": {
@@ -768,6 +768,18 @@
      "maxLength": 200,
      "minLength": 1,
      "type": "string"
+    },
+    "undoes": {
+     "anyOf": [
+      {
+       "minimum": 1,
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
     }
    },
    "required": [
@@ -777,7 +789,7 @@
    ]
   },
   "RestoreFiles": {
-   "description": "Restore the files a `files_restore_preview` showed (TD-5125).\n\n`plan_id` is the preview's. When the session branch or one of the files changed since, nothing is written and the answer is `restore_stale`. `include_hand_edited` names the hand-edited files the person ticked; every other hand-edited file is left alone. Refused mid-turn. Logged as `files_restored`.",
+   "description": "Restore the files a `files_restore_preview` showed (TD-5125).\n\n`plan_id` is the preview's. When the session branch or one of the files changed since, nothing is written and the answer is `restore_stale`. `include_hand_edited` names the hand-edited files the person ticked; every other hand-edited file is left alone. `git_state` names the folders whose git state goes back too, \"\" for the project's own (TD-5585). Refused mid-turn. Logged as `files_restored`.",
    "type": "object",
    "properties": {
     "type": {
@@ -800,9 +812,29 @@
      "items": {
       "type": "string"
      },
-     "maxItems": 10000,
+     "maxItems": 200000,
      "type": "array",
      "default": []
+    },
+    "git_state": {
+     "items": {
+      "type": "string"
+     },
+     "maxItems": 1000,
+     "type": "array",
+     "default": []
+    },
+    "undoes": {
+     "anyOf": [
+      {
+       "minimum": 1,
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
     }
    },
    "required": [
@@ -3789,6 +3821,30 @@
     "type"
    ]
   },
+  "GetUndoSize": {
+   "description": "Ask how much of the disk undo takes for all projects (TD-5585).\n\nAnswered by `undo_size`.",
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "get_undo_size"
+    }
+   },
+   "required": [
+    "type"
+   ]
+  },
+  "FreeUpUndo": {
+   "description": "Forget everything that undo keeps, for all projects (TD-5585).\n\nAnswered by `undo_size` with `freed_bytes`.",
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "free_up_undo"
+    }
+   },
+   "required": [
+    "type"
+   ]
+  },
   "GetUsage": {
    "description": "Ask for the audit store's usage rollups (TD-1706).\n\nThe daemon answers with one `usage_report` carrying every bucket — session, day, and week — split by tier. Connection-scoped, like `get_setup_state`: the audit database spans every session, so scoping the question to one of them would answer a different one.",
    "type": "object",
@@ -5667,7 +5723,7 @@
    ]
   },
   "RestoreFileEntry": {
-   "description": "One file \"Restore files to here\" would change (TD-5125).\n\n`change` is what restoring does: `modify` the content, `delete` a file the agent made, or `recreate` one it deleted. A `hand_edited` file was changed by something other than the agent after the agent did; it is left alone unless the person ticks it.",
+   "description": "One file \"Restore files to here\" would change (TD-5125).\n\n`change` is what restoring does: `modify` the content, `delete` a file the agent made, or `recreate` one it deleted. A `hand_edited` file was changed by something other than the agent after the agent did; it is left alone unless the person ticks it.\n\nFrom the undo store (TD-5585) each entry also says who changed it. `by`: `this` chat, one of its background programs that is `running`, an `other_chat` (`chats` names those that may have had a part, by session id), somebody by `hand`, or `unsure`. All but the first two come with `hand_edited`. `by_command`: a command or an outside tool may have had a part in it, not only a file tool. `keeps_others`: only the agent's part is taken out, what others changed in the file stays. `lost`: it can't come back, and why. `name_only`: the file holds keys, so `diff` leaves it out.",
    "type": "object",
    "properties": {
     "path": {
@@ -5684,6 +5740,63 @@
     "hand_edited": {
      "default": false,
      "type": "boolean"
+    },
+    "kind": {
+     "default": "file",
+     "enum": [
+      "file",
+      "link",
+      "folder"
+     ],
+     "type": "string"
+    },
+    "by": {
+     "anyOf": [
+      {
+       "enum": [
+        "this",
+        "running",
+        "other_chat",
+        "hand",
+        "unsure"
+       ],
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "by_command": {
+     "default": false,
+     "type": "boolean"
+    },
+    "chats": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array",
+     "default": []
+    },
+    "keeps_others": {
+     "default": false,
+     "type": "boolean"
+    },
+    "lost": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "name_only": {
+     "default": false,
+     "type": "boolean"
     }
    },
    "required": [
@@ -5694,8 +5807,75 @@
     "hand_edited"
    ]
   },
+  "RestoreLeftOut": {
+   "description": "A file or folder that a restore can't or didn't bring back, and why (TD-5585).\n\n`path` is \".\" for the whole project. `why` is one of a few words, or what the system said.",
+   "type": "object",
+   "properties": {
+    "path": {
+     "type": "string"
+    },
+    "why": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "path",
+    "why"
+   ]
+  },
+  "RestoreGitState": {
+   "description": "A repository of the project that is not as it was at the turn (TD-5585).\n\n`folder` is \"\" for the project's own. A branch is null when there was no commit on it, or none was checked out. `commits` go when the repository is put back, `commits_back` come back; both 0 when only something else differs (what is staged, a tag, a stash), or when git can't tell.",
+   "type": "object",
+   "properties": {
+    "folder": {
+     "default": "",
+     "type": "string"
+    },
+    "by": {
+     "default": "this",
+     "enum": [
+      "this",
+      "running",
+      "other_chat",
+      "hand",
+      "unsure"
+     ],
+     "type": "string"
+    },
+    "branch": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "branch_now": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "commits": {
+     "default": 0,
+     "type": "integer"
+    },
+    "commits_back": {
+     "default": 0,
+     "type": "integer"
+    }
+   }
+  },
   "FilesRestorePreview": {
-   "description": "What \"Restore files to here\" would undo (TD-5125). This connection only.\n\n`files` is every file the agent changed since the turn, with paths relative to the repository; `diff` shows each from how it was then to how it is now (the changes a restore takes away), cut at a size limit when `diff_truncated`. No files means nothing to restore.",
+   "description": "What \"Restore files to here\" would undo (TD-5125). This connection only.\n\n`files` is every file the agent changed since the turn, with paths relative to the repository; `diff` shows each from how it was then to how it is now (the changes a restore takes away), cut at a size limit when `diff_truncated`. `covers` says whether every change of the project's files is known or only the agent's own file edits, and `not_covered` what is missing even so (TD-5585). No files and no `git_state` means nothing to restore.",
    "type": "object",
    "properties": {
     "type": {
@@ -5740,6 +5920,39 @@
     "diff_truncated": {
      "default": false,
      "type": "boolean"
+    },
+    "covers": {
+     "default": "file_edits",
+     "enum": [
+      "file_edits",
+      "project"
+     ],
+     "type": "string"
+    },
+    "not_covered": {
+     "items": {
+      "$ref": "#/$defs/RestoreLeftOut"
+     },
+     "type": "array",
+     "default": []
+    },
+    "git_state": {
+     "items": {
+      "$ref": "#/$defs/RestoreGitState"
+     },
+     "type": "array",
+     "default": []
+    },
+    "undoes": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
     }
    },
    "required": [
@@ -5856,7 +6069,7 @@
    ]
   },
   "FilesRestored": {
-   "description": "Files were put back as they were before a user turn (TD-5125).\n\n`restored` were written, `removed` were deleted, `left_alone` are the hand-edited files nobody ticked, and `lfs_pointers` were written as a git-lfs pointer because the object is not stored locally. All are named from `root`, the folder of the repository; an engine from before TD-5582 leaves it out.",
+   "description": "Files were put back as they were before a user turn (TD-5125).\n\n`restored` were written, `removed` were deleted, `left_alone` are the hand-edited files nobody ticked, and `lfs_pointers` were written as a git-lfs pointer because the object is not stored locally. All are named from `root`, the folder of the repository; an engine from before TD-5582 leaves it out. `undo_point` is where the undo store keeps the files as they were just before (TD-5585): with it this can be taken back.",
    "type": "object",
    "properties": {
     "type": {
@@ -5916,6 +6129,42 @@
     "root": {
      "default": "",
      "type": "string"
+    },
+    "not_done": {
+     "items": {
+      "$ref": "#/$defs/RestoreLeftOut"
+     },
+     "type": "array",
+     "default": []
+    },
+    "git_state": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array",
+     "default": []
+    },
+    "undo_point": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "undoes": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
     }
    },
    "required": [
@@ -9897,7 +10146,7 @@
    ]
   },
   "GoalCheck": {
-   "description": "The model answered whether its work brought the project closer to its goal (TD-5466).\n\n`scope`: `step` after a step that changed the work, `item` after it marked an item done, `goal` for the whole work before the turn ends: `closer` says that the goal is met, `not_closer` that `reason` is missing and on the list now, `needs_user` that `reason` cannot be done without the user, and `not_sure` that the reply called the goal met and named `reason` as not done. `answer` is `closer` (for an item: it does its own part of the goal), `not_closer`, `not_sure`, or `unanswered` when the model did not answer after being asked again. `reason` is the model's why. `left`, for a goal: what the chat's jobs have left missing without a clear end, \"\" when none said what, null when nothing is. An item that is not `closer` is reopened, unless `kept`: no change was seen since it was last reopened, so it stays done and the comparison with the goal settles it. A `not_closer` step is undone from its checkpoint, or outside git from its copies (TD-5478), unless `kept` (the model said why it stays): `undone` lists the files put back, and `undo_note` says why nothing was undone, or, from copies, what was not. A `not_sure` step waits for its check, unless `kept`: no change was seen since the last not sure, so it is left as it is. An item that falls short is reopened; `kept`, it stays done, since nothing changed after it was reopened last (TD-5521).",
+   "description": "The model answered whether its work brought the project closer to its goal (TD-5466).\n\n`scope`: `step` after a step that changed the work, `item` after it marked an item done, `goal` for the whole work before the turn ends: `closer` says that the goal is met, `not_closer` that `reason` is missing and on the list now, `needs_user` that `reason` cannot be done without the user, and `not_sure` that the reply called the goal met and named `reason` as not done. `answer` is `closer` (for an item: it does its own part of the goal), `not_closer`, `not_sure`, or `unanswered` when the model did not answer after being asked again. `reason` is the model's why. `left`, for a goal: what the chat's jobs have left missing without a clear end, \"\" when none said what, null when nothing is. An item that is not `closer` is reopened, unless `kept`: no change was seen since it was last reopened, so it stays done and the comparison with the goal settles it. A `not_closer` step is undone from the chat's undo (TD-5478, TD-5585), unless `kept` (the model said why it stays): `undone` lists the files put back, and `undo_note` says why nothing was undone, or what was not. A `not_sure` step waits for its check, unless `kept`: no change was seen since the last not sure, so it is left as it is. An item that falls short is reopened; `kept`, it stays done, since nothing changed after it was reopened last (TD-5521).",
    "type": "object",
    "properties": {
     "type": {
@@ -17122,6 +17371,55 @@
     "seq"
    ]
   },
+  "UndoSize": {
+   "description": "What undo takes on the disk, and what was just freed (TD-5585). This connection only.",
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "undo_size"
+    },
+    "seq": {
+     "default": 1,
+     "type": "integer"
+    },
+    "ts": {
+     "description": "When the session's event log took it, Unix seconds (TD-5457). Kept on disk and in every replay; null or absent for an event logged before the daemon stamped them.",
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "size_bytes": {
+     "type": "integer"
+    },
+    "freed_bytes": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    }
+   },
+   "required": [
+    "type",
+    "size_bytes"
+   ],
+   "x-left-out-when-null": [
+    "ts"
+   ],
+   "x-counted-on": [
+    "seq"
+   ]
+  },
   "UsageReport": {
    "description": "Response to `get_usage` (TD-1706): every bucket, split by tier.\n\nConnection-scoped like `diagnostics_report`, so its seq is fixed at 1 — the audit database is a fact about the machine, not about any one session's event log. All three buckets ride one message because the view switches between them locally and a round trip per tab would show stale numbers next to fresh ones.",
    "type": "object",
@@ -21426,6 +21724,12 @@
      "$ref": "#/$defs/ContinueWithBackup"
     },
     {
+     "$ref": "#/$defs/GetUndoSize"
+    },
+    {
+     "$ref": "#/$defs/FreeUpUndo"
+    },
+    {
      "$ref": "#/$defs/ExportUsage"
     },
     {
@@ -21726,6 +22030,8 @@
      "get_usage": "#/$defs/GetUsage",
      "plan_data_backup": "#/$defs/PlanDataBackup",
      "continue_with_backup": "#/$defs/ContinueWithBackup",
+     "get_undo_size": "#/$defs/GetUndoSize",
+     "free_up_undo": "#/$defs/FreeUpUndo",
      "export_usage": "#/$defs/ExportUsage",
      "get_audit_rows": "#/$defs/GetAuditRows",
      "export_audit": "#/$defs/ExportAudit",
@@ -22095,6 +22401,9 @@
      "$ref": "#/$defs/DataBackupDone"
     },
     {
+     "$ref": "#/$defs/UndoSize"
+    },
+    {
      "$ref": "#/$defs/UsageExported"
     },
     {
@@ -22317,6 +22626,7 @@
      "user_message_accepted": "#/$defs/UserMessageAccepted",
      "data_backup_plan": "#/$defs/DataBackupPlan",
      "data_backup_done": "#/$defs/DataBackupDone",
+     "undo_size": "#/$defs/UndoSize",
      "usage_exported": "#/$defs/UsageExported",
      "audit_rows": "#/$defs/AuditRows",
      "audit_exported": "#/$defs/AuditExported",

@@ -663,44 +663,56 @@ class SetBranch(ClientMessage):
 
 #: @guide What "Restore files to here" would undo for one user turn, named by its
 #: `user_turn` id (TD-5125). Answered on this connection with `files_restore_preview`;
-#: writes nothing. Refused mid-turn (`turn_in_progress`), for an unknown turn
-#: (`turn_not_found`), in an autonomous run (`rewind_autonomy`), on the Grok engine,
-#: which writes files with its own tools (`rewind_grok`), outside a git repository
+#: writes nothing. The undo store (TD-5585) knows what commands, outside tools and Grok
+#: did too; for a turn it doesn't have, the session branch knows the agent's own file
+#: edits (`covers` in the answer). `undoes` is the `seq` of a `files_restored` with
+#: an `undo_point`, to take that restore itself back. Refused mid-turn (`turn_in_progress`),
+#: for an unknown turn (`turn_not_found`), in an unattended run that isn't over
+#: (`rewind_autonomy`) and when what was kept is gone (`restore_gone`). Without the
+#: store: on the Grok engine (`rewind_grok`), outside a git repository
 #: (`rewind_unavailable`) and for a session whose checkpoints predate `Log-Seq`
 #: (`rewind_predates`). Every refusal names `in_reply_to`. Forwarded for bridged ids.
 class PreviewRestoreFiles(ClientMessage):
     """Ask what "Restore files to here" would undo for one user turn (TD-5125).
 
-    ``turn_id`` is that turn's ``user_turn`` id. Answered on this connection
-    with ``files_restore_preview``. Writes nothing. Refused mid-turn.
+    ``turn_id`` is that turn's ``user_turn`` id. ``undoes`` asks for taking a
+    restore back instead: the ``seq`` of its ``files_restored``, whose
+    ``turn_id`` this is (TD-5585). Answered on this connection with
+    ``files_restore_preview``. Writes nothing. Refused mid-turn.
     """
 
     type: Literal["preview_restore_files"] = "preview_restore_files"
     session_id: str
     turn_id: str = Field(min_length=1, max_length=200)
+    undoes: int | None = Field(default=None, ge=1)
 
 
 #: @guide Restore what a preview showed (TD-5125). `plan_id` is the preview's: a changed
 #: file or branch since is `restore_stale` and nothing is written. Hand-edited files are
-#: left alone unless named in `include_hand_edited`. Writes the files from the session
-#: branch without filter drivers, commits the restore on `tst/session/<id>`, and logs
-#: `files_restored`. Never moves HEAD, the index or another ref. Refused like the
-#: preview. Forwarded for bridged ids.
+#: left alone unless named in `include_hand_edited`. `git_state` names the repositories
+#: of the preview's `git_state` whose whole `.git` goes back too (TD-5585); without it
+#: HEAD, the index and the refs never move. `undoes` as in the preview. From the session
+#: branch, files are written without filter drivers and the restore is committed on
+#: `tst/session/<id>`. Logs `files_restored`. Refused like the preview. Forwarded for
+#: bridged ids.
 class RestoreFiles(ClientMessage):
     """Restore the files a ``files_restore_preview`` showed (TD-5125).
 
     ``plan_id`` is the preview's. When the session branch or one of the files
     changed since, nothing is written and the answer is ``restore_stale``.
     ``include_hand_edited`` names the hand-edited files the person ticked;
-    every other hand-edited file is left alone. Refused mid-turn. Logged as
-    ``files_restored``.
+    every other hand-edited file is left alone. ``git_state`` names the folders
+    whose git state goes back too, "" for the project's own (TD-5585).
+    Refused mid-turn. Logged as ``files_restored``.
     """
 
     type: Literal["restore_files"] = "restore_files"
     session_id: str
     turn_id: str = Field(min_length=1, max_length=200)
     plan_id: str = Field(min_length=1, max_length=64)
-    include_hand_edited: list[str] = Field(default_factory=list, max_length=10_000)
+    include_hand_edited: list[str] = Field(default_factory=list, max_length=200_000)
+    git_state: list[str] = Field(default_factory=list, max_length=1_000)
+    undoes: int | None = Field(default=None, ge=1)
 
 
 #: @guide Approve a parked tool call. `via` (`card` or `os_notification`, optional) says
@@ -2742,6 +2754,29 @@ class ContinueWithBackup(ClientMessage):
     type: Literal["continue_with_backup"] = "continue_with_backup"
 
 
+#: @guide Ask how much of the disk undo takes for all projects (TD-5585): answered by
+#: `undo_size`.
+class GetUndoSize(ClientMessage):
+    """Ask how much of the disk undo takes for all projects (TD-5585).
+
+    Answered by ``undo_size``.
+    """
+
+    type: Literal["get_undo_size"] = "get_undo_size"
+
+
+#: @guide Forget everything that undo keeps, for all projects (TD-5585): answered by
+#: `undo_size` with `freed_bytes`. "Restore files to here" then knows older messages'
+#: file edits only, from git.
+class FreeUpUndo(ClientMessage):
+    """Forget everything that undo keeps, for all projects (TD-5585).
+
+    Answered by ``undo_size`` with ``freed_bytes``.
+    """
+
+    type: Literal["free_up_undo"] = "free_up_undo"
+
+
 #: @guide Ask for token and cost rollups by session, day and week (TD-1706), from
 #: `audit.db` and every audit.db set aside in the data folder (TD-5420);
 #: `usage_unreadable` when one of them cannot be read.
@@ -3813,26 +3848,81 @@ class RestoreFileEntry(BaseModel):
     file the agent made, or ``recreate`` one it deleted. A ``hand_edited``
     file was changed by something other than the agent after the agent did;
     it is left alone unless the person ticks it.
+
+    From the undo store (TD-5585) each entry also says who changed it.
+    ``by``: ``this`` chat, one of its background programs that is ``running``,
+    an ``other_chat`` (``chats`` names those that may have had a part, by
+    session id), somebody by ``hand``, or ``unsure``. All but the first two
+    come with ``hand_edited``. ``by_command``: a command or an outside tool may
+    have had a part in it, not only a file tool. ``keeps_others``: only the
+    agent's part is taken out, what others changed in the file stays. ``lost``:
+    it can't come back, and why. ``name_only``: the file holds keys, so ``diff``
+    leaves it out.
     """
 
     path: str
     change: Literal["modify", "delete", "recreate"]
     hand_edited: bool = False
+    kind: Literal["file", "link", "folder"] = "file"
+    by: Literal["this", "running", "other_chat", "hand", "unsure"] | None = None
+    by_command: bool = False
+    chats: list[str] = Field(default_factory=list)
+    keeps_others: bool = False
+    lost: str | None = None
+    name_only: bool = False
+
+
+class RestoreLeftOut(BaseModel):
+    """A file or folder that a restore can't or didn't bring back, and why (TD-5585).
+
+    ``path`` is "." for the whole project. ``why`` is one of a few words, or
+    what the system said.
+    """
+
+    path: str
+    why: str
+
+
+class RestoreGitState(BaseModel):
+    """A repository of the project that is not as it was at the turn (TD-5585).
+
+    ``folder`` is "" for the project's own. A branch is null when there was no
+    commit on it, or none was checked out. ``commits`` go when the repository
+    is put back, ``commits_back`` come back; both 0 when only something else
+    differs (what is staged, a tag, a stash), or when git can't tell.
+    """
+
+    folder: str = ""
+    by: Literal["this", "running", "other_chat", "hand", "unsure"] = "this"
+    branch: str | None = None
+    branch_now: str | None = None
+    commits: int = 0
+    commits_back: int = 0
 
 
 #: @always files, diff, diff_truncated
 #: @guide Answer to `preview_restore_files` (TD-5125): `plan_id`, `files` (`path`
 #: relative to the repository, `change` `modify` | `delete` | `recreate`, `hand_edited`)
 #: and `diff`, each file from how it was before that turn to how it is now, cut at
-#: 200,000 characters when `diff_truncated`. Scrubbed for secrets like a logged event.
-#: No files means nothing to restore.
+#: 200,000 characters when `diff_truncated`. Scrubbed for secrets like a logged event,
+#: and without files that hold keys (`.env`, ...). `covers` (TD-5585): `project` says
+#: that whatever changed the project's files is known, commands too, and `file_edits`
+#: that only the agent's own file edits are. For `project`, each file also has `by`
+#: (`this` | `running` | `other_chat` | `hand` | `unsure`), `by_command`, `chats`,
+#: `kind`, `keeps_others`, `lost` and `name_only`; `not_covered` lists what the undo
+#: doesn't know (`path`, `why`), and `git_state` the repositories that differ (`folder`,
+#: `by`, `branch`, `branch_now`, `commits`, `commits_back`). No files and no `git_state`
+#: means nothing to restore.
 class FilesRestorePreview(DaemonEvent):
     """What "Restore files to here" would undo (TD-5125). This connection only.
 
     ``files`` is every file the agent changed since the turn, with paths
     relative to the repository; ``diff`` shows each from how it was then to
     how it is now (the changes a restore takes away), cut at a size limit
-    when ``diff_truncated``. No files means nothing to restore.
+    when ``diff_truncated``. ``covers`` says whether every change of the
+    project's files is known or only the agent's own file edits, and
+    ``not_covered`` what is missing even so (TD-5585). No files and no
+    ``git_state`` means nothing to restore.
     """
 
     type: Literal["files_restore_preview"] = "files_restore_preview"
@@ -3843,6 +3933,10 @@ class FilesRestorePreview(DaemonEvent):
     files: list[RestoreFileEntry] = Field(default_factory=list)
     diff: str = ""
     diff_truncated: bool = False
+    covers: Literal["file_edits", "project"] = "file_edits"
+    not_covered: list[RestoreLeftOut] = Field(default_factory=list)
+    git_state: list[RestoreGitState] = Field(default_factory=list)
+    undoes: int | None = None
 
 
 #: @always kind, units, text_bytes, tokens, error_code, message
@@ -3881,6 +3975,10 @@ class AttachmentExtracted(DaemonEvent):
 #: @guide Files were put back as they were before a user turn (TD-5125): `restored`,
 #: `removed`, `left_alone` (hand-edited files nobody ticked) and `lfs_pointers` (written
 #: as a pointer because the object is not stored locally), all named from `root`.
+#: From the undo store (TD-5585): `not_done` (`path`, `why`) was asked for and stayed,
+#: `git_state` names the repositories that went back, `undoes` is the `seq` of the
+#: restore that this one took back, and `undo_point` is set when `preview_restore_files`
+#: can take this one back by its `seq`.
 class FilesRestored(DaemonEvent):
     """Files were put back as they were before a user turn (TD-5125).
 
@@ -3888,7 +3986,8 @@ class FilesRestored(DaemonEvent):
     hand-edited files nobody ticked, and ``lfs_pointers`` were written as a
     git-lfs pointer because the object is not stored locally. All are named
     from ``root``, the folder of the repository; an engine from before TD-5582
-    leaves it out.
+    leaves it out. ``undo_point`` is where the undo store keeps the files as
+    they were just before (TD-5585): with it this can be taken back.
     """
 
     type: Literal["files_restored"] = "files_restored"
@@ -3899,6 +3998,10 @@ class FilesRestored(DaemonEvent):
     left_alone: list[str] = Field(default_factory=list)
     lfs_pointers: list[str] = Field(default_factory=list)
     root: str = ""
+    not_done: list[RestoreLeftOut] = Field(default_factory=list)
+    git_state: list[str] = Field(default_factory=list)
+    undo_point: int | None = None
+    undoes: int | None = None
 
 
 #: @always after_tool_call_ids
@@ -5841,13 +5944,12 @@ GoalAnswer = Literal["closer", "not_closer", "not_sure", "needs_user", "unanswer
 #: `kept`, left as done because no change was seen since it was last reopened; one
 #: answer about several items logs one event for those reopened and one for those left.
 #: A `not_sure` step waits for its check, or, with `kept`, is left as it is because no
-#: change was seen since the last not sure. A `not_closer` step is undone from the
-#: session branch's checkpoints unless `kept`; in a workspace with no checkpoints (not a
-#: git repository) the file tools' writes are undone from copies of the step's files
-#: kept in the chat's data folder (TD-5478). `undone` lists the files put back,
-#: `undo_note` says why nothing was, or, from copies, what was not (a file edited by
-#: hand since, one over 5 MB, or what shell commands changed). The window shows each as
-#: one line on the reply. Only under `loop.enforcement: enforce`.
+#: change was seen since the last not sure. A `not_closer` step is undone unless `kept`:
+#: what its calls changed, commands too, goes back from the chat's undo (TD-5478,
+#: TD-5585). `undone` lists the files put back, `undo_note` says why nothing was, or
+#: what was not (a file that something else changed too, or what commands changed in a
+#: folder too large to look through). The window shows each as one line on the reply.
+#: Only under `loop.enforcement: enforce`.
 class GoalCheck(DaemonEvent):
     """The model answered whether its work brought the project closer to its goal (TD-5466).
 
@@ -5863,10 +5965,10 @@ class GoalCheck(DaemonEvent):
     clear end, "" when none said what, None when nothing is. An item that is not
     ``closer`` is reopened, unless ``kept``:
     no change was seen since it was last reopened, so it stays done and the
-    comparison with the goal settles it. A ``not_closer`` step is undone from its checkpoint, or
-    outside git from its copies (TD-5478), unless ``kept`` (the model said
+    comparison with the goal settles it. A ``not_closer`` step is undone from
+    the chat's undo (TD-5478, TD-5585), unless ``kept`` (the model said
     why it stays): ``undone`` lists the files put back, and ``undo_note``
-    says why nothing was undone, or, from copies, what was not. A ``not_sure``
+    says why nothing was undone, or what was not. A ``not_sure``
     step waits for its check, unless ``kept``: no change was seen since the last
     not sure, so it is left as it is. An item that falls short is reopened;
     ``kept``, it stays done, since nothing changed after it was reopened last
@@ -8182,6 +8284,17 @@ class DataBackupDone(DaemonEvent):
     error: str = ""
 
 
+#: @guide What undo takes on the disk for all projects together, and with `freed_bytes`
+#: how much `free_up_undo` just gave back (TD-5585).
+class UndoSize(DaemonEvent):
+    """What undo takes on the disk, and what was just freed (TD-5585). This connection only."""
+
+    type: Literal["undo_size"] = "undo_size"
+    seq: int = 1
+    size_bytes: int
+    freed_bytes: int | None = None
+
+
 #: @always rows
 #: @guide The rollups `get_usage` asked for, bucketed and broken out by tier (TD-1706).
 class UsageReport(DaemonEvent):
@@ -9447,6 +9560,8 @@ ClientMessageT = Annotated[
     | GetUsage
     | PlanDataBackup
     | ContinueWithBackup
+    | GetUndoSize
+    | FreeUpUndo
     | ExportUsage
     | GetAuditRows
     | ExportAudit
@@ -9609,6 +9724,7 @@ DaemonEventT = Annotated[
     | UserMessageAccepted
     | DataBackupPlan
     | DataBackupDone
+    | UndoSize
     | UsageExported
     | AuditRows
     | AuditExported
@@ -9838,6 +9954,8 @@ _KNOWN_CLIENT_TYPES = frozenset(
         "get_usage",
         "plan_data_backup",
         "continue_with_backup",
+        "get_undo_size",
+        "free_up_undo",
         "export_usage",
         "get_audit_rows",
         "export_audit",
@@ -9998,6 +10116,7 @@ _KNOWN_EVENT_TYPES = frozenset(
         "user_message_accepted",
         "data_backup_plan",
         "data_backup_done",
+        "undo_size",
         "usage_report",
         "usage_exported",
         "audit_rows",

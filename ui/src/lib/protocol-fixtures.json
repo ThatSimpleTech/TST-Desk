@@ -104,7 +104,8 @@
   "preview_restore_files": {
     "type": "preview_restore_files",
     "session_id": "sess-1",
-    "turn_id": "turn-1"
+    "turn_id": "turn-1",
+    "undoes": null
   },
   "restore_files": {
     "type": "restore_files",
@@ -113,7 +114,32 @@
     "plan_id": "0123456789abcdef0123",
     "include_hand_edited": [
       "notes.md"
-    ]
+    ],
+    "git_state": [],
+    "undoes": null
+  },
+  "restore_files_git": {
+    "type": "restore_files",
+    "session_id": "sess-1",
+    "turn_id": "turn-1",
+    "plan_id": "0123456789abcdef0123",
+    "include_hand_edited": [],
+    "git_state": [
+      ""
+    ],
+    "undoes": 9
+  },
+  "preview_restore_files_undo": {
+    "type": "preview_restore_files",
+    "session_id": "sess-1",
+    "turn_id": "turn-1",
+    "undoes": 9
+  },
+  "get_undo_size": {
+    "type": "get_undo_size"
+  },
+  "free_up_undo": {
+    "type": "free_up_undo"
   },
   "user_message_attachments": {
     "type": "user_message",
@@ -1079,26 +1105,58 @@
       {
         "path": "src/app.py",
         "change": "modify",
-        "hand_edited": false
+        "hand_edited": false,
+        "kind": "file",
+        "by": null,
+        "by_command": false,
+        "chats": [],
+        "keeps_others": false,
+        "lost": null,
+        "name_only": false
       },
       {
         "path": "src/new.py",
         "change": "delete",
-        "hand_edited": false
+        "hand_edited": false,
+        "kind": "file",
+        "by": null,
+        "by_command": false,
+        "chats": [],
+        "keeps_others": false,
+        "lost": null,
+        "name_only": false
       },
       {
         "path": "notes.md",
         "change": "modify",
-        "hand_edited": true
+        "hand_edited": true,
+        "kind": "file",
+        "by": null,
+        "by_command": false,
+        "chats": [],
+        "keeps_others": false,
+        "lost": null,
+        "name_only": false
       },
       {
         "path": "old.txt",
         "change": "recreate",
-        "hand_edited": false
+        "hand_edited": false,
+        "kind": "file",
+        "by": null,
+        "by_command": false,
+        "chats": [],
+        "keeps_others": false,
+        "lost": null,
+        "name_only": false
       }
     ],
     "diff": "diff --git a/src/app.py b/src/app.py\n--- a/src/app.py\n+++ b/src/app.py\n@@ -1 +1 @@\n-old\n+new\n",
-    "diff_truncated": false
+    "diff_truncated": false,
+    "covers": "file_edits",
+    "not_covered": [],
+    "git_state": [],
+    "undoes": null
   },
   "files_restore_preview_empty": {
     "type": "files_restore_preview",
@@ -1108,7 +1166,173 @@
     "plan_id": "none",
     "files": [],
     "diff": "",
-    "diff_truncated": false
+    "diff_truncated": false,
+    "covers": "file_edits",
+    "not_covered": [],
+    "git_state": [],
+    "undoes": null
+  },
+  "files_restore_preview_project": {
+    "type": "files_restore_preview",
+    "seq": 1,
+    "session_id": "sess-1",
+    "turn_id": "turn-1",
+    "plan_id": "fedcba98765432100123",
+    "files": [
+      {
+        "path": "src/app.py",
+        "change": "modify",
+        "hand_edited": false,
+        "kind": "file",
+        "by": "this",
+        "by_command": false,
+        "chats": [],
+        "keeps_others": false,
+        "lost": null,
+        "name_only": false
+      },
+      {
+        "path": "out/a.txt",
+        "change": "delete",
+        "hand_edited": false,
+        "kind": "file",
+        "by": "this",
+        "by_command": true,
+        "chats": [],
+        "keeps_others": false,
+        "lost": null,
+        "name_only": false
+      },
+      {
+        "path": "docs/intro.md",
+        "change": "modify",
+        "hand_edited": false,
+        "kind": "file",
+        "by": "this",
+        "by_command": true,
+        "chats": [],
+        "keeps_others": true,
+        "lost": null,
+        "name_only": false
+      },
+      {
+        "path": "shared.txt",
+        "change": "modify",
+        "hand_edited": true,
+        "kind": "file",
+        "by": "other_chat",
+        "by_command": true,
+        "chats": [
+          "sess-2"
+        ],
+        "keeps_others": false,
+        "lost": null,
+        "name_only": false
+      },
+      {
+        "path": "notes.md",
+        "change": "modify",
+        "hand_edited": true,
+        "kind": "file",
+        "by": "hand",
+        "by_command": false,
+        "chats": [],
+        "keeps_others": false,
+        "lost": null,
+        "name_only": false
+      },
+      {
+        "path": ".env",
+        "change": "modify",
+        "hand_edited": true,
+        "kind": "file",
+        "by": "unsure",
+        "by_command": false,
+        "chats": [],
+        "keeps_others": false,
+        "lost": null,
+        "name_only": true
+      },
+      {
+        "path": "film.mp4",
+        "change": "modify",
+        "hand_edited": true,
+        "kind": "file",
+        "by": "this",
+        "by_command": true,
+        "chats": [],
+        "keeps_others": false,
+        "lost": "lost",
+        "name_only": false
+      }
+    ],
+    "diff": "diff --git a/src/app.py b/src/app.py\n--- a/src/app.py\n+++ b/src/app.py\n@@ -1 +1 @@\n-old\n+new\n",
+    "diff_truncated": false,
+    "covers": "project",
+    "not_covered": [
+      {
+        "path": "node_modules",
+        "why": "tool"
+      },
+      {
+        "path": "secret.txt",
+        "why": "read"
+      }
+    ],
+    "git_state": [
+      {
+        "folder": "",
+        "by": "this",
+        "branch": "main",
+        "branch_now": "feature",
+        "commits": 2,
+        "commits_back": 0
+      }
+    ],
+    "undoes": null
+  },
+  "files_restored_undo": {
+    "type": "files_restored",
+    "seq": 9,
+    "session_id": "sess-1",
+    "turn_id": "turn-1",
+    "restored": [
+      "src/app.py",
+      "docs/intro.md"
+    ],
+    "removed": [
+      "out/a.txt"
+    ],
+    "left_alone": [
+      "shared.txt",
+      "notes.md",
+      ".env"
+    ],
+    "lfs_pointers": [],
+    "root": "/home/me/project",
+    "not_done": [
+      {
+        "path": "table.xlsx",
+        "why": "in_use"
+      }
+    ],
+    "git_state": [
+      ""
+    ],
+    "undo_point": 41,
+    "undoes": null
+  },
+  "undo_size": {
+    "type": "undo_size",
+    "seq": 1,
+    "size_bytes": 1288490189,
+    "freed_bytes": null
+  },
+  "undo_size_freed": {
+    "type": "undo_size",
+    "seq": 1,
+    "size_bytes": 0,
+    "freed_bytes": 1288490189
   },
   "files_restored": {
     "type": "files_restored",
@@ -1126,7 +1350,11 @@
       "notes.md"
     ],
     "lfs_pointers": [],
-    "root": "/home/me/project"
+    "root": "/home/me/project",
+    "not_done": [],
+    "git_state": [],
+    "undo_point": null,
+    "undoes": null
   },
   "session_state_paused": {
     "type": "session_state",

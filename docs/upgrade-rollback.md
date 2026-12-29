@@ -26,7 +26,7 @@ In a folder this version wrote itself, an unknown key in a safety section or in 
 To keep using this version anyway, open **Settings → About → Continue with a backup…**:
 
 1. TST Desk shows how big the copy is and how much free space there is.
-2. On confirmation, it copies the whole data folder (chats, logs, settings) next to it, as `<folder>.backup-<newer version>-<date>`.
+2. On confirmation, it copies the whole data folder (chats, logs, settings; not what undo keeps of your projects) next to it, as `<folder>.backup-<newer version>-<date>`.
 3. It checks the copy: the same number of files and bytes. Only then does it stamp the folder as this version's. The stamp also remembers the newer version, so that version's unknown safety settings stay held as above.
 4. Restart TST Desk to carry on.
 

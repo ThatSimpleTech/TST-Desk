@@ -99,6 +99,13 @@ def _picture(match: re.Match[str], _span: Span | None) -> str | None:
 
 IN_TEXT = (
     MayDiffer(
+        "undo_point",
+        r'(?<="undo_point":)\s*\d+',
+        "The number of a look at the project's files. The first one of a project is the clock's, "
+        "and each next one is one more: it looks like a time, and is none.",
+        paired=True,
+    ),
+    MayDiffer(
         "time",
         rf"\d{{4}}-\d\d-\d\d[T ]{_CLOCK}(?:Z|[+-]\d\d:\d\d)?"
         r"|(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, \d{4}-\d\d-\d\d \d\d:\d\d"
@@ -185,6 +192,8 @@ FILES_LEFT_OUT = {
     "logs/": "The engine's log for its makers: ports, times, its own words for what it does.",
     "sessions.json.bak": "The list of chats one save earlier. Changes that come close together "
     "share a save, so the clock decides which list that is.",
+    "undo/": "How the project's files were, packed, with the times and numbers that the disk gave "
+    "them. What comes back from it is looked at by the jobs that take something back.",
 }
 
 #: JSON files of ``data/`` are compared by their content, and so is each line of a ``.jsonl``: the

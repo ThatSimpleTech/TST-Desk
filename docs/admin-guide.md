@@ -146,6 +146,7 @@ the project ([configuration.md §4](configuration.md#4-tstconfigyaml--the-worksp
 | `updates/` | The updater's download area (one `stage-<process id>/` per open window) and its install log (`apply.log`). |
 | `browser-profile/` | The browser tools' profile. |
 | `read-aloud/` | The voice that reads replies aloud, once someone has downloaded it (125 MB on Linux). It can be deleted; the speaker button then offers the download again. |
+| `undo/` | How each project's files were at each message, for up to 30 days, so that they can be put back; files with keys (`.env`) included. Readable by its user alone. A project's part goes with its last chat, and Settings → About → **Free up** empties it. |
 | `worktrees/` | Each chat's git worktree, one folder per worktree (`<repository>-<id>`) on a branch `tst/wt/<id>`, with any edits not yet merged back. `worktree.folder` can put them elsewhere ([configuration.md `worktree`](configuration.md#worktree)). |
 | `<folder>.backup-<version>-<date>`, `….incomplete` (beside the data folder) | Copies made by **Continue with a backup…** (§4), and a copy that failed its check. Each holds the chats and the audit log. |
 
@@ -222,7 +223,7 @@ What removing the app leaves:
    `git branch -D` clear them). With `worktree.folder` set, the worktrees are in that folder.
 2. Remove the app (above).
 3. Delete the data folder (§3). This removes chats, settings, the audit log and its exports,
-   logs and support bundles.
+   logs, support bundles and what undo kept of the projects.
 4. Delete any `<folder>.backup-…` and `….incomplete` copies beside it; they hold chats and the
    audit log too.
 5. Delete the cache folders (the `network.ca_file` bundle and the app's cache) and, on Linux and

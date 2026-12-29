@@ -13,16 +13,16 @@ const mocks = vi.hoisted(() => ({
 	sent: [] as ClientMessageUnion[],
 	connected: true,
 	opened: [] as string[],
-	state: null as ((s: string) => void) | null,
+	/** Every module that listens: Settings → About has more than one. */
+	listeners: new Set<(s: string) => void>(),
+	state: (s: string) => mocks.listeners.forEach((told) => told(s)),
 }));
 
 vi.mock("./connection-status.svelte.js", () => ({
 	onEvent: () => () => {},
 	onConnectionState: (handler: (s: string) => void) => {
-		mocks.state = handler;
-		return () => {
-			mocks.state = null;
-		};
+		mocks.listeners.add(handler);
+		return () => void mocks.listeners.delete(handler);
 	},
 	sendToDaemon: (msg: ClientMessageUnion) => {
 		if (!mocks.connected) return false;
@@ -222,10 +222,10 @@ describe("Settings → About → Save a support bundle", () => {
 		app = mount(SupportBundlePanel, { target });
 		click("Save a support bundle…");
 		expect(button("Running Doctor…")?.disabled).toBe(true);
-		mocks.state?.("connected");
+		mocks.state("connected");
 		flushSync();
 		expect(button("Running Doctor…")).toBeDefined();
-		mocks.state?.("reconnecting");
+		mocks.state("reconnecting");
 		flushSync();
 		expect(button("Save a support bundle…")?.disabled).toBe(false);
 		expect(target.querySelector('[role="alert"]')?.textContent).toBe(CONNECTION_DROPPED);
@@ -236,7 +236,7 @@ describe("Settings → About → Save a support bundle", () => {
 		click("Save a support bundle…");
 		event(PLAN);
 		click("Save this bundle");
-		mocks.state?.("disconnected");
+		mocks.state("disconnected");
 		flushSync();
 		expect(button("Save this bundle")?.disabled).toBe(false);
 		expect(supportBundle.saving).toBe(false);

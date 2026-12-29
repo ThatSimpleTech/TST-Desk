@@ -6,6 +6,7 @@
 	import DataBackupPanel from './DataBackupPanel.svelte';
 	import ManagedNote from './ManagedNote.svelte';
 	import SupportBundlePanel from './SupportBundlePanel.svelte';
+	import UndoSpacePanel from './UndoSpacePanel.svelte';
 	import { managedNote, updatesManaged } from '../managed';
 	import { settings } from '../settings.svelte.js';
 	import {
@@ -102,6 +103,7 @@
 </SheetGroup>
 
 <SheetGroup>
+<UndoSpacePanel />
 <SupportBundlePanel />
 </SheetGroup>
 

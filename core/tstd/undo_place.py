@@ -18,6 +18,7 @@ import shutil
 import stat
 import sys
 from collections.abc import Callable
+from pathlib import Path
 from types import TracebackType
 from typing import Any
 
@@ -198,4 +199,15 @@ def look_at(top: bytes, path: bytes) -> os.stat_result | None:
         return None
 
 
-__all__ = ["WINDOWS", "Place", "look_at", "reach", "split"]
+def owner_only(path: str | os.PathLike[str], flags: int) -> int:
+    """Opens a file of the store's own; one that it makes is for this user alone."""
+    return os.open(path, flags, 0o600)
+
+
+def write_own(path: Path, data: bytes) -> None:
+    """Write a file of the store's own."""
+    with open(path, "wb", opener=owner_only) as out:
+        out.write(data)
+
+
+__all__ = ["WINDOWS", "Place", "look_at", "owner_only", "reach", "split", "write_own"]

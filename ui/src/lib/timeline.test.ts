@@ -456,6 +456,9 @@ describe("Timeline", () => {
     expect(formatProgress({ progress: 40, total: 100 })).toBe("40%");
     expect(formatProgress({ progress: 0.25, total: 1, message: "loading" })).toBe("25% · loading");
     expect(formatProgress({ progress: 12, total: null })).toBe("12");
+    // Nothing is counted yet: the undo makes its first copy (TD-5585).
+    expect(formatProgress({ progress: 0, message: "Keeping a copy first" })).toBe("Keeping a copy first");
+    expect(formatProgress({ progress: 0, total: 10, message: "x" })).toBe("0 of 10 · x");
   });
 
   it("drops an orphan shell_output chunk with no parent tool_call", () => {
@@ -811,5 +814,15 @@ describe("files restored (TD-5125)", () => {
     expect(KIND_LABELS.restore).toBe("Restore");
     expect(entryTone(row!)).toBe("info");
     expect(entryIcon(row!)).toBe("retry");
+  });
+
+  it("says when a restore was undone, and keeps what taking it back needs (TD-5585)", () => {
+    const restored = fixtures.files_restored_undo as DaemonEventUnion & { type: "files_restored" };
+    const row = eventToEntry(restored)!;
+    expect(row.preview).toBe("3 file(s) back to before an earlier message · 3 changed by others left alone");
+    expect(row.details).toMatchObject({ undo_point: 41, git_state: [""] });
+    const undone = eventToEntry({ ...restored, seq: 12, undoes: 9 })!;
+    expect(undone.title).toBe("Restore undone");
+    expect(undone.preview).toContain("back to before the restore");
   });
 });

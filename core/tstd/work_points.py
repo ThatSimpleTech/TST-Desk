@@ -45,6 +45,7 @@ from .job_checks import HELPERS, helpers_files
 from .logging import get_logger
 from .scratch import SCRATCH_PARTS
 from .shell_edits import UNREAD
+from .undo_calls import Folder, real_folder
 from .undo_store import Change, PointGone, UndoStore
 from .work_checks import (
     changed_files,
@@ -95,9 +96,9 @@ class WorkPoints:
     A point is a word: it goes into the chat's row, and holds the folder it was taken in.
     """
 
-    #: Whether the store is told which calls run (TD-5585). While it isn't, every change is
-    #: booked to the person, and whose one was can't be asked.
-    calls_are_booked = False
+    #: The store is told which calls run (:class:`tstd.undo_calls.ChatUndo`, TD-5585), so it
+    #: knows whose a change was.
+    calls_are_booked = True
 
     def __init__(self, session: Session) -> None:
         self._session = session
@@ -106,13 +107,13 @@ class WorkPoints:
 
     async def _ask(self, folder: str, ask: Callable[[UndoStore], _T], none: _T) -> _T:
         """What *ask* reads of the folder's store, off the loop; *none* when it can't."""
-        home = self._session.undo_home
-        if home is None or not folder:
+        undo = self._session.undo
+        if undo is None or undo.closed or not folder:
             return none
 
         def read() -> _T:
             try:
-                return ask(UndoStore.for_project(home, Path(folder)))
+                return ask(undo.store_at(Folder(folder)))
             except PointGone:
                 return none
 
@@ -128,8 +129,8 @@ class WorkPoints:
 
     async def take(self) -> str | None:
         """Look at the project now. The point, or None when there is none."""
-        session, folder = self._session, self._session.workspace_path
-        if self._slow or session.undo_home is None:
+        session, undo = self._session, self._session.undo
+        if self._slow or undo is None or not session.workspace_path:
             return None
         events = session.event_log.all_events
         seq = events[-1].seq if events else 0
@@ -137,14 +138,20 @@ class WorkPoints:
         def point(store: UndoStore) -> tuple[int | None, str]:
             return store.point(session.id, seq, MARK, ""), store.why_off() or ""
 
-        none: tuple[int | None, str] = None, ""
-        look = asyncio.ensure_future(self._ask(folder, point, none))
+        async def now() -> tuple[str, tuple[int | None, str]]:
+            # What the calls did is booked to them by their own points, taken beside the turn.
+            await undo.settle()
+            last = undo.folders[-1].path if undo.folders else None
+            folder = await asyncio.to_thread(real_folder, session.workspace_path, last)
+            return folder, await self._ask(folder, point, (None, ""))
+
+        look = asyncio.ensure_future(now())
         done, _ = await asyncio.wait({look}, timeout=SLOW_LOOK_S)
         if not done:
             self._slow = True
             self._off("a look at the folder takes too long")
             return None
-        number, why = look.result()
+        folder, (number, why) = look.result()
         if number is None:
             self._off(why)
             return None

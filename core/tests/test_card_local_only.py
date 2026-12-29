@@ -10,6 +10,7 @@ redactor's version. A value only the window sees carries a marker.
 from __future__ import annotations
 
 import json
+import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,7 @@ from tests.machine_helpers import Fleet, ask, recv_until, window
 from tstd import e2e_ui
 from tstd.mock import MockProvider, Script
 from tstd.peer_policy import LOOPBACK_PLAIN, PeerView
+from tstd.undo_room import FOLDER_NAME
 
 SECRET = "DB_PASSWORD=hunter22"
 
@@ -128,9 +130,13 @@ async def test_the_local_card_lives_only_in_the_window(tmp_path: Path, fleet: Fl
     assert systems and SECRET in systems[0] and "[REDACTED]" not in systems[0]
     await fleet.stop(daemon)
     # Nothing in the data folder holds it: event logs, the saved
-    # conversation, audit db, logs, all of it.
+    # conversation, audit db, logs, all of it. But for undo, which keeps the
+    # project's own files as they were, for this user alone (TD-5585).
     hits = [p for p in data.rglob("*") if p.is_file() and b"hunter22" in p.read_bytes()]
-    assert hits == []
+    kept = [p for p in hits if p.is_relative_to(data / FOLDER_NAME)]
+    assert [p for p in hits if p not in kept] == []
+    if sys.platform != "win32":
+        assert all(p.stat().st_mode & 0o077 == 0 for p in [data / FOLDER_NAME, *kept])
 
 
 async def test_a_peer_asks_for_the_local_card_only_from_loopback() -> None:

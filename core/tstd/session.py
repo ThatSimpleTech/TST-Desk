@@ -118,6 +118,7 @@ if TYPE_CHECKING:
     from .todo_loop import TurnTodoLoop
     from .tools.registry import Tool
     from .turn_place import Keep, TurnFile, TurnPlace
+    from .undo_calls import ChatUndo
 
 log = get_logger("tstd.session")
 
@@ -744,9 +745,6 @@ class Session:
         self.workspace_path = workspace_path
         # Session persist dir (TD-1710): screenshots land here, not in the workspace.
         self.persist_dir: Path | None = None
-        # The app's data folder, where the undo store is (TD-5594). Set by the daemon; None
-        # is a session without one, whose changes are counted by its calls.
-        self.undo_home: Path | None = None
         # TD-5471: signed-in sites the person let the model act on in this
         # chat, and each open card that asks about one, by tool call id.
         self.browser_sites: set[str] = set()
@@ -836,6 +834,10 @@ class Session:
         # TD-5137: background shell jobs. The session owns them, so ending
         # it (``cancel``) kills them; each change logs ``shell_jobs``.
         self.shell_jobs = ShellJobs(self._log_shell_jobs)
+        # TD-5585: the points of the project at this chat's messages and calls.
+        # None without a data folder to keep them in, as in a bare loop: then its changes are
+        # counted by its calls (TD-5594).
+        self.undo: ChatUndo | None = None
         # TD-5299: background ``delegate`` workers, which belong to the turn
         # that started them. Cancel and Stop end them; each change logs
         # ``worker_jobs``. ``steer_arrived`` wakes a turn waiting on them.

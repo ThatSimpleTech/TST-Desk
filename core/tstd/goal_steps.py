@@ -25,8 +25,8 @@ closer to the stated goal, at top quality? On top of the todo loop
   its calls back unrun with the question, twice at most; then the step
   goes through as ``unanswered``.
 - **The answer is acted on.** ``closer``: carry on. ``not closer``: the
-  step is undone from its checkpoints (TD-705, TD-5125), or outside git
-  from the copies its file writes kept (TD-5478, :mod:`tstd.step_undo`),
+  step is undone (:mod:`tstd.step_back`): from the undo store, so what a
+  command or a helper changed goes back as well (TD-5585),
   unless the model says why it stays ("not closer, keep: ..."), and the
   open item's note records what did not work. ``not sure``: edits wait
   until a check runs, and the step stays open: the check's batch joins
@@ -107,18 +107,15 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
-from .after_write import WRITE_TOOLS
 from .app_goal import APP_WROTE, app_goal
 from .config import GoalCheckMode, LoopEnforcement, LoopReview
-from .file_rewind import apply_rewind, plan_rewind
-from .file_rewind_log import RewindError
 from .late import jsonschema
 from .logging import get_logger
 from .protocol import GoalAnswer, GoalCheck, TaskListItem, WorkGoal
 from .provider import ChatMessage, ToolDefinition
 from .sent_back import SentBack, asks_the_person, last_turn_left_calls_unrun
+from .step_back import step_back
 from .step_checks import LOOKS, SHOWED_NOTHING, StepChecks
-from .step_undo import StepPreimages, StepUndo, uncopied_labels
 from .task_list import (
     UNFINISHED,
     ListRefused,
@@ -429,14 +426,14 @@ _PLACE = (
     *("pending", "pending_items", "deferred_items", "asks", "left_unanswered"),
     *("needs_check", "_items_wait", "_check_first", "_named", "_item_answers", "_reopened_at"),
     *("_said_no", "_never_ran", "_told_again", "_looked_at"),
-    *("step_seq", "_step_tools", "_step_open", "_unsure_at"),
+    *("_step_calls", "_step_open", "_unsure_at"),
     *("asked_at_end", "ended_by"),
     *("gave_up_on_goal", "_goalless_replies", "_only_list", "_at_once"),
 )
 #: And in the middle of a reply's calls: what the reply said and led to (TD-5587).
 _MIDWAY = (
     *("unanswered", "acted", "undone_this_reply", "asks_the_person", "_last_chance"),
-    *("_held", "_held_back", "_batch_seq", "_asked_for", "_wait_from_next"),
+    *("_held", "_held_back", "_asked_for", "_wait_from_next"),
 )
 
 
@@ -535,15 +532,13 @@ class TurnGoalSteps:
         # Those of them that an earlier turn left, and no answer of this one was about.
         self._carried: frozenset[str] = frozenset()
         self._item_answers = 0
-        self.step_seq: int | None = None
-        # The change tools the step ran, for the note when nothing can undo it.
-        self._step_tools: list[str] = []
+        # The calls the step ran: it is undone to how the files were before the first.
+        self._step_calls: list[str] = []
         # A step answered not sure: it stays open, with what can undo it,
         # until the batch with its check joins it.
         self._step_open = False
         # How much had changed when the latest answer about a change was not sure.
         self._unsure_at: int | None = None
-        self._batch_seq: int | None = None
         self._before: list[TaskListItem] = []
         # The check that the app named, as the reply found it: it may write the list anew.
         self._asked_for = ""
@@ -552,10 +547,6 @@ class TurnGoalSteps:
         # Notes made while reading a reply wait until its tool results are
         # in: a message between a call and its result breaks the request.
         self._held: list[str] = []
-        # TD-5478: outside git, the step's own copies of the files it wrote.
-        self.preimages = StepPreimages(
-            session, lambda: self.active() and self.asks_steps and self.per_change
-        )
         if session.goal_steps is not None:
             if retry:
                 self._take_over(session.goal_steps)
@@ -777,12 +768,12 @@ class TurnGoalSteps:
             await self._act_on_step(answer, reason, kept, messages)
         else:
             await self._act_on_items(answer, reason, messages)
-        await self._clear()
+        self._clear()
 
     async def _leave_unanswered(self, scope: Scope) -> None:
         await self._record(scope, "unanswered", None)
         self.left_unanswered = self.left_unanswered or scope == "item"
-        await self._clear()
+        self._clear()
 
     async def no_answer(self, messages: list[ChatMessage]) -> bool:
         """Whether the turn's end asked a question, which will get no answer: the question goes,
@@ -972,16 +963,12 @@ class TurnGoalSteps:
         self._goalless_replies = 0
 
     def before_batch(self) -> None:
-        """Mark where the batch starts in the log, and the list before it."""
+        """Keep the list as it is before the batch."""
         # Counted by reply: one reply's five edits are one time it was told.
         if self._goalless_now:
             self._goalless_now = False
             self._goalless_replies += 1
             self._only_list = self._goalless_replies > 1
-        # A checkpoint records the log's seq when it commits, which can be
-        # this one: the rewind takes commits after its seq, so start one back.
-        # The previous step's commits all sit at or before it.
-        self._batch_seq = max(0, self.session.event_log.last_seq - 1)
         self._before = list(self.session.task_list)
         self._asked_for = self._open_check()
 
@@ -1001,7 +988,6 @@ class TurnGoalSteps:
         if active:
             await self._flush(messages)
         if not active or not self.asks_steps:
-            await self.preimages.end_batch(None)
             return
         ran = [
             (name, arguments, result)
@@ -1015,12 +1001,11 @@ class TurnGoalSteps:
         self._told_again = self._told_again or self._held_back
         if any(is_change(name, arguments, root) for name, arguments, _ in ran):
             self._never_ran = ""
-        tools = [
-            name
+        changed = any(
+            took_effect(result) and is_change(name, arguments, root)
             for name, arguments, result in ran
-            if took_effect(result) and is_change(name, arguments, root)
-        ]
-        changed = bool(tools)
+        )
+        step = [result.tool_call_id for _, _, result in ran]
         # A look ends the wait, but says no more of the step than the one before it did:
         # the step is asked about again after a check, or with the next change.
         joins = self._step_open and not self.needs_check and (changed or self._checks.ran_check)
@@ -1028,19 +1013,15 @@ class TurnGoalSteps:
         grows = self._step_open and self.needs_check and self._wait_from_next and changed
         if joins or grows:
             self._step_open = grows
-            tools = [*self._step_tools, *tools]
+            step = [*self._step_calls, *step]
         done_before = {item.content for item in self._before if item.status == "done"}
         newly_done = [
             item.content
             for item in self.session.task_list
             if item.status == "done" and item.content not in done_before
         ]
-        await self.preimages.end_batch(
-            [name for name in tools if name not in WRITE_TOOLS] if changed else None,
-            join=joins or grows,
-        )
         if grows:
-            self._step_tools = tools
+            self._step_calls = step
             self.deferred_items.extend(newly_done)
             return
         # A change it stays unsure of was left: a check that ends as before says no more of it.
@@ -1049,9 +1030,7 @@ class TurnGoalSteps:
         small = self.session.todo_loop is not None and self._goal() is None
         if (joins or (changed and not left)) and self.per_change and not small:
             self.pending = "step"
-            if not joins:
-                self.step_seq = self._batch_seq
-            self._step_tools = tools
+            self._step_calls = step
             self.deferred_items.extend(newly_done)
         elif (
             newly_done
@@ -1089,7 +1068,6 @@ class TurnGoalSteps:
         (TD-5524): see :attr:`_after_words`.
         """
         if not self.active():
-            await self.preimages.clear()
             return "end"
         self.ended_by = response_id
         await self.at_cut(messages)
@@ -1112,7 +1090,6 @@ class TurnGoalSteps:
         if then == "once" and self._loop is not None:
             await self._loop.ask_for_work(messages, unrun=self.sent_back.commands())
             return "retry"
-        await self.preimages.clear()
         return "end"
 
     # ── Acting on an answer ──────────────────────────────────────────────
@@ -1145,7 +1122,7 @@ class TurnGoalSteps:
         if kept:
             await self._record("step", answer, reason, kept=True)
             return
-        undone, why = await self._undo()
+        undone, why = await step_back(self.session, self._step_calls)
         await self._note_on_open_item(f"Did not work: {reason}" if reason else "Did not work")
         await self._record("step", answer, reason, undone=undone, undo_note=why)
         # Calls planned on the undone files come back unrun; with nothing
@@ -1250,56 +1227,6 @@ class TurnGoalSteps:
             text += " Run its check, then finish it."
         self._held.append(text)
 
-    async def _undo(self) -> tuple[list[str], str | None]:
-        """Put back the files the step changed: from its copies, or from the session branch.
-
-        ``(undone, why)``: *why* says why nothing was undone, or, from the
-        copies, also what was not when something was.
-        """
-        if self.preimages.holds_step():
-            done = await self.preimages.undo()
-            return done.undone, done.why()
-        if self.step_seq is None:
-            return [], "the step's start was not recorded"
-        workspace = Path(self.session.workspace_path)
-        try:
-            plan = await plan_rewind(workspace, self.session.id, self.step_seq)
-            if not plan.files:
-                return [], "the step changed no checkpointed file"
-            result = await apply_rewind(
-                workspace,
-                self.session.id,
-                self.step_seq,
-                turn_id=self.turn_id,
-                plan_id=plan.plan_id,
-                include_hand_edited=[],
-                log_seq=self.session.event_log.last_seq,
-            )
-        except Exception as e:
-            if isinstance(e, RewindError) and e.code == "rewind_unavailable":
-                return [], self._no_checkpoints()
-            log.warning(
-                "goal step undo failed",
-                extra={"extra_fields": {"session_id": self.session.id, "error": str(e)}},
-            )
-            return [], "checkpoints are off here"
-        undone = [*result.restored, *result.removed]
-        if not undone and result.left_alone:
-            return [], "the files were also edited by hand, so they were left alone"
-        return undone, None
-
-    def _no_checkpoints(self) -> str:
-        """Why nothing was undone in a workspace that is not a git repository.
-
-        The step kept no copies: it made no file-tool write, so only what
-        its shell commands (or other calls) changed is to name; or its
-        writes got no copy, and there are no checkpoints either.
-        """
-        others = [name for name in self._step_tools if name not in WRITE_TOOLS]
-        if others and len(others) == len(self._step_tools):
-            return StepUndo(uncopied=uncopied_labels(others)).why() or ""
-        return "checkpoints are off here"
-
     async def _note_on_open_item(self, text: str) -> None:
         items = self.session.task_list
         found = self._next_open()
@@ -1349,14 +1276,10 @@ class TurnGoalSteps:
         goal = self.session.work_goal
         return goal.check if goal is not None else ""
 
-    async def _clear(self) -> None:
+    def _clear(self) -> None:
         self.pending = None
         self.pending_items = []
         self.asks = 0
-        # The question is answered: the step can no longer be undone, unless
-        # it stays open for its check.
-        if not self._step_open:
-            await self.preimages.clear()
 
     async def _record(
         self,

@@ -1,11 +1,11 @@
 """Carry on with a data folder a newer version wrote, after a full backup (UPGRADE-02, TD-5399).
 
 A folder last used by a newer TST Desk opens read-only. The person may
-instead keep using this version: the whole folder (chats, logs, settings)
-is copied next to it first, the copy is checked against what was read, and
-only then is the folder stamped as this version's. The stamp remembers the
-version it came from and which of its settings this build did not know, so
-those stay held at their safest (config.py ``_close_sections``).
+instead keep using this version: the whole folder (chats, logs, settings; not
+the copies that undo keeps of the projects) is copied next to it first, the copy
+is checked against what was read, and only then is the folder stamped as this
+version's. The stamp remembers the version it came from and which of its settings
+this build did not know, so those stay held at their safest (config.py ``_close_sections``).
 
 The manager's conditions: free space is checked and the copy's size shown
 before the person confirms; the copy is complete; the stamp changes only
@@ -29,6 +29,7 @@ from pathlib import Path
 
 from .data_version import STAMP_NAME, _write_stamp
 from .logging import get_logger
+from .undo_room import FOLDER_NAME as UNDO_FOLDER
 
 log = get_logger("tstd.data_backup")
 
@@ -66,10 +67,16 @@ class BackupResult:
 
 
 def _snapshot(root: Path) -> tuple[Entry, ...]:
-    """Every file, link and empty folder under *root*, with each file's size now."""
+    """Every file, link and empty folder under *root*, with each file's size now.
+
+    But for what undo keeps (TD-5585): that is a second copy of the projects
+    themselves, and it can be larger than all the rest.
+    """
     found: list[Entry] = []
     for dirpath, dirs, names in os.walk(root, followlinks=False):
         here = Path(dirpath)
+        if here == root and UNDO_FOLDER in dirs:
+            dirs.remove(UNDO_FOLDER)
         for name in sorted(dirs):
             path = here / name
             if path.is_symlink():

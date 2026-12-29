@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import os
 import time
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import NamedTuple
@@ -196,6 +196,31 @@ class Index:
         ).fetchone()
         return row[0] if row else None
 
+    def turn_point(self, session: str, seq: int) -> int | None:
+        """The point of one message of the person's."""
+        row = self.db.execute(
+            "select min(id) from points where session=? and seq=? and kind='turn'", (session, seq)
+        ).fetchone()
+        return row[0] if row else None
+
+    def before_calls(self, session: str, calls: Collection[str]) -> int | None:
+        """The first point before one of a chat's *calls*, or before what a helper did for one.
+
+        A call's name in the store begins with the call that the chat knows.
+        """
+        rows = self.db.execute(
+            "select id, call_id from points where session=? and kind='before' order by id",
+            (session,),
+        )
+        return next((point for point, call in rows if call.partition(" ")[0] in calls), None)
+
+    def last_stop(self, before: int) -> int:
+        """The last point before that one that a person may go back to: a message, or an undo."""
+        row = self.db.execute(
+            "select max(id) from points where id < ? and kind in ('turn', 'put_back')", (before,)
+        ).fetchone()
+        return row[0] or 0
+
     def has_points(self) -> bool:
         return self.db.execute("select 1 from points limit 1").fetchone() is not None
 
@@ -208,13 +233,13 @@ class Index:
         ).fetchone()
         return row[0] or 0
 
+    def _who(self, booked: str) -> int:
+        self.db.execute("insert or ignore into who(booked) values(?)", (booked,))
+        found = self.db.execute("select id from who where booked=?", (booked,)).fetchone()
+        return int(found[0])
+
     def _add_changes(self, rows: Sequence[Row]) -> None:
-        ids: dict[str, int] = {}
-        for booked in {row.booked for row in rows}:
-            self.db.execute("insert or ignore into who(booked) values(?)", (booked,))
-            ids[booked] = self.db.execute(
-                "select id from who where booked=?", (booked,)
-            ).fetchone()[0]
+        ids = {booked: self._who(booked) for booked in {row.booked for row in rows}}
         self.db.executemany(
             "insert into log values(?,?,?,?,?,?,?)",
             (
@@ -260,6 +285,32 @@ class Index:
             return _state(*row)
         known = self.now_at(path)
         return State(known.obj, known.mode) if known else None
+
+    def rebook(self, after: int, path: bytes, obj: bytes, booked: str) -> None:
+        """Say anew who gave *path* the content *obj* since point *after*."""
+        where = "path=? and after=? and point>?"
+        if self.db.execute(f"select 1 from log where {where}", (path, obj, after)).fetchone():
+            self.db.execute(
+                f"update log set who=? where {where}", (self._who(booked), path, obj, after)
+            )
+
+    def only_between(self, path: bytes, obj: bytes, stop: int) -> bool:
+        """Whether *obj* came to *path* after point *stop*, and nothing else names it."""
+        if self.db.execute("select 1 from now where obj=?", (obj,)).fetchone():
+            return False
+        rows = self.db.execute(
+            "select path, after=?1, point from log where before=?1 or after=?1", (obj,)
+        ).fetchall()
+        return any(came for _, came, _ in rows) and all(
+            where == path and point > stop for where, _, point in rows
+        )
+
+    def not_kept(self, path: bytes, obj: bytes, instead: bytes) -> None:
+        """The content *obj* of *path* goes; *instead* stands where it stood."""
+        for side in ("before", "after"):
+            self.db.execute(
+                f"update log set {side}=? where path=? and {side}=?", (instead, path, obj)
+            )
 
     def by_hand_since(self, point: int, hand: str) -> set[bytes]:
         rows = self.db.execute(
@@ -334,7 +385,7 @@ class Index:
         with writing(self.db):
             for table in ("points", "log", "who", "now", "left_out", "left_gone", "putting_back"):
                 self.db.execute(f"delete from {table}")
-            self.db.execute("delete from meta where k='looked'")
+            self.db.execute("delete from meta where k in ('looked', 'slow')")
 
     def shrink(self) -> None:
         """Give the room of what was forgotten back to the disk."""
@@ -347,6 +398,13 @@ class Index:
             "select obj from now union select before from log union select after from log"
         )
         return {obj for (obj,) in rows if obj is not None}
+
+    def names(self, obj: bytes) -> bool:
+        """Whether ``now`` or a change names this content."""
+        sql = (
+            "select 1 from now where obj=?1 union all select 1 from log where before=?1 or after=?1"
+        )
+        return self.db.execute(sql, (obj,)).fetchone() is not None
 
     def held(self) -> int:
         """Bytes the index itself takes on the disk."""

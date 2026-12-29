@@ -19,6 +19,7 @@ from tests.shell_told import told
 from tests.test_ending_table import TEST, project
 from tests.test_shell_tools import _python
 from tests.test_work_points import Job, Ran, _puts, _run, _write, data, posix, root
+from tests.undo_chat import attach_undo
 from tstd.mock import Script
 from tstd.no_page import say_no_page
 from tstd.protocol import AssistantDelta, TaskListItem, UserTurn
@@ -38,7 +39,7 @@ DONE = listed((STEP, "done"))
 @pytest.fixture
 async def chat(project: Path) -> AsyncIterator[Chat]:
     chat = Chat(project)
-    chat.session.undo_home = project.parent / "data"
+    attach_undo(chat.session, project.parent / "data")
     yield chat
     await chat.close()
     close_all(project.parent / "data")
@@ -219,7 +220,7 @@ async def test_without_a_look_at_the_files_it_is_reviewed(project: Path) -> None
 @pytest.mark.parametrize("mode", ["end_check", "remind", "off"])
 async def test_the_other_settings_stay_as_they_were(project: Path, mode: Any) -> None:
     chat = Chat(project, mode=mode)
-    chat.session.undo_home = project.parent / "data"
+    attach_undo(chat.session, project.parent / "data")
     await chat.send("Fix the total.", _begin(), write(), shell(TEST), DONE, MET)
     await chat.close()
     close_all(project.parent / "data")

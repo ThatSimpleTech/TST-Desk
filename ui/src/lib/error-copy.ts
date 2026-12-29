@@ -32,6 +32,7 @@ export interface NoticeSpec {
 /** Title per notice code. The body is the daemon's own message. */
 const CHECKPOINT_NOTICE_TITLES: Record<string, string> = {
 	no_git: "Checkpoints are off",
+	undo_copying: "Keeping a copy first",
 	dirty_baseline: "Checkpoints skip your own changes",
 	rebase_in_progress: "Checkpoints paused",
 	git_error: "Checkpoint failed",

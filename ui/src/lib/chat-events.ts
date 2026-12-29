@@ -39,6 +39,7 @@ import { endingFromEvent } from "./turn-ending";
 import { chooseBoundSession, isTerminal } from "./session-binding";
 import { windowBindSessionId } from "./window-bind";
 import { runningCall } from "./work-status";
+import { addRestored, staysInChat } from "./undo-rows";
 
 /** The bridged session the pane holds while no list has named it yet, and
  *  the last list, so a hold released by a machine_list can be re-decided
@@ -1032,6 +1033,14 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       pushPart(currentAssistant(ctx, eventMs(event)), { kind: "steers", written }, clockOf(event));
       return;
     }
+    case "files_restored":
+      if (event.session_id === state.sessionId) addRestored(state.messages, event, ctx.allocateId(), eventMs(event));
+      return;
+    case "checkpoint_notice":
+      if (event.session_id === state.sessionId && staysInChat(event)) {
+        pushPart(currentAssistant(ctx, eventMs(event)), { kind: "moved", line: event.message }, clockOf(event));
+      }
+      return;
     case "verify_started":
       // The review holds the loop after turn_complete; Stop reaches it
       // (TD-5151), so the composer offers Stop until its result (TD-5158).

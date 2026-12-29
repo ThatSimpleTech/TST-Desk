@@ -624,6 +624,14 @@ async def test_the_browser_profile_is_a_count_and_a_size(daemon: Daemon) -> None
     assert SITE not in every and "IndexedDB" not in every
 
 
+def test_undo_is_a_count_and_a_size(tmp_path: Path) -> None:
+    kept = tmp_path / "undo" / "a-project" / "files"
+    kept.mkdir(parents=True)
+    (kept / "one").write_bytes(b"1" * 7)
+    (kept / "two").write_bytes(b"2" * 5)
+    assert folder_listing(tmp_path) == [{"name": "undo", "files": 2, "size_bytes": 12}]
+
+
 def test_the_agents_chrome_is_a_count_and_a_size(tmp_path: Path) -> None:
     """Its profile lies there while it runs, and after a kill until the next start (TD-5591)."""
     site = tmp_path / "browser-run" / "run-x" / "profile" / f"https_www.{SITE}.example_0"

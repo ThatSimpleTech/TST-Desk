@@ -52,6 +52,7 @@ from .protocol import (
 from .provider import ChatMessage, content_as_text
 from .session import Session
 from .store_recovery import keep_damaged
+from .undo_calls import GrokTurn
 
 log = get_logger("tstd.grok_loop")
 
@@ -528,8 +529,10 @@ async def grok_loop(
             await session.conversation_changed()
             # TD-5155: the turn is on disk, so the queue file lets it go.
             await session.user_turn_logged(queued)
+            covered = GrokTurn(session)
             try:
                 await ensure_started()
+                await covered.begins()
                 assert grok_id is not None
                 images = list(session.pending_images)
                 session.pending_images = []
@@ -575,6 +578,7 @@ async def grok_loop(
                             grok_id = None
                         break
                     await asyncio.sleep(0.05)
+                covered.over()
                 if session.cancel_requested:
                     break
                 if stopped or session.stop_turn_requested:
@@ -630,6 +634,8 @@ async def grok_loop(
                 await session.conversation_changed()
             except GrokEngineError as exc:
                 await _fail_turn(session, turn_start, exc)
+            finally:
+                covered.over()
     finally:
         await session.close_cu_session()
         session.grok_acp = None

@@ -160,6 +160,7 @@ import type {
   AuditRows,
   AuditRow,
   AuditExported,
+  UndoSize,
   UsageReport,
   UsageExported,
   LogTrimmed,
@@ -1439,6 +1440,18 @@ describe("Daemon event fixtures match TypeScript types", () => {
     expect(empty.files).toEqual([]);
   });
 
+  // TD-5585: from the undo store.
+  it("files_restore_preview, files_restored and undo_size of the undo store", () => {
+    const m = fixtures.files_restore_preview_project as FilesRestorePreview;
+    expect(m.covers).toBe("project");
+    expect(m.files.map((f) => f.by)).toEqual(["this", "this", "this", "other_chat", "hand", "unsure", "this"]);
+    expect(m.git_state?.map((g) => [g.folder, g.branch, g.commits])).toEqual([["", "main", 2]]);
+    const done = fixtures.files_restored_undo as FilesRestored;
+    expect([done.undo_point, done.undoes, done.git_state]).toEqual([41, null, [""]]);
+    const size = fixtures.undo_size_freed as UndoSize;
+    expect([size.size_bytes, size.freed_bytes]).toEqual([0, 1_288_490_189]);
+  });
+
   it("files_restored", () => {
     const m = fixtures.files_restored as FilesRestored;
     expect(m.type).toBe("files_restored");
@@ -1696,7 +1709,7 @@ describe("Daemon event fixtures match TypeScript types", () => {
 describe("All fixtures have required shape", () => {
   it("every client message has a type field", () => {
     const clientTypes = [
-      "hello", "open_workspace", "user_message", "user_message_steer", "fork_from", "set_branch", "preview_restore_files", "restore_files", "approve", "alert_seen", "deny",
+      "hello", "open_workspace", "user_message", "user_message_steer", "fork_from", "set_branch", "preview_restore_files", "restore_files", "preview_restore_files_undo", "restore_files_git", "get_undo_size", "free_up_undo", "approve", "alert_seen", "deny",
       "deny_no_reason", "approve_from_notification", "always_allow", "answer_question", "answer_question_declined", "review_plan", "review_plan_reject", "list_policy_rules", "revoke_policy_rule",
       "trust_workspace_config",
       "set_skip_all_approvals",
@@ -1764,7 +1777,7 @@ describe("All fixtures have required shape", () => {
 
   it("every daemon event has a type and seq field", () => {
     const eventTypes = [
-      "session_state", "conversation_reset", "files_restore_preview", "files_restored", "user_turn", "user_turn_steer", "user_turn_run_permissions", "assistant_delta", "assistant_reasoning", "assistant_delta_response", "assistant_retract", "assistant_retract_goal_met", "tool_call", "tool_result",
+      "session_state", "conversation_reset", "files_restore_preview", "files_restored", "files_restore_preview_project", "files_restored_undo", "undo_size", "undo_size_freed", "user_turn", "user_turn_steer", "user_turn_run_permissions", "assistant_delta", "assistant_reasoning", "assistant_delta_response", "assistant_retract", "assistant_retract_goal_met", "tool_call", "tool_result",
       "tool_result_truncated", "tool_result_diff", "tool_result_read_only", "tool_result_denied",
       "shell_output", "tool_progress", "approval_request", "approval_request_always_allow", "question_request", "question_answered", "plan_review", "plan_reviewed", "plan_reviewed_rejected", "plan_pinned", "plan_pinned_open", "decision_logged",
       "checkpoint_notice", "verify_result", "cost_update", "boundary_update", "boundary_update_config_trust", "turn_complete", "turn_complete_dropped", "turn_complete_left_open", "turn_retried", "provider_retry", "provider_retry_waiting",

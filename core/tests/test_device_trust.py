@@ -464,6 +464,8 @@ def _own_frames() -> dict[str, Any]:
             "plan_support_bundle": _msg("plan_support_bundle"),
             "save_support_bundle": _msg("save_support_bundle", plan_id="p1"),
             "continue_with_backup": _msg("continue_with_backup"),
+            "get_undo_size": _msg("get_undo_size"),
+            "free_up_undo": _msg("free_up_undo"),
             "restore_last_good_config": _msg("restore_last_good_config"),
             "revoke_folder_trust": _msg("revoke_folder_trust", folder="/work/project"),
             "decide_folder_trust": _msg(

@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .covered import note_written
 from .edit_hint import TextIndex, lines_text
 from .line_endings import EndedText, plain
 
@@ -125,6 +126,7 @@ def _fs_write(path: Path, content: str, append: bool, session: object | None) ->
     proposed = before + written if append else written
     _enforce_memory_cap(path, proposed, session)
     _atomic_write(path, proposed)
+    note_written(path, proposed.encode("utf-8"))
     verb = "appended to" if append else ("overwrote" if existed else "created")
     # The bytes on disk are not the ones the call sent, so say why.
     kept = f"; kept its {file.kind} line endings" if existed and written != content else ""
@@ -259,6 +261,7 @@ def _fs_edit(path: Path, edits: list[Edit], session: object | None) -> str:
     _enforce_memory_cap(path, proposed, session)
     # One write for the whole call: a batch is one change to the file.
     _atomic_write(path, proposed)
+    note_written(path, proposed.encode("utf-8"))
     counts = [each for each in done if isinstance(each, int)]
     if len(done) == 1:
         return f"edited {path}: replaced {_occurrences(counts[0])}"

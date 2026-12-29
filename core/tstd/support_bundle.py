@@ -384,15 +384,16 @@ def _worktrees(data_dir: Path) -> list[dict[str, Any]]:
 
 
 #: Top-level folders listed as one line, a file count and a size: a browser's
-#: profile names its storage after each site the agent visited.
-FOLDED = ("browser-profile", "browser-run")
+#: profile names its storage after each site the agent visited, and undo keeps
+#: thousands of files that say nothing by their names (TD-5585).
+FOLDED = ("browser-profile", "browser-run", "undo")
 
 
 def folder_listing(data_dir: Path) -> list[dict[str, Any]]:
     """Every file under *data_dir*: its name there and its size. Links are named, not followed.
 
     A session's artifacts are one line, a file count and a total size, no
-    names inside, and so is the browser's profile (:data:`FOLDED`). Each
+    names inside, and so are the browser's profile and undo (:data:`FOLDED`). Each
     worktree is one line too, numbered ``worktrees/1``,
     ``worktrees/2``, ... in sorted order: no name, not even the folder's.
     """

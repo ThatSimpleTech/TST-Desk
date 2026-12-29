@@ -346,26 +346,31 @@ export interface SetBranch extends ClientMessage {
 
 /** Ask what "Restore files to here" would undo for one user turn (TD-5125).
  *
- *  `turn_id` is that turn's `user_turn` id. Answered on this connection with
- *  `files_restore_preview`. Writes nothing. Refused mid-turn. */
+ *  `turn_id` is that turn's `user_turn` id. `undoes` asks for taking a restore back
+ *  instead: the `seq` of its `files_restored`, whose `turn_id` this is (TD-5585). Answered
+ *  on this connection with `files_restore_preview`. Writes nothing. Refused mid-turn. */
 export interface PreviewRestoreFiles extends ClientMessage {
   type: "preview_restore_files";
   session_id: string;
   turn_id: string;
+  undoes?: number | null;
 }
 
 /** Restore the files a `files_restore_preview` showed (TD-5125).
  *
  *  `plan_id` is the preview's. When the session branch or one of the files changed since,
  *  nothing is written and the answer is `restore_stale`. `include_hand_edited` names the
- *  hand-edited files the person ticked; every other hand-edited file is left alone. Refused
- *  mid-turn. Logged as `files_restored`. */
+ *  hand-edited files the person ticked; every other hand-edited file is left alone.
+ *  `git_state` names the folders whose git state goes back too, "" for the project's own
+ *  (TD-5585). Refused mid-turn. Logged as `files_restored`. */
 export interface RestoreFiles extends ClientMessage {
   type: "restore_files";
   session_id: string;
   turn_id: string;
   plan_id: string;
   include_hand_edited?: string[];
+  git_state?: string[];
+  undoes?: number | null;
 }
 
 /** Where a window's Approve or Deny came from (TD-5421): the card, or the OS notification's
@@ -1653,6 +1658,20 @@ export interface ContinueWithBackup extends ClientMessage {
   type: "continue_with_backup";
 }
 
+/** Ask how much of the disk undo takes for all projects (TD-5585).
+ *
+ *  Answered by `undo_size`. */
+export interface GetUndoSize extends ClientMessage {
+  type: "get_undo_size";
+}
+
+/** Forget everything that undo keeps, for all projects (TD-5585).
+ *
+ *  Answered by `undo_size` with `freed_bytes`. */
+export interface FreeUpUndo extends ClientMessage {
+  type: "free_up_undo";
+}
+
 /** Ask for the audit store's usage rollups (TD-1706).
  *
  *  The daemon answers with one `usage_report` carrying every bucket — session, day, and
@@ -2356,6 +2375,8 @@ export type ClientMessageUnion =
   | GetUsage
   | PlanDataBackup
   | ContinueWithBackup
+  | GetUndoSize
+  | FreeUpUndo
   | ExportUsage
   | GetAuditRows
   | ExportAudit
@@ -2516,19 +2537,60 @@ export interface ConversationReset extends DaemonEvent {
  *
  *  `change` is what restoring does: `modify` the content, `delete` a file the agent made,
  *  or `recreate` one it deleted. A `hand_edited` file was changed by something other than
- *  the agent after the agent did; it is left alone unless the person ticks it. */
+ *  the agent after the agent did; it is left alone unless the person ticks it.
+ *
+ *  From the undo store (TD-5585) each entry also says who changed it. `by`: `this` chat,
+ *  one of its background programs that is `running`, an `other_chat` (`chats` names those
+ *  that may have had a part, by session id), somebody by `hand`, or `unsure`. All but the
+ *  first two come with `hand_edited`. `by_command`: a command or an outside tool may have
+ *  had a part in it, not only a file tool. `keeps_others`: only the agent's part is taken
+ *  out, what others changed in the file stays. `lost`: it can't come back, and why.
+ *  `name_only`: the file holds keys, so `diff` leaves it out. */
 export interface RestoreFileEntry {
   path: string;
   change: "modify" | "delete" | "recreate";
   hand_edited: boolean;
+  kind?: "file" | "link" | "folder";
+  by?: "this" | "running" | "other_chat" | "hand" | "unsure" | null;
+  by_command?: boolean;
+  chats?: string[];
+  keeps_others?: boolean;
+  lost?: string | null;
+  name_only?: boolean;
+}
+
+/** A file or folder that a restore can't or didn't bring back, and why (TD-5585).
+ *
+ *  `path` is "." for the whole project. `why` is one of a few words, or what the system
+ *  said. */
+export interface RestoreLeftOut {
+  path: string;
+  why: string;
+}
+
+/** A repository of the project that is not as it was at the turn (TD-5585).
+ *
+ *  `folder` is "" for the project's own. A branch is null when there was no commit on it,
+ *  or none was checked out. `commits` go when the repository is put back, `commits_back`
+ *  come back; both 0 when only something else differs (what is staged, a tag, a stash), or
+ *  when git can't tell. */
+export interface RestoreGitState {
+  folder?: string;
+  by?: "this" | "running" | "other_chat" | "hand" | "unsure";
+  branch?: string | null;
+  branch_now?: string | null;
+  commits?: number;
+  commits_back?: number;
 }
 
 /** What "Restore files to here" would undo (TD-5125). This connection only.
  *
  *  `files` is every file the agent changed since the turn, with paths relative to the
  *  repository; `diff` shows each from how it was then to how it is now (the changes a
- *  restore takes away), cut at a size limit when `diff_truncated`. No files means nothing
- *  to restore. */
+ *  restore takes away), cut at a size limit when `diff_truncated`. `covers` says whether
+ *  every change of the project's files is known or only the agent's own file edits, and
+ *  `not_covered` what is missing even so (TD-5585). No files and no `git_state` means
+ *  nothing to restore. */
 export interface FilesRestorePreview extends DaemonEvent {
   type: "files_restore_preview";
   session_id: string;
@@ -2537,6 +2599,10 @@ export interface FilesRestorePreview extends DaemonEvent {
   files: RestoreFileEntry[];
   diff: string;
   diff_truncated: boolean;
+  covers?: "file_edits" | "project";
+  not_covered?: RestoreLeftOut[];
+  git_state?: RestoreGitState[];
+  undoes?: number | null;
 }
 
 /** Answer to `extract_attachment` (TD-5131). This connection only.
@@ -2566,7 +2632,8 @@ export interface AttachmentExtracted extends DaemonEvent {
  *  `restored` were written, `removed` were deleted, `left_alone` are the hand-edited files
  *  nobody ticked, and `lfs_pointers` were written as a git-lfs pointer because the object
  *  is not stored locally. All are named from `root`, the folder of the repository; an
- *  engine from before TD-5582 leaves it out. */
+ *  engine from before TD-5582 leaves it out. `undo_point` is where the undo store keeps the
+ *  files as they were just before (TD-5585): with it this can be taken back. */
 export interface FilesRestored extends DaemonEvent {
   type: "files_restored";
   session_id: string;
@@ -2576,6 +2643,10 @@ export interface FilesRestored extends DaemonEvent {
   left_alone: string[];
   lfs_pointers: string[];
   root?: string;
+  not_done?: RestoreLeftOut[];
+  git_state?: string[];
+  undo_point?: number | null;
+  undoes?: number | null;
 }
 
 /** Where a message sent mid-turn joined the running turn (TD-5112).
@@ -3903,12 +3974,12 @@ export type GoalAnswer = "closer" | "not_closer" | "not_sure" | "needs_user" | "
  *  have left missing without a clear end, "" when none said what, null when nothing is. An
  *  item that is not `closer` is reopened, unless `kept`: no change was seen since it was
  *  last reopened, so it stays done and the comparison with the goal settles it. A
- *  `not_closer` step is undone from its checkpoint, or outside git from its copies
- *  (TD-5478), unless `kept` (the model said why it stays): `undone` lists the files put
- *  back, and `undo_note` says why nothing was undone, or, from copies, what was not. A
- *  `not_sure` step waits for its check, unless `kept`: no change was seen since the last
- *  not sure, so it is left as it is. An item that falls short is reopened; `kept`, it stays
- *  done, since nothing changed after it was reopened last (TD-5521). */
+ *  `not_closer` step is undone from the chat's undo (TD-5478, TD-5585), unless `kept` (the
+ *  model said why it stays): `undone` lists the files put back, and `undo_note` says why
+ *  nothing was undone, or what was not. A `not_sure` step waits for its check, unless
+ *  `kept`: no change was seen since the last not sure, so it is left as it is. An item that
+ *  falls short is reopened; `kept`, it stays done, since nothing changed after it was
+ *  reopened last (TD-5521). */
 export interface GoalCheck extends DaemonEvent {
   type: "goal_check";
   session_id: string;
@@ -5762,6 +5833,13 @@ export interface DataBackupDone extends DaemonEvent {
   error?: string;
 }
 
+/** What undo takes on the disk, and what was just freed (TD-5585). This connection only. */
+export interface UndoSize extends DaemonEvent {
+  type: "undo_size";
+  size_bytes: number;
+  freed_bytes?: number | null;
+}
+
 /** Response to `get_usage` (TD-1706): every bucket, split by tier.
  *
  *  Connection-scoped like `diagnostics_report`, so its seq is fixed at 1 — the audit
@@ -6755,6 +6833,7 @@ export type DaemonEventUnion =
   | UserMessageAccepted
   | DataBackupPlan
   | DataBackupDone
+  | UndoSize
   | UsageExported
   | AuditRows
   | AuditExported

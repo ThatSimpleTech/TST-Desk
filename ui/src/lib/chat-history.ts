@@ -225,7 +225,12 @@ export function noticeCopy(
     const turns = row.foldedTurns ?? 0;
     return `${turns} earlier ${turns === 1 ? "turn was" : "turns were"} summarized to save room.`;
   }
-  if (row.notice === "handover" || row.notice === "recovered" || row.notice === "shortened") {
+  if (
+    row.notice === "handover" ||
+    row.notice === "recovered" ||
+    row.notice === "shortened" ||
+    row.notice === "restored"
+  ) {
     return row.text ?? "";
   }
   if (row.notice === "truncated") return "Older messages in this chat are not shown.";
