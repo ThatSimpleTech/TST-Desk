@@ -92,6 +92,8 @@ class AlertDesk private constructor(private val context: Context) : AlertPlace {
 
     override fun canShow() = wish.on && notices.allowed()
 
+    override fun hidden(alert: Alert) = notices.hidden(alert)
+
     override var who: String
         get() = memory.who
         set(value) {

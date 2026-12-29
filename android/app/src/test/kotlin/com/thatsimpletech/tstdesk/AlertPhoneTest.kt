@@ -193,6 +193,67 @@ class AlertPhoneTest {
         until("both are up again") { shown("a1") != null && shown("a2") != null }
     }
 
+    // ── The kinds of notice in Android's settings ────────────────────────
+
+    private val long = question("long", "a".repeat(60))
+    private val short = question("short")
+    private val ending = StandInComputer.ending("end")
+
+    private fun StandInComputer.Line.confirmed() = heard("alert_seen").getJSONArray("ids").map(Any::toString)
+
+    @Test
+    fun withTheLongerCommandsOffTheSwitchSaysSoAndNobodyIsToldTheyWereSeen() = withComputer { computer ->
+        turn(NoticeKind.NEEDS_YOU_LONG, on = false)
+        computer.open = listOf(long, short, ending)
+        wake(ACTION_OPENED)
+        until("the others are up") { shown("short") != null && shown("end") != null }
+        assertEquals(listOf("short", "end"), computer.next().confirmed())
+        assertEquals("Alerts are on. Android hides \"Needs you, longer commands\".", told().getString("line"))
+        assertFalse("the page offers Android's settings", told().getBoolean("notices"))
+        // Turned on again, the question that still waits comes.
+        turn(NoticeKind.NEEDS_YOU_LONG, on = true)
+        wake(ACTION_OPENED)
+        until("the long one is up") { shown("long") != null }
+        assertEquals("Alerts are on.", told().getString("line"))
+        assertTrue(told().getBoolean("notices"))
+    }
+
+    @Test
+    fun withTheQuestionsOffTheEndingsStillCome() = withComputer { computer ->
+        turn(NoticeKind.NEEDS_YOU, on = false)
+        computer.open = listOf(short, ending)
+        wake(ACTION_OPENED)
+        until("the ending is up") { shown("end") != null }
+        assertEquals(listOf("end"), computer.next().confirmed())
+        assertEquals("Alerts are on. Android hides \"Needs you\".", told().getString("line"))
+    }
+
+    @Test
+    fun endingsThatThePersonHasSilencedAreNoNewsLaterAndLeaveNoButtons() = withComputer { computer ->
+        turn(NoticeKind.ENDINGS, on = false)
+        computer.open = listOf(short, ending)
+        wake(ACTION_OPENED)
+        until("the question is up") { shown("short") != null }
+        val line = computer.next()
+        assertEquals(listOf("short", "end"), line.confirmed())
+        assertEquals("Alerts are on. Android hides \"Finished or failed\".", told().getString("line"))
+        assertTrue("nothing the person needs is missing", told().getBoolean("notices"))
+        press("short", AlertButton.APPROVE)
+        line.heard("approve")
+        line.say(StandInComputer.over("short", "denied", "Denied on the computer."))
+        until("its last words have no place, but it is over") { shown("short") == null }
+    }
+
+    @Test
+    fun withEveryKindOffThereIsNoLine() = withComputer { computer ->
+        NoticeKind.entries.forEach { turn(it, on = false) }
+        wake(ACTION_OPENED)
+        until("it says so") { AlertStanding(alertsFolder(context)).read() == LinkState.NO_NOTICES }
+        assertNull(computer.lines.poll())
+        assertEquals("Android doesn't let TST Desk show alerts.", told().getString("line"))
+        assertFalse(told().getBoolean("notices"))
+    }
+
     @Test
     fun theServiceIsInFrontAndLooksWhenTheNetworkChanges() = withComputer { computer ->
         allowService()

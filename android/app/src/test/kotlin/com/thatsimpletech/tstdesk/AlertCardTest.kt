@@ -68,6 +68,29 @@ class AlertCardTest {
     }
 
     @Test
+    fun whatBecameOfAPressIsSeenAlsoWithTheLongerCommandsOff() {
+        val off = setOf(NoticeKind.NEEDS_YOU_LONG)
+        val told = alertCard(question(), "Not sent. ${AlertWords.IS_TAILSCALE_ON}", rows = 1.0, sdk = 35, off)
+        assertEquals(NoticeKind.NEEDS_YOU, told.kind)
+        // It can pop up there, and the command is not in its one line.
+        assertFalse(told.has(AlertButton.APPROVE))
+        assertTrue(told.has(AlertButton.DENY) && told.has(AlertButton.OPEN))
+        // Without a press it stays what the person has turned off, and the other kinds are as ever.
+        assertEquals(NoticeKind.NEEDS_YOU_LONG, alertCard(question(), null, rows = 2.0, sdk = 35, off).kind)
+        assertEquals(alertCard(question(), null, rows = 1.0, sdk = 35), alertCard(question(), null, rows = 1.0, sdk = 35, off))
+    }
+
+    @Test
+    fun theSwitchNamesTheKindsThatAreOff() {
+        assertEquals("", AlertWords.hidden(emptySet()))
+        assertEquals(" Android hides \"Needs you\".", AlertWords.hidden(setOf(NoticeKind.NEEDS_YOU)))
+        assertEquals(
+            " Android hides \"Needs you, longer commands\" and \"Finished or failed\".",
+            AlertWords.hidden(setOf(NoticeKind.NEEDS_YOU_LONG, NoticeKind.ENDINGS)),
+        )
+    }
+
+    @Test
     fun rowsAreHalfTheSmallerSideOfTheScreen() {
         assertEquals(1.0, rowsOf(width = 206f, smallerSide = 412), 0.0)
         assertEquals(10.0, rowsOf(width = 2060f, smallerSide = 412), 0.0)

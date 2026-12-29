@@ -28,20 +28,26 @@ class AlertNotices(private val context: Context) {
     private val manager = context.getSystemService(NotificationManager::class.java)
 
     init {
-        for ((id, name, importance) in listOf(
-            Triple(QUIET, "Connection", NotificationManager.IMPORTANCE_LOW),
-            Triple(NoticeKind.NEEDS_YOU.channel, "Needs you", NotificationManager.IMPORTANCE_HIGH),
-            // Rings, but doesn't pop up: a pop-up shows the buttons and may cut the line above them to one row.
-            Triple(NoticeKind.NEEDS_YOU_LONG.channel, "Needs you, longer commands", NotificationManager.IMPORTANCE_DEFAULT),
-            Triple(NoticeKind.ENDINGS.channel, "Finished or failed", NotificationManager.IMPORTANCE_DEFAULT),
-        )) {
-            manager.createNotificationChannel(NotificationChannel(id, name, importance))
+        manager.createNotificationChannel(NotificationChannel(QUIET, "Connection", NotificationManager.IMPORTANCE_LOW))
+        for (kind in NoticeKind.entries) {
+            // The others ring, but don't pop up: a pop-up shows the buttons and may cut the line above them to one row.
+            val importance = if (kind == NoticeKind.NEEDS_YOU) NotificationManager.IMPORTANCE_HIGH else NotificationManager.IMPORTANCE_DEFAULT
+            manager.createNotificationChannel(NotificationChannel(kind.channel, kind.label, importance))
         }
     }
 
-    /** Whether the person lets this app show its questions, in Android's own settings. */
-    fun allowed(): Boolean = manager.areNotificationsEnabled() &&
-        manager.getNotificationChannel(NoticeKind.NEEDS_YOU.channel)?.importance != NotificationManager.IMPORTANCE_NONE
+    /** The kinds that the person has turned off in Android's own settings. */
+    fun off(): Set<NoticeKind> = NoticeKind.entries.filterTo(LinkedHashSet()) {
+        manager.getNotificationChannel(it.channel)?.importance == NotificationManager.IMPORTANCE_NONE
+    }
+
+    /** Whether the person lets this app show any of its alerts. */
+    fun allowed(): Boolean = manager.areNotificationsEnabled() && off().size < NoticeKind.entries.size
+
+    /** Whether Android would drop [alert], because its kind is off. */
+    fun hidden(alert: Alert): Boolean = off().let { card(alert, null, it).kind in it }
+
+    private fun card(alert: Alert, note: String?, off: Set<NoticeKind>) = alertCard(alert, note, rows(alert.text), Build.VERSION.SDK_INT, off)
 
     /** The one that stays while the alerts are on. */
     fun quiet(state: LinkState, vpn: Boolean): Notification {
@@ -74,7 +80,7 @@ class AlertNotices(private val context: Context) {
         if (!alert.waits && alert.chat.isNotEmpty()) {
             up().filter { !it.alert.waits && it.alert.chat == alert.chat && it.alert.id != alert.id }.forEach { leave(it.alert.id) }
         }
-        val card = alertCard(alert, note, rows(alert.text), Build.VERSION.SDK_INT)
+        val card = card(alert, note, off())
         val built = plain(alert, card.kind, card.whole, card.line)
         built.extras.putBoolean(EXTRA_UNSURE, unsure)
         card.buttons.forEach { built.addAction(button(it, alert)) }
@@ -82,8 +88,11 @@ class AlertNotices(private val context: Context) {
     }
 
     /** The last words about a question. */
-    fun say(alert: Alert, words: String) =
+    fun say(alert: Alert, words: String) {
+        // Android drops what comes on a kind that is off, and the question's own notice would stay with its buttons.
+        if (NoticeKind.ENDINGS in off()) return leave(alert.id)
         manager.notify(alert.id, ALERT_ID, plain(alert.closed(), NoticeKind.ENDINGS, "${alert.text}\n$words", words).build())
+    }
 
     fun leave(id: String) = manager.cancel(id, ALERT_ID)
 

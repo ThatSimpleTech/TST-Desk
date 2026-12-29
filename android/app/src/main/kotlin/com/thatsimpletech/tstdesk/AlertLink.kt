@@ -16,6 +16,9 @@ interface AlertPlace {
     /** Whether Android lets this app show notices. What can't be shown isn't confirmed either. */
     fun canShow(): Boolean
 
+    /** Whether the person has turned off [alert]'s kind in Android's settings. */
+    fun hidden(alert: Alert): Boolean
+
     /** The computer this phone's notices belong to ([AlertTarget.who]). Setting another one takes them all away. */
     var who: String
 
@@ -392,11 +395,16 @@ class AlertLink(
         confirm(from, shown.map { it.id })
     }
 
-    /** False when it could not be shown: the computer keeps it then. */
+    /** False when it could not be shown: the computer isn't told that anybody has seen it. */
     private fun one(alert: Alert): Boolean {
         if (alert.open) open[alert.id] = alert
         if (place.shown(alert)) return true
         if (!place.canShow()) return false
+        if (place.hidden(alert)) {
+            place.diary("hidden by Android's settings: ${alert.kind}")
+            // An ending that the person doesn't want to see is done with. Somebody who is needed isn't.
+            return !alert.needsYou
+        }
         place.diary("alert: ${alert.kind}")
         place.show(alert)
         return true

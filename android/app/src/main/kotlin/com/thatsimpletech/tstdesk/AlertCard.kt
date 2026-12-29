@@ -50,11 +50,19 @@ data class CardButton(val which: AlertButton, val way: PressWay, val address: St
 /** A notice: [line] is what stands there folded and in a pop-up, [whole] what stands there unfolded. */
 data class AlertCard(val kind: NoticeKind, val line: String, val whole: String, val buttons: List<CardButton>)
 
-/** [rows]: how many rows of this phone the alert's text fills ([rowsOf]). [note]: what became of a press. */
-fun alertCard(alert: Alert, note: String?, rows: Double, sdk: Int): AlertCard {
-    val buttons = alertButtons(alert, fits = rows <= FULL_ROWS)
+/**
+ * [rows]: how many rows of this phone the alert's text fills ([rowsOf]).
+ * [note]: what became of a press. [off]: the kinds that Android doesn't show,
+ * because the person has turned them off.
+ */
+fun alertCard(alert: Alert, note: String?, rows: Double, sdk: Int, off: Set<NoticeKind> = emptySet()): AlertCard {
+    val all = alertButtons(alert, fits = rows <= FULL_ROWS)
+    val usual = noticeKind(alert, all, note, oneRow = rows <= ONE_ROW)
+    // What became of the person's own press has to be seen: where the usual kind is off, without Approve, which mustn't pop up there.
+    val moved = note != null && usual == NoticeKind.NEEDS_YOU_LONG && usual in off
+    val buttons = if (moved) all - AlertButton.APPROVE else all
     return AlertCard(
-        kind = noticeKind(alert, buttons, note, oneRow = rows <= ONE_ROW),
+        kind = if (moved) NoticeKind.NEEDS_YOU else usual,
         line = note ?: alert.text,
         whole = listOfNotNull(alert.text.ifEmpty { null }, note).joinToString("\n"),
         buttons = buttons.map { which ->

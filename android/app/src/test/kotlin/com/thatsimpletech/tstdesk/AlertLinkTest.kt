@@ -39,6 +39,7 @@ class AlertLinkTest {
 
         override fun saved() = saved
         override fun canShow() = notices
+        override fun hidden(alert: Alert) = false
         override var who = ""
             set(value) {
                 field = value

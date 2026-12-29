@@ -105,6 +105,19 @@ class StandInPhone(android: Int = 35) : AutoCloseable {
         wiped.send()
     }
 
+    /** In Android's own settings the person turns one kind of this app's notices off, or on again. */
+    fun turn(kind: NoticeKind, on: Boolean) {
+        AlertNotices(context)
+        notices.channels.getValue(kind.channel).importance = if (on) NotificationManager.IMPORTANCE_HIGH else NotificationManager.IMPORTANCE_NONE
+    }
+
+    /** What the switch in Settings is told. */
+    fun told(): org.json.JSONObject {
+        var told = ""
+        AlertSwitch(android.app.Activity()) { told = it }.tell()
+        return org.json.JSONObject(told)
+    }
+
     fun until(what: String, holds: () -> Boolean) {
         val end = System.nanoTime() + 5_000_000_000
         while (!holds()) {

@@ -139,10 +139,13 @@ class AlertSwitch(private val activity: Activity, private val tellPage: (String)
     private fun look() = activity.sendBroadcast(Intent(activity, AlertReceiver::class.java).setAction(ACTION_OPENED))
 
     fun tell() {
-        val on = wish.on
-        val notices = notices()
-        val state = if (notices) AlertStanding(alertsFolder(activity)).read() else LinkState.NO_NOTICES
-        tellPage(alertsJson(on, notices, background(), if (on) AlertWords.line(state, vpn()) else ""))
+        if (!wish.on) return tellPage(alertsJson(false, notices(), background(), ""))
+        val any = notices()
+        val off = if (any) AlertNotices(activity).off() else emptySet()
+        val state = if (any) AlertStanding(alertsFolder(activity)).read() else LinkState.NO_NOTICES
+        // Endings may be silenced and nothing is missing. A question may not: the page offers Android's settings then.
+        val asks = NoticeKind.NEEDS_YOU !in off && NoticeKind.NEEDS_YOU_LONG !in off
+        tellPage(alertsJson(true, any && asks, background(), AlertWords.line(state, vpn()) + AlertWords.hidden(off)))
     }
 
     /** The same question [AlertNotices.allowed] asks, without making the channels before the switch is on. */

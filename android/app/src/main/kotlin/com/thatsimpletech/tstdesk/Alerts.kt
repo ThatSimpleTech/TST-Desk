@@ -164,8 +164,12 @@ fun alertButtons(alert: Alert, fits: Boolean): List<AlertButton> {
     )
 }
 
-/** Android's channels for the alerts. The person can silence each of them alone. */
-enum class NoticeKind(val channel: String) { NEEDS_YOU("needs_you"), NEEDS_YOU_LONG("needs_you_long"), ENDINGS("endings") }
+/** Android's channels for the alerts, by the names its settings show. The person can turn off each of them alone. */
+enum class NoticeKind(val channel: String, val label: String) {
+    NEEDS_YOU("needs_you", "Needs you"),
+    NEEDS_YOU_LONG("needs_you_long", "Needs you, longer commands"),
+    ENDINGS("endings", "Finished or failed"),
+}
 
 /**
  * Only [NoticeKind.NEEDS_YOU] pops up, and a pop-up shows the buttons under one
@@ -212,6 +216,10 @@ object AlertWords {
         val (title, line) = of(state, vpn)
         return if (line.isEmpty()) title.trimEnd('.').let { if (it.endsWith('…')) it else "$it." } else "$title. $line"
     }
+
+    /** For the switch, when the person has turned [off] some of the kinds in Android's settings. All of them: NO_NOTICES. */
+    fun hidden(off: Set<NoticeKind>): String =
+        if (off.isEmpty()) "" else " Android hides ${off.joinToString(" and ") { "\"${it.label}\"" }}."
 
     /** A press that never left the phone. */
     fun notSent(state: LinkState, vpn: Boolean): String = "Not sent. " + when (state) {
