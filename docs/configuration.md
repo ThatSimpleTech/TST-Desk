@@ -646,7 +646,7 @@ answer falls back to the unjudged behavior, never to a block.
 | Key | Type | Default | Effect |
 |---|---|---|---|
 | `verification` | bool | `false` | After an actuating desktop/browser tool succeeds, judge whether it had its intended effect from a bounded text before/after state (TD-709). A refuted actuation is annotated on the tool result so the loop can re-check or retry. Never a screenshot; never raw page content. |
-| `semantic_breaker` | bool | `false` | Unattended runs gain a fifth circuit breaker (TD-710): N consecutive no-progress judgments trip `breaker:no_semantic_progress` as a fault report. Inert on any judgment failure. |
+| `semantic_breaker` | bool | `false` | After each step of an unattended run, a model looks at whether the last steps lead anywhere (TD-710). After three in a row that don't, the agent is told to try another way; the run goes on, and nothing of it shows in the chat (TD-5593). Inert on any judgment failure. |
 | `candidate_selection` | bool | `false` | Adds the `browser_pick` tool (TD-711): act-by-description — code extracts `{index, tag, role, accessible_name, bounding_box}` per candidate, the configured judgment backend picks one, and the click lands on its box. No page text, HTML, cookies, or URL crosses the boundary; no confident match refuses with fallback guidance. |
 | `confidence_threshold` | float 0–1 | `0.6` | Minimum confidence to assert a judgment. Below it the feature treats the answer as unavailable. |
 | `max_state_chars` | int | `2000` | Per-field cap on the state text sent to the backend. |
@@ -4336,7 +4336,7 @@ also after a `cd`, on a second line, in `$( )` and in `bash -c '…'`. A form th
 `copy`, `git checkout … -- FILE`, a script) asks through the shell floor below. Unlike a steering
 file, you can approve the write. An `auto` policy rule cannot pre-approve it (§4.4), and
 "Always allow" is not offered. Reads are unaffected. Skip-all runs these writes without asking,
-like every other Class C ask (§4.4); an autonomous run stops on them.
+like every other Class C ask (§4.4); an autonomous run is refused them and goes on.
 
 Every git command the daemon runs itself (checkpoints, memory commits, the charter sign, the
 workspace manifest, `fs_grep`, the autonomy gate and summary, revert, Restore files to here,
@@ -4415,7 +4415,8 @@ writes will run. "Always allow this in this workspace" still writes a rule for t
 exact command, not a blanket `shell: **`. A `never` rule still refuses.
 
 **Dangerous commands are Class C (APPROVE-02, TD-5579).** The card shows such a command as dangerous and
-doesn't offer "Always allow", and an autonomous run stops on it. It is one that deletes, overwrites or
+doesn't offer "Always allow". An autonomous run is refused it, goes on with the rest, and names it at the
+end (TD-5593). It is one that deletes, overwrites or
 moves something outside the workspace, deletes the workspace itself, runs as root (`sudo`), works on
 a disk, force-pushes (`git push --force`, `-f`, `+main`), deletes files git doesn't know
 (`git clean -f`), installs a system package (`apt install`, `brew install`), or shows or copies a stored
@@ -4585,6 +4586,14 @@ gets the note again after every four more, and its own time and budget limits st
 Nothing else pauses a long turn: there is no tool-free progress question and no ceiling on calls
 without a write (TD-5464). Unattended autonomy runs keep the charter breakers and do not take
 this check.
+
+**What stops an unattended run (TD-5593).** The definition of done is met; a cap is reached; you press
+Stop; no line of the definition of done is green for three steps in a row, one file is written 15 times
+without another green line, or the same calls come back three times (the charter's stop conditions can
+change these numbers); the check against the objective finds drift twice in a row; or every step left on
+its list waits for you, and then the message says so. A step that only you can allow doesn't stop it: the
+agent is refused, tries another way or goes on with the rest, and the message at the end names what was
+refused. That a run gets no further doesn't stop it either: the agent alone is told.
 
 **A delegated child runs inside these caps too.** The `delegate` tool starts a one-level child
 on the worker tier. It gets at most 8 model calls. Its calls count on the session's `max_iterations` together with

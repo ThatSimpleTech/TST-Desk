@@ -2816,10 +2816,6 @@ async def agent_loop(
             )
             session.snapshot_branches()
             return "over"
-        if session.autonomy and session.autonomy_class_c:
-            await _emit_turn_complete(session, tier, turn_start, tracker)
-            session.snapshot_branches()
-            return "over" if await advance_autonomy(session) else "closed"
         # The batch is answered; a message sent while it ran
         # joins before the next model call (2c.6, TD-5112).
         last_batch = call_ids

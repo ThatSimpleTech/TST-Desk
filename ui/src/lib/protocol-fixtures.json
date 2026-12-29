@@ -2392,7 +2392,8 @@
     "ledger_excerpt": "## 2026-08-26T12:00:00Z \u00b7 Class A \u00b7 commit abc123\n**Chose:** format\n**Why:** ruff",
     "steering_proposals": [
       "AGENTS.md (replace)"
-    ]
+    ],
+    "waiting": []
   },
   "memory_files": {
     "type": "memory_files",

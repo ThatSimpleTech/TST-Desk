@@ -18,8 +18,8 @@ from tests.test_loop import start_loop as start_text_loop
 from tstd.autonomy.dod import DodItemResult, DodPoll
 from tstd.autonomy.ledger import DecisionLedger, LedgerEntry
 from tstd.autonomy.runner import (
-    CLASS_C_STOP,
     DOD_MET,
+    WAITS_FOR_YOU,
     advance_autonomy,
     notify_autonomy_stop,
     should_notify,
@@ -43,7 +43,7 @@ def _summaries(session: Session) -> list[AutonomySummary]:
 
 class TestShouldNotify:
     def test_known_stops_and_breaker_prefix(self) -> None:
-        assert should_notify(CLASS_C_STOP)
+        assert should_notify(WAITS_FOR_YOU)
         assert should_notify(DOD_MET)
         assert should_notify("iteration cap exceeded: 2 >= 2")
         assert should_notify("spend cap exceeded")
@@ -121,8 +121,8 @@ class TestInteractiveNeverEmits:
 class TestRedaction:
     async def test_key_shaped_refusal_is_not_raw(self, tmp_path: Path) -> None:
         session = Session(str(tmp_path))
-        notified = _wire_autonomy(session, make_charter())
-        session.mark_class_c(f"blocked because {SECRET}")
+        notified = _wire_autonomy(session, make_charter(max_iterations=1))
+        session.note_refusal(f"blocked because {SECRET}")
         assert await advance_autonomy(session) is False
         events = _summaries(session)
         assert events

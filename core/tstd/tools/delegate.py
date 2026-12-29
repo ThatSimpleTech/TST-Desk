@@ -1034,7 +1034,7 @@ def _child_dispatcher(
     child_dispatcher.ask_everything_fn = parent_dispatcher.ask_everything_fn
     child_dispatcher.autonomy_fn = parent_dispatcher.autonomy_fn
     child_dispatcher.run_permissions_fn = parent_dispatcher.run_permissions_fn
-    child_dispatcher.on_class_c = parent_dispatcher.on_class_c
+    child_dispatcher.on_refused = parent_dispatcher.on_refused
     # A named worker's rules sit beside the parent's (TD-5133); they can
     # only tighten, and a generic child has none.
     child_dispatcher.worker_rules = (

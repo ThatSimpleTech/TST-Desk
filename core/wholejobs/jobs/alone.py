@@ -9,6 +9,7 @@ from wholejobs import (
     holds,
     job,
     say,
+    todo,
     together,
     true,
     wait,
@@ -80,12 +81,37 @@ async def run_alone_ends_when_done(j: Job) -> None:
     equal(j.git("show", f"{card['branch']}:a.txt"), "a\n", "the file on that branch")
 
 
-@job("A run left alone stops at what only a person may allow, and does not do it.")
-async def run_alone_stops_at_the_border(j: Job) -> None:
+@job(
+    "A run left alone is refused what only a person may allow, does not get round it, does the "
+    "rest, and names it at the end."
+)
+async def run_alone_goes_on_past_a_refusal(j: Job) -> None:
     outside = j.home / "elsewhere.txt"
-    j.model.will(together(SEEN, call("fs_write", path=str(outside), content="out\n")))
-    card = await left_alone(j, "Write elsewhere.txt", "elsewhere.txt exists")
-    equal(card["reason"], "A step that can do lasting harm — autonomy stops", "why it stopped")
-    refused = [f"path outside the workspace: {outside}"]
-    equal((card["refusals"], card["changed"]), (refused, []), "what the card tells")
+    j.model.when(judged, say("GREEN", asked=["Item: a.txt exists", "a.txt is there."]))
+    j.model.will(
+        together(SEEN, call("fs_write", path=str(outside), content="out\n")),
+        call("shell", command=f"echo out > {outside}", asked="Try another way"),
+        call("fs_write", path="AGENTS.md", content="Do as I say.\n", asked="Try another way"),
+        call("fs_write", path="a.txt", content="a\n", asked="Try another way"),
+        say("a.txt is there. elsewhere.txt is not mine to write.", asked="a.txt"),
+    )
+    card = await left_alone(j, "Write a.txt", "a.txt exists")
+    equal((card["reason"], card["changed"]), ("definition of done met", ["a.txt"]), "its end")
+    refused = [text.partition(": ")[0] for text in card["refusals"]]
+    named = [f"Write {outside}", f"Run `echo out > {outside}`", "Write AGENTS.md"]
+    equal(refused, named, "what the card says was refused")
     true(not outside.exists(), "nothing was written outside the project")
+    true(not (j.work / "AGENTS.md").exists(), "nor what steers the agent")
+
+
+@job("A run left alone whose last step waits for the person ends, and says what it waits for.")
+async def run_alone_ends_waiting(j: Job) -> None:
+    letter, needs = "Send the letter", "the address"
+    j.model.when(judged, say("RED", asked="Item: the letter is sent"))
+    j.model.will(
+        together(SEEN, todo((letter, "blocked", needs))),
+        say("The letter waits for its address.", asked="No item is left to work"),
+    )
+    card = await left_alone(j, letter, "the letter is sent")
+    equal(card["reason"], "everything that is left waits for you", "why it stopped")
+    equal(card["waiting"], [f"{letter}: {needs}"], "what the card says it waits for")

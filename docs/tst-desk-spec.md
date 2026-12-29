@@ -493,7 +493,7 @@ Every decision the agent faces is classified before it acts.
 |---|---|---|---|
 | **A — Taste** | Reversible, inside the workspace, no contract with anything external | Animation timing, spacing, colors, copy wording, file/variable naming, clock placement, transition curves, log format | **Decide. Log. Never ask.** |
 | **B — Structural** | Reversible but costly to unwind; affects other code | Schema shape, module boundaries, new dependency, API surface, error-handling strategy | **Decide if the charter covers it. Log with rationale. Surface in the summary for review.** |
-| **C — Boundary** | Irreversible, outside the workspace, or over a declared cap | Writes outside workspace, network calls to new hosts, system package installs, credential access, deleting untracked files, force-push, exceeding spend/time cap, anything the charter forbids | **Stop. Always. Notify.** |
+| **C — Boundary** | Irreversible, outside the workspace, or over a declared cap | Writes outside workspace, network calls to new hosts, system package installs, credential access, deleting untracked files, force-push, exceeding spend/time cap, anything the charter forbids | **Don't do it. Tell the agent, which tries another way and goes on with the rest. What only the user can allow is named at the end. Notify.** |
 
 Class A is the entire point of the feature. Be aggressive here — an agent that asks about
 Class A decisions has failed at autonomy.
@@ -541,7 +541,6 @@ stop_conditions:
   - "definition_of_done met"
   - "tests red for 3 consecutive iterations"
   - "same file modified 5+ times without test improvement"
-  - "any Class C decision"
 ```
 
 `source_of_truth` is what makes "it has the entire sprint document" real — those files are
@@ -595,8 +594,6 @@ notified with a summary.
 - spend cap or wall-clock cap reached
 - tests red for N consecutive iterations
 - same file thrashed N+ times with no test improvement
-- no measurable progress against definition-of-done for N iterations
-- any Class C decision
 - loop detection (repeated identical tool calls)
 
 ### 12.8 Checkpointing

@@ -469,11 +469,11 @@ def resolve_explained(
             decision.rule,
         )
     # TD-4101: autonomy never prompts A/B and never auto-runs C.
-    # Applied after skip-all so a Class C skip-all grant still stops.
-    if autonomy and decision_class is DecisionClass.C:
+    # Applied after skip-all so a Class C skip-all grant is still refused.
+    if autonomy and decision_class is DecisionClass.C and decision.effect != "never":
         return PolicyDecision(
             "never",
-            "autonomy: steps that can do lasting harm stop the run",
+            "it can do lasting harm, and only the user can allow that",
             decision.rule,
         )
     if autonomy and decision.effect == "ask":

@@ -8242,7 +8242,7 @@ class Daemon:
             or (tool in ("shell", "shell_job") and self.config.closed("shell"))
         )
         tool_dispatcher.autonomy_fn = lambda: sess.autonomy
-        tool_dispatcher.on_class_c = sess.mark_class_c
+        tool_dispatcher.on_refused = sess.note_refusal
         sess.persist_dir = self._session_persist.dir_for(sess.id)
         sent_files = SentFiles(self._artifacts, self.config.session)
         # send_file re-checks with the guard that judged its paths (TD-5143).

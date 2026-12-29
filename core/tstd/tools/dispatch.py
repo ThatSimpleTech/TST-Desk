@@ -227,6 +227,12 @@ def _joined_unless_unsafe(guard: PathGuard, raw: str) -> str:
     return str(canonical)
 
 
+#: Behind each refusal of an unattended run (TD-5593): it goes on, and round nothing.
+REFUSED_GOES_ON = (
+    "Try another way that does not need it, not the same step under another name, and go on with "
+    "the rest. The user reads at the end what was refused."
+)
+
 _OUTSIDE_READABLE_TOOLS = frozenset({"fs_read", "fs_list", "fs_grep"})
 
 
@@ -347,10 +353,10 @@ class ToolDispatcher:
         # TD-5399: a newer version's unknown setting closes policy (every
         # tool asks) or shell (every shell command asks) while it stands.
         self.ask_everything_fn: Callable[[str], bool] | None = None
-        # TD-4101: live read of the session's autonomy bit. Class C
-        # marks the run to stop after this call.
+        # TD-4101: live read of the session's autonomy bit. What such a run
+        # is refused for want of a person is kept for its end (TD-5593).
         self.autonomy_fn: Callable[[], bool] | None = None
-        self.on_class_c: Callable[[str], None] | None = None
+        self.on_refused: Callable[[str], None] | None = None
         # TD-5118: live read of the ``tst run`` rules of the turn in
         # flight, judged beside the workspace policy. A delegate child
         # reads its parent's, since its calls are that turn's.
@@ -375,10 +381,14 @@ class ToolDispatcher:
         ) = None
         self._handlers: dict[str, Callable[..., Awaitable[str | HandlerOutput]]] = {}
 
-    def _record_class_c(self, reason: str) -> None:
-        """Tell an unattended run that this call is Class C (stop)."""
-        if self.autonomy_fn is not None and self.autonomy_fn() and self.on_class_c is not None:
-            self.on_class_c(reason)
+    def _named_at_the_end(self, tool: Tool, arguments: dict[str, Any], reason: str) -> str:
+        """Keep a refused call of an unattended run for its end, and what the agent reads
+        behind the refusal: the run goes on (TD-5593). Empty in a chat."""
+        if self.autonomy_fn is None or not self.autonomy_fn():
+            return ""
+        if self.on_refused is not None:
+            self.on_refused(f"{format_summary(tool, arguments, self.workspace)}: {reason}")
+        return f" {REFUSED_GOES_ON}"
 
     # ── Handler registration ──────────────────────────────────────────
 
@@ -609,13 +619,15 @@ class ToolDispatcher:
                 # "anything the charter forbids"), even when the static
                 # table classified the call differently.
                 decision_class = DecisionClass.C
-                self._record_class_c(e.reason)
+                go_on = self._named_at_the_end(tool, arguments, e.reason)
                 output = f"Refused: {e.reason}"
                 # TD-5479: a throwaway file aimed at /tmp has a place to go.
                 if e.code == "outside_workspace" and tool.mutates:
                     hint = refusal_hint(e.path, getattr(session, "scratch_path", None))
                     if hint is not None:
                         output = f"{output}. {hint}"
+                if go_on:
+                    output = f"{output.rstrip('.')}.{go_on}"
                 return ToolResult(
                     tool_call_id=tool_call_id,
                     name=name,
@@ -652,8 +664,9 @@ class ToolDispatcher:
             autonomy=autonomy,
             skip_reason=FREE_REASON if works_freely and not all_chats else SKIP_ALL_REASON,
         )
+        go_on = ""
         if autonomy and gate_class is DecisionClass.C:
-            self._record_class_c(decision.reason)
+            go_on = self._named_at_the_end(tool, arguments, decision.reason)
         decision = self._sandbox_promotion(
             tool_call_id, name, arguments, gate_class, decision, session
         )
@@ -682,7 +695,7 @@ class ToolDispatcher:
                 tool_call_id=tool_call_id,
                 name=name,
                 status="error",
-                output=f"Refused by policy: {decision.reason}",
+                output=f"Refused by policy: {decision.reason}{'.' if go_on else ''}{go_on}",
                 error_code="policy_denied",
                 decision_class=decision_class,
             )
@@ -700,6 +713,7 @@ class ToolDispatcher:
                 if autonomy:
                     # Nobody can approve an unattended call: asking is refusing.
                     refusal = f"{gate.ask} (no one can approve it in an unattended run)"
+                    go_on = self._named_at_the_end(tool, arguments, gate.ask)
                 else:
                     effect, effect_reason = "ask", f"A hook asked for approval: {gate.ask}"
             elif (
@@ -716,7 +730,7 @@ class ToolDispatcher:
                     tool_call_id=tool_call_id,
                     name=name,
                     status="error",
-                    output=f"Blocked by a hook: {refusal}",
+                    output=f"Blocked by a hook: {refusal}{'.' if go_on else ''}{go_on}",
                     error_code="hook_blocked",
                     decision_class=decision_class,
                 )

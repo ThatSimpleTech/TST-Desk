@@ -193,18 +193,15 @@ async def dispatch_check_command(
 ) -> ToolResult:
     """Run a check's ``$`` command through the dispatcher's gate.
 
-    A poll is TST Desk asking, not an agent decision: it neither
-    Class-C-stops an unattended run nor appends to the decision ledger.
-    The classifier, policy and approval still decide whether it runs.
+    A poll is TST Desk asking, not an agent decision: nothing of it goes
+    to the decision ledger. The classifier, policy and approval still
+    decide whether it runs.
     """
-    previous_class_c = dispatcher.on_class_c
     previous_ledger = dispatcher.ledger
-    dispatcher.on_class_c = None
     dispatcher.ledger = None
     try:
         return await dispatcher.dispatch(tool_call_id, "shell", arguments, session=session)
     finally:
-        dispatcher.on_class_c = previous_class_c
         dispatcher.ledger = previous_ledger
 
 

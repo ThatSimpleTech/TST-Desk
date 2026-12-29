@@ -4341,6 +4341,8 @@ export interface AutonomySummary extends DaemonEvent {
   /** TD-5140: steering edits the run proposed, waiting for the user's decision on the card.
    *  A run never accepts one by itself. */
   steering_proposals?: string[];
+  /** The steps of the run's list that wait for the person, each with its reason (TD-5593). */
+  waiting?: string[];
 }
 
 /** One pinned path on the Context column (TD-2804). */

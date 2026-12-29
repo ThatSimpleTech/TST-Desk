@@ -1038,7 +1038,6 @@ class Session:
         self.permissions: ChatPermissions = "ask"
         self.charter: Charter | None = None
         self.autonomy_turns = 0
-        self.autonomy_class_c = False
         self.autonomy_class_b = False
         # TD-5521: the review round that ended the turn changed no file, and
         # its check failed or never ran; or the turn ended because the agent
@@ -1046,8 +1045,7 @@ class Session:
         self.quiet_round_open = False
         self.autonomy_stop_reason: str | None = None
         self.autonomy_notify: Callable[[str], Awaitable[None]] | None = None
-        # TD-4303: Class C reasons kept after the stop reason is rewritten
-        # to CLASS_C_STOP, plus any other stored refusal strings.
+        # TD-4303: what an unattended run was refused, for its end (TD-5593).
         self.autonomy_refusals: list[str] = []
         # TD-4103: attached by the loop on an unattended run. Interactive
         # sessions leave this None so a turn complete never polls DoD.
@@ -1089,15 +1087,21 @@ class Session:
         self.autonomy_checked_at: float = 0.0
         self.autonomy_check_limit: tuple[TokenCounter, int] | None = None
         self.autonomy_note = ""
+        # TD-5593: what a check thought of the work. The agent reads it with its next step,
+        # and nobody else does.
+        self.autonomy_private = ""
         self.last_drift_check: Any = None
         self.validator_call: Callable[[str], Awaitable[str]] | None = None
 
-    def mark_class_c(self, reason: str) -> None:
-        """A Class C call on an autonomous run — stop after this turn."""
-        self.autonomy_class_c = True
-        self.autonomy_refusals.append(reason)
-        if self.autonomy_stop_reason is None:
-            self.autonomy_stop_reason = reason
+    def note_refusal(self, refusal: str) -> None:
+        """Keep what an autonomous run was refused for its end, equal ones once (TD-5593).
+        The run goes on."""
+        if refusal not in self.autonomy_refusals:
+            self.autonomy_refusals.append(refusal)
+
+    def tell_agent(self, note: str) -> None:
+        """Say *note* to an unattended run's agent with its next step, and to nobody else."""
+        self.autonomy_private = " ".join(filter(None, (self.autonomy_private, note)))
 
     async def open_cu_session(self, tool_name: str, *, ring: bool = True) -> None:
         """Open the computer-use episode on the first CU tool of a turn.
