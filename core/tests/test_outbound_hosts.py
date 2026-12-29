@@ -272,6 +272,22 @@ _OUTBOUND_CAPABLE = {
         "TD-5306: socket pairs between the daemon and a sandboxed command's bridge; it "
         "dials nothing itself (the proxy does, to boundary.network's hosts only)"
     ),
+    "sandbox/chat_box.py": (
+        "TD-5592: reaches a server that runs inside the chat's own box, on the box's loopback "
+        "only, through a socket that was made in there; no other address is dialled"
+    ),
+    "sandbox/box_passage.py": (
+        "TD-5592: listens on this computer's loopback for that same server and hands the "
+        "bytes over; it dials nothing itself"
+    ),
+    "sandbox/box_runner.py": (
+        "TD-5592: runs inside the box; makes a socket there and gives it to the engine, "
+        "and connects none itself"
+    ),
+    "sandbox/box_wire.py": (
+        "TD-5592: the pair of AF_UNIX sockets between the engine and that runner; no "
+        "network address is involved"
+    ),
     "net.py": (
         "TD-5181: builds a proxy-free transport for a caller's loopback URL; it sends "
         "nothing itself and has no destination of its own"

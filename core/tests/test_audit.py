@@ -23,7 +23,15 @@ _MUTATION_SQL = re.compile(r"\bdelete\s+from\s+\w|\bupdate\s+\w+\s+set\b", re.IG
 # TD-5129: the session search index is a rebuildable view of the session
 # logs, in its own file; a deleted session or a withdrawn reply has to
 # leave it. Nothing in it is the audit trail.
-_OWN_DATABASE = {"session_index.py"}
+# TD-5585: the undo store lists the project's files as they were, in databases
+# of its own below ``undo/``; what is older than 30 days has to leave them.
+_OWN_DATABASE = {
+    "session_index.py",
+    "undo_big.py",
+    "undo_index.py",
+    "undo_pack.py",
+    "undo_room.py",
+}
 
 
 @pytest.fixture
