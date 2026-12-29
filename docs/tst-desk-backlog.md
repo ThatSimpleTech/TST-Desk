@@ -18645,9 +18645,14 @@ work along, and an update cut off whatever ran. This story is the outer app's ha
       meanwhile
 - [x] While they finish, the tray says "Working: 2 chats. Stop everything and quit". Showing a window keeps the app
       open. Where nothing shows a tray icon, the windows are minimised
+- [x] "Keep working" lasts until an unattended run ends, also while it checks its goal, and until the chats that wait
+      for their model server are done. An update in between hands it on. If the engine can't be started any more, a
+      window says so
+- [x] **Stop everything and quit** reaches an engine that is only starting, and one that is down
+- [x] An app that was started without a window never stops the agents because its page didn't draw
 - [x] An engine outlives a window that crashed. The next start finds it, looks after it and restarts it when it dies
 - [x] An engine of another version is replaced between two steps, and one that can't stop there when nothing runs. One
-      that another open window has is left alone
+      that another open window has is left alone. Its chats take messages meanwhile, except for 3 s now and then
 - [x] **Restart to update** waits for the step that runs and names it. **Restart now** cuts it off, **Later** lets the
       agents go on
 - [x] The installer waits until the old engine has ended, and opens the new version without a window if none was open

@@ -158,15 +158,21 @@ goes on until its open turns end. The next host finds it by `port.json`. Whose d
 on `window.lock` says: the host that holds it looks after the daemon, restarts it and stops it on
 Quit, and the system gives the lock back when that host dies. A daemon of another version, told by
 `engine_version` in `hello_ack`, is replaced: `drain` with `between_steps` holds it between two steps,
-then it gets `shutdown` and the new one starts. One that names no version is replaced once nothing
+then it gets `shutdown` and the new one starts. It refuses messages while it is held, so the host asks
+for 3 s at a time and lets it go on for 15 s in between; only an update that the person asked for
+holds it for as long as a step lasts. One that names no version is replaced once nothing
 runs. A daemon that a living host has is left alone.
 
 While turns are open, Quit offers three answers. "Keep working" hides the windows, or minimises them
-where nothing shows a tray icon, and quits when no turn has been open for three looks, 3 s apart.
-"Stop everything and quit" sends `shutdown` with `stop_work`. The question names the scheduled jobs.
+where nothing shows a tray icon, and quits when nothing has been at work for three looks, 3 s apart:
+no `busy` row, those that wait for their model server included. If the daemon can't be started any
+more, it shows a window. "Stop everything and quit" sends `shutdown` with `stop_work`, also to a daemon
+that is only starting; if none runs it starts one for it, which would else go on with the turns that
+it finds on the disk at the next start. The question names the scheduled jobs.
 "Restart to update" waits for the step that runs, or asks first with a daemon that can't stop between
-two steps. `--background` starts the host with its windows hidden; "Start with the computer" writes the
-system's own login entry with it. The host also exposes the
+two steps. `--background` starts the host with its windows hidden, and `--keep-working` beside it goes
+on with "Keep working" after an update. "Start with the computer" writes the
+system's own login entry with `--background`. The host also exposes the
 daemon's port and token to the webview through a Tauri command, so the window never reads the
 port file itself. AGENTS.md §6
 states the rule plainly: *"Keep it thin. … Business logic belongs in Python."* The host never

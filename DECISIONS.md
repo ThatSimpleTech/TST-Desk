@@ -24832,8 +24832,28 @@ Left as it was:
   for its version first. That would start it twice each time, not only the older ones.
 - An engine that names its version and isn't of this one is held between two steps and replaced. One without a version
   is replaced when nothing ran twice, 5 s apart. Other option: replace at once. That cuts work off.
-- "Keep working" quits when nothing ran three times in a row, 3 s apart. An unattended run begins its next turn a moment
-  after the last one. An engine that doesn't answer counts as working.
+- "Keep working" quits when nothing was at work three times in a row, 3 s apart. An engine that doesn't answer counts as
+  working.
+- An unattended run is at work (`busy`) also between two of its turns, while it checks its goal and before it goes on by
+  itself. Other option: only the host waits longer. A goal's own check can take many minutes, and nobody else can tell it
+  from a run that ended.
+- After "Keep working" a chat that waits for its model server counts as work. At the question itself it doesn't: it goes
+  on after the next start, so a quit loses nothing of it.
+- An update hands "Keep working" on to the new version, with the argument `--keep-working`. Other option: wait with the
+  update until the agents are done. The person asked for the update first.
+- "Keep working" ends with a window when the engine can't be started any more, after the three quick tries. Other option:
+  quit. The person would find the work unfinished and not know why.
+- "Stop everything and quit" waits for an engine that is only starting, out of sight, and starts one if none runs. Other
+  option: a file that says so, read by the next start. The engine would need a second way to be told the same.
+- An engine of another version is held for 3 s at a time, with 15 s in between, because it refuses messages while it is
+  held. Other option: hold it until the step ends, as an update does. That one the person asked for; of this they know
+  nothing.
+- A window that was never shown is never blank. If its web process ends, the page is loaded anew once, since the notices
+  come from it, and again when the window is opened. Other option: relaunch as with a window that is shown. That stops
+  the agents.
+- A login entry that is there keeps what the person wrote into it. Only the program's place follows the app.
+- "Restart now" is a command of its own, and the second press of a double click there does nothing. Other option: a pause
+  before the button works. That slows down everybody who means it.
 - Showing a window while the agents finish keeps the app open. Other option: quit all the same. A window that closes by
   itself in front of a person is a surprise.
 - On Linux the desktop is asked whether something shows tray icons (`IsStatusNotifierHostRegistered`). Without that the

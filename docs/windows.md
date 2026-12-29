@@ -161,7 +161,8 @@ Closing the window is not quitting the app (TD-2902).
   reaps the process group, and leaves no listener. While agents work it asks
   first (TD-5603): **Keep working** closes the windows and quits when they are done,
   **Stop everything and quit** ends them. An engine that another copy of the app
-  started is left alone (TD-5583). That is the TD-1002
+  started is left alone (TD-5583). One that is only starting finishes that first, out of
+  sight, and is stopped then: Windows has no request that it would hear earlier. That is the TD-1002
   v0.1 contract, kept for Quit. Dock, AppleScript, logout, and restart
   arrive as `RunEvent::Exit` with no `ExitRequested`, ask nothing, and send that same
   message on the thread that is leaving. The daemon and the embeddings
@@ -169,7 +170,8 @@ Closing the window is not quitting the app (TD-2902).
 
 **Start with the computer** (Settings → Appearance → Options) writes the value `TST Desk` under
 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. TST Desk then starts without a window
-(`--background`). The task manager's Startup page can switch it off, too.
+(`--background`). The task manager's Startup page can switch it off, too. What else you write into
+the value stays; only the program's place follows the app.
 
 The engine runs from a copy in the data folder, `engine\<version>\tstd.exe` (TD-5603). Windows does
 not replace a program that is running, and an engine can outlive the app, so an installer started by

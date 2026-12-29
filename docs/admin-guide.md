@@ -269,7 +269,8 @@ says why. Until then the reason stands in `updates/failed.txt`.
 
 While agents work, **Restart to update** waits until each is between two steps, and they go on after
 the restart. **Restart now** cuts the step off. The installer waits until the old daemon has ended,
-too, and the new version opens without a window if none was open. **Quit TST Desk** asks first
+too, and the new version opens without a window if none was open. If **Keep working** was chosen at
+Quit, the new version quits when the agents are done. **Quit TST Desk** asks first
 ([linux.md, Close vs Quit](linux.md#5-close-vs-quit)).
 
 Downloads are staged in `updates/stage-<process id>/` in the data folder, one folder per open
