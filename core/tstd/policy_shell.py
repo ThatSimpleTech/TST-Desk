@@ -25,6 +25,8 @@ all of them again after bash's brace expansion (``{curl,x}`` reads as ``curl x``
 They also see the commands that another one is given to run: ``find -exec``, ``git
 submodule foreach``, ``watch``, ``env -S``, and the text a shell is fed (``bash <<EOF``).
 An ``auto`` rule goes by the command that is given them, as before (TD-5605).
+Rules of the person also see a script that stands in the line in other ways: ``echo … |
+bash``, ``ssh host '…'``, ``python -c`` (:mod:`tstd.policy_shell_inline`).
 
 Reading less than the shell runs is the failure that matters, so this module
 errs toward reading more. Where the shells disagree, or the text is too odd
@@ -50,6 +52,7 @@ import sys
 from dataclasses import dataclass
 
 from .policy_shell_call import SHELLS, shell_call
+from .policy_shell_inline import scripts_in
 from .policy_shell_scan import Dialect, Scanner, Seg
 from .policy_shell_words import (
     allow_start,
@@ -90,6 +93,9 @@ class Split:
     #: What ``ask`` and ``never`` rules also see: the readings of the commands that another
     #: command is given to run.
     given: tuple[str, ...] = ()
+    #: What only the ``ask`` and ``never`` rules of the person see: the commands of the scripts
+    #: that stand in the line (TD-5608).
+    inline: tuple[str, ...] = ()
 
     @property
     def allow_texts(self) -> tuple[str, ...]:
@@ -99,6 +105,11 @@ class Split:
     def deny_texts(self) -> tuple[str, ...]:
         texts = (t for c in self.commands for t in c.deny)
         return tuple(dict.fromkeys((*texts, *self.given)))
+
+    @property
+    def ruled_texts(self) -> tuple[str, ...]:
+        """All that an ``ask`` or a ``never`` rule is checked against."""
+        return tuple(dict.fromkeys((*self.deny_texts, *self.inline)))
 
 
 def host_dialects() -> tuple[Dialect, ...]:
@@ -113,7 +124,7 @@ def host_dialects() -> tuple[Dialect, ...]:
 def split_command(command: str, dialects: tuple[Dialect, ...] | None = None) -> Split:
     """Split *command* into the commands each dialect would run."""
     commands: list[Command] = []
-    given: list[str] = []
+    given = _Given()
     complete = True
     for dialect in dialects or host_dialects():
         scanner = Scanner(command, dialect, 0)
@@ -122,21 +133,42 @@ def split_command(command: str, dialects: tuple[Dialect, ...] | None = None) -> 
         complete = complete and scanner.complete
         if dialect == "posix":
             complete = complete and not any(_braced_program(seg) for seg in scanner.segs)
-            given += _given(scanner.segs, 1)
-    return Split(tuple(commands), complete, tuple(given))
+            given.read(scanner, 1, given.texts)
+    return Split(tuple(commands), complete, tuple(given.texts), tuple(given.inline))
 
 
-def _given(segs: list[Seg], depth: int) -> list[str]:
-    """The readings of the commands that those of *segs* are given to run."""
-    texts: list[str] = []
-    for seg in segs if depth <= _MAX_GIVEN else ():
-        words = [unquote(word, True) for word in seg.raw_words()]
-        for script in (*given_commands(words), *_fed_to_shell(words, seg.bodies)):
-            inner = Scanner(script, "posix", depth)
-            inner.run()
-            texts += [text for own in inner.segs for text in _command(own, "posix").deny]
-            texts += _given(inner.segs, depth + 1)
-    return texts
+class _Given:
+    """The readings of the commands that those of a line are given to run."""
+
+    def __init__(self) -> None:
+        self.texts: list[str] = []
+        self.inline: list[str] = []
+        #: The scripts that were read, and how deep they stood.
+        self._seen: dict[tuple[str, tuple[str, ...]], int] = {}
+
+    def read(
+        self, scanner: Scanner, depth: int, into: list[str], fed: tuple[str, ...] = ()
+    ) -> None:
+        """What the commands of *scanner* are given, in *into* or, from a script that stands in
+        the line, in ``inline``. *fed*: what they can read."""
+        if depth > _MAX_GIVEN:
+            return
+        for seg in scanner.segs:
+            words = [unquote(word, True) for word in seg.raw_words()]
+            for script in (*given_commands(words), *_fed_to_shell(words, seg.bodies)):
+                self._read_script(script, depth, into)
+        for script, own in scripts_in(scanner, fed):
+            if self._seen.get((script, own), _MAX_GIVEN + 1) > depth:
+                self._seen[script, own] = depth
+                self._read_script(script, depth, self.inline, own)
+
+    def _read_script(
+        self, script: str, depth: int, into: list[str], fed: tuple[str, ...] = ()
+    ) -> None:
+        inner = Scanner(script, "posix", depth)
+        inner.run()
+        into += [text for own in inner.segs for text in _command(own, "posix").deny]
+        self.read(inner, depth + 1, into, fed)
 
 
 def _fed_to_shell(words: list[str], bodies: list[str]) -> list[str]:

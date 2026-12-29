@@ -132,11 +132,20 @@ def task_list_description(mode: str, review: str) -> str:
 
 #: The same words in every mode (TD-5597): a rule holds whatever the to-do loop does.
 _RULES = (
-    'What the user says holds for the whole chat ("never touch the css folder"), each copied '
-    "word for word from their message. Send only new ones: the app keeps them. Without tasks "
-    "the list stays as it is."
+    'What the user says holds for the whole chat ("never touch the css folder"), each in '
+    "their exact words. Send only new ones: the app keeps them. Without tasks the list stays."
 )
-_LIFTED = "Rules the user has taken back, as they stand in the rules."
+_LIFTED = "Rules the user took back; said: their words, copied."
+_LIFTED_ITEM: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "rule": {"type": "string"},
+        "said": {"type": "string"},
+    },
+    # Without ``said`` the call goes through and says why the rule stays: a refusal of the
+    # whole call would lose the list in it.
+    "required": ["rule"],
+}
 
 
 def _parameters(*, by_number: bool) -> dict[str, Any]:
@@ -213,7 +222,7 @@ def _parameters(*, by_number: bool) -> dict[str, Any]:
                 },
             },
             "rules": {"type": "array", "items": {"type": "string"}, "description": _RULES},
-            "lifted": {"type": "array", "items": {"type": "string"}, "description": _LIFTED},
+            "lifted": {"type": "array", "items": _LIFTED_ITEM, "description": _LIFTED},
         },
         # Only rules, or the list: ``task_list`` asks for one of them.
         "additionalProperties": False,
@@ -254,7 +263,7 @@ async def task_list(
     tasks: list[dict[str, object]] | None = None,
     goal: dict[str, object] | None = None,
     rules: list[str] | None = None,
-    lifted: list[str] | None = None,
+    lifted: list[dict[str, object]] | None = None,
 ) -> str:
     """Save *tasks* as the session's task list, or as changes to it, and log the list.
 

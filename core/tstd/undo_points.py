@@ -24,6 +24,7 @@ from .undo_pack import SMALL
 from .undo_paths import below
 from .undo_place import reach, split
 from .undo_room import Held, Off, Room, key_of, real
+from .undo_slow import Slowness
 from .undo_who import Call, booking
 
 log = get_logger(__name__)
@@ -34,10 +35,6 @@ _GOES_ON, _TURN = "background", "turn"
 PUT_BACK, PUT_BACK_DONE = "put_back", "put_back_done"
 
 _FULL = "the disk is full"
-
-#: A folder that takes longer than this to look through is not looked through
-#: for each command: only what the file tools name is covered there.
-SLOW_LOOK_S = 3.0
 
 #: What ends a point without ending the work.
 FAILS = (OSError, sqlite3.Error, Off, NewerIndex)
@@ -59,13 +56,18 @@ class Points:
         self._why_off: str | None = None
         self._free = 0  # room on the disk before the last look
         self._too_little: int | None = None  # the same, before one that filled the disk
-        self.slow = False  # the last look at everything took longer than SLOW_LOOK_S
+        self._slowness = Slowness()
         self._stop = threading.Event()
 
     @property
     def folder(self) -> Path:
         """The project's real path."""
         return Path(os.fsdecode(self.top))
+
+    @property
+    def slow(self) -> bool:
+        """The last look at everything took too long, and none is taken for a command now."""
+        return self._slowness.now
 
     # ── Opening and closing ──────────────────────────────────────────────
 
@@ -122,7 +124,7 @@ class Points:
         self._stop.set()
         with self.lock:
             self._stop.clear()
-            self.slow = False
+            self._slowness = Slowness()
             self._let_go()
 
     def why_off(self) -> str | None:
@@ -267,6 +269,8 @@ class Points:
         if call is not None and kind != _BEGINS:
             named = self._paths_of(call, named)
         ended = call if kind in _ENDS and named is not None else None
+        if kind == _TURN:
+            self._slowness.turn_begins()
         was_slow = self.slow
         if named is None and was_slow:
             named = frozenset()
@@ -274,7 +278,7 @@ class Points:
         between: set[int] = set()
         with held.gate.looking():
             began = time.time_ns()
-            look = self._find(index, held, named, ended is not None)
+            look = self._find(index, held, named, ended is not None, (session, seq))
             whole = look.left is not None
             putting_back = index.putting_back()
             with index.writing():
@@ -337,7 +341,12 @@ class Points:
             index.note("slow", str(point))
 
     def _find(
-        self, index: Index, held: Held, named: frozenset[bytes] | None, after_a_tool: bool
+        self,
+        index: Index,
+        held: Held,
+        named: frozenset[bytes] | None,
+        after_a_tool: bool,
+        turn: tuple[str, int],
     ) -> Look:
         """Look at the disk, and have every new content in the pack before the index names it."""
         look = Look(self.top, held, self._stop)
@@ -352,7 +361,7 @@ class Points:
                     self._not_into(),
                     index.get("dropped") != str(held.git.dropped()),
                 )
-                self.slow = time.monotonic() - began - look.taking > SLOW_LOOK_S
+                self._slowness.looked(turn, time.monotonic() - began - look.taking)
             else:
                 look.named(named, index.now_at, {} if after_a_tool else index.left_out())
             held.pack.flush()

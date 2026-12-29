@@ -191,6 +191,7 @@ from .reply_retry import (
     text_cut,
 )
 from .reply_sides import SortedReply, sorting_of
+from .restored_note import restored_note, with_restored_note
 from .router import TierName, TierRouter
 from .scratch import ensure_scratch
 from .server_wait import no_server, waits, waits_to_start
@@ -3230,6 +3231,10 @@ async def agent_loop(
             hook_context = "\n\n".join([*session.hooks.pending_context, prompt_hooks.context])
             session.hooks.pending_context = []
             provider_content = with_hook_context(provider_content, hook_context.strip())
+            put_back = await asyncio.to_thread(
+                restored_note, session.event_log.all_events, session.workspace_path
+            )
+            provider_content = with_restored_note(provider_content, put_back)
             await stands.at("start", n=len(messages))
             messages.append(ChatMessage(role="user", content=provider_content, turn_id=queued.id))
             # TD-5587: before the chat shows it, so that whatever it shows the agent has,

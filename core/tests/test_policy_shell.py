@@ -215,6 +215,7 @@ class TestEverySegment:
             "$(which git) push",
             "`command -v git` push",
             '"$(which git)" -C . push',
+            "ssh host git push",  # another computer's shell gets it (TD-5608)
         ],
     )
     def test_never_sees_what_another_command_is_given_to_run(self, command: str) -> None:
@@ -233,7 +234,6 @@ class TestEverySegment:
             "find . -name 'git push'",
             "git submodule foreach git status",
             "parallel echo ::: 'git push'",
-            "ssh host git push",
         ],
     )
     def test_what_only_holds_the_words_is_not_run(self, command: str) -> None:

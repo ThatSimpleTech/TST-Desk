@@ -1924,7 +1924,9 @@ export interface SaveJob extends ClientMessage {
   allow_skip_all?: boolean | null;
   /** TD-5586: whether this job's runs ask before they act, as `set_permissions` is for a
    *  chat. On an edit, null keeps the stored choice; null on create means `ask`. `free`
-   *  from a paired phone also needs `approval_switches`. */
+   *  from a paired phone also needs `approval_switches`. Without it, a phone that changes
+   *  the instruction or the workspace of a job that works freely puts that job back to
+   *  `ask`. */
   permissions?: ChatPermissions | null;
   workspace?: string | null;
   instruction?: string | null;

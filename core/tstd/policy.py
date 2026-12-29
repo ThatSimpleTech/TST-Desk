@@ -359,7 +359,7 @@ def _targets(tool: Tool, arguments: dict[str, Any], workspace: Path | None) -> _
         return _Targets(each, each)
     split = split_command(command)
     allow = (split.allow_texts or (command,)) if split.complete else None
-    return _Targets(allow, tuple(dict.fromkeys((command, *split.deny_texts))))
+    return _Targets(allow, tuple(dict.fromkeys((command, *split.ruled_texts))))
 
 
 def _named(rule: PolicyRule) -> str:
