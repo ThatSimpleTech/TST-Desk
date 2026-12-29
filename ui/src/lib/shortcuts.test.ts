@@ -46,11 +46,13 @@ describe("resolveShortcut — Escape", () => {
 		expect(resolveShortcut(esc(), { ...LIVE, moreOpen: true })).toBe("close-more");
 	});
 
-	it("stops the reading aloud when there is nothing to close and no turn to cancel", () => {
+	it("stops the reading aloud when there is nothing to close, and before the turn", () => {
 		const reading: ShortcutContext = { ...IDLE, readingAloud: true };
 		expect(resolveShortcut(esc(), reading)).toBe("stop-reading");
 		expect(resolveShortcut(esc(), { ...reading, turnLive: true })).toBe("stop-reading");
-		expect(resolveShortcut(esc(), { ...reading, ...LIVE })).toBe("cancel-turn");
+		// From the message box too: the turn is what a second Escape stops (TD-5605).
+		expect(resolveShortcut(esc(), { ...LIVE, readingAloud: true })).toBe("stop-reading");
+		expect(resolveShortcut(esc(), LIVE)).toBe("cancel-turn");
 		expect(resolveShortcut(esc(), { ...reading, modalOpen: true })).toBe("close-modal");
 		expect(resolveShortcut(esc(), { ...reading, moreOpen: true })).toBe("close-more");
 		expect(resolveShortcut({ ...esc(), repeat: true }, reading)).toBeNull();

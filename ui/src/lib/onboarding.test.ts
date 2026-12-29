@@ -416,7 +416,11 @@ describe("Add a model (TD-5172)", () => {
         output_price: 15,
       },
     ]);
-    emit({ ...setupState(true), active_preset: "my-model" } as DaemonEventUnion);
+    // Pushed for a change in another window; the engine names its own answer
+    // (TD-5605, test_refused_forms.py).
+    emit({ ...setupState(true), in_reply_to: null } as DaemonEventUnion);
+    expect(onboarding.model.adding).toBe(true);
+    emit({ ...setupState(true), in_reply_to: "add_model", active_preset: "my-model" } as DaemonEventUnion);
     expect(onboarding.model.sub).toBe("test");
     expect(onboarding.model.added).toBe("my-model");
     expect(onboarding.model.apiKey).toBe(""); // dropped once the daemon has it

@@ -1208,7 +1208,7 @@
 	color: var(--color-ink-secondary);
 }
 
-:root[data-look="modern"] :is([data-part~="composer-attach"], [data-part~="dictation-button"]):hover:not(:disabled) {
+:root[data-look="modern"] :is([data-part~="composer-attach"], [data-part~="dictation-button"]):hover:not(:disabled, [aria-disabled="true"]) {
 	background: var(--modern-press);
 	color: var(--color-ink);
 }

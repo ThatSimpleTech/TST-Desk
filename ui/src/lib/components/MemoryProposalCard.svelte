@@ -205,11 +205,18 @@
 		font-family: var(--font-mono);
 		font-size: var(--text-xs);
 		line-height: var(--leading-normal);
-		white-space: pre;
-		overflow-x: auto;
+		white-space: pre-wrap;
+		word-break: break-word;
 	}
 
-	.diff-line { display: inline; }
+	/* A long line goes on under itself, set in, as on a request for a yes. */
+	.diff-line {
+		display: inline-block;
+		width: 100%;
+		box-sizing: border-box;
+		padding-left: 2ch;
+		text-indent: -2ch;
+	}
 	.diff-line--add { color: var(--color-ok); }
 	.diff-line--del { color: var(--color-err); }
 	.diff-line--hunk { color: var(--color-accent); }

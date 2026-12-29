@@ -301,10 +301,10 @@ async fn the_button_replaces_an_engine_that_does_not_answer() {
     assert!(!states.contains(&"crashed".to_string()), "{states:?}");
 }
 
-/// In a packaged app the pid in the port file does not lead a group, so the
-/// group signal alone would miss another window's engine.
+/// TD-5605: the button in a second copy of the app stopped the engine of the
+/// first, and the agents at work in it. The window is told, and has none.
 #[tokio::test]
-async fn the_button_reaches_an_engine_that_leads_no_group() {
+async fn the_button_leaves_another_windows_engine_alone() {
     let dir = scratch();
     let port = Arc::new(Port::open().await);
     let mut old = port.engine(&dir, "60", false);
@@ -312,13 +312,57 @@ async fn the_button_reaches_an_engine_that_leads_no_group() {
     let (h, _) = host(&dir, Arc::new(move |dir| Ok(start.engine(dir, "60", true))));
     until("attached", || connected(&h)).await;
     assert_eq!(h.child_pid(), None);
+    let shared = |h: &DaemonHandle| h.said.lock().unwrap()["shared"].clone();
 
     h.start_again();
-    tokio::time::timeout(Duration::from_secs(10), old.wait())
-        .await
-        .unwrap()
-        .unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(old.try_wait().unwrap().is_none(), "it was stopped");
+    assert!(!port.heard("shutdown"));
+    assert!(connected(&h));
+    until("the window is told", || shared(&h) == true).await;
+
+    // Once it has ended, this window starts one of its own.
+    old.kill().await.unwrap();
     until("one of its own", || h.child_pid().is_some()).await;
+    until("connected", || connected(&h)).await;
+    until("the window is told", || shared(&h) == false).await;
+}
+
+/// TD-5605: a quit was heard only when the start had ended, half a minute
+/// later; the app left after ten seconds, and the engine went on starting.
+#[tokio::test]
+async fn a_quit_is_heard_while_the_engine_starts() {
+    let dir = scratch();
+    let spawned = Arc::new(AtomicU32::new(0));
+    let pid = spawned.clone();
+    let (h, told) = host(
+        &dir,
+        Arc::new(move |_| {
+            let child = Command::new("sleep")
+                .arg("60")
+                .process_group(0)
+                .kill_on_drop(true)
+                .spawn()
+                .unwrap();
+            pid.store(child.id().unwrap(), Ordering::SeqCst);
+            Ok(child)
+        }),
+    );
+    until("a start", || spawned.load(Ordering::SeqCst) != 0).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let asked = Instant::now();
+    h.request_shutdown();
+    tokio::time::timeout(Duration::from_secs(4), h.wait_for_done())
+        .await
+        .expect("the quit was not heard");
+    println!("a quit while it starts took {:?}", asked.elapsed());
+    assert!(!pid_is_alive(spawned.load(Ordering::SeqCst)));
+    let told = told.lock().unwrap();
+    assert!(
+        !told.iter().any(|(state, _)| state == "crashed"),
+        "{told:?}"
+    );
 }
 
 /// A start that came to nothing was killed at once, and the packaged engine

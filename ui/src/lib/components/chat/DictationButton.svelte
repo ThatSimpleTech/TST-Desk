@@ -91,6 +91,8 @@
 	}
 </script>
 
+<!-- While it transcribes it takes no press, but stays a button that can have the
+     focus: disabled, it lost it, and whoever works by key lost their place (TD-5605). -->
 {#if settings.speechEnabled}
 	<button
 		type="button"
@@ -99,7 +101,8 @@
 		class:holding={dictation.holding}
 		data-state={dictation.holding ? 'holding' : undefined}
 		class:busy={dictation.transcribing}
-		disabled={disabled || dictation.transcribing}
+		{disabled}
+		aria-disabled={dictation.transcribing ? 'true' : undefined}
 		title={label()}
 		aria-label={label()}
 		aria-pressed={dictation.holding}
@@ -133,7 +136,7 @@
 	}
 
 	/* The mouse is on it while it is held, too. */
-	.mic:hover:not(:disabled, .holding) {
+	.mic:hover:not(:disabled, .holding, .busy) {
 		color: var(--color-ink);
 		background: var(--color-sunken);
 	}
@@ -156,6 +159,7 @@
 	}
 
 	.mic.busy {
+		opacity: 0.5;
 		cursor: wait;
 	}
 </style>

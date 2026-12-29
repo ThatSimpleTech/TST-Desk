@@ -169,7 +169,8 @@ describe("Settings → MCP servers, Paste JSON", () => {
 		// Another window changed a setting meanwhile (TD-5574): the text is still needed.
 		emit({ type: "setup_state", seq: 1, in_reply_to: null, has_api_key: false, active_preset: "" });
 		expect(mcpImport.text).toBe(TEXT);
-		emit({ type: "setup_state", seq: 1, has_api_key: false, active_preset: "" });
+		// The engine names the import in its answer (TD-5605, test_refused_forms.py).
+		emit({ type: "setup_state", seq: 1, in_reply_to: "import_mcp_servers", has_api_key: false, active_preset: "" });
 		expect(mcpImport.text).toBe("");
 		expect(mcpImport.rows).toEqual([]);
 		expect(mcpImport.previewedText).toBeNull();

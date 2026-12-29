@@ -20,7 +20,7 @@ class FakeSocket {
   onclose: (() => void) | null = null;
   onerror: (() => void) | null = null;
   readyState = 1;
-  sent: { type: string }[] = [];
+  sent: { type: string; session_id?: string; content?: string; attachments?: { name: string }[] }[] = [];
   constructor() {
     FakeSocket.last = this;
   }
@@ -85,16 +85,23 @@ const open = async (): Promise<void> => {
   await settled();
 };
 
-/** Pick a file whose bytes are not there yet. The answer hands them over. */
-function pickSlow(name: string, bytes = new TextEncoder().encode("hello")): () => Promise<void> {
+/** Pick a file whose bytes are not there yet. The answer hands them over, or for
+ *  null fails as the reading of a file does that was deleted. */
+function pickSlow(name: string, bytes: Uint8Array<ArrayBuffer> | null = new TextEncoder().encode("hello")): () => Promise<void> {
   let bytesAreThere = (_: ArrayBuffer): void => {};
-  const file = new File([bytes], name);
-  file.arrayBuffer = () => new Promise((resolve) => (bytesAreThere = resolve));
+  let gone = (): void => {};
+  const file = new File([bytes ?? ""], name);
+  file.arrayBuffer = () =>
+    new Promise((resolve, reject) => {
+      bytesAreThere = resolve;
+      gone = () => reject(new DOMException("", "NotFoundError"));
+    });
   const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
   Object.defineProperty(input, "files", { value: [file], configurable: true });
   input.dispatchEvent(new Event("change", { bubbles: true }));
   return async () => {
-    bytesAreThere(bytes.buffer as ArrayBuffer);
+    if (bytes === null) gone();
+    else bytesAreThere(bytes.buffer);
     await settled();
   };
 }
@@ -169,6 +176,103 @@ describe("a file still being read", () => {
   });
 });
 
+describe("a message sent while its file is still being read (TD-5605)", () => {
+  const write = (words: string): void => {
+    box().value = words;
+    box().dispatchEvent(new Event("input", { bubbles: true }));
+    flushSync();
+  };
+  const enter = async (): Promise<void> => {
+    box().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await settled();
+  };
+  const messages = () => sent("user_message").map((m) => [m.session_id, m.content, ...(m.attachments ?? []).map((a) => a.name)]);
+  const waits = () => document.querySelector('[data-part~="composer-offer"]')?.textContent ?? "";
+
+  it("goes out by itself, once, when the file is there", async () => {
+    const arrives = pickSlow("notes.txt");
+    write("read this");
+    await enter();
+    await enter();
+    expect(messages()).toEqual([]);
+    expect(box().value).toBe("read this");
+    expect(waits()).toContain("as soon as its file is read");
+    await arrives();
+    expect(messages()).toEqual([[OLD, "read this", "notes.txt"]]);
+    expect([box().value, staged(), waits()]).toEqual(["", [], ""]);
+  });
+
+  it("goes with the file alone, too, and waits for every one of them", async () => {
+    const first = pickSlow("one.txt");
+    const second = pickSlow("two.txt");
+    await enter();
+    await first();
+    expect(messages()).toEqual([]);
+    await second();
+    expect(messages().map((m) => m.slice(0, 1).concat(m.slice(2)))).toEqual([[OLD, "one.txt", "two.txt"]]);
+  });
+
+  it("stays when the file is refused or cannot be read, and the reason is there", async () => {
+    const refused = pickSlow("tool.bin", new Uint8Array([0, 1, 2]));
+    write("read this");
+    await enter();
+    await refused();
+    expect(messages()).toEqual([]);
+    expect(box().value).toBe("read this");
+    expect(document.querySelector('[data-part~="composer-refusal"]')!.textContent).toContain("tool.bin");
+
+    const gone = pickSlow("gone.txt", null);
+    await enter();
+    await gone();
+    expect(messages()).toEqual([]);
+    expect(document.querySelector('[data-part~="composer-refusal"]')!.textContent).toBe("gone.txt could not be read.");
+    // Seen, and sent all the same.
+    await enter();
+    expect(messages()).toEqual([[OLD, "read this"]]);
+  });
+
+  it("stays when it is changed, or its chat is left", async () => {
+    let arrives = pickSlow("notes.txt");
+    write("read this");
+    await enter();
+    write("read this and");
+    await arrives();
+    expect(messages()).toEqual([]);
+    expect([box().value, staged()]).toEqual(["read this and", ["notes.txt"]]);
+
+    arrives = pickSlow("more.txt");
+    await enter();
+    await go(OTHER);
+    await arrives();
+    await go(OLD);
+    expect(messages()).toEqual([]);
+    expect([box().value, staged()]).toEqual(["read this and", ["notes.txt", "more.txt"]]);
+  });
+
+  it("goes to the chat that opens meanwhile, and to no other when none came", async () => {
+    newSession();
+    await settled();
+    let arrives = pickSlow("notes.txt");
+    write("read this");
+    await enter();
+    await open();
+    expect(messages()).toEqual([]);
+    await arrives();
+    expect(messages()).toEqual([[NEW, "read this", "notes.txt"]]);
+
+    newSession();
+    await settled();
+    arrives = pickSlow("more.txt");
+    write("and this");
+    await enter();
+    serve({ type: "error", seq: 1, code: "bad_request", in_reply_to: "new_session", message: "No." });
+    await settled();
+    await arrives();
+    expect(messages()).toHaveLength(1);
+    expect([box().value, staged()]).toEqual(["and this", ["more.txt"]]);
+  });
+});
+
 describe("dictated words", () => {
   const mic = () => document.querySelector<HTMLButtonElement>('[data-part~="dictation-button"]')!;
   const key = async (type: "keydown" | "keyup", which: string, repeat = false): Promise<KeyboardEvent> => {
@@ -240,6 +344,26 @@ describe("dictated words", () => {
     await key("keyup", " ");
     expect(dictation.holding).toBe(false);
     await vi.waitFor(() => expect(sent("transcribe")).toHaveLength(2));
+  });
+
+  it("leave the cursor where it is while they are written down, and take no press (TD-5605)", async () => {
+    mic().focus();
+    await speak();
+    expect(dictation.transcribing).toBe(true);
+    expect(document.activeElement).toBe(mic());
+    // A button that is disabled loses the focus in every browser; jsdom leaves it there.
+    expect(mic().disabled).toBe(false);
+    expect([mic().getAttribute("aria-disabled"), mic().getAttribute("aria-label")]).toEqual(["true", "Transcribing…"]);
+    await key("keyup", " ");
+    await key("keydown", "Enter");
+    mic().click();
+    await settled();
+    expect(dictation.holding).toBe(false);
+    answer("we meet at nine");
+    await settled();
+    expect(box().value).toBe("we meet at nine");
+    expect(document.activeElement).toBe(mic());
+    expect(mic().hasAttribute("aria-disabled")).toBe(false);
   });
 
   it("start with a screen reader's press, and only once with the pointer's", async () => {

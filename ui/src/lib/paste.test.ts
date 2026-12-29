@@ -65,6 +65,24 @@ describe("a paste into the message box", () => {
     resetSession();
   });
 
+  it("offers the picture in the chat it was pasted in, and in no other (TD-5605)", async () => {
+    show(true);
+    paste("Name\tAge");
+    session.sessionId = "chat-b";
+    flushSync();
+    expect(offer()).toBeNull();
+    session.sessionId = "chat-a";
+    flushSync();
+    offer()!.click();
+    await vi.waitFor(() => {
+      flushSync();
+      expect(chips()).toBe(1);
+    });
+    session.sessionId = "chat-b";
+    flushSync();
+    expect([offer(), chips()]).toEqual([null, 0]);
+  });
+
   it("pastes the cells and attaches their picture only when asked", async () => {
     show(true);
     expect(paste("Name\tAge").defaultPrevented).toBe(false);

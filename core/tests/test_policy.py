@@ -482,7 +482,8 @@ class TestAutonomy:
             PolicyConfig(), SHELL, {"command": "ls"}, C, skip_all=True, autonomy=True
         )
         assert decision.effect == "never"
-        assert "Class C" in decision.reason
+        # What the card and the wake-up report say; "Class C" is the code's word.
+        assert decision.reason == "autonomy: steps that can do lasting harm stop the run"
 
     def test_class_c_auto_rule_still_stops(self) -> None:
         cfg = PolicyConfig(rules=[_rule("shell", "**", "auto")])

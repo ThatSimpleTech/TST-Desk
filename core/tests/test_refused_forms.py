@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from tests.test_mcp_secrets import MemoryKeychain, memory_keychain  # noqa: F401
 from tstd.config import cached_config, ensure_user_config
 from tstd.daemon import Daemon
 from tstd.keychain import KeychainError
@@ -292,3 +293,21 @@ async def test_a_folder_that_cannot_be_opened_says_what_it_answers(
 
     monkeypatch.setattr("tstd.daemon.managed_guard.folder_refusal", outside)
     assert (await _refused(daemon, here))["code"] == "managed_by_policy"
+
+
+async def test_the_window_that_added_a_model_or_a_server_knows_its_answer(
+    daemon: Daemon,
+    memory_keychain: MemoryKeychain,  # noqa: F811
+) -> None:
+    """Both forms close on a ``setup_state`` that names them, and on no other (TD-5605)."""
+    server = {"mcpServers": {"notes": {"command": "notes-server", "args": []}}}
+    chosen = [{"source_name": "notes", "id": "notes"}]
+    where = {"base_url": "http://127.0.0.1:9/v1", "slug": "m"}
+    for form in (
+        {"type": "import_mcp_servers", "text": json.dumps(server), "servers": chosen},
+        {"type": "add_model", "label": "Mine", "description": "", **where},
+    ):
+        raw = await daemon._handle_message(json.dumps(form), None)
+        assert raw is not None
+        reply = json.loads(raw)
+        assert (reply["type"], reply["in_reply_to"]) == ("setup_state", form["type"])

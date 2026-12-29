@@ -1225,14 +1225,14 @@
 		scroll-padding-bottom: 144px;
 	}
 
-	/* A notice has the width of the chat: while it stands, the chat ends above it,
-	   and its last line stays to be read. Not over a card that asks, which needs the
-	   height, nor over the button that goes to the last line. ToastStack says how
-	   high the notice is; without one no room is left for it. */
 	:root[data-look="modern"] {
+		/* No notice, no room for one. ToastStack sets it on the page while one stands. */
 		--toasts-height: calc(-1 * var(--space-6));
 	}
 
+	/* A notice has the width of the chat: while it stands, the chat ends above it,
+	   and its last line stays to be read. Not over a card that asks, which needs the
+	   height, nor over the button that goes to the last line. */
 	:root[data-look="modern"] main:not(:has(> :is([data-part~="bar"], [data-part~="bar-folded"]))) [data-part~="chat-list"]:not(:has([data-part~="chat-jump"])) {
 		margin-bottom: calc(var(--toasts-height, -1 * var(--space-6)) + var(--space-6));
 	}
@@ -1781,6 +1781,29 @@
 
 	:root[data-look="modern"] main > [data-part~="bar"] ~ [data-part~="bar"]:has(> [data-state~="folded"]) {
 		max-height: calc(30vh + 56px);
+	}
+
+	/* As on a phone: the chat keeps the height of the message box with Stop, and the
+	   open card gives of its own, down to its name, what is asked and the answers.
+	   What the window then has no room for, the lines last, is scrolled to
+	   (routes/+layout.svelte), and the list stays where it is. */
+	:root[data-look="modern"] main:has(> :is([data-part~="bar"], [data-part~="bar-folded"])) {
+		grid-template-rows: auto auto auto minmax(calc(110 / 24 * 1lh), 1fr) repeat(7, auto) minmax(30px, auto);
+	}
+
+	:root[data-look="modern"] main > [data-part~="bar"]:has(> [data-part~="card"]:not([data-state~="folded"])) {
+		min-height: min(200px, 100vh - 160px);
+	}
+
+	/* A line that could scroll would give of its height too. */
+	:root[data-look="modern"] main > [data-part~="bar-folded"] {
+		overflow: clip;
+	}
+
+	:root[data-look="modern"] main:has(> :is([data-part~="bar"], [data-part~="bar-folded"])) [data-part~="rail"] {
+		position: sticky;
+		top: 0;
+		height: 100vh;
 	}
 
 	@container request (min-width: 600px) {

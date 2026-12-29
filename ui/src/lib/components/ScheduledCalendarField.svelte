@@ -3,20 +3,20 @@
 	// the draft store owns the path and the match list. Create omits blanks.
 	// Save always sends them, including "" to clear. The dialog is the native
 	// file picker, opened only when Browse is clicked.
+	import { FILE_FIELD, pickPath } from '../pick-folder';
 	import { refusedJobField, scheduled, setDraftField } from '../scheduled.svelte.js';
 	import ScheduledFieldError from './ScheduledFieldError.svelte';
 
 	async function browse(): Promise<void> {
-		const { open } = await import('@tauri-apps/plugin-dialog');
-		const chosen = await open({
-			directory: false,
-			multiple: false,
-			title: 'Skip days in calendar',
-			filters: [{ name: 'Calendar', extensions: ['ics'] }],
-		});
-		if (typeof chosen === 'string' && chosen.length > 0) {
-			setDraftField('skip_calendar', chosen);
-		}
+		const chosen = await pickPath(
+			{
+				directory: false,
+				title: 'Skip days in calendar',
+				filters: [{ name: 'Calendar', extensions: ['ics'] }],
+			},
+			FILE_FIELD,
+		);
+		if (chosen !== null) setDraftField('skip_calendar', chosen);
 	}
 </script>
 

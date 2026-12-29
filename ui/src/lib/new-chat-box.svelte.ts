@@ -6,6 +6,7 @@
 // the new one: they wait here, and go back to the box in view when no chat
 // could be opened. The composer keeps the files staged meanwhile the same way.
 
+import { tick } from "svelte";
 import type { NewAttachment } from "./attachments";
 import { addToDraft, chat } from "./chat-store.svelte.js";
 import { appendWords } from "./draft-store";
@@ -73,13 +74,28 @@ export function takeNewChatBox(): { text: string; sends: WaitingSend[] } {
   return taken;
 }
 
+/** Another place was asked for before this chat came (TD-5605). What was typed for
+ *  it, and what Enter sent, stands in the box again: the person sees where it goes
+ *  now, and none of it goes to a place they have left. */
+export function keepForNextChat(): void {
+  const unsent = sends;
+  sends = [];
+  box.text = joined([...unsent.map((message) => message.text), box.text]);
+  // The files, once the message box has taken up this chat's own.
+  void tick().then(() => giveBackFiles(unsent));
+}
+
+const joined = (parts: string[]): string => parts.filter((part) => part.trim() !== "").join("\n\n");
+
+function giveBackFiles(unsent: readonly WaitingSend[]): void {
+  const files = unsent.flatMap((message) => message.files);
+  if (files.length > 0) chat.refusedSend = { files, code: "", message: "" };
+}
+
 /** No chat came: everything goes back to the box in view, after its own words. */
 export function giveBackNewChatBox(): void {
   const { text, sends: unsent } = takeNewChatBox();
-  const words = [...unsent.map((message) => message.text), text];
-  if (words.some((part) => part.trim() !== "")) {
-    chat.draft = [chat.draft, ...words].filter((part) => part.trim() !== "").join("\n\n");
-  }
-  const files = unsent.flatMap((message) => message.files);
-  if (files.length > 0) chat.refusedSend = { files, code: "", message: "" };
+  const words = joined([...unsent.map((message) => message.text), text]);
+  if (words !== "") chat.draft = joined([chat.draft, words]);
+  giveBackFiles(unsent);
 }

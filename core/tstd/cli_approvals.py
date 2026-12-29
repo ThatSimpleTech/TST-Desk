@@ -11,7 +11,7 @@ import sys
 from typing import Any, TextIO
 
 CLASS_C_NOT_ALWAYS_ALLOWABLE = "class_c_not_always_allowable"
-CLASS_C_NOT_ALWAYS_ALLOWABLE_MESSAGE = "Class C actions can never be always-allowed"
+CLASS_C_NOT_ALWAYS_ALLOWABLE_MESSAGE = "Steps that can do lasting harm can never be always-allowed"
 NON_TTY_COPY = "Use the window or a TTY to approve this call."
 
 

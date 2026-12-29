@@ -43,7 +43,11 @@ export function noticeFor(event: DaemonEventUnion, nameOf?: MachineNamer): OsNot
 		// The daemon redacts at event-log insertion; this is the same belt
 		// the diagnostics report gets — a notification banner is a human-
 		// facing surface too (TD-4801).
-		const body = redact(event.summary);
+		const summary = redact(event.summary);
+		// What the card warns of stands here too: Approve is below it (TD-5605).
+		const sandbox = event.sandbox && event.sandbox.level !== "full" ? event.sandbox.line : "";
+		const body = [summary, sandbox].filter((text) => text !== "").join(". ");
+		const whole = body.length <= _WHOLE_CHARS && !event.diff && standsWhole(event.arguments, summary);
 		return {
 			title: onWhere("Approval needed", event.session_id, nameOf),
 			body: body || `The agent wants to run ${event.tool_name}`,
@@ -52,7 +56,7 @@ export function noticeFor(event: DaemonEventUnion, nameOf?: MachineNamer): OsNot
 			toolCallId: event.tool_call_id,
 			actions: classB
 				? [
-						standsWhole(event.arguments, body) ? { id: "approve", title: "Approve" } : { id: "open", title: "Open" },
+						whole ? { id: "approve", title: "Approve" } : { id: "open", title: "Open" },
 						{ id: "deny", title: "Deny" },
 					]
 				: undefined,
@@ -117,15 +121,36 @@ export function noticeFor(event: DaemonEventUnion, nameOf?: MachineNamer): OsNot
 /** What a system's banner shows without being opened: about two lines. */
 const _WHOLE_CHARS = 100;
 
-/** Whether *body* shows all that the call does: one short line with every text of
- *  the call in it, none of it hidden. The new text of a file never is. */
-function standsWhole(args: unknown, body: string): boolean {
-	if (body === "" || body.length > _WHOLE_CHARS || /[\r\n]/.test(body)) return false;
-	if (body.includes(REDACTED) || hasHidden(body)) return false;
-	return Object.values(args ?? {}).every((value) => {
-		if (value === null || value === false || typeof value === "number") return true;
-		return body.includes(typeof value === "string" ? value : JSON.stringify(value));
+/** Whether *line* shows all that the call does: one short line with every text of
+ *  the call in it, none of it hidden. A text counts only at a place of its own: "a"
+ *  is in every path, and an empty text in every line, so a file that was to be
+ *  emptied read as shown (TD-5605). */
+function standsWhole(args: unknown, line: string): boolean {
+	if (line === "" || line.length > _WHOLE_CHARS || /[\r\n]/.test(line)) return false;
+	if (line.includes(REDACTED) || hasHidden(line)) return false;
+	const texts = Object.values(args ?? {})
+		.filter((value) => value !== null && value !== false && typeof value !== "number")
+		.map((value) => (typeof value === "string" ? value : JSON.stringify(value)))
+		.sort((a, b) => b.length - a.length);
+	// Without the engine's own first word, which is no part of the call.
+	let rest = line.replace(/^\w+ /, "");
+	return texts.every((text) => {
+		const at = placeOf(text === "" ? '""' : text, rest);
+		if (at < 0) return false;
+		rest = `${rest.slice(0, at)}\u0000${rest.slice(at + (text.length || 2))}`;
+		return true;
 	});
+}
+
+/** Where *text* stands in *line* as a whole, not as a piece of a longer word. */
+function placeOf(text: string, line: string): number {
+	const word = /[\p{L}\p{N}_]/u;
+	for (let at = line.indexOf(text); at >= 0; at = line.indexOf(text, at + 1)) {
+		const before = word.test(text[0]!) && word.test(line[at - 1] ?? "");
+		const after = word.test(text.at(-1)!) && word.test(line[at + text.length] ?? "");
+		if (!before && !after) return at;
+	}
+	return -1;
 }
 
 /** A failed turn's banner names the cause in the words the window's own

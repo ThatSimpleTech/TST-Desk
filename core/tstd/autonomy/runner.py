@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 
 log = get_logger("tstd.autonomy.runner")
 
-CLASS_C_STOP = "Class C decision — autonomy stops"
+CLASS_C_STOP = "A step that can do lasting harm — autonomy stops"
 DOD_MET = "definition of done met"
 CONTINUE_PREFIX = "Continue the autonomous run."
 

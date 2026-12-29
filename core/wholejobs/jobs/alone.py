@@ -85,7 +85,7 @@ async def run_alone_stops_at_the_border(j: Job) -> None:
     outside = j.home / "elsewhere.txt"
     j.model.will(together(SEEN, call("fs_write", path=str(outside), content="out\n")))
     card = await left_alone(j, "Write elsewhere.txt", "elsewhere.txt exists")
-    equal(card["reason"], "Class C decision — autonomy stops", "why it stopped")
+    equal(card["reason"], "A step that can do lasting harm — autonomy stops", "why it stopped")
     refused = [f"path outside the workspace: {outside}"]
     equal((card["refusals"], card["changed"]), (refused, []), "what the card tells")
     true(not outside.exists(), "nothing was written outside the project")

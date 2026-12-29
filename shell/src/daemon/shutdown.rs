@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use futures_util::{SinkExt, StreamExt};
 use tokio_tungstenite::tungstenite::Message;
 
-use super::daemon_pid::{kill_spawned_group, pid_is_alive, stop_attached, term_spawned_group};
+use super::daemon_pid::{kill_spawned_group, pid_is_alive, term_spawned_group};
 use super::ClientWs;
 
 /// How long the host waits after asking the daemon to stop before SIGKILL.
@@ -119,17 +119,6 @@ pub(crate) async fn shutdown_and_reap(
     wait_spawned(child, leader_pid, deadline).await
 }
 
-/// Same delivery for a daemon the host attached to instead of spawned. Only
-/// for a new start the person asked for; leaving never stops it (TD-5583).
-pub(crate) async fn shutdown_attached(ws: Option<ClientWs>, pid: u32, grace: Duration) -> Reap {
-    let deadline = Instant::now() + grace;
-    match ws {
-        Some(ws) => hold_until_peer_closes(ws, deadline).await,
-        None => stop_attached(pid, false),
-    }
-    wait_pid(pid, deadline).await
-}
-
 /// Block the `RunEvent::Exit` caller until the leader is gone or `deadline`.
 /// SIGKILL only at the deadline. Returns whether this call SIGKILLed.
 /// A zombie counts as gone: `kill -0` still succeeds, and a group kill
@@ -188,19 +177,6 @@ async fn kill_if_running(leader_pid: u32, child: &mut tokio::process::Child) -> 
         Reap::Exited {
             code: status.and_then(|s| s.code()),
         }
-    }
-}
-
-async fn wait_pid(pid: u32, deadline: Instant) -> Reap {
-    loop {
-        if !leader_still_running(pid) {
-            return Reap::Exited { code: None };
-        }
-        if Instant::now() >= deadline {
-            stop_attached(pid, true);
-            return Reap::Killed;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
 

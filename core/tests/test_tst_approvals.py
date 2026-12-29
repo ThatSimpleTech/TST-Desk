@@ -168,6 +168,7 @@ class TestPromptApproval:
         )
         assert reply == {"type": "approve", "session_id": _SESSION, "tool_call_id": "tc-2"}
         assert CLASS_C_NOT_ALWAYS_ALLOWABLE in err.getvalue()
+        assert "Steps that can do lasting harm can never be always-allowed" in err.getvalue()
         assert "always_allow" not in json.dumps(reply)
 
     async def test_non_tty_refuses_without_reading(self) -> None:

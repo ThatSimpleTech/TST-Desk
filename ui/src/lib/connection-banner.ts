@@ -20,18 +20,23 @@ export interface BannerRemote {
 }
 
 /** This computer's engine (TD-5583). `restart` is how often in a row it
- *  stopped or did not start; `quiet`: it runs but has not been heard. */
+ *  stopped or did not start; `quiet`: it runs but has not been heard;
+ *  `shared`: another TST Desk that is open started it, and its agents work in
+ *  it, so it is started again there and not from here (TD-5605). */
 export interface BannerEngine {
 	restart?: number;
 	quiet?: boolean;
+	shared?: boolean;
 }
 
 /** After these the host waits longer and longer between two starts. */
 const QUICK_RESTARTS = 3;
 
+export const SHARED_IS_QUIET = "The other TST Desk’s engine isn’t answering";
+
 function engineTrouble(daemon: BannerDaemon, engine: BannerEngine): string | null {
 	const restart = engine.restart ?? 0;
-	if (engine.quiet) return "The engine isn’t answering";
+	if (engine.quiet) return engine.shared ? SHARED_IS_QUIET : "The engine isn’t answering";
 	if (restart > QUICK_RESTARTS && (daemon === "crashed" || daemon === "starting")) {
 		return "The engine isn’t running. Trying again…";
 	}
@@ -81,7 +86,7 @@ export function bannerOffersPairAgain(ws: BannerWs, remote: BannerRemote): boole
 /** True when the banner should offer "Start the engine again": it does not
  *  answer, or the host waits before the next try. */
 export function bannerOffersEngineStart(daemon: BannerDaemon, engine: BannerEngine): boolean {
-	return engine.quiet === true || (daemon === "crashed" && (engine.restart ?? 0) > QUICK_RESTARTS);
+	return (engine.quiet === true && engine.shared !== true) || (daemon === "crashed" && (engine.restart ?? 0) > QUICK_RESTARTS);
 }
 
 export function bannerTone(

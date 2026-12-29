@@ -17,6 +17,7 @@ import fixtures from "./protocol-fixtures.json";
 
 const mocks = vi.hoisted(() => ({
 	handler: null as ((e: DaemonEventUnion) => void) | null,
+	state: null as ((state: string) => void) | null,
 	sent: [] as ClientMessageUnion[],
 }));
 
@@ -28,7 +29,10 @@ vi.mock("./connection-status.svelte.js", () => ({
 		};
 	},
 	onDaemonEvent: () => () => {},
-	onConnectionState: () => () => {},
+	onConnectionState: (handler: (state: string) => void) => {
+		mocks.state = handler;
+		return () => {};
+	},
 	onResume: () => () => {},
 	attachToSession: () => {},
 	detachFromSession: () => {},
@@ -297,6 +301,50 @@ describe("the rail row", () => {
 		expect(document.querySelector(".refusal")?.textContent).toBe(said);
 		expect(button("Merge back").disabled).toBe(false);
 		expect(document.body.textContent).toContain("notes/keys.txt");
+	});
+
+	it("says so when the connection goes before the answer comes, and can be asked again (TD-5605)", async () => {
+		await mountRow();
+		const has = { type: "error", seq: 1, session_id: "sess-1", code: "worktree_has_changes", message: "It has 2 changed files." } as DaemonEventUnion;
+		const said = () => document.querySelector(".refusal")?.textContent ?? "";
+		sessions.menuFor = "sess-1";
+		await tick();
+		button("Close worktree…").click();
+		await tick();
+		// Gone while the engine still looks: nothing goes on by itself.
+		mocks.state?.("reconnecting");
+		await tick();
+		expect(document.body.textContent).not.toContain("Checking the worktree");
+		expect(said()).toContain("The connection was lost before the answer came");
+		// Gone during the merge: the buttons were grey until the menu was closed.
+		emit(has);
+		await tick();
+		expect(said()).toBe("");
+		button("Merge back").click();
+		await tick();
+		expect(button("Merge back").disabled).toBe(true);
+		mocks.state?.("reconnecting");
+		mocks.state?.("connected");
+		emit(list(WT));
+		await tick();
+		expect(said()).toContain("The connection was lost before the answer came");
+		expect(document.body.textContent).not.toContain("Merging back.");
+		expect(button("Merge back").disabled).toBe(false);
+		// The next list is the answer when the merge went through.
+		emit(list(null));
+		await tick();
+		expect(sessions.closeWorktreeFor).toBeNull();
+		expect(said()).toBe("");
+	});
+
+	it("leaves a step alone that waits for the person, not for an answer (TD-5605)", async () => {
+		await mountRow();
+		sessions.closeWorktreeFor = "sess-1";
+		emit({ type: "error", seq: 1, session_id: "sess-1", code: "worktree_has_changes", message: "It has 2 changed files." } as DaemonEventUnion);
+		mocks.state?.("reconnecting");
+		await tick();
+		expect(sessions.refusal).toBeNull();
+		expect(button("Merge back").disabled).toBe(false);
 	});
 
 	const refused = (code: string) =>

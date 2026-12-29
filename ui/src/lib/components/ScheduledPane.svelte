@@ -41,6 +41,7 @@
 		workspaceSuggestions,
 	} from '../scheduled';
 	import { onDestroy, tick, untrack } from 'svelte';
+	import { FOLDER_FIELD, pickPath } from '../pick-folder';
 	import type { JobEntry } from '../protocol';
 	import { showHome } from '../projects.svelte.js';
 	import { findOrFetchSession, selectRow } from '../sessions.svelte.js';
@@ -159,9 +160,8 @@
 
 	// Same native dialog the wizard and title bar use; a typed path still works.
 	async function browse(): Promise<void> {
-		const { open } = await import('@tauri-apps/plugin-dialog');
-		const chosen = await open({ directory: true, multiple: false });
-		if (typeof chosen === 'string' && chosen.length > 0) setDraftField('workspace', chosen);
+		const chosen = await pickPath({ directory: true }, FOLDER_FIELD);
+		if (chosen !== null) setDraftField('workspace', chosen);
 	}
 </script>
 

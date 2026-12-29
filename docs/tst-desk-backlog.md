@@ -18531,10 +18531,11 @@ the test of such a quit failed in 5 of 40 runs.
 
 **Size:** 1 · **Depends on:** TD-5303 · **Status:** Done
 
-### TD-5605 — What three reviews of the repairs found in the engine
+### TD-5605 — What the reviews of the repairs found, in the engine and in the window
 
-Three readers tried to break the seven repair parts. They found work that could still be lost, a "Done and checked"
-that was none, and commands no rule saw. What the parts had left for later is here too.
+Four readers tried to break the seven repair parts. In the engine they found work that could still be lost, a "Done
+and checked" that was none, and commands no rule saw; in the window, keys, messages and files that went to another
+card or chat than the one they were meant for. What the parts had left for later is here too.
 
 Chats and work:
 
@@ -18574,6 +18575,25 @@ How a job ends:
 - [x] A job that ends in "Needs you" is mailed once, and one that is too late says that it is skipped
 - [x] Replies of one turn stand apart in `tst run` and `tst attach`
 
+The window and the outer app:
+
+- [x] After a card is answered the focus goes to the next one, and a key that is held or pressed twice doesn't answer
+      that one or send the half message under it
+- [x] A card says how much of a long name, change or call is out of view, and a change of long lines breaks them
+- [x] The notice of the system has "Approve" only when the whole call stands in it
+- [x] Escape stops the voice before it stops the turn
+- [x] Two folders opened one after the other: what was written goes to the chat of the last one, and what was already
+      sent for the first is in the message box again
+- [x] A message sent while its file is still read waits for the file. A file that can't be read is said
+- [x] The offer to attach a pasted picture stays with its chat, and the microphone keeps the focus while it writes
+- [x] An answer that never comes is told: a refused model or server from another app, a merge whose connection ended,
+      a gap in the chat after messages were left out
+- [x] In Modern the message box stays with seven cards open, in a low window too
+- [x] "Browse…" for a job and "Choose folder…" say on a phone where a folder is picked
+- [x] A second TST Desk doesn't stop the engine of the first. Quit is heard while the engine starts. A click shows a
+      `.jar` in its folder on every system
+- [ ] The update of 0.5.20 to 0.5.21 on Windows still runs the old script; the release says what to do
+
 For developers: the benchmarks run by themselves, and the whole job `window-that-stops-reading` gives its window a
 fixed room in the kernel. That room could grow to 32 MB, everything fitted in, and nothing was cut off.
 
@@ -18587,4 +18607,4 @@ part of the work. The undo store (TD-5585) will know. What the to-do loop needs 
 - "nothing is gone" told apart from "I can't tell": no point was made, or the folder is one that is left out
 - names only, no content, and from the looks that are made around each call anyway: the loop asks after each one
 
-**Size:** 8 · **Depends on:** TD-5571, TD-5574, TD-5579, TD-5580, TD-5581 · **Status:** In review
+**Size:** 13 · **Depends on:** TD-5571, TD-5574, TD-5575, TD-5579, TD-5580, TD-5581, TD-5582, TD-5583 · **Status:** In review

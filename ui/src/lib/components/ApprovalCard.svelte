@@ -148,6 +148,10 @@
 	let secret = $derived((raw + (diff ?? '')).includes(REDACTED));
 	let named = $derived(diff === null && (lead?.key === 'command' || lead?.key === 'cmd') ? 'command' : 'call');
 	const unseen = new UnseenLines();
+	// A command stands whole in its own box. Of any other call the title may hold
+	// all there is to read, such as a mail with its text.
+	const title = new UnseenLines();
+	let toScroll = $derived(unseen.count + title.count);
 
 	function decide(): void {
 		if (remember && alwaysAllowable) alwaysAllow(approval);
@@ -206,7 +210,7 @@
 			<CardSign name="warn" />
 			<div class="head-text" data-part="approval-head-text">
 				{#if where}<span class="chat" data-part="approval-chat">{where}</span>{/if}
-				<span class="title" data-part="approval-title card-title title">{summary}</span>
+				<span class="title" data-part="approval-title card-title title" {@attach named === 'call' && title.watch}>{summary}</span>
 				{#if workerLine(approval)}
 					<span class="who" data-part="approval-who" title={approval.worker?.task ?? ''}>{workerLine(approval)}</span>
 				{/if}
@@ -261,9 +265,9 @@
 		</div>
 
 		<footer class="actions" data-part="approval-actions card-actions actions">
-			{#if unseen.long}
-				<p class="more" class:more--seen={unseen.count === 0} data-part="approval-more" data-state={unseen.count === 0 ? 'seen' : undefined}>
-					{unseen.count} more {unseen.count === 1 ? 'line' : 'lines'} to scroll to
+			{#if unseen.long || title.long}
+				<p class="more" class:more--seen={toScroll === 0} data-part="approval-more" data-state={toScroll === 0 ? 'seen' : undefined}>
+					{toScroll} more {toScroll === 1 ? 'line' : 'lines'} to scroll to
 				</p>
 			{/if}
 			{#if alwaysAllowable}
@@ -493,13 +497,19 @@
 	}
 
 	.diff {
-		white-space: pre;
-		overflow-x: auto;
 		/* Tall enough to read a change before approving it (APPROVE-03). */
 		max-height: calc(var(--space-16) * 5);
 	}
 
-	.diff-line { display: inline; }
+	/* A line too long for the box goes on under itself, set in: at the right of the
+	   box nobody saw it, or that there was more of it. */
+	.diff-line {
+		display: inline-block;
+		width: 100%;
+		box-sizing: border-box;
+		padding-left: 2ch;
+		text-indent: -2ch;
+	}
 	.diff-line--add { color: var(--color-ok); }
 	.diff-line--del { color: var(--color-err); }
 	.diff-line--hunk { color: var(--color-accent); }
@@ -657,8 +667,8 @@
 	   still, with the words about what is out of view over them. The tick box and
 	   the note are scrolled to. */
 	@media (max-width: 639px) and (min-device-height: 500px) {
-		/* One row of answers, until unseen-lines measures them. */
 		.card:first-child {
+			/* One row of answers, until they were measured (unseen-lines). */
 			--answers-height: 56px;
 		}
 
@@ -682,7 +692,7 @@
 		.card:first-child .more {
 			position: sticky;
 			z-index: 1;
-			bottom: calc(var(--answers-foot, calc(-1 * var(--space-3))) + var(--answers-height, 56px));
+			bottom: calc(var(--answers-foot, calc(-1 * var(--space-3))) + var(--answers-height));
 			margin: 0 calc(-1 * var(--space-4));
 			padding: 2px var(--space-4) 0;
 			background: var(--answers-ground, var(--color-lifted));
@@ -701,7 +711,7 @@
 		/* Whoever comes to them by key sees them above the answers. In the other
 		   looks the bar keeps that room (scroll-padding). */
 		:global(:root[data-look='classic']) .card:first-child :is(.note, .remember input) {
-			scroll-margin-bottom: calc(var(--answers-height, 56px) + var(--space-2));
+			scroll-margin-bottom: calc(var(--answers-height) + var(--space-2));
 		}
 	}
 

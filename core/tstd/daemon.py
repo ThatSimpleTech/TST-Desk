@@ -1044,10 +1044,13 @@ def _name_refused(reply: str | None, message_id: str) -> str | None:
 _ROW_ONLY = (ArchiveSession, DeleteSession, RenameSession, SetSessionStar)
 
 #: Forms whose text the window keeps until the engine has taken it (TD-5537),
-#: the two other steps a failed turn's card waits for (TD-5530), and a new
-#: chat or a folder's, whose message box waits for it (TD-5527, TD-5547).
+#: the two other steps a failed turn's card waits for (TD-5530), a new chat or
+#: a folder's, whose message box waits for it (TD-5527, TD-5547), and the two
+#: whose window takes a ``setup_state`` only by its name (TD-5574, TD-5605).
 _FORMS = frozenset(
     {
+        "add_model",
+        "import_mcp_servers",
         "new_session",
         "open_workspace",
         "save_job",
@@ -6260,7 +6263,7 @@ class Daemon:
             if rule is None and pending.decision_class.value == "C":
                 return build_error(
                     "class_c_not_always_allowable",
-                    "Class C actions can never be always-allowed",
+                    "Steps that can do lasting harm can never be always-allowed",
                 )
             if rule is None:
                 return build_error(

@@ -464,7 +464,7 @@ def resolve_explained(
     if autonomy and decision_class is DecisionClass.C:
         return PolicyDecision(
             "never",
-            "autonomy: Class C stops the run",
+            "autonomy: steps that can do lasting harm stop the run",
             decision.rule,
         )
     if autonomy and decision.effect == "ask":

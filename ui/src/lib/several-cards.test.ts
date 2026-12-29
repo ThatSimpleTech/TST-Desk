@@ -595,6 +595,15 @@ describe.each<LookId>(["classic", "modern", "retro"])("a double press on a reque
     expect(approved()).toEqual(["a"]);
   });
 
+  it("answers no second one when the hand slips 20 px with the mouse (TD-5605)", () => {
+    open(look);
+    come(approval("a"), approval("b"));
+    tap(part("approval-approve")[0], {}, "mouse");
+    now += 160;
+    tap(part("approval-approve")[0], { clientX: 320, detail: 2 }, "mouse");
+    expect(approved()).toEqual(["a"]);
+  });
+
   it("loses no press of who answers many: half a second apart, on another spot, or by key", () => {
     open(look);
     come(...["a", "b", "c", "d", "e", "f"].map(approval));
@@ -685,15 +694,50 @@ describe.each<LookId>(["classic", "modern", "retro"])("the focus after an answer
     await tick();
   }
 
-  it("goes to the message box when a key answered the last card", async () => {
+  it("goes to the next card, and to the message box when a key answered the last one", async () => {
     open(look);
     come(approval("a"), approval("b"));
     await byKey(part("approval-deny")[0]);
-    // Another one waits: no key may answer it unread, and the next Tab is in it.
-    expect(document.activeElement).toBe(document.body);
+    // A screen reader says which one it is (TD-5605); it was left on the page itself.
+    expect(document.activeElement).toBe(part("approval-card")[0]);
     await byKey(part("approval-deny")[0]);
     expect(decided()).toEqual(["deny", "deny"]);
     expect(document.activeElement).toBe(box);
+  });
+
+  /** A key where the focus is, *after* ms from now. True when the window took it. */
+  function key(name: string, after: number, more: KeyboardEventInit = {}): boolean {
+    const event = new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true, ...more });
+    Object.defineProperty(event, "timeStamp", { value: performance.now() + after });
+    let came = false;
+    const hear = (): void => void (came = true);
+    window.addEventListener("keydown", hear);
+    document.activeElement!.dispatchEvent(event);
+    window.removeEventListener("keydown", hear);
+    flushSync();
+    return came;
+  }
+
+  it("the second press of that key, or the key held down, answers no other card and reaches no message box", async () => {
+    open(look);
+    come(approval("a"), approval("b"));
+    await byKey(part("approval-approve")[0]);
+    key("Control", 100, { ctrlKey: true });
+    expect(key("Enter", 180, { ctrlKey: true })).toBe(false);
+    expect(key("Escape", 300)).toBe(false);
+    // Held for as long as it likes.
+    for (const at of [700, 1900]) expect(key("Enter", at, { ctrlKey: true, repeat: true })).toBe(false);
+    expect(decided()).toEqual(["approve"]);
+    // Half a second after the last one it is a press for this card.
+    key("Enter", 2500, { ctrlKey: true });
+    expect(decided()).toEqual(["approve", "approve"]);
+    await tick();
+    await tick();
+    expect(document.activeElement).toBe(box);
+    expect(key("Escape", 180)).toBe(false);
+    // Any other key says that the person is there.
+    expect(key("a", 200)).toBe(true);
+    expect(key("Enter", 220)).toBe(true);
   });
 
   it("stays where a pointer left it, and leaves who types elsewhere alone", async () => {

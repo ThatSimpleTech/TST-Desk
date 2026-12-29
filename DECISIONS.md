@@ -24725,3 +24725,26 @@ Left as it was:
   tool call 0.05 s more, for `jsonschema`. Nobody notices that beside a model's first word. Loading them ahead would
   take back the memory TD-5572 saved.
 - `gawk '{ … }' -i inplace FILE` is no change of the file: behind the program gawk takes `-i` for the name of a file.
+
+## 2026-12-28 — TD-5605: which card, chat and engine an action belongs to (Class B)
+
+- For half a second after the focus moved to the next card by itself, Enter, Space and Escape do nothing there, and a
+  second press of the mouse within 24 px (a finger: 40) counts as the first one's. Other option: leave the focus on the
+  page. Then a keyboard has to find its way back to each card.
+- The notice of the system shows at most 100 characters. A change of a file is never whole in it, and the words about
+  the sandbox count too. Everything else has "Open" instead of "Approve". Other option: cut the text and approve all
+  the same. Nobody can approve what isn't shown.
+- Of two folders or projects opened one after the other, the last one gets the message box. What was already sent for
+  the first goes back into the box and is not delivered. Other option: deliver it to the first chat, unseen.
+- "New chat" while a folder opens starts no second chat: the folder brings one. The window says so.
+- A message waits for a file that is still being read, with a line that says so. A changed text, a refused file or
+  another chat ends the wait. Other option: refuse to send. The person would have to watch for the moment.
+- Seven cards in a low window: the message box and the open card keep a least height and the page scrolls, as on the
+  phone. Other option: smaller lines for the cards that wait. They would not fit at 200 % letters.
+- "Start the engine again" is for the engine that this TST Desk started. A second one that shares it has no such
+  button and says so. Other option: ask first. A yes in the second window would end the work the first one shows.
+- A quit while the engine starts stops it with a signal, as after a failed start. On Windows it is left alone: it has
+  no such signal, a kill leaves 90 MB in the temp folder, and the engine ends by itself when the app is gone.
+- `.jar` and `.jnlp` are shown in their folder on every system: where Java is installed it runs them.
+- "Class C" in the engine's sentences is "a step that can do lasting harm", as in the window (TD-5582). The codes of
+  the errors stay.

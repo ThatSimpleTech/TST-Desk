@@ -111,6 +111,39 @@ describe("noticeFor", () => {
 		expect(asks({ id: 7, labels: ["a", "b"] }, 'Call tag({"id":7,"labels":["a","b"]})')).toEqual(["Approve", "Deny"]);
 	});
 
+	it("offers Open for a file that is emptied, and for a text that only happens to be in the path (TD-5605)", () => {
+		const write = (args: Record<string, unknown>, diff: string | null = null) =>
+			noticeFor({ ...approval(), tool_name: "fs_write", arguments: { path: "src/app.py", ...args }, diff, summary: "Write src/app.py" } as DaemonEventUnion)
+				?.actions?.map((action) => action.title);
+		expect(write({ content: "" })).toEqual(["Open", "Deny"]);
+		expect(write({ content: "a" })).toEqual(["Open", "Deny"]);
+		expect(write({ content: "src" })).toEqual(["Open", "Deny"]);
+		expect(write({ content: "src/app.py" })).toEqual(["Open", "Deny"]);
+		expect(write({ old_string: "app", new_string: "" })).toEqual(["Open", "Deny"]);
+		// A change has more to see than any line, whatever its arguments are.
+		expect(write({}, "--- a/src/app.py\n+++ b/src/app.py\n@@ -1 +0,0 @@\n-all of it\n")).toEqual(["Open", "Deny"]);
+		// Not even the engine's own word at the front counts.
+		expect(write({ content: "Write" })).toEqual(["Open", "Deny"]);
+	});
+
+	it("takes every text of a call that stands there, an empty or a doubled one too (TD-5605)", () => {
+		expect(asks({ to: "x", text: "" }, 'Call note({"text":"","to":"x"})')).toEqual(["Approve", "Deny"]);
+		expect(asks({ from: "x", to: "x" }, 'Call move({"from":"x","to":"x"})')).toEqual(["Approve", "Deny"]);
+		expect(asks({ path: "a.md" }, "Read a.md")).toEqual(["Approve", "Deny"]);
+	});
+
+	it("says that a command runs outside the sandbox, as the card does (TD-5605)", () => {
+		const line = "Runs on your computer, outside the sandbox";
+		const notice = (sandbox: object, command = "npm test") =>
+			noticeFor({ ...approval(), arguments: { command }, summary: `Run \`${command}\``, sandbox } as DaemonEventUnion);
+		const none = { level: "none", backend: "none", outside: true, gaps: [], line };
+		expect(notice(none)?.body).toBe(`Run \`npm test\`. ${line}`);
+		expect(notice(none)?.actions?.[0]?.title).toBe("Approve");
+		expect(notice({ ...none, level: "full", outside: false, line: "Runs in the sandbox" })?.body).toBe("Run `npm test`");
+		// Together they have to fit, or the end of the words is not on the banner.
+		expect(notice(none, "npm run build -- --mode production --out dist/site --quiet")?.actions?.[0]?.title).toBe("Open");
+	});
+
 	it("does not put Approve on a class-C card — those open the window", () => {
 		const n = noticeFor({ ...approval(), decision_class: "C" } as DaemonEventUnion);
 		expect(n?.actions).toBeUndefined();

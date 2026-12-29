@@ -283,7 +283,7 @@
 	{#if closingTree}
 		<div class="commit" data-part="rail-row-commit" role="alertdialog" aria-label="Close worktree">
 			{#if sessions.worktreeAsk === null}
-				<p class="commit-copy" data-part="rail-row-copy">Checking the worktree…</p>
+				{#if sessions.refusal === null}<p class="commit-copy" data-part="rail-row-copy">Checking the worktree…</p>{/if}
 			{:else}
 				<p class="commit-copy holds" data-part="rail-row-copy">{sessions.worktreeAsk}</p>
 				{#if sessions.worktreeFiles.length > 0}<WorktreeFiles />{/if}
