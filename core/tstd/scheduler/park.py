@@ -5,7 +5,8 @@ timeout. That string is transient, so the next try opened another
 session onto the same card. Parking returns as soon as the session is
 ``awaiting_approval``, advances the slot the way a finished fire does,
 and lets one background watch settle the same history line when the
-user answers — or a restart, if the process is gone first. A budget
+user answers. After a restart the turn goes on, the card is open again and the
+run stays parked; a turn that cannot go on fails the run. A budget
 that does expire is a max-run stop: the runner cancels the turn and
 does not retry it.
 
@@ -36,6 +37,7 @@ from ..protocol import (
 )
 from ..questions import question_text
 from ..session import Session
+from ..turn_place import CRASHED_TWICE
 from ..turn_seal import SHUTDOWN_REASON
 from .email_delivery import deliver_job
 from .grace import _clock
@@ -74,8 +76,10 @@ def pending_tool_summary(session: Session) -> str:
     The newest approval card's summary, or, when the newest thing parked
     is an ``ask_user`` question (TD-5161), :data:`QUESTION_PREFIX` and the
     question, so the channel never calls a question an approval or names
-    an older card.
+    an older card. A turn that waits as such says why.
     """
+    if (why := _paused_after_crashes(session)) is not None:
+        return _safe_summary(why)
     found = ""
     for event in session.event_log.all_events:
         if isinstance(event, ApprovalRequest):
@@ -104,7 +108,7 @@ async def await_turn_or_approval(session: Session, budget: float) -> bool:
         # through an approval the poll did not see in time.
         if _turn_done(session) or chat_ended(session):
             return False
-        if session.state == "awaiting_approval":
+        if _waits_for_person(session):
             return True
         if time.monotonic() >= deadline:
             break
@@ -118,9 +122,21 @@ async def await_turn_or_approval(session: Session, budget: float) -> bool:
             continue
     if _turn_done(session):
         return False
-    if session.state == "awaiting_approval":
+    if _waits_for_person(session):
         return True
     raise TimeoutError("timed out waiting for turn_complete")
+
+
+def _waits_for_person(session: Session) -> bool:
+    return session.state == "awaiting_approval" or _paused_after_crashes(session) is not None
+
+
+def _paused_after_crashes(session: Session) -> str | None:
+    """Why the turn waits for the person to let it go on (turn_place.py), or None."""
+    place = session.turn_place
+    if session.state != "paused" or place is None or place.file.waiting is None:
+        return None
+    return str(place.file.waiting.get("why") or "")
 
 
 def chat_ended(session: Session) -> bool:
@@ -142,7 +158,11 @@ def waiting_line(timezone: str | None, slot: str | None, summary: str) -> str:
 
     The clock matches a skipped slot (``7:45 AM``). Run now has no slot.
     """
-    what = summary if summary.startswith(QUESTION_PREFIX) else f"your approval: {summary}"
+    what = f"your approval: {summary}"
+    if summary.startswith(QUESTION_PREFIX):
+        what = summary
+    elif summary.startswith(CRASHED_TWICE):
+        what = f"you: {summary}"
     if slot is None:
         return f"This job is waiting for {what}"
     clock = _clock(parse_next_run(slot), timezone)
@@ -188,6 +208,7 @@ async def park_run(
                 "parked_session_id": session_id,
                 "parked_started_at": stamp,
                 "run_open": current.run_open and not advance,
+                "running": None,
             }
         )
 
@@ -328,11 +349,18 @@ async def drop_parked(
     )
 
 
-async def revive_parked(data_dir: Path, deliver: SlotDeliver) -> int:
-    """Fail every park this process did not open. Returns how many closed.
+async def revive_parked(
+    data_dir: Path,
+    deliver: SlotDeliver,
+    *,
+    goes_on: Callable[[str], bool] = lambda _session_id: False,
+    on_parked: ParkHook | None = None,
+) -> int:
+    """Fail every park whose turn did not come back. Returns how many closed.
 
-    Called once, before the first tick. A session restored by session
-    revive is not reattached: the approval was never answered here.
+    Called once, before the first tick, when the parked chats are back. A turn that
+    *goes_on* there opens its card anew and stays parked: *on_parked* follows it, and
+    nobody is told again (TD-5587). The approval of any other was never answered here.
     Idempotent: a line that is no longer waiting is not rewritten, and
     a job with no park link is skipped.
     """
@@ -343,6 +371,9 @@ async def revive_parked(data_dir: Path, deliver: SlotDeliver) -> int:
         if not session_id:
             continue
         started = job.parked_started_at or job.last_run or ""
+        if on_parked is not None and goes_on(session_id):
+            on_parked(job.id, session_id, started)
+            continue
         if await _settle(
             data_dir,
             job.id,

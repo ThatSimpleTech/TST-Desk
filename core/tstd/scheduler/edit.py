@@ -165,6 +165,7 @@ def apply_job_edit(
             # job to settle into, and the next tick would start another.
             parked_session_id=existing.parked_session_id,
             parked_started_at=existing.parked_started_at,
+            running=existing.running,
         )
     except ValidationError as exc:
         raise refused_job(exc) from exc

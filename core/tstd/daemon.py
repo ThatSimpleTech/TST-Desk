@@ -739,6 +739,7 @@ from .sandbox.proxy import EgressDecision
 from .scheduler.calendar_path import CalendarPathError, require_calendar_file
 from .scheduler.chain import require_chain
 from .scheduler.chat_source import SessionScheduleSource, session_schedule_source
+from .scheduler.cut import job_of_chat, join_cut_runs, run_chats, take_cut_runs, works_in
 from .scheduler.edit import apply_job_edit
 from .scheduler.history import JobRun, list_runs
 from .scheduler.models import (
@@ -848,7 +849,7 @@ from .task_list import keep_task_list_visible, log_task_list, restore_task_list
 from .tools import ToolDispatcher, create_registry, register_builtin_handlers
 from .tools.session_search import SessionRecall
 from .turn_attachments import turn_attachments
-from .turn_place import GOES_ON, TurnFile, count_cut, cut_reply, fits, take_up
+from .turn_place import GOES_ON, TurnFile, count_cut, count_time, cut_reply, fits, take_up
 from .turn_retry import last_turn
 from .turn_seal import (
     INTERRUPTED_BY_RESTART,
@@ -1732,13 +1733,6 @@ def _recovery_detail(event: StoreRecovered) -> str:
         f"{name} {found}. Read back from the "
         f"backup: {event.from_backup}; rebuilt from their folders: {event.rebuilt}."
     )
-
-
-def _parked_session_ids(data_dir: Path) -> list[str]:
-    """Chats a scheduled job's unanswered approval waits in."""
-    from .scheduler.store import list_jobs
-
-    return [job.parked_session_id for job in list_jobs(data_dir) if job.parked_session_id]
 
 
 # TD-5419: what still works on a chat in a folder outside the policy's
@@ -4886,9 +4880,10 @@ class Daemon:
             await asyncio.to_thread(self._session_persist.turn_open, record.session_id, tail)
         )
         goes_on: GoesOn | None = None
-        if cut_off and has_conversation and self._keeps_waiting(record):
+        stood, gone = await self._stood(record) if has_conversation else (None, False)
+        if cut_off and has_conversation and not gone and self._keeps_waiting(record):
             goes_on = "waits"
-        elif has_conversation and (stood := await self._stood(record)) is not None:
+        elif stood is not None:
             # At its start the log may not have the message yet (``not_in_the_log``).
             goes_on = "works" if cut_off or stood.step["at"] == "start" else None
         if goes_on is None and has_conversation and await self._kept_run(record) is not None:
@@ -5024,11 +5019,10 @@ class Daemon:
         )
 
     async def _scheduler_loop(self) -> None:
-        """Close approvals the last process left parked, then fire due jobs.
+        """Take up the runs the last process left (TD-5587), then fire due jobs.
 
-        Revive runs once, before the tick, including when shutdown is
-        already set. A later tick must not run it again: that would fail
-        a park this process just opened.
+        Once, before the tick, including when shutdown is already set. A later
+        tick must not do it again: that would fail a park this process just opened.
         """
         from .scheduler.email_delivery import bind_email_sender, reset_email_sender
 
@@ -5036,33 +5030,53 @@ class Daemon:
         if read_only() is not None:
             return
         # PERF-02: the scheduler waited for every chat to be revived (34 s
-        # at 400 chats). Only a parked approval's chat must be back before
-        # its park is closed; each job run opens a chat of its own. So those
-        # chats are revived first, alone, and the tick starts.
+        # at 400 chats). Only the chats of the runs that were open must be back;
+        # each new run opens a chat of its own. So those chats are revived
+        # first, alone, and the tick starts.
         if self._restore_started:
             try:
-                parked = await asyncio.to_thread(_parked_session_ids, self.data_dir)
+                chats = await asyncio.to_thread(run_chats, self.data_dir)
             except Exception:
-                log.exception("scheduler could not list parked chats")
-                parked = []
-            for session_id in parked:
+                log.exception("scheduler could not list the chats of its runs")
+                chats = []
+            for session_id in chats:
                 # One chat that cannot be revived must not stop every job.
                 try:
                     await self._ensure_restored(session_id)
                 except Exception:
                     log.exception(
-                        "parked chat revive failed",
+                        "the chat of a job's run was not revived",
                         extra={"extra_fields": {"session_id": session_id}},
                     )
 
         token = bind_email_sender(self._send_job_email)
         try:
             try:
-                if await revive_parked(self.data_dir, self._scheduler_deliver):
+                if await revive_parked(
+                    self.data_dir,
+                    self._scheduler_deliver,
+                    goes_on=self._run_is_there,
+                    on_parked=self._arm_park_watch,
+                ):
                     await self._push_job_list()
             except Exception:
                 log.exception("scheduler park revive failed")
+            cut: list[Job] = []
+            try:
+                cut = await take_cut_runs(self.data_dir, self._run_is_there, self._in_flight)
+            except Exception:
+                log.exception("scheduler could not take up the runs that were cut")
             async with asyncio.TaskGroup() as ticks:
+                ticks.create_task(
+                    join_cut_runs(
+                        self.data_dir,
+                        cut,
+                        run_turn=self._scheduled_run_turn,
+                        deliver=self._scheduler_deliver,
+                        in_flight=self._in_flight,
+                        on_parked=self._arm_park_watch,
+                    )
+                )
                 while not self._shutdown_event.is_set():
                     # A job that waits for its model server holds up no tick.
                     if self._in_flight.line.empty:
@@ -5080,6 +5094,20 @@ class Daemon:
             await self.run_due_jobs()
         except Exception:
             log.exception("scheduler tick failed")
+
+    def _run_is_there(self, session_id: str) -> bool:
+        """Whether the job's run in this chat goes on after the restart, or had ended in it
+        before its receipt was written. Not one that was closed as the chat came back."""
+        session = self.session_registry.get(session_id)
+        if not isinstance(session, Session) or session.state in TERMINAL_STATES:
+            return False
+        if session.turn_in_flight:
+            return True
+        events = session.event_log.all_events
+        ends = [event for event in events if isinstance(event, TurnComplete)]
+        if ends:
+            return ends[-1].error_code != INTERRUPTED_BY_RESTART
+        return not any(isinstance(event, UserTurn) for event in events)  # still to be sent
 
     async def _channel_notify(self, channel: DeliverTo, summary: str) -> None:
         """Default scheduler delivery: Slack/ntfy ``send``, never a skip log."""
@@ -5493,7 +5521,7 @@ class Daemon:
 
         A restart goes on with the turn from the row. The stop cancels every
         chat first, which says nothing about the wait, so the row stays as it
-        is then. A scheduled job runs again by itself, so its wait is not kept.
+        is then.
         """
         wait = None if isinstance(event, TurnComplete) else sess.server_down
         if (wait is not None) != (sess.id in self._server_waits):
@@ -5504,9 +5532,7 @@ class Daemon:
         )
         if sess.state != "running" and not over:
             return
-        taken_up = wait is not None and not sess.scheduled_run
-        kept = wait.kept() if wait is not None and taken_up else None
-        await self._session_store.set_server_wait(sess.id, kept)
+        await self._session_store.set_server_wait(sess.id, wait.kept() if wait else None)
 
     async def _keep_goal_steps(self, sess: Session, event: DaemonEvent) -> None:
         """Keep on the chat's row which finished steps fell short, for the next message."""
@@ -7734,14 +7760,16 @@ class Daemon:
         kept = await self._kept_run(record)
         no_run = await self._run_cannot_go_on(sess, kept) if kept is not None else None
         run_lost = no_run is not None
+        # And the job whose run works in this chat, or waits in it.
+        job = await self._job_of(record)
         # TD-5587: what the agent had read when TST Desk stopped, and the chat does not show.
         late: list[UserTurn] = []
         if loaded.conversation is not None:
             conversation = loaded.conversation
             unlogged = not_in_the_log(rows, events, conversation) if rebuilt is None else []
             if rebuilt is None and (cut or unlogged):
-                stood = await self._stood(record)
-                if stood is not None and stood.kind == "autonomy" and (kept is None or no_run):
+                stood, gone = await self._stood(record)
+                if gone or run_lost:
                     stood, run_lost = None, True
                 if stood is not None:
                     step = int(stood.spent.get("step", 0))
@@ -7775,6 +7803,13 @@ class Daemon:
         if run is not None:
             self._be_unattended(sess, run.charter)
             run.put_back(sess)
+        #: The job's run had its chat, and its message had not come up yet.
+        works = job is not None and works_in(job, session_id)
+        begins = works and not cut and not any(isinstance(e, UserTurn) for e in events)
+        if job is not None and (goes_on or begins):
+            sess.scheduled_run = works
+            sess.reports_to = job.deliver_to
+            sess.ignores_skip_all = job.origin == "agent" and not job.allow_skip_all
         # A chat that was talked in has a log: it is damaged or gone (TD-5574).
         no_log = not events and bool(window_user_turns(sess.conversation))
         if no_log:
@@ -7859,6 +7894,7 @@ class Daemon:
             place = sess.open_turn_place(stood.turn_id, stood)
             waited = sess.server_wait.code is not None
             count_cut(stood, events, sess.conversation, waited=waited)
+            count_time(stood, loaded.events)
             await place.keep_now()
             await self._message_of_cut_turn(sess, stood, rows)
             if self._audit_writer is not None:
@@ -7875,7 +7911,7 @@ class Daemon:
             sess,
             rows,
             events,
-            goes_on=(goes_on or between) and not waits and nobody_paused(events),
+            goes_on=(goes_on or between or begins) and not waits and nobody_paused(events),
         )
         if goes_on:
             sess.run_last_turn(resumed=True)
@@ -7914,14 +7950,22 @@ class Daemon:
             and read_only() is None
         )
 
-    async def _stood(self, record: SessionRecord | None) -> TurnFile | None:
+    async def _stood(self, record: SessionRecord | None) -> tuple[TurnFile | None, bool]:
         """Where the chat's open turn stood when TST Desk stopped, if this build may go on
-        with it. Not in a newer version's folder, nor for a turn whose sender is gone."""
+        with it: not in a newer version's folder. And whether who sent it is gone, a job or
+        an unattended run: then nothing takes the turn up."""
         if record is None or record.engine == "grok" or read_only() is not None:
-            return None
+            return None, False
         row = await asyncio.to_thread(self._session_persist.load_turn, record.session_id)
         stood = TurnFile.read(row)
-        return stood if stood is not None and stood.kind in GOES_ON else None
+        if stood is None or stood.kind not in GOES_ON:
+            return None, stood is not None
+        sender: object = stood
+        if stood.kind == "autonomy":
+            sender = await self._kept_run(record)
+        elif stood.kind == "scheduled":
+            sender = await self._job_of(record)
+        return (stood, False) if sender is not None else (None, True)
 
     async def _kept_run(self, record: SessionRecord | None) -> KeptRun | None:
         """The unattended run that was not over in this chat when TST Desk stopped, if this
@@ -7931,6 +7975,17 @@ class Daemon:
         return KeptRun.read(
             await asyncio.to_thread(self._session_persist.load_run, record.session_id)
         )
+
+    async def _job_of(self, record: SessionRecord | None) -> Job | None:
+        """The scheduled job whose run was open in this chat when TST Desk stopped, if this
+        build may go on with it."""
+        if record is None or record.engine == "grok" or read_only() is not None:
+            return None
+        try:
+            return await asyncio.to_thread(job_of_chat, self.data_dir, record.session_id)
+        except OSError:
+            log.exception("the scheduled jobs could not be read")
+            return None
 
     async def _run_cannot_go_on(self, sess: Session, kept: KeptRun) -> str | None:
         """Why *kept* ends with the restart, or None: what its start asked is asked again."""

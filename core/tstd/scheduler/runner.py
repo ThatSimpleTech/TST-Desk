@@ -40,7 +40,7 @@ from .limit import (
     stop_summary,
 )
 from .line import JobLine, JobTurn
-from .models import DeliverTo, Job
+from .models import CutRun, DeliverTo, Job
 from .park import (
     ParkHook,
     await_turn_or_approval,
@@ -50,6 +50,7 @@ from .park import (
     skip_if_parked,
 )
 from .pin import (
+    ScheduledPin,
     bind_scheduled_pin,
     current_scheduled_pin,
     reset_scheduled_pin,
@@ -57,13 +58,13 @@ from .pin import (
 )
 from .retry import ScheduledSettle, failure_reason, settle_scheduled
 from .schedule import arm_cadence_job, as_utc, due_jobs, record_run, same_schedule
-from .slot import began, give_back, take_slot
+from .slot import began, give_back, marks_run, take_slot
 from .store import get_job, list_jobs, save_job, transform_job
 
 log = get_logger("tstd.scheduler.runner")
 
 #: The due job's place in the line. None for Run now, which stands in none.
-_TURN: ContextVar[JobTurn | None] = ContextVar("tstd_scheduler_turn", default=None)
+JOB_TURN: ContextVar[JobTurn | None] = ContextVar("tstd_scheduler_turn", default=None)
 
 
 #: The one line a run's result carries when the folder was not trusted.
@@ -315,7 +316,7 @@ async def run_due_jobs(
 
     async def fire(job: Job) -> str | None:
         async with JobTurn(guard.line, first) as turn:
-            _TURN.set(turn)  # this task's own
+            JOB_TURN.set(turn)  # this task's own
             if not guard.claim(job.id):
                 return None
             try:
@@ -370,6 +371,7 @@ async def run_manual_job(
     deliver: Deliver,
     on_parked: ParkHook | None = None,
     in_flight: InFlight | None = None,
+    joins: CutRun | None = None,
 ) -> None:
     """One explicit fire. Receipt and delivery, without touching the schedule.
 
@@ -378,9 +380,10 @@ async def run_manual_job(
     turn, so a pause or an edit made while it ran stays, and a job deleted
     in that window is not written back into existence. A park is the same
     shape: the schedule stays, and the watch is armed only after the row
-    is on disk.
+    is on disk. *joins* is such a fire that a restart cut (cut.py).
     """
-    result = await _turn_result(job, run_turn, in_flight)
+    opened = marks_run(data_dir, job.id, now, trigger="manual")
+    result = await _turn_result(job, run_turn, in_flight, opened=opened, joins=joins)
     if result.waiting and result.session_id:
         await _park_and_arm(
             data_dir,
@@ -443,13 +446,14 @@ async def stamp_run(
     the job meanwhile. Saving the row read before the turn undid all of
     that. *settle* is the slot's own change. None when the job is gone.
     """
+    over: dict[str, object] = {"running": None}
 
     def mutate(current: Job) -> Job:
         settled = None if settle is None else settle(current)
         return record_run(
-            current
-            if settled is None
-            else current.model_copy(update={**settled.updates, "run_open": False}),
+            current.model_copy(
+                update=over if settled is None else {**settled.updates, **over, "run_open": False}
+            ),
             now,
             status="ok" if result.ok else "failed",
             summary=result.summary if settled is None else settled.receipt,
@@ -492,13 +496,40 @@ async def _run_one(
         return
     if not await take_slot(data_dir, job, now, deliver, told):
         return
+    await use_slot(
+        data_dir,
+        job,
+        now,
+        run_turn,
+        deliver,
+        on_parked=on_parked,
+        in_flight=in_flight,
+        calendar_unread=verdict == "unreadable",
+    )
+
+
+async def use_slot(
+    data_dir: Path,
+    job: Job,
+    now: datetime,
+    run_turn: TurnFn,
+    deliver: Deliver,
+    *,
+    on_parked: ParkHook | None = None,
+    in_flight: InFlight | None = None,
+    calendar_unread: bool = False,
+    joins: CutRun | None = None,
+) -> None:
+    """The run of the slot that *job* has taken, to its receipt. *joins*: a restart cut
+    it, and its turn goes on (cut.py)."""
+    opened = marks_run(data_dir, job.id, now, slot=job.next_run)
     try:
-        result = await _turn_result(job, run_turn, in_flight)
+        result = await _turn_result(job, run_turn, in_flight, opened=opened, joins=joins)
     except asyncio.CancelledError:
         with contextlib.suppress(OSError):
             await give_back(data_dir, job)
         raise
-    if verdict == "unreadable":
+    if calendar_unread:
         result = replace(result, summary=note_unreadable(result.summary))
     if result.waiting and result.session_id:
         # Not settle_scheduled: a waiting card is not a failure, so it
@@ -676,13 +707,22 @@ async def _remember_run(
     )
 
 
-async def _turn_result(job: Job, run_turn: TurnFn, in_flight: InFlight | None) -> TurnResult:
+async def _turn_result(
+    job: Job,
+    run_turn: TurnFn,
+    in_flight: InFlight | None,
+    *,
+    opened: Callable[[str], Awaitable[None]] | None = None,
+    joins: CutRun | None = None,
+) -> TurnResult:
     if in_flight is not None:
         await in_flight.changed()
     # The callback stays (workspace, instruction). The pin is task-local so
     # the session opens on the job's model, and the next job on this task
     # does not inherit it. Widening TurnFn would break every test fake.
-    token = bind_scheduled_pin(job)
+    token = bind_scheduled_pin(
+        job, joins=None if joins is None else joins.session_id, opened=opened
+    )
     try:
         try:
             outcome = await run_turn(Path(job.workspace), job.instruction)
@@ -711,10 +751,8 @@ async def _turn_result(job: Job, run_turn: TurnFn, in_flight: InFlight | None) -
         reset_scheduled_pin(token)
 
 
-async def run_turn_on_daemon(
-    host: SessionHost, workspace: Path, message: str, in_flight: InFlight | None = None
-) -> TurnResult:
-    """In-process ``tst run``: start a session, one user message, wait.
+async def _new_chat(host: SessionHost, workspace: Path, pin: ScheduledPin) -> str | TurnResult:
+    """The chat a run begins in, or why it cannot begin.
 
     Every early return is a failure the user needs to see on the job row —
     a workspace that has been moved or deleted is the common one. A pinned
@@ -730,7 +768,6 @@ async def run_turn_on_daemon(
             ok=False,
             error_code="workspace_missing",
         )
-    pin = current_scheduled_pin()
     raw = await host._start_session(
         str(workspace), preset=pin.preset, engine=pin.engine, permissions=pin.permissions
     )
@@ -740,6 +777,20 @@ async def run_turn_on_daemon(
     session_id = opened.get("session_id")
     if not isinstance(session_id, str) or not session_id:
         return TurnResult("open_workspace did not return a session", ok=False)
+    return session_id
+
+
+async def run_turn_on_daemon(
+    host: SessionHost, workspace: Path, message: str, in_flight: InFlight | None = None
+) -> TurnResult:
+    """In-process ``tst run``: start a session, one user message, wait.
+
+    A run that a restart cut goes on in the session it has (``pin.joins``).
+    """
+    pin = current_scheduled_pin()
+    session_id = pin.joins or await _new_chat(host, workspace, pin)
+    if isinstance(session_id, TurnResult):
+        return session_id
     getter = getattr(host.session_registry, "get", None)
     if getter is None:
         return TurnResult("daemon has no session registry", ok=False, session_id=session_id)
@@ -750,18 +801,20 @@ async def run_turn_on_daemon(
         )
     stop: asyncio.Task[None] | None = None
     if in_flight is not None and pin.job_id is not None and pin.job_id in in_flight:
-        if in_flight.stopping(pin.job_id):
+        if in_flight.stopping(pin.job_id) and pin.joins is None:
             return TurnResult(
                 STOPPED_SUMMARY, ok=False, session_id=session_id, error_code=STOPPED_ERROR_CODE
             )
         stop = asyncio.create_task(in_flight.carry_stop(pin.job_id, session))
+    if pin.opened is not None and pin.joins is None:
+        await pin.opened(session_id)
     # TD-5137: nobody watches this turn, so it cannot start background
     # shell jobs that would outlive the run. Cleared on return.
     session.scheduled_run = True
     session.reports_to = pin.deliver_to  # the alerts take it back at the turn's end
     # TD-5263: read by the daemon's skip-all hooks for this session.
     session.ignores_skip_all = pin.ignore_skip_all
-    if (place := _TURN.get()) is not None:
+    if (place := JOB_TURN.get()) is not None:
         session.job_turn, session.waits_for = place, place.first.rule(session_id)
     try:
         result = await _await_scheduled_turn(host, session_id, session, message)
@@ -791,10 +844,17 @@ async def _await_scheduled_turn(
 ) -> TurnResult:
     """Send the job's message and wait for the turn, a park or the limit."""
     pin = current_scheduled_pin()
-    # In the list like a chat somebody typed in, not one more "New chat" (TD-5582).
-    await host.name_chat(session_id, message)
-    sent = await asyncio.to_thread(sent_now, pin.timezone)
-    await session.add_user_message(QueuedUserMessage(display=message, provider=message, sent=sent))
+    used = 0.0
+    if pin.joins is not None and _has_begun(session):
+        # TD-5587: the time that TST Desk was off does not count.
+        spent = session.turn_place.file.spent if session.turn_place is not None else {}
+        used = float(spent.get("lasted", 0))
+    else:
+        # In the list like a chat somebody typed in, not one more "New chat" (TD-5582).
+        await host.name_chat(session_id, message)
+        sent = await asyncio.to_thread(sent_now, pin.timezone)
+        queued = QueuedUserMessage(display=message, provider=message, sent=sent)
+        await session.add_user_message(queued)
     # The job's own limit wins. Otherwise the config. An approval returns
     # before the budget; hitting it cancels the turn instead of leaving
     # the loop running after the waiter has given up.
@@ -803,7 +863,7 @@ async def _await_scheduled_turn(
         float(host.config.scheduler.max_run_seconds),
     )
     try:
-        parked = await await_turn_or_approval(session, budget)
+        parked = await await_turn_or_approval(session, max(budget - used, 0.0))
     except TimeoutError:
         wait = session.server_down
         server_code = wait.code if wait is not None else None
@@ -853,6 +913,13 @@ async def _await_scheduled_turn(
         report=f"{left}\n\n{report}" if left and report else report,
         outcome=outcome,
         left_open=host.config.loop.enforcement == "enforce" and _left_open(session),
+    )
+
+
+def _has_begun(session: Session) -> bool:
+    """Whether the run's message is in its chat."""
+    return session.turn_in_flight or any(
+        isinstance(event, UserTurn | TurnComplete) for event in session.event_log.all_events
     )
 
 
