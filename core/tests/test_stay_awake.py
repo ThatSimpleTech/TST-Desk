@@ -616,8 +616,7 @@ async def test_held_while_one_helper_asks_and_the_other_works(
             return any(card.tool_name == "shell" for card in cards)
 
         await session.add_user_message("Go.")
-        await eventually(helper_asks)
-        assert session.state == "awaiting_approval"
+        await eventually(lambda: helper_asks() and session.state == "awaiting_approval")
         await asyncio.sleep(0.4)  # longer than the lock stays after the last work
         assert quick.held is True, "one helper is at work"
         goes_on.set()

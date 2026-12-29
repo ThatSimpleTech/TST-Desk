@@ -805,6 +805,7 @@ async def test_what_a_removed_phone_still_sends_counts_for_nobody(
         cut = server.rotate_remote_token() if old else ask_remove(daemon, device.id)
         cutting = asyncio.create_task(cut)
         await phone.is_told_to_go()
+        assert not daemon.phone_alerts.listening
         phone.send({"type": "approve", "session_id": chat.id, "tool_call_id": "c1"})
         await asyncio.sleep(0.3)
         assert (task.done(), recorded) == (False, [])
