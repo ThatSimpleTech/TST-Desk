@@ -116,8 +116,8 @@ def test_a_photo_is_linked_and_not_packed(
     start = project.turn()
     assert small_files(project) < PHOTO / 2  # the table is there, packed
     held = project.store._held
-    assert held is not None and len(list((held.folder / "big").iterdir())) == 1
-    assert project.store.room.copier.settle(30)
+    assert held is not None and project.store.room.copier.settle(30)
+    assert len(list((held.folder / "big").iterdir())) == 1  # settled: no half of a copy beside it
     assert held.big.links() == []  # it is copied though a big file would not be
     (project.top / "photo.jpg").write_bytes(b"written over in place")
     end = project.shell("rm photo.jpg table.csv")
