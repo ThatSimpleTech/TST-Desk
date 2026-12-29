@@ -1,7 +1,7 @@
-"""One look at a page: sizes, steps, errors and pictures in one call (TD-5591).
+"""One look at a page: the walk through sizes and steps (TD-5591).
 
-The words for it (what a step is, what comes back) and the walk through them.
-How it is called stands at :meth:`tstd.browser.chrome.ChromeTab.check`.
+How it is called stands at :meth:`tstd.browser.chrome_tab.ChromeTab.check`,
+its words are in ``chrome_words``.
 """
 
 from __future__ import annotations
@@ -10,27 +10,25 @@ import asyncio
 import os
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from http import HTTPStatus
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, get_args
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from .address import local_address, local_file
-from .chrome_errors import PageError
+from .chrome_code import ScriptFailed, Value, run_code
 from .chrome_files import index_missing
 from .chrome_input import key_events, parse_key, text_events
-from .chrome_page import PHONE_BELOW, SAVED, ChromePage, PageGone, ScriptFailed, Value
+from .chrome_page import SAVED, ChromePage, PageGone
 from .chrome_pipe import PipeClosed, Refused
 from .chrome_scripts import FIND_FN, FOCUSED_FN, MATCHES_FN, MEASURE_FN
+from .chrome_words import PageCheck, Picture, Size, SizeResult, Step, StepResult
 from .page_scripts import SCROLL_FN
 from .protocol import BrowserError
 
 if TYPE_CHECKING:
-    from .chrome import ChromeTab
-
-StepKind = Literal["click", "type", "key", "scroll", "wait", "run", "expect", "picture"]
-STEP_KINDS: tuple[StepKind, ...] = get_args(StepKind)
+    from .chrome_tab import ChromeTab
 
 #: How long a click waits for its target to be there, free and switched on.
 TARGET_WITHIN_S = 5.0
@@ -39,166 +37,7 @@ LOOK_EVERY_S = 0.1
 #: How long the last picture may take after the time was up.
 LAST_PICTURE_S = 5.0
 
-_SIZE = re.compile(r"\s*(\d{2,5})\s*[x\u00d7*,]\s*(\d{2,5})\s*", re.IGNORECASE)
 _POINT = re.compile(r"\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*")
-
-
-@dataclass(frozen=True)
-class Size:
-    """The inside of a window in CSS pixels."""
-
-    width: int
-    height: int
-
-    def __str__(self) -> str:
-        return f"{self.width}x{self.height}"
-
-    @property
-    def phone(self) -> bool:
-        return self.width < PHONE_BELOW
-
-
-@dataclass(frozen=True)
-class Step:
-    """One thing to do. ``value`` as :func:`step_from` describes it."""
-
-    kind: StepKind
-    value: Any = None
-
-
-def size_from(text: str) -> Size:
-    """``"390x844"`` as a size.
-
-    Raises:
-        BrowserError: ``bad_request`` when it isn't one.
-    """
-    match = _SIZE.fullmatch(text)
-    if match is None:
-        raise BrowserError("bad_request", f"{text!r} is no size. Write width x height, as 390x844.")
-    return Size(int(match.group(1)), int(match.group(2)))
-
-
-def step_from(raw: Mapping[str, Any]) -> Step:
-    """One step as the agent writes it: an object with the one thing to do.
-
-    - ``{"click": "Sign in"}``: what is written on it, or a CSS selector, or
-      ``"120,48"`` for a point in the window
-    - ``{"type": "hello"}``: into the field that has the focus (click it first)
-    - ``{"key": "Enter"}``, ``{"key": "ctrl+A"}``
-    - ``{"scroll": 600}``: so many pixels down (below 0: up), or what to scroll to
-    - ``{"wait": 500}``: milliseconds; ``{"wait": "#ready"}``: until a selector
-      matches or a line of code is true
-    - ``{"run": "document.title"}``: code; what it gives back is in the result
-    - ``{"expect": "document.title === 'Shop'"}``: code that has to be true
-    - ``{"picture": true}``: the window, or ``{"picture": "page"}`` from top to bottom
-
-    Raises:
-        BrowserError: ``bad_request`` with what is wrong and how it is written.
-    """
-    kinds = [kind for kind in STEP_KINDS if kind in raw]
-    if len(kinds) != 1 or len(raw) != 1:
-        raise BrowserError(
-            "bad_request",
-            f"A step does one thing: an object with one of {', '.join(STEP_KINDS)}. "
-            f"This one has {', '.join(map(str, raw)) or 'nothing'}.",
-        )
-    kind = kinds[0]
-    value = raw[kind]
-    number = isinstance(value, (int, float)) and not isinstance(value, bool)
-    text = isinstance(value, str) and bool(value.strip())
-    if kind == "picture":
-        good = value in (True, "page", "window", "", None)
-        value = "page" if value == "page" else "window"
-    elif kind == "type":
-        good = isinstance(value, str) and value != ""
-    elif kind in ("scroll", "wait"):
-        good = text or (number and (kind == "scroll" or value >= 0))
-    else:
-        good = text
-    if not good:
-        raise BrowserError("bad_request", f"The step {kind!r} can't take {raw[kind]!r}.")
-    if kind == "key":
-        parse_key(value)  # says at once what is wrong with it
-    return Step(kind, value)
-
-
-@dataclass
-class StepResult:
-    """How one step went."""
-
-    #: Its place in the list, from 1.
-    number: int
-    step: Step
-    #: Done, and for ``expect`` true.
-    ok: bool = True
-    #: What ``run`` and ``expect`` gave back: as JSON where it can be, and as text.
-    value: Any = None
-    text: str = ""
-    #: What went wrong, or what is worth knowing though it went well.
-    message: str = ""
-
-
-@dataclass
-class Picture:
-    """One picture. ``png`` is the file's content."""
-
-    png: bytes
-    size: Size
-    #: The step that asked for it; None for the one that ends a size.
-    step: int | None = None
-    whole_page: bool = False
-
-
-@dataclass
-class SizeResult:
-    """What was seen in one window size."""
-
-    size: Size
-    #: How big the page's content is. Wider than the window means a page that
-    #: has to be pushed sideways. Compare with ``size``, not ``innerWidth``.
-    content_width: int = 0
-    content_height: int = 0
-    steps: list[StepResult] = field(default_factory=list)
-    pictures: list[Picture] = field(default_factory=list)
-
-    @property
-    def too_wide(self) -> bool:
-        return self.content_width > self.size.width
-
-
-@dataclass
-class PageCheck:
-    """Everything one call has to tell."""
-
-    #: The address the page has at the end, and the file behind it, if any.
-    address: str = ""
-    file: str = ""
-    title: str = ""
-    #: Why the page didn't open, or "".
-    not_opened: str = ""
-    #: Whether a graphics card draws its 3D; None when that isn't known.
-    by_card: bool | None = None
-    sizes: list[SizeResult] = field(default_factory=list)
-    errors: list[PageError] = field(default_factory=list)
-    #: Further different errors that were not kept.
-    more_errors: int = 0
-    #: What else happened: a dialog, a second tab, a saved file, a browser started anew.
-    notes: list[str] = field(default_factory=list)
-    #: Why it ended early: the time was up, the page or the browser went. Or "".
-    broke_off: str = ""
-
-    @property
-    def failed(self) -> list[tuple[Size, StepResult]]:
-        """The steps that went wrong, false ``expect``s included."""
-        return [(seen.size, step) for seen in self.sizes for step in seen.steps if not step.ok]
-
-    @property
-    def ok(self) -> bool:
-        """The page opened, every step could be done, every ``expect`` was true.
-
-        The page's own errors don't count: they are told, not judged.
-        """
-        return not (self.not_opened or self.broke_off or self.failed)
 
 
 @dataclass(frozen=True)
@@ -274,6 +113,9 @@ class CheckRun:
     async def walk(self, page: ChromePage) -> None:
         """All of it. What was seen is in ``result`` even when this is cut off."""
         for size in self.sizes:
+            if self.place is not None:
+                page.cover()
+                await page.leave()
             await page.to_front()
             await page.resize(size.width, size.height)
             self.tab.size = size
@@ -350,11 +192,11 @@ class CheckRun:
             if kind == "expect":
                 result.ok = given.true
             else:
-                await page.loaded()  # it may have sent the page elsewhere
+                await page.loaded_again()
 
     async def _run(self, page: ChromePage, code: str) -> Value:
         try:
-            return await page.run_code(code)
+            return await run_code(page, code)
         except Refused as exc:
             if "navigated" in exc.message or "context" in exc.message:
                 # The code sent the page on to another address: it has done its work.
@@ -399,7 +241,7 @@ class CheckRun:
         problem = ""
         while True:
             try:
-                if await page.call(MATCHES_FN, value) or (await page.run_code(value)).true:
+                if await page.call(MATCHES_FN, value) or (await run_code(page, value)).true:
                     return
                 problem = ""
             except ScriptFailed as exc:

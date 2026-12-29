@@ -30,6 +30,9 @@ log = get_logger("tstd.browser")
 
 Drawing = Literal["plain", "vulkan", "software"]
 
+#: How long a browser may take until it says its first word. On a computer
+#: with all its processors busy it took eight seconds.
+START_WITHIN_S = 60.0
 #: Where profiles lie, and what draws, below the data folder.
 RUN_FOLDER = "browser-run"
 CHOICE_FILE = "browser.json"

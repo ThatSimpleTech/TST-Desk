@@ -12,18 +12,18 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
-import json
 from collections.abc import Coroutine, Iterable
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
 from ..logging import get_logger
+from .chrome_code import ScriptFailed
 from .chrome_downloads import downloads_folder, keep_download
 from .chrome_errors import PageErrors, exception_text
 from .chrome_files import LocalSite
 from .chrome_pipe import ChromePipe, PipeClosed, Refused
-from .chrome_scripts import PLAIN_FN, SETTLED_FN
+from .chrome_scripts import SETTLED_FN
+from .chrome_words import PHONE_BELOW
 from .page_scripts import call_expression
 
 log = get_logger("tstd.browser")
@@ -32,8 +32,6 @@ log = get_logger("tstd.browser")
 SETTLE_MS = 1_000
 #: The empty page's answer to "what is there".
 EMPTY = "about:blank"
-#: A window narrower than this is taken for a phone: touch, and its way of laying out.
-PHONE_BELOW = 600
 #: Chrome draws no picture that is higher.
 PICTURE_HEIGHT = 16_384
 #: What :meth:`ChromePage.goto` answers for an address that is a file to save.
@@ -46,28 +44,8 @@ POPUP_ADDRESS_LOOKS = 10
 DOWNLOADS_KEPT = 20
 
 
-class ScriptFailed(Exception):
-    """A line of code in the page ended with a mistake; its text is the mistake's."""
-
-
-class _NotReadable(ScriptFailed):
-    """The code could not even be read, so nothing of it has run."""
-
-
 class PageGone(Exception):
     """The page is no longer there: it closed itself, or crashed."""
-
-
-@dataclass(frozen=True)
-class Value:
-    """What a line of code gave back."""
-
-    #: What JSON can carry; None for everything else.
-    json: Any
-    #: The value as text, also for an element or a function.
-    text: str
-    #: Whether JavaScript takes it for true.
-    true: bool
 
 
 class Running(Protocol):
@@ -105,6 +83,10 @@ class ChromePage:
         self.status = 0
         self._begun = 0
         self._loading = False
+        #: It asked for another address; whether one is loaded is not known yet.
+        self._leaving = False
+        self._empty = True
+        self._size = (0, 0)
         self._changed = asyncio.Event()
 
     @classmethod
@@ -183,6 +165,8 @@ class ChromePage:
 
     async def resize(self, width: int, height: int) -> None:
         """The window's inside. Phones also get touch and lay a page out their own way."""
+        if self._size == (width, height):
+            return
         phone = width < PHONE_BELOW
         size = {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": phone}
         await self.ask("Emulation.setDeviceMetricsOverride", size)
@@ -190,6 +174,7 @@ class ChromePage:
         if phone:
             touch["maxTouchPoints"] = 5
         await self.ask("Emulation.setTouchEmulationEnabled", touch)
+        self._size = (width, height)
         self.errors.size = f"{width}x{height}"
 
     def stop_script(self) -> None:
@@ -207,9 +192,26 @@ class ChromePage:
 
     # -- opening and loading -----------------------------------------------
 
+    async def leave(self) -> None:
+        """Go to the empty page, best while covered.
+
+        A page that is about to be replaced would otherwise come to the front
+        once more: a heavy one made the next one wait ten seconds, one in an
+        endless script for good.
+        """
+        if self._empty:
+            return
+        self.stop_script()
+        self._loading = True
+        await self.ask("Page.navigate", {"url": EMPTY})
+        while self._loading:
+            await self._next_change()
+        self._empty = True
+
     async def goto(self, address: str) -> str:
         """Open *address* anew and wait until it has loaded; "" or why it didn't open."""
         self._loading, self.status, begun = True, 0, self._begun
+        self._empty = False
         answer = await self.ask("Page.navigate", {"url": address})
         if error := answer.get("errorText"):
             self._loading = False
@@ -253,14 +255,22 @@ class ChromePage:
     async def step_back(self, by: int) -> bool:
         """Begin to go *by* pages through the history; False when there is none there."""
         history = await self.ask("Page.getNavigationHistory")
-        to = history["currentIndex"] + by
-        if not 0 <= to < len(history["entries"]):
+        to, entries = history["currentIndex"] + by, history["entries"]
+        while 0 <= to < len(entries) and entries[to]["url"] == EMPTY:
+            to += by  # one of ours, between two pages
+        if not 0 <= to < len(entries):
             return False
-        await self.ask("Page.navigateToHistoryEntry", {"entryId": history["entries"][to]["id"]})
+        await self.ask("Page.navigateToHistoryEntry", {"entryId": entries[to]["id"]})
         return True
+
+    async def loaded_again(self) -> None:
+        """After a line of code: wait only when it sent the page to another address."""
+        if self._loading or self._leaving:
+            await self.loaded()
 
     async def loaded(self) -> None:
         """Wait until the page has loaded, its letters are there and it was drawn."""
+        self._leaving = False
         while True:
             while self._loading:
                 await self._next_change()
@@ -294,74 +304,6 @@ class ChromePage:
         if "exceptionDetails" in answer:
             raise ScriptFailed(exception_text(answer["exceptionDetails"]))
         return answer["result"].get("value")
-
-    async def run_code(self, code: str) -> Value:
-        """Run the agent's own code, as the browser's console would.
-
-        ``await`` works at the top, a promise is waited for, a function is
-        called, and ``return`` may stand there as in a function's body.
-
-        Raises:
-            ScriptFailed: The code has a mistake or threw one.
-        """
-        try:
-            result = await self._evaluate(code)
-            if result.get("type") == "function":
-                result = await self._of(result, "function () { return this(); }")
-            if result.get("subtype") == "promise":
-                awaited = {"promiseObjectId": result["objectId"]}
-                result = _result(await self.ask("Runtime.awaitPromise", awaited))
-            return await self._value(result)
-        finally:
-            self.post("Runtime.releaseObjectGroup", {"objectGroup": _GROUP})
-
-    async def _evaluate(self, code: str) -> dict[str, Any]:
-        bare = code.strip()
-        if bare.startswith("{") and bare.endswith("}"):
-            # An object, as in the browser's console; a block when it can't be read as one.
-            with contextlib.suppress(_NotReadable):
-                return await self._try(f"({bare})")
-        try:
-            return await self._try(code)
-        except _NotReadable as exc:
-            if "Illegal return" not in str(exc):
-                raise
-        return await self._try(f"(async () => {{ {code}\n}})()")
-
-    async def _try(self, code: str) -> dict[str, Any]:
-        asked = {"expression": code, "objectGroup": _GROUP, "awaitPromise": True}
-        answer = await self.ask(
-            "Runtime.evaluate", {**asked, "replMode": True, "userGesture": True}
-        )
-        return _result(answer)
-
-    async def _of(self, thing: dict[str, Any], function: str) -> dict[str, Any]:
-        asked = {
-            "objectId": thing["objectId"],
-            "functionDeclaration": function,
-            "objectGroup": _GROUP,
-            "userGesture": True,
-        }
-        return _result(await self.ask("Runtime.callFunctionOn", asked))
-
-    async def _value(self, result: dict[str, Any]) -> Value:
-        kind, special = result.get("type"), result.get("unserializableValue")
-        if kind == "undefined":
-            return Value(None, "undefined", False)
-        if special is not None:  # NaN, Infinity, -0, 10n
-            return Value(None, str(special), special not in ("NaN", "-0", "0n"))
-        if "value" in result:
-            value = result["value"]
-            text = value if isinstance(value, str) else json.dumps(value)
-            return Value(value, text, bool(value))
-        described = str(result.get("description") or kind)
-        try:
-            plain = (await self._of(result, PLAIN_FN)).get("value")
-        except ScriptFailed:
-            plain = None  # it holds itself, or something the page may not read
-        if not isinstance(plain, str):
-            return Value(None, described, True)
-        return Value(json.loads(plain), plain, True)
 
     # -- hands and eyes ----------------------------------------------------
 
@@ -447,6 +389,8 @@ class ChromePage:
             if method in ("Page.frameStartedLoading", "Page.frameStoppedLoading"):
                 self._loading = method == "Page.frameStartedLoading"
                 self._changed.set()
+            elif method == "Page.frameRequestedNavigation":
+                self._leaving = True
             elif method == "Network.responseReceived" and params.get("type") == "Document":
                 self.status = int(params["response"]["status"])
         else:
@@ -539,14 +483,4 @@ class ChromePage:
         self._changed.set()
 
 
-#: Names the values one line of code leaves in the page, so that they can be let go.
-_GROUP = "tst-check"
 _AUTO_ATTACH = {"autoAttach": True, "waitForDebuggerOnStart": True, "flatten": True}
-
-
-def _result(answer: dict[str, Any]) -> dict[str, Any]:
-    if details := answer.get("exceptionDetails"):
-        text = exception_text(details).removesuffix(" (in a promise)")
-        raise (_NotReadable if text.startswith("SyntaxError") else ScriptFailed)(text)
-    result = answer.get("result")
-    return result if isinstance(result, dict) else {}

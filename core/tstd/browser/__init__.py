@@ -8,8 +8,9 @@ from .backend import (
     session_driver,
 )
 from .candidates import Candidate, candidate_from_node, render_candidates, select_candidate
-from .chrome import BrowserInfo, ChromeBrowser, ChromeTab
-from .chrome_check import PageCheck, Size, Step, size_from, step_from
+from .chrome import BrowserInfo, ChromeBrowser
+from .chrome_tab import ChromeTab
+from .chrome_words import PageCheck, Size, Step, size_from, step_from
 from .factory import browser_driver_from_config, checking_browser
 from .mock import MockBrowserDriver
 from .page_read import PageRead, render_page_read

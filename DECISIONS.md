@@ -24516,3 +24516,35 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - Other events take the waiting pieces with them into the log. Other option: they wait too. A Stop or a question
   would come a tenth of a second late.
 - Answers from the Grok CLI are not joined: it hands over its text in its own way, and that wasn't measured.
+
+## 2026-12-28 — TD-5591: the agent's own Chrome, the driver (Class B)
+
+- `computer_use.browser: panel` keeps its name and stays the default. On macOS it is the side panel, elsewhere the
+  person's Chrome without a window. Other option: a new value, `chrome`. Every `config.yaml` in use says `panel`, and
+  those people would go on without a browser.
+- The pipe is written here, with the standard library. Other options: Playwright, which brings a program and a browser
+  of its own, and Chrome's port, which every program of this computer could use.
+- A chat's empty tab is in the chat's own jar for cookies. One of another jar lies in another window: the page behind
+  it kept drawing (measured: 60 pictures a second, as in front).
+- Before a page is opened again, the tab goes to the empty page while it is still covered. Brought to the front first,
+  the old page drew once more: a heavy 3D page held up the next one by ten seconds. Other option: a new tab each
+  time. Then a login kept in `sessionStorage` would be gone after every call.
+- Files are handed to the page by the driver (`Fetch`), not by a small server. A server needs a port that others can
+  read from too, and a page opened as `file://` can't load modules. The price: a file over 70 MB can't be handed over,
+  because Chrome closes the pipe at a message over 100 MB. Films come in parts of 4 MB and have no such end.
+- A page may not read `file://` at all, only what its address gives it.
+- The kinds of files are written down here. The computer's own list isn't asked: on Windows it can say that
+  JavaScript is plain text, and then no module runs.
+- Every dialog of a page is answered at once, or it would hold the page: `alert` is closed, `confirm` and `prompt` get
+  Cancel. A page that asks "Delete everything?" gets no yes from the driver. The result names each one.
+- A page has one tab. What it opens in a second one is closed and its address told. The agent can open it.
+- A file that a page saves goes to the person's Downloads folder under a free name, as from the side panel on macOS.
+- An error of the page doesn't make a check fail, it is told. A page can be fine and have one: a font that can't be
+  reached from here, for instance.
+- A server's answer 400 or higher counts as "didn't open", though its page is shown and the steps are done. Other
+  option: only tell the number. A page with "500" on it would then be a check that passed.
+- `click` takes the element with just that name first, then a selector, then just that text, then a part of either.
+  It says so when more would fit. It doesn't click what is covered, hidden or switched off, but says which it is.
+- Which card draws is asked in the page, not read from a list of the system: a driver may be there and not work.
+- Google is asked nothing by the browser itself. The usual switch for that left five questions at each start; the
+  features behind them are switched off by name. Measured with Chrome 159; another version may need another name.

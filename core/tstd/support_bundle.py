@@ -383,9 +383,9 @@ def _worktrees(data_dir: Path) -> list[dict[str, Any]]:
     return found
 
 
-#: Top-level folders listed as one line, a file count and a size: the
-#: browser's profile names its storage after each site the agent visited.
-FOLDED = ("browser-profile",)
+#: Top-level folders listed as one line, a file count and a size: a browser's
+#: profile names its storage after each site the agent visited.
+FOLDED = ("browser-profile", "browser-run")
 
 
 def folder_listing(data_dir: Path) -> list[dict[str, Any]]:

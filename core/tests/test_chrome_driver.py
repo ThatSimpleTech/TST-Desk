@@ -64,6 +64,10 @@ class Bench:
     def asked(self, method: str) -> list[dict[str, Any]]:
         return [line["params"] for line in self.told() if line.get("method") == method]
 
+    def opened(self) -> list[str]:
+        """The pages it was sent to, without the empty one between two of them."""
+        return [p["url"] for p in self.asked("Page.navigate") if p["url"] != "about:blank"]
+
     def starts(self) -> list[str]:
         return [line["started"] for line in self.told() if "started" in line]
 
@@ -206,7 +210,7 @@ async def test_the_empty_tab_lies_in_front_after_every_call(bench: Bench, tab: C
         tab.check("http://nobody.test/"),
         tab.click(1, 2),
         tab.screenshot_png(),
-        tab.read_page(),
+        tab.keys(key="Enter"),
     ):
         count = len(bench.asked("Target.activateTarget"))
         await call
@@ -215,6 +219,27 @@ async def test_the_empty_tab_lies_in_front_after_every_call(bench: Bench, tab: C
                 in_front() == empty and len(bench.asked("Target.activateTarget")) >= before + 2
             )
         )
+
+
+async def test_the_last_page_is_left_before_the_tab_is_in_front_again(
+    bench: Bench, tab: ChromeTab
+) -> None:
+    """In front once more, a heavy one would hold up the page that is asked for."""
+    await look(tab)
+    assert tab._page is not None
+    empty = tab._page.empty_tab
+    for again in (lambda: look(tab), lambda: tab.navigate("http://b.test/")):
+        before = len(bench.told())
+        await again()
+        steps: list[str] = []
+        for line in bench.told()[before:]:
+            if line.get("method") == "Target.activateTarget":
+                steps.append("empty" if line["params"]["targetId"] == empty else "page")
+            elif line.get("method") == "Page.navigate":
+                steps.append(line["params"]["url"])
+        while steps[0] == "empty":
+            del steps[0]
+        assert steps[:2] == ["about:blank", "page"] and steps[2].startswith("http://")
 
 
 async def test_both_tabs_are_in_the_chats_own_jar(bench: Bench) -> None:
@@ -233,14 +258,14 @@ async def test_the_page_is_opened_anew_at_each_size(bench: Bench, tab: ChromeTab
     assert result.ok
     assert [str(seen.size) for seen in result.sizes] == ["390x844", "1280x720"]
     assert [seen.too_wide for seen in result.sizes] == [True, False]  # 500 wide in both
-    assert len(bench.asked("Page.navigate")) == 2
+    assert len(bench.opened()) == 2
     windows = bench.asked("Emulation.setDeviceMetricsOverride")[-2:]
     assert [(w["width"], w["mobile"]) for w in windows] == [(390, True), (1280, False)]
     # Going on with the open page: the size stays, and nothing is loaded.
     again = await tab.check(None)
     assert [str(seen.size) for seen in again.sizes] == ["1280x720"]
     assert len(again.sizes[0].pictures) == 1
-    assert len(bench.asked("Page.navigate")) == 2
+    assert len(bench.opened()) == 2
 
 
 async def test_an_expect_that_isnt_true_doesnt_end_the_steps(bench: Bench) -> None:
@@ -377,8 +402,7 @@ async def test_two_folders_of_one_name_have_two_addresses(
         (tmp_path / part / "site").mkdir(parents=True)
         (tmp_path / part / "site" / "index.html").write_text("x")
         await tab.check(f"{tmp_path / part / 'site' / 'index.html'}?level=2#top")
-    opened = [params["url"] for params in bench.asked("Page.navigate")]
-    assert opened == [
+    assert bench.opened() == [
         "http://site.localhost/index.html?level=2#top",
         "http://site-2.localhost/index.html?level=2#top",
     ]
@@ -479,7 +503,7 @@ async def test_the_older_tools_have_the_side_panels_errors(
     with pytest.raises(BrowserError) as refused:
         await tab.navigate("http://nobody.test/")
     assert (refused.value.code, "REFUSED" in refused.value.message) == ("failed", True)
-    monkeypatch.setattr(chrome, "LOAD_WITHIN_S", 0.2)
+    monkeypatch.setattr("tstd.browser.chrome_tab.LOAD_WITHIN_S", 0.2)
     assert (await tab.navigate("http://hangs.test/"))["loading"] is True
     with pytest.raises(BrowserError) as refused:
         await tab.wait(150, "#never")

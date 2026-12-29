@@ -18356,3 +18356,38 @@ the test of such a quit failed in 5 of 40 runs.
 - [x] A test holds that write back and quits meanwhile; without the change it fails
 
 **Size:** 1 · **Depends on:** TD-5303 · **Status:** Done
+
+### TD-5591 — The agent looks at its pages itself, on every system
+
+The app has a browser of its own on macOS only. On Windows and Linux no `browser_*` tool was ever offered, and nobody
+said so. So the agent wrote its own scripts to look at a page, and 171 recorded calls switched Chrome's own protection
+off in them.
+
+The driver, used by the older `browser_*` tools on Windows and Linux; nothing uses `check(...)` yet:
+
+- [x] The person's Chrome, Edge, Chromium or Brave is found where it usually lies, or it says why there is none: not
+      there, a snap or flatpak, forbidden by the administrator, run as root
+- [x] It is driven over a pipe, without a window and without a port, with an empty profile that is thrown away.
+      Chrome's own protection stays on
+- [x] One browser for the engine, started at the first page and ended with the last. Each chat has its own page and
+      its own cookies
+- [x] `check(...)` opens an address, a file or a folder, goes through window sizes and steps (click, type, key, scroll,
+      wait, run, expect, picture) and brings back values, pictures, and what went wrong in the page: its mistakes,
+      `console.error`, files that are missing. The page stays open for the next call
+- [x] A page from the disk gets the address `http://<name>.localhost/`, so its modules and workers run. The driver
+      answers from the page's folder and from nowhere else, links that lead out of it included
+- [x] A page that nobody looks at draws nothing: after each call an empty tab lies in front of it
+- [x] Stop ends an endless script and closes the page. A browser that dies is started again by the next call, which
+      says so. Nothing is left when the engine is killed, and its leftovers are deleted at the next start
+- [x] A graphics card is used where there is one, tried once for each version of the browser and kept in `browser.json`
+
+Still to come: the tool and what it says to the agent, its place in the work checks, the page's end with the turn, the
+line in Settings, the key `computer_use.browser_program`, and Windows, where the driver is written but hasn't run.
+
+- [ ] The agent has one tool, `browser_check`, that does this in one call and says to use it instead of a script
+- [ ] A check that fails is an ending: an `expect` that is false, a step that can't be done, a page that doesn't open
+- [ ] A chat's page closes when its turn ends
+- [ ] Settings, Computer use: "Browser for the agent: Google Chrome 159", or why there is none
+- [ ] The packaged app opens a page on Windows and macOS
+
+**Size:** 8 · **Depends on:** TD-5471 · **Status:** In progress

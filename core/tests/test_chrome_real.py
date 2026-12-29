@@ -24,9 +24,10 @@ import pytest
 
 import tstd.browser.chrome as chrome
 from tstd.browser import BrowserError
-from tstd.browser.chrome import ChromeBrowser, ChromeTab
-from tstd.browser.chrome_check import PageCheck, Size, Step, step_from
+from tstd.browser.chrome import ChromeBrowser
 from tstd.browser.chrome_find import find_browser
+from tstd.browser.chrome_tab import ChromeTab
+from tstd.browser.chrome_words import PageCheck, Size, Step, step_from
 
 pytestmark = [
     pytest.mark.real_browser,
@@ -289,9 +290,11 @@ async def test_a_dialog_doesnt_hold_the_page(tab: ChromeTab, site: Path) -> None
 async def test_a_second_tab_is_told_and_closed(tab: ChromeTab, site: Path) -> None:
     page(site, "terms", name="terms.html")
     asked = page(site, "<a href=terms.html target=_blank>Terms</a>")
-    result = await tab.check(asked, steps=steps({"click": "Terms"}, {"wait": 700}))
-    assert result.ok
-    assert result.notes == [
+    notes = (await tab.check(asked, steps=steps({"click": "Terms"}))).notes
+    async with asyncio.timeout(10):
+        while not notes:
+            notes = (await tab.check(None, steps=steps({"wait": 100}))).notes
+    assert notes == [
         "The page opened another tab, which was closed: terms.html. "
         "Open that address to look at it."
     ]
@@ -307,8 +310,11 @@ async def test_a_file_the_page_saves(
     (downloads / "list.csv").write_text("mine")
     monkeypatch.setattr("tstd.browser.chrome_page.downloads_folder", lambda: downloads)
     asked = page(site, "<a download=list.csv href='data:text/csv,a;b'>Save</a>")
-    result = await tab.check(asked, steps=steps({"click": "Save"}, {"wait": 600}))
-    assert result.notes == [f"The page saved a file: {downloads / 'list (1).csv'}"]
+    notes = (await tab.check(asked, steps=steps({"click": "Save"}))).notes
+    async with asyncio.timeout(10):
+        while not notes:
+            notes = (await tab.check(None, steps=steps({"wait": 100}))).notes
+    assert notes == [f"The page saved a file: {downloads / 'list (1).csv'}"]
     assert (downloads / "list (1).csv").read_text() == "a;b"
     assert (downloads / "list.csv").read_text() == "mine"
     assert (await tab.read_page()).downloads == [str(downloads / "list (1).csv")]
@@ -540,3 +546,39 @@ async def test_values_come_back_readable(tab: ChromeTab, site: Path) -> None:
         "ReferenceError: nothing is not defined",
     ]
     assert result.errors == []
+
+
+async def test_code_that_sends_the_page_elsewhere_is_waited_for(tab: ChromeTab, site: Path) -> None:
+    page(site, "Two", name="two.html")
+    result = await tab.check(
+        page(site, "<a href=two.html>On</a>"),
+        steps=steps(
+            {"run": "location.href = 'two.html'"},
+            {"run": "document.body.innerText"},
+            {"run": "history.back()"},
+            {"click": "On"},
+            {"run": "document.body.innerText"},
+            {"run": "location.reload()"},
+            {"expect": "document.body.innerText === 'Two'"},
+        ),
+    )
+    assert result.ok, how(result)
+    assert [step.text for step in result.sizes[0].steps][1::3] == ["Two", "Two"]
+    assert result.address.endswith("/two.html")
+
+
+async def test_a_page_in_an_endless_script_is_opened_again_after_a_repair(
+    tab: ChromeTab, site: Path
+) -> None:
+    asked = page(site, "<script>onvisibilitychange = () => { while (true) {} }</script>")
+    assert (await tab.check(asked)).ok  # it begins once nobody looks any more
+    await asyncio.sleep(0.3)
+    result = await tab.check(page(site, "mended"), timeout_s=15)
+    assert result.ok, result
+
+
+async def test_code_that_fails_runs_only_once(tab: ChromeTab, site: Path) -> None:
+    code = "{ a: (window.times = (window.times || 0) + 1, JSON.parse('x')) }"
+    result = await tab.check(page(site, "x"), steps=steps({"run": code}))
+    assert "SyntaxError" in how(result)[0][1]
+    assert texts(await tab.check(None, steps=steps({"run": "window.times"}))) == ["1"]

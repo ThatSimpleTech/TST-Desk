@@ -47,6 +47,9 @@ def checking_browser(
 ) -> ChromeBrowser | None:
     """The Chrome that looks at pages for ``browser_check``; its caller closes it.
 
+    Asked for once, when the engine is built: each new one clears away what
+    an earlier one left in the data folder.
+
     It is *backend* itself where that is a Chrome. On macOS it is one beside
     the side panel, which has neither sizes nor the page's errors. None with a
     browser that somebody chose instead.
