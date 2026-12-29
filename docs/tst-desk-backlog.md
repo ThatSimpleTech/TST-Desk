@@ -19272,6 +19272,8 @@ after one slow look, an agent that didn't know its files had been put back, and 
 - [x] A "never" and an "ask" rule also read the script that stands in the line: `echo '…' | bash`, `bash <(echo …)`,
       `ssh host '…'`, `docker run image sh -c '…'`, `su -c`, `npx -c`, and `python -c` where it starts a program by
       name. What a file, a variable or the network brings in stays unread, and the configuration page says so (TD-5608)
+- [x] They also read the program that `docker exec`, `docker run`, `podman exec`, `podman run` or `kubectl exec` starts
+      without a shell, behind the tool's own options: `docker exec -it -e A=b web curl x` is `curl x` (TD-5608)
 - [x] A line that no rule means doesn't begin to ask: 8,243 recorded lines read as before
 - [x] Who may not skip approvals and gives a job that works freely another text or folder puts it back to asking. They
       see that before they save. An edit by somebody who may changes nothing (TD-5586)
@@ -19282,7 +19284,7 @@ after one slow look, an agent that didn't know its files had been put back, and 
 - [x] The agent takes a rule back only with words from a message that is newer than the rule. Else the rule stays, and
       the tool's answer says so (TD-5597)
 
-**Still unread by the rules:** a program that `docker exec` or `uv run` starts without a shell (`docker exec web
-curl …`), `node -e`, `perl -e`, `tmux send-keys`, and a script that is decoded or changed on its way to the shell.
+**Still unread by the rules:** a program that `uv run`, `docker compose exec` or another wrapper starts without a shell,
+`node -e`, `perl -e`, `tmux send-keys`, and a script that is decoded or changed on its way to the shell.
 
 **Size:** 5 · **Depends on:** TD-5585, TD-5586, TD-5597, TD-5608 · **Status:** In review

@@ -25818,3 +25818,15 @@ Left as it was:
   what is missing. Other option: refuse the call. The list in it would be lost with it.
 - An option picked in a question counts as typed words, for a new rule as well. In a question that was held for the
   end it did so already.
+
+## 2026-12-29 — TD-5608: the program that a container starts without a shell (Class B)
+
+- The lead's answer to what the entry above left out: `docker exec`, `docker run`, `podman exec`, `podman run` and
+  `kubectl exec` are read with or without a shell. `uv run` stays as it is, and so do `docker compose exec`,
+  `nerdctl` and `oc`, which nobody named: there a shell's `-c` is read and nothing else.
+- `docker container exec` and `docker container run` are the same two commands under their longer names, so they count.
+- The engine knows the options that take no value and takes every other long one to have one. Docker has 14 of the
+  first kind for `run` and 85 of the second, and a new one is more often of the second. An option it mistakes shifts
+  the reading by one word: a rule then misses that line, or sees the image's name.
+- `docker run --entrypoint curl image x` is `curl x`. Without a program in the line nothing is said: what an image
+  starts by itself isn't in it. Words that begin with `-` are for that program and name none.

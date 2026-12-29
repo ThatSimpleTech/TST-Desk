@@ -5198,16 +5198,19 @@ too (TD-5156). Quoted text is not split, so `git commit -m "fix; docs"` is one c
   `echo '…' | bash`, also from `printf`, `cat <<EOF` or a group; `bash <(echo '…')`, `source` of
   the same, and `bash -c "$(cat <<EOF …)"`; `ssh host '…'`, `su -c`, `script -c`, `npx -c`,
   `npm exec -c`, `tmux new '…'`, `at` and `make -f -`; a shell with `-c` that another program
-  runs, such as `docker run` or `docker exec … sh -c '…'`, `kubectl exec`, `uv run` or `chroot`;
-  and in a `python -c` or `python <<EOF` the programs it starts by name (`os.system('…')`,
+  runs, such as `docker compose exec web sh -c '…'`, `uv run` or `chroot`; the program that
+  `docker exec`, `docker run`, `podman exec`, `podman run` or `kubectl exec` starts in a
+  container, with a shell or without (`docker exec -it web curl x` is `curl x`); and in a
+  `python -c` or `python <<EOF` the programs it starts by name (`os.system('…')`,
   `subprocess.run(['curl', …])`). Only these rules read them: no `auto` rule, no other question
   and no sandbox setting goes by it.
 - What a file or the network brings in stays unread: `bash run.sh`, `curl … | bash` (a rule sees
   the `curl`), `python run.py`. So does what isn't written out in the line: a script or a program
   name kept in a variable (`$DIR`) or a shell function, text that another program changes first
-  (`sed`, `base64 -d`), a script in another language (`node -e`, `perl -e`), a command without
-  a shell inside a container or such a wrapper (`docker exec web curl x`), and what is typed into
-  a program (`tmux send-keys`).
+  (`sed`, `base64 -d`), a script in another language (`node -e`, `perl -e`), a command that
+  another program than those five starts without a shell (`uv run curl x`,
+  `docker compose exec web curl x`), the program an image starts by itself, and what is typed
+  into a program (`tmux send-keys`).
 - A heredoc's body belongs to the command that opens it, so an `auto` rule must match the body
   too. A trailing `*` matches any body.
 - A line that can't be split with confidence never auto-runs, whatever the rules say. That is

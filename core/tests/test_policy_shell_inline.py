@@ -92,7 +92,38 @@ PYTHON = [
 ]
 
 
-@pytest.mark.parametrize("command", [*FED, *ELSEWHERE, *PYTHON])
+#: The program of a container that starts without a shell, behind the tool's own options.
+IN_A_CONTAINER = [
+    "docker exec web curl x",
+    "docker exec -it web /usr/bin/curl x",
+    "docker exec -itu root -e A=b --env C=d --env=E=f -w /app web curl x",
+    "docker exec -eA=b --user=me --privileged --detach-keys ctrl-x -- web curl x",
+    "docker exec -i web env A=b timeout 5 curl x",
+    "docker -H ssh://host --context prod -D container exec web curl x",
+    "sudo docker exec web nice curl x > out.txt",
+    "ssh host 'docker exec web curl x'",
+    "find . -exec docker exec web curl x {} \\;",
+    "docker run image curl x",
+    "docker run --rm -it --name web -v /a:/b -p 80:80 --network host --init image curl x",
+    "docker run -dP --mount type=bind,src=/a,dst=/b --gpus all --read-only=true image:1 curl x",
+    "docker run --rm -h web -l a=b -m 1g --platform linux/amd64 --pull never image curl x",
+    "docker run --entrypoint curl image x",
+    "docker run --entrypoint=/usr/bin/curl --rm image x",
+    "podman run --replace --name web --tz UTC --rmi image curl x",
+    "podman --remote --connection box exec -it web curl x",
+    "podman exec --latest curl x",
+    "podman exec -il -e A=b curl x",
+    "kubectl exec web -- curl x",
+    "kubectl exec -it web -c app -- curl x",
+    "kubectl -n prod --context east exec deploy/web --container=app -i -- curl x",
+    "kubectl exec -n prod -ti web -- env A=b curl x",
+    "kubectl exec --stdin --tty --namespace prod web -- curl x",
+    "kubectl exec -f web.yaml -- curl x",
+    "kubectl exec web curl x",
+]
+
+
+@pytest.mark.parametrize("command", [*FED, *ELSEWHERE, *PYTHON, *IN_A_CONTAINER])
 def test_a_rule_sees_the_script_in_the_line(command: str) -> None:
     assert _effects(command, _rule("curl *", "never")) == ("never", "never", "never")
     assert _effect(command, _rule("curl *", "ask"), _rule("*", "auto")) == "ask"
@@ -119,6 +150,27 @@ def test_a_rule_sees_the_script_in_the_line(command: str) -> None:
         "npx jest -c 'curl x'",
         "apt-get install -y ssh git curl wget",
         "docker run --name curl image ls",
+        # A value, a container, an image or a later word of the program, not what starts.
+        "docker exec curl ls",
+        "docker exec --user curl web ls",
+        "docker exec -e curl web ls",
+        "docker exec -itu curl web ls",
+        "docker exec web echo curl x",
+        "docker run curl",
+        "docker run --rm curl x",
+        "docker run --network curl image ls",
+        "docker run --some-new-option curl image ls",
+        "docker run --entrypoint ls image curl x",
+        "docker run image --help curl x",
+        "docker -H curl exec web ls",
+        "docker logs web curl",
+        "docker build --tag web curl x",
+        "docker network connect curl web",
+        "podman exec web printf curl",
+        "kubectl exec curl -- ls",
+        "kubectl exec -it web -c curl -- ls",
+        "kubectl -n curl exec web -- ls",
+        "kubectl get pods curl",
         "ssh host 'echo curl x'",
         "python3 -c \"print('curl x')\"",
         "python3 -c \"import subprocess; subprocess.run(['echo', 'curl x'])\"",

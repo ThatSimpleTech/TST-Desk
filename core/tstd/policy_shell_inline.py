@@ -1,7 +1,7 @@
 """Scripts that stand in the command line itself, beside a shell's ``-c`` (TD-5608).
 
 ``echo 'git push' | bash`` runs ``git push`` as surely as ``bash -c 'git push'`` does, and so
-do ``bash <(echo 'git push')``, ``ssh host 'git push'``, ``docker exec web sh -c 'git push'``,
+do ``bash <(echo 'git push')``, ``ssh host 'git push'``, ``docker exec web git push``,
 ``su -c`` and ``python -c "os.system('git push')"``. The person's ``ask`` and ``never`` rules
 see these too, and nothing else does: no ``auto`` rule, no list of dangerous commands.
 
@@ -18,6 +18,7 @@ from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Sequence
 
 from .policy_shell_call import FED, SHELLS, shell_call
+from .policy_shell_container import started_in_container
 from .policy_shell_printed import Command, said_in, walk
 from .policy_shell_python import PYTHON, python_call, started_by
 from .policy_shell_rough import lines_of
@@ -181,8 +182,12 @@ def _npx(command: Command) -> Iterator[Script]:
 
 
 def _container(command: Command) -> Iterator[Script]:
-    """``docker run --entrypoint sh image -c '…'``; any other shell is among its words."""
+    """``docker exec web curl x`` runs ``curl x``. Of ``docker compose run`` only a shell counts:
+    ``--entrypoint sh web -c '…'`` here, any other is among its words."""
     args = command.args
+    if started := started_in_container(command.name, args):
+        yield shlex.join(started), command.fed
+        return
     at = next((at for at, word in enumerate(args) if word.startswith("--entrypoint")), None)
     if at is None:
         return
@@ -227,6 +232,7 @@ _READERS: dict[str, Callable[[Command], Iterator[Script]]] = {
     "npm": _npx,
     "docker": _container,
     "podman": _container,
+    "kubectl": _container,
     "tmux": _tmux,
     "at": _at,
     "batch": _at,
