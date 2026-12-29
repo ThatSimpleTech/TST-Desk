@@ -132,7 +132,7 @@ def test_a_closed_step_needs_its_reason(status: str) -> None:
 
 
 def test_a_new_text_for_a_number() -> None:
-    """It names the step anew when they share a word. If not, it may be another one."""
+    """It names the step anew when it still says all of it. If not, it may be another one."""
     merged = _change(THREE, {"n": 2, "content": "Write the footer with the address"})
     assert [i.content for i in merged.items] == [
         HEADER,
@@ -142,6 +142,43 @@ def test_a_new_text_for_a_number() -> None:
     assert merged.reworded == [(FOOTER, "Write the footer with the address")]
     merged = _change(THREE, {"n": 2, "content": "Draw a map", "status": "in_progress"})
     assert [i.content for i in merged.items] == [HEADER, FOOTER, DEPLOY, "Draw a map"]
+
+
+@pytest.mark.parametrize("status", ["pending", "in_progress", "blocked", "done", "dropped"])
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        # From a paid run: "points" alone made one step of the two.
+        (
+            "Read points.md and project files; enumerate points",
+            "Point 1: money.euros thousands comma and two decimals",
+        ),
+        ("Build the login page", "Fix the header of the page"),
+        ("Build the about page", "Build the contact page"),
+        ("Build the settings page and its tests", "Build the settings page"),
+        ("Point 1", "Point 2"),
+    ],
+)
+def test_no_step_goes_under_the_number_of_another(old: str, new: str, status: str) -> None:
+    """Neither an open one nor a finished one, whose check and note aren't the new one's."""
+    own = {"content": old, "status": status, "check": "Open it", "note": "It works"}
+    before = [TaskListItem.model_validate(own), *THREE[1:]]
+    merged = _change(before, {"n": 1, "content": new, "status": "in_progress"})
+    assert merged.items[:3] == before
+    assert merged.items[3:] == [TaskListItem(content=new, status="in_progress")]
+    assert not merged.reworded and not merged.closed_reworded
+    assert f'"{new}" is not item 1 on the list, so it was added as item 4.' in merged_text(merged)
+
+
+def test_a_finished_step_is_not_begun_again_as_another_one() -> None:
+    longer = f"{HEADER} with the new logo"
+    begun = _change(THREE, {"n": 1, "content": longer, "status": "in_progress"})
+    assert begun.items == [*THREE, TaskListItem(content=longer, status="in_progress")]
+    # In its own words it is, and one that stays finished may say more.
+    again = _change(THREE, {"n": 1, "content": HEADER, "status": "in_progress"})
+    assert [i.status for i in again.items] == ["in_progress", "in_progress", "pending"]
+    more = _change(THREE, {"n": 1, "content": longer})
+    assert more.items == [THREE[0].model_copy(update={"content": longer}), *THREE[1:]]
 
 
 def test_the_text_comes_before_a_wrong_number() -> None:
@@ -181,6 +218,26 @@ def test_a_full_list_gives_up_finished_steps_for_new_ones() -> None:
     said = "the oldest finished ones made room (3), so the others have new numbers."
     assert said in merged_text(merged)
     assert "made room" not in merged_text(_change(before[:40], *new))
+
+
+def test_what_a_call_finished_stays_on_a_full_list() -> None:
+    """The app asks about it, and the person sees it done. The next call has its place."""
+    before = _list(("Part 1", "in_progress"), *((f"Part {n}", "pending") for n in range(2, 51)))
+    more = {"n": 0, "content": "One more"}
+    merged = _change(before, {"n": 1, "status": "done"}, more)
+    assert [i.content for i in merged.items] == [f"Part {n}" for n in range(1, 51)]
+    assert merged.items[0].status == "done"
+    assert merged_text(merged).splitlines() == [
+        "The list is full (50 items), so these are not on it: One more",
+        "Send them with your next call: what you finished now makes room then.",
+    ]
+    merged = _change(merged.items, more)
+    assert [i.content for i in merged.items][-2:] == ["Part 50", "One more"]
+    # One that was finished before goes first.
+    before = _list(("Part 1", "done"), *((f"Part {n}", "pending") for n in range(2, 51)))
+    merged = _change(before, {"n": 2, "status": "done"}, more)
+    assert [i.content for i in merged.items][::49] == ["Part 2", "One more"]
+    assert merged.no_room == [] and "Send them" not in merged_text(merged)
 
 
 def test_the_list_of_another_job_is_only_changed_by_its_steps() -> None:
@@ -331,6 +388,32 @@ async def test_after_a_number_a_call_without_one_adds(chat: Chat) -> None:
     # Tried again after a failure, the turn still knows it; another message starts anew.
     assert TurnTodoLoop(chat.session, retry=True).by_number
     assert not TurnTodoLoop(chat.session, message="And now?").by_number
+
+
+async def test_a_whole_list_after_a_number_is_told_what_it_left_out(chat: Chat) -> None:
+    """Nobody can tell it from changes without their numbers: the list stays as for those,
+    and the answer names the open steps, as after any whole list."""
+    more = f"{FOOTER} with a map"
+    again = listed((HEADER, "done"), (more, "in_progress"))
+    await chat.send("Write a page.", _start(), changed(CLOSE[0]), again, *[say("Later.")] * 3)
+    assert chat.steps() == [(HEADER, "done"), (FOOTER, "pending"), (more, "in_progress")]
+    first, *notes = _answers(chat)[-1].splitlines()
+    assert first == f"Saved: 1 of 3 done. Next: 3. {more}"
+    assert notes[0].startswith(
+        "Still on the list, because your list left them out while they were not finished: item 2."
+    )
+    assert [item.kept_open for item in chat.session.task_list] == [False, True, False]
+
+
+async def test_a_finished_step_in_new_words_keeps_its_number(chat: Chat) -> None:
+    """The second call of a reply counts as the agent read the list, before the first one."""
+    both = [{"n": 1, "content": f"{HEADER} and the menu"}], [{"n": 1, "note": "Seen on a phone"}]
+    batch = tuple(("task_list", json.dumps({"tasks": tasks})) for tasks in both)
+    reply = Script(kind="tool_call", tool_batch=batch)
+    await chat.send("Write a page.", _start(), changed(CLOSE[0]), reply, *[say("Later.")] * 3)
+    item = chat.session.task_list[0]
+    assert (item.content, item.status) == (f"{HEADER} and the menu", "done")
+    assert item.note == "Seen on a phone"
 
 
 async def test_a_whole_list_is_read_as_before(chat: Chat) -> None:

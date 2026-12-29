@@ -63,6 +63,9 @@ class PageErrors:
         #: By the browser's own number, for a promise somebody waits for after all.
         self._thrown: dict[int, PageError] = {}
         self.dropped = 0
+        #: The first mistake of a script since the page was asked for, or "". Not taken with
+        #: the others: it says why a page stays blank.
+        self.broke = ""
         #: The window size the page has now, for the entries to come.
         self.size = ""
         #: The address the page itself was asked for last. Where none came, Chrome
@@ -114,7 +117,9 @@ class PageErrors:
     def on_event(self, method: str, params: dict[str, Any]) -> None:
         if method == "Runtime.exceptionThrown":
             details = params.get("exceptionDetails") or {}
-            error = self.add("script", exception_text(details), self._place(details))
+            said, place = exception_text(details), self._place(details)
+            self.broke = self.broke or (f"{said} at {place}" if place else said)[:TEXT_CAP]
+            error = self.add("script", said, place)
             if error is not None:
                 self._thrown[int(details.get("exceptionId") or 0)] = error
         elif method == "Runtime.exceptionRevoked":

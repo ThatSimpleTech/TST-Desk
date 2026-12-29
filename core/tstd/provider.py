@@ -285,6 +285,10 @@ class ChatMessage:
     # showed it, so it is not one of the window's numbered user turns.
     # Kept with the conversation, never sent.
     check: bool = False
+    # The ``turn_id`` of the ``user_turn`` that shows this message (TD-5587): a restart
+    # tells by it which messages of the queue file the agent has. Says nothing of what the
+    # message is, so two that read the same are equal. Kept with the conversation, never sent.
+    turn_id: str | None = field(default=None, compare=False)
     # What a newer version saved with the message and this one does not know
     # (TD-5605): saved again as it was, never sent.
     kept: dict[str, Any] | None = None

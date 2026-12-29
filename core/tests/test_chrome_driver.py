@@ -25,8 +25,12 @@ import tstd.browser.chrome as chrome
 import tstd.browser.chrome_check as chrome_check
 from tstd.browser import BrowserError, ChromeBrowser, ChromeTab, PageCheck, size_from, step_from
 from tstd.browser.chrome_find import Found
+from tstd.job_checks import JobChecks
+from tstd.session import Session
+from tstd.step_checks import StepChecks
+from tstd.tools import browser as tools
 from tstd.tools.browser import browser_navigate
-from tstd.tools.results import HandlerRefusal
+from tstd.tools.results import HandlerRefusal, ToolResult
 
 pytestmark = pytest.mark.skipif(
     sys.platform == "win32", reason="the stand-in takes its pipes at the descriptors 3 and 4"
@@ -659,6 +663,43 @@ async def test_whoever_waits_is_told_at_once_that_the_browser_went(
     assert (await look(other)).notes == [
         f"The browser had ended by itself. {went} A new one was started."
     ]
+
+
+BLANK = "The page is blank. A script in it failed: TypeError: no root at http://breaks.test/:1:7."
+
+
+@pytest.mark.parametrize(
+    ("url", "shows", "why"),
+    [
+        ("http://missing.test/", True, "The server answered 404 Not Found."),
+        ("http://breaks.test/", False, BLANK),
+        ("http://breaks.test/", True, ""),  # it is told, and there is a page to look at
+        (WEB, True, ""),
+        (WEB, False, ""),
+    ],
+)
+async def test_a_page_that_isnt_there_checks_nothing(
+    bench: Bench, tmp_path: Path, url: str, shows: bool, why: str
+) -> None:
+    """Opened after an edit, or looked at in any other way: the work stays unchecked."""
+    bench.plan["shows"] = shows
+    browser, chat = bench.browser(), Session(str(tmp_path))
+    opened = await browser_navigate(chat, browser, url=url)
+    broke = f"script: TypeError: no root ({url}:1:7)"
+    assert json.loads(opened).get("errors") == ([broke] if "breaks" in url else None)
+    for name, said in [
+        ("browser_navigate", opened),
+        ("browser_screenshot", await tools.browser_screenshot(chat, browser)),
+        ("browser_wait", await tools.browser_wait(chat, browser, timeout_ms=1)),
+    ]:
+        told = json.loads(said).get("no_page")
+        assert told == (f"{why} This look counts as no check." if why else None)
+        for checks in (JobChecks(chat), StepChecks(chat)):
+            edit = {"path": "app.js", "old_string": "a", "new_string": "b"}
+            ran = [("fs_edit", edit, ToolResult("1", "fs_edit", "success", "Edited."))]
+            checks.track([*ran, (name, {}, ToolResult("2", name, "success", said))], tmp_path)
+            assert checks.unchecked is bool(why)
+            assert checks.last == (None if why else "passed")
 
 
 async def test_an_older_wait_doesnt_report_a_browser_that_went_as_done(
