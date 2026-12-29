@@ -19130,7 +19130,7 @@ refused every merge from a chat's own copy.
       that did not run for want of systemd. The backup of a store is closed to others before anything is in it
 - [x] A job that waits for leave goes on mailing its alert and its report, and a test holds it
 
-**Still open:** a script that a shell gets in other ways is not read: `echo … | bash`, `bash <(…)`, `ssh host '…'`,
-`docker run image sh -c '…'`, `su -c`, `python -c` and some more. A "never" rule sees the names in the line only.
+**Since then:** those rules also read a script that a shell gets in other ways (`echo … | bash`, `ssh host '…'`,
+`docker run image sh -c '…'`, `python -c`): TD-5610.
 
 **Size:** 8 · **Depends on:** TD-5571, TD-5574, TD-5581, TD-5605 · **Status:** In review

@@ -25508,3 +25508,22 @@ Left as it was:
   there. That is read from English words, so a check in another language that hides its code offers no button. Other
   option: after every refusal. A check that found a key in the files would then have a way round beside it.
 - The button is not offered beforehand and takes no focus. What was merged says that the check did not run.
+
+## 2026-12-29 — TD-5608: "never" and "ask" rules read a script that stands in the line (Class B)
+
+- Only these two kinds of the person's rules read it. "Always allow" rules, the list of dangerous commands, the
+  read-only list and the sandbox's `exclude` read a line as they did. Other option: every reader. Then lines that no
+  rule means would begin to ask.
+- `ssh host curl x` is read like `ssh host 'curl x'`: the other computer's shell gets the same words. A rule for
+  `git push*` so holds for `ssh host git push` too, which TD-5605 had left out.
+- A command that a program runs without a shell stays unread: `docker exec web curl x`, `uv run curl x`. Other option:
+  read them as well. It wasn't decided, and a rule `python *` would begin to hold for every `uv run python`.
+- What can't be told from the line's own words counts as nothing: a variable, a function's output, `sed` or
+  `base64 -d` in between, `node -e`, `perl -e`. A question whenever one of these stands before a shell would be a rule
+  that nobody wrote.
+- In Python only calls that start a program are read (`os.system`, `subprocess`, `os.exec…`, `asyncio`), with names
+  that were given a text or a list before. A part nobody can read is `?`, so `curl *` holds for `f"curl {url}"`.
+- Text that goes to a file counts as kept, not run, also when a later command starts that file (`tee run.sh; bash
+  run.sh`): the file is what brings it in.
+- To hold the engine's time: at most 16 scripts among one command's words, Python up to 200,000 letters. Beyond that
+  a line is read as it was before.
