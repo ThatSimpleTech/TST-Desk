@@ -24,7 +24,8 @@ import fnmatch
 import json
 import os
 import tempfile
-from collections.abc import Iterable, Sequence
+import threading
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -420,6 +421,12 @@ def _decide(
     return PolicyDecision(effect, reason, None)
 
 
+#: What a decision says when nobody was asked, by which choice of the person
+#: that was: for every chat (TD-804), or for this one (TD-5586).
+SKIP_ALL_REASON = "skip-all approvals is on"
+FREE_REASON = "this chat works freely"
+
+
 def resolve_explained(
     config: PolicyConfig,
     tool: Tool,
@@ -428,6 +435,7 @@ def resolve_explained(
     workspace: Path | None = None,
     skip_all: bool = False,
     autonomy: bool = False,
+    skip_reason: str = SKIP_ALL_REASON,
 ) -> PolicyDecision:
     """Like :func:`resolve`, but carries the deciding rule and a
     human-readable reason for the approval gate (TD-802).
@@ -436,7 +444,8 @@ def resolve_explained(
     including ``shell`` and Class C. It cannot override a ``never``
     rule. The filesystem boundary still refuses steering-file writes
     through the fs tools; a Class C shell redirect will run. Turning
-    it on is skip-everything: the user accepted that.
+    it on is skip-everything: the user accepted that. ``skip_reason`` is
+    what the decision says then; one chat may be set to it too (TD-5586).
     """
     # Every path of a list (TD-5143) and every segment of a shell command
     # (TD-5101) is checked: one never refuses, and auto must cover them all.
@@ -456,7 +465,7 @@ def resolve_explained(
     if skip_all and decision.effect == "ask":
         decision = PolicyDecision(
             "auto",
-            "skip-all approvals is on",
+            skip_reason,
             decision.rule,
         )
     # TD-4101: autonomy never prompts A/B and never auto-runs C.
@@ -750,6 +759,34 @@ def propose_always_allow(
     return PolicyRule(tool=tool.name, args=_literal(args), effect="auto")
 
 
+def propose_allow_tool(
+    config: PolicyConfig,
+    tool: Tool,
+    arguments: dict[str, Any],
+    decision_class: DecisionClass,
+    workspace: Path | None = None,
+) -> PolicyRule | None:
+    """The rule "Always allow this tool" would save: *tool* with any input (TD-5586).
+
+    Only for a tool from outside, an MCP server's or a plugin's. Its inputs
+    are never twice the same (a title, a text), so the narrow rule of
+    :func:`propose_always_allow` answers only the call it was made from. The
+    app's own tools keep the narrow rule: ``shell`` with any input is every
+    command there is.
+
+    None too for a class-C call, and when the rule would not let this very
+    call run, because an ``ask`` or ``never`` rule covers it.
+    """
+    if tool.provenance is None or decision_class is DecisionClass.C:
+        return None
+    rule = PolicyRule(tool=_literal(tool.name), args="**", effect="auto")
+    if stricter_rule(config, rule) is not None:
+        return None
+    with_it = add_rule(config.model_copy(update={"rules": list(config.rules)}), rule)
+    ran = resolve(with_it, tool, arguments, decision_class, workspace)
+    return rule if ran == "auto" else None
+
+
 def _literal(text: str) -> str:
     """An fnmatch pattern that matches exactly *text*."""
     return "".join(f"[{c}]" if c in "*?[" else c for c in text)
@@ -873,39 +910,65 @@ def remove_rule(config: PolicyConfig, tool: str, args: str) -> bool:
 # other user-data files.
 
 
+_APPROVALS_LOCK = threading.Lock()
+
+
 def skip_all_path(data_dir: str | Path) -> Path:
     """Path of the user-data file that holds the skip-all bit."""
     return Path(data_dir) / "approvals.yaml"
 
 
-def load_skip_all(data_dir: str | Path) -> bool:
-    """Load skip-all from the user data dir. Absent or unreadable is off."""
+def load_approvals(data_dir: str | Path) -> dict[str, Any]:
+    """Everything ``approvals.yaml`` holds. Absent or unreadable is nothing."""
     path = skip_all_path(data_dir)
     if not path.exists():
-        return False
+        return {}
     try:
         data: Any = yaml.safe_load(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
         keep_damaged(path, "setting", exc)
-        return False
+        return {}
     if data is None:
-        return False
+        return {}
     if not isinstance(data, dict):
         keep_damaged(path, "setting")
-        return False
+        return {}
+    return data
+
+
+def load_skip_all(data_dir: str | Path) -> bool:
+    """Load skip-all from the user data dir. Absent or unreadable is off."""
     # Only YAML true counts. bool("false") is True, which is the wrong
     # read of a hand-edited file.
-    return data.get("skip_all") is True
+    return load_approvals(data_dir).get("skip_all") is True
 
 
 def save_skip_all(data_dir: str | Path, enabled: bool) -> None:
     """Persist skip-all atomically in the user data dir."""
-    path = skip_all_path(data_dir)
+
+    def change(held: dict[str, Any]) -> None:
+        held["skip_all"] = enabled
+
+    change_approvals(data_dir, change)
+
+
+def change_approvals(data_dir: str | Path, change: Callable[[dict[str, Any]], None]) -> None:
+    """Make *change* to what ``approvals.yaml`` holds, keeping the rest (TD-5586)."""
+    # The switch and a chat's choice may be saved from two threads at once.
+    with _APPROVALS_LOCK:
+        held = load_approvals(data_dir)
+        changed = copy.deepcopy(held)
+        change(changed)
+        if changed != held:
+            _write_approvals(skip_all_path(data_dir), changed)
+
+
+def _write_approvals(path: Path, approvals: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".approvals.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            yaml.safe_dump({"skip_all": enabled}, f, sort_keys=False)
+            yaml.safe_dump(approvals, f, sort_keys=False)
         os.replace(tmp, path)
     except BaseException:
         os.unlink(tmp)

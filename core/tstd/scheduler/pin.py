@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
+    from ..protocol import ChatPermissions
     from .models import Job
 
 # A catalog key, not a URL or a path. ``my-model`` and ``walk.v2`` pass;
@@ -44,6 +45,8 @@ class ScheduledPin:
     max_run: int | None = None
     # TD-5263: a job the agent proposed does not run under skip-all.
     ignore_skip_all: bool = False
+    # TD-5586: whether the run asks before it acts.
+    permissions: ChatPermissions = "ask"
     # TD-5533: whose turn this is, so Stop on that job's card finds its chat.
     job_id: str | None = None
     # TD-5534: the job's own zone, which its message is dated in.
@@ -65,6 +68,7 @@ def bind_scheduled_pin(job: Job) -> Token[ScheduledPin | None]:
             engine=job.engine,
             max_run=job.max_run,
             ignore_skip_all=job.origin == "agent" and not job.allow_skip_all,
+            permissions=job.permissions,
             job_id=job.id,
             timezone=job.timezone,
             deliver_to=job.deliver_to,

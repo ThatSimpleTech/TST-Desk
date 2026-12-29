@@ -723,6 +723,27 @@ class AlwaysAllow(ClientMessage):
     tool_call_id: str
 
 
+#: @guide Approve a parked call of an outside tool (MCP or plugin) and save a policy rule
+#: that covers that tool with any input, the one the card carried as
+#: `proposed_allow_tool` (TD-5586). A request of its own beside `always_allow`, which
+#: stays the narrowest rule: another computer may send that one, never this. Refused and
+#: left pending like it (`class_c_not_always_allowable`; `not_always_allowable` for one
+#: of the app's own tools), and answered like it when the config is not trusted or a
+#: saved `ask` or `never` rule is stricter. From a paired phone it is the phone
+#: permission `approval_switches`.
+class AlwaysAllowTool(ClientMessage):
+    """Always allow an outside tool, whatever it is given (TD-5586).
+
+    Writes ``<tool>: ** → auto`` for the pending call's tool, then approves
+    the call. Only for a tool from an MCP server or a plugin, and never for
+    a class-C call. The person's ``ask`` and ``never`` rules still win.
+    """
+
+    type: Literal["always_allow_tool"] = "always_allow_tool"
+    session_id: str
+    tool_call_id: str
+
+
 #: @always selected, text
 class QuestionAnswer(BaseModel):
     """The answer to one ``ask_user`` question (TD-5121).
@@ -1381,6 +1402,28 @@ class SetPlan(ClientMessage):
     type: Literal["set_plan"] = "set_plan"
     session_id: str
     on: bool
+
+
+#: Whether a chat asks before it acts (TD-5586): ``ask`` asks as the policy says,
+#: ``free`` does not. ``at_end`` keeps its place in the format; nothing sets it yet.
+ChatPermissions = Literal["ask", "at_end", "free"]
+
+
+#: @guide Choose whether this chat asks before it acts (TD-5586): `ask`, or `free` for
+#: this chat what skip-all is for every chat. `free` releases the chat's waiting cards
+#: and holds until it is changed, over a restart too; `never` rules, the project's fence
+#: and typed limits hold as before. The choice is also the one the next new chat in the
+#: project starts with, kept in the app's own data and never in the project. `at_end` is
+#: a place kept in the format: refused with `not_in_this_version`. Turning it to `free`
+#: is refused with `managed_by_policy` when the machine policy pins `policy.skip_all`,
+#: is the phone permission `approval_switches` from a paired phone, and is never open to
+#: another computer. Acked with `chat_permissions`.
+class SetPermissions(ClientMessage):
+    """Choose whether one chat asks before it acts (TD-5586)."""
+
+    type: Literal["set_permissions"] = "set_permissions"
+    session_id: str
+    permissions: ChatPermissions
 
 
 #: @guide Retarget this session at a catalog preset. Refused mid-turn. Refused with
@@ -2973,6 +3016,10 @@ class SaveJob(ClientMessage):
     #: TD-5263: an agent-proposed job runs under skip-all only when the
     #: person ticks this on that job. None keeps the stored value.
     allow_skip_all: bool | None = None
+    #: TD-5586: whether this job's runs ask before they act, as ``set_permissions``
+    #: is for a chat. On an edit, None keeps the stored choice; None on create means
+    #: ``ask``. ``free`` from a paired phone also needs ``approval_switches``.
+    permissions: ChatPermissions | None = None
     workspace: str | None = None
     instruction: str | None = None
     #: On an update, None keeps the stored value and "" clears it (TD-3810).
@@ -4272,6 +4319,8 @@ class ApprovalSandbox(BaseModel):
 #: with the card's own call's result. A browser action on a site where the person is
 #: signed in carries `always_allow_label` ("Always allow on <site>", TD-5471) instead of
 #: a rule: Always allow then adds the site to the global list in `browser-sites.json`.
+#: A call of an MCP or plugin tool also carries `proposed_allow_tool`, the rule for that
+#: tool with any input, which `always_allow_tool` saves (TD-5586).
 class ApprovalRequest(DaemonEvent):
     """A request for user approval of a tool call (TD-802).
 
@@ -4305,6 +4354,10 @@ class ApprovalRequest(DaemonEvent):
     #: browser's global site list. Set: the card offers it, and ``always_allow`` takes
     #: it. None: the workspace rule above.
     always_allow_label: str | None = None
+    #: TD-5586: the rule ``always_allow_tool`` would write: this outside tool (MCP or
+    #: plugin) with any input. None: one of the app's own tools, a class-C call, a
+    #: worker's card, or a rule that would not let this call run. Additive.
+    proposed_allow_tool: PolicyRuleSummary | None = None
     #: TD-5294: for a shell call, what it would run in. None: not a shell
     #: call, or an autonomy run (its own container).
     sandbox: ApprovalSandbox | None = None
@@ -4685,6 +4738,18 @@ VisionSource = Literal["config", "host", "name", "none", "unlisted", "unreachabl
 ``unreachable``: asking its server failed.
 ``unchecked``: its server has not been asked yet.
 """
+
+
+#: @guide Whether this chat asks before it acts (TD-5586). Sent when it changes, and when
+#: a chat is opened that does not ask: a chat with none of these asks. `permissions` is
+#: what the person chose for this chat; the computer-wide switch
+#: (`setup_state.skip_all_approvals`) and a managed lock stand above it.
+class ChatPermissionsChanged(DaemonEvent):
+    """What a chat may do without asking, as the person chose it (TD-5586)."""
+
+    type: Literal["chat_permissions"] = "chat_permissions"
+    session_id: str
+    permissions: ChatPermissions
 
 
 #: @always override, model_slugs
@@ -6871,6 +6936,9 @@ class SetupState(DaemonEvent):
     #: TD-804: skip-all approvals. Additive, default off — an older client
     #: that ignores the field keeps asking, which is the safe read.
     skip_all_approvals: bool = False
+    #: TD-5586: this daemon takes ``set_permissions``, so a window can show the choice
+    #: beside the message box and on a scheduled job. Older daemons omit it.
+    chat_permissions: bool = False
     #: TD-2603: load ``~/.tstdesk/memory/`` after workspace memory.
     #: Additive, default off — off means that directory is never read.
     load_global_memory: bool = False
@@ -8416,6 +8484,8 @@ class JobEntry(BaseModel):
     origin: Literal["user", "agent"] = "user"
     #: TD-5263: such a job ignores skip-all unless this is set.
     allow_skip_all: bool = False
+    #: TD-5586: whether this job's runs ask before they act. Older daemons omit it: ask.
+    permissions: ChatPermissions = "ask"
     #: True while a turn for this job is in flight (TD-3809). Not persisted. It mirrors
     #: the daemon's in-flight set, so a restart cannot show a turn that is no longer
     #: happening.
@@ -8855,6 +8925,7 @@ ClientMessageT = Annotated[
     | Approve
     | Deny
     | AlwaysAllow
+    | AlwaysAllowTool
     | AnswerQuestion
     | ReviewPlan
     | ListPolicyRules
@@ -8889,6 +8960,7 @@ ClientMessageT = Annotated[
     | SetFast
     | SetUltracode
     | SetPlan
+    | SetPermissions
     | SetSessionPreset
     | SwitchPreset
     | CheckPresets
@@ -9055,6 +9127,7 @@ DaemonEventT = Annotated[
     | TurnRetried
     | ProviderRetry
     | TierState
+    | ChatPermissionsChanged
     | ContextCompacted
     | ContextUsage
     | TaskList
@@ -9230,6 +9303,7 @@ _KNOWN_CLIENT_TYPES = frozenset(
         "approve",
         "deny",
         "always_allow",
+        "always_allow_tool",
         "answer_question",
         "review_plan",
         "list_policy_rules",
@@ -9264,6 +9338,7 @@ _KNOWN_CLIENT_TYPES = frozenset(
         "set_fast",
         "set_ultracode",
         "set_plan",
+        "set_permissions",
         "set_session_preset",
         "switch_preset",
         "check_presets",
@@ -9431,6 +9506,7 @@ _KNOWN_EVENT_TYPES = frozenset(
         "turn_retried",
         "provider_retry",
         "tier_state",
+        "chat_permissions",
         "context_compacted",
         "context_usage",
         "task_list",

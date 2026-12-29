@@ -168,6 +168,16 @@
     "session_id": "sess-1",
     "tool_call_id": "tc-1"
   },
+  "always_allow_tool": {
+    "type": "always_allow_tool",
+    "session_id": "sess-1",
+    "tool_call_id": "tc-4"
+  },
+  "set_permissions": {
+    "type": "set_permissions",
+    "session_id": "sess-1",
+    "permissions": "free"
+  },
   "answer_question": {
     "type": "answer_question",
     "session_id": "sess-1",
@@ -1564,6 +1574,7 @@
     "reason": "decision class C requires approval",
     "proposed_always_allow": null,
     "always_allow_label": null,
+    "proposed_allow_tool": null,
     "sandbox": null,
     "worker": null,
     "worker_id": null,
@@ -1589,10 +1600,48 @@
       "exact": "npm test"
     },
     "always_allow_label": null,
+    "proposed_allow_tool": null,
     "sandbox": null,
     "worker": null,
     "worker_id": null,
     "parent_call_id": null
+  },
+  "approval_request_allow_tool": {
+    "type": "approval_request",
+    "seq": 10,
+    "session_id": "sess-1",
+    "tool_call_id": "tc-4",
+    "tool_name": "mcp__notes__add",
+    "arguments": {
+      "title": "Monday"
+    },
+    "diff": null,
+    "decision_class": "B",
+    "summary": "Call mcp__notes__add",
+    "reason": "decision class B requires approval",
+    "proposed_always_allow": {
+      "tool": "mcp__notes__add",
+      "args": "{\"title\": \"Monday\"}",
+      "effect": "auto",
+      "exact": null
+    },
+    "always_allow_label": null,
+    "proposed_allow_tool": {
+      "tool": "mcp__notes__add",
+      "args": "**",
+      "effect": "auto",
+      "exact": null
+    },
+    "sandbox": null,
+    "worker": null,
+    "worker_id": null,
+    "parent_call_id": null
+  },
+  "chat_permissions": {
+    "type": "chat_permissions",
+    "seq": 11,
+    "session_id": "sess-1",
+    "permissions": "free"
   },
   "approval_request_site": {
     "type": "approval_request",
@@ -1610,6 +1659,7 @@
     "reason": "The model wants to act on google.com, where you are signed in.",
     "proposed_always_allow": null,
     "always_allow_label": "Always allow on google.com",
+    "proposed_allow_tool": null,
     "sandbox": null,
     "worker": null,
     "worker_id": null,
@@ -3070,6 +3120,7 @@
     "preset_slots": {},
     "has_model": true,
     "skip_all_approvals": false,
+    "chat_permissions": false,
     "load_global_memory": false,
     "coworker_enabled": true,
     "cu_glow": true,
@@ -4233,6 +4284,7 @@
     "proposal_id": null,
     "proposal_session_id": null,
     "allow_skip_all": null,
+    "permissions": "free",
     "workspace": "/home/user/project",
     "instruction": "summarize the inbox",
     "cadence": "every 1 hour",
@@ -4380,6 +4432,7 @@
         "last_delivery_error": null,
         "origin": "user",
         "allow_skip_all": false,
+        "permissions": "ask",
         "running": false,
         "stopping": false
       }

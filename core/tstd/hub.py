@@ -169,6 +169,14 @@ class Hub:
                 return build_error("loopback_only", never, session_id=sid, in_reply_to=msg.type)
         return check(msg, peer, bridged=bridged, grants=grants)
 
+    def may_send(self, msg: ClientMessage, connection: Any) -> bool:
+        """Whether *msg* would be let through from *connection*, asked without sending it."""
+        grants = self._phone_grants() if self._phone_grants is not None else ()
+        if self.holds_full_trust(connection):
+            peer = self._ws.peer_view(connection)
+            return check(msg, peer, bridged=False, grants=grants, full_trust=True) is None
+        return self._ordinary_refusal(msg, connection, bridged=False, grants=grants) is None
+
     async def intercept(self, msg: ClientMessage, connection: Any) -> object:
         """A reply (str or None) when the hub handles *msg*, else NOT_HANDLED."""
         peer = self._ws.peer_view(connection)
