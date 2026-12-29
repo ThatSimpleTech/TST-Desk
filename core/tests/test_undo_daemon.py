@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shutil
+import threading
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +14,7 @@ import pytest
 
 from tests.machine_helpers import eventually
 from tests.test_artifacts import _open, _shutdown
+from tests.test_dispatch import wait_for_turn
 from tests.test_shell_tools import _python
 from tests.test_two_daemons import _Steps
 from tests.test_worktree import make_repo
@@ -19,9 +23,11 @@ from tests.undo_kit import Snapshot, snapshot_of
 from tstd import undo_keeper
 from tstd.daemon import Daemon
 from tstd.mock import MockProvider, Script
-from tstd.protocol import RestoreFiles, UserTurn
+from tstd.protocol import DaemonEvent, RestoreFiles, UserTurn
+from tstd.provider import ChatCompletionRequest, StreamChunk, content_as_text
 from tstd.rewind_handlers import restore_files
 from tstd.session import Session
+from tstd.session_persist import SessionPersist
 from tstd.undo_room import FOLDER_NAME
 
 #: A command that rewrites a file, removes one and makes one in a new folder.
@@ -141,6 +147,68 @@ async def test_a_commands_changes_go_back_also_after_a_restart(tmp_path: Path) -
         ask = {"type": "preview_restore_files", "session_id": sid, "turn_id": turn}
         again = await _asks(later, **ask, undoes=done["seq"])
         assert {f["path"] for f in again["files"]} == {"a.txt", "b.txt", "made/c.txt"}
+    finally:
+        await _shutdown(later, sid)
+
+
+async def test_a_message_whose_line_was_lost_can_be_gone_back_to(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Killed after the agent had the message and before the chat's log did (TD-5587): the
+    line comes with the restart, and its point with it."""
+    project, append = _project(tmp_path), SessionPersist.append_event
+    killed, copied = tmp_path / "killed", threading.Event()
+
+    def appends(self: SessionPersist, session_id: str, event: DaemonEvent) -> Any:
+        if isinstance(event, UserTurn) and event.content == "and more" and not killed.exists():
+            shutil.copytree(tmp_path / "data", killed / "data")
+            shutil.copytree(project, killed / "project")
+            copied.set()
+        return append(self, session_id, event)
+
+    monkeypatch.setattr(SessionPersist, "append_event", appends)
+    more = _python("import os; open('more.txt', 'w').close(); os.remove('a.txt')")
+    model = _runs(CHANGES, more)
+    answers = model.chat_completion_stream
+
+    async def answers_later(request: ChatCompletionRequest) -> AsyncIterator[StreamChunk]:
+        """The copy is of one moment: nothing goes on while it is made."""
+        if any("and more" in content_as_text(m.content) for m in request.messages):
+            assert await asyncio.to_thread(copied.wait, 60)
+        async for chunk in answers(request):
+            yield chunk
+
+    monkeypatch.setattr(model, "chat_completion_stream", answers_later)
+    daemon = _daemon(tmp_path, model)
+    daemon.config.loop.enforcement = "off"  # each message is its own command, and no more
+    sid = await _open(daemon, project)
+    try:
+        session = daemon.session_registry.get(sid)
+        assert session is not None and session.undo is not None
+        await _turn(daemon, session, "change it")
+        await session.undo.settle()
+        await _turn(daemon, session, "and more")
+    finally:
+        await _shutdown(daemon, sid)
+    kept = killed / "data" / "sessions" / sid
+    assert "and more" in (kept / "conversation.json").read_text("utf-8")
+    assert "and more" not in (kept / "events.jsonl").read_text("utf-8")
+    shutil.rmtree(project)
+    shutil.copytree(killed / "project", project, symlinks=True)
+    was = _files(project)
+
+    later = _daemon(killed, _runs(more))
+    later.config.loop.enforcement = "off"
+    try:
+        later._prepare_restore()
+        await later._ensure_restored(sid)
+        revived = later.session_registry.get(sid)
+        assert revived is not None
+        await wait_for_turn(revived, 2)
+        assert _files(project) != was
+        done = await _back(later, sid, _turn_ids(later, sid)[1])
+        assert (done["restored"], done["removed"]) == (["a.txt"], ["more.txt"])
+        assert _files(project) == was
     finally:
         await _shutdown(later, sid)
 
