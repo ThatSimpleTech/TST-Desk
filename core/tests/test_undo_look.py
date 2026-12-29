@@ -7,6 +7,7 @@ import shutil
 import socket
 import sys
 import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -215,9 +216,11 @@ def test_a_file_that_changes_while_it_is_read(project: Project) -> None:
     stop = threading.Event()
 
     def write() -> None:
+        # Without a brake the log outgrew the disk when the looks fell behind (40 GB once).
         with open(path, "ab", buffering=0) as log:
             while not stop.is_set():
-                log.write(b"line\n" * 100)
+                if log.write(b"line\n" * 100) and log.tell() > 32_000_000:
+                    time.sleep(0.001)
 
     start = project.turn()
     writer = threading.Thread(target=write)
