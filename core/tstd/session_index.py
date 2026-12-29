@@ -60,6 +60,8 @@ from .protocol import (
     DaemonEvent,
     UserTurn,
 )
+from .sqlite_close import close_by
+from .sqlite_look import from_a_copy, has_log
 
 log = get_logger("tstd.session_index")
 
@@ -241,10 +243,11 @@ class SessionIndex:
                 return False
             return True
 
-    def close(self, within: float | None = None) -> None:
+    def close(self, within: float | None = None, *, until: float | None = None) -> None:
         """Close the file. The words of a deleted chat go first, as they went before
         the deletion was answered. That takes seconds in a big file: when it isn't
-        done *within* so many, the next start does it (TD-5606)."""
+        done *within* so many, the next start does it (TD-5606). After *until*
+        SQLite's log stays beside the file (``sqlite_close.py``)."""
         if within is not None:
             self._clear_until = time.monotonic() + within
         self._closing.set()
@@ -256,6 +259,8 @@ class SessionIndex:
                 self._reader = None
         with self._lock:
             if self._conn is not None:
+                if until is not None:
+                    close_by(self._conn, self._path, until)
                 self._conn.close()
                 self._conn = None
 
@@ -454,6 +459,9 @@ class SessionIndex:
         beside = sqlite3.connect(self._path, check_same_thread=False)
         beside.set_progress_handler(self._late, _LATE_EVERY)
         try:
+            # The copy counts once it is whole, so the disk is waited for once, at its end
+            # (TD-5603): after each step it took a quit more time than there is.
+            beside.execute("PRAGMA synchronous=OFF")
             beside.execute("VACUUM INTO ?", (str(new),))
         finally:
             beside.close()
@@ -461,6 +469,7 @@ class SessionIndex:
         copy.set_progress_handler(self._late, _LATE_EVERY)
         try:
             copy.execute("PRAGMA journal_mode=OFF")  # it is thrown away if this fails
+            copy.execute("PRAGMA synchronous=OFF")
             _drop_words(copy)
             _note_words(copy, "none")
             copy.commit()
@@ -471,6 +480,7 @@ class SessionIndex:
             # Most of it out of the lock, and what came since then in it.
             _bring_up(copy, changed)
             copy.commit()
+            self._in_time()
             copy.execute("PRAGMA live.wal_checkpoint(PASSIVE)").fetchall()
             with self._read_lock, self._lock:
                 if self._forgotten != forgotten:
@@ -478,6 +488,8 @@ class SessionIndex:
                 _bring_up(copy, self._changed)
                 copy.commit()
                 copy.close()
+                self._in_time()
+                _to_disk(new)
                 if not self._swap(new):
                     self._rewrite_in_place()
         finally:
@@ -516,6 +528,11 @@ class SessionIndex:
     def _late(self) -> bool:
         """SQLite asks this while it works, and stops with an error when it is so."""
         return self._clear_until is not None and time.monotonic() > self._clear_until
+
+    def _in_time(self) -> None:
+        """Before a step in which SQLite doesn't ask, as it only waits for the disk."""
+        if self._late():
+            raise sqlite3.OperationalError("the quit has no time left for it")
 
     def _drop_new_file(self) -> None:
         for end in ("", "-journal"):
@@ -698,6 +715,8 @@ class SessionIndex:
         version's folder (UPGRADE-02, TD-5574)."""
         if read_only() is None:
             return sqlite3.connect(self._path, check_same_thread=False)
+        if has_log(self._path):  # its last quit left it: read with it (TD-5603)
+            return from_a_copy(self._path)
         uri = f"{self._path.absolute().as_uri()}?mode=ro&immutable=1"
         return sqlite3.connect(uri, uri=True, check_same_thread=False)
 
@@ -844,6 +863,12 @@ class SessionIndex:
             "turn_id = excluded.turn_id",
             (session_id, live.committed_seq, live.turn, live.turn_id),
         )
+
+
+def _to_disk(path: Path) -> None:
+    """Return once the disk has the file whole."""
+    with path.open("rb+") as file:
+        os.fsync(file.fileno())
 
 
 def _drop_words(conn: sqlite3.Connection) -> None:

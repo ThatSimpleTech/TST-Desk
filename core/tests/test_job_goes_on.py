@@ -6,6 +6,7 @@ here as it does in the app, and the report goes into ``_scheduler_deliver``.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -13,7 +14,8 @@ from typing import Any
 
 import pytest
 
-from tests.machine_helpers import loopback_serve
+from tests.machine_helpers import ask, loopback_serve, window
+from tests.test_between_steps import _WAITS, _hold
 from tests.test_goes_on import (
     _LONG,
     _chat,
@@ -35,7 +37,7 @@ from tstd.protocol import (
 )
 from tstd.scheduler.history import JobRun, list_runs
 from tstd.scheduler.models import CutRun, Job
-from tstd.scheduler.park import UNANSWERED
+from tstd.scheduler.park import UNANSWERED, await_turn_or_approval
 from tstd.scheduler.runner import RecordingDeliver
 from tstd.scheduler.slot import CUT_OFF
 from tstd.scheduler.store import delete_job, get_job, jobs_path, list_jobs, save_job
@@ -248,6 +250,38 @@ async def test_the_jobs_own_time_holds_over_the_restart(
         line = await _settled(copy)
         assert line.status == "failed" and "10 minutes" in (line.summary or "")
         assert _chat(daemon, first.id).state == "cancelled"
+
+
+async def test_an_update_waits_between_two_steps_of_the_run(data: Path, work: Path) -> None:
+    _save(data, work)
+    async with _daemon(data, [_call("shell", command=_WAITS)]) as (daemon, mock):
+        first = await _at_work(daemon, data)
+        await _has(work / "log.txt", "begun\n")
+        async with window(daemon) as ws:
+            asked = asyncio.create_task(ask(ws, _hold(), "drain_result"))
+            await _until(lambda: daemon._drain.between_steps)
+            (work / "go").touch()
+            drained = await asked
+        assert (drained["running"], drained["paused"]) == ([], [first.id])
+        assert first.held_between_steps and len(mock.calls) == 1
+    async with _daemon(data, [_say("The inbox is read.")]) as (daemon, _):
+        line = await _settled(data)
+        assert (line.status, line.session_id) == ("ok", first.id)
+        assert line.summary.endswith("\nThe inbox is read.")
+        assert _begun(work) == ["begun", "done"]
+
+
+async def test_the_time_that_an_update_holds_it_is_not_the_jobs(tmp_path: Path) -> None:
+    chat = Session(str(tmp_path))
+    await chat.set_state("running")
+    chat.held_between_steps = True
+    waits = asyncio.create_task(await_turn_or_approval(chat, 0.3))
+    await asyncio.sleep(1)
+    assert not waits.done()
+    chat.held_between_steps = False
+    await _until(waits.done)
+    with pytest.raises(TimeoutError, match="turn_complete"):
+        await waits
 
 
 async def test_a_new_time_that_was_set_during_the_run_stays(

@@ -352,6 +352,20 @@ describe("Settings, Computer use asks for its lines (TD-5591)", () => {
 		expect(cuPermissions.open).toBe(true);
 	});
 
+	it("stays closed when the answers come after somebody closed it", () => {
+		startCuPermissions();
+		askCuPermissions(); // the page opens, and "Show explanation" follows at once
+		openCuPermissions();
+		emit(answer());
+		closeCuPermissions();
+		emit(answer());
+		expect(cuPermissions.open).toBe(false);
+		retryCuPermissions();
+		closeCuPermissions();
+		emit(answer());
+		expect(cuPermissions.open).toBe(false);
+	});
+
 	it("waits for no answer when the question didn't go out", () => {
 		startCuPermissions();
 		mocks.sendOk = false;

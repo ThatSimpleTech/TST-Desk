@@ -18647,6 +18647,7 @@ was the end of the work. Only a turn that was waiting for its model server went 
       gone, and a crash in what the person approved for a helper counts as one
 - [x] What waited in the queue behind a cut turn follows it by itself, in its order and with its pictures. After a
       Stop, a pause or a second crash it waits
+- [x] Until its turn begins the window shows it over the composer as sent, once, and the person can take it out
 - [x] An unattended run goes on with its charter, its start, its turns and its drift checks. Both checks before a run
       are made again; without a container the run ends with a message that says so
 - [x] A scheduled run goes on in its chat, by itself at start, and has one receipt. One that waits for a yes waits on
@@ -18654,7 +18655,7 @@ was the end of the work. Only a turn that was waiting for its model server went 
 - [x] Whole jobs: three messages behind a killed turn, also after a Stop, a pause and a second crash; an unattended run
       cut in a question to the model, in a command, before a command and twice; a scheduled job that asks at the end,
       one in an action, one that waits for a yes, one after two crashes and one with a quit
-- [ ] An update waits for the end of the step
+- [x] An update waits for the end of the step (TD-5603)
 
 **Size:** 8 · **Depends on:** TD-5018, TD-5579 · **Status:** In review
 
@@ -19051,7 +19052,8 @@ The messages and the computer's side are the engine's half of this story.
 
 Quit stopped the agents or stopped nobody: there was no "finish first". A crash of the window took the engine and its
 work along, and an update cut off whatever ran. This story is the outer app's half; the engine's half (`--outlive`,
-`engine_version`, `stop_work`, `between_steps`) follows. With an engine that doesn't have it, the app behaves as before.
+`engine_version`, `stop_work`, `between_steps`) has its own entry at the end. With an engine that doesn't have it, the
+app behaves as before.
 
 - [x] Quit while agents work has three answers: **Keep working** closes the windows and quits when they are done,
       **Stop everything and quit** ends them, **Cancel** changes nothing. It names the scheduled jobs that won't run
@@ -19270,6 +19272,34 @@ that sends, so 13 people got a second invitation.
 
 **Size:** 5 · **Depends on:** TD-5481, TD-5502, TD-5580 · **Status:** In review
 
+### TD-5603 — Agents go on when the window is gone (the engine)
+
+The outer app could ask for it, but the engine didn't know how: it ended with its app, an update refused messages until
+every turn was over, and "Stop everything" was a plain quit after which the turns went on at the next start. A quit
+could also take so long on a busy disk that the engine was killed in the middle of it.
+
+- [x] With `--outlive` the engine goes on without the app that started it while a chat or a job is at work, or while a
+      window or `tst` on this computer is connected. Then it ends by itself, within a second or two
+- [x] A turn that a restart left open goes on first, and the engine ends after it
+- [x] An update waits between two steps: no new step begins, and what runs is waited for. A chat takes messages
+      meanwhile, and their turns begin after the restart by themselves, or at once when it doesn't come
+- [x] A turn that waits can still be stopped, and takes up what the person writes for it
+- [x] A chat whose turns don't go on after a restart (Grok) takes plain words meanwhile. These wait in the queue and
+      begin by themselves
+- [x] A quit no longer begins an answer in its last second that would be cut and paid for twice
+- [x] **Stop everything and quit** and the new `tst stop` end each turn as Stop does. Nothing goes on after the next
+      start, also not in chats that the engine had not opened yet. A message that waited behind a turn waits for Send
+- [x] A quit no longer waits for the disk once for each chat and twice for each database, but only while the disk is
+      quick: with one that takes 0.6 s for each wait it was killed after 5 s, and now ends after 1 to 2 s. The limit is
+      the same
+- [x] Killed at any moment of an update or a quit, no message, no answer and no point of undo is lost, and no step is
+      done twice
+- [x] After the restart the window shows a message that waits behind a turn, and it can be taken out (TD-5587)
+- [ ] The packaged app doesn't bring the `tst` command, so `tst stop` runs from a source checkout only
+- [ ] Tried on macOS and Windows
+
+**Size:** 8 · **Depends on:** TD-5587, TD-5605 · **Status:** In review
+
 ### TD-5602 — Long commands go on, and the agent waits for them and is woken
 
 A build that took longer than its two minutes was killed, and the work with it. A server or a build in the background
@@ -19292,6 +19322,8 @@ so it asked again and again, or ended its turn with a promise that nothing kept.
 - [x] A scheduled run, `tst run`, an unattended run and a helper leave no command running when they end
 - [x] After a crash the next start ends the commands that were left, by process id and start time, so that none of
       them holds a port
+- [x] An update waits for a command that the chat or its turn waits for, and not for a turn that waits for a time;
+      "Stop everything" wakes nobody after the next start
 - [x] A model with a small window gets `wait_for` with the other two tools for background commands, once one runs
 - [x] Whole jobs: a command that outlives its time and is waited for, the same with the engine killed and with a quit
       in between, Stop while it waits, a command that ends while the person writes, a turn that ends waiting, and a

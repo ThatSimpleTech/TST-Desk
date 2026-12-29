@@ -14,9 +14,10 @@ from typing import Any
 
 import pytest
 
-from tests.machine_helpers import loopback_serve
+from tests.machine_helpers import ask, loopback_serve, window
 from tests.test_autonomy_loop import make_charter
-from tests.test_goes_on import _chat, _crash, _daemon, _ended, _of, _place, _place_gone
+from tests.test_between_steps import _hold, _write
+from tests.test_goes_on import _chat, _crash, _daemon, _ended, _of, _place, _place_gone, quiet
 from tests.test_server_wait import _say, _until
 from tstd.autonomy.breakers import record_file_write
 from tstd.autonomy.dod import DodPoll
@@ -148,6 +149,31 @@ async def test_between_two_turns_the_run_does_its_checks_again(
         # The judge is asked twice, once for each turn that ended.
         assert sum(call.model == "test-brain" for call in mock.calls) == 1
         assert not _of(session, TurnResumed)
+
+
+async def test_an_update_holds_the_run_and_takes_what_the_person_writes_for_it(
+    tmp_path: Path, work: Path
+) -> None:
+    data, config = tmp_path / "d", quiet()
+    config.vision_models = ["test-*"]
+    async with _daemon(data, [SLOW], config=config) as (daemon, mock), window(daemon) as ws:
+        first = await _run(daemon, work, Check(), max_iterations=9)
+        await _until(lambda: "one" in "".join(e.delta for e in _of(first, AssistantDelta)))
+        drained = await ask(ws, _hold(), "drain_result")
+        assert (drained["running"], drained["paused"]) == ([], [first.id])
+        assert first.held_between_steps and len(mock.calls) == 1
+        picture = {"name": "a.png", "content_b64": "iVBORw0KGgo="}
+        await ask(
+            ws, _write(first.id, "Like this.", attachments=[picture]), "user_message_accepted"
+        )
+    async with _daemon(data, lambda _: _say("Done."), config=config) as (daemon, mock):
+        session = _chat(daemon, first.id)
+        session.dod_poller = Check()
+        await _until(lambda: session.state == "complete", 30)
+        assert [t.failed for t in _of(session, TurnComplete)] == [False] * 3
+        assert _said(session)[2] == "Like this." and not session.held_messages
+        sent = [m for m in mock.calls[-1].messages if isinstance(m.content, list)]
+        assert [part["type"] for part in sent[-1].content].count("image_url") == 1
 
 
 async def test_a_step_that_was_queued_is_counted_and_done_once(tmp_path: Path, work: Path) -> None:

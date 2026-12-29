@@ -349,10 +349,13 @@
 		     at all while the queue is empty. -->
 		<QueuedMessages
 			queued={chat.queued}
+			following={chat.following}
+			disabled={!sendable}
 			engine={session.engine}
 			onsendnow={sendQueuedNow}
 			onedit={editQueuedMessage}
 			onremove={removeQueuedMessage}
+			ontakeout={removeHeldMessage}
 		/>
 		{#if !machineUp && machineName !== null}
 			<p class="machine-notice" data-part="chat-machine-notice" role="status">{unreachableNotice(machineName)}</p>

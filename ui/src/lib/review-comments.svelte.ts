@@ -47,9 +47,10 @@ onDaemonEvent((event) => {
     if (kept.length !== review.waiting.length)
       review.waiting.splice(0, review.waiting.length, ...kept);
   } else if (event.type === "queued_messages") {
-    // The session holds its queue for the person to send or remove: the
-    // held-message card now owns these comments' message.
-    if (event.session_id === boundSessionId && event.messages.length > 0)
+    // What a restart left in the queue: the pane lists these comments' message
+    // there, held or about to begin (TD-5587), and Remove takes it out.
+    const left = event.messages.length + (event.following?.length ?? 0);
+    if (event.session_id === boundSessionId && left > 0)
       review.waiting.splice(0, review.waiting.length);
   } else if (event.type === "session_state") {
     // Ended with the comments still queued: no turn will take them.

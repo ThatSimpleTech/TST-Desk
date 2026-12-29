@@ -23,13 +23,16 @@ from typing import Any
 import pytest
 
 from tests.chat_turns import GOAL
-from tests.machine_helpers import loopback_serve
+from tests.machine_helpers import ask, eventually, loopback_serve, window
+from tests.test_between_steps import _hold
 from tests.test_goes_on import _asked, _chat, _crash, _of, _place, _results, quiet
 from tests.test_goes_on import _daemon as _any_daemon
 from tests.test_server_wait import _call, _ended, _say, _turns, _until
 from tstd.app_goal import sent_by_app, words_of
+from tstd.approval_record import TST_DESK
 from tstd.chat_history import history_before_window
 from tstd.compaction import is_window_turn
+from tstd.daemon import Daemon
 from tstd.left_processes import LeftProcess, began, end_left
 from tstd.protocol import (
     AssistantModel,
@@ -519,7 +522,7 @@ async def test_after_a_restart_the_agent_hears_what_it_takes_for_running(tmp_pat
     said = AssistantModel(session_id="s", response_id="r", tier="brain", model="m", seq=1)
     log = [_lost("running", "running", "stopped"), said, _lost("running", "exited", "stopped")]
     events = [e.model_copy(update={"seq": n}) for n, e in enumerate(log, start=1)]
-    await chat.shell_jobs.restore(events)
+    assert not await chat.shell_jobs.restore(events)
     assert [job.status for job in chat.shell_jobs.list()] == ["lost", "exited", "stopped"]
     assert [job.job_id for job in chat.shell_jobs.untold()] == ["job-1", "job-2"]
     assert "job-4" in await run_shell(chat, "true", background=True), "no number comes twice"
@@ -545,6 +548,137 @@ async def test_only_a_chat_that_waited_is_woken_by_a_restart(tmp_path: Path, wor
             await asyncio.sleep(0.3)
             assert len(_turns(again)) == turns
             assert bool(again.shell_jobs.untold()) is not awaited
+
+
+# ── an update, and the end of all work (TD-5603) ─────────────────────────
+
+_WAITS_AT_THE_END = [_call("shell", command=_UNTIL_GO, background=True), _say("I wait for job-1.")]
+
+
+async def _left_waiting(daemon: Any, work: Path) -> Session:
+    """A chat whose turn is over, and which its command will wake."""
+    chat = await _asked(daemon, work, "Build it.")
+    await _ended(chat, 1)
+    await _until(lambda: not chat.turn_in_flight and (work / "pid.txt").exists())
+    await chat.shell_jobs.leave(chat.shell_jobs.waited_for("job-1"))
+    return chat
+
+
+@pytest.mark.parametrize("open_turn", [False, True])
+async def test_an_update_waits_for_a_command_the_chat_waits_for(
+    tmp_path: Path, work: Path, open_turn: bool
+) -> None:
+    """A restart would end the command. What comes after it goes on after the restart."""
+    data = tmp_path / "d"
+    waits = _call("wait_for", job_id="job-1", why="the build")
+    script = [_WAITS_AT_THE_END[0], waits] if open_turn else _WAITS_AT_THE_END
+    async with _daemon(data, script) as (daemon, mock), window(daemon) as ws:
+        if open_turn:
+            chat = await _asked(daemon, work, "Build it.")
+            await _waiting(chat)
+        else:
+            chat = await _left_waiting(daemon, work)
+        assert chat.at_work and chat.in_a_step
+        await ws.send(json.dumps(_hold()))
+        await eventually(lambda: daemon._drain.between_steps)
+        await asyncio.sleep(0.5)
+        assert chat.in_a_step and _runs(work / "pid.txt")
+        (work / "go").touch()
+        answer = await ask(ws, {"type": "list_sessions"}, "drain_result")
+        assert (answer["running"], answer["paused"]) == ([], [chat.id])
+        assert chat.held_between_steps and len(mock.calls) == 2
+    async with _daemon(data, [_say("It ended with 3.")]) as (daemon, mock):
+        again = _chat(daemon, chat.id)
+        await _ended(again, 1 if open_turn else 2)
+        assert len(mock.calls) == 1 and "job-1: exited with code 3" in "\n".join(_read(again))
+
+
+async def test_an_update_does_not_wait_for_a_turn_that_waits_for_a_time(
+    tmp_path: Path, work: Path
+) -> None:
+    data = tmp_path / "d"
+    script = [_call("wait_for", minutes=20, why="the mail")]
+    async with _daemon(data, script) as (daemon, _), window(daemon) as ws:
+        chat = await _asked(daemon, work, "Look in 20 minutes.")
+        await _waiting(chat)
+        first = _waits(chat)[-1].waiting
+        assert chat.at_work and not chat.in_a_step
+        answer = await asyncio.wait_for(ask(ws, _hold(), "drain_result"), 5)
+        assert (answer["running"], answer["paused"]) == ([], [chat.id])
+        assert chat.agent_wait is not None
+    async with _daemon(data, [_say("I looked.")]) as (daemon, mock):
+        again = _chat(daemon, chat.id)
+        await _until(lambda: again.agent_wait is not None, 30.0)
+        assert first is not None and again.agent_wait is not None
+        assert again.agent_wait.until == first.until and mock.calls == []
+        assert again.end_wait()
+        assert not (await _ended(again, 1)).failed
+
+
+async def test_at_no_moment_between_the_command_and_its_turn_is_the_chat_idle(
+    tmp_path: Path, work: Path
+) -> None:
+    """An engine whose app is gone would end there."""
+    async with _daemon(tmp_path / "d", [*_WAITS_AT_THE_END, _say("Built.")]) as (daemon, _):
+        chat = await _left_waiting(daemon, work)
+        (work / "go").touch()
+        while len(_turns(chat)) < 2:
+            assert chat.at_work
+            await asyncio.sleep(0)
+
+
+async def test_a_chat_that_cannot_be_woken_waits_no_more(tmp_path: Path, work: Path) -> None:
+    async with _daemon(tmp_path / "d", _WAITS_AT_THE_END) as (daemon, _):
+        chat = await _left_waiting(daemon, work)
+        (job,) = chat.shell_jobs.list()
+        await asyncio.to_thread(work.rename, tmp_path / "elsewhere")
+        (tmp_path / "elsewhere" / "go").touch()
+        await _until(lambda: job.untold and not chat.at_work)
+        assert len(_turns(chat)) == 1
+
+
+@pytest.mark.parametrize("opened", [True, False])
+async def test_the_end_of_all_work_wakes_nobody_after_the_next_start(
+    tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch, opened: bool
+) -> None:
+    """ "Stop everything": also for a chat that this engine has not opened since a crash."""
+    data = tmp_path / "d"
+    async with _daemon(data, _WAITS_AT_THE_END) as (daemon, _):
+        chat = await _left_waiting(daemon, work)
+        if opened:
+            await daemon._end_all_work(TST_DESK)
+            assert not chat.at_work
+        else:
+            _crash(data, tmp_path / "copy")
+    if not opened:
+        data = tmp_path / "copy"
+
+        restored = Daemon._ensure_restored
+
+        async def no_look(_self: Daemon) -> int:
+            return 0
+
+        async def killed_here(self: Daemon, sid: str) -> Any:
+            """The app gives the engine five seconds: it may get no further than this."""
+            _crash(data, tmp_path / "killed")
+            return await restored(self, sid)
+
+        with monkeypatch.context() as early:
+            early.setattr(Daemon, "_survey_waiting", no_look)
+            early.setattr(Daemon, "_ensure_restored", killed_here)
+            async with _daemon(data, []) as (daemon, mock):
+                assert daemon.session_registry.get(chat.id) is None
+                await daemon._end_all_work(TST_DESK)
+                assert mock.calls == []
+        data = tmp_path / "killed"
+    async with _daemon(data, []) as (daemon, mock):
+        assert daemon.session_registry.get(chat.id) is None
+        await daemon._ensure_restored(chat.id)
+        again = _chat(daemon, chat.id)
+        await asyncio.sleep(0.3)
+        assert mock.calls == [] and len(_turns(again)) == 1 and not again.at_work
+        assert [job.status for job in again.shell_jobs.untold()] == ["lost"]
+    assert not _runs(work / "pid.txt")
 
 
 async def test_the_clock_cap_does_not_count_the_wait(

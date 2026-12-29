@@ -67,6 +67,14 @@ async def take_cut_runs(
     return taken
 
 
+async def forget_cut_runs(data_dir: Path, in_flight: InFlight) -> None:
+    """All work is stopped (TD-5603): a cut run that nobody has taken up yet stays as it is.
+    One that is *in_flight* gets its receipt from the Stop of its turn."""
+    for job in await asyncio.to_thread(list_jobs, data_dir):
+        if job.running is not None and not in_flight.running(job.id):
+            await _save(data_dir, job.id, job.running, {"running": None})
+
+
 async def join_cut_runs(
     data_dir: Path,
     jobs: list[Job],

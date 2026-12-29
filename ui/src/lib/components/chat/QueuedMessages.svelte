@@ -11,26 +11,56 @@
 	// A row sent with Send now while a turn runs (TD-5112) stays here, read
 	// only and without buttons, saying it waits for the next step, until the
 	// daemon hands it to the turn and it moves into the transcript.
+	//
+	// So does what follows a turn that goes on after a restart (TD-5587). The
+	// daemon has it, begins it by itself, and still gives it back: Remove.
+	import { droppedNote, FOLLOWS, type HeldMessage } from "../../chat-held";
 	import { showQueue, waitingLabel, type QueuedMessage } from "../../chat-queue";
 	import Icon from "../Icon.svelte";
 
 	let {
 		queued,
+		following = [],
+		disabled = false,
 		engine = null,
 		onsendnow,
 		onedit,
 		onremove,
+		ontakeout,
 	}: {
 		queued: QueuedMessage[];
+		following?: HeldMessage[];
+		/** No daemon to ask for a row of `following`. */
+		disabled?: boolean;
 		engine?: "native" | "grok" | null;
 		onsendnow: (id: string) => void;
 		onedit: (id: string, text: string) => void;
 		onremove: (id: string) => void;
+		/** Remove for a row of `following`. */
+		ontakeout?: (id: string) => void;
 	} = $props();
 </script>
 
-{#if showQueue(queued)}
+{#if showQueue(queued) || following.length > 0}
 	<div class="queue" data-part="queue" role="list" aria-label="Queued messages">
+		{#each following as row (row.id)}
+			{@const note = droppedNote(row.imagesDropped)}
+			<div class="row waiting" data-part="queue-row row" data-state="waiting" role="listitem" aria-label="Sent message">
+				<p class="text sent" data-part="queue-text">{row.text.trim() === "" ? "Attached files" : row.text}</p>
+				<span class="state" data-part="queue-state" role="status">{note === null ? FOLLOWS : `${FOLLOWS}. ${note}`}</span>
+				<button
+					class="act"
+					data-part="queue-act button"
+					type="button"
+					title="Remove from queue"
+					aria-label="Remove from queue"
+					disabled={disabled || row.pending}
+					onclick={() => ontakeout?.(row.id)}
+				>
+					<Icon name="x" size={14} />
+				</button>
+			</div>
+		{/each}
 		{#each queued as row (row.id)}
 			{#if row.waiting}
 				<div class="row waiting" data-part="queue-row row" data-state="waiting" role="listitem" aria-label="Sent message">

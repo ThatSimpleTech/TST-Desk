@@ -2,7 +2,7 @@
 // driven exactly as the connection fan-out and the components drive it.
 
 import { describe, expect, it } from "vitest";
-import { droppedNote } from "./chat-held";
+import { droppedNote, FOLLOWS } from "./chat-held";
 import { createChatState, createChatStore, type ChatDeps } from "./chat-store";
 import type { ClientMessageUnion, DaemonEventUnion, QueuedMessageEntry } from "./protocol";
 
@@ -36,17 +36,21 @@ function boundStore(sendResult = true) {
   return { store, state, sent };
 }
 
+function entries(messages: Partial<QueuedMessageEntry>[]): QueuedMessageEntry[] {
+  return messages.map((m, i) => ({
+    queued_id: m.queued_id ?? `q${i + 1}`,
+    content: m.content ?? `message ${i + 1}`,
+    images_dropped: m.images_dropped ?? 0,
+  }));
+}
+
 function held(messages: Partial<QueuedMessageEntry>[], sessionId = "s1"): DaemonEventUnion {
-  return {
-    type: "queued_messages",
-    session_id: sessionId,
-    seq: 9,
-    messages: messages.map((m, i) => ({
-      queued_id: m.queued_id ?? `q${i + 1}`,
-      content: m.content ?? `message ${i + 1}`,
-      images_dropped: m.images_dropped ?? 0,
-    })),
-  };
+  return { type: "queued_messages", session_id: sessionId, seq: 9, messages: entries(messages) };
+}
+
+/** What begins by itself after the restart, beside nothing that is held. */
+function follows(...messages: Partial<QueuedMessageEntry>[]): DaemonEventUnion {
+  return { type: "queued_messages", session_id: "s1", seq: 9, messages: [], following: entries(messages) };
 }
 
 describe("held messages", () => {
@@ -164,6 +168,87 @@ describe("held messages", () => {
     const { store, sent } = boundStore();
     expect(store.sendHeldMessage("q9")).toBe(false);
     expect(sent).toEqual([]);
+  });
+});
+
+describe("messages that follow the turn that goes on (TD-5587)", () => {
+  function begins(turnId: string, content: string, seq = 12): DaemonEventUnion {
+    return { type: "user_turn", session_id: "s1", turn_id: turnId, content, seq };
+  }
+
+  it("are shown until their turn begins, each once", () => {
+    const { store, state } = boundStore();
+    store.applyEvent(begins("t1", "the first", 2));
+    store.applyEvent(follows({ content: "two" }, { content: "three" }));
+    expect(state.following.map((r) => [r.id, r.text])).toEqual([["q1", "two"], ["q2", "three"]]);
+    expect(state.held).toEqual([]);
+    store.applyEvent(begins("q1", "two"));
+    expect(state.following.map((r) => r.text)).toEqual(["three"]);
+    expect(state.messages.map((m) => [m.text, m.turnId])).toEqual([["the first", "t1"], ["two", "q1"]]);
+    // The list again, as a second window's Remove makes it, does not bring it back.
+    store.applyEvent(follows({ content: "two" }, { content: "three" }));
+    expect(state.following.map((r) => r.text)).toEqual(["three"]);
+    store.applyEvent(begins("q2", "three", 14));
+    expect(state.following).toEqual([]);
+    expect(state.messages).toHaveLength(3);
+  });
+
+  it("can be taken out, and never sent a second time", () => {
+    const { store, state, sent } = boundStore();
+    store.applyEvent(follows({ content: "two" }, { content: "three" }));
+    expect(store.sendHeldMessage("q1")).toBe(false);
+    expect(store.removeHeldMessage("q1")).toBe(true);
+    expect(store.removeHeldMessage("q1")).toBe(false);
+    expect(sent).toEqual([{ type: "remove_queued", session_id: "s1", queued_id: "q1" }]);
+    // Its turn began first: the row can be clicked again until its user_turn is here.
+    store.applyEvent({
+      type: "error",
+      seq: 1,
+      code: "queued_not_found",
+      message: "That queued message is no longer waiting: it was sent or removed.",
+      session_id: "s1",
+      in_reply_to: "remove_queued",
+    });
+    expect(state.following.map((r) => r.pending)).toEqual([false, false]);
+    store.applyEvent(follows({ queued_id: "q2", content: "three" }));
+    expect(state.following.map((r) => r.text)).toEqual(["three"]);
+  });
+
+  it("take the place of the bubble that this window sent them with", () => {
+    const { store, state, sent } = boundStore();
+    store.sendUserMessage("two");
+    const [message] = sent;
+    if (message?.type !== "user_message" || message.message_id == null) throw new Error("no message id");
+    expect(state.messages.map((m) => m.text)).toEqual(["two"]);
+    store.applyEvent(follows({ queued_id: message.message_id, content: "two" }));
+    expect(state.messages).toEqual([]);
+    expect(state.following.map((r) => r.text)).toEqual(["two"]);
+    expect(state.awaitingFirstToken).toBe(true);
+    store.applyEvent(begins(message.message_id, "two"));
+    expect(state.messages.map((m) => m.text)).toEqual(["two"]);
+    expect(state.following).toEqual([]);
+  });
+
+  it("are another chat's, or gone with the end of this one", () => {
+    const { store, state } = boundStore();
+    store.applyEvent(follows({ content: "two" }));
+    store.selectSession("s2", "idle");
+    expect(state.following).toEqual([]);
+    store.selectSession("s1", "idle");
+    store.applyEvent(follows({ content: "two" }));
+    // The engine stopped once more: its next start lists it again.
+    const ends = { type: "session_state", session_id: "s1", state: "cancelled", seq: 20 } as const;
+    store.applyEvent({ ...ends, reason: "daemon shutdown" });
+    expect(state.following).toHaveLength(1);
+    store.applyEvent(ends);
+    expect(state.following).toEqual([]);
+  });
+
+  it("say what an engine without them never did", () => {
+    const { store, state } = boundStore();
+    store.applyEvent(held([{ content: "also check b" }]));
+    expect(state.following).toEqual([]);
+    expect(FOLLOWS).toBe("Sent, waiting for its turn");
   });
 });
 

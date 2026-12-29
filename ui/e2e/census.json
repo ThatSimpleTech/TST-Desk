@@ -96,7 +96,7 @@
 		"Close"
 	],
 	"scheduled-form": [
-		"Ask me Work freely",
+		"Ask me Ask me once, at the end Work freely",
 		"Browse…",
 		"Create",
 		"Parse",
@@ -107,7 +107,7 @@
 		"~/Documents/project"
 	],
 	"scheduled-list": [
-		"Ask me Work freely",
+		"Ask me Ask me once, at the end Work freely",
 		"Browse…",
 		"Create",
 		"Parse",
@@ -146,6 +146,7 @@
 	],
 	"settings:About": [
 		"Check for updates",
+		"Free up…",
 		"Save a support bundle…",
 		"toggle"
 	],
@@ -162,6 +163,7 @@
 		"Modern",
 		"Retro",
 		"Set the server",
+		"Stop everything and quit",
 		"Subtle",
 		"System",
 		"Vivid",

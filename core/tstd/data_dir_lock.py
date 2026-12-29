@@ -32,6 +32,7 @@ else:
 log = get_logger("tstd.data_dir_lock")
 
 LOCK_FILE_NAME = "tstd.lock"
+WINDOW_LOCK_FILE_NAME = "window.lock"
 # Longer than the shutdown budget (5 s), so an old daemon that is still
 # closing hands over instead of making the new one fail.
 LOCK_WAIT_SECONDS = 10.0
@@ -105,6 +106,30 @@ def held_by_another(data_dir: Path) -> bool:
     except OSError:
         return False
     lock.release()
+    return False
+
+
+def app_is_open(data_dir: Path) -> bool:
+    """Whether a window looks after this folder's daemon: it starts one again that ended.
+
+    It holds ``window.lock`` for as long as it lives (``shell/src/daemon/keeper.rs``), and
+    looks again when it finds the lock taken for the instant that this needs (TD-5603).
+    """
+    try:
+        fd = os.open(data_dir / WINDOW_LOCK_FILE_NAME, os.O_RDWR)
+    except PermissionError:
+        return sys.platform == "win32"  # opened for that window alone
+    except OSError:
+        return False
+    try:
+        if sys.platform != "win32":
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
     return False
 
 

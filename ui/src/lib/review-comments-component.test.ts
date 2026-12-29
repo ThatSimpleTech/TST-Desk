@@ -207,6 +207,16 @@ describe("CommentableDiff + ReviewBar", () => {
     expect(review.drafts).toEqual([]);
   });
 
+  it("and so does one that begins by itself after a restart (TD-5587)", () => {
+    comment(1, null, "next");
+    byText("Send comments to agent").click();
+    flushSync();
+    const following = [{ queued_id: "q1", content: "Review comments", images_dropped: 0 }];
+    emit({ type: "queued_messages", session_id: "s1", messages: [], following, seq: 4 });
+    expect(review.waiting).toEqual([]);
+    expect(review.drafts).toEqual([]);
+  });
+
   it("a refusal keeps the drafts and shows why", () => {
     comment(1, null, "hm");
     byText("Send comments to agent").click();

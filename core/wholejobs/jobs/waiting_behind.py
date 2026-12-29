@@ -23,11 +23,17 @@ async def _behind(window: Window, *texts: str) -> None:
         await window.wait("user_message_accepted", message_id=message_id)
 
 
+def _follow(window: Window) -> list[str]:
+    """What the newest list names as sent and not begun."""
+    return [message["content"] for message in window.all("queued_messages")[-1]["following"]]
+
+
 async def _held(j: Job, window: Window, calls: int) -> None:
     """Both messages wait for the person's Send, and nobody asked the model for them."""
     await j.saved()
     held = window.all("queued_messages")[-1]["messages"]
     equal([message["content"] for message in held], [SECOND, THIRD], "the messages that wait")
+    equal(_follow(window), [], "messages that begin by themselves")
     equal(len(j.model.calls), calls, "the model calls so far")
     lacks(j.model.calls[-1].text, SECOND, "what the model was told")
 
@@ -78,8 +84,50 @@ async def what_waited_follows(j: Job) -> None:
     ends = {m["seq"]: m["failed"] for m in window.all("turn_complete")}
     equal(list(ends.values()), [False, False, False], "how the turns ended")
     equal(_turns(window), ["Write one.txt.", SECOND, THIRD], "what the person said")
-    equal(window.all("queued_messages"), [], "messages that wait for the person")
+    (told,) = {m["seq"]: m for m in window.all("queued_messages")}.values()
+    equal(told["messages"], [], "messages that wait for the person")
+    equal(_follow(window), [SECOND, THIRD], "messages that the window shows as sent")
+    began = {m["turn_id"]: m["content"] for m in window.all("user_turn")}
+    ids = [message["queued_id"] for message in told["following"]]
+    equal([began[one] for one in ids], [SECOND, THIRD], "the turns that take their place")
     equal(len({m["seq"] for m in window.all("turn_resumed")}), 1, "lines that say it goes on")
+
+
+@job(
+    "Three messages, and the engine dies in the first: the window shows the other two as sent, "
+    "the person takes one of them out, and only the other one is done.",
+    may_swap=WOKEN,
+)
+async def what_waits_is_seen_and_taken_out(j: Job) -> None:
+    j.model.will(
+        say("One is ", wait("never"), "there."),
+        say("One ", wait("the person"), "is there.", asked="Write one.txt."),
+        call("fs_write", path="three.txt", content="3\n", asked=THIRD),
+        say("Three is there."),
+    )
+    window = await _open(j)
+    await window.write("Write one.txt.")
+    await window.sees("One is ")
+    await _behind(window, SECOND, THIRD)
+    await j.saved("One is ")
+    await j.engine.kill()
+    await j.start_again(window)
+    await window.show(window.chat)
+    await window.wait("queued_messages")
+    equal(_follow(window), [SECOND, THIRD], "messages that the window shows as sent")
+    second, third = window.all("queued_messages")[-1]["following"]
+    here = {"session_id": window.chat}
+    left = await window.ask(
+        "remove_queued", "queued_messages", queued_id=second["queued_id"], **here
+    )
+    equal([m["content"] for m in left["following"]], [THIRD], "what is left")
+    j.model.go_on("the person")
+    await window.sees("Three is there.")
+    await window.wait("turn_complete", fits=lambda m: m["seq"] > window.all("user_turn")[-1]["seq"])
+    equal(_turns(window), ["Write one.txt.", THIRD], "what the person said")
+    equal(window.all("user_turn")[-1]["turn_id"], third["queued_id"], "the turn of the last one")
+    lacks(" ".join(call.text for call in j.model.calls), SECOND, "what the model was told")
+    true("two.txt" not in j.files(), "nobody did what was taken out")
 
 
 @job(
@@ -149,9 +197,14 @@ async def what_waited_waits_after_two_crashes(j: Job) -> None:
             await _behind(window, SECOND, THIRD)
         await j.saved(told)
         await j.engine.kill()
-        equal(window.all("queued_messages"), [], "messages held after one crash")
         await j.start()
         await window.come_back()
+        if told == "One. ":
+            await window.wait("queued_messages")
+            equal(_follow(window), [SECOND, THIRD], "messages that follow after one crash")
+            equal(
+                window.all("queued_messages")[-1]["messages"], [], "messages held after one crash"
+            )
     await window.wait("session_state", state="paused")
     await _held(j, window, 2)
     await window.send("resume", session_id=window.chat)

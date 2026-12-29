@@ -65,7 +65,13 @@ async def test_a_newer_folder_without_one_of_its_files_starts_read_only(
     assert not (data / missing).exists()
 
 
-async def test_nothing_in_a_newer_folder_changes(tmp_path: Path, fleet: Fleet) -> None:
+@pytest.mark.parametrize("disk", ["quick", "busy"])
+async def test_nothing_in_a_newer_folder_changes(
+    tmp_path: Path, fleet: Fleet, monkeypatch: pytest.MonkeyPatch, disk: str
+) -> None:
+    # TD-5603: a quit with a busy disk leaves the databases' logs beside them.
+    seconds = 60.0 if disk == "quick" else 0.0
+    monkeypatch.setattr("tstd.daemon.QUIT_EMPTIES_LOGS_SECONDS", seconds)
     data = tmp_path / "d"
     work = tmp_path / "ws"
     work.mkdir()
@@ -80,6 +86,7 @@ async def test_nothing_in_a_newer_folder_changes(tmp_path: Path, fleet: Fleet) -
         await ws.send(json.dumps({"type": "user_message", "session_id": sid, "content": "hi"}))
         await recv_until(ws, lambda f: f.get("type") == "turn_complete")
     await fleet.stop(first)
+    assert bool(list(data.glob("*.db-wal"))) is (disk == "busy")
 
     # A newer version ran on it since.
     (data / STAMP_NAME).write_text(

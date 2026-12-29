@@ -110,6 +110,7 @@ if TYPE_CHECKING:
     from .context.memory_loader import MemoryLoad
     from .context.tokens import TokenCounter
     from .cost import CostTracker, PriorSpend
+    from .drain_hold import DrainHold
     from .fallback import TurnBackups
     from .goal_steps import TurnGoalSteps
     from .quiet_reply import QuietReply
@@ -178,12 +179,15 @@ class QueuedUserMessage:
     # ``tst run``: somebody waits for the command, so the turn does not wait
     # for a model server that is down. It ends with the server's error.
     wait_for_server: bool = True
-    # A restart brought it back, and it waits for the person's Send (TD-5155).
-    held: bool = False
     # TD-5602: no person sent it. The app starts the turn, because a background
     # command ended (turn_wait.py). Never in the queue file: a restart tells the
     # agent of the command itself.
     from_app: bool = False
+    # A restart brought it back, and it waits for the person's Send (TD-5155).
+    held: bool = False
+    # TD-5603: it came while TST Desk was about to restart. Nobody has to send it again:
+    # what a restart finds of it in the queue begins by itself.
+    came_in_hold: bool = False
 
     @classmethod
     def plain(cls, text: str) -> QueuedUserMessage:
@@ -777,6 +781,9 @@ class Session:
         # disk through ``_queue_hook`` before a send returns.
         self._waiting: list[QueuedUserMessage] = []
         self.held_messages: list[QueuedUserMessage] = []
+        # TD-5587: those of ``_waiting`` that a restart brought back, by id, until the loop
+        # takes them. Nobody's window shows them otherwise.
+        self._follows: set[str] = set()
         self._queue_hook: Callable[[list[QueuedUserMessage]], Awaitable[None]] | None = None
         # TD-5593: what waits for the person at the end of the turn, and their answer.
         self.asks = HeldAsks(self)
@@ -970,8 +977,14 @@ class Session:
         # alive and spans the session's whole life (TD-1714) — so the count
         # is tracked here, off the one event that proves a turn ended.
         self._open_turns = 0
+        # TD-5603: what holds the turns between two steps before a restart, and whether
+        # this chat waits for it now.
+        self.hold: DrainHold | None = None
+        self.held_between_steps = False
         # TD-5603: an unattended run between two of its turns (``at_work``).
         self._run_goes_on = False
+        # The engine ends, and all work with it (``put_away``).
+        self._takes_no_more = False
         # Set by the daemon: that run waits for the person after all, which
         # no event says.
         self.on_rest: Callable[[], None] | None = None
@@ -1248,6 +1261,58 @@ class Session:
         return self._open_turns > 0 or self._run_goes_on or self.shell_jobs.chat_waits
 
     @property
+    def in_a_step(self) -> bool:
+        """The chat is :attr:`at_work`, and a restart now would cut something off (TD-5603).
+
+        Not when its turn only waits: for the person, for its model server, for a time, or
+        between two steps for the restart itself. Each of these goes on afterwards. A helper
+        does not, nor does a command that the chat or its turn waits for (TD-5602).
+        """
+        if not self.at_work:
+            return False
+        if self.workers.at_work or self.works_beside_question or self.shell_jobs.chat_waits:
+            return True
+        for_a_time = self.agent_wait is not None and self.agent_wait.job is None
+        waits = self.held_between_steps or self.server_wait.waiting or for_a_time
+        return not waits and self._state not in ("paused", "awaiting_approval")
+
+    @property
+    def is_stopping(self) -> bool:
+        """The turn was stopped, or its end is not in the log yet."""
+        return self._at_turn or self.stop_turn_requested
+
+    @property
+    def stays_between_steps(self) -> bool:
+        """The turn must not begin its next step: TST Desk is about to restart, and goes on
+        with the turn from here (TD-5603). Never for a turn that a restart would not take up."""
+        if self.hold is None or self.turn_place is None or not self.hold.between_steps:
+            return False
+        return self.turn_place.stands and not (self.cancel_requested or self.stop_turn_requested)
+
+    async def wait_between_steps(self) -> float:
+        """Until the turn may go on. What the person writes for it, a Stop and the quit end the
+        wait too. Returns the seconds it took."""
+        assert self.hold is not None
+        began = time.monotonic()
+        ends = [
+            asyncio.ensure_future(end)
+            for end in (
+                self.hold.steps_go_on(),
+                self.steer_arrived.wait(),
+                self.wait_for_turn_abort(),
+            )
+        ]
+        self.held_between_steps = True
+        try:
+            await asyncio.wait(ends, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            self.held_between_steps = False
+            for end in ends:
+                end.cancel()
+            await asyncio.gather(*ends, return_exceptions=True)
+        return time.monotonic() - began
+
+    @property
     def project_path(self) -> str:
         """The folder the user opened; the worktree's is ``workspace_path`` (TD-5126)."""
         return self.worktree.project if self.worktree is not None else self.workspace_path
@@ -1433,6 +1498,27 @@ class Session:
         # After the state change, so a loop parked on the pause wakes
         # into ``running`` and seals the turn.
         self._resume_event.set()
+
+    async def put_away(self, by: Approver = TST_DESK) -> None:
+        """Stop what the chat does, before the engine ends (``shutdown`` with ``stop_work``).
+
+        No other turn begins: a message that waits stays in the queue file, and after the next
+        start it waits there for the person's Send (TD-5603).
+        """
+        self._takes_no_more = True
+        await run_over(self)  # also between two turns of an unattended run
+        if not self.at_work:
+            return
+        async with self._queue_lock:
+            self._waiting = [replace(m, came_in_hold=False) for m in self._waiting]
+            await self._write_queue()
+        await self.shell_jobs.let_go()
+        await self.stop_turn(by=by)
+
+    @property
+    def takes_no_more(self) -> bool:
+        """TST Desk ends all work, and no other turn begins (:meth:`put_away`)."""
+        return self._takes_no_more
 
     def open_turn_place(self, turn_id: str, stood: TurnFile | None = None) -> TurnPlace:
         """The place of the turn that begins, or of the one that *stood* there when TST Desk
@@ -2315,6 +2401,7 @@ class Session:
             self.let_waiting_in()
         if steer:
             queued = self._for_the_turn(queued)
+        queued = self._noted_in_hold(queued)
         if queued.steer_into is not None:
             self.steer_arrived.set()
             self.try_server_now()
@@ -2324,9 +2411,8 @@ class Session:
                 self._waiting.append(queued)
                 await self._write_queue(strict=refuse_unsaved)
                 self._user_message_queue.put_nowait(queued)
-                if queued.steer_into is not None:
-                    # Now it is there to be read, by a wait that looks (TD-5602).
-                    self.steer_arrived.set()
+            if queued.steer_into is not None:
+                self.steer_arrived.set()  # a wait that it ended before may have found nothing yet
         except BaseException:
             self._open_turns -= 1
             if queued in self._waiting:
@@ -2354,15 +2440,17 @@ class Session:
     async def restore_queue(
         self, held: Sequence[QueuedUserMessage], follow: Sequence[QueuedUserMessage] = ()
     ) -> None:
-        """What a restart brought back: *held* waits for the person (TD-5155), *follow* for
-        the turn that goes on (TD-5587; :meth:`follow_turn`)."""
+        """What a restart brought back: *held* waits for the person's Send (TD-5155), *follow*
+        for :meth:`follow_turn`."""
         async with self._queue_lock:
             self.held_messages = list(held)
             self._waiting = [*follow, *self._waiting]
+            self._follows = {m.id for m in follow if not m.autonomy_step}
             await self._write_queue()
 
     def follow_turn(self, follow: Sequence[QueuedUserMessage]) -> None:
-        """These wait behind the turn that a restart cut and that goes on, in their order."""
+        """These begin by themselves, in their order, after the turn that goes on (TD-5587) and
+        when none does (TD-5603)."""
         self._open_turns += len(follow)
         for queued in follow:
             self._user_message_queue.put_nowait(queued)
@@ -2376,7 +2464,7 @@ class Session:
             self.held_messages = [m for m in self.held_messages if m.id != queued_id]
             # Send on a held row is always a click, so mid-turn it steers,
             # as Send now does (TD-5112).
-            found = self._for_the_turn(replace(found, held=False))
+            found = self._noted_in_hold(self._for_the_turn(replace(found, held=False)))
             if found.steer_into is not None:
                 self.try_server_now()
             if found.sent is not None:
@@ -2390,30 +2478,44 @@ class Session:
         await self._answer_pause()
         return True
 
+    @property
+    def following_messages(self) -> list[QueuedUserMessage]:
+        """What a restart brought back and no turn has taken yet, in order: each begins by
+        itself (TD-5587). A run's own next step is not among them."""
+        return [m for m in self._waiting if m.id in self._follows]
+
     async def remove_held(self, queued_id: str) -> bool:
-        """Drop a held message unsent. False if not held."""
+        """Drop a message a restart left, held or waiting for its turn. False if it is
+        neither: it was sent or removed, or its turn has begun."""
         async with self._queue_lock:
-            kept = [m for m in self.held_messages if m.id != queued_id]
-            if len(kept) == len(self.held_messages):
+            if queued_id in self._follows:
+                self._take_off_queue(lambda queued: queued.id == queued_id)
+                self._waiting = [m for m in self._waiting if m.id != queued_id]
+            elif any(m.id == queued_id for m in self.held_messages):
+                self.held_messages = [m for m in self.held_messages if m.id != queued_id]
+            else:
                 return False
-            self.held_messages = kept
             await self._write_queue()
         await self.log_held_messages()
         return True
 
     async def log_held_messages(self) -> None:
-        """Log the held list whole, so the latest one in a replay is the list."""
+        """Log what a restart left whole, so the latest one in a replay is the list."""
         from .protocol import QueuedMessageEntry, QueuedMessages
+
+        def listed(messages: Sequence[QueuedUserMessage]) -> list[QueuedMessageEntry]:
+            return [
+                QueuedMessageEntry(
+                    queued_id=m.id, content=m.display, images_dropped=m.images_dropped
+                )
+                for m in messages
+            ]
 
         await self.event_log.add(
             QueuedMessages(
                 session_id=self.id,
-                messages=[
-                    QueuedMessageEntry(
-                        queued_id=m.id, content=m.display, images_dropped=m.images_dropped
-                    )
-                    for m in self.held_messages
-                ],
+                messages=listed(self.held_messages),
+                following=listed(self.following_messages),
                 seq=1,
             )
         )
@@ -2456,6 +2558,12 @@ class Session:
         turn started, one sent without asking to steer, and one sent to
         steer an earlier turn that ended before a batch boundary took it.
         """
+        return self._take_off_queue(lambda queued: queued.steer_into == turn_id)
+
+    def _take_off_queue(
+        self, which: Callable[[QueuedUserMessage], bool]
+    ) -> list[QueuedUserMessage]:
+        """Those of the loop's queue that get no turn of their own any more, in order."""
         taken: list[QueuedUserMessage] = []
         kept: list[QueuedUserMessage] = []
         while True:
@@ -2463,10 +2571,11 @@ class Session:
                 queued = self._user_message_queue.get_nowait()
             except asyncio.QueueEmpty:
                 break
-            (taken if queued.steer_into == turn_id else kept).append(queued)
+            (taken if which(queued) else kept).append(queued)
         for queued in kept:
             self._user_message_queue.put_nowait(queued)
         self._open_turns = max(0, self._open_turns - len(taken))
+        self._follows -= {queued.id for queued in taken}
         return taken
 
     async def wait_for_worktree_files(self) -> None:
@@ -2475,6 +2584,23 @@ class Session:
             if self._cancel_event.is_set():
                 return
             await asyncio.sleep(0.05)
+
+    def _noted_in_hold(self, queued: QueuedUserMessage) -> QueuedUserMessage:
+        """*queued*, marked when a person sends it while TST Desk is about to restart."""
+        came = self.hold is not None and self.hold.takes_messages and queued.sent is not None
+        return replace(queued, came_in_hold=True) if came else queued
+
+    def _next_waits_for_restart(self) -> bool:
+        """The next message came during the hold, and a restart would not go on with its turn:
+        it stays in the queue until the hold is over, or the restart brings it back (TD-5603)."""
+        if self.hold is None or not self.hold.between_steps or not self._waiting:
+            return False
+        return self._waiting[0].came_in_hold and not self.turns_go_on
+
+    @property
+    def turns_go_on(self) -> bool:
+        """A restart goes on with a turn of this chat that it cuts (``turn_place.py``)."""
+        return self.engine != "grok"
 
     async def wait_for_user_message(self) -> QueuedUserMessage | None:
         """Wait for the next user message.
@@ -2501,12 +2627,21 @@ class Session:
                 # continue) until it is done.
                 await asyncio.sleep(0.05)
                 continue
+            self.held_between_steps = self._takes_no_more or self._next_waits_for_restart()
+            if self.held_between_steps:
+                if self._takes_no_more:
+                    self.acknowledge_stop_turn()  # no turn is left to stop
+                await asyncio.sleep(0.05)
+                continue
             if self._run_to_advance and not await self._advance_cut_run():
                 return None
             try:
-                return self._user_message_queue.get_nowait()
+                queued = self._user_message_queue.get_nowait()
             except asyncio.QueueEmpty:
                 await asyncio.sleep(0.05)
+            else:
+                self._follows.discard(queued.id)
+                return queued
 
     def run_goes_on(self) -> None:
         """TST Desk stopped between two turns of an unattended run: what follows a turn of
