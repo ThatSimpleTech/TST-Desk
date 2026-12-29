@@ -92,6 +92,14 @@ describe("a replay that starts past the chat's start (TD-5201)", () => {
     expect(noticeCopy(state.messages[0])).toBe("Earlier messages in this chat can't be shown.");
   });
 
+  it("says beside a hidden value in an early message that the model did read it (TD-5605)", () => {
+    const { store, state } = boundStore();
+    store.applyEvent(trimmed());
+    const hidden = { ...user("use [REDACTED]", 0), masked: true };
+    store.applyEvent(history([hidden, reply("Done."), user("[REDACTED] is the word", 1)], 2));
+    expect(state.messages.map((m) => m.masked)).toEqual([true, undefined, undefined]);
+  });
+
   it("puts the saved conversation ahead of the replay, in place of that line", () => {
     const { store, state } = boundStore();
     store.applyEvent(trimmed());

@@ -77,6 +77,7 @@ function historyRow(message: HistoryMessage, id: string): ChatMessage {
       userIndex: message.user_index ?? undefined,
       siblingIndex: 0,
       siblingCount: 1,
+      ...(message.masked && message.text.includes("[REDACTED]") && { masked: true }),
     };
   }
   // The daemon says what each call was, not what it returned or whether it

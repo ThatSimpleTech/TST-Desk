@@ -4029,14 +4029,16 @@
         "text": "Earlier turns, summarized.",
         "tools": [],
         "user_index": null,
-        "folded_turns": 2
+        "folded_turns": 2,
+        "masked": null
       },
       {
         "role": "user",
         "text": "Read the notes",
         "tools": [],
         "user_index": 2,
-        "folded_turns": 0
+        "folded_turns": 0,
+        "masked": null
       },
       {
         "role": "assistant",
@@ -4051,7 +4053,8 @@
           }
         ],
         "user_index": null,
-        "folded_turns": 0
+        "folded_turns": 0,
+        "masked": null
       }
     ],
     "user_turns": 3,

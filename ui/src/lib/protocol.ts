@@ -5672,6 +5672,9 @@ export interface HistoryMessage {
   tools: HistoryTool[];
   user_index: number | null;
   folded_turns: number;
+  /** Additive (TD-5605): as on `user_turn`, for a message of the person. null when nothing
+   *  is hidden in it, or the daemon predates it. */
+  masked?: boolean | null;
 }
 
 /** The conversation from before the replayed window (TD-5201).

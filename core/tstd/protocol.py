@@ -7954,6 +7954,9 @@ class HistoryMessage(BaseModel):
     tools: list[HistoryTool] = Field(default_factory=list)
     user_index: int | None = None
     folded_turns: int = Field(default=0, ge=0)
+    #: Additive (TD-5605): as on ``user_turn``, for a message of the person. None when
+    #: nothing is hidden in it, or the daemon predates it.
+    masked: bool | None = None
 
 
 #: @always messages, user_turns, truncated

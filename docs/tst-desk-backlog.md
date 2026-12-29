@@ -18544,6 +18544,7 @@ Chats and work:
 - [x] A memory made anew keeps the messages from before an edit, or the chat says that some may be missing
 - [x] A Stop that came too late leaves the next message alone, and a helper's result is told after a restart
 - [x] What a newer version saved with a chat is kept
+- [x] An early message that hides a key says beside it that the model did read it, as a later one does
 - [x] A check before a merge that is cut off gives back the files it had put aside
 - [x] Closing a chat's copy names a person's files in a virtualenv, and a stash in a submodule or on another branch
 - [x] Two chats that write one note don't mix its parts. A note that git ignores reaches new copies, and an empty one

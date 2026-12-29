@@ -12,6 +12,7 @@ from tests.test_attach_history import SID
 from tstd.chat_history import restorable_history
 from tstd.compaction_text import summary_header
 from tstd.earlier_messages import Earlier, add_events, with_earlier
+from tstd.logging import REDACTED
 from tstd.protocol import (
     AssistantDelta,
     AssistantRetract,
@@ -221,3 +222,34 @@ def test_a_chat_whose_turns_cannot_be_numbered_still_shows_them() -> None:
     assert [m.text for m in history.messages] == [
         *("question 0", "answer 0", "question 1", "answer 1"),
     ]
+
+
+def test_a_hidden_value_in_an_early_message_is_said_to_be_hidden_on_the_screen_only() -> None:
+    """TD-5605: beside [REDACTED] stood nothing once the message came from ``earlier.json``,
+    or from the saved conversation."""
+    log = _Log()
+    log.turn(0)
+    question = log.events[0]
+    assert isinstance(question, UserTurn)
+    question.content, question.masked = f"use {REDACTED}", True  # as the log's scrub leaves it
+    log.turn(1)
+    log.turn(2)
+    kept = add_events(None, log.events[:-7])
+    earlier = Earlier.model_validate_json(kept.model_dump_json())
+    window = log.events[-7:]
+
+    def said(conversation: list[ChatMessage]) -> list[tuple[str, bool | None]]:
+        history = restorable_history(SID, [PROMPT, *conversation], window)
+        history = with_earlier(history, earlier, window)
+        return [(m.text, m.masked) for m in history.messages if m.role == "user"]
+
+    shown = [(f"use {REDACTED}", True), ("question 1", None)]
+    # Only the file has them: a summary stands for their turns.
+    assert said([_summary(2), *_both(2)]) == shown
+    # The saved conversation has them itself, with the value in it.
+    whole = [ChatMessage(role="user", content=f"use sk-proj-{'a1B2' * 8}"), _both(0)[1]]
+    assert said([*whole, *_both(1), *_both(2)]) == shown
+    # The person wrote the mask: the model read just that.
+    whole[0] = ChatMessage(role="user", content=f"use {REDACTED}")
+    history = restorable_history(SID, [PROMPT, *whole, *_both(1), *_both(2)], window)
+    assert [m.masked for m in history.messages if m.role == "user"] == [None, None]

@@ -73,8 +73,15 @@ def _row(
     if message.role == "user":
         if not is_window_turn(message):
             return None
-        text = cap(_user_text(message.content), TEXT_CAP)
-        return HistoryMessage(role="user", text=text, user_index=turn_of.get(index))
+        typed = _user_text(message.content)
+        shown = redact_secrets(typed)
+        # The mask is only on the screen: the model reads the value (TD-5581).
+        return HistoryMessage(
+            role="user",
+            text=_cut(shown, TEXT_CAP),
+            user_index=turn_of.get(index),
+            masked=shown != typed or None,
+        )
     if message.role == "assistant":
         return _assistant_row(message)
     if message.role == "tool":
@@ -205,7 +212,10 @@ def _cap_strings(value: object, depth: int) -> object:
 
 def cap(text: str, limit: int) -> str:
     """*text* redacted, then cut to *limit*: never the other way round."""
-    text = redact_secrets(text)
+    return _cut(redact_secrets(text), limit)
+
+
+def _cut(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
     return text[:limit].rstrip() + " …"

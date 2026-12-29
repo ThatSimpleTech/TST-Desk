@@ -17099,6 +17099,18 @@
      "default": 0,
      "minimum": 0,
      "type": "integer"
+    },
+    "masked": {
+     "description": "Additive (TD-5605): as on `user_turn`, for a message of the person. null when nothing is hidden in it, or the daemon predates it.",
+     "anyOf": [
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
     }
    },
    "required": [

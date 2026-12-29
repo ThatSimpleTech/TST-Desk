@@ -14,6 +14,7 @@ belongs to ``session_persist``.
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -53,6 +54,8 @@ class EarlierRow(BaseModel):
     #: message a hook blocked, which is no turn.
     turn: int | None = None
     blocked: bool = False
+    #: The log hid a value in ``text`` that the model did read, as on ``user_turn`` (TD-5605).
+    masked: bool = False
     parts: list[EarlierPart] = Field(default_factory=list)
     #: A step came after the text, so what the reply says next takes its place.
     over: bool = False
@@ -138,8 +141,15 @@ def add_events(earlier: Earlier | None, dropped: Sequence[DaemonEvent]) -> Earli
     for at, event in enumerate(events):
         if isinstance(event, UserTurn):
             stopped = at in blocked
-            turn = None if stopped else following
-            rows.append(EarlierRow(seq=event.seq, text=event.content, turn=turn, blocked=stopped))
+            rows.append(
+                EarlierRow(
+                    seq=event.seq,
+                    text=event.content,
+                    turn=None if stopped else following,
+                    blocked=stopped,
+                    masked=bool(event.masked),
+                )
+            )
             if following is not None and not stopped:
                 following += 1
         elif isinstance(event, ConversationReset):
@@ -304,6 +314,7 @@ def _shaped(rows: Iterable[EarlierRow], room: int) -> tuple[list[HistoryMessage]
             shaped.reverse()
             return shaped, True
         room -= len(text)
-        shaped.append(HistoryMessage(role="assistant" if row.text is None else "user", text=text))
+        role: Literal["user", "assistant"] = "assistant" if row.text is None else "user"
+        shaped.append(HistoryMessage(role=role, text=text, masked=row.masked or None))
     shaped.reverse()
     return shaped, False
