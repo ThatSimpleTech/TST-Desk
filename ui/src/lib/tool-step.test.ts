@@ -17,12 +17,21 @@ describe("a step names what it works on", () => {
 		["delegate", { agent: "reviewer", task: "x" }, "reviewer", "A helper is working: reviewer"],
 		["task_list", { tasks: [] }, "", "Updating the to-do list"],
 		["browser_read", {}, "", "Using the browser"],
+		["browser_check", { steps: [{ wait: 5 }] }, "", "Checking a page"],
+		["browser_check", { open: "site/shop.html" }, "site/shop.html", "Checking site/shop.html"],
 		["desktop_click", {}, "", "Using the computer"],
 		["my_server_tool", { path: "x" }, "", "Using my_server_tool"],
 	];
 	it.each(cases)("%s", (name, args, target, words) => {
 		expect(toolTarget(name, args)).toBe(target);
 		expect(stepWords(name, args)).toBe(words);
+	});
+
+	it("names a checked page's pictures by their sizes (TD-5591)", () => {
+		const args = { open: "http://localhost:3000/cart?a=1", sizes: ["1280x720", "390x844"] };
+		expect(stepWords("browser_check", args)).toBe("Checking localhost:3000 at 1280x720, 390x844");
+		expect(stepWords("browser_check", { sizes: ["390x844"] })).toBe("Checking a page");
+		expect(stepWords("browser_check", { open: "a.html", sizes: 7 })).toBe("Checking a.html");
 	});
 
 	it("says less, never something wrong, when the arguments are missing or odd", () => {

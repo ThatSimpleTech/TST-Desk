@@ -26,6 +26,7 @@
 	} from '../onboarding.svelte.js';
 	import { MODELS_DOC_URL, openDoc } from '../docs-links';
 	import { refusedAttrs } from '../field-error';
+	import { windowLine } from '../model-card';
 	import { pickFolder } from '../pick-folder';
 	import LocalServerScan from './LocalServerScan.svelte';
 	import ModelWindow from './ModelWindow.svelte';
@@ -286,6 +287,9 @@
 					<p class="step-body" data-part="wizard-step-body">
 						Name this model for the picker. <span class="mono" data-part="wizard-mono">{form.slug}</span>
 					</p>
+					{#if windowLine(form.contextWindow)}
+						<p class="hint" data-part="wizard-hint hint">{windowLine(form.contextWindow)}</p>
+					{/if}
 					<label class="field" data-part="wizard-field form-field">
 						<span class="field-label" data-part="wizard-field-label field-label">Label</span>
 						<input

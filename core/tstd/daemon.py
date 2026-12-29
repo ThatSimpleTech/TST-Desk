@@ -88,8 +88,11 @@ from .boundary_config import (
 from .browser import (
     BrowserBackend,
     BrowserError,
+    agents_chrome,
     browser_driver_from_config,
     close_session_tab,
+    close_turn_tab,
+    has_turn_tab,
     normalize_hit,
     session_driver,
 )
@@ -390,6 +393,8 @@ from .protocol import (
     AddGrokPreset,
     AddModel,
     AddPin,
+    AgentBrowser,
+    AgentBrowserFirstUse,
     AlertSeen,
     AlwaysAllow,
     AlwaysAllowTool,
@@ -410,6 +415,7 @@ from .protocol import (
     BrowserLoginsList,
     Cancel,
     CancelPairing,
+    CardState,
     CharterDocument,
     ChatPermissions,
     ChatPermissionsChanged,
@@ -845,7 +851,7 @@ from .task_list import keep_task_list_visible, log_task_list, restore_task_list
 from .tools import ToolDispatcher, create_registry, register_builtin_handlers
 from .tools.session_search import SessionRecall
 from .turn_attachments import turn_attachments
-from .turn_place import TurnFile, count_cut, cut_reply, fits, take_up
+from .turn_place import TurnFile, asks_again, count_cut, cut_reply, fits, take_up
 from .turn_retry import last_turn
 from .turn_seal import (
     INTERRUPTED_BY_RESTART,
@@ -934,6 +940,8 @@ _R = TypeVar("_R")
 #: revived sessions and the first turns go first.
 #: How often the daemon checks the computer-use stop-file (TD-5223).
 CU_STOP_POLL_SECONDS = 1.0
+#: In the data folder, empty: the person was told once that the agent uses their browser.
+BROWSER_TOLD_FILE = "browser-told"
 
 CARD_REFRESH_FIRST_DELAY = 30.0
 #: How long a chat has had no new turn when its notes are proposed (TD-5581).
@@ -1562,7 +1570,9 @@ def _turn_mark(event: TurnComplete) -> Literal["failed", "cut_off", "needs_you"]
     """What a turn that ended leaves on its chat's row until somebody opens it (TD-5523)."""
     if event.failed:
         return "cut_off" if event.error_code == INTERRUPTED_BY_RESTART else "failed"
-    return "needs_you" if event.outcome == "needs_you" else None
+    # Whatever its card calls it (TD-5607): work that is done stays quiet, the rest wants a look.
+    wants_a_look = event.card is not None and event.card.state not in ("unchecked", "done")
+    return "needs_you" if wants_a_look or event.outcome == "needs_you" else None
 
 
 def _turn_ending(event: TurnComplete) -> SessionEnding | None:
@@ -1596,6 +1606,7 @@ def _job_entry(job: Job, in_flight: InFlight) -> JobEntry:
         last_run=job.last_run,
         last_status=job.last_status,
         last_outcome=job.last_outcome,
+        last_card=job.last_card,
         last_summary=job.last_summary,
         last_session_id=job.last_session_id,
         email_to=job.email_to,
@@ -1620,6 +1631,7 @@ def _job_runs_event(job_id: str, runs: list[JobRun]) -> str:
                 trigger=run.trigger,
                 status=run.status,
                 outcome=run.outcome,
+                card=run.card,
                 summary=run.summary,
                 session_id=run.session_id,
                 attempt=run.attempt,
@@ -1968,7 +1980,10 @@ class Daemon:
         )
         self.ws_server.outlive = outlive
         self.phone_alerts = PhoneAlerts(
-            self.ws_server.deliver, self.remote_devices.begins_alerts, self._chat_name
+            self.ws_server.deliver,
+            self.remote_devices.begins_alerts,
+            self._chat_name,
+            looked=self._restore_done,
         )
         # TD-5015: paired computers. Only the bridge's links dial, only to
         # paired Tailscale hosts (dial_policy is the tests' seam).
@@ -2014,9 +2029,13 @@ class Daemon:
                     wanted=self._agent_cursor_wanted, color_for=self.desktop_driver.agent_color
                 )
             )
-        # TD-5471: TST Desk's own browser by default, served by the window
-        # host on {data_dir}/browser.sock; each chat drives its own tab.
+        # TD-5471, TD-5591: on macOS TST Desk's own browser, served by the
+        # window host on {data_dir}/browser.sock, with the person's Chrome
+        # beside it for pages from the disk; elsewhere that Chrome alone,
+        # without a window. Each chat drives a tab of its own.
         self.browser_driver: BrowserBackend = browser_driver_from_config(self.config, self.data_dir)
+        #: Whether BROWSER_TOLD_FILE needs no more looking at.
+        self._browser_told = False
         # TD-5472: saved logins (passwords in the keychain only), and the
         # signed-in sites the person always allows (TD-5471).
         self.browser_logins = LoginStore(self.data_dir)
@@ -3154,6 +3173,10 @@ class Daemon:
         if first_run:
             mark_shown(self.data_dir, driver_cu_platform(self.desktop_driver))
         event = cu_permissions_from_report(raw, first_run=first_run)
+        if (chrome := agents_chrome(self.browser_driver)) is not None:
+            found = await chrome.describe()
+            shown = AgentBrowser(name=found.name, version=found.version, why=found.why)
+            event = event.model_copy(update={"agent_browser": shown})
         if event.platform == "macos":
             log.info(
                 "cu permissions probed path=%s signing=%s screen=%s ax=%s "
@@ -5259,9 +5282,11 @@ class Daemon:
         if await self._session_store.set_attention(session_id, attention):
             self._announce_list()
 
-    async def _keep_ending(self, session_id: str, ended: SessionEnding | None) -> None:
+    async def _keep_ending(
+        self, session_id: str, ended: SessionEnding | None, card: CardState | None = None
+    ) -> None:
         """Keep how the last turn ended, for after the mark is gone (TD-5522)."""
-        if await self._session_store.set_ended(session_id, ended):
+        if await self._session_store.set_ended(session_id, ended, card):
             self._announce_list()
 
     def _tell_work(self, sess: Session) -> None:
@@ -5405,7 +5430,8 @@ class Daemon:
                 self._distill_when_quiet(session_id)
             await self._apply_pending_preset(session_id)
             await self._mark(session_id, _turn_mark(event))
-            await self._keep_ending(session_id, _turn_ending(event))
+            card = event.card.state if event.card is not None else None
+            await self._keep_ending(session_id, _turn_ending(event), card)
             self._memory_back.soon()
         elif isinstance(event, UserTurn | TurnRetried):
             # A turn is use: the rail's newest-first order, quick entry and
@@ -5478,6 +5504,16 @@ class Daemon:
         )
         if task is not None:
             self._tasks.append(task)
+        if isinstance(event, ToolResultEvent) and not self._browser_told:
+            await self._tell_browser_used()
+        ended = isinstance(event, TurnComplete) or (
+            isinstance(event, SessionStateEvent) and event.state in TERMINAL_STATES
+        )
+        if ended and session_id and has_turn_tab(self.browser_driver, session_id):
+            # TD-5591: the page in the agent's Chrome goes with the turn. Nobody sees it
+            # there, and an animated one would keep the computer busy.
+            closing = close_turn_tab(self.browser_driver, session_id)
+            self._tasks.append(asyncio.create_task(closing, name="browser-page-close"))
         # TD-4832: a closing CU episode may be the last actuation — bring
         # the window forward. Live-only: this hook is the event log's
         # subscription, and replay reads from persist storage instead.
@@ -5531,6 +5567,28 @@ class Daemon:
         await keep_goal_visible(session)
         # TD-5123: the pinned plan's newest event is its only copy too.
         await keep_pinned_plan_visible(session)
+
+    async def _tell_browser_used(self) -> None:
+        """One line, once on this computer: the agent uses the person's own browser (TD-5591).
+
+        It waits until a window of this computer is there to show it.
+        """
+        chrome = agents_chrome(self.browser_driver)
+        if chrome is None or not chrome.is_running or read_only() is not None:
+            return
+        self._browser_told = True
+        told = self.data_dir / BROWSER_TOLD_FILE
+        try:
+            if await asyncio.to_thread(told.exists):
+                return
+            line = AgentBrowserFirstUse(name=(await chrome.describe()).name)
+            shown = await self.ws_server.broadcast(line.model_dump_json(), audience="loopback")
+            if shown:
+                await asyncio.to_thread(told.touch, 0o600)
+            else:
+                self._browser_told = False
+        except Exception:
+            log.exception("could not tell that the agent uses the browser")
 
     async def _maybe_broadcast_cu_focus(self, closed_session_id: str) -> None:
         """Broadcast ``focus_window`` when no session still actuates (TD-4832).
@@ -5842,6 +5900,7 @@ class Daemon:
                 return build_error(
                     "session_not_found",
                     f"Session {msg.session_id!r} not found",
+                    session_id=msg.session_id,
                 )
             if msg.preset is not None and msg.preset not in self.config.presets:
                 return build_error(
@@ -5868,6 +5927,7 @@ class Daemon:
                 return build_error(
                     "session_not_found",
                     f"Session {msg.session_id!r} not found",
+                    session_id=msg.session_id,
                     in_reply_to=msg.type,
                 )
             # Liveness honesty (TD-1711): a terminal session — or any
@@ -6066,6 +6126,7 @@ class Daemon:
                 return build_error(
                     "session_not_found",
                     f"Session {msg.session_id!r} not found",
+                    session_id=msg.session_id,
                 )
             # An edit is a send (TD-1711): an ended session would cut its
             # conversation for a turn that never comes, and leave its log and
@@ -6143,6 +6204,7 @@ class Daemon:
                 return build_error(
                     "session_not_found",
                     f"Session {msg.session_id!r} not found",
+                    session_id=msg.session_id,
                 )
             code = found.compact_refusal(msg.user_index)
             if code is not None:
@@ -6168,6 +6230,7 @@ class Daemon:
                 return build_error(
                     "session_not_found",
                     f"Session {msg.session_id!r} not found",
+                    session_id=msg.session_id,
                 )
             result = await found.set_branch(msg.user_index, msg.sibling_index)
             if isinstance(result, str):
@@ -6186,6 +6249,7 @@ class Daemon:
                 return build_error(
                     "session_not_found",
                     f"Session {msg.session_id!r} not found",
+                    session_id=msg.session_id,
                 )
             await self.session_registry.cancel(msg.session_id)
             self.state.active_sessions = max(0, self.state.active_sessions - 1)
@@ -6203,6 +6267,7 @@ class Daemon:
                 return build_error(
                     "session_not_found",
                     f"Session {msg.session_id!r} not found",
+                    session_id=msg.session_id,
                 )
             # Stop answers its open approval cards: recorded as this connection's.
             await found.stop_turn(by=self._approver(_connection))
@@ -6219,6 +6284,7 @@ class Daemon:
                 return build_error(
                     "session_not_found",
                     f"Session {msg.session_id!r} not found",
+                    session_id=msg.session_id,
                 )
             if isinstance(msg, RunVerify):
                 await confirm_pending_verify(found)
@@ -6232,6 +6298,7 @@ class Daemon:
                 return build_error(
                     "session_not_found",
                     f"Session {msg.session_id!r} not found",
+                    session_id=msg.session_id,
                 )
             # Reload the workspace boundary so raised caps take effect;
             # the loop re-checks caps before its next model call and
@@ -6319,6 +6386,7 @@ class Daemon:
                 return build_error(
                     "session_not_found",
                     f"Session {msg.session_id!r} not found",
+                    session_id=msg.session_id,
                 )
             ws = found.workspace_path
             # TD-5126: a worktree's untracked config is the project's file.
@@ -6350,6 +6418,7 @@ class Daemon:
                 return build_error(
                     "session_not_found",
                     f"Session {msg.session_id!r} not found",
+                    session_id=msg.session_id,
                 )
             if found.router is None:
                 return build_error(
@@ -6415,6 +6484,8 @@ class Daemon:
                 return build_error(
                     "session_not_found",
                     f"Session {msg.session_id!r} not found",
+                    session_id=msg.session_id,
+                    tool_call_id=msg.tool_call_id,
                 )
             # Resolution reaches the parked dispatcher via the
             # session-owned future; the session stays parked regardless
@@ -6427,6 +6498,8 @@ class Daemon:
                 return build_error(
                     "no_pending_approval",
                     f"No pending approval {msg.tool_call_id!r} in session {msg.session_id!r}",
+                    session_id=msg.session_id,
+                    tool_call_id=msg.tool_call_id,
                 )
             return None
 
@@ -6438,6 +6511,8 @@ class Daemon:
                 return build_error(
                     "session_not_found",
                     f"Session {msg.session_id!r} not found",
+                    session_id=msg.session_id,
+                    tool_call_id=msg.tool_call_id,
                     in_reply_to=msg.type,
                 )
             return answer_question(found, msg)
@@ -6450,6 +6525,8 @@ class Daemon:
                 return build_error(
                     "session_not_found",
                     f"Session {msg.session_id!r} not found",
+                    session_id=msg.session_id,
+                    tool_call_id=msg.tool_call_id,
                     in_reply_to=msg.type,
                 )
             return answer_plan(found, msg)
@@ -6460,12 +6537,16 @@ class Daemon:
                 return build_error(
                     "session_not_found",
                     f"Session {msg.session_id!r} not found",
+                    session_id=msg.session_id,
+                    tool_call_id=msg.tool_call_id,
                 )
             pending = found.get_pending_approval(msg.tool_call_id)
             if pending is None:
                 return build_error(
                     "no_pending_approval",
                     f"No pending approval {msg.tool_call_id!r} in session {msg.session_id!r}",
+                    session_id=msg.session_id,
+                    tool_call_id=msg.tool_call_id,
                 )
             assert by is not None
             # TD-5471: a signed-in site's card saves the site to the global
@@ -6601,6 +6682,7 @@ class Daemon:
                 return build_error(
                     "session_not_found",
                     f"Session {msg.session_id!r} not found",
+                    session_id=msg.session_id,
                 )
             return PolicyRules(
                 seq=1,
@@ -6613,6 +6695,7 @@ class Daemon:
                 return build_error(
                     "session_not_found",
                     f"Session {msg.session_id!r} not found",
+                    session_id=msg.session_id,
                 )
             # TD-5126: a worktree's untracked config is the project's file,
             # so a revoke reaches every later session, not only this copy.
@@ -6881,6 +6964,7 @@ class Daemon:
                 return build_error(
                     "session_not_found",
                     f"Session {msg.session_id!r} not found",
+                    session_id=msg.session_id,
                 )
             return await self._handle_attach(msg, found, _connection)
 
@@ -7272,7 +7356,11 @@ class Daemon:
         if isinstance(msg, RunGrokCommand):
             found = self.session_registry.get(msg.session_id)
             if found is None:
-                return build_error("session_not_found", "Session not found")
+                return build_error(
+                    "session_not_found",
+                    "Session not found",
+                    session_id=msg.session_id,
+                )
             name = msg.name.strip().lstrip("/")
             argument = msg.argument.strip()
             text = f"/{name} {argument}".strip()
@@ -7284,7 +7372,11 @@ class Daemon:
         if isinstance(msg, ApproveGrokPlan):
             found = self.session_registry.get(msg.session_id)
             if found is None:
-                return build_error("session_not_found", "Session not found")
+                return build_error(
+                    "session_not_found",
+                    "Session not found",
+                    session_id=msg.session_id,
+                )
             comment = msg.comment.strip()
             text = "Approve the plan and start implementing."
             if comment:
@@ -7597,6 +7689,7 @@ class Daemon:
                 return build_error(
                     "session_not_found",
                     f"Session {msg.session_id!r} not found",
+                    session_id=msg.session_id,
                 )
             if found.turn_in_flight:
                 return build_error(
@@ -7613,6 +7706,7 @@ class Daemon:
                 return build_error(
                     "session_not_found",
                     f"Session {msg.session_id!r} not found",
+                    session_id=msg.session_id,
                 )
             # After a restart it is only in the chat's log (TD-5581).
             parked = self._pending_memory.get(msg.session_id) or open_proposal(
@@ -7665,6 +7759,7 @@ class Daemon:
                 return build_error(
                     "session_not_found",
                     f"Session {msg.session_id!r} not found",
+                    session_id=msg.session_id,
                 )
             return await decide_steering(found, msg)
 
@@ -7847,6 +7942,8 @@ class Daemon:
             if self._audit_writer is not None:
                 self._audit_writer.goes_on(sess.id, events, place.audit_key)
             await take_up(sess, place)
+            for asked in asks_again(sess, place):
+                self.phone_alerts.still_asks(sess, asked)
         if lost := calls_left_open(events, sealed=cut and not goes_on):
             if self._audit_writer is not None:
                 self._audit_writer.knows(sess.id, lost)
@@ -8036,6 +8133,7 @@ class Daemon:
             return build_error(
                 "session_not_found",
                 f"Session {msg.session_id!r} not found",
+                session_id=msg.session_id,
                 in_reply_to=msg.type,
             )
         if isinstance(msg, SendQueued):
@@ -8073,6 +8171,7 @@ class Daemon:
             return build_error(
                 "session_not_found",
                 f"Session {msg.session_id!r} not found",
+                session_id=msg.session_id,
                 in_reply_to=msg.type,
             )
         # Off the loop, from a copy, as the first frame is made.
@@ -8106,6 +8205,7 @@ class Daemon:
             return build_error(
                 "session_not_found",
                 f"Session {msg.session_id!r} not found",
+                session_id=msg.session_id,
                 in_reply_to=msg.type,
             )
         new = msg.new_text if isinstance(msg, EditRule) else None
@@ -8135,7 +8235,10 @@ class Daemon:
         found = self.session_registry.get(msg.session_id)
         if found is None:
             return build_error(
-                "session_not_found", f"Session {msg.session_id!r} not found", in_reply_to=msg.type
+                "session_not_found",
+                f"Session {msg.session_id!r} not found",
+                session_id=msg.session_id,
+                in_reply_to=msg.type,
             )
         runner = self.session_registry.get_runner(msg.session_id)
         if found.state in TERMINAL_STATES or runner is None or not runner.is_running:
@@ -8174,6 +8277,7 @@ class Daemon:
             return build_error(
                 "session_not_found",
                 f"Session {msg.session_id!r} not found",
+                session_id=msg.session_id,
                 in_reply_to=msg.type,
                 comment_ids=ids,
             )
@@ -8743,7 +8847,11 @@ class Daemon:
         """
         found = self.session_registry.get(msg.session_id)
         if found is None:
-            return build_error("session_not_found", f"Session {msg.session_id!r} not found")
+            return build_error(
+                "session_not_found",
+                f"Session {msg.session_id!r} not found",
+                session_id=msg.session_id,
+            )
         workspace = found.workspace_path
         try:
             view = await asyncio.to_thread(read_view, workspace, self.workspace_trust)
@@ -8819,6 +8927,7 @@ class Daemon:
             return build_error(
                 "session_not_found",
                 f"Session {msg.session_id!r} not found",
+                session_id=msg.session_id,
             )
         if found.router is None:
             return build_error(
@@ -8886,7 +8995,11 @@ class Daemon:
         if msg.session_id is not None:
             found = self.session_registry.get(msg.session_id)
             if found is None:
-                return build_error("session_not_found", f"Session {msg.session_id!r} not found")
+                return build_error(
+                    "session_not_found",
+                    f"Session {msg.session_id!r} not found",
+                    session_id=msg.session_id,
+                )
             # A chat with no loop never runs, so no engine can clash with it.
             if found.router is not None:
                 refusal = engine_refusal(self.config, msg.name, found.engine)
@@ -8968,6 +9081,7 @@ class Daemon:
             return build_error(
                 "session_not_found",
                 f"Session {msg.session_id!r} not found",
+                session_id=msg.session_id,
             )
         if found.router is None:
             return build_error(
@@ -8997,7 +9111,11 @@ class Daemon:
         """
         found = self.session_registry.get(msg.session_id)
         if found is None:
-            return build_error("session_not_found", f"Session {msg.session_id!r} not found")
+            return build_error(
+                "session_not_found",
+                f"Session {msg.session_id!r} not found",
+                session_id=msg.session_id,
+            )
         if found.router is None:
             return build_error(
                 "session_not_live",
@@ -9020,7 +9138,11 @@ class Daemon:
         """
         found = self.session_registry.get(msg.session_id)
         if found is None:
-            return build_error("session_not_found", f"Session {msg.session_id!r} not found")
+            return build_error(
+                "session_not_found",
+                f"Session {msg.session_id!r} not found",
+                session_id=msg.session_id,
+            )
         if found.router is None:
             return build_error(
                 "session_not_live",
@@ -9091,7 +9213,11 @@ class Daemon:
         """
         found = self.session_registry.get(msg.session_id)
         if found is None:
-            return build_error("session_not_found", f"Session {msg.session_id!r} not found")
+            return build_error(
+                "session_not_found",
+                f"Session {msg.session_id!r} not found",
+                session_id=msg.session_id,
+            )
         refused = permissions_refusal(found, msg.permissions, self.config)
         if refused is not None:
             return refused
@@ -9115,7 +9241,10 @@ class Daemon:
         found = self.session_registry.get(msg.session_id)
         if found is None:
             return build_error(
-                "session_not_found", f"Session {msg.session_id!r} not found", in_reply_to=msg.type
+                "session_not_found",
+                f"Session {msg.session_id!r} not found",
+                session_id=msg.session_id,
+                in_reply_to=msg.type,
             )
         runner = self.session_registry.get_runner(msg.session_id)
         if found.state in TERMINAL_STATES or runner is None or not runner.is_running:
@@ -9156,6 +9285,7 @@ class Daemon:
             return build_error(
                 "session_not_found",
                 f"Session {msg.session_id!r} not found",
+                session_id=msg.session_id,
             )
         if found.router is None:
             return build_error(
@@ -9983,6 +10113,7 @@ class Daemon:
                     ),
                     attention=cast(Any, attention),
                     ended=cast(Any, "cut_off" if attention == "cut_off" else record.ended),
+                    card=cast(Any, None if attention == "cut_off" else record.card),
                 )
             )
         summaries.sort(key=lambda s: (s.starred, s.updated_at), reverse=True)
@@ -10006,7 +10137,11 @@ class Daemon:
         """The session's active hooks and each one's last run (TD-5134). Not logged."""
         found = self.session_registry.get(msg.session_id)
         if found is None:
-            return build_error("session_not_found", f"Session {msg.session_id!r} not found")
+            return build_error(
+                "session_not_found",
+                f"Session {msg.session_id!r} not found",
+                session_id=msg.session_id,
+            )
         found.hooks.user = _session_model_config(found, self.config).hooks
         return found.hooks.state().model_dump_json()
 
@@ -10024,6 +10159,7 @@ class Daemon:
             return build_error(
                 "session_not_found",
                 f"Session {msg.session_id!r} not found",
+                session_id=msg.session_id,
             )
         tier = found.router.active_tier if found.router is not None else "brain"
         assembled = await PromptAssembler(
@@ -10370,7 +10506,11 @@ class Daemon:
         """Fill a draft from a chat. Does not save a job or log the text."""
         source = await asyncio.to_thread(self._read_session_job_source, msg.session_id)
         if source is None:
-            return build_error("session_not_found", f"Session {msg.session_id!r} not found")
+            return build_error(
+                "session_not_found",
+                f"Session {msg.session_id!r} not found",
+                session_id=msg.session_id,
+            )
         return SessionJobSource(
             session_id=source.session_id,
             workspace=source.workspace,
@@ -10798,7 +10938,11 @@ class Daemon:
         """One-touch workspace trust: trust (or decline) the folder and its workspace config."""
         found = self.session_registry.get(msg.session_id)
         if found is None:
-            return build_error("session_not_found", f"Session {msg.session_id!r} not found")
+            return build_error(
+                "session_not_found",
+                f"Session {msg.session_id!r} not found",
+                session_id=msg.session_id,
+            )
         connection = _ANSWERING.get(None)
         if msg.trust and connection is not None:
             peer = self.ws_server.peer_view(cast(Any, connection))

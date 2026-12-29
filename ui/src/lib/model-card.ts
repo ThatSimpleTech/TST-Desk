@@ -16,6 +16,18 @@ export function cardLine(card: TierCard): string {
 	);
 }
 
+/** What a model that takes in less than 32,000 tokens at once is good for
+ *  (TD-5595). Null for a larger one, and when nobody said how much it is. */
+export function windowLine(tokens: number | null | undefined): string | null {
+	if (!tokens || tokens >= 32_000) return null;
+	const said = (Math.max(1, Math.floor(tokens / 1000)) * 1000).toLocaleString("en-US");
+	const good = tokens < 12_000 ? "questions and single files" : "small jobs on a few files";
+	return (
+		`This model takes in ${said} tokens at once: good for ${good}. ` +
+		"Long jobs and large projects go better from 32,000 up."
+	);
+}
+
 /** What the last refresh did, or null when there was none this run. */
 export function cardNote(card: TierCard): string | null {
 	switch (card.card) {

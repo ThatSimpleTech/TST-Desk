@@ -12,11 +12,17 @@ descriptions steer to reading text first.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from pathlib import Path
 from typing import Any
 
 from ..browser import KEY_NAMES
 from ..browser.address import navigate_read_path
+from ..page_checks import CHECK
+from .browser_check import check_read_path, paths_in
 from .registry import Tool, ToolRegistry
+
+_TEXT = {"type": "string"}
+_NUMBER_OR_TEXT = {"anyOf": [{"type": "number"}, {"type": "string"}]}
 
 
 def _acts(
@@ -24,6 +30,7 @@ def _acts(
     description: str,
     parameters: dict[str, object],
     read_path: Callable[[Mapping[str, Any]], str | None] | None = None,
+    paths_in: Callable[[Mapping[str, Any], Path], dict[str, Any]] | None = None,
 ) -> Tool:
     """A tool that changes the page. ``ask`` stays its declared floor."""
     return Tool(
@@ -35,6 +42,66 @@ def _acts(
         mutates=True,
         actuates=True,
         read_path=read_path,
+        paths_in=paths_in,
+    )
+
+
+def _browser_check() -> Tool:
+    return _acts(
+        CHECK,
+        "Look at a page in a real browser; use this instead of writing a browser script. One "
+        "call opens it at each size, does the steps there, and returns pictures, the page's own "
+        "errors and what your code gave back. A file needs no server. An animated or 3D page "
+        "draws late: wait for a sign that it is ready before a picture. The page stays open for "
+        "the next calls of this turn, also those of the other browser tools.",
+        {
+            "type": "object",
+            "properties": {
+                "open": {
+                    **_TEXT,
+                    "description": "File, folder with an index.html, or address (localhost:3000, "
+                    "or one from an earlier answer exactly as it stood there). Opens it anew; "
+                    "left out: go on with the open page",
+                },
+                "folder": {
+                    **_TEXT,
+                    "description": "What a page from the disk can read; default: its own folder. "
+                    "Give a wider one when files from ../ are missing, a hidden one (.output) "
+                    "too. Hidden files in it stay back",
+                },
+                "sizes": {
+                    "type": "array",
+                    "items": _TEXT,
+                    "description": '["1280x720", "390x844"]; under 600 wide it is a phone',
+                },
+                "steps": {
+                    "type": "array",
+                    "description": "One thing each. None: one picture per size",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "click": {**_TEXT, "description": 'Visible text, selector or "x,y"'},
+                            "type": {**_TEXT, "description": "Text at the focus"},
+                            "key": {**_TEXT, "description": "Enter, ctrl+A"},
+                            "scroll": {**_NUMBER_OR_TEXT, "description": "Pixels down, or to what"},
+                            "wait": {
+                                **_NUMBER_OR_TEXT,
+                                "description": "ms, or until a selector matches or code is true",
+                            },
+                            "run": {**_TEXT, "description": "Code; its value comes back"},
+                            "expect": {
+                                **_TEXT,
+                                "description": "Code that must be true, or the check has failed",
+                            },
+                            "picture": {**_TEXT, "enum": ["window", "page"]},
+                        },
+                    },
+                },
+                "timeout_secs": {"type": "integer", "default": 120},
+            },
+        },
+        read_path=check_read_path,
+        paths_in=paths_in,
     )
 
 
@@ -154,6 +221,7 @@ def register_browser_tools(registry: ToolRegistry, *, candidate_selection: bool 
             {"type": "object", "properties": {"login": {"type": "string"}}},
         )
     )
+    registry.register(_browser_check())
     if candidate_selection:
         registry.register(
             _acts(

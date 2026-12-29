@@ -423,7 +423,8 @@ def test_a_message_says_which_text_the_done_check_sent_back() -> None:
         ([REPORT, NOTHING], "passed", f"{REPORT}\n\n{NOTHING}"),
         # Nothing accepted it.
         ([REPORT], "unchecked", f"The done-check sent this text back (name them):\n\n{REPORT}"),
-        ([REPORT], "failed", f"The done-check still fails: name them.\n\n{REPORT}"),
+        # To the end: the card says how the job ended, and the Plan pane why (TD-5607).
+        ([REPORT], "failed", REPORT),
     ],
 )
 def test_a_report_that_the_done_check_took_after_all_goes_out_as_it_is(

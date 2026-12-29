@@ -3773,8 +3773,8 @@ class PairOk(BaseModel):
 
 
 #: @reply
-#: @omits session_id, machine, in_reply_to, proposal_id, comment_ids, message_id, fields, files,
-#: check_lacks
+#: @omits session_id, machine, in_reply_to, tool_call_id, proposal_id, comment_ids,
+#: message_id, fields, files, check_lacks
 class ErrorReply(BaseModel):
     """An ``error`` sent straight to one client, such as a refused message or handshake.
 
@@ -3791,6 +3791,7 @@ class ErrorReply(BaseModel):
     message: str
     machine: str | None = None
     in_reply_to: str | None = None
+    tool_call_id: str | None = None
     proposal_id: str | None = None
     comment_ids: list[str] | None = None
     message_id: str | None = None
@@ -4977,7 +4978,8 @@ class FullRead(BaseModel):
 #: with no prices whose host reported no cost, which the figures above count as 0, so
 #: the meter shows a floor (`$1.20+`) and says the spend cap cannot see them (TD-5458).
 #: `full_reads` says why the provider read again at full price what the chat had sent
-#: before (TD-5588).
+#: before (TD-5588). The calls that keep a provider's memory while a turn waits
+#: (`keep_prompt_warm`, TD-5596) count in this session's spend and not in the turn's.
 class CostUpdate(DaemonEvent):
     """Accrued cost for the session."""
 
@@ -5339,6 +5341,27 @@ class TurnNeed(BaseModel):
     reason: str | None = Field(default=None, max_length=500)
 
 
+#: What the card at the end of a turn says in its title (TD-5607): "Needs you", "Not
+#: finished", "Waiting", "Done, not checked" and "Done".
+CardState = Literal["needs_you", "not_finished", "waiting", "unchecked", "done"]
+
+
+#: @always line, more
+class TurnCard(BaseModel):
+    """The card that ends a turn, made by the engine alone (TD-5607).
+
+    Every place that tells the person how a turn ended shows this, and none has words of
+    its own: ``state`` is the title and ``line`` the one plain sentence below it, null when
+    the title says all. ``needs_you`` asks them something and ``waiting`` says what comes
+    without them, both in the agent's words. ``more`` counts what else is asked of them.
+    """
+
+    state: CardState
+    line: str | None = None
+    #: How many more things there are of the kind ("2 more things").
+    more: int = Field(default=0, ge=0)
+
+
 #: @always raw, model, host, credential
 class TurnFailure(BaseModel):
     """What went wrong at the model's provider, for the window's card (TD-5530).
@@ -5397,7 +5420,11 @@ class TurnFailure(BaseModel):
 #: `reason` when a review of the finished list got none. A turn that was no job, a
 #: stopped one, plan mode, unattended steps and the grok engine send no outcome. A
 #: scheduled run whose model stops twice with items open ends this way instead of
-#: pausing. `failure` (TD-5530) says what went wrong when a model call failed: `detail`
+#: pausing. `card` (TD-5607) is what a person is shown of all this: one title (`state`),
+#: at most one plain sentence (`line`) and how many `more` things there are, `{state,
+#: line, more}`. A client shows it and makes nothing of its own from `outcome`, `needs`
+#: and `before`; it is null for a turn that has no card, and not there from an older
+#: engine. `failure` (TD-5530) says what went wrong when a model call failed: `detail`
 #: the sentence for it, `raw` the start of the provider's own reply, `model`, `host`,
 #: and `credential`, the stored key the call used. A key store that is locked ends the
 #: turn with `keychain_locked`, a model the managed policy does not allow with
@@ -5432,6 +5459,9 @@ class TurnComplete(DaemonEvent):
     was no job (a question answered), one that failed on an error or was
     stopped, plan mode, unattended steps, the grok engine and older daemons.
 
+    ``card`` is the title and the sentence the person is shown for all of that
+    (TD-5607), ``None`` when there is nothing to say.
+
     ``not_loaded`` names the project files the turn started without, because
     the folder's trust card was unanswered or declined (TD-5529): "AGENTS.md
     and 2 more". ``None`` when it had them all.
@@ -5460,6 +5490,9 @@ class TurnComplete(DaemonEvent):
     #: What an earlier job left and what says nothing of this one: checks, steps, a
     #: plan, an unclear end. It may come with a turn that has no outcome.
     before: list[TurnNeed] = Field(default_factory=list)
+    #: What the person is shown of the ending (TD-5607). Null for a turn without a card,
+    #: and absent from an older engine.
+    card: TurnCard | None = None
     #: The project files this turn started without (TD-5529): "AGENTS.md and 2 more".
     not_loaded: str | None = None
     #: What never ran because no goal was written (TD-5524): "Not run: npm run deploy".
@@ -5948,7 +5981,8 @@ GoalAnswer = Literal["closer", "not_closer", "not_sure", "needs_user", "unanswer
 #: marked items done, named in `item`) or `goal` (the whole work, before the turn ends).
 #: `answer` is `closer` (for an item: it does its own part of the goal; for the goal: it
 #: is met), `not_closer`, `not_sure`, `needs_user` (only for the goal: the rest cannot
-#: be done without the person), or `unanswered` (asked again twice with no answer).
+#: be done without the person; with `waits` it comes without them, TD-5607), or
+#: `unanswered` (asked again twice with no answer).
 #: `reason` is the model's why; for the goal it is what is missing, or what a reply that
 #: called the goal met named as not done. `left`, for the goal, is what the chat's jobs
 #: have left missing without a clear end, until a question that named it is answered
@@ -5984,7 +6018,7 @@ class GoalCheck(DaemonEvent):
     step waits for its check, unless ``kept``: no change was seen since the last
     not sure, so it is left as it is. An item that falls short is reopened;
     ``kept``, it stays done, since nothing changed after it was reopened last
-    (TD-5521).
+    (TD-5521). ``waits``, with ``needs_user``: ``reason`` comes without the user.
     """
 
     type: Literal["goal_check"] = "goal_check"
@@ -5996,6 +6030,9 @@ class GoalCheck(DaemonEvent):
     #: On a goal: what the chat's jobs left missing without a clear end. Absent from an
     #: older daemon.
     left: str | None = None
+    #: With ``needs_user``: ``reason`` is not theirs to give, it comes by itself (TD-5607).
+    #: Absent from an older engine.
+    waits: bool = False
     kept: bool = False
     undone: list[str] = Field(default_factory=list, max_length=200)
     undo_note: str | None = Field(default=None, max_length=300)
@@ -6874,10 +6911,20 @@ class SessionSummary(BaseModel):
     #: How its last turn ended when that was not well, also once the chat was
     #: opened (TD-5522), until it runs again. Additive: None is no such ending.
     ended: SessionEnding | None = None
+    #: The title of the card its last turn ended with (TD-5607), until it runs again: the
+    #: row's word, in place of what ``attention`` and ``ended`` say of ``needs_you``. Null
+    #: when it had none, and absent from an older engine.
+    card: CardState | None = None
     #: Its turn waits for the model server and goes on by itself when that
     #: answers (``provider_retry.waiting``): ``busy``, with nothing for the person
     #: to do. Additive: False in an older engine's list.
     waiting_for_server: bool = False
+
+    @field_validator("card", mode="before")
+    @classmethod
+    def _unknown_card_is_none(cls, value: Any) -> Any:
+        """An unknown word is read as null, as the two below are."""
+        return value if value in get_args(CardState) else None
 
     @field_validator("ended", mode="before")
     @classmethod
@@ -6909,7 +6956,8 @@ class SessionSummary(BaseModel):
 #: turn that never ended and does not go on (TD-5587) reads as `cut_off` from the tail of
 #: its log, before any chat is opened. `ended` is the same for a chat that was opened,
 #: and `stopped` for a turn the person stopped, until it runs again (TD-5522): the mark
-#: is gone, and the row's word stays true. `waiting_for_server` is true while the turn
+#: is gone, and the row's word stays true. `card` is the title of the card that turn
+#: ended with (TD-5607), and the word to show for a job. `waiting_for_server` is true while the turn
 #: waits for its model server
 #: and goes on by itself: the row says "Waiting for the model server", and it is no
 #: `attention`. When a mark or that wait comes or goes the windows get the list without
@@ -7646,7 +7694,8 @@ AlertKind = Literal["needs_you", "failed", "ended", "first_version"]
 class AlertCard(BaseModel):
     """One alert as a phone shows it (TD-5599)."""
 
-    #: Fresh for each alert: a phone shows each one once, and names it in ``alert_seen``.
+    #: A phone shows each one once, and names it in ``alert_seen``. Fresh for each alert but
+    #: a question's: that keeps its own when the engine starts anew and asks it again.
     id: str
     kind: AlertKind
     title: str
@@ -7672,9 +7721,10 @@ class AlertCard(BaseModel):
 #: @guide Everything that is open for a paired phone, on its alert connection only
 #: (TD-5599): the approvals, questions and plans that wait, the chats that are paused or
 #: wait for their model server, and each chat's newest ending that this phone has not
-#: named in `alert_seen`. Sent once, as the first message after `hello_ack` and any
-#: `alert_over` the phone may have missed. An alert with `open` that the phone shows and
-#: this list does not name is over. One without it is news, and the list ends none.
+#: named in `alert_seen`. Sent once, after `hello_ack` and any `alert_over` the phone may
+#: have missed; when the engine has just started, as soon as it has looked which chats go
+#: on. An alert with `open` that the phone shows and this list does not name is over. One
+#: without it is news, and the list ends none.
 class Alerts(DaemonEvent):
     """All open alerts, when a phone's alert connection begins (TD-5599)."""
 
@@ -8719,8 +8769,10 @@ class Ping(BaseModel):
 #: template, an API key, an MCP server or its value, the email settings, a model's name
 #: or window size, the budget) names itself in `in_reply_to` and, when a field is at
 #: fault, carries `fields`: `{field: reason}` in plain words, never the value typed
-#: (TD-5537). Sent straight to one client, as most are, it has no `seq`: `ErrorReply` in
-#: `protocol.schema.json` (TD-5566).
+#: (TD-5537). `session_not_found` and `no_pending_approval` carry the `session_id`, and
+#: the `tool_call_id` when an answer to a call was refused, so a phone knows which of its
+#: presses came too late (TD-5599). Sent straight to one client, as most are, it has no
+#: `seq`: `ErrorReply` in `protocol.schema.json` (TD-5566).
 class Error(DaemonEvent):
     """A typed error, usually in response to a bad message.
 
@@ -8740,6 +8792,10 @@ class Error(DaemonEvent):
     #: knows it (a hub refusing a forwarded verb). Lets a download claim only
     #: its own refusals. Absent from older daemons.
     in_reply_to: str | None = None
+    #: TD-5599: the call that the refused answer was for, with ``no_pending_approval``
+    #: and with ``session_not_found`` when that was an answer to a call. A phone tells by
+    #: it that a press came too late. Absent from older daemons.
+    tool_call_id: str | None = None
     #: TD-5158: the steering proposal a refused accept, edit or reject named,
     #: so the window shows the refusal on that card even after the user has
     #: acted on another one. Absent from older daemons.
@@ -8882,6 +8938,32 @@ class DesignHit(DaemonEvent):
     styles: dict[str, str] = Field(default_factory=dict)
 
 
+class AgentBrowser(BaseModel):
+    """The person's own Chrome, Edge, Chromium or Brave, as the agent uses it (TD-5591)."""
+
+    #: "Google Chrome", and "159.0.8154.112"; both empty when none was found.
+    name: str = ""
+    version: str = ""
+    #: Why it can't be used, or "".
+    why: str = ""
+
+
+#: @guide The agent opened its first page in the person's own Chrome, Edge, Chromium or
+#: Brave (TD-5591). The window says so in one line, once on this computer. Live-only, sent
+#: to loopback connections.
+class AgentBrowserFirstUse(DaemonEvent):
+    """The agent's own browser was used on this computer for the first time (TD-5591).
+
+    Connection-scoped, with seq fixed at 1, and never written to a session log: a chat
+    that is shown again doesn't say it again.
+    """
+
+    type: Literal["agent_browser_first_use"] = "agent_browser_first_use"
+    seq: int = 1
+    #: "Google Chrome".
+    name: str
+
+
 #: @always first_run, platform, no_gate, uipi, secure_desktop, elevated, uipi_applies,
 #: secure_desktop_applies, session_type, wayland, wayland_applies, xtest, xtest_applies,
 #: no_display, no_display_applies
@@ -8939,6 +9021,9 @@ class CuPermissions(DaemonEvent):
     fix_accessibility: str = ""
     reset_supported: bool = False
     reset_error: str = ""
+    #: TD-5591: the Chrome in which the agent looks at pages. Left out when
+    #: another browser was chosen, or by an older engine.
+    agent_browser: AgentBrowser | None = None
 
 
 #: @always cadence, next_run, paused, last_run, last_status, last_summary,
@@ -9003,6 +9088,9 @@ class JobEntry(BaseModel):
     #: How the job of an ``ok`` run ended (TD-5521), as on ``turn_complete``.
     #: None when the turn was no job, and on every other status.
     last_outcome: TurnOutcome | None = None
+    #: The title of the card that run ended with (TD-5607): what the row shows. Null
+    #: without one, and absent from an older engine.
+    last_card: CardState | None = None
     last_summary: str | None = None
     last_session_id: str | None = None
     #: One address when ``deliver_to`` is email (TD-3820).
@@ -9033,8 +9121,9 @@ class JobEntry(BaseModel):
 #: seconds or null, and `attempt` is tries already used this slot (above 0, a window
 #: notice waits). `last_status` may be `missed` or `waiting` (parked on an approval
 #: card). `last_outcome` says how the job of an `ok` run ended, as `outcome` on
-#: `turn_complete` does, and is null when its turn was no job (TD-5521). `running` is
-#: true while a turn is in flight, and `stopping` is true from `stop_job` until that
+#: `turn_complete` does, and is null when its turn was no job (TD-5521). `last_card` is
+#: the title of the card that run ended with (TD-5607), and the word to show. `running`
+#: is true while a turn is in flight, and `stopping` is true from `stop_job` until that
 #: turn has ended. `restorable` lists the ids of deleted jobs `restore_job` can bring
 #: back (TD-5533). `saved` is the id of the job on the direct reply to its `save_job`,
 #: and null on any other list (TD-5537). `then` is the follow-on job's id, or null.
@@ -9087,6 +9176,8 @@ class JobRunEntry(BaseModel):
     status: Literal["ok", "failed", "missed", "waiting", "skipped"]
     #: As ``JobEntry.last_outcome`` (TD-5521).
     outcome: TurnOutcome | None = None
+    #: As ``JobEntry.last_card`` (TD-5607).
+    card: CardState | None = None
     summary: str | None = None
     session_id: str | None = None
     #: 1-based try and the budget (retries + 1) when the job retries
@@ -9106,7 +9197,8 @@ class JobRunEntry(BaseModel):
 #: @guide Reply to `list_job_runs`: that job's runs, newest first. `scheduled_for` is
 #: null for Run now. `status` may be `missed` for a slot skipped for lateness, or
 #: `waiting` for a run parked on an approval card (that line is updated in place when
-#: the turn finishes). `outcome` is as `last_outcome` on a job (TD-5521). `attempt` and
+#: the turn finishes). `outcome` is as `last_outcome` on a job (TD-5521), and `card` as
+#: `last_card` (TD-5607). `attempt` and
 #: `attempts` are set when the job retries. `trigger` may be `chained`, and `note` names
 #: the parent job (TD-3811, TD-3813, TD-3814, TD-3815, TD-3817).
 class JobRuns(DaemonEvent):
@@ -9755,6 +9847,7 @@ DaemonEventT = Annotated[
     | CuKillState
     | CuSession
     | FocusWindow
+    | AgentBrowserFirstUse
     | DesignHit
     | CuPermissions
     | JobList
@@ -10148,6 +10241,7 @@ _KNOWN_EVENT_TYPES = frozenset(
         "cu_kill_state",
         "cu_session",
         "focus_window",
+        "agent_browser_first_use",
         "design_hit",
         "cu_permissions",
         "job_list",
@@ -10427,6 +10521,7 @@ def build_error(
     session_id: str | None = None,
     machine: str | None = None,
     in_reply_to: str | None = None,
+    tool_call_id: str | None = None,
     proposal_id: str | None = None,
     comment_ids: list[str] | None = None,
     fields: dict[str, str] | None = None,
@@ -10441,7 +10536,8 @@ def build_error(
     ``session_id`` (optional, TD-1711) lets the UI attribute the error to
     the session whose message was refused. ``machine`` (TD-5015) marks an
     error that came from, or is about, a paired computer. ``in_reply_to``
-    (TD-5144) names the client message type the error answers, and
+    (TD-5144) names the client message type the error answers,
+    ``tool_call_id`` (TD-5599) the call that a refused answer was for,
     ``proposal_id`` (TD-5158) the steering proposal it was about, and
     ``comment_ids`` (TD-5132) the line comments a refused send carried.
     ``fields`` (TD-5537) gives the reason for each field of a refused form,
@@ -10459,6 +10555,8 @@ def build_error(
         payload["machine"] = machine
     if in_reply_to is not None:
         payload["in_reply_to"] = in_reply_to
+    if tool_call_id is not None:
+        payload["tool_call_id"] = tool_call_id
     if proposal_id is not None:
         payload["proposal_id"] = proposal_id
     if comment_ids is not None:

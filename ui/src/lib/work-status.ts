@@ -9,15 +9,17 @@
 
 import type { ChatMessage, ToolBlock } from "./chat-message";
 import type { ChatState } from "./chat-store";
+import type { CardState } from "./protocol";
 import { SERVER_WAIT } from "./server-wait";
 import { stepWords } from "./tool-step";
-import { endingTitle } from "./turn-ending";
+import { cardTitle } from "./turn-ending";
 
 export type WorkState =
 	| "working"
 	| "checking"
 	| "waiting"
 	| "waiting_server"
+	| "waits"
 	| "done"
 	| "failed"
 	| "stopped"
@@ -30,6 +32,7 @@ export const WORK_LABELS: Record<WorkState, string> = {
 	checking: "Checking",
 	waiting: "Waiting for you",
 	waiting_server: SERVER_WAIT,
+	waits: cardTitle("waiting"),
 	done: "Done",
 	failed: "Failed",
 	stopped: "Stopped",
@@ -41,6 +44,7 @@ const TONES: Record<WorkState, WorkTone> = {
 	checking: "info",
 	waiting: "warning",
 	waiting_server: "info",
+	waits: "muted",
 	done: "success",
 	failed: "danger",
 	stopped: "muted",
@@ -75,7 +79,7 @@ export type WorkInput = Pick<
 	| "undelivered"
 	| "lastTurnDuration"
 	| "lastTurnError"
-	| "lastTurnOutcome"
+	| "lastTurnCard"
 	| "messages"
 >;
 
@@ -119,6 +123,21 @@ function status(state: WorkState, step: string, live: boolean, line?: string): W
 	return { state, label, tone: TONES[state], step, line: words, live };
 }
 
+/** How each card reads here (TD-5607): its title, drawn as the state it is
+ *  most like. "Waiting" asks nothing of the person, so it has its own. */
+const OF_CARD: Record<CardState, WorkState> = {
+	needs_you: "waiting",
+	not_finished: "failed",
+	waiting: "waits",
+	unchecked: "done",
+	done: "done",
+};
+
+function atEnd(card: CardState): WorkStatus {
+	const label = cardTitle(card);
+	return { ...status(OF_CARD[card] ?? "done", "", false), label, line: label };
+}
+
 /** The status, or null when there is nothing true to say: no turn has run,
  *  or the engine does not have the message yet (TD-5508 says that). */
 export function workStatus(input: WorkInput): WorkStatus | null {
@@ -141,10 +160,11 @@ export function workStatus(input: WorkInput): WorkStatus | null {
 		return status("stopped", "", false);
 	}
 	if (input.lastTurnError === "interrupted_by_restart") return status("cut_off", "", false);
-	// A job that needs the person says so also when its last check failed.
-	const how = input.lastTurnOutcome;
-	if (how === "needs_you") return status("waiting", "", false);
+	const card = input.lastTurnCard?.state ?? null;
+	const done = card === null || card === "done" || card === "unchecked";
+	// A job that leaves something says so also when its last check failed.
+	if (card !== null && !done) return atEnd(card);
 	if (input.lastTurnError !== null) return status("failed", "", false);
 	if (input.lastTurnDuration === null) return null;
-	return status("done", "", false, how === null ? undefined : endingTitle({ outcome: how }));
+	return card === null ? status("done", "", false) : atEnd(card);
 }

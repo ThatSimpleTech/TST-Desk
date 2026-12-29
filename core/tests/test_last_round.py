@@ -12,7 +12,7 @@ from tests.shell_told import BOTH, told
 from tests.test_ending_table import BUILD, TEST, project
 from tstd.mock import Script
 from tstd.protocol import TurnComplete
-from tstd.turn_outcome import ending_of
+from tstd.turn_card import card_line_of
 
 __all__ = ["project", "told"]
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX command lines")
@@ -51,7 +51,7 @@ async def _ends(project: Path, *script: Script, rounds: int = 1) -> TurnComplete
 # ── Failed checks come first ─────────────────────────────────────────────
 
 
-async def test_failed_checks_are_named_before_what_was_left_undone(project: Path) -> None:
+async def test_a_failed_check_is_told_before_what_was_left_undone(project: Path) -> None:
     _fails(project)
     steps = [
         ("Publish it", "blocked", "No login"),
@@ -65,10 +65,7 @@ async def test_failed_checks_are_named_before_what_was_left_undone(project: Path
     )
     assert ended.outcome == "needs_you"
     assert len(named(ended)) == 6
-    line = ending_of(ended)
-    assert line is not None
-    assert line.startswith("Needs you: has not passed: npm test (exited with code 1); blocked: ")
-    assert line.endswith("; and 1 more")
+    assert card_line_of(ended) == "Not finished: A test still fails, so it may not work."
 
 
 @pytest.mark.parametrize("told", BOTH, indirect=True)
@@ -85,9 +82,8 @@ async def test_a_check_without_a_result_stays_behind_the_steps(project: Path, to
         say("a"),
         say("b"),
     )
-    line = ending_of(ended)
-    assert line is not None
-    assert line.startswith("Needs you: blocked: Publish it (No login); has not passed: npm test |")
+    assert (ended.outcome, len(named(ended))) == ("needs_you", 2)
+    assert card_line_of(ended) == "Not finished: One part could not be done here."
 
 
 # ── The list emptied in the last round ───────────────────────────────────

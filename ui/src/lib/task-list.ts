@@ -16,17 +16,30 @@ export function statusLabel(status: TaskStatus): string {
 	return STATUS_LABELS[status] ?? status;
 }
 
-/** "2 of 5 done", "All 3 done", or "3 of 5 done, 1 blocked, 1 dropped"
- *  (TD-5459). */
+/** The step's word on the list (TD-5607): a blocked one says who it waits for,
+ *  and nothing is "in progress" once the job has *ended*. */
+export function itemWord(item: TaskListItem, ended = false): string {
+	if (item.ask) return "Needs you";
+	if (item.waits_for) return "Waiting";
+	if (ended && (item.status === "in_progress" || item.status === "pending")) return "Not done";
+	return statusLabel(item.status);
+}
+
+/** "2 of 5 done", "All 3 done", or "1 of 5 done, 2 need you, 1 blocked, 1 dropped"
+ *  (TD-5459, TD-5607). */
 export function progressLabel(items: readonly TaskListItem[]): string {
 	const count = (status: TaskStatus): number =>
 		items.filter((item) => item.status === status).length;
 	const done = count("done");
 	if (done === items.length) return `All ${done} done`;
-	const blocked = count("blocked");
+	const asks = items.filter((item) => item.ask).length;
+	const waits = items.filter((item) => !item.ask && item.waits_for).length;
+	const blocked = count("blocked") - asks - waits;
 	const dropped = count("dropped");
 	return [
 		`${done} of ${items.length} done`,
+		...(asks > 0 ? [`${asks} ${asks === 1 ? "needs" : "need"} you`] : []),
+		...(waits > 0 ? [`${waits} waiting`] : []),
 		...(blocked > 0 ? [`${blocked} blocked`] : []),
 		...(dropped > 0 ? [`${dropped} dropped`] : []),
 	].join(", ");

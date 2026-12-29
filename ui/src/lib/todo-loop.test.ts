@@ -113,7 +113,7 @@ describe("wording", () => {
       "Sent back to work: 2 items still open, next “Footer”",
     );
     expect(label("sent_back", { open_items: 1 })).toBe("Sent back to work: 1 item still open");
-    expect(label("review_started", { round: 2 })).toBe("Review round 2: re-running each item's check");
+    expect(label("review_started", { round: 2 })).toBe("Review round 2: checking each item again");
     expect(label("review_clean", { round: 2 })).toBe("Review round 2 found nothing to fix");
     expect(label("review_limit", { round: 5 })).toBe(
       "Review stopped at the limit of 5 rounds; the last round still changed files",
@@ -219,7 +219,8 @@ describe("checks, notes and blocked items", () => {
     expect(rows.map((r) => r.getAttribute("data-status"))).toEqual(["done", "in_progress", "blocked"]);
     expect(rows[0].querySelector(".note")?.textContent).toBe("Matches the mockup");
     expect(rows[1].querySelector(".check")?.textContent).toBe("Check: screenshot at 375 and 1280");
-    expect(rows[2].querySelector(".note")?.textContent).toBe("Blocked: Needs the user's login");
+    expect(rows[2].querySelector(".note")?.textContent).toBe("Needs the user's login");
+    expect(rows[2].querySelector(".status")?.textContent).toBe("Blocked");
     expect(rows[2].querySelector(".mark")?.textContent).toBe("⊘");
   });
 

@@ -2,6 +2,7 @@
 	import EmptyState from './EmptyState.svelte';
 	import KeptRules from './KeptRules.svelte';
 	import TaskListView from './TaskListView.svelte';
+	import { chat } from '../chat-store.svelte.js';
 	import { approveGrokPlan, grok } from '../grok.svelte.js';
 	import { staysOnCopy } from '../machines';
 	import { machineNameFor } from '../machines.svelte.js';
@@ -12,6 +13,9 @@
 	import Markdown from './chat/Markdown.svelte';
 	import WorkersList from './WorkersList.svelte';
 	import { workersFor } from '../workers-store.svelte.js';
+	import { comparedWith } from '../todo-loop';
+	import { lastEnding, leftGroups } from '../turn-ending';
+	import { chatStatus } from '../work-status.svelte.js';
 
 	let comment = $state('');
 
@@ -40,6 +44,14 @@
 	let runningJobs = $derived(jobs.filter((job) => job.status === 'running').length);
 	// TD-5299: background delegate workers.
 	let workerCount = $derived(workersFor(session.sessionId).length);
+	// TD-5607: what the card at the end of the chat leaves out. A turn that runs
+	// is changing it, so it is shown at rest.
+	let messages = $derived(
+		chat.sessionId === session.sessionId && chatStatus()?.live !== true ? chat.messages : [],
+	);
+	let ending = $derived(lastEnding(messages));
+	let left = $derived(ending === null ? [] : leftGroups(ending, tasks));
+	let compared = $derived(comparedWith(messages));
 </script>
 
 <div class="plan" data-part="plan-pane">
@@ -65,7 +77,7 @@
 			<KeptRules sessionId={session.sessionId} {kept} />
 		{/key}
 	{/if}
-	{#if pinned !== '' || tasks.length > 0}
+	{#if pinned !== '' || tasks.length > 0 || left.length > 0}
 		{#if pinned !== ''}
 			<section class="native" data-part="plan-native" aria-label="Approved plan">
 				<p class="progress" data-part="plan-progress">Approved plan · pinned</p>
@@ -82,12 +94,29 @@
 						<dd>{goal.quality}</dd>
 						<dt>Checked by</dt>
 						<dd>{goal.check}</dd>
+						{#if compared !== null}
+							<dt>Compared with it</dt>
+							<dd>{compared}</dd>
+						{/if}
 					</dl>
 				{/if}
 				<p class="progress" data-part="plan-progress">Tasks · {progressLabel(tasks)}</p>
-				<TaskListView items={tasks} />
+				<TaskListView items={tasks} ended={ending !== null && ending.card !== null} />
 			</section>
 		{/if}
+		{#each left as group (group.title)}
+			<section class="native" data-part="plan-native" aria-label={group.title}>
+				<p class="progress" data-part="plan-progress">{group.title}</p>
+				<ul class="rest" data-part="plan-left list">
+					{#each group.rows as row, i (i)}
+						<li data-part="plan-left-row row">
+							{row.label === '' ? '' : `${row.label}: `}{#if row.code}<code data-part="plan-command code">{row.text}</code>{:else}{row.text}{/if}
+							{#if row.reason}<small data-part="task-detail">{row.reason}</small>{/if}
+						</li>
+					{/each}
+				</ul>
+			</section>
+		{/each}
 	{:else if remoteName !== null}
 		<EmptyState align="start" body={staysOnCopy(remoteName)} />
 	{:else if !hasPlan}
@@ -134,6 +163,28 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-2);
+	}
+	/* Below the names of the tasks, which have a mark before them. Not called "left": on a phone
+	   the shell hides what a split pane calls so. */
+	.rest {
+		margin: 0 0 0 calc(1em + var(--space-2));
+		padding: 0;
+		list-style: none;
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+		font-size: var(--text-sm);
+	}
+	.rest li {
+		overflow-wrap: anywhere;
+	}
+	.rest :is(code, small) {
+		font-size: 0.75rem;
+	}
+	.rest small {
+		display: block;
+		color: var(--color-ink-muted);
+		white-space: pre-line;
 	}
 	.pinned {
 		font-size: var(--text-sm);

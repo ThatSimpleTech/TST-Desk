@@ -13,6 +13,7 @@ import {
 describe("screen helpers (TD-1710, TD-3401)", () => {
 	it("names the six browser verbs", () => {
 		expect([...BROWSER_TOOLS].sort()).toEqual([
+			"browser_check",
 			"browser_click",
 			"browser_navigate",
 			"browser_screenshot",
@@ -43,6 +44,7 @@ describe("screen helpers (TD-1710, TD-3401)", () => {
 		expect(isActuatingCuTool("browser_click")).toBe(true);
 		expect(isActuatingCuTool("desktop_click")).toBe(true);
 		expect(isActuatingCuTool("browser_screenshot")).toBe(false);
+		expect(isActuatingCuTool("browser_check")).toBe(false);
 		expect(isActuatingCuTool("desktop_screenshot")).toBe(false);
 		expect(isActuatingCuTool("fs_read")).toBe(false);
 	});

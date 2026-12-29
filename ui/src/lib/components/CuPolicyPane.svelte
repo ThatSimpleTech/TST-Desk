@@ -1,15 +1,20 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import ConfirmButton from './ConfirmButton.svelte';
 	// Computer-use policy (TD-4830). Mirrors Claude Desktop's Computer use
 	// panel: master switch, background vs full control, unhide-on-finish,
 	// denied apps, and the two macOS grants.
 	import { settings, setCuPolicy } from '../settings.svelte.js';
-	import { cuPermissions } from '../cu-permissions.svelte.js';
+	import { agentBrowserName, askCuPermissions, cuPermissions } from '../cu-permissions.svelte.js';
 	import CuPermissionsPane from './CuPermissionsPane.svelte';
 	import { states } from '../looks/parts';
 	import SheetGroup from './SheetGroup.svelte';
 	// Each switch is named by its title, not its On/Off text (TD-5412, A11Y-06).
 	const uid = $props.id();
+
+	// The grants and the browser as they are now, not as last explained (TD-5591).
+	onMount(askCuPermissions);
+	const browser = $derived(cuPermissions.agentBrowser);
 
 	let draft = $state('');
 
@@ -166,6 +171,26 @@
 	</form>
 </div>
 </SheetGroup>
+
+{#if browser}
+	<SheetGroup>
+	<div class="grant" data-part="settings-grant">
+		<div>
+			<p class="title" data-part="settings-title title">Browser for the agent</p>
+			<p class="hint" data-part="settings-hint hint">
+				{browser.why || 'Checks the pages the agent builds, out of sight and with an empty profile.'}
+			</p>
+		</div>
+		<span
+			class="status"
+			data-part="settings-status"
+			class:status--ok={!browser.why}
+			data-state={states({ ok: !browser.why })}
+			>{browser.name ? agentBrowserName(browser) : 'None found'}</span
+		>
+	</div>
+	</SheetGroup>
+{/if}
 
 <SheetGroup title="Permissions">
 <div class="grant" data-part="settings-grant">

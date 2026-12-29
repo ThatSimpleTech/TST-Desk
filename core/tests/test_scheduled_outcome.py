@@ -33,10 +33,15 @@ from tstd.scheduler.runner import (
 )
 from tstd.scheduler.store import get_job, save_job
 from tstd.session import Session
+from tstd.turn_card import make_card
 
 NOW = datetime(2026, 8, 21, 18, 0, tzinfo=UTC)
 GOAL = {"request": "Send the report", "quality": "Right numbers", "check": "Read it again"}
-LEFT = "Needs you: blocked: Send it (No mail login)"
+#: What stands below the card's title. The title stands beside the receipt in the window.
+LEFT = "One part could not be done here."
+FAILED = "A test still fails, so it may not work."
+UNTESTED = "No test shows yet that it is right."
+LOOK_OVER = "Something may be missing, so please look it over."
 
 
 def _list(status: str, note: str | None = None) -> Script:
@@ -116,12 +121,13 @@ async def test_a_job_with_something_blocked_needs_you_and_says_what(tmp_path: Pa
         job, (run,) = _stored(data), list_runs(data, "report")
         assert (job.last_status, job.last_outcome) == ("ok", "needs_you")
         assert (run.status, run.outcome) == ("ok", "needs_you")
+        assert (job.last_card, run.card) == ("not_finished", "not_finished")
         assert (job.last_summary or "").startswith(LEFT)
         ((channel, told),) = daemon._scheduler_deliver.records
         assert channel == "window" and told.startswith(LEFT)
         # The chat it ran in keeps saying so in the list, too.
         rows = json.loads(await daemon._handle_list_sessions())["sessions"]
-        assert [row["attention"] for row in rows] == ["needs_you"]
+        assert [(row["attention"], row["card"]) for row in rows] == [("needs_you", "not_finished")]
     finally:
         await daemon._shutdown()
 
@@ -138,7 +144,11 @@ async def test_what_it_needs_comes_before_the_note_about_the_folder(tmp_path: Pa
 
 
 @pytest.mark.parametrize(
-    ("channel", "opens"), [("window", "I sent it."), ("slack", "Done, not checked\nI sent it.")]
+    ("channel", "opens"),
+    [
+        ("window", f"{LOOK_OVER}\nI sent it."),
+        ("slack", f"Done, not checked\n{LOOK_OVER}\nI sent it."),
+    ],
 )
 async def test_the_ending_is_said_once_on_every_channel(
     tmp_path: Path, channel: DeliverTo, opens: str
@@ -148,7 +158,7 @@ async def test_the_ending_is_said_once_on_every_channel(
     try:
         job = _stored(data)
         assert (job.last_status, job.last_outcome) == ("ok", "unchecked")
-        assert (job.last_summary or "").startswith("I sent it.")
+        assert (job.last_summary or "").startswith(f"{LOOK_OVER}\nI sent it.")
         ((_, told),) = daemon._scheduler_deliver.records
         assert told.startswith(opens)
     finally:
@@ -156,7 +166,7 @@ async def test_the_ending_is_said_once_on_every_channel(
 
 
 @pytest.mark.parametrize("channel", ["window", "slack"])
-async def test_a_check_that_never_passed_again_is_named_in_the_receipt(
+async def test_a_check_that_never_passed_again_is_in_the_receipt(
     tmp_path: Path, channel: DeliverTo
 ) -> None:
     script = [_list("completed"), _say("It is right.")]
@@ -165,31 +175,33 @@ async def test_a_check_that_never_passed_again_is_named_in_the_receipt(
     try:
         job = _stored(data)
         assert (job.last_status, job.last_outcome) == ("ok", "unchecked")
-        first, reply = (job.last_summary or "").split("\n", 1)
-        assert first.startswith("Done, not checked: has not passed: ")
-        assert first.endswith("(exited with code 3)") and reply.startswith("It is right.")
+        assert (job.last_summary or "").startswith(f"{FAILED}\nIt is right.")
         ((_, told),) = daemon._scheduler_deliver.records
-        assert told.startswith(first) and told.count("Done, not checked") == 1
+        title = "" if channel == "window" else "Not finished\n"
+        assert told.startswith(f"{title}{FAILED}\nIt is right.")
+        assert told.count("Not finished") == (channel != "window") and "exited" not in told
     finally:
         await daemon._shutdown()
 
 
 @pytest.mark.goal_gate
-async def test_a_step_left_as_done_is_named_in_the_receipt(tmp_path: Path) -> None:
-    """Nobody read the note about it in the chat."""
+async def test_a_step_left_as_done_is_in_the_receipt(tmp_path: Path) -> None:
+    """Nobody read the note about it in the chat. Which step it is stands in the panel."""
     done, no = _list("completed"), _say("no, the total is missing")
     rest = [done, no, done, no, *[_say("I sent it.")] * 6]
     daemon, data = await _run(tmp_path, [_list("in_progress"), _edit(1)], worker=rest)
     try:
         job = _stored(data)
         assert (job.last_status, job.last_outcome) == ("ok", "unchecked")
-        left = "left as done: Send it (Fell short: the total is missing)"
-        assert job.last_summary == f"Done, not checked: {left}\nI sent it."
+        left = 'Some of it is left. Write "continue" to go on.'
+        assert (job.last_card, job.last_summary) == ("not_finished", f"{left}\nI sent it.")
     finally:
         await daemon._shutdown()
 
 
-NEEDS_A_LOGIN = "Needs you: blocked: a mail login (The agent said it needs you for this)"
+NEEDS_A_LOGIN = "Needs you\nA mail login."
+NOT_CHECKED = f"Done, not checked\n{UNTESTED}"
+LOOK = f"Done, not checked\n{LOOK_OVER}"
 REPORT = "Sales are up 4 percent.\n\nThe table is in report.md."
 COMPARED = "I compared it with the request and nothing is missing."
 
@@ -198,11 +210,11 @@ COMPARED = "I compared it with the request and nothing is missing."
 @pytest.mark.parametrize(
     ("last", "outcome", "report"),
     [
-        (f"{REPORT}\n\nGoal: met", "Done, not checked", REPORT),
-        ("**Goal: met.**", "Done, not checked", REPORT),
+        (f"{REPORT}\n\nGoal: met", NOT_CHECKED, REPORT),
+        ("**Goal: met.**", NOT_CHECKED, REPORT),
         ("Goal: needs the user, a mail login", NEEDS_A_LOGIN, REPORT),
-        (REPORT, "Done, not checked", REPORT),
-        (f"{COMPARED}\n\nGoal: met", "Done, not checked", f"{REPORT}\n\n{COMPARED}"),
+        (REPORT, LOOK, REPORT),
+        (f"{COMPARED}\n\nGoal: met", NOT_CHECKED, f"{REPORT}\n\n{COMPARED}"),
     ],
     ids=["with the line", "only the line", "needs the user", "never the line", "other words"],
 )
@@ -227,7 +239,7 @@ async def test_what_a_job_sends_is_its_report_once(
     try:
         sent = mails or [told for _, told in daemon._scheduler_deliver.records]
         assert len(sent) == 1
-        opened = "" if channel == "window" and outcome.startswith("Done") else outcome
+        opened = outcome.split("\n", 1)[1] if channel == "window" else outcome
         assert sent[0].startswith(opened)
         assert sent[0].removeprefix(opened).strip() == report
         assert report in (_stored(data).last_summary or "")
@@ -262,12 +274,9 @@ async def test_a_job_whose_review_rounds_are_used_up_needs_you(tmp_path: Path, l
         job, (run,) = _stored(data), list_runs(data, "report")
         assert (job.last_status, job.last_outcome) == ("ok", "needs_you")
         assert (run.status, run.outcome) == ("ok", "needs_you")
-        first = (job.last_summary or "").split("\n", 1)[0]
-        assert first.startswith("Needs you: has not passed: ")
-        assert "(exited with code 3)" in first
-        assert first.endswith("; not done: Send it") == bool(after)
+        assert (job.last_summary or "").startswith(f"{FAILED}\n")
         ((_, told),) = daemon._scheduler_deliver.records
-        assert told.startswith(first)
+        assert told.startswith(f"{FAILED}\n") and "Send it" not in told
         rows = json.loads(await daemon._handle_list_sessions())["sessions"]
         assert [row["attention"] for row in rows] == ["needs_you"]
     finally:
@@ -292,9 +301,10 @@ async def test_a_command_that_is_no_plain_check_leaves_the_job_unchecked(tmp_pat
     try:
         job = _stored(data)
         assert (job.last_status, job.last_outcome) == ("ok", "unchecked")
-        first = (job.last_summary or "").split("\n", 1)[0]
-        assert first.startswith("Done, not checked: has not passed: ")
-        assert "(exited with code 3)" in first
+        assert (job.last_card, (job.last_summary or "").split("\n", 1)[0]) == (
+            "not_finished",
+            FAILED,
+        )
     finally:
         await daemon._shutdown()
 
@@ -327,7 +337,8 @@ async def test_a_job_that_says_nothing_to_do_needs_you(tmp_path: Path) -> None:
     try:
         assert _stored(data).last_outcome == "needs_you"
         ((_, told),) = daemon._scheduler_deliver.records
-        assert told.startswith("Needs you: no goal: ") and "no message says what to do" in told
+        assert _stored(data).last_card == "needs_you"
+        assert told.startswith("What should be ready at the end?")
         assert not (tmp_path / "ws" / "report.html").exists()
     finally:
         await daemon._shutdown()
@@ -347,6 +358,7 @@ async def test_a_run_that_waited_for_an_approval_says_it_as_well(tmp_path: Path)
         job, (run,) = _stored(data), list_runs(data, "report")
         assert (job.last_status, job.last_outcome) == ("ok", "needs_you")
         assert (run.status, run.outcome) == ("ok", "needs_you")
+        assert (job.last_card, run.card) == ("not_finished", "not_finished")
         assert (job.last_summary or "").startswith(LEFT)
     finally:
         await daemon._shutdown()
@@ -483,12 +495,13 @@ async def test_what_an_earlier_job_left_opens_the_receipt_once(
     session = Session(str(tmp_path))
     old = TurnNeed(kind="unsettled", text="npm test", reason="exited with code 1")
     end = TurnComplete(session_id=session.id, seq=1, tokens=1, cost=0.0, tier="brain", duration=1.0)
-    await session.event_log.add(end.model_copy(update={"outcome": "checked", "before": [old]}))
-    outcome, ending = job_ending(session)
-    told = "Done and checked. From before: npm test has not passed (exited with code 1)."
-    assert (outcome, ending) == ("checked", told)
+    shown = make_card("checked", [], [old])
+    left = {"outcome": "checked", "before": [old], "card": shown}
+    await session.event_log.add(end.model_copy(update=left))
+    outcome, card, head, left_over = job_ending(session)
+    assert (outcome, card, left_over) == ("checked", "done", True)
+    assert head == "An older test still fails."
     deliver = RecordingDeliver()
-    await deliver_job(
-        deliver, tmp_path, None, channel, f"{ending}\nI sent it.", NOW, outcome=outcome
-    )
-    assert deliver.records == [(channel, f"{told}\nI sent it.")]
+    await deliver_job(deliver, tmp_path, None, channel, f"{head}\nI sent it.", NOW, card=card)
+    title = "" if channel == "window" else "Done\n"
+    assert deliver.records == [(channel, f"{title}{head}\nI sent it.")]

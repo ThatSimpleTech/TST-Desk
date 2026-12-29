@@ -110,6 +110,7 @@
 	import { startWorkers } from '../workers-store.svelte.js';
 	import { startGoals } from '../goal-store.svelte.js';
 	import { startBrowserPanel, tabIdFor } from '../browser-panel.svelte.js';
+	import { startAlertTaps } from '../alert-chat.svelte.js';
 	import { startVoice } from '../voice.svelte.js';
 	import { readAloud, startReadAloud, stopReadAloud } from '../read-aloud.svelte.js';
 	import { modelSlot, resolveShortcut, sessionSlot, swallowEscapeRepeats } from '../shortcuts';
@@ -353,6 +354,8 @@
 			pageStep,
 			{ open: () => projects.surface !== 'home', close: showHome },
 		]);
+		// TD-5599: a tapped alert on the phone opens its chat.
+		const offAlertTaps = startAlertTaps();
 		const mq = window.matchMedia(narrowMediaQuery());
 		let restoreRightPane = false;
 		const syncNarrow = () => {
@@ -406,6 +409,7 @@
 			offCloseHint();
 			offQuickEntryPermission();
 			offBack();
+			offAlertTaps();
 			mq.removeEventListener('change', syncNarrow);
 		};
 	});

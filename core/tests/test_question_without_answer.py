@@ -29,7 +29,7 @@ from tstd.protocol import (
     TurnComplete,
 )
 from tstd.provider import ProviderError, StreamChunk, content_as_text
-from tstd.turn_outcome import ending_of
+from tstd.turn_card import card_line_of
 
 pytestmark = [
     pytest.mark.goal_gate,
@@ -91,6 +91,12 @@ async def _thanks(chat: Chat) -> None:
     assert not ended.failed and ended.outcome is None and ended.needs == []
 
 
+def _looked_over(ended: TurnComplete, why: str) -> bool:
+    """The card asks the person to look, and the ending keeps why nobody compared the work."""
+    card = "Done, not checked: Something may be missing, so please look it over."
+    return card_line_of(ended) == card and why in (ended.needs[-1].reason or "")
+
+
 @how
 async def test_the_comparison(chat: Chat, how: str) -> None:
     await _job(chat)
@@ -124,7 +130,7 @@ async def test_the_review_of_a_finished_list(chat: Chat, how: str) -> None:
     script = [steps[0], write(path="page.html"), CHECK, steps[1], say("Yes, checked. Built.")]
     ended = await _no_answer(chat, how, "Build page.html.", *script)
     assert ended.outcome == "unchecked" and named(ended) == NOT_REVIEWED
-    assert WHY[how] in (ending_of(ended) or "")
+    assert _looked_over(ended, WHY[how])
     assert _last(chat) == "Yes, checked. Built."
     await _thanks(chat)
 
@@ -181,10 +187,7 @@ async def test_an_empty_account_is_named(chat: Chat) -> None:
     said = "Balance too low."
     empty = Script(kind="error", content=said, status_code=402, error_code="insufficient_credits")
     ended = await chat.send("Build page.html.", *script, *[empty] * 9)
-    assert ending_of(ended) == (
-        "Done, not checked: not clear: The agent did not say whether the goal is met "
-        "(the account at the provider has no credit left: Balance too low)"
-    )
+    assert _looked_over(ended, "the account at the provider has no credit left: Balance too low")
 
 
 @how
@@ -197,7 +200,7 @@ async def test_the_other_reviews(tmp_path: Path, how: str, mode: str) -> None:
     script = [steps[0], write(path="page.html"), CHECK, steps[1], say("Yes, checked. Built.")]
     ended = await _no_answer(chat, how, "Build page.html.", *script)
     assert ended.outcome == "unchecked" and named(ended) == NOT_REVIEWED
-    assert WHY[how] in (ending_of(ended) or "")
+    assert _looked_over(ended, WHY[how])
     await chat.close()
 
 
