@@ -231,7 +231,7 @@ async def test_a_line_that_leaves_with_a_code_of_its_own_did_not_pass(session: S
     over once the same line ends well."""
     root = Path(session.workspace_path)
     checks = JobChecks(session)
-    command = "npm test 0 || exit 1; [ -f app.js ] || { echo missing; exit 3; }"
+    command = "npm test 0 || exit 1; page=$(python3 app.py) || { echo no page; exit 3; }"
     outputs, reasons, shown = [], [], []
     for _ in range(2):
         outputs.append(await run_shell(session, command))
@@ -239,7 +239,7 @@ async def test_a_line_that_leaves_with_a_code_of_its_own_did_not_pass(session: S
         checks.track([("shell", {"command": command}, ran)], root)
         reasons.append([check.reason for check in checks.failing])
         shown.append(checks.shown()[-1].ended)
-        (root / "app.js").touch()
+        (root / "app.py").touch()
     assert "exit code 0 from: npm test 0" in outputs[0]
     assert reasons == [["exited with code 3"], []]
     assert "the line itself ended with code 3" in shown[0]
