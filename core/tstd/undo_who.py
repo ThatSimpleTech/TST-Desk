@@ -1,0 +1,209 @@
+"""Who changed a file: the undo store's bookkeeping of open calls (TD-5585).
+
+A look at the disk says *that* a file changed since the look before, never who
+did it. What is known is which calls ran in between. So every look books what
+it finds to all who may have done it:
+
+- nobody's call ran: the person did it, or a program of theirs;
+- one call ran: that call, unless something speaks against it;
+- several ran: all of them, and for each chat it isn't certain.
+
+Against a call speaks
+
+- that the file changed after the call had ended, or while the look before the
+  call was still going on (by the disk's own time for the file);
+- that the person changed this very file since the chat's last message;
+- that no look could be made before the call, or that the engine ended during it.
+
+A file tool names its paths. A change of theirs, seen before and after the tool
+ran, is the tool's, whoever else is at work.
+
+What nobody can see from outside: that a person saves a file which a command,
+running at that moment, had nothing to do with. If nothing above speaks for
+it, it is booked to the command.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+from collections.abc import Iterable
+from dataclasses import dataclass, field, replace
+from typing import Literal
+
+from .undo_scan import in_git
+
+By = Literal["this", "hand", "other_chat", "running", "unsure"]
+
+#: Marks a booking that something speaks against.
+DOUBT = "?"
+
+#: So many calls are kept one by one for a folder that is never looked at.
+_MANY = 100
+
+
+@dataclass(eq=False)
+class Call:
+    """One call that may change files. ``paths`` is None for one that may change any."""
+
+    session: str
+    call_id: str
+    paths: frozenset[bytes] | None = None
+    running: bool = False  # it has returned; the program it started goes on
+    look_began: int = 0  # when the look before it began, by this computer's clock
+    began: int = 0  # when that look was done, and the call could begin
+    ended: int | None = None  # when it returned, before the look after it
+    cut: bool = False  # no look before it, or the engine ended while it ran
+
+    @property
+    def token(self) -> str:
+        return f"{'j' if self.running else 'c'}:{self.session}"
+
+
+@dataclass
+class Watch:
+    """The calls that touched one folder since it was last looked at as a whole.
+
+    With each call stands whether it can reach the folder's ``.git`` only: a
+    chat with its own copy of the repository shares nothing else.
+    """
+
+    open: list[tuple[Call, bool]] = field(default_factory=list)
+    since: list[tuple[Call, bool]] = field(default_factory=list)
+    #: No whole look yet since the store was opened, or the last one failed:
+    #: there was a time in which nobody knows what happened.
+    gap: bool = True
+
+    def begin(self, call: Call, git_only: bool = False) -> None:
+        self.open.append((call, git_only))
+        if call.paths is None:
+            self.since.append((call, git_only))
+
+    def end(self, call: Call) -> None:
+        self.open = [(c, g) for c, g in self.open if c is not call]
+        if len(self.since) > _MANY:
+            self._merge()
+
+    def looked(self, booked: list[Call]) -> None:
+        """The whole folder was looked at, and *booked* have their share of what was found.
+
+        What still runs can have a part in what follows, and so can a call
+        that began since the booking.
+        """
+        over = {id(c) for c in booked} - {id(c) for c, _ in self.open}
+        self.since = [(c, g) for c, g in self.since if id(c) not in over]
+        self.gap = False
+
+    def _merge(self) -> None:
+        """Make one of each chat's calls that are over: nobody looks here, but others work near."""
+        still = {id(c) for c, _ in self.open}
+        merged: dict[tuple[str, bool, bool, bool], Call] = {}
+        kept = []
+        for call, git_only in self.since:
+            if id(call) in still:
+                kept.append((call, git_only))
+                continue
+            key = (call.session, call.running, call.cut, git_only)
+            one = merged.get(key)
+            if one is None:
+                merged[key] = replace(call, call_id="")
+                continue
+            one.look_began = min(one.look_began, call.look_began)
+            one.began = min(one.began, call.began)
+            one.ended = max(one.ended or 0, call.ended or 0)
+        self.since = [(call, key[3]) for key, call in merged.items()] + kept
+
+    def find(self, session: str, call_id: str) -> Call | None:
+        wanted = (session, call_id)
+        return next((c for c, _ in self.open if (c.session, c.call_id) == wanted), None)
+
+    def suspects(self, path: bytes, named: Call | None) -> list[Call]:
+        """Everybody who may have changed *path*; *named* is the file tool that has just ended."""
+        if named is not None:
+            others = (c for c, _ in self.open if c is not named and path in (c.paths or ()))
+            return [named, *others]
+        git = in_git(path)
+        return [c for c, git_only in self.since if git or not git_only]
+
+
+def booking(calls: Iterable[Call], doubt: bool = False) -> str:
+    """The suspects as the index keeps them: the same ones always give the same text."""
+    calls = list(calls)
+    tokens = {c.token for c in calls}
+    if tokens and (doubt or any(c.cut for c in calls)):
+        tokens.add(DOUBT)
+    return json.dumps(sorted(tokens))
+
+
+def by(booked: str, chat: str) -> By:
+    """How a booking looks from *chat*."""
+    tokens = set(json.loads(booked))
+    doubt = DOUBT in tokens
+    tokens.discard(DOUBT)
+    mine = {t for t in tokens if t[2:] == chat}
+    if not tokens:
+        return "hand"
+    if not mine:
+        return "other_chat"
+    if mine != tokens:
+        return "unsure"
+    if mine == {f"j:{chat}"}:
+        return "running"
+    return "unsure" if doubt else "this"
+
+
+def together(parts: Iterable[By]) -> By:
+    """One word for a file that changed several times: a word of its own only if all agree."""
+    words = set(parts)
+    return words.pop() if len(words) == 1 else "unsure"
+
+
+class Board:
+    """Tells the stores of overlapping folders about each other's calls.
+
+    One chat may work in a project's folder, another in a folder of that
+    project. And every copy of a repository shares its ``.git``.
+    """
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self._watches: dict[bytes, tuple[Watch, bytes]] = {}
+
+    def add(self, folder: bytes, repository: bytes) -> Watch:
+        """A watch for *folder*, or the one it has; it learns of what runs near it already."""
+        with self.lock:
+            watch, _ = self._watches.get(folder, (Watch(), b""))
+            self._watches[folder] = (watch, repository)
+            known = {id(c) for c, _ in watch.open}
+            for near, git_only in self.neighbours(folder):
+                for call, _ in near.open:
+                    if id(call) not in known:
+                        watch.begin(call, git_only)
+            return watch
+
+    def remove(self, folder: bytes) -> None:
+        with self.lock:
+            self._watches.pop(folder, None)
+
+    def neighbours(self, folder: bytes) -> list[tuple[Watch, bool]]:
+        """The other folders a call in *folder* may reach, and whether only their ``.git``.
+
+        Call it under ``lock``.
+        """
+        _watch, repository = self._watches[folder]
+        near = []
+        for other, (watch, theirs) in self._watches.items():
+            if other == folder:
+                continue
+            if _overlap(folder, other):
+                near.append((watch, False))
+            elif theirs == repository:
+                near.append((watch, True))
+        return near
+
+
+def _overlap(a: bytes, b: bytes) -> bool:
+    return (a + b"/").startswith(b + b"/") or (b + b"/").startswith(a + b"/")
+
+
+__all__ = ["DOUBT", "Board", "By", "Call", "Watch", "booking", "by", "together"]
