@@ -24748,3 +24748,31 @@ Left as it was:
 - `.jar` and `.jnlp` are shown in their folder on every system: where Java is installed it runs them.
 - "Class C" in the engine's sentences is "a step that can do lasting harm", as in the window (TD-5582). The codes of
   the errors stay.
+
+## 2026-12-28 — TD-5606: what a last check of the engine found (Class B)
+
+- While a value behind a credential's name, "Bearer" or a link's user is open and could still be hidden, what a
+  stream holds back waits for the value's end, not for half a second. Other option: show the start and hide the rest,
+  as before. Half a password was on the screen and in the chat's file. The price: a program that waits right after
+  `token: yes`, `http://web:8000` or `postgres://db.internal:5432` shows this end only when it goes on or ends.
+  `http://localhost:3000` and web addresses with a dot show as before.
+- `http://anna.smith:12345@` still reads as a computer and a port until the "@" comes. Other option: hold back every
+  such address. A server that says where it listens and then waits would look as if it hung.
+- A deletion is noted in `deleting.json` before its first step, and the next start finishes it. Other option: look for
+  halves at each start. A half chat can't be told from a damaged one. A deletion that failed with an error was told to
+  the person and is not finished behind their back.
+- When the words of a deleted chat could not be taken out of the search file, it is tried again after a minute, then
+  after twice as long each time, at most an hour. Other option: only at the next start, as before. An engine can run
+  for weeks.
+- The copy's search lists are made anew instead of merged. That is slower: some 4 s in place of 0.6 s with 150,000
+  messages, beside the work. A quit in that time stops it a second before its own 5 s are over, and the next start
+  does it. Other option: merge as before, and quit with the file clean. In small files merging left words behind.
+- The note that words are left is set by the search file itself, so that a version that doesn't know of it sets it too.
+- A cancelled turn has ended, without a line about it at the next start. "daemon shutdown" and "task cancelled" are
+  not a person's cancel: such a turn was cut off.
+- A list of scheduled jobs in which no entry is a job is damaged and kept. One bad entry beside good ones is left out,
+  as before.
+- `mcp-origins.yaml` had the same fault as the three files named and is kept in the same way.
+- Files kept as `.damaged-…` stay as they are when a chat is deleted, and the guide says that they can hold its title.
+  Other option: delete them. They are the only copy of what was damaged.
+- The name of a usage export has microseconds, and the file is owner-only like the audit export.

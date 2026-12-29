@@ -971,9 +971,12 @@ deleting a session takes its words out of the file, not only out of the
 results (TD-5568). For that the file is written anew beside the work, as
 `session_index.db.new`, so the words are gone a moment after the deletion, or
 when the app has quit. A stop in between is made good at the next start, and so
-is a file of an earlier version that still holds words of deleted sessions
-(TD-5569). The daemon fills it as events are written
-and, on start, catches up from each session's log, so sessions written before
+is a quit with so many messages that it would take longer than the few seconds a
+quit has, and a file of an earlier version that still holds words of deleted
+sessions (TD-5569). When it cannot be written anew (a full disk), that is tried
+again after a minute, then after ever longer pauses of up to an hour (TD-5606).
+The daemon fills it as events are written and, on start, catches up from each
+session's log, so sessions written before
 the index existed become searchable on the first start. It has no keys: delete
 the file to rebuild it from the logs that remain.
 

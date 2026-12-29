@@ -15,6 +15,8 @@ import pytest
 import yaml
 
 from tests.machine_helpers import Fleet, ask, recv_until, window
+from tests.platform_helpers import skip_posix_file_modes
+from tstd import data_version
 from tstd.config import ConfigError, McpConfig, default_config_yaml, load_config
 from tstd.config_recovery import (
     last_good_path,
@@ -39,6 +41,23 @@ def test_a_good_load_keeps_a_last_good_copy(tmp_path: Path) -> None:
     _, trouble = load_with_recovery(load_config, path)
     assert trouble is None
     assert last_good_path(path).read_text(encoding="utf-8") == GOOD
+
+
+@skip_posix_file_modes
+@pytest.mark.parametrize("text", [GOOD, BROKEN])
+def test_a_file_an_earlier_version_left_open_is_closed_at_the_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    """TD-5606: until the first change in Settings the others on the computer could read it."""
+    path = _config(tmp_path, text)
+    path.chmod(0o644)
+    with monkeypatch.context() as newer_folder:
+        newer_folder.setattr(data_version, "_read_only", data_version.NewerData(99, "9.9.9"))
+        load_with_recovery(load_config, path)
+    assert path.stat().st_mode & 0o777 == 0o644, "a newer version's folder is left as it is"
+    load_with_recovery(load_config, path)
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert path.read_text(encoding="utf-8") == text
 
 
 def test_a_write_that_lands_updates_the_copy(tmp_path: Path) -> None:

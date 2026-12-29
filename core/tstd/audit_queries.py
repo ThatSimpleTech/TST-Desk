@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import csv
 import json
+import os
 import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -342,10 +343,15 @@ def export_rows(
     return out
 
 
+def _owner_only(name: str, flags: int) -> int:
+    """A new export is 0600, as the audit log it is read from (TD-5606)."""
+    return os.open(name, flags, 0o600)
+
+
 def write_jsonl(rows: list[dict[str, object]], path: Path) -> int:
     """Write one JSON object per record. Returns rows written."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8") as f:
+    with open(path, "w", encoding="utf-8", opener=_owner_only) as f:
         for record in rows:
             f.write(json.dumps(record, ensure_ascii=False) + "\n")
     return len(rows)
@@ -354,7 +360,7 @@ def write_jsonl(rows: list[dict[str, object]], path: Path) -> int:
 def write_csv(rows: list[dict[str, object]], path: Path) -> int:
     """Write a header row plus one line per record. Returns data rows."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8", newline="") as f:
+    with open(path, "w", encoding="utf-8", newline="", opener=_owner_only) as f:
         writer = csv.DictWriter(f, fieldnames=list(_COLUMNS))
         writer.writeheader()
         writer.writerows(rows)

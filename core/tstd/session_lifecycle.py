@@ -22,7 +22,7 @@ import hashlib
 from collections.abc import Callable
 from pathlib import Path
 
-from . import folder_trust
+from . import deletion_note, folder_trust
 from .boundary_config import (
     BoundaryConfig,
     CapsSection,
@@ -31,6 +31,7 @@ from .boundary_config import (
     configured_spend_from_mapping,
 )
 from .config import ConfigError
+from .data_writes import write_off_loop
 from .logging import get_logger, redact_secrets, secret_spans
 from .policy import PolicyConfig, UnknownPolicyKey, policy_from_mapping
 from .protocol import BoundaryUpdate as BoundaryUpdateEvent
@@ -45,7 +46,7 @@ from .protocol import (
 )
 from .session import Session, SessionRegistry
 from .session_persist import SessionPersist
-from .session_store import SessionStore
+from .session_store import SessionRecord, SessionStore
 from .shell_sandbox import effective as effective_sandbox
 from .workspace_trust import WorkspaceConfigView, read_view
 
@@ -138,21 +139,55 @@ async def delete_session(
     if session is not None and session.turn_in_flight:
         return _busy(session_id, "deleted")
 
-    # Stop the loop before the session leaves the registry, so no orphaned
-    # task keeps writing into a log nothing will ever read.
-    runner = registry.get_runner(session_id)
-    if runner is not None:
-        await runner.cancel()
-    release(session_id)
-    await registry.remove(session_id)
-    # The folder before the row: after a stop between the two the chat is still
-    # listed and can be deleted again. The other way round nobody could see
-    # that its text is still there (TD-5569).
-    if persist is not None:
-        persist.remove(session_id)
-    await store.remove(session_id)
+    # A hard stop from here on: the next start finishes the deletion (TD-5606).
+    await write_off_loop(deletion_note.note, store.data_dir, session_id)
+    try:
+        # Stop the loop before the session leaves the registry, so no orphaned
+        # task keeps writing into a log nothing will ever read.
+        runner = registry.get_runner(session_id)
+        if runner is not None:
+            await runner.cancel()
+        release(session_id)
+        await registry.remove(session_id)
+        # The folder before the row: after a stop between the two the chat is still
+        # listed and can be deleted again. The other way round nobody could see
+        # that its text is still there (TD-5569).
+        if persist is not None:
+            persist.remove(session_id)
+        await store.remove(session_id)
+    except Exception:
+        # The person is told, and what is left stays the chat's: no start
+        # deletes it later without being asked again.
+        await write_off_loop(deletion_note.drop, store.data_dir, session_id)
+        raise
+    await write_off_loop(deletion_note.drop, store.data_dir, session_id)
     log.info("session deleted", extra={"extra_fields": {"session_id": session_id}})
     return None
+
+
+async def finish_deletions(store: SessionStore, persist: SessionPersist) -> list[SessionRecord]:
+    """Finish what a hard stop cut off, before a chat is listed (TD-5606).
+
+    Returns the rows that were still in the list. The chats' words in the
+    search file go later, with those of every chat it alone still knows.
+    """
+    rows = []
+    for session_id in await asyncio.to_thread(deletion_note.being_deleted, store.data_dir):
+        record = store.get(session_id)
+        try:
+            await asyncio.to_thread(persist.remove, session_id)
+        except OSError as e:
+            fields = {"session_id": session_id, "error": str(e)}
+            log.warning("deletion not finished", extra={"extra_fields": fields})
+            continue
+        if record is None:
+            await store.save()  # the row may still stand in the .bak
+        else:
+            await store.remove(session_id)
+            rows.append(record)
+        await write_off_loop(deletion_note.drop, store.data_dir, session_id)
+        log.info("deletion finished", extra={"extra_fields": {"session_id": session_id}})
+    return rows
 
 
 async def move_session(

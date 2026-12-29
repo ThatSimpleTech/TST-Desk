@@ -57,6 +57,7 @@ async def until_abort(stream: AsyncIterator[T], session: Abortable) -> AsyncIter
     """Yield *stream*'s items until it ends or the session's turn is aborted."""
     aborted = asyncio.ensure_future(session.wait_for_turn_abort())
     item: asyncio.Future[T] | None = None
+    missed: asyncio.CancelledError | None = None
     try:
         while True:
             item = asyncio.ensure_future(anext(stream))
@@ -74,12 +75,19 @@ async def until_abort(stream: AsyncIterator[T], session: Abortable) -> AsyncIter
         # it kept the request open until the next piece, and the stream could
         # not be closed over it: "session loop failed" (TD-5569).
         for wait in (item, aborted):
-            if wait is not None and not wait.done():
+            if wait is not None:
                 wait.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
+                # A cancel here is this task's own. Dropped, the task went on as
+                # if nobody had cancelled it (TD-5606); raised at once, the
+                # request would stay open.
+                try:
                     await over(wait)
+                except asyncio.CancelledError as e:
+                    missed = e
         with contextlib.suppress(Exception):
             await hang_up(stream)
+        if missed is not None:
+            raise missed
 
 
 class TurnAborted(RuntimeError):
@@ -103,8 +111,12 @@ async def call_until_abort(call: Awaitable[T], session: Abortable) -> T:
             return work.result()
         raise TurnAborted("the turn was stopped while this call was waiting")
     finally:
+        missed: asyncio.CancelledError | None = None
         for task in (work, aborted):
-            if not task.done():
-                task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await over(task)
+            task.cancel()
+            try:
+                await over(task)
+            except asyncio.CancelledError as e:  # this task's own, raised below (TD-5606)
+                missed = e
+        if missed is not None:
+            raise missed

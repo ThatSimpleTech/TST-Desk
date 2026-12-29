@@ -290,3 +290,22 @@ async def every_letter_comes_back(j: Job) -> None:
     lost = new.all("event_unreadable")
     true(not lost, "messages cannot be read after a restart")
     equal(came, said, "every turn after a restart")
+
+
+@job("A card of the Code page that is damaged is told by its name, and the others are there.")
+async def damaged_card_beside_good_ones(j: Job) -> None:
+    cards = j.data / "code-feed" / "cards"
+    cards.mkdir(parents=True)
+    for name in ("beds", "gate", "pond"):
+        (cards / f"{name}.json").write_text(json.dumps({"format": 1, "id": name, "title": name}))
+    damaged = {"a-half.json": b'{"format": 1, "id": "a-h', "fence.json": NO_TEXT, "z.json": b"[]"}
+    for name, holds_now in damaged.items():
+        (cards / name).write_bytes(holds_now)
+    window = await j.window()
+    feed = await window.ask("get_code_feed", "code_feed")
+    equal([card["id"] for card in feed["cards"]], ["beds", "gate", "pond"], "the cards")
+    told = sorted(row["file"] for row in feed["problems"])
+    equal(told, sorted(f"cards/{name}" for name in damaged), "the files that are told as damaged")
+    # Mended while the page is open: it is there without a question.
+    (cards / "fence.json").write_text('{"format": 1, "id": "fence", "title": "fence"}')
+    feed = await window.wait("code_feed", fits=lambda m: "fence" in str(m["cards"]))

@@ -17,7 +17,7 @@ import pytest
 
 from tests.machine_helpers import eventually
 from tests.test_loop import make_config, start_loop, wait_for_turn
-from tstd.abortable import hang_up, until_abort
+from tstd.abortable import call_until_abort, hang_up, until_abort
 from tstd.mock import MockProvider, Script
 from tstd.provider import (
     ChatCompletionRequest,
@@ -224,3 +224,47 @@ async def test_a_further_cancel_does_not_break_the_hanging_up_off(busy: bool, fi
         with contextlib.suppress(asyncio.CancelledError):
             await task
         assert not connection.open, (at, second, third)
+
+
+async def _three_pieces() -> AsyncIterator[int]:
+    for piece in range(3):
+        await asyncio.sleep(0)
+        yield piece
+
+
+async def _side_call() -> str:
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    return "ok"
+
+
+@pytest.mark.parametrize("way", ["a reply", "a side call"])
+async def test_a_cancel_while_the_wait_winds_up_is_not_lost(way: str) -> None:
+    """TD-5606: it was dropped at 3 of these moments, and the task went on as if nobody
+    had cancelled it."""
+    session = Session("/tmp/ws")
+    went_on: list[int] = []
+
+    async def chat() -> None:
+        if way == "a reply":
+            async for _piece in until_abort(_three_pieces(), session):
+                pass
+        else:
+            assert await call_until_abort(_side_call(), session) == "ok"
+        went_on.append(1)
+        await asyncio.sleep(0.02)
+        went_on.append(2)
+
+    tried = 0
+    for at in range(40):
+        went_on.clear()
+        task = asyncio.create_task(chat())
+        await _steps(at)
+        if went_on:
+            break
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert not went_on, at
+        tried += 1
+    assert tried > 5

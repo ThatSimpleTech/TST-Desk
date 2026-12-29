@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 
 from tests.machine_helpers import Fleet, ask, eventually, recv_until, window
-from tstd import data_version, store_recovery
+from tstd import data_version, device_trust, phone_permissions, store_recovery
 from tstd.artifacts import ArtifactStore
 from tstd.context_pins import load_pins, pins_file
 from tstd.desktop.permissions import FLAG_NAME, load_shown, mark_shown
@@ -116,6 +116,12 @@ def _copy(path: Path, mark: str = "damaged") -> bytes:
             {"type": "set_remote_attach", "enabled": False},
             "setup_state",
         ),
+        (  # TD-5606
+            "phone-permissions.yaml",
+            "setting",
+            {"type": "set_phone_permission", "capability": "mcp_servers", "enabled": True},
+            "setup_state",
+        ),
     ],
 )
 async def test_a_damaged_file_of_the_data_folder_is_kept_and_told(
@@ -157,6 +163,40 @@ async def test_a_damaged_file_of_the_data_folder_is_kept_and_told(
         await ws.send(json.dumps({"type": "list_sessions"}))
         seen = await recv_until(ws, lambda f: f["type"] in ("store_recovered", "session_list"))
     assert seen["type"] == "session_list", seen
+
+
+@pytest.mark.parametrize("damage", [NOT_TEXT, BROKEN, ANOTHER_SHAPE])
+@pytest.mark.parametrize("name", ["device-trust.yaml", "mcp-origins.yaml"])
+async def test_a_damaged_file_about_devices_is_kept_and_told(
+    tmp_path: Path, fleet: Fleet, name: str, damage: bytes
+) -> None:
+    """TD-5606: at the start, and one damaged later before the next save."""
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / name).write_bytes(damage)
+    daemon = await fleet.start(data)
+    async with window(daemon) as ws:
+        told = await ask(ws, {"type": "run_diagnostics"}, "store_recovered")
+        assert told["store"] == "setting"
+    assert _copy(data / name) == damage
+
+    later = b"7"
+    (data / name).write_bytes(later)
+    if name == "device-trust.yaml":
+        device_trust.save(data, {})
+    else:
+        phone_permissions.save_origins(data, {})
+    assert later in {path.read_bytes() for path in data.glob(f"{name}.damaged-*")}
+
+
+def test_a_permission_file_that_can_be_read_is_not_set_aside(tmp_path: Path) -> None:
+    """Nor one of a newer version, whose shape this one does not know."""
+    for name, holds in (("phone-permissions.yaml", "grants"), ("device-trust.yaml", "devices")):
+        for good in ("", "version: 1\n", f"version: 1\n{holds}:\n", "version: 2\nnew: [1]\n"):
+            (tmp_path / name).write_text(good, encoding="utf-8")
+            phone_permissions.keep_if_damaged(tmp_path / name, holds)
+            assert [path.name for path in tmp_path.iterdir()] == [name]
+        (tmp_path / name).unlink()
 
 
 async def test_a_file_found_damaged_while_it_runs_is_told_to_every_window(

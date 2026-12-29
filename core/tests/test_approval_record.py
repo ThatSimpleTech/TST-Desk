@@ -84,7 +84,9 @@ async def _park(session: Session, call: str) -> asyncio.Task[Any]:
         )
     )
     for _ in range(200):
-        if session.get_pending_approval(call) is not None:
+        # The card is there a moment before the chat waits for it, and a Stop
+        # in between is not for it (TD-5606).
+        if session.get_pending_approval(call) and session.state == "awaiting_approval":
             return task
         await asyncio.sleep(0.01)
     raise AssertionError("never parked")

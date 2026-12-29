@@ -35,7 +35,8 @@ from ..protocol import (
     TurnOutcome,
 )
 from ..questions import question_text
-from ..session import SHUTDOWN_REASON, Session
+from ..session import Session
+from ..turn_seal import SHUTDOWN_REASON
 from .email_delivery import deliver_job
 from .grace import _clock
 from .history import RunTrigger, append_run, close_waiting_run

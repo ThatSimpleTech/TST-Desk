@@ -78,6 +78,7 @@ class ShutdownBudget:
         self._lock = threading.Lock()
         self._timer: threading.Timer | None = None
         self._data_dir: Path | None = None
+        self._ends_at: float | None = None
         self._finished = False
         self._expired = False
 
@@ -93,10 +94,16 @@ class ShutdownBudget:
             if self._timer is not None or self._finished or self._expired:
                 return
             self._data_dir = data_dir
+            self._ends_at = time.monotonic() + self._seconds
             timer = threading.Timer(self._seconds, self._expire)
             timer.daemon = True
             self._timer = timer
         timer.start()
+
+    def left(self) -> float | None:
+        """The seconds until it ends the process, or None when nobody armed it."""
+        with self._lock:
+            return None if self._ends_at is None else self._ends_at - time.monotonic()
 
     def finish(self) -> None:
         """Cleanup returned. The timer must not exit the process."""

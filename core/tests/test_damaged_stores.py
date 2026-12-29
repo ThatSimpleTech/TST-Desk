@@ -158,10 +158,23 @@ def _draft(tmp_path: Path, instruction: str) -> JobDraft:
     )
 
 
-def test_a_damaged_jobs_file_is_kept_and_read_back_from_its_backup(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"version": 1, "jobs": [{"id": "trunc',
+        # TD-5606: good JSON and no jobs. It read as an empty list, and the next
+        # save put it over the backup.
+        '["no job", 1]',
+        '{"version": 1, "jobs": ["no job"]}',
+        '{"jobs": {"id": "j1"}}',
+    ],
+)
+def test_a_damaged_jobs_file_is_kept_and_read_back_from_its_backup(
+    tmp_path: Path, text: str
+) -> None:
     save_job(tmp_path, _draft(tmp_path, "first"))
     save_job(tmp_path, _draft(tmp_path, "second"))  # the backup now holds "first"
-    original = _damaged(jobs_path(tmp_path), '{"version": 1, "jobs": [{"id": "trunc')
+    original = _damaged(jobs_path(tmp_path), text)
 
     jobs = list_jobs(tmp_path)
 

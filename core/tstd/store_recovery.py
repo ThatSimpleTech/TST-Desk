@@ -49,8 +49,9 @@ class Recovery:
     memory_only: bool = False
 
 
-#: The temp files of a save of config.yaml or of the stars, as ``mkstemp`` names them.
-_UNFINISHED = re.compile(r"(?:config\.yaml|\.session_stars\.)[a-z0-9_]{8}\.tmp")
+#: The temp files of a save of config.yaml, the stars or the deletions under way,
+#: as ``mkstemp`` names them.
+_UNFINISHED = re.compile(r"(?:config\.yaml|\.session_stars\.|\.deleting\.json\.)[a-z0-9_]{8}\.tmp")
 _UNFINISHED_AGE_S = 24 * 60 * 60
 
 

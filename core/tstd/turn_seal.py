@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 from .protocol import (
     CostUpdate,
     DaemonEvent,
+    SessionState,
     TurnComplete,
     TurnRetried,
     UserTurn,
@@ -42,6 +43,12 @@ CUT_BY_CRASH = (
 INTERRUPTED_BY_RESTART = "interrupted_by_restart"
 # The loop itself raised, so it never reported the turn it was in (TD-5507).
 LOOP_CRASHED = "loop_crashed"
+# The reason a clean stop gives each loop it ends (TD-5018). Like a revive's
+# ``running``, it is the daemon's lifecycle, not use of the chat: neither
+# moves the row's ``updated_at`` (TD-5201).
+SHUTDOWN_REASON = "daemon shutdown"
+# The reason of a loop whose task was cancelled and its session was not.
+TASK_CANCELLED = "task cancelled"
 # The result a review a restart cut off gets (TD-5158).
 REVIEW_CUT_BY_RESTART = "Not reviewed: TST Desk restarted during the review."
 
@@ -50,6 +57,15 @@ REVIEW_CUT_BY_RESTART = "Not reviewed: TST Desk restarted during the review."
 _IN_A_TURN = frozenset(
     {"assistant_delta", "assistant_reasoning", "tool_call", "tool_result", "shell_output"}
 )
+
+
+def ends_by_cancel(state: object, reason: object) -> bool:
+    """Whether a ``session_state`` ended the chat's turn: it was cancelled (TD-5606).
+
+    A cancelled turn gets no ``turn_complete``. Not when the app's own end
+    cancelled the loop: that turn was cut off.
+    """
+    return state == "cancelled" and reason not in (SHUTDOWN_REASON, TASK_CANCELLED)
 
 
 def began_before(rows: Sequence[tuple[int, str]]) -> bool:
@@ -63,17 +79,19 @@ def began_before(rows: Sequence[tuple[int, str]]) -> bool:
 
 
 def open_turn(events: Sequence[DaemonEvent]) -> bool:
-    """True when the last turn to start has no ``turn_complete`` after it."""
+    """True when the last turn to start has no ``turn_complete`` and no cancel after it."""
     last_user = 0
-    last_complete = 0
+    last_end = 0
     for event in events:
         if isinstance(event, UserTurn | TurnRetried):
             last_user = max(last_user, event.seq)
-        elif isinstance(event, TurnComplete):
-            last_complete = max(last_complete, event.seq)
-    if not last_user and not last_complete:
+        elif isinstance(event, TurnComplete) or (
+            isinstance(event, SessionState) and ends_by_cancel(event.state, event.reason)
+        ):
+            last_end = max(last_end, event.seq)
+    if not last_user and not last_end:
         return began_before([(event.seq, event.type) for event in events])
-    return last_user > last_complete
+    return last_user > last_end
 
 
 def crashed_turn(

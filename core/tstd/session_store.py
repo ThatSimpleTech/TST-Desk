@@ -450,6 +450,14 @@ class SessionStore:
         await self._keep_meta(record)
         return True
 
+    @property
+    def data_dir(self) -> Path:
+        return self._path.parent
+
+    async def save(self) -> None:
+        """Write the list as it is; the ``.bak`` is then the one before."""
+        await self._persist()
+
     async def remove(self, session_id: str) -> None:
         """Drop a session from the store and persist."""
         self._meta.pop(session_id, None)

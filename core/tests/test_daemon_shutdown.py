@@ -237,8 +237,11 @@ class TestShutdownBudget:
         codes: list[int] = []
         budget = ShutdownBudget(seconds=30, exit_process=codes.append)
         try:
+            assert budget.left() is None
             budget.arm(tmp_path)
             assert budget.pending
+            left = budget.left()
+            assert left is not None and 0 < left <= 30
             budget.finish()
             budget._expire()
             assert codes == []
