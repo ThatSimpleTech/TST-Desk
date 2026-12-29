@@ -316,15 +316,15 @@ def stores_of(data_dir: Path) -> list[UndoStore]:
     return [UndoStore.for_project(home, Path(os.fsdecode(f))) for f in room.known_folders()]
 
 
-def close_all(data_dir: Path, *, at_quit: bool = False) -> None:
-    """Let go of every store of a data folder: the engine ends. *at_quit*: in the time that
-    a quit has, however busy the disk is (``sqlite_close.py``)."""
+def close_all(data_dir: Path, *, until: float | None = None) -> None:
+    """Let go of every store of a data folder: the engine ends. After *until* SQLite's logs
+    stay beside the databases (``sqlite_close.py``)."""
     home = Path(os.path.realpath(data_dir))
     with _shared:
         stores = [_stores.pop(key) for key in list(_stores) if key[0] == home]
         room = _rooms.pop(home, None)
     if room is not None:
-        room.quits = at_quit
+        room.closes_until = until
     for store in stores:
         store.close()
     if room is not None:

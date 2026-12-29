@@ -51,7 +51,7 @@ from .audit_pending import PendingWrites
 from .audit_structure import StructureMismatch
 from .audit_tamper import record_lost_at_quit
 from .logging import get_logger
-from .sqlite_close import close_with_log
+from .sqlite_close import close_by
 
 log = get_logger("tstd.audit_keep")
 
@@ -308,7 +308,7 @@ class KeepingStore(GuardedStore):
             self._conn.execute(f"PRAGMA busy_timeout={CLOSE_WAIT_MS}")
         self._waits_short = self._conn
 
-    def _close_keeping(self, *, at_quit: bool = False) -> None:
+    def _close_keeping(self, until: float | None = None) -> None:
         """Try the kept ops once, briefly; count and note the rest as lost; close.
 
         Never raises, and returns within a few short waits.
@@ -324,9 +324,9 @@ class KeepingStore(GuardedStore):
             folder = self._folder()
             if lost and folder is not None:
                 record_lost_at_quit(folder, lost)
-            if at_quit:
+            if until is not None:
                 with contextlib.suppress(sqlite3.Error):
-                    close_with_log(self._conn, self._live)
+                    close_by(self._conn, self._live, until)
             self._drop()
 
     def verify_chain(self) -> ChainReport:

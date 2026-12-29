@@ -19281,8 +19281,9 @@ could also take so long on a busy disk that the engine was killed in the middle 
 - [x] A quit no longer begins an answer in its last second that would be cut and paid for twice
 - [x] **Stop everything and quit** and the new `tst stop` end each turn as Stop does. Nothing goes on after the next
       start, also not in chats that the engine had not opened yet. A message that waited behind a turn waits for Send
-- [x] A quit no longer waits for the disk once for each chat and twice for each database: with a disk that takes 0.6 s
-      for each wait it was killed after 5 s, and now ends after about 1 s. The limit is the same
+- [x] A quit no longer waits for the disk once for each chat and twice for each database, but only while the disk is
+      quick: with one that takes 0.6 s for each wait it was killed after 5 s, and now ends after 1 to 2 s. The limit is
+      the same
 - [x] Killed at any moment of an update or a quit, no message, no answer and no point of undo is lost, and no step is
       done twice
 - [ ] The packaged app doesn't bring the `tst` command, so `tst stop` runs from a source checkout only

@@ -1246,6 +1246,11 @@ class DaemonState:
 # them finish before it cancels them (TD-5023).
 DRAIN_POLL_SECONDS = 0.2
 SHUTDOWN_SETTLE_SECONDS = 1.5
+
+#: So long, once no turn works any more, a quit empties the databases' logs, for which it waits
+#: for the disk. After it they stay as they are (``sqlite_close.py``, TD-5603).
+QUIT_EMPTIES_LOGS_SECONDS = 0.5
+
 DRAINING_MESSAGE = (
     "TST Desk is about to restart. Your message was not sent; send it again in a few seconds."
 )
@@ -1770,6 +1775,8 @@ class Daemon:
         self._shutdown_trigger: str | None = None
         #: Who asked to end all work with the engine (``shutdown`` with ``stop_work``, TD-5603).
         self._ends_work: Approver | None = None
+        #: Until when a quit empties the databases' logs (``sqlite_close.py``).
+        self._logs_until: float | None = None
         # Refuses new local turns during a drain and for all of shutdown
         # (TD-5023).
         self._drain = DrainHold()
@@ -4473,6 +4480,7 @@ class Daemon:
             busy = _stops
         await self._wait_for_open_turns(SHUTDOWN_SETTLE_SECONDS, busy=busy)
         phases = ShutdownPhases()
+        self._logs_until = time.monotonic() + QUIT_EMPTIES_LOGS_SECONDS
         # TD-5574: the turns' own rows first, before anything else takes of the 5 s.
         if self._audit_writer is not None:
             await phases.run("audit_turns", self._audit_writer.settle(held=False))
@@ -4482,13 +4490,14 @@ class Daemon:
             # After every chat and summary that was under way: a model call has its row
             # when it is cut off, which went missing when the log was closed first (TD-5574).
             if self._audit_writer is not None:
-                await phases.run("audit", self._audit_writer.close())
+                await phases.run("audit", self._audit_writer.close(self._logs_until))
                 self._audit_writer = None
             self._audit_forward.close()
             await phases.run("provider", self._close_provider_clients())
             # No chat takes a point any more (``_shutdown_subsystems``).
             await phases.run(
-                "undo_store", asyncio.to_thread(close_undo_stores, self.data_dir, at_quit=True)
+                "undo_store",
+                asyncio.to_thread(close_undo_stores, self.data_dir, until=self._logs_until),
             )
             # Last: every step above may still log an event or change a chat's
             # row, and no write into the data folder may land after run()
@@ -4664,7 +4673,7 @@ class Daemon:
         self._session_index.flush()
         left = self._shutdown_budget.left()
         within = None if left is None else left - _INDEX_CLOSE_S
-        self._session_index.close(within, at_quit=True)
+        self._session_index.close(within, until=self._logs_until)
 
     async def _close_provider_clients(self) -> None:
         """Drop HTTP pools opened for this process. Never logs a secret."""
@@ -4971,8 +4980,8 @@ class Daemon:
             # At its start the log may not have the message yet (``not_in_the_log``).
             goes_on = "works" if cut_off or stood.step["at"] == "start" else None
         if goes_on is None and has_conversation:
-            rows = await asyncio.to_thread(self._session_persist.load_queue, record.session_id)
-            if any(row.get("came_in_hold") for row in rows):
+            look = self._session_persist.queue_begins
+            if await asyncio.to_thread(look, record.session_id):
                 goes_on = "works"  # its message came before the restart, and begins (TD-5603)
         return state, tail.last_seq if tail is not None else 0, cut_off and not goes_on, goes_on
 

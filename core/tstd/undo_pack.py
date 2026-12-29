@@ -35,7 +35,7 @@ import zlib
 from collections.abc import Iterator
 from pathlib import Path
 
-from .sqlite_close import close_with_log
+from .sqlite_close import close_by
 from .undo_place import owner_only
 
 #: What stands for a content in the index: the first byte says what follows.
@@ -354,12 +354,12 @@ class Pack:
     def note_folder(self, name: str, path: bytes) -> None:
         self.db.execute("insert or replace into folders values(?,?)", (name, path))
 
-    def close(self, *, at_quit: bool = False) -> None:
+    def close(self, *, until: float | None = None) -> None:
         with self.lock:
             self._waiting, self._buffer = {}, bytearray()
             self._close_segment()
-            if at_quit:
-                close_with_log(self.db, self.folder / "pack.db")
+            if until is not None:
+                close_by(self.db, self.folder / "pack.db", until)
             self.db.close()
 
 

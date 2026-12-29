@@ -115,8 +115,8 @@ class Room:
         self.copier = Copier()
         self._suspect: set[Path] = set()  # databases that gave an error only a broken one gives
         self._packs: dict[str, Held] = {}
-        #: The engine ends: the databases close without waiting for the disk (TD-5603).
-        self.quits = False
+        #: The engine ends: until when the databases' logs are emptied (``sqlite_close.py``).
+        self.closes_until: float | None = None
         self._mine = DataDirLock(self.folder)
 
     def enter(self) -> None:
@@ -209,7 +209,7 @@ class Room:
             if not held.users:
                 del self._packs[pack]
                 self.copier.forget(held.big)
-                held.pack.close(at_quit=self.quits)
+                held.pack.close(until=self.closes_until)
 
     def tidy(self, held: Held, *, thorough: bool = True) -> None:
         """Drop every content of *held* that no folder's index names any more.

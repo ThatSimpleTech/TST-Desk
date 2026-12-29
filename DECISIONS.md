@@ -25773,10 +25773,9 @@ Left as it was:
   way is to refuse while the app is open, but then nobody could end work that a window no longer answers for.
 - `tst stop` prints the names of the chats that it stopped. `tst drain` prints ids only, as its output goes into the
   logs of a deploy.
-- At a quit the databases are closed without emptying SQLite's log into them. The log stays beside the file, as after a
-  kill, and the next start reads it. After a power cut in the seconds after a quit, the last commits of the undo and
-  the search may be missing, as after one while the app runs. The audit log waits for the disk at every row.
-  Other options: a longer limit, or closing the databases side by side. The first leaves the cause, the second still
-  waits for a disk that does one thing at a time.
-- An older version that opens a newer version's folder reads the search file without that log, so the words of the
-  last session before the quit are missing there.
+- A quit empties SQLite's logs into the databases for half a second at most, once no turn works any more. After that the
+  log stays beside the file, as after a kill, and the next start reads it. With a quick disk nothing changes. With a busy
+  one, a power cut in the seconds after a quit may cost the last commits of the undo and the search, as one does while
+  the app runs. The audit log waits for the disk at every row.
+  Other options: never to empty them at a quit. But then an older version that only reads the folder doesn't find the last
+  words in the search, and SQLite makes a file beside the log to read it. Or a longer limit, which leaves the cause.

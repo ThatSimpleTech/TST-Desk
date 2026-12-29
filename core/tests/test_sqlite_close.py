@@ -1,23 +1,28 @@
-"""Closing the engine's databases without waiting for the disk (TD-5603)."""
+"""Closing the engine's databases at a quit, however busy the disk is (TD-5603)."""
 
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
+import time
 from pathlib import Path
 
 import pytest
 
 from tests.machine_helpers import Fleet, recv_until, window
 from tests.test_two_daemons import _open
+from tstd import daemon as daemon_module
 from tstd import data_version, sqlite_close
 from tstd.audit import AuditStore
 from tstd.mock import MockProvider, Script
 from tstd.protocol import UserTurn
 from tstd.session_index import SessionIndex
-from tstd.sqlite_close import close_with_log
+from tstd.sqlite_close import close_by
 from tstd.undo_index import Index
 from tstd.undo_pack import Pack, connect
+
+LATE = 0.0  # a moment that is over: no disk answers before it
 
 
 def _rows(path: Path) -> list[int]:
@@ -41,7 +46,7 @@ def test_the_log_stays_and_nothing_is_written_into_the_database(tmp_path: Path) 
     db = _written(path)
     before = path.read_bytes()
     log = path.with_name("a.db-wal").read_bytes()
-    close_with_log(db, path)
+    close_by(db, path, LATE)
     # The database is only written, and the disk only waited for, when the log is emptied.
     assert path.read_bytes() == before
     assert path.with_name("a.db-wal").read_bytes() == log
@@ -51,13 +56,38 @@ def test_the_log_stays_and_nothing_is_written_into_the_database(tmp_path: Path) 
     assert not path.with_name("a.db-wal").exists()  # that connection closed the usual way
 
 
+def test_while_the_disk_answers_the_log_is_emptied(tmp_path: Path) -> None:
+    """An older version that only reads the folder finds all of it, and makes no file there."""
+    path = tmp_path / "a.db"
+    close_by(_written(path), path, time.monotonic() + 60)
+    assert [p.name for p in tmp_path.iterdir()] == ["a.db"]
+    assert _rows(path) == list(range(50))
+
+
+def test_a_disk_that_answers_too_late_is_waited_for_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    waits: list[int] = []
+    until = time.monotonic() + 60
+
+    def slow(file: int) -> None:
+        waits.append(file)
+        monkeypatch.setattr(time, "monotonic", lambda: until + 1)
+
+    monkeypatch.setattr(os, "fsync", slow)
+    for name in ("a.db", "b.db"):
+        close_by(_written(tmp_path / name), tmp_path / name, until)
+        assert (tmp_path / f"{name}-wal").stat().st_size
+    assert len(waits) == 1
+
+
 def test_closed_again_and_again_nothing_is_lost(tmp_path: Path) -> None:
     path = tmp_path / "a.db"
-    close_with_log(_written(path), path)
+    close_by(_written(path), path, LATE)
     for x in range(50, 60):
         db = connect(path)
         db.execute("insert into t values(?)", (x,))
-        close_with_log(db, path)
+        close_by(db, path, LATE)
     assert _rows(path) == list(range(60))
 
 
@@ -69,7 +99,7 @@ def test_without_a_reader_it_closes_the_usual_way(
 
     monkeypatch.setattr(sqlite_close, "_reader", no_reader)
     path = tmp_path / "a.db"
-    close_with_log(_written(path), path)
+    close_by(_written(path), path, LATE)
     assert not path.with_name("a.db-wal").exists()
     assert _rows(path) == list(range(50))
 
@@ -78,15 +108,12 @@ def test_no_file_is_made_in_a_newer_versions_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = tmp_path / "a.db"
-    close_with_log(_written(path), path)
+    close_by(_written(path), path, LATE)
     path.with_name("a.db-shm").unlink()
     there = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
     newer = data_version.NewerData(99, "99.0.0")
     monkeypatch.setattr(data_version, "_read_only", newer)
-    close_with_log(
-        sqlite3.connect(f"{path.as_uri()}?mode=ro&immutable=1", uri=True),
-        path,
-    )
+    close_by(sqlite3.connect(f"{path.as_uri()}?mode=ro&immutable=1", uri=True), path, LATE)
     assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == there
 
 
@@ -100,7 +127,7 @@ def test_the_engines_own_databases_close_that_way(tmp_path: Path) -> None:
     pack = Pack(tmp_path)
     pack.note_folder("k", b"/w")
     for one in (audit, search, index, pack):
-        one.close(at_quit=True)
+        one.close(until=LATE)
     left = {p.name for p in tmp_path.glob("*.db-wal") if p.stat().st_size}
     assert left == {"audit.db-wal", "session_index.db-wal", "index.db-wal", "pack.db-wal"}
     again = Index(tmp_path / "index.db")
@@ -108,11 +135,13 @@ def test_the_engines_own_databases_close_that_way(tmp_path: Path) -> None:
     again.close()
 
 
+@pytest.mark.parametrize("quick", [True, False])
 async def test_a_quit_waits_for_the_disk_as_little_with_many_chats(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, quick: bool
 ) -> None:
     """The chat list was written once for each open chat, one after the other, and each
     database emptied its log: with a busy disk the 5 s of a quit ended before that."""
+    monkeypatch.setattr(daemon_module, "QUIT_EMPTIES_LOGS_SECONDS", 60.0 if quick else LATE)
     fleet = Fleet(monkeypatch)
     try:
         provider = MockProvider(default=Script(kind="text", content="Fine."))
@@ -133,9 +162,10 @@ async def test_a_quit_waits_for_the_disk_as_little_with_many_chats(
         monkeypatch.setattr(daemon._session_store, "_persist_sync", counted)
         await fleet.stop(daemon)
         assert 1 <= len(writes) <= 2
-        logs = {p.name for p in (tmp_path / "d").glob("*.db-wal") if p.stat().st_size}
-        assert logs == {"audit.db-wal", "session_index.db-wal"}
-        # The next start reads it all from there.
+        logs = {p.name for p in (tmp_path / "d").glob("*.db-*")}
+        assert (logs == set()) is quick
+        assert quick or {"audit.db-wal", "session_index.db-wal"} <= logs
+        # The next start reads it all, from there too.
         again = await fleet.start(tmp_path / "d", provider=provider)
         assert [hit.session_id for hit in again._session_index.search("hello")] == [chats[0]]
         assert again._audit_writer is not None
@@ -150,7 +180,7 @@ def test_what_a_newer_versions_quit_left_in_the_log_is_searched_too(
     index = SessionIndex(tmp_path)
     index.observe(UserTurn(session_id="s1", turn_id="t1", content="about zoneinfo", seq=1))
     index.flush()
-    index.close(at_quit=True)
+    index.close(until=LATE)
     there = {p.name for p in tmp_path.iterdir()}
     held = {p.name: p.read_bytes() for p in tmp_path.glob("*.db*") if not p.name.endswith("shm")}
     monkeypatch.setattr("tstd.session_index.read_only", lambda: object())

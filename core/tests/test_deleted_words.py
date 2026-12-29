@@ -332,7 +332,7 @@ def test_the_words_go_with_one_wait_for_the_disk_and_none_when_it_is_late(
             index._clear_until = 0.0  # the disk took all the time there was
 
         monkeypatch.setattr(session_index, late_after, slow)
-    index.close(within=60, at_quit=True)
+    index.close(within=60, until=0.0)
     assert len(waits) == (1 if late_after is None else 0)
     again = SessionIndex(tmp_path)
     try:
@@ -555,9 +555,11 @@ async def test_a_quit_gives_the_cleaning_no_more_than_its_own_time(
     given: list[float | None] = []
     close = SessionIndex.close
 
-    def closing(self: SessionIndex, within: float | None = None, *, at_quit: bool) -> None:
+    def closing(
+        self: SessionIndex, within: float | None = None, *, until: float | None = None
+    ) -> None:
         given.append(within)
-        close(self, within, at_quit=at_quit)
+        close(self, within, until=until)
 
     monkeypatch.setattr(SessionIndex, "close", closing)
     daemon._shutdown_budget.arm(tmp_path)

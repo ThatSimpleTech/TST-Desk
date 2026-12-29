@@ -197,16 +197,16 @@ class AuditWriter:
         if self._drain_task is not None:
             await self._queue.join()
 
-    async def close(self) -> None:
+    async def close(self, until: float | None = None) -> None:
         """Flush pending work, drain the queue, stop the drain task, and close
-        the store. The engine ends: the disk is not waited for (TD-5603)."""
+        the store: *until* as in :meth:`AuditStore.close`."""
         await self.settle(held=True)
         if self._drain_task is not None:
             self._drain_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await self._drain_task
             self._drain_task = None
-        await asyncio.to_thread(self._store.close, at_quit=True)
+        await asyncio.to_thread(self._store.close, until=until)
 
     async def read_cut_turn_spend(
         self, session_id: str, folder: Path | None = None, since: float = 0.0

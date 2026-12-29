@@ -60,7 +60,7 @@ from .protocol import (
     DaemonEvent,
     UserTurn,
 )
-from .sqlite_close import close_with_log
+from .sqlite_close import close_by
 
 log = get_logger("tstd.session_index")
 
@@ -242,11 +242,11 @@ class SessionIndex:
                 return False
             return True
 
-    def close(self, within: float | None = None, *, at_quit: bool = False) -> None:
+    def close(self, within: float | None = None, *, until: float | None = None) -> None:
         """Close the file. The words of a deleted chat go first, as they went before
         the deletion was answered. That takes seconds in a big file: when it isn't
-        done *within* so many, the next start does it (TD-5606). *at_quit* leaves
-        SQLite's log beside the file (``sqlite_close.py``)."""
+        done *within* so many, the next start does it (TD-5606). After *until*
+        SQLite's log stays beside the file (``sqlite_close.py``)."""
         if within is not None:
             self._clear_until = time.monotonic() + within
         self._closing.set()
@@ -258,8 +258,8 @@ class SessionIndex:
                 self._reader = None
         with self._lock:
             if self._conn is not None:
-                if at_quit:
-                    close_with_log(self._conn, self._path)
+                if until is not None:
+                    close_by(self._conn, self._path, until)
                 self._conn.close()
                 self._conn = None
 
