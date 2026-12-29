@@ -1783,6 +1783,29 @@
 		max-height: calc(30vh + 56px);
 	}
 
+	/* As on a phone: the chat keeps the height of the message box with Stop, and the
+	   open card gives of its own, down to its name, what is asked and the answers.
+	   What the window then has no room for, the lines last, is scrolled to
+	   (routes/+layout.svelte), and the list stays where it is. */
+	:root[data-look="modern"] main:has(> :is([data-part~="bar"], [data-part~="bar-folded"])) {
+		grid-template-rows: auto auto auto minmax(calc(110 / 24 * 1lh), 1fr) repeat(7, auto) minmax(30px, auto);
+	}
+
+	:root[data-look="modern"] main > [data-part~="bar"]:has(> [data-part~="card"]:not([data-state~="folded"])) {
+		min-height: min(200px, 100vh - 160px);
+	}
+
+	/* A line that could scroll would give of its height too. */
+	:root[data-look="modern"] main > [data-part~="bar-folded"] {
+		overflow: clip;
+	}
+
+	:root[data-look="modern"] main:has(> :is([data-part~="bar"], [data-part~="bar-folded"])) [data-part~="rail"] {
+		position: sticky;
+		top: 0;
+		height: 100vh;
+	}
+
 	@container request (min-width: 600px) {
 		:root[data-look="modern"] main > [data-part~="approval-bar"] > [data-part~="approval-card"] ~ [data-part~="approval-card"] [data-part~="approval-actions"] {
 			align-self: end;

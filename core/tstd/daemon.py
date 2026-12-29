@@ -6234,7 +6234,7 @@ class Daemon:
             if rule is None and pending.decision_class.value == "C":
                 return build_error(
                     "class_c_not_always_allowable",
-                    "Class C actions can never be always-allowed",
+                    "Steps that can do lasting harm can never be always-allowed",
                 )
             if rule is None:
                 return build_error(

@@ -14,7 +14,7 @@
 		setPinQuery,
 		startContextPins,
 	} from '../context-pins.svelte.js';
-	import { isTauri } from '../open-file';
+	import { pickPath, PINS_ELSEWHERE } from '../pick-folder';
 
 	let { workspacePath }: { workspacePath: string } = $props();
 
@@ -27,14 +27,8 @@
 	let visible = $derived(filterPins(contextPins.pins, contextPins.query));
 
 	async function pick(directory: boolean): Promise<void> {
-		if (!isTauri()) return;
-		const { open } = await import('@tauri-apps/plugin-dialog');
-		const chosen = await open({
-			defaultPath: workspacePath,
-			directory,
-			multiple: false,
-		});
-		if (typeof chosen === 'string') addContextPin(chosen);
+		const chosen = await pickPath({ defaultPath: workspacePath, directory }, PINS_ELSEWHERE);
+		if (chosen !== null) addContextPin(chosen);
 	}
 </script>
 

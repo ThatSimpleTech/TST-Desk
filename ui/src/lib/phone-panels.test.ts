@@ -18,12 +18,18 @@ vi.mock("./connection-status.svelte.js", async (orig) => ({
 const dialog = vi.hoisted(() => ({ open: vi.fn(async () => "/home/sam/projects/shop") }));
 vi.mock("@tauri-apps/plugin-dialog", () => dialog);
 
+import ContextColumn from "./components/ContextColumn.svelte";
+import ScheduledCalendarField from "./components/ScheduledCalendarField.svelte";
+import ScheduledPane from "./components/ScheduledPane.svelte";
 import SessionRail from "./components/SessionRail.svelte";
+import WizardPane from "./components/WizardPane.svelte";
 import ToastStack from "./ToastStack.svelte";
 import WorkspacePicker from "./components/WorkspacePicker.svelte";
 import { chat } from "./chat-store.svelte.js";
 import { clearNotifications, notify, toasts } from "./notifications.svelte.js";
+import { onboarding, resetOnboarding } from "./onboarding.svelte.js";
 import { pickFolder } from "./pick-folder";
+import { scheduled } from "./scheduled.svelte.js";
 import { resetSessions, sessions, type SessionRow } from "./sessions.svelte.js";
 import { workspaces } from "./workspaces.svelte.js";
 
@@ -37,6 +43,8 @@ function show(what: Component<never>, props: Record<string, unknown> = {}): void
 const row = (id: string, title: string) =>
 	({ sessionId: id, title, workspacePath: "/w", state: "idle", worktree: null, updatedAt: "2026-12-01T00:00:00Z", archived: false }) as unknown as SessionRow;
 const named = (name: string): HTMLButtonElement => document.querySelector<HTMLButtonElement>(`[aria-label="${name}"]`)!;
+const button = (words: string): HTMLButtonElement =>
+	[...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent!.trim() === words)!;
 const chatRow = (title: string): HTMLButtonElement =>
 	[...document.querySelectorAll<HTMLButtonElement>('[data-part~="rail-row-open"]')].find((b) => b.textContent!.includes(title))!;
 
@@ -52,6 +60,8 @@ afterEach(() => {
 	app = null;
 	chat.sessionId = null;
 	workspaces.menuOpen = false;
+	scheduled.page = "list";
+	resetOnboarding();
 	resetSessions();
 	clearNotifications();
 	dialog.open.mockClear();
@@ -106,6 +116,32 @@ describe("to choose a folder", () => {
 		expect(await pickFolder()).toBeNull();
 		expect(dialog.open).not.toHaveBeenCalled();
 		expect(toasts.map((toast) => toast.body)).toEqual(["Open a folder in TST Desk on your computer, and the work starts there."]);
+	});
+
+	it.each([
+		["Browse… of a job's folder", async () => {
+			scheduled.page = "form";
+			show(ScheduledPane as Component<never>);
+			document.querySelector<HTMLElement>('[data-part~="scheduled-row"] button')!.click();
+		}, "A folder is picked on your computer", "Write its path here, or do this in TST Desk on your computer."],
+		["Browse… of a job's calendar", async () => {
+			show(ScheduledCalendarField as Component<never>);
+			document.querySelector<HTMLElement>('[data-part~="scheduled-row"] button')!.click();
+		}, "A file is picked on your computer", "Write its path here, or do this in TST Desk on your computer."],
+		["Choose folder… of the first pages", async () => {
+			onboarding.open = true;
+			onboarding.step = "workspace";
+			show(WizardPane as Component<never>);
+			button("Choose folder…").click();
+		}, "No folder is open yet", "Open a folder in TST Desk on your computer, and the work starts there."],
+		["+ of a project's pins", async () => {
+			show(ContextColumn as Component<never>, { workspacePath: "/home/sam/projects/shop" });
+			named("Pin a file").click();
+		}, "Pins are picked on your computer", "Pin a file or folder in TST Desk on your computer."],
+	])("%s says it too on a phone (TD-5605)", async (_name, press, title, body) => {
+		await press();
+		await vi.waitFor(() => expect(toasts.map((toast) => [toast.title, toast.body])).toEqual([[title, body]]));
+		expect(dialog.open).not.toHaveBeenCalled();
 	});
 
 	it("asked for by + on the computer, opens the dialog", async () => {

@@ -122,6 +122,7 @@ afterEach(async () => {
 	}
 	document.body.replaceChildren();
 	resetScheduled();
+	vi.unstubAllGlobals();
 });
 
 describe("Skip days in calendar (TD-3818)", () => {
@@ -150,6 +151,8 @@ describe("Skip days in calendar (TD-3818)", () => {
 	});
 
 	it("picks an .ics file from the native dialog", async () => {
+		// On the computer: a phone says where a file is picked (phone-panels.test.ts).
+		vi.stubGlobal("__TAURI_INTERNALS__", {});
 		app = mount(ScheduledPane, { target: document.body });
 		await tick();
 		dialog.open.mockResolvedValue("/Users/me/holidays.ics");

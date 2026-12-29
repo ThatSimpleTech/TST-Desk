@@ -26,6 +26,7 @@
 	} from '../onboarding.svelte.js';
 	import { MODELS_DOC_URL, openDoc } from '../docs-links';
 	import { refusedAttrs } from '../field-error';
+	import { pickFolder } from '../pick-folder';
 	import LocalServerScan from './LocalServerScan.svelte';
 	import ModelWindow from './ModelWindow.svelte';
 	import WizardSide from './WizardSide.svelte';
@@ -85,10 +86,9 @@
 		return value === null || value === undefined ? '' : `$${value.toFixed(2)}`;
 	}
 
-	async function pickFolder(): Promise<void> {
-		const { open } = await import('@tauri-apps/plugin-dialog');
-		const chosen = await open({ directory: true, multiple: false });
-		if (typeof chosen === 'string' && chosen.length > 0) chooseWorkspace(chosen);
+	async function chooseFolder(): Promise<void> {
+		const chosen = await pickFolder();
+		if (chosen !== null) chooseWorkspace(chosen);
 	}
 </script>
 
@@ -370,7 +370,7 @@
 				</p>
 				<div class="actions" data-part="wizard-actions actions dialog-actions">
 					<button class="btn btn--ghost" data-part="wizard-button button button-quiet" type="button" onclick={backStep}>Back</button>
-					<button class="btn btn--primary" data-part="wizard-button button button-primary" type="button" onclick={pickFolder}>Choose folder…</button>
+					<button class="btn btn--primary" data-part="wizard-button button button-primary" type="button" onclick={chooseFolder}>Choose folder…</button>
 					<button class="btn btn--ghost" data-part="wizard-button button button-quiet" type="button" onclick={nextStep}>Skip for now</button>
 				</div>
 			{:else}

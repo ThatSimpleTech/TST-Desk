@@ -646,6 +646,8 @@ class TestAlwaysAllow:
             )
             err = await _recv_until(ws, "error")
             assert err["code"] == "class_c_not_always_allowable"
+            # In the words of the window; "Class C" is the code's (TD-5605).
+            assert err["message"] == "Steps that can do lasting harm can never be always-allowed"
 
             # Nothing was written and the approval is still pending.
             assert load_policy(tmp_path).rules == []
