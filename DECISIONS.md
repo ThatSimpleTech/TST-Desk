@@ -24850,3 +24850,8 @@ Left as it was:
   only to an address in the home network or in Tailscale, as the app does it.
 - What the app did is in a list of 500 lines for `adb`, in memory only: times and kinds, no command, no key. Without
   it nobody can tell after a night why an alert was late.
+- A press doesn't wait for a look at the line: it cuts the look short, and its ten seconds count from the tap. The look
+  goes on after it. Other option: a thread of its own for presses. Then two would work on one line and on the same
+  notices. When the phone is waiting for the computer at that moment, the notice says "Sending…" at once.
+- Until an answer has gone out, the last press on that alert counts. After it, a second press goes nowhere, and if the
+  question ended otherwise than the person pressed last, the notice says how.

@@ -83,7 +83,7 @@ class AlertLinkTest {
     )
     private val computer = StandInComputer()
     private val phone = Phone(target(computer.port))
-    private val link = AlertLink(phone, quick)
+    private var link = AlertLink(phone, quick)
 
     @After
     fun done() {
@@ -228,6 +228,105 @@ class AlertLinkTest {
         // The buttons are still there, and the next press works.
         press(question("a1"), approve = true)
         lines.last().heard("approve")
+    }
+
+    /** A look that finds [dead] silent and has a long time to wait for it. The press comes into the middle of that. */
+    private fun lookingAt(dead: StandInComputer.Line) {
+        dead.dead = true
+        link.look("network lost")
+        eventually("it asks the line") { dead.pings.isNotEmpty() }
+    }
+
+    private fun patient() {
+        link.stop()
+        link = AlertLink(phone, quick.copy(look = 6_000, dial = 6_000, press = 2_000))
+    }
+
+    @Test
+    fun aPressDoesNotWaitForALookAtADeadLine() {
+        patient()
+        computer.open = listOf(question("a1"))
+        val dead = looked()
+        dead.heard("alert_seen")
+        lookingAt(dead)
+        val since = System.nanoTime()
+        link.press(question("a1"), approve = true)
+        eventually("at once a sign that it is on its way", withinMs = 200) { phone.up.getValue("a1").note == AlertWords.SENDING }
+        assertEquals("call-a1", computer.next().heard("approve").getString("tool_call_id"))
+        assertTrue("its own time, not the look's", (System.nanoTime() - since) / 1_000_000 < 2_000)
+        assertTrue(dead.texts.none { it.optString("type") == "approve" })
+        eventually("the look is done as well") { phone.states.last() == LinkState.ON }
+    }
+
+    @Test
+    fun aPressDoesNotWaitForALookThatDials() {
+        patient()
+        computer.open = listOf(question("a1"))
+        looked().heard("alert_seen")
+        computer.deaf = true
+        link.press(question("a1"), approve = true)
+        eventually("not sent") { phone.up.getValue("a1").note == "Not sent. Is Tailscale on?" }
+        // The look after it dials for six seconds. Meanwhile the way is free again, but not for a call that is under way.
+        eventually("it dials") { computer.lines.size >= 2 }
+        Thread.sleep(100)
+        computer.deaf = false
+        computer.lines.clear()
+        link.press(question("a1"), approve = true)
+        computer.next(1_500).heard("approve")
+    }
+
+    @Test
+    fun aPressIntoALookSaysInItsOwnTimeThatItWasNotSent() {
+        patient()
+        computer.open = listOf(question("a1"))
+        val dead = looked()
+        dead.heard("alert_seen")
+        computer.deaf = true
+        lookingAt(dead)
+        val since = System.nanoTime()
+        press(question("a1"), approve = true)
+        val took = (System.nanoTime() - since) / 1_000_000
+        assertEquals("Not sent. Is Tailscale on?", phone.up.getValue("a1").note)
+        assertTrue("$took ms", took in 1_900..3_000)
+    }
+
+    @Test
+    fun aChangedMindCountsUntilTheAnswerIsOut() {
+        patient()
+        computer.open = listOf(question("a1"), question("a2"))
+        val dead = looked()
+        dead.heard("alert_seen")
+        computer.deaf = true
+        lookingAt(dead)
+        link.press(question("a1"), approve = true)
+        link.press(question("a2"), approve = true)
+        eventually("the first is being dialled for") { computer.lines.size == 1 }
+        Thread.sleep(600)
+        link.press(question("a1"), approve = false)
+        computer.deaf = false
+        // The call under way was lost, so the time of the first two runs out; Deny has some left.
+        eventually("a2 was not sent") { phone.up.getValue("a2").note == "Not sent. Is Tailscale on?" }
+        val lines = ArrayList<StandInComputer.Line>()
+        val sent = { lines.flatMap { it.texts }.filter { it.has("tool_call_id") }.map { "${it.getString("type")} ${it.getString("tool_call_id")}" } }
+        eventually("an answer has gone out") {
+            computer.lines.drainTo(lines)
+            sent().isNotEmpty()
+        }
+        Thread.sleep(300)
+        assertEquals("the last word, once", listOf("deny call-a1"), sent())
+    }
+
+    @Test
+    fun aChangedMindAfterTheAnswerWasOutIsToldHowItEnded() {
+        val line = looked()
+        line.say(one(question("a1")))
+        eventually("a1 is up") { "a1" in phone.up }
+        press(question("a1"), approve = true)
+        press(question("a1"), approve = false)
+        line.heard("approve")
+        line.say(over("a1", "approved", "Approved on this phone."))
+        eventually("Deny didn't count, and it says so") { phone.said == listOf("Approved on this phone.") }
+        assertTrue(line.texts.none { it.optString("type") == "deny" })
     }
 
     @Test

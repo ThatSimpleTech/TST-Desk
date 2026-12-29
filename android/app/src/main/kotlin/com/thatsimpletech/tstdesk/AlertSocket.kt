@@ -14,6 +14,7 @@ import java.security.SecureRandom
 import java.util.Base64
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 /**
  * One WebSocket (RFC 6455) to the computer's engine, with nothing but what
@@ -30,13 +31,16 @@ class AlertSocket(private val host: String, private val port: Int, private val p
     private lateinit var input: DataInputStream
     private lateinit var output: OutputStream
     private val random = SecureRandom()
-    private val pongs = Object()
-    private var lastPong = ByteArray(0)
+    private val address = CompletableFuture<InetAddress>()
+
+    private class Ping(val body: ByteArray, val answered: CompletableFuture<Boolean>)
+
+    @Volatile private var ping: Ping? = null
 
     /** Connects and shakes hands. Until [stay], each wait for the other end lasts at most what is left of [withinMs]. */
     fun open(withinMs: Long) {
         val until = System.nanoTime() + withinMs * NANOS
-        socket.connect(InetSocketAddress(lookUp(host, withinMs), port), left(until))
+        socket.connect(InetSocketAddress(lookUp(withinMs), port), left(until))
         socket.tcpNoDelay = true
         socket.soTimeout = left(until)
         input = DataInputStream(BufferedInputStream(socket.getInputStream()))
@@ -69,18 +73,18 @@ class AlertSocket(private val host: String, private val port: Int, private val p
 
     fun send(text: String) = frame(OP_TEXT, text.toByteArray())
 
-    /** Whether the other end answers a ping within [withinMs]. Another thread has to be in [next]. */
-    fun answers(withinMs: Long): Boolean {
-        val asked = ByteArray(8).also(random::nextBytes)
-        val until = System.nanoTime() + withinMs * NANOS
-        frame(OP_PING, asked)
-        synchronized(pongs) {
-            while (!lastPong.contentEquals(asked)) {
-                val waits = (until - System.nanoTime()) / NANOS
-                if (waits <= 0) return false
-                pongs.wait(waits)
-            }
-            return true
+    /**
+     * Whether the other end answers a ping within [withinMs]. Another thread has
+     * to be in [next]. Whoever completes [answered] with false ends the wait.
+     */
+    fun answers(withinMs: Long, answered: CompletableFuture<Boolean> = CompletableFuture()): Boolean {
+        val asked = Ping(ByteArray(8).also(random::nextBytes), answered)
+        ping = asked
+        frame(OP_PING, asked.body)
+        return try {
+            answered.get(withinMs, TimeUnit.MILLISECONDS)
+        } catch (_: TimeoutException) {
+            false
         }
     }
 
@@ -99,10 +103,7 @@ class AlertSocket(private val host: String, private val port: Int, private val p
             val body = ByteArray(size).also(input::readFully)
             when (first and 0x0f) {
                 OP_PING -> frame(OP_PONG, body)
-                OP_PONG -> synchronized(pongs) {
-                    lastPong = body
-                    pongs.notifyAll()
-                }
+                OP_PONG -> ping?.takeIf { it.body.contentEquals(body) }?.answered?.complete(true)
                 OP_CLOSE -> return null
                 OP_TEXT, OP_MORE -> {
                     message.write(body)
@@ -112,10 +113,23 @@ class AlertSocket(private val host: String, private val port: Int, private val p
         }
     }
 
-    /** Gives the line up at once. Without the zero, what was sent into a dead line still arrives when it is back. */
+    /**
+     * Gives the line up at once, from any thread: a wait in [open] or [next] ends with an error.
+     * Without the zero, what was sent into a dead line still arrives when it is back.
+     */
     fun drop() {
+        address.completeExceptionally(IOException("given up"))
         runCatching { socket.setSoLinger(true, 0) }
         runCatching { socket.close() }
+    }
+
+    /** A name is asked for beside this thread: Java itself waits for it as long as the network likes. */
+    private fun lookUp(withinMs: Long): InetAddress = try {
+        CompletableFuture.supplyAsync { InetAddress.getByName(host) }
+            .whenComplete { found, fault -> if (fault == null) address.complete(found) else address.completeExceptionally(fault) }
+        address.get(withinMs, TimeUnit.MILLISECONDS)
+    } catch (e: Exception) {
+        throw IOException("no address for the computer", e)
     }
 
     @Synchronized
@@ -153,12 +167,5 @@ class AlertSocket(private val host: String, private val port: Int, private val p
 
         /** What is left until then, for calls to which 0 means "for ever". */
         fun left(until: Long): Int = ((until - System.nanoTime()) / NANOS).coerceIn(1, Int.MAX_VALUE.toLong()).toInt()
-
-        /** A name is asked for beside this thread: Java itself waits for it as long as the network likes. */
-        fun lookUp(host: String, withinMs: Long): InetAddress = try {
-            CompletableFuture.supplyAsync { InetAddress.getByName(host) }.get(withinMs, TimeUnit.MILLISECONDS)
-        } catch (e: Exception) {
-            throw IOException("no address for the computer", e)
-        }
     }
 }

@@ -1,10 +1,12 @@
 package com.thatsimpletech.tstdesk
 
 import java.io.IOException
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 /** What the link asks of the phone around it. Android's part is [AlertDesk]; the tests bring their own. */
 interface AlertPlace {
@@ -75,6 +77,7 @@ data class AlertTimes(
  * The phone's own connection to the computer (TD-5599): it shows what comes,
  * sends the answers, and finds out whether the line still lives. Everything
  * happens on one thread, in turn; each line has a second one that only reads.
+ * A press is the one thing that doesn't wait for its turn: it cuts a look short.
  */
 class AlertLink(
     private val place: AlertPlace,
@@ -85,10 +88,23 @@ class AlertLink(
         val since = System.nanoTime()
     }
 
-    private class Press(val alert: Alert, val approve: Boolean, val line: Line) {
+    /** A press on its way out. [until]: its ten seconds count from the tap. */
+    private class Wish(val alert: Alert, val approve: Boolean, val until: Long, then: () -> Unit) {
+        private val then = AtomicReference<(() -> Unit)?>(then)
+
+        fun done() {
+            then.getAndSet(null)?.invoke()
+        }
+    }
+
+    /** A press that has gone out on [line]. [last]: what the person pressed last on this alert. */
+    private class Press(val alert: Alert, var last: Boolean, val line: Line) {
         var late = false
         var wait: Later? = null
     }
+
+    /** A look was cut short, because a press waits. */
+    private class Cut : Exception()
 
     private val desk = Executors.newSingleThreadScheduledExecutor { work -> Thread(work, "alerts").apply { isDaemon = true } }
     private val looks = ArrayList<() -> Unit>()
@@ -99,6 +115,22 @@ class AlertLink(
     private var again: Later? = null
     private var eager = false
     private var stands = LinkState.CONNECTING
+
+    /**
+     * While the one thread waits for the computer it touches nothing else, and
+     * it can't leave the wait without the gate. So whoever holds the gate then
+     * may do its work: a press shows at once that it is on its way.
+     */
+    private val gate = Any()
+
+    /** Under [gate]: the newest press on each alert that hasn't gone out, the oldest first. */
+    private val wishes = LinkedHashMap<String, Wish>()
+
+    /** Under [gate]: ends the wait the one thread is in. Null while it isn't in one. */
+    private var endWait: (() -> Unit)? = null
+
+    /** The waits right now belong to a press, not to a look. */
+    private var answering = false
 
     /**
      * The look: does the line still answer? If not, dial again. Several at once
@@ -124,13 +156,17 @@ class AlertLink(
         }
     }
 
-    /** Approve or Deny on a notice. */
-    fun press(alert: Alert, approve: Boolean, then: () -> Unit = {}) = order {
-        try {
-            answer(alert, approve)
-        } finally {
-            then()
+    /** Approve or Deny on a notice. Until it has gone out, another press on the same alert takes its place. */
+    fun press(alert: Alert, approve: Boolean, then: () -> Unit = {}): Boolean {
+        synchronized(gate) {
+            wishes.remove(alert.id)?.done()
+            wishes[alert.id] = Wish(alert, approve, System.nanoTime() + times.press * 1_000_000, then)
+            endWait?.let { end ->
+                place.show(alert, AlertWords.SENDING, unsure(alert.id))
+                if (!answering) end()
+            }
         }
+        return order(::answerAll)
     }
 
     /** For good, at once, from any thread: the switch is off, or the service ends. */
@@ -143,10 +179,36 @@ class AlertLink(
     // ── The line ─────────────────────────────────────────────────────────
 
     private fun check() {
+        while (true) {
+            answerAll()
+            try {
+                return place.awake().use { lookOnce() }
+            } catch (_: Cut) {
+                place.diary("a press comes first")
+            }
+        }
+    }
+
+    private fun lookOnce() {
         val target = wanted() ?: return
         if (alive(target, times.look)) return state(LinkState.ON)
         hangUp()
         connect(target, times.dial)
+    }
+
+    /** Waits for the computer. A look's wait ends with [Cut] as soon as a press is there; [end] is what ends it. */
+    private fun <T> waitFor(end: () -> Unit, wait: () -> T): T {
+        fun gate(next: (() -> Unit)?) = synchronized(gate) {
+            endWait = next
+            if (!answering && wishes.isNotEmpty()) {
+                endWait = null
+                throw Cut()
+            }
+        }
+        gate(end)
+        val came = runCatching(wait)
+        gate(null)
+        return came.getOrThrow()
     }
 
     /** Where to call. Null when there is nothing to call or nothing to show; the line is gone then. */
@@ -169,8 +231,9 @@ class AlertLink(
     private fun alive(target: AlertTarget, withinMs: Long): Boolean {
         val now = line ?: return false
         if (now.target != target) return false
+        val answered = CompletableFuture<Boolean>()
         return try {
-            now.socket.answers(withinMs)
+            waitFor({ answered.complete(false) }) { now.socket.answers(withinMs, answered) }
         } catch (_: IOException) {
             false
         }.also { if (!it) place.diary("the line doesn't answer") }
@@ -180,12 +243,17 @@ class AlertLink(
         if (stands != LinkState.UNREACHED) state(LinkState.CONNECTING)
         val socket = AlertSocket(target.host, target.port, path)
         val first = try {
-            socket.open(withinMs)
-            socket.send(helloText(target.token, place.anew))
-            FromComputer.of(socket.next())
+            waitFor(socket::drop) {
+                socket.open(withinMs)
+                socket.send(helloText(target.token, place.anew))
+                FromComputer.of(socket.next())
+            }
         } catch (e: IOException) {
             place.diary("no connection: ${e.javaClass.simpleName}")
             null
+        } catch (cut: Cut) {
+            socket.drop()
+            throw cut
         }
         if (stopped) {
             socket.drop()
@@ -322,38 +390,72 @@ class AlertLink(
         val press = settled(said.id)
         // After "Not confirmed" it says in any case what became of it.
         val open = place.waiting().find { it.unsure && it.alert.id == said.id }?.alert ?: press?.alert
-        val asPressed = press == null || said.how == (if (press.approve) "approved" else "denied")
+        val asPressed = press == null || said.how == (if (press.last) "approved" else "denied")
         if (open == null || (asPressed && press?.late == false)) place.leave(said.id)
         else place.say(open, AlertWords.ended(said.how, said.words))
     }
 
     // ── A press ──────────────────────────────────────────────────────────
 
+    /** Every press that hasn't gone out, whichever came first. */
+    private fun answerAll() {
+        answering = true
+        try {
+            while (true) {
+                val wish = synchronized(gate) { wishes.values.firstOrNull() } ?: return
+                try {
+                    place.awake().use { answer(wish) }
+                } finally {
+                    // But not one that has taken its place.
+                    synchronized(gate) { wishes.remove(wish.alert.id, wish) }
+                    wish.done()
+                }
+            }
+        } finally {
+            answering = false
+        }
+    }
+
     /**
      * Only on a line that has just answered. A press into a dead one would wait
      * in the phone and arrive whenever the line came back.
      */
-    private fun answer(alert: Alert, approve: Boolean) {
+    private fun answer(wish: Wish) {
+        val alert = wish.alert
         val before = pressed[alert.id]
         // Still under way on this line. After "Not confirmed" the person may press again.
-        if (before != null && before.line === line && !before.late) return
-        val unsure = before != null || place.waiting().any { it.unsure && it.alert.id == alert.id }
-        val until = System.nanoTime() + times.press * 1_000_000
-        fun left() = ((until - System.nanoTime()) / 1_000_000).coerceAtLeast(1)
+        if (before != null && before.line === line && !before.late) {
+            before.last = wish.approve
+            return
+        }
+        val unsure = unsure(alert.id)
+        fun left() = ((wish.until - System.nanoTime()) / 1_000_000).coerceAtLeast(1)
         val computer = place.who
         val target = wanted()
         // Another computer meanwhile: its notices are not this one's.
         if (place.who != computer) return
-        if (target != null && !alive(target, times.firstPing)) {
+        if (target != null && !alive(target, minOf(times.firstPing, left()))) {
             hangUp()
             place.show(alert, AlertWords.SENDING, unsure)
             tries = 0
             if (connect(target, left()) && !alive(target, left())) hangUp()
         }
+        // The person may have pressed again meanwhile: the last word goes out, or has time left of its own.
         val on = line
+        val last = synchronized(gate) { if (on == null) wishes[alert.id] else wishes.remove(alert.id) } ?: return
+        if (on == null && last !== wish) return
+        try {
+            send(last, on, unsure)
+        } finally {
+            last.done()
+        }
+    }
+
+    private fun send(wish: Wish, on: Line?, unsure: Boolean) {
+        val alert = wish.alert
         try {
             if (on == null) throw IOException("no line")
-            on.socket.send(answerText(alert, approve))
+            on.socket.send(answerText(alert, wish.approve))
         } catch (_: IOException) {
             place.diary("a press was not sent")
             // Refused: its notices are gone, and the one that says why is up.
@@ -361,10 +463,13 @@ class AlertLink(
             return
         }
         place.diary("a press was sent")
-        val press = Press(alert, approve, on)
+        val press = Press(alert, wish.approve, on)
         pressed[alert.id] = press
         press.wait = later(times.confirm) { if (pressed[alert.id] === press) unconfirmed(press) }
     }
+
+    /** An answer went out before, and nobody knows whether it counted. */
+    private fun unsure(id: String) = id in pressed || place.waiting().any { it.unsure && it.alert.id == id }
 
     /** What became of a press is known now. */
     private fun settled(id: String): Press? = pressed.remove(id)?.also { it.wait?.cancel() }
@@ -374,10 +479,9 @@ class AlertLink(
         press.late = true
         place.show(press.alert, AlertWords.NOT_CONFIRMED, unsure = true)
         if (line !== press.line) return
-        val target = wanted() ?: return
         hangUp()
         tries = 0
-        connect(target, times.dial)
+        check()
     }
 
     // ── The one thread ───────────────────────────────────────────────────
