@@ -11,7 +11,7 @@ import pytest
 
 from tstd.alert_text import message_for
 from tstd.alerts import alert_for, ending_card, goes_on_unattended
-from tstd.autonomy.runner import CLASS_C_STOP, DOD_MET
+from tstd.autonomy.runner import DOD_MET, WAITS_FOR_YOU
 from tstd.protocol import (
     ApprovalRequest,
     AutonomySummary,
@@ -99,7 +99,7 @@ def test_an_approval_asks_with_the_command_alone() -> None:
         (_turn(), "ended", "Turn complete"),
         (_turn(failed=True, error_code="auth_failed"), "failed", "Turn failed"),
         (_summary(DOD_MET), "ended", "Unattended run complete"),
-        (_summary(CLASS_C_STOP), "needs_you", "Unattended run stopped"),
+        (_summary(WAITS_FOR_YOU), "needs_you", "Unattended run stopped"),
         (_wait(1), "failed", "Waiting for the model server"),
         (SessionState(session_id="s1", state="paused", seq=1), "needs_you", "Paused"),
         (_question("Which branch?"), "needs_you", "Question from the agent"),
