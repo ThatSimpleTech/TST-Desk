@@ -363,7 +363,7 @@ ASKING = {
     "promise": (promise_question(), "\nNothing to do now"),
 }
 for name, asked in (("a step", step_question(None)), ("an item", item_question(None, ["Page"]))):
-    ASKING[name] = (asked, asked[asked.index("these lines:") + len("these lines:") :])
+    ASKING[name] = (asked, asked[asked.index(":\n") + 1 :])
 ASKING["an item's check"] = (
     item_check_question(None, ["Page"]),
     "\nYes, <the check that passed>\nNo, <what falls short>\nNot sure, <what is still to check>",
@@ -376,7 +376,8 @@ def test_a_note_ends_with_the_line_it_asks_for(name: str) -> None:
     note, line = ASKING[name]
     assert note.endswith(line)
     head = note.removesuffix(line)
-    assert re.search(r"(?:this line|these lines|these forms):$", head), head[-80:]
+    announced = r"(?:this line|these lines|these forms|First line of your next reply):$"
+    assert re.search(announced, head), head[-80:]
     # Above it no other colon announces a line.
     assert not re.search(r"(?:line|lines|forms)[^.\n]*:.", head)
 

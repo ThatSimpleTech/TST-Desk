@@ -31,6 +31,7 @@ from tstd.task_list import (
     change_list,
     fold_summary,
     merge_left_out,
+    merged_text,
     read_changes,
     render_pinned,
     render_tasks,
@@ -177,6 +178,9 @@ def test_a_full_list_gives_up_finished_steps_for_new_ones() -> None:
     # The three finished ones went; no open one did, and what has no room is named.
     assert names == [*(f"Part {n}" for n in range(4, 51)), "More 1", "More 2", "More 3"]
     assert [item.content for item in merged.no_room] == ["More 4", "More 5"]
+    said = "the oldest finished ones made room (3), so the others have new numbers."
+    assert said in merged_text(merged)
+    assert "made room" not in merged_text(_change(before[:40], *new))
 
 
 def test_the_list_of_another_job_is_only_changed_by_its_steps() -> None:

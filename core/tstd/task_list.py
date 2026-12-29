@@ -185,6 +185,8 @@ class MergedList:
     unknown: list[int] = field(default_factory=list)
     #: New items that came with a number: it, and the text.
     added: list[tuple[int, str]] = field(default_factory=list)
+    #: How many finished steps left a full list for new ones, so that the others count anew.
+    made_room: int = 0
 
 
 def _words(text: str) -> frozenset[str]:
@@ -367,6 +369,7 @@ def change_list(
         named=[item for item in saved if item.content in named],
         unknown=unknown,
         added=[(n, text) for n, text in added if any(i.content == text for i in new[:room])],
+        made_room=len(before) - len(old_items),
     )
 
 
@@ -545,6 +548,11 @@ def merged_text(merged: MergedList, older: Container[str] = ()) -> str:
         for n, text in merged.added
         if (at := names.index(text) + 1) != n
     ]
+    if merged.made_room:
+        lines.append(
+            f"The list holds {LIST_MAX_ITEMS} items: the oldest finished ones made room "
+            f"({merged.made_room}), so the others have new numbers."
+        )
     if merged.no_room:
         left = "; ".join(item.content for item in merged.no_room)
         lines.append(f"The list is full ({LIST_MAX_ITEMS} items), so these are not on it: {left}")
