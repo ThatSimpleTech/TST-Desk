@@ -6,6 +6,7 @@
 // behind it, a failed check or a file changed since, stands in the Plan pane.
 
 import type { ChatMessage, TurnEnding } from "./chat-message";
+import { leftBehind } from "./job-result";
 import type { CardState, TaskListItem, TurnCard, TurnComplete, TurnNeed, TurnOutcome } from "./protocol";
 
 const TITLES: Record<CardState, string> = {
@@ -42,7 +43,9 @@ export function endingFromEvent(event: TurnComplete): TurnEnding | null {
   const notRun = event.not_run ?? null;
   const card = cardOf(event);
   const nothing = card === null && needs.length === 0 && before.length === 0 && notRun === null;
-  return nothing ? null : { card, needs, before, notRun };
+  // Below a card alone: a turn that has none ended in another way (TD-5601).
+  const left = card === null ? null : leftBehind(event);
+  return nothing ? null : { card, needs, before, notRun, ...(left !== null && { left }) };
 }
 
 /** Whether the newest message is a reply that says how its job ended. */

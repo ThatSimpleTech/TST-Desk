@@ -6,6 +6,7 @@
 
 import type { AttachmentChip } from "./attachments";
 import type { ResponseMark } from "./chat-retract";
+import type { LeftBehind } from "./job-result";
 import type { SentFileRef } from "./sent-files";
 import type {
   GoalCheck,
@@ -201,6 +202,8 @@ export interface TodoNote {
   model?: string;
   /** What it answered, on `advice_given`. */
   advice?: string;
+  /** The file to look at while the first round checks it (TD-5601). */
+  result?: string;
 }
 
 /** How the job on this reply ended (TD-5521), from its `turn_complete`,
@@ -214,6 +217,8 @@ export interface TurnEnding {
   before: TurnNeed[];
   /** What never ran for want of a goal, in the engine's words (TD-5579). */
   notRun: string | null;
+  /** The result and the files that changed, below the card (TD-5601). */
+  left?: LeftBehind;
 }
 
 /** The agent's answer about a step or an item against its goal (TD-5466),

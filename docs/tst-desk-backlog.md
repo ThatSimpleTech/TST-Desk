@@ -19262,3 +19262,27 @@ that sends, so 13 people got a second invitation.
       after its tests goes back
 
 **Size:** 5 · **Depends on:** TD-5481, TD-5502, TD-5580 · **Status:** In review
+
+### TD-5601 — The end of a job shows its result, and a first version is told early
+
+A job ended with "Done", and the person looked for the file. Now it lies in the card, with a button that opens it.
+
+- [x] The card at the end is one box: its title, its sentence where it has one, the result's file with "Open", and
+      "4 files changed". Nothing else came into it: what reached outside, what is left, the time and the cost stay
+      where they were
+- [x] The number counts what this chat changed since the message, with its commands and the programs it left running,
+      and without what git ignores. Behind it is a list of the files, each before and now. What the person or another
+      chat changed meanwhile is named apart and not counted. A file that holds keys (`.env`) is there by its name only
+- [x] "Open" opens the file on the computer. A phone, a browser and a window on another computer get a copy of it
+- [x] Only what an ending or a first version of this chat has named opens. Any other path is refused
+- [x] A file that is gone, that is too big to send or that lies outside the project says so where the button was. A
+      program can't be opened from a phone, and it says that before anybody presses. A page that needs files beside it
+      says that they are only on the computer
+- [x] Once a job, when its check begins: "A first version is ready: index.html. It is still being checked." with
+      "Open" and "Good enough, stop here", and one alert. The work goes on. A restart doesn't tell it again
+- [x] "Good enough, stop here" ends the check. The card says "Done, not checked" and has the file
+- [x] In all three looks, light and dark, on the desktop and at a phone's width
+- [ ] A second and a third result: the event names them, the card shows the first
+- [ ] The same for jobs without a person at the window and for Grok
+
+**Size:** 8 · **Depends on:** TD-5600, TD-5607, TD-5571, TD-5599 · **Status:** In review

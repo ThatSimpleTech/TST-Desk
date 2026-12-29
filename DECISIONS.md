@@ -25752,3 +25752,25 @@ Left as it was:
   after the work whether a cancel is left over, and raises it.
 - With no time left, `in_time` still begins the work and gives what is there at once: a frame that already came in, a
   program that has ended. `wait_for` gave it up without a look.
+
+## 2026-12-29 — TD-5601: the result in the card, and a first version that can be enough (Class B)
+
+- The card has one file, the first one of the event's `result`, and the number of the changed files. What reached
+  outside, what is left, the time, the cost and "Save" were planned beside them and are left out: the approved picture
+  has a title, a file and a number. "Open" leads to the file, and a phone saves it from there.
+- The number counts from the message that this ending answers, so after "continue" it counts anew. The result is that of
+  the whole job, so a job that was only checked in its second turn still shows its file.
+- `changed_count` is null, and no number stands there, when the undo of this chat can't say what changed. Without it the
+  file tools' own calls still name the result.
+- The window asks for a result by its path (`open_result`) and the engine opens only what an ending or a first version
+  in the chat's log has named. Other option: let the window open any path of the project, as it does for a path in a
+  reply. A paired phone could then fetch every file.
+- A phone gets a copy in the chat's files, as with a file the agent sends, with the same limits. Pressed again, "Open"
+  finds the copy it has as long as the file is the same.
+- The list behind the number is made when it is opened, from what the undo has kept, and is not in the chat's log. When
+  the undo's copies are gone, it says so.
+- "Good enough, stop here" is `stop_turn` with `good_enough`. The turn ends as with Stop, and its card says "Done, not
+  checked". The files stay as they are at that moment, also when the check was just changing one. No alert follows,
+  because the person is there.
+- The alert of a first version is its own kind, `first_version`. It comes from the event in the log, which is written
+  once a job, so an engine that starts again doesn't ring twice.

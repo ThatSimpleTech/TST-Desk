@@ -108,6 +108,8 @@ export interface ChatState {
   /** The review round the turn is in (TD-5522), from the todo loop's own
    *  events: set when a round starts, null once the review or the turn ends. */
   review: ReviewRound | null;
+  /** The reply with "A first version is ready" (TD-5601), until its turn ends. */
+  firstVersion: string | null;
   /** User turns before the replay's first one, when the log no longer
    *  reaches the chat's start (TD-5201): the daemon numbers turns from the
    *  session's start, and Edit and Retry fork by that number. Null when the
@@ -174,6 +176,8 @@ export interface ChatStore {
    *  refuses too and says why. */
   compactContext(guidance?: string, userIndex?: number): boolean;
   cancelTurn(): boolean;
+  /** Take the first version as it is (TD-5601): a Stop whose end shows the result. */
+  goodEnough(): boolean;
   /** Ask the model server again now rather than at the next try. */
   tryServerNow(): boolean;
   /** Attach the pane to a session chosen in the rail (TD-1701): detach the
@@ -234,6 +238,7 @@ export function createChatState(): ChatState {
     undelivered: false,
     reviewRunning: false,
     review: null,
+    firstVersion: null,
     userTurnBase: 0,
   };
 }
@@ -447,6 +452,23 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
 
   // A plain function, not a method: the .svelte.ts wrapper exports the
   // store's methods detached, so `this` is undefined when Retry calls it.
+  /** Stop this turn only. `cancel` still ends the session, and nothing in the
+   *  composer sends it (TD-5003). */
+  function stopTurn(how: { good_enough?: boolean } = {}): boolean {
+    if (state.sessionId === null) return false;
+    const sent = deps.send({ type: "stop_turn", session_id: state.sessionId, ...how });
+    // The user said stop waiting: drop the local wait (and its watchdog)
+    // immediately — the daemon's turn_complete remains the truth for the
+    // turn itself and lands separately. A review's Stop goes too: its
+    // "Verify stopped." result follows (TD-5158).
+    if (sent) {
+      wait.end();
+      delivery.stopped();
+      state.reviewRunning = false;
+    }
+    return sent;
+  }
+
   function forkFrom(userIndex: number, content: string): boolean {
     if (state.sessionId === null) return false;
     const text = content.trim();
@@ -580,22 +602,8 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
       });
     },
 
-    cancelTurn(): boolean {
-      if (state.sessionId === null) return false;
-      // Stop this turn only. `cancel` still ends the session, and nothing
-      // in the composer sends it (TD-5003).
-      const sent = deps.send({ type: "stop_turn", session_id: state.sessionId });
-      // The user said stop waiting: drop the local wait (and its watchdog)
-      // immediately — the daemon's turn_complete remains the truth for the
-      // turn itself and lands separately. A review's Stop goes too: its
-      // "Verify stopped." result follows (TD-5158).
-      if (sent) {
-        wait.end();
-        delivery.stopped();
-        state.reviewRunning = false;
-      }
-      return sent;
-    },
+    cancelTurn: () => stopTurn(),
+    goodEnough: () => stopTurn({ good_enough: true }),
 
     tryServerNow(): boolean {
       if (state.sessionId === null || state.serverWait === null) return false;
@@ -649,6 +657,7 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
       queue.clear();
       wait.end();
       state.review = null;
+      state.firstVersion = null;
       state.lastTurnDuration = null;
       state.lastTurnError = null;
       state.lastTurnCard = null;

@@ -11,6 +11,7 @@ import { redact, REDACTED } from "./redact";
 import { hasHidden } from "./reveal";
 import { jobCard } from "./scheduled";
 import { GOES_ON, SERVER_WAIT } from "./server-wait";
+import { FIRST_VERSION, firstVersionLine } from "./todo-loop";
 import { belowTitle, cardOf, cardTitle } from "./turn-ending";
 
 /** The name a paired computer is shown under, by its `mch_` handle
@@ -92,6 +93,16 @@ export function noticeFor(event: DaemonEventUnion, nameOf?: MachineNamer): OsNot
 		return {
 			title: onWhere(SERVER_WAIT, event.session_id, nameOf),
 			body: `${banner(event.waiting.failure)} ${GOES_ON}`.trim(),
+			kind: "turn",
+		};
+	}
+	if (event.type === "todo_loop") {
+		// TD-5601: something to look at already. The engine names a file once in a job.
+		const result = event.kind === "review_started" ? event.result?.[0] : undefined;
+		if (result === undefined) return null;
+		return {
+			title: onWhere(FIRST_VERSION, event.session_id, nameOf),
+			body: banner(firstVersionLine(result)),
 			kind: "turn",
 		};
 	}

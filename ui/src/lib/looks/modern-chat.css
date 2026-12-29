@@ -589,14 +589,19 @@
 
 /* ── How a job ended ── */
 
-:root[data-look="modern"] [data-part~="turn-ending"]:is([data-state~="needs_you"], [data-state~="waiting"], [data-state~="not_finished"]) {
+:root[data-look="modern"] :is([data-part~="turn-ending"]:is([data-state~="needs_you"], [data-state~="waiting"], [data-state~="not_finished"], [data-has~="result"]), [data-part~="first-version"]) {
 	position: relative;
 	margin: var(--space-2) 0;
-	padding: 11px 14px 12px 34px;
+	padding: 11px 14px 12px;
 	border: 0;
 	border-radius: 10px;
 	background: var(--modern-field);
 	line-height: 1.5;
+}
+
+/* Room for the dot. */
+:root[data-look="modern"] [data-part~="turn-ending"]:is([data-state~="needs_you"], [data-state~="waiting"], [data-state~="not_finished"]) {
+	padding-left: 34px;
 }
 
 :root[data-look="modern"] [data-part~="turn-ending"]:is([data-state~="needs_you"], [data-state~="waiting"], [data-state~="not_finished"])::before {

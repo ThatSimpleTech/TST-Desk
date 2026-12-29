@@ -22,6 +22,7 @@ from tstd.alert_text import message_for
 from tstd.alerts import alert_for
 from tstd.artifacts import ArtifactStore
 from tstd.config import SessionConfig
+from tstd.daemon import _turn_ending
 from tstd.protocol import (
     DaemonEvent,
     OpenResult,
@@ -146,8 +147,9 @@ async def test_good_enough_ends_the_turn_with_its_result(chat: Chat) -> None:
     await pressing
     assert (ended.error_code, ended.card) == ("stopped", TurnCard(state="unchecked"))
     assert _left(ended) == (["cards.html"], [("cards.html", "added")], 1)
-    # Who pressed it needs no notice of it.
+    # Who pressed it needs no notice of it, and the list of chats says what the card says.
     assert alert_for(ended) is None
+    assert _turn_ending(ended) is None
     assert not chat.session.good_enough
 
 
@@ -158,6 +160,7 @@ async def test_a_plain_stop_has_no_card_and_no_result(chat: Chat) -> None:
     ended = await chat.send("Make cards.", write(PAGE, "cards.html"), *looks)
     await pressing
     assert (ended.error_code, ended.card, _left(ended)) == ("stopped", None, ([], [], None))
+    assert _turn_ending(ended) == "stopped"
 
 
 async def test_a_turn_ends_also_when_the_undo_fails(

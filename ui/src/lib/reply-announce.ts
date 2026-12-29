@@ -36,7 +36,8 @@ export function endedLine(error: string | null, card: TurnCard | null = null): s
 	if (error === null) return card === null ? "Reply ready" : `Reply ready. ${cardLine(card)}`;
 	if (error === "interrupted_by_restart") return "Cut off by a restart";
 	// The loop's code for a Stop the person pressed (loop.py, grok_loop.py).
-	if (error === "stopped") return "Turn stopped";
+	// With a card it was good enough (TD-5601), and the card says how it ended.
+	if (error === "stopped") return card === null ? "Turn stopped" : cardLine(card);
 	return "The turn ended with an error";
 }
 

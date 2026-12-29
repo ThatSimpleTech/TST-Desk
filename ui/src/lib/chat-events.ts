@@ -706,6 +706,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       sealInFlightAssistant(state, clockOf(event));
       state.lastTurnCard = ending?.card ?? null;
       state.review = null;
+      state.firstVersion = null;
       wait.end();
       // The turn is provably over; the session itself stays alive.
       state.turnState = null;
@@ -992,6 +993,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       if (isSilent(event.kind)) return;
       const row = currentAssistant(ctx, eventMs(event));
       pushPart(row, { kind: "todo", todo: todoFromEvent(event) }, clockOf(event));
+      if (event.result?.length) state.firstVersion = row.id;
       if (event.kind === "review_started") {
         state.review = { round: event.round, limit: event.round_limit ?? 0 };
       } else if (event.kind.startsWith("review_")) {

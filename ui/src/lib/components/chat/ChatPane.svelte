@@ -317,10 +317,11 @@
 				<button class="chip continue" data-part="chat-continue button" type="button" disabled={!sendable} onclick={continueTurn}>
 					Continue
 				</button>
-			{:else if chat.lastTurnError === "stopped"}
+			{:else if chat.lastTurnError === "stopped" && chat.lastTurnCard === null}
 				<!-- TD-5417 (A11Y-03's Fix): a stopped turn, from Stop or Escape in
 				     the message box, can be picked up again in one press. Continue
-				     is an ordinary message, as after a restart. -->
+				     is an ordinary message, as after a restart. With a card the
+				     person took the first version as it is (TD-5601). -->
 				<span class="cut" data-part="chat-status-cut">Turn stopped</span>
 				<button class="chip continue" data-part="chat-continue button" type="button" disabled={!sendable} onclick={continueTurn}>
 					Continue

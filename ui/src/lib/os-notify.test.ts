@@ -310,6 +310,23 @@ describe("noticeFor", () => {
 	});
 });
 
+describe("a first version (TD-5601)", () => {
+	const round = (over: object) =>
+		({ type: "todo_loop", session_id: "s1", seq: 3, kind: "review_started", round: 1, ...over }) as DaemonEventUnion;
+
+	it("is one notice, with the file's name", () => {
+		expect(noticeFor(round({ result: ["site/index.html", "style.css"] }))).toEqual({
+			title: "A first version is ready",
+			body: "index.html. It is still being checked.",
+			kind: "turn",
+		});
+	});
+
+	it("is none in a later round, or from an engine that names no file", () => {
+		for (const over of [{ round: 2, result: [] }, {}, { kind: "sent_back" }]) expect(noticeFor(round(over))).toBeNull();
+	});
+});
+
 describe("shouldNotify", () => {
 	it("is silent when the window is focused", () => {
 		expect(shouldNotify(true)).toBe(false);
