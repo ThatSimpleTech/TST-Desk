@@ -188,6 +188,33 @@ async def test_thirty_screenshots_never_change_once_sent(tmp_path: Path) -> None
     assert all("Image: " in event.output and len(event.output) < 500 for event in told)
 
 
+async def test_the_log_has_the_result_before_the_picture_is_made_smaller(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A restart in that moment finds a call that ran, and doesn't run it again (TD-5587)."""
+    (tmp_path / "shot.png").write_bytes(_shot())
+    ends = [Script(kind="stream", content=text) for text in ("It looks right.", "Goal: met")]
+    mock = _Wire([_looks_at(["shot.png"]), *ends])
+    session = Session(str(tmp_path))
+    in_log: list[int] = []
+
+    async def seen(result: ToolResult) -> ToolResult:
+        events = session.event_log.all_events
+        in_log.append(sum(isinstance(event, ToolResultEvent) for event in events))
+        return await with_compact_pictures(result)
+
+    monkeypatch.setattr("tstd.loop.with_compact_pictures", seen)
+    runner = await _run(session, mock, _config(), tmp_path)
+    try:
+        await session.add_user_message("Look at the page")
+        turn = await wait_for_turn(session, 1, 60.0)
+    finally:
+        await runner.cancel()
+
+    assert turn.failed is False
+    assert in_log == [1]
+
+
 async def test_a_picture_the_person_attaches_goes_as_it_is(tmp_path: Path) -> None:
     photo = screenshot_png()
     url = "data:image/png;base64," + base64.b64encode(photo).decode()
