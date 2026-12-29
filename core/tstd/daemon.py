@@ -861,6 +861,9 @@ _LIST_PUSH_SECONDS = 0.05
 # until the next try, twice as long after each, and the longest (TD-5606).
 _WORDS_AGAIN_S = 60.0
 _WORDS_AGAIN_MAX_S = 3600.0
+# Of a quit's 5 s, what closing the search file keeps for itself: taking those words
+# out gives up so long before the end, and the next start does it (TD-5606).
+_INDEX_CLOSE_S = 1.0
 # A replay sent event by event lets the other chats have their turn after this
 # many (TD-5578): some 5 ms of the engine's time.
 _REPLAY_TURN = 100
@@ -4496,7 +4499,8 @@ class Daemon:
 
     def _close_session_index(self) -> None:
         self._session_index.flush()
-        self._session_index.close()
+        left = self._shutdown_budget.left()
+        self._session_index.close(None if left is None else left - _INDEX_CLOSE_S)
 
     async def _close_provider_clients(self) -> None:
         """Drop HTTP pools opened for this process. Never logs a secret."""

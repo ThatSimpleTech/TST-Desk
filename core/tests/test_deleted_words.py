@@ -279,6 +279,35 @@ def test_closing_the_file_clears_first(tmp_path: Path) -> None:
     assert [path.name for path in tmp_path.iterdir()] == [INDEX_FILE]
 
 
+@pytest.mark.parametrize("open_elsewhere", [False, True])
+def test_a_close_that_has_no_time_leaves_the_words_to_the_next_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, open_elsewhere: bool
+) -> None:
+    """TD-5606: with many chats it takes seconds, and a quit has five for everything."""
+    index = SessionIndex(tmp_path)
+    _fill(index)
+    other = sqlite3.connect(tmp_path / INDEX_FILE)  # then the file itself is written anew
+    if open_elsewhere:
+        other.execute("SELECT count(*) FROM messages").fetchone()
+        monkeypatch.setattr(SessionIndex, "_write_anew", SessionIndex._rewrite_in_place)
+    index.forget("gone")
+    monkeypatch.setattr(session_index, "_LATE_EVERY", 1)
+    index.close(within=0)
+    other.close()
+    assert not (tmp_path / f"{INDEX_FILE}.new").exists()
+
+    monkeypatch.undo()
+    again = SessionIndex(tmp_path)
+    try:
+        assert again.words_left()
+        assert _hits(again, "hedgehog39") == {("kept", 39)}
+        again.clear_words()
+        assert _holding(tmp_path, "zebrafinch") == []
+        assert len(_hits(again, "gate")) == 40
+    finally:
+        again.close()
+
+
 # ── The engine ───────────────────────────────────────────────────────
 
 
@@ -483,3 +512,22 @@ def test_only_a_plain_name_is_taken_for_a_chat_being_deleted(tmp_path: Path) -> 
     assert deletion_note.being_deleted(tmp_path) == ["a3"]
     deletion_note.drop(tmp_path, "a3")
     assert list(tmp_path.iterdir()) == []
+
+
+async def test_a_quit_gives_the_cleaning_no_more_than_its_own_time(
+    fleet: Fleet, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    daemon = await fleet.start(tmp_path)
+    given: list[float | None] = []
+    close = SessionIndex.close
+
+    def closing(self: SessionIndex, within: float | None = None) -> None:
+        given.append(within)
+        close(self, within)
+
+    monkeypatch.setattr(SessionIndex, "close", closing)
+    daemon._shutdown_budget.arm(tmp_path)
+    daemon._close_session_index()
+    daemon._shutdown_budget.finish()
+    (within,) = given
+    assert within is not None and within < 4

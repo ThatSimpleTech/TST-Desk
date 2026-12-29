@@ -44,6 +44,7 @@ import os
 import re
 import sqlite3
 import threading
+import time
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -69,6 +70,8 @@ _NEW_FILE = INDEX_FILE + ".new"
 #: ``meta``: "left" while the file may hold words of a deleted chat, else "none".
 #: A file from before TD-5569 does not say, and may.
 _DELETED_WORDS = "deleted_words"
+#: So many of its steps SQLite does before it asks whether to give up.
+_LATE_EVERY = 10_000
 #: Words a snippet shows around a match. FTS5 allows at most 64.
 RAIL_SNIPPET_TOKENS = 12
 RECALL_SNIPPET_TOKENS = 40
@@ -222,6 +225,7 @@ class SessionIndex:
         self._changed: set[str] = set()
         self._forgotten = 0
         self._closing = threading.Event()
+        self._clear_until: float | None = None
 
     @property
     def path(self) -> Path:
@@ -237,9 +241,12 @@ class SessionIndex:
                 return False
             return True
 
-    def close(self) -> None:
-        # Words of a deleted chat go before the file is closed, as they went
-        # before the deletion was answered.
+    def close(self, within: float | None = None) -> None:
+        """Close the file. The words of a deleted chat go first, as they went before
+        the deletion was answered. That takes seconds in a big file: when it isn't
+        done *within* so many, the next start does it (TD-5606)."""
+        if within is not None:
+            self._clear_until = time.monotonic() + within
         self._closing.set()
         if self._forgotten:
             self.clear_words(wait=True)
@@ -445,11 +452,13 @@ class SessionIndex:
             self._changed.clear()
         os.close(os.open(new, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600))
         beside = sqlite3.connect(self._path, check_same_thread=False)
+        beside.set_progress_handler(self._late, _LATE_EVERY)
         try:
             beside.execute("VACUUM INTO ?", (str(new),))
         finally:
             beside.close()
         copy = sqlite3.connect(new, check_same_thread=False)
+        copy.set_progress_handler(self._late, _LATE_EVERY)
         try:
             copy.execute("PRAGMA journal_mode=OFF")  # it is thrown away if this fails
             _drop_words(copy)
@@ -497,11 +506,16 @@ class SessionIndex:
     def _rewrite_in_place(self) -> None:
         """What :meth:`_swap` could not do, in the file itself (both locks held)."""
         conn = self._db()
+        conn.set_progress_handler(self._late, _LATE_EVERY)
         _drop_words(conn)
         if conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
             raise OSError("another program is reading the session index")
         _note_words(conn, "none")
         conn.commit()
+
+    def _late(self) -> bool:
+        """SQLite asks this while it works, and stops with an error when it is so."""
+        return self._clear_until is not None and time.monotonic() > self._clear_until
 
     def _drop_new_file(self) -> None:
         for end in ("", "-journal"):
