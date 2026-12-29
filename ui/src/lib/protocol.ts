@@ -1118,11 +1118,16 @@ export interface RenameSession extends ClientMessage {
  *  An unchanged worktree is removed whatever `action` says, and with no `action` a changed
  *  one is refused with `worktree_has_changes`, whose message names what it holds, a line
  *  each (TD-5532), so the window can ask. Either way the session then works in the main
- *  checkout. Refused mid-turn. Answered with `session_list`. */
+ *  checkout. Refused mid-turn. Answered with `session_list`.
+ *
+ *  `files` goes with `merge`: of the refusal's `files`, those to commit (TD-5581). The
+ *  others stay in the worktree's folder, which is then kept. null, as older windows send,
+ *  commits all of them. */
 export interface CloseWorktree extends ClientMessage {
   type: "close_worktree";
   session_id: string;
   action?: "keep" | "merge" | "remove" | null;
+  files?: string[] | null;
 }
 
 /** Request the onboarding setup state (TD-1101 first-run wizard).
@@ -1333,9 +1338,9 @@ export interface ListGrokExtensions extends ClientMessage {
 
 /** Set or clear this workspace's session spend budget.
  *
- *  `spend_usd` omitted or null removes `caps.spend_usd` from `.tst/config.yaml`. The
- *  built-in $25 pause still applies and the title bar does not show a budget. A number
- *  replaces that pause and is what the title bar prints. Acked with `boundary_update`. */
+ *  `spend_usd` omitted or null removes `caps.spend_usd` from `.tst/config.yaml`: the chat
+ *  has no spend limit and the title bar shows no budget. A number pauses the chat there and
+ *  is what the title bar prints. Acked with `boundary_update`. */
 export interface SetSpendCap extends ClientMessage {
   type: "set_spend_cap";
   session_id: string;
@@ -2366,6 +2371,7 @@ export interface ErrorReply {
   comment_ids?: string[] | null;
   message_id?: string | null;
   fields?: Record<string, string> | null;
+  files?: string[] | null;
 }
 
 /** Session state transition. */
@@ -2521,6 +2527,9 @@ export interface UserTurn extends DaemonEvent {
    *  null when there were no files or the daemon predates it. */
   typed?: string | null;
   attachments?: TurnAttachment[] | null;
+  /** Additive (TD-5581): `[REDACTED]` in this row hides a value on the screen that the
+   *  model did read. Set by the log's scrub; null when it hid nothing. */
+  masked?: boolean | null;
 }
 
 /** The message with this id is saved on disk (TD-5508).
@@ -2731,6 +2740,9 @@ export interface ToolResult extends DaemonEvent {
   /** TD-5536: the call was held back, not broken: it runs once the agent has written its
    *  goal. `null` for every other result, and in older logs. */
   waits_for?: "goal" | null;
+  /** Additive (TD-5581): `[REDACTED]` in `output` hides a value on the screen that the
+   *  model did read. Set by the log's scrub; null when it hid nothing. */
+  masked?: boolean | null;
 }
 
 /** A streamed chunk of a shell command's stdout or stderr (TD-605).
@@ -4036,12 +4048,15 @@ export interface MemoryProposal extends DaemonEvent {
   files: MemoryFileDiff[];
 }
 
-/** What became of a `memory_proposal` (TD-5574). */
-export interface MemoryDecision extends DaemonEvent {
-  type: "memory_decision";
+/** What became of a `memory_proposal` (TD-5574, TD-5581).
+ *
+ *  A proposal in the log with no decision after it is still open, also after a restart. A
+ *  log from before this event has none. */
+export interface MemoryProposalDecision extends DaemonEvent {
+  type: "memory_proposal_decision";
   session_id: string;
   proposal_id: string;
-  decision: "accepted" | "edited" | "rejected" | "expired";
+  decision: "saved" | "edited" | "dismissed" | "expired";
 }
 
 /** One file in a `steering_proposal` or `steering_decision` (TD-5140).
@@ -4780,6 +4795,8 @@ export interface SetupState extends DaemonEvent {
   config_error?: string | null;
   /** What the daemon runs on meanwhile. */
   config_running_on?: "last_good" | "defaults" | null;
+  /** TD-5542: config.yaml was missing at start, and its last working copy was put back. */
+  config_put_back?: boolean;
   /** TD-708/709/710/711 (dev): judgment-seam toggles. Additive; the defaults match the
    *  shipped config (everything off), so an older client that ignores them reads the
    *  product as unchanged. */
@@ -5801,6 +5818,9 @@ export interface Error extends DaemonEvent {
    *  the window can say it beside the field. Absent when no field is to blame, and from
    *  older daemons. */
   fields?: Record<string, string> | null;
+  /** TD-5581: with `worktree_has_changes`, the files that are in no commit, which Merge
+   *  back would commit. Absent from older daemons. */
+  files?: string[] | null;
 }
 
 /** A computer-use screenshot written to the session dir (TD-1710, TD-3401).
@@ -6361,7 +6381,7 @@ export type DaemonEventUnion =
   | AutonomyStart
   | AutonomySummary
   | MemoryProposal
-  | MemoryDecision
+  | MemoryProposalDecision
   | SteeringProposal
   | ScheduleProposal
   | ScheduleProposalDecision

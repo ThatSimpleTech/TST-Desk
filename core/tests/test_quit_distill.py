@@ -1,10 +1,11 @@
-"""Quitting distils only what is new, and only where the chat already went (LIVE2-08).
+"""A chat is distilled only for what is new, and only where it already went (LIVE2-08).
 
 At every quit the daemon distilled every chat that had ever completed a
 turn, so a stored conversation went to the model again and again, also
 after a run with no turns at all. Now a chat is distilled only when it has
 a turn since its last distill, counted from this run's start, and a hosted
-model is used only when one of the chat's turns ran on it this run.
+model is used only when one of the chat's turns ran on it this run. Since
+TD-5581 a quit asks for nothing at all.
 """
 
 from __future__ import annotations
@@ -54,7 +55,7 @@ async def test_turns_from_before_this_run_are_not_sent_again(
         sess = await _chat(daemon, ws, workspace)
         daemon._distilled_turns[sess.id] = 3
         daemon._bind_session_preset(sess, "local")
-        await daemon._distill_live_sessions()
+        await daemon._run_distill(sess)
         assert seen == []
     finally:
         await _stop(task, ws)
@@ -146,10 +147,10 @@ async def test_a_turn_that_ran_records_its_entry(tmp_path: Path, fleet: Fleet) -
     assert daemon._distilled_turns[sid] == 0  # a new chat: nothing distilled yet
 
 
-async def test_a_quit_while_the_turns_end_is_written_uses_the_entry_it_ran_on(
+async def test_a_summary_while_the_turns_end_is_written_uses_the_entry_it_ran_on(
     tmp_path: Path, fleet: Fleet, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """TD-5584: the turn is over for a quit before its end is on the disk."""
+    """TD-5584: the turn is over for "End" before its end is on the disk."""
     work = tmp_path / "ws"
     work.mkdir()
     daemon = await fleet.start(

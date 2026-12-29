@@ -293,7 +293,7 @@ def test_a_keychain_signed_log_is_ok(db: Path, monkeypatch: pytest.MonkeyPatch) 
         assert (report.unchecked, report.unsigned) == (0, 0)
         row = audit_doctor_row(report)
         assert row.status == "ok"
-        assert row.detail.endswith("integrity key in the OS keychain")
+        assert "integrity key in the OS keychain" in row.detail
         assert not (db.parent / audit_key.KEY_FILE).exists()
     finally:
         store.close()

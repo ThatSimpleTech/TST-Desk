@@ -32,6 +32,19 @@ Disposition = Literal["keychain", "literal", "needs_input"]
 _ID_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 _PLACEHOLDER = "${"
 _SECRET_NAME = re.compile(r"TOKEN|KEY|SECRET|PASSWORD|PASSWD|AUTH|CREDENTIAL|COOKIE", re.IGNORECASE)
+# What a README writes where the reader's own value goes: YOUR_API_KEY_HERE,
+# <your-token>, changeme, sk-xxxxxxxx, "Bearer ...". The whole value, never a part.
+_STAND_IN = re.compile(
+    r"""(?:(?:bearer|basic|token)\s+)?
+    (?:<[^<>]+> | \[[\w .-]+\] | \{\{?[\w .-]+\}?\}
+      | (?:[a-z0-9]{2,10}[-_])* (?:x{4,}(?:[-_]x+)* | \.{3,} | \*{3,} | \u2026+)
+      | (?:change|replace)[-_ ]?(?:me|this|with)(?:[-_ ][\w -]*)?
+      | (?:your|my|insert|enter|put|paste|add)[-_ ]?(?:[a-z0-9]+[-_ ])*?
+        (?:[a-z]*(?:key|token|secret|password|credential|value)s?|id)(?:(?:[-_ ]goes)?[-_ ]?here)?
+      | [\w -]*(?:key|token|secret|password|value)(?:[-_ ]goes)?[-_ ]?here
+    )""",
+    re.IGNORECASE | re.VERBOSE,
+)
 # Keys that make a client run something else or sign in; the server is not imported.
 _REFUSED_KEYS = {
     "headersHelper": "it names a command to run for its headers",
@@ -298,6 +311,11 @@ def _classify(target: Literal["env", "header"], name: str, value: str) -> Import
     if _PLACEHOLDER in value:
         return ImportValue(
             name, target, "needs_input", "The snippet reads this from a variable. Type the value."
+        )
+    if _STAND_IN.fullmatch(value.strip()):
+        # It was saved to the keychain as if it were the key (TD-5581).
+        return ImportValue(
+            name, target, "needs_input", "The snippet has a stand-in here. Type the real value."
         )
     problem = check_secret(value)
     if problem is None:

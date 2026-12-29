@@ -1876,11 +1876,16 @@ class CloseWorktree(ClientMessage):
     whose message names what it holds, a line each (TD-5532), so the
     window can ask. Either way the session then works in the main
     checkout. Refused mid-turn. Answered with ``session_list``.
+
+    ``files`` goes with ``merge``: of the refusal's ``files``, those to
+    commit (TD-5581). The others stay in the worktree's folder, which is then
+    kept. None, as older windows send, commits all of them.
     """
 
     type: Literal["close_worktree"] = "close_worktree"
     session_id: str
     action: Literal["keep", "merge", "remove"] | None = None
+    files: list[str] | None = None
 
 
 #: @guide Ask for the onboarding state: key presence, presets, active preset.
@@ -2174,15 +2179,15 @@ class ListGrokExtensions(ClientMessage):
 
 #: @always spend_usd
 #: @guide Set or clear the workspace's session spend budget (`caps.spend_usd` in
-#: `.tst/config.yaml`). Null removes it and the built-in $25 pause applies; a number
-#: replaces that pause. Acked with `boundary_update`.
+#: `.tst/config.yaml`). Null removes it: no spend limit. A number pauses the chat
+#: there. Acked with `boundary_update`.
 class SetSpendCap(ClientMessage):
     """Set or clear this workspace's session spend budget.
 
     ``spend_usd`` omitted or null removes ``caps.spend_usd`` from
-    ``.tst/config.yaml``. The built-in $25 pause still applies and the
-    title bar does not show a budget. A number replaces that pause and
-    is what the title bar prints. Acked with ``boundary_update``.
+    ``.tst/config.yaml``: the chat has no spend limit and the title bar
+    shows no budget. A number pauses the chat there and is what the title
+    bar prints. Acked with ``boundary_update``.
     """
 
     type: Literal["set_spend_cap"] = "set_spend_cap"
@@ -3573,7 +3578,7 @@ class PairOk(BaseModel):
 
 
 #: @reply
-#: @omits session_id, machine, in_reply_to, proposal_id, comment_ids, message_id, fields
+#: @omits session_id, machine, in_reply_to, proposal_id, comment_ids, message_id, fields, files
 class ErrorReply(BaseModel):
     """An ``error`` sent straight to one client, such as a refused message or handshake.
 
@@ -3594,6 +3599,7 @@ class ErrorReply(BaseModel):
     comment_ids: list[str] | None = None
     message_id: str | None = None
     fields: dict[str, str] | None = None
+    files: list[str] | None = None
 
 
 #: @guide A session state transition, with an optional reason. Additive `engine`
@@ -3812,6 +3818,9 @@ class UserTurn(DaemonEvent):
     #: files or the daemon predates it.
     typed: str | None = None
     attachments: list[TurnAttachment] | None = None
+    #: Additive (TD-5581): ``[REDACTED]`` in this row hides a value on the screen that
+    #: the model did read. Set by the log's scrub; None when it hid nothing.
+    masked: bool | None = None
 
 
 #: @guide The `user_message` with this `message_id` is saved, now or earlier (TD-5508).
@@ -4150,6 +4159,9 @@ class ToolResult(DaemonEvent):
     #: TD-5536: the call was held back, not broken: it runs once the agent has
     #: written its goal. ``None`` for every other result, and in older logs.
     waits_for: Literal["goal"] | None = None
+    #: Additive (TD-5581): ``[REDACTED]`` in ``output`` hides a value on the screen that
+    #: the model did read. Set by the log's scrub; None when it hid nothing.
+    masked: bool | None = None
 
 
 #: @guide A streamed chunk of a shell command's stdout or stderr.
@@ -6000,16 +6012,21 @@ class MemoryProposal(DaemonEvent):
 
 
 #: @guide The proposal of that id is decided, so its card does not come back with the log
-#: (TD-5574): the user's `accepted`, `edited` or `rejected`, or the daemon's `expired`, for
-#: one the user decided after a restart had dropped it (nothing written). What was written
-#: is not in it. The log of a chat from before TD-5574 has none.
-class MemoryDecision(DaemonEvent):
-    """What became of a ``memory_proposal`` (TD-5574)."""
+#: (TD-5574, TD-5581): the user's `saved`, `edited` (saved with the user's changes) or
+#: `dismissed`, or the daemon's `expired`, for one that nothing can accept any more when the
+#: user decides it (nothing written). What was written is not in it. One without a decision
+#: is still open, also after a restart. An older chat's log has none.
+class MemoryProposalDecision(DaemonEvent):
+    """What became of a ``memory_proposal`` (TD-5574, TD-5581).
 
-    type: Literal["memory_decision"] = "memory_decision"
+    A proposal in the log with no decision after it is still open, also after
+    a restart. A log from before this event has none.
+    """
+
+    type: Literal["memory_proposal_decision"] = "memory_proposal_decision"
     session_id: str
     proposal_id: str
-    decision: Literal["accepted", "edited", "rejected", "expired"]
+    decision: Literal["saved", "edited", "dismissed", "expired"]
 
 
 class SteeringFileDiff(BaseModel):
@@ -6920,6 +6937,8 @@ class SetupState(DaemonEvent):
     config_error: str | None = None
     #: What the daemon runs on meanwhile.
     config_running_on: Literal["last_good", "defaults"] | None = None
+    #: TD-5542: config.yaml was missing at start, and its last working copy was put back.
+    config_put_back: bool = False
     #: TD-708/709/710/711 (dev): judgment-seam toggles. Additive; the
     #: defaults match the shipped config (everything off), so an older
     #: client that ignores them reads the product as unchanged.
@@ -8132,6 +8151,9 @@ class Error(DaemonEvent):
     #: field name, so the window can say it beside the field. Absent when no
     #: field is to blame, and from older daemons.
     fields: dict[str, str] | None = None
+    #: TD-5581: with ``worktree_has_changes``, the files that are in no commit,
+    #: which Merge back would commit. Absent from older daemons.
+    files: list[str] | None = None
 
 
 #: @always mime
@@ -9050,7 +9072,7 @@ DaemonEventT = Annotated[
     | AutonomyStart
     | AutonomySummary
     | MemoryProposal
-    | MemoryDecision
+    | MemoryProposalDecision
     | SteeringProposal
     | ScheduleProposal
     | ScheduleProposalDecision
@@ -9426,7 +9448,7 @@ _KNOWN_EVENT_TYPES = frozenset(
         "autonomy_start",
         "autonomy_summary",
         "memory_proposal",
-        "memory_decision",
+        "memory_proposal_decision",
         "steering_proposal",
         "schedule_proposal",
         "schedule_proposal_decision",
@@ -9749,6 +9771,7 @@ def build_error(
     proposal_id: str | None = None,
     comment_ids: list[str] | None = None,
     fields: dict[str, str] | None = None,
+    files: list[str] | None = None,
 ) -> str:
     """Build a typed error message.
 
@@ -9761,7 +9784,8 @@ def build_error(
     (TD-5144) names the client message type the error answers, and
     ``proposal_id`` (TD-5158) the steering proposal it was about, and
     ``comment_ids`` (TD-5132) the line comments a refused send carried.
-    ``fields`` (TD-5537) gives the reason for each field of a refused form.
+    ``fields`` (TD-5537) gives the reason for each field of a refused form,
+    and ``files`` (TD-5581) the uncommitted files of a worktree.
     """
     payload: dict[str, str | list[str] | dict[str, str]] = {
         "type": "error",
@@ -9780,6 +9804,8 @@ def build_error(
         payload["comment_ids"] = comment_ids
     if fields:
         payload["fields"] = {name: redact_secrets(why) for name, why in fields.items()}
+    if files is not None:
+        payload["files"] = [redact_secrets(name) for name in files]
     return json.dumps(payload)
 
 

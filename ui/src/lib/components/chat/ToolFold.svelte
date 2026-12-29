@@ -1,6 +1,7 @@
 <script lang="ts">
 	// One tool call, folded the same way as thinking (TD-1902).
 	import type { ToolBlock } from '../../chat-store';
+	import { MASKED_NOTE } from '../../chat-message';
 	import {
 		isToolExpanded,
 		isToolLive,
@@ -42,6 +43,7 @@
 
 <Disclosure part="chat-tool" {expanded} {live} {label} ontoggle={() => toggleTool(messageId, block, complete, asked)}>
 	{argsText()}{#if block.output}
-		{'\n\n'}{block.output}{/if}{#if transcript}
+		{'\n\n'}{block.output}{/if}{#if block.masked}
+		{'\n\n'}{MASKED_NOTE}{/if}{#if transcript}
 		{'\n\n── Worker transcript ──\n\n'}{transcript}{/if}
 </Disclosure>

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import os
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -25,6 +25,9 @@ _MOVED = "checkout: moving from "
 #: And a branch put on another commit: by a reset, or started again there
 #: (``checkout -B``, ``switch -C``).
 _RESET = ("reset: moving to ", "branch: Reset to ")
+#: And the first commit of a branch with no past (``checkout --orphan``), the
+#: only trace of the move there (TD-5581).
+_BEGUN = "commit (initial)"
 
 
 @dataclass(frozen=True)
@@ -57,10 +60,14 @@ async def head_of(repo_top: Path, path: Path, env: Mapping[str, str]) -> Head | 
 
     ``None`` when git knows no such copy, or it stands before a first commit.
     """
-    out = await checked_git(repo_top, "worktree", "list", "--porcelain", "-z", env=env)
+    end = b"\0"
+    rc, out, _err = await run_git(repo_top, "worktree", "list", "--porcelain", "-z", env=env)
+    if rc != 0:  # git before 2.36 has no -z here (TD-5581)
+        end = b"\n"
+        out = await checked_git(repo_top, "worktree", "list", "--porcelain", env=env)
     wanted = await asyncio.to_thread(os.path.realpath, path)
-    for block in out.split(b"\0\0"):
-        fields = dict(os.fsdecode(line).partition(" ")[::2] for line in block.split(b"\0") if line)
+    for block in out.split(end * 2):
+        fields = dict(os.fsdecode(line).partition(" ")[::2] for line in block.split(end) if line)
         where = fields.get("worktree")
         if where is None or await asyncio.to_thread(os.path.realpath, where) != wanted:
             continue
@@ -104,8 +111,9 @@ async def _named(repo_top: Path, tip: str, hint: str, env: Mapping[str, str]) ->
 async def _left_places(path: Path, base: str, env: Mapping[str, str]) -> list[tuple[str, str, str]]:
     """``(arrived at, left at, branch or commit left)`` for each place ``HEAD`` moved on from.
 
-    A checkout leaves a place, and so does a reset, or a branch started
-    again elsewhere, that takes commits off the branch. Not when the same
+    A checkout leaves a place, and so does a branch begun with no past, and
+    a reset, or a branch started again elsewhere, that takes commits off the
+    branch. Not when the same
     files were committed again after it: that is how several commits are
     made into one. An amend or a rebase writes its commits anew, so what
     they replace is not counted.
@@ -123,6 +131,9 @@ async def _left_places(path: Path, base: str, env: Mapping[str, str]) -> list[tu
         if what.startswith(_MOVED):
             places.append((arrived, at, what.removeprefix(_MOVED).partition(" to ")[0]))
             arrived = commit
+        elif what.startswith(_BEGUN):
+            places.append((arrived, at, ""))
+            arrived = base
         elif (
             what.startswith(_RESET)
             and files not in [later for _commit, later, _what in log[i:]]
@@ -168,4 +179,19 @@ async def work_lines(
     return tuple(found)
 
 
-__all__ = ["Head", "WorkLine", "branch_tip", "head_of", "is_ancestor", "work_lines"]
+async def stashes(repo_top: Path, branches: Iterable[str], env: Mapping[str, str]) -> int:
+    """How many entries of the project's stash list were made on one of *branches*.
+
+    ``git stash`` in a copy puts the work in the list the whole project
+    shares, so it outlives the copy (TD-5581).
+    """
+    rc, out, _err = await run_git(
+        repo_top, "log", "-g", "-z", "--format=%gs", "refs/stash", "--", env=env
+    )
+    if rc != 0:
+        return 0  # no list
+    made_on = tuple(f"{how} {branch}: " for branch in branches for how in ("WIP on", "On"))
+    return sum(entry.startswith(made_on) for entry in os.fsdecode(out).split("\0"))
+
+
+__all__ = ["Head", "WorkLine", "branch_tip", "head_of", "is_ancestor", "stashes", "work_lines"]

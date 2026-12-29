@@ -16,6 +16,7 @@ from .keychain import invalid_key_message, unsendable_key_position
 from .late import httpx
 from .net import direct_transport
 from .protocol import EndpointModel, EndpointModels
+from .wires import ModelApi, wire_for
 
 LIST_TIMEOUT = 15.0
 """Seconds to wait on ``/models``. A hosted list can be a few hundred rows."""
@@ -128,8 +129,12 @@ async def list_endpoint_models(
     *,
     client: httpx.AsyncClient | None = None,
     ask_gateway: bool = True,
+    api: ModelApi = "chat",
 ) -> EndpointModels:
     """``GET {base_url}/models`` with *api_key* as the bearer token, if any.
+
+    *api* is the API the server's models are chatted with: the list is asked
+    for with the same headers (TD-5581).
 
     *ask_gateway* also asks ``/model/info`` when the list carries no
     windows (TD-5189). The local-server scan turns it off: it wants names.
@@ -145,6 +150,7 @@ async def list_endpoint_models(
         if position is not None:
             return EndpointModels(base_url=endpoint, error=invalid_key_message(position))
         headers["Authorization"] = f"Bearer {api_key}"
+    headers = wire_for(api).headers(headers)
     owned = client is None
     http = client or httpx.AsyncClient(timeout=LIST_TIMEOUT, transport=direct_transport(endpoint))
     try:

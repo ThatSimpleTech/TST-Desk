@@ -11,12 +11,13 @@ from __future__ import annotations
 
 import asyncio
 import os
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .data_writes import write_off_loop
 from .git_raw import checked_git, filter_pins, run_git
+from .repo_checks import pre_commit
 from .worktree import SessionWorktree, WorktreeChanges, WorktreeError, commit_all, uncommitted
 from .worktree_commits import Head, WorkLine, branch_tip, head_of, is_ancestor
 from .worktree_results import bring, shown
@@ -38,26 +39,35 @@ def question(wt: SessionWorktree, found: WorktreeChanges) -> str:
     work elsewhere or ignored results it is a line each, so nothing is
     removed that was not named (TD-5532).
     """
-    files = f"{found.files} changed file{'s' if found.files != 1 else ''}"
+    count = len(found.paths)
+    files = f"{count} changed file{'s' if count != 1 else ''}"
     plain = not found.ignored and all(n.here and n.branch == wt.branch for n in found.lines)
     if plain:
-        parts = [files] if found.files else []
+        parts = [files] if count else []
         if found.commits:
             parts.append(f"{found.commits} commit{'s' if found.commits != 1 else ''}")
         return (
             f"The worktree on {wt.branch} has {' and '.join(parts)}. "
             "Keep it, merge it back, or remove it."
         )
-    rows = [files] if found.files else []
+    rows = [files] if count else []
     for line in found.lines:
         elsewhere = "" if line.here else " (not checked out: Merge back leaves it there)"
         rows.append(line.words() + elsewhere)
-    for own_repo, where in ((False, "git ignores"), (True, "in a repository of its own")):
-        entries = [entry for entry in found.ignored if entry.own_repo is own_repo]
-        count = sum(len(entry.files) for entry in entries)
-        if count:
+    for where, entries in (
+        ("git ignores", [e for e in found.ignored if not (e.own_repo or e.marked)]),
+        ("git was told to leave alone", [e for e in found.ignored if e.marked]),
+        ("in a repository of its own", [e for e in found.ignored if e.own_repo and not e.commits]),
+    ):
+        many = sum(len(entry.files) for entry in entries)
+        if many:
             names = name_list([name for entry in entries for name in entry.names()])
-            rows.append(f"{count} file{'s' if count != 1 else ''} {where}: {names}")
+            rows.append(f"{many} file{'s' if many != 1 else ''} {where}: {names}")
+    inner = [name for entry in found.ignored if entry.commits for name in entry.names()]
+    if inner:
+        rows.append(
+            f"Commits in a repository of its own that only this copy has: {name_list(inner)}"
+        )
     listed = "\n".join(f"• {row}" for row in rows)
     return f"The worktree on {wt.branch} has:\n{listed}\nKeep it, merge it back, or remove it."
 
@@ -93,22 +103,25 @@ async def _merge(top: Path, head: Head, env: Mapping[str, str]) -> str:
     busy = await _unfinished(top, env)
     if busy is not None:
         raise WorktreeError(f"The main checkout is in the middle of {busy}. Finish it first.")
-    # By commit: a tag may have the branch's name, and git would take the tag.
-    rc, out, err = await run_git(
-        top, "merge-tree", "--write-tree", "--quiet", "HEAD", head.commit, env=env
+    conflict = WorktreeError(
+        f"{name} would conflict with the main checkout. Keep the worktree and merge it by hand."
     )
+    # By commit: a tag may have the branch's name, and git would take the tag.
+    # Tried without the main checkout first. Git before 2.38 can't do that
+    # (any other exit than 0 and 1): the merge itself says it then, and is
+    # taken back (TD-5581).
+    rc, _out, _err = await run_git(top, "merge-tree", "--write-tree", "HEAD", head.commit, env=env)
     if rc == 1:
-        raise WorktreeError(
-            f"{name} would conflict with the main checkout. Keep the worktree and merge it by hand."
-        )
-    if rc != 0:
-        raise WorktreeError(f"git merge-tree failed: {err.decode('utf-8', 'replace').strip()}")
+        raise conflict
     pins = await filter_pins(top, env)
-    rc, _out, err = await run_git(
+    rc, out, err = await run_git(
         top, *pins, "merge", "--no-edit", "-m", f"Merge {name} (TST Desk)", head.commit, env=env
     )
     if rc != 0:
+        clash = await checked_git(top, "ls-files", "--unmerged", "-z", env=env)
         await run_git(top, "merge", "--abort", env=env)
+        if clash:
+            raise conflict
         detail = err.decode("utf-8", "replace").strip() or os.fsdecode(out).strip()
         raise WorktreeError(f"git merge failed, nothing was changed: {detail}")
     if head.branch is None:
@@ -149,18 +162,26 @@ async def _only_here(
 
 
 async def merge_back(
-    wt: SessionWorktree, found: WorktreeChanges, message: str, env: Mapping[str, str]
+    wt: SessionWorktree,
+    found: WorktreeChanges,
+    message: str,
+    env: Mapping[str, str],
+    files: Container[str] | None = None,
 ) -> Settled:
     """Commit the worktree's changes and merge what it has checked out into the main checkout.
 
-    Refused, with the main checkout untouched, when it is mid-merge or
-    mid-rebase, when the merge would conflict, or when it has local
-    changes the merge would overwrite.
+    Of the changes only *files*, when they are given: the ones the person
+    ticked. What is left out keeps the folder. The repository's own
+    pre-commit check sees them first (TD-5581).
+
+    Refused, with the main checkout untouched, when that check refuses,
+    when the checkout is mid-merge or mid-rebase, when the merge would
+    conflict, or when it has local changes the merge would overwrite.
     """
     top, folder = Path(wt.repo_top), Path(wt.path)
     there = await asyncio.to_thread(folder.is_dir)
     if there:
-        await commit_all(folder, message, env)
+        await commit_all(folder, message, env, only=files, check=pre_commit)
     head = await head_of(top, folder, env)
     own = await branch_tip(top, wt.branch, env)
     if head is None and own is not None:

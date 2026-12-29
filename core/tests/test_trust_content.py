@@ -134,16 +134,29 @@ def test_an_agent_memory_update_in_a_trusted_folder_stays_trusted(
     assert store.view(repo).state == "trusted"
 
 
-def test_a_write_in_a_folder_with_no_decision_is_not_trusted(
-    tmp_path: Path, store: FolderTrustStore
+@pytest.mark.parametrize("declined", [False, True])
+def test_a_note_of_the_persons_loads_in_an_untrusted_folder_and_nothing_else(
+    tmp_path: Path, store: FolderTrustStore, declined: bool
 ) -> None:
     # Audit of 0.5.10: an undecided or declined folder stays untrusted,
-    # whoever writes in it.
+    # whoever writes in it. Since TD-5581 a note the person accepted loads:
+    # that file, as they wrote it.
     repo = tmp_path / "repo"
     (repo / ".tst" / "memory").mkdir(parents=True)
     memory = repo / ".tst" / "memory" / "notes.md"
     memory.write_text("## Deploy\nWritten in the app.\n", encoding="utf-8")
+    (repo / "AGENTS.md").write_text("Be brief.\n", encoding="utf-8")
+    if declined:
+        store.decide(repo, False)
+    store.note_written(repo, memory, by_user=False)
+    assert not load_memory_for_task(repo, "deploy").files
     store.note_written(repo, memory, by_user=True)
+    store.note_written(repo, repo / "AGENTS.md", by_user=True)
+    assert [f.path.name for f in load_memory_for_task(repo, "deploy").files] == ["notes.md"]
+    view = store.view(repo)
+    assert view.state == ("declined" if declined else "pending")
+    assert [f.path for f in view.files] == ["AGENTS.md"]
+    memory.write_text("## Deploy\nChanged by another.\n", encoding="utf-8")
     assert not load_memory_for_task(repo, "deploy").files
 
 

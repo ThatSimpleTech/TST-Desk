@@ -17648,11 +17648,11 @@ git 2.50. An older git refuses it, so Merge back ends in "git merge-tree failed"
 stays, so nothing is lost. Tried with a stand-in git that refuses the option, not with a real older
 one. Not fixed with TD-5532 because it is older than that story, which is about what closing removes.
 
-- [ ] Merge back checks for conflicts on a git without `--quiet`, and says the same as on a newer one
+- [x] Merge back checks for conflicts on a git without `--quiet`, and says the same as on a newer one
 - [ ] What the oldest git is that the worktree features work with is written down, from a run with it
-- [ ] Test: a git that refuses the option merges back, and still names a conflict
+- [x] Test: a git that refuses the option merges back, and still names a conflict
 
-**Size:** 2 · **Status:** Ready
+**Size:** 2 · **Status:** In review (TD-5581)
 
 ### TD-5542 — The last working settings outlive a config.yaml that is deleted
 
@@ -17661,10 +17661,10 @@ again then, instead of pressing Restore, the shipped defaults are written and co
 word. TD-5536 covers a file that goes missing while the app runs. This needs a choice that story did not
 make: what a start does with a missing file and a good copy beside it.
 
-- [ ] A start that finds no `config.yaml` and a copy beside it keeps the copy, and says which of the two it runs on
-- [ ] Test: after such a start the copy still has the person's line
+- [x] A start that finds no `config.yaml` and a copy beside it keeps the copy, and says which of the two it runs on
+- [x] Test: after such a start the copy still has the person's line
 
-**Size:** 2 · **Depends on:** TD-5536 · **Status:** Ready
+**Size:** 2 · **Depends on:** TD-5536 · **Status:** In review (TD-5581)
 
 ### TD-5543 — A change to a job counts while another job runs, and while a result is sent
 
@@ -17685,14 +17685,14 @@ same job runs; both of these were there before it.
 TD-5532 names files git ignores, commits on no branch and repositories inside the copy. These still
 close as "it had no changes", as most of them did before it:
 
-- [ ] Work inside a folder that is itself a Python virtualenv, below its first level: all of it counts as installed packages. A test tells the person's files from what `venv` and `pip` wrote
-- [ ] A commit inside a submodule that the setup command filled, checked out of again
-- [ ] An edit to a file marked `--skip-worktree` or `--assume-unchanged`
-- [ ] A commit on no branch, followed by `git checkout --orphan`
-- [ ] `git stash` in the copy: the work is safe in the project's stash list, and closing says so
-- [ ] A loose file directly in `.tst`, such as `.tst/plan.md`. The folder is the app's own, so what counts as the person's there is to be decided first
+- [x] Work inside a folder that is itself a Python virtualenv, below its first level: all of it counts as installed packages. A test tells the person's files from what `venv` and `pip` wrote
+- [x] A commit inside a submodule that the setup command filled, checked out of again
+- [x] An edit to a file marked `--skip-worktree` or `--assume-unchanged`
+- [x] A commit on no branch, followed by `git checkout --orphan`
+- [x] `git stash` in the copy: the work is safe in the project's stash list, and closing says so
+- [x] A loose file directly in `.tst`, such as `.tst/plan.md`. The folder is the app's own, so what counts as the person's there is to be decided first
 
-**Size:** 5 · **Depends on:** TD-5532 · **Status:** Ready
+**Size:** 5 · **Depends on:** TD-5532 · **Status:** In review (TD-5581)
 
 ### TD-5545 — A window older than its engine still says why a turn failed
 
@@ -17715,10 +17715,10 @@ list, about half a minute after the start and once a day. The request for that l
 `anthropic-version` header, unlike the chat (TD-5526). A server that insists on it refuses, and the
 entry keeps the price it had. Whether Anthropic's own server insists was not checked.
 
-- [ ] The list is asked for with the same headers as the chat of that entry
-- [ ] Test: a stand-in server that refuses a request without the header fills in the prices
+- [x] The list is asked for with the same headers as the chat of that entry
+- [x] Test: a stand-in server that refuses a request without the header fills in the prices
 
-**Size:** 1 · **Depends on:** TD-5526 · **Status:** Ready
+**Size:** 1 · **Depends on:** TD-5526 · **Status:** In review (TD-5581)
 
 ### TD-5547 — What is typed while a folder opens goes to the chat that opens
 
@@ -17741,10 +17741,10 @@ meanwhile, the to-do list that is still open, the images a tool returned. The tu
 that stays in the chat (the one sent meanwhile) makes every later turn fail as well. TD-5530 covers what
 a failed turn leaves behind; this was there before it.
 
-- [ ] Each of the three is taken by a stand-in server that counts as those templates do
-- [ ] Other models get the same request as today
+- [x] Each of the three is taken by a stand-in server that counts as those templates do
+- [x] Other models get the same request as today
 
-**Size:** 3 · **Depends on:** TD-5112, TD-5435, TD-5459, TD-5530 · **Status:** Ready
+**Size:** 3 · **Depends on:** TD-5112, TD-5435, TD-5459, TD-5530 · **Status:** In review (TD-5581)
 
 ### TD-5549 — A review that says pass and then says otherwise
 
@@ -18398,6 +18398,33 @@ And:
 - [x] What a model server refused is known after a restart, and half-written files of an earlier run are cleared away
 
 **Size:** 8 · **Depends on:** TD-4805, TD-5108, TD-5543, TD-5551 · **Status:** In review
+
+### TD-5581 — Own copies of a project, notes, settings, keys and providers
+
+Thirty-four small faults in one place each: work that went away with a chat's own copy, notes that were accepted
+and not used, a settings file that was gone, keys shown or hidden too much, and providers that answer in their own
+way. TD-5541, TD-5542, TD-5544, TD-5546 and TD-5548 are part of it.
+
+- [x] Closing a chat's own copy names every file and commit that is nowhere else, and says when work is in the stash
+- [x] Merge back lists the files that are in no commit, each with a tick. The repository's own check runs at that
+      commit, and its refusal is told
+- [x] The app's own files in `.tst` stay out of commits; rules, skills, settings and notes don't
+- [x] A `config.yaml` that is missing at a start is made anew from the last copy that worked, and the window says so
+- [x] An accepted note is kept in the project, not in the chat's own copy, and is used by the next chat even in a
+      folder whose other files aren't trusted. The offer is made when a chat has been quiet, and can be accepted later
+- [x] A stand-in in a pasted tool-server snippet is asked for, not stored as the key
+- [x] What is hidden on the screen says that the model did read it; a password after `--password` is hidden
+- [x] A computer without a key service keeps a checked audit log, and Doctor claims no more than it checked
+- [x] A provider's model list is asked for with the headers of the entry's API
+- [x] A strict chat template takes a message sent during a turn, an open to-do list and pictures from tools
+- [x] What a refusal quotes of the chat moves no model to another API
+- [x] A picture a model can't see is told by the app, on the turn's card. A new `vision` line counts in open chats
+- [x] Instructions saved in Windows-1252 or UTF-16 are in force; a file that is no text is named
+- [x] Tool servers start side by side
+- [x] A page that isn't a list of results is not "No search results"
+- [x] A chat's log that is shortened keeps the lines a newer version wrote
+
+**Size:** 8 · **Depends on:** TD-5532, TD-5536, TD-5569, TD-5573 · **Status:** In review
 
 ### TD-5584 — A quit just as an answer ends still makes the chat's notes with the chat's own model
 

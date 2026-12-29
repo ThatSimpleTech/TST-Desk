@@ -447,6 +447,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         siblingIndex: 0,
         siblingCount: 1,
         turnId: event.turn_id,
+        ...(event.masked && shown.includes("[REDACTED]") && { masked: true }),
       });
       numberUnconfirmed(state);
       return;
@@ -845,6 +846,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         block.output = event.output;
         block.errorCode = event.error_code ?? null;
         block.waitsFor = event.waits_for ?? null;
+        if (event.masked) block.masked = true;
         if (event.transcript !== undefined && event.transcript.length > 0) {
           block.transcript = event.transcript;
         }

@@ -24574,3 +24574,37 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
   ratio is, and the server is asked again then.
 - Half-written files are cleared away at the start: only the two names the app gives its own (`config.yaml` and the
   starred chats), only when a day old.
+
+## 2026-12-28 — TD-5581: own copies, notes, settings, keys and providers (Class B)
+
+- Merge back runs the repository's pre-commit check with git's own rules (`core.hooksPath`), outside the sandbox and
+  for at most ten minutes. It is the person's click, as `git commit` in a terminal would be. Other options: no check,
+  which put commits into a project that its owners' check would have refused; or the check in the sandbox, where most
+  of them (linters with a cache, tests with a network) can't run.
+- The app's own files are named in `.git/info/exclude`, not in `.gitignore`: that file belongs to the project and
+  would itself be a change to commit. Notes stay visible, since they are written for the project.
+- A `config.yaml` that is missing at start is made from the last copy that worked. Other option: ask. The window
+  can't be used before there is a model, so the question would stand in the way of everything, and the answer is
+  nearly always yes. What was done is said.
+- Accepting a note trusts that one file as it is then. A note that something else changes later asks again.
+- A chat's notes are offered when it has been quiet for 30 minutes, not when the app is closed: a call to a model at
+  a quit held the quit up, and the card came when nobody was there. Other option: after every turn, which would cost
+  a call each time.
+- A stand-in is told by its words (`your-…`, `<…>`, `xxxx`, `changeme`), only in the fields that would become keys.
+  40,000 random values in the shape of real keys were never taken for one.
+- `masked` is a field of its own on the events of a tool result and of a message. Other option: a sentence in the
+  text itself. The model would then read it too, and a copy of the text would carry it.
+- For a model whose template refuses a user message after a tool step, a line of the assistant's stands between the
+  two: "[Still at work when the next message came.]" Other option: put the message into the tool's result or into the
+  first message of the turn. In a result a person's words would read as data from a tool, and in the first message
+  they would come before the work they are about, and the server would have to read the whole prompt again. Only
+  models that refused get the line, so all others get the request they always got.
+- A setting a server refuses is still told in the setup test and in Doctor only. A line in the chat for each answer
+  that came anyway would be noise.
+- A window from before the failure card (0.5.19 and older) still shows no reason for a failed turn. Those of 0.5.20
+  know the card but don't say so when they connect, so the engine can't tell the two apart; the reason sent as an
+  extra message would stand there twice.
+- Text that is not UTF-8 is read as Windows-1252 when it has no NUL byte. A wrong guess shows a few odd letters, and
+  the rules are in force.
+- A search page counts as "nothing found" by its words in English or Spanish, or by its markup in any language.
+  Everything else without a result is an error the agent sees, also when a site says "nothing" in other words.

@@ -26,6 +26,7 @@ import binascii
 import codecs
 import ipaddress
 import json
+import re
 import socket
 import zlib
 from collections.abc import Awaitable, Callable
@@ -451,6 +452,25 @@ def _from_html(html: str, base: str, limit: int) -> list[tuple[str, str, str]]:
     return out
 
 
+#: A page's own words, or its markup, for a search without hits (TD-5581).
+_NOTHING_FOUND = re.compile(
+    r"\bno (?:(?:more|matching|search|web|good|exact) )*(?:results?|matches)\b"
+    r"|\b(?:0|zero) results\b|\bnothing (?:was |were )?found\b|\bdid not match any\b"
+    r"|\bsin resultados\b|\bno (?:hay|se (?:han )?encontr\w+) (?:ning\w+ )?resultados?\b",
+    re.IGNORECASE,
+)
+_EMPTY_LIST = re.compile(r"""\bclass=["'][^"']*\b(?:b_no|no[-_]?results?)\b""", re.IGNORECASE)
+_NO_ANSWER_PAGE = "did not answer with results; its page may be a check for robots"
+
+
+def _found_nothing(payload: Any, body: str) -> bool:
+    """The search ran and had no hits, as against a page that is no answer at all."""
+    if payload is not None:
+        return not (isinstance(payload, dict) and payload.get("error"))
+    text = " ".join(_html_to_text(body).split())
+    return _NOTHING_FOUND.search(text) is not None or _EMPTY_LIST.search(body) is not None
+
+
 def _render(rows: list[tuple[str, str, str]]) -> str:
     if not rows:
         return "No search results."
@@ -474,7 +494,7 @@ async def web_search(
     fails the request — or answers with nothing parseable (a captcha or
     bot page is a 200 with zero rows) — yields to the next one.  The
     first URL with rows wins; every failure is named in the error when
-    none do.
+    none do. "No search results." only when a site said so (TD-5581).
     """
     text = query.strip()
     if text == "":
@@ -493,7 +513,7 @@ async def web_search(
     limit = max_results if max_results and max_results > 0 else default_limit
     limit = max(1, min(limit, 20))
     failures: list[tuple[str, str]] = []
-    transport_failed = False
+    transport_failed = searched = False
     for url in urls:
         try:
             # One client per URL: a search server on this computer is asked
@@ -513,20 +533,29 @@ async def web_search(
             failures.append((url, _describe_error(exc)))
             continue
         rows: list[tuple[str, str, str]] = []
+        payload: Any = None
         if "json" in ctype or body.lstrip().startswith(("{", "[")):
             try:
-                rows = _from_json(json.loads(body), limit)
+                payload = json.loads(body)
+                rows = _from_json(payload, limit)
             except json.JSONDecodeError:
                 rows = []
         if not rows:
             rows = _from_html(body, str(response.url), limit)
         if rows:
             return _render(rows)
-        failures.append((url, "returned no parseable results"))
-    if not transport_failed:
+        if _found_nothing(payload, body):
+            searched = True
+            failures.append((url, "found nothing"))
+        else:
+            failures.append((url, _NO_ANSWER_PAGE))
+    if searched and not transport_failed:
         return "No search results."
     if len(urls) == 1:
-        raise _search_failed(f"search request failed ({failures[0][1]})")
+        note = failures[0][1]
+        if not transport_failed:
+            raise _search_failed(f"the search site {note}")
+        raise _search_failed(f"search request failed ({note})")
     joined = "; ".join(f"{url}: {note}" for url, note in failures)
     raise _search_failed(f"search failed on {len(urls)} endpoint(s): {joined}")
 

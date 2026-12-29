@@ -4,7 +4,7 @@
 // rides the connection fan-out and sends accept/reject back.
 
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import type { Error, MemoryDecision, MemoryProposal } from "./protocol";
+import type { Error, MemoryProposal, MemoryProposalDecision } from "./protocol";
 
 const connection = vi.hoisted(() => {
   const handlers = new Set<(event: unknown) => void>();
@@ -51,7 +51,7 @@ function proposal(overrides: Partial<MemoryProposal> = {}): MemoryProposal {
   };
 }
 
-function emit(event: MemoryProposal | MemoryDecision | Error): void {
+function emit(event: MemoryProposal | MemoryProposalDecision | Error): void {
   for (const handler of connection.handlers) handler(event);
 }
 
@@ -64,6 +64,23 @@ beforeEach(() => {
 });
 
 describe("event stream", () => {
+  it("doesn't ask again for one that was answered, when the chat is replayed (TD-5581)", () => {
+    const decided = (proposal_id: string): MemoryProposalDecision => ({
+      type: "memory_proposal_decision",
+      seq: 22,
+      session_id: "s1",
+      proposal_id,
+      decision: "saved",
+    });
+    emit(proposal());
+    emit(decided("mp-1"));
+    expect(pending).toHaveLength(0);
+    emit(proposal({ proposal_id: "mp-2" }));
+    emit(decided("mp-1"));
+    emit({ ...decided("mp-2"), session_id: "other" });
+    expect(pending.map((p) => p.proposalId)).toEqual(["mp-2"]);
+  });
+
   it("adds a card on memory_proposal", () => {
     emit(proposal());
     expect(pending).toHaveLength(1);
@@ -73,8 +90,8 @@ describe("event stream", () => {
   });
 
   it("closes a card that was decided, here or in another window (TD-5574)", () => {
-    const decided: MemoryDecision = {
-      type: "memory_decision", seq: 22, session_id: "s1", proposal_id: "mp-1", decision: "rejected",
+    const decided: MemoryProposalDecision = {
+      type: "memory_proposal_decision", seq: 22, session_id: "s1", proposal_id: "mp-1", decision: "dismissed",
     };
     emit(proposal());
     emit({ ...decided, session_id: "other" });

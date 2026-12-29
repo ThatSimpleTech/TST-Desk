@@ -279,7 +279,7 @@ class TestInteractiveWrite:
 
     async def test_hung_add_is_a_locked_keychain(self, monkeypatch: pytest.MonkeyPatch) -> None:
         _allow_delete(monkeypatch)
-        monkeypatch.setattr(kc_mod, "_CLI_TIMEOUT_SECS", 0.05)
+        monkeypatch.setattr(kc_mod, "_WRITE_TIMEOUT_SECS", 0.05)
 
         class Hung:
             returncode = None

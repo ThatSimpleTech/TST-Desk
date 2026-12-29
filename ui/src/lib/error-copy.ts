@@ -269,6 +269,13 @@ const TURN_ERROR_COPY: Record<string, NoticeSpec> = {
 		title: "Provider went quiet",
 		body: "The provider stopped responding (stream_idle_timeout). Resend to retry, or raise stream_idle_timeout in Settings → Configuration.",
 	},
+	// TD-5581: judged at the send by the model its server had then; the turn's
+	// card says why. Resending needs the picture again.
+	attachment_no_vision: {
+		severity: "toast",
+		title: "This model can't see pictures",
+		body: "The picture was not sent. Switch to a model that takes images and attach it again.",
+	},
 	// TD-5233: a reasoning model spent the tier's whole max_output_tokens
 	// thinking and wrote no answer, even after the daemon's one retry with a
 	// larger limit. Resending hits the same limit, so a banner. The context
@@ -385,6 +392,8 @@ const FAILURE_CARDS: Record<string, FailureCardSpec> = {
 		fixes: RETRY_FIXES,
 	},
 	forbidden: { title: "The provider refused access", body: "", fixes: ["model", "retry"] },
+	// The picture is out of the message, so nothing here can send it again.
+	attachment_no_vision: { title: "This model can't see pictures", body: "", fixes: [] },
 	template_error: { title: "This model can't read this conversation", body: "", fixes: ["model"] },
 	context_overflow: { title: "This turn is too long for the model", body: "", fixes: ["model"] },
 	context_length_exceeded: { title: "The conversation is too long for the model", body: "", fixes: RETRY_FIXES },
@@ -685,6 +694,15 @@ export function configBrokenNotice(runningOn: "last_good" | "defaults"): NoticeS
     severity: "banner",
     title: "config.yaml could not be loaded",
     body: `TST Desk is running on ${on}. Settings, Configuration says what is wrong${restore}.`,
+  };
+}
+
+/** TD-5542: config.yaml was gone at start, and is there again. */
+export function configPutBackNotice(): NoticeSpec {
+  return {
+    severity: "banner",
+    title: "config.yaml was missing",
+    body: "TST Desk put the last copy that worked back, so your settings are as they were. To begin with the shipped settings instead, quit the app and delete both config.yaml and config.yaml.last-good.",
   };
 }
 

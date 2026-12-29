@@ -78,6 +78,13 @@ describe("acceptAttachment", () => {
     expect(isImageBytes(PNG)).toBe(true);
   });
 
+  it("says a little over when a file and the limit would read the same (TD-5581)", () => {
+    const tight = limits({ max_file_bytes: 4_000_000, max_total_bytes: 9_000_000 });
+    const refused = acceptAttachment("a.txt", new Uint8Array(4_000_001).fill(120), tight);
+    if (refused.ok) throw new Error("the file was taken");
+    expect(refused.refusal.message).toContain("a.txt is a little over 4.0 MB, and the limit is 4.0 MB");
+  });
+
   it("refuses an image without vision with copy naming config", () => {
     const outcome = acceptAttachment("shot.png", PNG, limits());
     expect(outcome.ok).toBe(false);

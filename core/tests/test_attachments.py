@@ -75,6 +75,16 @@ def test_format_bytes_vectors(count: int, text: str) -> None:
     assert format_bytes(count) == text
 
 
+def test_a_file_just_over_the_limit_reads_larger_than_it() -> None:
+    """TD-5581: "a.txt is 4.0 MB; this workspace allows 4.0 MB per file"."""
+    limits = AttachmentLimits(max_file_bytes=4_000_000, max_total_bytes=9_000_000)
+    for size, said in ((4_000_001, "a little over 4.0 MB"), (4_060_000, "is 4.1 MB")):
+        item = Attachment(name="a.txt", content_b64=base64.b64encode(b"x" * size).decode())
+        with pytest.raises(AttachmentError) as exc:
+            decode_attachments([item], limits)
+        assert said in exc.value.message and "allows 4.0 MB per file" in exc.value.message
+
+
 class TestDecodeAttachments:
     def test_plain_text_round_trips(self) -> None:
         items = [Attachment(name="notes.md", content_b64=b64(b"# Title\n\nbody\n"))]

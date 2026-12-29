@@ -2137,7 +2137,10 @@ the folder; its `worktree_state` note says why, and `tst run` prints it.
 - **Closing.** A row's **Close worktree…** keeps it (its folder and branch stay on disk),
   merges it back (its changes are committed on the branch checked out there and that branch is
   merged into the main checkout; a merge that would conflict, or a main checkout in the middle
-  of a merge or rebase, is refused and nothing changes) or removes it with its changes. An
+  of a merge or rebase, is refused and nothing changes) or removes it with its changes. The
+  files that are in no commit are listed with a tick each: Merge back commits the ticked ones,
+  and the folder is kept when you leave one out. The repository's own `pre-commit` hook runs
+  first; when it refuses, its words are shown and nothing is merged. An
   unchanged worktree is removed whichever you pick. The session then works in the main checkout. While
   it closes, a new message to the session is refused with a note to send it again (TD-5161).
 - **What counts as a change (TD-5532).** Uncommitted files; commits, also on a branch the agent
@@ -2146,8 +2149,16 @@ the folder; its `worktree_state` note says why, and `tst run` prints it.
   there, and keeps the worktree's folder when something could not be copied. Installed
   packages and caches (`node_modules`, a virtualenv, `__pycache__`) are not counted, nor is
   what `.tst/worktree-include` or `worktree.setup` put there, unless it changed since. A
-  folder like `dist` or `build` could be either, so it is named. Edits inside a submodule are
-  named too, and stay in the worktree's folder: merging back does not take them.
+  folder like `dist` or `build` could be either, so it is named. Edits and commits inside a
+  submodule are named too, and stay in the worktree's folder: merging back does not take them.
+  So is a changed file that git was told to leave alone (`--skip-worktree`,
+  `--assume-unchanged`), and whatever the app did not write itself in `.tst/`. What was put
+  aside with `git stash` stays in the project's stash list, and closing says so.
+- **TST Desk's own files stay out of commits.** The log of decisions
+  (`.tst/autonomy/DECISIONS.md`), each chat's scratch folder and the copies of attached
+  pictures are named in the repository's `.git/info/exclude` when one is written. Rules,
+  skills, settings and memory notes are the project's and are not. To commit the log, use
+  `git add -f`.
 - **Removed on its own when unchanged:** when its session is deleted, and when a scheduled
   run ends. A worktree with changes is never removed without your choice: deleting its
   session leaves it on disk on its branch, and a scheduled run's stays with its session.
@@ -3737,7 +3748,8 @@ change.
 leaves your file as it is, and says what is wrong with it in Settings, which offers to put the
 last working copy (`config.yaml.last-good`) back. Your broken file is kept beside it as
 `config.yaml.damaged-<stamp>`. A `config.yaml` that was deleted while the app runs is treated
-the same way.
+the same way. When it is missing as the app starts, the last working copy is put back, and the
+app says so. To begin with the shipped settings, quit and delete both files.
 
 ### 3.4 Local models, and when `slug` may be omitted
 
@@ -4413,9 +4425,13 @@ sent while it writes is refused with a note to send it again (TD-5161). There is
 
 ### 4.2 `caps` — when the agent stops and asks
 
+The defaults of the first three hold for a run you leave alone (an autonomy run whose charter does not
+name them). An ordinary chat has none of the three: only a number you set here, or in Settings →
+Budget, pauses it.
+
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `spend_usd` | float ≥ 0 | `25.0` | Session spend, in dollars, that pauses the run. Session spend is everything the chat has spent, read back from the audit log when its loop starts, so quitting and restarting does not reset it (JOURNEY1-14). That includes every audit.db set aside in the data folder (`audit.db.tampered-*`, `audit.db.damaged-*`, `audit.db.newer-*`) and the file left on disk when a run records in memory, so a set-aside does not reset it either (TD-5420). If any of them cannot be read, the chat pauses and says so rather than starting from $0, and Resume goes on without it. Settings → Budget writes this for the open workspace. Until it is set, the built-in $25 pause still applies and the title bar does not show a budget. |
+| `spend_usd` | float ≥ 0 | `25.0` | Session spend, in dollars, that pauses the run. Session spend is everything the chat has spent, read back from the audit log when its loop starts, so quitting and restarting does not reset it (JOURNEY1-14). That includes every audit.db set aside in the data folder (`audit.db.tampered-*`, `audit.db.damaged-*`, `audit.db.newer-*`) and the file left on disk when a run records in memory, so a set-aside does not reset it either (TD-5420). If any of them cannot be read, the chat pauses and says so rather than starting from $0, and Resume goes on without it. Settings → Budget writes this for the open workspace. Until it is set, an ordinary chat has no spend limit and the title bar does not show a budget. |
 | `wall_clock_hours` | float ≥ 0 | `8.0` | Hours one turn may run before it pauses; an autonomy run counts its whole run (TD-5311). Resume grants another stretch. |
 | `max_iterations` | int ≥ 1 | `200` | Model calls one turn may make, delegated workers' included, before it pauses; an autonomy run counts its whole run (TD-5311). Resume grants another stretch. |
 | `shell_memory_mb` | int ≥ 64 \| null | `null` | Memory, in MiB, that one shell command may use: all its processes together in a systemd scope or container, but each process on its own under the `ulimit` fallback (TD-5160). `null` is half of the machine's RAM. A command over it is killed; it does not pause the run. See below. |
@@ -5477,7 +5493,12 @@ memory placeholder.
 A file at `memory.max_lines` (default 200, see §4.8) is distilled, not appended forever. The
 agent tools refuse a write that would go over, or that would replace a file already at the cap.
 
-Distill runs at the end of a chat and at shutdown, on the model entry the chat is on at that
+Distill runs when a chat has had no new turn for half an hour, and when you end it from the
+palette; quitting asks no model for anything. What it proposes waits in the chat until you accept
+or reject it, also after a restart. Accepted notes are written to the project, also from a chat
+in a worktree, and are used from then on even if you have not trusted the folder yet: that one
+file, as you accepted it. The runs of scheduled jobs and autonomy runs are not distilled on their
+own. It runs on the model entry the chat is on at that
 moment (TD-5259), so its conversation goes only to the server it was already going to. A chat
 whose entry has since been removed is distilled only by an entry whose models, backups
 included, are all on this computer: the active one if it is, else the first such entry, else

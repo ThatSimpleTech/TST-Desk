@@ -122,8 +122,9 @@ comment is the very next line.
 
 ### Things worth knowing about discovery
 
-- **A missing file is never an error.** Neither is an unreadable one, or one that is not valid
-  UTF-8 — it is logged and skipped, and the rest of the stack assembles normally.
+- **A missing file is never an error.** Neither is one that cannot be read as text: it is skipped,
+  the context list and Doctor name it, and the rest of the stack assembles normally. UTF-8 is best;
+  UTF-16 with a byte order mark and Windows-1252 are read too.
 - **`.tst/rules/` is not recursive.** Only `*.md` directly inside it is picked up.
   `.tst/rules/python/style.md` is silently invisible.
 - **Rules load in byte order of their filename**, which puts capitals first: `Mid.md`,

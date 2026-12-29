@@ -20,7 +20,7 @@
 // activity kinds shown here.
 
 import type { ContextCompacted, DaemonEventUnion, AfterWriteRun, ModelFallback, SessionState, TurnComplete, UserTurn } from "./protocol";
-import { HELD_BACK, NOT_RUN } from "./chat-message";
+import { HELD_BACK, MASKED_NOTE, NOT_RUN } from "./chat-message";
 import { formatTokens } from "./context-gauge";
 import { wasForApp } from "./app-ask";
 
@@ -350,6 +350,7 @@ export function eventToEntry(event: DaemonEventUnion): TimelineEntry | null {
           error_code: event.error_code ?? null,
           output: event.output,
           truncated: event.truncated,
+          ...(event.masked ? { hidden: MASKED_NOTE } : {}),
           // fs_write/fs_edit results carry a diff for syntax highlighting (AC #3)
           diff: event.diff ?? null,
           // A delegate's worker steps (TD-5117); absent for every other tool.

@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from .logging import get_logger
+from .own_files import leave_out_of_commits
 from .proc_lifecycle import reap_subprocess
 
 log = get_logger("tstd.grok_acp")
@@ -99,6 +100,7 @@ def persist_prompt_images(
     """
     root = Path(workspace) / ".tst" / "attachments" / session_id
     root.mkdir(parents=True, exist_ok=True)
+    leave_out_of_commits(workspace)
     saved: list[tuple[str, str, str, str]] = []
     for index, (name, raw, media) in enumerate(images):
         base = Path(name.replace("\\", "/")).name.strip() or f"image-{index}"

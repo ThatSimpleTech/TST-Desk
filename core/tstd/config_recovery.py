@@ -27,7 +27,7 @@ from .config import ConfigError, ModelConfig, config_text, default_config_yaml, 
 from .config_bind import call_config_loader
 from .data_version import read_only
 from .logging import get_logger
-from .store_recovery import set_aside
+from .store_recovery import keep_damaged, set_aside
 
 log = get_logger("tstd.config_recovery")
 
@@ -133,3 +133,30 @@ def restore_last_good(config_path: Path) -> str | None:
             os.unlink(tmp)
         raise
     return kept.name if kept is not None else ""
+
+
+#: The files this process found gone and made anew from their last good copy.
+_put_back: set[Path] = set()
+
+
+def was_put_back(config_path: Path) -> bool:
+    """True when this process put the last working copy in the place of a missing file."""
+    return config_path in _put_back
+
+
+def put_good_back(config_path: Path) -> bool:
+    """Make a missing config.yaml anew from its last working copy (TD-5542); False without one.
+
+    The shipped defaults went there, and as the next good load over the copy:
+    the person's settings were gone twice. A copy that does not load is kept
+    aside, so that nothing is written over it either.
+    """
+    try:
+        if restore_last_good(config_path) is None:
+            return False
+    except (ConfigError, OSError) as exc:
+        keep_damaged(last_good_path(config_path), "setting", exc)
+        return False
+    _put_back.add(config_path)
+    log.warning("config.yaml was missing; its last working copy was put back")
+    return True

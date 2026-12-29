@@ -200,13 +200,13 @@ from tstd.protocol import (
     McpServerSummary,
     McpValueSummary,
     MemoryAccept,
-    MemoryDecision,
     MemoryEdit,
     MemoryFileDiff,
     MemoryFileEdit,
     MemoryFileEntry,
     MemoryFiles,
     MemoryProposal,
+    MemoryProposalDecision,
     MemoryReject,
     MicrosoftConnect,
     MicrosoftDisconnect,
@@ -2322,8 +2322,11 @@ FIXTURES = {
             ),
         ]
     ),
-    "memory_decision": MemoryDecision(
-        session_id="session-1", proposal_id="mp-1", decision="accepted", seq=1
+    "memory_proposal_decision": MemoryProposalDecision(
+        session_id="sess-1",
+        proposal_id="prop-1",
+        decision="saved",
+        seq=9,
     ),
     "memory_proposal": MemoryProposal(
         session_id="sess-1",

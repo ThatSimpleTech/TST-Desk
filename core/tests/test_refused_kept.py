@@ -62,6 +62,19 @@ def test_names_values_and_the_api_come_back(tmp_path: Path) -> None:
     assert (back.api(SERVER, "n"), back.api(SERVER, "m")) == ("responses", "chat")
 
 
+def test_a_model_that_takes_turns_only_is_still_known(tmp_path: Path) -> None:
+    """The line between a tool's result and a message sent meanwhile (TD-5581)."""
+    path = tmp_path / REFUSED_FILE
+    _learned(path).learn_in_turn(SERVER, "n")
+    sent = {"messages": [{"role": "tool", "content": "1"}, {"role": "user", "content": "and?"}]}
+    for known in (RefusedSettings(path), RefusedSettings(path)):
+        roles = [m["role"] for m in known.without_known(SERVER, "n", "chat", sent)["messages"]]
+        assert roles == ["tool", "assistant", "user"]
+        assert known.without_known(SERVER, "m", "chat", sent) == sent
+        assert known.api(SERVER, "n") == "responses"  # what else is known of it stays
+        known.learn(SERVER, "o", "chat", [Refusal("max_tokens")])  # the file is written anew
+
+
 def test_a_server_is_asked_again_after_a_month(tmp_path: Path) -> None:
     path = tmp_path / REFUSED_FILE
     _learned(path)

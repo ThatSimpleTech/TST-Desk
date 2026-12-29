@@ -2464,7 +2464,7 @@
    ]
   },
   "CloseWorktree": {
-   "description": "Close a session's git worktree (TD-5126).\n\n`action` is what happens to a worktree with changes: `keep` leaves its folder and branch on disk, `merge` commits its changes on the branch checked out there, merges that branch into the main checkout and copies the results git ignores there, `remove` deletes both. An unchanged worktree is removed whatever `action` says, and with no `action` a changed one is refused with `worktree_has_changes`, whose message names what it holds, a line each (TD-5532), so the window can ask. Either way the session then works in the main checkout. Refused mid-turn. Answered with `session_list`.",
+   "description": "Close a session's git worktree (TD-5126).\n\n`action` is what happens to a worktree with changes: `keep` leaves its folder and branch on disk, `merge` commits its changes on the branch checked out there, merges that branch into the main checkout and copies the results git ignores there, `remove` deletes both. An unchanged worktree is removed whatever `action` says, and with no `action` a changed one is refused with `worktree_has_changes`, whose message names what it holds, a line each (TD-5532), so the window can ask. Either way the session then works in the main checkout. Refused mid-turn. Answered with `session_list`.\n\n`files` goes with `merge`: of the refusal's `files`, those to commit (TD-5581). The others stay in the worktree's folder, which is then kept. null, as older windows send, commits all of them.",
    "type": "object",
    "properties": {
     "type": {
@@ -2482,6 +2482,20 @@
         "remove"
        ],
        "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "files": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
       },
       {
        "type": "null"
@@ -3038,7 +3052,7 @@
    ]
   },
   "SetSpendCap": {
-   "description": "Set or clear this workspace's session spend budget.\n\n`spend_usd` omitted or null removes `caps.spend_usd` from `.tst/config.yaml`. The built-in $25 pause still applies and the title bar does not show a budget. A number replaces that pause and is what the title bar prints. Acked with `boundary_update`.",
+   "description": "Set or clear this workspace's session spend budget.\n\n`spend_usd` omitted or null removes `caps.spend_usd` from `.tst/config.yaml`: the chat has no spend limit and the title bar shows no budget. A number pauses the chat there and is what the title bar prints. Acked with `boundary_update`.",
    "type": "object",
    "properties": {
     "type": {
@@ -5247,6 +5261,20 @@
       }
      ],
      "default": null
+    },
+    "files": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
     }
    },
    "required": [
@@ -5261,7 +5289,8 @@
     "proposal_id",
     "comment_ids",
     "message_id",
-    "fields"
+    "fields",
+    "files"
    ]
   },
   "SessionState": {
@@ -5794,6 +5823,18 @@
         "$ref": "#/$defs/TurnAttachment"
        },
        "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "masked": {
+     "description": "Additive (TD-5581): `[REDACTED]` in this row hides a value on the screen that the model did read. Set by the log's scrub; null when it hid nothing.",
+     "anyOf": [
+      {
+       "type": "boolean"
       },
       {
        "type": "null"
@@ -6490,6 +6531,18 @@
       {
        "const": "goal",
        "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "masked": {
+     "description": "Additive (TD-5581): `[REDACTED]` in `output` hides a value on the screen that the model did read. Set by the log's scrub; null when it hid nothing.",
+     "anyOf": [
+      {
+       "type": "boolean"
       },
       {
        "type": "null"
@@ -10756,12 +10809,12 @@
     "ts"
    ]
   },
-  "MemoryDecision": {
-   "description": "What became of a `memory_proposal` (TD-5574).",
+  "MemoryProposalDecision": {
+   "description": "What became of a `memory_proposal` (TD-5574, TD-5581).\n\nA proposal in the log with no decision after it is still open, also after a restart. A log from before this event has none.",
    "type": "object",
    "properties": {
     "type": {
-     "const": "memory_decision"
+     "const": "memory_proposal_decision"
     },
     "seq": {
      "description": "Monotonic per-session event sequence",
@@ -10788,9 +10841,9 @@
     },
     "decision": {
      "enum": [
-      "accepted",
+      "saved",
       "edited",
-      "rejected",
+      "dismissed",
       "expired"
      ],
      "type": "string"
@@ -13478,6 +13531,11 @@
       }
      ],
      "default": null
+    },
+    "config_put_back": {
+     "description": "TD-5542: config.yaml was missing at start, and its last working copy was put back.",
+     "default": false,
+     "type": "boolean"
     },
     "judgments_verification": {
      "description": "TD-708/709/710/711 (dev): judgment-seam toggles. Additive; the defaults match the shipped config (everything off), so an older client that ignores them reads the product as unchanged.",
@@ -17673,6 +17731,21 @@
       }
      ],
      "default": null
+    },
+    "files": {
+     "description": "TD-5581: with `worktree_has_changes`, the files that are in no commit, which Merge back would commit. Absent from older daemons.",
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
     }
    },
    "required": [
@@ -20778,7 +20851,7 @@
      "$ref": "#/$defs/MemoryProposal"
     },
     {
-     "$ref": "#/$defs/MemoryDecision"
+     "$ref": "#/$defs/MemoryProposalDecision"
     },
     {
      "$ref": "#/$defs/SteeringProposal"
@@ -21065,7 +21138,7 @@
      "autonomy_start": "#/$defs/AutonomyStart",
      "autonomy_summary": "#/$defs/AutonomySummary",
      "memory_proposal": "#/$defs/MemoryProposal",
-     "memory_decision": "#/$defs/MemoryDecision",
+     "memory_proposal_decision": "#/$defs/MemoryProposalDecision",
      "steering_proposal": "#/$defs/SteeringProposal",
      "schedule_proposal": "#/$defs/ScheduleProposal",
      "schedule_proposal_decision": "#/$defs/ScheduleProposalDecision",

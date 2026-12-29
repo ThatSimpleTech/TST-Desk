@@ -2,7 +2,7 @@
 
 Two rows could go missing: the turn's own, when the quit ended the chat's loop while
 the turn's end was still being written elsewhere (2 of 100 recorded runs), and the
-last model call's, the question at the quit what to remember (1 of 74).
+last model call's, the question what to remember (1 of 74, when a quit still asked it).
 """
 
 from __future__ import annotations
@@ -11,11 +11,10 @@ import asyncio
 import json
 import sqlite3
 from pathlib import Path
-from typing import Any
 
 import pytest
 
-from tests.machine_helpers import Fleet, ask, recv_until, window
+from tests.machine_helpers import Fleet, ask, eventually, recv_until, window
 from tstd.audit import AuditStore
 from tstd.audit_writer import AuditWriter
 from tstd.mock import MockProvider, Script
@@ -76,18 +75,13 @@ async def test_the_audit_log_joining_in_the_middle_tells_nobody_twice(tmp_path: 
     assert saved == [1]
 
 
-async def test_the_model_call_of_the_quit_has_its_row(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(("quiet", "asked"), [(1800.0, 1), (0.0, 2)])
+async def test_every_model_call_before_the_quit_has_its_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, quiet: float, asked: int
 ) -> None:
-    from tstd import daemon as daemon_module
-
-    real = daemon_module.distill_if_due
-
-    async def later(*args: Any) -> Any:
-        await asyncio.sleep(0.5)  # the memory files are read from a slow disk
-        return await real(*args)
-
-    monkeypatch.setattr(daemon_module, "distill_if_due", later)
+    """The quit itself asks for nothing (TD-5581). What to remember of a chat is asked when
+    it has been quiet for a while, and the quit may come right after that."""
+    monkeypatch.setattr("tstd.daemon.MEMORY_QUIET_SECONDS", quiet)
     fleet = Fleet(monkeypatch)
     provider = MockProvider(default=Script(kind="stream", content="[]"))
     daemon = await fleet.start(tmp_path / "d", provider=provider)
@@ -98,8 +92,8 @@ async def test_the_model_call_of_the_quit_has_its_row(
         await ws.send(json.dumps({"type": "attach", "session_id": sid, "from_seq": 1}))
         await ws.send(json.dumps({"type": "user_message", "session_id": sid, "content": "hi"}))
         await recv_until(ws, lambda f: f["type"] == "turn_complete")
+        await eventually(lambda: len(provider.calls) == asked, 10)
     await fleet.stop(daemon)
-    asked = len(provider.calls)
-    assert asked == 2, "the turn, and what to remember of it"
+    assert len(provider.calls) == asked
     assert _count(tmp_path / "d" / "audit.db", "model_calls") == asked
     assert _count(tmp_path / "d" / "audit.db", "turns") == 1

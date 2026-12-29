@@ -27,22 +27,24 @@ import asyncio
 import os
 import re
 import shutil
-from collections.abc import Mapping
+from collections.abc import Container, Mapping
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
 from .data_writes import write_off_loop
 from .git_raw import GitRawError, checked_git, filter_pins, run_git
-from .git_stage import commit_on_head
+from .git_stage import IndexCheck, commit_on_head
 from .proc_lifecycle import finish_subprocess
 from .worktree_commits import WorkLine, work_lines
 from .worktree_results import (
     IgnoredResult,
     ignored_results,
     inner_repos,
+    marked_edits,
     own_tst,
     record_given,
+    shown,
 )
 
 #: Branches the daemon creates for worktrees: ``tst/wt/<name>``.
@@ -127,9 +129,13 @@ class SessionWorktree:
 class WorktreeChanges:
     """What a worktree holds that its base did not."""
 
-    files: int  # uncommitted paths, untracked included, ignored not
+    paths: tuple[str, ...]  # uncommitted, untracked included, ignored not
     lines: tuple[WorkLine, ...] = ()  # its commits, wherever they are (TD-5532)
     ignored: tuple[IgnoredResult, ...] = ()  # results git says nothing about (TD-5532)
+
+    @property
+    def files(self) -> int:
+        return len(self.paths)
 
     @property
     def commits(self) -> int:
@@ -191,9 +197,8 @@ async def _status(
     templates, the copied ``.tst/config.yaml``, the decisions ledger and
     attachment copies appear in every worktree. They neither make one
     "changed" nor travel back in a merge, where an untracked copy in the
-    main checkout would stop it. Memory the user accepts is committed, so
-    it still counts, and so does anything new in the shared ``rules``,
-    ``skills``, ``commands``, ``context`` and ``agents`` folders.
+    main checkout would stop it. Anything else there is the person's and
+    counts: a rule, a skill, a note, a plan (TD-5581).
 
     With *ignored*, ignored paths come too, as ``!!``: a folder git ignores
     whole is one path, ending in ``/``.
@@ -215,7 +220,7 @@ async def _status(
     for entry in out.split(b"\0"):
         if len(entry) > 3:
             xy, path = entry[:2].decode("ascii", "replace"), os.fsdecode(entry[3:])
-            if xy != "??" or not own_tst(path):
+            if xy != "??" or not own_tst(top, path):
                 found.append((xy, path))
     return found
 
@@ -231,7 +236,11 @@ async def note_given(wt: SessionWorktree, env: Mapping[str, str]) -> None:
     made is no result of the chat, as long as nobody changes it.
     """
     top = Path(wt.path)
-    entries = [*await _ignored_entries(top, env), *await inner_repos(top, env)]
+    entries = [
+        *await _ignored_entries(top, env),
+        *await inner_repos(top, env),
+        *await marked_edits(top, env),
+    ]
     await record_given(top, entries, env)
 
 
@@ -402,12 +411,12 @@ async def changes(wt: SessionWorktree, env: Mapping[str, str]) -> WorktreeChange
     top, here = Path(wt.repo_top), Path(wt.path)
     lines = await work_lines(top, here, wt.branch, wt.base, env)
     if not await asyncio.to_thread(here.is_dir):
-        return WorktreeChanges(files=0, lines=lines)
+        return WorktreeChanges(paths=(), lines=lines)
     listed = await _status(here, env, ignored=True)
     unseen = [*(p for xy, p in listed if xy == "!!"), *await inner_repos(here, env)]
-    ignored = await ignored_results(here, top, unseen, env)
-    files = sum(xy != "!!" for xy, _path in listed)
-    return WorktreeChanges(files=files, lines=lines, ignored=ignored)
+    ignored = await ignored_results(here, top, unseen, env, await marked_edits(here, env))
+    paths = tuple(path for xy, path in listed if xy != "!!")
+    return WorktreeChanges(paths=paths, lines=lines, ignored=ignored)
 
 
 async def uncommitted(wt_top: Path, env: Mapping[str, str]) -> list[str]:
@@ -415,12 +424,28 @@ async def uncommitted(wt_top: Path, env: Mapping[str, str]) -> list[str]:
     return [path for _xy, path in await _status(wt_top, env)]
 
 
-async def commit_all(wt_top: Path, message: str, env: Mapping[str, str]) -> str | None:
-    """Commit every uncommitted path in a worktree on its branch; ``None`` when clean."""
-    paths = [wt_top / path for path in await uncommitted(wt_top, env)]
+async def commit_all(
+    wt_top: Path,
+    message: str,
+    env: Mapping[str, str],
+    *,
+    only: Container[str] | None = None,
+    check: IndexCheck | None = None,
+) -> str | None:
+    """Commit every uncommitted path in a worktree on its branch; ``None`` when clean.
+
+    *only* names the ones to take, as the person was :func:`shown` them:
+    what they left out, or was not there yet, stays uncommitted (TD-5581).
+    *check* sees the files as they are about to be committed, and may refuse.
+    """
+    paths = [
+        wt_top / path
+        for path in await uncommitted(wt_top, env)
+        if only is None or shown(path) in only
+    ]
     if not paths:
         return None
-    return await commit_on_head(wt_top, paths, message, env=env)
+    return await commit_on_head(wt_top, paths, message, env=env, check=check)
 
 
 async def remove(wt: SessionWorktree, env: Mapping[str, str], *, delete_branch: bool) -> None:

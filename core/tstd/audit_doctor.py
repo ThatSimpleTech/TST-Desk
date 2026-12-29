@@ -9,6 +9,12 @@ from .audit_tamper import NOTE_FILE, LostAtQuit, TamperNote
 from .audit_verify import UNANCHORED_WHY
 from .protocol import DiagnosticCheck
 
+#: What the chain proves. Rows taken off its end, or the whole file, leave no gap
+#: in it (audit_chain.py), so "intact" said more than was checked (TD-5581).
+PROVEN = "no audit row before the newest was changed or removed"
+NOT_PROVEN = "Newest rows that were deleted, or a deleted log, would not show here"
+
+_PROVEN_LINE = f"N{PROVEN[1:]}"
 KEY_NOT_IN_KEYCHAIN = "integrity key not in the OS keychain"
 NOT_CHECKED_IN_MEMORY = "The audit log on disk was not checked this run"
 
@@ -160,7 +166,7 @@ def _set_aside_row(report: ChainReport, rows: str) -> DiagnosticCheck:
         now = "in the new log, " + "; ".join(details)
         fix = f"{base} " + ". ".join(fixes) + "."
     else:
-        now = f"the new log is intact: {rows}"
+        now = f"in the new log, {PROVEN}: {rows}"
     return DiagnosticCheck(
         name="audit",
         status="fail",
@@ -327,12 +333,12 @@ def _bare_chain_row(report: ChainReport) -> DiagnosticCheck:
         return DiagnosticCheck(
             name="audit",
             status="warn",
-            detail=f"Audit log intact: {rows}; " + "; ".join(warnings) + ".",
+            detail=f"{_PROVEN_LINE}: {rows}; " + "; ".join(warnings) + f". {NOT_PROVEN}.",
         )
     return DiagnosticCheck(
         name="audit",
         status="ok",
-        detail=f"Audit log intact: {rows}; integrity key in the OS keychain",
+        detail=f"{_PROVEN_LINE}: {rows}; integrity key in the OS keychain. {NOT_PROVEN}.",
     )
 
 

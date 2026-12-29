@@ -85,6 +85,12 @@ export function formatBytes(count: number): string {
   return `${oneDecimal(count / 1_000_000)} MB`;
 }
 
+/** `size`, over `limit`, so that the two do not read the same (TD-5581). */
+function over(size: number, limit: number): string {
+  const shown = formatBytes(size);
+  return shown === formatBytes(limit) ? `a little over ${shown}` : shown;
+}
+
 /** Python's f"{x:.1f}" for a positive x: the nearest tenth, an exact tie to
  *  even. toFixed picks the nearest too but rounds an exact tie up. In binary
  *  the only exact ties are x.25 and x.75 (4x is an odd integer); x.75 goes
@@ -243,10 +249,10 @@ export function detectImageMime(bytes: Uint8Array): string | null {
 /** Why an image is refused, in the daemon's words (TD-5435). An "unchecked"
  *  model never gets here: the daemon decides it, and asks its server. */
 function noVisionMessage(name: string, source: VisionSource): string {
-  const setTrue = "set vision: true on that tier in config.yaml";
+  const setTrue = "set vision: true on that tier in Settings → Configuration (it counts in this chat too)";
   switch (source) {
     case "config":
-      return `${name} is an image, but the active model's tier sets vision: false in config.yaml. Set it to true if the model reads images, or switch to a vision-capable preset.`;
+      return `${name} is an image, but the active model's tier sets vision: false in config.yaml. Set it to true in Settings → Configuration if the model reads images (it counts in this chat too), or switch to a vision-capable preset.`;
     case "unlisted":
       return `${name} is an image, but the active model's server does not list it, so whether it takes images is not known. If it does read images, ${setTrue}, or switch to a vision-capable preset.`;
     case "unreachable":
@@ -300,7 +306,7 @@ export function acceptAttachment(
         refusal: {
           name,
           code: "attachment_too_large",
-          message: `${name} is ${formatBytes(bytes.length)}; a document can be at most ${formatBytes(MAX_DOCUMENT_FILE_BYTES)} to attach. Split it, or save its text as a text file and attach that.`,
+          message: `${name} is ${over(bytes.length, MAX_DOCUMENT_FILE_BYTES)}; a document can be at most ${formatBytes(MAX_DOCUMENT_FILE_BYTES)} to attach. Split it, or save its text as a text file and attach that.`,
         },
       };
     }
@@ -332,7 +338,7 @@ export function acceptAttachment(
       refusal: {
         name,
         code: "attachment_too_large",
-        message: `${name} is ${formatBytes(bytes.length)}, and the limit is ${formatBytes(limits.max_file_bytes)} per file. Attach a smaller file, or raise max_file_bytes under attachments: in .tst/config.yaml.`,
+        message: `${name} is ${over(bytes.length, limits.max_file_bytes)}, and the limit is ${formatBytes(limits.max_file_bytes)} per file. Attach a smaller file, or raise max_file_bytes under attachments: in .tst/config.yaml.`,
       },
     };
   }

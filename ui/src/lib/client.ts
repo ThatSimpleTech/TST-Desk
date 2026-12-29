@@ -115,7 +115,7 @@ const KNOWN_EVENT_TYPES = new Set([
   "autonomy_start",
   "autonomy_summary", // TD-4303
   "memory_proposal",
-  "memory_decision", // TD-5574
+  "memory_proposal_decision", // TD-5574, TD-5581
   "steering_proposal", // TD-5140
   "steering_decision", // TD-5140
   "session_list",
