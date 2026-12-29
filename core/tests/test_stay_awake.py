@@ -33,7 +33,13 @@ from tstd.config import PowerConfig, load_config
 from tstd.config_editor_checks import ConfigEditRefused
 from tstd.daemon import Daemon
 from tstd.mock import MockProvider, Script
-from tstd.protocol import ApprovalRequest, Question, QuestionOption, QuestionRequest
+from tstd.protocol import (
+    ApprovalRequest,
+    Question,
+    QuestionOption,
+    QuestionRequest,
+    TurnComplete,
+)
 from tstd.provider import ChatCompletionRequest
 from tstd.session import Session
 from tstd.stay_awake import (
@@ -625,6 +631,10 @@ async def test_held_while_one_helper_asks_and_the_other_works(
         await session.stop_turn()
 
 
+def _turns_ended(session: Session) -> int:
+    return sum(isinstance(event, TurnComplete) for event in session.event_log.all_events)
+
+
 async def test_held_while_the_chat_is_summed_up_by_hand(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, quick: Seen
 ) -> None:
@@ -639,12 +649,11 @@ async def test_held_while_the_chat_is_summed_up_by_hand(
             async for chunk in super().chat_completion_stream(request):
                 yield chunk
 
-    long = Script(kind="text", content="A long answer. " * 400)
-    provider = Provider(lambda _request: long)
+    provider = Provider(lambda _request: Script(kind="text", content="Read."))
     async with _daemon(tmp_path, monkeypatch, provider=provider) as (daemon, session):
         for number in range(4):
-            await session.add_user_message(f"Go {number}. " + "word " * 500)
-            await eventually(lambda: not session.turn_in_flight)
+            await session.add_user_message(f"Go {number}. " + "word " * 2000)
+            await eventually(lambda ended=number + 1: _turns_ended(session) == ended)  # type: ignore[misc]
         await eventually(lambda: not daemon.awake.watching)
         summing_up = True
         async with window(daemon) as ws:
