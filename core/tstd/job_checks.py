@@ -192,7 +192,7 @@ class JobChecks(WorkChecks):
                 ran,
                 command=shown_command(redact_secrets(ran.command)),
                 ended=redact_secrets(ran.ended),
-                output=clip_detail(_last_lines(redact_secrets(ran.output)), _SHOWN_CHARS),
+                output=clip_detail(last_lines(redact_secrets(ran.output)), _SHOWN_CHARS),
             )
             for ran in self._runs
             if any(ran is one for one in (*plain, *others))
@@ -465,7 +465,7 @@ def how_it_ended(line: CheckLine, found: Reading, code: int | None) -> str:
     return "; ".join(ends) if len(ends) > 1 else next(iter(said.values()))
 
 
-def _last_lines(output: str) -> str:
+def last_lines(output: str) -> str:
     """The last lines that a command printed, going by its result."""
     lines = output.splitlines()
     begins = [n for n, text in enumerate(lines) if text.startswith("\u2500\u2500 ")]

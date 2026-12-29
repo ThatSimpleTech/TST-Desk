@@ -46,6 +46,7 @@ the room. A turn that was never trimmed folds as it always did.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 from collections.abc import Sequence
@@ -292,8 +293,9 @@ def _kept_notes(notes: Sequence[str]) -> list[str]:
     return ([f"({left_out} earlier replies left out)"] if left_out else []) + kept
 
 
-def fold_text(state: FoldState, summary: str, plan: str = "") -> str:
-    """The note that stands for every step folded so far."""
+def fold_text(state: FoldState, summary: str, plan: str = "", failed: str = "") -> str:
+    """The note that stands for every step folded so far. *failed*: the commands that still
+    fail (TD-5597)."""
     parts = [
         f"{FOLD_HEADER} ({state.steps} step{'' if state.steps == 1 else 's'})\n"
         "To keep this turn fast, the older steps of the current request were folded into "
@@ -304,6 +306,8 @@ def fold_text(state: FoldState, summary: str, plan: str = "") -> str:
         parts.append(summary)
     if plan:
         parts.append(plan)
+    if failed:
+        parts.append(failed)
     if state.notes:
         parts.append(
             f"{FOLD_NOTES}\n" + "\n".join(f"- {note}" for note in _kept_notes(state.notes))
@@ -318,7 +322,12 @@ def fold_text(state: FoldState, summary: str, plan: str = "") -> str:
 
 
 def apply_fold(
-    messages: list[ChatMessage], plan: FoldPlan, state: FoldState, summary: str, pinned: str = ""
+    messages: list[ChatMessage],
+    plan: FoldPlan,
+    state: FoldState,
+    summary: str,
+    pinned: str = "",
+    failed: str = "",
 ) -> int:
     """Fold ``messages[plan.body:plan.cut]`` into the note; return messages removed.
 
@@ -337,7 +346,7 @@ def apply_fold(
     moved = [m for m in span if m.role == "user" and not m.check]
     words = [m for m in head if not is_fold(m)] + moved
     gather(span, state, plan.steps)
-    note = ChatMessage(role="system", content=fold_text(state, summary, pinned))
+    note = ChatMessage(role="system", content=fold_text(state, summary, pinned, failed))
     messages[plan.start + 1 : plan.cut] = [*words, note]
     state.folds += 1
     state.noted = False
@@ -390,13 +399,15 @@ async def fold_long_turn(
     if tokens_before < point:
         return
     # Imported here: the plan module reaches the session's.
+    from .failed_commands import failed_commands_text
     from .plan_review import plan_carry_text
     from .task_list import fold_summary
 
     # A plan another job left open is no order for this turn.
     loop = session.todo_loop
     approved = plan_carry_text(session) if loop is None or loop.owns_plan else ""
-    removed = apply_fold(messages, plan, state, fold_summary(session), approved)
+    failed = await asyncio.to_thread(failed_commands_text, session)
+    removed = apply_fold(messages, plan, state, fold_summary(session), approved, failed)
     tokens_after, _ = estimate_tokens(messages, counter, tools)
     await session.conversation_changed()
     await session.event_log.add(

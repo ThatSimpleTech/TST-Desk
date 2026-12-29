@@ -136,7 +136,7 @@ def app_goal(
     said = words_of(now)
     # Not among them: a turn tried again, or one whose message the log dropped.
     if not any(isinstance(event, UserTurn) and event.content == start for event in now):
-        said = [*([] if _by_app(start) else [own_words(start)]), *said]
+        said = [*([] if sent_by_app(start) else [own_words(start)]), *said]
     room = REQUEST_MAX_CHARS - len(_joined(said[_newest(said) :]))
     left = _left_by(earlier, room) if says_a_job(said) else ""
     for job in reversed(earlier):
@@ -184,7 +184,7 @@ def words_of(events: Iterable[DaemonEvent]) -> list[str]:
             event.typed or event.content, [file.name for file in event.attachments or []]
         )
         for event in events
-        if isinstance(event, UserTurn) and not _by_app(event.content)
+        if isinstance(event, UserTurn) and not sent_by_app(event.content)
     ]
 
 
@@ -195,7 +195,7 @@ def _comments(comments: Iterable[LineCommentAnchor]) -> str:
     )
 
 
-def _by_app(text: str) -> bool:
+def sent_by_app(text: str) -> bool:
     """Whether the app sent *text*: a background worker's note, or the next step of
     an unattended run."""
     return is_worker_note(text) or text.startswith(CONTINUE_PREFIX)
@@ -220,7 +220,7 @@ def _quoted_last(
         if message.role != "user" or message.check:
             continue
         words = own_words(typed_text(message.content))
-        if _by_app(words) or words in said or not says_what_to_do(words):
+        if sent_by_app(words) or words in said or not says_what_to_do(words):
             continue
         before.insert(0, words)
         if says_a_job([*before, *said]):
@@ -229,8 +229,13 @@ def _quoted_last(
 
 
 def own_words(text: str, files: Sequence[str] = ()) -> str:
-    """*text* as the person wrote it: files sent along by name, without what is
+    """*text* as the person wrote it, on one line: files sent along by name, without what is
     in them, and without the wording of ``/goal`` or of an unattended run."""
+    return " ".join(own_text(text, files).split())
+
+
+def own_text(text: str, files: Sequence[str] = ()) -> str:
+    """:func:`own_words` with the line breaks that the person wrote."""
     attached = _ATTACHED.search(text)
     if attached is not None:
         files = files or _file_names(text[attached.start() :])
@@ -242,8 +247,8 @@ def own_words(text: str, files: Sequence[str] = ()) -> str:
     elif (command := parse_goal_command(text)) is not None:
         text = command.text
     names = ", ".join(files)
-    line = " ".join(text.split())
-    return f"{line} ({names})" if line and names else line or names
+    text = text.strip()
+    return f"{text} ({names})" if text and names else text or names
 
 
 def _file_names(folded: str) -> list[str]:

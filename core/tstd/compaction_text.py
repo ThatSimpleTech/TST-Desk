@@ -1,18 +1,21 @@
 """The text of a compaction summary (TD-405, TD-5109, TD-5122, TD-5128).
 
-A summary is one system message in three parts:
+A summary is one system message in four parts:
 
 1. The core: ``_SUMMARY_HEADER`` with the user turns it stands for, the
    guidance it was given, then either the worker's structured summary
    (TD-5128) or the deterministic extractive one: the last summary a model
    wrote, whole, and the messages since then, shortened, under
    ``_SHORTENED_HEADER`` (TD-5519).
-2. What was still current when it was written (TD-5122), under
+2. What the user wrote in the part it stands for, word for word
+   (TD-5597, :mod:`tstd.compaction_words`).
+3. What was still current when it was written (TD-5122), under
    ``_CARRY_HEADER``.
-3. The files read again after the compaction (TD-5128), under
+4. The files read again after the compaction (TD-5128), under
    ``_FILES_HEADER``.
 
-A later compaction that folds this summary in keeps only the core: the
+A later compaction that folds this summary in keeps only the core and
+takes the user's words over: the
 carried text and the files are fresh copies each time, so an old copy
 would only repeat them, or be stale.
 """
@@ -22,6 +25,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from .compaction_words import WORDS_HEADER, Words, find_words
 from .provider import ChatMessage, content_as_text
 
 # Extractive summary: each dropped message contributes at most this many
@@ -74,9 +78,9 @@ def is_fold(message: ChatMessage) -> bool:
     return message.role == "system" and content_as_text(message.content).startswith(FOLD_HEADER)
 
 
-def compose(core: str, carry: str = "", files: str = "") -> str:
-    """The summary message: *core*, then *carry* and *files* if any."""
-    text = core
+def compose(core: str, carry: str = "", files: str = "", words: Words | None = None) -> str:
+    """The summary message: *core*, then the user's *words*, *carry* and *files* if any."""
+    text = core + (words.text() if words is not None else "")
     carry = carry.strip()
     if carry:
         text += f"{_CARRY_MARK}{carry}"
@@ -86,20 +90,41 @@ def compose(core: str, carry: str = "", files: str = "") -> str:
     return text
 
 
+def user_words(text: str) -> Words:
+    """What the summary *text* has of the user's own words (TD-5597)."""
+    found = _words_in(text)
+    return found[2] if found is not None else Words()
+
+
+def _words_in(text: str) -> tuple[int, int, Words] | None:
+    return find_words(text, (_CARRY_MARK, _FILES_MARK))
+
+
+def _own_parts(text: str) -> tuple[str, str]:
+    """A summary's *text* up to what it carried, and from there on. The user's words may
+    hold one of the marks themselves, so they are read past."""
+    found = _words_in(text)
+    past = found[1] if found is not None else 0
+    cuts = [at for at in (text.find(_CARRY_MARK, past), text.find(_FILES_MARK, past)) if at >= 0]
+    end = min(cuts) if cuts else len(text)
+    return text[:end], text[end:]
+
+
 def carried(text: str) -> str:
     """What a summary carries as still current."""
-    return text.partition(_CARRY_MARK)[2].partition(_FILES_MARK)[0]
+    return _own_parts(text)[1].partition(_CARRY_MARK)[2].partition(_FILES_MARK)[0]
 
 
 def with_carry(text: str, carry: str) -> str:
     """The summary *text* with *carry* in place of what it carried."""
-    return compose(summary_core(text), carry, text.partition(_FILES_MARK)[2])
+    core, rest = _own_parts(text)
+    return compose(core, carry, rest.partition(_FILES_MARK)[2])
 
 
 def summary_core(text: str) -> str:
-    """A summary without what it carried or the files it read again."""
-    cuts = [at for at in (text.find(_CARRY_MARK), text.find(_FILES_MARK)) if at >= 0]
-    return text[: min(cuts)] if cuts else text
+    """What a summary says, without the user's words, what it carried and the files."""
+    found = _words_in(text)
+    return text[: found[0]] if found is not None else _own_parts(text)[0]
 
 
 def summary_turn_count(text: str) -> int | None:
@@ -239,7 +264,7 @@ def render_model_core(body: str, guidance: str = "", turns: int = 0) -> str:
     Same header as the extractive core, so the window's turn numbers and
     a later fold read it the same way. A worker can copy the line that marks
     shortened messages from what it was given; there it would hide its summary
-    from the next extract, so it goes.
+    from the next extract, so it goes. So does the line above the user's words.
     """
-    body = body.replace(_SHORTENED_HEADER, "").strip()
+    body = body.replace(_SHORTENED_HEADER, "").replace(WORDS_HEADER, "").strip()
     return "\n".join([*summary_header(turns, guidance), body])

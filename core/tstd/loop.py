@@ -2147,7 +2147,7 @@ async def _fit_prompt(
         tier_cfg,
         counter,
         tool_definitions,
-        carry=carry_for(session),
+        carry=functools.partial(carry_for, session),
         summarizer=summarizer,
         abort=session,
     )
