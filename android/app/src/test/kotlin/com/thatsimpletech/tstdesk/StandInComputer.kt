@@ -181,6 +181,12 @@ class StandInComputer(val alerts: Boolean = true, private val key: String = KEY)
         fun over(id: String, how: String, text: String = ""): JSONObject =
             JSONObject().put("type", "alert_over").put("id", id).put("how", how).put("text", text)
 
+        /** What the engine says to an answer that nobody waits for. */
+        fun tooLate(alert: Alert, code: String = "no_pending_approval"): JSONObject = JSONObject().put("type", "error").put("code", code).put(
+            "message",
+            if (code == "no_pending_approval") "No pending approval '${alert.call}' in session '${alert.chat}'" else "Session '${alert.chat}' not found",
+        )
+
         fun question(id: String = "a1", text: String = "npm publish", approve: Boolean = true, deny: Boolean = true) =
             Alert(id, "needs_you", "Approve?", text, "chat-1", "call-$id", approve, deny)
 

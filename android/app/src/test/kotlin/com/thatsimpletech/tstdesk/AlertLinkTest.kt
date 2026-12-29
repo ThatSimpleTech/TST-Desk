@@ -4,6 +4,7 @@ import com.thatsimpletech.tstdesk.StandInComputer.Companion.ending
 import com.thatsimpletech.tstdesk.StandInComputer.Companion.one
 import com.thatsimpletech.tstdesk.StandInComputer.Companion.over
 import com.thatsimpletech.tstdesk.StandInComputer.Companion.question
+import com.thatsimpletech.tstdesk.StandInComputer.Companion.tooLate
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -62,10 +63,15 @@ class AlertLinkTest {
         override fun waiting() = up.values.filter { it.alert.open }.map { Waiting(it.alert, it.unsure) }
         override fun leave(id: String) {
             up.remove(id)
+            last.remove(id)
         }
+
+        /** The last words that still stand, by alert. */
+        val last: MutableMap<String, String> = java.util.concurrent.ConcurrentHashMap()
 
         override fun say(alert: Alert, words: String) {
             up.remove(alert.id)
+            last[alert.id] = words
             said += words
         }
 
@@ -208,6 +214,75 @@ class AlertLinkTest {
         line.say(over("a1", "approved"))
         press(question("a2"), approve = false)
         assertEquals("call-a2", line.heard("deny").getString("tool_call_id"))
+    }
+
+    /** Whether [line] is still the one, with no answer on it but what [heard] has taken. */
+    private fun assertQuiet(line: StandInComputer.Line) {
+        Thread.sleep(quick.confirm + 200)
+        assertEquals(emptyList<String>(), line.texts.map { it.optString("type") }.filter { it != "alert_seen" })
+        assertTrue("the line stands", line.ended.isEmpty() && computer.lines.isEmpty())
+        assertTrue("nothing is up", phone.up.isEmpty())
+        assertTrue(phone.notes.isEmpty())
+    }
+
+    @Test
+    fun aSecondTapOnWhatIsOverDoesNothing() {
+        val line = looked()
+        line.heard("hello")
+        line.say(one(question("a1")))
+        eventually("a1 is up") { "a1" in phone.up }
+        press(question("a1"), approve = true)
+        line.heard("approve")
+        line.say(over("a1", "approved", "Approved on this phone."))
+        eventually("it leaves") { phone.up.isEmpty() }
+        press(question("a1"), approve = true)
+        assertQuiet(line)
+        assertTrue(phone.said.isEmpty())
+        press(question("a1"), approve = false)
+        assertEquals("the other button says how it ended", listOf("Approved on this phone."), phone.said)
+        assertQuiet(line)
+        assertEquals("one ring in all", listOf("a1"), phone.rung)
+    }
+
+    @Test
+    fun anAnswerThatCameTooLateIsNotUnsure() {
+        val line = looked()
+        line.heard("hello")
+        for (id in listOf("a1", "a10")) press(question(id), approve = true)
+        repeat(2) { line.heard("approve") }
+        line.say(over("a10", "approved"))
+        // About another chat's call of the same name, then about this one.
+        line.say(tooLate(question("a1").copy(chat = "chat-2")))
+        line.say(tooLate(question("a10")))
+        Thread.sleep(100)
+        assertTrue(phone.said.isEmpty())
+        line.say(tooLate(question("a1")))
+        eventually("it is over") { phone.said == listOf(AlertWords.OVER) }
+        // The computer's own word about it can come after that.
+        line.say(over("a1", "approved", "Approved on the computer."))
+        eventually("and says how") { phone.last["a1"] == "Approved on the computer." }
+        press(question("a2"), approve = false)
+        line.heard("deny")
+        line.say(tooLate(question("a2"), code = "session_not_found"))
+        eventually("the chat is gone") { phone.last["a2"] == AlertWords.OVER }
+        assertQuiet(line)
+    }
+
+    @Test
+    fun theLastWordsStayWhenTheComputerTellsTheEndAgain() {
+        val line = looked()
+        line.say(one(question("a1")))
+        press(question("a1"), approve = true)
+        val end = over("a1", "denied", "Denied on the computer.")
+        line.say(end)
+        eventually("it says how") { phone.last["a1"] == "Denied on the computer." }
+        // It does so on each new line, until it knows that the phone has read it.
+        computer.missed = listOf(end)
+        computer.open = listOf(ending("e1"))
+        line.close()
+        computer.next().also { it.heard("alert_seen") }.say(one(question("a2")))
+        eventually("the new line is read") { "a2" in phone.up }
+        assertEquals("Denied on the computer.", phone.last["a1"])
     }
 
     @Test

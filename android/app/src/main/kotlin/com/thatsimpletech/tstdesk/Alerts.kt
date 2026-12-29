@@ -90,7 +90,7 @@ sealed interface FromComputer {
 
     /** [how]: `approved`, `denied`, or `over` for everything else that ends a question. */
     data class Over(val id: String, val how: String, val words: String) : FromComputer
-    data class Refusal(val code: String) : FromComputer
+    data class Refusal(val code: String, val message: String = "") : FromComputer
 
     /** Anything this app doesn't know. */
     data object Other : FromComputer
@@ -106,7 +106,7 @@ sealed interface FromComputer {
                 }
                 "alert" -> Alert.of(json)?.let(::One) ?: Other
                 "alert_over" -> Over(json.text("id"), json.text("how"), json.text("text"))
-                "error" -> Refusal(json.text("code"))
+                "error" -> Refusal(json.text("code"), json.text("message"))
                 else -> Other
             }
         }
@@ -122,6 +122,13 @@ fun answerText(alert: Alert, approve: Boolean): String = JSONObject()
     .put("type", if (approve) "approve" else "deny")
     .put("session_id", alert.chat).put("tool_call_id", alert.call)
     .toString()
+
+/** Whether the computer says of [alert]'s answer that nobody waits for it: the question is over, or its chat is gone. */
+fun cameTooLate(said: FromComputer.Refusal, alert: Alert): Boolean = "'${alert.chat}'" in said.message && when (said.code) {
+    "no_pending_approval" -> "'${alert.call}'" in said.message
+    "session_not_found" -> true
+    else -> false
+}
 
 fun seenText(ids: Collection<String>): String =
     JSONObject().put("type", "alert_seen").put("ids", org.json.JSONArray(ids)).toString()

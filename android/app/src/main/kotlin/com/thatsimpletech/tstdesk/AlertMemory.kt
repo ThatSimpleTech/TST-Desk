@@ -72,6 +72,9 @@ class AlertStanding(folder: File) {
     fun write(state: LinkState) = file.write(JSONObject().put("state", state.name))
 }
 
+/** So many alerts are remembered. The computer sends only what is open or unconfirmed, so older ones don't come back. */
+const val KEPT_ALERTS = 500
+
 /** Which alerts have rung, and for which computer. The alerts' process writes it. */
 class AlertMemory(folder: File) {
     private val file = SmallFile(File(folder, "rang.json"))
@@ -141,7 +144,7 @@ class AlertMemory(folder: File) {
     fun ring(id: String) {
         val again = wiped.remove(id)
         if (!ids.add(id) && !again) return
-        while (ids.size > KEPT) ids.first().let { oldest ->
+        while (ids.size > KEPT_ALERTS) ids.first().let { oldest ->
             ids.remove(oldest)
             wiped.remove(oldest)
         }
@@ -159,10 +162,5 @@ class AlertMemory(folder: File) {
             JSONObject().put("who", who).put("told_refused", toldRefused).put("round", round)
                 .put("ids", JSONArray(ids)).put("wiped", JSONArray(wiped)),
         )
-    }
-
-    private companion object {
-        /** The computer sends only what is open or unconfirmed, so older ones don't come back. */
-        const val KEPT = 500
     }
 }

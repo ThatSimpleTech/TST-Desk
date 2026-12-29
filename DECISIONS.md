@@ -24861,3 +24861,8 @@ Left as it was:
   "Not confirmed. It may still have counted.", it only rings. A notice that was wiped away after the press comes back when
   there is something to know, and not to say "Sending…". Other option: command and sentence in one line. That is more
   than one row nearly always.
+- The phone remembers how the last 500 alerts ended. A press on one that has just gone does nothing when it says the same,
+  and else tells how the question ended. The engine's answer that nobody waits any more is read as "over", not as "not
+  confirmed"; it names the chat and the call in its text only, so the phone looks for both there.
+- What a notice said last about a question stays until it is opened, wiped away or there is something newer from that
+  chat, also when the computer tells the end again.

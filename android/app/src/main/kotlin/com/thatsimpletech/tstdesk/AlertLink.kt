@@ -38,6 +38,7 @@ interface AlertPlace {
     /** What is up and leaves once the computer names it no longer: questions, a pause. */
     fun waiting(): List<Waiting>
 
+    /** Takes an alert away that is over. What [say] has said last about it stays. */
     fun leave(id: String)
 
     /** The last words about a question: no buttons, a tap opens the chat. */
@@ -112,6 +113,11 @@ class AlertLink(
 
     /** What the computer has named as open on this line and not taken back. */
     private val open = LinkedHashMap<String, Alert>()
+
+    /** The alerts that ended, and how. The person may press on one that has just gone. */
+    private val ended = object : LinkedHashMap<String, FromComputer.Over>() {
+        override fun removeEldestEntry(eldest: Map.Entry<String, FromComputer.Over>) = size > KEPT_ALERTS
+    }
     @Volatile private var line: Line? = null
     @Volatile private var stopped = false
     private var tries = 0
@@ -347,6 +353,7 @@ class AlertLink(
             is FromComputer.All -> all(from, said.alerts)
             is FromComputer.One -> if (one(said.alert)) confirm(from, listOf(said.alert.id))
             is FromComputer.Over -> over(said)
+            is FromComputer.Refusal -> tooLate(from, said)
             else -> Unit
         }
     }
@@ -397,12 +404,25 @@ class AlertLink(
 
     private fun over(said: FromComputer.Over) {
         open.remove(said.id)
+        // It tells this again on each new line, until it knows that the phone has read it.
+        if (ended.put(said.id, said) != null) return
         val press = settled(said.id)
         // After "Not confirmed" it says in any case what became of it.
         val open = place.waiting().find { it.unsure && it.alert.id == said.id }?.alert ?: press?.alert
-        val asPressed = press == null || said.how == (if (press.last) "approved" else "denied")
-        if (open == null || (asPressed && press?.late == false)) place.leave(said.id)
+        if (open == null || (press?.late == false && asPressed(said, press.last))) place.leave(said.id)
         else place.say(open, AlertWords.ended(said.how, said.words))
+    }
+
+    private fun asPressed(said: FromComputer.Over, approve: Boolean) = said.how == (if (approve) "approved" else "denied")
+
+    /** Somebody else was quicker. How it ended comes with the question's own end, before this or after it. */
+    private fun tooLate(from: Line, said: FromComputer.Refusal) {
+        for (press in pressed.values.filter { it.line === from && !it.late && cameTooLate(said, it.alert) }) {
+            place.diary("a press came too late")
+            press.wait?.cancel()
+            press.late = true
+            place.say(press.alert, AlertWords.OVER)
+        }
     }
 
     // ── A press ──────────────────────────────────────────────────────────
@@ -432,6 +452,11 @@ class AlertLink(
      */
     private fun answer(wish: Wish) {
         val alert = wish.alert
+        ended[alert.id]?.let { said ->
+            // A second tap, or it ended while the finger was on its way.
+            if (!asPressed(said, wish.approve)) place.say(alert, AlertWords.ended(said.how, said.words))
+            return
+        }
         val before = pressed[alert.id]
         // Still under way on this line. After "Not confirmed" the person may press again.
         if (before != null && before.line === line && !before.late) {

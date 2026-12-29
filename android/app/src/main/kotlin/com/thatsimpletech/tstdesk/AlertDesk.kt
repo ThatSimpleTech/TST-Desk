@@ -122,7 +122,10 @@ class AlertDesk private constructor(private val context: Context) : AlertPlace {
 
     override fun waiting() = notices.up().filter { it.alert.open }
 
-    override fun leave(id: String) = notices.leave(id)
+    override fun leave(id: String) {
+        // Not the last words about it: they ask for nothing any more, and nobody may have read them yet.
+        if (notices.up().any { it.alert.id == id && (it.alert.open || it.alert.needsYou) }) notices.leave(id)
+    }
 
     override fun say(alert: Alert, words: String) = notices.say(alert, words)
 
