@@ -89,6 +89,118 @@ def test_a_flags_value_is_hidden_however_it_is_written(words: str, value: str) -
         assert "".join([*said, streams.flush("s")]) == words.format(REDACTED), size
 
 
+def _in_pieces(text: str, size: int, pause: bool) -> str:
+    streams, said = KeyStreams(), ""
+    for at in range(0, len(text), size):
+        said += streams.scrub("s", text[at : at + size])
+        said += streams.flush_quiet("s") if pause else ""
+    return said + streams.flush("s")
+
+
+@pytest.mark.parametrize("value", ["Tulip-77/x", "hunter2", "root", "123456", "X", "a,b{2}"])
+@pytest.mark.parametrize(
+    "words",
+    [
+        "mysql -p{} shop",
+        "mysql -uroot -p{} shop < dump.sql",
+        "mysql -h db.internal -u root -p'{}' -e 'select 1; select 2' shop",
+        'mysql "-p{}" shop',
+        "/usr/bin/mysqldump --single-transaction -p{} shop | gzip > shop.gz",
+        "docker compose exec -T db mysqladmin ping -h localhost -uroot -p{}",
+        "mariadb-dump -p{}",
+        "curl -u ana:{} https://api.example.org/v1?a=1",
+        "curl -sSfu ana:{} https://api.example.org",
+        "curl -uana:{} https://api.example.org",
+        "curl -u 'ana:{}' https://api.example.org",
+        'curl -s "https://$HOST/a?b=1&c=2" -u "ana:{}"',
+        'curl https://$HOST/"$ID"/run -u ana:{}',
+        "curl --user ana:{} https://api.example.org",
+        'curl --user="ana:{}" https://api.example.org',
+        "curl -U ana:{} -x http://proxy.example.org https://api.example.org",
+        "curl --proxy-user ana:{} https://api.example.org",
+        "curl -X POST -H 'Accept: a; q=1' -d '{{\n  \"a\": 1\n}}' -u ana:{} https://api.example.org",
+        "curl https://api.example.org \\\n  -u ana:{} \\\n  -o out.json",
+        '"C:\\tools\\curl.exe" -u ana:{} https://api.example.org',
+        "cd web && x=$(curl -s -u ana:{} https://api.example.org) && echo $x",
+        'curl -d "$(mysql -uroot -p{} -e x)" https://api.example.org',
+        "['curl', '-s', '-u', 'ana:{}', 'https://api.example.org']",
+        'test: ["CMD", "mysqladmin", "ping", "-uroot", "-p{}"]',
+        r'{{"command": "cd x\ncurl -u \"ana:{}\" https://api.example.org", "timeout": 5}}',
+        r'{{"command": "curl https://api.example.org \\\n -u ana:{}", "timeout": 5}}',
+        "Run `mysql -p{}` and `curl -u ana:{} https://api.example.org` by hand.",
+    ],
+)
+def test_a_password_in_a_short_flag_of_its_program_is_hidden(words: str, value: str) -> None:
+    """TD-5608: `-p` and `-u` are a password's only on the lines of these programs."""
+    text = words.replace("{}", value).replace("{{", "{").replace("}}", "}")
+    hidden = words.replace("{}", REDACTED).replace("{{", "{").replace("}}", "}")
+    assert redact_secrets(text) == hidden
+    for size in (1, 2, 3, 7, 20):
+        assert _in_pieces(text, size, pause=False) == hidden, size
+        assert _in_pieces(text, size, pause=True) == hidden, size
+
+
+@pytest.mark.parametrize("line", ["mysql -p'{}' x", 'mysql "-p{}" x', "curl -u 'ana:{}' x"])
+def test_a_password_in_quotes_is_hidden_whole(line: str) -> None:
+    text, hidden = line.replace("{}", "a b;c|(1)&2"), line.replace("{}", REDACTED)
+    assert redact_secrets(text) == hidden
+    for size in (1, 2, 5):
+        assert _in_pieces(text, size, pause=False) == hidden
+        assert _in_pieces(text, size, pause=True) == hidden
+
+
+@pytest.mark.parametrize("before", ["", " -H 'X-Long: " + "word " * 80 + "'", " -o " + "a/" * 200])
+def test_a_long_line_hides_its_password_in_a_stream_too(before: str) -> None:
+    for text, hidden in (
+        (f"curl{before} -u ana:hunter2 https://api.example.org\nready", "hunter2"),
+        (f"curl{before} -u 'ana:hun ter2' https://api.example.org\nready", "hun ter2"),
+        (f"mysql{before} -phunter2 shop\nready", "hunter2"),
+    ):
+        said = text.replace(hidden, REDACTED)
+        assert redact_secrets(text) == said
+        for size in (1, 4, 50):
+            assert _in_pieces(text, size, pause=False) == said
+            assert _in_pieces(text, size, pause=True) == said
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "mysql -p shop",
+        "mysql -P3306 -h db shop",
+        "mysql -p$PW shop",
+        'mysql -p"$PW" shop',
+        "mysql -p${PW} -p$(cat pw)",
+        "docker run --name mysql -p3306:3306 -p 127.0.0.1:3307:3306 mysql:8",
+        "docker run --name mysql -p127.0.0.1:3306:3306/tcp mysql:8",
+        "ssh -p2222 host",
+        "mkdir -pv a/b1",
+        "cp mysql.conf -p2",
+        "curl -u ana https://api.example.org",
+        "curl -u ana: https://api.example.org",
+        "curl -u $NAME:$PW https://api.example.org",
+        'curl -u "ana:${PW}" https://api.example.org',
+        "curl -u ana:<password> https://api.example.org",
+        "f'curl -u ana:{password} {url}'",
+        "curl https://api.example.org; sudo -u ana:staff ls",
+        "curl https://api.example.org | sudo -u ana:staff tee x",
+        "curl https://api.example.org\nsudo -u ana:staff ls",
+        "docker run -u 1000:1000 img",
+        "chown -u ana:a1 x",
+        "curl -o u:1 https://api.example.org",
+        "Use `curl` or `wget`, then `docker run -u 1000:1000 img`.",
+        'I asked "does curl work" and "tool -u ana:a1 runs"',
+        "rm -p1 mysqlx.py",
+    ],
+)
+def test_the_same_flags_of_other_programs_stay(text: str) -> None:
+    assert redact_secrets(text) == text
+    for size in (1, 3, 8):
+        assert _in_pieces(text, size, pause=False) == text
+        if "docker run --name" not in text:  # `-p3` and a stop: a password until ":" comes
+            assert _in_pieces(text, size, pause=True) == text
+
+
 def test_a_long_hex_number_after_a_flag_is_a_key() -> None:
     key = "0x" + "59c6995e998f97a5" * 4
     assert redact_secrets(f"cast send --private-key {key}") == (

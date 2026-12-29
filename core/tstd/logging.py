@@ -23,6 +23,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from .program_secrets import open_command, open_program_value, program_secret_spans
+
 # Rotating daemon log. ``--data-dir`` relocates this with the rest of that
 # tree (TD-4842); the default data dir keeps today's platform path.
 LOG_FILE_NAME = "tstd.log"
@@ -1203,7 +1205,7 @@ def _assignment_spans(text: str) -> list[tuple[int, int]]:
     upper = _upper_secret_spans(_SECRET_ASSIGNMENT, text)
     after_upper, back = _masked_with_origin(text, _merged(upper))
     main = _merged(upper + back(_v1_any_case_assignments(after_upper)))
-    found = main + _any_case_assignments(text)
+    found = main + _any_case_assignments(text) + program_secret_spans(text)
     if "\\" in text:
         found += _upper_secret_spans(_ESCAPED_SECRET_ASSIGNMENT, text)
     if "@" in text:
@@ -1492,7 +1494,10 @@ def _has_much_of_a_key(text: str) -> bool:
 
 def _still_read(text: str) -> str:
     """The end of *text*, which went out, that what comes next is read after: its
-    last word, and all before it that may name a value ("password = ", "Bearer ")."""
+    last word, and all before it that may name a value ("password = ", "Bearer ",
+    "curl -u ")."""
+    if (command := open_command(text)) is not None:
+        return command
     cut = max(text.rfind(" "), text.rfind("\n")) + 1
     before = text[max(0, cut - _STREAM_CONTEXT) : cut].rstrip()
     if before and not _STREAM_NAMED.search(before):
@@ -1520,6 +1525,8 @@ def _key_start(text: str, holds_key: bool) -> int:
     if (userinfo := _open_userinfo(text)) is not None:
         starts.append(userinfo)
     starts += _open_known(text)
+    if (value := open_program_value(text)) is not None:
+        starts.append(value)
     for at in _open_values(text):
         if any(a <= at < b for a, b in keys) or not _is_no_key(text[at:]):
             # The upper-case rule masks a backtick with the value.
@@ -1529,7 +1536,8 @@ def _key_start(text: str, holds_key: bool) -> int:
     if start < end:
         # A key that goes on there, or ends there, is held with it.
         start = min([start, *(a for a, b in keys if a < start <= b)])
-    if start == end - 1 and text[start].isalnum() and text[start - 1 : start].isalnum():
+    lone = start == end - 1 and start != value
+    if lone and text[start].isalnum() and text[start - 1 : start].isalnum():
         return end  # the last letter of a word ("keys") starts nothing until more comes
     return start
 
@@ -1607,7 +1615,7 @@ class KeyStreams:
         self._held.pop(stream, None)
         out = self._go_out(stream, held, scrubbed)
         if (start := _key_start(whole, scrubbed != whole)) < len(whole):
-            begun = whole[max(0, start - _STREAM_CONTEXT) :]
+            begun = open_command(whole) or whole[max(0, start - _STREAM_CONTEXT) :]
             self._before[stream] = (begun, redact_secrets(begun))
         return out
 
@@ -1649,7 +1657,9 @@ class KeyStreams:
         # Past the most it holds, all of it goes. What comes next is read
         # after its start, where the name of a value stands.
         out = self._go_out(stream, text, scrubbed)
-        start_of_key = whole[: start + _STREAM_CONTEXT][-2 * _STREAM_CONTEXT :]
+        start_of_key = (
+            open_command(whole) or (whole[: start + _STREAM_CONTEXT][-2 * _STREAM_CONTEXT :])
+        )
         self._before[stream] = (start_of_key, redact_secrets(start_of_key))
         return out
 
@@ -1667,7 +1677,7 @@ class KeyStreams:
         if len(kept) > 2 * _STREAM_CONTEXT:
             value = next(_open_values(kept), None)
             if value is None:
-                kept = kept[-_STREAM_CONTEXT:]
+                kept = open_command(kept) or kept[-_STREAM_CONTEXT:]
             else:  # of a long value its start, where its name stands
                 kept = kept[: value + _STREAM_CONTEXT][-2 * _STREAM_CONTEXT :]
         self._before[stream] = (kept, scrubbed if kept == whole else redact_secrets(kept))
