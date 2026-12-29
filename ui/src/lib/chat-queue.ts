@@ -34,8 +34,11 @@ export interface QueuedMessage {
 /** Whether the queue has any chrome at all. At zero length the container
  *  renders nothing — not a collapsed strip, not an empty-state line. A queue
  *  nobody is using should leave no trace above the composer. */
-export function showQueue(queued: readonly QueuedMessage[]): boolean {
-  return queued.length > 0;
+export function showQueue(
+  queued: readonly QueuedMessage[],
+  following: readonly { id: string }[] = [],
+): boolean {
+  return queued.length > 0 || following.length > 0;
 }
 
 /** How a message goes out (TD-5112). `turn` starts the next turn: echoed in

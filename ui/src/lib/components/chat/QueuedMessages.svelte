@@ -41,7 +41,7 @@
 	} = $props();
 </script>
 
-{#if showQueue(queued) || following.length > 0}
+{#if showQueue(queued, following)}
 	<div class="queue" data-part="queue" role="list" aria-label="Queued messages">
 		{#each following as row (row.id)}
 			{@const note = droppedNote(row.imagesDropped)}
