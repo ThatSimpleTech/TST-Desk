@@ -28,7 +28,7 @@ import { daemonWsUrl } from "./remote-connect";
  * text, packaged check of 0.5.13), session_job_source and autonomy_start
  * (TD-5416: the same, found in review of that fix), replay_done
  * (TD-5411), whose seq is the last one replayed: already seen,
- * user_message_accepted (TD-5508), and hooks_state (TD-5536: the Hooks page
+ * user_message_accepted (TD-5508), history_part (TD-5597), and hooks_state (TD-5536: the Hooks page
  * said "No hooks loaded" in every chat with any history).
  *
  * core/tests/test_connection_scoped.py walks every event the daemon sends
@@ -48,6 +48,7 @@ export const CONNECTION_SCOPED: ReadonlySet<string> = new Set([
   "autonomy_start",
   "replay_done",
   "user_message_accepted",
+  "history_part",
   "hooks_state",
 ]);
 
@@ -160,6 +161,7 @@ const KNOWN_EVENT_TYPES = new Set([
   "support_bundle_saved", // TD-5425
   "log_trimmed", // TD-2901: attach from a rotated seq
   "conversation_history", // TD-5201: what that rotated prefix held
+  "history_part", // TD-5597: what that had no room for
   "artifact_ready", // TD-3201
   "artifact_list", // TD-3201
   "artifact", // TD-3201

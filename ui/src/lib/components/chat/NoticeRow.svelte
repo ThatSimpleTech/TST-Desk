@@ -7,6 +7,7 @@
 	import type { ChatMessage } from '../../chat-store';
 	import { noticeCopy } from '../../chat-history';
 	import Disclosure from './Disclosure.svelte';
+	import LoadPart from './LoadPart.svelte';
 
 	let { message }: { message: ChatMessage } = $props();
 
@@ -19,7 +20,10 @@
 	{#if message.notice === 'summarized' && message.text !== ''}
 		<Disclosure {expanded} label="Summary" ontoggle={() => (expanded = !expanded)}>
 			{message.text}
+			<LoadPart {message} label="Show the whole summary" />
 		</Disclosure>
+	{:else if message.notice === 'truncated'}
+		<LoadPart {message} label="Show older messages" />
 	{/if}
 </div>
 

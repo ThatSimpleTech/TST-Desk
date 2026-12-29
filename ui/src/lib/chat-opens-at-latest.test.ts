@@ -7,7 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync, mount, unmount } from "svelte";
 import ChatPane from "./components/chat/ChatPane.svelte";
-import { chat, retryLastUserMessage, selectSession, sendUserMessage } from "./chat-store.svelte.js";
+import { chat, loadPart, retryLastUserMessage, selectSession, sendUserMessage } from "./chat-store.svelte.js";
 import { attachToSession, connectRemote, disconnect, onDaemonEvent } from "./connection-status.svelte.js";
 import { jumpToTurn } from "./chat-jump.svelte.js";
 import { FIRST_FRAME_MS, HOLD_MS, QUIET_MS, STALL_MS } from "./replay-hold";
@@ -651,6 +651,34 @@ describe("switching chats (TD-5511)", () => {
       serve(...log("one", 3), done("one", 12));
       expect(list()).not.toBeNull();
       expect(asked.filter((options) => options.top === 0)).toEqual([]);
+    } finally {
+      Element.prototype.scrollTo = real;
+    }
+  });
+});
+
+describe("older messages that were asked for (TD-5597)", () => {
+  it("come in front, and the reader stays where they were", async () => {
+    const asked: ScrollToOptions[] = [];
+    const real = Element.prototype.scrollTo;
+    Element.prototype.scrollTo = function (options?: ScrollToOptions | number): void {
+      if (typeof options === "object") asked.push(options);
+    };
+    try {
+      await start();
+      open("two");
+      serve(TRIMMED, { ...HISTORY, truncated: true, older: "s7" }, ...later(log("two", 3), 100), done("two", 112));
+      asked.length = 0;
+      expect(loadPart(chat.messages[0].id)).toBe(true);
+      expect(FakeSocket.last.sent.at(-1)).toEqual({ type: "load_history", session_id: "two", part: "s7" });
+      flushSync();
+      expect(asked).toEqual([]);
+      const tall = vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(5000);
+      const older = [0, 1, 2].map((n) => ({ role: "user", text: `older ${n}`, tools: [], user_index: null, folded_turns: 0 }));
+      serve({ type: "history_part", session_id: "two", seq: 1, part: "s7", messages: older, older: null });
+      expect(chat.messages.slice(0, 4).map((m) => m.text)).toEqual(["older 0", "older 1", "older 2", "old ask 0"]);
+      expect(asked.at(-1)?.top).toBe(3 * 96); // a row that nobody measured counts 96
+      tall.mockRestore();
     } finally {
       Element.prototype.scrollTo = real;
     }

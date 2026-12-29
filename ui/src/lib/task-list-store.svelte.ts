@@ -9,7 +9,7 @@
 
 import { onEvent } from "./connection-status.svelte.js";
 import { onePane } from "./layout-mode";
-import type { DaemonEventUnion, TaskListItem, WorkGoal } from "./protocol";
+import type { DaemonEventUnion, LiftedRule, TaskListItem, WorkGoal } from "./protocol";
 import { showRightPane } from "./right-pane.svelte.js";
 import { session } from "./session-status.svelte.js";
 
@@ -17,8 +17,18 @@ export const taskLists = $state({ bySession: {} as Record<string, TaskListItem[]
 export const pinnedPlans = $state({ bySession: {} as Record<string, string> });
 /** The goal heading each session's list (TD-5466), from its newest `task_list`. */
 export const workGoals = $state({ bySession: {} as Record<string, WorkGoal | null> });
+/** What the user said once and holds for the whole chat (TD-5597), in their words, and
+ *  what no longer holds, each session's from its newest `task_list`. */
+export const keptRules = $state({ bySession: {} as Record<string, KeptRules> });
+
+export interface KeptRules {
+	rules: readonly string[];
+	/** Those the agent took back on the user's word. */
+	takenBack: readonly string[];
+}
 
 const NONE: readonly TaskListItem[] = [];
+const NO_RULES: KeptRules = { rules: [], takenBack: [] };
 
 export function taskListFor(sessionId: string | null): readonly TaskListItem[] {
 	if (sessionId === null) return NONE;
@@ -29,6 +39,12 @@ export function taskListFor(sessionId: string | null): readonly TaskListItem[] {
 export function workGoalFor(sessionId: string | null): WorkGoal | null {
 	if (sessionId === null) return null;
 	return workGoals.bySession[sessionId] ?? null;
+}
+
+/** What the user said once and holds for this whole chat (TD-5597). */
+export function keptRulesFor(sessionId: string | null): KeptRules {
+	if (sessionId === null) return NO_RULES;
+	return keptRules.bySession[sessionId] ?? NO_RULES;
 }
 
 /** The plan the person approved for this session, or "" (TD-5123). */
@@ -54,6 +70,7 @@ export function resetTaskLists(): void {
 	taskLists.bySession = {};
 	pinnedPlans.bySession = {};
 	workGoals.bySession = {};
+	keptRules.bySession = {};
 }
 
 function reduce(event: DaemonEventUnion): void {
@@ -66,6 +83,10 @@ function reduce(event: DaemonEventUnion): void {
 	const items = event.items ?? [];
 	taskLists.bySession[event.session_id] = items;
 	workGoals.bySession[event.session_id] = event.goal ?? null;
+	keptRules.bySession[event.session_id] = {
+		rules: event.rules ?? [],
+		takenBack: (event.lifted ?? []).filter((rule: LiftedRule) => rule.by_agent).map((rule) => rule.text),
+	};
 	// A new list opens the Plan pane, as Grok's plan does. Later updates
 	// leave the pane where the user put it. On a phone the pane would take the
 	// chat's place, so the strip above the message box says it alone (TD-5528).

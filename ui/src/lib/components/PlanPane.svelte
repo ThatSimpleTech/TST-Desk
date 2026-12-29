@@ -1,12 +1,13 @@
 <script lang="ts">
 	import EmptyState from './EmptyState.svelte';
+	import KeptRules from './KeptRules.svelte';
 	import TaskListView from './TaskListView.svelte';
 	import { approveGrokPlan, grok } from '../grok.svelte.js';
 	import { staysOnCopy } from '../machines';
 	import { machineNameFor } from '../machines.svelte.js';
 	import { session } from '../session-status.svelte.js';
 	import { progressLabel } from '../task-list';
-	import { pinnedPlanFor, taskListFor, workGoalFor } from '../task-list-store.svelte.js';
+	import { keptRulesFor, pinnedPlanFor, taskListFor, workGoalFor } from '../task-list-store.svelte.js';
 	import { jobStateLabel, shellJobsFor } from '../shell-jobs-store.svelte.js';
 	import Markdown from './chat/Markdown.svelte';
 	import WorkersList from './WorkersList.svelte';
@@ -28,6 +29,9 @@
 	let tasks = $derived(taskListFor(session.sessionId));
 	// TD-5466: the goal the agent wrote heads its list.
 	let goal = $derived(workGoalFor(session.sessionId));
+	// TD-5597: what the person said once and holds for the whole chat.
+	let kept = $derived(keptRulesFor(session.sessionId));
+	let hasRules = $derived(kept.rules.length > 0 || kept.takenBack.length > 0);
 	// TD-5123: the plan the person approved to end plan mode, pinned.
 	let pinned = $derived(pinnedPlanFor(session.sessionId));
 	// TD-5137: the session's background shell jobs. The daemon owns them;
@@ -56,6 +60,11 @@
 			</ul>
 		</section>
 	{/if}
+	{#if session.sessionId !== null && hasRules}
+		{#key session.sessionId}
+			<KeptRules sessionId={session.sessionId} {kept} />
+		{/key}
+	{/if}
 	{#if pinned !== '' || tasks.length > 0}
 		{#if pinned !== ''}
 			<section class="native" data-part="plan-native" aria-label="Approved plan">
@@ -82,7 +91,7 @@
 	{:else if remoteName !== null}
 		<EmptyState align="start" body={staysOnCopy(remoteName)} />
 	{:else if !hasPlan}
-		{#if jobs.length === 0 && workerCount === 0}
+		{#if jobs.length === 0 && workerCount === 0 && !hasRules}
 			<EmptyState align="start" title="No active plan or tasks" />
 		{/if}
 	{:else}
