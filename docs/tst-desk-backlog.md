@@ -18422,6 +18422,27 @@ And:
 
 **Size:** 8 · **Depends on:** TD-4805, TD-5108, TD-5543, TD-5551 · **Status:** In review
 
+### TD-5580 — What counts as a check, how a job ends, and faults of the to-do loop
+
+The ending of a job said "Done and checked" beside an open git conflict or a file that was removed after the tests,
+didn't know some ways to run a check, and could wait for a person who had already answered.
+
+- [x] Files that git couldn't merge are named in the ending, and the job isn't "Done and checked" while they are open
+- [x] Checks in a here-document, behind an `if`, under `set -e`, in an array, with `!` in front, or written another way
+      in the next job are read the way bash runs them. A line with a broken quote ran nothing and is no failed check
+- [x] A file that git keeps and that is gone after the last pass is a change
+- [x] A pass that names failing tests is "not checked"
+- [x] A job never stops to wait for a person about its open steps: the turn ends and names them
+- [x] A "no" to one step stays with that step, and a "yes" to the next doesn't undo it
+- [x] "The export is not implemented yet" beside "Goal: met" is asked about once, by the question that was there already
+- [x] After a click or typing on the screen the ending says that nothing was changed in the files
+- [x] A command that a scheduled job never ran is named
+- [x] More commands that only look are known, more ways to say "go on", and promises in German, French and Portuguese
+
+A finished step that nobody ticked is still named as open: only the agent ticks.
+
+**Size:** 8 · **Depends on:** TD-5543, TD-5550, TD-5563 · **Status:** In review
+
 ### TD-5581 — Own copies of a project, notes, settings, keys and providers
 
 Thirty-four small faults in one place each: work that went away with a chat's own copy, notes that were accepted
@@ -18448,6 +18469,29 @@ way. TD-5541, TD-5542, TD-5544, TD-5546 and TD-5548 are part of it.
 - [x] A chat's log that is shortened keeps the lines a newer version wrote
 
 **Size:** 8 · **Depends on:** TD-5532, TD-5536, TD-5569, TD-5573 · **Status:** In review
+
+### TD-5582 — Chat, message box, panes, reading aloud, and drawing for nothing
+
+Words, files and dictation could land in another chat than the one they were meant for, some panes said less than
+they knew, and small endless animations kept the computer drawing.
+
+- [x] A file that is still being read, a photo, dictated words, a suggestion, and what is typed while a folder opens go
+      to the chat they were meant for, and are back in the box when the folder is refused
+- [x] Cells of a sheet are pasted as text, with the picture offered below the box
+- [x] A reader who scrolled up stays where they are when the text above changes its height
+- [x] Another reply in the same turn starts its own paragraph
+- [x] "Discard comments" asks first and says how many
+- [x] A web page in the preview doesn't run with the rights of the place files come from
+- [x] After files are taken back, the list of changed files matches the disk
+- [x] The chat of a scheduled job has the job's name
+- [x] The microphone works with the keyboard and a screen reader, Escape stops the reading aloud, and a computer
+      without a sound output is told so
+- [x] A locked key store reads "Key store locked" instead of "No key", and the setup window shows a refusal in the step
+      that asked
+- [x] "Stop computer use" instead of "Stop CU", and "cached 3,840 of 240,000 tokens"
+- [x] Endless animations move in steps, and a moving background rests after 5 minutes without a sign of a person
+
+**Size:** 8 · **Depends on:** TD-5547, TD-5552, TD-5554, TD-5567 · **Status:** In review
 
 ### TD-5583 — The outer app: start, quit, restart and update
 
