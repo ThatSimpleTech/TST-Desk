@@ -70,7 +70,7 @@
 	{#if missing}<p class="hint" data-part="settings-hint hint" id="{uid}-missing">{missing}</p>{/if}
 	{#if managed}<ManagedNote text={managedNote(settings.managed)} />{/if}
 	<p class="hint" data-part="settings-hint hint" id="{uid}-help">
-		Commands of a chat no longer ask. They can change the project, and nothing else on this computer, and
+		Most commands of a chat no longer ask. They can change the project, and nothing else on this computer, and
 		reach only the websites on the list. What needs more still asks: another website, another folder,
 		docker, git push.
 	</p>
