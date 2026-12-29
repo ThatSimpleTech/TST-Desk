@@ -79,7 +79,8 @@ has these files:
 **The phone app** follows sessions on your computer from an Android phone. It is a viewer for
 your own computer, not a cloud service: both devices need Tailscale. Install the `.apk`, then
 pair it from **Settings → Phones and devices → Pair a phone** on the computer by scanning the QR code.
-[android/README.md](android/README.md) has the details.
+It can ring when an agent needs you, and you answer on the alert, without Google or any other push
+service in between. [android/README.md](android/README.md) has the details.
 
 The app also runs from source — see [Development](#development).
 
