@@ -110,8 +110,11 @@ async def test_a_message_sent_while_paused_survives_a_restart(tmp_path: Path, fl
         # the model.
         sess = second.session_registry.get(sid)
         assert sess is not None
-        while sess.state != "paused":
+        for _ in range(1000):
+            if sess.state == "paused":
+                break
             await asyncio.sleep(0.01)
+        assert sess.state == "paused"
         await asyncio.sleep(0.3)
         assert mock.calls == []
         assert not any(isinstance(e, TurnComplete) for e in sess.event_log.all_events)
