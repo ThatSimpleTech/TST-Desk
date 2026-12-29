@@ -1,8 +1,16 @@
-"""Browser computer-use (TD-1710) and TST Desk's own browser (TD-5471)."""
+"""The agent's browsers: Playwright (TD-1710), the side panel (TD-5471), Chrome (TD-5591)."""
 
-from .backend import BrowserBackend, backend_available, close_session_tab, session_driver
+from .backend import (
+    BrowserBackend,
+    backend_available,
+    close_session_tab,
+    close_turn_tab,
+    session_driver,
+)
 from .candidates import Candidate, candidate_from_node, render_candidates, select_candidate
-from .factory import browser_driver_from_config
+from .chrome import BrowserInfo, ChromeBrowser, ChromeTab
+from .chrome_check import PageCheck, Size, Step, size_from, step_from
+from .factory import browser_driver_from_config, checking_browser
 from .mock import MockBrowserDriver
 from .page_read import PageRead, render_page_read
 from .panel import PanelBrowserDriver, PanelTab
@@ -26,17 +34,25 @@ __all__ = [
     "BrowserBackend",
     "BrowserDriver",
     "BrowserError",
+    "BrowserInfo",
     "Candidate",
+    "ChromeBrowser",
+    "ChromeTab",
     "GoAction",
     "MockBrowserDriver",
+    "PageCheck",
     "PageRead",
     "PanelBrowserDriver",
     "PanelTab",
     "PlaywrightBrowserDriver",
+    "Size",
+    "Step",
     "backend_available",
     "browser_driver_from_config",
     "candidate_from_node",
+    "checking_browser",
     "close_session_tab",
+    "close_turn_tab",
     "normalize_hit",
     "playwright_available",
     "png_size",
@@ -45,4 +61,6 @@ __all__ = [
     "scripted_hit_node",
     "select_candidate",
     "session_driver",
+    "size_from",
+    "step_from",
 ]

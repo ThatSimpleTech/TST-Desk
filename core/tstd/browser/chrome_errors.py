@@ -1,0 +1,183 @@
+"""What went wrong inside a page, collected as it happens (TD-5591).
+
+Mistakes of the page's scripts, what it wrote as an error itself, and what it
+could not load. The same mistake twice is one entry with a number. Nothing
+here judges a page: it is told, and the agent decides.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+ErrorKind = Literal["script", "console", "missing", "load", "other"]
+
+#: How many different ones are kept between two calls; a page that writes the
+#: time into each would fill the engine's memory otherwise.
+KEPT = 200
+#: How long one entry may be.
+TEXT_CAP = 1_000
+
+_STATUS = re.compile(r"status of (\d{3})\s*(?:\((.*?)\))?")
+_FORMAT = re.compile(r"%[sdifoOc%]")
+
+
+@dataclass
+class PageError:
+    """One thing that went wrong, and how often.
+
+    ``kind`` is ``script`` (a mistake in the page's own script), ``console``
+    (the page wrote it with ``console.error``), ``missing`` (a file that isn't
+    there), ``load`` (anything else that couldn't be loaded) or ``other``
+    (the browser refused something, a rule of the page's own for instance).
+    """
+
+    kind: ErrorKind
+    text: str
+    #: The place in the page's files, "js/app.js:12:5", or "".
+    where: str = ""
+    count: int = 1
+    #: The window sizes it was seen at, "390x844", in the order of the call.
+    sizes: list[str] = field(default_factory=list)
+
+
+class PageErrors:
+    """The errors since they were last taken."""
+
+    def __init__(self, short: Callable[[str], str]) -> None:
+        #: Makes an address readable, "js/app.js" for a file of the page's folder.
+        self._short = short
+        self._seen: dict[tuple[str, str, str], PageError] = {}
+        self._why: dict[str, str] = {}
+        #: By the browser's own number, for a promise somebody waits for after all.
+        self._thrown: dict[int, PageError] = {}
+        self.dropped = 0
+        #: The window size the page has now, for the entries to come.
+        self.size = ""
+
+    def take(self) -> tuple[list[PageError], int]:
+        """All since the last time, and how many more different ones there were."""
+        taken = [error for error in self._seen.values() if error.count > 0]
+        dropped = self.dropped
+        self._seen, self._why, self._thrown, self.dropped = {}, {}, {}, 0
+        return taken, dropped
+
+    def add(self, kind: ErrorKind, text: str, where: str = "") -> PageError | None:
+        """Count one more; its entry, or None when there are too many different ones."""
+        text = text.strip()[:TEXT_CAP]
+        key = (kind, text, where)
+        known = self._seen.get(key)
+        if known is None:
+            if len(self._seen) >= KEPT:
+                self.dropped += 1
+                return None
+            known = self._seen[key] = PageError(kind, text, where, count=0)
+        known.count += 1
+        if self.size and self.size not in known.sizes:
+            known.sizes.append(self.size)
+        return known
+
+    def forget(self, text: str) -> None:
+        """Leave out what the agent's own line of code did: its step tells it."""
+        for key in [key for key in self._seen if key[1].startswith(text) and not key[2]]:
+            del self._seen[key]
+
+    def explain(self, address: str, why: str) -> None:
+        """Why the driver had no file for *address*; Chrome's own message follows later."""
+        self._why[address] = why
+
+    # -- the browser's events ----------------------------------------------
+
+    def on_event(self, method: str, params: dict[str, Any]) -> None:
+        if method == "Runtime.exceptionThrown":
+            details = params.get("exceptionDetails") or {}
+            error = self.add("script", exception_text(details), self._place(details))
+            if error is not None:
+                self._thrown[int(details.get("exceptionId") or 0)] = error
+        elif method == "Runtime.exceptionRevoked":
+            taken_back = self._thrown.pop(int(params.get("exceptionId") or 0), None)
+            if taken_back is not None:
+                taken_back.count -= 1
+        elif method == "Runtime.consoleAPICalled" and params.get("type") in ("error", "assert"):
+            frames = (params.get("stackTrace") or {}).get("callFrames") or [{}]
+            text = console_text(params.get("args") or [])
+            if params["type"] == "assert":
+                text = f"Assertion failed: {text}"
+            self.add("console", text, self._place(frames[0]))
+        elif method == "Log.entryAdded":
+            self._on_log(params.get("entry") or {})
+
+    def _on_log(self, entry: dict[str, Any]) -> None:
+        if entry.get("level") != "error":
+            return
+        address, text = str(entry.get("url") or ""), str(entry.get("text") or "")
+        if entry.get("source") != "network":
+            self.add("other", text, self._place(entry))
+            return
+        if address.split("?")[0].endswith("/favicon.ico"):
+            return  # Chrome asks for it by itself; no page needs one
+        status = _STATUS.search(text)
+        why = self._why.get(address, "")
+        if status is None:
+            self.add("load", f"{self._short(address)}: {why or text}")
+            return
+        said = why or " ".join(part for part in status.groups() if part)
+        kind: ErrorKind = "missing" if status.group(1) in ("404", "410") else "load"
+        self.add(kind, f"{self._short(address)}: {said}")
+
+    def _place(self, at: dict[str, Any]) -> str:
+        address = str(at.get("url") or "")
+        frames = (at.get("stackTrace") or {}).get("callFrames") or []
+        if not address and frames:
+            at, address = frames[0], str(frames[0].get("url") or "")
+        if not address:
+            return ""
+        place = f"{self._short(address)}:{int(at.get('lineNumber') or 0) + 1}"
+        column = at.get("columnNumber")
+        return place if column is None else f"{place}:{int(column) + 1}"
+
+
+def exception_text(details: dict[str, Any]) -> str:
+    """The first line of a mistake: "TypeError: x is not a function"."""
+    thrown = details.get("exception") or {}
+    said = thrown.get("description") or thrown.get("value")
+    text = str(said if said is not None else details.get("text") or "an error").split("\n")[0]
+    # "Uncaught (in promise)" says that nobody waited for it, which is news.
+    return f"{text} (in a promise)" if "in promise" in str(details.get("text")) else text
+
+
+def console_text(args: list[dict[str, Any]]) -> str:
+    """What ``console.error`` was given, as the console would write it."""
+    shown = [_shown(arg) for arg in args]
+    if args and args[0].get("type") == "string" and "%" in shown[0] and len(shown) > 1:
+        rest = shown[1:]
+
+        def put(match: re.Match[str]) -> str:
+            if match.group() == "%%":
+                return "%"
+            if not rest:
+                return match.group()
+            value = rest.pop(0)
+            return "" if match.group() == "%c" else value
+
+        return " ".join([_FORMAT.sub(put, shown[0]), *rest])
+    return " ".join(shown)
+
+
+def _shown(arg: dict[str, Any]) -> str:
+    if "value" in arg:
+        return str(arg["value"]) if arg["value"] is not None else "null"
+    if arg.get("subtype") == "error":
+        return str(arg.get("description") or "").split("\n")[0]
+    preview = arg.get("preview") or {}
+    fields = preview.get("properties")
+    if fields and preview.get("subtype") in (None, "array"):
+        listed = preview.get("subtype") == "array"
+        inside = ", ".join(
+            str(f.get("value")) if listed else f"{f.get('name')}: {f.get('value')}" for f in fields
+        )
+        more = ", …" if preview.get("overflow") else ""
+        return f"[{inside}{more}]" if listed else f"{{{inside}{more}}}"
+    return str(arg.get("unserializableValue") or arg.get("description") or arg.get("type") or "")

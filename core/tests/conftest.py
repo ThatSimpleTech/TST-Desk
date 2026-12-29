@@ -94,6 +94,23 @@ def _folder_trust_gate(
 
 
 @pytest.fixture(autouse=True)
+def _no_browser_of_this_computer(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only tests marked ``real_browser`` find the Chrome of this computer (TD-5591).
+
+    Every other test's model would be offered the browser tools on a
+    computer that has one, and not on another.
+    """
+    if request.node.get_closest_marker("real_browser") is None:
+        from tstd.browser.chrome_find import Found
+
+        monkeypatch.setattr(
+            "tstd.browser.chrome.find_browser", lambda _program="": Found(why="none in tests")
+        )
+
+
+@pytest.fixture(autouse=True)
 def _known_secrets() -> Iterator[None]:
     """A key that a test saved is known only in that test (TD-5571).
 

@@ -244,7 +244,11 @@ class TestFactoryAndMock:
         else:
             assert isinstance(live, MockBrowserDriver)
 
-    def test_panel_is_the_apps_socket_in_the_data_dir(self, tmp_path: Path) -> None:
+    def test_panel_is_the_apps_socket_in_the_data_dir(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Only the macOS app serves it; elsewhere it is Chrome (test_browser_backend, TD-5591).
+        monkeypatch.setattr("tstd.browser.factory.sys.platform", "darwin")
         panel = browser_driver_from_config(_config(browser="panel"), tmp_path)
         assert isinstance(panel, PanelBrowserDriver)
         assert panel.sock_path == tmp_path / "browser.sock"

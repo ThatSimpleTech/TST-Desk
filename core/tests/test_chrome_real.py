@@ -1,0 +1,542 @@
+"""The agent's browser against a real Chrome, on computers that have one (TD-5591).
+
+The other files use a stand-in; what only the real one can show is here:
+that modules run, what a page may read, how wide a phone's page is, that
+nothing is left when the engine is killed. Drawing is by software, always, so
+that no test takes a graphics card, and every address is on this computer.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import signal
+import struct
+import subprocess
+import sys
+import textwrap
+import time
+import wave
+from collections.abc import AsyncIterator, Callable
+from pathlib import Path
+
+import pytest
+
+import tstd.browser.chrome as chrome
+from tstd.browser import BrowserError
+from tstd.browser.chrome import ChromeBrowser, ChromeTab
+from tstd.browser.chrome_check import PageCheck, Size, Step, step_from
+from tstd.browser.chrome_find import find_browser
+
+pytestmark = [
+    pytest.mark.real_browser,
+    pytest.mark.skipif(not find_browser(), reason="no Chrome, Edge, Chromium or Brave here"),
+]
+
+DESK, PHONE = Size(1280, 720), Size(390, 844)
+
+
+@pytest.fixture(autouse=True)
+def _software(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(chrome, "ways_to_draw", lambda: ("software",))
+
+
+@pytest.fixture
+async def browser(tmp_path: Path) -> AsyncIterator[ChromeBrowser]:
+    browser = ChromeBrowser(tmp_path / "data")
+    yield browser
+    await browser.aclose()
+
+
+@pytest.fixture
+def tab(browser: ChromeBrowser) -> ChromeTab:
+    return browser.tab("chat-1")
+
+
+@pytest.fixture
+def site(tmp_path: Path) -> Path:
+    folder = tmp_path / "My Shop"
+    folder.mkdir()
+    return folder
+
+
+def page(folder: Path, body: str, head: str = "", name: str = "index.html") -> str:
+    (folder / name).write_text(
+        f"<!doctype html><meta charset=utf-8><title>Shop</title>"
+        f'<meta name=viewport content="width=device-width">{head}<body>{body}',
+        encoding="utf-8",
+    )
+    return str(folder / name)
+
+
+def real(path: str | Path) -> str:
+    return os.path.realpath(path)
+
+
+def steps(*raw: dict[str, object]) -> list[Step]:
+    return [step_from(one) for one in raw]
+
+
+async def until(true: Callable[[], bool], within_s: float = 10) -> None:
+    async with asyncio.timeout(within_s):
+        while not true():  # noqa: ASYNC110 - nothing tells when it is so
+            await asyncio.sleep(0.02)
+
+
+def texts(result: PageCheck) -> list[str]:
+    return [step.text for step in result.sizes[0].steps]
+
+
+def how(result: PageCheck) -> list[tuple[bool, str]]:
+    return [(step.ok, step.message) for step in result.sizes[0].steps]
+
+
+async def test_a_page_of_modules_opens_from_its_folder(tab: ChromeTab, site: Path) -> None:
+    (site / "js").mkdir()
+    (site / "js" / "price.js").write_text("export const price = 7;")
+    (site / "js" / "app.js").write_text(
+        "import { price } from './price.js'; document.body.dataset.price = price;"
+        "const w = new Worker(new URL('./add.js', import.meta.url), { type: 'module' });"
+        "w.onmessage = (e) => { document.body.dataset.sum = e.data; }; w.postMessage(1);"
+    )
+    (site / "js" / "add.js").write_text(
+        "import { price } from './price.js'; onmessage = (e) => postMessage(e.data + price);"
+    )
+    asked = page(site, "<p>hello", "<script type=module src=js/app.js></script>")
+    result = await tab.check(
+        asked, steps=steps({"wait": "document.body.dataset.sum"}, {"run": "document.body.dataset"})
+    )
+    assert result.ok, result
+    assert result.address == "http://my-shop.localhost/index.html"
+    assert result.file == real(asked)
+    assert result.title == "Shop"
+    assert result.errors == []
+    assert result.sizes[0].steps[1].value == {"price": "7", "sum": "8"}
+
+
+async def test_nothing_outside_the_folder_is_read(tab: ChromeTab, site: Path) -> None:
+    secret = site.parent / "secret.txt"
+    secret.write_text("secret")
+    (site / "link.txt").symlink_to(secret)
+    code = """
+      const tried = {};
+      for (const a of ['link.txt', '../secret.txt', '..%2fsecret.txt', 'none.txt'])
+        tried[a] = (await fetch(a)).status;
+      try { await fetch(OUT); tried.file = 'read'; } catch (e) { tried.file = 'refused'; }
+      const frame = document.createElement('iframe');
+      frame.src = OUT; document.body.append(frame);
+      await new Promise((done) => setTimeout(done, 300));
+      try { tried.frame = frame.contentDocument.body.innerText; } catch (e) { tried.frame = ''; }
+      return tried;
+    """.replace("OUT", repr(secret.as_uri()))
+    result = await tab.check(page(site, "x"), steps=steps({"run": code}))
+    assert result.ok, result
+    tried = result.sizes[0].steps[0].value
+    assert tried == {
+        "link.txt": 404,
+        "../secret.txt": 404,
+        "..%2fsecret.txt": 404,
+        "none.txt": 404,
+        "file": "refused",
+        "frame": "",
+    }
+    said = {error.text for error in result.errors}
+    assert f"link.txt: it leads out of the folder {real(site)}" in said
+    assert "none.txt: there is no such file" in said
+
+
+async def test_a_wider_folder_gives_the_page_what_lies_beside_it(
+    tab: ChromeTab, site: Path
+) -> None:
+    (site / "shared.js").write_text("window.shared = 'yes'")
+    (site / "pages").mkdir()
+    asked = page(site / "pages", "x", "<script src=/shared.js></script>")
+    alone = await tab.check(asked, steps=steps({"run": "window.shared"}))
+    assert texts(alone) == ["undefined"]
+    wide = await tab.check(asked, folder=str(site), steps=steps({"run": "window.shared"}))
+    assert texts(wide) == ["yes"]
+    assert wide.address.endswith(".localhost/pages/index.html")
+
+
+async def test_a_phones_page_that_is_too_wide_is_seen(tab: ChromeTab, site: Path) -> None:
+    asked = page(
+        site,
+        "<div style='width:700px;height:20px;background:red'></div><button id=b>Buy</button>"
+        "<script>b.addEventListener('touchstart', () => document.title = 'touched');"
+        "b.onclick = () => document.title += ' and clicked'</script>",
+    )
+    result = await tab.check(
+        asked, sizes=[PHONE, DESK], steps=steps({"click": "Buy"}, {"run": "document.title"})
+    )
+    phone, desk = result.sizes
+    assert result.ok, result
+    assert (phone.too_wide, desk.too_wide) == (True, False)
+    assert phone.content_width >= 700
+    assert phone.steps[1].text == "touched and clicked"
+    assert desk.steps[1].text == "Shop and clicked"  # a new page, not the phone's
+
+
+async def test_pictures_have_the_size_that_was_asked(tab: ChromeTab, site: Path) -> None:
+    asked = page(site, "<div style='height:3000px'>long</div>")
+    result = await tab.check(asked, sizes=[PHONE, DESK])
+    assert [_png_size(p.png) for s in result.sizes for p in s.pictures] == [(390, 844), (1280, 720)]
+    whole = await tab.check(None, steps=steps({"picture": "page"}))
+    ((picture,),) = [s.pictures for s in whole.sizes]
+    assert picture.whole_page
+    assert _png_size(picture.png)[1] > 3000
+
+
+def _png_size(png: bytes) -> tuple[int, int]:
+    width, height = struct.unpack(">II", png[16:24])
+    return width, height
+
+
+async def test_every_step(tab: ChromeTab, site: Path) -> None:
+    asked = page(
+        site,
+        "<label>Name <input id=name></label><input id=second placeholder='Second name'>"
+        "<button id=late hidden onclick='go(this)'>Order now</button>"
+        "<div style='height:4000px'></div><p id=end>The end</p>"
+        "<script>window.go = (b) => { document.title = `Thanks ${document.all.name.value}`; };"
+        "setTimeout(() => { late.hidden = false; }, 700);"
+        "onkeydown = (e) => { window.last = [e.key, e.shiftKey, e.ctrlKey]; };</script>",
+    )
+    result = await tab.check(
+        asked,
+        steps=steps(
+            {"click": "Name"},
+            {"type": "Ana Maria"},
+            {"key": "Tab"},
+            {"run": "document.activeElement.id"},
+            {"key": "shift+Tab"},
+            {"run": "[document.activeElement.id, ...window.last]"},
+            {"click": "order now"},
+            {"expect": "document.title === 'Thanks Ana Maria'"},
+            {"scroll": 500},
+            {"run": "scrollY"},
+            {"scroll": "The end"},
+            {"expect": "scrollY > 2000"},
+            {"wait": 10},
+            {"wait": "#end"},
+            {"picture": True},
+        ),
+    )
+    assert result.ok, how(result)
+    values = [step.value for step in result.sizes[0].steps]
+    assert values[3] == "second"
+    assert values[5] == ["name", "Tab", True, False]
+    assert values[9] == 500
+    assert [p.step for p in result.sizes[0].pictures] == [15]
+
+
+async def test_what_cant_be_clicked_says_why(tab: ChromeTab, site: Path, monkeypatch) -> None:
+    monkeypatch.setattr("tstd.browser.chrome_check.TARGET_WITHIN_S", 0.3)
+    asked = page(
+        site,
+        "<button id=off disabled>Pay</button><button id=under>Send</button>"
+        "<button id=away style='display:none'>Later</button>"
+        "<div id=veil class='dark box' style='position:fixed;left:0;right:0;top:0;bottom:0'></div>",
+    )
+    said = []
+    for target in ("Pay", "Send", "#away", "Cancel"):
+        result = await tab.check(asked, steps=steps({"click": target}, {"run": "1"}))
+        assert not result.ok
+        assert how(result)[1] == (False, "not done after step 1")
+        assert len(result.sizes[0].pictures) == 1  # how it looked when it went wrong
+        said.append(how(result)[0][1])
+    assert said == [
+        "'Pay' is there (<button#off>) but switched off (disabled).",
+        "'Send' is there (<button#under>) but <div#veil.dark.box> lies over it.",
+        "'#away' is there (<button#away>) but can't be seen.",
+        "Nothing on the page fits 'Cancel'. What can be clicked: 'Pay', 'Send'.",
+    ]
+
+
+async def test_the_pages_own_mistakes_are_told(tab: ChromeTab, site: Path) -> None:
+    (site / "app.js").write_text(
+        "console.error('no stock for %s', 'shoes', {left: 0});\n"
+        "for (let i = 0; i < 3; i++) setTimeout(() => {\n  undefinedThing();\n});\n"
+        "Promise.reject(new TypeError('nobody waits'));\nconsole.warn('only a warning');\n"
+        "const late = Promise.reject(new Error('waited for'));\n"
+        "setTimeout(() => late.catch(() => 0));"
+    )
+    asked = page(site, "<img src=gone.png><img src=gone.png?2>", "<script src=app.js></script>")
+    result = await tab.check(asked, sizes=[PHONE, DESK], steps=steps({"wait": 200}))
+    assert result.ok  # told, not judged
+    found = {(e.kind, e.text, e.where): (e.count, e.sizes) for e in result.errors}
+    both = ["390x844", "1280x720"]
+    assert found == {
+        ("console", "no stock for shoes {left: 0}", "app.js:1:9"): (2, both),
+        ("script", "ReferenceError: undefinedThing is not defined", "app.js:3:3"): (6, both),
+        ("script", "TypeError: nobody waits (in a promise)", "app.js:5:16"): (2, both),
+        ("missing", "gone.png: there is no such file", ""): (2, both),
+        ("missing", "gone.png?2: there is no such file", ""): (2, both),
+    }
+    again = await tab.check(None, steps=steps({"run": "1"}))
+    assert again.errors == []
+
+
+async def test_a_dialog_doesnt_hold_the_page(tab: ChromeTab, site: Path) -> None:
+    asked = page(site, "<script>alert('Welcome'); window.sure = confirm('Delete all?')</script>")
+    result = await tab.check(asked, steps=steps({"run": "window.sure"}))
+    assert texts(result) == ["false"]
+    assert result.notes == [
+        "The page showed a dialog (alert): Welcome It was closed.",
+        "The page showed a dialog (confirm): Delete all? It was answered with Cancel.",
+    ]
+
+
+async def test_a_second_tab_is_told_and_closed(tab: ChromeTab, site: Path) -> None:
+    page(site, "terms", name="terms.html")
+    asked = page(site, "<a href=terms.html target=_blank>Terms</a>")
+    result = await tab.check(asked, steps=steps({"click": "Terms"}, {"wait": 700}))
+    assert result.ok
+    assert result.notes == [
+        "The page opened another tab, which was closed: terms.html. "
+        "Open that address to look at it."
+    ]
+    seen = await tab.check(None, steps=steps({"expect": "document.visibilityState === 'visible'"}))
+    assert seen.ok
+
+
+async def test_a_file_the_page_saves(
+    tab: ChromeTab, site: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    downloads = tmp_path / "Downloads"
+    downloads.mkdir()
+    (downloads / "list.csv").write_text("mine")
+    monkeypatch.setattr("tstd.browser.chrome_page.downloads_folder", lambda: downloads)
+    asked = page(site, "<a download=list.csv href='data:text/csv,a;b'>Save</a>")
+    result = await tab.check(asked, steps=steps({"click": "Save"}, {"wait": 600}))
+    assert result.notes == [f"The page saved a file: {downloads / 'list (1).csv'}"]
+    assert (downloads / "list (1).csv").read_text() == "a;b"
+    assert (downloads / "list.csv").read_text() == "mine"
+    assert (await tab.read_page()).downloads == [str(downloads / "list (1).csv")]
+
+
+async def test_sound_can_be_jumped_in(tab: ChromeTab, site: Path) -> None:
+    with wave.open(str(site / "long.wav"), "wb") as sound:
+        sound.setnchannels(1)
+        sound.setsampwidth(1)
+        sound.setframerate(8000)
+        sound.writeframes(b"\x80" * 8000 * 700)  # 700 s: more than one part
+    asked = page(site, "<audio id=a src=long.wav></audio>")
+    code = (
+        "a.currentTime = 650; await new Promise((d) => { a.onseeked = d; }); "
+        "[Math.round(a.duration), a.currentTime]"
+    )
+    result = await tab.check(asked, steps=steps({"wait": "a.readyState > 0"}, {"run": code}))
+    assert result.ok, how(result)
+    assert result.sizes[0].steps[1].value == [700, 650]
+
+
+async def test_a_page_nobody_looks_at_stops_drawing(tab: ChromeTab, site: Path) -> None:
+    asked = page(site, "<script>n = 0; (f = () => { n++; requestAnimationFrame(f); })()</script>")
+    before = await tab.check(asked, steps=steps({"wait": 400}, {"run": "n"}))
+    await asyncio.sleep(1)
+    after = await tab.check(None, steps=steps({"run": "n"}))
+    drawn = before.sizes[0].steps[1].value, after.sizes[0].steps[0].value
+    assert drawn[0] > 5
+    assert drawn[1] - drawn[0] < 20  # about 60 if it had gone on
+
+
+async def test_the_time_is_up_in_an_endless_script(tab: ChromeTab, site: Path) -> None:
+    asked = page(site, "x")
+    result = await tab.check(
+        asked, steps=steps({"run": "1"}, {"run": "while (true) {}"}, {"run": "2"}), timeout_s=1.5
+    )
+    assert not result.ok
+    assert result.broke_off == "The time was up (1.5 s) while step 2 (run) at 1280x720."
+    assert how(result) == [(True, ""), (False, "not finished"), (False, "not begun")]
+    assert len(result.sizes[0].pictures) == 1
+    again = await tab.check(None, steps=steps({"run": "document.title"}))
+    assert texts(again) == ["Shop"]
+
+
+async def test_what_a_wait_waited_for_is_told(tab: ChromeTab, site: Path) -> None:
+    asked = page(site, "x")
+    result = await tab.check(asked, steps=steps({"wait": "window.ready"}), timeout_s=1)
+    assert result.broke_off == (
+        "The time was up (1 s) while waiting for 'window.ready': nothing matches it as a "
+        "selector and it isn't true as code."
+    )
+
+
+async def test_stop_in_an_endless_page(browser: ChromeBrowser, tab: ChromeTab, site: Path) -> None:
+    looking = asyncio.create_task(tab.check(page(site, "<script>while (true) {}</script>")))
+    other = browser.tab("chat-2")
+    await other.check(page(site, "y", name="other.html"))
+    began = time.monotonic()
+    looking.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await looking
+    assert time.monotonic() - began < 1
+    with pytest.raises(BrowserError, match="no page open"):
+        await tab.check(None)
+    # The other chat's page is untouched, and the browser is the same one.
+    assert (await other.check(None, steps=steps({"run": "document.body.innerText"}))).ok
+
+
+async def test_chats_have_cookies_of_their_own(browser: ChromeBrowser, site: Path) -> None:
+    asked = page(site, "x")
+    one, two = browser.tab("chat-1"), browser.tab("chat-2")
+    await one.check(asked, steps=steps({"run": "document.cookie = 'who=one'; localStorage.a = 1"}))
+    seen = await two.check(asked, steps=steps({"run": "document.cookie + localStorage.a"}))
+    assert texts(seen) == ["undefined"]
+    await one.close()
+    seen = await one.check(asked, steps=steps({"run": "document.cookie"}))
+    assert texts(seen) == [""]
+
+
+async def test_a_browser_that_died_is_started_again(
+    browser: ChromeBrowser, tab: ChromeTab, site: Path
+) -> None:
+    asked = page(site, "x")
+    await tab.check(asked)
+    assert browser._run is not None
+    os.killpg(browser._run.pipe.pid, signal.SIGKILL)
+    await until(lambda: browser._run is None or not browser._run.pipe.alive)
+    with pytest.raises(BrowserError, match="had ended by itself"):
+        await tab.check(None)
+    os_pid = browser._run.pipe.pid if browser._run else None
+    result = await tab.check(asked)
+    assert result.ok
+    assert browser._run is not None
+    assert browser._run.pipe.pid != os_pid
+
+
+async def test_a_page_that_crashes_is_told(tab: ChromeTab, site: Path) -> None:
+    await tab.check(page(site, "x"))
+    assert tab._page is not None
+    asyncio.get_running_loop().call_later(0.3, tab._page.post, "Page.crash")
+    began = time.monotonic()
+    result = await tab.check(None, steps=steps({"wait": 5000}))
+    assert time.monotonic() - began < 3
+    assert not result.ok
+    assert result.broke_off == "The page crashed."
+    again = await tab.check(page(site, "x"))
+    assert again.ok
+    assert again.notes == ["The page crashed. A new one was started."]
+
+
+async def test_the_last_tab_ends_the_browser(browser: ChromeBrowser, site: Path) -> None:
+    asked = page(site, "x")
+    one, two = browser.tab("chat-1"), browser.tab("chat-2")
+    await one.check(asked)
+    await two.check(asked)
+    assert browser._run is not None
+    pid = browser._run.pipe.pid
+    await one.close()
+    assert browser._run is not None
+    await two.close()
+    assert browser._run is None
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
+    data = browser._data_dir
+    assert list((data / "browser-run").iterdir()) == []
+
+
+async def test_the_older_tools_work_on_the_same_page(tab: ChromeTab, site: Path) -> None:
+    page(site, "<h1>Two</h1>", name="two.html")
+    asked = page(site, "<h1>One</h1><a href=two.html>On</a><input id=q autofocus>")
+    where = await tab.navigate(Path(asked).as_uri())
+    assert (where["title"], where["loading"]) == ("Shop", False)
+    read = await tab.read_page()
+    assert "One" in read.text
+    assert [element.name for element in read.elements if element.tag == "a"] == ["On"]
+    await tab.keys(text="héllo", key="Enter")
+    seen = await tab.check(None, steps=steps({"run": "q.value"}))
+    assert texts(seen) == ["héllo"]
+    await tab.navigate("http://my-shop.localhost/two.html")
+    assert (await tab.go("back"))["url"].endswith("/index.html")
+    with pytest.raises(BrowserError, match="no page to go back"):
+        await tab.go("back")
+        await tab.go("back")
+        await tab.go("back")
+    assert (await tab.screenshot_png()).startswith(b"\x89PNG")
+    with pytest.raises(BrowserError, match="Nothing matched"):
+        await tab.wait(200, "#never")
+    hit = await tab.hit_test(20, 40)
+    assert hit["xpath"] and hit["box"]["width"] > 0
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="kill -9 is a word of Linux and macOS")
+async def test_nothing_is_left_when_the_engine_is_killed(tmp_path: Path, site: Path) -> None:
+    asked = page(site, "<script>while (true) {}</script>")
+    code = textwrap.dedent(f"""
+        import asyncio, sys
+        from pathlib import Path
+        import tstd.browser.chrome as chrome
+        chrome.ways_to_draw = lambda: ("software",)
+        async def main():
+            browser = chrome.ChromeBrowser(Path({str(tmp_path / "data")!r}))
+            looking = asyncio.create_task(browser.tab("a").check({asked!r}))
+            while browser._run is None:
+                await asyncio.sleep(0.05)
+            await asyncio.sleep(0.5)
+            print(browser._run.pipe.pid, flush=True)
+            await looking
+        asyncio.run(main())
+    """)
+    engine = await asyncio.create_subprocess_exec(
+        sys.executable, "-c", code, stdout=subprocess.PIPE
+    )
+    assert engine.stdout is not None
+    pid = int(await engine.stdout.readline())
+    os.kill(pid, 0)
+    engine.kill()
+    await engine.wait()
+
+    def gone() -> bool:
+        try:
+            os.killpg(pid, 0)
+        except ProcessLookupError:
+            return True
+        return False
+
+    await until(gone)
+    left = tmp_path / "data" / "browser-run"
+    assert list(left.iterdir())
+    fresh = ChromeBrowser(tmp_path / "data")
+    await until(lambda: not list(left.iterdir()))
+    await fresh.aclose()
+
+
+async def test_values_come_back_readable(tab: ChromeTab, site: Path) -> None:
+    asked = page(site, "<b id=x class='a b'></b><i></i>")
+    result = await tab.check(
+        asked,
+        steps=steps(
+            {"run": "x.getBoundingClientRect().height"},
+            {"run": "new DOMRect(1, 2, 3, 4).toJSON().width"},
+            {"run": "({ rect: new DOMRect(1, 2, 3, 4) })"},
+            {"run": "document.querySelectorAll('b, i')"},
+            {"run": "x"},
+            {"run": "new Map([['a', 1n]])"},
+            {"run": "new Date(0)"},
+            {"run": "window"},
+            {"run": "return [undefined, NaN, 'é']"},
+            {"run": "const twice = 1"},
+            {"run": "const twice = 2; twice"},
+            {"run": "() => 5"},
+            {"run": "async () => { await null; return { a: 1 }; }"},
+            {"run": "nothing.here"},
+        ),
+    )
+    said = [(step.text or step.message) for step in result.sizes[0].steps]
+    assert said[1:] == [
+        "3",
+        '{"rect":{"x":1,"y":2,"width":3,"height":4,"top":2,"right":4,"bottom":6,"left":1}}',
+        '["<b#x.a.b>","<i>"]',
+        '"<b#x.a.b>"',
+        '[["a","1"]]',
+        '"1970-01-01T00:00:00.000Z"',
+        "Window",
+        '[null,null,"é"]',
+        "undefined",
+        "2",
+        "5",
+        '{"a":1}',
+        "ReferenceError: nothing is not defined",
+    ]
+    assert result.errors == []

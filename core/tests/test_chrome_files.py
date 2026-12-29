@@ -1,0 +1,324 @@
+"""Files for a page, addresses, downloads, steps, keys and errors, without a browser (TD-5591)."""
+
+from __future__ import annotations
+
+import base64
+import os
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tstd.browser import BrowserError, Size, Step, chrome_files, size_from, step_from
+from tstd.browser.address import local_address, local_file
+from tstd.browser.chrome_downloads import downloads_folder, keep_download
+from tstd.browser.chrome_errors import KEPT, PageErrors, console_text
+from tstd.browser.chrome_files import LocalSite, host_name, index_missing
+from tstd.browser.chrome_input import key_events, parse_key, text_events
+
+
+@pytest.fixture
+def site(tmp_path: Path) -> LocalSite:
+    folder = tmp_path / "My Shop"
+    (folder / "pages").mkdir(parents=True)
+    (folder / "index.html").write_text("<p>é", encoding="utf-8")
+    (folder / "pages" / "index.html").write_bytes("<p>é".encode("latin-1"))
+    (folder / "app.mjs").write_text("1")
+    (folder / "film.webm").write_bytes(bytes(range(200)))
+    (tmp_path / "secret.txt").write_text("secret")
+    real = os.path.realpath(folder)
+    return LocalSite(f"{host_name(real)}.localhost", real)
+
+
+def get(site: LocalSite, path: str, **headers: str) -> chrome_files.Answer:
+    return site.answer("GET", f"{site.origin}/{path}", headers)
+
+
+def test_a_folder_becomes_an_address(site: LocalSite, tmp_path: Path) -> None:
+    assert site.origin == "http://my-shop.localhost"
+    file = Path(site.folder) / "pages" / "index.html"
+    address = site.address_of(str(file))
+    assert address == "http://my-shop.localhost/pages/index.html"
+    assert site.path_of(address) == str(file)
+    assert site.short(address) == "pages/index.html"
+    assert site.address_of(site.folder) == "http://my-shop.localhost/"
+    assert site.address_of(str(file.parent)) == "http://my-shop.localhost/pages/"
+    assert site.address_of(str(tmp_path / "secret.txt")) is None
+    assert site.path_of("http://other.localhost/index.html") is None
+    odd = Path(site.folder) / "a b#1?.html"
+    assert site.path_of(str(site.address_of(str(odd)))) == str(odd)
+
+
+@pytest.mark.parametrize(
+    ("folder", "name"),
+    [("/x/My Shop!", "my-shop"), ("/x/été", "t"), ("/x/日本", "page"), ("/", "page")],
+)
+def test_a_name_for_a_folder(folder: str, name: str) -> None:
+    assert host_name(folder) == name
+
+
+def test_the_kinds_a_page_needs(site: LocalSite) -> None:
+    page, module = get(site, "index.html"), get(site, "app.mjs?v=2")
+    assert (page.code, page.headers["Content-Type"]) == (200, "text/html; charset=utf-8")
+    assert module.headers["Content-Type"] == "text/javascript; charset=utf-8"
+    assert page.headers["Cache-Control"] == "no-store"
+    # Letters that are no UTF-8: the page's own word counts.
+    assert get(site, "pages/").headers["Content-Type"] == "text/html"
+    params = page.params("7")
+    assert (params["requestId"], params["responsePhrase"]) == ("7", "OK")
+    assert base64.b64decode(params["body"]) == "<p>é".encode()
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["../secret.txt", "%2e%2e/secret.txt", "..%2Fsecret.txt", "pages/../../secret.txt", "out.txt"],
+)
+def test_nothing_outside_the_folder(site: LocalSite, tmp_path: Path, path: str) -> None:
+    Path(site.folder, "out.txt").symlink_to(tmp_path / "secret.txt")
+    answer = get(site, path)
+    assert (answer.code, answer.body) == (404, b"")
+    assert answer.why == f"it leads out of the folder {site.folder}"
+
+
+def test_what_isnt_there(site: LocalSite) -> None:
+    assert (get(site, "none.png").code, get(site, "none.png").why) == (404, "there is no such file")
+    assert get(site, "index.html/more").code == 404
+    assert get(site, "a%00b").code == 404
+    assert site.answer("POST", f"{site.origin}/save", {}).code == 405
+    folder = get(site, "pages")
+    assert (folder.code, folder.headers["Location"]) == (301, "/pages/")
+    assert index_missing(f"{site.folder}/none").endswith("It has no page at all.")
+
+
+@pytest.mark.parametrize(
+    ("asked", "code", "told", "first", "length"),
+    [
+        ("bytes=0-", 206, "bytes 0-49/200", 0, 50),
+        ("bytes=150-", 206, "bytes 150-199/200", 150, 50),
+        ("bytes=10-19", 206, "bytes 10-19/200", 10, 10),
+        ("bytes=190-999", 206, "bytes 190-199/200", 190, 10),
+        ("bytes=-5", 206, "bytes 195-199/200", 195, 5),
+        ("bytes=200-", 416, "bytes */200", 0, 0),
+        ("bytes=-", 200, None, 0, 200),
+        ("lines=1-2", 200, None, 0, 200),
+    ],
+)
+def test_parts_of_a_film(
+    site: LocalSite,
+    monkeypatch: pytest.MonkeyPatch,
+    asked: str,
+    code: int,
+    told: str | None,
+    first: int,
+    length: int,
+) -> None:
+    monkeypatch.setattr(chrome_files, "PART_BYTES", 50)
+    answer = get(site, "film.webm", Range=asked)
+    assert (answer.code, answer.headers.get("Content-Range")) == (code, told)
+    assert answer.body == bytes(range(200))[first : first + length]
+
+
+def test_a_file_the_pipe_cant_carry(site: LocalSite, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(chrome_files, "WHOLE_FILE_BYTES", 100)
+    assert get(site, "film.webm").code == 413
+    assert "too much" in get(site, "film.webm").why
+
+
+def test_paths_of_windows_are_files_too() -> None:
+    path = r"C:\Users\Ana Maria\site\index.html"
+    address = local_address(path, windows=True)
+    assert address == "file:///C:/Users/Ana%20Maria/site/index.html"
+    assert local_file(address, windows=True) == path
+    assert local_file(path, windows=True) == path
+    assert local_file(r"\\server\share\a.html", windows=True) == r"\\server\share\a.html"
+    assert local_file("https://a.test/C:/x", windows=True) is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="paths of Linux and macOS")
+def test_paths_of_the_other_systems_are_as_before() -> None:
+    assert local_file("/a b/c.html") == "/a b/c.html"
+    assert local_file("file:///C:/x") == "/C:/x"
+    assert local_address("//a.test/x") == "//a.test/x"
+
+
+# -- downloads -----------------------------------------------------------------
+
+
+@pytest.mark.skipif(sys.platform in ("darwin", "win32"), reason="a setting of Linux desktops")
+def test_the_downloads_folder_of_this_desktop(tmp_path: Path) -> None:
+    assert downloads_folder({}, tmp_path) == tmp_path / "Downloads"
+    setting = tmp_path / ".config" / "user-dirs.dirs"
+    setting.parent.mkdir()
+    setting.write_text('XDG_DOWNLOAD_DIR="$HOME/Descargas"\nXDG_MUSIC_DIR="$HOME/M"\n')
+    assert downloads_folder({}, tmp_path) == tmp_path / "Descargas"
+    setting.write_text('XDG_DOWNLOAD_DIR="$HOME/"\n')  # switched off, by that desktop's own rule
+    assert downloads_folder({}, tmp_path) == tmp_path / "Downloads"
+
+
+def test_a_download_never_replaces_a_file(tmp_path: Path) -> None:
+    folder = tmp_path / "Downloads"
+    names = ["list.csv", "list.csv", "../../.bashrc", ""]
+    kept = []
+    for number, name in enumerate(names):
+        saved = tmp_path / f"part-{number}"
+        saved.write_text(str(number))
+        kept.append(keep_download(saved, name, folder))
+        assert not saved.exists()
+    assert [path.name for path in kept] == ["list.csv", "list (1).csv", "_.._.bashrc", "download"]
+    assert [path.read_text() for path in kept] == ["0", "1", "2", "3"]
+    assert {path.parent for path in kept} == {folder}
+
+
+# -- sizes, steps, keys --------------------------------------------------------
+
+
+@pytest.mark.parametrize("text", ["390x844", " 390 X 844 ", "390,844", "390\u00d7844"])
+def test_sizes(text: str) -> None:
+    assert size_from(text) == Size(390, 844)
+    assert size_from(text).phone
+    assert not size_from("768x1024").phone
+
+
+@pytest.mark.parametrize("text", ["phone", "390", "0x10", "390x"])
+def test_what_is_no_size(text: str) -> None:
+    with pytest.raises(BrowserError, match="390x844"):
+        size_from(text)
+
+
+@pytest.mark.parametrize(
+    ("raw", "step"),
+    [
+        ({"click": "Buy"}, Step("click", "Buy")),
+        ({"type": " "}, Step("type", " ")),
+        ({"key": "ctrl+A"}, Step("key", "ctrl+A")),
+        ({"scroll": -300}, Step("scroll", -300)),
+        ({"wait": 0.5}, Step("wait", 0.5)),
+        ({"picture": True}, Step("picture", "window")),
+        ({"picture": "page"}, Step("picture", "page")),
+    ],
+)
+def test_steps(raw: dict[str, Any], step: Step) -> None:
+    assert step_from(raw) == step
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        {},
+        {"clik": "Buy"},
+        {"click": "Buy", "wait": 5},
+        {"click": "Buy", "note": "x"},
+        {"click": ""},
+        {"click": 5},
+        {"type": ""},
+        {"wait": -1},
+        {"wait": True},
+        {"key": "Entre"},
+        {"key": "hyper+A"},
+        {"picture": "all"},
+        {"run": None},
+    ],
+)
+def test_what_is_no_step(raw: dict[str, Any]) -> None:
+    with pytest.raises(BrowserError) as refused:
+        step_from(raw)
+    assert refused.value.code == "bad_request"
+
+
+@pytest.mark.parametrize(
+    ("written", "key", "held"),
+    [
+        ("Enter", "Enter", ()),
+        ("enter", "Enter", ()),
+        ("Esc", "Escape", ()),
+        ("Control+Shift+k", "k", ("ctrl", "shift")),
+        ("+", "+", ()),
+        ("ctrl++", "+", ("ctrl",)),
+    ],
+)
+def test_keys_as_they_are_written(written: str, key: str, held: tuple[str, ...]) -> None:
+    assert parse_key(written) == (key, held)
+
+
+def test_what_a_key_does() -> None:
+    down, up = key_events("Enter")
+    assert (down["type"], down["text"], up["type"]) == ("keyDown", "\r", "keyUp")
+    down, _ = key_events("a", ("shift",))
+    assert (down["key"], down["text"], down["code"], down["modifiers"]) == ("A", "A", "KeyA", 8)
+    down, _ = key_events("a", ("ctrl",), mac=False)
+    assert (down["type"], down.get("commands")) == ("rawKeyDown", None)
+    down, _ = key_events("a", ("cmd",), mac=True)
+    assert down["commands"] == ["selectAll"]
+    assert [e["key"] for e in text_events("a\r\n\t") if e["type"] != "keyUp"] == [
+        "a",
+        "Enter",
+        "Tab",
+    ]
+
+
+# -- errors --------------------------------------------------------------------
+
+
+def _missing(address: str, text: str) -> dict[str, Any]:
+    return {"entry": {"source": "network", "level": "error", "url": address, "text": text}}
+
+
+def test_errors_are_counted_once_and_named_by_their_file(site: LocalSite) -> None:
+    errors = PageErrors(site.short)
+    thrown = {
+        "exceptionDetails": {
+            "exceptionId": 5,
+            "text": "Uncaught",
+            "url": f"{site.origin}/app.mjs",
+            "lineNumber": 11,
+            "columnNumber": 4,
+            "exception": {"description": "TypeError: x is not a function\n    at app.mjs:12"},
+        }
+    }
+    status = "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    errors.size = "390x844"
+    errors.on_event("Runtime.exceptionThrown", thrown)
+    errors.size = "1280x720"
+    errors.on_event("Runtime.exceptionThrown", thrown)
+    errors.explain(f"{site.origin}/a.png", "there is no such file")
+    errors.on_event("Log.entryAdded", _missing(f"{site.origin}/a.png", status))
+    errors.on_event("Log.entryAdded", _missing("https://a.test/b.js", status))
+    errors.on_event("Log.entryAdded", _missing("https://a.test/c.js", "net::ERR_FAILED"))
+    errors.on_event("Log.entryAdded", _missing(f"{site.origin}/favicon.ico", status))
+    taken, dropped = errors.take()
+    assert dropped == 0
+    assert [(e.kind, e.text, e.where, e.count) for e in taken] == [
+        ("script", "TypeError: x is not a function", "app.mjs:12:5", 2),
+        ("missing", "a.png: there is no such file", "", 1),
+        ("missing", "https://a.test/b.js: 404 Not Found", "", 1),
+        ("load", "https://a.test/c.js: net::ERR_FAILED", "", 1),
+    ]
+    assert taken[0].sizes == ["390x844", "1280x720"]
+    assert errors.take() == ([], 0)
+
+
+def test_an_error_somebody_waits_for_after_all_is_none(site: LocalSite) -> None:
+    errors = PageErrors(site.short)
+    late = {"exceptionDetails": {"exceptionId": 5, "text": "Uncaught (in promise) no"}}
+    errors.on_event("Runtime.exceptionThrown", late)
+    errors.on_event("Runtime.exceptionRevoked", {"exceptionId": 5})
+    assert errors.take() == ([], 0)
+
+
+def test_a_page_that_writes_a_new_error_each_time(site: LocalSite) -> None:
+    errors = PageErrors(site.short)
+    for number in range(KEPT + 7):
+        errors.add("console", f"frame {number}")
+    taken, dropped = errors.take()
+    assert (len(taken), dropped) == (KEPT, 7)
+
+
+def test_what_the_console_was_given() -> None:
+    text = {"type": "string", "value": "%s of %d %c!"}
+    assert console_text([text, {"value": "a"}, {"value": 2}, {"value": "color:red"}]) == "a of 2 !"
+    listed = {"subtype": "array", "properties": [{"value": "1"}, {"value": "2"}], "overflow": True}
+    assert console_text([{"type": "object", "subtype": "array", "preview": listed}]) == "[1, 2, …]"
+    assert console_text([{"type": "undefined"}, {"type": "object", "value": None}]) == (
+        "undefined null"
+    )
