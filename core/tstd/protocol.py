@@ -6407,7 +6407,8 @@ class SessionSummary(BaseModel):
     #: Catalog preset this session opened with, or last switched to
     #: (TD-1721). Empty on a store written before the field. Additive.
     preset: str = ""
-    #: A turn is in flight (TD-1720). Distinct from ``state: running``,
+    #: A turn is in flight (TD-1720), or an unattended run is between two of
+    #: its turns (TD-5603). Distinct from ``state: running``,
     #: which is loop liveness and spans the session's whole life
     #: (TD-1714). Additive with a default — a client that ignores it
     #: still reads the list it always did.
@@ -6444,7 +6445,8 @@ class SessionSummary(BaseModel):
 
 #: @always sessions
 #: @guide The current session list. Each row carries the catalog `preset` (TD-1721).
-#: `busy` is a turn in flight; `state: running` is loop liveness (TD-1714, TD-1720).
+#: `busy` is a turn in flight, or an unattended run between two of its turns, while it
+#: checks its goal (TD-5603); `state: running` is loop liveness (TD-1714, TD-1720).
 #: Each row carries `machine`: null for this computer, else the `mch_` id of the paired
 #: computer it lives on, whose rows use bridged ids. Only viewers get other computers'
 #: rows (TD-5015). `worktree` is the git worktree the session works in (`branch`,
