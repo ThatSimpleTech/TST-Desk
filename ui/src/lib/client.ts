@@ -14,7 +14,7 @@
 // vitest's node environment with a fake transport, and in the webview with
 // the browser's WebSocket. No Tauri APIs are imported here.
 
-import type { ClientMessageUnion, DaemonEventUnion, EffortLevel, HelloAck, ReplayEvents } from "./protocol";
+import type { ChatPermissions, ClientMessageUnion, DaemonEventUnion, EffortLevel, HelloAck, ReplayEvents } from "./protocol";
 import { daemonWsUrl } from "./remote-connect";
 
 /**
@@ -89,6 +89,7 @@ const KNOWN_EVENT_TYPES = new Set([
   "turn_retried", // TD-5530
   "provider_retry", // TD-5530
   "tier_state",
+  "chat_permissions", // TD-5586
   "context_compacted",
   "context_usage",
   "task_list", // TD-5122
@@ -410,6 +411,11 @@ export class ProtocolClient {
   /** Turn plan mode (brain lock) on or off (TD-4603). Acked with tier_state. */
   setPlan(sessionId: string, on: boolean): void {
     this.send({ type: "set_plan", session_id: sessionId, on });
+  }
+
+  /** Let one chat work without asking, or ask again (TD-5586). Acked with chat_permissions. */
+  setPermissions(sessionId: string, permissions: ChatPermissions): boolean {
+    return this.send({ type: "set_permissions", session_id: sessionId, permissions });
   }
 
   /** Turn the model's Fast mode on or off (TD-5176). Acked with tier_state. */

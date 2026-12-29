@@ -39,6 +39,9 @@ PHONE_OPT_IN: dict[str, str] = {
     # call, Class C included. A phone can already approve call by call;
     # this is the same power with nobody looking at each call.
     "set_skip_all_approvals": APPROVAL_SWITCHES,
+    # TD-5586: the same for one chat, and for one outside tool in a project.
+    "set_permissions": APPROVAL_SWITCHES,
+    "always_allow_tool": APPROVAL_SWITCHES,
     # TD-5296: a new model entry names a host the conversation goes to, and
     # a key or a key's host decides where that key is sent. Choosing among
     # the models already on the computer (the picker, TD-5242) stays open,
@@ -237,6 +240,8 @@ def _only_tightens(msg: ClientMessage) -> bool:
     """
     if msg.type in ("set_skip_all_approvals", "set_cu_policy"):
         return getattr(msg, "enabled", True) is False
+    if msg.type == "set_permissions":
+        return getattr(msg, "permissions", "free") != "free"
     if msg.type == "save_job":
         # Pausing an existing job. Other fields sent with the pause take
         # effect only when someone resumes it, which needs the permission.
@@ -270,3 +275,16 @@ def required_capability(msg: ClientMessage) -> str | None:
     if capability is None or _only_tightens(msg):
         return None
     return capability
+
+
+def required_capabilities(msg: ClientMessage) -> tuple[str, ...]:
+    """Every phone permission *msg* needs: its verb's, and what its fields ask for.
+
+    A job saved to work freely is an approval switch too (TD-5586), also in a
+    save that pauses it: the job would run that way once someone resumed it.
+    """
+    own = required_capability(msg)
+    needs = [own] if own is not None else []
+    if msg.type == "save_job" and getattr(msg, "permissions", None) == "free":
+        needs.append(APPROVAL_SWITCHES)
+    return tuple(needs)

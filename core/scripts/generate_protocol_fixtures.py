@@ -34,6 +34,7 @@ from tstd.protocol import (
     AddPin,
     AfterWriteRun,
     AlwaysAllow,
+    AlwaysAllowTool,
     AnswerQuestion,
     ApiKeyValidated,
     ApprovalRequest,
@@ -66,6 +67,7 @@ from tstd.protocol import (
     Cancel,
     CancelPairing,
     CharterDocument,
+    ChatPermissionsChanged,
     ChatRecovered,
     CheckCuPermissions,
     CheckpointNotice,
@@ -307,6 +309,7 @@ from tstd.protocol import (
     SetLoadGlobalMemory,
     SetMcpSecret,
     SetMcpServer,
+    SetPermissions,
     SetPhonePermission,
     SetPlan,
     SetPreset,
@@ -476,6 +479,9 @@ FIXTURES = {
         session_id="sess-1", tool_call_id="tc-1", via="os_notification"
     ),
     "always_allow": AlwaysAllow(session_id="sess-1", tool_call_id="tc-1"),
+    # TD-5586: a chat's own choice, and one yes for a whole outside tool.
+    "always_allow_tool": AlwaysAllowTool(session_id="sess-1", tool_call_id="tc-4"),
+    "set_permissions": SetPermissions(session_id="sess-1", permissions="free"),
     "answer_question": AnswerQuestion(
         session_id="sess-1",
         tool_call_id="tc-q",
@@ -1080,6 +1086,22 @@ FIXTURES = {
         ),
         seq=9,
     ),
+    # TD-5586: an outside tool's card offers the whole tool beside this one call.
+    "approval_request_allow_tool": ApprovalRequest(
+        session_id="sess-1",
+        tool_call_id="tc-4",
+        tool_name="mcp__notes__add",
+        arguments={"title": "Monday"},
+        decision_class="B",
+        summary="Call mcp__notes__add",
+        reason="decision class B requires approval",
+        proposed_always_allow=PolicyRuleSummary(
+            tool="mcp__notes__add", args='{"title": "Monday"}', effect="auto"
+        ),
+        proposed_allow_tool=PolicyRuleSummary(tool="mcp__notes__add", args="**", effect="auto"),
+        seq=10,
+    ),
+    "chat_permissions": ChatPermissionsChanged(session_id="sess-1", permissions="free", seq=11),
     # TD-5471: a signed-in site's card offers its own Always allow.
     "approval_request_site": ApprovalRequest(
         session_id="sess-1",
@@ -2590,6 +2612,8 @@ FIXTURES = {
         # TD-3818: a real local calendar, not nulls.
         skip_calendar="/home/user/holidays.ics",
         skip_match="holiday|PTO|OOO",
+        # TD-5586: a real choice, not null, which would leave a job's own alone.
+        permissions="free",
     ),
     "delete_job": DeleteJob(job_id="job-1"),
     "parse_job": ParseJob(text="every 2 hours in /ws/proj summarize the inbox deliver to slack"),

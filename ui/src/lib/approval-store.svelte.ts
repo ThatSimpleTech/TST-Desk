@@ -17,6 +17,7 @@
 // already sent comes back if the hub reports it never got there.
 
 import {
+  allowToolMessage,
   alwaysAllowMessage,
   approvalFromEvent,
   approveMessage,
@@ -121,4 +122,9 @@ export function deny(approval: PendingApproval, note?: string): void {
 /** Always allow this call in the workspace, then resolve it as approved. */
 export function alwaysAllow(approval: PendingApproval): void {
   decide(approval, alwaysAllowMessage(approval));
+}
+
+/** Allow the whole outside tool in the workspace, then resolve this call as approved (TD-5586). */
+export function alwaysAllowTool(approval: PendingApproval): void {
+  decide(approval, allowToolMessage(approval));
 }

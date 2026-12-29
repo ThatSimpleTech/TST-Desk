@@ -127,6 +127,7 @@ describe("pin on the wire", () => {
 				skip_match: "",
 				max_run: "",
 				email_to: "",
+				permissions: "",
 			},
 			"UTC",
 		);
@@ -150,6 +151,7 @@ describe("pin on the wire", () => {
 				skip_match: "",
 				max_run: "",
 				email_to: "",
+				permissions: "",
 			},
 			"UTC",
 		);

@@ -151,6 +151,7 @@ def apply_job_edit(
             origin=existing.origin,
             origin_session_id=existing.origin_session_id,
             allow_skip_all=existing.allow_skip_all,
+            permissions=existing.permissions,
             # The receipt belongs to the run, not to this edit.
             last_run=existing.last_run,
             last_status=existing.last_status,

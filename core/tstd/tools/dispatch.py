@@ -40,6 +40,8 @@ from ..logging import get_logger, redact_secrets
 from ..memory_commit import MemoryCommitter
 from ..plan_mode import PLAN_MODE_REFUSED, planning_refusal
 from ..policy import (
+    FREE_REASON,
+    SKIP_ALL_REASON,
     ApprovalOutcome,
     PolicyConfig,
     PolicyDecision,
@@ -339,6 +341,9 @@ class ToolDispatcher:
         # so toggling the setting mid-session does not require rewiring
         # every dispatcher.  Tests leave it None (off).
         self.skip_all_fn: Callable[[], bool] | None = None
+        # TD-5586: the same for this chat alone. Apart from the switch above,
+        # which also lifts the limits the person typed: this one does not.
+        self.works_freely_fn: Callable[[], bool] | None = None
         # TD-5399: a newer version's unknown setting closes policy (every
         # tool asks) or shell (every shell command asks) while it stands.
         self.ask_everything_fn: Callable[[str], bool] | None = None
@@ -553,7 +558,9 @@ class ToolDispatcher:
         # workspace pass through to the Class C policy/approval gate in
         # interactive sessions (autonomy still refuses them unconditionally).
         # Canonical write targets are kept for checkpointing (TD-705).
-        skip_all = self.skip_all_fn() if self.skip_all_fn is not None else False
+        all_chats = self.skip_all_fn is not None and self.skip_all_fn()
+        works_freely = self.works_freely_fn is not None and self.works_freely_fn()
+        skip_all = all_chats or works_freely
         autonomy = self.autonomy_fn() if self.autonomy_fn is not None else False
         allow_outside_read = (
             not tool.mutates
@@ -643,6 +650,7 @@ class ToolDispatcher:
             self.workspace,
             skip_all=effective_skip_all,
             autonomy=autonomy,
+            skip_reason=FREE_REASON if works_freely and not all_chats else SKIP_ALL_REASON,
         )
         if autonomy and gate_class is DecisionClass.C:
             self._record_class_c(decision.reason)

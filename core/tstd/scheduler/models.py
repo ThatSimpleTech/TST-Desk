@@ -25,10 +25,11 @@ from pydantic import (
     model_validator,
 )
 
+from ..chat_permissions import read_permissions
 from ..form_refusal import sentence
 from ..late_model import BaseModel
 from ..logging import redact_secrets
-from ..protocol import TurnOutcome
+from ..protocol import ChatPermissions, TurnOutcome
 from .calendar_path import CalendarPathError, normalize_skip_calendar, normalize_skip_match
 from .grace import GraceError, parse_grace
 from .limit import MaxRunError, parse_max_run
@@ -272,6 +273,15 @@ class Job(BaseModel):
     origin: Literal["user", "agent"] = "user"
     origin_session_id: str | None = None
     allow_skip_all: bool = True
+    # TD-5586: whether a run asks before it acts, as the person set it on the
+    # job. Not the project's last choice: that is about the chats they watch.
+    permissions: ChatPermissions = "ask"
+
+    @field_validator("permissions", mode="before")
+    @classmethod
+    def _known_permissions(cls, value: object) -> ChatPermissions:
+        # A newer build's word must not make the whole job unreadable.
+        return read_permissions(value)
 
     @field_validator("id")
     @classmethod

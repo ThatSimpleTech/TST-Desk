@@ -83,7 +83,8 @@ unreadable.
   model to be on the computer; it cannot then be removed, and "Add a model"
   is refused (it makes the new one the default). A copy made with Duplicate
   is allowed, since it does not become the default. `policy.skip_all` is the one key
-  that is not in `config.yaml`: it pins the "Skip all approvals" switch. A
+  that is not in `config.yaml`: it pins the "Skip all approvals" switch, and pinned to
+  `false` it keeps every single chat and scheduled job from "Work freely" too. A
   lock that names a key this version does not know, pins a value the key
   does not take, or does not fit this computer's `config.yaml` (a key of a
   model it does not have) makes the file unreadable (below).

@@ -94,6 +94,8 @@ export function draftFromTemplate(
 		then: "",
 		skip_calendar: "",
 		skip_match: "",
+		// Nor whether it asks: a yes was for the job that was in the form.
+		permissions: "",
 	};
 }
 

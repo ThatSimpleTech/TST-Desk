@@ -42,6 +42,7 @@ from .plan_review import resolve_all as resolve_plans
 from .policy import (
     ApprovalOutcome,
     PolicyConfig,
+    propose_allow_tool,
     propose_always_allow,
     rule_summary,
     stricter_rule,
@@ -51,6 +52,7 @@ from .protocol import (
     AssistantDelta,
     AssistantReasoning,
     AssistantRetract,
+    ChatPermissions,
     ConversationReset,
     DaemonEvent,
     LineCommentAnchor,
@@ -996,6 +998,9 @@ class Session:
         # TD-5263: set for the run of a job the agent proposed. Skip-all
         # does not apply to this session; its asks park for the person.
         self.ignores_skip_all = False
+        # TD-5586: whether this chat asks before it acts, as the person chose
+        # it. The daemon keeps it in the chat's row and says what it means.
+        self.permissions: ChatPermissions = "ask"
         self.charter: Charter | None = None
         self.autonomy_turns = 0
         self.autonomy_class_c = False
@@ -1550,15 +1555,19 @@ class Session:
         proposed = propose_always_allow(tool, arguments, decision_class, Path(self.workspace_path))
         if proposed is not None and stricter_rule(self.policy, proposed) is not None:
             proposed = None
-        if proposed is not None and not await self._config_writable():
-            proposed = None
+        # TD-5586: the wide one beside it, for a tool from outside.
+        whole_tool = propose_allow_tool(
+            self.policy, tool, arguments, decision_class, Path(self.workspace_path)
+        )
+        if (proposed is not None or whole_tool is not None) and not await self._config_writable():
+            proposed = whole_tool = None
         # Nor on a child's card (TD-5281). The rule is for the whole
         # workspace: saved from one worker's request it would cover the main
         # agent and every other worker. A named worker may also be asking
         # because of its own rule, which a workspace rule cannot lift, and a
         # path in a child's worktree is in a folder that goes when it ends.
         if worker is not None:
-            proposed = None
+            proposed = whole_tool = None
         # TD-5471: a signed-in site's Always allow is the global site list,
         # not a workspace rule; a child's card offers none (TD-5281).
         site = self.browser_site_cards.get(tool_call_id) if worker is None else None
@@ -1575,6 +1584,7 @@ class Session:
                 reason=reason,
                 proposed_always_allow=rule_summary(proposed) if proposed is not None else None,
                 always_allow_label=f"Always allow on {site}" if site is not None else None,
+                proposed_allow_tool=rule_summary(whole_tool) if whole_tool is not None else None,
                 worker=worker,
                 worker_id=worker.id if worker is not None else None,
                 parent_call_id=worker.parent_call_id or None if worker is not None else None,

@@ -7,6 +7,7 @@
 
 import type {
   AlwaysAllow,
+  AlwaysAllowTool,
   ApprovalRequest,
   ApprovalSandbox,
   ApprovalWorker,
@@ -26,6 +27,8 @@ export interface PendingApproval {
   reason: string;
   /** Rule the daemon proposes to auto-approve this call forever (TD-803), or null. */
   proposedAlwaysAllow: PolicyRuleSummary | null;
+  /** TD-5586: the rule that allows this outside tool whatever it is given, or null. */
+  proposedAllowTool: PolicyRuleSummary | null;
   /** TD-5471: the daemon's words for an Always-allow offer that is not a
    *  workspace rule ("Always allow on <site>"), or null. */
   alwaysAllowText: string | null;
@@ -61,6 +64,7 @@ export function approvalFromEvent(event: ApprovalRequest): PendingApproval {
     summary: event.summary,
     reason: event.reason,
     proposedAlwaysAllow: event.proposed_always_allow ?? null,
+    proposedAllowTool: event.proposed_allow_tool ?? null,
     alwaysAllowText: event.always_allow_label?.trim() || null,
     worker: event.worker ?? null,
     workerId: event.worker_id ?? null,
@@ -142,16 +146,35 @@ export function isAlwaysAllowable(approval: PendingApproval): boolean {
   );
 }
 
+/** Whether the card may offer the whole tool (TD-5586): the daemon proposes it
+ *  only for a tool of an MCP server or a plugin, and never for class C. */
+export function isToolAllowable(approval: PendingApproval): boolean {
+  return approval.decisionClass !== 'C' && approval.proposedAllowTool !== null;
+}
+
+/** The offer for the whole tool. Beside it the other one says that it is for this call. */
+export const ALLOW_TOOL_OFFER = 'Always allow this tool, whatever the input';
+
 /** The Always-allow offer as the card words it: the daemon's own words when
  *  it sent them (a site is not a workspace rule), else the workspace rule. */
-export function alwaysAllowOffer(approval: PendingApproval): string {
-  return approval.alwaysAllowText ?? 'Always allow in workspace';
+export function alwaysAllowOffer(approval: PendingApproval, besideTool = false): string {
+  if (approval.alwaysAllowText !== null) return approval.alwaysAllowText;
+  return besideTool ? 'Always allow this exact call' : 'Always allow in workspace';
 }
 
 /** The client message that records an always-allow rule and resolves the call. */
 export function alwaysAllowMessage(approval: PendingApproval): AlwaysAllow {
   return {
     type: 'always_allow',
+    session_id: approval.sessionId,
+    tool_call_id: approval.toolCallId,
+  };
+}
+
+/** The client message that allows the whole tool from now on and resolves the call. */
+export function allowToolMessage(approval: PendingApproval): AlwaysAllowTool {
+  return {
+    type: 'always_allow_tool',
     session_id: approval.sessionId,
     tool_call_id: approval.toolCallId,
   };

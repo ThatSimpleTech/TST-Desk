@@ -63,6 +63,7 @@
 	import DictationButton from "./DictationButton.svelte";
 	import ModelControls from "./ModelControls.svelte";
 	import SlashPalette from "./SlashPalette.svelte";
+	import WorkFreelyNote from "./WorkFreelyNote.svelte";
 
 	let {
 		disabled = false,
@@ -797,6 +798,7 @@
 	{#if onTheWay !== null && fileOnTheWay}
 		<p class="offer" data-part="composer-offer" role="status">The message goes out as soon as its file is read.</p>
 	{/if}
+	<WorkFreelyNote />
 	{#if pastedPicture !== null}
 		<p class="offer" data-part="composer-offer">
 			<button type="button" data-part="composer-offer-attach link-button" onclick={() => void addFiles(pastedPicture ?? [])}>

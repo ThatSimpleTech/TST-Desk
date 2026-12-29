@@ -92,6 +92,7 @@ test("opens a workspace and gets a mock reply", async () => {
 	await expect(attachMenu).toHaveCount(0);
 
 	await walkModelBar();
+	await walkPermissions();
 	await walkReadAloud();
 	await walkMessageActions();
 });
@@ -193,6 +194,32 @@ async function walkModelBar(): Promise<void> {
 	await menu.getByRole("menuitem", { name: /^Effort/ }).click();
 	await menu.getByRole("menuitemradio", { name: /^Medium/ }).click();
 	await expect(picker).toHaveText(/ Medium\s*$/);
+}
+
+/** Work freely and back (TD-5586). The chip follows the daemon's word, and the
+ *  line about it goes with the choice. */
+async function walkPermissions(): Promise<void> {
+	const chip = page.getByRole("button", { name: /^Permissions: / });
+	const choices = page.getByRole("menu", { name: "Permissions" }).getByRole("menuitemradio");
+	const line = page.getByText("The agent runs commands without asking you.");
+	await expect(chip).toHaveText(/^Ask me\s*$/);
+	await chip.click();
+	await choices.filter({ hasText: "Work freely" }).click();
+	await expect(chip).toHaveText(/^Work freely\s*$/);
+	await expect(line).toBeVisible();
+
+	// At a phone's width the menu stays on the screen.
+	await page.setViewportSize({ width: 360, height: 740 });
+	await chip.click();
+	const frame = await page.getByRole("menu", { name: "Permissions" }).boundingBox();
+	expect(frame).not.toBeNull();
+	expect(frame!.x).toBeGreaterThanOrEqual(0);
+	expect(frame!.x + frame!.width).toBeLessThanOrEqual(360);
+	await page.setViewportSize({ width: 1280, height: 800 });
+
+	await choices.filter({ hasText: "Ask me" }).click();
+	await expect(chip).toHaveText(/^Ask me\s*$/);
+	await expect(line).toHaveCount(0);
 }
 
 /** The speaker offers its one-time download and takes no for an answer (TD-5509).
@@ -422,6 +449,12 @@ test("visits every rail surface", async () => {
 	}
 	await snap("scheduled-list", page.getByRole("region", { name: "Scheduled" }));
 	await snap("scheduled-form", page.getByRole("region", { name: "New scheduled job" }));
+	// TD-5586: a new job asks until the person says otherwise.
+	const permissions = page.getByRole("combobox", { name: /^Permissions/ });
+	await expect(permissions).toHaveValue("ask");
+	await permissions.selectOption({ label: "Work freely" });
+	await expect(permissions).toHaveValue("free");
+	await permissions.selectOption({ label: "Ask me" });
 	// TD-5440: the Code surface; its region is read-only.
 	await surfaces.getByRole("button", { name: "Code", exact: true }).click();
 	await expect(surfaces.getByRole("button", { name: "Code — you are here" })).toBeVisible();

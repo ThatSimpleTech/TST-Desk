@@ -381,6 +381,17 @@ export interface AlwaysAllow extends ClientMessage {
   tool_call_id: string;
 }
 
+/** Always allow an outside tool, whatever it is given (TD-5586).
+ *
+ *  Writes `<tool>: ** → auto` for the pending call's tool, then approves the call. Only for
+ *  a tool from an MCP server or a plugin, and never for a class-C call. The person's `ask`
+ *  and `never` rules still win. */
+export interface AlwaysAllowTool extends ClientMessage {
+  type: "always_allow_tool";
+  session_id: string;
+  tool_call_id: string;
+}
+
 /** The answer to one `ask_user` question (TD-5121).
  *
  *  `selected` holds the option labels picked (at most one unless the question allows
@@ -787,6 +798,17 @@ export interface SetPlan extends ClientMessage {
   type: "set_plan";
   session_id: string;
   on: boolean;
+}
+
+/** Whether a chat asks before it acts (TD-5586): `ask` asks as the policy says, `free` does
+ *  not. `at_end` keeps its place in the format; nothing sets it yet. */
+export type ChatPermissions = "ask" | "at_end" | "free";
+
+/** Choose whether one chat asks before it acts (TD-5586). */
+export interface SetPermissions extends ClientMessage {
+  type: "set_permissions";
+  session_id: string;
+  permissions: ChatPermissions;
 }
 
 /** Retarget this session at a catalog preset (TD-1721).
@@ -1814,6 +1836,10 @@ export interface SaveJob extends ClientMessage {
   /** TD-5263: an agent-proposed job runs under skip-all only when the person ticks this on
    *  that job. null keeps the stored value. */
   allow_skip_all?: boolean | null;
+  /** TD-5586: whether this job's runs ask before they act, as `set_permissions` is for a
+   *  chat. On an edit, null keeps the stored choice; null on create means `ask`. `free`
+   *  from a paired phone also needs `approval_switches`. */
+  permissions?: ChatPermissions | null;
   workspace?: string | null;
   instruction?: string | null;
   /** On an update, null keeps the stored value and "" clears it (TD-3810). */
@@ -2156,6 +2182,7 @@ export type ClientMessageUnion =
   | Approve
   | Deny
   | AlwaysAllow
+  | AlwaysAllowTool
   | AnswerQuestion
   | ReviewPlan
   | ListPolicyRules
@@ -2190,6 +2217,7 @@ export type ClientMessageUnion =
   | SetFast
   | SetUltracode
   | SetPlan
+  | SetPermissions
   | SetSessionPreset
   | SwitchPreset
   | CheckPresets
@@ -2853,6 +2881,10 @@ export interface ApprovalRequest extends DaemonEvent {
    *  site list. Set: the card offers it, and `always_allow` takes it. null: the workspace
    *  rule above. */
   always_allow_label?: string | null;
+  /** TD-5586: the rule `always_allow_tool` would write: this outside tool (MCP or plugin)
+   *  with any input. null: one of the app's own tools, a class-C call, a worker's card, or
+   *  a rule that would not let this call run. Additive. */
+  proposed_allow_tool?: PolicyRuleSummary | null;
   /** TD-5294: for a shell call, what it would run in. null: not a shell call, or an
    *  autonomy run (its own container). */
   sandbox?: ApprovalSandbox | null;
@@ -3087,6 +3119,13 @@ export interface CostUpdate extends DaemonEvent {
   unpriced_calls?: number;
   /** The models those calls went to, sorted (TD-5458). */
   unpriced_models?: string[];
+}
+
+/** What a chat may do without asking, as the person chose it (TD-5586). */
+export interface ChatPermissionsChanged extends DaemonEvent {
+  type: "chat_permissions";
+  session_id: string;
+  permissions: ChatPermissions;
 }
 
 export type TierName = "brain" | "worker" | "validator";
@@ -4733,6 +4772,9 @@ export interface SetupState extends DaemonEvent {
   /** TD-804: skip-all approvals. Additive, default off — an older client that ignores the
    *  field keeps asking, which is the safe read. */
   skip_all_approvals?: boolean;
+  /** TD-5586: this daemon takes `set_permissions`, so a window can show the choice beside
+   *  the message box and on a scheduled job. Older daemons omit it. */
+  chat_permissions?: boolean;
   /** TD-2603: load `~/.tstdesk/memory/` after workspace memory. Additive, default off — off
    *  means that directory is never read. */
   load_global_memory?: boolean;
@@ -6034,6 +6076,8 @@ export interface JobEntry {
   origin?: "user" | "agent";
   /** TD-5263: such a job ignores skip-all unless this is set. */
   allow_skip_all?: boolean;
+  /** TD-5586: whether this job's runs ask before they act. Older daemons omit it: ask. */
+  permissions?: ChatPermissions;
   /** True while a turn for this job is in flight (TD-3809). Not persisted. It mirrors the
    *  daemon's in-flight set, so a restart cannot show a turn that is no longer happening. */
   running: boolean;
@@ -6369,6 +6413,7 @@ export type DaemonEventUnion =
   | TurnRetried
   | ProviderRetry
   | TierState
+  | ChatPermissionsChanged
   | ContextCompacted
   | ContextUsage
   | TaskList

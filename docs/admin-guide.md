@@ -303,7 +303,8 @@ full reference is [managed-policy.md](managed-policy.md); in short:
   person cannot write it, change its attributes, permissions or owner, or delete it. Any other
   file is **ignored**, and Doctor's `policy` row says why.
 - **`lock:`** pins any `config.yaml` key (dotted) to a value, plus `policy.skip_all` for the
-  "Skip all approvals" switch. Pinned controls in Settings say "Managed by your organisation"
+  "Skip all approvals" switch and, when it is `false`, for "Work freely" in a single chat or
+  scheduled job. Pinned controls in Settings say "Managed by your organisation"
   with the file's path, and the daemon refuses a change however it arrives. A lock naming a key
   the running build does not know makes the whole file unreadable (see the checklist, §9).
 - **`allow:`** `model_hosts`, `mcp_servers` and `workspace_roots`. A list left out restricts

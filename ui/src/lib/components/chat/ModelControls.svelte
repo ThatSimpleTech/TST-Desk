@@ -1,13 +1,15 @@
 <script lang="ts">
 	// Model controls for the composer: Plan (read-only plan mode, TD-5123;
-	// `/plan` and the phone use the same chip), the session's model, and (on
-	// the grok engine) the mode chips. The brain/worker/validator roles are
-	// setup, not a per-message choice, so they have no chip (TD-5172);
-	// set_tier stays on the wire for API users.
+	// `/plan` and the phone use the same chip), the session's model, (on the
+	// grok engine) the mode chips, and whether the chat asks before it acts
+	// (TD-5586). The brain/worker/validator roles are setup, not a per-message
+	// choice, so they have no chip (TD-5172); set_tier stays on the wire for
+	// API users.
 	import { grok, setGrokMode } from "../../grok.svelte.js";
 	import { session, setPlan } from "../../session-status.svelte.js";
 	import { settings } from "../../settings.svelte.js";
 	import { newChatEngine } from "../../model-engine";
+	import ChatPermissionChoice from "./ChatPermissionChoice.svelte";
 	import ModelPicker from "./ModelPicker.svelte";
 
 	// Before a chat reports its engine: the one a new chat would get (TD-5239).
@@ -59,6 +61,7 @@
 		{#if settings.presets.length > 0 || session.preset !== "" || !settings.hasModel}
 			<ModelPicker />
 		{/if}
+		<ChatPermissionChoice />
 	</div>
 {/if}
 

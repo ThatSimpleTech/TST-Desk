@@ -163,6 +163,8 @@ export const settings = $state({
 	rulesSessionId: null as string | null,
 	/** Machine-wide skip-all (TD-804). From setup_state, not inferred. */
 	skipAllApprovals: false,
+	/** The engine lets one chat work freely (TD-5586). An older one says nothing. */
+	chatPermissions: false,
 	/** Machine-wide global memory (TD-2603). From setup_state. */
 	loadGlobalMemory: false,
 	/** Machine-wide coworker (TD-2905). Default on; from setup_state. */
@@ -315,6 +317,7 @@ export function resetSettings(): void {
 	settings.rules = [];
 	settings.rulesSessionId = null;
 	settings.skipAllApprovals = false;
+	settings.chatPermissions = false;
 	settings.loadGlobalMemory = false;
 	settings.coworkerEnabled = true;
 	settings.cuGlow = true;
@@ -539,6 +542,7 @@ function reduce(event: DaemonEventUnion): void {
 			} else sendToDaemon({ type: "get_preset_roles", name: settings.editPreset });
 		}
 		settings.skipAllApprovals = event.skip_all_approvals ?? false;
+		settings.chatPermissions = event.chat_permissions ?? false;
 		settings.loadGlobalMemory = event.load_global_memory ?? false;
 		settings.coworkerEnabled = event.coworker_enabled ?? true;
 		settings.cuGlow = event.cu_glow ?? true;

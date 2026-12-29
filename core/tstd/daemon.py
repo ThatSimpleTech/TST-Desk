@@ -97,6 +97,18 @@ from .browser.sites import SITES_FILE, SiteGrants
 from .browser_login_handlers import LoginMessage, handle_login_message
 from .card_write import save_tier_values
 from .chat_history import restorable_history
+from .chat_permissions import (
+    ASK,
+    NOT_YET,
+    NOT_YET_CODE,
+    keep_last_choice,
+    keep_permissions_visible,
+    last_choice,
+    may_work_freely,
+    read_permissions,
+    works_freely,
+)
+from .chat_permissions import refusal as permissions_refusal
 from .code_feed import FeedWatcher, resolve_folder, wire_frame
 from .compaction import window_user_turns
 from .config import (
@@ -344,6 +356,7 @@ from .policy import (
     adopt_policy,
     load_skip_all,
     policy_from_mapping,
+    propose_allow_tool,
     propose_always_allow,
     remove_rule,
     rule_summary,
@@ -371,6 +384,7 @@ from .protocol import (
     AddModel,
     AddPin,
     AlwaysAllow,
+    AlwaysAllowTool,
     AnswerQuestion,
     ApiKeyValidated,
     Approve,
@@ -388,6 +402,8 @@ from .protocol import (
     Cancel,
     CancelPairing,
     CharterDocument,
+    ChatPermissions,
+    ChatPermissionsChanged,
     ChatRecovered,
     CheckCuPermissions,
     CheckPresets,
@@ -584,6 +600,7 @@ from .protocol import (
     SetLoadGlobalMemory,
     SetMcpSecret,
     SetMcpServer,
+    SetPermissions,
     SetPhonePermission,
     SetPlan,
     SetPreset,
@@ -1588,6 +1605,7 @@ def _job_entry(job: Job, in_flight: InFlight) -> JobEntry:
         last_delivery_error=job.last_delivery_error,
         origin=job.origin,
         allow_skip_all=job.allow_skip_all,
+        permissions=job.permissions,
         running=in_flight.running(job.id),
         stopping=in_flight.stopping(job.id),
     )
@@ -2320,6 +2338,7 @@ class Daemon:
             },
             has_model=self.config.has_model(),
             skip_all_approvals=self.skip_all_approvals,
+            chat_permissions=True,
             load_global_memory=self.load_global_memory,
             coworker_enabled=self.coworker_enabled,
             cu_glow=self.cu_indicators.glow,
@@ -5661,7 +5680,12 @@ class Daemon:
                     f"Unknown preset {msg.preset!r}; declared: "
                     f"{', '.join(sorted(self.config.presets))}",
                 )
-            return await self._start_session(msg.path, preset=msg.preset, worktree=msg.worktree)
+            return await self._start_session(
+                msg.path,
+                preset=msg.preset,
+                worktree=msg.worktree,
+                permissions=await self._new_chat_permissions(msg.path, _connection),
+            )
 
         if isinstance(msg, NewSession):
             # Anchor on an existing session: its workspace becomes the new
@@ -5682,7 +5706,11 @@ class Daemon:
                 )
             # The folder, not the anchor's worktree (TD-5126). TD-5235: on
             # the entry asked for, with its engine, when one is named.
-            return await self._start_session(anchor.project_path, preset=msg.preset)
+            return await self._start_session(
+                anchor.project_path,
+                preset=msg.preset,
+                permissions=await self._new_chat_permissions(anchor.project_path, _connection),
+            )
 
         if isinstance(msg, UserMessage):
             # Before the checks: nothing may change between them and the send.
@@ -6062,6 +6090,9 @@ class Daemon:
             await found.event_log.add(boundary_update_event(found, "resume"))
             return None
 
+        if isinstance(msg, SetPermissions):
+            return await self._handle_set_permissions(msg, _connection)
+
         if isinstance(msg, SetPlan):
             return await self._handle_set_plan(msg)
 
@@ -6247,7 +6278,7 @@ class Daemon:
                 )
             return answer_plan(found, msg)
 
-        if isinstance(msg, AlwaysAllow):
+        if isinstance(msg, AlwaysAllow | AlwaysAllowTool):
             found = self.session_registry.get(msg.session_id)
             if found is None:
                 return build_error(
@@ -6263,8 +6294,9 @@ class Daemon:
             by = self._approver(_connection)
             # TD-5471: a signed-in site's card saves the site to the global
             # list, not a workspace rule; the chat allows it too.
+            whole_tool = isinstance(msg, AlwaysAllowTool)
             site = found.browser_site_cards.get(msg.tool_call_id)
-            if site is not None and not pending.from_worker:
+            if site is not None and not pending.from_worker and not whole_tool:
                 return await self._always_allow_site(found, msg.tool_call_id, site, by)
             # External-import approvals (TD-505) have no tool; they are
             # class-C reads and can never be always-allowed (TD-803 c4).
@@ -6288,11 +6320,17 @@ class Daemon:
             # The narrowest rule, never a blanket grant; None when the
             # call is a class-C decision (TD-803 criterion 4), or a shell
             # command chained from several commands (TD-5101).
-            rule = propose_always_allow(
+            # TD-5586: its own request when the person chose the whole tool.
+            call = (
                 pending.tool,
                 pending.arguments,
                 pending.decision_class,
                 Path(found.workspace_path),
+            )
+            rule = (
+                propose_allow_tool(found.policy, *call)
+                if whole_tool
+                else propose_always_allow(*call)
             )
             if rule is None and pending.decision_class.value == "C":
                 return build_error(
@@ -6302,7 +6340,10 @@ class Daemon:
             if rule is None:
                 return build_error(
                     "not_always_allowable",
-                    "A chained shell command can't be always-allowed: "
+                    "This tool can't be always-allowed as a whole: that is for the tools of "
+                    "an MCP server or a plugin, and not when a rule of yours asks here."
+                    if whole_tool
+                    else "A chained shell command can't be always-allowed: "
                     "each command needs its own rule in .tst/config.yaml",
                 )
             # TD-5113: never merge a rule into a config that is not in
@@ -6370,6 +6411,10 @@ class Daemon:
             adopt_policy(found.policy, saved)
             # Resolve the parked call as approved so the loop proceeds.
             found.resolve_approval(msg.tool_call_id, True, by=by, outcome="always_allowed")
+            if whole_tool:
+                await self._note_phone_change(
+                    APPROVAL_SWITCHES, f"always allowed the tool {pending.tool.name} in a project."
+                )
             if not after.applies:
                 await self._reapply_workspace_configs(home, found.workspace_path)
             return None
@@ -7497,6 +7542,8 @@ class Daemon:
         no_log = not loaded.events and bool(window_user_turns(sess.conversation))
         if no_log:
             sess.event_log.begins_later()
+        # TD-5586: chosen for this chat, so it holds over a restart.
+        sess.permissions = read_permissions(record.permissions if record is not None else None)
         # TD-5123: plan mode is read-only, so a restart keeps it. Set before
         # the loop starts, so no turn and no tier_state sees it off.
         if restored_plan_mode(record.plan_mode if record is not None else None, loaded.events):
@@ -8062,6 +8109,7 @@ class Daemon:
         tool_dispatcher = ToolDispatcher(tool_registry)
         # TD-5263: not for the run of a job the agent proposed.
         tool_dispatcher.skip_all_fn = lambda: self.skip_all_approvals and not sess.ignores_skip_all
+        tool_dispatcher.works_freely_fn = lambda: works_freely(sess, self.config)
         tool_dispatcher.ask_everything_fn = lambda tool: (
             self.config.policy_closed
             or (tool in ("shell", "shell_job") and self.config.closed("shell"))
@@ -8108,7 +8156,12 @@ class Daemon:
                     s,
                     binary=self.config.engine.binary,
                     yolo=self.skip_all_approvals and not s.ignores_skip_all,
-                    skip_all_fn=lambda: self.skip_all_approvals and not s.ignores_skip_all,
+                    # TD-5586: read at each question, never as ``yolo``: that is
+                    # Grok's own from its start, and "Ask me" could not take it back.
+                    skip_all_fn=lambda: (
+                        (self.skip_all_approvals and not s.ignores_skip_all)
+                        or works_freely(s, self.config)
+                    ),
                     cu_command=self.config.computer_use.command,
                 )
 
@@ -8166,6 +8219,13 @@ class Daemon:
         else:
             assert sess.router is not None
             events.append(tier_state_event(sess, _session_model_config(sess, self.config)))
+        # TD-5586: a chat with none of these asks, so one that asks says so only
+        # when its log still says otherwise (cut between the save and the event).
+        said = any(isinstance(e, ChatPermissionsChanged) for e in sess.event_log.all_events)
+        if sess.permissions != ASK or said:
+            events.append(
+                ChatPermissionsChanged(session_id=sess.id, permissions=sess.permissions, seq=1)
+            )
         window = sess.event_log.all_events if unless_logged else []
         for event in events:
             if not _window_says(window, event):
@@ -8178,6 +8238,7 @@ class Daemon:
         preset: str | None = None,
         engine: Literal["native", "grok"] | None = None,
         worktree: bool | None = None,
+        permissions: ChatPermissions = ASK,
     ) -> str | None:
         """Create, wire, and start a session in ``workspace_path``.
 
@@ -8190,7 +8251,7 @@ class Daemon:
 
         ``preset`` and ``engine`` name this session only (TD-3812). Omitted,
         the session uses the window's current choice. Neither is written to
-        Settings.
+        Settings. ``permissions`` is whether it asks before it acts (TD-5586).
         """
         # TD-5239: the entry names the engine unless the caller did. Checked
         # before the session exists, so a refusal leaves nothing behind.
@@ -8239,6 +8300,9 @@ class Daemon:
             preset=sess.preset,
             worktree=sess.worktree.to_record() if sess.worktree is not None else None,
         )
+        if permissions != ASK:
+            sess.permissions = permissions
+            await self._session_store.set_permissions(sess.id, permissions)
         if opened is not None and opened.worktree is not None and opened.worktree.busy:
             # Before the loop starts, so its first wait sees the gate. The
             # checkout runs here too (TD-5187): the reply does not wait.
@@ -8634,6 +8698,49 @@ class Daemon:
         why = last.rsplit(": ", 1)[-1].strip() if ": " in last else ""
         found.fast_note = f"Fast ended ({why})" if why else "Fast ended"
         await found.event_log.add(tier_state_event(found, config))
+
+    async def _new_chat_permissions(self, project: str, connection: Any) -> ChatPermissions:
+        """What a new chat starts with: the project's last choice (TD-5586).
+
+        For a window or a phone's, whose person sees the choice under the
+        message box. ``tst run`` and scripts say what they allow themselves,
+        and a connection that may not send ``set_permissions`` does not get
+        by a new chat what it may not ask for.
+        """
+        if connection is None or not self.ws_server.peer_view(connection).viewer:
+            return ASK
+        if not may_work_freely(self.config):
+            return ASK
+        chosen = await asyncio.to_thread(last_choice, self.data_dir, project)
+        asked = SetPermissions(session_id="", permissions=chosen)
+        return chosen if self.hub.may_send(asked, connection) else ASK
+
+    async def _handle_set_permissions(self, msg: SetPermissions, connection: Any) -> str | None:
+        """Set whether one chat asks before it acts; acked with ``chat_permissions`` (TD-5586).
+
+        Saved before it is told: a crash between the two is mended when the
+        chat is opened again (:meth:`_emit_working_context`).
+        """
+        found = self.session_registry.get(msg.session_id)
+        if found is None:
+            return build_error("session_not_found", f"Session {msg.session_id!r} not found")
+        refused = permissions_refusal(found, msg.permissions, self.config)
+        if refused is not None:
+            return refused
+        found.permissions = msg.permissions
+        # From here on what stands now, not what was asked: another window may
+        # choose while this one's is being saved.
+        await self._session_store.set_permissions(found.id, found.permissions)
+        await write_off_loop(keep_last_choice, self.data_dir, found.project_path, found.permissions)
+        if works_freely(found, self.config):
+            found.resolve_skippable_approvals(self._approver(connection))
+            await self._note_phone_change(
+                APPROVAL_SWITCHES, "set a chat to work freely: it no longer asks before it acts."
+            )
+        await found.event_log.add(
+            ChatPermissionsChanged(session_id=found.id, permissions=found.permissions, seq=1)
+        )
+        return None
 
     async def _handle_set_plan(self, msg: SetPlan) -> str | None:
         """Turn plan mode on or off and ack with ``tier_state`` (TD-4603).
@@ -9107,6 +9214,8 @@ class Daemon:
         await keep_goal_visible(session)
         # TD-5123: and the pinned plan, which it shows too.
         await keep_pinned_plan_visible(session)
+        # TD-5586: and that it works freely.
+        await keep_permissions_visible(session)
         # TD-5169: another computer gets the events without service hosts.
         peer = self.ws_server.peer_view(connection)
         hosts = service_hosts(self.config.model_dump()) if peer.machine else frozenset()
@@ -9773,6 +9882,8 @@ class Daemon:
                     "That proposal is no longer open. Nothing was scheduled.",
                     in_reply_to=msg.type,
                 )
+        if msg.permissions == "at_end":
+            return build_error(NOT_YET_CODE, NOT_YET, in_reply_to=msg.type)
         try:
             job = await asyncio.to_thread(self._save_job_record, msg, proposer)
         except JobValidationError as exc:
@@ -9780,7 +9891,10 @@ class Daemon:
         if proposer is not None and msg.proposal_id is not None:
             await settle_schedule(proposer, msg.proposal_id, "saved", job.id)
         if not (msg.id is not None and msg.paused is True):
-            await self._note_phone_change(UNATTENDED_RUNS, f"saved the scheduled job {job.id}.")
+            free = ", to work freely" if msg.permissions == "free" else ""
+            await self._note_phone_change(
+                UNATTENDED_RUNS, f"saved the scheduled job {job.id}{free}."
+            )
         return await self._job_list_event(saved=job.id)
 
     async def _handle_delete_job(self, msg: DeleteJob) -> str:
@@ -10352,6 +10466,8 @@ class Daemon:
                 require_chain(list_jobs(self.data_dir), job)
             if msg.allow_skip_all is not None:
                 job = job.model_copy(update={"allow_skip_all": msg.allow_skip_all})
+            if msg.permissions is not None:
+                job = job.model_copy(update={"permissions": msg.permissions})
             return save_job(self.data_dir, job)
         job = validate_draft(
             JobDraft(
@@ -10391,6 +10507,8 @@ class Daemon:
             job = job.model_copy(update={"origin": "agent", "origin_session_id": proposer.id})
         if msg.allow_skip_all is not None:
             job = job.model_copy(update={"allow_skip_all": msg.allow_skip_all})
+        if msg.permissions is not None:
+            job = job.model_copy(update={"permissions": msg.permissions})
         return save_job(self.data_dir, job)
 
     def _known_workspaces(self) -> set[str]:

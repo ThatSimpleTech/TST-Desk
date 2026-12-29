@@ -18531,6 +18531,27 @@ the test of such a quit failed in 5 of 40 runs.
 
 **Size:** 1 · **Depends on:** TD-5303 · **Status:** Done
 
+### TD-5586 — Work freely, for one chat or one scheduled job
+
+Who wanted one chat to work without asking had to stop every chat on the computer from asking. A scheduled job that
+needed a yes waited for one through the night. And a tool of an MCP server asked again for each new search, since
+"Always allow" saves one call with its exact input.
+
+- [x] "Ask me / Work freely" under the message box, for this chat alone. A card that waits when "Work freely" is
+      chosen is answered. The choice holds over a restart, and a new chat starts with the last one made in its project
+- [x] The same in a scheduled job, for its runs. On the card of a job the agent proposed it takes the place of "Run
+      without approval prompts". The agent can't set it
+- [x] "Always allow this tool, whatever the input" on the card of a tool from an MCP server or a plugin
+- [x] A `never` rule and the limits the person typed hold in a chat that works freely, also for its workers
+- [x] While the switch for all chats is on, both places say "Work freely (all chats)"
+- [x] A phone needs the permission "Skip approvals", another computer can't set it, a cloned folder can't bring it, and
+      a policy file that pins the switch off keeps all chats and jobs asking
+- [x] One line says at the first use what a chat that works freely does and what can't be undone
+- [x] The same work in a whole job: four cards in a chat that asks, none in a chat or a scheduled job that works freely
+- [ ] "Ask me once, at the end" (the message has its place already) and undo for what commands change
+
+**Size:** 8 · **Depends on:** TD-804, TD-5149, TD-5263 · **Status:** In review
+
 ### TD-5605 — What the reviews of the repairs found, in the engine and in the window
 
 Four readers tried to break the seven repair parts. In the engine they found work that could still be lost, a "Done

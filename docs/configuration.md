@@ -4686,6 +4686,11 @@ Only `auto` rules are shown as exact. An `ask` or `never` rule always shows as w
 it also matches the text in another case (`.env` catches `.ENV`), and "exactly" would understate
 what it guards (TD-5158).
 
+- The card of a tool from an MCP server or a plugin offers a second one, **Always allow this
+  tool, whatever the input** (TD-5586): its inputs, a search or a title, are never twice the same.
+  It saves `tool: <that tool>` with `args: "**"`. TST Desk's own tools, `shell` among them, and
+  Class C calls never offer it, and neither does a card that an `ask` or `never` rule of yours put
+  up. From a phone it needs the "Skip approvals" permission.
 - Always allow never replaces a rule you wrote. When an `ask` or `never` rule with the same
   `tool` and `args` is saved, the card doesn't offer it. A click sent anyway (a card shown
   before the rule was added) saves nothing: it runs the call once for `ask`, refuses it for
@@ -4964,6 +4969,21 @@ boundary still refuses steering-file writes, and skip-all never accepts a propos
 edit (TD-5140): only your Accept on the card writes one. An unattended run parks its
 proposals for the run summary and never accepts them either. The classifier still runs.
 `effect: yolo` is not a valid rule.
+
+**Ask me / Work freely** (TD-5586) is the same for one chat, and not a key in this file either:
+a cloned folder must not bring a chat that asks nothing. The choice stands under the message
+box, and in the form of a scheduled job for that job's runs. A chat that works freely runs
+every `ask` as auto, `shell` and Class C included, and a card that waits when you choose it is
+answered. A `never` rule still refuses, and unlike skip-all the caps you set still pause the
+chat, its workers too. The choice stays with the chat over a restart. A new chat starts with the
+last choice made in its project; `tst run` and a chat that a script or another computer opens
+start at "Ask me". The last choices are in `approvals.yaml` beside the machine-wide switch. While
+that switch is on, both places say "Work freely (all chats)". A policy file that pins
+`policy.skip_all` to `false` (`docs/managed-policy.md`) keeps every chat and job asking.
+A phone needs the same permission as for the switch ("Skip approvals") to choose "Work freely";
+"Ask me" it may always choose. In a Grok chat the choice answers each question Grok asks, so
+going back to "Ask me" counts at once. A Grok that was started while all chats worked freely
+asks nothing until it is started again.
 
 **Computer-use glow**, **Agent cursor**, and **Show indicators on the real display** are also
 not keys in this file. Settings → Appearance persists them as `cu-indicators.yaml` in the

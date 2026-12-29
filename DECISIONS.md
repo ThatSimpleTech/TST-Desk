@@ -24706,6 +24706,28 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
   Other option: a table of names. It would have to be kept up to date. An older Windows has the distance from UTC, as
   before.
 
+## 2026-12-28 — TD-5586: work freely, for one chat or one scheduled job (Class B)
+
+- The choice of a chat is kept apart from the switch for all chats, and the two are read apart. A chat that works
+  freely still pauses at a limit the person typed; the switch lifts limits, as before. Other option: one flag for both.
+  Then letting one chat work would also lift what it may spend.
+- It is kept in the chat's own row and in the app's data, never in the project's `.tst` folder. Other option: a key in
+  `.tst/config.yaml`. A cloned project would bring it along.
+- A new chat starts with the last choice made in its project, as the person may expect of a box they have set once.
+  Only where the one who opens it may choose "Work freely" too: a script, `tst run` or another computer starts at "Ask
+  me". A choice made for a job isn't the project's last one.
+- "Work freely" on a job the agent proposed counts, although such a job stands out of the switch for all chats until the
+  person says otherwise. Other option: keep it out of both. Then the choice on its card would do nothing. What the
+  agent proposes can't hold the choice.
+- "Always allow this tool" is a request of its own and is offered for tools from outside only. Other option: a wider
+  rule from the old button. For the app's own tools, `shell` first, "whatever the input" is everything.
+- A second app version that knows nothing of this writes the file of the last choices anew without them. New chats ask
+  then. That is the safe side, so nothing is done about it.
+- `at_end` is in the message format and is refused with `not_in_this_version`. Other option: take it as "Ask me". The
+  person would believe that their choice stands.
+- The line at the first use is shown once on each device and kept in the window, not in the engine. Other option: once
+  for each project. The line says the same everywhere.
+
 ## 2026-12-28 — TD-5605: what three reviews of the repairs found in the engine (Class B)
 
 Chats:

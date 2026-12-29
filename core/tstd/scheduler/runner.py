@@ -23,7 +23,7 @@ from ..config import ModelConfig
 from ..data_writes import write_off_loop
 from ..local_time import sent_now
 from ..logging import get_logger
-from ..protocol import TurnComplete, TurnOutcome, UserTurn
+from ..protocol import ChatPermissions, TurnComplete, TurnOutcome, UserTurn
 from ..reply_retry import shown_deltas
 from ..server_wait import FirstToWait
 from ..session import QueuedUserMessage, Session
@@ -215,6 +215,7 @@ class SessionHost(Protocol):
         *,
         preset: str | None = None,
         engine: Literal["native", "grok"] | None = None,
+        permissions: ChatPermissions = "ask",
     ) -> str | None: ...
 
     async def name_chat(self, session_id: str, words: str) -> None: ...
@@ -730,7 +731,9 @@ async def run_turn_on_daemon(
             error_code="workspace_missing",
         )
     pin = current_scheduled_pin()
-    raw = await host._start_session(str(workspace), preset=pin.preset, engine=pin.engine)
+    raw = await host._start_session(
+        str(workspace), preset=pin.preset, engine=pin.engine, permissions=pin.permissions
+    )
     if raw is None:
         return TurnResult("open_workspace did not return a session", ok=False)
     opened = json.loads(raw)

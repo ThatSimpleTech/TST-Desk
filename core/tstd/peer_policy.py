@@ -32,7 +32,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from .phone_permissions import LABELS
-from .phone_verbs import PHONE_OPEN, PHONE_OPT_IN, never_from_a_phone, required_capability
+from .phone_verbs import PHONE_OPEN, PHONE_OPT_IN, never_from_a_phone, required_capabilities
 from .protocol import (
     ClientMessage,
     DaemonEvent,
@@ -67,7 +67,8 @@ CODE_FEED_DELTA_FEATURE = "code_feed_delta"
 # always_allow needs a pending approval and writes the narrowest rule (never
 # class C). The approval
 # switches themselves (set_skip_all_approvals, set_grok_mode,
-# approve_grok_plan, start_autonomy) are not here.
+# approve_grok_plan, start_autonomy, and TD-5586's set_permissions and
+# always_allow_tool, the switch for one chat and for one tool) are not here.
 MACHINE_PEER_VERBS: frozenset[str] = frozenset(
     {
         "list_sessions",
@@ -446,12 +447,12 @@ def check(
     # TD-5279: only a paired phone can use a grant. The legacy remote token
     # is no device, so nothing switches these on for it; another computer
     # is refused below as it always was. A device with full trust needs none.
-    capability = required_capability(msg)
-    wants_grant = capability is not None and peer.remote and not peer.machine and not trusted
-    if wants_grant and not (peer.phone and capability in grants):
+    held = grants if peer.phone else ()
+    missing = [c for c in required_capabilities(msg) if c not in held]
+    if missing and peer.remote and not peer.machine and not trusted:
         return build_error(
             "phone_permission_off",
-            f"Turn on '{LABELS[capability or '']}' under Settings, Phones and devices "
+            f"Turn on '{LABELS[missing[0]]}' under Settings, Phones and devices "
             "on the computer to do this from a phone.",
             in_reply_to=msg.type,
         )

@@ -1030,6 +1030,7 @@ def _child_dispatcher(
         workspace=parent_dispatcher.workspace,
     )
     child_dispatcher.skip_all_fn = parent_dispatcher.skip_all_fn
+    child_dispatcher.works_freely_fn = parent_dispatcher.works_freely_fn
     child_dispatcher.ask_everything_fn = parent_dispatcher.ask_everything_fn
     child_dispatcher.autonomy_fn = parent_dispatcher.autonomy_fn
     child_dispatcher.run_permissions_fn = parent_dispatcher.run_permissions_fn

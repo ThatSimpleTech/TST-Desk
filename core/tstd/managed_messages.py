@@ -62,6 +62,9 @@ def _keys(msg: p.ClientMessage) -> list[str]:
         return ["notify.email"]
     if isinstance(msg, p.SetSkipAllApprovals):
         return ["policy.skip_all"]
+    if isinstance(msg, p.SetPermissions | p.SaveJob) and msg.permissions == "free":
+        # One chat or one job at a time would be the way around the pin (TD-5586).
+        return ["policy.skip_all"]
     return []
 
 

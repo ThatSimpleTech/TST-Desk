@@ -308,7 +308,8 @@ def trusted_imports(workspace: str | Path, store: TrustStore | None) -> frozense
 # ── The decision store ─────────────────────────────────────────────────
 
 
-def _key(workspace: str | Path) -> str:
+def workspace_key(workspace: str | Path) -> str:
+    """The one name a folder has in the files that keep something per folder."""
     try:
         return str(Path(workspace).expanduser().resolve())
     except OSError:
@@ -317,7 +318,7 @@ def _key(workspace: str | Path) -> str:
 
 def same_workspace(a: str | Path, b: str | Path) -> bool:
     """True when *a* and *b* name the same workspace, as the store keys it."""
-    return _key(a) == _key(b)
+    return workspace_key(a) == workspace_key(b)
 
 
 class TrustStore:
@@ -358,7 +359,7 @@ class TrustStore:
         the card again.
         """
         with self._lock:
-            record = self._load().get(_key(workspace))
+            record = self._load().get(workspace_key(workspace))
         if record is None:
             return "pending"
         if record["decision"] == "trusted":
@@ -375,7 +376,7 @@ class TrustStore:
         """Remove any trust/decline record for *workspace*."""
         if read_only() is not None:
             return
-        key = _key(workspace)
+        key = workspace_key(workspace)
         with self._lock:
             records = self._load()
             if key not in records:
@@ -399,7 +400,7 @@ class TrustStore:
             return
         with self._lock:
             records = self._load()
-            records[_key(workspace)] = {"sha256": sha256, "decision": decision}
+            records[workspace_key(workspace)] = {"sha256": sha256, "decision": decision}
             self.path.parent.mkdir(parents=True, exist_ok=True)
             body = {"workspaces": dict(sorted(records.items()))}
             fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".trust.", suffix=".tmp")

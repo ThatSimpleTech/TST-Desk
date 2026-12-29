@@ -5,6 +5,7 @@
 // verb with the job's id. Run now is `run_job`; the tick still owns the
 // schedule.
 
+import { choiceFields, jobChoice, type JobChoice } from "./job-permissions";
 import type { JobEntry, JobRunEntry, SaveJob, TurnOutcome } from "./protocol";
 import { durationPhrase, maxRunDraftValue } from "./scheduled-max-run";
 import { endingTitle } from "./turn-ending";
@@ -36,6 +37,8 @@ export interface JobDraftFields {
 	skip_match: string;
 	/** Phrase sent as `max_run`, or `""` for the configured limit (TD-3819). */
 	max_run: string;
+	/** Whether its runs ask before they act (TD-5586). `""` is nothing chosen. */
+	permissions: JobChoice;
 }
 
 /** If late. `seconds` is what the daemon stores; the wire value is the phrase. */
@@ -92,6 +95,7 @@ export function emptyDraft(workspace: string | null): JobDraftFields {
 		skip_calendar: "",
 		skip_match: "",
 		max_run: "",
+		permissions: "",
 	};
 }
 
@@ -197,6 +201,8 @@ export function jobMeta(job: JobEntry, timeZone?: string, jobs?: readonly JobEnt
 	parts.push(job.deliver_to);
 	if (job.preset) parts.push(job.preset);
 	if (job.engine) parts.push(job.engine);
+	// The card of a job the agent proposed has the choice itself on it.
+	if (job.permissions === "free" && job.origin !== "agent") parts.push("works freely");
 	// The row stores an id. The instruction is on the list the pane already has.
 	if (job.then) parts.push(`→ ${childLabel(job.then, jobs)}`);
 	return parts.join(" · ");
@@ -380,6 +386,8 @@ export function saveFromDraft(
 	// Blank is the configured limit, the same as omitting the field on create.
 	const maxRun = draft.max_run.trim();
 	if (maxRun !== "") payload.max_run = maxRun;
+	// Not said is "Ask me", so an older engine never sees a field it does not know.
+	if (draft.permissions === "free") Object.assign(payload, choiceFields("free"));
 	// Only an email job names an address. A window create must not grow a field.
 	if (draft.deliver_to === "email") payload.email_to = draft.email_to.trim();
 	return payload;
@@ -456,6 +464,7 @@ export function draftFromJob(job: JobEntry): JobDraftFields {
 		skip_calendar: job.skip_calendar ?? "",
 		skip_match: job.skip_match ?? "",
 		max_run: maxRunDraftValue(job.max_run),
+		permissions: jobChoice(job),
 	};
 }
 
@@ -536,5 +545,8 @@ export function saveFromEdit(
 	// Always sent. `""` clears an address; omitting it would keep the stored
 	// one, which is Pause, not Save. A non-email channel clears it too.
 	payload.email_to = draft.deliver_to === "email" ? draft.email_to.trim() : "";
+	// Only when the person changed it: a phone that may edit a job may still
+	// not be one that lets it work freely.
+	if (draft.permissions !== opened.permissions) Object.assign(payload, choiceFields(draft.permissions, job.origin));
 	return payload;
 }

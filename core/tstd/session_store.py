@@ -116,6 +116,10 @@ class SessionRecord:
     # "ultracode" means Max with the switch on. None on a row written before
     # the field (revive then uses the configured defaults).
     effort: str | None = None
+    # Whether the chat asks before it acts (TD-5586): "ask", "free", or a word
+    # of a newer build, kept as it is and read as "ask"
+    # (chat_permissions.read_permissions). None on a row from before the field.
+    permissions: str | None = None
     # How the last turn ended when nobody has opened the chat since
     # (TD-5523): "failed", "cut_off" or "needs_you", the marks a restart has to keep.
     # None: nothing to tell.
@@ -226,6 +230,7 @@ class SessionStore:
             plan_mode=existing.plan_mode if existing else False,
             model_calls=existing.model_calls if existing else None,
             effort=existing.effort if existing else None,
+            permissions=existing.permissions if existing else None,
             attention=existing.attention if existing else None,
             ended=existing.ended if existing else None,
             server_wait=existing.server_wait if existing else None,
@@ -366,6 +371,19 @@ class SessionStore:
             return True
         record.plan_mode = on
         await self._persist()
+        return True
+
+    async def set_permissions(self, session_id: str, permissions: str) -> bool:
+        """Record whether this chat asks before it acts (TD-5586).
+
+        Returns False when the id is unknown.
+        """
+        record = self._records.get(session_id)
+        if record is None:
+            return False
+        if record.permissions != permissions:
+            record.permissions = permissions
+            await self._persist()
         return True
 
     async def set_attention(self, session_id: str, attention: str | None) -> bool:
