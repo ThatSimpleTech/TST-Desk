@@ -26,6 +26,7 @@ class AlertLinkTest {
 
         @Volatile var notices = true
         @Volatile override var vpn = false
+        @Volatile override var anew = false
         val up: MutableMap<String, Up> = java.util.concurrent.ConcurrentHashMap()
         val rung = java.util.concurrent.CopyOnWriteArrayList<String>()
         val notes = java.util.concurrent.CopyOnWriteArrayList<String>()
@@ -49,7 +50,7 @@ class AlertLinkTest {
             note?.let(notes::add)
         }
 
-        override fun waiting() = up.values.filter { it.alert.waits }.map { Waiting(it.alert, it.unsure) }
+        override fun waiting() = up.values.filter { it.alert.open }.map { Waiting(it.alert, it.unsure) }
         override fun leave(id: String) {
             up.remove(id)
         }
@@ -283,8 +284,42 @@ class AlertLinkTest {
     }
 
     @Test
+    fun aPauseLeavesOnceTheComputerNamesItNoLonger() {
+        computer.open = listOf(question("p1").copy(title = "Paused", call = ""), ending("e1"))
+        val line = looked()
+        line.heard("alert_seen")
+        line.close()
+        val again = computer.next()
+        again.heard("alert_seen")
+        assertEquals("still paused", setOf("p1", "e1"), phone.up.keys)
+        // The engine started anew and names neither: the pause is over, and the ending is still news.
+        computer.open = emptyList()
+        again.close()
+        eventually("the pause has left") { phone.up.keys == setOf("e1") }
+        assertEquals("one ring each", listOf("p1", "e1"), phone.rung)
+    }
+
+    @Test
+    fun switchedOnItSaysThatItBeginsUntilItHasHeardTheComputer() {
+        fun features(line: StandInComputer.Line) = line.heard("hello").getJSONArray("features").toString()
+        phone.anew = true
+        val line = looked()
+        assertEquals("[\"alerts\",\"alerts_begin\"]", features(line))
+        eventually("it has begun") { !phone.anew }
+        line.close()
+        assertEquals("[\"alerts\"]", features(computer.next()))
+        // Nothing was heard on this one, so the next one says it still.
+        phone.anew = true
+        phone.saved = target(computer.port, key = "not now")
+        computer.refusesWith = "devices_unavailable"
+        assertEquals("[\"alerts\",\"alerts_begin\"]", features(looked()))
+        assertTrue(phone.anew)
+    }
+
+    /** An older engine doesn't say whether a pause still is one. */
+    @Test
     fun aPauseStaysAfterTheLineWasGone() {
-        val paused = question("p1").copy(title = "Paused", call = "")
+        val paused = question("p1").copy(title = "Paused", call = "", open = false)
         computer.open = listOf(paused)
         val line = looked()
         line.heard("alert_seen")

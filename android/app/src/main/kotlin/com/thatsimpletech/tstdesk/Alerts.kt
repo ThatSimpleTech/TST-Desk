@@ -13,6 +13,8 @@ import java.security.MessageDigest
 
 /** The feature named in `hello`. An engine that doesn't know it takes no notice. */
 const val ALERTS_FEATURE = "alerts"
+/** Named beside it when the alerts were just switched on: what ended before that is no news. */
+const val ALERTS_BEGIN_FEATURE = "alerts_begin"
 private const val PROTOCOL_VERSION = 1
 
 /** One alert, as the computer sends it. */
@@ -27,24 +29,29 @@ data class Alert(
     val call: String,
     val canApprove: Boolean,
     val canDeny: Boolean,
-) {
+    /** The chat's own name, for the small line beside the app's. Empty while it has none. */
+    val chatName: String = "",
     /**
-     * It waits for an answer: the computer names it on every connection until
-     * it is over, and then it leaves. Anything else is named only until the
-     * phone has shown it, and stays until the person has seen it.
+     * It tells of what still is so, a question or a pause: the computer names it
+     * on every connection until it is over, and then it leaves. Anything else is
+     * named only until the phone has shown it, and stays until the person has seen it.
      */
+    val open: Boolean = call.isNotEmpty(),
+) {
+    /** It waits for an answer. */
     val waits: Boolean get() = call.isNotEmpty()
 
     /** Somebody is needed, for an answer or only to look. */
     val needsYou: Boolean get() = kind == NEEDS_YOU
 
     /** The same alert when nothing can be answered any more. */
-    fun closed(): Alert = copy(kind = "ended", call = "", canApprove = false, canDeny = false)
+    fun closed(): Alert = copy(kind = "ended", call = "", canApprove = false, canDeny = false, open = false)
 
     fun toJson(): String = JSONObject()
         .put("id", id).put("kind", kind).put("title", title).put("text", text)
         .put("session_id", chat).put("tool_call_id", call)
         .put("can_approve", canApprove).put("can_deny", canDeny)
+        .put("chat_name", chatName).put("open", open)
         .toString()
 
     companion object {
@@ -62,6 +69,8 @@ data class Alert(
                 call = json.text("tool_call_id"),
                 canApprove = json.optBoolean("can_approve"),
                 canDeny = json.optBoolean("can_deny"),
+                chatName = json.text("chat_name"),
+                open = json.optBoolean("open", json.text("tool_call_id").isNotEmpty()),
             )
             return alert.takeIf { it.id.isNotEmpty() && it.title.isNotEmpty() }
         }
@@ -75,7 +84,7 @@ sealed interface FromComputer {
     /** The first word. [alerts] is false when its engine is older than the alerts. */
     data class Welcome(val alerts: Boolean) : FromComputer
 
-    /** On connecting: every question that is still open, and the endings nobody has confirmed. */
+    /** On connecting: everything that is still open, and the endings nobody has confirmed. */
     data class All(val alerts: List<Alert>) : FromComputer
     data class One(val alert: Alert) : FromComputer
 
@@ -104,9 +113,9 @@ sealed interface FromComputer {
     }
 }
 
-fun helloText(token: String): String = JSONObject()
+fun helloText(token: String, anew: Boolean = false): String = JSONObject()
     .put("type", "hello").put("token", token).put("version", PROTOCOL_VERSION)
-    .put("features", org.json.JSONArray(listOf(ALERTS_FEATURE)))
+    .put("features", org.json.JSONArray(listOfNotNull(ALERTS_FEATURE, ALERTS_BEGIN_FEATURE.takeIf { anew })))
     .toString()
 
 fun answerText(alert: Alert, approve: Boolean): String = JSONObject()

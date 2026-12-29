@@ -42,10 +42,10 @@ class AlertsTest {
     fun aPauseWaitsForNoAnswer() {
         val paused = question().copy(title = "Paused", call = "")
         assertTrue("it rings like a question", paused.needsYou)
-        assertFalse("the computer names it only until it was shown", paused.waits)
+        assertFalse(paused.waits)
         assertTrue(alertButtons(paused, fits = true).isEmpty())
         val closed = question().closed()
-        assertFalse(closed.waits)
+        assertFalse(closed.waits || closed.open)
         assertTrue(alertButtons(closed, fits = true).isEmpty())
     }
 
@@ -68,6 +68,17 @@ class AlertsTest {
     }
 
     @Test
+    fun whichChatItIsAndWhetherItStillIsSo() {
+        val raw = """{"id":"p1","kind":"needs_you","title":"Paused","tool_call_id":null,"chat_name":"The importer","open":true}"""
+        val paused = Alert.of(raw)!!
+        assertEquals("The importer" to true, paused.chatName to paused.open)
+        val nameless = Alert.of(raw.replace("\"The importer\"", "null").replace(",\"open\":true", ""))!!
+        assertEquals("" to false, nameless.chatName to nameless.open)
+        // An engine from before that field: a question is open all the same.
+        assertTrue(Alert.of("""{"id":"a1","title":"Approve?","tool_call_id":"c"}""")!!.open)
+    }
+
+    @Test
     fun whatTheComputerSays() {
         assertEquals(FromComputer.Welcome(true), FromComputer.of("""{"type":"hello_ack","alerts":true,"version":1}"""))
         assertEquals("today's engine", FromComputer.Welcome(false), FromComputer.of("""{"type":"hello_ack","version":1}"""))
@@ -82,6 +93,7 @@ class AlertsTest {
     fun whatThePhoneSays() {
         val hello = JSONObject(helloText("k"))
         assertEquals("hello k 1 [\"alerts\"]", listOf("type", "token", "version", "features").joinToString(" ") { hello.get(it).toString() })
+        assertEquals("""["alerts","alerts_begin"]""", JSONObject(helloText("k", anew = true)).getJSONArray("features").toString())
         val deny = JSONObject(answerText(question(), approve = false))
         assertEquals("deny chat-1 call-a1", listOf("type", "session_id", "tool_call_id").joinToString(" ") { deny.getString(it) })
         assertEquals("""["a","b"]""", JSONObject(seenText(listOf("a", "b"))).getJSONArray("ids").toString())
@@ -182,6 +194,21 @@ class AlertsTest {
         assertEquals("iv:sealed", wish.computer.read())
         wish.write(false, "iv:sealed")
         assertNull("off, nothing of the computer stays there", wish.computer.read())
+    }
+
+    @Test
+    fun offAndOnAgainIsAnotherRound() = inFolder { folder ->
+        val wish = AlertWish(folder)
+        val memory = AlertMemory(folder)
+        assertEquals("a phone that was never switched on", wish.round, memory.round)
+        wish.write(true, "one")
+        assertNotEquals(memory.round, wish.round)
+        memory.round = wish.round
+        wish.write(true, "paired anew")
+        assertEquals("still the same", AlertMemory(folder).round, wish.round)
+        wish.write(false, null)
+        wish.write(true, "one")
+        assertNotEquals(memory.round, wish.round)
     }
 
     @Test

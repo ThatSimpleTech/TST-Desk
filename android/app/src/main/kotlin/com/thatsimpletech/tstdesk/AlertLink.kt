@@ -17,6 +17,9 @@ interface AlertPlace {
     /** The computer this phone's notices belong to ([AlertTarget.who]). Setting another one takes them all away. */
     var who: String
 
+    /** The alerts were switched on, and no computer has been listened to since. */
+    var anew: Boolean
+
     /** Whether a VPN is on, which on this phone is Tailscale. It decides what the person is told to try. */
     val vpn: Boolean
 
@@ -30,7 +33,7 @@ interface AlertPlace {
      */
     fun show(alert: Alert, note: String? = null, unsure: Boolean = false)
 
-    /** The questions whose notices are up. */
+    /** What is up and leaves once the computer names it no longer: questions, a pause. */
     fun waiting(): List<Waiting>
 
     fun leave(id: String)
@@ -178,7 +181,7 @@ class AlertLink(
         val socket = AlertSocket(target.host, target.port, path)
         val first = try {
             socket.open(withinMs)
-            socket.send(helloText(target.token))
+            socket.send(helloText(target.token, place.anew))
             FromComputer.of(socket.next())
         } catch (e: IOException) {
             place.diary("no connection: ${e.javaClass.simpleName}")
@@ -273,8 +276,9 @@ class AlertLink(
         }
     }
 
-    /** What is true now: questions that aren't in here are over. */
+    /** What is true now: a question or a pause that isn't in here is over. */
     private fun all(from: Line, alerts: List<Alert>) {
+        place.anew = false
         val here = alerts.map { it.id }.toSet()
         for (old in place.waiting()) {
             val id = old.alert.id

@@ -8,6 +8,7 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import java.util.UUID
 
 /*
  * What the alerts keep between starts (TD-5599). They run in a process of
@@ -46,6 +47,9 @@ class AlertWish(folder: File) {
 
     val on: Boolean get() = file.read().optBoolean("on")
 
+    /** Which switching-on this is. Off and on again is another one. */
+    val round: String get() = file.read().optString("round")
+
     /** For the alerts' process, which only reads. */
     val computer: BlobStore = object : BlobStore {
         override fun read(): String? = file.read().optString("computer").ifEmpty { null }
@@ -53,8 +57,10 @@ class AlertWish(folder: File) {
         override fun remove() = error("the app writes this")
     }
 
-    fun write(on: Boolean, sealed: String?): Boolean =
-        file.write(JSONObject().put("on", on).put("computer", if (on) sealed.orEmpty() else ""))
+    fun write(on: Boolean, sealed: String?): Boolean {
+        val round = if (!on) "" else if (this.on) round else UUID.randomUUID().toString()
+        return file.write(JSONObject().put("on", on).put("computer", if (on) sealed.orEmpty() else "").put("round", round))
+    }
 }
 
 /** How the connection stands, for the switch. The alerts' process writes it. */
@@ -83,12 +89,21 @@ class AlertMemory(folder: File) {
             keep()
         }
 
+    /** [AlertWish.round] of the last switching-on in which the computer was heard. */
+    var round = ""
+        set(value) {
+            if (field == value) return
+            field = value
+            keep()
+        }
+
     init {
         val json = file.read()
         val list = json.optJSONArray("ids") ?: JSONArray()
         for (i in 0 until list.length()) ids += list.optString(i)
         who = json.optString("who")
         toldRefused = json.optBoolean("told_refused")
+        round = json.optString("round")
     }
 
     fun begin(computer: String) {
@@ -113,7 +128,7 @@ class AlertMemory(folder: File) {
     }
 
     private fun keep() {
-        file.write(JSONObject().put("who", who).put("told_refused", toldRefused).put("ids", JSONArray(ids)))
+        file.write(JSONObject().put("who", who).put("told_refused", toldRefused).put("round", round).put("ids", JSONArray(ids)))
     }
 
     private companion object {

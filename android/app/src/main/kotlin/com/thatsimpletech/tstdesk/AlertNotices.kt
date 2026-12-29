@@ -117,6 +117,8 @@ class AlertNotices(private val context: Context) {
             // A question stays until it is over; anything else is done with once it is opened.
             .setAutoCancel(!alert.waits)
             .setContentIntent(open(alert.chat, alert.id))
+        // The small line beside the app's name. The covered notice hasn't it.
+        if (alert.chatName.isNotEmpty()) built.setSubText(alert.chatName)
         built.extras.putString(EXTRA_ALERT, alert.toJson())
         return built
     }

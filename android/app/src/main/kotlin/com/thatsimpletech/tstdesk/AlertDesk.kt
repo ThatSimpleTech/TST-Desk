@@ -95,6 +95,12 @@ class AlertDesk private constructor(private val context: Context) : AlertPlace {
             memory.begin(value)
         }
 
+    override var anew: Boolean
+        get() = memory.round != wish.round
+        set(value) {
+            if (!value) memory.round = wish.round
+        }
+
     /** The app's own network is Tailscale's while Tailscale is on. */
     override val vpn: Boolean
         get() {
@@ -111,7 +117,7 @@ class AlertDesk private constructor(private val context: Context) : AlertPlace {
         memory.ring(alert.id)
     }
 
-    override fun waiting() = notices.up().filter { it.alert.waits }
+    override fun waiting() = notices.up().filter { it.alert.open }
 
     override fun leave(id: String) = notices.leave(id)
 
