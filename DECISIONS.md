@@ -24600,6 +24600,28 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - Half-written files are cleared away at the start: only the two names the app gives its own (`config.yaml` and the
   starred chats), only when a day old.
 
+## 2026-12-28 — TD-5580: what counts as a check, how a job ends, and no pause for open steps (Class B)
+
+- The pause for a person after two replies without a call is gone (this changes TD-5459). When the agent only talks, the
+  turn ends with its ending line and names the steps that are open. The pause could wait for a person who had answered
+  already, and work left alone stood still until somebody came. Such an end is still mailed, as the pause was. The
+  kind `paused` of `todo_loop` stays in the protocol for chats from before; the pause for the same call again and
+  again, and Stop, are as they were.
+- A pass whose own words name failing tests is "not checked", without another call. Other option: ask the reviewer
+  again. That is one more call for every such pass.
+- "Not implemented yet" or "still wrong" beside "Goal: met" is asked about once, with the question the app has for a
+  part that is not done. If it stays, the job ends "Done, not checked" and says why.
+- A step that had a "no" is asked about alone, so that a "yes" to the next one doesn't settle it. The price: a reply
+  that finished it together with others costs one question more.
+- A file that git keeps and that is gone after the last pass is a change. Outside git nobody has a list to compare
+  with, and a removed file leaves the pass standing.
+- Open git conflicts are read from git, and only when a git command of the job could have left them. A script that
+  calls git itself isn't seen.
+- A finished step that nobody ticked is named as open: only the agent ticks. When a message shares a few words with an
+  old step and it isn't clear whether it means that step, the step is named.
+- With `goal_check: per_change`, which is off, an agent that answers "Not sure" each time goes on without an end. Left:
+  every cure is a new limit.
+
 ## 2026-12-28 — TD-5581: own copies, notes, settings, keys and providers (Class B)
 
 - Merge back runs the repository's pre-commit check with git's own rules (`core.hooksPath`), outside the sandbox and
@@ -24633,6 +24655,29 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
   the rules are in force.
 - A search page counts as "nothing found" by its words in English or Spanish, or by its markup in any language.
   Everything else without a result is an error the agent sees, also when a site says "nothing" in other words.
+
+## 2026-12-28 — TD-5582: chat, message box, panes, reading aloud, and drawing for nothing (Class B)
+
+- What is read, dictated or typed while a chat opens belongs to the chat whose box it was meant for, in view or not,
+  and is back in the box when the folder is refused. Other option: the box that is in view when it is ready. That was
+  how words came into another chat.
+- A web page in the preview loses the rights of the place files come from: it can't keep anything there, load files
+  beside it or load module scripts. PDFs and local servers keep them; without them a PDF stayed empty on Linux.
+- Cells of a sheet are pasted as text, and the picture that comes with them is offered below the box. Other option: ask
+  each time, one press more for every paste.
+- Another reply in the same turn starts its own paragraph, live, after a reload and in the answer another app gets. Only
+  the rest of an answer that was cut goes on in the same line.
+- Endless animations move in held steps, 20 a second at most, and a test reads every style for a smooth one. A moving
+  background rests after 5 minutes without a key, a press or a mouse, and goes on at the first. Other option: slow it
+  down further. The window went on drawing for nobody.
+- Reading aloud gives up when no sound output starts within 5 seconds, and says so: without one, the web view never
+  answers. The price: a sound output that takes longer to wake is taken for none, and the next press tries again.
+- A key store that is locked is told apart from one without the key, on Linux and Windows as on macOS. It reads "Key
+  store locked", and Test is there for when it is open.
+- The switch that turns off all questions says "for all chats on this computer". A choice for each chat is work of its
+  own.
+- "Computer use" and "steps that can do lasting harm" stand where the app's own short words stood. The names of tools
+  such as `fs_read` stay: a person writes them in a permission rule.
 
 ## 2026-12-28 — TD-5583: the outer app: start, quit, restart and update (Class B)
 
