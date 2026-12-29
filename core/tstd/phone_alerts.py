@@ -207,6 +207,8 @@ class PhoneAlerts:
 
     def removed(self, device_id: str) -> None:
         """The person took this phone off the list. It does not come back."""
+        for line in [line for line, device in self._lines.items() if device == device_id]:
+            self.closed(line)
         self._owe_nothing(device_id)
 
     def seen(self, device_id: str | None, ids: Iterable[str]) -> None:

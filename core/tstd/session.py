@@ -1725,8 +1725,47 @@ class Session:
             )
         return ApprovalOutcome(False, f"Denied by user: {detail}" if detail else "Denied by user")
 
+    async def _ask_beside_the_tools(
+        self,
+        tool_call_id: str,
+        tool_name: str,
+        arguments: dict[str, Any],
+        decision_class: DecisionClass,
+        *,
+        summary: str,
+        reason: str,
+    ) -> ApprovalOutcome:
+        """:meth:`request_approval` for what no tool of the engine does: an import, Grok's call."""
+        from .protocol import ApprovalRequest as ApprovalRequestEvent
+
+        fut: asyncio.Future[tuple[bool, str | None]] = asyncio.get_running_loop().create_future()
+        record = PendingApproval(
+            future=fut, tool=None, arguments=arguments, decision_class=decision_class
+        )
+        self._pending_approvals[tool_call_id] = record
+        try:
+            await self.event_log.add(
+                ApprovalRequestEvent(
+                    session_id=self.id,
+                    tool_call_id=tool_call_id,
+                    tool_name=tool_name,
+                    arguments=arguments,
+                    decision_class=cast(Any, decision_class.value),
+                    summary=summary,
+                    reason=reason,
+                    proposed_always_allow=None,
+                    seq=1,
+                )
+            )
+            if self._state != "awaiting_approval":
+                await self.set_state("awaiting_approval", reason=reason)
+        except asyncio.CancelledError:
+            await self._drop_opening_card(tool_call_id, fut, record, None)
+            raise
+        return await self._await_approval_resolution(tool_call_id, fut)
+
     def _let_go_of_approval(self, tool_call_id: str, timed_out: bool = False) -> None:
-        """An approval is over, however: every way out of one comes through here."""
+        """An approval is over, however it ended, also cut off while its card was opening."""
         record = self._pending_approvals.pop(tool_call_id, None)
         if self.approval_over is not None:
             decided = record.decided if record is not None else None
@@ -1770,39 +1809,20 @@ class Session:
         once with an ``unattended`` outcome, which the loop keeps for that
         turn only.
         """
-        from .protocol import ApprovalRequest as ApprovalRequestEvent
-
         tool_call_id = f"external-import:{path}"
         reason = "import from outside the workspace"
         # No card names the file on a deny-and-continue turn, so the
         # refusal itself does: it is the timeline's Denied row.
         outcome = self.unattended_denial(f"{reason}: {path}")
         if outcome is None:
-            fut: asyncio.Future[tuple[bool, str | None]] = (
-                asyncio.get_running_loop().create_future()
+            outcome = await self._ask_beside_the_tools(
+                tool_call_id,
+                "external_import",
+                {"path": str(path)},
+                DecisionClass.C,
+                summary=f"Read {path}",
+                reason=reason,
             )
-            self._pending_approvals[tool_call_id] = PendingApproval(
-                future=fut,
-                tool=None,
-                arguments={"path": str(path)},
-                decision_class=DecisionClass.C,
-            )
-            await self.event_log.add(
-                ApprovalRequestEvent(
-                    session_id=self.id,
-                    tool_call_id=tool_call_id,
-                    tool_name="external_import",
-                    arguments={"path": str(path)},
-                    decision_class="C",
-                    summary=f"Read {path}",
-                    reason=reason,
-                    proposed_always_allow=None,
-                    seq=1,
-                )
-            )
-            if self._state != "awaiting_approval":
-                await self.set_state("awaiting_approval", reason=reason)
-            outcome = await self._await_approval_resolution(tool_call_id, fut)
         # Emit a tool_result for the synthetic id so clients clear the
         # approval card and resolve the timeline entry — the approval store
         # only splices a card on a tool_result matching its tool_call_id,
@@ -1837,35 +1857,11 @@ class Session:
         with the same card native tools use. Always-allow is not offered
         here — Grok's own permission mode / skip-all covers that.
         """
-        from .protocol import ApprovalRequest as ApprovalRequestEvent
-
         outcome = self.unattended_denial(reason)
         if outcome is None:
-            fut: asyncio.Future[tuple[bool, str | None]] = (
-                asyncio.get_running_loop().create_future()
+            outcome = await self._ask_beside_the_tools(
+                tool_call_id, tool_name, arguments, DecisionClass.B, summary=summary, reason=reason
             )
-            self._pending_approvals[tool_call_id] = PendingApproval(
-                future=fut,
-                tool=None,
-                arguments=arguments,
-                decision_class=DecisionClass.B,
-            )
-            await self.event_log.add(
-                ApprovalRequestEvent(
-                    session_id=self.id,
-                    tool_call_id=tool_call_id,
-                    tool_name=tool_name,
-                    arguments=arguments,
-                    decision_class="B",
-                    summary=summary,
-                    reason=reason,
-                    proposed_always_allow=None,
-                    seq=1,
-                )
-            )
-            if self._state != "awaiting_approval":
-                await self.set_state("awaiting_approval", reason=reason)
-            outcome = await self._await_approval_resolution(tool_call_id, fut)
         await self.event_log.add(
             ToolResult(
                 session_id=self.id,

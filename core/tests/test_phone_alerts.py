@@ -11,11 +11,12 @@ from typing import Any
 
 import pytest
 from websockets.asyncio.client import ClientConnection, connect
+from websockets.frames import Frame, Opcode
 
 from tests.machine_helpers import PHONE_PATH, Clock, Fleet, ask, eventually, hello, recv, window
 from tests.test_approval_record import _park, _session
 from tstd import plan_review, questions
-from tstd.approval_record import TST_DESK, Approver
+from tstd.approval_record import TST_DESK, ApprovalDecision, Approver
 from tstd.autonomy import DecisionClass
 from tstd.autonomy.runner import DOD_MET
 from tstd.daemon import Daemon
@@ -236,8 +237,14 @@ async def test_a_removed_phone_is_owed_nothing(desk: Desk) -> None:
     desk.alerts.closed(line)
     desk.alerts.approval_over(desk.chat.id, "c1", ("approved", COMPUTER), False)
     assert len(desk.alerts._over) == 1
+    line = await desk.dial("tablet")
     desk.alerts.removed("pixel")
     assert desk.alerts._over == []
+    # Its line is closing. Nothing more goes out on it, and nobody can answer there.
+    desk.alerts.removed("tablet")
+    assert not desk.alerts.listening
+    await desk.says(desk.wonders())
+    assert line.types() == ["alerts"]
 
 
 async def test_what_is_still_so_is_named_each_time(desk: Desk) -> None:
@@ -548,7 +555,8 @@ async def test_every_end_of_an_approval_reaches_the_phone(
     assert overs[0]["id"] == line.got[1]["id"]
 
 
-async def test_a_card_cut_while_it_was_opening_leaves_no_alert(desk: Desk) -> None:
+@pytest.mark.parametrize("card", ["a tool", "Grok's own tool", "a file from outside"])
+async def test_a_card_cut_while_it_was_opening_leaves_no_alert(desk: Desk, card: str) -> None:
     chat = desk.chat
     line = await desk.dial()
     opening = asyncio.Event()
@@ -561,16 +569,22 @@ async def test_a_card_cut_while_it_was_opening_leaves_no_alert(desk: Desk) -> No
 
     chat.event_log.subscribe(slow)
     await chat.set_state("running")
-    shell = Tool(name="shell")
-    task = asyncio.create_task(
-        chat.request_approval("c", shell, {"command": "ls"}, DecisionClass.B, "ls", "class B")
-    )
+    shell, ls = Tool(name="shell"), {"command": "ls"}
+    if card == "a tool":
+        asks = chat.request_approval("c", shell, ls, DecisionClass.B, "ls", "class B")
+    elif card == "Grok's own tool":
+        asks = chat.request_acp_approval("c", "shell", ls, summary="ls", reason="Grok asks")
+    else:
+        asks = chat.request_import_approval(Path("/elsewhere/notes.md"))
+    task = asyncio.create_task(asks)
     await asyncio.wait_for(opening.wait(), 5)
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
     await asyncio.sleep(0)
     assert line.types() == ["alerts", "alert", "alert_over"]
     assert (await desk.dial()).got[-1]["alerts"] == []
+    assert not chat.resolve_approval(line.got[1]["tool_call_id"], True), "nobody waits for it"
+    assert chat.state == "running"
 
 
 # ── The connection, with the real engine ──────────────────────────────
@@ -712,6 +726,83 @@ async def test_the_alert_connection_is_quiet_and_counts_for_nobody(
         with pytest.raises(Exception, match="1008"):
             await asyncio.wait_for(phone.recv(), 5)
     await eventually(lambda: not daemon.phone_alerts._lines)
+
+
+class Stubborn:
+    """A phone that goes on after the computer's Close: a plain socket."""
+
+    def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        self._reader, self._writer = reader, writer
+
+    @classmethod
+    async def dial(cls, port: int, token: str, features: list[str]) -> Stubborn:
+        phone = cls(*await asyncio.open_connection("127.0.0.1", port))
+        words = (
+            f"GET {PHONE_PATH} HTTP/1.1",
+            f"Host: 127.0.0.1:{port}",
+            "Upgrade: websocket",
+            "Connection: Upgrade",
+            "Sec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==",
+            "Sec-WebSocket-Version: 13",
+        )
+        phone._writer.write("\r\n".join([*words, "", ""]).encode())
+        await phone._reader.readuntil(b"\r\n\r\n")
+        phone.send(json.loads(hello(token, features)))
+        assert await phone._next() == Opcode.TEXT
+        return phone
+
+    def send(self, frame: dict[str, Any]) -> None:
+        text = json.dumps(frame).encode()
+        self._writer.write(Frame(Opcode.TEXT, text).serialize(mask=True))
+
+    async def _next(self) -> int:
+        kind, size = await self._reader.readexactly(2)
+        if size >= 126:
+            size = int.from_bytes(await self._reader.readexactly(2 if size == 126 else 8))
+        await self._reader.readexactly(size)
+        return kind & 15
+
+    async def is_told_to_go(self) -> None:
+        while await asyncio.wait_for(self._next(), 5) != Opcode.CLOSE:
+            pass
+
+    async def hang_up(self) -> None:
+        self._writer.close()
+        await self._writer.wait_closed()
+
+
+@pytest.mark.parametrize("line", ["for alerts", "of the app", "with the computer's old key"])
+async def test_what_a_removed_phone_still_sends_counts_for_nobody(
+    daemon: Daemon, tmp_path: Path, line: str
+) -> None:
+    """A closing connection is read for up to a second. An Approve in it ran the call, and
+    stood in the record without a name."""
+    chat = await _chat(daemon, tmp_path)
+    recorded: list[ApprovalDecision] = []
+    chat.approval_recorder = recorded.append
+    device, key = daemon.remote_devices.add("Pixel")
+    server = daemon.ws_server
+    old = line == "with the computer's old key"
+    assert server.remote_token
+    phone = await Stubborn.dial(
+        server.port, server.remote_token if old else key, ["alerts"] if "alerts" in line else []
+    )
+    task = await _park(chat, "c1")
+    server._extra_host = "100.64.0.9" if old else None  # as if the Tailscale listener was up
+    try:
+        cut = server.rotate_remote_token() if old else ask_remove(daemon, device.id)
+        cutting = asyncio.create_task(cut)
+        await phone.is_told_to_go()
+        phone.send({"type": "approve", "session_id": chat.id, "tool_call_id": "c1"})
+        await asyncio.sleep(0.3)
+        assert (task.done(), recorded) == (False, [])
+        await phone.hang_up()
+        await cutting
+        await eventually(lambda: server.client_count == 0)
+    finally:
+        server._extra_host = None
+    chat.resolve_approval("c1", False, by=COMPUTER)
+    await task
 
 
 async def ask_remove(daemon: Daemon, device_id: str) -> None:

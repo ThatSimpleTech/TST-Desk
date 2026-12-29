@@ -36,6 +36,7 @@ from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from pathlib import Path
 from typing import Any, Literal
+from weakref import WeakSet
 
 import websockets.exceptions
 from websockets.asyncio.server import Server, ServerConnection, serve
@@ -254,6 +255,9 @@ class WebSocketServer:
         self._remote_token: str = ""
         self._port: int = 0
         self._connections: set[ServerConnection] = set()
+        # Those whose key counts no more. A closing connection is still read for up to a
+        # second, and what comes in then is nobody's.
+        self._cut: WeakSet[ServerConnection] = WeakSet()
         # Connections past the handshake — the only ones a ping is meaningful
         # to, and the only ones that ever receive one.
         self._handshaken: set[ServerConnection] = set()
@@ -587,9 +591,15 @@ class WebSocketServer:
         """
         return self._device_kind.get(websocket)
 
+    def cut_off(self, device_id: str) -> list[ServerConnection]:
+        """Its connections, on which nothing counts from now on. :meth:`close_device` ends them."""
+        conns = [conn for conn, dev in self._device_of.items() if dev == device_id]
+        self._cut.update(conns)
+        return conns
+
     async def close_device(self, device_id: str) -> int:
         """Close every connection of one device (TD-5014). Returns how many."""
-        conns = [conn for conn, dev in self._device_of.items() if dev == device_id]
+        conns = self.cut_off(device_id)
         # Untracked now, so the next setup_state already reads disconnected.
         for conn in conns:
             self._device_of.pop(conn, None)
@@ -936,6 +946,7 @@ class WebSocketServer:
         remote = [
             c for c in self._connections if self.peer_is_remote(c) and c not in self._device_of
         ]
+        self._cut.update(remote)
         if remote:
             await asyncio.gather(*(_close_client(conn) for conn in remote))
         log.info("remote token rotated", extra={"extra_fields": {"dropped": len(remote)}})
@@ -1036,6 +1047,8 @@ class WebSocketServer:
             if self._on_handshake is not None:
                 await self._on_handshake(websocket)
             async for raw in websocket:
+                if websocket in self._cut:
+                    break
                 current = self._device_of.get(websocket)
                 if current is not None:
                     self._devices.touch_last_seen(current)

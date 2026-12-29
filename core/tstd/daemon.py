@@ -10746,6 +10746,7 @@ class Daemon:
 
     def _device_removed(self, device_id: str) -> None:
         self.device_trust.forget(device_id)
+        self.ws_server.cut_off(device_id)
         self.phone_alerts.removed(device_id)
 
     async def _on_handshake(self, connection: Any) -> None:
