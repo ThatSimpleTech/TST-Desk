@@ -25,6 +25,36 @@ export function shownChoice(choice: JobChoice, skipAll: boolean, origin?: JobEnt
 	return choice === "" ? (skipAll ? "all" : "ask") : choice;
 }
 
+/** What an edit would save, as far as it says what the job works on. */
+interface Work {
+	instruction: string;
+	workspace: string;
+	permissions: JobChoice;
+}
+
+/**
+ * Whether saving *draft* ends the "Work freely" of *job*. A phone that may not let a
+ * job work freely (`mayFree`) can't give one that does other work either: the engine
+ * puts it back to asking. The form says so before the save.
+ */
+export function endsFree(draft: Work, job: Chosen & Pick<JobEntry, "instruction" | "workspace">, mayFree: boolean): boolean {
+	const other = (typed: string, held: string) => typed.trim() !== "" && typed.trim() !== held.trim();
+	return (
+		!mayFree &&
+		job.permissions === "free" &&
+		draft.permissions === "free" &&
+		(other(draft.instruction, job.instruction) || other(draft.workspace, job.workspace))
+	);
+}
+
+/** Said in the form then. `skipAll` is the switch for all chats, which such a job still follows. */
+export function endsFreeNote(skipAll: boolean): string {
+	const why = "This phone may not let a job work freely, so with your change";
+	return skipAll
+		? `${why} the job follows the switch for all chats.`
+		: `${why} the job goes back to asking.`;
+}
+
 /** Whether a choice that asks would hold now: only a job the agent proposed can stand out of the switch. */
 export function mayAsk(origin: JobEntry["origin"], skipAll: boolean): boolean {
 	return !skipAll || origin === "agent";

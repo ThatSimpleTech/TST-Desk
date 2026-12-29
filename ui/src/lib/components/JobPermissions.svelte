@@ -4,7 +4,7 @@
 	// all chats, a job nobody chose for shows that.
 	import { FREE_FOR_ALL, FREE_LINE, permissionLabel } from '../chat-permissions';
 	import { freeClosed } from '../chat-permissions.svelte.js';
-	import { mayAsk, shownChoice, type JobChoice, type ShownChoice } from '../job-permissions';
+	import { endsFreeNote, mayAsk, shownChoice, type JobChoice, type ShownChoice } from '../job-permissions';
 	import type { JobEntry } from '../protocol';
 	import { settings } from '../settings.svelte.js';
 
@@ -14,12 +14,15 @@
 		origin?: JobEntry['origin'];
 		/** On a card: the select alone, named for a reader by its job. */
 		job?: string;
+		/** Saving the form as it stands ends the job's "Work freely" (`endsFree`). */
+		ends?: boolean;
 		onpick: (choice: JobChoice) => void;
 	}
-	let { choice, origin, job, onpick }: Props = $props();
+	let { choice, origin, job, ends = false, onpick }: Props = $props();
 
-	let shown = $derived(shownChoice(choice, settings.skipAllApprovals, origin));
-	let closed = $derived(choice === 'free' ? '' : freeClosed());
+	let held = $derived<JobChoice>(ends ? (origin === 'agent' ? 'ask' : '') : choice);
+	let shown = $derived(shownChoice(held, settings.skipAllApprovals, origin));
+	let closed = $derived(choice === 'free' && !ends ? '' : freeClosed());
 	let asks = $derived(mayAsk(origin, settings.skipAllApprovals));
 	let agentsUnderSwitch = $derived(settings.skipAllApprovals && origin === 'agent');
 
@@ -51,7 +54,7 @@
 		<span data-part="field-label">Permissions</span>
 		{@render select()}
 		<span class="hint" data-part="scheduled-hint hint">
-			{#if shown === 'free'}{FREE_LINE}{:else if closed}{closed}{:else if shown === 'ask'}A run waits for you when it needs a yes.{:else if shown === 'at_end'}A run does what it can, ends, and lists what it needs from you.{/if}
+			{#if ends}{endsFreeNote(shown === 'all')}{:else if shown === 'free'}{FREE_LINE}{:else if closed}{closed}{:else if shown === 'ask'}A run waits for you when it needs a yes.{:else if shown === 'at_end'}A run does what it can, ends, and lists what it needs from you.{/if}
 		</span>
 	</label>
 {/if}

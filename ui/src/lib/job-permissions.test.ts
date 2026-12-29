@@ -34,9 +34,9 @@ vi.mock("./open-file", async (orig) => ({
 
 import ScheduledPane from "./components/ScheduledPane.svelte";
 import { FREE_LINE } from "./chat-permissions";
-import { choiceFields, jobChoice, mayAsk, shownChoice } from "./job-permissions";
+import { choiceFields, endsFree, jobChoice, mayAsk, shownChoice } from "./job-permissions";
 import { jobMeta } from "./scheduled";
-import { resetScheduled, startScheduled } from "./scheduled.svelte.js";
+import { resetScheduled, scheduled, startScheduled } from "./scheduled.svelte.js";
 import { resetSettings, settings } from "./settings.svelte.js";
 
 let app: ReturnType<typeof mount> | null = null;
@@ -204,6 +204,47 @@ describe("the job form", () => {
 		settings.chatPermissions = false;
 		await edit(job());
 		expect(select()).toBeNull();
+	});
+
+	describe("on a phone that may not let a job work freely", () => {
+		const says = (text: string) => document.body.textContent?.includes(text);
+		const NOTE = "This phone may not let a job work freely, so with your change the job goes back to asking.";
+
+		it("says before the save that other work puts the job back to asking", async () => {
+			mocks.desktop = false;
+			await edit(job({ permissions: "free" }));
+			expect(select()!.value).toBe("free");
+			expect(says(NOTE)).toBe(false);
+			await fill("Instruction", "Evening brief");
+			expect(select()!.value).toBe("ask");
+			expect(says(NOTE)).toBe(true);
+			expect(select()!.querySelector<HTMLOptionElement>('option[value="free"]')!.disabled).toBe(true);
+			await fill("Instruction", "Morning brief");
+			expect(select()!.value).toBe("free");
+			expect(says(NOTE)).toBe(false);
+		});
+
+		it("says it for another folder too, and what the switch for all chats makes of it", async () => {
+			mocks.desktop = false;
+			settings.skipAllApprovals = true;
+			await edit(job({ permissions: "free" }));
+			scheduled.draft.workspace = "/ws/other";
+			await tick();
+			expect(select()!.value).toBe("all");
+			expect(says("with your change the job follows the switch for all chats.")).toBe(true);
+		});
+
+		it("says nothing when the phone may, at the computer, or about a job that asks", async () => {
+			const draft = { instruction: "Evening brief", workspace: "/ws/proj", permissions: "free" as const };
+			expect(endsFree(draft, job({ permissions: "free" }), false)).toBe(true);
+			expect(endsFree(draft, job({ permissions: "free" }), true)).toBe(false);
+			expect(endsFree({ ...draft, permissions: "at_end" }, job({ permissions: "free" }), false)).toBe(false);
+			expect(endsFree({ ...draft, instruction: " Morning brief " }, job({ permissions: "free" }), false)).toBe(false);
+			await edit(job({ permissions: "free" }));
+			await fill("Instruction", "Evening brief");
+			expect(select()!.value).toBe("free");
+			expect(says(FREE_LINE)).toBe(true);
+		});
 	});
 
 	it("does not let a phone without the permission choose Work freely", async () => {

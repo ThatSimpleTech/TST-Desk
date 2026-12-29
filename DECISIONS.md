@@ -25527,3 +25527,16 @@ Left as it was:
   run.sh`): the file is what brings it in.
 - To hold the engine's time: at most 16 scripts among one command's words, Python up to 200,000 letters. Beyond that
   a line is read as it was before.
+
+## 2026-12-29 — TD-5586: other work for a job that works freely, from a phone (Class B)
+
+- Whoever may not send "Work freely" for a chat can't give a job that works freely other work: with a new text or
+  folder the job goes back to "Ask me". That is a phone without "Skip approvals". The computer, a phone with that
+  permission and a device with full trust leave the choice as it is. Another computer can't change jobs at all.
+- Text and folder only. A job has no goal beside its text. A new time, model, limit or channel leaves the choice, and
+  so do a start by hand and a save that changes nothing. Other option: every change. Then a pause from a phone would
+  end the choice too.
+- Also in a save that pauses the job: that needs no permission, and the job would run with the new text once somebody
+  resumes it.
+- A job that the agent proposed stops following the switch for all chats as well, as "Ask me" has it for such a job.
+- The computer is told: "saved the scheduled job …, which no longer works freely."

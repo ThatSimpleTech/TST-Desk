@@ -188,6 +188,21 @@ def apply_job_edit(
     return job
 
 
+def back_to_asking(before: Job, after: Job) -> Job:
+    """*after*, asking again when *before* worked freely and the edit gave it other work.
+
+    For an edit by somebody who may not let a job work freely (TD-5586): the person
+    who chose that did so for the text and the folder the job had then. A job's goal
+    is its text. The switch for all chats is taken off an agent's job too, as the
+    choice "Ask me" does.
+    """
+    same = (before.instruction, before.workspace) == (after.instruction, after.workspace)
+    if same or before.permissions != "free":
+        return after
+    follows = after.allow_skip_all and after.origin != "agent"
+    return after.model_copy(update={"permissions": "ask", "allow_skip_all": follows})
+
+
 def _had_schedule(job: Job) -> bool:
     return job.cadence is not None or job.next_run is not None
 

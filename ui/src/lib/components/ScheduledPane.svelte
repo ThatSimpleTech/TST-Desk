@@ -43,7 +43,8 @@
 	} from '../scheduled';
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { FOLDER_FIELD, pickPath } from '../pick-folder';
-	import { jobChoice } from '../job-permissions';
+	import { above } from '../chat-permissions.svelte.js';
+	import { endsFree, jobChoice } from '../job-permissions';
 	import type { JobEntry } from '../protocol';
 	import { showHome } from '../projects.svelte.js';
 	import { findOrFetchSession, selectRow } from '../sessions.svelte.js';
@@ -68,6 +69,7 @@
 
 	let empty = $derived(jobsEmptyCopy());
 	let editing = $derived(scheduled.editingId !== null);
+	let edited = $derived(scheduled.items.find((row) => row.id === scheduled.editingId));
 	let missing = $state<Record<string, true>>({});
 	let undoable = $derived(scheduled.deleted.filter((row) => scheduled.restorable.includes(row.id)));
 
@@ -424,7 +426,8 @@
 			{#if settings.chatPermissions}
 				<JobPermissions
 					choice={scheduled.draft.permissions}
-					origin={scheduled.items.find((row) => row.id === scheduled.editingId)?.origin}
+					origin={edited?.origin}
+					ends={edited !== undefined && endsFree(scheduled.draft, edited, above().mayFree)}
 					onpick={(choice) => setDraftField('permissions', choice)}
 				/>
 			{/if}

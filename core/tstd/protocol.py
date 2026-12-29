@@ -3150,7 +3150,9 @@ class SaveJob(ClientMessage):
     allow_skip_all: bool | None = None
     #: TD-5586: whether this job's runs ask before they act, as ``set_permissions``
     #: is for a chat. On an edit, None keeps the stored choice; None on create means
-    #: ``ask``. ``free`` from a paired phone also needs ``approval_switches``.
+    #: ``ask``. ``free`` from a paired phone also needs ``approval_switches``. Without it,
+    #: a phone that changes the instruction or the workspace of a job that works freely
+    #: puts that job back to ``ask``.
     permissions: ChatPermissions | None = None
     workspace: str | None = None
     instruction: str | None = None

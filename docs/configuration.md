@@ -5143,8 +5143,11 @@ start at "Ask me". The last choices are in `approvals.yaml` beside the machine-w
 that switch is on, both places say "Work freely (all chats)". A policy file that pins
 `policy.skip_all` to `false` (`docs/managed-policy.md`) keeps every chat and job asking.
 A phone needs the same permission as for the switch ("Skip approvals") to choose "Work freely";
-the other two it may always choose. A job that already works freely it may change and start with
-"Unattended runs" alone, and that run then asks nothing. In a Grok chat the choice answers each question Grok asks, so
+the other two it may always choose. A job that already works freely it may start with "Unattended
+runs" alone, and that run then asks nothing. When a phone without "Skip approvals" changes the
+text or the folder of such a job, the job goes back to "Ask me"; the form says so before the save,
+and the computer is told. A job's goal is its text. An edit at the computer, or by a phone with
+that permission, leaves the choice as it is. In a Grok chat the choice answers each question Grok asks, so
 going back to "Ask me" counts at once. A Grok that was started while all chats worked freely
 asks nothing until it is started again.
 
