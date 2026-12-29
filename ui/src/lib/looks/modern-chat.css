@@ -1227,7 +1227,12 @@
 
 	/* A notice has the width of the chat: while it stands, the chat ends above it,
 	   and its last line stays to be read. Not over a card that asks, which needs the
-	   height, nor over the button that goes to the last line. */
+	   height, nor over the button that goes to the last line. ToastStack says how
+	   high the notice is; without one no room is left for it. */
+	:root[data-look="modern"] {
+		--toasts-height: calc(-1 * var(--space-6));
+	}
+
 	:root[data-look="modern"] main:not(:has(> :is([data-part~="bar"], [data-part~="bar-folded"]))) [data-part~="chat-list"]:not(:has([data-part~="chat-jump"])) {
 		margin-bottom: calc(var(--toasts-height, -1 * var(--space-6)) + var(--space-6));
 	}

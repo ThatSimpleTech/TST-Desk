@@ -657,6 +657,11 @@
 	   still, with the words about what is out of view over them. The tick box and
 	   the note are scrolled to. */
 	@media (max-width: 639px) and (min-device-height: 500px) {
+		/* One row of answers, until unseen-lines measures them. */
+		.card:first-child {
+			--answers-height: 56px;
+		}
+
 		.card:first-child :is(.actions, .decide) {
 			display: contents;
 		}
