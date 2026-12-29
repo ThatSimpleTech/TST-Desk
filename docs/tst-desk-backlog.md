@@ -19184,6 +19184,7 @@ else. The app still asks and still reads the answers, and the to-do loop decides
 - [x] No line about the goal, and no answer about a step or an item, in the chat, a chat opened again, its older
       messages, a copied reply, reading aloud, the search, a notice, a mail, Telegram or a scheduled report. Also when
       the line comes in pieces, is cut and continued, is bold, in a code block, or in Spanish or German
+- [x] A reply that begins with "Goal: met" or "Goal: not met", alone on the first line and with the report below it, shows the report only
 - [x] What the agent writes about its checks in the last check goes to the reply's thinking and the chat's log. The
       agent's own conversation keeps every word
 - [x] A corrected report stands below the first one, under "This replaces the reply above:", and only it is sent on
