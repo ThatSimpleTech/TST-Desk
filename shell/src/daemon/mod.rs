@@ -35,11 +35,12 @@ pub mod close_hint;
 pub mod coworker;
 mod daemon_pid;
 pub mod embeddings;
+mod engine_copy;
 #[cfg(all(test, unix))]
 pub(crate) mod fake_sidecar;
 mod keeper;
 pub(crate) mod log_files;
-pub(crate) mod replace;
+mod replace;
 mod shutdown;
 mod start;
 mod system_exit;
@@ -228,7 +229,7 @@ impl DaemonHandle {
     }
 
     /// PID of the live daemon child, if known (for the `Exit` backstop).
-    fn child_pid(&self) -> Option<u32> {
+    pub(crate) fn child_pid(&self) -> Option<u32> {
         let pid = self.child_pid.load(Ordering::Relaxed);
         (pid > 0).then_some(pid as u32)
     }
@@ -542,7 +543,7 @@ async fn run_supervision(h: DaemonHandle) {
                 stalls = 0;
                 continue;
             }
-            () = replace::ready(&engine), if gives_way => {
+            () = replace::ready(|| Some(engine.clone())), if gives_way => {
                 log::info!(
                     "tstd (pid {pid}) is of version {}, this app of {}; replacing it",
                     version.unwrap_or("not named"),
@@ -858,10 +859,18 @@ pub fn spawn_daemon(data_dir: &Path) -> Result<tokio::process::Child, String> {
     spawn_daemon_with(data_dir, &resolve_command()?)
 }
 
+fn path_text(path: &Path) -> String {
+    path.display().to_string()
+}
+
 /// The engine of this window. With *outlive* it finishes its open turns when
 /// the window is gone, and `port.json` says so (TD-5603).
 fn spawn_engine(data_dir: &Path, outlive: bool) -> Result<tokio::process::Child, String> {
     let mut argv = resolve_command()?;
+    if let Some(bundled) = bundled_sidecar().filter(|b| cfg!(windows) && argv == [path_text(b)]) {
+        let copy = engine_copy::place(&bundled, data_dir, replace::VERSION);
+        argv = vec![path_text(&copy)];
+    }
     if outlive {
         argv.push("--outlive".into());
     }

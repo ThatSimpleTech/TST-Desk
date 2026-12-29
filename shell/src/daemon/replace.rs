@@ -13,7 +13,7 @@ use futures_util::{SinkExt, StreamExt};
 use tokio_tungstenite::tungstenite::Message;
 
 use super::daemon_pid::{command_line, pid_is_alive};
-use super::{greet, working, ConnInfo};
+use super::{greet, working, ConnInfo, DaemonHandle};
 
 /// This app's version. An engine of the same build says the same.
 pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -45,32 +45,55 @@ fn started_by(command_line: &str) -> Option<u32> {
     words.next()?.parse().ok()
 }
 
+impl DaemonHandle {
+    /// Whether the engine's turns can stop between two steps and go on after a
+    /// restart. One that can names its version.
+    pub(crate) fn stops_between_steps(&self) -> bool {
+        self.conn_info().is_some_and(|c| c.engine_version.is_some())
+    }
+
+    /// Resolves when a restart of the engine cuts no step off. New turns are
+    /// held back from now on, until [`Self::go_on`].
+    pub(crate) async fn ready_to_restart(&self) {
+        ready(|| self.conn_info()).await;
+    }
+
+    pub(crate) async fn go_on(&self) {
+        if let Some(engine) = self.conn_info() {
+            release(&engine).await;
+        }
+    }
+}
+
 /// Resolves when the engine can be stopped and no work is lost by it.
-pub(crate) async fn ready(engine: &ConnInfo) {
+/// *engine* is asked each time: it may have been started again meanwhile.
+pub(super) async fn ready(engine: impl Fn() -> Option<ConnInfo>) {
     let mut idle = 0;
     loop {
-        let looked = if engine.engine_version.is_some() {
-            between_steps(engine).await
-        } else {
-            // Twice, for the moment between two turns of one run.
-            match working::count(engine).await {
-                Ok(0) => idle += 1,
-                Ok(_) => idle = 0,
-                Err(e) => log::debug!("the old engine did not say what is running: {e}"),
+        if let Some(engine) = engine() {
+            match can_stop(&engine, &mut idle).await {
+                Ok(true) => return,
+                Ok(false) => {}
+                Err(e) => log::warn!("the engine did not say whether it can stop: {e}"),
             }
-            if idle < 2 {
-                Ok(false)
-            } else {
-                still_idle(engine).await
-            }
-        };
-        match looked {
-            Ok(true) => return,
-            Ok(false) => {}
-            Err(e) => log::warn!("the engine did not say whether it can stop: {e}"),
         }
         tokio::time::sleep(LOOK_EVERY).await;
     }
+}
+
+async fn can_stop(engine: &ConnInfo, idle: &mut u32) -> Result<bool, String> {
+    if engine.engine_version.is_some() {
+        return between_steps(engine).await;
+    }
+    // Twice, for the moment between two turns of one run.
+    *idle = match working::count(engine).await? {
+        0 => *idle + 1,
+        _ => 0,
+    };
+    if *idle < 2 {
+        return Ok(false);
+    }
+    still_idle(engine).await
 }
 
 /// Every turn stops before its next model call. The engine answers when none
@@ -90,7 +113,7 @@ async fn still_idle(engine: &ConnInfo) -> Result<bool, String> {
 }
 
 /// New turns are taken again.
-pub(crate) async fn release(engine: &ConnInfo) {
+async fn release(engine: &ConnInfo) {
     if let Err(e) = drain(engine, Duration::ZERO, Duration::ZERO, false).await {
         log::warn!("the hold on new turns ends by itself: {e}");
     }

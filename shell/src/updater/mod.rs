@@ -15,6 +15,8 @@
 mod apply;
 mod drive;
 #[cfg(test)]
+mod engine_wait_test;
+#[cfg(test)]
 mod failed_update_test;
 mod fetch;
 mod managed;
@@ -32,7 +34,10 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
+use tokio::sync::oneshot;
 
+use crate::daemon::DaemonHandle;
+pub(crate) use apply::looks_like_dev_build;
 use apply::{file_sha256, spawn_helper};
 use managed::Managed;
 use plan::{load_automatic, ChosenAsset, PackageKind};
@@ -50,6 +55,9 @@ pub struct UpdateStatus {
     pub can_apply: bool,
     pub can_open_installer: bool,
     pub announce: bool,
+    /// The person chose to restart, and the agents are in the middle of a step
+    /// (TD-5603). It restarts by itself after it, or at once when asked again.
+    pub waiting: bool,
 }
 
 #[derive(Clone)]
@@ -81,6 +89,8 @@ struct Inner {
     held: Option<String>,
     /// The install that failed just before this app opened.
     failed: Option<stage::Failure>,
+    /// Ends the wait for a step: true restarts now, false not at all.
+    decide: Option<oneshot::Sender<bool>>,
 }
 
 #[derive(Clone)]
@@ -148,6 +158,7 @@ impl Updater {
             can_apply: false,
             can_open_installer: false,
             announce: false,
+            waiting: false,
         }
     }
 
@@ -164,6 +175,7 @@ impl Updater {
             guard.status.announce = interactive;
             guard.status.can_apply = false;
             guard.status.can_open_installer = false;
+            guard.status.waiting = false;
             guard.status.clone()
         };
         let _ = app.emit("update-status", &status);
@@ -215,9 +227,63 @@ impl Updater {
             return Err("this update opens in the system installer".into());
         }
         self.allow_install(app, &staged.version)?;
-        if !crate::quit_question::may_update(app).await {
+        if self.decide(true) {
             return Ok(self.snapshot());
         }
+        let daemon = app.state::<DaemonHandle>().inner().clone();
+        if daemon.stops_between_steps() {
+            if daemon.work_at_stake().await.is_some_and(|n| n > 0) {
+                self.wait_for_the_step(app, daemon, staged);
+                return Ok(self.snapshot());
+            }
+        } else if !crate::quit_question::may_update(app).await {
+            return Ok(self.snapshot());
+        }
+        self.install_and_quit(app, staged).await
+    }
+
+    /// Ends a wait for the agents' step, if there is one.
+    fn decide(&self, restart: bool) -> bool {
+        let decide = self.lock().decide.take();
+        decide.is_some_and(|decide| decide.send(restart).is_ok())
+    }
+
+    /// The agents stop before their next model call and go on after the
+    /// restart, so nothing is lost and nobody is asked. "Restart now" cuts the
+    /// step off, and "Later" lets them go on.
+    fn wait_for_the_step(&self, app: &AppHandle, daemon: DaemonHandle, staged: Staged) {
+        let (decide, decided) = oneshot::channel();
+        self.lock().decide = Some(decide);
+        self.set_waiting(app, true);
+        let (updater, app) = (self.clone(), app.clone());
+        tauri::async_runtime::spawn(async move {
+            log::info!("the update waits for the step that is running");
+            let restart = tokio::select! {
+                () = daemon.ready_to_restart() => true,
+                restart = decided => restart.unwrap_or(false),
+            };
+            updater.lock().decide = None;
+            updater.set_waiting(&app, false);
+            if !restart {
+                log::info!("the update waits until it is asked for again");
+                daemon.go_on().await;
+            } else if let Err(e) = updater.install_and_quit(&app, staged).await {
+                log::warn!("the update was not started: {e}");
+                daemon.go_on().await;
+            }
+        });
+    }
+
+    fn set_waiting(&self, app: &AppHandle, waiting: bool) {
+        self.lock().status.waiting = waiting;
+        let _ = app.emit("update-status", &self.snapshot());
+    }
+
+    async fn install_and_quit(
+        &self,
+        app: &AppHandle,
+        staged: Staged,
+    ) -> Result<UpdateStatus, String> {
         let payload = staged.payload.clone();
         let expected = staged.sha256.clone();
         let actual = tokio::task::spawn_blocking(move || file_sha256(&payload))
@@ -236,6 +302,8 @@ impl Updater {
             &stage,
             &staged.prepared,
             staged.dest.as_deref(),
+            app.state::<DaemonHandle>().child_pid(),
+            !crate::background::a_window_is_open(app),
         )?;
         stage::note_installer(&stage, installer);
         crate::request_quit(app);
@@ -305,6 +373,7 @@ pub fn install(app: &AppHandle) {
         can_apply: false,
         can_open_installer: false,
         announce: false,
+        waiting: false,
     };
     app.manage(Updater {
         inner: Arc::new(Mutex::new(Inner {
@@ -314,6 +383,7 @@ pub fn install(app: &AppHandle) {
             staged: None,
             held: None,
             failed: None,
+            decide: None,
         })),
     });
 }
@@ -386,6 +456,14 @@ pub async fn download_update(app: AppHandle) -> Result<UpdateStatus, String> {
 #[tauri::command]
 pub async fn restart_to_update(app: AppHandle) -> Result<UpdateStatus, String> {
     Updater::from_app(&app).restart(&app).await
+}
+
+/// "Later", while the update waits for a step.
+#[tauri::command]
+pub fn update_later(app: AppHandle) -> UpdateStatus {
+    let updater = Updater::from_app(&app);
+    updater.decide(false);
+    updater.snapshot()
 }
 
 #[tauri::command]

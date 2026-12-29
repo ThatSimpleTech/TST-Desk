@@ -327,7 +327,12 @@ fn replace_process(app: &AppHandle, reason: String) {
                 #[cfg(target_os = "linux")]
                 stderr_relay::restore();
                 std::process::Command::new(exe)
-                    .args(std::env::args_os().skip(1))
+                    // Only a window that is shown can fail to draw.
+                    .args(
+                        std::env::args_os()
+                            .skip(1)
+                            .filter(|arg| arg != crate::background::ARGUMENT),
+                    )
                     .env(COMPOSITING_VAR, "1")
                     .env(RELAUNCH_VAR, &reason)
                     .exec()

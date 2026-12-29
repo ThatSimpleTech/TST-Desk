@@ -130,6 +130,16 @@ pub(crate) fn window_shown(app: &AppHandle) {
     }
 }
 
+/// A window came to the front by a way that says nothing else: the task bar,
+/// a notice.
+pub(crate) fn window_focused(app: &AppHandle) {
+    if is_on() {
+        window_shown(app);
+    } else {
+        show_dock_icon(app, true);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

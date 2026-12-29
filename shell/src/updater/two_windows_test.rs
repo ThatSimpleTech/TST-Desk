@@ -128,6 +128,8 @@ fn a_windows_installer_runs_from_its_own_folder() {
         stage,
         &payload,
         Some(&dest),
+        None,
+        false,
     )
     .unwrap();
     // It waits for this process to quit, so it is still running.
