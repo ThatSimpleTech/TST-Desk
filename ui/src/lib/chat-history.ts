@@ -148,6 +148,7 @@ function historyRow(message: HistoryMessage, id: string): ChatMessage {
       siblingCount: 1,
       part: message.whole ?? undefined,
       ...(message.masked && message.text.includes("[REDACTED]") && { masked: true }),
+      ...(message.from_app && { fromApp: true }),
     };
   }
   // The daemon says what each call was, not what it returned or whether it

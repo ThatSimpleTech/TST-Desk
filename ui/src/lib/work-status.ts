@@ -9,6 +9,7 @@
 
 import type { ChatMessage, ToolBlock } from "./chat-message";
 import type { ChatState } from "./chat-store";
+import { agentWaitFor, agentWaitTitle } from "./agent-wait";
 import type { CardState } from "./protocol";
 import { SERVER_WAIT } from "./server-wait";
 import { stepWords } from "./tool-step";
@@ -19,6 +20,7 @@ export type WorkState =
 	| "checking"
 	| "waiting"
 	| "waiting_server"
+	| "waiting_agent"
 	| "waits"
 	| "done"
 	| "failed"
@@ -32,6 +34,7 @@ export const WORK_LABELS: Record<WorkState, string> = {
 	checking: "Checking",
 	waiting: "Waiting for you",
 	waiting_server: SERVER_WAIT,
+	waiting_agent: "Waiting",
 	waits: cardTitle("waiting"),
 	done: "Done",
 	failed: "Failed",
@@ -44,6 +47,7 @@ const TONES: Record<WorkState, WorkTone> = {
 	checking: "info",
 	waiting: "warning",
 	waiting_server: "info",
+	waiting_agent: "info",
 	waits: "muted",
 	done: "success",
 	failed: "danger",
@@ -74,6 +78,7 @@ export type WorkInput = Pick<
 	| "turnState"
 	| "awaitingFirstToken"
 	| "serverWait"
+	| "agentWait"
 	| "reviewRunning"
 	| "review"
 	| "undelivered"
@@ -147,6 +152,10 @@ export function workStatus(input: WorkInput): WorkStatus | null {
 	}
 	if (turnState === "running" || input.awaitingFirstToken) {
 		if (input.serverWait !== null) return status("waiting_server", "", true);
+		if (input.agentWait !== null) {
+			const now = Date.now();
+			return status("waiting_agent", agentWaitFor(input.agentWait, now), true, agentWaitTitle(input.agentWait, now));
+		}
 		if (input.undelivered) return null;
 		const step = liveStep(input);
 		if (review === null) return status("working", step, true);

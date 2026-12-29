@@ -95,12 +95,18 @@ export function rowActivity(row: ActivityRow, bound?: BoundTurn): RowActivity {
 	return activityFromRow(row);
 }
 
+/** Its turn is over, and it goes on once a command ends (TD-5602): "Waiting", with no
+ *  mark, and at work. The next turn takes the card away. */
+function wakesItself(row: Pick<ActivityRow, "attention" | "card" | "busy">): boolean {
+	return row.busy && row.card === "waiting" && !row.attention;
+}
+
 /** How the last turn ended, when the engine still marks it (TD-5523): until
  *  the chat is opened or runs again. The card says which way it needs a look. */
-function lastTurn(row: Pick<ActivityRow, "attention" | "card">): RowActivity {
+function lastTurn(row: Pick<ActivityRow, "attention" | "card" | "busy">): RowActivity {
 	const told = row.attention;
 	if (told === "needs_you" && row.card === "not_finished") return "not_finished";
-	if (told === "needs_you" && row.card === "waiting") return "waits";
+	if (row.card === "waiting" && (told === "needs_you" || wakesItself(row))) return "waits";
 	return told === "failed" || told === "cut_off" || told === "needs_you" ? told : "finished";
 }
 
@@ -128,7 +134,9 @@ function activityFromRow(row: ActivityRow): RowActivity {
 	if (row.state === "awaiting_approval") return "waiting";
 	if (row.state === "paused") return "paused";
 	if (row.state === "failed") return "failed";
-	if (row.busy && !isTerminal(row.state)) return row.waitingForServer ? "waiting_server" : "working";
+	if (row.busy && !isTerminal(row.state) && !wakesItself(row)) {
+		return row.waitingForServer ? "waiting_server" : "working";
+	}
 	return lastTurn(row);
 }
 

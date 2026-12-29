@@ -39,6 +39,7 @@ from .protocol import (
 from .provider import ChatMessage
 from .session_goal import goal_directive, parse_goal_command
 from .todo_notes import NOTE_PREFIX
+from .turn_wait import is_job_note
 from .worker_jobs import is_worker_note
 
 APP_QUALITY = "Everything the request names is there and works."
@@ -190,7 +191,7 @@ def words_of(events: Iterable[DaemonEvent]) -> list[str]:
             event.typed or event.content, [file.name for file in event.attachments or []]
         )
         for event in events
-        if isinstance(event, UserTurn) and not sent_by_app(event.content)
+        if isinstance(event, UserTurn) and not event.from_app and not sent_by_app(event.content)
     ]
 
 
@@ -202,9 +203,9 @@ def _comments(comments: Iterable[LineCommentAnchor]) -> str:
 
 
 def sent_by_app(text: str) -> bool:
-    """Whether the app sent *text*: a background worker's note, or the next step of
-    an unattended run."""
-    return is_worker_note(text) or text.startswith(CONTINUE_PREFIX)
+    """Whether the app sent *text*: a note about a background worker or a command, or the
+    next step of an unattended run."""
+    return is_worker_note(text) or is_job_note(text) or text.startswith(CONTINUE_PREFIX)
 
 
 def _quoted_last(

@@ -195,7 +195,7 @@ _AGAIN = frozenset(
     {
         *("ask_user", "exit_plan_mode", "propose_steering_edit", "schedule_propose"),
         *("fs_read", "task_list", "tool_search", "show_artifact", "consult"),
-        *("browser_wait", "shell_job_output", "shell_job_stop", "delegate_stop"),
+        *("browser_wait", "shell_job_output", "shell_job_stop", "wait_for", "delegate_stop"),
     }
 )
 #: Of those that run side by side, the ones that do more than read.
@@ -727,19 +727,18 @@ def _register_builtins(registry: ToolRegistry, *, search: SearchConfig | None = 
                     },
                     "timeout_secs": {
                         "type": "integer",
-                        "description": "Maximum time in seconds before the command is killed",
+                        "description": "After this many seconds it goes on as a background job",
                         "default": 120,
                     },
                     "background": {
                         "type": "boolean",
                         "description": "Run as a background job (dev server, watch, tail); "
-                        "returns a job id for shell_job_output and shell_job_stop",
+                        "returns a job id for shell_job_output, wait_for and shell_job_stop",
                     },
                     "on_timeout": {
                         "type": "string",
                         "enum": ["kill", "background"],
-                        "description": "At the timeout: kill (default) or keep it as a job. "
-                        "An unattended run and a delegated task cannot keep one: it is killed",
+                        "description": "kill ends it after timeout_secs instead",
                     },
                 },
                 "required": ["command"],
@@ -788,6 +787,7 @@ def create_registry(
     from .steering_edit import register_steering_edit_tool
     from .task_list import register_task_list_tool
     from .tool_search import register_tool_search_tool
+    from .wait_for import register_wait_for_tool
     from .workflow import register_workflow_tool
 
     registry = ToolRegistry()
@@ -814,6 +814,7 @@ def create_registry(
     register_tool_search_tool(registry)
     register_session_search_tool(registry)
     register_shell_job_tools(registry)
+    register_wait_for_tool(registry)
     if lsp_enabled:
         from .lsp import register_lsp_tools
 

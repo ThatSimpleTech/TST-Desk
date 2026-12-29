@@ -82,8 +82,11 @@ def tool_note(
 def polls_running(session: Session, name: str, arguments: Mapping[str, Any]) -> bool:
     """Whether the call read a job or worker of *session* that is still running (TD-5504).
 
-    With no id the call lists them all, and one still running is enough.
+    With no id the call lists them all, and one still running is enough. A wait
+    is no loop either, however often the agent waits (TD-5602).
     """
+    if name == "wait_for":
+        return True
     if name == "shell_job_output":
         jobs = session.shell_jobs.list()
         wanted = arguments.get("job_id")

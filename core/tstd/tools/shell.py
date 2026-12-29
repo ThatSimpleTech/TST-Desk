@@ -9,12 +9,12 @@ workspace as the working directory.  These rails surround it:
   environment by design (see ``keychain.py``); the filter covers the
   inherited-environment vector.
 - **Process-group kill.**  The child starts a new session
-  (``start_new_session``), so it leads its own process group.  On timeout
-  or cancel the whole group is SIGKILLed — backgrounded children cannot
-  outlive the command.  Windows has no ``killpg``: the child is spawned
-  with ``CREATE_NEW_PROCESS_GROUP`` (and ``CREATE_NO_WINDOW``, so a
-  console does not flash per command) and ``taskkill /T /F`` walks the
-  tree (TD-1406).
+  (``start_new_session``), so it leads its own process group.  On cancel,
+  and at its time with ``on_timeout: "kill"``, the whole group is
+  SIGKILLed — backgrounded children cannot outlive the command.  Windows
+  has no ``killpg``: the child is spawned with
+  ``CREATE_NEW_PROCESS_GROUP`` (and ``CREATE_NO_WINDOW``, so a console does
+  not flash per command) and ``taskkill /T /F`` walks the tree (TD-1406).
 - **No input.**  Nobody can answer a command, so it gets end of file
   rather than the daemon's own input, which would leave a question waiting
   until the timeout (TD-5503).
@@ -44,9 +44,8 @@ workspace as the working directory.  These rails surround it:
 Output streams to the timeline as ``shell_output`` events while the
 command runs, and the final result carries the exit code plus capped
 stdout/stderr sections.  ``background: true`` instead returns a job id at
-once, and ``on_timeout: "background"`` hands a command that outlives its
-timeout to the session's jobs rather than killing it (TD-5137,
-``shell_background.py``).  A non-zero exit is a normal result the model can
+once, and a command that outlives its time goes on as one of the session's
+jobs (TD-5137, TD-5602, ``shell_background.py``).  A non-zero exit is a normal result the model can
 reason about, not an error.
 
 Subprocess work uses the event loop's native subprocess support rather
@@ -685,15 +684,16 @@ async def run_shell(
     *,
     policy: ShellPolicy | None = None,
     background: bool = False,
-    on_timeout: OnTimeout = "kill",
+    on_timeout: OnTimeout = "background",
 ) -> str:
     """Run *command* in the session's workspace and return its result.
 
     Streams stdout/stderr to the timeline while the command runs, kills
-    the process group on timeout or cancel, and returns the exit code with
+    the process group on cancel, and returns the exit code with
     capped output.  Non-zero exits are normal results, not errors.
-    *background* starts a job instead and returns its id; *on_timeout*
-    ``"background"`` turns a timeout into that job (TD-5137).
+    *background* starts a job instead and returns its id.  A command that
+    outlives *timeout_secs* becomes such a job and goes on; *on_timeout*
+    ``"kill"`` ends it there (TD-5602).
 
     Raises:
         ValueError: Refusals — no session, invalid timeout, allowlist
@@ -870,16 +870,9 @@ async def _run_foreground(
         )
 
         aborted = session.cancel_requested or session.stop_turn_requested
-        not_kept = ""
         if not work_task.done() and on_timeout == "background" and not aborted:
-            from .shell_background import adopt_job, job_refusal
+            from .shell_background import adopt_job
 
-            if why := job_refusal(session):
-                # Killed all the same, so the result says why (TD-5579).
-                not_kept = (
-                    f'. on_timeout "background" was not followed: {why.partition(";")[0]}. '
-                    "Give a long command a larger timeout_secs, or run it in parts"
-                )
             header = await adopt_job(
                 session, command, proc, work_task, route, timeout_secs, guard=guard, watch=watch
             )
@@ -895,7 +888,7 @@ async def _run_foreground(
             elif session.stop_turn_requested:
                 header = f"stopped — {detail}"
             else:
-                header = f"timed out after {timeout_secs}s — {detail}{not_kept}"
+                header = f"timed out after {timeout_secs}s — {detail}"
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(work_task, timeout=_KILL_GRACE_SECS)
             # Reap the direct child even if drains are stuck on a pipe

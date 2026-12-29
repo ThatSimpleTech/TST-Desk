@@ -268,6 +268,7 @@ from .keychain import (
     get_api_key,
     store_api_key,
 )
+from .left_processes import end_left
 from .line_comments import LineCommentError, build_comments_turn
 from .local_servers import loopback_answers, scan_local_servers
 from .local_time import local_zone, sent_now
@@ -468,6 +469,7 @@ from .protocol import (
     EndpointModel,
     EndpointModels,
     EndSession,
+    EndWait,
     ExportAudit,
     ExportUsage,
     ExtractAttachment,
@@ -876,6 +878,7 @@ from .turn_seal import (
     open_turn,
     repair_cut_conversation,
 )
+from .turn_wait import wake
 from .undo_keeper import UndoKeeper
 from .undo_store import close_all as close_undo_stores
 from .voice import (
@@ -1621,6 +1624,8 @@ def _turn_mark(event: TurnComplete) -> Literal["failed", "cut_off", "needs_you"]
     """What a turn that ended leaves on its chat's row until somebody opens it (TD-5523)."""
     if event.failed:
         return "cut_off" if event.error_code == INTERRUPTED_BY_RESTART else "failed"
+    if event.card is not None and event.card.wakes:
+        return None  # it goes on by itself (TD-5602)
     # Whatever its card calls it (TD-5607): work that is done stays quiet, the rest wants a look.
     wants_a_look = event.card is not None and event.card.state not in ("unchecked", "done")
     return "needs_you" if wants_a_look or event.outcome == "needs_you" else None
@@ -4867,7 +4872,7 @@ class Daemon:
                 if sid in self._restore_pending:
                     row = await self._waiting_row(record, tail)
                     self._waiting_rows[sid] = row
-                    if row[3] is not None:
+                    if await self._waited_for_a_command(sid) or row[3] is not None:
                         # Nobody has to open it for its turn to go on.
                         await self._restore_one(record)
                 if await self._index_behind(sid, tail):
@@ -4884,6 +4889,18 @@ class Daemon:
                 )
             self._start_step(f"checked {done}/{len(order)} chats")
         return caught
+
+    async def _waited_for_a_command(self, session_id: str) -> bool:
+        """End the commands that a crash left of a chat, whether or not anybody opens it
+        again: one may hold a port. True when the chat was to go on after one (TD-5602)."""
+        left = await asyncio.to_thread(self._session_persist.load_jobs, session_id)
+        if not isinstance(left, dict) or read_only() is not None:
+            return False
+        await asyncio.to_thread(end_left, left)
+        if left.get("waits") is True:
+            return True
+        await write_off_loop(self._session_persist.save_jobs, session_id, None)
+        return False
 
     async def _waiting_row(
         self, record: SessionRecord, tail: LogTail | None
@@ -6192,6 +6209,20 @@ class Daemon:
 
         if isinstance(msg, RetryTurn):
             return await self._handle_retry_turn(msg)
+
+        if isinstance(msg, EndWait):
+            found = self.session_registry.get(msg.session_id)
+            if found is not None and found.end_wait():
+                return None
+            why = f"Session {msg.session_id!r} not found"
+            if found is not None:
+                why = "This chat waits for nothing now."
+            return build_error(
+                "session_not_found" if found is None else "nothing_waits",
+                why,
+                session_id=msg.session_id,
+                in_reply_to=msg.type,
+            )
 
         if isinstance(msg, ExtractAttachment):
             found = self.session_registry.get(msg.session_id)
@@ -7983,7 +8014,10 @@ class Daemon:
         # TD-5263: and schedule proposals.
         await expire_restored_schedule(sess, loaded.events)
         # TD-5137: so did its background shell jobs.
-        await sess.shell_jobs.expire_restored(loaded.events)
+        # What a crash left of them is ended now (TD-5602).
+        await sess.shell_jobs.restore(
+            loaded.events, await asyncio.to_thread(self._session_persist.load_jobs, session_id)
+        )
         # TD-5299: and its background workers.
         await restore_workers(sess, loaded.events)
         if stood is None:
@@ -8031,6 +8065,9 @@ class Daemon:
                 await self._first_prompt(sess, run.charter)
         if kept is not None and no_run is not None:
             await tell_cannot_go_on(sess, kept, no_run, self._notify_unattended_stop)
+        if not goes_on and not follow:
+            # TD-5602: the chat waited for a command, which the restart ended.
+            await wake(sess)
         log.info(
             "revived session",
             extra={
@@ -8646,6 +8683,11 @@ class Daemon:
             await write_off_loop(self._session_persist.save_asks, sess.id, row)
 
         sess.asks.save = _save_asks
+
+        async def _keep_jobs(row: dict[str, Any] | None) -> None:
+            await write_off_loop(self._session_persist.save_jobs, sess.id, row)
+
+        sess.shell_jobs.keep = _keep_jobs
 
         async def _save_accepted(message_id: str) -> None:
             await write_off_loop(self._session_persist.append_accepted, sess.id, message_id)

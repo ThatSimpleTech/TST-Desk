@@ -182,6 +182,7 @@ from .protocol import (
     TodoLoopKind,
 )
 from .provider import ChatMessage, ToolDefinition, content_as_text
+from .shell_jobs import JOB_READERS
 from .task_list import (
     ITEM_MAX_CHARS,
     LIST_MAX_ITEMS,
@@ -1302,7 +1303,7 @@ class TurnTodoLoop:
             [
                 (name, arguments)
                 for change, (name, arguments, result) in zip(changes, ran, strict=True)
-                if (change or name == "shell_job_output") and took_effect(result)
+                if (change or name in JOB_READERS) and took_effect(result)
             ]
         )
         if root is not None:
@@ -2411,7 +2412,8 @@ class TurnTodoLoop:
         """Ask about words without work: they only say what comes next, or the *unrun*
         commands came back for want of a goal. It is one question, and a turn gets it once."""
         self.promise_asked = True
-        await self._note(messages, promise_question(unrun))
+        running = [job.job_id for job in self.session.shell_jobs.list() if job.status == "running"]
+        await self._note(messages, promise_question(unrun, running))
         await self.asked_for_work()
 
     async def asked_for_work(self) -> None:

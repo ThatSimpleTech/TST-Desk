@@ -1376,7 +1376,8 @@
     "line_comments": null,
     "typed": null,
     "attachments": null,
-    "masked": null
+    "masked": null,
+    "from_app": false
   },
   "user_turn_steer": {
     "type": "user_turn",
@@ -1396,7 +1397,8 @@
     "line_comments": null,
     "typed": null,
     "attachments": null,
-    "masked": null
+    "masked": null,
+    "from_app": false
   },
   "user_turn_line_comments": {
     "type": "user_turn",
@@ -1418,7 +1420,8 @@
     ],
     "typed": null,
     "attachments": null,
-    "masked": null
+    "masked": null,
+    "from_app": false
   },
   "user_turn_run_permissions": {
     "type": "user_turn",
@@ -1446,7 +1449,8 @@
     "line_comments": null,
     "typed": null,
     "attachments": null,
-    "masked": null
+    "masked": null,
+    "from_app": false
   },
   "user_message_accepted": {
     "type": "user_message_accepted",
@@ -1477,7 +1481,8 @@
         "line_comments": null,
         "typed": null,
         "attachments": null,
-        "masked": null
+        "masked": null,
+        "from_app": false
       },
       {
         "type": "assistant_delta",
@@ -2233,7 +2238,8 @@
     "card": {
       "state": "needs_you",
       "line": "Which login is for the host?",
-      "more": 1
+      "more": 1,
+      "wakes": false
     },
     "not_loaded": null,
     "not_run": null,
@@ -2262,7 +2268,8 @@
     "card": {
       "state": "not_finished",
       "line": "A test still fails, so it may not work.",
-      "more": 0
+      "more": 0,
+      "wakes": false
     },
     "not_loaded": null,
     "not_run": null,
@@ -2291,7 +2298,8 @@
     "card": {
       "state": "done",
       "line": "One part was left out.",
-      "more": 0
+      "more": 0,
+      "wakes": false
     },
     "not_loaded": null,
     "not_run": null,
@@ -2325,7 +2333,8 @@
     "card": {
       "state": "not_finished",
       "line": "Some of it is left. Write \"continue\" to go on.",
-      "more": 0
+      "more": 0,
+      "wakes": false
     },
     "not_loaded": null,
     "not_run": null,
@@ -2354,7 +2363,8 @@
     "card": {
       "state": "not_finished",
       "line": "Some of it is left. Write \"continue\" to go on.",
-      "more": 0
+      "more": 0,
+      "wakes": false
     },
     "not_loaded": null,
     "not_run": null,
@@ -2383,7 +2393,8 @@
     "card": {
       "state": "unchecked",
       "line": "CHANGELOG.md was changed after the last test.",
-      "more": 0
+      "more": 0,
+      "wakes": false
     },
     "not_loaded": null,
     "not_run": null,
@@ -2417,7 +2428,8 @@
     "card": {
       "state": "done",
       "line": "An older test still fails.",
-      "more": 0
+      "more": 0,
+      "wakes": false
     },
     "not_loaded": null,
     "not_run": null,
@@ -3257,7 +3269,8 @@
         "status": "running",
         "exit_code": null,
         "started_at": 1760000000.0,
-        "ended_at": null
+        "ended_at": null,
+        "awaited": false
       },
       {
         "job_id": "job-2",
@@ -3265,7 +3278,8 @@
         "status": "exited",
         "exit_code": 1,
         "started_at": 1760000010.0,
-        "ended_at": 1760000070.0
+        "ended_at": 1760000070.0,
+        "awaited": false
       }
     ]
   },
@@ -4607,7 +4621,8 @@
         "folded_turns": 2,
         "masked": null,
         "corrects": false,
-        "whole": "w0f1e2d3c4b5a6978"
+        "whole": "w0f1e2d3c4b5a6978",
+        "from_app": false
       },
       {
         "role": "user",
@@ -4617,7 +4632,8 @@
         "folded_turns": 0,
         "masked": null,
         "corrects": false,
-        "whole": null
+        "whole": null,
+        "from_app": false
       },
       {
         "role": "assistant",
@@ -4635,7 +4651,8 @@
         "folded_turns": 0,
         "masked": null,
         "corrects": false,
-        "whole": null
+        "whole": null,
+        "from_app": false
       }
     ],
     "user_turns": 3,
@@ -4661,7 +4678,8 @@
         "folded_turns": 0,
         "masked": null,
         "corrects": false,
-        "whole": null
+        "whole": null,
+        "from_app": false
       }
     ],
     "truncated": true,
@@ -5329,6 +5347,7 @@
     "detach",
     "edit_rule",
     "end_session",
+    "end_wait",
     "extract_attachment",
     "fork_from",
     "get_instruction_stack",
@@ -5360,6 +5379,10 @@
     "stop_turn",
     "user_message"
   ],
+  "end_wait": {
+    "type": "end_wait",
+    "session_id": "session_id"
+  },
   "compact_context": {
     "type": "compact_context",
     "session_id": "session_id",
@@ -5456,6 +5479,18 @@
     "continues": true,
     "clean": true,
     "corrects": true
+  },
+  "turn_wait": {
+    "type": "turn_wait",
+    "seq": 1,
+    "session_id": "session_id",
+    "waiting": {
+      "job_id": "job_id",
+      "command": "command",
+      "until": 1.0,
+      "why": "why"
+    },
+    "woken_by": "job"
   },
   "steering_written": {
     "type": "steering_written",

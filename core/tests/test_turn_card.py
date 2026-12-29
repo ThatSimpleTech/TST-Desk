@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from tstd.alert_text import message_for
-from tstd.goal_end import NEVER_MADE, NO_ANSWER
+from tstd.goal_end import NEVER_MADE, NO_ANSWER, WRITE_WHEN_READY
 from tstd.protocol import (
     GoalCheck,
     HeldAsk,
@@ -210,7 +210,7 @@ ROWS: list[tuple[str, str | None, list[TurnNeed], list[TurnNeed], GoalCheck | No
         [need("blocked")],
         [],
         goal("needs_user", "the third measurement ends at about 3 AM", waits=True),
-        "Waiting | The third measurement ends at about 3 AM.",
+        f"Waiting | {WRITE_WHEN_READY}",
     ),
     (
         "a file changed after the test",
@@ -333,12 +333,12 @@ def test_each_ending_has_its_title_and_sentence(row: Any) -> None:
         (
             [{"waits_for": "the third measurement ends at about 3 AM"}],
             [],
-            "Waiting | The third measurement ends at about 3 AM.",
+            f"Waiting | {WRITE_WHEN_READY}",
         ),
         (
             [{"waits_for": "the bank's list"}, {"waits_for": "the parcel"}],
             [],
-            "Waiting | The bank's list. | 1 more thing",
+            f"Waiting | {WRITE_WHEN_READY}",
         ),
         ([{"waits_for": "the parcel"}], [need("open")], f"Not finished | {LEFT}"),
         (
@@ -353,6 +353,39 @@ def test_a_blocked_step_speaks_in_the_agents_words(
 ) -> None:
     needs, items = blocked(*steps)
     assert said(make_card("needs_you", [*needs, *beside], [], None, items)) == wanted
+
+
+@pytest.mark.parametrize(
+    ("steps", "answer", "wanted"),
+    [
+        ([{"waits_for": "the build ends"}], None, "Waiting | The build ends."),
+        (
+            [{"waits_for": "the build ends"}, {"waits_for": "the parcel"}],
+            None,
+            "Waiting | The build ends. | 1 more thing",
+        ),
+        ([{}], goal("needs_user", "the build, job-1", waits=True), "Waiting | The build, job-1."),
+    ],
+)
+def test_it_says_what_it_waits_for_when_that_wakes_the_agent(
+    steps: list[dict[str, str]], answer: GoalCheck | None, wanted: str
+) -> None:
+    """TD-5602: else it is for the person to write, and the card says that."""
+    needs, items = blocked(*steps)
+    made = make_card("needs_you", needs, [], answer, items, wakes=True)
+    assert said(made) == wanted and made is not None and made.wakes
+    alone = make_card("needs_you", needs, [], answer, items)
+    assert said(alone) == f"Waiting | {WRITE_WHEN_READY}"
+    assert alone is not None and not alone.wakes
+
+
+@pytest.mark.parametrize(
+    ("says", "beside"), [({"ask": ASK}, []), ({"waits_for": "the build"}, [need("open")]), ({}, [])]
+)
+def test_only_a_card_that_waits_is_woken(says: dict[str, str], beside: list[TurnNeed]) -> None:
+    needs, items = blocked(says)
+    made = make_card("needs_you", [*needs, *beside], [], None, items, wakes=True)
+    assert made is not None and made.state != "waiting" and not made.wakes
 
 
 def test_the_steps_words_win_over_the_goal_lines() -> None:

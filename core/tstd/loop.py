@@ -231,7 +231,7 @@ from .tools.pictures import with_compact_pictures
 from .tools.results import ToolResult as DispatchResult
 from .tools.tool_search import TOOL_SEARCH_NAME
 from .tools.typed_text import mask_typed_text
-from .turn_card import goal_answer, make_card
+from .turn_card import goal_answer, make_card, waiting_words
 from .turn_fold import FoldState, fold_long_turn
 from .turn_images import drop_unsendable_images
 from .turn_outcome import TurnEnding, turn_ending, waits_for_answer
@@ -245,6 +245,7 @@ from .turn_place import (
     told_of_stop,
     turn_spend,
 )
+from .turn_wait import GO_ON, inject_job_notes, stop_with_the_turn, wake
 from .valid_text import valid_json_text
 from .worker_jobs import STOPPED_CODE
 from .worker_turn import inject_worker_notes, owes_the_turn, wait_for_workers
@@ -605,6 +606,7 @@ async def _emit_turn_complete(
     if session.turn_place is not None and session.turn_place.resumed:
         await close_cut_calls(session)
     await session.workers.stop_all("the turn failed" if failed else "the turn ended")
+    await stop_with_the_turn(session)
     # What they had goes into the chat now (TD-5574): the next message starts with
     # it, also after a restart, which forgets what no turn was told yet.
     await inject_worker_notes(session, session.conversation)
@@ -618,6 +620,7 @@ async def _emit_turn_complete(
     card = None
     if ending is not None:
         goal = goal_answer(session.event_log.all_events)
+        waits = session.shell_jobs.waited_for(waiting_words(goal, session.task_list))
         card = make_card(
             ending.outcome,
             ending.needs,
@@ -625,7 +628,10 @@ async def _emit_turn_complete(
             goal,
             session.task_list,
             held=session.asks.waiting,
+            wakes=bool(waits),
         )
+        if card is not None and card.wakes:
+            await session.shell_jobs.leave(waits)
     await session.event_log.add(
         TurnComplete(
             session_id=session.id,
@@ -727,6 +733,7 @@ async def _refuse_prompt(
             typed=queued.typed,
             attachments=queued.attachments,
             masked=False,
+            from_app=queued.from_app,
             seq=1,
         )
     )
@@ -742,12 +749,13 @@ def brain_opens_this_message(
 ) -> bool:
     """Whether the team's "Brain opens every message" applies to this turn.
 
-    An unattended run's continue prompts are not the person's messages: the
+    An unattended run's continue prompts, and a turn that the app starts since a
+    command ended (TD-5602), are not the person's messages: the
     Brain opens the run, and its steps go on with the chat's count (TD-5393
     review), or every step would be a Brain call. The mark is on the queued
     message itself, so the person's own message is never taken for one.
     """
-    if queued.autonomy_step:
+    if queued.autonomy_step or queued.from_app:
         return False
     if session.brain_every_message is not None:
         return session.brain_every_message()
@@ -2789,7 +2797,7 @@ async def agent_loop(
     ) -> Follows:
         """2g. Execute a reply's tool calls. *call_ids* are all that it has, *before* is how
         many messages stand before it, and *cut* the step a restart cut in these calls."""
-        nonlocal last_batch
+        nonlocal last_batch, _session_start
         assert tool_dispatcher is not None
         batch = _batch_calls(calls)
         ids = [str(calls[index]["id"]) for index in sorted(calls)]
@@ -2827,6 +2835,12 @@ async def agent_loop(
             collected=collected,
             left=left,
         )
+        if not session.autonomy:
+            # TD-5602: the clock cap is for work, as in sit_out.
+            _session_start += session.waited_secs
+            if session.delegate_runtime is not None:
+                session.delegate_runtime.session_start = _session_start
+        session.waited_secs = 0.0
         # Cancel ends the session. Stop seals the turn after the
         # tool results are on the transcript, so the next
         # message is not a dangling tool call.
@@ -2906,6 +2920,9 @@ async def agent_loop(
             joined += await inject_worker_notes(session, messages)
             if joined:
                 return "goes_on"
+        # TD-5602: a command that ended while it worked is news to it.
+        if await inject_job_notes(session, messages):
+            return "goes_on"
         # TD-5466: an unanswered step question is asked again; an
         # answer the loop acted on (an undo, a reopened item) goes on.
         if await steps.at_turn_end(messages, response_id) == "retry":
@@ -3096,6 +3113,8 @@ async def agent_loop(
             session.compaction_summarizer.turn_over(
                 session.conversation, more_waiting=session.pending_user_messages > 0
             )
+        # TD-5602: a command that ended as the last turn did starts one of its own.
+        await wake(session)
         # 1. Wait for user input
         queued = await session.wait_for_user_message()
         if queued is None:
@@ -3118,6 +3137,7 @@ async def agent_loop(
         session.open_steering(queued.id)
         # TD-5299: a fresh count of background workers for this turn.
         session.workers.begin_turn()
+        await session.shell_jobs.begin_turn()
         session.steer_arrived.clear()
         # TD-5134: user_prompt hooks see the message before anything acts
         # on it; a block keeps it out of the conversation.
@@ -3230,6 +3250,8 @@ async def agent_loop(
             hook_context = "\n\n".join([*session.hooks.pending_context, prompt_hooks.context])
             session.hooks.pending_context = []
             provider_content = with_hook_context(provider_content, hook_context.strip())
+            # TD-5602: the commands that ended since the last turn, before the message.
+            await inject_job_notes(session, messages)
             await stands.at("start", n=len(messages))
             messages.append(ChatMessage(role="user", content=provider_content, turn_id=queued.id))
             # TD-5587: before the chat shows it, so that whatever it shows the agent has,
@@ -3244,6 +3266,7 @@ async def agent_loop(
                     line_comments=queued.line_comments,
                     typed=queued.typed,
                     attachments=queued.attachments,
+                    from_app=queued.from_app,
                     seq=1,
                 )
             )
@@ -3438,7 +3461,7 @@ async def agent_loop(
             config.loop.enforcement,
             config.loop.review,
             config.loop.review_rounds,
-            message=queued.typed or queued.display,
+            message=GO_ON if queued.from_app else queued.typed or queued.display,
             retry=queued.retry,
             place=place,
             at_work=at_work,
@@ -3965,6 +3988,8 @@ async def agent_loop(
                 session.steer_arrived.clear()
                 # TD-5299: a background worker that settled meanwhile.
                 steered += await inject_worker_notes(session, messages)
+                # TD-5602: a background command that ended meanwhile.
+                steered += await inject_job_notes(session, messages)
                 if session.loaded_skills != skills_before:
                     # A /skill in the steer: the prompt was assembled at
                     # 2b, before it loaded, so the call that reads the

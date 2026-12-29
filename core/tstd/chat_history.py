@@ -21,7 +21,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from .attachments import IMAGE_NOTE_OPENING
-from .chat_history_rows import digest, has_images, message_text, plain, rows_and_first, typed_text
+from .chat_history_rows import digest, has_images, message_text, plain, rows_and_first, said_text
 from .compaction import is_window_turn, summary_user_turns
 from .hooks import HOOK_BLOCKED_NOTE
 from .logging import redact_structure
@@ -253,7 +253,7 @@ def _same_words(message: ChatMessage, shown: str) -> bool:
     if has_images(message.content):
         cut = shown.rfind(IMAGE_NOTE_OPENING)
         shown = shown if cut < 0 else shown[:cut]
-    return plain(typed_text(message.content)) == plain(shown)
+    return plain(said_text(message.content)) == plain(shown)
 
 
 def _numbering_agrees(

@@ -369,7 +369,7 @@ def _yes_needs(run: str, shortfall: str | None, files: str | None, *, again: boo
     text = f" Yes needs a check that passes after your last edit, and the last one {shortfall}. "
     if shortfall == NOT_ENDED:
         or_else = ", or run it again" if again else f", but {NOT_TWICE}"
-        return f"{text}Read it with shell_job_output until it ends{or_else}."
+        return f"{text}Wait for its end with wait_for{or_else}."
     if shortfall == SHOWED_NOTHING:
         return f"{text}Look at what you changed, or check it {look}"
     then = f"run a check of the result that passes and changes nothing; {NOT_TWICE}"

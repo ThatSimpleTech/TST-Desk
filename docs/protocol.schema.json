@@ -697,6 +697,22 @@
     "session_id"
    ]
   },
+  "EndWait": {
+   "description": "End the wait the running turn is in (TD-5602).\n\nThe agent waits with `wait_for` for a background command or a time. The person may tell it to go on without; the command runs on. The daemon answers with the `turn_wait` that ends it.",
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "end_wait"
+    },
+    "session_id": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "type",
+    "session_id"
+   ]
+  },
   "CompactContext": {
    "description": "Compact the conversation now (TD-5109).\n\nWithout `user_index`: everything before the last user turn becomes a summary (`/compact` and the gauge's button). With it (\"Summarize from here\"): that user turn and everything after it become a summary, and earlier turns stay verbatim. `user_index` counts user turns from 0, as `fork_from` does. `guidance` heads the summary and decides what it keeps. Refused while a turn is in flight.",
    "type": "object",
@@ -6331,6 +6347,11 @@
       }
      ],
      "default": null
+    },
+    "from_app": {
+     "description": "Additive (TD-5602): no person wrote it. The app started the turn, because a background command ended; `content` says it in one sentence.",
+     "default": false,
+     "type": "boolean"
     }
    },
    "required": [
@@ -9195,7 +9216,7 @@
    ]
   },
   "TurnCard": {
-   "description": "The card that ends a turn, made by the engine alone (TD-5607).\n\nEvery place that tells the person how a turn ended shows this, and none has words of its own: `state` is the title and `line` the one plain sentence below it, null when the title says all. `needs_you` asks them something and `waiting` says what comes without them, both in the agent's words. `more` counts what else is asked of them.",
+   "description": "The card that ends a turn, made by the engine alone (TD-5607).\n\nEvery place that tells the person how a turn ended shows this, and none has words of its own: `state` is the title and `line` the one plain sentence below it, null when the title says all. `needs_you` asks them something and `waiting` says what comes without them, both in the agent's words. `more` counts what else is asked of them. `wakes`: the app goes on by itself once that has come (TD-5602). A `waiting` without it asks them to write.",
    "type": "object",
    "properties": {
     "state": {
@@ -9217,6 +9238,10 @@
      "default": 0,
      "minimum": 0,
      "type": "integer"
+    },
+    "wakes": {
+     "default": false,
+     "type": "boolean"
     }
    },
    "required": [
@@ -10387,6 +10412,11 @@
       }
      ],
      "default": null
+    },
+    "awaited": {
+     "description": "Additive (TD-5602): the turn is over, and the chat goes on once this ends.",
+     "default": false,
+     "type": "boolean"
     }
    },
    "required": [
@@ -10446,6 +10476,134 @@
    ],
    "x-counted-on": [
     "jobs"
+   ]
+  },
+  "TurnWaitsFor": {
+   "description": "What a turn waits for (TD-5602): a background command, a time, or the first of both.",
+   "type": "object",
+   "properties": {
+    "job_id": {
+     "description": "The background command, as `shell_jobs` lists it; null when it waits for a time.",
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "command": {
+     "anyOf": [
+      {
+       "maxLength": 500,
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "until": {
+     "description": "Unix seconds; null without a time.",
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "why": {
+     "description": "What the agent says it waits for.",
+     "default": "",
+     "maxLength": 2000,
+     "type": "string"
+    }
+   },
+   "x-counted-on": [
+    "job_id",
+    "command",
+    "until",
+    "why"
+   ]
+  },
+  "TurnWokenBy": {
+   "description": "What woke the agent. `stop`: the turn was stopped while it waited.",
+   "type": "string",
+   "enum": [
+    "job",
+    "time",
+    "message",
+    "go_on",
+    "stop"
+   ]
+  },
+  "TurnWait": {
+   "description": "The running turn waits for something, or something woke the agent (TD-5602).",
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "turn_wait"
+    },
+    "seq": {
+     "description": "Monotonic per-session event sequence",
+     "exclusiveMinimum": 0,
+     "type": "integer"
+    },
+    "ts": {
+     "description": "When the session's event log took it, Unix seconds (TD-5457). Kept on disk and in every replay; null or absent for an event logged before the daemon stamped them.",
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "session_id": {
+     "type": "string"
+    },
+    "waiting": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/TurnWaitsFor"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "woken_by": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/TurnWokenBy"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    }
+   },
+   "required": [
+    "type",
+    "seq",
+    "session_id"
+   ],
+   "x-left-out-when-null": [
+    "ts"
+   ],
+   "x-counted-on": [
+    "waiting",
+    "woken_by"
    ]
   },
   "WorkerState": {
@@ -18446,6 +18604,11 @@
       }
      ],
      "default": null
+    },
+    "from_app": {
+     "description": "Additive (TD-5602): as on `user_turn`. The app began this turn, not the person.",
+     "default": false,
+     "type": "boolean"
     }
    },
    "required": [
@@ -21605,6 +21768,9 @@
      "$ref": "#/$defs/RetryTurn"
     },
     {
+     "$ref": "#/$defs/EndWait"
+    },
+    {
      "$ref": "#/$defs/CompactContext"
     },
     {
@@ -22119,6 +22285,7 @@
      "revoke_policy_rule": "#/$defs/RevokePolicyRule",
      "fork_from": "#/$defs/ForkFrom",
      "retry_turn": "#/$defs/RetryTurn",
+     "end_wait": "#/$defs/EndWait",
      "compact_context": "#/$defs/CompactContext",
      "set_branch": "#/$defs/SetBranch",
      "preview_restore_files": "#/$defs/PreviewRestoreFiles",
@@ -22412,6 +22579,9 @@
     },
     {
      "$ref": "#/$defs/ShellJobs"
+    },
+    {
+     "$ref": "#/$defs/TurnWait"
     },
     {
      "$ref": "#/$defs/WorktreeState"
@@ -22762,6 +22932,7 @@
      "todo_loop": "#/$defs/TodoLoop",
      "goal_check": "#/$defs/GoalCheck",
      "shell_jobs": "#/$defs/ShellJobs",
+     "turn_wait": "#/$defs/TurnWait",
      "worktree_state": "#/$defs/WorktreeState",
      "stop_check": "#/$defs/StopCheck",
      "hook_run": "#/$defs/HookRun",

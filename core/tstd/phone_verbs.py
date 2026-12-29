@@ -122,6 +122,7 @@ PHONE_OPEN: frozenset[str] = frozenset(
         "duplicate_preset",
         "edit_rule",
         "end_session",
+        "end_wait",
         "export_usage",
         "extract_attachment",
         "fork_from",

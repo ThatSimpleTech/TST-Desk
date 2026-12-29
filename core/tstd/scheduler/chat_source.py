@@ -151,7 +151,7 @@ def _plain(value: object) -> str | None:
 
 def _from_events(events: list[DaemonEvent]) -> str | None:
     for event in events:
-        if isinstance(event, UserTurn):
+        if isinstance(event, UserTurn) and not event.from_app:
             text = _plain(event.content)
             if text is not None:
                 return text

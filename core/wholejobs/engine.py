@@ -204,12 +204,15 @@ class Engine:
         await self._over()
         return code
 
-    async def kill(self) -> None:
-        """End it in the middle of everything, with all it started, as a power cut would."""
+    async def kill(self, *, alone: bool = False) -> None:
+        """End it in the middle of everything, with all it started, as a power cut would.
+
+        With *alone* only the engine ends, as when it crashes: what it started runs on.
+        """
         if self._process is None:
             raise EngineError("there is no engine to kill")
         self._count()
-        for pid in _others():
+        for pid in [int(self.runs[-1]["pid"])] if alone else _others():
             with contextlib.suppress(ProcessLookupError):
                 os.kill(pid, signal.SIGKILL)
         await self._process.wait()
