@@ -411,6 +411,7 @@
 /* ── One of a few, side by side: one soft strip, the chosen one lifted ── */
 
 :root[data-look="modern"] [data-part~="settings-choices"],
+:root[data-look="modern"] [data-part~="asks-answer"],
 :root[data-look="modern"] [data-part~="settings-seg"] {
 	gap: 0;
 	padding: 2px;
@@ -418,7 +419,7 @@
 	background: var(--modern-soft);
 }
 
-:root[data-look="modern"] [data-part~="choices"] > [data-part~="settings-choice"] {
+:root[data-look="modern"] [data-part~="choices"] > :is([data-part~="settings-choice"], [data-part~="asks-pick"]) {
 	min-width: 64px;
 	padding: 4px var(--space-3);
 	border: 0;
@@ -429,11 +430,11 @@
 	text-align: center;
 }
 
-:root[data-look="modern"] [data-part~="choices"] > [data-part~="settings-choice"]:hover:not(:disabled) {
+:root[data-look="modern"] [data-part~="choices"] > :is([data-part~="settings-choice"], [data-part~="asks-pick"]):hover:not(:disabled) {
 	color: var(--color-ink);
 }
 
-:root[data-look="modern"] [data-part~="choices"] > [data-part~="settings-choice"][data-state~="active"] {
+:root[data-look="modern"] [data-part~="choices"] > :is([data-part~="settings-choice"], [data-part~="asks-pick"])[data-state~="active"] {
 	background: var(--modern-raised);
 	color: var(--color-ink);
 	box-shadow: 0 1px 2px rgb(0 0 0 / 0.14);

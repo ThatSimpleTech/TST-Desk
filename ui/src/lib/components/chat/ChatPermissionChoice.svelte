@@ -16,7 +16,7 @@
 	// Another computer's chat is set there: no computer may let another's chat
 	// work freely. Shown only when it said that it does, which is all we know.
 	const elsewhere = $derived(machineNameFor(session.sessionId));
-	const shown = $derived(elsewhere === null ? settings.chatPermissions : session.permissions === "free");
+	const shown = $derived(elsewhere === null ? settings.chatPermissions : ["at_end", "free"].includes(session.permissions));
 	const forAll = $derived(elsewhere === null && settings.skipAllApprovals);
 	const label = $derived(forAll ? FREE_FOR_ALL : permissionLabel(session.permissions));
 	const closed: Record<ChatPermissions, string> = $derived({

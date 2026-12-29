@@ -1,7 +1,8 @@
 <script lang="ts">
 	// The card of HeldAsksBar: one row for each thing that waits. A command or a
 	// file is shown as it will run, as on the approval card, with its reason.
-	// The button stands under the last row, so all of it was on screen first.
+	// One press answers every row, so the card says how much of the list was not
+	// in view yet, as the approval card does for a long command.
 	import { onMount, untrack } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
 	import { callParts, diffHeadline, workerLine } from '../approval';
@@ -15,6 +16,7 @@
 	import { ANSWER_TEXT_MAX, toggle } from '../question';
 	import { REDACTED } from '../redact';
 	import { hasHidden, reveal } from '../reveal';
+	import { UnseenLines } from '../unseen-lines.svelte.js';
 	import CardSign from './CardSign.svelte';
 	import Icon from './Icon.svelte';
 	import ProposalLine from './ProposalLine.svelte';
@@ -34,6 +36,8 @@
 	);
 	const locked = $derived(held.sent || waiting !== null);
 	const half = $derived(asks.some((ask) => isHalf(choices.get(ask.id)!)));
+
+	const unseen = new UnseenLines();
 
 	// The live region is on the page before its text, so it is read.
 	let announced = $state(false);
@@ -128,7 +132,7 @@
 
 <article
 	class="card"
-	data-part="held-card question-card card card-box"
+	data-part="asks-card question-card card card-box"
 	data-state={folded ? 'folded' : undefined}
 	tabindex="-1"
 	aria-label={title}
@@ -144,23 +148,23 @@
 			<span class="title" data-part="question-title card-title title">{title}</span>
 		</header>
 
-		<ul class="list" data-part="held-list">
+		<ul class="list" data-part="asks-list" {@attach unseen.watch}>
 			{#each asks as ask (ask.id)}
 				{@const allow = choices.get(ask.id)!.allow}
-				<li class="row" data-part="held-row" data-kind={ask.kind}>
+				<li class="row" data-part="asks-row" data-kind={ask.kind}>
 					{#if isQuestion(ask)}
 						{@render questions(ask)}
 					{:else}
 						<div class="top">
 							<span class="name" data-part="approval-title">
-								{reveal(ask.summary)}{#if ask.decision_class === 'C' && ask.kind === 'call'}<span class="danger" data-part="held-danger">{' · dangerous'}</span>{/if}
+								{reveal(ask.summary)}{#if ask.decision_class === 'C' && ask.kind === 'call'}<span class="danger" data-part="asks-danger">{' · dangerous'}</span>{/if}
 							</span>
-							<span class="answer" data-part="held-answer segmented" role="group" aria-label={`Your answer to: ${ask.summary}`}>
+							<span class="answer" data-part="asks-answer choices" role="group" aria-label={`Your answer to: ${ask.summary}`}>
 								{#each answerLabels(ask) as { yes, label } (label)}
 									<button
 										type="button"
 										class="pick"
-										data-part="held-pick button button-quiet"
+										data-part="asks-pick choice"
 										data-state={allow === yes ? 'active' : undefined}
 										aria-pressed={allow === yes}
 										disabled={locked}
@@ -182,6 +186,11 @@
 		</ul>
 
 		<footer class="actions" data-part="question-actions card-actions actions">
+			{#if unseen.long}
+				<p class="more" class:more--seen={unseen.count === 0} data-part="approval-more" data-state={unseen.count === 0 ? 'seen' : undefined}>
+					{unseen.count} more {unseen.count === 1 ? 'line' : 'lines'} to scroll to
+				</p>
+			{/if}
 			{#if held.notice !== null}<p class="notice" data-part="question-notice notice" role="alert">{held.notice}</p>{/if}
 			{#if waiting !== null}<p class="hint" data-part="question-waiting" role="status">{waiting}</p>{/if}
 			{#if held.sent}<p class="hint" data-part="question-waiting" role="status">Sending your answer…</p>{/if}
@@ -295,7 +304,8 @@
 		cursor: pointer;
 	}
 
-	.pick[aria-pressed='true'],
+	/* Weaker than a look's own mark for the chosen one. */
+	.pick:where([aria-pressed='true']),
 	.option[aria-pressed='true'] {
 		color: var(--color-ink);
 		background: var(--color-sunken);
@@ -346,14 +356,20 @@
 	.hint,
 	.rest,
 	.warn,
+	.more,
 	.notice {
 		margin: 0;
 		font-size: var(--text-xs);
 		color: var(--color-ink-secondary);
 	}
 
-	.warn {
+	.warn,
+	.more {
 		color: var(--color-warn);
+	}
+
+	.more--seen {
+		visibility: hidden;
 	}
 
 	.notice {

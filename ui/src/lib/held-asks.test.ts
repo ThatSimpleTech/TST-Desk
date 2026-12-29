@@ -48,7 +48,7 @@ function come(event: Record<string, unknown>): void {
 const waits = (...asks: HeldAsk[]): void => come({ type: "asks_waiting", asks });
 const buttons = (): HTMLButtonElement[] => [...target.querySelectorAll<HTMLButtonElement>("button")];
 const words = (el: Element): string => (el.textContent ?? "").replace(/\s+/g, " ").trim();
-const rows = (): Element[] => [...target.querySelectorAll('[data-part~="held-row"]')];
+const rows = (): Element[] => [...target.querySelectorAll('[data-part~="asks-row"]')];
 const go = (): HTMLButtonElement => target.querySelector<HTMLButtonElement>('[data-part~="question-send"]')!;
 
 function press(label: string, root: Element = target): void {
