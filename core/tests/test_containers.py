@@ -212,9 +212,9 @@ def test_a_container_has_its_name_and_at_most_one_network(tmp_path: Path) -> Non
 
     assert not [a for a in argv() if a.startswith(("--name", "--stop-timeout"))]
     assert argv(name="tst-desk-1")[3:6] == [
+        "--network=none",
         "--name=tst-desk-1",
         "--stop-timeout=0",
-        "--network=none",
     ]
     joined = [a for a in argv(name="tst-desk-2", join="tst-desk-1") if "network" in a]
     assert joined == ["--network=container:tst-desk-1"]

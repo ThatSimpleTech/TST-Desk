@@ -245,12 +245,12 @@ def container_argv(
     elif ":" in ws_text:
         raise SandboxError("workspace path cannot contain colon")
     argv = [runtime, "run", "--rm"]
-    if name is not None:
-        argv.extend([f"--name={name}", "--stop-timeout=0"])
     if join is not None:
         argv.append(f"--network=container:{join}")
     elif _network_denied(network):
         argv.append("--network=none")
+    if name is not None:
+        argv.extend([f"--name={name}", "--stop-timeout=0"])
     if memory_mb is not None:
         if memory_mb < 1:
             raise SandboxError("container memory cap must be at least 1 MB")
