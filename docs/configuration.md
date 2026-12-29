@@ -2165,7 +2165,10 @@ the folder; its `worktree_state` note says why, and `tst run` prints it.
   files that are in no commit are listed with a tick each: Merge back commits the ticked ones,
   and the folder is kept when you leave one out. The repository's own `pre-commit` hook runs
   first; when it refuses, its words are shown and nothing is merged. One made with husky where
-  husky isn't installed in the worktree can't run: the merge goes on and says so. If the check is
+  husky isn't installed in the worktree can't run: the merge goes on and says so. When the hook's
+  words or its exit code 127 say that something is not there (`eslint: not found`, `Cannot find
+  module`), as `node_modules` isn't in a new worktree, **Merge without the check** stands beside
+  the refusal. It merges the ticked files without the hook, and says so (TD-5608). If the check is
   cut off, the files it had put aside are put back (TD-5605). An
   unchanged worktree is removed whichever you pick. The session then works in the main checkout. While
   it closes, a new message to the session is refused with a note to send it again (TD-5161).

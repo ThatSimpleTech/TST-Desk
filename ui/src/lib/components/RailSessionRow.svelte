@@ -84,7 +84,7 @@
 	// the edge, and the press seems to do nothing: Modern and Retro bring it into
 	// view, and again when the next step is higher than the one before.
 	$effect(() => {
-		void [menuOpen, confirming, moving, renaming, closingTree, sessions.worktreeAsk];
+		void [menuOpen, confirming, moving, renaming, closingTree, sessions.worktreeAsk, sessions.refusalWithoutCheck];
 		if (open && look.current !== 'classic') wrap?.scrollIntoView?.({ block: 'nearest' });
 	});
 	let activity = $derived(liveActivity(row));
