@@ -351,6 +351,12 @@ def seccomp_file() -> Path:
     return path
 
 
+def _filter_fd(taken: Sequence[int]) -> int:
+    """The highest of 3 to 9 that is not in *taken*. ``sh`` is dash on Debian
+    and Ubuntu, and dash redirects one-digit numbers only."""
+    return next(fd for fd in range(_SECCOMP_FD, 2, -1) if fd not in taken)
+
+
 @dataclass(frozen=True)
 class SandboxPlan:
     """What one sandboxed command is wrapped in."""
@@ -364,11 +370,17 @@ class SandboxPlan:
     def shell_text(self) -> str:
         """The line the host shell ``exec``s, so the spawned pid stays the
         process-group leader the timeout and cancel kills reach. The host
-        shell opens the filter on fd 9 before the exec."""
-        text = "exec " + shlex.join(self.argv)
-        if self.seccomp is not None:
-            text += f" {_SECCOMP_FD}< {shlex.quote(str(self.seccomp))}"
-        return text
+        shell opens the filter on fd 9 before the exec, or on another number
+        when 9 is one of ``pass_fds``: it took that one's place, and the
+        command died with "Bad file descriptor" (TD-5592)."""
+        argv = self.argv
+        if self.seccomp is None:
+            return "exec " + shlex.join(argv)
+        fd = _filter_fd(self.pass_fds)
+        if fd != _SECCOMP_FD:
+            at = argv.index("--seccomp") + 1
+            argv = [*argv[:at], str(fd), *argv[at + 1 :]]
+        return f"exec {shlex.join(argv)} {fd}< {shlex.quote(str(self.seccomp))}"
 
 
 # ── Guarded names ─────────────────────────────────────────────────────

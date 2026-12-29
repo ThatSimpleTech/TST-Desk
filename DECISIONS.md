@@ -24516,3 +24516,36 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - Other events take the waiting pieces with them into the log. Other option: they wait too. A Stop or a question
   would come a tenth of a second late.
 - Answers from the Grok CLI are not joined: it hands over its text in its own way, and that wasn't measured.
+
+## 2026-12-28 — TD-5592: a closed-off space that stays open for a chat (Class B)
+
+- A small program inside (`box_runner.py`) starts the commands. Other option: a new bubblewrap for each command that
+  joins the first one. bubblewrap 0.11 can join a user and a process namespace, but not the network, where the servers
+  listen, nor the mounts with `/tmp`.
+- The process object of a command in the space is asyncio's own, on a transport of ours (`box_process.py`). Other
+  option: a class with the same methods. The shell tool, the background jobs and `proc_lifecycle` reach into the
+  transport, and what asyncio does on a late exit or an open pipe would have to be written again. The price: it uses
+  a class that asyncio doesn't document. Tried on Python 3.11 to 3.14.
+- A command waits at a gate before it starts, and the engine learns its number out here from the kernel
+  (`SCM_CREDENTIALS`), not from the command. So Stop, the time limit and the memory cap reach it as they reach any
+  other, and none of them can come too early.
+- The memory cap is asked of systemd from outside, for the waiting process (`busctl`, `StartTransientUnit`), because
+  `systemd-run` in the space doesn't reach it. If the scope can't be made the command isn't started, as today. Without
+  `busctl`, which comes with systemd, it runs without a cap.
+- The runner can't be looked into by the commands (`PR_SET_DUMPABLE`). They are the same user in the same space, and
+  one could take the engine's socket out of it. Ending the runner stays possible; that ends the whole space.
+- A checkout's Python reads the runner from its input. Other options: its path, which the space may cover, and `-c`,
+  which puts 7 KB into the command line that `ps` shows.
+- To reach a port in there, the runner makes a socket in the space and hands it out; the engine connects it. Nothing
+  listens in the space, and the data doesn't go through the runner.
+- When the number of the port is taken out here on either address, the passage has another number on both. A browser
+  may take either address for `localhost`.
+- With the list of websites on, `NO_PROXY` names `localhost`, `127.0.0.1` and `::1`. In the space those are the
+  space itself, and the proxy outside refused them.
+- A mount lies on a file, not on a name. When an editor saves `AGENTS.md` by putting a new file in its place, Linux
+  takes the mount away, and a process in the space could write the new one. The same goes for a hidden file. That is
+  so today as well, for a background job; a space that stays open has more time for it. `ChatBox.fits` compares the
+  files, so the shell tool can open a new space before the next command. A process that is already in there keeps its
+  chance until then.
+- The seccomp filter moves from file number 9 to the next lower free one when 9 is taken. Other option: a number from
+  20 up. dash, which is `sh` on Debian and Ubuntu, only takes one digit there and reads `20<` as the word `20`.

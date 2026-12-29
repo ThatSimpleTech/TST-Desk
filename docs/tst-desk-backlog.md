@@ -18356,3 +18356,30 @@ the test of such a quit failed in 5 of 40 runs.
 - [x] A test holds that write back and quits meanwhile; without the change it fails
 
 **Size:** 1 · **Depends on:** TD-5303 · **Status:** Done
+
+### TD-5592 — A closed-off space that stays open for a chat
+
+In the closed-off space for commands (TD-5138) every command gets a space of its own, which ends with it. A server
+is gone before the next command can ask it, `/tmp` is empty again, and nothing outside reaches a port in there. So
+the agent can't start a web page and look at it, and people leave the space off.
+
+The space itself, used by nothing yet:
+
+- [x] `ChatBox` opens one space for a folder and keeps it. Each command is started in it and has the same face as any
+      other: output, errors, exit code, process group, time limit, background job
+- [x] A server and the files in `/tmp` are there for the next command
+- [x] A port in it is reached from this computer, on `127.0.0.1` and `::1`, under the same number when that is free
+- [x] The walls are those of `build_plan` and hold as long as it is open. It says when a wall would stand elsewhere
+      now, because the settings changed or a shut file was replaced
+- [x] Nothing is left when it ends: closed, ended from within, or its engine killed
+- [x] A command keeps the memory cap it has today. The space has none of its own
+- [x] The packaged app is its own runner (`tstd --box-runner`), so no Python is needed for that
+- [x] A command no longer dies with "Bad file descriptor" when its way to the listed websites has file number 9
+
+Still to come: the shell tool uses it, one for each chat; `.git` open but for its settings; caches of its own; the
+list of websites; the switch in Settings.
+
+- [ ] Commands of a chat run in its space, and a new one is opened when it ended or no longer fits
+- [ ] Settings, Permissions: "Run commands in a closed-off space"
+
+**Size:** 8 · **Depends on:** TD-5138, TD-5306, TD-5116 · **Status:** In progress
