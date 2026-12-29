@@ -97,7 +97,7 @@ from __future__ import annotations
 import asyncio
 import json
 from bisect import bisect
-from collections.abc import Callable, Container, Mapping, Sequence
+from collections.abc import Callable, Collection, Container, Mapping, Sequence
 from copy import copy
 from dataclasses import astuple, replace
 from hashlib import sha256
@@ -465,6 +465,8 @@ async def add_note(session: Session, messages: list[ChatMessage], text: str) -> 
     """
     if messages and (messages[-1].role == "tool" or messages[-1].check):
         last = messages[-1]
+        if session.does_again and text in content_as_text(last.content):
+            return  # a restart cut the turn right after it was said (TD-5587)
         messages[-1] = replace(last, content=_with_text(last.content, text))
     else:
         messages.append(ChatMessage(role="user", content=text, steer=True, check=True))
@@ -532,8 +534,10 @@ class TurnTodoLoop:
         message: str = "",
         retry: bool = False,
         place: Mapping[str, Any] | None = None,
+        at_work: Collection[str] = (),
     ) -> None:
-        """*message*, *retry* and *place*: see :meth:`_begin`."""
+        """*message*, *retry* and *place*: see :meth:`_begin`. *at_work*: with *place*, the
+        calls that the turn has yet to count: it was in the middle of them (TD-5587)."""
         self.session = session
         self.mode: LoopEnforcement = mode
         self.review: LoopReview = review
@@ -555,6 +559,7 @@ class TurnTodoLoop:
         # without it (:meth:`no_answer`).
         self._question: _Question | None = None
         self._quiet = False
+        self._at_work = frozenset(at_work)
         # What a change that came back unrun was to write, while the turn has changed
         # nothing; and whether the agent was told. The last ending named what an earlier
         # turn left, and so does the comparison of a turn that goes on with it.
@@ -570,7 +575,7 @@ class TurnTodoLoop:
         """Start on *message*, which the person typed: all that is counted from it.
 
         *retry*: it is a failed turn, tried again; *place*: where the turn stood
-        (:meth:`place`) when a restart cut its wait for the model server.
+        (:meth:`place`) when a restart cut it off.
         """
         session = self.session
         self.tool_calls = 0
@@ -715,7 +720,7 @@ class TurnTodoLoop:
             self.names_dropped = self.compares and says_go_on(message)
             if self.touched:
                 self._sent(session.task_list)
-        if retry:
+        if retry and not place:  # the place has what it did, counted
             self._count_before()
 
     async def follow_goal(self) -> None:
@@ -764,8 +769,9 @@ class TurnTodoLoop:
         )
         return turn.typed or turn.content
 
-    def place(self) -> dict[str, Any]:
-        """Where the turn stands, for the chat's row: a restart goes on from there."""
+    def place(self, *, midway: bool = False) -> dict[str, Any]:
+        """Where the turn stands, for the chat's row and ``turn.json``: a restart goes on
+        from there. *midway*: the calls of a reply are about to run."""
         steps = self.session.goal_steps
         return {
             **{name: getattr(self, name) for name in _PLACE},
@@ -775,7 +781,7 @@ class TurnTodoLoop:
             "ended": self.work.ended - self._ended_before,
             "unmerged": self.unmerged.place(),
             "question": self._question.place() if self._question is not None else None,
-            "steps": steps.place() if steps is not None else {},
+            "steps": steps.place(midway=midway) if steps is not None else {},
         }
 
     def _stand_at(self, place: Mapping[str, Any]) -> None:
@@ -816,6 +822,8 @@ class TurnTodoLoop:
 
         session, root = self.session, self._root()
         for call, back in calls_of_last_turn(session.event_log.all_events):
+            if call.tool_call_id in self._at_work:
+                continue
             self.work.track([(call.name, call.arguments, _result(call, back))], root)
             if call.name == "task_list" and back.status == "success":
                 self.work.works_on(self._taken_up())
@@ -1133,6 +1141,11 @@ class TurnTodoLoop:
         if root is not None and not self.session.autonomy and self.session.delegate_depth < 1:
             await self.work.files.before(calls, root, self.never_made)
             await self.unmerged.before(calls, root)
+
+    def ran_already(self, calls: Sequence[tuple[str, Mapping[str, Any]]]) -> None:
+        """Those of the batch that ran before a restart: nobody can see any more what the
+        files held before them, so their words say what they changed (TD-5587)."""
+        self.work.files.forget(calls)
 
     async def after_batch(
         self,

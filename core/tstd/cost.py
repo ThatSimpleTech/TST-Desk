@@ -349,6 +349,21 @@ class CostTracker:
         """
         self._turn_calls = []
 
+    def go_on_from(self, before: CallRecord) -> None:
+        """The turn goes on after a restart (TD-5587): *before* is what it had used, which
+        the session and the day have already (``carry``)."""
+        self._turn_calls.append(before)
+
+    def turn_words(self) -> tuple[int, int, int | None]:
+        """The turn's prompt tokens, its completion tokens, and the cached ones if told."""
+        calls = self._turn_calls
+        cached = self.turn_cached_tokens() if self.turn_cache_reported() else None
+        return (
+            sum(c.prompt_tokens for c in calls),
+            sum(c.completion_tokens for c in calls),
+            cached,
+        )
+
     def record(
         self,
         tier: TierName,

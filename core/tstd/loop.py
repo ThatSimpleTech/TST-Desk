@@ -229,7 +229,18 @@ from .tools.typed_text import mask_typed_text
 from .turn_fold import FoldState, fold_long_turn
 from .turn_images import drop_unsendable_images
 from .turn_outcome import TurnEnding, turn_ending
+from .turn_place import (
+    CallsLeft,
+    TurnFile,
+    calls_left,
+    close_cut_calls,
+    cut_reply,
+    shown_as,
+    told_of_stop,
+    turn_spend,
+)
 from .valid_text import valid_json_text
+from .worker_jobs import STOPPED_CODE
 from .worker_turn import inject_worker_notes, owes_the_turn, wait_for_workers
 from .workspace_trust import trusted_imports
 from .worktree_config import config_home, refresh_config
@@ -439,6 +450,9 @@ async def _interactive_guard(
             "progress guard pause",
             extra={"extra_fields": {"session_id": session.id, "summary": guard.pause_reason}},
         )
+        # Nothing else knows after a restart that the turn waits here.
+        if session.turn_place is not None:
+            await session.turn_place.waits_for_person(guard.pause_reason)
         await _pause_as_stuck(session, guard.pause_reason)
         if session.cancel_requested:
             return False
@@ -446,6 +460,8 @@ async def _interactive_guard(
             await _finish_stopped_turn(session, tier, turn_start, tracker)
             return False
         guard.on_resume()
+        if session.turn_place is not None:
+            await session.turn_place.goes_on()
     return True
 
 
@@ -609,6 +625,8 @@ async def _emit_turn_complete(
     ``failure`` is what the window's card says about it (TD-5530).
     ``not_run`` names the calls that never ran for want of a goal (TD-5524).
     """
+    if session.turn_place is not None and session.turn_place.resumed:
+        await close_cut_calls(session)
     await session.workers.stop_all("the turn failed" if failed else "the turn ended")
     # What they had goes into the chat now (TD-5574): the next message starts with
     # it, also after a restart, which forgets what no turn was told yet.
@@ -1322,6 +1340,9 @@ def _keychain_failure(error: KeychainError) -> StreamResult:
     )
 
 
+#: What a step leads to: the next one, the turn's end, or the end of the whole loop.
+Follows = Literal["goes_on", "over", "closed"]
+
 _Reoffer = Callable[[TierConfig, CalibratedTokenCounter], list[ProviderToolDefinition] | None]
 
 
@@ -1675,6 +1696,7 @@ async def _dispatch_and_append_results(
     *,
     refused: Mapping[str, str] | None = None,
     collected: list[DispatchResult] | None = None,
+    left: CallsLeft | None = None,
 ) -> list[ToolNote]:
     """Execute tool calls and append their results to the conversation.
 
@@ -1682,6 +1704,11 @@ async def _dispatch_and_append_results(
     progress-guard note per result (:class:`ToolNote`).
     A call in *refused* comes back unrun with its text (TD-5466).
     *collected* receives the results in call order.
+
+    Each result is in the chat as soon as its call and those before it have
+    ended, and saved then when the call must not run twice: a restart in the
+    middle finds every call that ran (TD-5587). *left* is what such a restart
+    left of these calls.
     """
     # Build (tool_call_id, name, arguments) list for batch dispatch
     dispatch_items: list[tuple[str, str, dict[str, Any]]] = []
@@ -1698,51 +1725,60 @@ async def _dispatch_and_append_results(
     # Dispatch (parallel-safe tools run concurrently). A refused call never
     # reaches the dispatcher; its result says why (TD-5466).
     refused = refused or {}
+    left = left or CallsLeft()
+    place = session.turn_place
     # A helper's files are told in the chat of whoever sent it (TD-5579).
     top = session.delegate_depth == 0
     steering = await asyncio.to_thread(steers_later.look, session.workspace_path) if top else {}
-    ran = await dispatcher.dispatch_many(
-        [item for item in dispatch_items if item[0] not in refused], session
-    )
-    ran_by_id = {r.tool_call_id: r for r in ran}
     results: list[DispatchResult] = []
+    notes: list[ToolNote] = []
+    ended: dict[str, DispatchResult] = dict(left.results)
     for call_id, call_name, _ in dispatch_items:
-        if call_id in refused:
-            results.append(
-                DispatchResult(
-                    tool_call_id=call_id,
-                    name=call_name,
-                    status="error",
-                    output=refused[call_id],
-                    error_code=GATE_CODE,
+        if call_id in refused and call_id not in ended:
+            ended[call_id] = DispatchResult(
+                tool_call_id=call_id,
+                name=call_name,
+                status="error",
+                output=refused[call_id],
+                error_code=GATE_CODE,
+            )
+    to_run = [item for item in dispatch_items if item[0] not in ended]
+    in_order = iter(dispatch_items)
+    upcoming = next(in_order, None)
+    one_by_one = asyncio.Lock()
+
+    async def append_ended() -> bool:
+        """Append the results that are next in call order. Whether there were any."""
+        nonlocal upcoming
+        found = False
+        while upcoming is not None and upcoming[0] in ended:
+            call_id, _, arguments = upcoming
+            upcoming = next(in_order, None)
+            r = ended.pop(call_id)
+            await append(r, arguments)
+            found = True
+        return found
+
+    async def append(r: DispatchResult, args: Mapping[str, Any]) -> None:
+        """Append one result as a tool role message and emit its events."""
+        results.append(r)
+        if r.tool_call_id not in left.logged:
+            await session.event_log.add(
+                ToolResultEvent(
+                    session_id=session.id,
+                    tool_call_id=r.tool_call_id,
+                    status=r.status,
+                    output=r.output,
+                    truncated=r.truncated,
+                    error_code=r.error_code,
+                    diff=r.diff,
+                    allowed_by=list(r.allowed_by),
+                    transcript=list(r.transcript),
+                    hooks=list(r.hooks),
+                    waits_for="goal" if refused.get(r.tool_call_id) in _NO_GOAL_YET else None,
+                    seq=1,
                 )
             )
-        elif call_id in ran_by_id:
-            results.append(ran_by_id.pop(call_id))
-    results.extend(ran_by_id.values())
-    if collected is not None:
-        collected.extend(results)
-    by_id = {item[0]: item for item in dispatch_items}
-    notes: list[ToolNote] = []
-
-    # Append results as tool role messages and emit events
-    for r in results:
-        await session.event_log.add(
-            ToolResultEvent(
-                session_id=session.id,
-                tool_call_id=r.tool_call_id,
-                status=r.status,
-                output=r.output,
-                truncated=r.truncated,
-                error_code=r.error_code,
-                diff=r.diff,
-                allowed_by=list(r.allowed_by),
-                transcript=list(r.transcript),
-                hooks=list(r.hooks),
-                waits_for="goal" if refused.get(r.tool_call_id) in _NO_GOAL_YET else None,
-                seq=1,
-            )
-        )
         # One-time checkpoint degradation notices (TD-705), e.g. a
         # non-git workspace or pre-existing uncommitted changes.
         if r.checkpoint_notice is not None:
@@ -1766,16 +1802,15 @@ async def _dispatch_and_append_results(
                 )
             )
 
-        messages.append(
-            ChatMessage(
-                role="tool",
-                content=_tool_message_content(r),
-                tool_call_id=r.tool_call_id,
+        if r.tool_call_id not in left.told:
+            messages.append(
+                ChatMessage(
+                    role="tool",
+                    content=_tool_message_content(r),
+                    tool_call_id=r.tool_call_id,
+                )
             )
-        )
         note_tool_result(session, r.name, r.status, diff=r.diff, output=r.output)
-        item = by_id.get(r.tool_call_id)
-        args: Mapping[str, Any] = item[2] if item is not None else {}
         notes.append(
             tool_note(
                 r.name,
@@ -1785,6 +1820,35 @@ async def _dispatch_and_append_results(
                 waiting=r.status == "success" and polls_running(session, r.name, args),
             )
         )
+        if place is not None:
+            place.has_result(r.tool_call_id, r.error_code)
+
+    async def on_result(r: DispatchResult) -> None:
+        async with one_by_one:
+            must_stay = place is not None and place.began(r.tool_call_id) is not None
+            if place is not None and place.leaves:
+                # TST Desk stops and the turn goes on after it: a call that did nothing
+                # yet runs then, and a card that nobody answered is asked again.
+                told = told_of_stop(r) if must_stay else None
+                if told is None:
+                    await place.did_nothing(r.tool_call_id)
+                    return
+                if told is not r or told.error_code == STOPPED_CODE:
+                    await place.was_cut()
+                r = told
+            ended[r.tool_call_id] = r
+            if await append_ended() and must_stay:
+                await session.conversation_changed()
+
+    await append_ended()
+    if to_run:
+        await dispatcher.dispatch_many(to_run, session, on_result=on_result)
+        # A call that no other one waits for any more, when one before it was left out.
+        for call_id, _, arguments in dispatch_items:
+            if call_id in ended:
+                await append(ended.pop(call_id), arguments)
+    if collected is not None:
+        collected.extend(results)
     if top:
         root = session.workspace_path
         told = await asyncio.to_thread(steers_later.written, session.id, root, steering)
@@ -2630,6 +2694,230 @@ async def agent_loop(
             )
 
     _iterations = 0
+    # What the running turn counts; each turn sets them anew.
+    # Model calls this turn has made, and the last tool batch: where a
+    # message sent mid-turn joins it (TD-5112).
+    turn_step = 0
+    last_batch: list[str] = []
+    # A message that waited goes on with a turn that ended on words.
+    answered = False
+    # TD-5502: the last reply was cut in plain text, and the next call
+    # goes on from it.
+    went_on = False
+    # LIVE2-13: the agent was told that its replies came empty.
+    empty_told = False
+    # Where the turn ends, once its last reply is in or the app's own
+    # question gets no answer (TurnTodoLoop.no_answer).
+    todo_end: TodoEnd | None = None
+    # TD-5587: the loop's calls, the lead count and the step, as they were before the
+    # call or after the reply that ``turn.json`` is about.
+    counted = (0, 0, 0)
+
+    # ── What follows a reply ────────────────────────────────────────
+    # Each of these runs right after the model's reply, and once more for a
+    # reply whose calls or end a restart cut (TD-5587).
+
+    async def run_calls(
+        content: str,
+        calls: dict[int, dict[str, str | int]],
+        call_ids: list[str],
+        *,
+        before: int,
+        cut: TurnFile | None = None,
+    ) -> Follows:
+        """2g. Execute a reply's tool calls. *call_ids* are all that it has, *before* is how
+        many messages stand before it, and *cut* the step a restart cut in these calls."""
+        nonlocal last_batch
+        assert tool_dispatcher is not None
+        batch = _batch_calls(calls)
+        ids = [str(calls[index]["id"]) for index in sorted(calls)]
+        refused: dict[str, str] = {}
+        left = CallsLeft()
+        if cut is None:
+            # TD-5466: the reply's first line answers the last step's
+            # question; then the gate decides which calls run.
+            await steps.on_reply(content, messages, batch)
+            goal_in_batch = sets_goal(batch)
+            for ident, (name, arguments) in zip(ids, batch, strict=True):
+                why = steps.refusal(name, arguments, goal_in_batch=goal_in_batch)
+                if why is not None:
+                    refused[ident] = why
+            await todo.see_files(batch)
+            steps.before_batch()
+            await stands.at("batch", n=before, ids=ids, refused=refused)
+        else:
+            refused = {str(k): str(v) for k, v in cut.step.get("refused", {}).items()}
+            reply = cut_reply(messages, cut)
+            if reply is not None:
+                left = calls_left(cut, reply, session.event_log.all_events, messages)
+            await todo.see_files(batch)
+            todo.ran_already(
+                [call for ident, call in zip(ids, batch, strict=True) if ident in left.results]
+            )
+        collected: list[DispatchResult] = []
+        notes = await _dispatch_and_append_results(
+            tool_dispatcher,
+            session,
+            messages,
+            calls,
+            refused=refused,
+            collected=collected,
+            left=left,
+        )
+        # Cancel ends the session. Stop seals the turn after the
+        # tool results are on the transcript, so the next
+        # message is not a dangling tool call.
+        if session.cancel_requested:
+            return "over"
+        if session.stop_turn_requested:
+            await _finish_stopped_turn(session, tier, turn_start, tracker)
+            return "over"
+        if not session.autonomy and session.delegate_depth < 1:
+            guard.note_tools(notes)
+        ran = [
+            (call, result)
+            for call, result in zip(batch, collected, strict=False)
+            if result.error_code != GATE_CODE
+        ]
+        await todo.after_batch(messages, [call for call, _ in ran], [result for _, result in ran])
+        await steps.after_batch(messages, batch, collected)
+        # TD-5524: no goal, and no message says what to do: more
+        # of the same helps nobody, so the person is told.
+        if steps.gave_up_on_goal:
+            await _emit_turn_complete(
+                session,
+                tier,
+                turn_start,
+                tracker,
+                ending=turn_ending(todo, steps, stop_check),
+            )
+            session.snapshot_branches()
+            return "over"
+        if session.autonomy and session.autonomy_class_c:
+            await _emit_turn_complete(session, tier, turn_start, tracker)
+            session.snapshot_branches()
+            return "over" if await advance_autonomy(session) else "closed"
+        # The batch is answered; a message sent while it ran
+        # joins before the next model call (2c.6, TD-5112).
+        last_batch = call_ids
+        return "goes_on"
+
+    async def after_text(
+        content: str, finish_reason: str | None, reply_cap: int, *, was_go_on: bool
+    ) -> bool:
+        """Read a reply in words. Whether the turn goes on at once: it was cut (TD-5502)."""
+        nonlocal went_on
+        await steps.on_reply(content, messages)
+        # TD-5502: text cut at the cap is not the end of the turn.
+        if not (
+            text_cut(content, finish_reason) and goes_on(config.provider_retry, went_on=was_go_on)
+        ):
+            return False
+        went_on = True
+        await steps.at_cut(messages)
+        # Plan mode refuses a write, so its note would send the model in vain.
+        files = writes_files() and not router.plan_mode
+        await add_note(session, messages, cut_text_note(reply_cap, files=files))
+        return True
+
+    async def turn_ends(response_id: str | None) -> Follows:
+        """2h. The model ended the turn with the reply of *response_id*. The done-check may
+        send it back to work (TD-5124).
+
+        TD-5299: not while a background worker is alive or its
+        note is owed. Wait for it with no model call, then go on.
+        """
+        nonlocal todo_end
+        if owes_the_turn(session):
+            await wait_for_workers(session)
+            if session.cancel_requested:
+                return "over"
+            if session.stop_turn_requested:
+                await _finish_stopped_turn(session, tier, turn_start, tracker)
+                return "over"
+            session.steer_arrived.clear()
+            joined = await inject_steers(
+                session,
+                messages,
+                step=turn_step,
+                after_tool_call_ids=[],
+                claude_global_fallback=config.steering.claude_global_fallback,
+            )
+            joined += await inject_worker_notes(session, messages)
+            if joined:
+                return "goes_on"
+        # TD-5466: an unanswered step question is asked again; an
+        # answer the loop acted on (an undo, a reopened item) goes on.
+        if await steps.at_turn_end(messages, response_id) == "retry":
+            return "goes_on"
+        # TD-5459: open items send the model back; a finished list
+        # starts a review round; a round that changed nothing, or the last
+        # one loop.review_rounds allows, ends it, once the reply says how
+        # the work compares with the goal.
+        no_goal = steps.gave_up_on_goal
+        todo_end = "end" if no_goal else await todo.at_turn_end(messages, response_id)
+        return "goes_on"
+
+    def spending() -> dict[str, Any]:
+        """What the turn has used so far, for ``turn.json``."""
+        now = time.time()
+        calls, turns, step = counted
+        prompt, words, cached = tracker.turn_words()
+        runtime = session.delegate_runtime
+        return {
+            **{"calls": calls, "turns": turns, "step": step},
+            **{"helpers": runtime.child_calls if runtime is not None else 0},
+            **{"lasted": round(now - turn_start, 3), "worked": round(now - _session_start, 3)},
+            **{"prompt": prompt, "words": words, "cached": cached, "cost": tracker.turn_cost()},
+            **{"went_on": went_on, "empty_told": empty_told, "attempts": stop_check.attempts},
+            **{"consults": session.consult_tally.used},
+        }
+
+    async def go_on_from(cut: TurnFile) -> Follows:
+        """Do the step that a restart cut, from where it had come to (turn_place.py)."""
+        nonlocal turn_step, answered, went_on, empty_told, counted, _iterations
+        spent = cut.spent
+        turn_step = int(spent.get("step", 0))
+        went_on, empty_told = bool(spent.get("went_on")), bool(spent.get("empty_told"))
+        stop_check.attempts = int(spent.get("attempts", 0))
+        # The next call is a boundary where a message may join.
+        answered = True
+        if cut.waiting is not None:
+            await _pause_as_stuck(session, str(cut.waiting.get("why") or "paused"))
+            if session.cancel_requested or session.stop_turn_requested:
+                return "goes_on"
+            await stands.goes_on()
+            await stands.say_resumed()
+        reply = cut_reply(messages, cut)
+        # The counts are from before the call when it was at the call, else from after it.
+        came = reply is not None
+        if came == (cut.step["at"] == "call") and cut.step["at"] != "start":
+            more = 1 if came else -1
+            turn_step += more
+            _iterations += more
+            router.restore_turn_count(router.turn_count + more)
+        counted = (_iterations, router.turn_count, turn_step)
+        if reply is None:
+            return "goes_on"
+        was_go_on, went_on = went_on, False
+        if reply.tool_calls and tool_dispatcher is not None:
+            answered = False
+            in_calls = cut if cut.step["at"] == "batch" else None
+            return await run_calls(
+                reply.content, reply.tool_calls, reply.ids, before=reply.before, cut=in_calls
+            )
+        if any(not message.check for message in messages[reply.before + 1 :]):
+            await steps.on_reply(reply.content, messages)
+            return "goes_on"  # a message came in after it, or calls that never were whole
+        # What the app noted after the reply is said again from here.
+        del messages[reply.before + 1 :]
+        cap = int(cut.step.get("cap") or config.tier(tier).max_output_tokens)
+        finish = cut.step.get("finish")
+        if await after_text(reply.content, finish, cap, was_go_on=was_go_on):
+            return "goes_on"
+        follows = await turn_ends(shown_as(session.event_log.all_events))
+        answered = todo_end is None
+        return follows
 
     # TD-4602: bind the parent host so ``delegate`` can run a worker child
     # against this loop's provider, dispatcher, and remaining caps.
@@ -2759,6 +3047,10 @@ async def agent_loop(
         session.run_permissions = queued.run_permissions
         if not queued.wait_for_server:
             session.waits_for = no_server
+        # TD-5587: where the turn stands, for a restart to go on from.
+        found = session.turn_place if queued.resumed else None
+        stands = found or session.open_turn_place(queued.id)
+        cut_step = stands.stood
         # TD-5112: a message sent from here to turn_complete joins this
         # turn at its next tool-batch boundary.
         session.open_steering(queued.id)
@@ -2862,6 +3154,7 @@ async def agent_loop(
             # its files and notes with it, and a goal it set is set.
             goal_command = None
             if not queued.resumed:
+                await stands.at("start", n=len(messages), again=True)
                 await session.event_log.add(
                     TurnRetried(session_id=session.id, turn_id=queued.id, seq=1)
                 )
@@ -2870,6 +3163,7 @@ async def agent_loop(
             hook_context = "\n\n".join([*session.hooks.pending_context, prompt_hooks.context])
             session.hooks.pending_context = []
             provider_content = with_hook_context(provider_content, hook_context.strip())
+            await stands.at("start", n=len(messages))
             messages.append(ChatMessage(role="user", content=provider_content))
             await session.event_log.add(
                 UserTurn(
@@ -2925,6 +3219,18 @@ async def agent_loop(
                 session.delegate_runtime.session_start = turn_start
                 session.delegate_runtime.iterations = 0
                 session.delegate_runtime.child_calls = 0
+        if cut_step is not None and (spent := cut_step.spent):
+            # TD-5587: what the turn had used before the restart counts on. The time
+            # that nothing ran does not.
+            turn_start -= float(spent.get("lasted", 0))
+            _session_start -= float(spent.get("worked", 0))
+            _iterations = int(spent.get("calls", 0))
+            if session.delegate_runtime is not None:
+                session.delegate_runtime.session_start = _session_start
+                session.delegate_runtime.child_calls = int(spent.get("helpers", 0))
+            router.restore_turn_count(int(spent.get("turns", router.turn_count)))
+            session.consult_tally.used = int(spent.get("consults", 0))
+            tracker.go_on_from(turn_spend(spent, session.event_log.all_events))
 
         # LIVE2-13: an empty completion is asked again before the turn
         # fails; on the real install it ended long unattended turns. When that
@@ -2964,7 +3270,7 @@ async def agent_loop(
         #     next message goes through.  Once every slug is set the call
         #     is a dict scan, so no turn pays a second round-trip.
         unresolved: ModelDiscoveryError | None = None
-        if queued.resumed:
+        if queued.resumed and session.server_wait.code is not None:
             await sit_out(session.server_wait.go_on())
         while not (session.cancel_requested or session.stop_turn_requested):
             try:
@@ -3052,6 +3358,11 @@ async def agent_loop(
         # TD-5459: the todo list drives the turn: asked for, pinned to each
         # request, sent back to when the model stops early, then reviewed.
         place = session.server_wait.place if queued.resumed else None
+        at_work: list[str] = []
+        if cut_step is not None:
+            place = cut_step.place or None
+            reply_cut = cut_reply(messages, cut_step)
+            at_work = reply_cut.ids if reply_cut is not None else []
         todo = TurnTodoLoop(
             session,
             config.loop.enforcement,
@@ -3060,6 +3371,7 @@ async def agent_loop(
             message=queued.typed or queued.display,
             retry=queued.retry,
             place=place,
+            at_work=at_work,
         )
         session.todo_loop = todo
         # TD-5466: the goal comes first, and the work is compared with it,
@@ -3077,29 +3389,21 @@ async def agent_loop(
         )
         if place is None:
             await todo.follow_goal()
-        # Model calls this turn has made, and the last tool batch: where a
-        # message sent mid-turn joins it (TD-5112).
-        turn_step = 0
-        last_batch: list[str] = []
-        # A message that waited goes on with a turn that ended on words.
-        answered = False
-        # TD-5502: the last reply was cut in plain text, and the next call
-        # goes on from it.
-        went_on = False
-        # Where the turn ends, once its last reply is in or the app's own
-        # question gets no answer (TurnTodoLoop.no_answer).
-        todo_end: TodoEnd | None = None
+        turn_step, last_batch, todo_end = 0, [], None
+        answered = went_on = False
         tier = router.active_tier
+        counted = (_iterations, router.turn_count, turn_step)
+        stands.spending = spending
         while True:
             if todo_end is not None:
                 ended, todo_end = todo_end, None
-                follows = await _end_of_turn(
+                ends = await _end_of_turn(
                     session, messages, todo, steps, stop_check, ended, tier, turn_start, tracker
                 )
-                if follows == "sealed":
+                if ends == "sealed":
                     break
-                if follows != "complete":
-                    answered = follows == "answered"  # the message takes the note's place
+                if ends != "complete":
+                    answered = ends == "answered"  # the message takes the note's place
                     continue
                 await maybe_verify_after_turn(
                     session, config, tracker, client_for, assembler, calibration
@@ -3134,6 +3438,17 @@ async def agent_loop(
             if session.stop_turn_requested:
                 await _finish_stopped_turn(session, router.active_tier, turn_start, tracker)
                 break
+            if cut_step is not None:
+                follows = await go_on_from(cut_step)
+                cut_step = None
+                if follows == "closed":
+                    return
+                if follows == "over":
+                    break
+                continue
+            # TD-5587: nothing of the next call is there yet. The counts are those before it.
+            counted = (_iterations, router.turn_count, turn_step)
+            await stands.at("call", n=len(messages))
             # 2a. Determine active tier via router
             tier = router.record_turn_start()
             cu_heavy = session_is_cu_heavy(session)
@@ -3625,6 +3940,7 @@ async def agent_loop(
             #     token ratio (TD-5007). A
             #     stall after output began is withdrawn from the window
             #     and the call is made once more (TD-5159).
+            await stands.at("call", n=len(messages))  # with the messages that joined
             turn_step += 1
             reply = await _stream_turn_reply(
                 provider,
@@ -3951,6 +4267,10 @@ async def agent_loop(
                 rename_calls(tool_dispatcher.registry, tool_calls)
 
             # 2f. Append assistant response to conversation
+            before_reply = len(messages)
+            counted = (_iterations, router.turn_count, turn_step)
+            if finish_reason == LENGTH_FINISH or stands.file.step.get("n") != before_reply:
+                await stands.at("reply", n=before_reply, finish=finish_reason, cap=reply_cap)
             if tool_calls or cut_calls:
                 provider_tool_calls = await _build_assistant_tool_call(
                     session, tool_calls, tool_dispatcher
@@ -4015,67 +4335,16 @@ async def agent_loop(
                     # What came in meanwhile gets its turn first, a Stop too:
                     # the dispatcher asks for it before each call (TD-5574).
                     await asyncio.sleep(0)
-                    # TD-5466: the reply's first line answers the last step's
-                    # question; then the gate decides which calls run.
-                    batch = _batch_calls(tool_calls)
-                    await steps.on_reply(collected_content or "", messages, batch)
-                    goal_in_batch = sets_goal(batch)
-                    refused: dict[str, str] = {}
-                    for idx, (name, arguments) in zip(sorted(tool_calls), batch, strict=True):
-                        why = steps.refusal(name, arguments, goal_in_batch=goal_in_batch)
-                        if why is not None:
-                            refused[str(tool_calls[idx]["id"])] = why
-                    await todo.see_files(batch)
-                    steps.before_batch()
-                    collected: list[DispatchResult] = []
-                    notes = await _dispatch_and_append_results(
-                        tool_dispatcher,
-                        session,
-                        messages,
+                    follows = await run_calls(
+                        collected_content or "",
                         tool_calls,
-                        refused=refused,
-                        collected=collected,
+                        [call.id for call in provider_tool_calls],
+                        before=before_reply,
                     )
-                    # Cancel ends the session. Stop seals the turn after the
-                    # tool results are on the transcript, so the next
-                    # message is not a dangling tool call.
-                    if session.cancel_requested:
+                    if follows == "closed":
+                        return
+                    if follows == "over":
                         break
-                    if session.stop_turn_requested:
-                        await _finish_stopped_turn(session, tier, turn_start, tracker)
-                        break
-                    if not session.autonomy and session.delegate_depth < 1:
-                        guard.note_tools(notes)
-                    ran = [
-                        (call, result)
-                        for call, result in zip(batch, collected, strict=False)
-                        if result.error_code != GATE_CODE
-                    ]
-                    await todo.after_batch(
-                        messages, [call for call, _ in ran], [result for _, result in ran]
-                    )
-                    await steps.after_batch(messages, batch, collected)
-                    # TD-5524: no goal, and no message says what to do: more
-                    # of the same helps nobody, so the person is told.
-                    if steps.gave_up_on_goal:
-                        await _emit_turn_complete(
-                            session,
-                            tier,
-                            turn_start,
-                            tracker,
-                            ending=turn_ending(todo, steps, stop_check),
-                        )
-                        session.snapshot_branches()
-                        break
-                    if session.autonomy and session.autonomy_class_c:
-                        await _emit_turn_complete(session, tier, turn_start, tracker)
-                        session.snapshot_branches()
-                        if not await advance_autonomy(session):
-                            return
-                        break
-                    # The batch is answered; a message sent while it ran
-                    # joins before the next model call (2c.6, TD-5112).
-                    last_batch = [call.id for call in provider_tool_calls]
                     # Loop back to call the provider again with tool results
                     continue
                 # Without a dispatcher, fall through to emit turn_complete
@@ -4088,49 +4357,12 @@ async def agent_loop(
                     )
                 )
                 await session.conversation_changed()
-                await steps.on_reply(collected_content or "", messages)
-                # TD-5502: text cut at the cap is not the end of the turn.
-                if text_cut(collected_content or "", finish_reason) and goes_on(
-                    config.provider_retry, went_on=was_go_on
+                if await after_text(
+                    collected_content or "", finish_reason, reply_cap, was_go_on=was_go_on
                 ):
-                    went_on = True
-                    await steps.at_cut(messages)
-                    # Plan mode refuses a write, so its note would send the model in vain.
-                    files = writes_files() and not router.plan_mode
-                    note = cut_text_note(reply_cap, files=files)
-                    await add_note(session, messages, note)
                     continue
 
-            # 2h. No tool calls (or no dispatcher): the model ended the
-            #     turn. The done-check may send it back to work (TD-5124).
-            #     TD-5299: not while a background worker is alive or its
-            #     note is owed. Wait for it with no model call, then go on.
-            if owes_the_turn(session):
-                await wait_for_workers(session)
-                if session.cancel_requested:
-                    break
-                if session.stop_turn_requested:
-                    await _finish_stopped_turn(session, tier, turn_start, tracker)
-                    break
-                session.steer_arrived.clear()
-                joined = await inject_steers(
-                    session,
-                    messages,
-                    step=turn_step,
-                    after_tool_call_ids=[],
-                    claude_global_fallback=config.steering.claude_global_fallback,
-                )
-                joined += await inject_worker_notes(session, messages)
-                if joined:
-                    continue
-            # TD-5466: an unanswered step question is asked again; an
-            # answer the loop acted on (an undo, a reopened item) goes on.
-            if await steps.at_turn_end(messages, reply.response_id) == "retry":
-                continue
-            # TD-5459: open items send the model back; a finished list
-            # starts a review round; a round that changed nothing, or the last
-            # one loop.review_rounds allows, ends it, once the reply says how
-            # the work compares with the goal.
-            no_goal = steps.gave_up_on_goal
-            todo_end = "end" if no_goal else await todo.at_turn_end(messages, reply.response_id)
+            # 2h. No tool calls (or no dispatcher): the model ended the turn.
+            if await turn_ends(reply.response_id) == "over":
+                break
             continue

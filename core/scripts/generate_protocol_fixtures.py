@@ -361,6 +361,7 @@ from tstd.protocol import (
     TurnComplete,
     TurnFailure,
     TurnNeed,
+    TurnResumed,
     TurnRetried,
     UsageExported,
     UsageReport,
@@ -1301,6 +1302,7 @@ FIXTURES = {
         seq=14,
     ),
     "turn_retried": TurnRetried(session_id="sess-1", turn_id="turn-1", seq=14),
+    "turn_resumed": TurnResumed(session_id="sess-1", turn_id="turn-1", seq=14),
     "provider_retry": ProviderRetry(
         session_id="sess-1", attempt=2, of=4, code="connection_error", seq=15
     ),

@@ -60,6 +60,14 @@ class PendingPlan:
     plan: str
 
 
+def reviewed_before(session: Session, tool_call_id: str) -> PlanReply | None:
+    """The person's review of this plan, when a restart came before the agent read it."""
+    said = session.said_before(PlanReviewed, tool_call_id)
+    if said is None or said.outcome not in ("approved", "rejected"):
+        return None
+    return PlanReply(said.outcome, said.plan, said.edited, said.feedback)
+
+
 async def review(session: Session, tool_call_id: str, plan: str) -> PlanReply:
     """Park *plan* on *session* and wait for the person's review.
 
@@ -75,6 +83,7 @@ async def review(session: Session, tool_call_id: str, plan: str) -> PlanReply:
         fut.set_result(PlanReply("stopped"))
     session.pending_plans[tool_call_id] = PendingPlan(fut, plan)
     try:
+        await session.note_card(tool_call_id)
         await session.event_log.add(
             PlanReview(session_id=session.id, tool_call_id=tool_call_id, plan=plan, seq=1)
         )
@@ -86,6 +95,8 @@ async def review(session: Session, tool_call_id: str, plan: str) -> PlanReply:
     if reply.outcome == "approved":
         await end_plan_mode(session)
         await pin_plan(session, reply.plan)
+    if reply.outcome == "cancelled" and session.leaves_turn_open:
+        return reply  # nobody answered: it is asked again when TST Desk is back
     await session.event_log.add(
         PlanReviewed(
             session_id=session.id,

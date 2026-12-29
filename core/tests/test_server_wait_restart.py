@@ -231,7 +231,7 @@ async def test_the_row_says_that_it_waits_while_the_chat_is_taken_up(
 
         monkeypatch.setattr(Daemon, name, look)
 
-    for step in ("_restore_record", "_goes_on_waiting", "_attach_session_runtime"):
+    for step in ("_restore_record", "_goes_on", "_attach_session_runtime"):
         looks(step)
     async with _daemon(data) as (daemon, _):
         said.append((await _row(daemon, first.id))["waiting_for_server"])
@@ -289,7 +289,7 @@ async def test_a_turn_that_waited_for_a_helper_goes_on(
         session = _again(daemon, first.id)
         assert not (await _ended(session, 1)).failed
         told = content_as_text(mock.calls[0].messages[-1].content)
-        assert told == (
+        assert told.startswith(
             CUT_BY_RESTART if ending == "crash" else "Stopped before finishing: parent cancelled."
         )
 
@@ -316,7 +316,7 @@ async def test_every_window_hears_that_a_chat_waits_and_that_it_is_over(
         await recv_until(ws, says(session.id, False))
 
 
-# ── a turn that is cut off, as before ────────────────────────────────────
+# ── a turn that does not wait on ─────────────────────────────────────────
 
 
 async def _cut_off(daemon: Daemon, session_id: str) -> None:
@@ -330,8 +330,9 @@ async def _cut_off(daemon: Daemon, session_id: str) -> None:
     assert not session.turn_in_flight
 
 
-async def test_a_turn_at_work_again_is_cut_off(tmp_path: Path, work: Path) -> None:
-    """The server answered, and the restart came in the middle of its reply."""
+async def test_a_turn_at_work_again_goes_on_and_does_not_wait(tmp_path: Path, work: Path) -> None:
+    """The server answered, and the restart came in the middle of its reply: it is asked
+    again at once."""
     data = tmp_path / "d"
     slow = Script(kind="stream", content="one two three four five", chunk_delay=0.5)
     async with _daemon(data, DOWN, slow) as (daemon, _):
@@ -341,21 +342,26 @@ async def test_a_turn_at_work_again_is_cut_off(tmp_path: Path, work: Path) -> No
         await _until(lambda: any(e.type == "assistant_delta" for e in first.event_log.all_events))
         assert first.server_down is None
         assert not (await _row(daemon, first.id))["waiting_for_server"]
-    async with _daemon(data) as (daemon, _):
-        await _cut_off(daemon, first.id)
+    async with _daemon(data, _say("Hi.")) as (daemon, mock):
+        session = _again(daemon, first.id)
+        assert not (await _ended(session, 1)).failed
+        assert len(mock.calls) == 1 and session.server_down is None
 
 
 async def test_retries_turned_off_end_the_wait_at_the_next_start(
     tmp_path: Path, work: Path
 ) -> None:
+    """The server is asked once more, and what it says ends the turn (TD-5587)."""
     data = tmp_path / "d"
     async with _daemon(data, DOWN) as (daemon, _):
         first = await _asked(daemon, work, "hello")
         await _until(lambda: bool(_waits(first)))
     config = make_config()
     config.provider_retry.max_retries = 0
-    async with _daemon(data, config=config) as (daemon, _):
-        await _cut_off(daemon, first.id)
+    async with _daemon(data, DOWN, config=config) as (daemon, mock):
+        session = _again(daemon, first.id)
+        assert (await _ended(session, 1)).error_code == "service_unavailable"
+        assert len(mock.calls) == 1 and session.server_down is None
 
 
 @pytest.mark.parametrize("kind", ["scheduled_run", "autonomy"])
