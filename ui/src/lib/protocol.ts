@@ -1092,6 +1092,9 @@ export interface EndSession extends ClientMessage {
 /** Ask the daemon to shut down cleanly (sent by the supervising host). */
 export interface Shutdown extends ClientMessage {
   type: "shutdown";
+  /** TD-5603: end all work first, as Stop does in each chat, so that none of it goes on
+   *  after the next start. Without it, open turns go on then. */
+  stop_work?: boolean;
 }
 
 /** Let open turns finish ahead of a restart (TD-5023). Loopback only.
@@ -1101,9 +1104,14 @@ export interface Shutdown extends ClientMessage {
  *  that follows cuts nothing. The hold ends by itself. `timeout_s=0, hold_s=0` releases a
  *  hold at once. Answered with `drain_result`.
  *
- *  Sent by `tst drain`, not by the window. */
+ *  With `between_steps` a turn needn't end first (TD-5603): it waits at its next step,
+ *  listed as `paused`, and goes on after the restart or when the hold ends. Messages are
+ *  taken meanwhile, and their turns begin then.
+ *
+ *  Sent by `tst drain` and, before an update, by the app; not by the window. */
 export interface Drain extends ClientMessage {
   type: "drain";
+  between_steps?: boolean;
   /** 0..600, default 30. */
   timeout_s?: number;
   /** 0..600, default 120. */
@@ -2465,6 +2473,9 @@ export interface HelloAck {
   /** TD-5599: this daemon sends a paired phone its alerts, on a connection that asks for
    *  them. False on one that asked and is no paired phone. Absent from an older daemon. */
   alerts?: boolean;
+  /** TD-5603: this daemon's own version, for an app that finds one already at work. Absent
+   *  from an older daemon. */
+  engine_version?: string | null;
 }
 
 /** Out-of-band reply to `pair` (TD-5014), like `hello_ack`.

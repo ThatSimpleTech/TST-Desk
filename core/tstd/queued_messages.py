@@ -9,7 +9,8 @@ whose turn is in the log already ran, and one that only the conversation has
 gets its line in the log, when the turn goes on (TD-5587).
 
 What a restart finds is brought back *held*: logged as ``queued_messages``
-and sent only when the person picks Send (AGENTS §2.3, TD-5018). Image
+and sent only when the person picks Send (AGENTS §2.3, TD-5018). What came
+while TST Desk was about to restart begins by itself (TD-5603). Image
 bytes are never written here. A held message keeps its text, counts the
 images it lost, and tells the model they were dropped.
 """
@@ -87,6 +88,8 @@ def queue_rows(messages: Sequence[QueuedUserMessage]) -> list[dict[str, Any]]:
             rows[-1]["typed"] = message.typed
         if message.autonomy_step:
             rows[-1]["autonomy_step"] = True
+        if message.came_in_hold:
+            rows[-1]["came_in_hold"] = True
         if message.sent is not None:
             rows[-1]["sent"] = {"at": message.sent.at.isoformat(), "zone": message.sent.zone}
         if message.attachments:
@@ -185,6 +188,7 @@ def messages_from_rows(rows: Sequence[dict[str, Any]]) -> list[QueuedUserMessage
                 typed=row["typed"] if isinstance(row.get("typed"), str) else None,
                 attachments=_attachments(row),
                 autonomy_step=row.get("autonomy_step") is True,
+                came_in_hold=row.get("came_in_hold") is True,
                 sent=_sent(row),
             )
         )
@@ -244,8 +248,11 @@ def missing_lines(
 
 async def restore_queue(
     sess: Session, rows: Sequence[dict[str, Any]], events: Sequence[DaemonEvent]
-) -> None:
+) -> list[QueuedUserMessage]:
     """Hold what the last daemon left queued, and log the list (TD-5155).
+
+    What came while that daemon was about to restart is not held: it is returned, for
+    :meth:`Session.follow_turn` (TD-5603).
 
     Runs after the persist hooks are attached. A message whose
     ``user_turn`` is in *events* already started, so it is not held again.
@@ -254,9 +261,11 @@ async def restore_queue(
     the daemon no longer has.
     """
     started = {e.turn_id for e in events if isinstance(e, UserTurn)}
-    held = [m for m in messages_from_rows(rows) if m.id not in started]
+    left = [m for m in messages_from_rows(rows) if m.id not in started]
+    held = [m for m in left if not m.came_in_hold]
+    follow = [m for m in left if m.came_in_hold]
     if rows:
-        await sess.restore_held(held)
+        await sess.restore_queue(held, follow)
     last = next((e for e in reversed(events) if isinstance(e, QueuedMessages)), None)
     if held or (last is not None and last.messages):
         await sess.log_held_messages()
@@ -265,6 +274,7 @@ async def restore_queue(
             "held queued messages after restart",
             extra={"extra_fields": {"session_id": sess.id, "held": len(held)}},
         )
+    return follow
 
 
 async def keep_held_visible(sess: Session) -> None:

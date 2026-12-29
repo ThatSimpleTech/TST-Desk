@@ -2503,6 +2503,11 @@
    "properties": {
     "type": {
      "const": "shutdown"
+    },
+    "stop_work": {
+     "description": "TD-5603: end all work first, as Stop does in each chat, so that none of it goes on after the next start. Without it, open turns go on then.",
+     "default": false,
+     "type": "boolean"
     }
    },
    "required": [
@@ -2510,11 +2515,15 @@
    ]
   },
   "Drain": {
-   "description": "Let open turns finish ahead of a restart (TD-5023). Loopback only.\n\nNew turns on this computer's sessions are refused with `daemon_draining` while the daemon waits up to `timeout_s` for the open ones, and for `hold_s` after, so the restart that follows cuts nothing. The hold ends by itself. `timeout_s=0, hold_s=0` releases a hold at once. Answered with `drain_result`.\n\nSent by `tst drain`, not by the window.",
+   "description": "Let open turns finish ahead of a restart (TD-5023). Loopback only.\n\nNew turns on this computer's sessions are refused with `daemon_draining` while the daemon waits up to `timeout_s` for the open ones, and for `hold_s` after, so the restart that follows cuts nothing. The hold ends by itself. `timeout_s=0, hold_s=0` releases a hold at once. Answered with `drain_result`.\n\nWith `between_steps` a turn needn't end first (TD-5603): it waits at its next step, listed as `paused`, and goes on after the restart or when the hold ends. Messages are taken meanwhile, and their turns begin then.\n\nSent by `tst drain` and, before an update, by the app; not by the window.",
    "type": "object",
    "properties": {
     "type": {
      "const": "drain"
+    },
+    "between_steps": {
+     "default": false,
+     "type": "boolean"
     },
     "timeout_s": {
      "description": "0..600, default 30.",
@@ -5393,6 +5402,18 @@
      "description": "TD-5599: this daemon sends a paired phone its alerts, on a connection that asks for them. False on one that asked and is no paired phone. Absent from an older daemon.",
      "default": false,
      "type": "boolean"
+    },
+    "engine_version": {
+     "description": "TD-5603: this daemon's own version, for an app that finds one already at work. Absent from an older daemon.",
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
     }
    },
    "required": [
@@ -5401,7 +5422,8 @@
    ],
    "x-left-out-when-null": [
     "machine_id",
-    "desktop_name"
+    "desktop_name",
+    "engine_version"
    ]
   },
   "PairOk": {

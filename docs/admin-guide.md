@@ -70,7 +70,7 @@ release made after they are merged. On 0.5.13 a deployed `policy.yaml` is not re
   unavailable ([configuration.md `session`](configuration.md#session)).
 
 The packaged app bundles the daemon (`tstd`), not the `tst` command line. The `tst` commands in
-this guide (`tst support-bundle`, `tst audit export`, `tst drain`) run from a source checkout as
+this guide (`tst support-bundle`, `tst audit export`, `tst drain`, `tst stop`) run from a source checkout as
 `cd core && uv run tst …` ([README, Development](../README.md#development)).
 
 ---
@@ -302,6 +302,7 @@ switch for the app's own background calls: the release check and the daily model
 **Rolling out yourself.** If you deploy new versions with your own tools, let open turns finish
 first: `tst drain --timeout 120` waits for them and then holds new ones off, then quit TST Desk
 and replace the app ([linux.md, Restarting for a deploy](linux.md#restarting-for-a-deploy)).
+The daemon can go on without the app while agents work; `tst stop` ends all work and the daemon.
 Launching a new build while the old one runs only raises the old window.
 
 ### The policy file

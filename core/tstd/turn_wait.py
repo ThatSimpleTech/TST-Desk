@@ -216,25 +216,28 @@ async def wake(session: Session) -> bool:
     """Start a turn for the commands that ended after the last one, if one may start."""
     jobs = session.shell_jobs.untold()
     # What a restart took away is news at once only to a chat that waited for it.
-    if not any(job.status == "exited" or job.awaited for job in jobs) or not _may_wake(session):
+    if not any(job.status == "exited" or job.awaited for job in jobs):
         return False
     from .local_time import sent_now
     from .session import QueuedUserMessage
 
+    sent = await asyncio.to_thread(sent_now, session.person_zone)
+    here = await asyncio.to_thread(Path(session.workspace_path).is_dir)
+    if not here or not _may_wake(session):  # or the person was quicker: their turn reads it
+        if not (session.turn_in_flight or session.cancel_requested):  # a quit: woken later
+            await session.shell_jobs.let_go()
+        return False
+    jobs = session.shell_jobs.untold()
+    if not jobs:
+        return False
+    # No await from here until the message counts: the chat is at work all the while.
     note = (
         f"{_note(jobs)}\n"
         "Go on with the work that waited for this. When nothing did, tell the user in one "
         "sentence what it means for them."
     )
-    line = line_of(note)
-    sent = await asyncio.to_thread(sent_now, session.person_zone)
-    here = await asyncio.to_thread(Path(session.workspace_path).is_dir)
-    if session.turn_in_flight or not here:  # the person was quicker: their turn reads it
-        for job in jobs:
-            job.untold = True
-        return False
     await session.add_user_message(
-        QueuedUserMessage(display=line, provider=note, from_app=True, sent=sent)
+        QueuedUserMessage(display=line_of(note), provider=note, from_app=True, sent=sent)
     )
     return True
 
@@ -243,6 +246,8 @@ def _may_wake(session: Session) -> bool:
     """Whether the app may start a turn by itself: none runs, and the last one ended as the
     agent wanted. After Stop, a failure or a cap the next step is the person's."""
     if session.delegate_depth > 0 or session.autonomy or session.cancel_requested:
+        return False
+    if session.takes_no_more:
         return False
     if ends_with_the_turn(session):
         return False

@@ -25753,6 +25753,35 @@ Left as it was:
 - With no time left, `in_time` still begins the work and gives what is there at once: a frame that already came in, a
   program that has ended. `wait_for` gave it up without a look.
 
+## 2026-12-29 — TD-5603: agents go on when the window is gone, the engine (Class B)
+
+- What keeps an engine without its app: a chat at work (also one that waits for the person or its model server), a
+  job, a window or `tst` on this computer that is connected, and the look at the chats after a start. A phone alone
+  doesn't: it can't start an engine either, and an idle one would stay for as long as the phone is on. Nor does a
+  background command that no chat waits for.
+- An update waits for the step that runs, however long it takes, and holds each other chat at its next step until then.
+  Other option: let the others go on until the last one is ready. With several busy chats that moment may never come.
+- Between two steps a message is taken when its turn can go on after a restart. What a restart would lose is refused as
+  before: the start of an unattended run, a job started by hand, the answer that a `tst run` waits for, a Grok command.
+  A chat with Grok or an unattended run takes plain words; they stay in the queue. With pictures they are refused, and
+  the window keeps them: the queue file holds no pictures.
+- A turn whose place can't be written to the disk doesn't wait between steps. It goes on, and the update waits for it.
+- A drain between steps also waits for a review, `/compact` and the summary for the memory: nothing makes them again.
+- `shutdown` with `stop_work` stops the turns inside the same 5 s as every quit. It first removes, for all chats, what
+  says that they go on, so an engine that is killed after that brings nothing back.
+- `tst stop` exits with 1 when the app is open: the app starts an engine again, which then has nothing to do. The other
+  way is to refuse while the app is open, but then nobody could end work that a window no longer answers for.
+- `tst stop` prints the names of the chats that it stopped. `tst drain` prints ids only, as its output goes into the
+  logs of a deploy.
+- A quit empties SQLite's logs into the databases for half a second at most, once no turn works any more. After that the
+  log stays beside the file, as after a kill, and the next start reads it. With a quick disk nothing changes. With a busy
+  one, a power cut in the seconds after a quit may cost the last commits of the undo and the search, as one does while
+  the app runs. The audit log waits for the disk at every row.
+  Other options: never to empty them at a quit, but then nobody who copies only the databases has everything. Or a longer
+  limit, which leaves the cause.
+- To read such a log SQLite makes a file beside it. In the folder of a newer version nothing may change, so there the
+  database and its log are copied to the temporary folder, read into memory, and the copy goes at once.
+
 ## 2026-12-29 — TD-5602: long commands go on, and the agent waits for them (Class B)
 
 - The default of `on_timeout` is `background`. Other option: a longer time limit. Any limit is wrong for some build, and
@@ -25776,3 +25805,9 @@ Left as it was:
   back.
 - A chat that a command will wake reads "Waiting" in the list, without a mark. It is at work for the question before a
   quit.
+- An update (TD-5603) waits for a command that the chat or its open turn waits for, since a restart would end it. It does
+  not wait for a turn that waits only for a time: that one stands through the restart and waits until the same time.
+- "Stop everything and quit" lets go of the command that a chat waits for. The next start wakes nobody; the agent hears
+  with the next message that the command is lost.
+- Between the end of a command and the turn it starts, the chat counts as at work, so an engine without its app does not
+  quit in between. A chat that cannot be woken (its folder is gone) waits no more.

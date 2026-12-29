@@ -295,14 +295,19 @@ class ShellJobs:
     async def begin_turn(self) -> None:
         """A turn begins: what runs now is not that turn's, and the chat waits no more."""
         self._from_before = frozenset(j.job_id for j in self.list() if j.status == "running")
+        await self.let_go()
+
+    async def let_go(self) -> None:
+        """The chat waits for none of them any more: the end of one starts no turn."""
         for job in self.list():
             job.awaited = False
         await self._save()
 
     @property
     def chat_waits(self) -> bool:
-        """Whether a command runs that the chat goes on after, with no turn open."""
-        return any(job.awaited and job.status == "running" for job in self.list())
+        """Whether the chat goes on by itself after a command, with no turn open: it runs, or
+        it has ended and its turn is about to begin."""
+        return any(j.awaited and (j.status == "running" or j.untold) for j in self.list())
 
     def waited_for(self, named: str) -> Sequence[ShellJob]:
         """The commands among what *named* says the chat waits for: those it names, else
@@ -344,14 +349,16 @@ class ShellJobs:
 
         return keep
 
-    async def restore(self, events: Sequence[DaemonEvent], left: object = None) -> None:
-        """After a restart: the old daemon's jobs, those that ran then as ``lost``.
+    async def restore(self, events: Sequence[DaemonEvent], left: object = None) -> bool:
+        """After a restart: the old daemon's jobs, those that ran then as ``lost``. Returns
+        whether the chat was to go on after one of them.
 
         They belonged to a process that is gone, so this daemon can neither read nor stop
         them. A new job gets a number of its own, and the agent is told of those that it
-        still takes for running. *left* is what was kept of their processes: there only when
-        TST Desk crashed. Those are ended, so that nothing holds a port that nobody uses.
+        still takes for running. *left* is what was kept (:meth:`_save`): the processes there
+        are those of a crash. They are ended, so that nothing holds a port that nobody uses.
         """
+        waited = isinstance(left, dict) and left.get("waits") is True
         if left is not None:
             await asyncio.to_thread(end_left, left)
             if self.keep is not None:
@@ -359,12 +366,12 @@ class ShellJobs:
                     await self.keep(None)
         newest = _newest(events)
         if newest is None:
-            return
+            return waited
         lost = lost_jobs_after_restart(events)
         for info in lost or newest.jobs:
             job = ShellJob(info.job_id, info.command, _nothing_to_kill, started_at=info.started_at)
             job.status, job.exit_code = info.status, info.exit_code
-            job.ended_at, job.awaited = info.ended_at, info.awaited
+            job.ended_at, job.awaited = info.ended_at, waited and info.awaited
             job.over.set()
             self._jobs[job.job_id] = job
         for job_id in _untold(events, {info.job_id for info in lost or newest.jobs}):
@@ -372,6 +379,7 @@ class ShellJobs:
         self._next = 1 + max((_number(job_id) for job_id in _known(events)), default=0)
         if lost is not None:
             await self._changed()
+        return waited
 
     def _prune(self) -> None:
         finished = [j for j in self._jobs.values() if j.status != "running"]
@@ -389,7 +397,7 @@ class ShellJobs:
         running = [j for j in self._jobs.values() if j.status == "running" and j.process]
         rows = [{"job_id": j.job_id, **j.process.row()} for j in running if j.process]
         rows += [one for jobs in self._of_helpers.values() for one in jobs]
-        waits = any(j.awaited and (j.status == "running" or j.untold) for j in self.list())
+        waits = self.chat_waits
         row = {"jobs": rows, "waits": waits} if rows or waits else None
         if self.keep is None or row == self._kept:
             return
