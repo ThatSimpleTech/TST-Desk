@@ -76,8 +76,10 @@ from .audit_wire import AuditChainCheck
 from .audit_writer import AuditWriter
 from .autonomy.charter import Charter, CharterError
 from .autonomy.charter_io import read_charter_document, write_charter_document
+from .autonomy.kept import KeptRun, keep_run, run_over, turn_over
 from .autonomy.runner import first_prompt, notify_autonomy_stop
-from .autonomy.start import run_autonomy_start
+from .autonomy.start import may_go_on, run_autonomy_start
+from .autonomy.wakeup import tell_cannot_go_on
 from .background_checks import background_checks_on
 from .boundary_config import (
     boundary_from_mapping,
@@ -846,12 +848,13 @@ from .task_list import keep_task_list_visible, log_task_list, restore_task_list
 from .tools import ToolDispatcher, create_registry, register_builtin_handlers
 from .tools.session_search import SessionRecall
 from .turn_attachments import turn_attachments
-from .turn_place import TurnFile, count_cut, cut_reply, fits, take_up
+from .turn_place import GOES_ON, TurnFile, count_cut, cut_reply, fits, take_up
 from .turn_retry import last_turn
 from .turn_seal import (
     INTERRUPTED_BY_RESTART,
     REVIEW_CUT_BY_RESTART,
     SHUTDOWN_REASON,
+    TASK_CANCELLED,
     cut_calls,
     open_review,
     open_turn,
@@ -4888,6 +4891,8 @@ class Daemon:
         elif has_conversation and (stood := await self._stood(record)) is not None:
             # At its start the log may not have the message yet (``not_in_the_log``).
             goes_on = "works" if cut_off or stood.step["at"] == "start" else None
+        if goes_on is None and has_conversation and await self._kept_run(record) is not None:
+            goes_on = "works"  # an unattended run between two of its turns
         return state, tail.last_seq if tail is not None else 0, cut_off and not goes_on, goes_on
 
     async def _index_behind(self, session_id: str, tail: LogTail | None) -> bool:
@@ -5378,6 +5383,13 @@ class Daemon:
             sess = self.session_registry.get(session_id)
             if sess is not None and folder_trust_bound() is not None:
                 await self._emit_working_context(sess, config_source(sess), unless_logged=True)
+        if (
+            live is not None
+            and isinstance(event, SessionStateEvent)
+            and event.state in TERMINAL_STATES
+            and event.reason not in (SHUTDOWN_REASON, TASK_CANCELLED)
+        ):
+            await run_over(live)
         if isinstance(event, SessionStateEvent):
             # ``running`` is liveness (TD-1714): a revive's loop logs it on
             # every start, as the stop logs its cancel. Stamped as use, each
@@ -5415,6 +5427,7 @@ class Daemon:
             )
         if isinstance(event, TurnComplete) and live is not None and live.turn_place is not None:
             # TD-5587: the turn's end is in the log by now, so nothing is left to take up.
+            await turn_over(live, event)
             await live.turn_place.over()
         if live is not None:
             self._tell_work(live)
@@ -5480,8 +5493,7 @@ class Daemon:
 
         A restart goes on with the turn from the row. The stop cancels every
         chat first, which says nothing about the wait, so the row stays as it
-        is then. A scheduled job runs again by itself, and an autonomous run
-        is not taken up after a restart, so neither is kept.
+        is then. A scheduled job runs again by itself, so its wait is not kept.
         """
         wait = None if isinstance(event, TurnComplete) else sess.server_down
         if (wait is not None) != (sess.id in self._server_waits):
@@ -5492,7 +5504,7 @@ class Daemon:
         )
         if sess.state != "running" and not over:
             return
-        taken_up = wait is not None and not (sess.scheduled_run or sess.autonomy)
+        taken_up = wait is not None and not sess.scheduled_run
         kept = wait.kept() if wait is not None and taken_up else None
         await self._session_store.set_server_wait(sess.id, kept)
 
@@ -7718,6 +7730,10 @@ class Daemon:
         rows = await asyncio.to_thread(self._session_persist.load_queue, session_id)
         goes_on = False
         stood: TurnFile | None = None
+        # TD-5587: the unattended run that is not over in this chat, and why it can't go on.
+        kept = await self._kept_run(record)
+        no_run = await self._run_cannot_go_on(sess, kept) if kept is not None else None
+        run_lost = no_run is not None
         # TD-5587: what the agent had read when TST Desk stopped, and the chat does not show.
         late: list[UserTurn] = []
         if loaded.conversation is not None:
@@ -7725,6 +7741,8 @@ class Daemon:
             unlogged = not_in_the_log(rows, events, conversation) if rebuilt is None else []
             if rebuilt is None and (cut or unlogged):
                 stood = await self._stood(record)
+                if stood is not None and stood.kind == "autonomy" and (kept is None or no_run):
+                    stood, run_lost = None, True
                 if stood is not None:
                     step = int(stood.spent.get("step", 0))
                     late = missing_lines(
@@ -7739,7 +7757,7 @@ class Daemon:
                 conversation = [m for m in conversation if m.turn_id not in waiting]
             cut = cut or stood is not None
             goes_on = stood is not None or (
-                cut and await self._goes_on_waiting(sess, record, conversation)
+                cut and not run_lost and await self._goes_on_waiting(sess, record, conversation)
             )
             # Also a call that a broken loop left open, in a turn that was sealed since
             # (TD-5605), and the calls of a cancelled turn, which is not cut (TD-5606).
@@ -7747,6 +7765,16 @@ class Daemon:
             sess.conversation[:] = (
                 conversation if stood is not None else repair_cut_conversation(conversation)
             )
+        if kept is not None and no_run is None and cut and not goes_on:
+            no_run = "What it was doing could not be taken up again."
+        run = kept if no_run is None else None
+        if no_run is not None:
+            rows = [row for row in rows if not row.get("autonomy_step")]
+        #: The run had ended a turn, and the next one had not begun.
+        between = run is not None and not cut
+        if run is not None:
+            self._be_unattended(sess, run.charter)
+            run.put_back(sess)
         # A chat that was talked in has a log: it is damaged or gone (TD-5574).
         no_log = not events and bool(window_user_turns(sess.conversation))
         if no_log:
@@ -7844,11 +7872,23 @@ class Daemon:
         # for the person (TD-5587).
         waits = stood is not None and stood.waiting is not None
         follow = await restore_queue(
-            sess, rows, events, goes_on=goes_on and not waits and nobody_paused(events)
+            sess,
+            rows,
+            events,
+            goes_on=(goes_on or between) and not waits and nobody_paused(events),
         )
         if goes_on:
             sess.run_last_turn(resumed=True)
-            sess.follow_turn(follow)
+        sess.follow_turn(follow)
+        if run is not None and between:
+            if run.between and any(message.autonomy_step for message in follow):
+                sess.autonomy_turns += 1  # counted, and not written down yet
+            elif run.between:
+                sess.run_goes_on()
+            elif not follow:
+                await self._first_prompt(sess, run.charter)
+        if kept is not None and no_run is not None:
+            await tell_cannot_go_on(sess, kept, no_run, self._notify_unattended_stop)
         log.info(
             "revived session",
             extra={
@@ -7856,7 +7896,7 @@ class Daemon:
                     "session_id": session_id,
                     "events": sess.event_log.last_seq,
                     "messages": len(sess.conversation),
-                    "goes_on": goes_on,
+                    "goes_on": goes_on or between,
                     "cut_at": stood.step["at"] if stood is not None else None,
                 }
             },
@@ -7881,7 +7921,26 @@ class Daemon:
             return None
         row = await asyncio.to_thread(self._session_persist.load_turn, record.session_id)
         stood = TurnFile.read(row)
-        return stood if stood is not None and stood.kind == "chat" else None
+        return stood if stood is not None and stood.kind in GOES_ON else None
+
+    async def _kept_run(self, record: SessionRecord | None) -> KeptRun | None:
+        """The unattended run that was not over in this chat when TST Desk stopped, if this
+        build may go on with it: not in a newer version's folder."""
+        if record is None or record.engine == "grok" or read_only() is not None:
+            return None
+        return KeptRun.read(
+            await asyncio.to_thread(self._session_persist.load_run, record.session_id)
+        )
+
+    async def _run_cannot_go_on(self, sess: Session, kept: KeptRun) -> str | None:
+        """Why *kept* ends with the restart, or None: what its start asked is asked again."""
+        root = Path(sess.workspace_path)
+        outside = await managed_guard.folder_refusal(self.config.managed, root)
+        if outside is not None:
+            return outside
+        if not await asyncio.to_thread(root.is_dir):
+            return f"{root} is not there any more."
+        return await may_go_on(root, self.config)
 
     async def _goes_on(
         self,
@@ -8403,7 +8462,14 @@ class Daemon:
 
         sess._queue_hook = _save_queue
 
+        async def _keep_run(row: dict[str, Any] | None) -> None:
+            await write_off_loop(self._session_persist.save_run, sess.id, row)
+
+        sess.run_hook = _keep_run
+
         async def _keep_turn(row: dict[str, Any] | None) -> None:
+            if row is not None:
+                await keep_run(sess)
             await write_off_loop(self._session_persist.save_turn, sess.id, row)
 
         sess._turn_hook = _keep_turn
@@ -11104,10 +11170,8 @@ class Daemon:
         """Open a daemon-owned session that iterates without a viewer."""
         await asyncio.to_thread(scaffold_workspace_memory, str(workspace))
         sess = await self.session_registry.create(str(workspace))
-        sess.autonomy = True
-        sess.charter = charter
-
-        sess.autonomy_notify = self._notify_unattended_stop
+        sess.autonomy_started = time.time()
+        self._be_unattended(sess, charter)
         sess.engine = self.config.preset_engine(self.config.active_preset)
         self._bind_session_preset(sess, self.config.active_preset)
         await self._session_store.upsert(
@@ -11116,10 +11180,23 @@ class Daemon:
         self._session_persist.prepare(sess.id)
         await self._attach_session_runtime(sess)
         await self._emit_working_context(sess, "charter")
+        # A stop before the first turn has begun finds the run too (TD-5587).
+        await keep_run(sess)
+        await sess.conversation_changed()
+        await self._first_prompt(sess, charter)
+        return sess.id
+
+    async def _first_prompt(self, sess: Session, charter: Charter) -> None:
         prompt = first_prompt(charter)
         sent = await asyncio.to_thread(sent_now, None)
         await sess.add_user_message(QueuedUserMessage(display=prompt, provider=prompt, sent=sent))
-        return sess.id
+
+    def _be_unattended(self, sess: Session, charter: Charter) -> None:
+        """Make *sess* the unattended run of *charter*: when it is started, and when it comes
+        back after a restart (TD-5587). Before its loop and its tools are there."""
+        sess.autonomy = True
+        sess.charter = charter
+        sess.autonomy_notify = self._notify_unattended_stop
 
     async def _notify_unattended_stop(self, message: str) -> None:
         """The wake-up text of a charter run, on every channel that is on.

@@ -71,6 +71,8 @@ VERSION = 1
 CRASHES_AT_ONE_STEP = 2
 
 Kind = Literal["chat", "autonomy", "scheduled", "tst_run"]
+#: Whose turn goes on after a restart. The command behind a ``tst_run`` has ended.
+GOES_ON = frozenset({"chat", "autonomy"})
 At = Literal["start", "call", "reply", "batch"]
 #: Writes ``turn.json`` for the chat, or removes it on None.
 Keep = Callable[[dict[str, Any] | None], Awaitable[None]]
@@ -167,7 +169,7 @@ class TurnPlace:
     @property
     def kept(self) -> bool:
         """Whether a restart goes on with the turn: it stays open when the app stops."""
-        return self._keep is not None and not self._over and self.file.kind == "chat"
+        return self._keep is not None and not self._over and self.file.kind in GOES_ON
 
     @property
     def leaves(self) -> bool:
@@ -396,7 +398,7 @@ def cut_reply(messages: Sequence[ChatMessage], stood: TurnFile) -> CutReply | No
 def fits(stood: TurnFile, events: Sequence[DaemonEvent], messages: Sequence[ChatMessage]) -> bool:
     """Whether *stood* is the place of the chat's open turn, and its conversation is there."""
     turn = last_turn(events)
-    if stood.kind != "chat" or (turn is not None and turn.turn_id != stood.turn_id):
+    if stood.kind not in GOES_ON or (turn is not None and turn.turn_id != stood.turn_id):
         return False
     before, step = stood.step.get("n"), stood.step
     if not isinstance(before, int):

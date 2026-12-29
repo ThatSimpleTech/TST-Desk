@@ -2683,7 +2683,8 @@ async def agent_loop(
 
     # Cap enforcement (TD-707): the session start clock and per-call
     # iteration counter the caps are measured against.
-    _session_start = time.time()
+    # An unattended run's go on after a restart (autonomy/kept.py).
+    _session_start = session.autonomy_started or time.time()
 
     async def untake_step() -> None:
         """The model call that failed is made again: it stays the same lead step."""
@@ -2719,7 +2720,7 @@ async def agent_loop(
                 claude_global_fallback=config.steering.claude_global_fallback,
             )
 
-    _iterations = 0
+    _iterations, helpers_before = session.autonomy_calls
     # What the running turn counts; each turn sets them anew.
     # Model calls this turn has made, and the last tool batch: where a
     # message sent mid-turn joins it (TD-5112).
@@ -2953,6 +2954,8 @@ async def agent_loop(
             dispatcher=tool_dispatcher,
             assembler=assembler,
             session_start=_session_start,
+            iterations=_iterations,
+            child_calls=helpers_before,
         )
 
     # Tier visibility (TD-1006): slugs for the wire, and the last tier the
@@ -3251,7 +3254,8 @@ async def agent_loop(
             # TD-5587: what the turn had used before the restart counts on. The time
             # that nothing ran does not.
             turn_start -= float(spent.get("lasted", 0))
-            _session_start -= float(spent.get("worked", 0))
+            if not session.autonomy:
+                _session_start -= float(spent.get("worked", 0))
             _iterations = int(spent.get("calls", 0))
             if session.delegate_runtime is not None:
                 session.delegate_runtime.session_start = _session_start

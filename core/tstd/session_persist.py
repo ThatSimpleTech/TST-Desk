@@ -52,6 +52,8 @@ _ACCEPTED = "accepted_ids.txt"
 # TD-5587: where the open turn stands (turn_place.py). Gone once it has ended.
 _TURN = "turn.json"
 _ASKS = "asks.json"
+# TD-5587: how far an unattended run is (autonomy/kept.py). Gone once it is over.
+_RUN = "run.json"
 # MCP tools ``tool_search`` loaded (TD-5127). The conversation alone loses
 # them: compaction folds the calls that used them into a summary.
 _MCP_TOOLS = "mcp_tools.json"
@@ -655,6 +657,19 @@ class SessionPersist:
             OSError: The file could not be written or removed.
         """
         self._save_row(session_id, _TURN, row)
+
+    def save_run(self, session_id: str, row: dict[str, Any] | None) -> None:
+        """Replace the file that says how far an unattended run is; None removes it (TD-5587).
+
+        Raises:
+            OSError: The file could not be written or removed.
+        """
+        self._save_row(session_id, _RUN, row)
+
+    def load_run(self, session_id: str) -> object:
+        """What that file holds, or None when there is none, it cannot be read, or it is not
+        as it was written: then the run has ended with TST Desk."""
+        return self._load_row(session_id, _RUN)
 
     def save_asks(self, session_id: str, row: dict[str, Any] | None) -> None:
         """Replace the file with what waits for the person at the end; None removes it

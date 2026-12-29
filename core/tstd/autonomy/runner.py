@@ -19,6 +19,7 @@ from ..logging import get_logger
 from ..task_list import UNFINISHED
 from .breakers import look_at_last_steps, maybe_trip, same_lines_red
 from .charter import Charter
+from .kept import keep_run
 from .revert import apply_drift_result
 from .supervisor import maybe_check_drift
 
@@ -30,6 +31,8 @@ log = get_logger("tstd.autonomy.runner")
 #: Every step that is not done waits for the person (TD-5593): nothing is left to try.
 WAITS_FOR_YOU = "everything that is left waits for you"
 DOD_MET = "definition of done met"
+#: Heads why a run that a stop of TST Desk cut is over (TD-5587).
+CANNOT_GO_ON = "TST Desk stopped in the middle of it, and it can't go on"
 CONTINUE_PREFIX = "Continue the autonomous run."
 #: Heads what the app tells the agent alone, behind the prompt: a chat drawn again from the
 #: saved conversation leaves it out as well (chat_history_rows.py).
@@ -108,6 +111,7 @@ def should_notify(reason: str) -> bool:
         or reason.startswith("spend cap")
         or reason.startswith("wall-clock cap")
         or reason.startswith("breaker:")
+        or reason.startswith(CANNOT_GO_ON)
     )
 
 
@@ -182,6 +186,8 @@ async def advance_autonomy(session: Session) -> bool:
                         display=prompt, provider=prompt + private, autonomy_step=True, sent=sent
                     )
                     await session.add_user_message(step)
+                    # After the queue has it: a restart in between begins it once.
+                    await keep_run(session)
                     return True
             else:
                 session.autonomy_stop_reason = reason

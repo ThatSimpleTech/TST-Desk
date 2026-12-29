@@ -31,6 +31,7 @@ from .approval_record import (
 from .autonomy.charter import Charter
 from .autonomy.classifier import DecisionClass
 from .autonomy.judgment import JudgmentBackend
+from .autonomy.kept import run_over
 from .boundary_config import BoundaryConfig
 from .compaction import ContextMeter, window_user_turns
 from .event_memory import share_repeated
@@ -1084,6 +1085,12 @@ class Session:
         # it. The daemon keeps it in the chat's row and says what it means.
         self.permissions: ChatPermissions = "ask"
         self.charter: Charter | None = None
+        # TD-5587: when the run began, its model calls and its helpers' up to the last stop
+        # of TST Desk, and who keeps it for a restart (``autonomy/kept.py``).
+        self.autonomy_started = 0.0
+        self.autonomy_calls = (0, 0)
+        self.run_hook: Callable[[dict[str, Any] | None], Awaitable[None]] | None = None
+        self._run_to_advance = False
         self.autonomy_turns = 0
         self.autonomy_class_b = False
         # TD-5521: the review round that ended the turn changed no file, and
@@ -1401,6 +1408,7 @@ class Session:
             # TD-5587: a restart takes up no turn that the person stopped, also when it
             # comes before the turn has ended.
             await self.turn_place.over()
+        await run_over(self)
         if self._state == "paused":
             await self.set_state("running", reason="turn stopped")
         # After the state change, so a loop parked on the pause wakes
@@ -2459,10 +2467,28 @@ class Session:
                 # continue) until it is done.
                 await asyncio.sleep(0.05)
                 continue
+            if self._run_to_advance and not await self._advance_cut_run():
+                return None
             try:
                 return self._user_message_queue.get_nowait()
             except asyncio.QueueEmpty:
                 await asyncio.sleep(0.05)
+
+    def run_goes_on(self) -> None:
+        """TST Desk stopped between two turns of an unattended run: what follows a turn of
+        it comes now, before any message is taken (TD-5587)."""
+        self._run_goes_on = self._run_to_advance = True
+
+    async def _advance_cut_run(self) -> bool:
+        """Do what was due between the two turns. False when the run is over."""
+        from .autonomy.runner import advance_autonomy
+
+        try:
+            return await advance_autonomy(self)
+        finally:
+            self._run_goes_on = self._run_to_advance = False
+            if self.on_rest is not None:
+                self.on_rest()
 
     # ── Conversation fork (TD-1708) ─────────────────────────────────
 
