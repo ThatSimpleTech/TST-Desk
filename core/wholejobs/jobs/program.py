@@ -61,6 +61,7 @@ async def _ends(j: Job, window: Window) -> None:
 async def engine_comes_and_goes(j: Job) -> None:
     j.model.will(
         say("One. ", wait("never"), "Two.", asked="Count to two."),
+        say("One, two.", asked="Count to two."),
         say("Here.", asked="Go on."),
     )
     # The app is quit while its engine still starts: it ends, and its port is never opened.
@@ -121,8 +122,8 @@ async def engine_comes_and_goes(j: Job) -> None:
     await stranger.send("hello", token=old, version=1)
     equal((await stranger.wait("error"))["code"], "auth_failed", "the token of the last start")
     await window.show(window.chat, window.last_seq() + 1)
-    end = window.all("turn_complete")[-1]
-    equal(end["error_code"], "interrupted_by_restart", "how the turn that was cut off ended")
+    equal((await window.end())["failed"], False, "how the turn that was cut off ended")
+    equal(window.answer(), "One, two.", "its answer, with nothing twice")
     await window.say("Go on.")
     equal(window.answer(), "Here.", "the next answer")
 
