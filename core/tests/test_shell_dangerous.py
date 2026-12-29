@@ -343,3 +343,18 @@ def test_what_a_command_does_with_the_files_that_count(command: str, rule: str) 
 def test_a_line_with_an_array_is_read_by_its_words_too(command: str, rule: str) -> None:
     """The reader of the checks leaves an array's words out (TD-5580); this one may not."""
     assert _rate(command)[1] == rule
+
+
+@pytest.mark.parametrize(
+    ("command", "rule"),
+    [
+        ("echo hi >| /etc/hosts", "shell-dangerous"),
+        ("cd docs && echo hi >| ../AGENTS.md", "shell-steering-write"),
+        ("echo hi >| notes.txt", "shell-floor"),
+        ("grep '>|' /etc/hosts", "shell-floor"),
+        ("echo hi >! AGENTS.md", "shell-steering-write"),  # as zsh reads it
+        ("echo hi >! notes.txt", "shell-floor"),
+    ],
+)
+def test_a_redirect_that_overwrites_is_one(command: str, rule: str) -> None:
+    assert _rate(command)[1] == rule

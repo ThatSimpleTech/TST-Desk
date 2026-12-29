@@ -33,6 +33,8 @@ _QUOTED = {
     True: re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`""", re.S),
     False: re.compile(r"""\^.|"[^"]*\"""", re.S),
 }
+#: ``>| file`` is a ``>`` that also writes over a protected file; the scanner sees a pipe.
+_OVERWRITE = re.compile(rf"({_QUOTED[True].pattern})|>\|", re.S)
 _CONDITIONS = frozenset({"if", "elif", "while", "until"})
 #: ``$((n + 1))``, ``((n++))`` and ``[[ $a == b ]]``, where the scanner stops.
 _SUM = re.compile(r"(\$|\bfor\s*)?\(\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)\)")
@@ -174,7 +176,7 @@ def every_part(command: str) -> list[Part] | None:
 
 def _in_plain_words(command: str) -> str:
     """*command* without the signs the scanner stops at, which run nothing: a sum and
-    ``[[ … ]]`` as the ``[ … ]`` it is, and ``$'\\n'`` as ``'\\n'``."""
+    ``[[ … ]]`` as the ``[ … ]`` it is, ``$'\\n'`` as ``'\\n'``, and ``>|`` as ``>``."""
 
     def total(found: re.Match[str]) -> str:
         sign, sum_ = (found.group(1) or "").strip(), found.group(2)
@@ -194,7 +196,8 @@ def _in_plain_words(command: str) -> str:
         said = found.group(1)
         return found.group() if _HOLDS_ONE.search(said) else f"[{_SIGNS.sub(' ', said)}]"
 
-    return _TEST.sub(test, _SUM.sub(total, command)).replace("$'", "'")
+    plain = _TEST.sub(test, _SUM.sub(total, command)).replace("$'", "'")
+    return _OVERWRITE.sub(lambda found: found.group(1) or "> ", plain)
 
 
 def _scanned(command: str) -> Scanner:
