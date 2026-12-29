@@ -23,6 +23,7 @@ from .worktree import SessionWorktree, WorktreeChanges, WorktreeError, commit_al
 from .worktree_commits import Head, WorkLine, branch_tip, head_of, is_ancestor
 from .worktree_results import bring, own_tst, shown
 
+UNCHECKED = "The repository's own check (pre-commit) did not run: you merged without it."
 #: Names spelled out in one message; the rest are a number.
 _NAMES_SHOWN = 12
 
@@ -206,12 +207,14 @@ async def merge_back(
     message: str,
     env: Mapping[str, str],
     files: Container[str] | None = None,
+    unchecked: bool = False,
 ) -> Settled:
     """Commit the worktree's changes and merge what it has checked out into the main checkout.
 
     Of the changes only *files*, when they are given: the ones the person
     ticked. What is left out keeps the folder. The repository's own
-    pre-commit check sees them first (TD-5581).
+    pre-commit check sees them first (TD-5581), unless the person chose to
+    merge without it (*unchecked*, TD-5608).
 
     Refused, with the main checkout untouched, when that check refuses,
     when the checkout is mid-merge or mid-rebase, when the merge would
@@ -224,7 +227,7 @@ async def merge_back(
     notes: list[str] = []
 
     async def check(repo: Path, index_env: Mapping[str, str]) -> None:
-        notes.append(await pre_commit(repo, index_env))
+        notes.append(UNCHECKED if unchecked else await pre_commit(repo, index_env))
 
     before, made = b"", None
     if there:

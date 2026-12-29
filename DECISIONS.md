@@ -25226,3 +25226,25 @@ Left as it was:
 - Files kept as `.damaged-…` stay as they are when a chat is deleted, and the guide says that they can hold its title.
   Other option: delete them. They are the only copy of what was damaged.
 - The name of a usage export has microseconds, and the file is owner-only like the audit export.
+
+## 2026-12-29 — TD-5608: checks and merges (Class B)
+
+- `eval` makes a line "not known" even where its words can be read (`eval 'npm test'`). Other option: read what is in
+  the quotes. The rule for it is then a second shell reader, and a wrong "passed" is worse than a "not known".
+- A check that failed for certain is told in such a line too. Not where a `return` stands outside a function: bash
+  goes on after it with a code of its own, so no code says which check it belongs to.
+- A `trap` that leaves with `exit 0` counts as a line whose end can't be told: every failure in it ends with 0.
+- A check that passed later in the same line settles an earlier failure only when it stands in for it, behind `||`.
+  After a `;` or on a new line both were asked for.
+- A `$` command of a done-check is red when a check in front of a pipe failed. `npm test; ls` and `npm test || true`
+  keep the line's own exit code, as before: there the person wrote that the code doesn't count.
+- The password after `mysql -p` and `curl -u name:` is hidden whatever it looks like, `root` and `123456` too. Other
+  option: only what looks like a password, as after `--password`. The flag itself says that it is one. A reference
+  such as `$PW` stays to be read, and so does `docker run -p3306:3306`.
+- A shell with options is read like `bash -c '…'` by every rule, the "always allow" ones too: a saved yes for exactly
+  such a line asks again when what it runs is not covered. Other option: only "ask" and "never". The same line would
+  then have two readings.
+- "Merge without the check" is offered only when the check's words or its exit code 127 say that something is not
+  there. That is read from English words, so a check in another language that hides its code offers no button. Other
+  option: after every refusal. A check that found a key in the files would then have a way round beside it.
+- The button is not offered beforehand and takes no focus. What was merged says that the check did not run.

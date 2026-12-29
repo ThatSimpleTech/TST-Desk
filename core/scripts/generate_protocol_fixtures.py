@@ -662,6 +662,9 @@ FIXTURES = {
     # TD-5126: no action asks the daemon; an unchanged worktree just goes.
     "close_worktree": CloseWorktree(session_id="sess-1"),
     "close_worktree_merge": CloseWorktree(session_id="sess-1", action="merge"),
+    "close_worktree_unchecked": CloseWorktree(
+        session_id="sess-1", action="merge", files=["src/app.ts"], skip_check=True
+    ),
     # Onboarding (TD-1101 first-run wizard)
     "get_setup_state": GetSetupState(),
     "set_api_key": SetApiKey(api_key="sk-or-test-key"),

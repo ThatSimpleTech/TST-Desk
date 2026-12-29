@@ -860,6 +860,7 @@ from .worktree import CHECK_OUT_LIMIT, SessionWorktree, WorktreeError
 from .worktree_config import config_home, refresh_config, same_config_folders
 from .worktree_results import names_to_tick
 from .worktree_session import (
+    WorktreeCheckLacks,
     WorktreeHasChanges,
     bring_back,
     discard,
@@ -9671,10 +9672,14 @@ class Daemon:
         try:
             try:
                 title = record.title or f"Session {sid[:8]}"
-                note = await close_worktree(wt, msg.action, title=title, files=msg.files)
+                note = await close_worktree(
+                    wt, msg.action, title=title, files=msg.files, unchecked=msg.skip_check
+                )
             except WorktreeHasChanges as e:
                 loose = list(names_to_tick(e.found.paths))
                 return build_error("worktree_has_changes", str(e), session_id=sid, files=loose)
+            except WorktreeCheckLacks as e:
+                return build_error("worktree_failed", str(e), session_id=sid, check_lacks=True)
             except WorktreeError as e:
                 return build_error("worktree_failed", str(e), session_id=sid)
             await self._leave_worktree(sid, note)

@@ -158,6 +158,10 @@ export const sessions = $state({
 	/** The daemon's refusal copy for the last lifecycle action, or null.
 	 *  Rendered in the rail so the answer lands where the click did. */
 	refusal: null as string | null,
+	/** The refusal after which a merge may go without the project's own check,
+	 *  which seems to need something the worktree lacks (TD-5608). It is offered
+	 *  only while that refusal is the one shown. */
+	refusalWithoutCheck: null as string | null,
 	/** Row whose Close worktree step is open (TD-5126). */
 	closeWorktreeFor: null as string | null,
 	/** The daemon's "this worktree has changes" copy: the step then offers
@@ -372,6 +376,7 @@ function reduce(event: DaemonEventUnion): void {
 		if (sessions.closeWorktreeFor !== null) claimInline(event);
 		sessions.worktreeMerging = false;
 		sessions.refusal = event.message;
+		sessions.refusalWithoutCheck = event.check_lacks === true ? event.message : null;
 		return;
 	}
 	// A refused lifecycle action (TD-1715): the daemon owns "is a turn in

@@ -49,16 +49,15 @@ import re
 import sys
 from dataclasses import dataclass
 
+from .policy_shell_call import SHELLS, shell_call
 from .policy_shell_scan import Dialect, Scanner, Seg
 from .policy_shell_words import (
-    SHELLS,
     allow_start,
     brace_words,
     deny_readings,
     given_commands,
     peel_all,
     program_name,
-    run_strings,
     unquote,
 )
 
@@ -143,7 +142,7 @@ def _given(segs: list[Seg], depth: int) -> list[str]:
 def _fed_to_shell(words: list[str], bodies: list[str]) -> list[str]:
     """What a shell without a script of its own reads as its commands."""
     k = peel_all(words)
-    if k >= len(words) or program_name(words[k]) not in SHELLS or run_strings(words, True):
+    if k >= len(words) or (name := program_name(words[k])) not in SHELLS:
         return []
     fed = [body.rpartition("\n")[0] for body in bodies]
     own: list[str] = []
@@ -155,8 +154,7 @@ def _fed_to_shell(words: list[str], bodies: list[str]) -> list[str]:
             continue
         text = word[sign.end() :] or next(rest, "")
         fed += [text] if sign.group(1) == "<<<" else []
-    # `bash run.sh <<EOF`: the text is the script's.
-    return fed if "-s" in own or all(word[:1] in ("-", "+") for word in own) else []
+    return fed if shell_call(name, own).reads_its_script else []
 
 
 def _braced_program(seg: Seg) -> bool:

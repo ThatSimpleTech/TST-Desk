@@ -1144,12 +1144,17 @@ export interface RenameSession extends ClientMessage {
  *
  *  `files` goes with `merge`: of the refusal's `files`, those to commit (TD-5581). The
  *  others stay in the worktree's folder, which is then kept. null, as older windows send,
- *  commits all of them. */
+ *  commits all of them.
+ *
+ *  `skip_check` goes with `merge` too: the repository's own check before a commit is not
+ *  run (TD-5608). It is the person's button beside a refusal that carries `check_lacks`;
+ *  nothing in the daemon sets it. */
 export interface CloseWorktree extends ClientMessage {
   type: "close_worktree";
   session_id: string;
   action?: "keep" | "merge" | "remove" | null;
   files?: string[] | null;
+  skip_check?: boolean;
 }
 
 /** Request the onboarding setup state (TD-1101 first-run wizard).
@@ -2400,6 +2405,7 @@ export interface ErrorReply {
   message_id?: string | null;
   fields?: Record<string, string> | null;
   files?: string[] | null;
+  check_lacks?: boolean | null;
 }
 
 /** Session state transition. */
@@ -5924,6 +5930,10 @@ export interface Error extends DaemonEvent {
   /** TD-5581: with `worktree_has_changes`, the files that are in no commit, which Merge
    *  back would commit. Absent from older daemons. */
   files?: string[] | null;
+  /** TD-5608: with `worktree_failed`, whether the repository's own check refused the merge
+   *  and seems to need something the worktree's copy does not have. The window then offers
+   *  to merge without it. Absent otherwise. */
+  check_lacks?: boolean | null;
 }
 
 /** A computer-use screenshot written to the session dir (TD-1710, TD-3401).

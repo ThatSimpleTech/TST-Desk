@@ -2167,7 +2167,10 @@ the folder; its `worktree_state` note says why, and `tst run` prints it.
   files that are in no commit are listed with a tick each: Merge back commits the ticked ones,
   and the folder is kept when you leave one out. The repository's own `pre-commit` hook runs
   first; when it refuses, its words are shown and nothing is merged. One made with husky where
-  husky isn't installed in the worktree can't run: the merge goes on and says so. If the check is
+  husky isn't installed in the worktree can't run: the merge goes on and says so. When the hook's
+  words or its exit code 127 say that something is not there (`eslint: not found`, `Cannot find
+  module`), as `node_modules` isn't in a new worktree, **Merge without the check** stands beside
+  the refusal. It merges the ticked files without the hook, and says so (TD-5608). If the check is
   cut off, the files it had put aside are put back (TD-5605). An
   unchanged worktree is removed whichever you pick. The session then works in the main checkout. While
   it closes, a new message to the session is refused with a note to send it again (TD-5161).
@@ -5296,7 +5299,7 @@ time the model ends an interactive turn, and a failure sends the model back to w
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `checks` | list of strings (one string is one check), up to 10 | `[]` | What must hold when the model ends a turn. `$ <command>` runs the command through the shell tool, and it passes when the command exits 0. Anything else is a statement the worker model judges GREEN or RED from the request and the turn's report: the reply that a scheduled job would send, not the sentence before a call. A report may name a file it saved in the project instead of repeating it, unless the check asks for the text (TD-5557). Below the report stands what the app itself saw: the chat's last five commands, tests, builds, linters and type checks first, with how each ended, the end of its output and the files that changed since. Without a test that ran, "every test passes" is RED (TD-5590). Empty means no check. Up to 4000 characters each. |
+| `checks` | list of strings (one string is one check), up to 10 | `[]` | What must hold when the model ends a turn. `$ <command>` runs the command through the shell tool, and it passes when the command exits 0 and no check in front of a pipe failed (`$ npm test \| tail -5` is red when the tests fail, where bash 5 or newer runs it; TD-5608). Anything else is a statement the worker model judges GREEN or RED from the request and the turn's report: the reply that a scheduled job would send, not the sentence before a call. A report may name a file it saved in the project instead of repeating it, unless the check asks for the text (TD-5557). Below the report stands what the app itself saw: the chat's last five commands, tests, builds, linters and type checks first, with how each ended, the end of its output and the files that changed since. Without a test that ran, "every test passes" is RED (TD-5590). Empty means no check. Up to 4000 characters each. |
 | `max_retries` | int, 0–20 | `3` | How many times in one turn a failure goes back to the model. `0` checks and shows the result, but never sends the model back. |
 | `timeout_secs` | int, 1–3600 | `300` | How long a `$` check may run before it is killed. The shell tool's own 30 seconds is too short for most test suites. |
 

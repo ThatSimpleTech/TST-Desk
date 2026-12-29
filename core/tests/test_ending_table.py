@@ -446,6 +446,29 @@ async def test_every_loop_mode_ends_the_same(
     assert await _ends(project, BUILD, PIPED, mode=mode) == (outcome, [PIPED])
 
 
+@pytest.mark.parametrize("told", BOTH, indirect=True)
+@pytest.mark.parametrize(
+    ("command", "needs_you"),
+    [
+        ("npm test; npm run build", True),
+        ("npm test; npm run build | tail -3", True),
+        ("npm test | tail -3; npm run build 2>&1 | tail -3", True),
+        ("npm test 2>&1 | tail -3; npm run build && ls", True),
+        # The second may be the right way to run what the first did.
+        ("npm test || npm run build", False),
+        ("npm test || npm run build | cat", False),
+        ("if ! npm test; then npm run build | cat; fi", False),
+    ],
+)
+async def test_a_check_that_passed_after_it_in_the_line_settles_nothing(
+    project: Path, command: str, needs_you: bool, told: bool
+) -> None:
+    """TD-5608: a pipe behind the second check made another ending of the same failure."""
+    (project / "test.code").write_text("1", encoding="utf-8")
+    outcome = "needs_you" if needs_you and told else "unchecked"
+    assert (await _ends(project, command))[0] == outcome
+
+
 @pytest.mark.parametrize("mode", ["off", "remind", "enforce", "end_check"])
 async def test_every_loop_mode_says_that_you_are_needed(
     project: Path, mode: LoopEnforcement

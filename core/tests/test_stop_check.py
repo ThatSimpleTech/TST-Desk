@@ -9,11 +9,14 @@ to ``max_retries`` times; then the turn ends with the failure shown.
 from __future__ import annotations
 
 import json
+import os
+import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from tests.shell_told import BOTH, told
 from tests.test_cap_enforcement import make_echo_session
 from tests.test_dispatch import make_classifier, make_config, start_loop, wait_for_turn
 from tests.test_progress_guard import _echoes
@@ -52,6 +55,8 @@ from tstd.session_goal import (
 from tstd.session_persist import chat_message_from_dict, chat_message_to_dict
 from tstd.stop_check import TurnStopCheck, clip_detail, feedback_text, outcome_for
 from tstd.workspace_trust import TrustStore, read_view
+
+__all__ = ["told"]
 
 # ── Helpers ──────────────────────────────────────────────────────────────
 
@@ -418,6 +423,34 @@ class TestShellCheck:
         }
         assert all(c.tool_call_id in results for c in check_calls)
         assert len(_turns(session)) == 1
+        await runner.cancel()
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="a POSIX command line")
+    @pytest.mark.parametrize("told", BOTH, indirect=True)
+    async def test_tests_that_failed_in_front_of_a_pipe_go_back(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, told: bool
+    ) -> None:
+        """TD-5608: `npm test | tail -3` ended with the 0 of `tail`, and the check was green."""
+        npm = tmp_path / "bin" / "npm"
+        npm.parent.mkdir()
+        npm.write_text("#!/bin/sh\necho 1 failed\n[ -f fixed ]\n", encoding="utf-8")
+        npm.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{npm.parent}{os.pathsep}{os.environ['PATH']}")
+        arguments = json.dumps({"command": "touch fixed"})
+        brain = [
+            _say("All done."),
+            Script(kind="tool_call", tool_name="shell", tool_arguments=arguments),
+            _say("Now it is really done."),
+            _say("Goal: met"),
+        ]
+        session, mock, runner = await _shell_run(tmp_path, brain, _boundary("$ npm test | tail -3"))
+        await wait_for_turn(session, 1, 15.0)
+        # Where nobody says how the tests ended, the command's own code is all there is.
+        assert [c.outcome for c in _checks(session)] == (
+            ["retry", "passed"] if told else ["passed"]
+        )
+        if told:
+            assert "exit code 1 from: npm test" in _last_user(_brain(mock)[1])
         await runner.cancel()
 
     async def test_the_turn_ends_failed_after_max_retries(self, tmp_path: Path) -> None:

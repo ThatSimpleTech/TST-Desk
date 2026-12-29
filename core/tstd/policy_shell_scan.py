@@ -30,6 +30,11 @@ _MAX_NEST = 16  # $( and ${ inside one another, within one scanner
 # arguments), and at braces too (`${ cmd; }` puts `cmd` first in a piece).
 _ROUGH_SEPARATORS = (re.compile(r"[^;&|\n()`]+"), re.compile(r"[^;&|\n(){}`]+"))
 _WORD = re.compile(r"[^\s\"']+")
+# The same with each quote whole, as every shell reads those: what `bash -c '…'` is given
+# is all that stands in them (TD-5608).
+_QUOTED = r"""\$'[^'\\]*(?:\\.[^'\\]*)*'|'[^']*'|"[^"\\]*(?:\\.[^"\\]*)*"|\\."""
+_WHOLE_PIECE = re.compile(rf"""(?:{_QUOTED}|[^;&|\n()`"'\\])+""", re.S)
+_WHOLE_WORD = re.compile(rf"""(?:{_QUOTED}|[^\s"'\\])+""", re.S)
 # An operator split by `\`-newline: the shell joins the halves (`&` + `&`).
 _JOINS = {"<": "<>&|(", ">": "<>&|(", "&": "&>|", "|": "|&", ";": ";&", "(": "("}
 
@@ -103,8 +108,12 @@ class Scanner:
                 self._rough(self.text.replace("\\\n", ""))
 
     def _rough(self, text: str) -> None:
-        for piece in (p for cut in _ROUGH_SEPARATORS for p in cut.finditer(text)):
-            words = [(m.start(), m.end()) for m in _WORD.finditer(text, *piece.span())]
+        pieces = [(p, _WORD) for cut in _ROUGH_SEPARATORS for p in cut.finditer(text)]
+        if self.posix:
+            whole = _WHOLE_PIECE.finditer(text)
+            pieces += [(p, _WHOLE_WORD) for p in whole if "'" in p.group() or '"' in p.group()]
+        for piece, a_word in pieces:
+            words = [(m.start(), m.end()) for m in a_word.finditer(text, *piece.span())]
             if not words:
                 continue
             seg = Seg(text, piece.start(), piece.end(), words, [])

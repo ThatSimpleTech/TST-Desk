@@ -14,7 +14,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from .plain_checks import CHECK_PROGRAMS, TASK_RUNNERS, known_check, plainly_a_check
-from .policy_shell_words import SHELLS, program_name
+from .policy_shell_call import SHELLS
+from .policy_shell_words import program_name
 
 
 @dataclass(frozen=True)

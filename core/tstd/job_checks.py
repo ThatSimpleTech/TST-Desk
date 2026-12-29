@@ -366,7 +366,7 @@ class JobChecks(WorkChecks):
             else:
                 self._leave(left)
                 if not own:  # else the line says itself that it failed
-                    self._passed_since(found.passed_since)
+                    self._passed_instead(found.passed_instead)
 
     def _ran_now(self, command: str, line: CheckLine, found: Reading, code: int | None) -> None:
         by_tool = self._call is not None and self._call[0] == command
@@ -376,8 +376,9 @@ class JobChecks(WorkChecks):
         ended = how_it_ended(line, found, code)
         self._runs.append(RanCheck(command, ended, self._output, by_tool or bool(line.plain)))
 
-    def _passed_since(self, names: frozenset[CheckName]) -> None:
-        """Another check of the line passed after *names* had failed: as with two calls."""
+    def _passed_instead(self, names: frozenset[CheckName]) -> None:
+        """Another check of the line passed in the place of *names*, which failed. Nobody can
+        tell whether that settles them."""
         for check in self.left:
             check.unsettled = check.unsettled or check.left <= names
 

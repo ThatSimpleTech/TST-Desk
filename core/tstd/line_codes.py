@@ -17,6 +17,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .check_commands import CheckLine, CheckName, Told, printed_codes, read_line
+from .line_ends import into_a_pipe, may_run
 from .shell_parts import as_bash
 from .shell_watch import names_of, shell_codes
 from .work_checks import own_code, printed_part
@@ -63,8 +64,17 @@ def read_run(
                 known[stands[0]] = end.passed
     if not ends and not never:
         return line, own
-    told = _told(ends, frozenset(never - ends.keys()))
+    told = _told(line, ends, frozenset(never - ends.keys()))
     return replace(line, known={**line.known, **known}, told=told), own
+
+
+def failed_into_a_pipe(command: str, code: int, output: str, root: Path | None) -> bool:
+    """Whether a check of *command* failed in front of a pipe, as far as is known of it: then
+    the 0 of ``npm test | tail -5`` is ``tail``'s (TD-5608)."""
+    line, _ = read_run(command, code, output, root)
+    if line is None or line.told is None:
+        return False
+    return any(line.checks.get(k) in line.told.failed for k in into_a_pipe(line.found))
 
 
 def _ends(line: CheckLine | None, code: int) -> dict[CheckName, _End]:
@@ -101,18 +111,27 @@ def _printed(
     return {name: end for name, (at, end) in ends.items() if last.get(name) == at}, known
 
 
-def _told(ends: dict[CheckName, _End], never: frozenset[CheckName]) -> Told:
+def _instead_of(line: CheckLine, name: CheckName) -> frozenset[CheckName]:
+    """The checks that *line* runs only when *name* has failed: the ``pytest`` of ``npm test
+    || pytest``, which may be the right way to run the same tests."""
+    passed = {k: True for k, check in line.checks.items() if check == name}
+    ran = may_run(line.found, line.checks, {**line.known, **passed})
+    return line.names - {line.checks[k] for k in ran}
+
+
+def _told(line: CheckLine, ends: dict[CheckName, _End], never: frozenset[CheckName]) -> Told:
     """What *ends* say together, in the order the checks ended, and *never* of the others."""
     passed: set[CheckName] = set()
     failed: dict[CheckName, int] = {}
     unended: dict[CheckName, str] = {}
-    passed_since: set[CheckName] = set()
+    passed_instead: set[CheckName] = set()
     for name, end in ends.items():
         if end.passed:
             passed.add(name)
-            passed_since |= failed.keys()
+            # In `npm test; npm run lint | tail` the lint says nothing of the tests (TD-5608).
+            passed_instead |= {bad for bad in failed if name in _instead_of(line, bad)}
         elif end.why:
             unended[name] = end.why
         else:
             failed[name] = end.code
-    return Told(frozenset(passed), failed, unended, frozenset(passed_since), never)
+    return Told(frozenset(passed), failed, unended, frozenset(passed_instead), never)

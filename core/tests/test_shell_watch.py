@@ -128,6 +128,13 @@ def _read(session: Session, command: str, output: str) -> Reading:
             "(cd web; case x in x) npm test 1;; esac); ls",
             ["exit code 1 from: cd web && npm test 1"],
         ),
+        # What an `eval` runs comes after it, and its own code nobody has (TD-5608).
+        ("eval 'npm test 1'; ls", []),
+        ("eval 'npm test 1'; npm test 2; ls", ["exit code 2 from: npm test 2"]),
+        ("npm test 1 || return 3; ls", ["exit code 1 from: npm test 1"]),
+        # Nor of what a group left running.
+        ("{ npm test 1 & }; ls", []),
+        ("{ ls; npm test 1 & }; pytest 2; ls", ["exit code 2 from: pytest 2"]),
         # One that passed when it was tried again.
         ("touch fails; npm test; rm fails; npm test; ls", ["exit code 0 from: npm test"]),
         ("npm test; touch fails; npm test; ls", ["exit code 1 from: npm test"]),

@@ -39,6 +39,7 @@ from .git_raw import GitRawError
 from .kept_edits import after_a_kill
 from .logging import get_logger
 from .protocol import SessionWorktreeInfo, WorktreeState
+from .repo_checks import CheckLacksSomething
 from .session import Session
 from .tools.shell import sanitized_env
 from .workspace_trust import TrustStore, read_view
@@ -70,6 +71,10 @@ from .worktree_config import carry_config
 log = get_logger("tstd.worktree")
 
 _FAILURES = (WorktreeError, GitRawError, OSError, TimeoutError)
+
+
+class WorktreeCheckLacks(WorktreeError):
+    """The repository's own check refused for want of something the copy lacks (TD-5608)."""
 
 
 class WorktreeHasChanges(Exception):
@@ -387,13 +392,18 @@ async def close(
     *,
     title: str,
     files: Container[str] | None = None,
+    unchecked: bool = False,
 ) -> str:
     """Keep, merge back or remove *wt*. Returns what happened, in a sentence.
 
     *files* are the uncommitted ones to merge back, None for all (TD-5581).
+    *unchecked* merges them without the repository's own check, which only a
+    person's own click asks for (TD-5608).
 
     Raises:
         WorktreeHasChanges: *wt* has changes and *action* is None.
+        WorktreeCheckLacks: that check refused, and seems to need something
+            the copy does not have.
         WorktreeError: git refused; nothing that matters was changed.
     """
     env = sanitized_env()
@@ -410,7 +420,7 @@ async def close(
             return f"Kept the worktree at {wt.path} on {wt.branch}.{aside}"
         if action == "merge":
             message = f"{title}\n\nTST Desk session on {wt.branch}."
-            done = await merge_back(wt, found, message, env, files)
+            done = await merge_back(wt, found, message, env, files, unchecked)
             if not done.folder_stays:
                 await remove(wt, env, delete_branch=not done.branch_stays)
             return done.note + aside
@@ -420,6 +430,8 @@ async def close(
         if others:
             note += f" Still in the repository: {name_list(others)}."
         return note + aside
+    except CheckLacksSomething as e:
+        raise WorktreeCheckLacks(str(e)) from e
     except (GitRawError, OSError, TimeoutError) as e:
         raise WorktreeError(str(e)) from e
 
@@ -509,6 +521,7 @@ def rehome(sess: Session) -> SessionWorktree | None:
 __all__ = [
     "Opened",
     "WorkspaceWorktree",
+    "WorktreeCheckLacks",
     "WorktreeHasChanges",
     "close",
     "discard",

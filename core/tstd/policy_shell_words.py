@@ -22,6 +22,8 @@ from dataclasses import dataclass
 from itertools import pairwise
 from typing import Literal
 
+from .policy_shell_call import SHELLS, shell_call
+
 Dialect = Literal["posix", "cmd"]
 
 _MAX_PEELS = 16  # deny readings kept per command
@@ -40,7 +42,13 @@ _SEQUENCE = re.compile(
     r"(-?[0-9]{1,18})\.\.(-?[0-9]{1,18})(?:\.\.(-?[0-9]{1,18}))?"
     r"|([A-Za-z])\.\.([A-Za-z])(?:\.\.(-?[0-9]{1,18}))?"
 )
-SHELLS = frozenset({"sh", "bash", "dash", "zsh", "ksh", "mksh", "ash"})
+#: Shells that only ``ask`` and ``never`` rules look into, by name or by a variable.
+_OTHER_SHELL = re.compile(r"rbash|fish|t?csh|\$\{?(?:SHELL|BASH)\}?")
+#: What bash makes of a ``\\`` in ``$'…'``.
+_ESCAPE = re.compile(r"\\(?:x([0-9A-Fa-f]{1,2})|([0-7]{1,3})|u([0-9A-Fa-f]{1,4})|(.))", re.S)
+_ESCAPED = dict(zip("abeEfnrtv", "\a\b\033\033\f\n\r\t\v", strict=True))
+_ANSI_C = re.compile(r"\$'(?:[^'\\]|\\.)*'", re.S)
+_DASH_C = re.compile(r"[-+][A-Za-z]*c")
 _RUNNABLE_EXTENSIONS = frozenset({"exe", "com", "bat", "cmd"})
 
 
@@ -59,6 +67,9 @@ def unquote(word: str, posix: bool) -> str:
                 # A backslash that ends the text is itself.
                 out.append(word[i + 1 : i + 2] or ("\\" if posix else ""))
             i += 2
+        elif posix and (quoted := _ANSI_C.match(word, i)) is not None:
+            out.append(_ESCAPE.sub(_escaped, quoted.group()[2:-1]))
+            i = quoted.end()
         elif posix and c == "'":
             end = word.find("'", i + 1)
             end = n if end < 0 else end
@@ -81,24 +92,13 @@ def unquote(word: str, posix: bool) -> str:
     return "".join(out)
 
 
+def _escaped(sign: re.Match[str]) -> str:
+    code = int(sign[1] or sign[3] or "0", 16) or int(sign[2] or "0", 8)
+    return chr(code) if code else _ESCAPED.get(sign[4] or "", sign[4] or "")
+
+
 def basename(word: str) -> str:
     return word.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
-
-
-def dash_c_script(args: list[str]) -> str | None:
-    """The script of ``sh -c 'script'`` (after options), or None."""
-    has_c = False
-    j = 0
-    while j < len(args) and args[j][:1] in "-+" and args[j] not in ("-", "--"):
-        flag = args[j]
-        if flag in ("-o", "+o"):
-            j += 2
-            continue
-        has_c = has_c or (not flag.startswith("--") and "c" in flag[1:])
-        j += 1
-    if j < len(args) and args[j] == "--":
-        j += 1
-    return args[j] if has_c and j < len(args) else None
 
 
 def run_strings(words: list[str], posix: bool) -> list[tuple[str, Dialect]]:
@@ -121,7 +121,7 @@ def run_strings(words: list[str], posix: bool) -> list[tuple[str, Dialect]]:
         return []
     if name == "eval" and rest:
         return [(" ".join(rest), "posix")]
-    script = dash_c_script(rest) if name in SHELLS else None
+    script = shell_call(name, _without_redirects(rest)).script if name in SHELLS else None
     if script is not None:
         return [(script, "posix")]
     if name == "alias":
@@ -129,6 +129,21 @@ def run_strings(words: list[str], posix: bool) -> list[tuple[str, Dialect]]:
     if name == "trap" and len(rest) > 1:
         return [(rest[1] if rest[0] == "--" else rest[0], "posix")]
     return []
+
+
+def _without_redirects(args: Sequence[str]) -> list[str]:
+    """*args* of a shell without the redirects before its ``-c``: ``bash 2>&1 -c '…'``. What
+    stands behind it may be a script that begins with one."""
+    own: list[str] = []
+    left = list(args)
+    while left and not _DASH_C.match(own[-1] if own else ""):
+        word = left.pop(0)
+        redirect = _REDIRECT.match(word)
+        if redirect is None:
+            own.append(word)
+        elif not redirect.group(1):
+            del left[:1]
+    return own + left
 
 
 @dataclass(frozen=True)
@@ -305,14 +320,18 @@ def _own_line(words: list[str]) -> str | None:
 
 def given_commands(words: list[str], *, found: Sequence[str] = ()) -> list[str]:
     """The lines that a program is given to run, beside those of :func:`run_strings`
-    (TD-5605): of ``env -S``, ``flock -c``, ``watch``, ``parallel``, ``find -exec`` and
-    ``git submodule foreach``. *found*: what stands for the ``{}`` of ``find``."""
+    (TD-5605): of ``env -S``, ``flock -c``, ``watch``, ``parallel``, ``find -exec``,
+    ``git submodule foreach`` and ``$SHELL -c``. *found*: what stands for the ``{}`` of
+    ``find``."""
     k = peel_all(words)
     if k >= len(words):
         return []
     if (line := _own_line(words[k:])) is not None:
         return [line]
     name, rest = program_name(words[k]), words[k + 1 :]
+    if _OTHER_SHELL.fullmatch(name) or (name in SHELLS and name != basename(words[k])):
+        script = shell_call(name, _without_redirects(rest)).script
+        return [script] if script is not None else []
     if name in _LINE_RUNNERS:
         at = _skip_options(words, k, _LINE_RUNNERS[name], strict=False) or len(words)
         given = list(itertools.takewhile(lambda word: not word.startswith(":::"), words[at:]))

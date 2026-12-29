@@ -1718,6 +1718,7 @@ describe("All fixtures have required shape", () => {
       "google_disconnect",
       "close_worktree",
       "close_worktree_merge",
+      "close_worktree_unchecked",
     ];
     for (const key of clientTypes) {
       const msg = (fixtures as Record<string, unknown>)[key] as Record<string, unknown>;

@@ -2513,7 +2513,7 @@
    ]
   },
   "CloseWorktree": {
-   "description": "Close a session's git worktree (TD-5126).\n\n`action` is what happens to a worktree with changes: `keep` leaves its folder and branch on disk, `merge` commits its changes on the branch checked out there, merges that branch into the main checkout and copies the results git ignores there, `remove` deletes both. An unchanged worktree is removed whatever `action` says, and with no `action` a changed one is refused with `worktree_has_changes`, whose message names what it holds, a line each (TD-5532), so the window can ask. Either way the session then works in the main checkout. Refused mid-turn. Answered with `session_list`.\n\n`files` goes with `merge`: of the refusal's `files`, those to commit (TD-5581). The others stay in the worktree's folder, which is then kept. null, as older windows send, commits all of them.",
+   "description": "Close a session's git worktree (TD-5126).\n\n`action` is what happens to a worktree with changes: `keep` leaves its folder and branch on disk, `merge` commits its changes on the branch checked out there, merges that branch into the main checkout and copies the results git ignores there, `remove` deletes both. An unchanged worktree is removed whatever `action` says, and with no `action` a changed one is refused with `worktree_has_changes`, whose message names what it holds, a line each (TD-5532), so the window can ask. Either way the session then works in the main checkout. Refused mid-turn. Answered with `session_list`.\n\n`files` goes with `merge`: of the refusal's `files`, those to commit (TD-5581). The others stay in the worktree's folder, which is then kept. null, as older windows send, commits all of them.\n\n`skip_check` goes with `merge` too: the repository's own check before a commit is not run (TD-5608). It is the person's button beside a refusal that carries `check_lacks`; nothing in the daemon sets it.",
    "type": "object",
    "properties": {
     "type": {
@@ -2551,6 +2551,10 @@
       }
      ],
      "default": null
+    },
+    "skip_check": {
+     "default": false,
+     "type": "boolean"
     }
    },
    "required": [
@@ -5336,6 +5340,17 @@
       }
      ],
      "default": null
+    },
+    "check_lacks": {
+     "anyOf": [
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
     }
    },
    "required": [
@@ -5351,7 +5366,8 @@
     "comment_ids",
     "message_id",
     "fields",
-    "files"
+    "files",
+    "check_lacks"
    ]
   },
   "SessionState": {
@@ -18006,6 +18022,18 @@
         "type": "string"
        },
        "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "check_lacks": {
+     "description": "TD-5608: with `worktree_failed`, whether the repository's own check refused the merge and seems to need something the worktree's copy does not have. The window then offers to merge without it. Absent otherwise.",
+     "anyOf": [
+      {
+       "type": "boolean"
       },
       {
        "type": "null"

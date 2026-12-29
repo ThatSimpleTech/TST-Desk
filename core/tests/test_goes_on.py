@@ -133,7 +133,10 @@ def _chat(daemon: Daemon, session_id: str) -> Session:
 
 def _place(data: Path, session_id: str) -> dict[str, Any] | None:
     path = data / "sessions" / session_id / "turn.json"
-    return json.loads(path.read_text("utf-8")) if path.exists() else None
+    try:  # a turn's end takes it away at any moment, also between a look and the reading
+        return json.loads(path.read_text("utf-8"))
+    except FileNotFoundError:
+        return None
 
 
 async def _place_gone(data: Path, session_id: str) -> None:

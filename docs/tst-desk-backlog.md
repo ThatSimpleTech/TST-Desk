@@ -18920,3 +18920,28 @@ in the wrong moment was lost, and a cancelled turn read as cut off.
 - [x] Whole jobs for five faults that no job had noticed, and two tests that wait for the right moment
 
 **Size:** 5 · **Depends on:** TD-5568, TD-5569, TD-5571 · **Status:** In review
+
+### TD-5608 — Checks and merges: no "passed" for a line nobody can follow, and a merge without a check that can't run
+
+Lines like `eval 'npm test'; echo ok` or `f; return` read as passed tests although nobody could tell which command
+ran. A "never" rule didn't hold in `bash -euo pipefail -c '…'`. And a repository whose check needs `node_modules`
+refused every merge from a chat's own copy.
+
+- [x] A "never" and an "ask" rule hold inside a shell that is called with options, inside `bash <<'SH'`, and behind
+      `env`, `timeout` and the like
+- [x] A line with `return` outside a function, with `eval`, or with a function whose end can't be told is "not known",
+      never "passed". A check in it that failed for certain is still told
+- [x] `npm test; npm run lint | tail` with failed tests is "Needs you", as it was without the pipe.
+      `npm test || pytest` stays as it was: the second one stands in for the first
+- [x] A `$` command of a done-check is red when a check in front of a pipe failed in it (`$ npm test | tail -5`)
+- [x] The password in `mysql -pX` and `curl -u name:X` is hidden, also while the text still comes in
+- [x] When the repository's own check refuses a merge and seems to need something the copy lacks, there is a button
+      "Merge without the check" beside the refusal. Nothing but the person's click sends it
+- [x] Three tests that failed now and then on a busy computer wait for the right moment. The suite names the tests
+      that did not run for want of systemd. The backup of a store is closed to others before anything is in it
+- [x] A job that waits for leave goes on mailing its alert and its report, and a test holds it
+
+**Still open:** a script that a shell gets in other ways is not read: `echo … | bash`, `bash <(…)`, `ssh host '…'`,
+`docker run image sh -c '…'`, `su -c`, `python -c` and some more. A "never" rule sees the names in the line only.
+
+**Size:** 8 · **Depends on:** TD-5571, TD-5574, TD-5581, TD-5605 · **Status:** In review

@@ -12,6 +12,11 @@ judges a message, and this one is worded by the app.
 
 A check that is cut off ends with everything it started, and the files it had
 put aside are put back (TD-5605, :mod:`tstd.kept_edits`).
+
+A chat's copy has none of what git ignores, so a check that starts a program
+from ``node_modules`` or ``.venv`` refuses there whatever the files are like.
+Such a refusal is an exception of its own, and the person may then merge
+without the check (TD-5608).
 """
 
 from __future__ import annotations
@@ -43,6 +48,27 @@ HUSKY_NOTE = (
 )
 #: Of what the hook said, the end: that is where a refusal stands.
 _SAID_CHARS = 2000
+#: What a shell's own exit code says when it finds no such program.
+_NO_SUCH_PROGRAM = 127
+#: How programs say that something is not there: shells, npm, npx, yarn, pnpm,
+#: bun, node, python, ruby, cargo, make and the ``pre-commit`` tool.
+_NOT_THERE = re.compile(
+    r"command not found|^(?:.+: (?:line )?\d+|\S*sh): \S+: not found$"
+    r"|not recognized as (?:an internal or external command|the name of a cmdlet)"
+    r"|cannot find (?:module|package)|no module named|no such command"
+    r"|command \S+ not found|`pre-commit` not found|error 127$"
+    r"|no such file or directory|cannot find the (?:path|file) specified"
+    r"|could not determine executable to run|missing packages and no yes option"
+    r"|node_modules (?:missing|state file)|doesn't seem to have been installed"
+    r"|could not find (?:gem )?\S+ in (?:any of the sources|locally installed gems)",
+    re.IGNORECASE | re.MULTILINE,
+)
+#: Of the line that says so, enough to know it by.
+_LINE_CHARS = 200
+
+
+class CheckLacksSomething(GitRawError):
+    """The check refused, and what it said reads as if something is not there."""
 
 
 async def _hooks_folder(top: Path, env: Mapping[str, str]) -> Path:
@@ -81,10 +107,25 @@ def _lacks_husky(hook: Path) -> bool:
         return False
 
 
+def _what_is_missing(said: str, code: int | None) -> str | None:
+    """The line in which the check says that something is not there, if one does.
+
+    Read from its words and its exit code, for a hook answers in no other way:
+    a sign, not a proof. An empty string is a program not found, told by the
+    code alone.
+    """
+    for line in said.splitlines():
+        if _NOT_THERE.search(line.strip()):
+            return line.strip()[:_LINE_CHARS]
+    return "" if code == _NO_SUCH_PROGRAM else None
+
+
 async def pre_commit(top: Path, index_env: Mapping[str, str]) -> str:
     """Run the repository's ``pre-commit`` hook, if it has one. A sentence when it can't run.
 
     Raises:
+        CheckLacksSomething: the hook refused and seems to need something
+            that this copy does not have.
         GitRawError: the hook refused, did not start or did not end; the
             message holds what it said.
     """
@@ -129,13 +170,21 @@ async def pre_commit(top: Path, index_env: Mapping[str, str]) -> str:
         ) from None
     await write_off_loop(drop, kept)
     if proc.returncode != 0:
-        said = out.decode("utf-8", "replace").strip()[-_SAID_CHARS:]
-        raise GitRawError(
+        whole = out.decode("utf-8", "replace").strip()
+        said = whole[-_SAID_CHARS:]
+        refusal = (
             f"the repository's own check (pre-commit) refused the files:\n{said}"
             if said
             else "the repository's own check (pre-commit) refused the files and said nothing"
         )
+        missing = await asyncio.to_thread(_what_is_missing, whole, proc.returncode)
+        if missing is None:
+            raise GitRawError(refusal)
+        raise CheckLacksSomething(
+            f"{refusal}\nIt seems to need something this copy does not have"
+            + (f": {missing}" if missing and missing not in said else ".")
+        )
     return ""
 
 
-__all__ = ["pre_commit"]
+__all__ = ["CheckLacksSomething", "pre_commit"]
