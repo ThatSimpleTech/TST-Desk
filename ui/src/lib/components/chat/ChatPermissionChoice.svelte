@@ -173,7 +173,7 @@
 
 	/* Narrow (the composer's own breakpoint): against the bar, which spans the
 	   card, as the attach menu; from this chip it ran off the screen. */
-	@media (max-width: 639px) {
+	@media (max-width: 639px), (pointer: coarse) and (max-device-height: 499px) {
 		.asks {
 			position: static;
 		}
