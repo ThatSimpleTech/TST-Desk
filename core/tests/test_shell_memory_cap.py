@@ -24,11 +24,13 @@ import sys
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 import yaml
 
+from tests.conftest import NO_SCOPES, pytest_terminal_summary
 from tests.test_dispatch import make_config
 from tests.test_sandbox import _fake_runtime, _which_for
 from tstd.autonomy.charter import Charter
@@ -80,7 +82,7 @@ async def scopes() -> None:
     if sys.platform != "linux":
         pytest.skip("systemd user scopes are Linux only")
     if await shell_memory._probe_scope_tools(sanitized_env()) is None:
-        pytest.skip("no systemd user scope with the memory controller here")
+        pytest.skip(NO_SCOPES)
 
 
 def _session(workspace: Path, mb: int) -> Session:
@@ -834,3 +836,27 @@ async def test_a_hog_is_killed_and_the_daemon_survives(
             await runner.cancel()
         daemon._shutdown_event.set()
         await asyncio.wait_for(task, timeout=10.0)
+
+
+def test_the_suite_names_the_tests_that_had_no_systemd() -> None:
+    """TD-5608: a run where the cap was never tried read like one where it held."""
+    said: list[str] = []
+    skipped = [
+        SimpleNamespace(
+            nodeid="tests/a.py::test_cap", longrepr=("a.py", 3, f"Skipped: {NO_SCOPES}")
+        ),
+        SimpleNamespace(nodeid="tests/a.py::test_mac", longrepr=("a.py", 9, "Skipped: Linux only")),
+    ]
+    reporter = SimpleNamespace(
+        stats={"skipped": skipped},
+        section=lambda title, **_: said.append(title),
+        write_line=said.append,
+    )
+    pytest_terminal_summary(reporter)
+    assert said[0] == "NOT TESTED HERE"
+    assert "(1 skipped)" in said[1] and said[2:] == ["  tests/a.py::test_cap"]
+
+    said.clear()
+    reporter.stats = {"skipped": skipped[1:]}
+    pytest_terminal_summary(reporter)
+    assert said == []

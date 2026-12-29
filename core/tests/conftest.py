@@ -433,3 +433,22 @@ def _no_doctor_tls_probe(request: pytest.FixtureRequest, monkeypatch: pytest.Mon
         return network_trust.TlsResult(host, True, False, f"{host}: ok (test)")
 
     monkeypatch.setattr(network_trust, "probe", offline)
+
+
+#: What a test skips with where the user's systemd can hold no memory cap.
+NO_SCOPES = "no systemd user scope with the memory controller here"
+
+
+def pytest_terminal_summary(terminalreporter: Any) -> None:
+    """Name the tests of the memory cap that did not run: "3 skipped" says it to nobody
+    (TD-5608)."""
+    skipped = terminalreporter.stats.get("skipped", [])
+    names = [report.nodeid for report in skipped if NO_SCOPES in str(report.longrepr)]
+    if names:
+        terminalreporter.section("NOT TESTED HERE", sep="!", red=True, bold=True)
+        terminalreporter.write_line(
+            f"The memory cap of a command was not tried ({len(names)} skipped): {NO_SCOPES}. "
+            "Its tests run in the session of a person who is signed in."
+        )
+        for name in names:
+            terminalreporter.write_line(f"  {name}")

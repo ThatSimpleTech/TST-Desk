@@ -492,7 +492,13 @@ class TestSkipAll:
             loop = asyncio.get_running_loop()
             deadline = loop.time() + (10.0 if sys.platform == "win32" else 3.0)
             while loop.time() < deadline:
-                if session.get_pending_approval("tc-b") and session.get_pending_approval("tc-c"):
+                # A call is pending a moment before its card is there and the chat waits.
+                cards = [
+                    e.tool_call_id
+                    for e in session.event_log.all_events
+                    if isinstance(e, ApprovalRequestEvent)
+                ]
+                if session.state == "awaiting_approval" and {"tc-b", "tc-c"} <= set(cards):
                     break
                 await asyncio.sleep(0.02)
             assert session.state == "awaiting_approval"

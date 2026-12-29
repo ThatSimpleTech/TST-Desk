@@ -377,7 +377,7 @@ async def test_a_longer_or_a_shorter_text_does_not_finish_a_step(
         tmp_path,
         [_goal_list((step, "pending")), _list((sent, "done")), *[_say("yes, done")] * 6],
     )
-    await asyncio.sleep(0.6)
+    await _done(session)
     assert _items(session) == [(sent, "done"), (step, "pending")]
     assert "Still on the list, because your list left them out" in _said(session)
 

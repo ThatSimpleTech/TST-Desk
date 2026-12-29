@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import sys
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -403,3 +405,28 @@ def test_an_untold_file_that_cannot_be_read_stops_nothing(tmp_path: Path) -> Non
     for damage in (NOT_TEXT, BROKEN, b"3", b'[{"store": "stars"}]'):
         (tmp_path / store_recovery.UNTOLD_FILE).write_bytes(damage)
         assert store_recovery.load_untold(tmp_path) == []
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no such rights there")
+def test_the_copy_of_a_store_is_closed_before_anything_is_in_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TD-5608: a stop between the copy and its rights left the chats' list open to others."""
+    store = tmp_path / "sessions.json"
+    store.write_text("{}")
+    store.chmod(0o644)
+    left = tmp_path / ".sessions.json.bak.tmp"
+    left.write_text("of a stop with an earlier version")
+    left.chmod(0o644)
+    copy, seen = shutil.copyfile, []
+
+    def look(source: Path, target: Path) -> Path:
+        seen.append((Path(target).stat().st_mode & 0o777, Path(target).read_text()))
+        return copy(source, target)
+
+    monkeypatch.setattr(shutil, "copyfile", look)
+    store_recovery.keep_backup(store)
+    assert seen == [(0o600, "")]
+    kept = store_recovery.backup_path(store)
+    assert (kept.read_text(), kept.stat().st_mode & 0o777) == ("{}", 0o600)
+    assert not left.exists()

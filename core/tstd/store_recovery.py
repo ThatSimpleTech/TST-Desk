@@ -89,8 +89,10 @@ def keep_backup(path: Path) -> None:
     bak = backup_path(path)
     tmp = bak.with_name(f".{bak.name}.tmp")
     try:
+        # Closed to others before anything is in it: a stop in between leaves it there.
+        tmp.unlink(missing_ok=True)
+        os.close(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
         shutil.copyfile(path, tmp)
-        os.chmod(tmp, 0o600)
         os.replace(tmp, bak)
     except OSError as e:
         with contextlib.suppress(OSError):

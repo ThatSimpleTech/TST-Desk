@@ -21,6 +21,7 @@ from typing import Any
 
 import pytest
 
+from tests.conftest import NO_SCOPES
 from tests.test_chat_box import _ASK, ENV, PY, _python, _run, _serve, _wait_for, _walls
 from tests.test_chat_box import box as box
 from tests.test_chat_box import ws as ws
@@ -320,7 +321,7 @@ class TestMemory:
         env = shell_tool.sanitized_env()
         shell_memory.reset_scope_probe()
         if await shell_memory._probe_scope_tools(env) is None or not shutil.which("busctl"):
-            pytest.skip("no systemd user scope with the memory controller here")
+            pytest.skip(NO_SCOPES)
         session = Session(".")
         session.boundary_config = BoundaryConfig(caps=CapsSection(shell_memory_mb=64))
         yield functools.partial(shell_memory.plan_cap, session, env)
