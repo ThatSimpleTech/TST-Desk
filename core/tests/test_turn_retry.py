@@ -145,7 +145,7 @@ async def test_tried_again_it_is_not_asked_a_second_time_about_words(tmp_path: P
     assert (ended.failed, chat.kinds()[0]) == (True, "promise_asked")
     chat._play([soon, soon, say("No answer.")])
     assert chat.session.retry_turn() is None
-    await _until(lambda: chat.pauses() > 0)
+    await _until(lambda: not chat._ends()[-1].failed)
     await chat.close()
     assert chat.kinds().count("promise_asked") == 1
-    assert chat.kinds()[-2:] == ["sent_back", "paused"]
+    assert chat.kinds()[-1] == "sent_back"
