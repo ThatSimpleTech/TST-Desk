@@ -191,6 +191,19 @@ def test_a_stop_anywhere_in_a_key_shows_no_more_than_its_start(secret: str) -> N
         assert value[:12] not in shown and value[-6:] not in shown
 
 
+@pytest.mark.parametrize("token", ["sk-", "sk-proj-", "glpat-"])
+def test_a_private_key_glued_to_a_token_is_hidden_too(token: str) -> None:
+    """TD-5606: `cat one two`, where the first file has no line end. An "sk-" key took
+    the dashes and "BEGIN" along, and every line of the private key showed."""
+    text = f"{token}{LETTERS * 3}{PRIVATE_KEY}\nready"
+    assert redact_secrets(text) in (f"{REDACTED}{REDACTED}\nready", f"{REDACTED}\nready")
+    for stop in range(1, len(text)):
+        streams = KeyStreams()
+        shown = streams.scrub("s", text[:stop]) + streams.flush_quiet("s")
+        shown += streams.scrub("s", text[stop:]) + streams.flush("s")
+        assert LETTERS[:4] not in shown and shown.endswith("\nready")
+
+
 def test_a_stop_anywhere_in_a_private_key_shows_no_line_of_it() -> None:
     for stop in range(1, len(PRIVATE_KEY)):
         streams = KeyStreams()
@@ -235,6 +248,92 @@ def test_a_password_in_a_link_waits_for_the_rest() -> None:
     assert streams.scrub("s", "db postgres://admin:hunter2") == "db postgres://"
     assert streams.flush_quiet("s") == ""
     assert streams.scrub("s", "@db/main\n") == f"admin:{REDACTED}@db/main\n"
+
+
+#: Ways programs print a password, and what stands around it (TD-5606).
+PRINTED = {
+    "JSON": ('{"user": "app", "password": "', '", "port": 5432}\n'),
+    "JSON in JSON": ('{"body": "{\\"token\\": \\"', '\\"}"}\n'),
+    "a dict": ("{'user': 'app', 'password': '", "', 'port': 5432}\n"),
+    "TOML": ('[db]\npassword = "', '"\nport = 1\n'),
+    "NAME=value": ("DB_HOST=db\nDB_PASSWORD=", "\nDB_USER=app\n"),
+    "NAME='value'": ("SECRET_KEY='", "'\n"),
+    "a flag": ("+ mysqldump --user app --password ", " shop\n"),
+    "a flag with =": ("+ mysqldump --password=", " shop\n"),
+    "a header": ("> X-API-Key: ", "\n> Accept: */*\n"),
+    "a Bearer header": ("> Authorization: Bearer ", "\n> Accept: */*\n"),
+    "a link": ("DATABASE_URL=postgres://app:", "@db.internal:5432/shop\n"),
+    "a link's query": ("GET https://api.example.org/v1?access_token=", " 200\n"),
+}
+PASSWORDS = ["WinterLantern2226", "xKqTbWmZpRvLnGh7", "deadbeefcafe0123", "Kx9-mQ&7;vB,2w#Lp"]
+#: Those of them that the scrub of the whole text takes for a password.
+HIDDEN = [
+    pytest.param(before + password + after, id=f"{way}-{password}")
+    for way, (before, after) in PRINTED.items()
+    for password in PASSWORDS
+    if password not in redact_secrets(before + password + after)
+]
+
+
+def _with_pauses(pieces: list[str]) -> str:
+    """What shows of a command's output when it stops after each piece."""
+    streams = KeyStreams()
+    return "".join(streams.scrub("s", p) + streams.flush_quiet("s") for p in pieces) + (
+        streams.flush("s")
+    )
+
+
+def test_most_of_these_are_hidden_in_the_whole_text() -> None:
+    assert len(HIDDEN) == 32
+    assert {str(param.id).split("-")[0] for param in HIDDEN} == {
+        way.split("-")[0] for way in PRINTED
+    }
+
+
+@pytest.mark.parametrize("text", HIDDEN)
+def test_a_stop_in_a_password_shows_nothing_of_it(text: str) -> None:
+    """TD-5606: `"password": "WinterLantern222` went out, for it reads as a word
+    with a number, and only the digit after the stop was hidden."""
+    hidden = redact_secrets(text)
+    for stop in range(1, len(text)):
+        assert _with_pauses([text[:stop], text[stop:]]) == hidden
+    for size in (1, 2, 3, 5, 8):
+        assert _with_pauses(_pieces(text, size)) == hidden
+
+
+@pytest.mark.parametrize("scheme", ["amqp", "http"])
+def test_a_password_of_digits_in_a_link_is_no_port(scheme: str) -> None:
+    """TD-5606: "http://admin:48213" read as a host and its port."""
+    text = f"{scheme}://admin:48213@mq.example.org/\n"
+    for size in range(1, len(text)):
+        assert _with_pauses(_pieces(text, size)) == f"{scheme}://admin:{REDACTED}@mq.example.org/\n"
+
+
+@pytest.mark.parametrize("name", ["AWS key id", "Slack token", "GitHub user token", "Google key"])
+def test_a_stop_shows_no_more_than_a_tokens_fixed_start(name: str) -> None:
+    """TD-5606: 11 of the 20 letters of an AWS key id showed."""
+    token = SHAPES[name]
+    for stop in range(1, len(token)):
+        shown = _with_pauses([f"using {token[:stop]}", f"{token[stop:]} now"])
+        assert shown.endswith(f"{REDACTED} now")
+        assert len(shown) - len(f"using {REDACTED} now") <= 4
+
+
+def test_a_value_already_hidden_says_so_at_a_stop() -> None:
+    streams = KeyStreams()
+    assert streams.scrub("s", "Your token: 8f3kq92xLm") == "Your token: "
+    assert streams.flush_quiet("s") == REDACTED
+    assert streams.scrub("s", "44pQ") + streams.flush_quiet("s") == ""
+    assert streams.scrub("s", "\nready\n") + streams.flush("s") == "\nready\n"
+
+
+def test_a_key_hidden_inside_a_value_does_not_let_the_rest_go() -> None:
+    """TD-5606: the key is masked, the value it stands in isn't yet."""
+    streams = KeyStreams()
+    text = f"token={SHAPES['AWS key id']}@h.example:80 on\n"
+    shown = streams.scrub("s", text[:-7]) + streams.flush_quiet("s")
+    shown += streams.scrub("s", text[-7:]) + streams.flush("s")
+    assert shown == redact_secrets(text) == f"token={REDACTED} on\n"
 
 
 async def _logged(events: list[DaemonEvent]) -> list[DaemonEvent]:
@@ -327,6 +426,24 @@ async def test_a_command_that_waits_shows_all_it_said(monkeypatch: pytest.Monkey
     assert seen == log.all_events
     assert [event.seq for event in seen] == [1, 2, 3, 4]
     assert not log._quiet and not log._quiet_sends
+
+
+async def test_a_command_that_stops_in_a_password_shows_none_of_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TD-5606, through the log: what no name stands before still comes after the quiet time."""
+    monkeypatch.setattr("tstd.session._QUIET_SECONDS", 0.05)
+    log = SessionEventLog()
+    await log.add(_output('{"user": "task'))
+    await asyncio.sleep(0.3)
+    assert _printed(log) == ['{"user": "ta', "sk"]
+    await log.add(_output('", "password": "WinterLantern222'))
+    await asyncio.sleep(0.3)
+    assert _printed(log)[2:] == ['", "password": "']
+    await log.add(_output('6", "port": 5432}\nopen http://localhost:3000'))
+    await asyncio.sleep(0.3)
+    text = '{"user": "task", "password": "WinterLantern2226", "port": 5432}\n'
+    assert "".join(_printed(log)) == redact_secrets(text) + "open http://localhost:3000"
 
 
 async def test_a_line_that_goes_on_is_not_cut_and_a_reply_waits_for_its_end(

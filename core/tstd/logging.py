@@ -455,6 +455,19 @@ class _KeyBlock:
 
 # Patterns that must be redacted in log output (from tst-cua policy.py).
 SECRET_PATTERNS: list[re.Pattern[str] | _SkKeys | _KeyBlock] = [
+    # SECUX-02: the whole PEM block, body and END line too. A block cut
+    # short (no END line) loses its body: every line after the BEGIN line
+    # that reads as key text (TD-5447, see _PEM_BODY_CUT_SHORT). The search
+    # for the END line stops at the next BEGIN line, so a text with many
+    # BEGIN lines and no END line is read once, not once per BEGIN line.
+    # Before the sk- keys: one that a BEGIN line follows at once took its dashes
+    # and "BEGIN" along, and the private key was no longer seen (TD-5606).
+    _KeyBlock(
+        _PEM_BEGIN, rf"(?:(?:(?!{_PEM_NEXT_BEGIN})[\s\S])*?{_PEM_END}|{_PEM_BODY_CUT_SHORT})"
+    ),
+    _KeyBlock(
+        _SSH2_BEGIN, rf"(?:(?:(?!{_PEM_NEXT_BEGIN})[\s\S])*?{_SSH2_END}|{_PEM_BODY_CUT_SHORT})"
+    ),
     # OpenAI / OpenRouter / Anthropic key. Dashed forms (sk-or-v1-…,
     # sk-proj-…, sk-ant-…) are the shapes the shipped presets actually
     # hold. Straight after a lowercase letter (TD-5160) a match is let go
@@ -474,17 +487,6 @@ SECRET_PATTERNS: list[re.Pattern[str] | _SkKeys | _KeyBlock] = [
     re.compile(r"(gho_[A-Za-z0-9_]{20,})"),  # GitHub OAuth token
     re.compile(r"(ghs_[A-Za-z0-9_]{20,})"),  # GitHub server token
     re.compile(r"(AKIA[0-9A-Z]{16})"),  # AWS access key
-    # SECUX-02: the whole PEM block, body and END line too. A block cut
-    # short (no END line) loses its body: every line after the BEGIN line
-    # that reads as key text (TD-5447, see _PEM_BODY_CUT_SHORT). The search
-    # for the END line stops at the next BEGIN line, so a text with many
-    # BEGIN lines and no END line is read once, not once per BEGIN line.
-    _KeyBlock(
-        _PEM_BEGIN, rf"(?:(?:(?!{_PEM_NEXT_BEGIN})[\s\S])*?{_PEM_END}|{_PEM_BODY_CUT_SHORT})"
-    ),
-    _KeyBlock(
-        _SSH2_BEGIN, rf"(?:(?:(?!{_PEM_NEXT_BEGIN})[\s\S])*?{_SSH2_END}|{_PEM_BODY_CUT_SHORT})"
-    ),
     re.compile(r"(-----BEGIN\s+(RSA |EC |DSA |OPENSSH )?PRIVATE KEY)"),  # a header alone
     re.compile(r"\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}"),  # Stripe secret / restricted
     re.compile(r"\bxox[abposr]-[A-Za-z0-9-]{10,}"),  # Slack token
@@ -1360,10 +1362,40 @@ def _open_values(text: str) -> Iterator[int]:
                 yield at
 
 
+def _open_secret(text: str, scrubbed: str) -> bool:
+    """Whether a value a name or "Bearer" stands before runs to the end of *text* and
+    may still be hidden, though not all of it is in *scrubbed*, its scrub (TD-5606).
+
+    ``"password": "WinterLantern222`` reads as a word with a number after it, and one
+    more digit makes it a password: shown at a pause, most of it stood there.
+    """
+    if (run := len(text.rstrip(_STREAM_RUN))) < len(text) and _STREAM_BEARER.search(
+        text, max(0, run - 7), run
+    ):
+        values = [run]
+    else:
+        values = [at for at in _open_values(text) if not _is_no_key(text[at:])]
+    if not values:
+        return False
+    start, end = (secret_spans(text) or [(0, 0)])[-1]
+    if end < len(text) or min(values) < start:
+        return True
+    # A key in a value may be masked alone: "token=[REDACTED]@db".
+    return not scrubbed.endswith(text[max(0, start - 8) : start] + REDACTED)
+
+
 # The user info of a link that reads as its host and port: a quiet stream lets it
-# go ("http://localhost:3000").
+# go ("http://localhost:3000"). A lone word is more often a name, and the digits
+# after it the password ("http://admin:48213", TD-5606).
 _STREAM_HOST = re.compile(
-    r"(?:\[[0-9A-Fa-f:.]*\]?|[\w-]+(?:\.[\w-]*)+|[\w-]+(?=:)|[A-Za-z-]{1,15})(?::[0-9]{0,5})?"
+    r"(?:\[[0-9A-Fa-f:.]*\]?|localhost|[0-9]{1,3}(?:\.[0-9]{0,3}){1,3})(?::[0-9]{0,5})?"
+    r"|[a-z0-9][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)+\.?"
+)
+_STREAM_WEB_HOST = re.compile(r"[a-z0-9][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)+:[0-9]{0,5}")
+# A key's fixed start, whole: no word goes on after it.
+_STREAM_KEY_PREFIX = re.compile(
+    r"gh[pousr]_|github_pat_|AKIA|AIza|xox[abposr]-|xapp-[0-9]|glpat-|eyJ|[sr]k_(?:live|test)_"
+    r"|sk-[a-z_-]*[0-9A-Z]"  # "sk-" alone begins a class of a page too: sk-spinner
 )
 
 
@@ -1394,13 +1426,19 @@ def _has_much_of_a_key(text: str) -> bool:
     goes on holding it (TD-5569): most of it would show. A word with "sk-" in it
     ("disk-usage-report") has no digit and no capital."""
     token = _STREAM_TOKEN.search(text, len(text.rstrip(_STREAM_RUN)))
-    begun = token.group() if token is not None else ""
-    if len(begun) >= 12 and any(c.isdigit() or c.isupper() for c in begun[4:]):
-        return True
+    if token is not None:
+        begun, at = token.group(), token.start()
+        if _STREAM_KEY_PREFIX.match(begun) and not text[max(0, at - 1) : at].isalnum():
+            return True
+        if len(begun) >= 12 and any(c.isdigit() or c.isupper() for c in begun[4:]):
+            return True
     if any(len(text) - at >= 4 for at in _open_known(text)):
         return True
-    userinfo = _open_userinfo(text)
-    return userinfo is not None and _STREAM_HOST.fullmatch(text, userinfo) is None
+    host = _open_userinfo(text)
+    if host is None or _STREAM_HOST.fullmatch(text, host) is not None:
+        return False
+    web = text[:host].lower().endswith(("http://", "https://", "ws://", "wss://"))
+    return not (web and _STREAM_WEB_HOST.fullmatch(text, host) is not None)
 
 
 def _still_read(text: str) -> str:
@@ -1511,11 +1549,12 @@ class KeyStreams:
     def flush_quiet(self, stream: object) -> str:
         """What *stream* holds, scrubbed as the end of its text, though more may
         come: if it was a key's start after all, what comes is still read after
-        it. A private key, or what has much of another, stays held."""
+        it. A private key, what has much of another, and a value behind a
+        credential's name that may still be hidden stay held."""
         held = self._held.get(stream, "")
         whole = self._before.get(stream, ("", ""))[0] + held
         scrubbed = redact_secrets(whole)
-        if stream in self._open or _has_much_of_a_key(scrubbed):
+        if stream in self._open or _open_secret(whole, scrubbed) or _has_much_of_a_key(scrubbed):
             return ""
         self._held.pop(stream, None)
         out = self._go_out(stream, held, scrubbed)
