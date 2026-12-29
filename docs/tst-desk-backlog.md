@@ -18683,7 +18683,8 @@ as a goal was judged by what the agent said of the tests.
 - [x] Codes that a line prints itself (`echo "exit: $?"`) are read one by one, each for the check it belongs to
 - [x] A line whose tests failed is no longer "a check nobody knows the result of": it is a failed check, and the
       ending and the review name which of the line's checks it was
-- [x] A command runs as it did: the same output, code, files, variables and processes
+- [x] A command runs as it did: the same output, code, files, variables and processes, after `set -a` too. A long loop
+      in a function of a sourced file is soon left alone
 - [x] A tool that knows how its own check ended says so (`check_code`), and the step, the job and the log keep it
 - [x] Whoever judges a goal in words gets the last five commands, how each ended, its last twenty lines and what
       changed since, marked as data. Without a run "every test passes" isn't met

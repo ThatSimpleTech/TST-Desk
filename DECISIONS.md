@@ -24919,6 +24919,12 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - `npm test &> out.log` is one command only where bash itself said how it ended. In the `sh` of a container it can
   leave the tests running and end with 0, so a line that nobody told about stays unknown, as before.
 - At most 2,000 commands of a line are written down, 1,000 characters of each. Past that nothing is said.
+- The commands of functions, which a sourced file may have, are not written down but counted, and after 20,000 of them
+  the shell goes on unwatched. A long loop in one took 3.4 seconds instead of 0.2, and now takes 0.75 (measured, load
+  50). Other option: count them to the 2,000. Then loading a version manager in front of the tests could be enough to
+  lose what they said.
+- What the app's script keeps in the shell are lists, which bash hands to no program. After `set -a`, common before a
+  `.env` file, each program of the line had two variables more.
 - Whoever judges a goal in words gets five commands, tests and builds before others, the last 20 lines and at most
   1,500 characters of each, and 300 characters of file names. The words of the app stand below the agent's reply.
 - That a goal about tests is RED without a run is said in that text. Other option: a rule in the code that looks for
