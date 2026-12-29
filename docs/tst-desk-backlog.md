@@ -18917,7 +18917,7 @@ next step reads everything again at the full price. In the recorded chats 42 of 
 - [x] What the calls cost is in the chat's sum, under its spend cap and in the audit log, and not in the turn's cost
 - [x] They end before they cost as much as reading the chat once, on Stop, after the computer slept, and when a call
       fails
-- [x] Where a call finds nothing remembered, gets a long answer or is refused, the model gets no more of them until TST
+- [x] Where a call finds the chat forgotten, gets a long answer or is refused, the model gets no more of them until TST
       Desk starts again. What a server refuses about such a call changes nothing about the chat's own requests
 - [x] The call never waits for a server's slot and never holds the turn up
 - [x] Only for models in `keep_prompt_warm`. The list has the one that passed a paid test, Kimi K3.2 Flash on OpenRouter

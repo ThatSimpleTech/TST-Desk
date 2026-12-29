@@ -1655,8 +1655,8 @@ They end by themselves:
 - when you press Stop, when the chat's spend cap is reached, when the computer
   slept, and when the call fails for a while (a rate limit, a server that is
   down);
-- for that model until TST Desk starts again, when a call found nothing
-  remembered, was answered with more than 50 tokens or was refused.
+- for that model until TST Desk starts again, when a call found less than half
+  of the chat remembered, was answered with more than 50 tokens or was refused.
 
 A tier is only kept when its `cache_read_price` is above zero and below its
 `input_price`; `prompt_cache: false` turns it off for the tier. When every slot

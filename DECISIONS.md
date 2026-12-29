@@ -25193,10 +25193,11 @@ Left as it was:
   move the model to another API. There is no switch in Settings; `prompt_cache: false` turns it off, too.
 - The calls of one wait end when the next would bring them to what reading the chat once costs more: 28 with that
   model's prices. A wait nobody can know the length of costs at most twice that way.
-- Counted is from when the last call ended. The first one counts from when the last reply was asked for, at the earliest
-  a quarter of the time after its end: a reply that took two minutes may have used them up already.
-- Nothing remembered, more than 50 tokens of answer or a refusal turn it off for that server and model until the next
-  start, and not in `config.yaml`. The one miss that comes by chance in some two thousand calls does that as well.
+- Counted is from the end of the last answer, as the provider does: in the recorded chats 14 requests came over 300
+  seconds after the last one was asked for but sooner after its answer, and the 12 up to 295 seconds were remembered.
+- Less than half of the chat remembered, more than 50 tokens of answer or a refusal turn it off for that server and
+  model until the next start, and not in `config.yaml`. Not "nothing remembered": a provider that has forgotten the chat
+  still knows the start that other chats share. The one miss by chance in some two thousand calls does it as well.
 - A small call that is under way when the tool ends is given up, and what it cost is not known then. The turn's next
   request would otherwise wait for it, or for its slot. With the prices above it is a fiftieth of a cent.
 - It takes no place in the line for a server's slots. All taken, it looks again after five seconds for as long as the

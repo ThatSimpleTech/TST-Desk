@@ -10,7 +10,7 @@ Only for the models under ``keep_prompt_warm`` in ``config.yaml``, those with wh
 measured, and only when a remembered token has a price of its own, below a new one's.
 
 A pause's calls end when the next one would bring them to what reading the chat once costs
-more. A call that found nothing remembered, was answered with more than a word or was
+more. A call that found the chat forgotten, was answered with more than a word or was
 refused shows that it does not work there: that server and model get no more of them until
 TST Desk starts again.
 """
@@ -45,12 +45,12 @@ SOURCE = "keep"
 #: More tokens than this are no short answer: the model did not take the limit of one.
 #: A model that thinks may write a few before it stops (four, measured).
 SHORT_ANSWER = 50
-#: How much later than planned a call may go out, as a share of the rule's seconds: 240
-#: are the 300 that providers remember. Later, the computer slept or its server was busy.
+#: Less than this share remembered is a chat that was forgotten: what other chats share
+#: with it, the tools and the instructions, may still be known (2 %, in recorded ones).
+KNOWN = 0.5
+#: How late a call may still go out, as a share of the rule's seconds: 240 become the 300
+#: that providers remember. Later, the computer slept or the server's slots were taken.
 LATE = 1.25
-#: A long reply may have used up part of the time already, so the first call counts from
-#: when that reply was asked for, but waits this share of the seconds in any case.
-FIRST = 0.25
 #: How often a server whose slots are all taken is looked at again, in seconds.
 BUSY = 5.0
 
@@ -81,7 +81,11 @@ class _Answered:
     tier: TierName
     cfg: TierConfig
     seconds: float
-    asked: float
+    #: The call took so long that the memory may have ended before its answer did.
+    slow: bool
+    #: When the answer ended. From then on providers count, not from the question: of
+    #: recorded requests over 300 seconds after the one before, but sooner after its
+    #: answer, those within 295 seconds were remembered.
     ended: float
     #: What it costs more, in dollars, to read this request anew than from memory.
     worth: float
@@ -119,7 +123,6 @@ class KeepWarm:
         read, kept = price.input_price, price.cache_read_price
         if not 0 < kept < read:
             return
-        now = _now()
         self._last = _Answered(
             provider,
             replace(request, stream=False, max_tokens=1, one_try=True, aside=True),
@@ -127,8 +130,8 @@ class KeepWarm:
             tier,
             cfg,
             rule.seconds,
-            asked=now - took,
-            ended=now,
+            slow=took > LATE * rule.seconds,
+            ended=_now(),
             worth=usage.prompt_tokens * (read - kept) / 1_000_000,
             small=usage.prompt_tokens * kept / 1_000_000,
         )
@@ -150,9 +153,9 @@ class KeepWarm:
 
     async def _keep(self, last: _Answered) -> None:
         count, spent, why = 0, 0.0, ""
+        used, small, late = last.ended, last.small, last.slow
+        due = used + last.seconds
         try:
-            due = max(last.asked + last.seconds, last.ended + FIRST * last.seconds)
-            used, small = last.ended, last.small
             while not why:
                 await _sleep(max(0.0, due - _now()))
                 why = self._not_now(last, used, spent + small)
@@ -160,14 +163,13 @@ class KeepWarm:
                     break
                 answer = await last.provider.chat_completion(last.request)
                 if isinstance(answer, ProviderError) and answer.code == SERVER_BUSY:
-                    due = _now() + BUSY
+                    due, late = _now() + BUSY, True
                     continue
                 if isinstance(answer, ProviderError):
                     why = f"the call failed: {answer.code}"
                     if 400 <= answer.status_code < 500 and not answer.retryable:
                         self._give_up(last, why)
                     break
-                late = _now() - (last.asked if not count else used) > LATE * last.seconds
                 used, count = _now(), count + 1
                 due = used + last.seconds
                 if answer.usage is None:
@@ -179,10 +181,11 @@ class KeepWarm:
                 if answer.usage.completion_tokens > SHORT_ANSWER:
                     why = "the model wrote more than a word"
                     self._give_up(last, why)
-                elif not answer.usage.cached_prompt_tokens:
-                    why = "nothing was remembered"
+                elif not _known(answer.usage):
+                    why = "the chat was not remembered"
                     if not late:  # else it was only too long ago
                         self._give_up(last, why)
+                late = False
         except Exception:
             # The turn does not depend on this, so it does not fail by it either.
             log.exception("the calls that keep the prompt warm ended")
@@ -226,6 +229,10 @@ class KeepWarm:
             "this model's prompt is not kept warm any more until TST Desk starts again",
             extra={"extra_fields": {"model": last.request.model, "why": why}},
         )
+
+
+def _known(usage: Usage) -> bool:
+    return (usage.cached_prompt_tokens or 0) >= KNOWN * usage.prompt_tokens
 
 
 @contextlib.asynccontextmanager

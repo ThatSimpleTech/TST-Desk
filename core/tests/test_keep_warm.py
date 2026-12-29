@@ -405,7 +405,6 @@ class Pause:
         chat = [ChatMessage(role="user", content="x" * tokens)]
         request = ChatCompletionRequest(model="test-brain", messages=chat, max_tokens=1_000)
         usage = self.provider._usage(request, 20)
-        self.provider._at = self.clock.now - took
         self.keeper.answered(
             self.provider, request, usage, "brain", self.config.tier("brain"), took=took
         )
@@ -452,10 +451,11 @@ async def test_a_refusal_ends_it_until_the_app_starts_again(tmp_path: Path, cloc
     [
         Usage(prompt_tokens=20_000, completion_tokens=900, cached_prompt_tokens=20_000),
         Usage(prompt_tokens=20_000, completion_tokens=1, cached_prompt_tokens=0),
+        Usage(prompt_tokens=20_000, completion_tokens=1, cached_prompt_tokens=400),
         Usage(prompt_tokens=20_000, completion_tokens=1),
         None,
     ],
-    ids=["long answer", "nothing remembered", "says nothing of memory", "says nothing"],
+    ids=["long answer", "nothing known", "only the start", "says nothing of it", "says nothing"],
 )
 async def test_what_shows_that_it_does_not_work_there(
     tmp_path: Path, clock: Clock, usage: Usage | None
@@ -525,26 +525,24 @@ async def test_after_the_computer_slept(tmp_path: Path, clock: Clock) -> None:
     assert await pause.waits(250) == 1
 
 
-async def test_a_long_reply_counts_as_time_gone_by(tmp_path: Path, clock: Clock) -> None:
+async def test_a_miss_that_shows_nothing_about_the_server(tmp_path: Path, clock: Clock) -> None:
+    """The reply took so long that the memory was gone by its end, or the server's slots
+    were free too late: the next pause tries again."""
     pause = Pause(tmp_path, clock)
-    pause.answered(took=150)
-    async with kept_warm(pause.session):
-        await clock.on(85)
-        assert pause.provider.calls == []
-        await clock.on(10)
-        assert len(pause.provider.calls) == 1
-        await clock.on(230)
-        assert len(pause.provider.calls) == 1
-        await clock.on(10)
-        assert len(pause.provider.calls) == 2
-    # A reply so long that the memory was gone by its end shows nothing about the server.
     pause.answered(took=400)
+    pause.provider._read = []
+    assert await pause.waits(3_600) == 1
+    busy = ProviderError(code=SERVER_BUSY, message="", retryable=True)
+    pause.provider.small = lambda: busy
+    pause.answered()
     async with kept_warm(pause.session):
-        await clock.on(55)
-        assert len(pause.provider.calls) == 2
+        await clock.on(292)
+        pause.provider.small, pause.provider._read = None, []
         await clock.on(3_600)
-        assert len(pause.provider.calls) == 3
+    assert len(pause.tracker.calls) == 2
     assert not keep_warm._OFF
+    pause.answered()
+    assert await pause.waits(3_600) > 10
 
 
 async def test_not_over_the_spend_cap(tmp_path: Path, clock: Clock) -> None:
