@@ -92,6 +92,13 @@ class TestLimits:
         assert limits.tool_loop == 2
 
 
+def _told_without_why(notified: list[str]) -> None:
+    """How the work got on is no news to anybody outside (TD-5599)."""
+    [message] = notified
+    assert message.startswith("Autonomy stopped: The run is waiting for you\n")
+    assert "breaker" not in message
+
+
 # ── New breakers ─────────────────────────────────────────────────────────
 
 
@@ -108,7 +115,7 @@ class TestTestsRed:
         assert session.autonomy_stop_reason is None
         assert await advance_autonomy(session) is False
         assert session.autonomy_stop_reason == TESTS_RED
-        assert any(TESTS_RED in n for n in notified)
+        _told_without_why(notified)
         _no_approvals(session)
 
 
@@ -125,7 +132,7 @@ class TestNoDodProgress:
             assert await advance_autonomy(session) is True
         assert await advance_autonomy(session) is False
         assert session.autonomy_stop_reason == NO_DOD_PROGRESS
-        assert any(NO_DOD_PROGRESS in n for n in notified)
+        _told_without_why(notified)
         _no_approvals(session)
 
 
@@ -138,7 +145,7 @@ class TestFileThrash:
         assert reason == FILE_THRASH
         session.autonomy_stop_reason = reason
         assert await advance_autonomy(session) is False
-        assert any(FILE_THRASH in n for n in notified)
+        _told_without_why(notified)
         _no_approvals(session)
         assert should_notify(FILE_THRASH)
 
@@ -165,7 +172,7 @@ class TestToolLoop:
         assert reason == TOOL_LOOP
         session.autonomy_stop_reason = reason
         assert await advance_autonomy(session) is False
-        assert any(TOOL_LOOP in n for n in notified)
+        _told_without_why(notified)
         _no_approvals(session)
         assert should_notify(TOOL_LOOP)
 
@@ -206,7 +213,7 @@ class TestToolLoop:
         await session.add_user_message(first_prompt(charter))
         await wait_for_state(session, "complete")
         assert session.autonomy_stop_reason == TOOL_LOOP
-        assert any(TOOL_LOOP in n for n in notified)
+        _told_without_why(notified)
         _no_approvals(session)
         assert not runner.is_running
 
