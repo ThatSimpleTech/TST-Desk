@@ -25,11 +25,11 @@ class ApproveActivity : Activity() {
         guard.requestDismissKeyguard(
             this,
             object : KeyguardManager.KeyguardDismissCallback() {
-                override fun onDismissSucceeded() = send()
-                override fun onDismissCancelled() = finish()
+                override fun onDismissSucceeded() = after(UnlockAnswer.DONE)
+                override fun onDismissCancelled() = after(UnlockAnswer.CANCELLED)
+                override fun onDismissError() = after(UnlockAnswer.ERROR)
 
-                /** Also what an already unlocked phone answers. */
-                override fun onDismissError() = if (guard.isKeyguardLocked) finish() else send()
+                private fun after(answer: UnlockAnswer) = if (approvesAfter(answer, guard.isKeyguardLocked)) send() else finish()
             },
         )
     }

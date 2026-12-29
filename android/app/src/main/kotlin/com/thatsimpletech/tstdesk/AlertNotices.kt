@@ -74,12 +74,10 @@ class AlertNotices(private val context: Context) {
         if (!alert.waits && alert.chat.isNotEmpty()) {
             up().filter { !it.alert.waits && it.alert.chat == alert.chat && it.alert.id != alert.id }.forEach { leave(it.alert.id) }
         }
-        val rows = rows(alert.text)
-        val buttons = alertButtons(alert, fits = rows <= FULL_ROWS)
-        val kind = noticeKind(alert, buttons, note, oneRow = rows <= ONE_ROW)
-        val built = plain(alert, kind, listOfNotNull(alert.text.ifEmpty { null }, note).joinToString("\n"), note ?: alert.text)
+        val card = alertCard(alert, note, rows(alert.text), Build.VERSION.SDK_INT)
+        val built = plain(alert, card.kind, card.whole, card.line)
         built.extras.putBoolean(EXTRA_UNSURE, unsure)
-        buttons.forEach { built.addAction(button(it, alert)) }
+        card.buttons.forEach { built.addAction(button(it, alert)) }
         manager.notify(alert.id, ALERT_ID, built.build())
     }
 
@@ -120,27 +118,21 @@ class AlertNotices(private val context: Context) {
         return built
     }
 
-    private fun button(which: AlertButton, alert: Alert): Notification.Action {
-        val intent = when (which) {
-            AlertButton.OPEN -> open(alert.chat, alert.id)
-            AlertButton.APPROVE -> press(ACTION_APPROVE, alert)
-            AlertButton.DENY -> press(ACTION_DENY, alert)
-        }
-        val built = Notification.Action.Builder(null, which.label, intent)
-        // Android asks for the finger, the face or the PIN itself. Older ones: ApproveActivity.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) built.setAuthenticationRequired(which == AlertButton.APPROVE)
+    private fun button(button: CardButton, alert: Alert): Notification.Action {
+        val intent = if (button.way == PressWay.OPENS_CHAT) open(alert.chat, alert.id) else press(button, alert)
+        val built = Notification.Action.Builder(null, button.which.label, intent)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) built.setAuthenticationRequired(button.way == PressWay.ANDROID_UNLOCKS)
         return built.build()
     }
 
-    /** The chat and the call stand in the address: two buttons can never be taken for one another. */
-    private fun press(action: String, alert: Alert): PendingIntent {
-        val asksItself = action == ACTION_APPROVE && Build.VERSION.SDK_INT < Build.VERSION_CODES.S
-        val intent = Intent(context, if (asksItself) ApproveActivity::class.java else AlertReceiver::class.java)
-            .setAction(action)
-            .setData(address(action, alert.chat, alert.call))
+    private fun press(button: CardButton, alert: Alert): PendingIntent {
+        val asks = button.way == PressWay.APP_UNLOCKS
+        val intent = Intent(context, if (asks) ApproveActivity::class.java else AlertReceiver::class.java)
+            .setAction(if (button.which == AlertButton.APPROVE) ACTION_APPROVE else ACTION_DENY)
+            .setData(Uri.parse(button.address))
             .putExtra(EXTRA_ALERT, alert.toJson())
         val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        return if (asksItself) PendingIntent.getActivity(context, 0, intent, flags)
+        return if (asks) PendingIntent.getActivity(context, 0, intent, flags)
         else PendingIntent.getBroadcast(context, 0, intent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND), flags)
     }
 
@@ -148,7 +140,7 @@ class AlertNotices(private val context: Context) {
         context,
         0,
         Intent(context, MainActivity::class.java).setAction(Intent.ACTION_VIEW)
-            .setData(if (chat.isEmpty()) address(APP, "", id) else address(OPENS_CHAT, chat, id)),
+            .setData(Uri.parse(chatAddress(chat, id))),
         PendingIntent.FLAG_IMMUTABLE,
     )
 
@@ -165,7 +157,7 @@ class AlertNotices(private val context: Context) {
         context,
         0,
         Intent(context, AlertReceiver::class.java).setAction(ACTION_WIPED)
-            .setData(address(ACTION_WIPED, alert.chat, alert.id))
+            .setData(Uri.parse(alertAddress("wiped", alert.chat, alert.id)))
             .putExtra(EXTRA_ALERT, alert.toJson()),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
@@ -174,7 +166,7 @@ class AlertNotices(private val context: Context) {
     private fun rows(text: String): Double {
         val screen = context.resources.displayMetrics
         val paint = TextPaint().apply { textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, NOTICE_SP, screen) }
-        return paint.measureText(text).toDouble() / (minOf(screen.widthPixels, screen.heightPixels) * ROW_SHARE)
+        return rowsOf(paint.measureText(text), minOf(screen.widthPixels, screen.heightPixels))
     }
 
     companion object {
@@ -183,18 +175,9 @@ class AlertNotices(private val context: Context) {
         const val QUIET_ID = 1
         private const val REFUSED_ID = 2
         private const val ALERT_ID = 3
-        private const val APP = "app"
         private const val QUIET = "link"
 
-        /** The size of a notice's text, and the part of the screen's width one row of it surely has. */
+        /** The size of a notice's text. */
         private const val NOTICE_SP = 14f
-        private const val ROW_SHARE = 0.5
-        private const val ONE_ROW = 1.0
-
-        /** Unfolded, Android shows about nine rows above the buttons. These are ten of the half rows above. */
-        private const val FULL_ROWS = 10.0
-
-        private fun address(what: String, chat: String, call: String): Uri =
-            Uri.Builder().scheme(OPENS_SCHEME).authority(what).appendPath(chat).appendPath(call).build()
     }
 }

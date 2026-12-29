@@ -163,6 +163,16 @@ describe("the switch in Settings", () => {
 		expect(app.asked).toEqual(["on", "off"]);
 	});
 
+	it("tells a press once, however often the app asks", () => {
+		app.install();
+		openDevices();
+		toggle()!.click();
+		// Every frame in the page has `TstDeskAlerts`, and each call of it makes the app ask here.
+		page.TstDeskAlerts!.asked();
+		expect(page.__tstDeskAlerts!()).toBe("");
+		expect(app.asked).toEqual(["on"]);
+	});
+
 	it("names Android's two answers, one at a time, with the way to change them", () => {
 		app.install();
 		openDevices();
