@@ -72,11 +72,10 @@ export function cardLine(card: TurnCard): string {
   return below === "" ? cardTitle(card.state) : `${cardTitle(card.state)}: ${below}`;
 }
 
-/** Whether a card that waits is for the person to go on from: nothing wakes the
- *  agent (TD-5602), or its command was stopped since. */
-export function goOnByHand(card: TurnCard, jobs: readonly ShellJobInfo[]): boolean {
-  const wakes = card.wakes === true && jobs.some((job) => job.awaited === true && job.status === "running");
-  return card.state === "waiting" && !wakes;
+/** Whether the agent goes on by itself after this card: a command that it waits
+ *  for still runs (TD-5602). Once that was stopped, nothing wakes it. */
+export function goesOnByItself(card: TurnCard | null, jobs: readonly ShellJobInfo[]): boolean {
+  return card?.wakes === true && jobs.some((job) => job.awaited === true && job.status === "running");
 }
 
 /** Whether the Plan pane has more about it than the card says. */

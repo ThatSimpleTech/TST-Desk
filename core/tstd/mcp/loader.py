@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from ..config import McpConfig, McpServerConfig
+from ..in_time import in_time
 from ..logging import get_logger
 from ..managed_guard import mcp_refusal
 from ..tools.dispatch import ToolDispatcher
@@ -429,8 +430,8 @@ class McpSupervisor:
             if step is not None
             else contextlib.nullcontext()
         ):
-            await asyncio.wait_for(client.start(), timeout=client.startup_seconds)
-            listed = await asyncio.wait_for(client.list_tools(), timeout=startup)
+            await in_time(client.start(), timeout=client.startup_seconds)
+            listed = await in_time(client.list_tools(), timeout=startup)
         tools, excluded = sanitize_remote_tools(server_id, listed)
         excluded = [*client.excluded, *excluded]
         for item in excluded:

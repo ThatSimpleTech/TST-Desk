@@ -32,6 +32,7 @@ from .e2e_checks import HarnessResult
 from .e2e_harness import _send, _wait_for_port_file, keep_in_checkout
 from .e2e_memory_checks import git, verify_memory, workspace_bytes
 from .e2e_plan import MemoryHarnessPlan, MemoryResolution
+from .in_time import in_time
 from .memory_store import memory_dir, scaffold_workspace_memory
 from .mock import MockProvider, Script
 
@@ -196,7 +197,7 @@ async def run_memory(
             deadline = time.monotonic() + plan.turn_timeout
             while time.monotonic() < deadline:
                 remaining = max(0.1, deadline - time.monotonic())
-                event = json.loads(await asyncio.wait_for(ws.recv(), timeout=remaining))
+                event = json.loads(await in_time(ws.recv(), timeout=remaining))
                 events.append(event)
                 if event.get("type") == "approval_request":
                     await _send(
@@ -215,7 +216,7 @@ async def run_memory(
             distill_deadline = time.monotonic() + plan.turn_timeout
             while time.monotonic() < distill_deadline:
                 remaining = max(0.1, distill_deadline - time.monotonic())
-                event = json.loads(await asyncio.wait_for(ws.recv(), timeout=remaining))
+                event = json.loads(await in_time(ws.recv(), timeout=remaining))
                 events.append(event)
                 if event.get("type") == "memory_proposal":
                     proposal = event
@@ -237,14 +238,14 @@ async def run_memory(
                     listed_deadline = time.monotonic() + 10.0
                     while time.monotonic() < listed_deadline:
                         remaining = max(0.1, listed_deadline - time.monotonic())
-                        listed = json.loads(await asyncio.wait_for(ws.recv(), timeout=remaining))
+                        listed = json.loads(await in_time(ws.recv(), timeout=remaining))
                         events.append(listed)
                         if listed.get("type") == "memory_files":
                             break
 
             await _send(ws, {"type": "shutdown"})
 
-        await asyncio.wait_for(daemon_task, timeout=10.0)
+        await in_time(daemon_task, timeout=10.0)
     finally:
         if not daemon_task.done():
             daemon_task.cancel()

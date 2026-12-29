@@ -28,6 +28,7 @@ from tstd.protocol import ToolResult as ToolResultEvent
 from tstd.protocol import WorkerStep
 from tstd.router import TierRouter
 from tstd.session import Session
+from tstd.small_window import JOB_TOOLS
 from tstd.tools import create_registry
 from tstd.tools.delegate import (
     RESEARCH_CHILD_TOOLS,
@@ -46,10 +47,12 @@ from tstd.tools.registry import Tool
 from tstd.tools.results import HandlerOutput
 
 READ_ONLY = {"fs_read", "fs_list", "fs_grep", "web_search", "web_fetch", "shell"}
+#: What goes with ``shell``, for a command that outlives its time (TD-5602).
+CHILD = READ_ONLY | set(JOB_TOOLS)
 #: What the research child is offered under the default config: consult is
 #: on for the worker tier, which every child runs on (TD-5119). It reads
 #: and writes nothing; it asks the brain one question.
-OFFERED = READ_ONLY | {"consult"}
+OFFERED = CHILD | {"consult"}
 #: In a workspace file, never in the worker's summary: if the parent model
 #: ever sees it, the transcript leaked into the parent context.
 MARKER = "zebra-quokka-7731"
@@ -87,7 +90,7 @@ def test_research_child_registry_is_read_only() -> None:
         )
     )
     child = worker_child_registry(parent, "research")
-    assert {t.name for t in child.list_tools()} == READ_ONLY
+    assert {t.name for t in child.list_tools()} == CHILD
     assert set(RESEARCH_CHILD_TOOLS) == READ_ONLY
 
 

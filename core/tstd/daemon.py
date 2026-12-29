@@ -256,6 +256,7 @@ from .grok_home import (
 from .grok_loop import grok_loop
 from .held_asks import deliver
 from .hub import NOT_HANDLED, Hub, frame_type, scrub_setup_state
+from .in_time import in_time
 from .kept_rules import change_rule
 from .key_hosts import KeyProbe, is_key_id, key_got_past_sign_in, key_probe, key_refusal
 from .keychain import (
@@ -2946,7 +2947,7 @@ class Daemon:
         delay = CARD_REFRESH_FIRST_DELAY
         while not self._shutdown_event.is_set():
             try:
-                await asyncio.wait_for(self._shutdown_event.wait(), timeout=delay)
+                await in_time(self._shutdown_event.wait(), timeout=delay)
                 return
             except TimeoutError:
                 pass
@@ -5131,7 +5132,7 @@ class Daemon:
                     if self._in_flight.line.empty:
                         ticks.create_task(self._scheduler_tick_once())
                     with contextlib.suppress(TimeoutError):
-                        await asyncio.wait_for(
+                        await in_time(
                             self._shutdown_event.wait(),
                             timeout=self._scheduler_tick,
                         )

@@ -34,6 +34,7 @@ import yaml
 
 from .config_editor import apply_edit
 from .config_editor_checks import ConfigEditRefused
+from .in_time import in_time
 from .logging import get_logger
 
 if TYPE_CHECKING:
@@ -248,7 +249,7 @@ class ProgramLock:
                         process.terminate()
         for name, process in running.items():
             try:
-                await asyncio.wait_for(process.wait(), _END_SECONDS)
+                await in_time(process.wait(), _END_SECONDS)
             except TimeoutError:
                 log.warning(
                     "a program that keeps the computer awake was killed",
@@ -317,7 +318,7 @@ class StayAwake:
                     await self._lock.let_go()
                 self._again.clear()
                 with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(self._again.wait(), LOOK_SECONDS)
+                    await in_time(self._again.wait(), LOOK_SECONDS)
         except Exception:
             # Work goes on without the lock; the next work tries again.
             log.exception("keeping the computer awake failed")

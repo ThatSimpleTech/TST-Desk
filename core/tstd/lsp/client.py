@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ..in_time import in_time
 from ..logging import get_logger
 from ..lsp_config import LspServerConfig
 from ..proc_lifecycle import kill_left_leader_running, reap_subprocess, retain_subprocess_transport
@@ -172,7 +173,7 @@ class LspClient:
             await self._send({"id": rid, "method": method, "params": params})
             wait = timeout if timeout is not None else self.server.request_timeout_seconds
             try:
-                return await asyncio.wait_for(future, timeout=wait)
+                return await in_time(future, timeout=wait)
             except TimeoutError as e:
                 with contextlib.suppress(LspError):
                     await self.notify("$/cancelRequest", {"id": rid})
@@ -353,7 +354,7 @@ class LspClient:
                 if left <= 0 or not self.alive:
                     break
                 with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(self._changed.wait(), timeout=left)
+                    await in_time(self._changed.wait(), timeout=left)
         return self.diagnostics(uri) if seen > after else None
 
     # ── lifetime ─────────────────────────────────────────────────────
@@ -370,7 +371,7 @@ class LspClient:
                 await self.notify("exit", None)
         if proc.returncode is None:
             with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(proc.wait(), timeout=_SHUTDOWN_SECS)
+                await in_time(proc.wait(), timeout=_SHUTDOWN_SECS)
         if proc.returncode is None:
             from ..tools.shell import _kill_process_group
 

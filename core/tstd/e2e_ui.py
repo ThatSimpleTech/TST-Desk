@@ -21,6 +21,7 @@ from typing import Any
 
 from .config import default_config_yaml
 from .daemon import Daemon
+from .in_time import in_time
 from .keychain import KeychainBackend, KeychainError, store_api_key
 from .mock import MockProvider, Script
 from .plan_mode import PLAN_NOTE
@@ -347,7 +348,7 @@ async def serve(runtime_file: Path) -> None:
         await stop.wait()
     finally:
         daemon._request_shutdown("e2e")
-        await asyncio.wait_for(task, timeout=8.0)
+        await in_time(task, timeout=8.0)
 
 
 def main() -> None:
