@@ -1,8 +1,5 @@
 // Whether a chat or a scheduled job asks before it acts (TD-5586): the words,
 // and what stands above the choice. No store and no DOM.
-//
-// Two choices show. The wire has a third, `at_end`, which the engine does not
-// take yet.
 
 import { isManaged, managedNote } from "./managed";
 import { permissionCopy } from "./phone-permissions";
@@ -10,6 +7,7 @@ import type { ChatPermissions, ManagedState } from "./protocol";
 
 export const PERMISSION_CHOICES: readonly { id: ChatPermissions; label: string; sub: string }[] = [
 	{ id: "ask", label: "Ask me", sub: "Asks before commands and other risky steps" },
+	{ id: "at_end", label: "Ask me once, at the end", sub: "Does the rest first, then lists what it needs from you" },
 	{ id: "free", label: "Work freely", sub: 'Runs without asking. "Never" rules and limits still hold' },
 ];
 
@@ -25,6 +23,12 @@ export const FREE_LINE =
 export function permissionLabel(chosen: ChatPermissions): string {
 	const known = PERMISSION_CHOICES.find((choice) => choice.id === chosen) ?? PERMISSION_CHOICES[0];
 	return known.label;
+}
+
+/** Why "Ask me once, at the end" cannot be picked in a chat on this engine, or ""
+ *  (TD-5593). The engine refuses it for the same reason. */
+export function whyNotAtEnd(engine: "native" | "grok" | null): string {
+	return engine === "grok" ? "Not with the Grok engine: it stops at each question" : "";
 }
 
 /** What this window knows of the things above the choice. */

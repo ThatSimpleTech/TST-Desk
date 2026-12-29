@@ -230,7 +230,7 @@ from .tools.tool_search import TOOL_SEARCH_NAME
 from .tools.typed_text import mask_typed_text
 from .turn_fold import FoldState, fold_long_turn
 from .turn_images import drop_unsendable_images
-from .turn_outcome import TurnEnding, turn_ending
+from .turn_outcome import TurnEnding, turn_ending, waits_for_answer
 from .turn_place import (
     CallsLeft,
     TurnFile,
@@ -414,57 +414,28 @@ async def _pause_as_stuck(session: Session, reason: str) -> None:
         session.todo_loop.in_pause = session.message_waits
 
 
-async def _interactive_guard(
-    guard: ProgressGuard,
-    session: Session,
-    messages: list[ChatMessage],
-    tracker: CostTracker,
-    tier: TierName,
-    turn_start: float,
-) -> bool:
-    """True when the loop should call the model. False ends this turn.
+async def _tell_of_repeats(
+    guard: ProgressGuard, session: Session, messages: list[ChatMessage]
+) -> None:
+    """Give the model a note when it repeats the same tool batch; the turn goes on
+    (TD-5475), however often (TD-5593).
 
-    The same tool batch repeated gets the model a note and the turn goes
-    on (TD-5475). Only a turn a person can resume pauses, and only when
-    the model keeps repeating after the note. Autonomy sessions keep
-    their own breakers. A delegate child is not a session the user can
-    resume, so it skips the guard too.
+    When it goes on after a note, what the person wrote meanwhile takes the next one's
+    place: they may know better, and would else wait for the end of the turn. Autonomy
+    sessions keep their own breakers. A delegate child skips it too.
     """
-    if session.autonomy or session.delegate_depth >= 1:
-        return True
-    unattended = _nobody_can_resume(session)
-    gate = guard.before_model_call(unattended=unattended)
-    if gate == "warn":
-        log.warning(
-            "progress guard warning",
-            extra={
-                "extra_fields": {
-                    "session_id": session.id,
-                    "repeats": guard.identical_streak,
-                    "unattended": unattended,
-                }
-            },
-        )
-        await add_note(session, messages, guard.warning)
-        return True
-    if gate == "pause":
-        log.warning(
-            "progress guard pause",
-            extra={"extra_fields": {"session_id": session.id, "summary": guard.pause_reason}},
-        )
-        # Nothing else knows after a restart that the turn waits here.
-        if session.turn_place is not None:
-            await session.turn_place.waits_for_person(guard.pause_reason)
-        await _pause_as_stuck(session, guard.pause_reason)
-        if session.cancel_requested:
-            return False
-        if session.stop_turn_requested:
-            await _finish_stopped_turn(session, tier, turn_start, tracker)
-            return False
-        guard.on_resume()
-        if session.turn_place is not None:
-            await session.turn_place.goes_on()
-    return True
+    told = guard.warned_at > 0
+    if session.autonomy or session.delegate_depth >= 1 or guard.before_model_call() != "warn":
+        return
+    if told and session.let_waiting_in():
+        return
+    log.warning(
+        "progress guard warning",
+        extra={
+            "extra_fields": {"session_id": session.id, "repeats": guard.identical_streak},
+        },
+    )
+    await add_note(session, messages, guard.warning)
 
 
 #: JOURNEY1-14: the chat's earlier spend could not be read, so its budget
@@ -635,6 +606,10 @@ async def _emit_turn_complete(
     await inject_worker_notes(session, session.conversation)
     # TD-5476: thinking held for the running turn goes with it.
     session.reasoning_echo.end_turn()
+    # TD-5593: what waited for the end, in the chat before the turn's end is.
+    await session.asks.turn_ended()
+    if not failed and error_code is None:
+        ending = waits_for_answer(ending, session.asks.need())
     duration = time.time() - turn_start
     await session.event_log.add(
         TurnComplete(
@@ -651,6 +626,7 @@ async def _emit_turn_complete(
             not_loaded=session.not_loaded,
             not_run=not_run,
             failure=failure,
+            asks_waiting=len(session.asks.waiting),
             seq=1,  # overwritten by event log
         )
     )
@@ -2844,10 +2820,6 @@ async def agent_loop(
             )
             session.snapshot_branches()
             return "over"
-        if session.autonomy and session.autonomy_class_c:
-            await _emit_turn_complete(session, tier, turn_start, tracker)
-            session.snapshot_branches()
-            return "over" if await advance_autonomy(session) else "closed"
         # The batch is answered; a message sent while it ran
         # joins before the next model call (2c.6, TD-5112).
         last_batch = call_ids
@@ -3926,8 +3898,7 @@ async def agent_loop(
 
             # The same tool batch repeated gets a note, and the turn goes
             # on (TD-5475). Autonomy keeps the charter breakers.
-            if not await _interactive_guard(guard, session, messages, tracker, tier, turn_start):
-                break
+            await _tell_of_repeats(guard, session, messages)
 
             # 2c.6 A message sent while the last batch ran (or while the
             #     turn sat paused after it) goes in now, before the next

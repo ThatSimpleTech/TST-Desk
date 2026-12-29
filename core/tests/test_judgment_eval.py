@@ -20,7 +20,7 @@ from tstd.autonomy import (
     ScriptedJudgmentBackend,
     ideal_judgment,
 )
-from tstd.autonomy.breakers import maybe_trip, maybe_trip_semantic, record_tool_round
+from tstd.autonomy.breakers import look_at_last_steps, maybe_trip, record_tool_round
 from tstd.cu_verify import ActuationVerifier
 from tstd.session import Session
 
@@ -161,7 +161,7 @@ class TestVerificationEval:
 
 
 class TestBreakerEval:
-    async def test_semantic_breaker_stops_spinning_run_syntactic_cannot(
+    async def test_the_look_tells_of_a_spinning_run_that_no_counter_sees(
         self, tmp_path: Path
     ) -> None:
         # A spinning run that keeps *changing* its tool calls: the
@@ -172,31 +172,30 @@ class TestBreakerEval:
             record_tool_round(syntactic, [("browser_click", {"x": round_n, "y": round_n})])
             assert maybe_trip(syntactic) is None
 
-        # The semantic breaker with a backend that keeps judging
-        # "no progress" trips at the limit.
+        # The look at the last steps, with a backend that keeps judging
+        # "no progress", tells the agent at the limit and stops nothing (TD-5593).
         semantic = Session(str(tmp_path))
         semantic.autonomy = True
         from tests.test_autonomy_loop import make_charter
 
         semantic.charter = make_charter()
         backend = ScriptedJudgmentBackend([ideal_judgment("no")] * 10)
-        tripped_at: int | None = None
+        told_at: list[int] = []
         for round_n in range(1, 11):
             record_tool_round(semantic, [("browser_click", {"x": round_n, "y": round_n})])
-            reason = await maybe_trip_semantic(semantic, backend)
-            if reason is not None:
-                tripped_at = round_n
-                break
+            if await look_at_last_steps(semantic, backend):
+                told_at.append(round_n)
+        assert semantic.autonomy_stop_reason is None
 
         print("\nBreaker eval (spinning run, 10 rounds):")
-        print("| path | stopped? | at round |")
+        print("| path | told? | at rounds |")
         print("| --- | --- | --- |")
-        print("| syntactic breakers only (today) | no | — |")
-        print(f"| + semantic breaker | {'yes' if tripped_at else 'no'} | {tripped_at} |")
+        print("| counters only | no | — |")
+        print(f"| + the look at the last steps | {'yes' if told_at else 'no'} | {told_at} |")
 
-        assert tripped_at == 3
+        assert told_at == [3, 6, 9]
 
-    async def test_semantic_breaker_leaves_progressing_runs_alone(self, tmp_path: Path) -> None:
+    async def test_the_look_leaves_progressing_runs_alone(self, tmp_path: Path) -> None:
         from tests.test_autonomy_loop import make_charter
 
         session = Session(str(tmp_path))
@@ -205,7 +204,7 @@ class TestBreakerEval:
         backend = ScriptedJudgmentBackend([ideal_judgment("yes")] * 10)
         for round_n in range(10):
             record_tool_round(session, [("fs_write", {"path": f"file_{round_n}.py"})])
-            assert await maybe_trip_semantic(session, backend) is None
+            assert await look_at_last_steps(session, backend) == ""
         assert session.semantic_no_progress_streak == 0
 
 

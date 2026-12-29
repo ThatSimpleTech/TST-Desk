@@ -51,9 +51,21 @@
 					{/if}
 				</dd>
 			</div>
+			{#if (wakeup.summary.waiting ?? []).length > 0}
+				<div class="row" data-part="wakeup-row">
+					<dt>Waits for you</dt>
+					<dd>
+						<ul>
+							{#each wakeup.summary.waiting ?? [] as item, i (`${i}:${item}`)}
+								<li>{item}</li>
+							{/each}
+						</ul>
+					</dd>
+				</div>
+			{/if}
 			{#if wakeup.summary.refusals.length > 0}
 				<div class="row" data-part="wakeup-row">
-					<dt>Refusals</dt>
+					<dt>Only you can allow</dt>
 					<dd>
 						<ul>
 							{#each wakeup.summary.refusals as item, i (`${i}:${item}`)}

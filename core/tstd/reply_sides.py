@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from .file_changes import WRITES
 from .goal_end import asks_for_goal, says_nothing_new
+from .held_asks import HELD_CODE
 from .promise import says_next
 from .protocol import (
     AssistantDelta,
@@ -67,13 +68,16 @@ def _note(message: ChatMessage) -> str:
 
 def _someone_spoke(event: DaemonEvent) -> bool:
     """Whether the agent's next words answer somebody else than the app's last question: the
-    person, a check of ``/goal`` that failed, or a stop hook."""
+    person, the app when it holds a call for them, a check of ``/goal`` that failed, or a stop
+    hook."""
     if isinstance(event, UserTurn):
         return event.steer is not None
     if isinstance(event, QuestionAnswered):
         return event.outcome == "answered"
     if isinstance(event, ToolResult):
-        return event.error_code == "approval_denied" and event.worker_id is None
+        # What the chat holds for the end (TD-5593) is news to them as well: the agent goes on
+        # without it, on an answer it took for likely.
+        return event.error_code in ("approval_denied", HELD_CODE) and event.worker_id is None
     if isinstance(event, StopCheck):
         return event.outcome == "retry"
     return isinstance(event, HookRun) and event.event == "stop" and event.result == "block"

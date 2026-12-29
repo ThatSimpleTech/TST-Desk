@@ -93,6 +93,7 @@ _FIELD_LABELS = {
     "then": "Then",
     "skip_calendar": "Skip calendar",
     "skip_match": "Only events matching",
+    "permissions": "Permissions",
 }
 #: Checks across fields, whose errors name no field, and the field to say it at.
 EMAIL_REQUIRED = "email address is required"

@@ -20,7 +20,7 @@
 // activity kinds shown here.
 
 import type { ContextCompacted, DaemonEventUnion, AfterWriteRun, ModelFallback, SessionState, TurnComplete, UserTurn } from "./protocol";
-import { CUT, HELD_BACK, MASKED_NOTE, NOT_BEGUN, NOT_RUN } from "./chat-message";
+import { ASK_HELD, CUT, HELD_BACK, MASKED_NOTE, NOT_BEGUN, NOT_RUN } from "./chat-message";
 import { formatTokens } from "./context-gauge";
 import { wasForApp } from "./app-ask";
 
@@ -336,17 +336,19 @@ export function eventToEntry(event: DaemonEventUnion): TimelineEntry | null {
         title:
           event.error_code === "approval_denied"
             ? "Denied"
-            : event.waits_for === "goal"
-              ? "Waiting for the goal first"
-              : event.error_code === HELD_BACK
-                ? "Not run yet"
-                : event.error_code === NOT_RUN || event.error_code === NOT_BEGUN
-                  ? "Not run"
-                  : event.error_code === CUT
-                    ? "Cut off by a restart"
-                    : event.status === "success"
-                      ? "Result"
-                      : "Error",
+            : event.error_code === ASK_HELD
+              ? "Asked at the end"
+              : event.waits_for === "goal"
+                ? "Waiting for the goal first"
+                : event.error_code === HELD_BACK
+                  ? "Not run yet"
+                  : event.error_code === NOT_RUN || event.error_code === NOT_BEGUN
+                    ? "Not run"
+                    : event.error_code === CUT
+                      ? "Cut off by a restart"
+                      : event.status === "success"
+                        ? "Result"
+                        : "Error",
         preview: truncate(event.output),
         details: {
           status: event.status,

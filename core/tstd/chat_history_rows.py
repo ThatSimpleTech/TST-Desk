@@ -162,6 +162,8 @@ def _note_prefixes() -> tuple[str, ...]:
     versions that stored it with the message. Imported here: the workflow tool's module pulls
     in the session and the delegate machinery.
     """
+    from .autonomy.runner import PRIVATE_NOTE_PREFIX
+    from .held_asks import ANSWER_NOTE_PREFIX
     from .tools.workflow import ULTRACODE_NOTE
 
     opening = (PLAN_NOTE, ULTRACODE_NOTE)
@@ -170,6 +172,8 @@ def _note_prefixes() -> tuple[str, ...]:
         HOOK_NOTE_HEADER,
         WORKER_NOTE_PREFIX,
         SENT_NOTE_PREFIX,
+        PRIVATE_NOTE_PREFIX,
+        ANSWER_NOTE_PREFIX,
     )
 
 

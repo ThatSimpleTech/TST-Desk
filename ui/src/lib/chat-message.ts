@@ -241,6 +241,8 @@ export const HELD_BACK = "goal_gate";
 /** The error code of a call that never ran because Stop came first (TURN_STOPPED in
  *  core/tstd/tools/results.py, TD-5574). Nothing broke here either. */
 export const NOT_RUN = "turn_stopped";
+/** The person is asked about this call when the turn has ended (TD-5593). */
+export const ASK_HELD = "ask_held";
 /** The error code of a call that never ran because TST Desk stopped first
  *  (NOT_BEGUN_CODE in core/tstd/turn_seal.py, TD-5587). */
 export const NOT_BEGUN = "not_begun";

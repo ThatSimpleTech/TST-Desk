@@ -1,8 +1,9 @@
 """Wake-up summary for an unattended run (TD-4303).
 
-When autonomy stops — definition of done, Class C, a cap, or a later
-``breaker:`` trip — the session log and the notify channel get the same
-summary: what changed, a ledger excerpt, refusals, and the auto branch.
+When autonomy stops — definition of done, nothing left but what waits for the
+person, a cap, or a ``breaker:`` trip — the session log and the notify channel get
+the same summary: what changed, a ledger excerpt, what was refused, the steps that
+wait, and the auto branch.
 Interactive sessions never emit this event.
 """
 
@@ -10,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -72,6 +74,7 @@ async def build_wakeup_summary(session: Session) -> AutonomySummary:
         ledger_path=LEDGER_RELATIVE_PATH,
         changed=changed,
         refusals=_refusals(session),
+        waiting=_waiting(session),
         ledger_excerpt=redact_secrets(excerpt),
         steering_proposals=pending_paths(session),
         seq=1,
@@ -98,8 +101,12 @@ def format_notify_text(summary: AutonomySummary) -> str:
         lines.extend(f"- {path}" for path in summary.changed)
     else:
         lines.append("- (none)")
+    if summary.waiting:
+        lines.append("")
+        lines.append("Waits for you:")
+        lines.extend(f"- {item}" for item in summary.waiting)
     lines.append("")
-    lines.append("Refusals:")
+    lines.append("Refused, because only you can allow it:")
     if summary.refusals:
         lines.extend(f"- {item}" for item in summary.refusals)
     else:
@@ -126,7 +133,27 @@ def _branch_name(session: Session) -> str:
 
 
 def _refusals(session: Session) -> list[str]:
-    return [redact_secrets(item) for item in session.autonomy_refusals[:REFUSAL_CAP]]
+    return _named(session.autonomy_refusals)
+
+
+def _waiting(session: Session) -> list[str]:
+    """The steps of the run's list that wait for the person, each with its reason, or what
+    it asks them for (TD-5607)."""
+    from ..turn_outcome import blocked_reason
+
+    return _named(
+        [
+            f"{item.content}: {why}" if (why := blocked_reason(item)) else item.content
+            for item in session.task_list
+            if item.status == "blocked"
+        ]
+    )
+
+
+def _named(items: Sequence[str]) -> list[str]:
+    more = len(items) - REFUSAL_CAP
+    named = [redact_secrets(item) for item in items[:REFUSAL_CAP]]
+    return [*named, *([f"and {more} more"] if more > 0 else [])]
 
 
 def _ledger_excerpt(workspace: Path) -> str:

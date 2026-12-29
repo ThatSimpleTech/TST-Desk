@@ -1,0 +1,461 @@
+"""What a chat that asks once, at the end, has for the person to answer (TD-5593).
+
+With "Ask me once, at the end" no card stops the work. A call that would ask is refused
+for now, the agent does what it can without it, and the end of the turn lists what was
+held: each command or file with the reason, each question, a plan. The person allows or
+refuses each and says "Go on" once; that starts a turn, or joins the running one.
+
+A yes is for one call: the same tool with the same arguments, once, and only until the
+turn that reads the answer has ended. Any other call asks again. A no holds for the same
+turn: the call is refused there without being asked about once more.
+
+``sessions/<id>/asks.json`` keeps it, since it outlives the turn (``turn.json`` does not)
+and the event log is redacted and capped. The file has each call's fingerprint
+(:func:`call_key`) and what the card shows of it; text typed into a page is masked, as in
+the saved conversation. Damaged or unknown: nothing waits, and the agent asks again.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, Any
+
+from pydantic import ValidationError
+
+from .approval_record import APPROVER_KINDS, Approver, decision_for
+from .logging import get_logger
+from .protocol import (
+    AnswerHeldAsks,
+    AsksWaiting,
+    HeldAsk,
+    Question,
+    QuestionAnswer,
+    TurnNeed,
+    build_error,
+)
+from .questions import QuestionReply, check_answers, format_reply
+
+if TYPE_CHECKING:
+    from .session import QueuedUserMessage, Session
+
+log = get_logger(__name__)
+
+VERSION = 1
+#: The ``error_code`` of a call that waits for the end, and of a question and a plan.
+HELD_CODE = "ask_held"
+
+HELD = (
+    "Refused for now: the user is asked at the end of this turn. Do what you can without it, "
+    "but not the same step under another name. Mark a step of your list that needs it as blocked."
+)
+QUESTION_HELD = (
+    "The user answers this at the end of this turn, not now. Go on with the answer you think "
+    "likeliest, and name it in your reply."
+)
+PLAN_HELD = (
+    "The user reviews the plan at the end of this turn, and plan mode stays on until then. "
+    "End your turn now."
+)
+IMPORT_HELD = "Not read for now: the user is asked at the end of this turn."
+REFUSED = "The user said no to this call. Leave it, and don't do the same step in another way."
+
+#: Begins what only the agent reads of an answer; the chat shows the lines before it.
+ANSWER_NOTE_PREFIX = "[TST Desk: what the user answered]"
+#: The first line of the message that an answer sends, and how each further one begins.
+GO_ON = "Go on."
+_ALLOWED, _REFUSED, _ANSWER = "Allowed: ", "Not allowed: ", 'Answer to "'
+_LEFT_OPEN, _PLAN = "No answer: ", "Plan: "
+_LINES = (_ALLOWED, _REFUSED, _ANSWER, _LEFT_OPEN, _PLAN)
+#: How long the arguments of an allowed call may be to be written out for the agent.
+_ARGUMENT_CHARS = 4000
+#: What a need of the turn's end shows at most.
+_NEED_CHARS = 200
+
+#: Writes ``asks.json`` for the chat, or removes it on None.
+Save = Callable[[dict[str, Any] | None], Awaitable[None]]
+
+
+def is_answer(message: str) -> bool:
+    """Whether *message* is what an answer sent: the person told the agent to go on."""
+    first, *others = message.partition(f"\n\n{ANSWER_NOTE_PREFIX}")[0].splitlines() or [""]
+    return first == GO_ON and all(line.startswith(_LINES) for line in others)
+
+
+def answers_in(message: str) -> list[str] | None:
+    """What the person answered to the questions in *message*, None when no answer sent it. The
+    rest of its lines, also when a summary cut them, are the agent's words. An answer with a
+    quote and a colon in it counts from there on."""
+    first, *others = message.partition(f"\n\n{ANSWER_NOTE_PREFIX}")[0].splitlines() or [""]
+    if first != GO_ON or (others and not others[0].startswith(_LINES)):
+        return None
+    said = (line.rpartition('": ') for line in others if line.startswith(_ANSWER))
+    return [words for _, mark, words in said if mark]
+
+
+def call_key(tool: str, arguments: Mapping[str, Any], *, in_copy: bool = False) -> str:
+    """The fingerprint of a call: equal only for the same tool with the same arguments, and
+    for a helper that works *in_copy*, not in the project itself, only for such a helper."""
+    call = [tool, arguments, "copy"] if in_copy else [tool, arguments]
+    said = json.dumps(call, sort_keys=True, ensure_ascii=False, default=str)
+    return hashlib.sha256(said.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+@dataclass
+class _Answered:
+    """What the person said, for the turn that reads it."""
+
+    #: The message that brings it. The answer lapses at the end of the turn that took it.
+    message: str
+    #: Fingerprint of a call, and who allowed it.
+    allowed: dict[str, Approver] = field(default_factory=dict)
+    refused: set[str] = field(default_factory=set)
+
+
+class HeldAsks:
+    """What waits in one chat, and what the person allowed of it."""
+
+    def __init__(self, session: Session) -> None:
+        self._session = session
+        self.save: Save | None = None
+        #: By fingerprint, in the order they came.
+        self._waiting: dict[str, HeldAsk] = {}
+        self._answered: _Answered | None = None
+
+    @property
+    def waiting(self) -> list[HeldAsk]:
+        """What the person has yet to answer."""
+        return list(self._waiting.values())
+
+    # ── While the turn runs ──────────────────────────────────────────────
+
+    async def hold(self, ask: HeldAsk, key: str) -> None:
+        """Keep *ask* for the end; one that waits already is not listed twice."""
+        if key in self._waiting:
+            return
+        if ask.kind == "plan":  # the newest plan is the one to review
+            self._waiting = {k: a for k, a in self._waiting.items() if a.kind != "plan"}
+        if any(other.id == ask.id for other in self._waiting.values()):
+            # Some models give the calls of each answer the same ids again, and a helper's
+            # are passed on as they are. The person answers by the id.
+            ask = ask.model_copy(update={"id": f"{ask.id}/{key[:12]}"})
+        self._waiting[key] = ask
+        await self._write()
+
+    async def said(self, key: str) -> Approver | bool | None:
+        """Who allowed the call with *key*, False when it was refused, None when nobody said
+        anything. A yes is used up by this."""
+        if self._answered is None:
+            return None
+        if key in self._answered.refused:
+            return False
+        by = self._answered.allowed.pop(key, None)
+        if by is not None:
+            await self._write()  # before the call runs: a restart must not allow it again
+        return by
+
+    async def turn_ended(self) -> None:
+        """The answer lapses with the turn that read it; what waits now goes into the chat."""
+        answered, session = self._answered, self._session
+        if answered is not None and not session.message_queued(answered.message):
+            self._answered = None
+            await self._write()
+        await self.tell()
+
+    def need(self) -> TurnNeed | None:
+        """What waits, as one thing that the turn leaves for the person."""
+        waiting = self.waiting
+        if not waiting:
+            return None
+        more = f" and {len(waiting) - 1} more" if len(waiting) > 1 else ""
+        first = waiting[0].summary
+        if len(first) > _NEED_CHARS - len(more):
+            first = first[: _NEED_CHARS - len(more) - 1] + "…"
+        return TurnNeed(kind="ask", text=f"{first}{more}")
+
+    async def tell(self) -> None:
+        """Log the list when it is another than the newest one in the chat."""
+        shown: list[HeldAsk] = []
+        for event in reversed(self._session.event_log.all_events):
+            if isinstance(event, AsksWaiting):
+                shown = event.asks
+                break
+        if [ask.id for ask in shown] != [ask.id for ask in self.waiting]:
+            await self._session.event_log.add(
+                AsksWaiting(session_id=self._session.id, asks=self.waiting, seq=1)
+            )
+
+    # ── The answer ───────────────────────────────────────────────────────
+
+    def answer(self, msg: AnswerHeldAsks, by: Approver) -> str | tuple[HeldAsks, Told]:
+        """An error frame, or the list as it is after *msg* and what the chat and the agent
+        are told. Nothing changes until :meth:`take`."""
+        by_id = {ask.id: key for key, ask in self._waiting.items()}
+        named = [*msg.allow, *msg.deny, *msg.answers]
+        unknown = next((i for i in named if i not in by_id), None)
+        if unknown is not None:
+            return self._refuse("no_held_ask", f"Nothing waits under {unknown!r} in this chat.")
+        if not named or len(set(named)) != len(named):
+            return self._refuse("bad_answer", "Answer each thing that waits once.")
+        told = Told()
+        after = HeldAsks(self._session)
+        after.save = self.save
+        after._waiting = {k: a for k, a in self._waiting.items() if a.id not in named}
+        earlier = self._answered
+        answered = _Answered(
+            told.message,
+            dict(earlier.allowed) if earlier is not None else {},
+            set(earlier.refused) if earlier is not None else set(),
+        )
+        after._answered = answered
+        for ident in named:
+            key = by_id[ident]
+            ask = self._waiting[key]
+            yes = ident in msg.allow
+            if ask.kind == "question":
+                if yes:
+                    return self._refuse("bad_answer", "A question needs an answer, not a yes.")
+                said = list(msg.answers.get(ident, []))
+                wrong = check_answers(ask.questions, said) if ident in msg.answers else None
+                if wrong is not None:
+                    return self._refuse("bad_answer", wrong)
+                told.question(ask, said)
+                continue
+            if ident in msg.answers:
+                return self._refuse("bad_answer", "Only a question takes an answer.")
+            if ask.kind == "plan":
+                told.plan(ask, yes)
+                continue
+            if yes:
+                answered.allowed[key] = by
+                answered.refused.discard(key)
+            else:
+                answered.refused.add(key)
+                answered.allowed.pop(key, None)
+            told.call(ask, yes)
+        return after, told
+
+    async def take(self, after: HeldAsks) -> None:
+        """The list and the answers become those of *after*."""
+        self._waiting, self._answered = after._waiting, after._answered
+        await self._write()
+
+    def copy(self) -> HeldAsks:
+        """The list as it is, for :meth:`take` when the answer could not be sent."""
+        kept = HeldAsks(self._session)
+        kept._waiting, kept._answered = dict(self._waiting), self._answered
+        return kept
+
+    def _refuse(self, code: str, why: str) -> str:
+        return build_error(code, why, session_id=self._session.id, in_reply_to="answer_held_asks")
+
+    # ── The file ─────────────────────────────────────────────────────────
+
+    async def _write(self) -> None:
+        if self.save is None:
+            return
+        answered = self._answered
+        row: dict[str, Any] | None = None
+        if self._waiting or answered is not None:
+            row = {
+                "v": VERSION,
+                "waiting": [{"key": k, **a.model_dump()} for k, a in self._waiting.items()],
+            }
+            if answered is not None:
+                row["answered"] = {
+                    "message": answered.message,
+                    "allowed": {k: [by.kind, by.name] for k, by in answered.allowed.items()},
+                    "refused": sorted(answered.refused),
+                }
+        try:
+            await self.save(row)
+        except OSError as e:
+            log.warning(
+                "what waits for the end could not be saved",
+                extra={"extra_fields": {"session_id": self._session.id, "error": str(e)}},
+            )
+
+    def restore(self, row: object) -> None:
+        """Take over what the file holds after a restart."""
+        if not isinstance(row, dict) or row.get("v") != VERSION:
+            return
+        try:
+            waiting = {
+                str(item["key"]): HeldAsk.model_validate(
+                    {name: value for name, value in item.items() if name != "key"}
+                )
+                for item in row["waiting"]
+            }
+            answered = None
+            if (said := row.get("answered")) is not None:
+                allowed = {
+                    str(key): Approver(kind, name)
+                    for key, (kind, name) in said["allowed"].items()
+                    if kind in APPROVER_KINDS
+                }
+                answered = _Answered(str(said["message"]), allowed, {*map(str, said["refused"])})
+        except (AttributeError, KeyError, TypeError, ValueError, ValidationError) as e:
+            log.warning(
+                "what waited for the end is unreadable",
+                extra={"extra_fields": {"session_id": self._session.id, "error": str(e)}},
+            )
+            return
+        self._waiting, self._answered = waiting, answered
+
+
+class Told:
+    """The message that an answer sends: its lines in the chat, and what the agent reads."""
+
+    def __init__(self) -> None:
+        from .session import QueuedUserMessage
+
+        self._queued = QueuedUserMessage.plain(GO_ON)
+        self._allowed: list[HeldAsk] = []
+        self.refused: list[HeldAsk] = []
+        self._questions: list[tuple[HeldAsk, list[QuestionAnswer]]] = []
+        #: The plan that waited, and whether it is approved.
+        self.reviewed: tuple[HeldAsk, bool] | None = None
+
+    @property
+    def message(self) -> str:
+        """The message's id."""
+        return self._queued.id
+
+    def call(self, ask: HeldAsk, yes: bool) -> None:
+        (self._allowed if yes else self.refused).append(ask)
+
+    def question(self, ask: HeldAsk, said: list[QuestionAnswer]) -> None:
+        self._questions.append((ask, said))
+
+    def plan(self, ask: HeldAsk, yes: bool) -> None:
+        self.reviewed = (ask, yes)
+
+    def queued(self) -> QueuedUserMessage:
+        """It as the loop takes it."""
+        shown = "\n".join([GO_ON, *self._lines()])
+        return replace(self._queued, display=shown, provider=f"{shown}\n\n{self._note()}")
+
+    def _lines(self) -> list[str]:
+        lines = []
+        if self._allowed:
+            lines.append(_ALLOWED + _named(self._allowed))
+        if self.refused:
+            lines.append(_REFUSED + _named(self.refused))
+        for ask, said in self._questions:
+            for question, answer in zip(ask.questions, said, strict=False):
+                words = ", ".join([*answer.selected, *([answer.text] if answer.text else [])])
+                lines.append(_one_line(f'{_ANSWER}{question.question}": {words}'))
+            if not said:
+                lines.append(_one_line(_LEFT_OPEN + "; ".join(q.question for q in ask.questions)))
+        if self.reviewed is not None:
+            lines.append(_PLAN + ("approved" if self.reviewed[1] else "not approved"))
+        return lines
+
+    def _note(self) -> str:
+        parts = [ANSWER_NOTE_PREFIX]
+        if self._allowed:
+            parts.append(
+                "Each of these calls may be made once now, exactly as it was made before. "
+                "With other arguments it asks again.\n"
+                + "\n".join(f"- {_as_called(ask)}" for ask in self._allowed)
+            )
+        if self.refused:
+            parts.append(
+                "The user said no to these. Leave them, and don't do the same in another way.\n"
+                + "\n".join(f"- {_as_called(ask)}" for ask in self.refused)
+            )
+        for ask, said in self._questions:
+            if said:
+                parts.append(format_reply(ask.questions, QuestionReply("answered", tuple(said))))
+            else:
+                asked = "; ".join(question.question for question in ask.questions)
+                parts.append(f"The user left this to you: {asked} What you assumed stands.")
+        if self.reviewed is not None:
+            parts.append(
+                "The user approved your plan and plan mode is off. Carry it out now."
+                if self.reviewed[1]
+                else "The user did not approve the plan. Plan mode stays on."
+            )
+        parts.append("Then go on with what waited for this.")
+        return "\n\n".join(parts)
+
+
+def _one_line(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _named(asks: Sequence[HeldAsk]) -> str:
+    return "; ".join(_one_line(ask.summary) for ask in asks)
+
+
+def _as_called(ask: HeldAsk) -> str:
+    who = ""
+    if ask.worker is not None:
+        who = " (by a worker in its own copy)" if ask.worker.worktree_branch else " (by a worker)"
+    said = json.dumps(ask.arguments, ensure_ascii=False)
+    if len(said) > _ARGUMENT_CHARS:
+        return f"{ask.tool_name}: {ask.summary} (the same arguments as in the call){who}"
+    return f"{ask.tool_name} {said}{who}"
+
+
+async def hold_question(session: Session, tool_call_id: str, questions: Sequence[Question]) -> None:
+    """Keep the questions of an ``ask_user`` call for the end."""
+    first, more = questions[0].question, len(questions) - 1
+    ask = HeldAsk(
+        id=tool_call_id,
+        kind="question",
+        tool_name="ask_user",
+        summary=f"{first} (+{more} more)" if more else first,
+        questions=list(questions),
+    )
+    asked = {"questions": [question.model_dump() for question in questions]}
+    await session.asks.hold(ask, call_key("ask_user", asked))
+
+
+async def hold_plan(session: Session, tool_call_id: str, plan: str) -> None:
+    """Keep the plan of an ``exit_plan_mode`` call for the end."""
+    ask = HeldAsk(
+        id=tool_call_id,
+        kind="plan",
+        tool_name="exit_plan_mode",
+        summary="Review the plan",
+        plan=plan,
+    )
+    await session.asks.hold(ask, call_key("exit_plan_mode", {"plan": plan}))
+
+
+async def deliver(session: Session, after: HeldAsks, told: Told, by: Approver) -> None:
+    """Make an answer hold and send the message that brings it.
+
+    It holds before the message is there to be read, so the agent never reads of a yes
+    that does not. OSError when the message can't be saved: nothing changed then.
+    """
+    from .plan_review import end_plan_mode, pin_plan
+
+    before, pinned = session.asks.copy(), (session.pinned_plan, session.plan_open)
+    approved = told.reviewed[0].plan if told.reviewed and told.reviewed[1] else None
+    planned = session.router is not None and session.router.plan_mode
+    await session.asks.take(after)
+    if approved is not None:
+        session.pinned_plan, session.plan_open = approved, True
+        if session.router is not None:
+            session.router.set_plan(False)
+    try:
+        await session.add_user_message(told.queued(), refuse_unsaved=True, steer=True)
+    except BaseException:
+        await session.asks.take(before)
+        session.pinned_plan, session.plan_open = pinned
+        if session.router is not None:
+            session.router.set_plan(planned)
+        raise
+    if approved is not None:  # and now the windows hear of it
+        await end_plan_mode(session)
+        await pin_plan(session, approved)
+    if session.approval_recorder is not None:  # a yes goes in when its call runs
+        for ask in told.refused:
+            said = decision_for(ask.id, ("denied", by), False, None, False, time.time())
+            session.approval_recorder(said)
+    await session.asks.tell()

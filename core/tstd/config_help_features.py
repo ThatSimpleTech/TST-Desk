@@ -186,8 +186,8 @@ FEATURE_HELP: dict[str, str | tuple[str, str]] = {
     ),
     "JudgmentsConfig.verification": "Check that a desktop or browser action had its intended "
     "effect.",
-    "JudgmentsConfig.semantic_breaker": "Stop an unattended run that keeps acting without "
-    "progress.",
+    "JudgmentsConfig.semantic_breaker": "Tell an unattended run that keeps acting to no "
+    "end to try another way. It goes on.",
     "JudgmentsConfig.candidate_selection": "Add browser_pick: click a page element picked by "
     "description.",
     "JudgmentsConfig.confidence_threshold": "Below this confidence a judgment counts as "

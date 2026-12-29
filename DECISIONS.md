@@ -25083,6 +25083,37 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - The seccomp filter moves from file number 9 to the next lower free one when 9 is taken. Other option: a number from
   20 up. dash, which is `sh` on Debian and Ubuntu, only takes one digit there and reads `20<` as the word `20`.
 
+## 2026-12-29 — TD-5593: a refused step ends nothing, and one question at the end (Class B)
+
+- An unattended run that is refused a step goes on. Other option: stop, as before. The rest of the work had nothing to
+  do with that step, and nobody was there to say yes. `docs/tst-desk-spec.md` 12.2, 12.4 and 12.7 say it now.
+- When all that is left on the run's list waits for the person, the run ends and says what waits. Other option: go on
+  until a cap. There would be nothing to do but spend.
+- A check that finds no progress tells the agent and stops nothing: the look at the last steps after three of them (it
+  counts anew after each time it tells), and the same calls in a chat after four, then after every four more. Other
+  option: pause after eight, as before. The chat stood still until somebody came. None of this shows in the chat.
+- What waits for the end is kept in `asks.json` beside the chat's other files, only for the owner. Other option: in the
+  event log or in `turn.json`. The log is shortened and has its secrets taken out, so an exact call can't be told from
+  it, and `turn.json` goes when the turn ends. When the file can't be read nothing is allowed, and the agent asks again.
+- A yes is bound to the tool and all of its arguments and is used up by one call. It lapses at the end of the turn that
+  reads it. Other option: a rule for later. "Always allow" is there for that, and a list answered in one press is no
+  place to make rules.
+- A yes for a helper that works in its own copy of the project is none for the project: the same command does something
+  else there.
+- The rows stand on "Allow" and one button answers them all; it says how many it allows and refuses, and how many lines
+  were not in view yet. Other option: nothing chosen, and a press for each row. The point of the list is one answer.
+- An unanswered question goes back to the agent with the answer it assumed. A question with half of its parts answered
+  holds the button.
+- The answer is a message in the chat ("Go on." and what was allowed), so that the chat shows later what was said. It
+  joins a turn that is running.
+- Who may press Approve may answer the list: a phone, and another computer that is paired. Choosing "Work freely" stays
+  with this computer, as before. "Ask me once, at the end" may be chosen wherever "Ask me" may, because it allows
+  nothing by itself.
+- A new chat on the Grok engine in a project whose last choice was "at the end" starts at "Ask me". Other option:
+  refuse the chat. A job that is set to Grok is refused with the reason.
+- A chat that goes from "at the end" to "Work freely" keeps what already waits on its list. Other option: run it. The
+  agent may have found another way since.
+
 ## 2026-12-29 — TD-5594: a small job ends after its check, and rounds count by the files (Class B)
 
 - A job is small when it never had more than one step of its own on the list, goes on with nothing that was left before

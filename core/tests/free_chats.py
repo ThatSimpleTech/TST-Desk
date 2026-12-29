@@ -90,9 +90,10 @@ def lines(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @asynccontextmanager
-async def desk(data: Path) -> AsyncIterator[Desk]:
+async def desk(data: Path, model: MockProvider | None = None) -> AsyncIterator[Desk]:
     """A daemon on *data*; one after another on the same folder is a restart."""
-    daemon = Daemon(data_dir=data, provider=Obeys(), interfaces=tailscale_interfaces)
+    model = model if model is not None else Obeys()
+    daemon = Daemon(data_dir=data, provider=model, interfaces=tailscale_interfaces)
     daemon.ws_server._is_remote_connection = is_phone
     daemon.config = make_config()
     task = asyncio.create_task(daemon.run())

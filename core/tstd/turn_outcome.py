@@ -54,6 +54,7 @@ _NEED_WORDS = {
     "left": "left open",
     "unclear": "not clear",
     "changed": "files changed after the last check passed",
+    "ask": "waits for your answer",
 }
 #: Needs that wait for nobody: they are named, and never make it "Needs you".
 NAMED_ONLY = frozenset({"dropped", "left", "unclear"})
@@ -325,6 +326,14 @@ def _left(kind: Literal["check", "unsettled"], checks: Iterable[LeftCheck]) -> l
 def outcome_title(outcome: str | None) -> str | None:
     """How a job ended, in its title alone. None for a turn that was no job."""
     return _TITLES.get(outcome or "")
+
+
+def waits_for_answer(ending: TurnEnding | None, need: TurnNeed | None) -> TurnEnding | None:
+    """*ending* of a turn that leaves *need*, what the chat held for the end (TD-5593)."""
+    if need is None:
+        return ending
+    before = ending.before if ending is not None else []
+    return TurnEnding("needs_you", [need, *(ending.needs if ending is not None else [])], before)
 
 
 def ending_line(

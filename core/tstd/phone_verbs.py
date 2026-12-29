@@ -96,6 +96,7 @@ PHONE_OPEN: frozenset[str] = frozenset(
         "add_grok_preset",
         "add_pin",
         "always_allow",
+        "answer_held_asks",
         "answer_question",
         "approve",
         "approve_grok_plan",

@@ -88,7 +88,6 @@ class RecordingDispatcher:
 
     def __init__(self, output: str, status: str = "success") -> None:
         self.calls: list[tuple[str, str, dict[str, object]]] = []
-        self.on_class_c = None
         self.ledger: object | None = object()
         self._output = output
         self._status = status
@@ -240,11 +239,12 @@ class TestDodPoller:
         _arm_autonomy_shell(session, tmp_path, monkeypatch)
         dispatcher = make_shell_dispatcher(tmp_path, allowed_commands=("echo",))
         dispatcher.autonomy_fn = lambda: True
-        dispatcher.on_class_c = session.mark_class_c
+        dispatcher.on_refused = session.note_refusal
         session.dod_poller = make_dod_poller(session, dispatcher=dispatcher, ask_worker=None)
         poll = await session.dod_poller()
         assert not poll.all_green
-        assert not session.autonomy_class_c
+        assert session.autonomy_stop_reason is None
+        assert [r[:3] for r in session.autonomy_refusals] == ["Run"]
         assert (tmp_path / "AGENTS.md").read_text(encoding="utf-8") == "# hi\n"
 
     async def test_a_code_that_the_line_printed_counts(self) -> None:

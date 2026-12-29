@@ -9,7 +9,8 @@
 // What was typed or picked in it stays.
 //
 // What the work stops for goes first: a request for a yes, then a question,
-// then a plan, then the proposals; of one kind the one that waits longest. The
+// then a plan. Then what a turn left for its end (TD-5593), then the proposals;
+// of one kind the one that waits longest. The
 // requests are one card here, as each says which one it is, "1 of 3".
 //
 // A card that comes later and goes first takes the place, unless the person is
@@ -29,7 +30,7 @@ import { onDestroy, tick } from "svelte";
 import { DOUBLE_PRESS_MS, focusComposer, moveFocus } from "./composer-focus";
 import { look } from "./looks/store.svelte.js";
 
-const ORDER = ["approval", "question", "plan", "proposal"] as const;
+const ORDER = ["approval", "question", "plan", "held", "proposal"] as const;
 
 interface Place {
 	id: string;

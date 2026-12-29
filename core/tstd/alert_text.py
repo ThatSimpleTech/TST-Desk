@@ -22,13 +22,15 @@ from .turn_outcome import ending_of
 
 GOES_ON = "The work goes on by itself when it answers."
 _PAUSED_FALLBACK = "The chat is waiting for you"
+#: How the reason began when an older version paused a turn that repeated itself.
+_GUARD = "progress guard:"
 
 
 def message_for(event: DaemonEvent) -> str | None:
     """Alert text for *event*, or ``None`` when it alerts nobody.
 
-    ``paused`` is only ever entered by ``Session.pause_at_cap``: a spend
-    cap, the progress guard. A person has to lift it. Stop
+    ``paused`` is only ever entered by ``Session.pause_at_cap``: a
+    cap, a second crash in the same step. A person has to lift it. Stop
     never enters it, and the turn it ends (``stopped``) is no news to the
     person who clicked it.
     """
@@ -55,9 +57,10 @@ def waiting_text(event: DaemonEvent) -> str | None:
     if isinstance(event, SessionStateEvent):
         if event.state != "paused":
             return None
-        # That the work did not get on is a guess, and no news to anybody outside.
-        why = None if event.stuck else event.reason
-        return f"Paused: {why or _PAUSED_FALLBACK}"
+        # That the work did not get on is a guess, and no news to anybody outside. No turn
+        # pauses for it any more (TD-5593); that TST Desk crashed twice is a fact.
+        guess = event.reason is not None and event.reason.startswith(_GUARD)
+        return f"Paused: {_PAUSED_FALLBACK if guess else event.reason or _PAUSED_FALLBACK}"
     if isinstance(event, ApprovalRequest):
         body = event.summary or f"The agent wants to run {event.tool_name}"
         return f"Approval needed: {body}"

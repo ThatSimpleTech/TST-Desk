@@ -1,6 +1,6 @@
 """The audit of 0.5.10's small gaps (TD-5397).
 
-1. Stop did not reach an autonomous run's drift check or semantic breaker
+1. Stop did not reach an autonomous run's drift check or look at the last steps
    between turns, memory distill or a manual /compact: a server that never
    answered held each for the call's whole timeout.
 2. A phone's or remote client's IP went into the log under ``remote``, and
@@ -57,7 +57,7 @@ async def test_stop_ends_a_hung_drift_check_between_turns(tmp_path: Path) -> Non
     assert not session.stop_turn_requested, "the next message is not stopped"
 
 
-async def test_stop_ends_a_hung_semantic_breaker(tmp_path: Path) -> None:
+async def test_stop_ends_a_hung_look_at_the_last_steps(tmp_path: Path) -> None:
     session = await _between_turns(tmp_path)
     session.judgment_backend = SimpleNamespace(judge=_never)  # type: ignore[assignment]
     started = time.monotonic()

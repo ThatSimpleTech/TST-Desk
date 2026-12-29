@@ -74,6 +74,7 @@ def register_exit_plan_tool(registry: ToolRegistry) -> None:
 async def exit_plan_mode(*, session: object, tool_call_id: str = "", plan: str) -> str:
     """Park the turn on *plan* and return the person's review."""
     # Imported here: plan_review -> session -> tools would cycle.
+    from ..held_asks import HELD_CODE, PLAN_HELD, hold_plan
     from ..plan_review import UNREVIEWED, format_reply, review, reviewed_before
     from ..session import Session
 
@@ -88,6 +89,9 @@ async def exit_plan_mode(*, session: object, tool_call_id: str = "", plan: str) 
     text = plan.strip()
     if not text:
         raise HandlerRefusal("invalid_plan", "The plan is empty. Write it out and try again.")
+    if session.asks_at_end:
+        await hold_plan(session, tool_call_id, text)
+        raise HandlerRefusal(HELD_CODE, PLAN_HELD)
     reply = await review(session, tool_call_id, text)
     if reply.outcome in UNREVIEWED:
         code, message = UNREVIEWED[reply.outcome]

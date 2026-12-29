@@ -126,17 +126,18 @@ class TestExitCode:
         assert exit_code(result, strict=True) == 0
 
 
-async def test_a_guard_paused_turn_does_not_hold_up_a_deploy(
+async def test_a_paused_turn_does_not_hold_up_a_deploy(
     tmp_path: Path, fleet: Fleet, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """2026-10-19: drain called the guard-paused session running, so every deploy waited."""
+    """2026-10-19: drain called the paused session running, so every deploy waited."""
     work = tmp_path / "ws"
-    work.mkdir()
+    (work / ".tst").mkdir(parents=True)
+    (work / ".tst" / "config.yaml").write_text("caps:\n  max_iterations: 2\n", encoding="utf-8")
     data_dir = tmp_path / "d"
     daemon = await fleet.start(data_dir, provider=_same_read(work))
     flags = ("--timeout", "1", "--hold", "0", "--data-dir", str(data_dir))
     async with window(daemon) as ws:
-        sid = await paused_session(ws, work)
+        sid = await paused_session(ws, work, "iteration cap exceeded")
         assert await _tst("drain", *flags) == 0
         out = capsys.readouterr().out
         assert out.startswith("Drained.")

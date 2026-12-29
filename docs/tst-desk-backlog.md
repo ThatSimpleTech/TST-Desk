@@ -18792,6 +18792,34 @@ list of websites; the switch in Settings.
 
 **Size:** 8 · **Depends on:** TD-5138, TD-5306, TD-5116 · **Status:** In progress
 
+### TD-5593 — A refused step ends nothing, and a chat can ask once, at the end
+
+An unattended run that wanted one step only a person can allow stopped there, with the rest of the work undone. A
+check that said "no progress" stopped it too, and an agent that made the same call again and again paused the chat
+until somebody pressed Resume. Who left a chat alone found it waiting at the first card.
+
+- [x] A step that an unattended run may not take is refused, the agent is told, and it goes on with the rest. The
+      message at the end names what was refused, by whom, and what waits for the person
+- [x] The two stops for want of progress are gone, and so is the pause of a chat after equal calls. The agent alone is
+      told; the chat, the notice and the alert say nothing of it
+- [x] A third choice, "Ask me once, at the end", under the message box and in a scheduled job. What would ask is
+      refused for now, the work goes on, and one list at the end shows each command and file as it would run or
+      change, each question and the plan. One button answers all of it and lets the agent go on
+- [x] A yes is for that one call, once. The same command with other words, in the background, by a helper or through
+      another program asks again. What got a no is refused for that turn. An agent that tries all of these gets
+      nowhere, before the answer and after it
+- [x] The list holds over a restart, and so does a yes that the agent has not read yet
+- [x] A scheduled job with this choice does not stand on a card through the night. Its run ends in "Needs you"
+- [x] A limit the person typed for money, time or calls holds in a chat that works freely: for its own calls, its
+      helpers, the advice of a stronger model and the pages that are read for it
+- [x] On the phone the list is the same, and who may press Approve may answer it
+- [ ] A chat or a job on the Grok engine can't ask at the end: Grok stops at each question. The menu says so
+- [ ] Three stops of an unattended run stay as the specification has them: no line of the definition of done green for
+      three steps, one file written 15 times, the same calls three times. So does the check for drift (12.6), one of
+      whose three questions is whether progress is real: twice in a row, and the run stops
+
+**Size:** 13 · **Depends on:** TD-5118, TD-5586, TD-5587 · **Status:** In review
+
 ### TD-5594 — A small job ends after its check, and a round that left things as they were is the last one
 
 A job of one step went through the whole review: of the time of the recorded small jobs a third came after the first

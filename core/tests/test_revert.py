@@ -19,7 +19,12 @@ from tstd.autonomy.revert import (
     apply_drift_result,
     restore_auto_branch,
 )
-from tstd.autonomy.runner import CONTINUE_PREFIX, advance_autonomy, should_notify
+from tstd.autonomy.runner import (
+    CONTINUE_PREFIX,
+    PRIVATE_NOTE_PREFIX,
+    advance_autonomy,
+    should_notify,
+)
 from tstd.autonomy.supervisor import parse_drift_answer
 from tstd.autonomy.verify import maybe_verify_after_turn, note_tool_result
 from tstd.cost import CostTracker
@@ -142,9 +147,14 @@ async def test_the_next_step_is_told_what_went_back(tmp_path: Path) -> None:
     _bind_validator(session, DRIFT_JSON)
 
     assert await advance_autonomy(session) is True
-    told = session._user_message_queue.get_nowait().provider
+    step = session._user_message_queue.get_nowait()
+    told = step.provider
     assert told.startswith(CONTINUE_PREFIX)
+    # TD-5593: the chat shows what went back, and only the agent reads what the check thought.
+    assert "put the files back" in step.display and "judged" not in step.display
+    assert told[len(step.display) :].startswith(f"\n\n{PRIVATE_NOTE_PREFIX} ")
     assert "does not serve the objective" in told
+    assert "does not serve the objective" not in step.display
     assert f"commit {session.autonomy_last_good_sha[:12]}" in told
     assert "older state: feature.txt." in told and "made since: extra.txt." in told
     assert undone[:12] in told and _git(repo, "cat-file", "-t", undone) == "commit"
@@ -333,8 +343,9 @@ async def test_skipped_check_does_not_touch_streak(tmp_path: Path) -> None:
     assert session.autonomy_stop_reason is None
 
 
-async def test_a_check_nobody_answered_approves_nothing_and_says_so(tmp_path: Path) -> None:
-    """TD-5520: the streak and the last good point stay, and the window hears of it."""
+async def test_a_check_nobody_answered_approves_nothing(tmp_path: Path) -> None:
+    """TD-5520: the streak and the last good point stay. TD-5593: the chat shows nothing of
+    the check, not that it gave no answer either."""
     session = Session(str(tmp_path))
     session.autonomy_drift_streak = 1
     session.autonomy_last_good_sha = "abc"
@@ -343,6 +354,4 @@ async def test_a_check_nobody_answered_approves_nothing_and_says_so(tmp_path: Pa
         assert session.autonomy_drift_streak == 1
         assert session.autonomy_last_good_sha == "abc"
         assert session.autonomy_stop_reason is None
-    said = [e for e in session.event_log.all_events if isinstance(e, VerifyResult)]
-    assert [e.verdict for e in said] == ["error", "error"]
-    assert "not checked" in said[0].summary
+    assert list(session.event_log.all_events) == []

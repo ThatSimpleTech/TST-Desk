@@ -92,6 +92,7 @@ const KNOWN_EVENT_TYPES = new Set([
   "provider_retry", // TD-5530
   "tier_state",
   "chat_permissions", // TD-5586
+  "asks_waiting", // TD-5593
   "context_compacted",
   "context_usage",
   "task_list", // TD-5122

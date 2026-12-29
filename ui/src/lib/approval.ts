@@ -53,6 +53,36 @@ export function diffHeadline(diff: string): string {
   return added + removed === 0 ? "No change" : `Changes ${plural(added + removed)}`;
 }
 
+// The body of a card leads with the one argument that says what will happen, the
+// command for a shell call, and folds the rest under it. A wall of JSON made
+// every approval look like the same one.
+const LEAD_KEYS = ["command", "cmd", "content", "path", "url", "query", "pattern"] as const;
+
+/** What a card shows of a call. */
+export interface CallParts {
+  /** APPROVE-03: the would-be diff for a write, from the daemon. */
+  diff: string | null;
+  lead: { key: string; value: string } | null;
+  /** The other arguments, as text. */
+  rest: string | null;
+}
+
+export function callParts(call: { arguments: unknown; diff?: string | null }): CallParts {
+  const given = call.arguments;
+  const args =
+    typeof given === "object" && given !== null && !Array.isArray(given)
+      ? (given as Record<string, unknown>)
+      : {};
+  const diff = call.diff ?? (typeof args.diff === "string" ? args.diff : null);
+  const key = LEAD_KEYS.find((name) => typeof args[name] === "string" && (args[name] as string).trim() !== "");
+  const rest = Object.entries(args).filter(([name]) => name !== "diff" && name !== key);
+  return {
+    diff,
+    lead: key === undefined ? null : { key, value: args[key] as string },
+    rest: rest.length === 0 ? null : JSON.stringify(Object.fromEntries(rest), null, 2),
+  };
+}
+
 /** Map an approval_request event to the card's pending-approval shape. */
 export function approvalFromEvent(event: ApprovalRequest): PendingApproval {
   return {
@@ -75,9 +105,8 @@ export function approvalFromEvent(event: ApprovalRequest): PendingApproval {
 
 /** The line under a child's card title: which child, doing what, and where
  *  its files are. "" for the session's own agent (TD-5268). */
-export function workerLine(approval: PendingApproval): string {
-  const worker = approval.worker;
-  if (worker === null) return "";
+export function workerLine({ worker }: { worker?: ApprovalWorker | null }): string {
+  if (!worker) return "";
   const who =
     worker.kind === "check"
       ? "A check"

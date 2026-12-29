@@ -2,7 +2,8 @@
 
 The computer-wide switch (skip-all, TD-804) is all or nothing: a person who
 wants one chat to work without asking had to stop every chat from asking.
-This is the same thing for one chat, or for one scheduled job's runs.
+This is the same thing for one chat, or for one scheduled job's runs. The third
+choice asks once, when the turn has ended (:mod:`tstd.held_asks`).
 
 Two things it is not. It is not a setting of the project: a ``.tst`` value
 would come with a cloned folder, so the choice is kept in the chat's own
@@ -27,10 +28,9 @@ if TYPE_CHECKING:
 
 ASK: ChatPermissions = "ask"
 
-#: Told to a client that sends ``at_end``: taken as ``ask`` in silence, the
-#: person would believe their choice stood.
-NOT_YET_CODE = "not_in_this_version"
-NOT_YET = "This version of TST Desk can't ask at the end yet."
+#: Why a chat on the Grok engine can't ask at the end (TD-5593): Grok waits for each
+#: answer and does nothing else meanwhile.
+NOT_FOR_GROK = "A chat on the Grok engine can't ask at the end: Grok stops at each question."
 
 #: The key in ``approvals.yaml`` for each project's last choice. A project
 #: that asks has no entry, so the file holds only what the person changed.
@@ -65,8 +65,8 @@ def works_freely(session: Session, config: ModelConfig) -> bool:
 
 def refusal(session: Session, chosen: ChatPermissions, config: ModelConfig) -> str | None:
     """The error frame when *session* cannot be set to *chosen* now, else None."""
-    if chosen == "at_end":
-        code, why = NOT_YET_CODE, NOT_YET
+    if chosen == "at_end" and session.engine == "grok":
+        code, why = "engine_mismatch", NOT_FOR_GROK
     elif chosen == "free" and not may_work_freely(config):
         code, why = (
             "closed_by_newer_data",

@@ -50,8 +50,8 @@
 
 <div class="row" data-part="settings-row settings-tick">
 	<div>
-		<p class="title" data-part="settings-title title" id="{uid}-switch-2">Stop spinning runs</p>
-		<p class="hint" data-part="settings-hint hint" id="{uid}-switch-2-help">Pause unattended runs making no progress.</p>
+		<p class="title" data-part="settings-title title" id="{uid}-switch-2">Nudge spinning runs</p>
+		<p class="hint" data-part="settings-hint hint" id="{uid}-switch-2-help">An unattended run that goes in circles is told to try another way. It goes on.</p>
 	</div>
 	<button
 		class="choice"

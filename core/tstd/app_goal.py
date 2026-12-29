@@ -26,6 +26,7 @@ from .autonomy.runner import CONTINUE_PREFIX
 from .branch_log import branch_events, jobs
 from .chat_history_rows import typed_text
 from .goal_end import NO_ANSWER
+from .held_asks import GO_ON, is_answer
 from .protocol import (
     DaemonEvent,
     LineCommentAnchor,
@@ -231,7 +232,9 @@ def _quoted_last(
 def own_words(text: str, files: Sequence[str] = ()) -> str:
     """*text* as the person wrote it, on one line: files sent along by name, without what is
     in them, and without the wording of ``/goal`` or of an unattended run."""
-    return " ".join(own_text(text, files).split())
+    own = own_text(text, files)
+    # An answer to what the chat held for the end (TD-5593) is a go-ahead.
+    return GO_ON if is_answer(own) else " ".join(own.split())
 
 
 def own_text(text: str, files: Sequence[str] = ()) -> str:

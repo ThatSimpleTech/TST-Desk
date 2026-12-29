@@ -27,6 +27,7 @@ from .branch_log import branch_events
 from .chat_history_rows import typed_text
 from .compaction import is_window_turn
 from .compaction_text import is_summary, user_words
+from .held_asks import answers_in
 from .protocol import (
     DaemonEvent,
     LiftedRule,
@@ -111,11 +112,12 @@ def in_their_words(rule: str, said: Iterable[str]) -> str | None:
 
 
 def _in_events(events: Sequence[DaemonEvent]) -> Iterator[str]:
-    """What the user wrote in *events*, newest first: messages, answers to a question and
-    what they said to a plan."""
+    """What the user wrote in *events*, newest first: messages, answers to a question, also to
+    one that the chat held for the end (TD-5593), and what they said to a plan."""
     for event in reversed(events):
         if isinstance(event, UserTurn):
-            yield from words_of([event])
+            answers = answers_in(event.content)
+            yield from words_of([event]) if answers is None else answers
         elif isinstance(event, QuestionAnswered):
             yield from (answer.text for answer in event.answers if answer.text)
         elif isinstance(event, PlanReviewed) and event.feedback:
@@ -126,9 +128,12 @@ def _in_messages(conversation: Sequence[ChatMessage]) -> Iterator[str]:
     """The same of the *conversation*, which may reach further back than the log."""
     for message in reversed(conversation):
         if is_summary(message):
-            yield from (said.text for said in user_words(content_as_text(message.content)).said)
+            for said in user_words(content_as_text(message.content)).said:
+                answers = answers_in(said.text)
+                yield from [said.text] if answers is None else answers
         elif is_window_turn(message) and not sent_by_app(text := typed_text(message.content)):
-            yield own_words(text)
+            answers = answers_in(text)
+            yield from [own_words(text)] if answers is None else answers
 
 
 def said_by_user(session: Session, branch: Sequence[DaemonEvent] | None = None) -> list[str]:

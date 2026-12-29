@@ -2,8 +2,8 @@
 
 Each breaker has a test that trips it. A trip is a fault report — the
 run stops and notifies — never an ApprovalRequest. Interactive sessions
-never trip. Spend/wall-clock caps and Class C keep their existing
-reason strings.
+never trip. Spend/wall-clock caps keep their existing reason strings. How
+far the work is trips nothing (TD-5593): the agent gets a private note.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from tests.test_dispatch import make_config, start_loop
 from tests.test_loop import start_loop as start_text_loop
 from tstd.autonomy.breakers import (
     FILE_THRASH,
-    NO_DOD_PROGRESS,
+    SAME_LINES_RED,
     TESTS_RED,
     TOOL_LOOP,
     limits_for,
@@ -29,7 +29,12 @@ from tstd.autonomy.breakers import (
     record_tool_round,
 )
 from tstd.autonomy.dod import DodItemResult, DodPoll
-from tstd.autonomy.runner import CLASS_C_STOP, advance_autonomy, first_prompt, should_notify
+from tstd.autonomy.runner import (
+    PRIVATE_NOTE_PREFIX,
+    advance_autonomy,
+    first_prompt,
+    should_notify,
+)
 from tstd.boundary_config import BoundaryConfig, CapsSection
 from tstd.mock import MockProvider, Script
 from tstd.protocol import ApprovalRequest
@@ -119,21 +124,27 @@ class TestTestsRed:
         _no_approvals(session)
 
 
-class TestNoDodProgress:
-    async def test_trips_when_greens_do_not_improve(self, tmp_path: Path) -> None:
+class TestSameLinesRed:
+    async def test_the_run_goes_on_and_only_the_agent_is_told(self, tmp_path: Path) -> None:
+        """TD-5593: it stopped the run here."""
         session, notified = _autonomy_session(tmp_path)
 
         async def _stalled() -> DodPoll:
             return _stalled_poll()
 
         session.dod_poller = _stalled
-        # Turn 1 establishes baseline; 6 subsequent turns without improvement trip the breaker.
-        for _ in range(6):
+        # Turn 1 establishes the baseline; the 6th step after it without another green line
+        # is told of, and the count starts again.
+        prompts = []
+        for _ in range(14):
             assert await advance_autonomy(session) is True
-        assert await advance_autonomy(session) is False
-        assert session.autonomy_stop_reason == NO_DOD_PROGRESS
-        _told_without_why(notified)
-        _no_approvals(session)
+            prompts.append(session._user_message_queue.get_nowait())
+        note = SAME_LINES_RED.format(steps=6)
+        assert [n for n, p in enumerate(prompts, 1) if note in p.provider] == [7, 13]
+        assert all(note not in p.display and "green" not in p.display for p in prompts)
+        assert prompts[6].provider == f"{prompts[6].display}\n\n{PRIVATE_NOTE_PREFIX} {note}"
+        assert session.autonomy_stop_reason is None and notified == []
+        assert list(session.event_log.all_events) == []
 
 
 class TestFileThrash:
@@ -222,17 +233,6 @@ class TestToolLoop:
 
 
 class TestExistingStops:
-    async def test_class_c_still_stops_and_is_not_a_breaker(self, tmp_path: Path) -> None:
-        session, notified = _autonomy_session(tmp_path)
-        session.autonomy_class_c = True
-        session.red_dod_streak = 99
-        session.tool_loop_streak = 99
-        assert await advance_autonomy(session) is False
-        assert session.autonomy_stop_reason == CLASS_C_STOP
-        assert not CLASS_C_STOP.startswith("breaker:")
-        assert any(CLASS_C_STOP in n for n in notified)
-        _no_approvals(session)
-
     async def test_spend_cap_still_notifies(self, tmp_path: Path) -> None:
         charter = make_charter(spend_usd=0.01, max_iterations=40)
         session, dispatcher = make_echo_session(

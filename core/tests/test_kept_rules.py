@@ -19,9 +19,11 @@ from tests.test_delegate import _bind_runtime, _parent_dispatcher, _workspace
 from tests.test_ending_table import project
 from tests.test_two_daemons import VIEWER as VIEWER_FEATURES
 from tests.test_two_daemons import _for, _open, _pair, _until
-from tstd.compaction import compact_on_request
+from tstd.compaction import _written, compact_on_request
+from tstd.compaction_text import compose, render_model_core
 from tstd.context.tokens import HeuristicTokenCounter
 from tstd.goal_end import question, review_part
+from tstd.held_asks import ANSWER_NOTE_PREFIX, GO_ON
 from tstd.kept_rules import (
     RULES_HEADER,
     change_rule,
@@ -151,6 +153,31 @@ async def test_an_answer_to_a_question_is_the_users_word() -> None:
     await session.event_log.add(answered)
     file_rules(session, ["keep it in Spanish"], [])
     assert session.rules == ["keep it in Spanish"]
+
+
+@pytest.mark.parametrize("folded", [False, True], ids=["", "after a summary"])
+async def test_so_is_an_answer_at_the_end_and_the_question_is_not(folded: bool) -> None:
+    """What the chat held for the end comes back as a message of the app's (TD-5593)."""
+    message = (
+        f"{GO_ON}\nAllowed: rm -r css\n"
+        'Answer to "May I touch the css folder: "all" of it?": Never touch the css folder'
+    )
+    session = await _said() if folded else await _said("Make the page.", message)
+    if folded:
+        turns = [
+            ChatMessage(role="user", content=f"{message}\n\n{ANSWER_NOTE_PREFIX}\n\nGo on now."),
+            ChatMessage(role="assistant", content="Fine."),
+        ]
+        later = [ChatMessage(role="user", content="And now?")] * 3
+        words = _written(turns, 0)
+        assert [said.text for said in words.said] == [message]
+        summary = compose(render_model_core("What was done.", turns=1), words=words)
+        session.conversation = [ChatMessage(role="system", content=summary), *later]
+    refused = ["rm -r css", "all of it", "May I touch the css folder"]
+    for made_up in refused:
+        assert "Not kept" in file_rules(session, [made_up], [])
+    file_rules(session, ["never touch the css folder"], [])
+    assert session.rules == ["Never touch the css folder"]
 
 
 # ── The chat ─────────────────────────────────────────────────────────────

@@ -20,10 +20,11 @@ from tests.test_goal_end import _done, _kinds, _run, _shell, _until, _write
 from tests.test_goes_on import Moments, _asked, _chat, _daemon, _ended, _moved, moments, work
 from tests.test_todo_loop import _brain, _list, _say
 from tstd import reply_sides
-from tstd.chat_history import _turn_owners
+from tstd.chat_history import turn_owners
 from tstd.chat_history_rows import newest_rows
 from tstd.conversation_rebuild import rebuilt
 from tstd.earlier_messages import add_events
+from tstd.held_asks import HELD_CODE
 from tstd.mock import Script
 from tstd.protocol import (
     AssistantDelta,
@@ -92,7 +93,7 @@ def _chat_text(events: Sequence[DaemonEvent]) -> str:
 
 
 def _rows(conversation: Sequence[ChatMessage]) -> str:
-    rows, _ = newest_rows(conversation, _turn_owners(conversation), 99)
+    rows, _ = newest_rows(conversation, turn_owners(conversation), 99)
     said = [(CORRECTED, r.text) if r.corrects else (r.text,) for r in rows if r.role == "assistant"]
     return "\n\n".join(text for row in said for text in row if text)
 
@@ -415,6 +416,11 @@ SPOKE: list[tuple[str, list[DaemonEvent], bool]] = [
     (
         "the person, who says no",
         [_call("shell", command="ls"), _result("shell", "approval_denied")],
+        True,
+    ),
+    (
+        "the app, which holds a question for the end",
+        [_call("ask_user"), _result("ask_user", HELD_CODE)],
         True,
     ),
     ("the check of the goal", [_failed("retry", "worker")], True),

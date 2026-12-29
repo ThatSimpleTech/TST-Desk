@@ -21,7 +21,7 @@ import pytest
 from websockets.asyncio.client import ClientConnection
 
 from tests.machine_helpers import FakeKeychain, Fleet, ask, recv_until, window
-from tests.test_queued_restart import SID, _restored, _row, _stop, paused_session
+from tests.test_queued_restart import SID, _restored, _row, _stop, paused_session, stuck_after
 from tests.test_queued_restart import _same_read as same_read
 from tests.test_two_daemons import VIEWER, _for, _open, _pair, _until
 from tstd import attachments, data_version
@@ -182,9 +182,10 @@ async def test_a_waiting_or_steering_message_is_queued_once(tmp_path: Path, flee
 
 
 async def test_a_copy_of_a_message_a_stuck_chat_took_up_is_not_read_twice(
-    tmp_path: Path, fleet: Fleet
+    tmp_path: Path, fleet: Fleet, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A message gets a chat paused as stuck going again, so its copy finds the queue empty."""
+    stuck_after(monkeypatch)
     work = tmp_path / "ws"
     work.mkdir()
     daemon = await fleet.start(tmp_path / "d", provider=same_read(work))

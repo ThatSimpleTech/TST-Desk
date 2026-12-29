@@ -1,8 +1,8 @@
 """TD-5155: a message the daemon accepted outlives a restart, held for the person.
 
-2026-10-19: a message sent while the progress guard had paused the turn sat
-in the session's in-memory queue, and the restart for a deploy dropped it.
-(That pause goes on with the message now; one at a cap still keeps it waiting.)
+2026-10-19: a message sent while the turn was paused sat in the session's
+in-memory queue, and the restart for a deploy dropped it. (A pause because the
+turn is stuck goes on with the message; one at a cap keeps it waiting.)
 Real daemons on loopback (the machine helpers' fleet) and the mock provider
 for the restart; seeded data folders for the restore rules.
 """
@@ -20,8 +20,10 @@ from websockets.asyncio.client import ClientConnection
 
 from tests.machine_helpers import Fleet, ask, recv_until, window
 from tests.test_loop import make_config, start_loop, wait_for_turn
+from tstd import loop
 from tstd.daemon import Daemon
 from tstd.mock import MockProvider, Script
+from tstd.progress_guard import ProgressGuard
 from tstd.protocol import QueuedMessages, TurnComplete, UserTurn
 from tstd.queued_messages import (
     dropped_note,
@@ -45,7 +47,7 @@ async def fleet(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Fleet]:
 
 
 def _same_read(work: Path) -> MockProvider:
-    """Every call reads the same file: the progress guard warns, then pauses."""
+    """Every call reads the same file, and none is the last."""
     (work / "a.txt").write_text("a\n", encoding="utf-8")
     arguments = json.dumps({"path": str(work / "a.txt")})
     return MockProvider(
@@ -53,11 +55,26 @@ def _same_read(work: Path) -> MockProvider:
     )
 
 
+#: How the one pause begins that the app makes itself (TD-5587).
+STUCK = "TST Desk crashed twice"
+
+
+def stuck_after(monkeypatch: pytest.MonkeyPatch, batches: int = 2) -> None:
+    """Stands in for that pause: the turn stands still once it has made the same call
+    *batches* times, and again after as many more, with no crash in between."""
+
+    async def pause(guard: ProgressGuard, session: Session, _messages: list[Any]) -> None:
+        if guard.identical_streak and guard.identical_streak % batches == 0:
+            await loop._pause_as_stuck(session, f"{STUCK} in the same step")
+
+    monkeypatch.setattr(loop, "_tell_of_repeats", pause)
+
+
 async def _send(ws: ClientConnection, sid: str, content: str) -> None:
     await ws.send(json.dumps({"type": "user_message", "session_id": sid, "content": content}))
 
 
-async def paused_session(ws: ClientConnection, work: Path, reason: str = "progress guard:") -> str:
+async def paused_session(ws: ClientConnection, work: Path, reason: str = STUCK) -> str:
     """Open *work*, send a turn, and wait for the pause that *reason* begins."""
     opened = await ask(ws, {"type": "open_workspace", "path": str(work)}, "session_state")
     sid = str(opened["session_id"])
@@ -77,7 +94,7 @@ def _frames(kind: str, frames: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 async def test_a_message_sent_while_paused_survives_a_restart(tmp_path: Path, fleet: Fleet) -> None:
-    """Paused at a cap: the guard's pause goes on with the message instead."""
+    """Paused at a cap: a stuck one goes on with the message instead."""
     work = tmp_path / "ws"
     (work / ".tst").mkdir(parents=True)
     (work / ".tst" / "config.yaml").write_text("caps:\n  max_iterations: 2\n", encoding="utf-8")

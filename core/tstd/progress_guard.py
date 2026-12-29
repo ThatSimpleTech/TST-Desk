@@ -9,13 +9,9 @@ streak (TD-5504). So does a batch that polls a background job or worker
 still running: a quiet build answers every poll the same, and waiting for
 it is not a loop.
 
-A turn nobody can resume (a ``tst run --on-ask deny-and-continue`` turn or
-a scheduled job's turn) is never paused for this: it is warned again
-after every ``REPEATS_AFTER_WARNING`` more identical batches, and its own
-time and budget limits still end it. A turn a person can resume pauses
-only as a last resort, when the model makes the same call
-``REPEATS_AFTER_WARNING`` more times after the warning; Resume clears the
-streak and the same turn continues.
+No turn is paused for this (TD-5593): a model that goes on making the same
+call is told again after every ``REPEATS_AFTER_WARNING`` more, and the
+turn's own limits and Stop still end it.
 
 That is all it checks. A long turn with varied calls is never
 interrupted: no tool-free progress question, and no ceiling on calls
@@ -41,7 +37,7 @@ from .todo_loop import NOTE_PREFIX
 if TYPE_CHECKING:
     from .session import Session
 
-GuardGate = Literal["proceed", "warn", "pause"]
+GuardGate = Literal["proceed", "warn"]
 
 # A file write is the sign that the turn changed the workspace.
 # Shell output is not: the stuck sessions were successful shell calls.
@@ -49,8 +45,7 @@ PROGRESS_WRITE_TOOLS = frozenset({"fs_write", "fs_edit"})
 
 IDENTICAL_ROUNDS = 4
 
-#: Identical batches after a warning before the next step: a pause when a
-#: person can resume, another warning when nobody can. The same count as
+#: Identical batches after a warning before the next one. The same count as
 #: the first warning, so the model gets as many tries after it as before.
 REPEATS_AFTER_WARNING = 4
 
@@ -118,7 +113,6 @@ class ProgressGuard:
     identical_streak: int = 0
     #: The streak when the model was last warned; 0 when it has not been.
     warned_at: int = 0
-    pause_reason: str = ""
     warning: str = ""
 
     def note_tools(self, calls: Sequence[ToolNote]) -> None:
@@ -136,17 +130,9 @@ class ProgressGuard:
             self.warned_at = 0
         self.last_batch = batch
 
-    def on_resume(self) -> None:
-        """The user let the same turn continue. Start the streak over."""
-        self._clear()
-        self.pause_reason = ""
-
-    def before_model_call(self, *, unattended: bool = False) -> GuardGate:
-        """Warn at ``IDENTICAL_ROUNDS`` identical batches; else proceed.
-
-        After a warning, ``REPEATS_AFTER_WARNING`` more pause a turn a
-        person can resume, and warn again in one nobody can (*unattended*).
-        """
+    def before_model_call(self) -> GuardGate:
+        """Warn at ``IDENTICAL_ROUNDS`` identical batches, and again after every
+        ``REPEATS_AFTER_WARNING`` more; else proceed."""
         streak = self.identical_streak
         if self.warned_at == 0:
             due = streak >= IDENTICAL_ROUNDS
@@ -154,9 +140,6 @@ class ProgressGuard:
             due = streak - self.warned_at >= REPEATS_AFTER_WARNING
         if not due:
             return "proceed"
-        if self.warned_at and not unattended:
-            self.pause_reason = f"progress guard: the same tool call repeated {streak} times"
-            return "pause"
         self.warned_at = streak
         self.warning = warning_text([call.name for call in self.last_batch or ()], streak)
         return "warn"

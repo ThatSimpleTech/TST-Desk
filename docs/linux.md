@@ -163,7 +163,7 @@ refusing new ones for `--hold` seconds (default 120) so the restart lands
 on a quiet daemon. It exits 0 when no turn is still running, 2 when one is,
 and 1 when no daemon is running; it never starts one. It prints only
 session ids, each with how it waits: `running`, `paused, waiting on the
-user` (the progress guard or a cap paused it, or it waits for its model
+user` (a cap paused it, or it waits for its model
 server) or `waiting for approval`.
 
 A paused turn or one parked on an approval never finishes by itself, so by

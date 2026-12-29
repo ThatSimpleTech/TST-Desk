@@ -1110,6 +1110,11 @@
 			margin-left: 40px;
 		}
 
+		/* The list at the end has lines over its full width, and what stands on them begins with them. */
+		:root[data-look="modern"] [data-part~="asks-card"] :is([data-part~="question"], [data-part~="plan-review-plan"], [data-part~="question-actions"]) {
+			margin-left: 0;
+		}
+
 		/* The note and the answers to a plan on one line. */
 		:root[data-look="modern"] [data-part~="plan-review-card"] {
 			display: grid;
