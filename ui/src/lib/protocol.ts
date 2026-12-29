@@ -224,6 +224,24 @@ export interface RemoveQueued extends ClientMessage {
   queued_id: string;
 }
 
+/** Word a rule of the chat anew (TD-5597).
+ *
+ *  `text` is the rule as the window shows it. What the person writes is kept as it is, on
+ *  one line; an empty text is refused, `remove_rule` takes one off. */
+export interface EditRule extends ClientMessage {
+  type: "edit_rule";
+  session_id: string;
+  text: string;
+  new_text: string;
+}
+
+/** Remove a rule of the chat (TD-5597). */
+export interface RemoveRule extends ClientMessage {
+  type: "remove_rule";
+  session_id: string;
+  text: string;
+}
+
 /** One file a user message carried, as its chip shows it (CHAT-02). */
 export interface TurnAttachment {
   name: string;
@@ -2178,6 +2196,8 @@ export type ClientMessageUnion =
   | UserMessage
   | SendQueued
   | RemoveQueued
+  | EditRule
+  | RemoveRule
   | SubmitLineComments
   | Approve
   | Deny
@@ -3644,18 +3664,37 @@ export interface WorkGoal {
   check: string;
 }
 
+/** A rule that holds no longer (TD-5597), so that an older message does not make one of it
+ *  again.
+ *
+ *  `now` is how the user worded it anew in the Plan pane, and null when it was taken back.
+ *  `by_agent`: the agent lifted it, on the user's word in the chat. */
+export interface LiftedRule {
+  text: string;
+  /** The number of the chat's last event before that: words written later count. */
+  at?: number;
+  now?: string | null;
+  by_agent?: boolean;
+}
+
 /** The session's whole task list, after a `task_list` call (TD-5122).
  *
  *  The native loop's counterpart of `grok_plan`. Each event carries the full list, so the
  *  newest one is the truth; an empty list clears it. `goal` is the goal that heads it
  *  (TD-5466), `null` before one is written and from an older daemon. One the app wrote
- *  (TD-5524) can come with an empty list. */
+ *  (TD-5524) can come with an empty list. `rules` stand beside both: they hold for the
+ *  chat, not for one job (TD-5597). */
 export interface TaskList extends DaemonEvent {
   type: "task_list";
   session_id: string;
   items: TaskListItem[];
   /** TD-5466. Absent or null before a goal is written, and from an older daemon. */
   goal?: WorkGoal | null;
+  /** TD-5597: what the user said once and holds for the whole chat, in their words. Absent
+   *  or null when there is none, and from an older daemon. */
+  rules?: string[] | null;
+  /** Those that hold no longer. Absent or null when there are none. */
+  lifted?: LiftedRule[] | null;
 }
 
 /** What the todo loop did (TD-5459): asked for a list, sent the model back to an open item,

@@ -418,6 +418,53 @@
     "queued_id"
    ]
   },
+  "EditRule": {
+   "description": "Word a rule of the chat anew (TD-5597).\n\n`text` is the rule as the window shows it. What the person writes is kept as it is, on one line; an empty text is refused, `remove_rule` takes one off.",
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "edit_rule"
+    },
+    "session_id": {
+     "type": "string"
+    },
+    "text": {
+     "minLength": 1,
+     "type": "string"
+    },
+    "new_text": {
+     "minLength": 1,
+     "type": "string"
+    }
+   },
+   "required": [
+    "type",
+    "session_id",
+    "text",
+    "new_text"
+   ]
+  },
+  "RemoveRule": {
+   "description": "Remove a rule of the chat (TD-5597).",
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "remove_rule"
+    },
+    "session_id": {
+     "type": "string"
+    },
+    "text": {
+     "minLength": 1,
+     "type": "string"
+    }
+   },
+   "required": [
+    "type",
+    "session_id",
+    "text"
+   ]
+  },
   "TurnAttachment": {
    "description": "One file a user message carried, as its chip shows it (CHAT-02).",
    "type": "object",
@@ -9230,8 +9277,41 @@
     "check"
    ]
   },
+  "LiftedRule": {
+   "description": "A rule that holds no longer (TD-5597), so that an older message does not make one of it again.\n\n`now` is how the user worded it anew in the Plan pane, and null when it was taken back. `by_agent`: the agent lifted it, on the user's word in the chat.",
+   "type": "object",
+   "properties": {
+    "text": {
+     "type": "string"
+    },
+    "at": {
+     "description": "The number of the chat's last event before that: words written later count.",
+     "default": 0,
+     "minimum": 0,
+     "type": "integer"
+    },
+    "now": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "by_agent": {
+     "default": false,
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "text"
+   ]
+  },
   "TaskList": {
-   "description": "The session's whole task list, after a `task_list` call (TD-5122).\n\nThe native loop's counterpart of `grok_plan`. Each event carries the full list, so the newest one is the truth; an empty list clears it. `goal` is the goal that heads it (TD-5466), `null` before one is written and from an older daemon. One the app wrote (TD-5524) can come with an empty list.",
+   "description": "The session's whole task list, after a `task_list` call (TD-5122).\n\nThe native loop's counterpart of `grok_plan`. Each event carries the full list, so the newest one is the truth; an empty list clears it. `goal` is the goal that heads it (TD-5466), `null` before one is written and from an older daemon. One the app wrote (TD-5524) can come with an empty list. `rules` stand beside both: they hold for the chat, not for one job (TD-5597).",
    "type": "object",
    "properties": {
     "type": {
@@ -9270,6 +9350,36 @@
      "anyOf": [
       {
        "$ref": "#/$defs/WorkGoal"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "rules": {
+     "description": "TD-5597: what the user said once and holds for the whole chat, in their words. Absent or null when there is none, and from an older daemon.",
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "lifted": {
+     "description": "Those that hold no longer. Absent or null when there are none.",
+     "anyOf": [
+      {
+       "items": {
+        "$ref": "#/$defs/LiftedRule"
+       },
+       "type": "array"
       },
       {
        "type": "null"
@@ -20257,6 +20367,12 @@
      "$ref": "#/$defs/RemoveQueued"
     },
     {
+     "$ref": "#/$defs/EditRule"
+    },
+    {
+     "$ref": "#/$defs/RemoveRule"
+    },
+    {
      "$ref": "#/$defs/SubmitLineComments"
     },
     {
@@ -20777,6 +20893,8 @@
      "user_message": "#/$defs/UserMessage",
      "send_queued": "#/$defs/SendQueued",
      "remove_queued": "#/$defs/RemoveQueued",
+     "edit_rule": "#/$defs/EditRule",
+     "remove_rule": "#/$defs/RemoveRule",
      "submit_line_comments": "#/$defs/SubmitLineComments",
      "approve": "#/$defs/Approve",
      "deny": "#/$defs/Deny",

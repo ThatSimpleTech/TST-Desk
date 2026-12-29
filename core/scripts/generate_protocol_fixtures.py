@@ -115,6 +115,7 @@ from tstd.protocol import (
     Drain,
     DrainResult,
     DuplicatePreset,
+    EditRule,
     EmailTestResult,
     EndpointModel,
     EndpointModels,
@@ -173,6 +174,7 @@ from tstd.protocol import (
     JobRuns,
     JobTemplateEntry,
     JobTemplates,
+    LiftedRule,
     LineComment,
     LineCommentAnchor,
     ListArtifacts,
@@ -256,6 +258,7 @@ from tstd.protocol import (
     RemovePin,
     RemoveQueued,
     RemoveRemoteDevice,
+    RemoveRule,
     RenameSession,
     ReplayDone,
     ReplayEvents,
@@ -424,6 +427,12 @@ FIXTURES = {
     # TD-5155: the person's choice on a message a restart left held.
     "send_queued": SendQueued(session_id="sess-1", queued_id="q-1"),
     "remove_queued": RemoveQueued(session_id="sess-1", queued_id="q-1"),
+    "edit_rule": EditRule(
+        session_id="sess-1",
+        text="never touch the css folder",
+        new_text="never touch the css folder, but for print.css",
+    ),
+    "remove_rule": RemoveRule(session_id="sess-1", text="never touch the css folder"),
     # TD-5132: the diff view's line comments, sent as one message.
     "submit_line_comments": SubmitLineComments(
         session_id="sess-1",
@@ -1691,6 +1700,19 @@ FIXTURES = {
         seq=19,
     ),
     # A dropped step says why, and an item the app added is marked as its own.
+    "task_list_rules": TaskList(
+        session_id="sess-1",
+        rules=["keep it in Spanish", "never touch the css folder, but for print.css"],
+        lifted=[
+            LiftedRule(
+                text="never touch the css folder",
+                at=12,
+                now="never touch the css folder, but for print.css",
+            ),
+            LiftedRule(text="no tabs", at=40, by_agent=True),
+        ],
+        seq=1,
+    ),
     "task_list_dropped": TaskList(
         session_id="sess-1",
         items=[

@@ -445,6 +445,33 @@ class RemoveQueued(ClientMessage):
     queued_id: str
 
 
+#: @guide Word one of the rules under "You asked for" in the Plan pane anew (TD-5597): the
+#: rule `text` is `new_text` from here on. The answer is the `task_list` event with the
+#: rules as they are now. `rule_not_found` when the chat has no such rule any more.
+#: Allowed mid-turn: the next request to the model has it. Forwarded for bridged ids.
+class EditRule(ClientMessage):
+    """Word a rule of the chat anew (TD-5597).
+
+    ``text`` is the rule as the window shows it. What the person writes is kept as
+    it is, on one line; an empty text is refused, ``remove_rule`` takes one off.
+    """
+
+    type: Literal["edit_rule"] = "edit_rule"
+    session_id: str
+    text: str = Field(min_length=1)
+    new_text: str = Field(min_length=1)
+
+
+#: @guide Take one of the rules under "You asked for" off (TD-5597). Answered as
+#: `edit_rule`. The agent is told that it holds no longer, whatever an older message says.
+class RemoveRule(ClientMessage):
+    """Remove a rule of the chat (TD-5597)."""
+
+    type: Literal["remove_rule"] = "remove_rule"
+    session_id: str
+    text: str = Field(min_length=1)
+
+
 #: Lines one diff comment may span (TD-5132).
 LINE_COMMENT_MAX_LINES = 200
 
@@ -5442,6 +5469,21 @@ class WorkGoal(BaseModel):
     check: str = Field(min_length=1, max_length=600)
 
 
+class LiftedRule(BaseModel):
+    """A rule that holds no longer (TD-5597), so that an older message does not make one of
+    it again.
+
+    ``now`` is how the user worded it anew in the Plan pane, and None when it was taken back.
+    ``by_agent``: the agent lifted it, on the user's word in the chat.
+    """
+
+    text: str
+    #: The number of the chat's last event before that: words written later count.
+    at: int = Field(default=0, ge=0)
+    now: str | None = None
+    by_agent: bool = False
+
+
 #: @always items
 #: @guide The session's whole task list after the native loop's `task_list` tool changed
 #: it: items, each with `content`, a `status` of `pending`, `in_progress`, `done`,
@@ -5458,7 +5500,11 @@ class WorkGoal(BaseModel):
 #: A goal the app wrote can come with an empty list. The Plan pane and the task strip
 #: above the composer (what the phone shows) read it. Logged again as soon as the log
 #: window rotates the last one out, and on attach if it is missing, so a restart and a
-#: late window always find it.
+#: late window always find it. Additive `rules`: what the user said once and holds for
+#: the whole chat, each in their own words and never shortened (TD-5597). The agent
+#: files them with `task_list` and every request ends with them; a new job keeps them.
+#: `lifted`: those that hold no longer, with `now` when the user worded one anew
+#: (`edit_rule`) and `by_agent` when the agent lifted it. Both absent when there are none.
 class TaskList(DaemonEvent):
     """The session's whole task list, after a ``task_list`` call (TD-5122).
 
@@ -5466,7 +5512,8 @@ class TaskList(DaemonEvent):
     full list, so the newest one is the truth; an empty list clears it.
     ``goal`` is the goal that heads it (TD-5466), ``None`` before one is
     written and from an older daemon. One the app wrote (TD-5524) can come
-    with an empty list.
+    with an empty list. ``rules`` stand beside both: they hold for the chat, not
+    for one job (TD-5597).
     """
 
     type: Literal["task_list"] = "task_list"
@@ -5474,6 +5521,11 @@ class TaskList(DaemonEvent):
     items: list[TaskListItem] = Field(default_factory=list, max_length=50)
     #: TD-5466. Absent or null before a goal is written, and from an older daemon.
     goal: WorkGoal | None = None
+    #: TD-5597: what the user said once and holds for the whole chat, in their words.
+    #: Absent or null when there is none, and from an older daemon.
+    rules: list[str] | None = None
+    #: Those that hold no longer. Absent or null when there are none.
+    lifted: list[LiftedRule] | None = None
 
 
 #: What the todo loop did (TD-5459): asked for a list, sent the model back to an open
@@ -8990,6 +9042,8 @@ ClientMessageT = Annotated[
     | UserMessage
     | SendQueued
     | RemoveQueued
+    | EditRule
+    | RemoveRule
     | SubmitLineComments
     | Approve
     | Deny
@@ -9369,6 +9423,8 @@ _KNOWN_CLIENT_TYPES = frozenset(
         "user_message",
         "send_queued",
         "remove_queued",
+        "edit_rule",
+        "remove_rule",
         "submit_line_comments",
         "approve",
         "deny",

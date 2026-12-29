@@ -235,9 +235,11 @@ def make_dod_poller(
     async def _ask_worker(item: str) -> tuple[bool | None, str]:
         if ask_worker is None:
             return None, "no worker"
-        from ..seen_checks import seen_checks  # its imports lead back here
+        from ..kept_rules import judged_rules  # their imports lead back here
+        from ..seen_checks import seen_checks
 
         objective = session.charter.objective if session.charter is not None else ""
+        objective += judged_rules(session.rules)
         reply = last_assistant_text(session.conversation)
         seen = await asyncio.to_thread(seen_checks, session, tuple(ran))
         prompt = dod_worker_prompt(item, objective, reply, seen)

@@ -3,7 +3,9 @@
 The first call sends the whole list. After that a call sends only what changed, each
 item by its number on the list, and the rest stays as it is (``change_list``, TD-5589).
 A call without a number is a whole list, for an agent that sends it each time: a step it
-leaves out before it is finished stays on the list (``merge_left_out``). The list
+leaves out before it is finished stays on the list (``merge_left_out``). Beside it stand
+the rules: what the user said once and holds for the whole chat, in their own words
+(``kept_rules``, TD-5597). A call that sends only those leaves the list as it is. The list
 lives on the session, not in the workspace: the classifier's
 ``task-list`` rule puts the call in Class A, so no approval card appears
 in any mode.
@@ -69,6 +71,12 @@ _PUNCH_CHECKS = (
     "contacts for 3D, a run on real data for R&D, a re-read for writing. "
 )
 
+#: TD-5597. A chat needs no list for it: "and never touch the css folder" can come with a
+#: job of one step.
+_RULES_TOO = (
+    "What the user says holds from now on goes in rules, also when the work needs no list. "
+)
+
 _STEP_ANSWER = (
     "After a change, begin your next reply with closer, not closer or not sure (to the goal), "
     "and why. "
@@ -84,6 +92,7 @@ TASK_LIST_DESCRIPTIONS: dict[str, str] = {
     "enforce": _GOAL_AND_LIST
     + _FIRST_CALL
     + _THEN
+    + _RULES_TOO
     + _CHECKS
     + _STEP_ANSWER
     + "The turn cannot end with items open. When all are closed, review rounds re-run the checks "
@@ -91,6 +100,7 @@ TASK_LIST_DESCRIPTIONS: dict[str, str] = {
     "end_check": _GOAL_AND_LIST
     + _FIRST_CALL
     + _THEN
+    + _RULES_TOO
     + _CHECKS
     + "When you first end the turn, you are asked once to check the work against the request.",
 }
@@ -101,6 +111,7 @@ PUNCH_LIST_DESCRIPTIONS: dict[str, str] = {
     "enforce": _GOAL_AND_LIST
     + _PUNCH_FIRST_CALL
     + _THEN
+    + _RULES_TOO
     + _PUNCH_CHECKS
     + _STEP_ANSWER
     + "The turn cannot end with items open. When all are closed, review rounds check the work "
@@ -108,6 +119,7 @@ PUNCH_LIST_DESCRIPTIONS: dict[str, str] = {
     "end_check": _GOAL_AND_LIST
     + _PUNCH_FIRST_CALL
     + _THEN
+    + _RULES_TOO
     + _PUNCH_CHECKS
     + "When you first end the turn, you are asked once to check each item against the request.",
 }
@@ -118,6 +130,15 @@ def task_list_description(mode: str, review: str) -> str:
     if review == "punch_list" and mode in PUNCH_LIST_DESCRIPTIONS:
         return PUNCH_LIST_DESCRIPTIONS[mode]
     return TASK_LIST_DESCRIPTIONS[mode]
+
+
+#: The same words in every mode (TD-5597): a rule holds whatever the to-do loop does.
+_RULES = (
+    'What the user says holds for the whole chat ("never touch the css folder"), each copied '
+    "word for word from their message. The app keeps them at the end of every request. Send "
+    "only new ones; without tasks the list stays as it is."
+)
+_LIFTED = "Rules the user has taken back, as they stand in the rules."
 
 
 def _parameters(*, by_number: bool) -> dict[str, Any]:
@@ -188,8 +209,10 @@ def _parameters(*, by_number: bool) -> dict[str, Any]:
                     "additionalProperties": False,
                 },
             },
+            "rules": {"type": "array", "items": {"type": "string"}, "description": _RULES},
+            "lifted": {"type": "array", "items": {"type": "string"}, "description": _LIFTED},
         },
-        "required": ["tasks"],
+        # Only rules, or the list: ``task_list`` asks for one of them.
         "additionalProperties": False,
     }
 
@@ -213,6 +236,7 @@ def task_list_parameters(mode: str) -> dict[str, Any]:
 
 
 _UNAVAILABLE = "A task list is not available in this session."
+_NOTHING_SENT = "Send tasks, or rules or lifted. Nothing was saved."
 
 
 def register_task_list_tool(registry: ToolRegistry) -> None:
@@ -224,8 +248,10 @@ async def task_list(
     *,
     session: object,
     tool_call_id: str = "",
-    tasks: list[dict[str, object]],
+    tasks: list[dict[str, object]] | None = None,
     goal: dict[str, object] | None = None,
+    rules: list[str] | None = None,
+    lifted: list[str] | None = None,
 ) -> str:
     """Save *tasks* as the session's task list, or as changes to it, and log the list.
 
@@ -235,18 +261,23 @@ async def task_list(
     goal. A list that ends up empty clears both. An item's text that is too long is
     saved cut, and the reply says which. The reply has the whole list only where the
     requests do not end with it (TD-5589), or when a number in the call names no item.
+    *rules* and *lifted* change the rules (TD-5597); alone, or with an empty list and no
+    goal, they leave the list and the goal as they are.
     """
     # Imported here: session -> tools would cycle.
+    from ..kept_rules import file_rules
     from ..session import Session
     from ..task_list import (
         UNFINISHED,
         ListRefused,
         change_list,
         cut_text,
+        log_task_list,
         marked,
         merge_left_out,
         merged_text,
         note_goal_change,
+        only_rules,
         pins_list,
         read_call,
         read_changes,
@@ -258,6 +289,12 @@ async def task_list(
 
     if not isinstance(session, Session):
         raise HandlerRefusal("task_list_unavailable", _UNAVAILABLE)
+    if only_rules({"tasks": tasks, "goal": goal, "rules": rules, "lifted": lifted}):
+        about_rules = file_rules(session, rules or (), lifted or ())
+        await log_task_list(session)
+        return about_rules
+    if tasks is None:
+        raise HandlerRefusal("task_list_invalid", _NOTHING_SENT)
     loop, before = session.todo_loop, session.task_list
     changes = sends_changes(session, tasks, goal)
     merged: MergedList | None = None
@@ -293,6 +330,7 @@ async def task_list(
     new_goal = sent_goal or (previous if goes_on else None)
     if not items:
         new_goal = None
+    about_rules = file_rules(session, rules or (), lifted or ())
     await set_task_list(session, items, new_goal)
     await note_goal_change(session, previous, new_goal)
     saved = saved_text(
@@ -303,5 +341,5 @@ async def task_list(
         changes=changes,
         pinned=pins_list(session) and not merged.unknown,
     )
-    notes = merged_text(merged, older), cut_text(tasks, changes=changes)
+    notes = merged_text(merged, older), cut_text(tasks, changes=changes), about_rules
     return "\n".join(text for text in (saved, *notes) if text)

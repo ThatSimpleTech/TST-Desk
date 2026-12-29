@@ -385,12 +385,13 @@ class TurnStopCheck:
     async def _ask_worker(self, item: str) -> tuple[bool | None, str]:
         if self.ask_worker is None:
             return None, "No worker model is set up to judge this."
-        from .seen_checks import seen_checks  # its imports lead back here
+        from .kept_rules import judged_rules  # their imports lead back here
+        from .seen_checks import seen_checks
 
         conversation = self.session.conversation
         prompt = dod_worker_prompt(
             item,
-            _turn_request(conversation)[:_OBJECTIVE_CHARS],
+            _turn_request(conversation)[:_OBJECTIVE_CHARS] + judged_rules(self.session.rules),
             self._report() or last_assistant_text(conversation),
             await asyncio.to_thread(seen_checks, self.session),
         )

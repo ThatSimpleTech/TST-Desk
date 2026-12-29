@@ -44,6 +44,8 @@ export const BRIDGED_VERBS: ReadonlySet<string> = new Set([
   "user_message",
   "send_queued", // TD-5155: send or drop a message a restart left held
   "remove_queued",
+  "edit_rule",
+  "remove_rule",
   "stop_turn",
   "cancel",
   "resume",

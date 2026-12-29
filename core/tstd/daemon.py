@@ -250,6 +250,7 @@ from .grok_home import (
 )
 from .grok_loop import grok_loop
 from .hub import NOT_HANDLED, Hub, frame_type, scrub_setup_state
+from .kept_rules import change_rule
 from .key_hosts import KeyProbe, is_key_id, key_got_past_sign_in, key_probe, key_refusal
 from .keychain import (
     KeychainError,
@@ -447,6 +448,7 @@ from .protocol import (
     Drain,
     DrainResult,
     DuplicatePreset,
+    EditRule,
     EmailNotifyState,
     EndpointModel,
     EndpointModels,
@@ -551,6 +553,7 @@ from .protocol import (
     RemovePin,
     RemoveQueued,
     RemoveRemoteDevice,
+    RemoveRule,
     RenameSession,
     ReplayDone,
     ResetConfigValue,
@@ -817,7 +820,7 @@ from .store_recovery import (
     load_untold,
 )
 from .tailscale_bind import InterfaceEnumerator, resolve_remote_bind
-from .task_list import keep_task_list_visible, restore_task_list
+from .task_list import keep_task_list_visible, log_task_list, restore_task_list
 from .tools import ToolDispatcher, create_registry, register_builtin_handlers
 from .tools.session_search import SessionRecall
 from .turn_attachments import turn_attachments
@@ -5940,6 +5943,9 @@ class Daemon:
         if isinstance(msg, SendQueued | RemoveQueued):
             return await self._held_message_action(msg)
 
+        if isinstance(msg, EditRule | RemoveRule):
+            return await self._change_rule(msg)
+
         if isinstance(msg, SubmitLineComments):
             return await self._submit_line_comments(msg)
 
@@ -7895,6 +7901,36 @@ class Daemon:
             "held message sent" if isinstance(msg, SendQueued) else "held message removed",
             extra={"extra_fields": {"session_id": msg.session_id}},
         )
+        return None
+
+    async def _change_rule(self, msg: EditRule | RemoveRule) -> str | None:
+        """Word one of the chat's rules anew, or take it off (TD-5597).
+
+        The ``task_list`` event that follows is the answer, for every window.
+        """
+        found = self.session_registry.get(msg.session_id)
+        if found is None:
+            return build_error(
+                "session_not_found",
+                f"Session {msg.session_id!r} not found",
+                in_reply_to=msg.type,
+            )
+        new = msg.new_text if isinstance(msg, EditRule) else None
+        if new is not None and not new.strip():
+            return build_error(
+                "bad_request",
+                "A rule needs some text. Remove it if it no longer holds.",
+                session_id=msg.session_id,
+                in_reply_to=msg.type,
+            )
+        if not change_rule(found, msg.text, new):
+            return build_error(
+                "rule_not_found",
+                "That rule is no longer there: it was changed or removed.",
+                session_id=msg.session_id,
+                in_reply_to=msg.type,
+            )
+        await log_task_list(found)
         return None
 
     async def _handle_retry_turn(self, msg: RetryTurn) -> str | None:

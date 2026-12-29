@@ -79,6 +79,10 @@ MACHINE_PEER_VERBS: frozenset[str] = frozenset(
         # wrote; sending or dropping it is the same act.
         "send_queued",
         "remove_queued",
+        # TD-5597: a rule under "You asked for" is the person's own word to that
+        # chat's agent, like a message. It grants nothing and blocks nothing.
+        "edit_rule",
+        "remove_rule",
         "stop_turn",
         "cancel",
         "resume",
