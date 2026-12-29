@@ -2,7 +2,8 @@
 """A stand-in for Google Chrome in the box: the person's computer has a browser.
 
 It speaks Chrome's control protocol on the descriptors 3 and 4 and has no page of its own to
-draw: it asks the engine for the page's file, as Chrome does, and knows three kinds of code.
+draw: it asks the engine for the page's file, as Chrome does, or a server of this computer for
+its page, and knows three kinds of code.
 ``while (true) {}`` never ends, ``... includes('x')`` is whether the page's text has x, and
 what the engine asks for itself gets an answer that fits. ``~/browser.txt`` tells what it did.
 
@@ -16,6 +17,7 @@ import os
 import re
 import struct
 import sys
+import urllib.request
 import zlib
 from pathlib import Path
 from typing import Any
@@ -104,6 +106,11 @@ class Browser:
         if address == "about:blank":
             return self.shown(session, 200)
         self.opening[session] = message
+        if re.match(r"http://(localhost|127\.0\.0\.1)[:/]", address):
+            with urllib.request.urlopen(address, timeout=10) as got:
+                body = base64.b64encode(got.read()).decode()
+                self.opened(session, {"body": body, "responseCode": got.status})
+            return None
         request = {"url": address, "method": "GET", "headers": {}}
         paused = {"requestId": self.new("ask"), "request": request, "frameId": frame}
         self.event(session, "Fetch.requestPaused", resourceType="Document", **paused)

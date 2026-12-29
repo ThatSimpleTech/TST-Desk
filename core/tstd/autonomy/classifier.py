@@ -310,6 +310,9 @@ class DecisionRequest:
         page: The page from the disk a browser tool opens, set by the
             dispatcher with the folder it is served from, which is among
             the ``reads`` then (TD-5591).
+        in_space: The shell command runs in the chat's closed-off space without
+            asking, set by the dispatcher (TD-5592). What its walls hold is no
+            reason to ask then: a yes would not let it out.
     """
 
     tool_name: str
@@ -325,6 +328,7 @@ class DecisionRequest:
     read_only: bool = False
     signed_in_site: str | None = None
     page: ServedPage | None = None
+    in_space: bool = False
 
 
 # ── Rule table ─────────────────────────────────────────────────────────
@@ -797,7 +801,7 @@ def _shell_target_paths(command: str, danger: Danger, boundary: Boundary) -> lis
 def _rule_shell_steering_write(req: DecisionRequest, boundary: Boundary) -> bool:
     """A shell command writes or removes a steering file (TD-4805, TD-5579)."""
     command, root = _shell_command(req), boundary.workspace_root
-    if command is None or root is None:
+    if command is None or root is None or req.in_space:
         return False
     danger = _read_danger(command, root)
     return any(
@@ -813,9 +817,10 @@ def _rule_shell_exec_later_write(req: DecisionRequest, boundary: Boundary) -> bo
     if command is None:
         return False
     danger = _read_danger(command, boundary.workspace_root)
-    return any(
-        is_exec_later_write(boundary, t) for t in _shell_target_paths(command, danger, boundary)
-    )
+    places = _shell_target_paths(command, danger, boundary)
+    if req.in_space:  # git's hooks and settings, and all outside the project, are shut there
+        places = [t for t in places if is_in_workspace(boundary, t) and ".git" not in t.parts]
+    return any(is_exec_later_write(boundary, t) for t in places)
 
 
 #: Where a file is nobody's: it goes with the next start, or it is no file.
@@ -863,12 +868,18 @@ def _rule_shell_dangerous(req: DecisionRequest, boundary: Boundary) -> bool:
     A temporary file outside counts where the words alone show that it is
     deleted, moved or copied over (``rm -rf /tmp/x``), and nowhere else: the
     more a line is read, the more of an agent's own scratch work it shows.
+
+    In the chat's closed-off space (TD-5592) nothing outside can be written, no key read and no
+    right raised, and ``/tmp`` is its own. There it counts when all of the project would go, or
+    what git doesn't know.
     """
     command = _shell_command(req)
     if command is None:
         return False
     root = boundary.workspace_root
     danger = _read_danger(command, root)
+    if req.in_space:
+        return danger.cleans or (root is not None and _takes_all(danger, boundary, root))
     if danger.privileged or danger.disk_tool or danger.force_push or danger.cleans:
         return True
     if danger.installs and not boundary.container:
@@ -893,6 +904,16 @@ def _rule_shell_dangerous(req: DecisionRequest, boundary: Boundary) -> bool:
         return True
     shown = [] if boundary.container else filter(outside, danger.shown)
     return any(_is_stored_key(place) for place in _shell_places(shown, boundary, root))
+
+
+def _takes_all(danger: Danger, boundary: Boundary, root: Path) -> bool:
+    """Whether a command deletes or overwrites the project's folder, or one that it lies in."""
+    whole = canonical_path(root)
+    places = (canonical_path(p) for p in _shell_places(danger.targets, boundary, root))
+    above = (canonical_path(p) for p in _shell_places(danger.search_roots, boundary, root))
+    return any(p == whole or p in whole.parents for p in places) or any(
+        p in whole.parents for p in above
+    )
 
 
 def _read_only_entries(req: DecisionRequest, boundary: Boundary) -> tuple[str, ...]:

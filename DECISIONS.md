@@ -25772,6 +25772,12 @@ Left as it was:
 - When it had to be opened anew, the result of the next command says why and what stopped. It isn't said in the chat.
 - 30 seconds to open the space or to start a command in it, then one more try, then the command fails with the reason.
   Other option: no limit. A runner that was stopped from outside would hold the chat for good.
+- In there, what the walls hold is no reason to ask: another folder, `sudo`, a key, a package for the whole computer, a
+  steering file, git's hooks. TD-5294 let every command of class C ask, but a yes let nothing out: the command failed
+  all the same. `/tmp` in there is the chat's own, so nothing in it asks. What no wall holds still asks: deleting the
+  whole project, `git clean`, and files in the project that run something outside later (`.envrc`, an editor's tasks).
+  Other option: nothing asks in there, as the plan's words can be read. Nobody could bring back a deleted project.
+  This counts for everybody whose `sandbox:` lines say `auto_allow: true`.
 - `outside: true` is an argument of the command and part of what a yes is for: a yes inside is none outside. Other
   option: a tool of its own. Rules, hooks and the words a person knows would have to be made twice.
 - `git push` leaves by itself, since it can't work in there and everybody means it so. `git fetch` and `pull` over https

@@ -112,6 +112,10 @@ jobs:
         # Ubuntu 24.04 lets only programs with a profile do that.
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
+      - name: Install bubblewrap
+        # The person of one job has the closed-off space on (TD-5592).
+        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends bubblewrap
+
       - name: Sync dependencies
         run: uv sync --frozen
 

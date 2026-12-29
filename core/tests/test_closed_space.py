@@ -22,6 +22,7 @@ from tests.machine_helpers import ask, eventually
 from tests.test_asks_at_end import Scripted, answer, call, codes, listed, results, run, say
 from tests.test_shell_sandbox import needs_bwrap
 from tstd import closed_space_setting
+from tstd.autonomy import Boundary, DecisionClass, DecisionClassifier, DecisionRequest
 from tstd.browser import ChromeBrowser, MockBrowserDriver, chrome
 from tstd.browser.address import own_port, with_port
 from tstd.browser.chrome_find import find_browser
@@ -210,6 +211,60 @@ async def test_work_in_the_project_does_not_ask(tmp_path: Path, folder: Path, aw
         assert "ran in the closed-off space" in first
         assert "\nb\n" in second and "Read-only file system" in second
         assert os.listdir(away) == [] and cards(chat) == []
+
+
+@pytest.mark.parametrize(
+    ("command", "inside", "outside"),
+    [
+        ("mkdir -p /tmp/b && cp -r src /tmp/b", False, True),
+        ("rm -rf /tmp/b", False, True),
+        ("echo x > ../other/f", False, True),
+        ("echo x >> ~/.bashrc", False, True),
+        ("echo x > .git/hooks/pre-commit", False, True),
+        ("echo x > AGENTS.md", False, True),
+        ("sudo ls", False, True),
+        ("cat ~/.ssh/id_rsa", False, True),
+        ("rm -rf node_modules", False, False),
+        # What no wall holds.
+        ("rm -rf .", True, True),
+        ("rm -rf /", True, True),
+        ("rm -rf ~", True, True),
+        ("find / -delete", True, True),
+        ("git clean -fd", True, True),
+        ("echo x > .envrc", True, True),
+    ],
+)
+def test_what_the_walls_hold_is_no_reason_to_ask(
+    monkeypatch: pytest.MonkeyPatch, command: str, inside: bool, outside: bool
+) -> None:
+    """A yes to such a card let nothing out: the command failed all the same."""
+    monkeypatch.setenv("HOME", "/home/person")
+    judge = DecisionClassifier(Boundary(workspace_root=Path("/home/person/work")))
+    for in_space, asks in ((True, inside), (False, outside)):
+        request = DecisionRequest(
+            tool_name="shell",
+            arguments={"command": command},
+            is_mutation=True,
+            side_effect_class="ask",
+            in_space=in_space,
+        )
+        found = judge.classify(request).decision_class
+        assert (found is DecisionClass.C) is asks, in_space
+
+
+async def test_its_own_tmp_does_not_ask_and_what_no_wall_holds_does(
+    tmp_path: Path, folder: Path
+) -> None:
+    model = Scripted(
+        run("mkdir -p /tmp/b && cp a.txt /tmp/b/ && cat /tmp/b/a.txt && rm -rf /tmp/b"),
+        run("git clean -fd"),
+    )
+    (folder / "a.txt").write_text("from the project\n", encoding="utf-8")
+    async with closed(tmp_path / "data", folder, model) as (_, chat):
+        await chat.add_user_message("Go.")
+        await eventually(lambda: chat.state == "awaiting_approval", within=20)
+        assert "from the project" in results(chat)[0].output
+        assert [card.arguments["command"] for card in cards(chat)] == ["git clean -fd"]
 
 
 @pytest.mark.parametrize("leaves", ["outside", "git push"])

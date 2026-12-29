@@ -430,10 +430,16 @@ class ToolDispatcher:
         """*request* with what only the browser knows.
 
         That is the signed-in site it acts on, when that must ask (TD-5471), and of
-        a page from the disk the folder it is served from (TD-5591).
+        a page from the disk the folder it is served from (TD-5591). Of a shell command,
+        whether it runs unasked in the chat's closed-off space (TD-5592).
         """
         if request.provenance is not None:
             return request
+        if request.tool_name == "shell" and isinstance(session, Session):
+            section, given = session.boundary_config.sandbox, request.arguments
+            inside = shell_sandbox.runs_unasked(section, given, autonomy=session.contained)
+            if inside and not shell_sandbox.leaves(section, session.sandbox_defaults, given):
+                return replace(request, in_space=True)
         if self.browser_page is not None:
             page = await self.browser_page(request.tool_name, request.arguments, session)
             if page is not None:

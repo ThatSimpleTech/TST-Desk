@@ -19272,7 +19272,9 @@ start. The space of the first part is a third way: commands run without asking b
 - [x] All commands of a chat run in one space, those of its helpers too. A new one is opened when it ended or when its
       walls no longer fit, and the agent is told what stopped with it. It closes with the chat, and after a turn when
       nothing runs in it
-- [x] Commands in there don't ask. What must leave does: `outside: true` in the shell tool, offered only while the
+- [x] Commands in there don't ask, also those that the walls stop anyway and those in `/tmp`, which is the chat's own.
+      Still asked: deleting the whole project, `git clean`, a file in the project that runs something outside later
+- [x] What must leave asks: `outside: true` in the shell tool, offered only while the
       space is on, goes the way of any other command: a card, the list at the end, or no question in a free chat. A
       `git push` leaves by itself. Under `sandbox.default: require` nothing leaves
 - [x] `git add`, `commit`, `switch`, `merge` and `stash` work in there, also in a chat's own copy. Git's settings and
@@ -19286,6 +19288,7 @@ start. The space of the first part is a third way: commands run without asking b
 - [x] The app's data folder can't be read or written from in there. In every chat, a saved "yes" that the app didn't
       write itself counts for nothing at the next start
 - [x] 64 ways out, tried one by one from outside: two get out, and both are written down below
+- [x] A whole job (`core/wholejobs/jobs/closed_space.py`): install, server, page check, commit, push, with one card
 - [x] An ordinary job (npm, a virtual environment, tests, a server, two commits, a push): 9 cards before, 1 after
 - [x] An unattended run with the network off can look at a page of the project, in a browser that reaches nothing else
 

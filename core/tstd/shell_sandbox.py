@@ -268,6 +268,20 @@ def note(status: BackendStatus | None = None, *, network: bool = False) -> str:
     return text
 
 
+def runs_unasked(section: SandboxSection, arguments: Mapping[str, Any], *, autonomy: bool) -> bool:
+    """Whether a command that stays inside runs there without a card, if no rule says otherwise.
+
+    Only a sandbox that holds every promise may skip the ask (TD-5294).
+    """
+    command = arguments.get("command")
+    return (
+        bool(section.auto_allow)
+        and isinstance(command, str)
+        and applies(section, command, autonomy=autonomy)
+        and current_status().enforcement is Enforcement.FULL
+    )
+
+
 def promote(
     section: SandboxSection,
     command: object,
