@@ -488,3 +488,20 @@ def test_who_may_answer() -> None:
     )
     assert required_capability(msg) is None and "answer_held_asks" in PHONE_OPEN
     assert "answer_held_asks" in MACHINE_PEER_VERBS and "answer_held_asks" in APPROVAL_VERBS
+
+
+async def test_a_script_is_told_that_a_call_was_refused() -> None:
+    """``tst run`` in such a chat ends with the code for a refusal, not with success."""
+    from tests.test_tst_approvals import _SESSION, _TURN_DONE, _Ws
+    from tstd import cli_turn
+
+    held = {
+        "type": "tool_result",
+        "session_id": _SESSION,
+        "tool_call_id": "tc-1",
+        "status": "error",
+        "error_code": "ask_held",
+        "output": "Refused for now",
+    }
+    outcome = await cli_turn.stream_turn(_Ws([held, _TURN_DONE]), _SESSION, output="json")  # type: ignore[arg-type]
+    assert outcome.exit_code == cli_turn.EXIT_REFUSED

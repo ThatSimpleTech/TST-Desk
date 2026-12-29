@@ -88,8 +88,16 @@ EXIT_CODES: dict[Status, int] = {
 #: failure is not a refusal.
 #: ``plan_mode``: the session is planning and refused a change (TD-5123).
 #: ``hook_blocked``: a ``before_tool`` hook refused the call (TD-5134).
+#: ``ask_held``: the chat asks once, at the end, and nobody has said yes yet (TD-5593).
 REFUSAL_CODES = frozenset(
-    {"boundary_refusal", "policy_denied", "approval_denied", "plan_mode", "hook_blocked"}
+    {
+        "boundary_refusal",
+        "policy_denied",
+        "approval_denied",
+        "plan_mode",
+        "hook_blocked",
+        "ask_held",
+    }
 )
 
 APPROVAL_NEEDED = "approval_needed"
