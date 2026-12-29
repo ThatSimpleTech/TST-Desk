@@ -106,7 +106,7 @@ _MODEL_HELP: dict[str, str | tuple[str, str]] = {
     "ModelConfig.tools": "Which tools go in every request to the model.",
     "ToolsConfig.core_set": (
         "On: each request carries the core tools (files, shell, web, todo list, ask_user, "
-        "send_file) and, while the app's browser is there, the browser tools; the others are "
+        "send_file) and, while the agent has a browser, the browser tools; the others are "
         "listed by name and load when the agent asks for them. A model with a window of 32,768 "
         "tokens or less starts with files, shell, todo list and ask_user only. Off: every tool "
         "goes in every request."

@@ -1024,6 +1024,9 @@ class Session:
         # worker tier's. ``fs_read`` reads both. False until set.
         self.tool_vision = False
         self.tool_max_images = -1
+        # TD-5591: whether the running turn offers ``browser_check``, so that
+        # the notes on how to check a page name it. Set by the loop.
+        self.page_checks = False
         # Catalog preset this loop is using (TD-1721). Name on the
         # session record; ``config`` is a snapshot of that catalog
         # entry, not a fork written back to Settings.

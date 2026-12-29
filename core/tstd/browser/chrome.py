@@ -155,6 +155,21 @@ class ChromeBrowser:
             raise BrowserError("bad_request", "This chat has no browser tab id.")
         return self._tabs.setdefault(tab_id, ChromeTab(self, tab_id))
 
+    def has_page(self, tab_id: str) -> bool:
+        """Whether the chat has a page open."""
+        tab = self._tabs.get(tab_id)
+        return tab is not None and tab.is_open
+
+    @property
+    def is_running(self) -> bool:
+        """Whether the browser has been started, for whatever chat."""
+        return self._run is not None
+
+    async def forget(self, tab_id: str) -> None:
+        """Close the page of *tab_id*, which never comes again: a helper that has ended."""
+        if tab := self._tabs.pop(tab_id, None):
+            await tab.close()
+
     async def aclose(self) -> None:
         """End the browser and throw its profile away.
 
@@ -183,6 +198,8 @@ class ChromeBrowser:
         task = asyncio.create_task(quietly(), name="chrome-beside")
         self._beside.add(task)
         task.add_done_callback(self._beside.discard)
+        # Cancelled before its first step, it never came to await *work*.
+        task.add_done_callback(lambda _: work.close())
         return task
 
     # -- for the tabs ------------------------------------------------------

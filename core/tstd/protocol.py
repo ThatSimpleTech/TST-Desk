@@ -8871,6 +8871,32 @@ class DesignHit(DaemonEvent):
     styles: dict[str, str] = Field(default_factory=dict)
 
 
+class AgentBrowser(BaseModel):
+    """The person's own Chrome, Edge, Chromium or Brave, as the agent uses it (TD-5591)."""
+
+    #: "Google Chrome", and "159.0.8154.112"; both empty when none was found.
+    name: str = ""
+    version: str = ""
+    #: Why it can't be used, or "".
+    why: str = ""
+
+
+#: @guide The agent opened its first page in the person's own Chrome, Edge, Chromium or
+#: Brave (TD-5591). The window says so in one line, once on this computer. Live-only, sent
+#: to loopback connections.
+class AgentBrowserFirstUse(DaemonEvent):
+    """The agent's own browser was used on this computer for the first time (TD-5591).
+
+    Connection-scoped, with seq fixed at 1, and never written to a session log: a chat
+    that is shown again doesn't say it again.
+    """
+
+    type: Literal["agent_browser_first_use"] = "agent_browser_first_use"
+    seq: int = 1
+    #: "Google Chrome".
+    name: str
+
+
 #: @always first_run, platform, no_gate, uipi, secure_desktop, elevated, uipi_applies,
 #: secure_desktop_applies, session_type, wayland, wayland_applies, xtest, xtest_applies,
 #: no_display, no_display_applies
@@ -8928,6 +8954,9 @@ class CuPermissions(DaemonEvent):
     fix_accessibility: str = ""
     reset_supported: bool = False
     reset_error: str = ""
+    #: TD-5591: the Chrome in which the agent looks at pages. Left out when
+    #: another browser was chosen, or by an older engine.
+    agent_browser: AgentBrowser | None = None
 
 
 #: @always cadence, next_run, paused, last_run, last_status, last_summary,
@@ -9744,6 +9773,7 @@ DaemonEventT = Annotated[
     | CuKillState
     | CuSession
     | FocusWindow
+    | AgentBrowserFirstUse
     | DesignHit
     | CuPermissions
     | JobList
@@ -10137,6 +10167,7 @@ _KNOWN_EVENT_TYPES = frozenset(
         "cu_kill_state",
         "cu_session",
         "focus_window",
+        "agent_browser_first_use",
         "design_hit",
         "cu_permissions",
         "job_list",

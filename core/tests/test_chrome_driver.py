@@ -8,6 +8,7 @@ What a page really does is in ``test_chrome_real.py``.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import os
 import re
@@ -149,6 +150,7 @@ async def test_what_draws_is_tried_once_and_kept(
     assert result.by_card is (tried[-1] != "software")
     assert bench.starts() == tried
     kept = json.loads((bench.data / "browser.json").read_text())
+    assert (bench.data / "browser.json").stat().st_mode & 0o777 == 0o600
     assert kept == {
         "program": bench.found.program,
         "version": "1.2.3.4",
@@ -211,6 +213,20 @@ async def test_stop_while_it_starts_leaves_nothing(bench: Bench) -> None:
         if "pid" in line:
             with pytest.raises(ProcessLookupError):
                 os.kill(line["pid"], 0)
+
+
+async def test_what_is_called_off_before_it_began_leaves_no_loose_end(bench: Bench) -> None:
+    """An answer for a page that had just gone was warned about as never awaited (TD-5591)."""
+
+    async def answer() -> None:
+        raise AssertionError("it had been called off")
+
+    work = answer()
+    task = bench.browser().keep(work)
+    task.cancel()
+    await asyncio.wait({task})
+    await asyncio.sleep(0)
+    assert inspect.getcoroutinestate(work) == inspect.CORO_CLOSED
 
 
 # -- one look ----------------------------------------------------------------
@@ -590,6 +606,34 @@ async def test_a_part_that_never_comes_doesnt_hold_up_the_rest(tab: ChromeTab) -
     # Known by now: the next call doesn't wait for it once more.
     again = await tab.check(None, steps=[step_from({"run": "1"})] * 3, timeout_s=3)
     assert again.ok and again.notes == []
+
+
+@pytest.mark.parametrize(("times", "loads", "told"), [(0, 1, 0), (1, 2, 0), (2, 2, 1), (9, 2, 1)])
+async def test_a_page_that_wasnt_let_through_to_a_server_here_is_loaded_once_more(
+    bench: Bench, tmp_path: Path, times: int, loads: int, told: int
+) -> None:
+    """Chrome says no now and then although it was told to allow it: no mistake of the page."""
+    (tmp_path / "index.html").write_text("<h1>Shop</h1>")
+    tab = bench.browser(not_let=times).tab("chat-1")
+    small, large = size_from("390x844"), size_from("800x600")
+    result = await tab.check(str(tmp_path / "index.html"), sizes=[small])
+    assert result.ok and result.notes == []
+    assert 1 + len(bench.asked("Page.reload")) == loads
+    assert [(e.text, e.count) for e in result.errors] == [
+        ("http://127.0.0.1:3000/news: net::ERR_FAILED", 1)
+    ] * told
+    # What was wrong at one size is still told when the next one is loaded again.
+    bench.plan["not_let"] = 0
+    tab = bench.browser(not_let=3).tab("chat-2")
+    result = await tab.check(str(tmp_path / "index.html"), sizes=[small, large])
+    assert [(e.count, e.sizes) for e in result.errors] == [(1, ["390x844"])]
+
+
+async def test_a_page_from_the_web_isnt_loaded_again(bench: Bench) -> None:
+    """Chrome keeps it from the servers of this computer, and that is told."""
+    result = await look(bench.browser(not_let=1).tab("chat-1"))
+    assert bench.asked("Page.reload") == []
+    assert [e.text for e in result.errors] == ["http://127.0.0.1:3000/news: net::ERR_FAILED"]
 
 
 async def test_nothing_new_for_a_while_is_enough(

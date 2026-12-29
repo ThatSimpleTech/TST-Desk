@@ -221,8 +221,19 @@ hosts where a password is typed (`status`'s `password_hosts`, kept in
 `fill_login` types a saved login from the daemon's keychain into the page; the password goes to
 the page only. The pane's Stop (`browser_stop`) makes the host refuse the daemon's requests for
 that tab (`stopped`) until Resume. Downloads save to the Downloads folder and each tab lists
-them. Windows and Linux do not serve the socket yet
-(TD-5474), so the daemon does not offer the browser tools there.
+them. Windows and Linux do not serve the socket yet (TD-5474).
+
+**The agent's Chrome (TD-5591)** is the daemon's alone: it starts the person's installed Chrome,
+Edge, Chromium or Brave without a window and with a throw-away profile in
+`{data_dir}/browser-run/`, and speaks Chrome's control protocol over two pipes, never a port
+(`core/tstd/browser/chrome*.py`). On Windows and Linux it is the browser of all `browser_*` tools;
+on macOS (`panel_and_chrome.py`) pages from the disk open in it and the web in the side panel, and
+a chat's tools act on whichever it opened last. A page from the disk gets an address
+`http://<name>.tst-desk.localhost/`, which no server answers: the daemon hands out the files of its
+folder over the pipe, without hidden ones. `browser_check` (`core/tstd/tools/browser_check.py`) is
+one look at a page; its result carries a check's exit code, so the todo loop reads it like a
+command's (`core/tstd/page_checks.py`). The daemon closes the page at the turn's end, and a
+worker's when the worker ends.
 
 **The window (`ui/`)** is a renderer. AGENTS.md §6 again: *"The UI never derives truth it wasn't
 given — if the daemon didn't send it, don't infer it."* Every number in the title bar, every
@@ -1350,6 +1361,7 @@ are stamped by a session's event log, `connection` events fix it at 1, and `ping
 | `cu_kill_state` | connection | Process-wide computer-use kill-switch. Seq is fixed at 1 and it is not written to a session log (TD-3404). `killed=true` clears Screen-pane glow and cursor (TD-3402). |
 | `cu_session` | session | Computer-use episode open/close (TD-3407). `active=true` on the first `desktop_*` / `browser_*` tool of a turn; `false` on turn end, cancel, or kill-switch. The real-display ring and Screen-pane glow follow this tag. |
 | `focus_window` | connection | A `cu_session` closed and no other session still actuates — bring the local window forward (TD-4832). Live-only: never written to a session log, so attach replay cannot re-trigger it. The host shows, unminimizes, and focuses the window; a browser viewer no-ops; activation failures never fail the turn. Sent to loopback connections only (TD-5015). |
+| `agent_browser_first_use` | connection | The agent opened its first page in the person's own Chrome, Edge, Chromium or Brave (TD-5591). The window says so in one line, once on this computer. Live-only, sent to loopback connections. |
 | `design_hit` | connection | Reply to `design_hit_test`: xpath, role, attributes, box, styles (TD-3403 / TD-3406). Not in the session log. |
 | `cu_permissions` | connection | macOS Screen Recording / Accessibility plus System Settings deep links (TD-3302), Windows UIPI / secure-desktop integrity (TD-3303), or Linux X11 no-gate / Wayland session limits (TD-2001). |
 | `job_list` | connection | The jobs `list_jobs` / `save_job` / `delete_job` / `run_job` asked for, and a push when a run starts and when it finishes. Each job may name a pinned `preset` and `engine`. `grace` is seconds or null. `retries` is extra tries, `retry_delay` is seconds or null, and `attempt` is tries already used this slot (above 0, a window notice waits). `last_status` may be `missed` or `waiting` (parked on an approval card). `last_outcome` says how the job of an `ok` run ended, as `outcome` on `turn_complete` does, and is null when its turn was no job (TD-5521). `running` is true while a turn is in flight, and `stopping` is true from `stop_job` until that turn has ended. `restorable` lists the ids of deleted jobs `restore_job` can bring back (TD-5533). `saved` is the id of the job on the direct reply to its `save_job`, and null on any other list (TD-5537). `then` is the follow-on job's id, or null. `max_run` is seconds or null (null uses `scheduler.max_run_seconds`) (TD-3805, TD-3809, TD-3812, TD-3813, TD-3814, TD-3815, TD-3817, TD-3819). These pushes go to viewers only, never to a machine peer (TD-5015). |

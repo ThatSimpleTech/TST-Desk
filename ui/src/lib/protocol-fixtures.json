@@ -4716,6 +4716,11 @@
     "seq": 1,
     "reason": "cu_session_closed"
   },
+  "agent_browser_first_use": {
+    "type": "agent_browser_first_use",
+    "seq": 1,
+    "name": "Google Chrome"
+  },
   "design_hit": {
     "type": "design_hit",
     "seq": 1,
@@ -4769,7 +4774,12 @@
     "fix_screen_recording": "",
     "fix_accessibility": "",
     "reset_supported": false,
-    "reset_error": ""
+    "reset_error": "",
+    "agent_browser": {
+      "name": "Google Chrome",
+      "version": "159.0.8154.112",
+      "why": ""
+    }
   },
   "list_jobs": {
     "type": "list_jobs"

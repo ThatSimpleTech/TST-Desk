@@ -28,7 +28,7 @@ FOLDERS_WINDOW_PERCENT: Final = 3
 #: line keeps the first sentence of its own description, so a new one is never lost.
 PURPOSES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
     ("search the web, read a page as text", ("web_search", "web_fetch")),
-    ("open a web page in TST Desk's own browser, look at it, click and type", ("browser_*",)),
+    ("open a web page or your own work in a browser, check it, click and type", ("browser_*",)),
     ("give the user a file, show a report or a table", ("send_file", "show_artifact")),
     (
         "read or stop a command that runs in the background",

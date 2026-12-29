@@ -142,10 +142,10 @@ def test_a_request_carries_the_core_set_and_names_the_rest() -> None:
     offer = _offer()
     defs = offer()
     browser = _browser_names(offer.registry)
-    assert len(browser) == 8
+    assert len(browser) == 9
     assert set(_names(defs)) == CORE_TOOLS | {TOOL_SEARCH_NAME} | set(browser)
     # The browser is there: its tools follow the core set, none waits.
-    assert _names(defs)[-8:] == browser
+    assert _names(defs)[-9:] == browser
     text = _search_text(defs)
     assert "browser_" not in text
     assert text.startswith("Load tools that are not in your tool list yet.")
@@ -251,7 +251,7 @@ def test_the_browser_is_core_while_there_and_joins_the_end_when_it_comes() -> No
 
     def call(there: bool) -> list[ToolDefinition] | None:
         return offer.deferral.offer(
-            _cu_offered(offer.registry.to_provider_definitions(), browser=there),
+            _cu_offered(offer.registry.to_provider_definitions(), browser=None if there else ()),
             session=offer.session,
             tier="brain",
             tier_cfg=TIER,
@@ -469,7 +469,8 @@ async def test_with_the_app_the_browser_comes_mid_session_at_the_end(
     # Side calls (the classifier, memory) carry no tools; the turns' calls do.
     first, second = (_names(call.tools) for call in mock.calls if call.tools)
     assert set(first) == CORE_TOOLS | {TOOL_SEARCH_NAME}
-    browser = _browser_names(dispatcher.registry)
+    # The panel alone: browser_check needs a Chrome (TD-5591).
+    browser = [n for n in _browser_names(dispatcher.registry) if n != "browser_check"]
     assert second == [*first, *browser]
 
 

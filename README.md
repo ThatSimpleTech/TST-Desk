@@ -440,9 +440,10 @@ boundaries and spend/time/iteration caps, the live cost meter and usage export, 
 tamper-evident audit log with its Audit view and export, agent memory that rides the brain prompt and accepts distilled
 updates, sessions that revive from disk after a restart or a closed window (close vs quit
 below), headless runs via `tst run`, computer-use — a screenshot and clicks through the
-same classifier, behind a kill switch — on macOS, Windows, and Linux X11 via `tst-cu-mcp` (the browser
-tools need Playwright installed and `computer_use.browser: playwright`; without them they say no
-browser is there), the agent sends files to the chat (`send_file`) as cards you can open, save,
+same classifier, behind a kill switch — on macOS, Windows, and Linux X11 via `tst-cu-mcp`, a
+browser of the agent's own in which it opens pages and checks the ones it built (`browser_check`:
+steps, expectations, errors and pictures at several widths), using the Chrome, Edge, Chromium or
+Brave that is installed, the agent sends files to the chat (`send_file`) as cards you can open, save,
 or download to the paired phone, where an APK opens the installer, steering edits the agent
 proposes (`propose_steering_edit`) as a diff that only your Accept writes, a task list the
 agent keeps (`task_list`) in the Plan pane and above the composer that outlives compaction,

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any, Literal, TypeVar
 
@@ -78,6 +79,14 @@ class PageErrors:
         dropped = self.dropped
         self._seen, self._thrown, self.dropped = {}, {}, 0
         return taken, dropped
+
+    def so_far(self) -> tuple[dict[tuple[str, str, str], PageError], int]:
+        """All that is kept now, for :meth:`back_to`."""
+        return deepcopy(self._seen), self.dropped
+
+    def back_to(self, before: tuple[dict[tuple[str, str, str], PageError], int]) -> None:
+        """Forget what came since *before* was taken."""
+        (self._seen, self.dropped), self._thrown = before, {}
 
     def add(self, kind: ErrorKind, text: str, where: str = "") -> PageError | None:
         """Count one more; its entry, or None when there are too many different ones."""
