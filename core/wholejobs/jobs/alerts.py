@@ -85,7 +85,7 @@ async def answered_from_the_pocket(j: Job) -> None:
         await line.send("approve", **again)
     await window.end()
     equal(j.read("first.txt"), "a plan\n", "the copy")
-    equal((last["kind"], last["title"]), ("ended", "Done and checked"), "the alert at the end")
+    equal((last["kind"], last["title"]), ("ended", "Done"), "the alert at the end")
     # Pressed twice, or pressed on a line that was slow: the second one is told so, and no more.
     await line.send("deny", **press)
     equal((await line.wait("error"))["code"], "no_pending_approval", "the answer to a second press")
@@ -104,6 +104,11 @@ async def answered_from_the_pocket(j: Job) -> None:
     (over,) = [each for each in line.all("alert_over") if each["id"] == alert["id"]]
     equal((over["how"], over["text"]), ("over", "Answered."), "how the phone hears that")
     equal((still["kind"], still["tool_call_id"]), ("ended", None), "what is open when it is back")
+    if still["title"] == "Done":
+        # The list was ready before the alert about this turn's end, which then comes by itself.
+        still = await line.wait("alert")
+        equal((still["kind"], still["tool_call_id"]), ("ended", None), "the alert that comes then")
+    equal(still["title"], "Turn complete", "how the turn with the question ended")
     await line.send("alert_seen", ids=[still["id"]])
     await line.leave()
     await line.connect()
