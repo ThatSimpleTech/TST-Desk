@@ -47,7 +47,7 @@ if TYPE_CHECKING:
 #: The ``todo_loop`` kinds that ask about the whole work at the job's end.
 _LAST_CHECK = frozenset({"review_started", "compared"})
 #: What of it is kept with the turn, for a log that was shortened meanwhile.
-_PLACE = ("goal", "noted", "changed", "made", "news")
+_PLACE = ("goal", "noted", "changed", "made", "news", "replied")
 #: Where in ``TurnFile.place`` that stands.
 PLACE_KEY = "reply_sides"
 #: The app's own words in an older version's notes, which a reply may hold again.
@@ -108,7 +108,7 @@ class ReplySides:
         self._beside = ""  # what the person read beside the calls that run now
         self._changing: dict[str, str] = {}  # the calls that may be changing a file
         self._open = True  # the list has a step to tick off, or none is known yet
-        self._replied = False  # the agent's last response made no call
+        self.replied = False  # the agent's last response made no call
 
     def take(self, event: DaemonEvent) -> None:
         """The chat's next event."""
@@ -119,7 +119,7 @@ class ReplySides:
 
     def _read(self, event: DaemonEvent) -> None:
         if isinstance(event, AssistantModel | AssistantDelta):
-            self._replied = True
+            self.replied = True
         if isinstance(event, AssistantDelta):
             if event.response_id is not None and event.delta.strip():
                 if event.response_id != self._saying:
@@ -128,7 +128,7 @@ class ReplySides:
         elif isinstance(event, ToolCall):
             if event.worker_id is not None:
                 return
-            self._replied = False
+            self.replied = False
             if self._saying is not None:
                 self._saying, self._beside = None, "".join(self._words)
             if changes_the_work(event.name, event.arguments, self._root):
@@ -161,7 +161,7 @@ class ReplySides:
             if event.kind in _LAST_CHECK:
                 # The tick of a job of one step asks beside its calls (TD-5594): no report
                 # stands then, and the answer is it.
-                self.noted, self.changed, self.goal = self._replied, False, True
+                self.noted, self.changed, self.goal = self.replied, False, True
             elif event.kind == "sent_back" or event.asks_goal:
                 self.noted, self.goal = False, True
 

@@ -453,6 +453,21 @@ def test_what_answers_somebody_else_is_no_answer_to_the_app(
     assert _chat_text(reply_sides.sort_log(log)) == (f"{REPORT}\n\n{TOTAL}" if shown else REPORT)
 
 
+@pytest.mark.parametrize("called", [False, True], ids=["a reply stands", "beside its calls"])
+def test_a_restart_before_the_question_keeps_what_it_asks_after(called: bool) -> None:
+    """The log may have lost the reply meanwhile: ``turn.json`` says whether one stands."""
+    author = AssistantModel(session_id="s", response_id="a", tier="brain", model="m", seq=1)
+    words = AssistantDelta(session_id="s", response_id="a", delta=REPORT, seq=1)
+    asks = TodoLoop(session_id="s", kind="compared", round=0, asks_goal=True, seq=1)
+    before, after = reply_sides.ReplySides(), reply_sides.ReplySides()
+    for event in (author, words, *([_call("task_list")] if called else [])):
+        before.take(event)
+    after.put_back(json.loads(json.dumps(before.place())))
+    for sides in (before, after):
+        sides.take(asks)
+        assert sides.asked(step=False).last_check is not called
+
+
 # ── chats of an older version ────────────────────────────────────────────
 
 
