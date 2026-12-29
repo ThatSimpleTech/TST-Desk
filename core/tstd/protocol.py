@@ -1849,7 +1849,11 @@ class Shutdown(ClientMessage):
 #: jobs wait too; approve, deny, stop and resume still pass. `0`/`0` releases, and a
 #: release, a later drain or shutdown ends a drain's wait early. Loopback only
 #: (`loopback_only` for a phone or a paired computer). Answered with `drain_result`.
-#: Sent by `tst drain` (TD-5023).
+#: Sent by `tst drain` (TD-5023). With `between_steps` (additive, TD-5603) open turns
+#: needn't end: each waits at its next step, as `paused`, and `user_message`,
+#: `send_queued`, `submit_line_comments`, `fork_from` and `retry_turn` are taken; their
+#: turns begin after the hold. With `running` empty nothing is lost by a restart. Sent
+#: by the app before an update.
 class Drain(ClientMessage):
     """Let open turns finish ahead of a restart (TD-5023). Loopback only.
 
@@ -1859,10 +1863,15 @@ class Drain(ClientMessage):
     nothing. The hold ends by itself. ``timeout_s=0, hold_s=0`` releases
     a hold at once. Answered with ``drain_result``.
 
-    Sent by ``tst drain``, not by the window.
+    With ``between_steps`` a turn needn't end first (TD-5603): it waits at its
+    next step, listed as ``paused``, and goes on after the restart or when the
+    hold ends. Messages are taken meanwhile, and their turns begin then.
+
+    Sent by ``tst drain`` and, before an update, by the app; not by the window.
     """
 
     type: Literal["drain"] = "drain"
+    between_steps: bool = False
     #: 0..600, default 30.
     timeout_s: int = Field(default=30, ge=0, le=600)
     #: 0..600, default 120.
@@ -3738,6 +3747,9 @@ class HelloAck(BaseModel):
     #: for them. False on one that asked and is no paired phone. Absent from an older
     #: daemon.
     alerts: bool = False
+    #: TD-5603: this daemon's own version, for an app that finds one already at work.
+    #: Absent from an older daemon.
+    engine_version: str | None = None
 
 
 #: @reply
@@ -10311,7 +10323,11 @@ def parse_hello(raw: str) -> Hello:
 
 
 def build_hello_ack(
-    machine_id: str | None = None, desktop_name: str | None = None, *, alerts: bool = True
+    machine_id: str | None = None,
+    desktop_name: str | None = None,
+    *,
+    alerts: bool = True,
+    engine_version: str | None = None,
 ) -> str:
     """Build the server's handshake acknowledgement.
 
@@ -10323,6 +10339,7 @@ def build_hello_ack(
     ``retry_turn`` (TD-5530): it can run a failed turn again. ``alerts``
     (TD-5599): it sends a paired phone its alerts; False tells a client
     that asked for them and is no paired phone that none will come.
+    ``engine_version`` (TD-5603): this daemon's own.
     """
     payload: dict[str, Any] = {
         "type": "hello_ack",
@@ -10335,6 +10352,8 @@ def build_hello_ack(
         payload["machine_id"] = machine_id
     if desktop_name is not None:
         payload["desktop_name"] = desktop_name
+    if engine_version is not None:
+        payload["engine_version"] = engine_version
     return json.dumps(payload)
 
 

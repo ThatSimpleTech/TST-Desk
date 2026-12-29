@@ -3478,6 +3478,9 @@ async def agent_loop(
             # TD-5587: nothing of the next call is there yet. The counts are those before it.
             counted = (_iterations, router.turn_count, turn_step)
             await stands.at("call", n=len(messages))
+            if session.stays_between_steps:  # TD-5603: TST Desk is about to restart
+                await sit_out(session.wait_between_steps(), step=turn_step)
+                continue
             # 2a. Determine active tier via router
             tier = router.record_turn_start()
             cu_heavy = session_is_cu_heavy(session)

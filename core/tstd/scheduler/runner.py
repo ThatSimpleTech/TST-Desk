@@ -159,6 +159,11 @@ class InFlight:
     def release(self, job_id: str) -> None:
         self._runs.pop(job_id, None)
 
+    @property
+    def busy(self) -> bool:
+        """Some job's turn runs, or what follows it, as the sending of its report."""
+        return bool(self._runs)
+
     async def changed(self) -> None:
         if self._on_change is not None:
             await self._on_change()

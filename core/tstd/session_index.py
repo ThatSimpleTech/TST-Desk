@@ -714,7 +714,7 @@ class SessionIndex:
         newer version's folder (UPGRADE-02, TD-5574)."""
         if read_only() is None:
             return sqlite3.connect(self._path, check_same_thread=False)
-        # What its last quit left in the log is read with it (TD-5603), as in audit_conn.py.
+        # What its last quit left in the log is read with it (TD-5603).
         wal = self._path.with_name(INDEX_FILE + "-wal").exists()
         uri = f"{self._path.absolute().as_uri()}?mode=ro" + ("" if wal else "&immutable=1")
         return sqlite3.connect(uri, uri=True, check_same_thread=False)

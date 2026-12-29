@@ -265,7 +265,7 @@ async def test_a_held_message_sent_into_the_pause_goes_on_with_it(
         await wait_for_state(session, "paused", 8.0)
         called = len(mock.calls)
         held = QueuedUserMessage.plain(TYPED)
-        await session.restore_held([held])
+        await session.restore_queue([held])
 
         assert await session.send_held(held.id)
         await wait_for_turn(session, 1, 8.0)

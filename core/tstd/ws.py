@@ -41,6 +41,7 @@ from weakref import WeakSet
 import websockets.exceptions
 from websockets.asyncio.server import Server, ServerConnection, serve
 
+from . import __version__
 from .attachments import WS_MAX_FRAME_BYTES
 from .data_version import read_only
 from .identity import load_or_mint_machine_id
@@ -246,6 +247,8 @@ class WebSocketServer:
         machine_id: str | None = None,
     ) -> None:
         self.data_dir = data_dir
+        #: The port file says that this engine outlives its app (TD-5603).
+        self.outlive = False
         # 0 is a random port. A fixed one keeps a saved phone working
         # across restarts (TD-5005); if it is taken, start() falls back.
         self._preferred_port = port
@@ -347,6 +350,12 @@ class WebSocketServer:
 
     def viewer_connections(self) -> list[ServerConnection]:
         return [conn for conn, peer in self._peers.items() if peer.viewer]
+
+    def used_here(self) -> bool:
+        """Someone on this computer is connected: the app, or a ``tst`` command."""
+        return any(
+            not (peer.remote or peer.machine or peer.alerts) for peer in self._peers.values()
+        )
 
     def everyone_elsewhere(self) -> bool:
         """Someone is connected, and every connection is a phone or another computer.
@@ -669,7 +678,7 @@ class WebSocketServer:
                     extra={"extra_fields": {"bind": extra, "error": e.strerror or str(e)}},
                 )
 
-        write_port_file(self.data_dir, self._port, self._token)
+        write_port_file(self.data_dir, self._port, self._token, outlive=self.outlive)
         # A 127.0.0.1 extra is still loopback — no remote token. Tests may
         # inject is_remote_connection without binding a second host.
         if (
@@ -1009,6 +1018,7 @@ class WebSocketServer:
                     machine_id=self._machine_id,
                     desktop_name=desktop_name(),
                     alerts=peer.alerts or ALERTS_FEATURE not in hello.features,
+                    engine_version=__version__,
                 )
             )
             if peer.alerts:

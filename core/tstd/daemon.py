@@ -23,7 +23,7 @@ import uuid
 from collections.abc import Callable, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, TypeVar, cast
 from urllib.parse import urlsplit
@@ -232,6 +232,7 @@ from .dictation import (
     write_switch,
 )
 from .discovery import resolve_tier_slugs
+from .drain_hold import DrainHold
 from .earlier_messages import with_earlier
 from .effort import effort_record, read_effort_record
 from .endpoint_gate import EndpointGates
@@ -1254,57 +1255,20 @@ _TURN_STARTS = (
     StartAutonomy,
     RunJob,
 )
+#: Those of them that an update's hold takes (TD-5603): the chat has the message, and its
+#: turn begins after the restart, or when none comes.
+_TAKEN_BETWEEN_STEPS = (UserMessage, SubmitLineComments, SendQueued, ForkFrom, RetryTurn)
 
 
-class DrainHold:
-    """When new local turns are refused (TD-5023).
+def _works(sess: Session) -> bool:
+    """A quit now would cut a step of the chat's turn, or a copy being merged back (TD-5605)."""
+    return sess.folder_busy is not None or sess.in_a_step
 
-    A ``drain`` holds for a while and the hold ends by itself, so a drain
-    nobody follows with a restart never leaves the daemon refusing
-    messages. Shutdown closes it for good. The check runs on the
-    monotonic clock; ``until`` is the wall-clock time the reply names.
-    """
 
-    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
-        self._clock = clock
-        self._ends: float | None = None
-        self._until: datetime | None = None
-        self._closed = False
-        self._generation = 0
-
-    @property
-    def active(self) -> bool:
-        return self._closed or (self._ends is not None and self._clock() < self._ends)
-
-    @property
-    def until(self) -> str | None:
-        """ISO time the hold ends, or None when there is no timed hold."""
-        if self._closed or self._until is None or not self.active:
-            return None
-        return self._until.isoformat()
-
-    @property
-    def generation(self) -> int:
-        """Bumped by every :meth:`hold_for`, so a drain sees it was replaced."""
-        return self._generation
-
-    def hold_for(self, seconds: float) -> int:
-        """Refuse new turns for *seconds* from now; 0 releases the hold.
-
-        Returns the new :attr:`generation`.
-        """
-        self._generation += 1
-        if seconds <= 0:
-            self._ends = None
-            self._until = None
-        else:
-            self._ends = self._clock() + seconds
-            self._until = datetime.now(UTC) + timedelta(seconds=seconds)
-        return self._generation
-
-    def close(self) -> None:
-        """Shutdown: refuse new turns until the process ends."""
-        self._closed = True
+def _busy_now(sess: Session) -> bool:
+    """:func:`_works`, or a model call beside the chat's turns that nothing makes again:
+    a review, ``/compact``, the summary for the memory (TD-5603)."""
+    return _works(sess) or sess.review_in_flight or sess.side_work_in_flight
 
 
 def _parent_alive(pid: int) -> bool:
@@ -1755,6 +1719,7 @@ class Daemon:
         data_dir: Path | None = None,
         provider: ProviderLike | None = None,
         parent_pid: int | None = None,
+        outlive: bool = False,
         notify_send: NotifySendFn | None = None,
         scheduler_tick: float = 15.0,
         interfaces: InterfaceEnumerator | None = None,
@@ -1915,6 +1880,8 @@ class Daemon:
         self._newest_setup: tuple[int, SetupState] | None = None
         # When set, a watchdog task shuts the daemon down if this host dies.
         self._parent_pid = parent_pid
+        #: Work that is going on ends before the engine does, also without its app (TD-5603).
+        self._outlives = outlive
         self._parent_poll_interval = 1.0
         # session_id -> set of attached connections
         self._attached_clients: dict[str, set[Any]] = {}
@@ -1999,6 +1966,7 @@ class Daemon:
             on_device_presence=self._on_device_presence,
             on_handshake=self._on_handshake,
         )
+        self.ws_server.outlive = outlive
         self.phone_alerts = PhoneAlerts(
             self.ws_server.deliver, self.remote_devices.begins_alerts, self._chat_name
         )
@@ -4643,44 +4611,56 @@ class Daemon:
         self._shutdown_event.set()
         self._shutdown_budget.arm(self.data_dir)
 
+    def _takes_now(self, msg: ClientMessageT) -> bool:
+        """Whether *msg* is taken though a drain holds: its turn begins afterwards (TD-5603).
+
+        Not what a restart would lose: the answer that a ``tst run`` waits for, and in a chat
+        whose turns don't go on afterwards (Grok, unattended) anything but plain words.
+        """
+        if not self._drain.takes_messages or not isinstance(msg, _TAKEN_BETWEEN_STEPS):
+            return False
+        words = isinstance(msg, UserMessage) and not msg.attachments
+        if isinstance(msg, UserMessage) and not msg.wait_for_server:
+            return False
+        found = self.session_registry.get(msg.session_id)
+        return found is None or found.turns_go_on or words
+
     async def _open_local_turns(self) -> tuple[list[str], list[str], list[str]]:
         """``(running, paused, awaiting_approval)``: ids of this computer's open turns.
 
         The registry holds only local sessions; a bridged row lives in the
         hub. Only a running turn can finish by itself. A paused one (at
         a cap) and one parked on an approval wait on the person, so each is
-        listed apart (TD-5155).
+        listed apart (TD-5155). So is one that waits for its model server,
+        maybe for hours, or stands between two steps for the drain (TD-5603):
+        a restart goes on with both.
         """
-        groups: dict[str, list[str]] = {"running": [], "paused": [], "awaiting_approval": []}
+        running: list[str] = []
+        paused: list[str] = []
+        waiting: list[str] = []
         for sess in await self.session_registry.list_sessions():
-            if sess.folder_busy is not None:  # a copy being merged back ends by itself (TD-5605)
-                groups["running"].append(sess.id)
-                continue
-            if not sess.at_work:
-                continue
-            # A turn that waits for its model server may wait for hours, and a
-            # restart goes on with it: an update does not wait for it, and it
-            # is listed with the paused ones.
-            state = "paused" if sess.server_wait.waiting else sess.state
-            groups.get(state, groups["running"]).append(sess.id)
-        return groups["running"], groups["paused"], groups["awaiting_approval"]
+            if _busy_now(sess):
+                running.append(sess.id)
+            elif sess.at_work:
+                (waiting if sess.state == "awaiting_approval" else paused).append(sess.id)
+        return running, paused, waiting
 
     async def _wait_for_open_turns(
-        self, seconds: float, *, stop: Callable[[], bool] | None = None
+        self,
+        seconds: float,
+        *,
+        stop: Callable[[], bool] | None = None,
+        busy: Callable[[Session], bool] = _works,
     ) -> None:
-        """Poll until no local turn is still working, *seconds* pass, or *stop*.
+        """Poll until no local chat is *busy* any more, *seconds* pass, or *stop*.
 
-        Only a ``running`` turn can finish by itself. One parked on an
-        approval or paused for the person is not waited on.
+        A turn parked on an approval, paused for the person or held between
+        two steps is not waited on (``Session.in_a_step``).
         """
         deadline = time.monotonic() + seconds
         while stop is None or not stop():
             sessions = await self.session_registry.list_sessions()
-            if not any(
-                s.folder_busy is not None
-                or (s.at_work and s.state == "running" and not s.server_wait.waiting)
-                for s in sessions
-            ):
+            if not any(busy(sess) for sess in sessions):
                 return
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -4689,6 +4669,9 @@ class Daemon:
 
     async def _drain_turns(self, msg: Drain) -> str:
         """Hold new local turns, let open ones finish, save, answer (TD-5023).
+
+        With ``between_steps`` the open ones needn't finish: each waits at its
+        next step, messages are taken, and a restart goes on from there (TD-5603).
 
         The hold covers the wait and then ``hold_s`` more: long enough to
         swap the build and restart the host, and it ends by itself. 0/0
@@ -4704,14 +4687,15 @@ class Daemon:
         if release:
             self._drain.hold_for(0)
         else:
-            mine = self._drain.hold_for(msg.timeout_s + msg.hold_s)
+            between = msg.between_steps
+            mine = self._drain.hold_for(msg.timeout_s + msg.hold_s, between_steps=between)
 
             def superseded() -> bool:
                 return self._shutdown_event.is_set() or self._drain.generation != mine
 
-            await self._wait_for_open_turns(msg.timeout_s, stop=superseded)
+            await self._wait_for_open_turns(msg.timeout_s, stop=superseded, busy=_busy_now)
             if not superseded():
-                self._drain.hold_for(msg.hold_s)
+                self._drain.hold_for(msg.hold_s, between_steps=between)
             for sess in await self.session_registry.list_sessions():
                 if sess.state not in TERMINAL_STATES:
                     await sess.conversation_changed()
@@ -4896,6 +4880,10 @@ class Daemon:
         elif has_conversation and (stood := await self._stood(record)) is not None:
             # At its start the log may not have the message yet (``not_in_the_log``).
             goes_on = "works" if cut_off or stood.step["at"] == "start" else None
+        if goes_on is None and has_conversation:
+            rows = await asyncio.to_thread(self._session_persist.load_queue, record.session_id)
+            if any(row.get("came_in_hold") for row in rows):
+                goes_on = "works"  # its message came before the restart, and begins (TD-5603)
         return state, tail.last_seq if tail is not None else 0, cut_off and not goes_on, goes_on
 
     async def _index_behind(self, session_id: str, tail: LogTail | None) -> bool:
@@ -5313,14 +5301,27 @@ class Daemon:
 
         The host can be force-killed in a way no destructor catches, so the
         daemon must notice on its own. ``--parent-pid`` is the contract that
-        makes this testable without the real Tauri host.
+        makes this testable without the real Tauri host. With ``--outlive``
+        it goes on until nothing is left to do (TD-5603).
         """
         while not self._shutdown_event.is_set():
-            if not _parent_alive(parent_pid):
+            if not _parent_alive(parent_pid) and not (self._outlives and await self._is_needed()):
                 self._request_shutdown("host_gone")
                 log.warning("parent process gone, shutting down to avoid orphan")
                 return
             await asyncio.sleep(self._parent_poll_interval)
+
+    async def _is_needed(self) -> bool:
+        """Whether the engine stays without the app that started it (TD-5603).
+
+        For a window or a command on this computer that is connected, for the chats that a
+        start has yet to look at, and for any that is at work: also one that waits for the
+        person or its model server. A phone that is connected keeps no engine: it starts none.
+        """
+        if self.ws_server.used_here() or not self._restore_done.is_set() or self._in_flight.busy:
+            return True
+        sessions = await self.session_registry.list_sessions()
+        return any(sess.at_work or _busy_now(sess) for sess in sessions)
 
     async def _persist_event(self, session_id: str, event: DaemonEvent) -> AppendResult:
         """Append *event* to its chat's log and the search index, in seq order."""
@@ -5778,7 +5779,7 @@ class Daemon:
         # TD-5023: after the hub, so a bridged id was already forwarded to
         # the computer that runs it. Approve, deny and stop still pass, so
         # open turns can finish.
-        if isinstance(msg, _TURN_STARTS) and self._drain.active:
+        if isinstance(msg, _TURN_STARTS) and self._drain.active and not self._takes_now(msg):
             sid = getattr(msg, "session_id", None)
             return build_error(
                 "daemon_draining",
@@ -5953,7 +5954,7 @@ class Daemon:
             # Extraction awaited (TD-5131): a drain or the session's end
             # that began meanwhile still holds, as if it came first.
             if msg.attachments:
-                if self._drain.active:
+                if self._drain.active and not self._takes_now(msg):
                     return build_error(
                         "daemon_draining",
                         DRAINING_MESSAGE,
@@ -7803,7 +7804,7 @@ class Daemon:
         elif no_log:
             await sess.event_log.add(ChatRecovered(session_id=session_id, lost="log", seq=1))
         # TD-5155: messages accepted before the stop come back held.
-        await restore_queue(sess, rows, events)
+        follow = await restore_queue(sess, rows, events)
         # TD-5508: and are known by their ids, as is every message before
         # them. The queue and the log cover an id whose own line was not saved.
         sess.accepted.restore(
@@ -7852,6 +7853,7 @@ class Daemon:
             await close_calls(sess, lost)
         if goes_on:
             sess.run_last_turn(resumed=True)
+        sess.follow_turn(follow)
         log.info(
             "revived session",
             extra={
@@ -8410,6 +8412,7 @@ class Daemon:
             await write_off_loop(self._session_persist.save_turn, sess.id, row)
 
         sess._turn_hook = _keep_turn
+        sess.hold = self._drain
 
         async def _save_asks(row: dict[str, Any] | None) -> None:
             await write_off_loop(self._session_persist.save_asks, sess.id, row)
@@ -11342,6 +11345,12 @@ def main() -> None:
         help="Host process PID to watch: if it exits, the daemon shuts down "
         "instead of becoming an orphan (set by the Tauri host).",
     )
+    parser.add_argument(
+        "--outlive",
+        action="store_true",
+        help="With --parent-pid: once the host is gone, shut down only when no chat is at "
+        "work and no window on this computer is connected (set by the Tauri host).",
+    )
     args = parser.parse_args()
 
     # One resolution for the log file and the daemon. Passing None would
@@ -11369,7 +11378,12 @@ def main() -> None:
 
     async def _run() -> None:
         heartbeat.advance("loading")
-        daemon = Daemon(data_dir=data_dir, parent_pid=args.parent_pid, start_heartbeat=heartbeat)
+        daemon = Daemon(
+            data_dir=data_dir,
+            parent_pid=args.parent_pid,
+            outlive=args.outlive,
+            start_heartbeat=heartbeat,
+        )
         heartbeat.advance("loaded")
         await daemon.run()
 
