@@ -110,13 +110,15 @@ export function resolveShortcut(
 		if (context.modalOpen) return "close-modal";
 		if (context.rowMenuOpen === true) return "close-row-menu";
 		if (context.moreOpen === true) return "close-more";
+		// The voice first, wherever the cursor is: from the message box Escape stopped
+		// the running turn, and the voice read on (TD-5605). The next one stops the turn.
+		if (context.readingAloud === true) return "stop-reading";
 		// Escape cancels a turn only from the composer (TD-5406, A11Y-03).
 		// Pressed anywhere else it is a dismissal key: assistive technology
 		// users press it to close a tooltip or a popover, and it used to
 		// throw away a running, paid turn. The Stop button cancels from
 		// anywhere.
-		if (context.turnLive && context.composerFocused === true) return "cancel-turn";
-		return context.readingAloud === true ? "stop-reading" : null;
+		return context.turnLive && context.composerFocused === true ? "cancel-turn" : null;
 	}
 	// ⌘, on macOS, Ctrl+, elsewhere — opens settings (TD-1703). It used to
 	// reopen the wizard; the wizard is first-run only now, so the key that
