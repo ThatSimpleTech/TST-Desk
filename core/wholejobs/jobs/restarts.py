@@ -56,7 +56,9 @@ async def waiting_messages_after_two_hard_stops(j: Job) -> None:
     await window.show(window.chat)
     await window.sees("One and ")
     equal(len(window.all("turn_resumed")), 1, "the lines that say it goes on")
-    equal(window.all("queued_messages"), [], "messages that wait for the person already")
+    (told,) = window.all("queued_messages")
+    equal(told["messages"], [], "messages that wait for the person already")
+    equal([message["content"] for message in told["following"]], texts, "messages shown as sent")
     await j.saved("One and ")
     await j.engine.kill()
 

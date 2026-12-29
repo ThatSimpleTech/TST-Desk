@@ -186,6 +186,13 @@ that ran at that moment ends in the middle. Stop the daemon promptly
 after `tst drain` returns, or use `--strict` when someone may be at the
 window (TD-5158).
 
+`tst stop` ends everything instead, also when no window is open: each open
+turn ends as Stop ends it, commands in the background end, and then the
+daemon. Nothing goes on by itself after the next start, and a message that
+waited behind a turn waits for Send (TD-5603). It names what it stopped and
+says how many scheduled jobs won't run meanwhile. An open app starts its
+daemon again, so quit the app first.
+
 The restarted daemon starts without a hold; `tst drain --release` lifts it
 if you call the deploy off. A turn cut anyway is closed as "Not finished"
 when the daemon comes back (TD-5018), and a second `tstd` on the same data

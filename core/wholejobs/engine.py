@@ -62,6 +62,8 @@ class Engine:
         self.command = list(command)
         #: The word the app gives it for its log; a job may change it before a start.
         self.log_level = "INFO"
+        #: The app starts it so that it goes on without the app until its work is done.
+        self.outlives = False
         self.port = 0
         self.token = ""
         #: How each start went, for the recording.
@@ -89,6 +91,7 @@ class Engine:
             *self.command,
             *("--data-dir", str(box.DATA), "--parent-pid", str(parent or os.getpid())),
             *("--log-level", self.log_level),
+            *(["--outlive"] if self.outlives else []),
         ]
 
     async def start(self, parent: int | None = None) -> None:

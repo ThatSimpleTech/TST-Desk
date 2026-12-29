@@ -163,6 +163,11 @@ class InFlight:
     def release(self, job_id: str) -> None:
         self._runs.pop(job_id, None)
 
+    @property
+    def busy(self) -> bool:
+        """Some job's turn runs, or what follows it, as the sending of its report."""
+        return bool(self._runs)
+
     async def changed(self) -> None:
         if self._on_change is not None:
             await self._on_change()
@@ -180,6 +185,10 @@ class InFlight:
     def stopping(self, job_id: str) -> bool:
         """Whether Stop was asked for and the turn has not ended yet."""
         return self.running(job_id) and self._runs[job_id].stop_asked.is_set()
+
+    def stop_all(self, by: Approver = TST_DESK) -> None:
+        for job_id in list(self._runs):
+            self.stop(job_id, by)
 
     def stop(self, job_id: str, by: Approver = TST_DESK) -> None:
         """Ask for the run's turn to end. Nothing running is nothing to stop."""

@@ -440,10 +440,10 @@ class SendQueued(ClientMessage):
     queued_id: str
 
 
-#: @guide Drop a message a restart left held, unsent (TD-5155). An id that is no longer
-#: held is `queued_not_found`.
+#: @guide Drop a message a restart left, unsent (TD-5155): a held one, or one that waits
+#: for its turn (TD-5587). An id that is neither, as its turn began, is `queued_not_found`.
 class RemoveQueued(ClientMessage):
-    """Drop a message a restart left held, unsent (TD-5155)."""
+    """Drop a message a restart left, held or following, unsent (TD-5155)."""
 
     type: Literal["remove_queued"] = "remove_queued"
     session_id: str
@@ -1836,11 +1836,15 @@ class EndSession(ClientMessage):
 
 
 #: @guide Ask the daemon to shut down cleanly. Sent by the supervising host.
+#: `stop_work` stops every open turn first, as the person's Stop does (TD-5603).
 #: `loopback_only` from any phone, granted or not (TD-5301).
 class Shutdown(ClientMessage):
     """Ask the daemon to shut down cleanly (sent by the supervising host)."""
 
     type: Literal["shutdown"] = "shutdown"
+    #: TD-5603: end all work first, as Stop does in each chat, so that none of it goes on
+    #: after the next start. Without it, open turns go on then.
+    stop_work: bool = False
 
 
 #: @guide Before a restart: wait up to `timeout_s` for open turns (not for one that
@@ -1851,7 +1855,11 @@ class Shutdown(ClientMessage):
 #: jobs wait too; approve, deny, stop and resume still pass. `0`/`0` releases, and a
 #: release, a later drain or shutdown ends a drain's wait early. Loopback only
 #: (`loopback_only` for a phone or a paired computer). Answered with `drain_result`.
-#: Sent by `tst drain` (TD-5023).
+#: Sent by `tst drain` (TD-5023). With `between_steps` (additive, TD-5603) open turns
+#: needn't end: each waits at its next step, as `paused`, and `user_message`,
+#: `send_queued`, `submit_line_comments`, `fork_from` and `retry_turn` are taken; their
+#: turns begin after the hold. With `running` empty nothing is lost by a restart. Sent
+#: by the app before an update.
 class Drain(ClientMessage):
     """Let open turns finish ahead of a restart (TD-5023). Loopback only.
 
@@ -1861,10 +1869,15 @@ class Drain(ClientMessage):
     nothing. The hold ends by itself. ``timeout_s=0, hold_s=0`` releases
     a hold at once. Answered with ``drain_result``.
 
-    Sent by ``tst drain``, not by the window.
+    With ``between_steps`` a turn needn't end first (TD-5603): it waits at its
+    next step, listed as ``paused``, and goes on after the restart or when the
+    hold ends. Messages are taken meanwhile, and their turns begin then.
+
+    Sent by ``tst drain`` and, before an update, by the app; not by the window.
     """
 
     type: Literal["drain"] = "drain"
+    between_steps: bool = False
     #: 0..600, default 30.
     timeout_s: int = Field(default=30, ge=0, le=600)
     #: 0..600, default 120.
@@ -3720,7 +3733,7 @@ class GoogleDisconnect(ClientMessage):
 
 
 #: @reply
-#: @omits machine_id, desktop_name
+#: @omits machine_id, desktop_name, engine_version
 class HelloAck(BaseModel):
     """Out-of-band handshake reply to ``hello``. Not a sequenced daemon event.
 
@@ -3742,6 +3755,9 @@ class HelloAck(BaseModel):
     #: for them. False on one that asked and is no paired phone. Absent from an older
     #: daemon.
     alerts: bool = False
+    #: TD-5603: this daemon's own version, for an app that finds one already at work.
+    #: Absent from an older daemon.
+    engine_version: str | None = None
 
 
 #: @reply
@@ -4130,17 +4146,19 @@ class QueuedMessageEntry(BaseModel):
 #: @always messages
 #: @guide The messages a restart left held, in order, whole each time (TD-5155):
 #: `queued_id`, `content` (what the `user_turn` will show) and `images_dropped`
-#: (attached images that are not there any more). What follows a turn that goes on by
-#: itself is not in it (TD-5587). Logged after a restart that left any
+#: (attached images that are not there any more). Nothing in it is sent until the person
+#: picks Send. `following` names in the same way those that wait for a turn that goes on
+#: after the restart, or that came while TST Desk was about to restart: each begins by
+#: itself, and is no longer waiting once a `user_turn` has its id (TD-5587).
+#: `remove_queued` takes one out before that. Logged after a restart that left any
 #: and on every `send_queued` or `remove_queued`, and logged again when the log window
-#: trimmed the last one away, so the latest in a replay is the list. Nothing in it is
-#: sent until the person picks Send.
+#: trimmed the last one away, so the latest in a replay is the list.
 class QueuedMessages(DaemonEvent):
     """The session's held messages, in order, whole each time (TD-5155).
 
     A message the daemon accepted but no turn had started when it stopped
-    comes back here instead of being sent, unless the turn it waited behind
-    goes on by itself: the person picks ``send_queued`` or ``remove_queued``.
+    comes back here instead of being sent: the person picks ``send_queued`` or
+    ``remove_queued``. In ``following`` are those that begin by themselves.
     Logged when the list changes and after a restart that left any, so the
     latest one in a replay is the list.
     """
@@ -4148,6 +4166,7 @@ class QueuedMessages(DaemonEvent):
     type: Literal["queued_messages"] = "queued_messages"
     session_id: str
     messages: list[QueuedMessageEntry] = Field(default_factory=list)
+    following: list[QueuedMessageEntry] = Field(default_factory=list)
 
 
 #: @guide A streamed chunk of assistant output. Additive `response_id` names the model
@@ -10431,7 +10450,11 @@ def parse_hello(raw: str) -> Hello:
 
 
 def build_hello_ack(
-    machine_id: str | None = None, desktop_name: str | None = None, *, alerts: bool = True
+    machine_id: str | None = None,
+    desktop_name: str | None = None,
+    *,
+    alerts: bool = True,
+    engine_version: str | None = None,
 ) -> str:
     """Build the server's handshake acknowledgement.
 
@@ -10443,6 +10466,7 @@ def build_hello_ack(
     ``retry_turn`` (TD-5530): it can run a failed turn again. ``alerts``
     (TD-5599): it sends a paired phone its alerts; False tells a client
     that asked for them and is no paired phone that none will come.
+    ``engine_version`` (TD-5603): this daemon's own.
     """
     payload: dict[str, Any] = {
         "type": "hello_ack",
@@ -10455,6 +10479,8 @@ def build_hello_ack(
         payload["machine_id"] = machine_id
     if desktop_name is not None:
         payload["desktop_name"] = desktop_name
+    if engine_version is not None:
+        payload["engine_version"] = engine_version
     return json.dumps(payload)
 
 

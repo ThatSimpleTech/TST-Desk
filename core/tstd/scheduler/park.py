@@ -103,18 +103,23 @@ async def await_turn_or_approval(session: Session, budget: float) -> bool:
     max-run stop, which is not a transient retry. A turn that never
     asks for approval still uses that budget.
     """
-    deadline = time.monotonic() + budget
+    looked = time.monotonic()
+    deadline = looked + budget
     seen = session.event_log.last_seq
     while True:
+        now = time.monotonic()
+        if session.held_between_steps:  # for an update (TD-5603): that is not its time
+            deadline += now - looked
+        looked = now
         # A turn that already finished is not parked, even if it passed
         # through an approval the poll did not see in time.
         if _turn_done(session) or chat_ended(session):
             return False
         if _waits_for_person(session):
             return True
-        if time.monotonic() >= deadline:
-            break
         remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
         try:
             seen = await in_time(
                 session.event_log.wait_for_new_event(seen),

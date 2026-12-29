@@ -64,6 +64,10 @@ def _said(session: Session) -> list[str]:
     return [e.content for e in _of(session, UserTurn)]
 
 
+def _said_to(messages: list[ChatMessage]) -> list[ChatMessage]:
+    return [m for m in messages if m.role == "user"]
+
+
 def _held(session: Session) -> list[str]:
     lists = _of(session, QueuedMessages)
     shown = [m.queued_id for m in lists[-1].messages] if lists else []
@@ -71,8 +75,15 @@ def _held(session: Session) -> list[str]:
     return [m.display for m in session.held_messages]
 
 
+def _listed(session: Session) -> list[str]:
+    """What the window shows as sent and not begun yet."""
+    newest = _of(session, QueuedMessages)[-1].following
+    assert [m.queued_id for m in newest] == [m.id for m in session.following_messages]
+    return [m.content for m in newest]
+
+
 def _asked_of(mock: MockProvider) -> list[ChatMessage]:
-    return [m for call in mock.calls for m in call.messages if m.role == "user"]
+    return [m for call in mock.calls for m in _said_to(call.messages)]
 
 
 async def _nothing_more(session: Session, turns: int) -> None:
@@ -107,12 +118,57 @@ async def test_the_messages_that_waited_follow_the_turn_that_goes_on(
         assert _said(session) == ["Go.", "Only the blue one.", shown.display, "And this."]
         steer = _of(session, UserTurn)[1].steer
         assert steer is not None and steer.turn_id == _of(session, UserTurn)[0].turn_id
-        assert not _of(session, QueuedMessages) and _held(session) == []
+        (listed,) = _of(session, QueuedMessages)
+        waited = [shown.display, "And this.", "Only the blue one."]
+        assert [(m.content, m.images_dropped) for m in listed.following] == [
+            (text, 0) for text in waited
+        ]
+        assert not listed.messages and _held(session) == []
+        assert session.following_messages == []
         # The picture is there, too.
         assert any(isinstance(m.content, list) and PICTURE in m.content for m in _asked_of(mock))
         await _nothing_more(session, 3)
         assert not list((after / "sessions" / first.id).glob("queued*"))
     assert (work / "log.txt").read_text() == "begun\n"
+
+
+async def test_what_follows_is_listed_until_its_turn_and_can_be_taken_out(
+    tmp_path: Path, work: Path
+) -> None:
+    data = tmp_path / "d"
+
+    def again(messages: list[ChatMessage]) -> Script:
+        """The turn that goes on begins the long command anew, so the others wait."""
+        return _call("shell", command=_LONG) if len(_said_to(messages)) == 1 else _say("Yes.")
+
+    async with _daemon(data, again) as (daemon, _):
+        first = await _asked(daemon, work, "Go.")
+        await _at_the_long_one(first, work)
+        for text in ("Two.", "Three.", "Four."):
+            await first.add_user_message(text)
+        copy = _crash(data, tmp_path / "copy")
+    async with _daemon(copy, again) as (daemon, _):
+        session = _chat(daemon, first.id)
+        await _until(lambda: (work / "log.txt").read_text().count("begun") == 2, 20.0)
+        assert _listed(session) == ["Two.", "Three.", "Four."] and _held(session) == []
+        two, three, _four = (m.id for m in session.following_messages)
+
+        async def asks(what: str, queued_id: str) -> str | None:
+            frame = {"type": what, "session_id": session.id, "queued_id": queued_id}
+            refused = await daemon._dispatch_message(json.dumps(frame), None)
+            return None if refused is None else str(json.loads(refused)["code"])
+
+        assert await asks("send_queued", two) == "queued_not_found"  # nobody has to send it
+        assert await asks("remove_queued", two) is None
+        assert _listed(session) == ["Three.", "Four."]
+        rows = daemon._session_persist.load_queue(session.id)
+        assert [row["display"] for row in rows] == ["Three.", "Four."]
+        assert session.pending_user_messages == 2
+        await session.stop_turn()
+        await _ended(session, 3)
+        assert _said(session) == ["Go.", "Three.", "Four."]
+        assert await asks("remove_queued", three) == "queued_not_found"
+        await _nothing_more(session, 3)
 
 
 async def _waits_for_send(daemon: Any, sid: str, texts: list[str], turns: int) -> Session:
@@ -234,6 +290,7 @@ async def test_what_a_command_sent_waits_while_the_others_follow(
         session = _chat(daemon, first.id)
         assert not (await _ended(session, 2)).failed
         assert _said(session) == ["Go.", "Two."] and _held(session) == ["run one", "run two"]
+        assert [m.content for m in _of(session, QueuedMessages)[-1].following] == ["Two."]
         await _nothing_more(session, 2)
 
 

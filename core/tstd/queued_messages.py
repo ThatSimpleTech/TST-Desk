@@ -13,6 +13,8 @@ behind it follow it, as they would have without the restart (TD-5587). After a
 Stop, a pause or a second crash, and when that turn cannot go on, they come back
 *held*: logged as ``queued_messages`` and sent only when the person picks Send
 (AGENTS §2.3, TD-5018). A held one stays held until then, whatever comes after.
+What came while TST Desk was about to restart begins by itself in any case
+(TD-5603).
 
 The pictures of a message are in a file of their own beside the queue, written
 once (``SessionPersist.save_queue``). A message whose pictures are not there any
@@ -106,6 +108,8 @@ def queue_rows(messages: Sequence[QueuedUserMessage]) -> list[dict[str, Any]]:
             rows[-1]["typed"] = message.typed
         if message.autonomy_step:
             rows[-1]["autonomy_step"] = True
+        if message.came_in_hold:
+            rows[-1]["came_in_hold"] = True
         if message.sent is not None:
             rows[-1]["sent"] = {"at": message.sent.at.isoformat(), "zone": message.sent.zone}
         if message.attachments:
@@ -215,6 +219,7 @@ def messages_from_rows(rows: Sequence[dict[str, Any]]) -> list[QueuedUserMessage
                 typed=row["typed"] if isinstance(row.get("typed"), str) else None,
                 attachments=_attachments(row),
                 autonomy_step=row.get("autonomy_step") is True,
+                came_in_hold=row.get("came_in_hold") is True,
                 sent=_sent(row),
                 held=row.get("held") is True,
                 steer_into=joins if isinstance(joins, str) else None,
@@ -294,14 +299,15 @@ async def restore_queue(
     goes_on: bool = False,
 ) -> list[QueuedUserMessage]:
     """Take over what the last daemon left queued (TD-5155). Returns the messages that
-    follow the turn that goes on, for :meth:`Session.follow_turn`; the others are held.
+    begin by themselves, for :meth:`Session.follow_turn`; the others are held.
 
     *goes_on*: the turn that was cut goes on and nobody has to let it (TD-5587). What was
-    held before stays held, and so does what a ``tst run`` sent.
+    held before stays held, and so does what a ``tst run`` sent. What came while that
+    daemon was about to restart is never held (TD-5603).
 
     Runs after the persist hooks are attached. A message whose
     ``user_turn`` is in *events* already started, so it is not held again.
-    The list is logged when anything is held, and also when the log's
+    The list is logged when anything is left, and also when the log's
     last list named messages that are gone, so a replay never shows a row
     the daemon no longer has.
     """
@@ -310,19 +316,21 @@ async def restore_queue(
     started = {e.turn_id for e in events if isinstance(e, UserTurn)}
     last = next((e for e in reversed(events) if isinstance(e, QueuedMessages)), None)
     named = {m.queued_id for m in last.messages} if last is not None else set()
+    followed = last is not None and bool(last.following)
     held: list[QueuedUserMessage] = []
     follow: list[QueuedUserMessage] = []
     for message in messages_from_rows(rows):
         if message.id in started:
             continue
         theirs = message.wait_for_server and message.run_permissions is None
-        if goes_on and theirs and not message.held and message.id not in named:
-            follow.append(message)
+        waited = goes_on and theirs and not message.held and message.id not in named
+        if waited or message.came_in_hold:
+            follow.append(message if goes_on else replace(message, steer_into=None))
         else:
             held.append(replace(message, held=True, steer_into=None, wait_for_server=True))
     if rows:
         await sess.restore_queue(held, follow)
-    if held or named:
+    if held or named or followed or sess.following_messages:
         await sess.log_held_messages()
     if held or follow:
         log.info(
@@ -339,13 +347,13 @@ async def restore_queue(
 
 
 async def keep_held_visible(sess: Session) -> None:
-    """Log the held list again when the log window no longer has it.
+    """Log what a restart left again when the log window no longer has it.
 
     The event log keeps the newest events only, so a long session can
-    trim the last ``queued_messages`` away while messages are still held.
+    trim the last ``queued_messages`` away while messages still wait.
     A window attaching then would not see them.
     """
-    if not sess.held_messages:
+    if not (sess.held_messages or sess.following_messages):
         return
     if any(isinstance(e, QueuedMessages) for e in sess.event_log.all_events):
         return

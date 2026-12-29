@@ -25793,3 +25793,47 @@ Left as it was:
   Another time or a pause leaves that alone. Who proposed the job in the first place stays as it was.
 - An older window shows no card for a proposed pause: the text of the job is empty there. It would have shown a card
   for a new job.
+
+## 2026-12-29 — TD-5603: agents go on when the window is gone, the engine (Class B)
+
+- What keeps an engine without its app: a chat at work (also one that waits for the person or its model server), a
+  job, a window or `tst` on this computer that is connected, and the look at the chats after a start. A phone alone
+  doesn't: it can't start an engine either, and an idle one would stay for as long as the phone is on. Nor does a
+  background command that no chat waits for.
+- An update waits for the step that runs, however long it takes, and holds each other chat at its next step until then.
+  Other option: let the others go on until the last one is ready. With several busy chats that moment may never come.
+- Between two steps a message is taken when its turn can go on after a restart. What a restart would lose is refused as
+  before: the start of an unattended run, a job started by hand, the answer that a `tst run` waits for, a Grok command.
+  A chat with Grok or an unattended run takes plain words; they stay in the queue. With pictures they are refused, and
+  the window keeps them: the queue file holds no pictures.
+- A turn whose place can't be written to the disk doesn't wait between steps. It goes on, and the update waits for it.
+- A drain between steps also waits for a review, `/compact` and the summary for the memory: nothing makes them again.
+- `shutdown` with `stop_work` stops the turns inside the same 5 s as every quit. It first removes, for all chats, what
+  says that they go on, so an engine that is killed after that brings nothing back.
+- `tst stop` exits with 1 when the app is open: the app starts an engine again, which then has nothing to do. The other
+  way is to refuse while the app is open, but then nobody could end work that a window no longer answers for.
+- `tst stop` prints the names of the chats that it stopped. `tst drain` prints ids only, as its output goes into the
+  logs of a deploy.
+- A quit empties SQLite's logs into the databases for half a second at most, once no turn works any more. After that the
+  log stays beside the file, as after a kill, and the next start reads it. With a quick disk nothing changes. With a busy
+  one, a power cut in the seconds after a quit may cost the last commits of the undo and the search, as one does while
+  the app runs. The audit log waits for the disk at every row.
+  Other options: never to empty them at a quit, but then nobody who copies only the databases has everything. Or a longer
+  limit, which leaves the cause.
+- To read such a log SQLite makes a file beside it. In the folder of a newer version nothing may change, so there the
+  database and its log are copied to the temporary folder, read into memory, and the copy goes at once.
+
+## 2026-12-29 — TD-5587: the queue after a restart is seen, and joined with TD-5603 (Class B)
+
+- What follows a turn after a restart is listed in `queued_messages` as `following`, beside the held ones. The window
+  shows it over the composer like a message that was just sent. Other option: a bubble in the transcript. It would
+  stand above the rest of the turn that goes on, and move when its own turn begins.
+- `remove_queued` takes such a message out until its turn begins. An older window doesn't know the field and shows the
+  message when its turn begins.
+- A window that saw the engine go keeps "Send now" rows as sent. Before, they became ordinary rows again, and a message
+  that the engine still had could be sent a second time.
+- An unattended run goes on after a restart, so what a person writes for it during an update is taken like in any chat.
+  Only a chat with Grok still keeps it in the queue until the restart, and refuses pictures there.
+- The time that an update holds a scheduled run between two steps doesn't count for its limit.
+- "Stop everything" also ends an unattended run between two turns, and a scheduled run that a crash had cut and that was
+  not taken up yet.
