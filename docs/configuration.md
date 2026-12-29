@@ -4428,7 +4428,7 @@ dangerous. In an unattended run's container, the container's own packages, home 
 
 **File contents change through `fs_edit` and `fs_write`, not the shell.** Only those two
 tools name the files they touch, so only their changes get a diff in the Files and Work panes,
-a checkpoint commit, and credit with the progress guard (§4.2). A file the shell writes
+a checkpoint commit, and an end to the count of repeated calls (§4.2). A file the shell writes
 (`sed -i`, a `>` redirect, a heredoc, `tee`, `dd of=`, or a `python -c` / `node -e` write, also
 inside `bash -c`) gets none of the three. The base prompt every tier gets says so, and so do
 the three tools' descriptions (TD-5009). Deleting, moving or renaming files, formatters, code
@@ -4454,7 +4454,7 @@ written (TD-5497). The result starts with `WARNING: 2 of 5 edits were NOT applie
 and gives each one's reason: the closest text in the file with its line number, the lines an
 ambiguous target is on, or that only indentation, trailing space or a pasted line number is in
 the way. The file did change, so the call counts as a success: it gets its diff and checkpoint,
-and it counts as a file change for the progress guard. When no edit matches, the call fails
+and it ends the count of repeated calls (§4.2). When no edit matches, the call fails
 and nothing is written.
 
 **Restore files to here** (TD-5125). Every message you sent offers it, in the window and on
@@ -4566,26 +4566,24 @@ the default, so a repo's config that sets one waits for your trust (§4.8). Skip
 lift it: the cap is applied by the shell tool, not by an approval.
 
 **A turn that goes round in circles is warned, and goes on.** This is not a cap and it is not
-in this file. Skip-all still skips the three caps above. It does not skip the progress guard.
+in this file. Skip-all still skips the three caps above, and not this note.
 When the same tool batch (the same tools with the same arguments) comes back four times in a
 row with the same results, the model gets a note: it has made the same call four times and got
 the same result, so change approach, or move on to the next open todo item. The turn goes on
 (TD-5475). A successful `fs_write` or `fs_edit`, a different batch, or a result that changed
 clears the streak. Waiting is not a loop: a batch that reads a background job
 (`shell_job_output`) or worker (`delegate_output`) still running is never counted, however many
-polls show nothing new (TD-5504). If the model makes
-the same call four more times after the note, a turn you can resume pauses as a last resort;
-Resume, on the banner, clears the streak and continues the same turn. So does a message: what you
-write into a chat paused for this is the next thing the agent reads, and the turn goes on. One that
-waited already goes in instead of the pause, and messages are read in the order you wrote them.
+polls show nothing new (TD-5504). If the model goes on making
+the same call, it gets the note again after every four more, and no turn is paused for it (TD-5593):
+Stop and your own caps end it. What you wrote meanwhile goes in instead of the second note, without
+waiting for the end of the turn, and messages are read in the order you wrote them. Nothing of this
+shows in the chat.
 An agent that stops twice in a row with todo items open and nothing done in between pauses nothing:
 the turn ends, and its ending line names the open items. Write `continue` to go on with them. (A pause at one of the three caps above waits for
-Resume; what you write meanwhile is read after it.) A turn nobody can resume,
-a `tst run --on-ask deny-and-continue` turn or a scheduled job's, is never paused for this: it
-gets the note again after every four more, and its own time and budget limits still apply.
-Nothing else pauses a long turn: there is no tool-free progress question and no ceiling on calls
-without a write (TD-5464). Unattended autonomy runs keep the charter breakers and do not take
-this check.
+Resume; what you write meanwhile is read after it.)
+Nothing else pauses a long turn but a second crash of TST Desk in the same step (TD-5587): there is no
+tool-free progress question and no ceiling on calls without a write (TD-5464). Unattended autonomy runs
+keep the charter breakers and do not take this check.
 
 **What stops an unattended run (TD-5593).** The definition of done is met; a cap is reached; you press
 Stop; no line of the definition of done is green for three steps in a row, one file is written 15 times
@@ -5034,9 +5032,29 @@ start at "Ask me". The last choices are in `approvals.yaml` beside the machine-w
 that switch is on, both places say "Work freely (all chats)". A policy file that pins
 `policy.skip_all` to `false` (`docs/managed-policy.md`) keeps every chat and job asking.
 A phone needs the same permission as for the switch ("Skip approvals") to choose "Work freely";
-"Ask me" it may always choose. In a Grok chat the choice answers each question Grok asks, so
+the other two it may always choose. In a Grok chat the choice answers each question Grok asks, so
 going back to "Ask me" counts at once. A Grok that was started while all chats worked freely
 asks nothing until it is started again.
+
+**Ask me once, at the end** (TD-5593) is the third choice in both places. No card stops the
+work: a call that would ask is refused for now, the agent does what it can without it, and
+when the turn has ended one list shows what waits, each command and each file as it would run
+or change, with Allow or No, and each question and plan. One button answers all of it and
+lets the agent go on.
+
+- A yes is for that call only: the same tool with the same arguments, once, and until the end
+  of the turn that reads the answer. Any other call asks again.
+- After a No the agent is told to leave the step, and the same call is refused for the rest of
+  that turn without being asked about again.
+- A question the agent asks meanwhile gets its own likeliest answer first; yours, on the list,
+  corrects it. A plan is reviewed on the list, and plan mode stays on until then.
+- What you do not answer goes on waiting, over a restart too (`sessions/<id>/asks.json` in the
+  user data dir). Workers' calls are on the same list.
+- A scheduled job with this choice does not stand still on a card. Its run ends as "Needs you",
+  and the list is in its chat.
+- `never` rules, the project's fence and the caps hold as in every chat. The switch for all
+  chats stands above this choice too: while it is on, nothing asks.
+- A chat or a job on the Grok engine cannot choose it: Grok stops at each question.
 
 **Computer-use glow**, **Agent cursor**, and **Show indicators on the real display** are also
 not keys in this file. Settings → Appearance persists them as `cu-indicators.yaml` in the

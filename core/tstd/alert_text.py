@@ -27,8 +27,8 @@ _PAUSED_FALLBACK = "The chat is waiting for you"
 def message_for(event: DaemonEvent) -> str | None:
     """Alert text for *event*, or ``None`` when it alerts nobody.
 
-    ``paused`` is only ever entered by ``Session.pause_at_cap``: a spend
-    cap, the progress guard. A person has to lift it. Stop
+    ``paused`` is only ever entered by ``Session.pause_at_cap``: a
+    cap, a second crash in the same step. A person has to lift it. Stop
     never enters it, and the turn it ends (``stopped``) is no news to the
     person who clicked it.
     """

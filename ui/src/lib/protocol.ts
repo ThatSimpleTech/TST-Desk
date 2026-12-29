@@ -801,7 +801,7 @@ export interface SetPlan extends ClientMessage {
 }
 
 /** Whether a chat asks before it acts (TD-5586): `ask` asks as the policy says, `free` does
- *  not. `at_end` keeps its place in the format; nothing sets it yet. */
+ *  not, and `at_end` asks about everything once, when the turn has ended (TD-5593). */
 export type ChatPermissions = "ask" | "at_end" | "free";
 
 /** Choose whether one chat asks before it acts (TD-5586). */
@@ -809,6 +809,15 @@ export interface SetPermissions extends ClientMessage {
   type: "set_permissions";
   session_id: string;
   permissions: ChatPermissions;
+}
+
+/** Answer what a chat held for the end, all at once (TD-5593). */
+export interface AnswerHeldAsks extends ClientMessage {
+  type: "answer_held_asks";
+  session_id: string;
+  allow?: string[];
+  deny?: string[];
+  answers?: Record<string, QuestionAnswer[]>;
 }
 
 /** Retarget this session at a catalog preset (TD-1721).
@@ -2218,6 +2227,7 @@ export type ClientMessageUnion =
   | SetUltracode
   | SetPlan
   | SetPermissions
+  | AnswerHeldAsks
   | SetSessionPreset
   | SwitchPreset
   | CheckPresets
@@ -3165,6 +3175,31 @@ export interface ChatPermissionsChanged extends DaemonEvent {
   permissions: ChatPermissions;
 }
 
+/** One thing a chat with "Ask me once, at the end" held for the end (TD-5593).
+ *
+ *  `kind`: `call` is a tool call that would have asked, `import` a file from outside the
+ *  project that its instructions name, `question` an `ask_user` call with its `questions`,
+ *  `plan` a finished `plan`. `arguments` and `diff` are as on `approval_request`. */
+export interface HeldAsk {
+  id: string;
+  kind: "call" | "import" | "question" | "plan";
+  tool_name: string;
+  summary: string;
+  reason: string;
+  decision_class: "A" | "B" | "C";
+  arguments: Record<string, unknown>;
+  diff?: string | null;
+  questions: Question[];
+  plan: string;
+}
+
+/** What the person is asked at the end, once (TD-5593). */
+export interface AsksWaiting extends DaemonEvent {
+  type: "asks_waiting";
+  session_id: string;
+  asks: HeldAsk[];
+}
+
 export type TierName = "brain" | "worker" | "validator";
 
 /** TD-5435: what decided whether a tier takes images. "none": its server's list named the
@@ -3371,10 +3406,12 @@ export interface BoundaryUpdate extends DaemonEvent {
  *  met, and `text` is what the reply named as not done, or `reason` why no answer came.
  *  `short` is a step that stayed done though by the agent's own answer it fell short.
  *  `dropped` is a step the agent took off the job in this turn. Neither changes the ending
- *  by being named. `changed` names the files that changed after the last check that passed,
- *  when nothing else says why the job is `unchecked`. `unclear` and the approved plan may
- *  also come with a turn that has none. `reason` is the item's note, or how the check or
- *  the step fell short. */
+ *  by being named. `ask` is what the chat held for the end (`asks_waiting`): the first of
+ *  it, and how many more. It makes any turn `needs_you` that did not fail and was not
+ *  stopped. `changed` names the files that changed after the last check that passed, when
+ *  nothing else says why the job is `unchecked`. `unclear` and the approved plan may also
+ *  come with a turn that has none. `reason` is the item's note, or how the check or the
+ *  step fell short. */
 export interface TurnNeed {
   kind:
     | "goal"
@@ -3386,7 +3423,8 @@ export interface TurnNeed {
     | "short"
     | "left"
     | "unclear"
-    | "dropped";
+    | "dropped"
+    | "ask";
   text: string;
   reason?: string | null;
 }
@@ -3464,6 +3502,9 @@ export interface TurnComplete extends DaemonEvent {
   /** TD-5530: what went wrong, when a model call failed. Absent on any other end, and from
    *  a daemon before it, which wrote the sentence as a reply. */
   failure?: TurnFailure | null;
+  /** How many things the chat held for the end and the person has yet to answer (TD-5593);
+   *  the newest `asks_waiting` has them. 0 from a daemon before it. */
+  asks_waiting?: number;
 }
 
 /** The failed last turn runs again (TD-5530, `retry_turn`).
@@ -5080,9 +5121,9 @@ export interface MachineList extends DaemonEvent {
  *
  *  `drained` is true when no turn on this computer is still open. `running`, `paused` and
  *  `awaiting_approval` are session ids and nothing else. Only `running` turns are still
- *  working; a turn paused for the person (the progress guard or a cap, TD-5155) or parked
- *  on an approval is waiting on the user, so it is listed, not waited on. `hold_until` is
- *  when new turns are taken again (ISO 8601 UTC), or null when no hold is up.
+ *  working; a turn paused for the person (a cap, TD-5155) or parked on an approval is
+ *  waiting on the user, so it is listed, not waited on. `hold_until` is when new turns are
+ *  taken again (ISO 8601 UTC), or null when no hold is up.
  *
  *  Seq is fixed at 1. Absent from the window's `DaemonEventUnion`: only the connection that
  *  sent `drain` gets one, and the window never sends it. */
@@ -5090,8 +5131,7 @@ export interface DrainResult extends DaemonEvent {
   type: "drain_result";
   drained: boolean;
   running: string[];
-  /** Turns paused for the person (progress guard, cap): waiting on the user, not working
-   *  (TD-5155). */
+  /** Turns paused for the person (a cap): waiting on the user, not working (TD-5155). */
   paused: string[];
   awaiting_approval: string[];
   hold_until: string | null;
@@ -6464,6 +6504,7 @@ export type DaemonEventUnion =
   | ProviderRetry
   | TierState
   | ChatPermissionsChanged
+  | AsksWaiting
   | ContextCompacted
   | ContextUsage
   | TaskList

@@ -1,12 +1,15 @@
 """A message typed into a chat the app paused goes on with it.
 
-The app pauses a turn for two kinds of reason. One is that the work is stuck:
-the agent repeats the same call. What the person writes then is the answer to
-that, so it resumes the turn and is the next thing the agent reads. The other
-is a cap the person set: that pause stays until they press Resume.
+The app pauses a turn for two kinds of reason. One is that the turn is stuck:
+TST Desk crashed twice in the same step (TD-5587; ``stuck_after`` stands in for
+it here). What the person writes then is the answer to that, so it resumes the
+turn and is the next thing the agent reads. The other is a cap the person set:
+that pause stays until they press Resume.
 
 A turn whose agent only talks, with todo items open, does not pause (TD-5580):
-it ends and names them, and the next message may go on with them.
+it ends and names them, and the next message may go on with them. Neither does
+one whose agent repeats the same call (TD-5593): it is told, and what the person
+wrote meanwhile goes in with the second time.
 """
 
 from __future__ import annotations
@@ -19,9 +22,9 @@ from typing import Any
 import pytest
 
 from tests.machine_helpers import Fleet, recv_until, window
+from tests.test_cap_enforcement import wait_for_state
 from tests.test_dispatch import make_config, start_loop, wait_for_turn
-from tests.test_progress_guard import wait_for_state
-from tests.test_queued_restart import _same_read, paused_session
+from tests.test_queued_restart import _same_read, paused_session, stuck_after
 from tests.test_shell_tools import make_shell_dispatcher
 from tests.test_todo_loop import _call, _kinds, _list, _say, _tail
 from tstd.config import LoopConfig
@@ -35,8 +38,16 @@ from tstd.session import QueuedUserMessage, Session, SessionRunner
 
 TYPED = "Go on with the footer."
 
-#: The same call again and again: the progress guard's pause.
+#: The same call again and again: told of it twice.
 SAME = [_call("fs_list", path=".")] * (IDENTICAL_ROUNDS + REPEATS_AFTER_WARNING)
+
+
+@pytest.fixture
+def stuck(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The turn stands still where ``SAME`` is over."""
+    stuck_after(monkeypatch, len(SAME))
+
+
 #: The list is open and the agent stops twice: the turn ends.
 IDLE = [
     _list(("Footer", "pending")),
@@ -129,7 +140,7 @@ async def test_two_stops_count_again_from_the_message(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("steer", [False, True], ids=["typed", "sent-now"])
-async def test_it_resumes_the_progress_guards_pause(tmp_path: Path, steer: bool) -> None:
+async def test_it_resumes_a_stuck_turn(tmp_path: Path, stuck: None, steer: bool) -> None:
     session, mock, runner = await _run(tmp_path, [*SAME, _say("The folder is empty.")])
     try:
         await session.add_user_message("What is in the folder?")
@@ -178,14 +189,14 @@ async def test_one_that_was_on_its_way_when_the_turn_got_stuck_is_read_without_a
         await runner.cancel()
 
 
-@pytest.mark.parametrize("pause", ["todo loop", "progress guard"])
-async def test_one_that_waits_for_its_own_turn_goes_in_instead_of_the_pause(
-    tmp_path: Path, pause: str
+@pytest.mark.parametrize("where", ["todo loop", "same call"])
+async def test_one_that_waits_for_its_own_turn_goes_in_where_the_work_does_not_get_on(
+    tmp_path: Path, where: str
 ) -> None:
-    """Sent while the turn worked, without Send now: it would have waited behind the pause,
-    or for a turn of its own that knows no more than this one."""
-    stuck = [*IDLE] if pause == "todo loop" else SAME
-    session, mock, runner = await _run(tmp_path, [*stuck, *WORKS])
+    """Sent while the turn worked, without Send now: it would have waited for a turn of its
+    own that knows no more than this one."""
+    before = [*IDLE] if where == "todo loop" else SAME
+    session, mock, runner = await _run(tmp_path, [*before, *WORKS])
     ask = mock.chat_completion_stream
 
     async def write_meanwhile(*args: Any, **kwargs: Any) -> Any:
@@ -201,7 +212,7 @@ async def test_one_that_waits_for_its_own_turn_goes_in_instead_of_the_pause(
         await wait_for_turn(session, 1, 8.0)
 
         assert "paused" not in _states(session) and "paused" not in _kinds(session)
-        asked = [content_as_text(m.content) for m in mock.calls[len(stuck)].messages]
+        asked = [content_as_text(m.content) for m in mock.calls[len(before)].messages]
         assert [a[:3] for a in asked if a[:3] in ("ONE", "TWO")] == ["ONE", "TWO"]
         assert [t.steer is not None for t in _user_turns(session)] == [False, True, True]
         assert len(_endings(session)) == 1 and not session.turn_in_flight
@@ -209,7 +220,7 @@ async def test_one_that_waits_for_its_own_turn_goes_in_instead_of_the_pause(
         await runner.cancel()
 
 
-async def test_messages_are_read_in_the_order_they_were_typed(tmp_path: Path) -> None:
+async def test_messages_are_read_in_the_order_they_were_typed(tmp_path: Path, stuck: None) -> None:
     """The second one comes when the first has ended the pause, so it waits; no later one passes."""
     # Each time it does the same again.
     session, _, runner = await _run(tmp_path, [*SAME, *SAME, *SAME, *WORKS])
@@ -228,7 +239,7 @@ async def test_messages_are_read_in_the_order_they_were_typed(tmp_path: Path) ->
         await runner.cancel()
 
 
-async def test_the_pause_says_whether_a_message_ends_it(tmp_path: Path) -> None:
+async def test_the_pause_says_whether_a_message_ends_it(tmp_path: Path, stuck: None) -> None:
     """The window sends what waits in its own queue into such a pause, and into no other."""
     session, _, runner = await _run(tmp_path, [_call("fs_list", path="."), *SAME])
     session.boundary_config.caps.max_iterations = 1
@@ -245,7 +256,9 @@ async def test_the_pause_says_whether_a_message_ends_it(tmp_path: Path) -> None:
         await runner.cancel()
 
 
-async def test_a_held_message_sent_into_the_pause_goes_on_with_it(tmp_path: Path) -> None:
+async def test_a_held_message_sent_into_the_pause_goes_on_with_it(
+    tmp_path: Path, stuck: None
+) -> None:
     session, mock, runner = await _run(tmp_path, [*SAME, *WORKS])
     try:
         await session.add_user_message("Write the footer.")
@@ -279,7 +292,7 @@ async def test_a_pause_at_a_cap_waits_for_resume(tmp_path: Path) -> None:
         await runner.cancel()
 
 
-async def test_a_message_with_its_own_rules_leaves_the_pause(tmp_path: Path) -> None:
+async def test_a_message_with_its_own_rules_leaves_the_pause(tmp_path: Path, stuck: None) -> None:
     """It may not join a turn that has other rules, so it waits for its own."""
     session, mock, runner = await _run(tmp_path, [*SAME, *WORKS])
     try:
@@ -303,6 +316,7 @@ async def test_the_daemon_takes_a_typed_message_the_same_way(
     """Over the socket, as the window and a phone send it: no ``steer`` in the frame."""
     work = tmp_path / "ws"
     work.mkdir()
+    stuck_after(monkeypatch, 4)  # the first calls of a chat go to another model
     fleet = Fleet(monkeypatch)
     try:
         mock = _same_read(work)

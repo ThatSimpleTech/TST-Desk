@@ -165,7 +165,7 @@ async def test_a_pause_sends_one_alert_on_every_channel(tmp_path: Path, sent: Se
     await session.resume()
     await _settle()
     assert len(sent) == 5
-    await session.pause_at_cap("progress guard: the same tool call repeated 6 times")
+    await session.pause_at_cap("iteration cap exceeded: 7 iterations >= 6 limit")
     await _settle()
     assert len(sent) == 10
     await _close(daemon, session)

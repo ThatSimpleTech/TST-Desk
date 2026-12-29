@@ -348,9 +348,8 @@ class _TurnReader:
         if typ == "question_request":
             return await self._question(ws, event)
         if typ == "session_state" and event.get("state") == "paused":
-            # TD-5161: the progress guard or a spend cap paused the turn for
-            # a person (a run that keeps retrying a refused call trips the
-            # guard). Say so now rather than wait out the budget.
+            # TD-5161: a cap paused the turn for a person. Say so now rather
+            # than wait out the budget.
             self.end_line()
             reason = str(event.get("reason") or "paused")
             waiting = f"the turn paused ({reason}); resume or stop it in the TST Desk window"

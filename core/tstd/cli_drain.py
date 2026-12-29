@@ -8,7 +8,7 @@ the open ones, and for ``--hold`` seconds after; the hold ends by itself.
 ``--release`` lifts it at once.
 
 Exit 0 when no turn is still running, 2 when one is, 1 when no daemon
-is running. A turn paused for the person (the progress guard or a cap)
+is running. A turn paused for the person (a cap)
 or parked on an approval never finishes by itself, so it is listed apart
 and does not hold a deploy up: the restart seals it, and Continue picks
 it up (TD-5018). ``--strict`` exits 2 for those too (TD-5155). Only

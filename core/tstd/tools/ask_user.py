@@ -169,6 +169,7 @@ async def ask_user(
 ) -> str:
     """Park the turn on the questions and return the person's answers."""
     # Imported here: questions -> session -> tools would cycle.
+    from ..held_asks import HELD_CODE, QUESTION_HELD, hold_question
     from ..questions import UNANSWERED, ask, format_reply
     from ..session import Session
 
@@ -179,6 +180,9 @@ async def ask_user(
     if denies_every_ask(session):
         raise HandlerRefusal("ask_user_unattended", _DENY_AND_CONTINUE)
     parsed = parse_questions(questions)
+    if session.asks_at_end:
+        await hold_question(session, tool_call_id, parsed)
+        raise HandlerRefusal(HELD_CODE, QUESTION_HELD)
     reply = await ask(session, tool_call_id, parsed)
     if reply.outcome in UNANSWERED:
         code, message = UNANSWERED[reply.outcome]

@@ -721,13 +721,12 @@ async def test_after_a_second_crash_at_the_same_step_it_waits_for_the_person(
 
 
 @pytest.mark.parametrize("ending", ["stop", "crash"])
-@pytest.mark.parametrize("why", ["guard", "cap"])
 async def test_a_paused_turn_is_paused_again_until_the_person_resumes_it(
-    tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch, why: str, ending: str
+    tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch, ending: str
 ) -> None:
     """Nothing is asked of the model in the pause, before the restart and after it."""
     data, copy, calls = tmp_path / "d", tmp_path / "copy", 0
-    caps = CapsSection(max_iterations=2 if why == "cap" else None)
+    caps = CapsSection(max_iterations=2)
     read = session_lifecycle.boundary_from_mapping
 
     def with_caps(*args: Any) -> BoundaryConfig:

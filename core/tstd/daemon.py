@@ -99,8 +99,7 @@ from .card_write import save_tier_values
 from .chat_history import restorable_history
 from .chat_permissions import (
     ASK,
-    NOT_YET,
-    NOT_YET_CODE,
+    NOT_FOR_GROK,
     keep_last_choice,
     keep_permissions_visible,
     last_choice,
@@ -249,6 +248,7 @@ from .grok_home import (
     open_in_terminal,
 )
 from .grok_loop import grok_loop
+from .held_asks import deliver
 from .hub import NOT_HANDLED, Hub, frame_type, scrub_setup_state
 from .key_hosts import KeyProbe, is_key_id, key_got_past_sign_in, key_probe, key_refusal
 from .keychain import (
@@ -385,6 +385,7 @@ from .protocol import (
     AddPin,
     AlwaysAllow,
     AlwaysAllowTool,
+    AnswerHeldAsks,
     AnswerQuestion,
     ApiKeyValidated,
     Approve,
@@ -725,7 +726,7 @@ from .scheduler.models import (
     validate_draft,
 )
 from .scheduler.park import drop_parked, follow_parked, revive_parked
-from .scheduler.pin import require_known_preset
+from .scheduler.pin import ScheduledPin, pinned_engine, require_known_preset
 from .scheduler.proposals import expire_restored as expire_restored_schedule
 from .scheduler.proposals import settle as settle_schedule
 from .scheduler.runner import (
@@ -1221,6 +1222,7 @@ _TURN_STARTS = (
     SendQueued,
     ForkFrom,
     RetryTurn,
+    AnswerHeldAsks,
     RunGrokCommand,
     ApproveGrokPlan,
     StartAutonomy,
@@ -4574,9 +4576,9 @@ class Daemon:
         """``(running, paused, awaiting_approval)``: ids of this computer's open turns.
 
         The registry holds only local sessions; a bridged row lives in the
-        hub. Only a running turn can finish by itself. A paused one (the
-        progress guard or a cap) and one parked on an approval wait on the
-        person, so each is listed apart (TD-5155).
+        hub. Only a running turn can finish by itself. A paused one (at
+        a cap) and one parked on an approval wait on the person, so each is
+        listed apart (TD-5155).
         """
         groups: dict[str, list[str]] = {"running": [], "paused": [], "awaiting_approval": []}
         for sess in await self.session_registry.list_sessions():
@@ -6127,6 +6129,9 @@ class Daemon:
         if isinstance(msg, SetPermissions):
             return await self._handle_set_permissions(msg, _connection)
 
+        if isinstance(msg, AnswerHeldAsks):
+            return await self._handle_answer_held_asks(msg, self._approver(_connection))
+
         if isinstance(msg, SetPlan):
             return await self._handle_set_plan(msg)
 
@@ -7623,6 +7628,7 @@ class Daemon:
         sess.loaded_mcp_tools[:] = await asyncio.to_thread(
             self._session_persist.load_loaded_tools, session_id
         )
+        sess.asks.restore(await asyncio.to_thread(self._session_persist.load_asks, session_id))
         await self._attach_session_runtime(sess)
         if cut and not goes_on:
             await self._seal_cut_turn(sess)
@@ -8181,6 +8187,11 @@ class Daemon:
 
         sess._turn_hook = _keep_turn
 
+        async def _save_asks(row: dict[str, Any] | None) -> None:
+            await write_off_loop(self._session_persist.save_asks, sess.id, row)
+
+        sess.asks.save = _save_asks
+
         async def _save_accepted(message_id: str) -> None:
             await write_off_loop(self._session_persist.append_accepted, sess.id, message_id)
 
@@ -8427,6 +8438,8 @@ class Daemon:
             preset=sess.preset,
             worktree=sess.worktree.to_record() if sess.worktree is not None else None,
         )
+        if permissions == "at_end" and sess.engine == "grok":
+            permissions = ASK  # TD-5593: Grok can't go on without the answer
         if permissions != ASK:
             sess.permissions = permissions
             await self._session_store.set_permissions(sess.id, permissions)
@@ -8836,9 +8849,9 @@ class Daemon:
         """
         if connection is None or not self.ws_server.peer_view(connection).viewer:
             return ASK
-        if not may_work_freely(self.config):
-            return ASK
         chosen = await asyncio.to_thread(last_choice, self.data_dir, project)
+        if chosen == "free" and not may_work_freely(self.config):
+            return ASK
         asked = SetPermissions(session_id="", permissions=chosen)
         return chosen if self.hub.may_send(asked, connection) else ASK
 
@@ -8867,6 +8880,41 @@ class Daemon:
         await found.event_log.add(
             ChatPermissionsChanged(session_id=found.id, permissions=found.permissions, seq=1)
         )
+        return None
+
+    async def _handle_answer_held_asks(self, msg: AnswerHeldAsks, by: Approver) -> str | None:
+        """The person's one answer to what a chat held for the end (TD-5593)."""
+        found = self.session_registry.get(msg.session_id)
+        if found is None:
+            return build_error(
+                "session_not_found", f"Session {msg.session_id!r} not found", in_reply_to=msg.type
+            )
+        runner = self.session_registry.get_runner(msg.session_id)
+        if found.state in TERMINAL_STATES or runner is None or not runner.is_running:
+            return build_error(
+                "session_not_running",
+                f"This session is {found.state} and can no longer run turns; "
+                "nothing was allowed. Start a new session and ask there.",
+                session_id=msg.session_id,
+                in_reply_to=msg.type,
+            )
+        if (gone := await _missing_folder_refusal(found, msg.type)) is not None:
+            return gone
+        if (busy := _folder_busy_refusal(found, msg.type)) is not None:
+            return busy
+        answered = found.asks.answer(msg, by)
+        if isinstance(answered, str):
+            return answered
+        try:
+            await deliver(found, *answered, by)
+        except OSError as e:
+            return build_error(
+                "message_not_saved",
+                f"Couldn't save your answer to disk ({e.strerror or type(e).__name__}), so nothing "
+                "was allowed. Check that TST Desk's data folder is writable, then answer again.",
+                session_id=msg.session_id,
+                in_reply_to=msg.type,
+            )
         return None
 
     async def _handle_set_plan(self, msg: SetPlan) -> str | None:
@@ -9343,6 +9391,9 @@ class Daemon:
         await keep_pinned_plan_visible(session)
         # TD-5586: and that it works freely.
         await keep_permissions_visible(session)
+        # TD-5593: and what waits for the person's answer.
+        if not session.turn_in_flight:
+            await session.asks.tell()
         # TD-5169: another computer gets the events without service hosts.
         peer = self.ws_server.peer_view(connection)
         hosts = service_hosts(self.config.model_dump()) if peer.machine else frozenset()
@@ -10013,8 +10064,6 @@ class Daemon:
                     "That proposal is no longer open. Nothing was scheduled.",
                     in_reply_to=msg.type,
                 )
-        if msg.permissions == "at_end":
-            return build_error(NOT_YET_CODE, NOT_YET, in_reply_to=msg.type)
         try:
             job = await asyncio.to_thread(self._save_job_record, msg, proposer)
         except JobValidationError as exc:
@@ -10597,9 +10646,7 @@ class Daemon:
                 require_chain(list_jobs(self.data_dir), job)
             if msg.allow_skip_all is not None:
                 job = job.model_copy(update={"allow_skip_all": msg.allow_skip_all})
-            if msg.permissions is not None:
-                job = job.model_copy(update={"permissions": msg.permissions})
-            return save_job(self.data_dir, job)
+            return save_job(self.data_dir, self._job_permissions(job, msg))
         job = validate_draft(
             JobDraft(
                 id=msg.id,
@@ -10638,9 +10685,16 @@ class Daemon:
             job = job.model_copy(update={"origin": "agent", "origin_session_id": proposer.id})
         if msg.allow_skip_all is not None:
             job = job.model_copy(update={"allow_skip_all": msg.allow_skip_all})
+        return save_job(self.data_dir, self._job_permissions(job, msg))
+
+    def _job_permissions(self, job: Job, msg: SaveJob) -> Job:
+        """*job* with the choice of *msg*, which must fit the engine it names (TD-5593)."""
         if msg.permissions is not None:
             job = job.model_copy(update={"permissions": msg.permissions})
-        return save_job(self.data_dir, job)
+        pin = ScheduledPin(preset=job.preset, engine=job.engine)
+        if job.permissions == "at_end" and pinned_engine(pin, self.config.presets) == "grok":
+            raise JobValidationError.about("permissions", NOT_FOR_GROK)
+        return job
 
     def _known_workspaces(self) -> set[str]:
         """Workspace paths the daemon has seen: sessions and pinned folders."""

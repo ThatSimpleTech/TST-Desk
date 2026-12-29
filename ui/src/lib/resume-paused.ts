@@ -1,4 +1,4 @@
-// Resume a session the daemon parked (a cap, or the progress guard).
+// Resume a session the daemon parked (a cap, or a second crash in the same step).
 // The banner is the control. Dismissing the banner only hides it.
 
 import type { ClientMessageUnion } from "./protocol";

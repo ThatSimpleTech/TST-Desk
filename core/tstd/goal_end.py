@@ -41,6 +41,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
+from .held_asks import is_answer
 from .late import late_re as re
 from .protocol import TaskListItem
 from .todo_notes import NOTE_PREFIX
@@ -868,4 +869,6 @@ def asks_for_the_rest(message: str) -> bool:
 
 def says_go_on(message: str) -> bool:
     """Whether the whole of *message* tells the agent to go on with the open work."""
+    if is_answer(message):  # to what the chat held for the end (TD-5593)
+        return True
     return any(words.fullmatch(message) is not None for words in (_GO_ON, _SIGUE))

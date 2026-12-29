@@ -178,6 +178,26 @@
     "session_id": "sess-1",
     "permissions": "free"
   },
+  "answer_held_asks": {
+    "type": "answer_held_asks",
+    "session_id": "sess-1",
+    "allow": [
+      "tc-1"
+    ],
+    "deny": [
+      "tc-2"
+    ],
+    "answers": {
+      "tc-q": [
+        {
+          "selected": [
+            "Postgres"
+          ],
+          "text": ""
+        }
+      ]
+    }
+  },
   "answer_question": {
     "type": "answer_question",
     "session_id": "sess-1",
@@ -1644,6 +1664,61 @@
     "worker_id": null,
     "parent_call_id": null
   },
+  "asks_waiting": {
+    "type": "asks_waiting",
+    "seq": 12,
+    "session_id": "sess-1",
+    "asks": [
+      {
+        "id": "tc-1",
+        "kind": "call",
+        "tool_name": "shell",
+        "summary": "Run `npm publish`",
+        "reason": "decision class C requires approval",
+        "decision_class": "C",
+        "arguments": {
+          "command": "npm publish"
+        },
+        "diff": null,
+        "questions": [],
+        "plan": ""
+      },
+      {
+        "id": "tc-q",
+        "kind": "question",
+        "tool_name": "ask_user",
+        "summary": "Which database?",
+        "reason": "",
+        "decision_class": "B",
+        "arguments": {},
+        "diff": null,
+        "questions": [
+          {
+            "question": "Which database?",
+            "header": "",
+            "options": [
+              {
+                "label": "Postgres",
+                "description": ""
+              },
+              {
+                "label": "SQLite",
+                "description": ""
+              }
+            ],
+            "multi_select": false
+          }
+        ],
+        "plan": ""
+      }
+    ]
+  },
+  "asks_answered": {
+    "type": "asks_waiting",
+    "seq": 13,
+    "session_id": "sess-1",
+    "asks": []
+  },
   "chat_permissions": {
     "type": "chat_permissions",
     "seq": 11,
@@ -1837,7 +1912,8 @@
     "before": [],
     "not_loaded": null,
     "not_run": null,
-    "failure": null
+    "failure": null,
+    "asks_waiting": 0
   },
   "turn_complete_failed": {
     "type": "turn_complete",
@@ -1860,7 +1936,8 @@
       "model": "test-brain-slug",
       "host": "mock.local",
       "credential": "mock"
-    }
+    },
+    "asks_waiting": 0
   },
   "turn_complete_needs_you": {
     "type": "turn_complete",
@@ -1888,7 +1965,8 @@
     "before": [],
     "not_loaded": null,
     "not_run": null,
-    "failure": null
+    "failure": null,
+    "asks_waiting": 0
   },
   "turn_complete_unchecked": {
     "type": "turn_complete",
@@ -1911,7 +1989,8 @@
     "before": [],
     "not_loaded": null,
     "not_run": null,
-    "failure": null
+    "failure": null,
+    "asks_waiting": 0
   },
   "turn_complete_dropped": {
     "type": "turn_complete",
@@ -1934,7 +2013,8 @@
     "before": [],
     "not_loaded": null,
     "not_run": null,
-    "failure": null
+    "failure": null,
+    "asks_waiting": 0
   },
   "turn_complete_left_open": {
     "type": "turn_complete",
@@ -1962,7 +2042,8 @@
     "before": [],
     "not_loaded": null,
     "not_run": null,
-    "failure": null
+    "failure": null,
+    "asks_waiting": 0
   },
   "turn_complete_short": {
     "type": "turn_complete",
@@ -1985,7 +2066,8 @@
     "before": [],
     "not_loaded": null,
     "not_run": null,
-    "failure": null
+    "failure": null,
+    "asks_waiting": 0
   },
   "turn_complete_changed": {
     "type": "turn_complete",
@@ -2008,7 +2090,8 @@
     "before": [],
     "not_loaded": null,
     "not_run": null,
-    "failure": null
+    "failure": null,
+    "asks_waiting": 0
   },
   "turn_complete_from_before": {
     "type": "turn_complete",
@@ -2036,7 +2119,8 @@
     ],
     "not_loaded": null,
     "not_run": null,
-    "failure": null
+    "failure": null,
+    "asks_waiting": 0
   },
   "turn_complete_not_run": {
     "type": "turn_complete",
@@ -2053,7 +2137,8 @@
     "before": [],
     "not_loaded": null,
     "not_run": "Not run: npm run deploy",
-    "failure": null
+    "failure": null,
+    "asks_waiting": 0
   },
   "turn_retried": {
     "type": "turn_retried",
@@ -4757,6 +4842,7 @@
   },
   "forwarded_verbs": [
     "always_allow",
+    "answer_held_asks",
     "answer_question",
     "approve",
     "archive_session",

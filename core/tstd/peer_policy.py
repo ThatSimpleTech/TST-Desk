@@ -88,6 +88,9 @@ MACHINE_PEER_VERBS: frozenset[str] = frozenset(
         # TD-5121: the person's answer to an ask_user question. Weaker than
         # approve: it only hands the model words, and changes no setting.
         "answer_question",
+        # TD-5593: approve, deny, answer_question and review_plan for what a chat
+        # held for the end. Each yes is for one call, once, as approve's is.
+        "answer_held_asks",
         # TD-5123: approving or rejecting the agent's plan. Approving only
         # turns plan mode off (which set_plan already may), so normal
         # approvals apply again; it approves no tool call.
@@ -148,7 +151,7 @@ FORWARDED_VERBS: frozenset[str] = MACHINE_PEER_VERBS - {"remove_remote_device", 
 # could land after the person stopped expecting it. An answer to a question
 # (TD-5121) and a plan review (TD-5123) are the same kind of decision.
 APPROVAL_VERBS: frozenset[str] = frozenset(
-    {"approve", "deny", "always_allow", "answer_question", "review_plan"}
+    {"approve", "deny", "always_allow", "answer_question", "answer_held_asks", "review_plan"}
 )
 
 # The four machine verbs. ``list_machines`` is also open to viewers.

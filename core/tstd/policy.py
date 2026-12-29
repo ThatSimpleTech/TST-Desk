@@ -166,11 +166,13 @@ class ApprovalOutcome:
     ``unattended`` marks the refusal a ``tst run --on-ask
     deny-and-continue`` turn gives instead of asking (TD-5118): no person
     answered, so it binds that turn only and is never remembered as theirs.
+    ``held``: refused for now, and asked at the end of the turn (TD-5593).
     """
 
     approved: bool
     message: str = ""
     unattended: bool = False
+    held: bool = False
 
 
 # ── Argument summaries ──────────────────────────────────────────────────

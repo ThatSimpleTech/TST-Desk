@@ -26,6 +26,7 @@ from .autonomy.runner import CONTINUE_PREFIX
 from .branch_log import branch_events, jobs
 from .chat_history_rows import typed_text
 from .goal_end import NO_ANSWER
+from .held_asks import GO_ON, is_answer
 from .protocol import (
     DaemonEvent,
     LineCommentAnchor,
@@ -242,6 +243,8 @@ def own_words(text: str, files: Sequence[str] = ()) -> str:
     elif (command := parse_goal_command(text)) is not None:
         text = command.text
     names = ", ".join(files)
+    if is_answer(text):  # to what the chat held for the end (TD-5593): a go-ahead
+        text = GO_ON
     line = " ".join(text.split())
     return f"{line} ({names})" if line and names else line or names
 

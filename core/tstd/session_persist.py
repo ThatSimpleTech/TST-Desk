@@ -47,6 +47,7 @@ _QUEUED = "queued.json"
 _ACCEPTED = "accepted_ids.txt"
 # TD-5587: where the open turn stands (turn_place.py). Gone once it has ended.
 _TURN = "turn.json"
+_ASKS = "asks.json"
 # MCP tools ``tool_search`` loaded (TD-5127). The conversation alone loses
 # them: compaction folds the calls that used them into a summary.
 _MCP_TOOLS = "mcp_tools.json"
@@ -597,7 +598,19 @@ class SessionPersist:
         Raises:
             OSError: The file could not be written or removed.
         """
-        path = self.dir_for(session_id) / _TURN
+        self._save_row(session_id, _TURN, row)
+
+    def save_asks(self, session_id: str, row: dict[str, Any] | None) -> None:
+        """Replace the file with what waits for the person at the end; None removes it
+        (TD-5593).
+
+        Raises:
+            OSError: The file could not be written or removed.
+        """
+        self._save_row(session_id, _ASKS, row)
+
+    def _save_row(self, session_id: str, name: str, row: dict[str, Any] | None) -> None:
+        path = self.dir_for(session_id) / name
         with self._write_lock:
             if row is None:
                 if read_only() is None:  # UPGRADE-02: a newer version's folder
@@ -612,15 +625,22 @@ class SessionPersist:
         The turn that a damaged one was about is sealed, as before there was this file, and
         its end removes it: it held nothing of the person's.
         """
-        path = self.dir_for(session_id) / _TURN
+        return self._load_row(session_id, _TURN)
+
+    def load_asks(self, session_id: str) -> object:
+        """What waits for the person at the end; None when nothing does or the file cannot
+        be read: the agent asks again when it needs it."""
+        return self._load_row(session_id, _ASKS)
+
+    def _load_row(self, session_id: str, name: str) -> object:
         try:
-            return json.loads(path.read_text(encoding="utf-8"))
+            return json.loads((self.dir_for(session_id) / name).read_text(encoding="utf-8"))
         except FileNotFoundError:
             return None
         except (OSError, ValueError) as e:  # ValueError: bad JSON or not UTF-8
             log.warning(
-                "a turn's place is unreadable",
-                extra={"extra_fields": {"session_id": session_id, "error": str(e)}},
+                "a chat's file is unreadable",
+                extra={"extra_fields": {"session_id": session_id, "file": name, "error": str(e)}},
             )
             return None
 

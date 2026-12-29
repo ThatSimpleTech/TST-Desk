@@ -161,12 +161,18 @@ async def test_a_cloned_project_cannot_choose_it(tmp_path: Path, config: str) ->
         assert chat.permissions == "ask" and not (folder / "cloned.txt").exists()
 
 
-async def test_at_the_end_has_its_place_and_is_refused(tmp_path: Path) -> None:
+async def test_at_the_end_is_a_choice_but_for_a_grok_chat(tmp_path: Path) -> None:
+    """Grok does nothing while a question is open, so there is no end to ask at (TD-5593)."""
+    folder = _folder(tmp_path)
     async with desk(tmp_path / "data") as d:
-        chat = await d.chat(_folder(tmp_path))
+        chat = await d.chat(folder)
+        assert (await d.set(chat, "at_end"))["permissions"] == "at_end"
+        assert (await d.chat(folder)).permissions == "at_end", "the project's next chat too"
+        await d.set(chat, "ask")
+        chat.engine = "grok"
         told = await d.set(chat, "at_end")
-        assert (told["type"], told["code"]) == ("error", "not_in_this_version")
-        assert chat.permissions == "ask" and said(chat) == []
+        assert (told["type"], told["code"]) == ("error", "engine_mismatch")
+        assert chat.permissions == "ask" and said(chat) == ["at_end", "ask"]
 
 
 # ── The next new chat in the project ───────────────────────────────────

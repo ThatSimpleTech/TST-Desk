@@ -54,6 +54,7 @@ _NEED_WORDS = {
     "left": "left open",
     "unclear": "not clear",
     "changed": "files changed after the last check passed",
+    "ask": "waits for your answer",
 }
 #: Needs that wait for nobody: they are named, and never make it "Needs you".
 NAMED_ONLY = frozenset({"dropped", "left", "unclear"})
@@ -311,6 +312,14 @@ def _checks(todo: TurnTodoLoop, stop_check: TurnStopCheck) -> list[TurnNeed]:
 
 def _left(kind: Literal["check", "unsettled"], checks: Iterable[LeftCheck]) -> list[TurnNeed]:
     return [TurnNeed(kind=kind, text=check.command, reason=check.reason) for check in checks]
+
+
+def waits_for_answer(ending: TurnEnding | None, need: TurnNeed | None) -> TurnEnding | None:
+    """*ending* of a turn that leaves *need*, what the chat held for the end (TD-5593)."""
+    if need is None:
+        return ending
+    before = ending.before if ending is not None else []
+    return TurnEnding("needs_you", [need, *(ending.needs if ending is not None else [])], before)
 
 
 def ending_line(

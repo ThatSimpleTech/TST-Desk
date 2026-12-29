@@ -33,6 +33,7 @@ from .autonomy.judgment import JudgmentBackend
 from .boundary_config import BoundaryConfig
 from .compaction import ContextMeter, window_user_turns
 from .event_memory import share_repeated
+from .held_asks import HELD, HELD_CODE, IMPORT_HELD, REFUSED, HeldAsks, call_key
 from .hooks import HookRunner
 from .local_time import SentAt, sent_now
 from .logging import KeyStreams, get_logger, redact_structure
@@ -55,6 +56,7 @@ from .protocol import (
     ChatPermissions,
     ConversationReset,
     DaemonEvent,
+    HeldAsk,
     LineCommentAnchor,
     PlanReviewed,
     QuestionAnswered,
@@ -748,6 +750,8 @@ class Session:
         self._waiting: list[QueuedUserMessage] = []
         self.held_messages: list[QueuedUserMessage] = []
         self._queue_hook: Callable[[list[QueuedUserMessage]], Awaitable[None]] | None = None
+        # TD-5593: what waits for the person at the end of the turn, and their answer.
+        self.asks = HeldAsks(self)
         # TD-5587: where the running turn stands, kept in ``turn.json`` through
         # ``_turn_hook`` so that a restart goes on with it.
         self.turn_place: TurnPlace | None = None
@@ -1537,6 +1541,29 @@ class Session:
             return None
         return ApprovalOutcome(False, unattended_denial_message(reason), unattended=True)
 
+    @property
+    def asks_at_end(self) -> bool:
+        """The person is asked once, when the turn has ended (TD-5593). An unattended run
+        asks nobody."""
+        return self.permissions == "at_end" and not self.autonomy
+
+    def message_queued(self, message_id: str) -> bool:
+        """Whether this message waits, for the loop or for the person to send it again."""
+        return any(m.id == message_id for m in (*self._waiting, *self.held_messages))
+
+    async def _answered_at_end(self, key: str, tool_call_id: str) -> ApprovalOutcome | None:
+        """The person's answer to a call that had waited for the end, or None (TD-5593)."""
+        said = await self.asks.said(key)
+        if said is None:
+            return None
+        if isinstance(said, bool):
+            return ApprovalOutcome(False, REFUSED)
+        if self.approval_recorder is not None:
+            self.approval_recorder(
+                decision_for(tool_call_id, ("approved", said), True, None, False, time.time())
+            )
+        return ApprovalOutcome(True)
+
     async def request_approval(
         self,
         tool_call_id: str,
@@ -1567,6 +1594,26 @@ class Session:
         # answered the way Stop answers the cards already open.
         if self.stop_turn_requested or self.cancel_requested:
             return ApprovalOutcome(False, "Denied by user: stopped")
+        key = call_key(tool.name, arguments)
+        answered = await self._answered_at_end(key, tool_call_id)
+        if answered is not None:
+            return answered
+        if self.asks_at_end:
+            from .tools.diff_preview import preview_write_diff
+            from .tools.typed_text import mask_typed_text
+
+            held = HeldAsk(
+                id=tool_call_id,
+                kind="call",
+                tool_name=tool.name,
+                summary=summary,
+                reason=reason,
+                decision_class=cast(Any, decision_class.value),
+                arguments=mask_typed_text(tool.name, arguments),
+                diff=preview_write_diff(tool.name, arguments, Path(self.workspace_path)),
+            )
+            await self.asks.hold(held, key)
+            return ApprovalOutcome(False, HELD, unattended=True, held=True)
         fut: asyncio.Future[tuple[bool, str | None]] = asyncio.get_running_loop().create_future()
         record = PendingApproval(
             future=fut,
@@ -1840,6 +1887,21 @@ class Session:
         # No card names the file on a deny-and-continue turn, so the
         # refusal itself does: it is the timeline's Denied row.
         outcome = self.unattended_denial(f"{reason}: {path}")
+        key = call_key("external_import", {"path": str(path)})
+        if outcome is None:
+            outcome = await self._answered_at_end(key, tool_call_id)
+        if outcome is None and self.asks_at_end:
+            held = HeldAsk(
+                id=tool_call_id,
+                kind="import",
+                tool_name="external_import",
+                summary=f"Read {path}",
+                reason=reason,
+                decision_class="C",
+                arguments={"path": str(path)},
+            )
+            await self.asks.hold(held, key)
+            outcome = ApprovalOutcome(False, IMPORT_HELD, unattended=True, held=True)
         if outcome is None:
             fut: asyncio.Future[tuple[bool, str | None]] = (
                 asyncio.get_running_loop().create_future()
@@ -1880,7 +1942,9 @@ class Session:
                 output=(
                     f"Approved external import: {path}" if outcome.approved else outcome.message
                 ),
-                error_code=None if outcome.approved else "approval_denied",
+                error_code=(
+                    None if outcome.approved else HELD_CODE if outcome.held else "approval_denied"
+                ),
                 seq=1,
             )
         )
@@ -2008,10 +2072,10 @@ class Session:
         The loop parks in ``wait_for_resume`` until the user raises the
         cap and the daemon signals ``resume``.
 
-        *stuck* marks a pause the app made because the work did not get on
-        (the todo loop's, the progress guard's). A message answers that one:
-        it resumes the turn and joins it. One that waits already goes in
-        instead of the pause.
+        *stuck* marks a pause the app made because the turn cannot go on by
+        itself (TST Desk crashed twice in the same step, TD-5587). A message
+        answers that one: it resumes the turn and joins it. One that waits
+        already goes in instead of the pause.
         """
         if stuck and self.let_waiting_in():
             self._resume_event.set()

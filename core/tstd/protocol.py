@@ -286,7 +286,7 @@ _UUID = r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
 #: @guide Queue a user turn for the session's loop. With `steer: true` (additive; the
 #: window's Send now mid-turn), sent while a native-engine turn runs, it joins that turn
 #: at its next tool-batch boundary instead (TD-5112). Sent into a turn the app paused
-#: because it was stuck (the todo loop's and the progress guard's pause), it joins that
+#: because it was stuck (TST Desk crashed twice in the same step), it joins that
 #: turn with or without `steer`, and resumes it; one that waits already when such a
 #: pause is due goes in instead of it. The same holds with `steer` or without while the
 #: turn waits for its model server. What waited before goes in first, so messages are
@@ -1405,25 +1405,45 @@ class SetPlan(ClientMessage):
 
 
 #: Whether a chat asks before it acts (TD-5586): ``ask`` asks as the policy says,
-#: ``free`` does not. ``at_end`` keeps its place in the format; nothing sets it yet.
+#: ``free`` does not, and ``at_end`` asks about everything once, when the turn has ended
+#: (TD-5593).
 ChatPermissions = Literal["ask", "at_end", "free"]
 
 
-#: @guide Choose whether this chat asks before it acts (TD-5586): `ask`, or `free` for
-#: this chat what skip-all is for every chat. `free` releases the chat's waiting cards
-#: and holds until it is changed, over a restart too; `never` rules, the project's fence
-#: and typed limits hold as before. The choice is also the one the next new chat in the
-#: project starts with, kept in the app's own data and never in the project. `at_end` is
-#: a place kept in the format: refused with `not_in_this_version`. Turning it to `free`
-#: is refused with `managed_by_policy` when the machine policy pins `policy.skip_all`,
-#: is the phone permission `approval_switches` from a paired phone, and is never open to
-#: another computer. Acked with `chat_permissions`.
+#: @guide Choose whether this chat asks before it acts (TD-5586): `ask`, `at_end`, or
+#: `free` for this chat what skip-all is for every chat. `at_end` holds what would ask,
+#: refuses it for now and lists it when the turn has ended (`asks_waiting`, TD-5593);
+#: cards that are open already stay open. It is refused with `engine_mismatch` in a chat
+#: on the Grok engine, which can't go on without the answer. `free` releases the chat's
+#: waiting cards and holds until it is changed, over a restart too; `never` rules, the
+#: project's fence and typed limits hold as before. The choice is also the one the next
+#: new chat in the project starts with, kept in the app's own data and never in the
+#: project. Turning it to `free` is refused with `managed_by_policy` when the machine
+#: policy pins `policy.skip_all`, is the phone permission `approval_switches` from a paired
+#: phone, and is never open to another computer. Acked with `chat_permissions`.
 class SetPermissions(ClientMessage):
     """Choose whether one chat asks before it acts (TD-5586)."""
 
     type: Literal["set_permissions"] = "set_permissions"
     session_id: str
     permissions: ChatPermissions
+
+
+#: @guide Answer what `asks_waiting` lists (TD-5593), by the `id` of each: `allow` a call,
+#: a file or the plan, `deny` it, or give `answers` to a question, one per question in
+#: order (a question under `deny` stays with what the agent assumed). What is not named
+#: goes on waiting. Each yes is for that very call, once, until the turn that reads it has
+#: ended. It sends a message that says what was answered: a turn starts with it, or the
+#: running one reads it. Refused with `no_held_ask`, `bad_answer`, `session_not_running`
+#: or `message_not_saved`, and then nothing changed. It is open to whoever may `approve`.
+class AnswerHeldAsks(ClientMessage):
+    """Answer what a chat held for the end, all at once (TD-5593)."""
+
+    type: Literal["answer_held_asks"] = "answer_held_asks"
+    session_id: str
+    allow: list[str] = Field(default_factory=list)
+    deny: list[str] = Field(default_factory=list)
+    answers: dict[str, list[QuestionAnswer]] = Field(default_factory=dict)
 
 
 #: @guide Retarget this session at a catalog preset. Refused mid-turn. Refused with
@@ -4799,6 +4819,48 @@ class ChatPermissionsChanged(DaemonEvent):
     permissions: ChatPermissions
 
 
+#: @always reason, decision_class, arguments, questions, plan
+class HeldAsk(BaseModel):
+    """One thing a chat with "Ask me once, at the end" held for the end (TD-5593).
+
+    ``kind``: ``call`` is a tool call that would have asked, ``import`` a file from outside
+    the project that its instructions name, ``question`` an ``ask_user`` call with its
+    ``questions``, ``plan`` a finished ``plan``. ``arguments`` and ``diff`` are as on
+    ``approval_request``.
+    """
+
+    id: str
+    kind: Literal["call", "import", "question", "plan"]
+    tool_name: str
+    summary: str
+    reason: str = ""
+    decision_class: Literal["A", "B", "C"] = "B"
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    diff: str | None = None
+    questions: list[Question] = Field(default_factory=list)
+    plan: str = ""
+
+    @field_validator("summary")
+    @classmethod
+    def _summary_shows_what_runs(cls, value: str) -> str:
+        """As on ``approval_request``."""
+        return reveal(value)
+
+
+#: @guide What a chat with "Ask me once, at the end" (`set_permissions` `at_end`) held for
+#: the end and the person has yet to answer (TD-5593): the whole list, sent before the
+#: `turn_complete` of a turn that changed it, when some of it is answered, and when a chat
+#: is opened that has one. An empty list means nothing waits. Each held call got a
+#: `tool_result` with `error_code` `ask_held` when it was made; nothing of it ran.
+#: `answer_held_asks` answers it.
+class AsksWaiting(DaemonEvent):
+    """What the person is asked at the end, once (TD-5593)."""
+
+    type: Literal["asks_waiting"] = "asks_waiting"
+    session_id: str
+    asks: list[HeldAsk]
+
+
 #: @always override, model_slugs
 #: @guide The active tier, any pinned override, slugs, preset, hosts (TD-1720),
 #: plan-mode lock (TD-4603; read-only since TD-5123), the picked `effort`, Fast (`fast`,
@@ -5033,7 +5095,9 @@ class TurnNeed(BaseModel):
     ``text`` is what the reply named as not done, or ``reason`` why no answer came.
     ``short`` is a step that stayed done though by the agent's own answer it
     fell short. ``dropped`` is a step the agent took off the job in this turn. Neither
-    changes the ending by being named. ``changed`` names the files that changed after the
+    changes the ending by being named. ``ask`` is what the chat held for the end
+    (``asks_waiting``): the first of it, and how many more. It makes any turn ``needs_you``
+    that did not fail and was not stopped. ``changed`` names the files that changed after the
     last check that passed, when nothing else says why the job is ``unchecked``.
     ``unclear`` and the approved plan may also come with a turn that has none.
     ``reason`` is the item's note, or how the check or the step fell short.
@@ -5050,6 +5114,7 @@ class TurnNeed(BaseModel):
         "left",
         "unclear",
         "dropped",
+        "ask",
     ]
     text: str = Field(max_length=200)
     reason: str | None = Field(default=None, max_length=500)
@@ -5183,6 +5248,9 @@ class TurnComplete(DaemonEvent):
     #: TD-5530: what went wrong, when a model call failed. Absent on any other end, and
     #: from a daemon before it, which wrote the sentence as a reply.
     failure: TurnFailure | None = None
+    #: How many things the chat held for the end and the person has yet to answer
+    #: (TD-5593); the newest ``asks_waiting`` has them. 0 from a daemon before it.
+    asks_waiting: int = 0
 
 
 #: @guide The failed last turn runs again (TD-5530, `retry_turn`). It starts a turn as
@@ -7313,17 +7381,17 @@ class MachineList(DaemonEvent):
 #: @window no
 #: @always running, paused, awaiting_approval, hold_until
 #: @guide Reply to `drain`, to that connection only: `drained` (no turn open at all),
-#: the session ids still `running`, `paused` for the person (the progress guard or a
-#: cap, TD-5155) or in `awaiting_approval` (ids only), and `hold_until` (null once
-#: released) (TD-5023). Only `running` turns can finish by themselves; `tst drain` exits
-#: 0 when none is left unless `--strict`.
+#: the session ids still `running`, `paused` for the person (a cap, TD-5155) or in
+#: `awaiting_approval` (ids only), and `hold_until` (null once released) (TD-5023). Only
+#: `running` turns can finish by themselves; `tst drain` exits 0 when none is left unless
+#: `--strict`.
 class DrainResult(DaemonEvent):
     """The answer to ``drain`` (TD-5023). Connection-scoped.
 
     ``drained`` is true when no turn on this computer is still open.
     ``running``, ``paused`` and ``awaiting_approval`` are session ids and
     nothing else. Only ``running`` turns are still working; a turn paused
-    for the person (the progress guard or a cap, TD-5155) or parked on an
+    for the person (a cap, TD-5155) or parked on an
     approval is waiting on the user, so it is listed, not waited on.
     ``hold_until`` is when new turns are taken again (ISO 8601 UTC), or
     None when no hold is up.
@@ -7336,7 +7404,7 @@ class DrainResult(DaemonEvent):
     seq: int = 1
     drained: bool
     running: list[str] = Field(default_factory=list)
-    #: Turns paused for the person (progress guard, cap): waiting on the user, not
+    #: Turns paused for the person (a cap): waiting on the user, not
     #: working (TD-5155).
     paused: list[str] = Field(default_factory=list)
     awaiting_approval: list[str] = Field(default_factory=list)
@@ -9032,6 +9100,7 @@ ClientMessageT = Annotated[
     | SetUltracode
     | SetPlan
     | SetPermissions
+    | AnswerHeldAsks
     | SetSessionPreset
     | SwitchPreset
     | CheckPresets
@@ -9200,6 +9269,7 @@ DaemonEventT = Annotated[
     | ProviderRetry
     | TierState
     | ChatPermissionsChanged
+    | AsksWaiting
     | ContextCompacted
     | ContextUsage
     | TaskList
@@ -9411,6 +9481,7 @@ _KNOWN_CLIENT_TYPES = frozenset(
         "set_ultracode",
         "set_plan",
         "set_permissions",
+        "answer_held_asks",
         "set_session_preset",
         "switch_preset",
         "check_presets",
@@ -9580,6 +9651,7 @@ _KNOWN_EVENT_TYPES = frozenset(
         "provider_retry",
         "tier_state",
         "chat_permissions",
+        "asks_waiting",
         "context_compacted",
         "context_usage",
         "task_list",

@@ -35,6 +35,7 @@ from tstd.protocol import (
     AfterWriteRun,
     AlwaysAllow,
     AlwaysAllowTool,
+    AnswerHeldAsks,
     AnswerQuestion,
     ApiKeyValidated,
     ApprovalRequest,
@@ -46,6 +47,7 @@ from tstd.protocol import (
     ArtifactEntry,
     ArtifactList,
     ArtifactReady,
+    AsksWaiting,
     AssistantDelta,
     AssistantReasoning,
     AssistantRetract,
@@ -155,6 +157,7 @@ from tstd.protocol import (
     GrokPreview,
     GrokSessionEntry,
     GrokSessionList,
+    HeldAsk,
     Hello,
     HistoryMessage,
     HistoryTool,
@@ -483,6 +486,12 @@ FIXTURES = {
     # TD-5586: a chat's own choice, and one yes for a whole outside tool.
     "always_allow_tool": AlwaysAllowTool(session_id="sess-1", tool_call_id="tc-4"),
     "set_permissions": SetPermissions(session_id="sess-1", permissions="free"),
+    "answer_held_asks": AnswerHeldAsks(
+        session_id="sess-1",
+        allow=["tc-1"],
+        deny=["tc-2"],
+        answers={"tc-q": [QuestionAnswer(selected=["Postgres"])]},
+    ),
     "answer_question": AnswerQuestion(
         session_id="sess-1",
         tool_call_id="tc-q",
@@ -1102,6 +1111,34 @@ FIXTURES = {
         proposed_allow_tool=PolicyRuleSummary(tool="mcp__notes__add", args="**", effect="auto"),
         seq=10,
     ),
+    "asks_waiting": AsksWaiting(
+        session_id="sess-1",
+        asks=[
+            HeldAsk(
+                id="tc-1",
+                kind="call",
+                tool_name="shell",
+                summary="Run `npm publish`",
+                reason="decision class C requires approval",
+                decision_class="C",
+                arguments={"command": "npm publish"},
+            ),
+            HeldAsk(
+                id="tc-q",
+                kind="question",
+                tool_name="ask_user",
+                summary="Which database?",
+                questions=[
+                    Question(
+                        question="Which database?",
+                        options=[QuestionOption(label="Postgres"), QuestionOption(label="SQLite")],
+                    )
+                ],
+            ),
+        ],
+        seq=12,
+    ),
+    "asks_answered": AsksWaiting(session_id="sess-1", asks=[], seq=13),
     "chat_permissions": ChatPermissionsChanged(session_id="sess-1", permissions="free", seq=11),
     # TD-5471: a signed-in site's card offers its own Always allow.
     "approval_request_site": ApprovalRequest(

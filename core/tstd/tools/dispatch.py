@@ -34,6 +34,7 @@ from ..autonomy.classifier import NETWORK_OFF
 from ..browser.sites import chat_sites, site_cards, site_reason
 from ..cu_verify import ActuationVerifier, StateProbe, Verification
 from ..desktop.protocol import DesktopError
+from ..held_asks import HELD_CODE
 from ..hooks import after_tool, before_tool, hook_runner
 from ..late import jsonschema
 from ..logging import get_logger, redact_secrets
@@ -762,7 +763,7 @@ class ToolDispatcher:
                 chat_sites(session).add(site)
             if not approval.approved:
                 log.info(
-                    "approval denied",
+                    "approval held for the end" if approval.held else "approval denied",
                     extra={
                         "extra_fields": {
                             "tool_call_id": tool_call_id,
@@ -776,7 +777,7 @@ class ToolDispatcher:
                     name=name,
                     status="error",
                     output=approval.message,
-                    error_code="approval_denied",
+                    error_code=HELD_CODE if approval.held else "approval_denied",
                     decision_class=decision_class,
                 )
             # Plan mode turned on while the call waited: skip-all or a

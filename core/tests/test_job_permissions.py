@@ -15,6 +15,7 @@ from tests.machine_helpers import ask, eventually
 from tests.test_mcp_peer import _drain, _fresh, _pair
 from tests.test_peer_policy import MACHINE, PHONE_VIEWER, _code, _msg
 from tstd.peer_policy import check
+from tstd.scheduler.history import list_runs
 from tstd.scheduler.models import Job
 from tstd.scheduler.store import get_job, jobs_path, list_jobs, save_job
 from tstd.session import Session
@@ -143,10 +144,26 @@ async def test_the_choice_is_saved_shown_and_kept_by_other_edits(
         assert [j["permissions"] for j in new["jobs"]].count("free") == 1
 
 
-async def test_at_the_end_is_refused_for_a_job_too(tmp_path: Path, folder: Path) -> None:
+async def test_a_job_that_asks_at_the_end_ends_and_leaves_the_question(
+    tmp_path: Path, folder: Path
+) -> None:
+    """It does not stand still on a card: the run is over, and says what it needs (TD-5593)."""
     async with desk(tmp_path / "data") as d:
-        told = await ask(d.ws, _frame(folder, permissions="at_end"), "job_list")
-        assert (told["type"], told["code"]) == ("error", "not_in_this_version")
+        chat, running = await _run(d, _due(folder, "end", permissions="at_end"))
+        await asyncio.wait_for(running, 30)
+        assert cards(chat) == [] and not (folder / "end.txt").exists()
+        job = get_job(d.daemon.data_dir, "end")
+        assert job is not None and (job.last_status, job.parked_session_id) == ("ok", None)
+        [run] = list_runs(d.daemon.data_dir, "end")
+        assert run.outcome == "needs_you"
+        assert run.summary.startswith("Needs you: waits for your answer: Run `touch end.txt`")
+
+
+async def test_a_grok_job_cannot_ask_at_the_end(tmp_path: Path, folder: Path) -> None:
+    async with desk(tmp_path / "data") as d:
+        told = await ask(d.ws, _frame(folder, permissions="at_end", engine="grok"), "job_list")
+        assert (told["type"], told["code"]) == ("error", "job_invalid")
+        assert list(told["fields"]) == ["permissions"] and "Grok" in told["message"]
         assert list_jobs(d.daemon.data_dir) == []
 
 
