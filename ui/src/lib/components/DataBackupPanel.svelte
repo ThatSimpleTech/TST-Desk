@@ -15,7 +15,7 @@
 		<p class="title" data-part="settings-title title group-title">Continue with this version</p>
 		<p class="hint" data-part="settings-hint hint">
 			Your data was written by TST Desk {dataBackup.writtenBy}, so this version only reads it. To keep
-			working here instead of updating, TST Desk first copies the whole data folder (chats, logs and
+			working here instead of updating, TST Desk first copies the data folder (chats, logs and
 			settings) next to it, checks the copy, and only then lets this version change the folder. See
 			<code>docs/upgrade-rollback.md</code> to go back.
 		</p>

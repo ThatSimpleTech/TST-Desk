@@ -39,6 +39,7 @@ import { claimedInline } from "./inline-errors";
 import { managedBrokenNotice } from "./managed";
 import { phoneChangeNotice, phoneLapseNotice } from "./phone-permissions";
 import type { DaemonEventUnion } from "./protocol";
+import { staysInChat } from "./undo-rows";
 import { redact } from "./redact";
 import { session } from "./session-status.svelte.js";
 
@@ -174,6 +175,8 @@ export function notifyEvent(event: DaemonEventUnion): void {
 		// this case the event passed the client gate and died at the sink, so
 		// a user with a non-git workspace was never told undo was off.
 		case "checkpoint_notice":
+			// TD-5585: what holds for the whole chat is a line in it instead.
+			if (staysInChat(event)) break;
 			notify(`checkpoint:${event.code}`, checkpointNoticeCopy(event.code, event.message));
 			break;
 		case "event_unreadable":

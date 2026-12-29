@@ -530,6 +530,14 @@ describe("checkpoint notices", () => {
     expect(toasts.map((t) => t.body)).toEqual(["no git here", "you have uncommitted changes"]);
   });
 
+  it("leaves what holds for the whole chat to the chat (TD-5585)", () => {
+    notifyEvent(notice("undo_slow", "This folder takes too long to look through."));
+    notifyEvent(notice("undo_off", "Undo is off here."));
+    expect(toasts).toEqual([]);
+    notifyEvent(notice("undo_copying", "Keeping a copy of the project first."));
+    expect(toasts.map((t) => t.title)).toEqual(["Keeping a copy first"]);
+  });
+
   it("is a toast for every known code — none of them block work", () => {
     for (const code of [
       "no_git",
@@ -537,6 +545,7 @@ describe("checkpoint notices", () => {
       "rebase_in_progress",
       "git_error",
       "memory_no_git",
+      "undo_copying",
     ]) {
       expect(checkpointNoticeCopy(code, "x").severity).toBe("toast");
       expect(checkpointNoticeCopy(code, "x").title).not.toBe("Checkpoint notice");

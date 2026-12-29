@@ -12,6 +12,7 @@
 	import { KIND_LABELS, entryIcon, entryTone, isQuietEntry, isScalarDetail } from '../entry-view';
 	import { workerLabel, type WorkerFold } from '../timeline-view';
 	import { states } from '../looks/parts';
+	import { openUndo } from '../rewind-store.svelte.js';
 
 	interface Props {
 		entry: TimelineEntry;
@@ -46,6 +47,14 @@
 			([key]) => key !== 'output' && key !== 'diff' && key !== 'name' && key !== 'transcript'
 		)
 	);
+
+	// A restore of files can be taken back (TD-5585), also where the chat no longer shows its line.
+	let undoable = $derived(entry.kind === 'restore' && typeof entry.details.undo_point === 'number');
+
+	function undoRestore(): void {
+		const { turn_id, git_state } = entry.details as { turn_id: string; git_state?: string[] };
+		openUndo(turn_id, { seq: entry.seq, gitState: git_state ?? [] });
+	}
 
 	function pretty(value: unknown): string {
 		if (typeof value === 'string') return reveal(value);
@@ -90,6 +99,9 @@
 
 	{#if expanded}
 		<div class="details" data-part="activity-entry-details">
+			{#if undoable}
+				<button class="undo" data-part="activity-entry-undo button" type="button" onclick={undoRestore}>Undo this restore</button>
+			{/if}
 			{#if entry.stdout || entry.stderr}
 				<section class="section" data-part="activity-entry-section">
 					<h4 class="section-title" data-part="activity-entry-section-title title">Streaming output</h4>
@@ -190,6 +202,17 @@
 
 	.row--nested {
 		box-shadow: inset var(--border-width) 0 0 var(--color-hairline);
+	}
+
+	.undo {
+		align-self: flex-start;
+		padding: var(--space-1) var(--space-2);
+		border: var(--border-width) solid var(--color-hairline);
+		border-radius: var(--radius-md);
+		background: transparent;
+		color: var(--color-ink);
+		font-size: var(--text-xs);
+		cursor: pointer;
 	}
 
 	.workers {

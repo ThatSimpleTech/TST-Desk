@@ -14,8 +14,10 @@ import {
   openRewind,
   reduceRewind,
   restoreRequest,
-  toggleTicked,
+  setTicked,
+  toggleGit,
   type RewindState,
+  type UndoOf,
   type UnsentEdit,
 } from "./rewind";
 
@@ -44,10 +46,18 @@ export function startRewind(): () => void {
 
 /** Open the dialog on a user row. `resend` is Edit and resend's new text. */
 export function openRestore(turnId: string, userIndex: number | null, resend: string | null = null): void {
+  ask(turnId, userIndex, resend, null);
+}
+
+/** Open the dialog on a finished restore, to take it back (TD-5585). */
+export function openUndo(turnId: string, undo: UndoOf): void {
+  ask(turnId, null, null, undo);
+}
+
+function ask(turnId: string, userIndex: number | null, resend: string | null, undo: UndoOf | null): void {
   const sessionId = chat.sessionId;
   if (sessionId === null) return;
-  const ask = openRewind(rewind, sessionId, turnId, userIndex, resend);
-  if (!sendToDaemon(ask)) {
+  if (!sendToDaemon(openRewind(rewind, sessionId, turnId, userIndex, resend, undo))) {
     rewind.phase = "error";
     rewind.error = NOT_SENT;
   }
@@ -69,8 +79,14 @@ export function resendWithoutRestoring(): void {
   closeRestore();
 }
 
-export function toggleHandEdited(path: string): void {
-  toggleTicked(rewind, path);
+/** Tick or untick files that others changed too. */
+export function tick(paths: readonly string[], on: boolean): void {
+  setTicked(rewind, paths, on);
+}
+
+/** Put a repository's own state back too, or not. */
+export function tickGit(folder: string): void {
+  toggleGit(rewind, folder);
 }
 
 /** Close the dialog; an edit that never went out goes back to its row. */

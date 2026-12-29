@@ -19,7 +19,8 @@ export const FREE_FOR_ALL = "Work freely (all chats)";
 /** Said once, when a person first lets a chat work freely, and in the job form. */
 export const FREE_LINE =
 	"The agent runs commands without asking you. You can undo file changes in this project, " +
-	"but not what happens in other folders or online.";
+	"except in folders that tools make again, such as node_modules. What happens in other folders " +
+	"or online can't be undone. Where undo doesn't work, the chat says so.";
 
 /** A choice as this window shows it; one it does not know asks, as the engine reads it. */
 export function permissionLabel(chosen: ChatPermissions): string {

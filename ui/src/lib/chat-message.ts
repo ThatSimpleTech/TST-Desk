@@ -22,7 +22,7 @@ import type {
 /** What a "notice" row tells the reader about messages it cannot show
  *  (TD-5201): gone from the log with nothing saved, left out to keep the
  *  history small, or folded into a compaction summary. */
-export type NoticeKind = "trimmed" | "truncated" | "summarized" | "handover" | "gap" | "recovered";
+export type NoticeKind = "trimmed" | "truncated" | "summarized" | "handover" | "gap" | "recovered" | "restored";
 
 /** The tier and model that wrote a reply (JOURNEY1-10), from `assistant_model`. */
 export interface ReplyAuthor {
@@ -40,6 +40,8 @@ export interface ChatMessage {
   text: string;
   /** On a notice row: which one. */
   notice?: NoticeKind;
+  /** On a "restored" notice: the restore that can be taken back from here (TD-5585). */
+  undo?: { turnId: string; seq: number; gitState: string[] };
   /** On an assistant row: who wrote its text, as the daemon said. */
   author?: ReplyAuthor;
   /** On a "summarized" notice: the user turns the summary stands for. */
