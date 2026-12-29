@@ -3,13 +3,22 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 from typing import Any
 
 from tests.test_dispatch import attach_auto_approver
 from tests.undo_kit import Snapshot, snapshot_of
 from tstd.autonomy import AmbiguousClassifier, Boundary, Checkpointer, DecisionClassifier
-from tstd.protocol import CheckpointNotice, ToolProgress, UserTurn
+from tstd.protocol import (
+    CheckpointNotice,
+    FilesRestored,
+    PreviewRestoreFiles,
+    RestoreFiles,
+    ToolProgress,
+    UserTurn,
+)
+from tstd.rewind_handlers import preview_restore, restore_files
 from tstd.session import Session
 from tstd.shell_read_only import READ_ONLY_ENTRIES
 from tstd.tools import ToolDispatcher, create_registry, register_builtin_handlers
@@ -21,6 +30,13 @@ from tstd.undo_store import UndoStore
 
 async def _worker(_prompt: str) -> str:
     return "B"
+
+
+def attach_undo(session: Session, data: Path) -> ChatUndo:
+    """The undo of a session that a test runs through the real agent loop."""
+    session.undo = ChatUndo(session, data)
+    session.event_log.subscribe(session.undo.noticed)
+    return session.undo
 
 
 class Chat:
@@ -57,7 +73,10 @@ class Chat:
         )
         register_builtin_handlers(dispatcher)
         if (self.top / ".git").exists():
-            dispatcher.checkpointer = Checkpointer(self.top, self.session.id)
+            log = self.session.event_log
+            dispatcher.checkpointer = Checkpointer(
+                self.top, self.session.id, log_seq=lambda: log.last_seq
+            )
         return dispatcher
 
     @property
@@ -107,6 +126,28 @@ class Chat:
             assert not done.not_done
 
         await asyncio.to_thread(put_back)
+
+    async def asks(self, turn: str, **more: Any) -> dict[str, Any]:
+        """What the window gets for "Restore files to here" at the message *turn*."""
+        msg = PreviewRestoreFiles(session_id=self.session.id, turn_id=turn, **more)
+        reply: dict[str, Any] = json.loads(await preview_restore(self.session, msg))
+        return reply
+
+    async def restores(self, preview: dict[str, Any], *ticked: str, **more: Any) -> FilesRestored:
+        """What the person saw in *preview*, and ticked, goes back."""
+        msg = RestoreFiles(
+            session_id=self.session.id,
+            turn_id=preview["turn_id"],
+            plan_id=preview["plan_id"],
+            include_hand_edited=list(ticked),
+            undoes=preview["undoes"],
+            **more,
+        )
+        refused = await restore_files(self.session, msg)
+        assert refused is None, refused
+        last = self.session.event_log.all_events[-1]
+        assert isinstance(last, FilesRestored)
+        return last
 
     def snapshot(self, git: bool = False) -> Snapshot:
         """The project's own files: the app keeps the chat's scratch folder in ``.tst``."""

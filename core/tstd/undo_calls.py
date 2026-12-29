@@ -17,7 +17,7 @@ import asyncio
 import contextlib
 import os
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -323,6 +323,13 @@ class ChatUndo:
             for e in self._session.event_log.all_events
         )
 
+    async def is_off(self) -> bool:
+        """Whether the last point could not be taken."""
+        if not self.folders:
+            return True
+        folder = self.folders[-1]
+        return await asyncio.to_thread(lambda: self.store_at(folder).why_off() is not None)
+
     async def anchor(self, seq: int) -> Anchor | None:
         """How the files were at the message *seq*; None when the undo doesn't know it."""
         await self.settle()
@@ -338,6 +345,32 @@ class ChatUndo:
                 point = store.turn_point(chat, seq)
                 return Anchor(store, point) if point is not None else None
             return Anchor(self.store_at(last), last.point) if last.point is not None else None
+
+        return await asyncio.to_thread(find)
+
+    def had(self, seq: int) -> bool:
+        """Whether a point was taken at the message *seq*, though it may be gone since."""
+        return any(f.since is not None and f.since <= seq for f in self.folders)
+
+    async def anchor_at(self, path: str, point: int) -> Anchor | None:
+        """A point that was taken in one of the chat's folders, as one before a putting back."""
+        await self.settle()
+        folder = next((f for f in reversed(self.folders) if f.path == path), None)
+        if folder is None:
+            return None
+        return Anchor(await asyncio.to_thread(self.store_at, folder), point)
+
+    async def before_calls(self, calls: Collection[str]) -> Anchor | None:
+        """How the files were before the first of these calls that can have changed one."""
+        await self.settle()
+        if not self.folders:
+            return None
+        chat, folder = self._session.id, self.folders[-1]
+
+        def find() -> Anchor | None:
+            store = self.store_at(folder)
+            point = store.before_calls(chat, calls)
+            return Anchor(store, point) if point is not None else None
 
         return await asyncio.to_thread(find)
 

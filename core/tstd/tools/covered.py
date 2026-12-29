@@ -75,10 +75,13 @@ class CoveredCall:
 
     It has a name of its own for the undo: some model servers begin their
     calls' numbers anew with every answer, and a worker's may be its chat's.
+    The name begins with the chat's call that this is, or that a helper runs for.
     """
 
     def __init__(self, session: object, call_id: str) -> None:
-        self.key = f"{call_id} {uuid.uuid4().hex}"
+        helper = getattr(session, "worker_tag", None)
+        of_chat = getattr(helper, "parent_call_id", None) or call_id
+        self.key = f"{of_chat} {uuid.uuid4().hex}"
         self.written: dict[str, bytes] = {}
         self._session = session
         self._undo: ChatUndo | None = getattr(session, "undo", None)

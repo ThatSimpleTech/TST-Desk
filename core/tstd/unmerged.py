@@ -19,9 +19,9 @@ from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from .file_changes import MAX_READ_BYTES
 from .git_raw import run_git
 from .shell_edits import line_writes
-from .step_undo import MAX_COPY_BYTES
 
 #: Why the ending names such a file.
 UNMERGED = "git could not merge it, and the conflict is still open"
@@ -154,7 +154,7 @@ async def _unmerged(top: Path) -> frozenset[str]:
 def _has_marks(file: Path) -> bool:
     """Whether both versions stand in *file*, one below the other, as git writes them."""
     try:
-        if file.is_symlink() or file.stat().st_size > MAX_COPY_BYTES:
+        if file.is_symlink() or file.stat().st_size > MAX_READ_BYTES:
             return False
         lines = file.read_bytes().splitlines()
     except OSError:

@@ -14,6 +14,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 
 from .logging import get_logger
 from .undo_between import drop_between
@@ -60,6 +61,11 @@ class Points:
         self._too_little: int | None = None  # the same, before one that filled the disk
         self.slow = False  # the last look at everything took longer than SLOW_LOOK_S
         self._stop = threading.Event()
+
+    @property
+    def folder(self) -> Path:
+        """The project's real path."""
+        return Path(os.fsdecode(self.top))
 
     # ── Opening and closing ──────────────────────────────────────────────
 

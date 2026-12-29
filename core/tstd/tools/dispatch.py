@@ -56,7 +56,6 @@ from ..protocol import DecisionLogged as DecisionLoggedEvent
 from ..sandbox import current_status
 from ..scratch import refusal_hint
 from ..session import Session
-from ..step_undo import keep_before_write
 from .aliases import resolve_call, unknown_arguments, unknown_tool
 from .arguments import RAW, raw_problem
 from .boundary import PathGuard, RefusalError, windows_unsafe_reason
@@ -825,9 +824,6 @@ class ToolDispatcher:
                         "checkpoint pre-image raised unexpectedly",
                         extra={"extra_fields": {"tool_call_id": tool_call_id, "tool": name}},
                     )
-            # TD-5478: no checkpoints here (not a git repository): the goal
-            # gate keeps its own copy of each file, so a step can be undone.
-            await keep_before_write(session, self.checkpointer, list(canonical_writes.values()))
 
         # 3.26 Actuation verification (TD-709, dev): capture the before-state
         #      so a successful actuation can be judged against the after-state.

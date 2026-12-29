@@ -222,9 +222,14 @@ async def test_restore_through_a_hub_like_a_phone_does(
             await hub.send(json.dumps({**ask, "turn_id": turn["turn_id"]}))
             preview = await _until(hub, _for(remote, "files_restore_preview"))
             assert preview["type"] == "files_restore_preview", preview
-            assert preview["files"] == [
-                {"path": "one.txt", "change": "delete", "hand_edited": False}
-            ]
+            (file,) = preview["files"]
+            assert (file["path"], file["change"], file["hand_edited"]) == (
+                "one.txt",
+                "delete",
+                False,
+            )
+            # TD-5585: from the undo store, so whatever changed the project is known.
+            assert (preview["covers"], file["by"]) == ("project", "this")
             await hub.send(
                 json.dumps(
                     {

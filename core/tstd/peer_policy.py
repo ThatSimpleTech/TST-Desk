@@ -189,6 +189,9 @@ LOOPBACK_VERBS: frozenset[str] = frozenset(
         # TD-5399: carrying on with a newer version's data is this computer's call.
         "plan_data_backup",
         "continue_with_backup",
+        # TD-5585: room on this computer's disk. It takes the way back of every chat with it.
+        "get_undo_size",
+        "free_up_undo",
         "delete_preset",
         "drain",
         "trust_workspace_config",

@@ -456,6 +456,7 @@ from .protocol import (
     ExtractAttachment,
     FocusWindow,
     ForkFrom,
+    FreeUpUndo,
     GetAuditRows,
     GetCharter,
     GetCodeFeed,
@@ -465,6 +466,7 @@ from .protocol import (
     GetPresetRoles,
     GetSessionJobSource,
     GetSetupState,
+    GetUndoSize,
     GetUsage,
     GithubConnect,
     GithubConnectorState,
@@ -647,6 +649,7 @@ from .protocol import (
     TrustWorkspaceConfig,
     TurnComplete,
     TurnRetried,
+    UndoSize,
     UsageExported,
     UsageReport,
     UsageRollup,
@@ -832,7 +835,7 @@ from .turn_seal import (
     open_turn,
     repair_cut_conversation,
 )
-from .undo_calls import ChatUndo, folders_of
+from .undo_keeper import UndoKeeper
 from .undo_store import close_all as close_undo_stores
 from .voice import (
     MAX_AUDIO_BYTES,
@@ -1766,6 +1769,11 @@ class Daemon:
         self._words_clearing: asyncio.Task[None] | None = None
         self.session_registry = SessionRegistry()
         self._session_store = SessionStore(self.data_dir)
+        self._undo = UndoKeeper(
+            self.data_dir,
+            self._session_store,
+            lambda: any(s.turn_in_flight for s in self.session_registry.all_sessions()),
+        )
         drop_unfinished(self.data_dir)
         self._start_step("opened the chat list")
         set_title_lookup(self._session_title)
@@ -4280,6 +4288,11 @@ class Daemon:
         )
         return SupportBundleSaved(path=str(path), size_bytes=size).model_dump_json()
 
+    async def _handle_undo_space(self, msg: GetUndoSize | FreeUpUndo) -> str:
+        """What undo takes on this computer's disk, or all of it freed up (TD-5585)."""
+        freed = await self._undo.free_up() if isinstance(msg, FreeUpUndo) else None
+        return UndoSize(size_bytes=await self._undo.size(), freed_bytes=freed).model_dump_json()
+
     async def _handle_data_backup(self, msg: PlanDataBackup | ContinueWithBackup) -> str:
         """Plan, or make, the backup that lets this version carry on (TD-5399)."""
         newer = read_only()
@@ -4380,6 +4393,9 @@ class Daemon:
         self._tasks.append(asyncio.create_task(self._cu_stop_watch(), name="cu-stop-watch"))
         self._tasks.append(
             asyncio.create_task(self._code_feed.run(self._shutdown_event), name="code-feed")
+        )
+        self._tasks.append(
+            asyncio.create_task(self._undo.expire_daily(self._shutdown_event), name="undo-expiry")
         )
         # TD-5294: probe the sandbox once off the loop, so the first shell
         # call and approval card read a cached answer.
@@ -4708,6 +4724,9 @@ class Daemon:
             worktree = SessionWorktree.from_record(record.worktree)
             if worktree is not None:
                 self._tasks.append(asyncio.create_task(settle(worktree), name="worktree-settle"))
+            self._tasks.append(
+                asyncio.create_task(self._undo.chat_deleted(record), name="undo-of-deleted")
+            )
 
     def _prepare_restore(self) -> None:
         """Every stored chat waits to be revived; nothing is read yet."""
@@ -5538,6 +5557,21 @@ class Daemon:
                 await self._scrub_reply(self.hub.finish(reply, connection), connection)
             )
 
+    async def _answer_restore(
+        self, session: Session, msg: PreviewRestoreFiles | RestoreFiles, connection: Any
+    ) -> None:
+        """Send what the restore dialog waits for; a finished restore is in the log."""
+        if isinstance(msg, PreviewRestoreFiles):
+            reply: str | None = await preview_restore(session, msg)
+        else:
+            reply = await restore_files(session, msg)
+        if reply is None or connection is None:
+            return
+        with contextlib.suppress(websockets.exceptions.ConnectionClosed):
+            await connection.send(
+                await self._scrub_reply(self.hub.finish(reply, connection), connection)
+            )
+
     async def _dispatch_message(self, raw: str, _connection: Any) -> str | None:
         """Handle a post-handshake message from a client.
 
@@ -6017,9 +6051,15 @@ class Daemon:
                     in_reply_to=msg.type,
                 )
             # TD-5125: "Restore files to here", and the preview it shows first.
-            if isinstance(msg, PreviewRestoreFiles):
-                return await preview_restore(found, msg)
-            return await restore_files(found, msg)
+            # Many files take a while: a Stop in another chat, sent on this
+            # connection, must not wait behind them (TD-5585).
+            self._tasks.append(
+                asyncio.create_task(
+                    self._answer_restore(found, msg, _connection),
+                    name=f"restore:{msg.session_id[:8]}",
+                )
+            )
+            return None
 
         if isinstance(msg, CompactContext):
             found = self.session_registry.get(msg.session_id)
@@ -6801,6 +6841,8 @@ class Daemon:
             return None
 
         if isinstance(msg, DeleteSession):
+            record = self._session_store.get(msg.session_id)
+            live = self.session_registry.get(msg.session_id)
             doomed = await self._checked_out(msg.session_id, "being deleted")
             if doomed is not None and doomed.busy:
                 # TD-5161: deleting now would orphan the worktree and its
@@ -6835,6 +6877,14 @@ class Daemon:
                 # with changes stays on disk, on its branch.
                 if doomed is not None:
                     await settle(doomed)
+                # TD-5585: what undo keeps for a folder goes with its last chat.
+                if record is not None:
+                    undo = live.undo if live is not None else None
+                    self._tasks.append(
+                        asyncio.create_task(
+                            self._undo.chat_deleted(record, undo), name="undo-of-deleted"
+                        )
+                    )
             return refusal if refusal is not None else await self._changed_list()
 
         if isinstance(msg, MoveSession):
@@ -7408,6 +7458,9 @@ class Daemon:
             return report.model_dump_json()
 
         # ── Carry on with a newer version's data (TD-5399) ─────────────
+        if isinstance(msg, GetUndoSize | FreeUpUndo):
+            return await self._handle_undo_space(msg)
+
         if isinstance(msg, PlanDataBackup | ContinueWithBackup):
             return await self._handle_data_backup(msg)
 
@@ -8139,17 +8192,6 @@ class Daemon:
             return session.preset
         return self.config.local_default()
 
-    def _attach_undo(self, sess: Session) -> None:
-        """The chat's points in the undo store, from its next message on (TD-5585)."""
-        store, record = self._session_store, self._session_store.get(sess.id)
-
-        async def keep(folders: list[Any]) -> None:
-            await store.set_undo_folders(sess.id, folders)
-
-        folders = folders_of(record.undo_folders if record is not None else None)
-        sess.undo = ChatUndo(sess, self.data_dir, folders, keep)
-        sess.event_log.subscribe(sess.undo.noticed)
-
     async def _attach_session_runtime(self, sess: Session) -> None:
         """Boundary, tools, persist hooks, and a running loop for *sess*."""
         store = self._session_store
@@ -8171,7 +8213,7 @@ class Daemon:
             else None
         )
         sess.event_log.subscribe(self._on_session_event)  # type: ignore[arg-type]
-        self._attach_undo(sess)
+        self._undo.attach(sess)
 
         saved_tools = list(sess.loaded_mcp_tools)
 
@@ -9614,15 +9656,6 @@ class Daemon:
         finally:
             self._closing_worktrees.discard(sid)
 
-    @staticmethod
-    def _undo_of_merge(
-        sess: Session | None, action: str | None, project: str
-    ) -> contextlib.AbstractAsyncContextManager[None]:
-        """What a merge back writes into the project can be taken back there (TD-5585)."""
-        if action != "merge" or sess is None or sess.undo is None:
-            return contextlib.nullcontext()
-        return sess.undo.merging_into(project)
-
     async def _close_worktree_now(self, msg: CloseWorktree) -> str:
         sid = msg.session_id
         if msg.action == "merge":
@@ -9652,7 +9685,7 @@ class Daemon:
         try:
             try:
                 title = record.title or f"Session {sid[:8]}"
-                async with self._undo_of_merge(sess, msg.action, record.workspace_path):
+                async with self._undo.of_merge(sess, msg.action, record.workspace_path):
                     note = await close_worktree(wt, msg.action, title=title, files=msg.files)
             except WorktreeHasChanges as e:
                 loose = list(names_to_tick(e.found.paths))

@@ -111,6 +111,16 @@ def _no_browser_of_this_computer(
 
 
 @pytest.fixture(autouse=True)
+def _no_open_undo_stores() -> Iterator[None]:
+    """A store that a test's chat opened (TD-5585) lets go of its files with the test."""
+    yield
+    import tstd.undo_store as undo_store
+
+    for data_dir in {home for home, _ in undo_store._stores}:
+        undo_store.close_all(data_dir)
+
+
+@pytest.fixture(autouse=True)
 def _known_secrets() -> Iterator[None]:
     """A key that a test saved is known only in that test (TD-5571).
 

@@ -36,7 +36,7 @@ import shutil
 import sqlite3
 import threading
 import time
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from pathlib import Path
 
 from .undo_pack import LINK
@@ -109,6 +109,14 @@ class UndoStore(Points):
         try:
             with self._view() as view:
                 return view.index.turn_point(session_id, seq)
+        except PointGone:
+            return None
+
+    def before_calls(self, session_id: str, calls: Collection[str]) -> int | None:
+        """How things were before the first of these calls of the chat's that has points."""
+        try:
+            with self._view() as view:
+                return view.index.before_calls(session_id, calls)
         except PointGone:
             return None
 

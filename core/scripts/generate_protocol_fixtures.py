@@ -128,6 +128,7 @@ from tstd.protocol import (
     FilesRestorePreview,
     FocusWindow,
     ForkFrom,
+    FreeUpUndo,
     GetAuditRows,
     GetCharter,
     GetCodeFeed,
@@ -137,6 +138,7 @@ from tstd.protocol import (
     GetPresetRoles,
     GetSessionJobSource,
     GetSetupState,
+    GetUndoSize,
     GetUsage,
     GithubConnect,
     GithubDisconnect,
@@ -262,7 +264,9 @@ from tstd.protocol import (
     ResetConfigValue,
     RestoreFileEntry,
     RestoreFiles,
+    RestoreGitState,
     RestoreJob,
+    RestoreLeftOut,
     Resume,
     RetryTurn,
     ReviewPlan,
@@ -366,6 +370,7 @@ from tstd.protocol import (
     TurnNeed,
     TurnResumed,
     TurnRetried,
+    UndoSize,
     UsageExported,
     UsageReport,
     UsageRollup,
@@ -456,6 +461,19 @@ FIXTURES = {
         plan_id="0123456789abcdef0123",
         include_hand_edited=["notes.md"],
     ),
+    # TD-5585: the project's own git state too, and the undo of a restore.
+    "restore_files_git": RestoreFiles(
+        session_id="sess-1",
+        turn_id="turn-1",
+        plan_id="0123456789abcdef0123",
+        git_state=[""],
+        undoes=9,
+    ),
+    "preview_restore_files_undo": PreviewRestoreFiles(
+        session_id="sess-1", turn_id="turn-1", undoes=9
+    ),
+    "get_undo_size": GetUndoSize(),
+    "free_up_undo": FreeUpUndo(),
     # TD-1709: additive field on an existing message, so the plain fixture
     # above is also the proof that a client sending none behaves as it did.
     # base64 is the payload because the daemon, not the client, decides
@@ -821,6 +839,63 @@ FIXTURES = {
     "files_restore_preview_empty": FilesRestorePreview(
         session_id="sess-1", turn_id="turn-2", plan_id="none"
     ),
+    # TD-5585: from the undo store, which also knows commands and other chats.
+    "files_restore_preview_project": FilesRestorePreview(
+        session_id="sess-1",
+        turn_id="turn-1",
+        plan_id="fedcba98765432100123",
+        covers="project",
+        files=[
+            RestoreFileEntry(path="src/app.py", change="modify", by="this"),
+            RestoreFileEntry(path="out/a.txt", change="delete", by="this", by_command=True),
+            RestoreFileEntry(
+                path="docs/intro.md", change="modify", by="this", by_command=True, keeps_others=True
+            ),
+            RestoreFileEntry(
+                path="shared.txt",
+                change="modify",
+                hand_edited=True,
+                by="other_chat",
+                by_command=True,
+                chats=["sess-2"],
+            ),
+            RestoreFileEntry(path="notes.md", change="modify", hand_edited=True, by="hand"),
+            RestoreFileEntry(
+                path=".env", change="modify", hand_edited=True, by="unsure", name_only=True
+            ),
+            RestoreFileEntry(
+                path="film.mp4",
+                change="modify",
+                hand_edited=True,
+                by="this",
+                by_command=True,
+                lost="lost",
+            ),
+        ],
+        diff=(
+            "diff --git a/src/app.py b/src/app.py\n"
+            "--- a/src/app.py\n+++ b/src/app.py\n@@ -1 +1 @@\n-old\n+new\n"
+        ),
+        not_covered=[
+            RestoreLeftOut(path="node_modules", why="tool"),
+            RestoreLeftOut(path="secret.txt", why="read"),
+        ],
+        git_state=[RestoreGitState(branch="main", branch_now="feature", commits=2)],
+    ),
+    "files_restored_undo": FilesRestored(
+        session_id="sess-1",
+        turn_id="turn-1",
+        restored=["src/app.py", "docs/intro.md"],
+        removed=["out/a.txt"],
+        left_alone=["shared.txt", "notes.md", ".env"],
+        root="/home/me/project",
+        not_done=[RestoreLeftOut(path="table.xlsx", why="in_use")],
+        git_state=[""],
+        undo_point=41,
+        seq=9,
+    ),
+    "undo_size": UndoSize(size_bytes=1_288_490_189),
+    "undo_size_freed": UndoSize(size_bytes=0, freed_bytes=1_288_490_189),
     "files_restored": FilesRestored(
         session_id="sess-1",
         turn_id="turn-1",

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import os
 import time
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import NamedTuple
@@ -202,6 +202,17 @@ class Index:
             "select min(id) from points where session=? and seq=? and kind='turn'", (session, seq)
         ).fetchone()
         return row[0] if row else None
+
+    def before_calls(self, session: str, calls: Collection[str]) -> int | None:
+        """The first point before one of a chat's *calls*, or before what a helper did for one.
+
+        A call's name in the store begins with the call that the chat knows.
+        """
+        rows = self.db.execute(
+            "select id, call_id from points where session=? and kind='before' order by id",
+            (session,),
+        )
+        return next((point for point, call in rows if call.partition(" ")[0] in calls), None)
 
     def last_stop(self, before: int) -> int:
         """The last point before that one that a person may go back to: a message, or an undo."""

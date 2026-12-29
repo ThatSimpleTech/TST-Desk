@@ -29,7 +29,9 @@ from typing import Any
 
 from .git_safe import git_command
 from .shell_edits import UNREAD, FileWrite, LineWrites, ShellEdits, line_writes, shell_edits
-from .step_undo import MAX_COPY_BYTES
+
+#: A bigger file isn't read to see whether it changed: its size and time tell.
+MAX_READ_BYTES = 5_000_000
 
 #: The file tools that write, by ``path``.
 WRITES = frozenset({"fs_write", "fs_edit"})
@@ -145,7 +147,7 @@ class FileChanges:
             found = path.stat()
             if not stat.S_ISREG(found.st_mode):
                 return link, "folder"
-            if found.st_size > MAX_COPY_BYTES:
+            if found.st_size > MAX_READ_BYTES:
                 return link, found.st_size, found.st_mtime_ns
             return link, self._digest(path, found)
         except (OSError, ValueError) as e:

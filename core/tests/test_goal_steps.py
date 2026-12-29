@@ -16,6 +16,7 @@ import pytest
 from tests.test_checkpoint import _git, make_repo
 from tests.test_dispatch import make_config, start_loop, wait_for_turn
 from tests.test_shell_tools import _python, make_shell_dispatcher
+from tests.undo_chat import attach_undo
 from tstd.config import GoalCheckMode, LoopConfig, LoopEnforcement, LoopReview
 from tstd.goal_steps import (
     CHECK_FIRST,
@@ -125,6 +126,7 @@ async def _run(
 ) -> tuple[Session, MockProvider]:
     session = Session(str(workspace))
     session.scheduled_run = scheduled
+    attach_undo(session, workspace.parent / "undo-data")  # a step goes back from there (TD-5585)
     dispatcher = dispatcher or make_shell_dispatcher(workspace)
     mock = MockProvider(sequences={"test-brain": brain})
     loop = LoopConfig(enforcement=mode, goal_check=goal_check, review=review)
@@ -618,11 +620,10 @@ async def test_not_sure_twice_keeps_the_step_open_for_the_next_check(tmp_path: P
 
     answers = [c.answer for c in _checks(session)[:3]]
     assert answers == ["not_sure", "not_sure", "not_closer"]
-    assert _checks(session)[2].undone == ["notes.txt"]
+    # What the shell made goes back with it (TD-5585).
+    assert _checks(session)[2].undone == ["notes.txt", "made.txt"]
     assert (repo / "notes.txt").read_text() == "hello\n"
-    # A shell command's change has no checkpoint, so it stays.
-    assert (repo / "made.txt").exists()
-    assert _UNDONE_NOTES in _notes(session)
+    assert not (repo / "made.txt").exists()
 
 
 def _with_screenshot(workspace: Path) -> ToolDispatcher:

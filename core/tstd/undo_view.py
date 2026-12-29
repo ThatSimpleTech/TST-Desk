@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 from dataclasses import dataclass
 from functools import partial
@@ -16,6 +17,7 @@ from .undo_scan import in_git
 from .undo_who import By, by, by_command, chats_of, together
 
 How = Literal["added", "changed", "removed"]
+Kind = Literal["file", "link", "folder"]
 
 
 class PointGone(LookupError):
@@ -31,7 +33,8 @@ class Change:
     be given back (``overwritten``, ``room``, ``read``, ``online``,
     ``changing``, ``between``, ``gone``), or is None. "." is the project's own
     folder. ``command`` says that something else than a file tool may have had
-    a part in it, and ``chats`` which other chats.
+    a part in it, and ``chats`` which other chats. ``mark`` is the same for the
+    same change only: rights and contents, before and after.
     """
 
     path: str
@@ -41,6 +44,8 @@ class Change:
     lost: str | None = None
     command: bool = False
     chats: tuple[str, ...] = ()
+    kind: Kind = "file"
+    mark: str = ""
 
 
 @dataclass(frozen=True)
@@ -48,7 +53,8 @@ class Step:
     """One change of one file with its bytes before and after, to take single changes out.
 
     ``whole`` is False when one of the two is no small file (it wasn't there,
-    is big, or was not kept): then there is nothing to merge.
+    is big, or was not kept): then there is nothing to merge. ``made`` and
+    ``gone`` say that there was nothing before, or is nothing after.
     """
 
     point: int
@@ -56,13 +62,15 @@ class Step:
     before: bytes
     after: bytes
     whole: bool
+    made: bool = False
+    gone: bool = False
 
 
 @dataclass(frozen=True)
 class Kept:
     """What was at a path at a point, without its content. ``lost`` as in :class:`Change`."""
 
-    kind: Literal["file", "link", "folder"]
+    kind: Kind
     mode: int
     size: int
     lost: str | None
@@ -70,12 +78,17 @@ class Kept:
 
 @dataclass(frozen=True)
 class GitState:
-    """A repository of the project at two points. ``folder`` is "" for the project's own."""
+    """A repository of the project at two points. ``folder`` is "" for the project's own.
+
+    ``only_index`` says that no more than the file with what is staged differs.
+    Git writes it anew when somebody only looks at the repository.
+    """
 
     folder: str
     by: By
     branch: tuple[str | None, str | None]
     commit: tuple[str | None, str | None]
+    only_index: bool = False
 
 
 def as_file(state: State | None) -> State | None:
@@ -91,6 +104,30 @@ def of_git(row: Row) -> bool:
 
 def _is_folder(state: State | None) -> bool:
     return state is not None and state.obj == FOLDER
+
+
+def _kind(state: State | None) -> Kind:
+    obj = state.obj[:1] if state is not None else b""
+    return "folder" if obj == FOLDER else "link" if obj == LINK else "file"
+
+
+def _mark(before: State | None, after: State | None) -> str:
+    said = repr([None if s is None else (s.obj, s.mode) for s in (before, after)])
+    return hashlib.sha256(said.encode()).hexdigest()[:20]
+
+
+#: What git notes for itself. Its objects are not here: they stand as changed when some are gone.
+_GITS_OWN = (b"logs", b"COMMIT_EDITMSG", b"ORIG_HEAD", b"FETCH_HEAD", b"gc.log")
+
+
+def _tells_nothing(path: bytes) -> bool:
+    """Whether a file of a repository can differ without a person seeing a difference.
+
+    So can the branches that the app keeps its checkpoints on.
+    """
+    inside = path[len(repository(path)) + 1 :]
+    own = (inside + b"/").startswith(b"refs/heads/tst/")
+    return own or inside.split(b"/", 1)[0] in _GITS_OWN
 
 
 def _named(path: str) -> bytes:
@@ -141,6 +178,8 @@ class View:
                     *(shown(path), how, together(parts), parts, self.why_lost(before)),
                     command=any(by_command(r.booked) for r in rows),
                     chats=tuple(sorted(others)),
+                    kind=_kind(before or after) if path else "folder",
+                    mark=_mark(before, after),
                 )
             )
         return found
@@ -168,7 +207,7 @@ class View:
         elif kind != FOLDER:
             size = len(self.content(state) or b"")
         return Kept(
-            kind="folder" if kind == FOLDER else "link" if kind == LINK else "file",
+            kind=_kind(state),
             mode=state.mode,
             size=size,
             lost=self.why_lost(state),
@@ -183,16 +222,28 @@ class View:
                 for s in (row.before, row.after)
             )
             whole = before is not None and after is not None
-            who = by(row.booked, chat)
-            found.append(Step(row.point, who, before or b"", after or b"", whole))
+            found.append(
+                Step(
+                    *(row.point, by(row.booked, chat), before or b"", after or b"", whole),
+                    made=row.before is None,
+                    gone=row.after is None,
+                )
+            )
         return found
 
     def git_states(self, a: int, b: int) -> list[GitState]:
         chat = self.chat_of(a, b)
-        words: dict[bytes, list[By]] = {}
+        rows: dict[bytes, list[Row]] = {}
         for row in self.index.changes(a, b):
-            if of_git(row):
-                words.setdefault(repository(row.path), []).append(by(row.booked, chat))
+            if of_git(row) and not _tells_nothing(row.path):
+                rows.setdefault(row.path, []).append(row)
+        words: dict[bytes, list[By]] = {}
+        files: dict[bytes, set[bytes]] = {}
+        for path, of_path in rows.items():
+            if of_path[0].before != of_path[-1].after:
+                git = repository(path)
+                words.setdefault(git, []).extend(by(r.booked, chat) for r in of_path)
+                files.setdefault(git, set()).add(path)
         found = []
         for git, parts in sorted(words.items()):
             branch_a, commit_a = head(partial(self.content_at, a), git)
@@ -203,6 +254,7 @@ class View:
                     by=together(parts),
                     branch=(branch_a, branch_b),
                     commit=(commit_a, commit_b),
+                    only_index=files[git] == {git + b"/index"},
                 )
             )
         return found
@@ -237,6 +289,7 @@ __all__ = [
     "GitState",
     "How",
     "Kept",
+    "Kind",
     "PointGone",
     "Step",
     "View",
