@@ -10501,11 +10501,11 @@
    ]
   },
   "TurnWaitsFor": {
-   "description": "What a turn waits for (TD-5602): a background command, a time, or the first of both.",
+   "description": "What a turn waits for (TD-5602): a background command, a file, a time, or the first of them.",
    "type": "object",
    "properties": {
     "job_id": {
-     "description": "The background command, as `shell_jobs` lists it; null when it waits for a time.",
+     "description": "The background command, as `shell_jobs` lists it; null without one.",
      "anyOf": [
       {
        "type": "string"
@@ -10517,6 +10517,19 @@
      "default": null
     },
     "command": {
+     "anyOf": [
+      {
+       "maxLength": 500,
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "file": {
+     "description": "The file's path in the project, or the whole one outside of it; null without one.",
      "anyOf": [
       {
        "maxLength": 500,
@@ -10550,6 +10563,7 @@
    "x-counted-on": [
     "job_id",
     "command",
+    "file",
     "until",
     "why"
    ]
@@ -10559,6 +10573,7 @@
    "type": "string",
    "enum": [
     "job",
+    "file",
     "time",
     "message",
     "go_on",

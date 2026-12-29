@@ -1,4 +1,5 @@
-"""A command outlives its time limit: the agent waits for it, and its end wakes the agent."""
+"""A command outlives its time limit: the agent waits for it, and its end wakes the agent. It
+waits for a time and for a file too."""
 
 import asyncio
 import os
@@ -25,6 +26,7 @@ BUILD = "echo pid $$; while [ ! -e go ]; do sleep 0.1; done; echo built; [ -e no
 #: What each job begins with: the time limit is over long before the command is.
 MOVED = "still running after 1s"
 LOOK, RUNS = "Look at the build", "The build is running."
+SALES = "inbox/sales.csv"
 
 
 def _build() -> Answer:
@@ -145,6 +147,54 @@ async def quit_while_it_waits_for_a_time(j: Job) -> None:
     equal(len(j.model.calls), 1, "the model calls while it waits")
     await window.end()
     equal(window.answer(), "The time is over.", "the answer")
+
+
+def _reads_the_sales(j: Job) -> None:
+    """The agent waits for the file of a colleague, reads it, and answers."""
+    j.model.will(
+        call("wait_for", file=SALES),
+        call("fs_read", path=SALES, asked=f"{SALES} is there now."),
+        say("They come to 15.", asked="row 5"),
+    )
+
+
+@job(
+    "The agent waits for a colleague's file, in a folder that is not there yet. It comes in "
+    "pieces, and the agent goes on once it is whole."
+)
+async def waits_for_a_file(j: Job) -> None:
+    _reads_the_sales(j)
+    window = await j.open_chat()
+    await window.write("Add up the sales when they are there.")
+    waits = await _waits(window)
+    equal((waits["file"], waits["why"]), (SALES, ""), "what the chat says it waits for")
+    await asyncio.sleep(3)
+    for rows in range(1, 6):
+        j.put(SALES, "".join(f"row {row}\n" for row in range(1, rows + 1)))
+        await asyncio.sleep(1)
+    equal(len(j.model.calls), 1, "the model calls while the file is written")
+    equal((await window.end())["failed"], False, "how the turn ended")
+    equal(window.answer(), "They come to 15.", "the answer")
+    equal(_woken(window), ["file"], "what woke the agent")
+
+
+@job(
+    "The app is quit while the agent waits for a file, and the file comes meanwhile: once the app "
+    "is open again the agent goes on with it.",
+    may_swap=WOKEN,
+)
+async def a_file_comes_while_it_is_quit(j: Job) -> None:
+    _reads_the_sales(j)
+    window = await j.open_chat()
+    await window.write("Add up the sales when they are there.")
+    await _waits(window)
+    await j.saved()
+    await j.engine.end()
+    j.put(SALES, "".join(f"row {row}\n" for row in range(1, 6)))
+    await j.start()
+    await window.come_back()
+    await window.sees("They come to 15.")
+    equal(_woken(window)[-1], "file", "what woke the agent")
 
 
 @job("Stop while the agent waits ends the turn and the command, and nothing wakes the chat.")

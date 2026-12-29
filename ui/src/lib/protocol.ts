@@ -4083,11 +4083,14 @@ export interface ShellJobs extends DaemonEvent {
   jobs: ShellJobInfo[];
 }
 
-/** What a turn waits for (TD-5602): a background command, a time, or the first of both. */
+/** What a turn waits for (TD-5602): a background command, a file, a time, or the first of
+ *  them. */
 export interface TurnWaitsFor {
-  /** The background command, as `shell_jobs` lists it; null when it waits for a time. */
+  /** The background command, as `shell_jobs` lists it; null without one. */
   job_id: string | null;
   command: string | null;
+  /** The file's path in the project, or the whole one outside of it; null without one. */
+  file: string | null;
   /** Unix seconds; null without a time. */
   until: number | null;
   /** What the agent says it waits for. */
@@ -4095,7 +4098,7 @@ export interface TurnWaitsFor {
 }
 
 /** What woke the agent. `stop`: the turn was stopped while it waited. */
-export type TurnWokenBy = "job" | "time" | "message" | "go_on" | "stop";
+export type TurnWokenBy = "job" | "file" | "time" | "message" | "go_on" | "stop";
 
 /** The running turn waits for something, or something woke the agent (TD-5602). */
 export interface TurnWait extends DaemonEvent {

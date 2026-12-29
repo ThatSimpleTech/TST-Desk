@@ -922,6 +922,7 @@ async def _stream_and_parse(
         session.router.fast_extra_body if session.router is not None else None,
     )
     asked, clock = time.time(), time.monotonic()
+    session.model_asked_at = asked
     stream = _stream_turn(
         provider,
         model_slug,

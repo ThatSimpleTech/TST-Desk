@@ -1,9 +1,9 @@
 """What a turn waits for, and what wakes the agent (TD-5602).
 
 ``wait_for`` keeps the turn open, with no model call, until a background command ends, a
-time comes, the person writes or presses **Go on now**, or Stop. ``turn.json`` keeps it, so
-a restart goes on waiting until the same time; a command does not outlive the restart, and
-the agent reads that at once.
+file is there (:mod:`tstd.file_wait`), a time comes, the person writes or presses **Go on
+now**, or Stop. ``turn.json`` keeps it, so a restart goes on waiting until the same time and
+for the same file; a command does not outlive the restart, and the agent reads that at once.
 
 A command that ends by itself while nobody waits for it is told too: a turn that runs reads
 it before its next model call (:func:`inject_job_notes`), and a chat whose turn is over
@@ -29,11 +29,12 @@ from .provider import ChatMessage
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from .file_wait import FileWait
     from .session import Session
     from .shell_jobs import ShellJob
 
 #: What ends a wait. ``stop``: the turn was stopped, or the chat ended.
-WokenBy = Literal["job", "time", "message", "go_on", "stop"]
+WokenBy = Literal["job", "file", "time", "message", "go_on", "stop"]
 
 #: How the app's note about commands begins; no person wrote such a message.
 NOTE_PREFIX = "[TST Desk: background command]"
@@ -44,6 +45,7 @@ LAST_LINES = 20
 _LAST_CHARS = 2_000
 _COMMAND_CHARS = 200
 _SHOWN_CHARS = 80
+_FILE_CHARS = 500
 
 LOST = "TST Desk was restarted while it ran, which ended it. Start it again if you still need it."
 
@@ -59,6 +61,7 @@ class AgentWait:
     until: float | None
     #: When it began, also before a restart.
     began: float = field(default_factory=time.time)
+    file: FileWait | None = None
     go_on: asyncio.Event = field(default_factory=asyncio.Event)
 
     def shown(self) -> TurnWaitsFor:
@@ -67,6 +70,7 @@ class AgentWait:
         return TurnWaitsFor(
             job_id=job.job_id if job is not None else None,
             command=job.command[:_COMMAND_CHARS] if job is not None else None,
+            file=self.file.name[-_FILE_CHARS:] if self.file is not None else None,
             until=self.until,
             why=self.why,
         )
@@ -75,16 +79,20 @@ class AgentWait:
         """It as ``turn.json`` keeps it."""
         job_id = self.job.job_id if self.job is not None else None
         said = {"job_id": job_id, "until": self.until, "began": self.began, "why": self.why}
-        return {"call": self.tool_call_id, **said}
+        file = self.file.row() if self.file is not None else {}
+        return {"call": self.tool_call_id, **said, **file}
 
 
-def kept_times(session: Session, tool_call_id: str) -> tuple[float, float | None] | None:
-    """When this call began to wait before a restart, and until when, if it did."""
+def kept_wait(session: Session, tool_call_id: str) -> dict[str, Any] | None:
+    """How this call waited before a restart (:meth:`AgentWait.row`), if it did."""
     place = session.turn_place
     kept = place.file.wait_for if place is not None else None
-    if not kept or kept.get("call") != tool_call_id:
-        return None
-    began, until = kept.get("began"), kept.get("until")
+    return kept if kept and kept.get("call") == tool_call_id else None
+
+
+def kept_times(kept: dict[str, Any] | None) -> tuple[float, float | None] | None:
+    """When a *kept* wait began, and until when."""
+    began, until = (kept.get("began"), kept.get("until")) if kept else (None, None)
     if not isinstance(began, int | float):
         return None
     return float(began), float(until) if isinstance(until, int | float) else None
@@ -95,7 +103,7 @@ async def wait(session: Session, waiting: AgentWait) -> WokenBy:
     from .server_wait import _until as until
 
     place, began = session.turn_place, time.time()
-    job = waiting.job
+    job, file = waiting.job, waiting.file
     if job is not None:
         job.expected = True
     # A message that waits behind the turn is read now, not once the wait is over.
@@ -103,18 +111,23 @@ async def wait(session: Session, waiting: AgentWait) -> WokenBy:
     if not session.message_waits:
         session.steer_arrived.clear()
     session.agent_wait = waiting
+    watch = asyncio.create_task(file.watch()) if file is not None else None
     try:
         if place is not None:
             place.file.wait_for = waiting.row()
             await place.keep_now()
         await _say(session, waiting.shown())
-        early = [session.steer_arrived, waiting.go_on, *([job.over] if job is not None else [])]
+        early = [session.steer_arrived, waiting.go_on]
+        early += [job.over] if job is not None else []
+        early += [file.came] if file is not None else []
         async with session.while_it_waits():
             while (by := _woken(session, waiting)) is None:
                 await until(session, waiting.until or math.inf, early)
                 if not session.message_waits:
                     session.steer_arrived.clear()
     finally:
+        if watch is not None:
+            watch.cancel()
         session.agent_wait = None
         session.waited_secs += time.time() - began
     if session.cancel_requested:
@@ -131,6 +144,8 @@ def _woken(session: Session, waiting: AgentWait) -> WokenBy | None:
         return "stop"
     if waiting.job is not None and waiting.job.over.is_set():
         return "job"
+    if waiting.file is not None and waiting.file.came.is_set():
+        return "file"
     if session.message_waits:
         return "message"
     if waiting.go_on.is_set():
@@ -293,6 +308,7 @@ __all__ = [
     "is_job_note",
     "job_ended",
     "kept_times",
+    "kept_wait",
     "line_of",
     "stop_with_the_turn",
     "wait",

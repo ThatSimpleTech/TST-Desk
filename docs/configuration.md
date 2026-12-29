@@ -2269,7 +2269,8 @@ is back (TD-5587). The chat says "TST Desk restarted. The agent goes on." with
   that a pause sends. **Resume** goes on.
 - Helpers and background commands do not outlive the restart. The agent reads
   that.
-- A turn that waited with `wait_for` goes on waiting until the same time.
+- A turn that waited with `wait_for` goes on waiting until the same time and for the same file. What happened to
+  the file meanwhile counts.
 - A message that waited in the queue still waits for **Send**.
 
 These end instead, as they did before: a chat on the Grok engine, a scheduled
@@ -5098,7 +5099,7 @@ more than that, the read shows its start and its end, with the end of each strea
 the file in the chat's scratch folder that has all of the job's output (§2 `shell`, TD-5499).
 `shell_job_stop` kills the job's whole
 process group. These and `wait_for` touch only this session's own jobs, so they are Class A by a
-fixed rule (`shell-job`); plan mode refuses only `shell_job_stop`. A policy rule
+fixed rule (`shell-job`); plan mode refuses only `shell_job_stop`. A wait for a file is a read of it. A policy rule
 naming one still wins, and an MCP or plugin tool with such a name gets no such grant. The
 daemon owns the jobs, not the window: closing the window leaves them running, and ending the
 session (cancel, delete, quitting TST Desk) kills them. The agent may start one while fewer than 8
@@ -5109,13 +5110,13 @@ would read or stop it any more. After a restart the jobs that ran show as `lost`
 them; after a crash the next start of TST Desk ends exactly the processes that it had started as
 jobs, so none of them holds a port, and the agent reads that they are gone.
 
-**Waiting for a command or a time (TD-5602).** With `wait_for` the agent waits for a job to end
-(`job_id`), for a time (`minutes`), or for the first of the two. The turn stays open and no model
+**Waiting for a command, a file or a time (TD-5602).** With `wait_for` the agent waits for a job to end
+(`job_id`), for a file (`file`), for a time (`minutes`), or for the first of them. The turn stays open and no model
 call is made, for minutes or hours, and that time does not count toward `caps.wall_clock_hours`,
 except in an autonomous run. The chat shows what it waits for, with **Go on now** and **Stop**. A
 message you write ends the wait and joins the turn. **Go on now** ends the wait and leaves the command
 running. **Stop** ends the turn and the command it waited for. A restart goes on waiting until the
-same time. A command that ends by itself while the agent does something else is told to it before
+same time and for the same file. A command that ends by itself while the agent does something else is told to it before
 its next step. When the turn is over by then, the app starts one with the exit code and the last
 lines, so that the agent goes on with what waited for it: not after Stop, a turn that failed or a cap,
 where the agent reads it with your next message, and not for a command that you or the agent stopped.
@@ -5123,6 +5124,12 @@ A chat whose turn ended with the card "Waiting" and that a command will wake has
 chats and is not under "Needs attention", and TST Desk asks before it quits, since the command would end
 with it. No notice, alert or mail tells of that end of the turn; the turn that the command starts is told when
 it ends. A chat that nothing will wake is under "Needs attention", and its card has "It's finished, go on".
+
+A wait for a file ends when the file is there and two looks in a row, 2 seconds apart, found it as it was. When it is
+there already, the wait ends once it has changed, also when another file took its name. A file that came or changed
+while the model was still writing its call counts as new. Its folder need not be there yet. The wait only looks
+whether the file is there, how long it is and when it changed. It goes by the rules for `fs_read`, a rule such as
+`fs_read: "*.env*"` too: a file outside the project asks first, once for the whole wait.
 
 <!-- verify: workspace -->
 ```yaml

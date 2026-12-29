@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// The agent waits for a background command or a time (TD-5602): a card says what for, with
+// The agent waits for a background command, a file or a time (TD-5602): a card says what for, with
 // Go on now and Stop, what the person writes ends the wait at once, and the turn the app
 // starts when a command ends is a quiet line in the chat, no message of the person's. The
 // chat pane is mounted for real; only the socket and the clock are faked.
@@ -68,7 +68,14 @@ async function open(): Promise<void> {
   emit({ type: "tool_call", tool_call_id: "c1", name: "wait_for", arguments: { job_id: "job-2" } });
 }
 
-const JOB: TurnWaitsFor = { job_id: "job-2", command: "npm run build", until: null, why: "The build has to finish." };
+const JOB: TurnWaitsFor = {
+  job_id: "job-2",
+  command: "npm run build",
+  file: null,
+  until: null,
+  why: "The build has to finish.",
+};
+const FILE: TurnWaitsFor = { job_id: null, command: null, file: "inbox/sales.csv", until: null, why: "" };
 const waits = (waiting: TurnWaitsFor | null, woken_by: string | null = null) =>
   emit({ type: "turn_wait", waiting, woken_by });
 const ended = (fields: Record<string, unknown> = {}) =>
@@ -126,6 +133,29 @@ afterEach(() => {
 });
 
 describe("a turn that waits for a command or a time", () => {
+  it("names the file it waits for when the agent gave no reason", async () => {
+    await open();
+    waits(FILE);
+    expect(words()).toBe("Waiting for sales.csv Go on now Stop");
+    expect(chatStatus()).toMatchObject({ label: "Waiting", step: "for sales.csv", line: "Waiting for sales.csv" });
+    expect(spoken()).toBe("Waiting for sales.csv.");
+    waits({ ...FILE, why: "The numbers of the shop." });
+    expect(words()).toBe("Waiting for sales.csv The numbers of the shop. Go on now Stop");
+    waits(null, "file");
+    expect(card()).toBeNull();
+  });
+
+  it("names all that it waits for: the first of them ends it", () => {
+    const until = UNTIL / 1000;
+    const at = waitClock(UNTIL, START);
+    expect(agentWaitTitle({ ...JOB, file: "inbox/sales.csv" }, START)).toBe("Waiting for job-2 or sales.csv");
+    expect(agentWaitTitle({ ...FILE, until }, START)).toBe(`Waiting for sales.csv, until ${at} at most`);
+    expect(agentWaitTitle({ ...FILE, file: "D:/shared/sales.csv" }, START)).toBe("Waiting for sales.csv");
+    // An engine from before the file says nothing of one.
+    const { file: _, ...older } = JOB;
+    expect(agentWaitTitle(older as TurnWaitsFor, START)).toBe("Waiting for job-2");
+  });
+
   it("the call itself stays folded: the card says it", async () => {
     await open();
     waits(JOB);

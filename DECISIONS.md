@@ -25919,3 +25919,12 @@ Left as it was:
   with the next message that the command is lost.
 - Between the end of a command and the turn it starts, the chat counts as at work, so an engine without its app does not
   quit in between. A chat that cannot be woken (its folder is gone) waits no more.
+- A file counts as written when two looks in a row, 2 seconds apart, found it as it was. No system says so from outside,
+  and a writer that pauses longer than that wakes the agent too early; it can wait again, for the change.
+- The agent waits for what it cannot know yet: a file that came or changed after the model was asked for the call is
+  news. Otherwise one that comes while a slow model still writes "wait for it" would be taken for an old one, and the
+  wait would never end.
+- A wait for a file is judged as `fs_read` of it: the project's wall, the rules for `fs_read`, the words of the card and
+  of a refusal. A rule for `wait_for` holds besides, and the stricter one counts. A yes holds for the whole wait, also
+  after a restart.
+- `why` is no longer required, since the name of a file says enough. The tool's text asks for it in the other waits.
