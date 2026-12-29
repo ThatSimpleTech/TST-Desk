@@ -3386,8 +3386,10 @@ Hold-to-talk dictation (TD-4701). This block only names a transcription endpoint
 ### `power`
 
 Whether the computer stays awake while an agent works (TD-5598). A turn, a helper, a review
-and a background command keep it awake, also while a turn waits for its model server; a turn
-that only waits for you does not. Half a minute after the last work the computer may sleep
+and a background command keep it awake, a server that the agent left running too, and also
+while a turn waits for its model server. A turn that only waits for you does not, unless a
+paired phone that shows alerts is connected and the computer is plugged in: asleep, it would
+never hear your answer. Half a minute after the last work the computer may sleep
 again. A closed lid, Sleep in the menu and the screen's own switching off are left alone.
 macOS holds it with `caffeinate`, Windows with its own request, and Linux with each of
 `gnome-session-inhibit`, `kde-inhibit` and `systemd-inhibit` that is installed.

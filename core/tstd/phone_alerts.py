@@ -171,6 +171,11 @@ class PhoneAlerts:
         frames.append(_frame(Alerts(alerts=[AlertCard(**kept.card()) for kept in open_now])))
         await self._deliver([(connection, frame) for frame in frames])
 
+    @property
+    def listening(self) -> bool:
+        """A paired phone hears of a question now, and can answer it."""
+        return bool(self._lines)
+
     def closed(self, connection: Any) -> None:
         self._lines.pop(connection, None)
 

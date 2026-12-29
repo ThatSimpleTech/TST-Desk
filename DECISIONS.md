@@ -24829,13 +24829,18 @@ Left as it was:
 - It is let go 30 s after the last work, and work is looked at every 15 s. Other option: let go at once. A computer
   that nobody touched for an hour sleeps the moment it is let go: between two rounds of an unattended run, and before
   the alert about the end is out.
-- A turn that waits for its model server holds it: the turn goes on by itself. One that waits for a person doesn't.
+- A turn that waits for its model server holds it: the turn goes on by itself. One that waits for a person doesn't,
+  unless another call of the same reply still works. Each thing a turn does at the same time is counted for that: the
+  chat's state says "waiting" as soon as one of them asks.
+- While a question waits and a paired phone's alert connection is open, the computer stays awake on mains, whatever
+  the switch says: asleep, it would never hear the press. Without such a phone it may sleep.
 - A background command holds it as long as it runs, a server in a project too. Other option: only while a turn runs.
   Then a long build that the agent left running would stop.
 - On Linux every program for it that is installed is started: GNOME, KDE and systemd each listen to their own. One
   that ends by itself is told once in the log and tried again with the next work.
-- "Plugged in" is read by systemd's rule: no charger is on and one is there, or a battery drains, means battery. The
-  battery of a mouse says nothing.
+- "Plugged in" is read by systemd's rule: one supply that is on means mains, and battery only when none is on and a
+  battery drains. A supply that is off says nothing by itself: a desktop's USB-C port that gives power reads "off" too.
+  The battery of a mouse says nothing. Compared with `systemd-ac-power` over 254 made-up computers: the same each time.
 - The setting is a key of config.yaml, so an organisation can pin it. There is no "Never".
 
 ## 2026-12-29 — TD-5599: a phone's alerts come from the engine itself (Class B)

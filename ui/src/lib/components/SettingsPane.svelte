@@ -212,7 +212,7 @@
 							>
 						</div>
 						<p class="hint" data-part="settings-hint hint" id="{uid}-switch-awake-help">
-							While an agent works the computer does not go to sleep by itself. Off means only while it is plugged in.
+							While an agent works, or a server it left running, the computer does not go to sleep by itself. Off means only while it is plugged in.
 						</p>
 					{/if}
 					<DictationSwitch />

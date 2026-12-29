@@ -282,8 +282,9 @@ FEATURE_HELP: dict[str, str | tuple[str, str]] = {
     "ReadAloudConfig.model_url": "Folder the Kokoro voice model is downloaded from. Empty turns "
     "the download off.",
     "ReadAloudConfig.packages_url": "Folder the libraries that run it are downloaded from.",
-    "PowerConfig.stay_awake": "mains: the computer stays awake while an agent works and it is "
-    "plugged in. always: on battery too. A closed lid and Sleep in the menu still count.",
+    "PowerConfig.stay_awake": "mains: the computer stays awake while an agent works, or a server "
+    "it left running, and it is plugged in. always: on battery too. A closed lid and Sleep in "
+    "the menu still count.",
     "McpConfig.servers": "Your MCP servers, by id.",
     "McpConfig.tool_search": "When MCP tool schemas stay out of requests until tool_search "
     "loads them.",

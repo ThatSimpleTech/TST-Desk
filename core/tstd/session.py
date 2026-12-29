@@ -11,7 +11,7 @@ import bisect
 import contextlib
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Iterable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator
 from contextlib import AbstractAsyncContextManager
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
@@ -78,6 +78,7 @@ from .scratch import scratch_dir
 from .server_wait import Outage, ServerWait, no_server
 from .shell_jobs import ShellJobs
 from .size_recovery import SizeLimits
+from .strands import Strand, here, one_works, strand
 from .task_list import follow_branch
 from .turn_fold import FoldState
 from .turn_retry import ends_in_failure_line, last_turn, last_turn_failed
@@ -221,6 +222,8 @@ class PendingApproval:
     from_worker: bool = False
     #: How it was decided and by whom, set by whoever resolves it (TD-5421).
     decided: tuple[ApprovalResult, Approver] | None = None
+    #: Which of the things the turn does at the same time asks (strands.py).
+    strand: Strand | None = field(default_factory=here)
 
 
 #: The chat's id, the call's, who decided it and how (None: nobody), and whether its
@@ -894,6 +897,10 @@ class Session:
         # ``turn_complete``, when no turn is open, so Stop counts these too.
         self._open_reviews = 0
         self._open_side_work = 0
+        #: Told when one of these two begins: no event of the chat says so.
+        self.on_side_work: Callable[[], None] | None = None
+        #: What the turn does at the same time, its helpers' calls included.
+        self.strands: set[Strand] = set()
         self.event_log.subscribe(self._observe_turn_end)  # type: ignore[arg-type]
         # Set by the daemon when a persist backend is attached. The loop
         # calls conversation_changed after it mutates ``conversation``.
@@ -1365,9 +1372,19 @@ class Session:
         """Around a wait for the server: a due job lets the next one work meanwhile."""
         return self.job_turn.waits(self) if self.job_turn else contextlib.nullcontext()
 
-    def beside(self) -> AbstractAsyncContextManager[None]:
+    @contextlib.asynccontextmanager
+    async def beside(self) -> AsyncIterator[None]:
         """Around each of the turn's calls that run at the same time (scheduler/line.py)."""
-        return self.job_turn.beside(self) if self.job_turn else contextlib.nullcontext()
+        line = self.job_turn.beside(self) if self.job_turn else contextlib.nullcontext()
+        with strand(self.strands):
+            async with line:
+                yield
+
+    @property
+    def works_beside_question(self) -> bool:
+        """One of the turn's calls goes on while another one waits for the person."""
+        asking = (self._pending_approvals, self.pending_questions, self.pending_plans)
+        return one_works(self.strands, {each.strand for cards in asking for each in cards.values()})
 
     @contextlib.contextmanager
     def server_try(self) -> Iterator[asyncio.Event]:
@@ -1407,6 +1424,8 @@ class Session:
     def side_work_open(self) -> Iterator[None]:
         """Mark side work as running; a Stop it took is cleared when it ends."""
         self._open_side_work += 1
+        if self.on_side_work is not None:
+            self.on_side_work()
         try:
             yield
         finally:
@@ -1419,6 +1438,8 @@ class Session:
     def review_open(self) -> Iterator[None]:
         """Mark an after-write review as running for the ``with`` block."""
         self._open_reviews += 1
+        if self.on_side_work is not None:
+            self.on_side_work()
         try:
             yield
         finally:

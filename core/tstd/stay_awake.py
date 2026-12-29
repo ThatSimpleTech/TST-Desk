@@ -5,10 +5,11 @@ it. So the engine holds the system's own "do not sleep by yourself" lock while a
 turn, a helper, a review or a background command runs, also while a turn waits
 for its model server. What the person does still counts: a closed lid, Sleep in
 the menu and the screen's own switching off are left alone. Work that only waits
-for the person holds nothing.
+for the person holds nothing, unless a paired phone can bring the answer: a
+computer that sleeps never hears the press.
 
 ``power.stay_awake`` in config.yaml says when: ``mains`` (the default) or
-``always``, on battery too.
+``always``, on battery too. A question holds on mains only.
 
 The lock never outlives the engine. On Linux and macOS a small program of the
 system holds it. On Linux that program is wrapped around a ``cat`` that reads a
@@ -20,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import math
 import os
 import shutil
 import sys
@@ -59,43 +61,64 @@ def is_working(session: Session) -> bool:
     """Whether the computer should stay awake for this chat.
 
     A turn that waits for its model server counts: it goes on by itself. One
-    that waits for the person does not, unless a helper or a command still runs.
+    that waits for the person does not, unless a helper, a command or another
+    call of the same reply goes on meanwhile.
     """
     if session.shell_jobs.running or session.review_in_flight or session.side_work_in_flight:
         return True
     if not session.turn_in_flight:
         return False
-    return session.state == "running" or session.workers.at_work
+    return session.state == "running" or session.workers.at_work or session.works_beside_question
+
+
+def is_asking(session: Session) -> bool:
+    """Whether a turn of this chat waits for the person's answer. A pause is no question."""
+    return session.turn_in_flight and session.state == "awaiting_approval"
 
 
 def on_mains(supplies: Path | None = None) -> bool:
     """Whether the computer runs on mains power, by systemd's own rule.
 
-    Not on mains when no charger is on and either one is there or a battery
-    drains. A battery of a mouse or a headset says nothing. A computer without
-    any of them has a plug.
+    On mains as soon as one supply that is no battery is on, and on battery only
+    when none is and a battery drains. A supply that is off, or does not say, is
+    no sign by itself: a computer without a battery has them too. A USB-C port
+    that gives power to something else does not count.
     """
     if sys.platform == "win32":
         return _windows_on_mains()
-    unplugged = False
+    drains = False
     with contextlib.suppress(OSError):
-        for supply in sorted((supplies or POWER_SUPPLY).iterdir()):
-            if _read(supply / "scope") == "Device":
-                continue
-            if _read(supply / "type") == "Battery":
-                unplugged = unplugged or _read(supply / "status") == "Discharging"
-            elif _read(supply / "online") in ("", "0"):
-                unplugged = True
-            else:
-                return True
-    return not unplugged
+        for supply in (supplies or POWER_SUPPLY).iterdir():
+            kind = _read(supply / "type")
+            if kind == "Battery":
+                drains = drains or _drains(supply)
+            elif kind and not (kind == "USB" and _gives_power(supply)):
+                online = _read(supply / "online") or ""
+                if online.isdecimal() and int(online) > 0:
+                    return True
+    return not drains
 
 
-def _read(path: Path) -> str:
+def _drains(battery: Path) -> bool:
+    """A battery of the computer's own, not one of a mouse, that is in use."""
+    if _read(battery / "scope") == "Device" or _read(battery / "present") == "0":
+        return False
+    return _read(battery / "status") in ("Discharging", None)
+
+
+def _gives_power(supply: Path) -> bool:
+    """Every USB-C port of this supply's device that names its role gives power."""
+    ports = (supply.resolve().parents[1] / "typec").glob("*/power_role")
+    roles = [role for port in ports if (role := _read(port)) and "[" in role]
+    return bool(roles) and all("[source]" in role for role in roles)
+
+
+def _read(path: Path) -> str | None:
+    """What the file says, or None when it cannot be read."""
     try:
         return path.read_text(encoding="ascii", errors="replace").strip()
     except OSError:
-        return ""
+        return None
 
 
 def _windows_kernel() -> Any:
@@ -240,15 +263,22 @@ def system_lock() -> Lock:
 
 
 class StayAwake:
-    """Holds the lock while *working* says that something runs.
+    """Holds the lock while *working* says that something runs, and on mains also
+    while *asking* says that somebody away from the computer can answer a question.
 
-    :meth:`look` is called whenever work may have begun. From then on the holder
-    looks for itself, so the end of work needs no call of its own.
+    :meth:`look` is called whenever one of them may have begun. From then on the
+    holder looks for itself, so their end needs no call of its own.
     """
 
-    def __init__(self, working: Callable[[], bool], always: Callable[[], bool]) -> None:
+    def __init__(
+        self,
+        working: Callable[[], bool],
+        always: Callable[[], bool],
+        asking: Callable[[], bool] = lambda: False,
+    ) -> None:
         self._working = working
         self._always = always
+        self._asking = asking
         self._lock = system_lock()
         self._task: asyncio.Task[None] | None = None
         self._again = asyncio.Event()
@@ -256,12 +286,12 @@ class StayAwake:
 
     @property
     def watching(self) -> bool:
-        """Work runs, or ended a moment ago."""
+        """There is a reason to stay awake, or was a moment ago."""
         return self._task is not None
 
     def look(self) -> None:
-        """Work may have begun."""
-        if self._task is None and not self._closed and self._working():
+        """Work may have begun, or somebody may have come who can answer."""
+        if self._task is None and not self._closed and (self._working() or self._asking()):
             self._task = asyncio.create_task(self._hold(), name="stay-awake")
 
     def setting_changed(self) -> None:
@@ -269,15 +299,17 @@ class StayAwake:
         self._again.set()
 
     async def _hold(self) -> None:
-        last_work = time.monotonic()
+        last, last_work = time.monotonic(), -math.inf
         try:
             while True:
                 now = time.monotonic()
                 if self._working():
-                    last_work = now
-                elif now - last_work >= LINGER_SECONDS:
+                    last = last_work = now
+                elif self._asking():
+                    last = now
+                elif now - last >= LINGER_SECONDS:
                     return
-                always = self._always()
+                always = self._always() and now - last_work < LINGER_SECONDS
                 if always or sys.platform == "darwin" or await asyncio.to_thread(on_mains):
                     await self._lock.take(always)
                 else:

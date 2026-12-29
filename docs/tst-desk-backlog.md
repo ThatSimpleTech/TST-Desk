@@ -18640,7 +18640,8 @@ A computer nobody touches goes to sleep after a while, and the work stopped with
 
 - [x] While a turn, a helper, a review or a background command runs, the computer doesn't go to sleep by itself, also
       while a turn waits for its model server
-- [x] A turn that only waits for the person holds nothing
+- [x] A turn that only waits for the person holds nothing, unless another call of the same reply still works, or a
+      paired phone's alert connection is open that can bring the answer (while plugged in)
 - [x] A closed lid, Sleep in the menu and the screen's own switching off work as before
 - [x] Only while the computer is plugged in. A switch in Settings → Appearance, beside "Keep running in background",
       makes it so on battery too (`power.stay_awake`)

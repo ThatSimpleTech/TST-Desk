@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from .protocol import (
@@ -27,6 +27,7 @@ from .protocol import (
     QuestionRequest,
     build_error,
 )
+from .strands import Strand, here
 
 if TYPE_CHECKING:
     from .session import Session
@@ -48,6 +49,7 @@ class PendingQuestion:
 
     future: asyncio.Future[QuestionReply]
     questions: tuple[Question, ...]
+    strand: Strand | None = field(default_factory=here)
 
 
 async def ask(session: Session, tool_call_id: str, questions: Sequence[Question]) -> QuestionReply:

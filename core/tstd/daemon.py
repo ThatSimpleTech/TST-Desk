@@ -793,7 +793,7 @@ from .shutdown_budget import (
 from .shutdown_phases import ShutdownPhases
 from .speech import transcribe as transcribe_speech
 from .start_heartbeat import StartHeartbeat
-from .stay_awake import StayAwake, is_working
+from .stay_awake import StayAwake, is_asking, is_working
 from .stay_awake import write_setting as write_stay_awake
 from .steering_proposals import decide as decide_steering
 from .steering_proposals import expire_restored as expire_restored_steering
@@ -1887,6 +1887,10 @@ class Daemon:
         self.awake = StayAwake(
             lambda: any(map(is_working, self.session_registry.all_sessions())),
             lambda: self.config.power.stay_awake == "always",
+            lambda: (
+                self.phone_alerts.listening
+                and any(map(is_asking, self.session_registry.all_sessions()))
+            ),
         )
         self.read_aloud = ReadAloud(
             self.data_dir, lambda: self.config.read_aloud, self._tell_read_aloud
@@ -5320,7 +5324,7 @@ class Daemon:
             )
         if live is not None:
             self._tell_work(live)
-            if not self.awake.watching and is_working(live):
+            if not self.awake.watching and (is_working(live) or is_asking(live)):
                 self.awake.look()
         if live is not None and not isinstance(event, ProviderRetry):
             await self._keep_server_wait(live, event)
@@ -8012,6 +8016,7 @@ class Daemon:
         )
         sess.event_log.subscribe(self._on_session_event)  # type: ignore[arg-type]
         sess.approval_over = self.phone_alerts.approval_over
+        sess.on_side_work = self.awake.look
 
         saved_tools = list(sess.loaded_mcp_tools)
 
@@ -10736,6 +10741,7 @@ class Daemon:
         device = self.ws_server.device_of(connection)
         if device is not None and self.ws_server.peer_view(connection).alerts:
             await self.phone_alerts.connected(connection, device)
+            self.awake.look()
             return
         await self.hub.on_handshake(connection)
         await self._tell_kept_files(exclude=connection)
