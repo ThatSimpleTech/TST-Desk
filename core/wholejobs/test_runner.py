@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import json
+import shutil
 import socket
 import sqlite3
 import subprocess
@@ -59,6 +60,15 @@ def test_nothing_here_imports_the_engine() -> None:
         ("run-" + "a" * 12 + "/call_1_0", "run-" + "b" * 12 + "/call_1_0"),
         ("git revert " + "a" * 40, "git revert " + "b" * 40),
         ('{"plan_id":"' + "a" * 20 + '"}', '{"plan_id":"' + "b" * 20 + '"}'),
+        (
+            f"http://shop-{'a' * 16}.tst-desk.localhost/",
+            f"http://shop-{'b' * 16}.tst-desk.localhost/",
+        ),
+        ("screens/" + "a" * 32 + ".png", "screens/" + "b" * 32 + ".png"),
+        (
+            '{"name": "browser_check", "result_hash": "' + "a" * 64 + '"}',
+            '{"name": "browser_check", "result_hash": "' + "b" * 64 + '"}',
+        ),
     ],
 )
 def test_what_may_differ_has_one_form(one: str, other: str) -> None:
@@ -70,6 +80,7 @@ def test_what_may_differ_has_one_form(one: str, other: str) -> None:
     [
         ('{"digest_of": "' + "a" * 32 + '"}', '{"digest_of": "' + "b" * 32 + '"}'),
         ('{"result_hash": "' + "a" * 64 + '"}', '{"result_hash": "' + "b" * 64 + '"}'),
+        ("http://shop.tst-desk.localhost/", "http://shoe.tst-desk.localhost/"),
         ("00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"),
         ('{"tokens": 5242}', '{"tokens": 5243}'),
         ('{"size_bytes":10,"title":"a"}', '{"size_bytes":11,"title":"a"}'),
@@ -83,6 +94,17 @@ def test_nothing_else_is_put_in_a_form(one: str, other: str) -> None:
 
 def test_each_entry_says_why() -> None:
     assert all(entry.why.endswith(".") for entry in IN_TEXT)
+
+
+def test_a_folder_that_goes_while_the_data_folder_is_read_is_no_fault(tmp_path: Path) -> None:
+    for name in ("one", "other"):
+        (tmp_path / name / "deep").mkdir(parents=True)
+        (tmp_path / name / "file").touch()
+    walk = box.below(tmp_path)
+    first = next(walk)
+    left = "other" if first.name == "one" else "one"
+    shutil.rmtree(tmp_path / left)
+    assert first / "file" in list(walk)
 
 
 # -- compare -------------------------------------------------------------------------

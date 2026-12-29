@@ -229,7 +229,7 @@ class Engine:
 def _open_files() -> list[tuple[int, str]]:
     """The files of the data folder that others may read or write: what they are, their names."""
     found = []
-    for path in sorted(box.DATA.rglob("*")):
+    for path in sorted(box.below(box.DATA)):
         with contextlib.suppress(FileNotFoundError):
             about = path.lstat()
             if stat.S_ISREG(about.st_mode) and about.st_mode & 0o077:

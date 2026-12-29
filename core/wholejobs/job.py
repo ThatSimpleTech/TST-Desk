@@ -280,7 +280,7 @@ class Job:
     def _written(self) -> dict[Path, tuple[int, int]]:
         """The files of the data folder without the log: when each was written, and its size."""
         found = {}
-        for path in self.data.rglob("*"):
+        for path in box.below(self.data):
             with contextlib.suppress(FileNotFoundError):  # a temporary file, gone by now
                 if path.is_file() and "logs" not in path.parts:
                     found[path] = (path.stat().st_mtime_ns, path.stat().st_size)

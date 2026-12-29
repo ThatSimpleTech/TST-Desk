@@ -97,6 +97,11 @@ def _picture(match: re.Match[str], _span: Span | None) -> str | None:
     return told if "<fields>" in told else None
 
 
+def _of_a_page(match: re.Match[str], _span: Span | None) -> str | None:
+    """The hash of what ``browser_check`` answered. Any other call's stays."""
+    return "<hash>" if re.search(r'"name":\s*"browser_check"', match.string) else None
+
+
 IN_TEXT = (
     MayDiffer(
         "time",
@@ -127,13 +132,21 @@ IN_TEXT = (
         r"(?!0{8}-)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"
         r"|\b(?:resp-|mid_)[0-9a-f]{16}\b|\b(?:dev_|run-)[0-9a-f]{12}\b"
         r"|(?<=/work-)[0-9a-f]{8}\b|(?<=tst/wt/)[0-9a-f]{8}\b"
+        r"|(?<=-)[0-9a-f]{16}(?=\.tst-desk\.localhost)|(?<=screens/)[0-9a-f]{32}(?=\.)"
         r'|(?<="turn_key":)\s*"[0-9a-f]{32}"|(?<="plan_id":)\s*"[0-9a-f]{16,20}"'
         r'|(?:(?<=artifacts/)|(?<="artifact_id":")|(?<="artifact_id": ")|(?<="id":")|(?<="id": "))'
         r"(?!0{32})[0-9a-f]{32}\b",
         "The engine makes them up: chats, answers, devices, helpers, files it gives out, "
         "what an undo is about to do, the computer's own name, a chat's copy of the project (its "
-        "folder and its branch).",
+        "folder and its branch), the address of a page from the disk, a picture of the screen.",
         paired=True,
+    ),
+    MayDiffer(
+        "hash",
+        r'(?<="result_hash":)\s*"[0-9a-f]{64}"',
+        "What a look at a page answers has the page's address and its pictures' names in it, both "
+        "made up. The answer itself is compared where the window and the model get it.",
+        form=_of_a_page,
     ),
     MayDiffer(
         "commit",

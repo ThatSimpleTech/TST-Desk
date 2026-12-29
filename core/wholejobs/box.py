@@ -21,7 +21,7 @@ import shlex
 import shutil
 import subprocess
 import sys
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from functools import cache
 from pathlib import Path
 
@@ -263,6 +263,15 @@ if verb in ("store", "clear"):
 _OPENER = f"""#!/bin/sh
 printf '%s %s\\n' "$(basename "$0")" "$*" >> {RECORD}/opened.txt
 """
+
+
+def below(folder: Path) -> Iterator[Path]:
+    """All that lies in *folder*, while the engine writes there.
+
+    ``Path.rglob`` stops at a folder that goes meanwhile, as a browser's own does at its end.
+    """
+    for place, folders, files in os.walk(folder):
+        yield from (Path(place, name) for name in (*folders, *files))
 
 
 def _write_stand_ins(folder: Path) -> None:
