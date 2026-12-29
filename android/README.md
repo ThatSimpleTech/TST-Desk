@@ -38,7 +38,11 @@ the same words.
 - A command too long for one row of the notice rings without a pop-up, because a pop-up can cut it. Unfold the notice:
   the whole command stands there, with the buttons under it. Without the sandbox this is nearly every command, because
   "Runs on your computer, outside the sandbox" stands there too.
-- On a locked phone Approve asks for your finger, face or PIN. For Deny, Android decides.
+- On a locked phone Approve asks for your finger, face or PIN. For Deny, Android decides. The app looks at the lock
+  itself too: a watch or another program that may read your notices can't approve while the phone is locked.
+- Android's settings list the alerts as three kinds: "Needs you", "Needs you, longer commands" and "Finished or
+  failed". You can turn off each one alone. The switch then says what Android hides, and a question that was hidden
+  comes once its kind is on again.
 - Answered on the computer first, the alert leaves. If you pressed something else at that moment, it says how it ended.
 - A question that is still open comes back when its notice went without you, such as with the switch off. One that you
   wiped away doesn't.

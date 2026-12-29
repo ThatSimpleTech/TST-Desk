@@ -24866,3 +24866,17 @@ Left as it was:
   confirmed"; it names the chat and the call in its text only, so the phone looks for both there.
 - What a notice said last about a question stays until it is opened, wiped away or there is something newer from that
   chat, also when the computer tells the end again.
+- The app looks at the phone's lock itself before Approve goes out, beside Android's own unlock. A program that may read
+  the notices, a watch's for example, holds the button's press and can send it without the unlock. Right after an unlock
+  Android can still say "locked", so Approve waits up to three seconds for that. Then the notice says "Not sent.
+  Unlock the phone, then press Approve again." A lock screen that only wants a swipe is no lock. Other option:
+  trust Android's own question alone, which holds for the button and not for the press behind it.
+- Each kind of alert that is off in Android's settings is looked at alone. The others go on, and the switch names what is
+  hidden. A hidden question isn't told to the computer as seen, and comes once its kind is on again. A hidden ending
+  counts as seen: whoever silences endings doesn't want them all at once later. Other option: one kind decides for
+  all, as before. Then hidden questions passed as seen, and without "Needs you" endings stopped too.
+- With the longer commands hidden, what became of a press still shows, under "Needs you" and without Approve: that
+  kind pops up, and the short line is not the command then.
+- What a notice shows and what comes before a press on it counts is decided in `AlertCard.kt`, without Android. The
+  phone's own classes run in the tests on a small Android written for them (`src/test/java/android`). Other option: a
+  library that plays Android. It would be one more download for whoever builds the app.

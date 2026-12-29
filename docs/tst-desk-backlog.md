@@ -18654,6 +18654,9 @@ the chat and answer there. The phone app now has a connection of its own for thi
 - [x] A second tap on a question that is over does nothing, and one that came too late is told how it ended
 - [x] The notice names the chat; "Paused" leaves once the chat goes on; switched on again, the phone doesn't ring for what
       ended meanwhile
+- [x] The app looks at the lock itself: a press that reaches it without Android's unlock doesn't approve on a locked phone
+- [x] The switch names each kind of alert that is off in Android's settings, and the other kinds go on
+- [x] Tests hold the unlock before Approve and the whole line under it, in the plain rules and in the phone's own classes
 - [x] A tap opens the chat, also when the app was closed. A chat that is gone is said to be gone
 - [x] Paired anew, the alerts take the new key; "Forget this computer" and a removed phone end them; an older TST Desk
       on the computer is named as such
