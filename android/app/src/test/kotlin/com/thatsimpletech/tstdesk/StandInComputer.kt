@@ -120,8 +120,12 @@ class StandInComputer(val alerts: Boolean = true, private val key: String = KEY)
                 socket.close()
                 return
             }
-            say(JSONObject().put("type", "hello_ack").also { if (alerts) it.put("alerts", true) })
-            if (alerts) say(JSONObject().put("type", "alerts").put("alerts", JSONArray(open.map { JSONObject(it.toJson()) })))
+            // Nothing of a test comes between the two.
+            synchronized(output) {
+                say(JSONObject().put("type", "hello_ack").also { if (alerts) it.put("alerts", true) })
+                missed.forEach(::say)
+                if (alerts) say(JSONObject().put("type", "alerts").put("alerts", JSONArray(open.map { JSONObject(it.toJson()) })))
+            }
         }
     }
 
@@ -132,6 +136,9 @@ class StandInComputer(val alerts: Boolean = true, private val key: String = KEY)
 
     /** What is still open, for `alerts`. */
     @Volatile var open: List<Alert> = emptyList()
+
+    /** The ends that are told again before `alerts`. */
+    @Volatile var missed: List<JSONObject> = emptyList()
 
     /** Every line is dead, new ones too. */
     @Volatile var deaf = false

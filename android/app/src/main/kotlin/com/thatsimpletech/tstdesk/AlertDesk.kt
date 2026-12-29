@@ -1,12 +1,12 @@
 package com.thatsimpletech.tstdesk
 
+import android.annotation.SuppressLint
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
 import java.io.File
@@ -45,10 +45,10 @@ class AlertDesk private constructor(private val context: Context) : AlertPlace {
     /** This computer doesn't know the phone any more. A look may still ask, but nothing stays on for it. */
     val refused: Boolean get() = standing.read() == LinkState.REFUSED
 
-    fun look(why: String, then: () -> Unit = {}) {
+    fun look(why: String, eager: Boolean = true, then: () -> Unit = {}) {
         // Before the look, not after it: Android may end this process in the middle.
         if (wish.on) nextLook(context)
-        started().look(why) {
+        started().look(why, eager) {
             if (refused) noLook(context)
             then()
         }
@@ -170,15 +170,17 @@ class AlertDesk private constructor(private val context: Context) : AlertPlace {
 
         /**
          * A sleeping phone counts no time, so an alarm wakes it. An app that may
-         * run in the background gets an exact one without asking; else Android
-         * takes its time, about an hour.
+         * run in the background gets an exact one without a permission; else
+         * Android refuses that and takes its time, about an hour. It is tried,
+         * because `canScheduleExactAlarms` speaks of the permission only.
          */
+        @SuppressLint("MissingPermission", "ScheduleExactAlarm")
         fun nextLook(context: Context) {
             val alarms = context.getSystemService(AlarmManager::class.java)
             val at = SystemClock.elapsedRealtime() + LOOK_EVERY_MS
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarms.canScheduleExactAlarms()) {
+            try {
                 alarms.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, alarm(context))
-            } else {
+            } catch (_: SecurityException) {
                 alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, alarm(context))
             }
         }

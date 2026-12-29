@@ -63,7 +63,15 @@ class AlertLinkTest {
             states += state
         }
 
-        override fun awake() = AutoCloseable {}
+        /** How many hold the phone awake right now. */
+        val awake = java.util.concurrent.atomic.AtomicInteger()
+
+        override fun awake(): AutoCloseable {
+            awake.incrementAndGet()
+            val once = java.util.concurrent.atomic.AtomicBoolean(true)
+            return AutoCloseable { if (once.compareAndSet(true, false)) awake.decrementAndGet() }
+        }
+
         override fun diary(line: String) {
             lines += line
         }
@@ -261,6 +269,35 @@ class AlertLinkTest {
     }
 
     @Test
+    fun unconfirmedAndToldLaterSaysWhatBecameOfIt() {
+        computer.open = listOf(question("a1"), question("a2"))
+        val line = looked()
+        line.heard("alert_seen")
+        press(question("a1"), approve = true)
+        line.heard("approve")
+        computer.open = emptyList()
+        computer.missed = listOf(over("a1", "approved", "Approved on the phone."), over("a2", "denied", "Denied on the computer."))
+        computer.next()
+        eventually("it says that it counted") { phone.said == listOf("Approved on the phone.") }
+        eventually("nobody pressed on a2, so it just leaves") { phone.up.isEmpty() }
+    }
+
+    @Test
+    fun aPauseStaysAfterTheLineWasGone() {
+        val paused = question("p1").copy(title = "Paused", call = "")
+        computer.open = listOf(paused)
+        val line = looked()
+        line.heard("alert_seen")
+        // Shown once, the computer names it no longer. That doesn't mean that it is over.
+        computer.open = emptyList()
+        line.close()
+        computer.next().heard("hello")
+        eventually("on again") { phone.states.count { it == LinkState.ON } == 2 }
+        Thread.sleep(100)
+        assertEquals(setOf("p1"), phone.up.keys)
+    }
+
+    @Test
     fun unconfirmedWithTheComputerGoneCanBePressedAgain() {
         computer.open = listOf(question("a1"))
         val line = looked()
@@ -280,10 +317,12 @@ class AlertLinkTest {
         phone.show(question("a1"), AlertWords.NOT_CONFIRMED, unsure = true)
         phone.show(question("a2"), AlertWords.NOT_CONFIRMED, unsure = true)
         phone.show(question("a3"))
+        phone.show(question("a4"), AlertWords.NOT_CONFIRMED, unsure = true)
         computer.open = listOf(question("a1"))
+        computer.missed = listOf(over("a4", "denied", "Denied on the computer."))
         looked().heard("alert_seen")
         assertEquals(AlertWords.PRESS_AGAIN, phone.up.getValue("a1").note)
-        assertEquals(listOf(AlertWords.OVER), phone.said)
+        assertEquals(listOf("Denied on the computer.", AlertWords.OVER), phone.said)
         assertEquals("nobody pressed on a3, so it just leaves", setOf("a1"), phone.up.keys)
     }
 
@@ -381,6 +420,18 @@ class AlertLinkTest {
     }
 
     @Test
+    fun theAlarmCallsAComputerThatIsOffOnlyOnce() {
+        looked()
+        computer.leave()
+        val tried = { phone.lines.count { it.startsWith("no connection") } }
+        eventually("the broken line is dialled again twice") { tried() == 2 }
+        link.look("LOOK", eager = false)
+        eventually("the alarm tries") { tried() == 3 }
+        Thread.sleep(300)
+        assertEquals("a night without the computer costs one call each time", 3, tried())
+    }
+
+    @Test
     fun theLookFindsADeadLine() {
         val line = looked()
         line.dead = true
@@ -399,6 +450,20 @@ class AlertLinkTest {
         assertTrue(done.await(5, TimeUnit.SECONDS))
         assertTrue("several at once are one", line.pings.size <= 2)
         assertTrue(computer.lines.isEmpty())
+    }
+
+    @Test
+    fun thePhoneIsKeptAwakeWhileItWaitsAndNoLonger() {
+        val line = looked()
+        eventually("a quiet line lets it sleep") { phone.awake.get() == 0 }
+        line.say(one(question("a1")))
+        eventually("a1 is up") { "a1" in phone.up }
+        press(question("a1"), approve = true)
+        line.heard("approve")
+        assertTrue("it waits for the answer", phone.awake.get() > 0)
+        line.say(over("a1", "approved"))
+        eventually("it leaves") { phone.up.isEmpty() }
+        eventually("and sleeps again") { phone.awake.get() == 0 }
     }
 
     @Test

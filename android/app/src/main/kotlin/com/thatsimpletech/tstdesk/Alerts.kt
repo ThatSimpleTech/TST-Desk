@@ -18,17 +18,28 @@ private const val PROTOCOL_VERSION = 1
 /** One alert, as the computer sends it. */
 data class Alert(
     val id: String,
+    /** `needs_you`, `failed`, `ended` or `first_version`. */
     val kind: String,
     val title: String,
     val text: String,
     val chat: String,
-    /** The call it asks about. Empty for an ending. */
+    /** The call that waits for it. Empty for an ending, a pause and everything else that waits for nobody. */
     val call: String,
     val canApprove: Boolean,
     val canDeny: Boolean,
 ) {
-    /** It waits for an answer and leaves once there is one. An ending stays until the person has seen it. */
+    /**
+     * It waits for an answer: the computer names it on every connection until
+     * it is over, and then it leaves. Anything else is named only until the
+     * phone has shown it, and stays until the person has seen it.
+     */
     val waits: Boolean get() = call.isNotEmpty()
+
+    /** Somebody is needed, for an answer or only to look. */
+    val needsYou: Boolean get() = kind == NEEDS_YOU
+
+    /** The same alert when nothing can be answered any more. */
+    fun closed(): Alert = copy(kind = "ended", call = "", canApprove = false, canDeny = false)
 
     fun toJson(): String = JSONObject()
         .put("id", id).put("kind", kind).put("title", title).put("text", text)
@@ -37,6 +48,8 @@ data class Alert(
         .toString()
 
     companion object {
+        const val NEEDS_YOU = "needs_you"
+
         /** Null for something without an id or without words. */
         fun of(json: JSONObject?): Alert? {
             if (json == null) return null

@@ -20,11 +20,13 @@ class AlertReceiver : BroadcastReceiver() {
             return
         }
         if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) desk.begun()
-        val stays = desk.service != null || (!desk.refused && AlertService.start(context))
+        val stays = desk.service != null || (desk.canShow() && !desk.refused && AlertService.start(context))
         val approve = intent.action == ACTION_APPROVE
         // Without the service this process lasts only as long as the broadcast does.
         val done: () -> Unit = if (stays) ({}) else ending(goAsync(), if (approve || intent.action == ACTION_DENY) PRESS_MS else LOOK_MS)
-        if (!approve && intent.action != ACTION_DENY) return desk.look(intent.action?.substringAfterLast('.') ?: "", done)
+        if (!approve && intent.action != ACTION_DENY) {
+            return desk.look(intent.action?.substringAfterLast('.') ?: "", eager = intent.action != ACTION_LOOK, done)
+        }
         val alert = Alert.of(intent.getStringExtra(EXTRA_ALERT))
         if (alert != null) desk.press(alert, approve, done) else done()
     }

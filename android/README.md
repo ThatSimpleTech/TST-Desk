@@ -20,6 +20,46 @@ Still works as a fallback. On the computer, turn on **Allow remote attach** in S
 
 **Forget this computer** in the phone's Settings clears what the phone saved.
 
+## Alerts from this computer (TD-5599)
+
+**Settings → Phones and devices → This device → Alerts from this computer**, on the phone, off at first. The phone
+then rings when an agent needs you, and you answer on the alert: **Approve**, **Deny** or **Open**. The app keeps a
+connection of its own to the computer for this. Nothing goes through Google or any other push service, and no library
+was added for it. The phone has to be paired (scanned or typed code) and the computer's TST Desk has to know the
+alerts; an older one gets "Update TST Desk on the computer first."
+
+Android asks twice: to show notices, and to let the app run in the background. Without the second one alerts can come
+late, about an hour, while the phone sleeps. The switch says so and has the button to allow it. A quiet notice,
+"Alerts are on", stays while they are. From Android 14 on it can be swiped away and then stays away; the switch shows
+the same words.
+
+- **Approve** stands only under a command that is whole in the notice: one line, up to 100 characters. Otherwise there
+  are Deny and Open. A command rated dangerous has no buttons; a tap opens the chat.
+- A command too long for one row of the notice rings without a pop-up, because a pop-up can cut it. Unfold the notice:
+  the whole command stands there, with the buttons under it.
+- On a locked phone Approve asks for your finger, face or PIN. For Deny, Android decides.
+- Answered on the computer first, the alert leaves.
+- A press goes out only on a connection that has just answered. "Not sent." means exactly that: it doesn't arrive
+  later. "Not confirmed. It may still have counted." means that the computer said nothing back; the app then connects
+  again and shows what is true.
+
+**When alerts come late or not at all.** "Is Tailscale on?" is the first question. With it on and the computer awake,
+switch Tailscale off and on: after a change from Wi-Fi to mobile it can say "connected" while nothing gets through. In
+Android's battery settings, set Tailscale to "Unrestricted" too. After a restart nothing arrives until the phone has
+been unlocked once and Tailscale runs (Android's "Always-on VPN" starts it by itself). "Don't disturb" keeps the
+phone quiet. "Stop" in Android's list of active apps ends the alerts only until the next look, at most about a quarter
+of an hour later; the switch ends them for good.
+
+With a cable, `adb shell dumpsys activity service com.thatsimpletech.tstdesk/.AlertService` prints when the app
+looked, connected, showed and sent. It holds times and kinds, never a command or a key, and is gone when the app is
+stopped.
+
+How it is made: `AlertService` keeps a process of its own (`:alerts`) alive, so that the page and its busy connection
+don't stay awake all night. `AlertLink` holds the connection and decides, `AlertSocket` is the WebSocket, `AlertDesk`
+is Android's side of it. About every 15 minutes an alarm wakes the phone for "the look": it asks the computer for a
+sign of life, waits ten seconds, and dials again if none comes. It also looks when the network changes and when the
+app is opened.
+
 ## What it allows
 
 The shell refuses any host that is not a Tailscale address (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`) or a `*.ts.net` name. It does not listen on the network. The UI is served to the WebView on `127.0.0.1` only, on the same port each launch when it is free.
@@ -48,6 +88,10 @@ The sideload APK is `android/app/build/outputs/apk/release/app-release.apk`. It 
 Install with `adb install -r` that file, or copy it to the phone and open it. Unknown-sources install has to be allowed for this app.
 
 ## Upgrading
+
+An APK built with TD-5599 has the switch for alerts and asks Android for more: notices, running in the background, a
+foreground service, starting after a restart. It installs over an older one with the same debug keystore, and nothing
+changes until the switch is on. An older APK works with a newer computer as before, without alerts.
 
 0.5.1 (TD-5213) lifts the composer and its toolbar clear of the phone's keyboard. It changes Kotlin: the page's bottom padding is now the deepest of the navigation bar and the keyboard, so the composer's card and Send button stay above the keyboard. It bundles the UI that also lifts the composer by `env(keyboard-inset-height, 0px)` and by the visual viewport's measured inset, so the card never sits under the keyboard on a shell that reports either. Both are zero when the keyboard is down, so desktop layout is unchanged. It installs over 0.5.0 with the same debug keystore.
 

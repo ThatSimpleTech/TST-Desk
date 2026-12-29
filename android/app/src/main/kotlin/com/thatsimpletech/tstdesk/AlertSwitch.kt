@@ -136,7 +136,7 @@ class AlertSwitch(private val activity: Activity, private val tellPage: (String)
         }
     }
 
-    private fun look() = activity.sendBroadcast(Intent(activity, AlertReceiver::class.java).setAction(ACTION_LOOK))
+    private fun look() = activity.sendBroadcast(Intent(activity, AlertReceiver::class.java).setAction(ACTION_OPENED))
 
     fun tell() {
         val on = wish.on

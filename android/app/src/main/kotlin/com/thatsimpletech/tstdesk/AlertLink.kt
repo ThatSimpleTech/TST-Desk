@@ -49,7 +49,7 @@ interface AlertPlace {
 
 data class Waiting(val alert: Alert, val unsure: Boolean)
 
-/** How long the link waits, in milliseconds. The plan's numbers, but for [dial], [pauses] and [settled]. */
+/** How long the link waits, in milliseconds. The plan's numbers, but for [dial], [pauses], [settled] and [staysAwake]. */
 data class AlertTimes(
     /** The look: a line that doesn't answer in this time is dead. */
     val look: Long = 10_000,
@@ -64,6 +64,8 @@ data class AlertTimes(
     val pauses: List<Long> = listOf(0, 2_000, 5_000, 15_000, 60_000),
     /** A line that lived this long begins the pauses anew. */
     val settled: Long = 60_000,
+    /** A sleeping phone counts no time. For a wait up to this long it is kept awake. */
+    val staysAwake: Long = 15_000,
 )
 
 /**
@@ -82,6 +84,7 @@ class AlertLink(
 
     private class Press(val alert: Alert, val approve: Boolean, val line: Line) {
         var late = false
+        var wait: Later? = null
     }
 
     private val desk = Executors.newSingleThreadScheduledExecutor { work -> Thread(work, "alerts").apply { isDaemon = true } }
@@ -90,18 +93,25 @@ class AlertLink(
     @Volatile private var line: Line? = null
     @Volatile private var stopped = false
     private var tries = 0
-    private var again: ScheduledFuture<*>? = null
+    private var again: Later? = null
+    private var eager = false
     private var stands = LinkState.CONNECTING
 
-    /** The look: does the line still answer? If not, dial again. Several at once are one. */
-    fun look(why: String, then: () -> Unit = {}) {
+    /**
+     * The look: does the line still answer? If not, dial again. Several at once
+     * are one. Not [eager], for the alarm: a computer that is off all night
+     * gets one call each time, and not all the [AlertTimes.pauses] after it.
+     */
+    fun look(why: String, eager: Boolean = true, then: () -> Unit = {}) {
         synchronized(looks) {
             looks += then
+            if (eager) this.eager = true
             if (looks.size > 1) return
         }
         order {
+            val all = synchronized(looks) { this.eager.also { this.eager = false } }
             place.diary("look: $why")
-            tries = 0
+            tries = if (all || stands != LinkState.UNREACHED) 0 else times.pauses.size
             try {
                 check()
             } finally {
@@ -223,13 +233,13 @@ class AlertLink(
     }
 
     private fun retry() {
-        again?.cancel(false)
+        again?.cancel()
         val pause = times.pauses.getOrNull(tries++) ?: return
         again = later(pause) { if (line == null) check() }
     }
 
     private fun hangUp() {
-        again?.cancel(false)
+        again?.cancel()
         line?.socket?.drop()
         line = null
     }
@@ -270,7 +280,7 @@ class AlertLink(
             val id = old.alert.id
             if (id in here) continue
             // The phone answered and never heard whether it counted, or heard nothing at all.
-            if (pressed.remove(id) != null || old.unsure) place.say(old.alert, AlertWords.OVER) else place.leave(id)
+            if (settled(id) != null || old.unsure) place.say(old.alert, AlertWords.OVER) else place.leave(id)
         }
         val unsure = place.waiting().filter { it.unsure }.map { it.alert.id }.toSet()
         val shown = alerts.filter { alert ->
@@ -278,7 +288,7 @@ class AlertLink(
             // The computer wrote this list before it could read an answer sent on the same line.
             val lost = if (press != null) press.line !== from else alert.id in unsure
             if (lost) {
-                pressed.remove(alert.id)
+                settled(alert.id)
                 place.show(alert, AlertWords.PRESS_AGAIN)
             }
             one(alert)
@@ -305,9 +315,12 @@ class AlertLink(
     }
 
     private fun over(said: FromComputer.Over) {
-        val press = pressed.remove(said.id)
-        if (press == null || said.how == (if (press.approve) "approved" else "denied")) place.leave(said.id)
-        else place.say(press.alert, AlertWords.ended(said.how, said.words))
+        val press = settled(said.id)
+        // After "Not confirmed" it says in any case what became of it.
+        val open = place.waiting().find { it.unsure && it.alert.id == said.id }?.alert ?: press?.alert
+        val asPressed = press == null || said.how == (if (press.approve) "approved" else "denied")
+        if (open == null || (asPressed && press?.late == false)) place.leave(said.id)
+        else place.say(open, AlertWords.ended(said.how, said.words))
     }
 
     // ── A press ──────────────────────────────────────────────────────────
@@ -346,8 +359,11 @@ class AlertLink(
         place.diary("a press was sent")
         val press = Press(alert, approve, on)
         pressed[alert.id] = press
-        later(times.confirm) { if (pressed[alert.id] === press) unconfirmed(press) }
+        press.wait = later(times.confirm) { if (pressed[alert.id] === press) unconfirmed(press) }
     }
+
+    /** What became of a press is known now. */
+    private fun settled(id: String): Press? = pressed.remove(id)?.also { it.wait?.cancel() }
 
     private fun unconfirmed(press: Press) {
         place.diary("a press was not confirmed")
@@ -370,10 +386,24 @@ class AlertLink(
         false
     }
 
-    private fun later(ms: Long, work: () -> Unit): ScheduledFuture<*>? = try {
-        desk.schedule({ run(work) }, ms, TimeUnit.MILLISECONDS)
-    } catch (_: RejectedExecutionException) {
-        null
+    private class Later(private val awake: AutoCloseable?) {
+        var timer: ScheduledFuture<*>? = null
+
+        fun cancel() {
+            timer?.cancel(false)
+            awake?.close()
+        }
+    }
+
+    private fun later(ms: Long, work: () -> Unit): Later {
+        val awake = if (ms <= times.staysAwake) place.awake() else null
+        val later = Later(awake)
+        try {
+            later.timer = desk.schedule({ run { AutoCloseable { awake?.close() }.use { work() } } }, ms, TimeUnit.MILLISECONDS)
+        } catch (_: RejectedExecutionException) {
+            later.cancel()
+        }
+        return later
     }
 
     /** A fault in one step must not end the alerts: the next look goes on. */

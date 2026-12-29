@@ -38,6 +38,17 @@ class AlertsTest {
         assertTrue(alertButtons(ending().copy(canApprove = true, canDeny = true), fits = true).isEmpty())
     }
 
+    @Test
+    fun aPauseWaitsForNoAnswer() {
+        val paused = question().copy(title = "Paused", call = "")
+        assertTrue("it rings like a question", paused.needsYou)
+        assertFalse("the computer names it only until it was shown", paused.waits)
+        assertTrue(alertButtons(paused, fits = true).isEmpty())
+        val closed = question().closed()
+        assertFalse(closed.waits)
+        assertTrue(alertButtons(closed, fits = true).isEmpty())
+    }
+
     // ── The messages ─────────────────────────────────────────────────────
 
     @Test

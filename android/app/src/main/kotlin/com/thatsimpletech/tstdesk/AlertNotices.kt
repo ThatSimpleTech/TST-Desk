@@ -12,6 +12,7 @@ import android.text.TextPaint
 import android.util.TypedValue
 
 const val ACTION_LOOK = "com.thatsimpletech.tstdesk.alerts.LOOK"
+const val ACTION_OPENED = "com.thatsimpletech.tstdesk.alerts.OPENED"
 const val ACTION_APPROVE = "com.thatsimpletech.tstdesk.alerts.APPROVE"
 const val ACTION_DENY = "com.thatsimpletech.tstdesk.alerts.DENY"
 
@@ -69,14 +70,14 @@ class AlertNotices(private val context: Context) {
     }
 
     fun show(alert: Alert, note: String?, unsure: Boolean) {
-        // The chat's last ending is news of yesterday once there is a newer one.
+        // What a chat said last is news of yesterday once there is something newer.
         if (!alert.waits && alert.chat.isNotEmpty()) {
             up().filter { !it.alert.waits && it.alert.chat == alert.chat && it.alert.id != alert.id }.forEach { leave(it.alert.id) }
         }
         val rows = rows(alert.text)
         val buttons = alertButtons(alert, fits = rows <= FULL_ROWS)
         val channel = when {
-            !alert.waits -> ENDINGS
+            !alert.needsYou -> ENDINGS
             AlertButton.APPROVE in buttons && rows > ONE_ROW -> NEEDS_YOU_LONG
             else -> NEEDS_YOU
         }
@@ -88,7 +89,7 @@ class AlertNotices(private val context: Context) {
 
     /** The last words about a question. */
     fun say(alert: Alert, words: String) =
-        manager.notify(alert.id, ALERT_ID, plain(alert.copy(call = ""), ENDINGS, "${alert.text}\n$words", words).build())
+        manager.notify(alert.id, ALERT_ID, plain(alert.closed(), ENDINGS, "${alert.text}\n$words", words).build())
 
     fun leave(id: String) = manager.cancel(id, ALERT_ID)
 
