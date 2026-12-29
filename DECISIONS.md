@@ -25830,3 +25830,18 @@ Left as it was:
   the reading by one word: a rule then misses that line, or sees the image's name.
 - `docker run --entrypoint curl image x` is `curl x`. Without a program in the line nothing is said: what an image
   starts by itself isn't in it. Words that begin with `-` are for that program and name none.
+
+## 2026-12-29 — TD-5586: the tick of a job the agent proposed, from a phone (Class B)
+
+- The lead's decision, by the principle of the job that works freely: what a phone may not switch on, it can't reach by
+  a detour. `allow_skip_all: true` in a `save_job` needs "Skip approvals", as `permissions: free` does, also in a save
+  that pauses the job. Taking the tick off needs no more than it did.
+- It is read off the message, so a `true` that would change nothing is refused too, and so is one for a job of the
+  person's own, where it means nothing. The app's own window sends neither.
+- A proposal saved from such a phone is stored without the tick. A new job has it by default, so that Save would have
+  given it without a word. Other option: refuse the save. Then a phone with "Unattended runs" could no longer answer
+  the agent's proposal at all.
+- The other ways of a phone: "Run now" carries no changes. There is no copy or import of jobs. A template and a draft
+  from a chat hold neither field. Undo of a delete brings the job back as it was. A new job of the phone's own is the
+  person's: it has no tick and follows the switch for all chats as their chats do.
+- Left as it is: a new text or folder from such a phone leaves a tick that somebody with the permission had set.

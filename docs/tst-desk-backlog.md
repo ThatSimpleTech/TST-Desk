@@ -19263,7 +19263,7 @@ that sends, so 13 people got a second invitation.
 
 **Size:** 5 · **Depends on:** TD-5481, TD-5502, TD-5580 · **Status:** In review
 
-### TD-5610 — Five small things the builders had left open
+### TD-5610 — Small things the builders had left open
 
 Each piece of the release left something open that was small once somebody had said how it should be: a rule that a
 script in the line slipped past, a job that went on working freely after a phone had changed it, an undo that gave up
@@ -19277,6 +19277,9 @@ after one slow look, an agent that didn't know its files had been put back, and 
 - [x] A line that no rule means doesn't begin to ask: 8,243 recorded lines read as before
 - [x] Who may not skip approvals and gives a job that works freely another text or folder puts it back to asking. They
       see that before they save. An edit by somebody who may changes nothing (TD-5586)
+- [x] A phone without "Skip approvals" can't let a job the agent proposed follow the switch for all chats: not by the
+      choice on its card, not in a save that pauses it, and not by saving the proposal. The window shows it off and says
+      why. Taking it off stays open (TD-5586)
 - [x] One look at a folder of over 3 s takes commands out of the undo until the next message. After two such messages
       in a row it holds until the engine starts anew. The chat says it once (TD-5585)
 - [x] After files were put back, the agent gets their names with the next message, once: up to 20, "and N more". The

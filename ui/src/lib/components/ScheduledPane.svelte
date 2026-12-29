@@ -44,7 +44,7 @@
 	} from '../scheduled';
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { FOLDER_FIELD, pickPath } from '../pick-folder';
-	import { above } from '../chat-permissions.svelte.js';
+	import { above, tickClosed } from '../chat-permissions.svelte.js';
 	import { endsFree, jobChoice } from '../job-permissions';
 	import type { JobEntry } from '../protocol';
 	import { showHome } from '../projects.svelte.js';
@@ -196,15 +196,18 @@
 				/>
 			{:else}
 				<!-- An older engine knows only whether the job follows the switch for all chats. -->
+				{@const why = row.allow_skip_all ? '' : tickClosed()}
 				<label class="card-tick" data-part="scheduled-card-tick check-label">
 					<input
 						data-part="checkbox"
 						type="checkbox"
 						checked={row.allow_skip_all ?? false}
+						disabled={why !== ''}
 						onchange={(e) => setAllowSkipAll(row.id, e.currentTarget.checked)}
 					/>
 					Run without approval prompts
 				</label>
+				{#if why}<span class="card-tick" data-part="scheduled-hint hint">{why}</span>{/if}
 			{/if}
 		{/if}
 		<span class="card-meta" data-part="scheduled-card-meta">{jobMeta(row, undefined, scheduled.items)}</span>

@@ -112,6 +112,8 @@ describe("the words", () => {
 		const points = permissionCopy("unattended_runs")?.points ?? [];
 		expect(points.some((p) => /"Work freely" asks nothing/.test(p) && /phone starts it/.test(p))).toBe(true);
 		expect(points.some((p) => /text or folder puts it back to asking, unless "Skip approvals"/.test(p))).toBe(true);
+		// Nor can it have a job of the agent's follow the switch for all chats, by a tick or by saving the proposal.
+		expect(points.some((p) => /agent proposed and a phone saved asks/.test(p) && /can't switch that off, unless "Skip approvals"/.test(p))).toBe(true);
 	});
 
 	it("lists exactly the permissions the daemon knows", () => {

@@ -3126,7 +3126,10 @@ class GetCodeFeed(ClientMessage):
 #: clears it so the job uses `scheduler.max_run_seconds`. Omitted on create means that
 #: too. Templates may carry it (TD-3819). Does not run the job. Acked with `job_list`
 #: (TD-3805). From a paired phone, every save but a pause of an existing job (`id` with
-#: `paused: true`) is the phone permission `unattended_runs` (TD-5298).
+#: `paused: true`) is the phone permission `unattended_runs` (TD-5298), and one with
+#: `permissions: free` or `allow_skip_all: true` is `approval_switches` too, also with a
+#: pause. A proposal that a phone without `approval_switches` saves is stored with
+#: `allow_skip_all` off (TD-5586).
 class SaveJob(ClientMessage):
     """Create or replace a scheduled job (TD-3805, TD-3810).
 

@@ -361,6 +361,44 @@ async def test_only_the_persons_save_creates_the_job_and_the_daemon_marks_it(
         await _stop(task, ws)
 
 
+async def test_a_proposal_saved_on_a_phone_gets_no_tick_that_the_phone_may_not_give(
+    tmp_path: Path,
+) -> None:
+    """A new job of the agent's follows the switch for all chats. That is the person's tick
+    (TD-5586), and saving the proposal gives it without a word."""
+    from tests.test_add_model import _ask, _stop
+    from tests.test_mcp_peer import _pair
+
+    daemon, task, ws, sess, proposal_id = await _proposing_daemon(tmp_path)
+    grant = {"type": "set_phone_permission", "enabled": True}
+    phone, _ = await _pair(daemon)
+    try:
+        await _ask(ws, {**grant, "capability": "unattended_runs"}, "setup_state")
+        ticked = _save(sess, proposal_id, allow_skip_all=True)
+        assert (await _ask(phone, ticked, "job_list"))["code"] == "phone_permission_off"
+        assert proposal_id in sess.schedule_proposals
+        await _ask(phone, _save(sess, proposal_id), "job_list")
+        [job] = list_jobs(daemon.data_dir)
+        assert (job.origin, job.allow_skip_all) == ("agent", False)
+
+        # With the leave to skip approvals it is as at the computer.
+        await _ask(ws, {**grant, "capability": "approval_switches"}, "setup_state")
+        again = await sess_dispatcher_call(daemon, sess)("schedule_propose", ASK)
+        assert again.status == "success", again.output
+        [second] = list(sess.schedule_proposals)
+        await _ask(phone, _save(sess, second), "job_list")
+        [made] = [j for j in list_jobs(daemon.data_dir) if j.id != job.id]
+        assert (made.origin, made.allow_skip_all) == ("agent", True)
+        # A job of the phone's own is the person's: it has no tick, and follows the switch
+        # as their chats do.
+        own = {k: v for k, v in _save(sess, second).items() if not k.startswith("proposal")}
+        await _ask(phone, own, "job_list")
+        assert [j.origin for j in list_jobs(daemon.data_dir)].count("user") == 1
+    finally:
+        await phone.close()
+        await _stop(task, ws)
+
+
 async def test_a_forged_or_stale_proposal_schedules_nothing(tmp_path: Path) -> None:
     from tests.test_add_model import _ask, _stop
 

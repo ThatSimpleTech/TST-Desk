@@ -196,6 +196,46 @@ def test_a_free_job_from_a_phone_needs_both_rights() -> None:
     assert check(asks, PHONE_VIEWER, bridged=False, grants={"unattended_runs"}) is None
 
 
+def test_the_tick_of_an_agents_job_needs_the_right_to_skip_approvals() -> None:
+    """ "Run without approval prompts": the switch for all chats then holds for that job too."""
+    both = frozenset({"unattended_runs", "approval_switches"})
+    ticked = _msg("save_job", id="job-1", allow_skip_all=True)
+    refused = check(ticked, PHONE_VIEWER, bridged=False, grants={"unattended_runs"})
+    assert _code(refused) == "phone_permission_off" and "Turning approvals off" in str(refused)
+    assert check(ticked, PHONE_VIEWER, bridged=False, grants=both) is None
+    assert check(ticked, PHONE_VIEWER, bridged=False, full_trust=True) is None
+    # A pause needs nothing at all, so it must not carry the tick past the permission.
+    paused = _msg("save_job", id="job-1", paused=True, allow_skip_all=True)
+    assert _code(check(paused, PHONE_VIEWER, bridged=False)) == "phone_permission_off"
+    # Taking it off asks more, not less.
+    for paused_too, rights in ((True, frozenset[str]()), (False, frozenset({"unattended_runs"}))):
+        off = _msg("save_job", id="job-1", paused=paused_too, allow_skip_all=False)
+        assert check(off, PHONE_VIEWER, bridged=False, grants=rights) is None
+
+
+async def test_a_phone_cannot_tick_an_agents_job(tmp_path: Path, folder: Path) -> None:
+    async with desk(tmp_path / "data") as d:
+        data = d.daemon.data_dir
+        save_job(data, _due(folder, "j", origin="agent", allow_skip_all=False))
+        phone, _ = await _pair(d.daemon)
+        grant = {"type": "set_phone_permission", "enabled": True}
+        await ask(d.ws, {**grant, "capability": "unattended_runs"}, "setup_state")
+        tick = {"type": "save_job", "id": "j", "permissions": "ask", "allow_skip_all": True}
+        for sent in (tick, {**tick, "paused": True}):
+            assert (await _fresh(phone, sent, "job_list"))["code"] == "phone_permission_off"
+            job = get_job(data, "j")
+            assert job is not None and (job.allow_skip_all, job.paused) == (False, False)
+        # The computer may, and the phone may take it off again and change everything else.
+        assert (await _fresh(d.ws, tick, "job_list"))["jobs"][0]["allow_skip_all"] is True
+        other = {"type": "save_job", "id": "j", "grace": "2 hours"}
+        assert (await _fresh(phone, other, "job_list"))["jobs"][0]["allow_skip_all"] is True
+        off = {**tick, "allow_skip_all": False}
+        assert (await _fresh(phone, off, "job_list"))["jobs"][0]["allow_skip_all"] is False
+        await ask(d.ws, {**grant, "capability": "approval_switches"}, "setup_state")
+        assert (await _fresh(phone, tick, "job_list"))["jobs"][0]["allow_skip_all"] is True
+        await phone.close()
+
+
 async def test_the_computer_is_told_that_a_phone_saved_a_free_job(
     tmp_path: Path, folder: Path
 ) -> None:

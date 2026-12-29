@@ -278,4 +278,65 @@ describe("the card of a job the agent proposed", () => {
 		expect(select()).toBeNull();
 		expect(document.body.textContent).toContain("Run without approval prompts");
 	});
+
+	describe("on a phone that may not skip approvals", () => {
+		const WHY = "Turning approvals off from a phone is off. Enable it in Settings → Phones and devices on the computer.";
+		const said = () => document.querySelector('[data-part~="scheduled-card"]')!.textContent;
+		const all = () => select()!.querySelector<HTMLOptionElement>('option[value="all"]')!;
+		const box = () => document.querySelector<HTMLInputElement>('[data-part~="scheduled-card-tick"] input')!;
+
+		beforeEach(() => {
+			mocks.desktop = false;
+			settings.skipAllApprovals = true;
+		});
+
+		it("can't have the job follow the switch for all chats, and says why", async () => {
+			await open(job({ origin: "agent" }));
+			expect(select()!.value).toBe("ask");
+			expect(all().disabled).toBe(true);
+			expect(said()).toContain(WHY);
+		});
+
+		it("can still take that away from it", async () => {
+			await open(job({ origin: "agent", allow_skip_all: true }));
+			expect(select()!.value).toBe("all");
+			expect(all().disabled).toBe(false);
+			expect(said()).not.toContain(WHY);
+			await choose("ask");
+			expect(saves()[0]).toMatchObject({ permissions: "ask", allow_skip_all: false });
+		});
+
+		it("has it in the form as well", async () => {
+			await open(job({ origin: "agent" }));
+			await press("Edit");
+			expect(all().disabled).toBe(true);
+			expect(document.body.textContent).toContain(WHY);
+		});
+
+		it("has the older tick off, with the reason, and lets go of one that is on", async () => {
+			settings.chatPermissions = false;
+			await open(job({ origin: "agent" }));
+			expect([box().checked, box().disabled]).toEqual([false, true]);
+			expect(said()).toContain(WHY);
+			await open(job({ origin: "agent", allow_skip_all: true }));
+			expect([box().checked, box().disabled]).toEqual([true, false]);
+			expect(said()).not.toContain(WHY);
+		});
+
+		it.each([
+			["the permission", () => (settings.phonePermissions = { approval_switches: { enabled: true, expires_at: null } })],
+			["full trust", () => (settings.thisDeviceFullTrust = true)],
+			["the computer itself", () => (mocks.desktop = true)],
+		])("is open with %s", async (_, give) => {
+			give();
+			await open(job({ origin: "agent" }));
+			expect(all().disabled).toBe(false);
+			expect(said()).not.toContain(WHY);
+			await choose("all");
+			expect(saves()[0]).toMatchObject({ permissions: "ask", allow_skip_all: true });
+			settings.chatPermissions = false;
+			await tick();
+			expect(box().disabled).toBe(false);
+		});
+	});
 });

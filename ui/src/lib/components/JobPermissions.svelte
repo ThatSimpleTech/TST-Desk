@@ -1,9 +1,10 @@
 <script lang="ts">
 	// Whether a scheduled job asks before it acts (TD-5586): a field of the form,
 	// and on the card of a job the agent proposed. While approvals are off for
-	// all chats, a job nobody chose for shows that.
+	// all chats, a job nobody chose for shows that. A phone that may not skip approvals
+	// can't let an agent's job follow that switch: the engine refuses it.
 	import { FREE_FOR_ALL, FREE_LINE, permissionLabel } from '../chat-permissions';
-	import { freeClosed } from '../chat-permissions.svelte.js';
+	import { freeClosed, tickClosed } from '../chat-permissions.svelte.js';
 	import { endsFreeNote, mayAsk, shownChoice, type JobChoice, type ShownChoice } from '../job-permissions';
 	import type { JobEntry } from '../protocol';
 	import { settings } from '../settings.svelte.js';
@@ -23,6 +24,7 @@
 	let held = $derived<JobChoice>(ends ? (origin === 'agent' ? 'ask' : '') : choice);
 	let shown = $derived(shownChoice(held, settings.skipAllApprovals, origin));
 	let closed = $derived(choice === 'free' && !ends ? '' : freeClosed());
+	let noTick = $derived(shown === 'all' ? '' : tickClosed());
 	let asks = $derived(mayAsk(origin, settings.skipAllApprovals));
 	let agentsUnderSwitch = $derived(settings.skipAllApprovals && origin === 'agent');
 
@@ -39,7 +41,7 @@
 		onchange={(e) => pick(e.currentTarget.value as ShownChoice)}
 	>
 		{#if shown === 'all' || agentsUnderSwitch}
-			<option value="all">{FREE_FOR_ALL}</option>
+			<option value="all" disabled={noTick !== ''}>{FREE_FOR_ALL}</option>
 		{/if}
 		<option value="ask" disabled={!asks}>{permissionLabel('ask')}</option>
 		<option value="at_end" disabled={!asks}>{permissionLabel('at_end')}</option>
@@ -48,7 +50,10 @@
 {/snippet}
 
 {#if job !== undefined}
-	<span class="card">{@render select()}</span>
+	<span class="card">
+		{@render select()}
+		{#if noTick && shown !== 'free'}<span class="hint" data-part="scheduled-hint hint">{noTick}</span>{/if}
+	</span>
 {:else}
 	<label class="field" data-part="scheduled-field form-field">
 		<span data-part="field-label">Permissions</span>
@@ -87,7 +92,11 @@
 	}
 
 	.card {
-		align-self: flex-start;
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: var(--space-1);
+		color: var(--color-ink-secondary);
 	}
 
 	.card select {
