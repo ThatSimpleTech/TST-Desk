@@ -24837,3 +24837,27 @@ Left as it was:
 - "Plugged in" is read by systemd's rule: no charger is on and one is there, or a battery drains, means battery. The
   battery of a mouse says nothing.
 - The setting is a key of config.yaml, so an organisation can pin it. There is no "Never".
+
+## 2026-12-29 — TD-5599: a phone's alerts come from the engine itself (Class B)
+
+- The phone holds a connection to the computer for its alerts, and nothing goes through Google or any other server.
+  Other options: Firebase, Web Push, or ntfy alone. The first two go through Google; ntfy can't bring an answer back
+  safely. The price: the phone runs a small service, and an alert can come late while it sleeps.
+- That connection carries alerts and nothing else, is not shown as "Connected", and is no person who is there. Other
+  option: let the phone's usual connection stay open. It gets every event of every chat and a ping each 15 seconds.
+- Its ping comes every 240 seconds and has as long for an answer. A dead line is noticed up to 8 minutes late here;
+  nothing is lost by it, because the engine sends again what the phone hasn't confirmed.
+- Open alerts are in memory only. An ending from before a restart of the engine is in the chat, and doesn't ring.
+- The end of a question is told once more to a phone that comes back within 20 minutes: its look comes every 15. Later
+  the question is simply no longer in the list, and the notice leaves without saying how it ended.
+- A phone's first alert connection brings what waits now, not the endings before it. Other option: all of them. Nobody
+  who switches alerts on wants to hear of yesterday. That it had its first one is kept at the device's entry.
+- An alert never gives the reason of a pause or a stop, and no figures. The chat has them.
+- An approval's own end is told by the chat where it lets go of it, not by the audit log's record: a chat that is
+  closed never reaches that.
+- `Approve` stands only on a text of at most 100 characters that shows every argument, the rule of the computer's own
+  notices. One file of cases is read by the tests of both.
+- A round of an unattended run that went well sends no text through Slack, ntfy, Discord or Telegram any more either.
+  Other option: only the phone is quiet. Nine of ten such texts said only that the run goes on. Email is as before.
+- ntfy messages are sent with `X-Firebase: no`. In the ntfy app from Google's store they can come up to 15 minutes
+  later. Other option: on time, through Google.
