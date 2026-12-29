@@ -59,6 +59,7 @@ from .autonomy.verify import (
 )
 from .autonomy.wakeup import deliver_wakeup
 from .autonomy.worker import JudgmentAudit
+from .before_files import drop_before
 from .browser.backend import is_browser_tool
 from .call_ids import own_ids
 from .compaction import ContextMeter, budget_threshold, estimate_tokens
@@ -605,6 +606,7 @@ async def _emit_turn_complete(
     if session.turn_place is not None and session.turn_place.resumed:
         await close_cut_calls(session)
     await session.workers.stop_all("the turn failed" if failed else "the turn ended")
+    await drop_before(session)
     # What they had goes into the chat now (TD-5574): the next message starts with
     # it, also after a restart, which forgets what no turn was told yet.
     await inject_worker_notes(session, session.conversation)

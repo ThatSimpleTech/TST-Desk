@@ -479,11 +479,11 @@ class WorkChecks:
                 self._docs = set()
 
 
-def named_files(files: Sequence[str], chars: int) -> str | None:
-    """The first of *files* by name and the rest by number, in *chars* at most."""
+def named_files(files: Sequence[str], chars: int, most: int = _FILES_NAMED) -> str | None:
+    """The first *most* of *files* by name and the rest by number, in *chars* at most."""
     if not files:
         return None
-    for shown in range(min(len(files), _FILES_NAMED), 0, -1):
+    for shown in range(min(len(files), most), 0, -1):
         more = f" and {len(files) - shown} more" if len(files) > shown else ""
         text = ", ".join(files[:shown]) + more
         if len(text) <= chars:

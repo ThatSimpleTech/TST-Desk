@@ -26,6 +26,10 @@ NOTE_PREFIX = "[TST Desk]"
 #: agents ran the script that had sent the letters once more, to show that it had.
 NOT_TWICE = "never repeat a step to prove it: what went out would go out twice"
 
+#: Wherever the app asks for the words that the user reads last (TD-5600): an invented address
+#: or price reads like a real one.
+MADE_UP = "what you made up or assumed, also where nobody asked"
+
 #: The turn ended in a step that already did something (TD-5609): "Carry on with it" sent
 #: its letters once more.
 CARRY_ON_FROM = (
@@ -77,10 +81,16 @@ LIST_ASK = (
     "names, so nothing named is dropped, then your own steps. " + CHECK_GUIDE
 )
 
+#: What the first list starts from (TD-5600): parts alone never show that the whole is short.
+WHOLE_FIRST = (
+    "Picture the finished whole before its parts: what the user opens, reads or runs first, and "
+    "what must be right about it. "
+)
+
 PUNCH_LIST_ASK = (
-    f"{NOTE_PREFIX} This turn is doing real work and has no todo list yet. Before the next "
-    "step, write it with task_list: first every concrete thing the user's message names, each "
-    'as its own item with its check (each deliverable, detail and placement, such as "the '
+    f"{NOTE_PREFIX} This turn is doing real work and has no todo list yet. {WHOLE_FIRST}Before "
+    "the next step, write it with task_list: first every concrete thing the user's message names, "
+    'each as its own item with its check (each deliverable, detail and placement, such as "the '
     'sign hangs above the door"), so nothing named is dropped, then your own steps. What one '
     "check proves is one step. " + PUNCH_CHECK_GUIDE
 )
@@ -104,20 +114,45 @@ REVIEW = (
     "your last reply, and what does not work."
 )
 
-#: The punch list (TD-5482), shared by its review round and its end check. It
-#: starts with the whole (TD-5555): a list of parts alone finds what is wrong
-#: with each, and never that the picture they make could be better.
+#: Of a review (TD-5609): tests and experiments do run again.
+_NOTHING_AGAIN = (
+    "but send, pay, import or deploy nothing again only to check it: what went out would go out "
+    "twice"
+)
+
+#: The whole first (TD-5555), for every kind of work (TD-5600): a list of parts alone finds
+#: what is wrong with each, and never that what they make together could be better.
+_THE_WHOLE = (
+    "1. Judge the whole of it before any part, as the person it is for:\n"
+    "- Visual (a picture, an app or web screen, a 3D scene, slides or a laid-out page): take a "
+    "fresh screenshot of the view a person opens on, as it opens, once it is drawn, at 1280x720 "
+    "and on a large screen, a website also at phone size, unless the request names a size. Compare "
+    "it with your last one of that view, if there is one. Ask what is weakest about it as a "
+    "picture: composition, light and colour, depth, and everything around the main subject. The "
+    "surroundings count even where the request does not spell them out.\n"
+    "- App or website: do the main thing from the first screen to the end.\n"
+    "- Report: read it from top to bottom as its reader. Does the conclusion follow, and which "
+    "open number could turn it?\n"
+    "- Code: read all changes as one, and call it as it is really called.\n"
+    "Add a todo item for each change that would make it clearly better and work those first; "
+    "after each one, look at the same place again and keep the better version. Then do {rest} in "
+    "this same round. If the request was only a small change to something that exists, make no "
+    "such changes: only see whether it fits the rest.\n"
+)
+
+#: What comes first, and what isn't touched: a repair that nobody could see spoiled what looked
+#: right.
+_WHAT_FIRST = (
+    "First comes what a person would see, run into or be misled by. A fault that nobody would "
+    "ever see or run into is named in your reply, not mended."
+)
+
+#: The punch list (TD-5482), shared by its review round and its end check.
 _PUNCH_STEPS = (
-    "1. If the result is visual (a picture, an app or web screen, a 3D scene, slides or a "
-    "laid-out page), judge the whole of it before any part. Take a fresh screenshot of the view "
-    "a person opens on and compare it with your last one of that view, if there is one. Ask what "
-    "is weakest about it as a picture: composition, light and colour, depth, and everything "
-    "around the main subject. The surroundings count even where the request does not spell them "
-    "out. Add a todo item for each change that would make it clearly better and work those "
-    "first; after each one, take the same view again and keep the better version. Then do steps "
-    "2 to 4 in this same round. If the request was only a small change to something that exists, "
-    "make no such changes: only see whether it fits the rest.\n"
-    "2. Re-read the user's request. Every concrete thing it names (a part, a detail, a "
+    "look at the whole, then go through the user's request as a punch list, "
+    f"{_NOTHING_AGAIN}.\n"
+    + _THE_WHOLE.format(rest="steps 2 to 4")
+    + "2. Re-read the user's request. Every concrete thing it names (a part, a detail, a "
     "placement, what rests on what) needs its own item with a check; add any that are missing, "
     "and reopen any you dropped that it still needs."
     "\n3. Check each item on the work as it is now, with fresh results. Use the checks that fit "
@@ -129,17 +164,30 @@ _PUNCH_STEPS = (
     "shape meant to look natural.\n"
     "- Code: run the tests that cover each item.\n"
     "- App: launch it, use each flow and read its output.\n"
-    "- Anything else: look at the result (with the item's own check, if that changes nothing): "
-    "what went out would go out twice.\n"
-    "4. Add a todo item for each problem you find, then work them.\n"
+    "- Anything else: look at the result, with the item's own check if that changes nothing.\n"
+    f"4. Add a todo item for each problem you find, then work them. {_WHAT_FIRST}\n"
 )
 
-PUNCH_REVIEW = (
-    f"{NOTE_PREFIX} Review round {{round}}: no todo item of this job is left to work. Before you "
-    "finish, look at the whole, then go through the request as a punch list:\n"
-    + _PUNCH_STEPS
-    + "If this round finds nothing to fix and nothing that would make the whole clearly better, "
+_ROUND = f"{NOTE_PREFIX} Review round {{round}}: no todo item of this job is left to work. "
+_NOTHING_LEFT = (
+    "If this round finds nothing to fix and nothing that would make the whole clearly better, "
     "end the turn."
+)
+
+PUNCH_REVIEW = f"{_ROUND}Before you finish, {_PUNCH_STEPS}{_NOTHING_LEFT}"
+
+#: The same from the second round on (TD-5600): most items that later rounds added were there
+#: already, and what had passed was checked again each time. **Not in use:** it is compared with
+#: ``PUNCH_REVIEW`` on works with a known mistake first (:data:`REVIEW_TEXTS`).
+PUNCH_REVIEW_AGAIN = (
+    f"{_ROUND}Before you finish, look at the whole again, then at what changed, {_NOTHING_AGAIN}.\n"
+    + _THE_WHOLE.format(rest="steps 2 and 3")
+    + "2. Check, with fresh results, what changed since the last round began, what that touches, "
+    "and what no round has checked yet: close-ups of what is seen, the gaps and contacts of a 3D "
+    "scene, each flow of an app that it touches. What passed and has not changed since stays "
+    "passed. In code, run the whole test suite all the same.\n"
+    "3. Add a todo item only for a problem that no item covers. Otherwise reopen that item, with "
+    f"what is wrong in its note. Then work them. {_WHAT_FIRST}\n{_NOTHING_LEFT}"
 )
 
 #: Ends a review's note when files changed after the last check that passed.
@@ -287,10 +335,8 @@ END_CHECK = (
 )
 
 PUNCH_END_CHECK = (
-    f"{NOTE_PREFIX} Before you finish, check the work once: look at the whole, then go through "
-    "the user's request as a punch list:\n"
-    + _PUNCH_STEPS
-    + "Then give your final reply: what you made or found, and what does not work or is missing."
+    f"{NOTE_PREFIX} Before you finish, check the work once: {_PUNCH_STEPS}Then give your final "
+    f"reply: what you made or found, {MADE_UP}, and what does not work or is missing."
 )
 
 
@@ -300,12 +346,27 @@ class ReviewTexts:
 
     list_ask: str
     review: str
+    #: From the second round on (TD-5600). The same as ``review`` until the works with a known
+    #: mistake show that ``PUNCH_REVIEW_AGAIN`` finds at least as many.
+    review_again: str
     run_checks: str
     end_check: str
 
 
 #: ``basic`` is the wording from before ``loop.review``.
 REVIEW_TEXTS: dict[LoopReview, ReviewTexts] = {
-    "basic": ReviewTexts(LIST_ASK, REVIEW, RUN_CHECKS, END_CHECK),
-    "punch_list": ReviewTexts(PUNCH_LIST_ASK, PUNCH_REVIEW, PUNCH_RUN_CHECKS, PUNCH_END_CHECK),
+    "basic": ReviewTexts(
+        list_ask=LIST_ASK,
+        review=REVIEW,
+        review_again=REVIEW,
+        run_checks=RUN_CHECKS,
+        end_check=END_CHECK,
+    ),
+    "punch_list": ReviewTexts(
+        list_ask=PUNCH_LIST_ASK,
+        review=PUNCH_REVIEW,
+        review_again=PUNCH_REVIEW,
+        run_checks=PUNCH_RUN_CHECKS,
+        end_check=PUNCH_END_CHECK,
+    ),
 }

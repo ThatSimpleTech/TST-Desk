@@ -79,6 +79,7 @@ from .autonomy.charter_io import read_charter_document, write_charter_document
 from .autonomy.runner import first_prompt, notify_autonomy_stop
 from .autonomy.start import run_autonomy_start
 from .background_checks import background_checks_on
+from .before_files import drop_before
 from .boundary_config import (
     boundary_from_mapping,
     save_spend_cap,
@@ -7940,6 +7941,8 @@ class Daemon:
             await close_calls(sess, lost)
         if goes_on:
             sess.run_last_turn(resumed=True)
+        else:
+            await drop_before(sess)
         log.info(
             "revived session",
             extra={
