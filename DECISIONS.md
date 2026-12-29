@@ -25540,3 +25540,13 @@ Left as it was:
   resumes it.
 - A job that the agent proposed stops following the switch for all chats as well, as "Ask me" has it for such a job.
 - The computer is told: "saved the scheduled job …, which no longer works freely."
+
+## 2026-12-29 — TD-5585: a slow look takes commands out of the undo for one turn (Class B)
+
+- "A turn" is one of a person's messages in any chat of the folder: the store belongs to the folder. When a message
+  comes, the look for it is the next try. So a very large folder costs two slow looks, beside the model's first
+  answer, and then none until the engine starts anew.
+- A quick turn in between ends the row. Two chats in one folder count as they come; a turn never counts twice.
+- What commands did in the slow turn is found by the next look and stands under "Not certain who changed these".
+- The one line in the chat has to hold for both cases, so it says both: until the next message, and what follows if
+  that is too slow as well. It isn't said again, not even when the second turn makes it last.

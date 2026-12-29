@@ -4554,8 +4554,10 @@ What it doesn't know, and says so in the dialog:
 
 - Folders that a tool makes again (`node_modules`, `.venv`, a folder marked with `CACHEDIR.TAG`).
 - TST Desk's own files in `.tst` (memory and the project's config).
-- What a command did in a folder so large that one look through it takes over 3 seconds. The
-  agent's own file edits come back there too. The chat says so once.
+- What a command did after a look through the folder that took over 3 seconds: a very large
+  folder, or a computer that was busy just then. That holds until your next message, which tries
+  again. After two such turns in a row it holds until TST Desk starts again. The agent's own file
+  edits come back there too. The chat says so once.
 - What was changed in place in a file of 16 MB or more before its copy was done.
 - Anything in other folders or online. For a chat in its own worktree, that includes the commits:
   they lie in the project's repository.
