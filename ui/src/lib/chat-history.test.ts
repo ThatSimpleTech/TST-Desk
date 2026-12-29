@@ -376,6 +376,24 @@ describe("numbers a restored chat's turns the daemon's way (TD-5201)", () => {
     expect(state.messages.filter((m) => m.role === "notice")).toHaveLength(1);
   });
 
+  it.each([
+    ["a change of the model", { type: "assistant_model", response_id: "r2", tier: "worker", model: "m2" }],
+    ["the word that a chat goes on from one of its files", { type: "chat_recovered", lost: "conversation", kept_as: "" }],
+  ])("says so after %s too, which is a line and no message (TD-5605)", (_, last) => {
+    const { store, state } = boundStore();
+    store.applyEvent(userTurn("Q0", "t0", 1));
+    store.applyEvent({ type: "assistant_model", session_id: SID, ts: 0, seq: 2, response_id: "r", tier: "brain", model: "m" } as DaemonEventUnion);
+    store.applyEvent({ ...last, session_id: SID, ts: 0, seq: 3 } as DaemonEventUnion);
+    expect(state.messages.at(-1)?.role).toBe("notice");
+    const behind = { ...trimmed(), requested_from_seq: 4 } as DaemonEventUnion;
+    store.applyEvent(behind);
+    store.applyEvent(behind);
+    store.applyEvent(userTurn("Q9", "t9", 500));
+    expect(state.messages.filter((m) => m.notice === "gap")).toHaveLength(1);
+    // Edit and Retry go by the number: 1 is not this question's.
+    expect(numbers(state)).toEqual([0, undefined]);
+  });
+
   it("says that a chat goes on from one of its two files", () => {
     // TD-5574: the other one was damaged or gone.
     const { store, state } = boundStore();

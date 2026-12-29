@@ -28,7 +28,8 @@ export function noteTrimmed(state: ChatState, allocateId: () => string, from = 1
     return;
   }
   const last = state.messages[at];
-  if (from <= 1 || last.role === "notice") return;
+  // After any other row, a notice too: "Now on another model" hid the hole (TD-5605).
+  if (from <= 1 || last.notice === "gap" || last.notice === "trimmed") return;
   if (last.role === "assistant") last.complete = true;
   state.messages.splice(at + 1, 0, noticeRow(allocateId(), "gap"));
   state.userTurnBase = null;

@@ -1039,10 +1039,13 @@ def _name_refused(reply: str | None, message_id: str) -> str | None:
 
 
 #: Forms whose text the window keeps until the engine has taken it (TD-5537),
-#: the two other steps a failed turn's card waits for (TD-5530), and a new
-#: chat or a folder's, whose message box waits for it (TD-5527, TD-5547).
+#: the two other steps a failed turn's card waits for (TD-5530), a new chat or
+#: a folder's, whose message box waits for it (TD-5527, TD-5547), and the two
+#: whose window takes a ``setup_state`` only by its name (TD-5574, TD-5605).
 _FORMS = frozenset(
     {
+        "add_model",
+        "import_mcp_servers",
         "new_session",
         "open_workspace",
         "save_job",

@@ -170,6 +170,10 @@ export const sessions = $state({
 	worktreeMerging: false,
 });
 
+/** Under a worktree's step whose answer went with the connection. */
+export const WORKTREE_ANSWER_LOST =
+	"The connection was lost before the answer came. If this worktree is still here, do it again to see what holds it.";
+
 // Coalesce refresh storms: a turn's state transitions each touch updated_at,
 // but one in-flight list_sessions covers them all.
 let listInFlight = false;
@@ -184,9 +188,13 @@ export function startSessions(): () => void {
 	sessions.collapsed = loadCollapsed();
 	const offEvents = onEvent(reduce);
 	const offStates = onConnectionState((state) => {
-		if (state === "connected") refresh();
-		// The reply to a new_session comes on the socket that sent it.
-		else setPendingNew(null);
+		if (state === "connected") return refresh();
+		// The reply to a new_session comes on the socket that sent it. So does
+		// the one to a worktree's step; the next list says if it is closed (TD-5605).
+		setPendingNew(null);
+		if (sessions.closeWorktreeFor === null || (sessions.worktreeAsk !== null && !sessions.worktreeMerging)) return;
+		sessions.worktreeMerging = false;
+		sessions.refusal = WORKTREE_ANSWER_LOST;
 	});
 	onFolderOpening(awaitFolderChat);
 	// The rail can mount after the handshake completed; catch that case.
