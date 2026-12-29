@@ -44,6 +44,7 @@ fn scratch() -> PathBuf {
 struct Port {
     number: u16,
     heard: Arc<Mutex<Vec<String>>>,
+    opened: Arc<AtomicUsize>,
     closed: Arc<AtomicUsize>,
 }
 
@@ -52,13 +53,18 @@ impl Port {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let number = listener.local_addr().unwrap().port();
         let heard: Arc<Mutex<Vec<String>>> = Arc::default();
-        let closed = Arc::new(AtomicUsize::new(0));
-        let (notes, ends) = (heard.clone(), closed.clone());
+        let (opened, closed) = <(Arc<AtomicUsize>, Arc<AtomicUsize>)>::default();
+        let (notes, begins, ends) = (heard.clone(), opened.clone(), closed.clone());
         tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
+                begins.fetch_add(1, Ordering::SeqCst);
                 let (notes, ends) = (notes.clone(), ends.clone());
                 tokio::spawn(async move {
-                    let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+                    // A window that is quit may drop one half open.
+                    let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await else {
+                        ends.fetch_add(1, Ordering::SeqCst);
+                        return;
+                    };
                     while let Some(Ok(message)) = ws.next().await {
                         let Message::Text(text) = message else {
                             continue;
@@ -84,6 +90,7 @@ impl Port {
         Self {
             number,
             heard,
+            opened,
             closed,
         }
     }
@@ -147,8 +154,11 @@ async fn a_window_that_only_attached_leaves_the_engine_running() {
         "{:?}",
         started.elapsed()
     );
-    until("the connection was closed", || {
-        port.closed.load(Ordering::SeqCst) == 1
+    // Two of them: a window also asks an engine that names no version whether
+    // it is at work (TD-5603), and may be quit in the middle of it.
+    until("the connections were closed", || {
+        let closed = port.closed.load(Ordering::SeqCst);
+        closed > 0 && closed == port.opened.load(Ordering::SeqCst)
     })
     .await;
     assert!(!port.heard("shutdown"), "the engine was told to stop");

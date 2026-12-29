@@ -4,6 +4,7 @@
 	// Copy and actions come from the host snapshot.
 	import {
 		actionLabel,
+		bannerText,
 		bannerTitle,
 		bannerVisible,
 		primaryAction,
@@ -14,17 +15,21 @@
 		downloadUpdate,
 		openReleasePage,
 		openUpdateInstaller,
+		restartNow,
 		restartToUpdate,
 		update,
 	} from './update.svelte';
+	import { runningStep } from './running-step.svelte.js';
 
 	let status = $derived(update.status);
 	let visible = $derived(bannerVisible(status, update.dismissed));
 	let action = $derived(status ? primaryAction(status) : null);
+	let text = $derived(status ? bannerText(status, status.waiting ? runningStep() : null) : '');
 
-	async function runAction(): Promise<void> {
+	async function runAction(press: MouseEvent): Promise<void> {
 		if (action === 'download') await downloadUpdate();
 		else if (action === 'restart') await restartToUpdate();
+		else if (action === 'restart_now') await restartNow(press);
 		else if (action === 'open') await openUpdateInstaller();
 		else if (action === 'retry') await checkForUpdates();
 		else if (action === 'releases') await openReleasePage();
@@ -35,8 +40,8 @@
 	<div class="update" data-part="update card" role="status">
 		<div class="text" data-part="update-text">
 			<span class="title" data-part="update-title title">{bannerTitle(status)}</span>
-			{#if status.detail}
-				<span class="body" data-part="update-body">{status.detail}</span>
+			{#if text}
+				<span class="body" data-part="update-body">{text}</span>
 			{/if}
 		</div>
 		<div class="actions" data-part="update-actions actions">

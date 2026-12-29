@@ -12441,7 +12441,7 @@
      "type": "string"
     },
     "busy": {
-     "description": "A turn is in flight (TD-1720). Distinct from `state: running`, which is loop liveness and spans the session's whole life (TD-1714). Additive with a default — a client that ignores it still reads the list it always did.",
+     "description": "A turn is in flight (TD-1720), or an unattended run is between two of its turns (TD-5603). Distinct from `state: running`, which is loop liveness and spans the session's whole life (TD-1714). Additive with a default — a client that ignores it still reads the list it always did.",
      "default": false,
      "type": "boolean"
     },

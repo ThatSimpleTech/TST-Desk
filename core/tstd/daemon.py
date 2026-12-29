@@ -4618,7 +4618,7 @@ class Daemon:
             if sess.folder_busy is not None:  # a copy being merged back ends by itself (TD-5605)
                 groups["running"].append(sess.id)
                 continue
-            if not sess.turn_in_flight:
+            if not sess.at_work:
                 continue
             # A turn that waits for its model server may wait for hours, and a
             # restart goes on with it: an update does not wait for it, and it
@@ -4640,7 +4640,7 @@ class Daemon:
             sessions = await self.session_registry.list_sessions()
             if not any(
                 s.folder_busy is not None
-                or (s.turn_in_flight and s.state == "running" and not s.server_wait.waiting)
+                or (s.at_work and s.state == "running" and not s.server_wait.waiting)
                 for s in sessions
             ):
                 return
@@ -5241,7 +5241,7 @@ class Daemon:
         Work that ends well leaves no mark, and a second message changes none,
         so neither told a window that looks at another chat.
         """
-        if sess.turn_in_flight != (sess.id in self._at_work):
+        if sess.at_work != (sess.id in self._at_work):
             self._at_work.symmetric_difference_update({sess.id})
             self._announce_list()
 
@@ -8327,6 +8327,7 @@ class Daemon:
         )
         tool_dispatcher.autonomy_fn = lambda: sess.autonomy
         tool_dispatcher.on_class_c = sess.mark_class_c
+        sess.on_rest = lambda: self._tell_work(sess)
         sess.persist_dir = self._session_persist.dir_for(sess.id)
         sent_files = SentFiles(self._artifacts, self.config.session)
         # send_file re-checks with the guard that judged its paths (TD-5143).
@@ -9765,7 +9766,7 @@ class Daemon:
                     preset=record.preset,
                     # TD-5605: also while its copy is merged back, which a quit would cut.
                     busy=(
-                        sess.turn_in_flight or sess.folder_busy is not None
+                        sess.at_work or sess.folder_busy is not None
                         if sess is not None
                         else waiting is not None and waiting[3] == "works"
                     ),

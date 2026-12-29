@@ -192,15 +192,30 @@ pub fn extract_macos_app(_dmg: &Path, _dest_dir: &Path) -> Result<PathBuf, Strin
 // note for the next window when it failed (TD-5583, `stage::take_failure`).
 // Before, a failed copy ended the helper: no app, and no word about it.
 
+// The engine can outlive the app (TD-5603), so each waits for that process too.
+// The app asked it to stop when it quit; one that is still there then was left
+// by a crash, and it is asked once more before it is killed.
+
 pub(super) const MACOS_HELPER: &str = r#"#!/bin/bash
-# Args: pid, staged.app, dest.app, version, note. Paths are arguments so
-# nothing here is expanded.
+# Args: pid, staged.app, dest.app, version, note, engine's pid or 0, then what
+# the app is started with. Paths are arguments so nothing here is expanded.
 set -uo pipefail
 pid="$1"
 src="$2"
 dest="$3"
 version="$4"
 note="$5"
+engine="${6:-0}"
+if [ "$#" -gt 6 ]; then shift 6; else set --; fi
+is_engine() {
+  case "$(ps -ww -o args= -p "$engine" 2>/dev/null)" in
+    *--parent-pid*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+ask_engine() {
+  kill "$1" -- "-$engine" 2>/dev/null || kill "$1" "$engine" 2>/dev/null || true
+}
 failed() {
   echo "$1" >&2
   printf '%s\n%s\n' "$version" "$1" > "$note"
@@ -216,6 +231,15 @@ done
 if kill -0 "$pid" 2>/dev/null; then
   failed "TST Desk did not quit"
   exit 1
+fi
+if [ "$engine" -gt 1 ]; then
+  i=0
+  while is_engine && [ "$i" -lt 40 ]; do
+    if [ "$i" -eq 20 ]; then ask_engine -TERM; fi
+    i=$((i + 1))
+    sleep 0.5
+  done
+  if is_engine; then ask_engine -KILL; fi
 fi
 parent="$(dirname "$dest")"
 base="$(basename "$dest")"
@@ -234,7 +258,11 @@ if why="$(mv "$dest" "$old" 2>&1)"; then
 else
   failed "${why:-the old app could not be moved aside}"
 fi
-open "$dest"
+if [ "$#" -gt 0 ]; then
+  open "$dest" --args "$@"
+else
+  open "$dest"
+fi
 "#;
 
 pub(super) const APPIMAGE_HELPER: &str = r#"#!/bin/bash
@@ -245,6 +273,17 @@ dest="$3"
 version="$4"
 record="$5"
 note="${6:-/dev/null}"
+engine="${7:-0}"
+if [ "$#" -gt 7 ]; then shift 7; else set --; fi
+is_engine() {
+  case "$(ps -ww -o args= -p "$engine" 2>/dev/null)" in
+    *--parent-pid*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+ask_engine() {
+  kill "$1" -- "-$engine" 2>/dev/null || kill "$1" "$engine" 2>/dev/null || true
+}
 failed() {
   echo "$1" >&2
   printf '%s\n%s\n' "$version" "$1" > "$note" || true
@@ -260,6 +299,15 @@ done
 if kill -0 "$pid" 2>/dev/null; then
   failed "TST Desk did not quit"
   exit 1
+fi
+if [ "$engine" -gt 1 ]; then
+  i=0
+  while is_engine && [ "$i" -lt 40 ]; do
+    if [ "$i" -eq 20 ]; then ask_engine -TERM; fi
+    i=$((i + 1))
+    sleep 0.5
+  done
+  if is_engine; then ask_engine -KILL; fi
 fi
 # Two windows can restart together with different downloads: one installer at
 # a time, and an older version never replaces a newer one.
@@ -284,18 +332,21 @@ if [ "$newest" = "$version" ]; then
   fi
 fi
 exec 9>&-
-nohup "$dest" >/dev/null 2>&1 &
+nohup "$dest" "$@" >/dev/null 2>&1 &
 exit 0
 "#;
 
 /// For the `.msi` and for `setup.exe`. The path goes in quotes: msiexec got
 /// `/i C:\Users\Jane Doe\...` as two arguments and refused it.
-const WINDOWS_HELPER: &str = r#"param(
+pub(super) const WINDOWS_HELPER: &str = r#"param(
   [Parameter(Mandatory = $true)][int]$WaitPid,
   [Parameter(Mandatory = $true)][string]$Installer,
   [Parameter(Mandatory = $true)][string]$App,
   [Parameter(Mandatory = $true)][string]$Version,
-  [Parameter(Mandatory = $true)][string]$Note
+  [Parameter(Mandatory = $true)][string]$Note,
+  [int]$EnginePid = 0,
+  [switch]$Background,
+  [switch]$KeepWorking
 )
 function Write-Failure([string]$Why) {
   Write-Output $Why
@@ -308,6 +359,16 @@ while (Get-Process -Id $WaitPid -ErrorAction SilentlyContinue) {
     exit 1
   }
   Start-Sleep -Milliseconds 500
+}
+if ($EnginePid -gt 0) {
+  $deadline = (Get-Date).AddSeconds(20)
+  while (Get-Process -Id $EnginePid -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -eq "tstd" }) {
+    if ((Get-Date) -gt $deadline) {
+      & "$env:SystemRoot\System32\taskkill.exe" /PID $EnginePid /T /F
+      break
+    }
+    Start-Sleep -Milliseconds 500
+  }
 }
 $code = 0
 try {
@@ -333,14 +394,32 @@ $candidates = @(
   "${env:ProgramFiles(x86)}\TST Desk\tst-desk.exe",
   "$env:LOCALAPPDATA\TST Desk\tst-desk.exe"
 )
+$again = @()
+if ($Background) { $again += "--background" }
+if ($KeepWorking) { $again += "--keep-working" }
 foreach ($exe in $candidates) {
   if (Test-Path -LiteralPath $exe) {
-    Start-Process -FilePath $exe
+    if ($again) {
+      Start-Process -FilePath $exe -ArgumentList $again
+    } else {
+      Start-Process -FilePath $exe
+    }
     break
   }
 }
 exit $code
 "#;
+
+/// [`WINDOWS_HELPER`] takes them as switches: PowerShell reads a value that
+/// begins with a dash as a name.
+pub(super) fn windows_switches(arguments: &[&str]) -> Vec<&'static str> {
+    let switches = [
+        (crate::background::ARGUMENT, "-Background"),
+        (crate::background::KEEP_WORKING, "-KeepWorking"),
+    ];
+    let given = switches.iter().filter(|(name, _)| arguments.contains(name));
+    given.map(|(_, switch)| *switch).collect()
+}
 
 fn write_script(dir: &Path, name: &str, body: &str) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("could not write the updater: {e}"))?;
@@ -367,6 +446,10 @@ fn helper_log(dir: &Path) -> Result<std::fs::File, String> {
 /// not take the copy with it. Returns its process id. The script goes in
 /// this window's *stage*: bash reads a script as it runs it, so a second
 /// window must not rewrite the one a first is running.
+///
+/// *engine* is the engine's process, if this window has one, and *arguments*
+/// are what the new version is started with ([`crate::background`], TD-5603).
+#[allow(clippy::too_many_arguments)]
 pub fn spawn_helper(
     kind: PackageKind,
     version: &str,
@@ -374,7 +457,10 @@ pub fn spawn_helper(
     stage: &Path,
     src: &Path,
     dest: Option<&Path>,
+    engine: Option<u32>,
+    arguments: &[&str],
 ) -> Result<u32, String> {
+    let engine = engine.unwrap_or(0).to_string();
     let pid = std::process::id().to_string();
     let log = helper_log(updates_dir)?;
     let err = log
@@ -401,7 +487,9 @@ pub fn spawn_helper(
             if kind == PackageKind::AppImage {
                 cmd.arg(stage::opened_record(updates_dir, dest));
             }
-            cmd.arg(stage::failure_note(updates_dir));
+            cmd.arg(stage::failure_note(updates_dir))
+                .arg(&engine)
+                .args(arguments);
             // TD-5427: the new version decides about compositing itself.
             crate::webview_watch::drop_own_variable(&mut cmd);
             #[cfg(unix)]
@@ -428,6 +516,8 @@ pub fn spawn_helper(
                 .arg(version)
                 .arg("-Note")
                 .arg(stage::failure_note(updates_dir))
+                .args(["-EnginePid", &engine])
+                .args(windows_switches(arguments))
                 .stdin(Stdio::null())
                 .stdout(log)
                 .stderr(err);

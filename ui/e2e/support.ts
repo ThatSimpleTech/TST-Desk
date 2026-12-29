@@ -39,6 +39,7 @@ const IDLE_UPDATE = {
 	can_apply: false,
 	can_open_installer: false,
 	announce: false,
+	waiting: false,
 };
 
 /** Pretend this page is the desktop shell and point it at the walk daemon. */

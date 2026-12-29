@@ -14,14 +14,17 @@ export const update = $state({
 
 function applyStatus(next: UpdateStatus): void {
 	const prev = update.status;
-	if (prev === null || prev.phase !== next.phase || prev.latest !== next.latest) {
+	const began = next.waiting && !prev?.waiting;
+	if (prev === null || prev.phase !== next.phase || prev.latest !== next.latest || began) {
 		update.dismissed = false;
 	}
 	update.status = next;
 }
 
-export function dismissUpdate(): void {
+/** "Later". The agents go on when the restart was waiting for them. */
+export async function dismissUpdate(): Promise<void> {
 	update.dismissed = true;
+	if (update.status?.waiting) await invokeStatus("update_later");
 }
 
 async function invokeStatus(command: string, args?: Record<string, unknown>): Promise<void> {
@@ -38,8 +41,18 @@ export async function downloadUpdate(): Promise<void> {
 	await invokeStatus("download_update");
 }
 
+/** Between two steps of the agents. Asked again, it goes on waiting for that. */
 export async function restartToUpdate(): Promise<void> {
-	await invokeStatus("restart_to_update");
+	await invokeStatus("restart_to_update", { now: false });
+}
+
+/**
+ * "Restart now" cuts a step off, and stands where "Restart to update" was:
+ * the second press of a double click there is none on this one (TD-5603).
+ */
+export async function restartNow(press: MouseEvent): Promise<void> {
+	if (press.detail > 1) return;
+	await invokeStatus("restart_to_update", { now: true });
 }
 
 export async function openUpdateInstaller(): Promise<void> {

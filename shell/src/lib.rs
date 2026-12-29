@@ -1,4 +1,6 @@
 mod approval_notice;
+mod autostart;
+mod background;
 mod browser;
 pub(crate) mod cu_agent;
 pub(crate) mod cu_stop;
@@ -10,6 +12,10 @@ mod cu_cf;
 pub mod cu_identity;
 pub mod daemon;
 mod edit_menu;
+mod finishing;
+mod host;
+#[cfg(all(test, unix))]
+mod host_tests;
 mod nav_guard;
 mod open_check;
 mod quick_entry;
@@ -46,6 +52,7 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_notification::NotificationExt;
+use tauri_plugin_window_state::StateFlags;
 
 /// Set at the start of [`request_quit`] so CloseRequested during Quit
 /// does not hide, and a second ExitRequested is allowed to finish.
@@ -116,11 +123,18 @@ fn set_coworker_indicator(app: tauri::AppHandle, label: Option<String>) {
     }
 }
 
+/// Settings: end everything (TD-5603).
+#[tauri::command]
+fn stop_everything(app: tauri::AppHandle) {
+    quit_question::stop_everything(&app);
+}
+
 fn emit_window_visibility(app: &tauri::AppHandle, visible: bool) {
     let _ = app.emit(WINDOW_VISIBILITY_EVENT, visible);
 }
 
 fn raise_window(app: &tauri::AppHandle, window: &WebviewWindow) {
+    webview_watch::before_it_is_shown(app);
     let _ = window.unminimize();
     let _ = window.show();
     let _ = window.set_focus();
@@ -145,6 +159,7 @@ pub(crate) fn show_any_window(app: &tauri::AppHandle) {
     if webview_watch::window_withheld() {
         return;
     }
+    finishing::window_shown(app);
     let windows = app.webview_windows();
     match show_target(windows.keys().map(String::as_str), is_quitting()) {
         ShowTarget::Existing(label) => {
@@ -189,6 +204,7 @@ fn open_desk_window(app: &tauri::AppHandle) -> tauri::Result<()> {
     if webview_watch::window_withheld() {
         return Ok(());
     }
+    finishing::window_shown(app);
     let n = WINDOW_SEQ.fetch_add(1, Ordering::SeqCst);
     let label = format!("desk-{n}");
     WebviewWindowBuilder::new(app, &label, WebviewUrl::App("index.html".into()))
@@ -204,6 +220,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     let new_win = MenuItem::with_id(h, "tray-new-window", "New window", true, None::<&str>)?;
     let quit = MenuItem::with_id(h, "tray-quit", "Quit TST Desk", true, None::<&str>)?;
     let menu = Menu::with_items(h, &[&show, &new_win, &quit])?;
+    app.manage(tray::QuitItem(quit));
     let Some(icon) = app.default_window_icon().cloned() else {
         log::warn!("no default window icon; tray not created");
         return Ok(());
@@ -217,6 +234,8 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
             "tray-new-window" => {
                 let _ = open_desk_window(app);
             }
+            // The item then says "Stop everything and quit".
+            "tray-quit" if finishing::OF_THE_APP.is_on() => quit_question::stop_and_quit(app),
             "tray-quit" => quit_question::quit(app),
             _ => {}
         })
@@ -245,6 +264,14 @@ pub(crate) fn request_quit(app: &tauri::AppHandle) {
     log::info!("quit requested; stopping tstd");
     let handle = app.state::<DaemonHandle>().inner().clone();
     let embeddings = app.state::<EmbeddingsHandle>().inner().clone();
+    // An engine that is only starting has to answer first (TD-5603), and the
+    // supervisor bounds that start itself. The person is not kept waiting.
+    let starting = handle.quit_waits_for_a_start();
+    if starting {
+        for window in app.webview_windows().values() {
+            let _ = window.hide();
+        }
+    }
     handle.request_shutdown();
     embeddings.request_shutdown();
     let app = app.clone();
@@ -252,6 +279,9 @@ pub(crate) fn request_quit(app: &tauri::AppHandle) {
         // Outer bound if the supervisor never reports done. Its own grace
         // is 5s and resolves when the leader is reaped; Exit must not
         // cut that short.
+        if starting {
+            handle.wait_for_done().await;
+        }
         let _ = tokio::time::timeout(std::time::Duration::from_secs(10), async {
             tokio::join!(handle.wait_for_done(), embeddings.wait_for_done());
         })
@@ -385,6 +415,15 @@ pub fn run() {
     webview_watch::before_start();
     #[cfg(target_os = "linux")]
     sound_env::before_start();
+    let background = background::asked(std::env::args_os());
+    let keep_working = background::keeps_working(std::env::args_os());
+    let mut context = tauri::generate_context!();
+    let mut kept = StateFlags::all();
+    if background {
+        background::hide_windows(context.config_mut());
+        // It would show a window that was open when the app last quit.
+        kept.remove(StateFlags::VISIBLE);
+    }
     tauri::Builder::default()
         // TD-5024: first, so a second launch hands over and exits before
         // any other plugin, window or daemon supervisor starts in it.
@@ -396,6 +435,7 @@ pub fn run() {
         .plugin(webview_watch::plugin())
         .plugin(
             tauri_plugin_window_state::Builder::default()
+                .with_state_flags(kept)
                 .with_denylist(&[quick_entry::WINDOW_LABEL])
                 .skip_initial_state(quick_entry::WINDOW_LABEL)
                 .build(),
@@ -405,7 +445,7 @@ pub fn run() {
         // system editor. Paths come from the daemon's assembled stack.
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
-        .setup(|app| {
+        .setup(move |app| {
             updater::install(app.handle());
             // A setup error panics the app. A log folder that cannot be
             // opened must not keep TST Desk from starting (TD-5021).
@@ -416,10 +456,14 @@ pub fn run() {
                 eprintln!("host log not started: {e}");
             }
             log::info!(
-                "host started (pid {}, version {})",
+                "host started (pid {}, version {}{})",
                 std::process::id(),
-                app.package_info().version
+                app.package_info().version,
+                if background { ", without a window" } else { "" }
             );
+            if background {
+                finishing::show_dock_icon(app.handle(), false);
+            }
             app.set_menu(build_app_menu(app)?)?;
             if let Err(e) = build_tray(app) {
                 log::warn!("tray icon not created: {e}");
@@ -443,9 +487,13 @@ pub fn run() {
             stop_hotkey::setup(app.handle(), &daemon::data_dir());
             quick_entry::setup(app)?;
             updater::start(app.handle());
-            webview_watch::start(app.handle());
+            webview_watch::start(app.handle(), background);
             // WEBKIT-03: only with TST_DESK_SMOKE_REPORT set (package.yml).
             smoke::start(app.handle());
+            tauri::async_runtime::spawn_blocking(autostart::refresh);
+            if keep_working {
+                finishing::begin(app.handle());
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -463,6 +511,9 @@ pub fn run() {
             received_files::received_file_finish,
             received_files::received_file_discard,
             quit_app,
+            stop_everything,
+            autostart::autostart_state,
+            autostart::set_autostart,
             set_coworker_indicator,
             set_tray_tooltip,
             new_desk_window,
@@ -478,6 +529,7 @@ pub fn run() {
             updater::update_status,
             updater::download_update,
             updater::restart_to_update,
+            updater::update_later,
             updater::open_update_installer,
             updater::set_automatic_updates,
             browser::browser_place,
@@ -498,6 +550,12 @@ pub fn run() {
             }
         })
         .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Focused(true))
+                && window.label() != quick_entry::WINDOW_LABEL
+                && window.is_visible().unwrap_or(false)
+            {
+                finishing::window_focused(window.app_handle());
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if is_quitting() {
                     return;
@@ -534,7 +592,7 @@ pub fn run() {
                 }
             }
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building tauri application")
         .run(move |app_handle, event| {
             match event {

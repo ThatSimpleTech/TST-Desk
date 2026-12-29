@@ -68,6 +68,20 @@ impl DaemonHandle {
             notified.await;
         }
     }
+
+    /// The same, for a quit that does not wait for an engine to start.
+    pub(super) async fn asked_to_drop_a_start(&self) {
+        self.asked_to_stop().await;
+        if self.quit_finishes_a_start() {
+            std::future::pending::<()>().await;
+        }
+    }
+
+    /// Whether the quick tries to start the engine came to nothing. The host
+    /// goes on trying, with a pause that grows.
+    pub(crate) fn does_not_come_back(&self) -> bool {
+        matches!(self.status(), DaemonStatus::Crashed { restart } if restart > MAX_RESTARTS)
+    }
 }
 
 #[tauri::command]

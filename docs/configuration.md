@@ -2125,6 +2125,8 @@ in the chat goes on with the first and the last.
 
 ### `scheduler`
 
+Scheduled jobs run while TST Desk is open, with a window or without one: **Settings → Appearance → Start with the computer** starts it at login (TD-5603).
+
 How long one scheduled turn may run before the daemon cancels it (TD-3819). The same number is the base wait for `tst run`. A job can set its own limit, from 1 to 60 minutes, on the Scheduled form. When the limit expires the turn is cancelled and the receipt says `stopped after N minutes (max run time)`. That reason is not retried, unless the run was waiting for its model server then: the receipt says so too, and the job's `retries` apply (`provider_retry`, "When the model server stays away").
 
 Stop on a running job's card ends the turn by hand (TD-5533). The receipt says `stopped before it finished`; it is not retried and starts no follow-on job. A job changed or deleted while it runs keeps the change: the run adds only its own result.

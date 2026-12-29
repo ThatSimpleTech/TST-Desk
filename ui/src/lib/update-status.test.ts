@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { actionLabel, bannerTitle, bannerVisible, primaryAction, type UpdateStatus } from "./update-status";
+import {
+	actionLabel,
+	bannerText,
+	bannerTitle,
+	bannerVisible,
+	primaryAction,
+	type UpdateStatus,
+} from "./update-status";
 
 function status(partial: Partial<UpdateStatus>): UpdateStatus {
 	return {
@@ -13,6 +20,7 @@ function status(partial: Partial<UpdateStatus>): UpdateStatus {
 		can_apply: false,
 		can_open_installer: false,
 		announce: false,
+		waiting: false,
 		...partial,
 	};
 }
@@ -41,6 +49,15 @@ describe("update banner", () => {
 		expect(bannerTitle(ready)).toBe("TST Desk 0.2.0 is ready");
 		expect(primaryAction(ready)).toBe("restart");
 		expect(actionLabel("restart")).toBe("Restart to update");
+	});
+
+	it("says that the restart waits for a step, and offers it at once", () => {
+		const ready = status({ phase: "ready", announce: true, latest: "0.2.0", can_apply: true, detail: "Restart." });
+		expect(bannerText(ready, "npm test")).toBe("Restart.");
+		const waiting = { ...ready, waiting: true };
+		expect(bannerText(waiting, "npm test")).toBe("Restarts after this step: npm test");
+		expect(bannerText(waiting, null)).toBe("Restarts after this step.");
+		expect(actionLabel(primaryAction(waiting)!)).toBe("Restart now");
 	});
 
 	it("downloads only when the host says this install can take the file", () => {

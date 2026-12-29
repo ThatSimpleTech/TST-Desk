@@ -60,13 +60,14 @@ _ES_SYSTEM_REQUIRED = 0x00000001
 def is_working(session: Session) -> bool:
     """Whether the computer should stay awake for this chat.
 
-    A turn that waits for its model server counts: it goes on by itself. One
+    A turn that waits for its model server counts: it goes on by itself, as an
+    unattended run does that checks its goal between two turns (TD-5603). One
     that waits for the person does not, unless a helper, a command or another
     call of the same reply goes on meanwhile.
     """
     if session.shell_jobs.running or session.review_in_flight or session.side_work_in_flight:
         return True
-    if not session.turn_in_flight:
+    if not session.at_work:
         return False
     return session.state == "running" or session.workers.at_work or session.works_beside_question
 

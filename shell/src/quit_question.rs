@@ -1,98 +1,164 @@
-//! Quit and "Restart to update" ask first while agents work (TD-5583).
+//! Quit asks first while agents work (TD-5583, TD-5603), and so does an
+//! update that would cut their work off.
 //!
-//! Both ended the engine, and every running turn with it, without a word.
-//! The question is a native dialog: Quit also comes from the tray and the
-//! menu, when no window is open.
+//! Quit has three answers: the agents finish without a window ([`finishing`]),
+//! everything ends, or nothing happens. The question is a native dialog: Quit
+//! also comes from the tray and the menu, when no window is open.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use tauri::{AppHandle, Manager};
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
-
-use crate::daemon::coworker::viewer_window_count;
-use crate::daemon::DaemonHandle;
+use crate::finishing;
+use crate::host::Host;
 
 /// One question at a time: a second Quit while it is open adds none.
-static OPEN: AtomicBool = AtomicBool::new(false);
+pub(crate) static OPEN: AtomicBool = AtomicBool::new(false);
+
+const KEEP: &str = "Keep working";
+const STOP: &str = "Stop everything and quit";
+const CANCEL: &str = "Cancel";
+const UPDATE: &str = "Stop and update";
+/// So many scheduled jobs are named, with so many letters of each.
+const NAMED_JOBS: usize = 2;
+const NAME_LETTERS: usize = 40;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Leaving {
-    Quit,
-    Update,
+enum Leave {
+    /// Nothing is at work.
+    Now,
+    WhenDone,
+    StopEverything,
+    Stay,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct Question {
-    title: &'static str,
-    text: String,
-    go: &'static str,
+fn still_working(working: Option<usize>) -> Option<String> {
+    match working.filter(|n| *n > 0)? {
+        1 => Some("An agent is still working.".into()),
+        n => Some(format!("{n} agents are still working.")),
+    }
 }
 
-const STAY: &str = "Keep working";
-
-/// `None` when nothing would be lost.
-fn question(leaving: Leaving, working: Option<usize>) -> Option<Question> {
-    let (title, verb, go) = match leaving {
-        Leaving::Quit => ("Quit TST Desk?", "Quitting", "Stop and quit"),
-        Leaving::Update => ("Restart to update?", "Restarting", "Stop and update"),
-    };
-    let text = match working.filter(|n| *n > 0)? {
-        1 => format!("An agent is still working. {verb} stops it."),
-        n => format!("{n} agents are still working. {verb} stops them."),
-    };
-    Some(Question { title, text, go })
+/// `None` when nothing is at work. *jobs*: what is scheduled. Without a tray
+/// "Keep working" leaves the windows in the task bar ([`finishing`]).
+fn quit_text(working: Option<usize>, jobs: &[String], with_tray: bool) -> Option<String> {
+    let mut text = still_working(working)?;
+    let puts_away = if with_tray { "closes" } else { "minimises" };
+    text.push_str(&match working {
+        Some(1) => format!(" Keep working {puts_away} the window and quits when it is done."),
+        _ => format!(" Keep working {puts_away} the windows and quits when they are done."),
+    });
+    if !jobs.is_empty() {
+        let mut names: Vec<String> = jobs.iter().take(NAMED_JOBS).map(|j| named(j)).collect();
+        if jobs.len() > NAMED_JOBS {
+            names.push(format!("{} more", jobs.len() - NAMED_JOBS));
+        }
+        let last = names.pop().unwrap_or_default();
+        let names = match names.is_empty() {
+            true => last,
+            false => format!("{} and {last}", names.join(", ")),
+        };
+        text.push_str(&format!(
+            "\n\nScheduled jobs don't run while TST Desk is not open: {names}."
+        ));
+    }
+    Some(text)
 }
 
-/// Whether to go ahead: true at once when no agent is at work, else what the
-/// person answers. False while a question is open already.
-pub(crate) async fn may_leave(app: &AppHandle, leaving: Leaving) -> bool {
-    if OPEN.swap(true, Ordering::SeqCst) {
+fn named(job: &str) -> String {
+    let line = job.trim().lines().next().unwrap_or_default();
+    let short: String = line.chars().take(NAME_LETTERS).collect();
+    let dots = if short.len() < line.len() { "…" } else { "" };
+    format!("“{}{dots}”", short.trim_end())
+}
+
+/// `None` when an update cuts nothing off.
+fn update_text(working: Option<usize>) -> Option<String> {
+    let text = still_working(working)?;
+    let them = if working == Some(1) { "it" } else { "them" };
+    Some(format!("{text} Restarting stops {them}."))
+}
+
+async fn ask<H: Host>(host: &H, title: &str, text: &str, buttons: &[&str]) -> Option<String> {
+    log::info!("{title} {text}");
+    let label = host.ask(title, text, buttons).await;
+    log::info!("the person chose {}", label.as_deref().unwrap_or(CANCEL));
+    label
+}
+
+/// Whether to restart for an update: true at once when no agent is at work,
+/// else what the person answers. False while a question is open already.
+pub(crate) async fn may_update<H: Host>(host: &H) -> bool {
+    if host.asking().swap(true, Ordering::SeqCst) {
         return false;
     }
-    let daemon = app.state::<DaemonHandle>().inner().clone();
-    let go = match question(leaving, daemon.work_at_stake().await) {
-        Some(question) => ask(app, question).await,
+    let go = match update_text(host.daemon().work_at_stake().await) {
+        Some(text) => {
+            let answer = ask(host, "Restart to update?", &text, &[UPDATE, KEEP]).await;
+            answer.as_deref() == Some(UPDATE)
+        }
         None => true,
     };
-    OPEN.store(false, Ordering::SeqCst);
+    host.asking().store(false, Ordering::SeqCst);
     go
 }
 
-async fn ask(app: &AppHandle, question: Question) -> bool {
-    log::info!("{} {}", question.title, question.text);
-    let (tell, answer) = tokio::sync::oneshot::channel();
-    app.dialog()
-        .message(question.text)
-        .title(question.title)
-        .kind(MessageDialogKind::Warning)
-        .buttons(MessageDialogButtons::OkCancelCustom(
-            question.go.into(),
-            STAY.into(),
-        ))
-        .show(move |go| {
-            let _ = tell.send(go);
-        });
-    let go = answer.await.unwrap_or(false);
-    log::info!("the person chose {}", if go { question.go } else { STAY });
-    go
+async fn how_to_leave<H: Host>(host: &H) -> Leave {
+    let daemon = host.daemon();
+    let working = daemon.work_at_stake().await;
+    if still_working(working).is_none() {
+        return Leave::Now;
+    }
+    let jobs = daemon.scheduled_jobs().await;
+    let Some(text) = quit_text(working, &jobs, host.has_tray().await) else {
+        return Leave::Now;
+    };
+    let answer = ask(host, "Quit TST Desk?", &text, &[KEEP, STOP, CANCEL]).await;
+    match answer.as_deref() {
+        Some(KEEP) => Leave::WhenDone,
+        Some(STOP) => Leave::StopEverything,
+        _ => Leave::Stay,
+    }
 }
 
 /// Quit as a person asks for it: window, menu, tray, palette.
-pub(crate) fn quit(app: &AppHandle) {
-    if crate::is_quitting() {
-        crate::request_quit(app);
+pub(crate) fn quit<H: Host>(host: &H) {
+    tauri::async_runtime::spawn(leave(host.clone(), false));
+}
+
+/// "Stop everything and quit" in the settings: asks as Quit does while agents
+/// work, and nothing goes on after the next start.
+pub(crate) fn stop_everything<H: Host>(host: &H) {
+    tauri::async_runtime::spawn(leave(host.clone(), true));
+}
+
+/// Quits without a question, and what was at work ends for good.
+pub(crate) fn stop_and_quit<H: Host>(host: &H) {
+    host.daemon().stop_everything();
+    host.request_quit();
+}
+
+async fn leave<H: Host>(host: H, everything: bool) {
+    if host.is_quitting() {
+        host.request_quit();
         return;
     }
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        if may_leave(&app, Leaving::Quit).await {
-            crate::request_quit(&app);
-        } else if viewer_window_count(app.webview_windows().keys().map(String::as_str)) == 0 {
-            // The last window was closed for this: the work goes on, and
-            // without a tray nothing else would show it.
-            crate::show_any_window(&app);
+    if host.asking().swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let leave = how_to_leave(&host).await;
+    host.asking().store(false, Ordering::SeqCst);
+    match leave {
+        Leave::Now if everything => stop_and_quit(&host),
+        Leave::Now => host.request_quit(),
+        Leave::WhenDone => finishing::begin(&host),
+        Leave::StopEverything => stop_and_quit(&host),
+        // The last window was closed for this: the work goes on, and without
+        // a tray nothing else would show it.
+        Leave::Stay => {
+            if host.windows() == 0 {
+                host.show_a_window();
+            }
         }
-    });
+    }
 }
 
 #[cfg(test)]
@@ -101,23 +167,72 @@ mod tests {
 
     #[test]
     fn asks_only_while_agents_work() {
-        assert_eq!(question(Leaving::Quit, None), None);
-        assert_eq!(question(Leaving::Quit, Some(0)), None);
-        assert_eq!(question(Leaving::Update, Some(0)), None);
+        assert_eq!(quit_text(None, &[], true), None);
+        assert_eq!(
+            quit_text(Some(0), &["Check the backups".into()], true),
+            None
+        );
+        assert_eq!(update_text(Some(0)), None);
     }
 
     #[test]
     fn says_how_many_and_what_happens_to_them() {
-        let one = question(Leaving::Quit, Some(1)).unwrap();
-        assert_eq!(one.title, "Quit TST Desk?");
-        assert_eq!(one.text, "An agent is still working. Quitting stops it.");
-        assert_eq!(one.go, "Stop and quit");
-        let two = question(Leaving::Update, Some(2)).unwrap();
-        assert_eq!(two.title, "Restart to update?");
         assert_eq!(
-            two.text,
+            quit_text(Some(1), &[], true).unwrap(),
+            "An agent is still working. Keep working closes the window and quits when it is done."
+        );
+        assert_eq!(
+            quit_text(Some(2), &[], true).unwrap(),
+            "2 agents are still working. \
+             Keep working closes the windows and quits when they are done."
+        );
+        assert_eq!(
+            update_text(Some(2)).unwrap(),
             "2 agents are still working. Restarting stops them."
         );
-        assert_eq!(two.go, "Stop and update");
+        assert_eq!(
+            update_text(Some(1)).unwrap(),
+            "An agent is still working. Restarting stops it."
+        );
+    }
+
+    /// GNOME shows no tray icon without an extension: the windows stay in the
+    /// task bar, and the question said that they close.
+    #[test]
+    fn says_that_the_windows_stay_when_there_is_no_tray() {
+        assert_eq!(
+            quit_text(Some(1), &[], false).unwrap(),
+            "An agent is still working. \
+             Keep working minimises the window and quits when it is done."
+        );
+        assert_eq!(
+            quit_text(Some(2), &[], false).unwrap(),
+            "2 agents are still working. \
+             Keep working minimises the windows and quits when they are done."
+        );
+    }
+
+    #[test]
+    fn names_the_scheduled_jobs_that_wait_until_the_app_is_open_again() {
+        let jobs: Vec<String> = [
+            "Check the backups",
+            "Read my mail and write down what I have to answer\nBe short.",
+            "a",
+            "b",
+        ]
+        .map(String::from)
+        .to_vec();
+        let line = |n: usize| {
+            let text = quit_text(Some(1), &jobs[..n], true).unwrap();
+            text.split_once("\n\n").unwrap().1.to_string()
+        };
+        let start = "Scheduled jobs don't run while TST Desk is not open:";
+        assert_eq!(line(1), format!("{start} “Check the backups”."));
+        assert_eq!(
+            line(4),
+            format!(
+                "{start} “Check the backups”, “Read my mail and write down what I have…” and 2 more."
+            )
+        );
     }
 }

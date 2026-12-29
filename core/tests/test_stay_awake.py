@@ -60,6 +60,7 @@ linux = pytest.mark.skipif(sys.platform != "linux", reason="Linux's programs")
 def _chat(**has: Any) -> Session:
     chat = {
         "turn_in_flight": False,
+        "at_work": has.get("turn_in_flight", False),
         "review_in_flight": False,
         "side_work_in_flight": False,
         "state": "running",
@@ -75,6 +76,8 @@ def _chat(**has: Any) -> Session:
     [
         ({}, False),
         ({"turn_in_flight": True}, True),
+        ({"at_work": True}, True),  # an unattended run that checks its goal between two turns
+        ({"at_work": True, "state": "paused"}, False),
         ({"turn_in_flight": True, "state": "awaiting_approval"}, False),
         ({"turn_in_flight": True, "state": "paused"}, False),
         ({"turn_in_flight": True, "state": "awaiting_approval", "helper": True}, True),

@@ -929,6 +929,11 @@ class Session:
         # alive and spans the session's whole life (TD-1714) — so the count
         # is tracked here, off the one event that proves a turn ended.
         self._open_turns = 0
+        # TD-5603: an unattended run between two of its turns (``at_work``).
+        self._run_goes_on = False
+        # Set by the daemon: that run waits for the person after all, which
+        # no event says.
+        self.on_rest: Callable[[], None] | None = None
         # After-write reviews running now (TD-5151). A review starts after
         # ``turn_complete``, when no turn is open, so Stop counts these too.
         self._open_reviews = 0
@@ -1151,6 +1156,7 @@ class Session:
             self._open_turns = max(0, self._open_turns - 1)
             self._at_turn = False
             self._between_turns = self._open_turns > 0
+            self._run_goes_on = self.autonomy and self.charter is not None
             self._steer_turn = None
             self.run_permissions = None
             self.server_wait.over()
@@ -1169,6 +1175,19 @@ class Session:
         if not self.VALID_TRANSITIONS.get(self._state, set()):
             return False
         return self._open_turns > 0
+
+    @property
+    def at_work(self) -> bool:
+        """A turn is in flight, or an unattended run is between two of its turns (TD-5603).
+
+        After each turn the run checks its goal, which can be a whole test
+        suite, and begins the next turn by itself. Nobody may take it for idle
+        meanwhile: a window that quits or updates once nothing works would end
+        it there. A run that a person stopped waits like any chat.
+        """
+        if not self.VALID_TRANSITIONS.get(self._state, set()):
+            return False
+        return self._open_turns > 0 or self._run_goes_on
 
     @property
     def project_path(self) -> str:
@@ -2315,6 +2334,10 @@ class Session:
         Returns the queued turn, or ``None`` if the session is cancelled
         while waiting.  Uses a short poll so cancellation is responsive.
         """
+        if self._run_goes_on:
+            self._run_goes_on = False
+            if self.on_rest is not None:
+                self.on_rest()
         while True:
             if self._cancel_event.is_set():
                 return None

@@ -224,6 +224,55 @@ pub fn pid_may_be_alive(pid: u32) -> bool {
     }
 }
 
+/// The process that an engine which outlived its window is watched and stopped
+/// by (TD-5603). The port file names the engine itself. A packaged one has the
+/// bootloader before it, which started the group and quits last.
+pub(super) fn leader_of(engine: u32) -> u32 {
+    #[cfg(unix)]
+    {
+        let pid = libc::pid_t::try_from(engine).unwrap_or(0);
+        // SAFETY: getpgid only reads.
+        let leader = u32::try_from(unsafe { libc::getpgid(pid) }).unwrap_or(0);
+        if pid > 1 && leader > 1 && pid_is_alive(leader) {
+            return leader;
+        }
+    }
+    engine
+}
+
+/// What a process was started with, in one line. `None` when it can't be read.
+#[cfg(unix)]
+pub(super) fn command_line(pid: u32) -> Option<String> {
+    let output = std::process::Command::new("ps")
+        .args(["-ww", "-o", "args=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    let line = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (output.status.success() && !line.is_empty()).then_some(line)
+}
+
+#[cfg(windows)]
+pub(super) fn command_line(pid: u32) -> Option<String> {
+    use std::os::windows::process::CommandExt;
+    const NO_WINDOW: u32 = 0x0800_0000;
+    let output = std::process::Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-Command",
+            &format!("(Get-CimInstance Win32_Process -Filter 'ProcessId={pid}').CommandLine"),
+        ])
+        .creation_flags(NO_WINDOW)
+        .output()
+        .ok()?;
+    let line = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (output.status.success() && !line.is_empty()).then_some(line)
+}
+
+#[cfg(not(any(unix, windows)))]
+pub(super) fn command_line(_pid: u32) -> Option<String> {
+    None
+}
+
 /// Put the child in its own process group so a later group-kill reaps
 /// bootloader and grandchild together. No-op on Windows — [`kill_spawned_group`]
 /// uses `taskkill /T` there instead.

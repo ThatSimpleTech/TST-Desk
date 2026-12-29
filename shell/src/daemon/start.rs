@@ -37,11 +37,17 @@ where
     }
 }
 
+/// An engine from before `--outlive` ends with this status and says so in its
+/// log: it knows no such option (TD-5603).
+const USAGE: i32 = 2;
+pub(super) const REFUSED_AN_OPTION: &str = "tstd does not know an option it was started with";
+
 /// Resolves once the daemon this window spawned has ended without listening.
 /// The host waited half a minute for it all the same (TD-5583). While another
 /// daemon is at work in the folder, ours only gave way to it.
 pub(super) async fn ended(dir: &Path, child: &mut tokio::process::Child) -> String {
     let status = match child.wait().await {
+        Ok(status) if status.code() == Some(USAGE) => return REFUSED_AN_OPTION.into(),
         Ok(status) => status.to_string(),
         Err(e) => e.to_string(),
     };

@@ -25167,6 +25167,57 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
 - ntfy messages are sent with `X-Firebase: no`. In the ntfy app from Google's store they can come up to 15 minutes
   later. Other option: on time, through Google.
 
+## 2026-12-29 — TD-5603: agents go on when the window is gone, the outer app (Class B)
+
+- Whose engine it is, a lock on `window.lock` says. Other option: the window's process id in a file. The system gives
+  a lock back when a window crashes; an id can belong to another program by then.
+- A window that finds an engine takes it over when the lock was free three times, 2 s apart. Another window may just be
+  starting again.
+- An engine that ends with exit status 2 doesn't know `--outlive` and is started again without it. Other option: ask it
+  for its version first. That would start it twice each time, not only the older ones.
+- An engine that names its version and isn't of this one is held between two steps and replaced. One without a version
+  is replaced when nothing ran twice, 5 s apart. Other option: replace at once. That cuts work off.
+- "Keep working" quits when nothing was at work three times in a row, 3 s apart. An engine that doesn't answer counts as
+  working.
+- An unattended run is at work (`busy`) also between two of its turns, while it checks its goal and before it goes on by
+  itself. Other option: only the host waits longer. A goal's own check can take many minutes, and nobody else can tell it
+  from a run that ended.
+- After "Keep working" a chat that waits for its model server counts as work. At the question itself it doesn't: it goes
+  on after the next start, so a quit loses nothing of it.
+- An update hands "Keep working" on to the new version, with the argument `--keep-working`. Other option: wait with the
+  update until the agents are done. The person asked for the update first.
+- "Keep working" ends with a window when the engine can't be started any more, after the three quick tries. Other option:
+  quit. The person would find the work unfinished and not know why.
+- "Stop everything and quit" waits for an engine that is only starting, out of sight, and starts one if none runs. Other
+  option: a file that says so, read by the next start. The engine would need a second way to be told the same.
+- An engine of another version is held for 3 s at a time, with 15 s in between, because it refuses messages while it is
+  held. Other option: hold it until the step ends, as an update does. That one the person asked for; of this they know
+  nothing.
+- A window that was never shown is never blank. If its web process ends, the page is loaded anew once, since the notices
+  come from it, and again when the window is opened. Other option: relaunch as with a window that is shown. That stops
+  the agents.
+- A login entry that is there keeps what the person wrote into it. Only the program's place follows the app.
+- "Restart now" is a command of its own, and the second press of a double click there does nothing. Other option: a pause
+  before the button works. That slows down everybody who means it.
+- Showing a window while the agents finish keeps the app open. Other option: quit all the same. A window that closes by
+  itself in front of a person is a surprise.
+- On Linux the desktop is asked whether something shows tray icons (`IsStatusNotifierHostRegistered`). Without that the
+  windows are minimised. Hidden windows would leave no way back.
+- "Stop everything and quit" in the tray asks nothing: its words say what it does, and the person chose "Keep working"
+  before.
+- The log-out of the system asks nothing and stops as before.
+- The update's helper script waits up to 10 s for the engine to end by itself, asks it once more, and kills it 10 s
+  later; on Windows, which has no such request, it kills it after 20 s. It does so only while the process with that
+  number is an engine.
+- "Start with the computer" writes the system's own entry, without a new library. That entry decides whether it is on,
+  because the person can switch it off there; `autostart.yaml` only says that they were asked. An entry that was removed
+  there doesn't come back.
+- It is not offered in a build from the source, nor when macOS runs the app from its download folder: both places change.
+- The question about it stands in the strip under the title bar, where the update card is; that one goes first. Other
+  option: a step in the setup. The people who have the app already never see that again.
+- The copy of the engine on Windows is made again when size or date differ. Other option: compare the content at each
+  start. The file is large.
+
 ## 2026-12-28 — TD-5605: what three reviews of the repairs found in the engine (Class B)
 
 Chats:
