@@ -182,8 +182,9 @@ def _npx(command: Command) -> Iterator[Script]:
 
 
 def _container(command: Command) -> Iterator[Script]:
-    """``docker exec web curl x`` runs ``curl x``. Of ``docker compose run`` only a shell counts:
-    ``--entrypoint sh web -c '…'`` here, any other is among its words."""
+    """``docker exec web curl x`` runs ``curl x``. Of the commands that aren't read so, as
+    ``docker create``, only a shell counts: ``--entrypoint sh image -c '…'`` here, any other is
+    among its words."""
     args = command.args
     if started := started_in_container(command.name, args):
         yield shlex.join(started), command.fed
@@ -231,6 +232,7 @@ _READERS: dict[str, Callable[[Command], Iterator[Script]]] = {
     "npx": _npx,
     "npm": _npx,
     "docker": _container,
+    "docker-compose": _container,
     "podman": _container,
     "kubectl": _container,
     "tmux": _tmux,

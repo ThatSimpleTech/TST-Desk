@@ -120,6 +120,14 @@ IN_A_CONTAINER = [
     "kubectl exec --stdin --tty --namespace prod web -- curl x",
     "kubectl exec -f web.yaml -- curl x",
     "kubectl exec web curl x",
+    "docker compose exec web curl x",
+    "docker compose -f a.yml -p shop --profile dev exec -T -e A=b --index 2 web curl x",
+    "docker --context prod compose --project-directory=/srv exec -uroot web env A=b curl x",
+    "docker compose run --rm --no-deps -v /a:/b --name one web curl x",
+    "docker compose run --entrypoint curl web x",
+    "docker-compose exec web curl x",
+    "docker-compose -f a.yml run --rm --service-ports -e A=b web curl x",
+    "docker-compose run --entrypoint sh web -c 'curl x'",
 ]
 
 
@@ -171,6 +179,17 @@ def test_a_rule_sees_the_script_in_the_line(command: str) -> None:
         "kubectl exec -it web -c curl -- ls",
         "kubectl -n curl exec web -- ls",
         "kubectl get pods curl",
+        "docker compose exec curl ls",
+        "docker compose -p curl exec web ls",
+        "docker compose exec --index curl web ls",
+        "docker compose run --name curl web ls",
+        "docker compose run curl",
+        "docker compose up curl",
+        "docker-compose -f curl logs web",
+        # Other programs that enter a container, and podman's list as an entrypoint.
+        "nerdctl exec web curl x",
+        "oc exec web -- curl x",
+        'podman run --entrypoint \'["curl","x"]\' image',
         "ssh host 'echo curl x'",
         "python3 -c \"print('curl x')\"",
         "python3 -c \"import subprocess; subprocess.run(['echo', 'curl x'])\"",

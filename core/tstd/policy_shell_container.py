@@ -2,7 +2,7 @@
 
 It stands behind the tool's own options and the name of the container, the image or the pod.
 Which word that is hangs on which options take the next word as their value (``-e A=b``) and
-which take none (``-it``), so this module knows the options of the five commands it reads.
+which take none (``-it``), so this module knows the options of the commands it reads.
 """
 
 from __future__ import annotations
@@ -38,6 +38,23 @@ _EXEC = _Options(
     long_flag=frozenset({"detach", "help", "interactive", "privileged", "tty"})
     | {"latest", "no-session"},  # podman's
 )
+#: Of ``docker compose``, and of the older ``docker-compose``.
+_COMPOSE = _Options(
+    short_value="cfHp",
+    long_flag=frozenset({"all-resources", "compatibility", "dry-run", "help", "no-ansi", "verbose"})
+    | {"skip-hostname-check", "tls", "tlsverify", "version"},
+)
+_COMPOSE_RUN = _Options(
+    short_value="elpuvw",
+    long_flag=frozenset({"build", "detach", "dry-run", "help", "interactive", "no-deps", "rm"})
+    | {"no-recreate", "no-tty", "no-TTY", "quiet", "quiet-build", "quiet-pull", "tty"}
+    | {"remove-orphans", "service-ports", "use-aliases"},
+)
+_COMPOSE_EXEC = _Options(
+    short_value="euw",
+    long_flag=frozenset({"detach", "dry-run", "help", "interactive", "no-tty", "no-TTY", "tty"})
+    | {"privileged"},
+)
 #: kubectl takes its general options behind ``exec`` as well.
 _KUBECTL = _Options(
     short_value="cfnsv",
@@ -47,26 +64,40 @@ _KUBECTL = _Options(
 
 
 def started_in_container(name: str, args: Sequence[str]) -> list[str]:
-    """The program that *name* (``docker``, ``podman``, ``kubectl``) starts in a container and
-    its words, or an empty list when none is named: the image's own program is not in the line.
-    """
-    runs = _kubectl(args) if name == "kubectl" else _docker(args)
+    """The program that *name* (``docker``, ``docker-compose``, ``podman``, ``kubectl``) starts
+    in a container and its words, or an empty list when none is named: the image's own program
+    is not in the line."""
+    if name == "kubectl":
+        runs = _kubectl(args)
+    elif name == "docker-compose":
+        runs = _compose(args)
+    else:
+        left, _ = _behind(args, _DOCKER)
+        composes = name == "docker" and left[:1] == ["compose"]
+        runs = _compose(left[1:]) if composes else _docker(left)
     return [] if runs[:1] and runs[0].startswith("-") else runs
 
 
-def _docker(args: Sequence[str]) -> list[str]:
-    left, _ = _behind(args, _DOCKER)
-    if left[:1] == ["container"]:
-        left = left[1:]
+def _docker(words: Sequence[str]) -> list[str]:
+    left = words[1:] if words[:1] == ["container"] else words
     if left[:1] == ["exec"]:
         left, given = _behind(left[1:], _EXEC)
         # podman finds the container by these, and no name follows.
         return left if given.keys() & {"l", "latest", "cidfile"} else left[1:]
-    if left[:1] == ["run"]:
-        left, given = _behind(left[1:], _RUN)
-        entrypoint = given.get("entrypoint")
-        return [entrypoint, *left[1:]] if entrypoint else left[1:]
-    return []
+    return _run(left[1:], _RUN) if left[:1] == ["run"] else []
+
+
+def _compose(args: Sequence[str]) -> list[str]:
+    left, _ = _behind(args, _COMPOSE)
+    if left[:1] == ["exec"]:
+        return _behind(left[1:], _COMPOSE_EXEC)[0][1:]
+    return _run(left[1:], _COMPOSE_RUN) if left[:1] == ["run"] else []
+
+
+def _run(args: Sequence[str], options: _Options) -> list[str]:
+    left, given = _behind(args, options)
+    entrypoint = given.get("entrypoint")
+    return [entrypoint, *left[1:]] if entrypoint else left[1:]
 
 
 def _kubectl(args: Sequence[str]) -> list[str]:
