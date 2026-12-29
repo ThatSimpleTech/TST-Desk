@@ -521,9 +521,9 @@ async def test_a_quit_gives_the_cleaning_no_more_than_its_own_time(
     given: list[float | None] = []
     close = SessionIndex.close
 
-    def closing(self: SessionIndex, within: float | None = None) -> None:
+    def closing(self: SessionIndex, within: float | None = None, *, at_quit: bool) -> None:
         given.append(within)
-        close(self, within)
+        close(self, within, at_quit=at_quit)
 
     monkeypatch.setattr(SessionIndex, "close", closing)
     daemon._shutdown_budget.arm(tmp_path)

@@ -60,6 +60,7 @@ from .protocol import (
     DaemonEvent,
     UserTurn,
 )
+from .sqlite_close import close_with_log
 
 log = get_logger("tstd.session_index")
 
@@ -241,10 +242,11 @@ class SessionIndex:
                 return False
             return True
 
-    def close(self, within: float | None = None) -> None:
+    def close(self, within: float | None = None, *, at_quit: bool = False) -> None:
         """Close the file. The words of a deleted chat go first, as they went before
         the deletion was answered. That takes seconds in a big file: when it isn't
-        done *within* so many, the next start does it (TD-5606)."""
+        done *within* so many, the next start does it (TD-5606). *at_quit* leaves
+        SQLite's log beside the file (``sqlite_close.py``)."""
         if within is not None:
             self._clear_until = time.monotonic() + within
         self._closing.set()
@@ -256,6 +258,8 @@ class SessionIndex:
                 self._reader = None
         with self._lock:
             if self._conn is not None:
+                if at_quit:
+                    close_with_log(self._conn, self._path)
                 self._conn.close()
                 self._conn = None
 
@@ -694,11 +698,13 @@ class SessionIndex:
                 self._path.with_name(INDEX_FILE + end).unlink(missing_ok=True)
 
     def _connect(self) -> sqlite3.Connection:
-        """A connection; one that writes nothing, not even beside the file, in a newer
-        version's folder (UPGRADE-02, TD-5574)."""
+        """A connection; one that writes nothing, and makes no file beside the file, in a
+        newer version's folder (UPGRADE-02, TD-5574)."""
         if read_only() is None:
             return sqlite3.connect(self._path, check_same_thread=False)
-        uri = f"{self._path.absolute().as_uri()}?mode=ro&immutable=1"
+        # What its last quit left in the log is read with it (TD-5603), as in audit_conn.py.
+        wal = self._path.with_name(INDEX_FILE + "-wal").exists()
+        uri = f"{self._path.absolute().as_uri()}?mode=ro" + ("" if wal else "&immutable=1")
         return sqlite3.connect(uri, uri=True, check_same_thread=False)
 
     def _open(self) -> sqlite3.Connection:

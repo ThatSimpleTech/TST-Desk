@@ -4484,7 +4484,9 @@ class Daemon:
             self._audit_forward.close()
             await phases.run("provider", self._close_provider_clients())
             # No chat takes a point any more (``_shutdown_subsystems``).
-            await phases.run("undo_store", asyncio.to_thread(close_undo_stores, self.data_dir))
+            await phases.run(
+                "undo_store", asyncio.to_thread(close_undo_stores, self.data_dir, at_quit=True)
+            )
             # Last: every step above may still log an event or change a chat's
             # row, and no write into the data folder may land after run()
             # returns. A loop or task cancelled above may have left one in its
@@ -4521,10 +4523,17 @@ class Daemon:
 
         # Stop session loops
         sessions = await self.session_registry.list_sessions()
-        for session in sessions:
-            runner = self.session_registry.get_runner(session.id)
-            if runner is not None:
-                await phases.run(f"cancel {session.id[:8]}", runner.cancel(reason=SHUTDOWN_REASON))
+        # All at once: each writes the chat list as it ends, and those that wait for the
+        # disk together share one write (TD-5603).
+        runners = [(s.id, self.session_registry.get_runner(s.id)) for s in sessions]
+        ends = [
+            phases.run(f"cancel {session_id[:8]}", runner.cancel(reason=SHUTDOWN_REASON))
+            for session_id, runner in runners
+            if runner is not None
+        ]
+        for failed in await asyncio.gather(*ends, return_exceptions=True):
+            if isinstance(failed, Exception):
+                log.error("a chat could not be stopped", exc_info=failed)
 
         await self._extractions.stop()
         self._memory_back.stop()
@@ -4596,7 +4605,8 @@ class Daemon:
     def _close_session_index(self) -> None:
         self._session_index.flush()
         left = self._shutdown_budget.left()
-        self._session_index.close(None if left is None else left - _INDEX_CLOSE_S)
+        within = None if left is None else left - _INDEX_CLOSE_S
+        self._session_index.close(within, at_quit=True)
 
     async def _close_provider_clients(self) -> None:
         """Drop HTTP pools opened for this process. Never logs a secret."""

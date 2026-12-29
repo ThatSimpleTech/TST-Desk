@@ -20,6 +20,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import NamedTuple
 
+from .sqlite_close import close_with_log
 from .undo_pack import connect, writing
 
 #: Raised with each change an older app could not read.
@@ -416,7 +417,9 @@ class Index:
                 continue
         return total
 
-    def close(self) -> None:
+    def close(self, *, at_quit: bool = False) -> None:
+        if at_quit:
+            close_with_log(self.db, self.path)
         self.db.close()
 
 
