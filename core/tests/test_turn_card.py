@@ -210,6 +210,14 @@ ROWS: list[tuple[str, str | None, list[TurnNeed], list[TurnNeed], GoalCheck | No
         [need("blocked")],
         [],
         goal("needs_user", "the third measurement ends at about 3 AM", waits=True),
+        "Waiting | The third measurement ends at about 3 AM.",
+    ),
+    (
+        "it waits, and does not say for what",
+        "needs_you",
+        [need("blocked")],
+        [],
+        goal("needs_user", "", waits=True),
         f"Waiting | {WRITE_WHEN_READY}",
     ),
     (
@@ -333,12 +341,12 @@ def test_each_ending_has_its_title_and_sentence(row: Any) -> None:
         (
             [{"waits_for": "the third measurement ends at about 3 AM"}],
             [],
-            f"Waiting | {WRITE_WHEN_READY}",
+            "Waiting | The third measurement ends at about 3 AM.",
         ),
         (
             [{"waits_for": "the bank's list"}, {"waits_for": "the parcel"}],
             [],
-            f"Waiting | {WRITE_WHEN_READY}",
+            "Waiting | The bank's list. | 1 more thing",
         ),
         ([{"waits_for": "the parcel"}], [need("open")], f"Not finished | {LEFT}"),
         (
@@ -367,16 +375,26 @@ def test_a_blocked_step_speaks_in_the_agents_words(
         ([{}], goal("needs_user", "the build, job-1", waits=True), "Waiting | The build, job-1."),
     ],
 )
-def test_it_says_what_it_waits_for_when_that_wakes_the_agent(
+def test_it_says_what_it_waits_for_whether_or_not_that_wakes_the_agent(
     steps: list[dict[str, str]], answer: GoalCheck | None, wanted: str
 ) -> None:
-    """TD-5602: else it is for the person to write, and the card says that."""
+    """TD-5602: when nothing wakes it, the button is for the person to press."""
     needs, items = blocked(*steps)
     made = make_card("needs_you", needs, [], answer, items, wakes=True)
     assert said(made) == wanted and made is not None and made.wakes
     alone = make_card("needs_you", needs, [], answer, items)
-    assert said(alone) == f"Waiting | {WRITE_WHEN_READY}"
-    assert alone is not None and not alone.wakes
+    assert said(alone) == wanted and alone is not None and not alone.wakes
+
+
+def test_it_asks_to_be_written_to_only_where_nothing_is_named_and_nothing_wakes_it() -> None:
+    needs, items = blocked({})
+    waits = goal("needs_user", "", waits=True)
+    assert said(make_card("needs_you", needs, [], waits, items)) == f"Waiting | {WRITE_WHEN_READY}"
+    woken = make_card("needs_you", needs, [], waits, items, wakes=True)
+    assert woken == TurnCard(state="waiting", line=None, wakes=True)
+    # A step says it, and the goal line does not.
+    needs, items = blocked({"waits_for": "the parcel"})
+    assert said(make_card("needs_you", needs, [], waits, items)) == "Waiting | The parcel."
 
 
 @pytest.mark.parametrize(

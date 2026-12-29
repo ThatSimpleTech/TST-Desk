@@ -721,7 +721,9 @@ tells how the work gets on (TD-5599). An approval, a question, a plan to
 review and a finished or failed turn send as before. A turn that starts to
 wait for its model server sends one alert per outage (`Waiting for the model
 server:`), whose end is the turn's own alert. A turn you stopped
-yourself sends nothing. A chat whose loop crashed ends its turn with
+yourself sends nothing. Nor does one that ends "Waiting" while a background
+command will wake the chat: the turn that the command starts sends when it ends
+(TD-5602). A chat whose loop crashed ends its turn with
 `loop_crashed`, so it alerts as a failed turn. In an unattended run a round
 that went well sends nothing, on any channel; a round that failed does, and
 so does the run's end (TD-5599).
@@ -1456,11 +1458,11 @@ asked not to.
   same step gets a place of its own on the list, and so does one whose step is finished. What only stands before a
   colon ("Review: prices", "Review: contact page") does not make two steps the same.
 - `Goal: waiting, <what>`: nothing is left to do now, and what is missing comes without you, such as a letter. The
-  job ends in the same way. Nothing in the app wakes the agent for it, so the card "Waiting" says "Write to me when
-  it is finished." and has "Go on now". Only a background command that the chat waits for wakes it (`wait_for`).
+  job ends in the same way. The card "Waiting" says what for, or "Write to me when it is finished." when the agent
+  named nothing. Nothing in the app wakes the agent for it, so the card has the button "It's finished, go on", which
+  sends "Continue". Only a background command that the chat waits for wakes it (`wait_for`).
 - A blocked step has its reason in `note` and one sentence to you: `ask` says what you are to decide, give or do,
-  `waits_for` what else it waits for. The card says that sentence, and that of `waits_for` only when the app wakes
-  the agent for it.
+  `waits_for` what else it waits for. The card says that sentence.
 - An item that stayed done though it fell short (see `goal_check`) is named in that question with its
   reason. `Goal: met` settles it; without that, the job's ending names it as "Left as done".
 - No such line: the agent is asked for it twice (once in a turn without a list). Then the job ends at
@@ -1529,7 +1531,7 @@ plan with no step on the list is named as "Left open" too.
 |---|---|---|
 | Needs you | a blocked step has an `ask`, the agent says that it needs you, or there is no goal | the agent's question; "2 more things" below it when there are more |
 | Not finished | the goal is not met, a check fails, a file has two versions, a file was never written, or steps are open | what is missing in the agent's words, or one of the app's own, such as "A test still fails, so it may not work." |
-| Waiting | what is missing comes without you (`waits_for`) | what it waits for, when a background command wakes the agent for it; else "Write to me when it is finished.", with "Go on now" |
+| Waiting | what is missing comes without you (`waits_for`) | what it waits for, or "Write to me when it is finished." when the agent named nothing; with "It's finished, go on", unless a background command wakes the agent |
 | Done, not checked | nothing shows that the result is right | why, such as "notes.md was changed after the last test." |
 | Done | a check passed after the last change | none, or "One part was left out." or "An older test still fails." |
 
@@ -5129,7 +5131,8 @@ lines, so that the agent goes on with what waited for it: not after Stop, a turn
 where the agent reads it with your next message, and not for a command that you or the agent stopped.
 A chat whose turn ended with the card "Waiting" and that a command will wake has no mark in the list of
 chats and is not under "Needs attention", and TST Desk asks before it quits, since the command would end
-with it. One that nothing will wake is there, and its card says "Write to me when it is finished."
+with it. No notice, alert or mail tells of that end of the turn; the turn that the command starts is told when
+it ends. A chat that nothing will wake is under "Needs attention", and its card has "It's finished, go on".
 
 <!-- verify: workspace -->
 ```yaml

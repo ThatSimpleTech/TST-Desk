@@ -118,6 +118,7 @@ from .context.tokens import TokenCounter
 from .file_changes import files_of, not_there
 from .goal_end import (
     AN_ANSWER,
+    COMES_BY_ITSELF,
     IF_DONE_ALREADY,
     MET_BUT_NEVER_MADE,
     MET_BUT_NOT_DONE,
@@ -160,6 +161,7 @@ from .goal_end import (
     says_nothing_new,
     short_reason,
     short_steps,
+    waiting_words,
     without_goal_line,
 )
 from .job_checks import JobChecks, LeftCheck
@@ -2252,8 +2254,12 @@ class TurnTodoLoop:
         second one, but the reason that is new. It takes one need of the reply: another one
         about it goes on the list by itself. *more*: what no step waits for does too.
         """
-        what, unsaid = said.what or AN_ANSWER, WRITE_WHEN_READY if said.waits else NEEDS_USER_NOTE
+        what, unsaid = said.what or AN_ANSWER, NEEDS_USER_NOTE
         items = self.session.task_list
+        if said.waits:
+            # A command that wakes the chat needs nobody to write (TD-5602).
+            woken = self.session.shell_jobs.waited_for(f"{waiting_words(None, items)} {what}")
+            what, unsaid = said.what or COMES_BY_ITSELF, "" if woken else WRITE_WHEN_READY
         waits = [i for i in items if i.status == "blocked" or i.content in self._older]
         whole = any(same_step(_fits(what), step.content) for step in waits)
         needs = [what] if whole else needs_in(what)

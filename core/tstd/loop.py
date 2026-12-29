@@ -100,6 +100,7 @@ from .discovery import discover_model, resolve_tier_slugs
 from .effort import DEFAULT_EFFORT, with_effort
 from .failure_wording import why_no_answer
 from .fallback import BackupChain, TurnBackups, announce_switch, backup_wanted
+from .goal_end import waiting_words
 from .goal_steps import GATE_CODE, NO_GOAL, PUNCH_NO_GOAL, TurnGoalSteps, sets_goal
 from .hooks import HOOK_BLOCKED_NOTE, with_hook_context
 from .image_fit import fit_images
@@ -231,7 +232,7 @@ from .tools.pictures import with_compact_pictures
 from .tools.results import ToolResult as DispatchResult
 from .tools.tool_search import TOOL_SEARCH_NAME
 from .tools.typed_text import mask_typed_text
-from .turn_card import goal_answer, make_card, waiting_words
+from .turn_card import goal_answer, make_card
 from .turn_fold import FoldState, fold_long_turn
 from .turn_images import drop_unsendable_images
 from .turn_outcome import TurnEnding, turn_ending, waits_for_answer

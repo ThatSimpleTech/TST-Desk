@@ -19203,7 +19203,7 @@ else. The app still asks and still reads the answers, and the to-do loop decides
 - [x] The agent is asked to weigh the goal in its thinking, to say what works, what doesn't and what it needs, and to
       put a new report below "New reply:"
 - [x] A blocked step has `ask` (what the person must decide, give or do) or `waits_for`, a sentence that the ending
-      says. Nothing wakes the agent for what comes by itself, so its card has "Go on now"
+      says. Nothing wakes the agent for what comes by itself, so its card has a button to go on (TD-5602)
 - [x] A restart at any moment from the report to the turn's end keeps the report. An older log opens as before
 - [x] The banner of a paused chat and the card of a run that stopped don't say how the work got on
 - [x] The card is a title and at most one plain sentence: "Needs you", "Not finished", "Waiting", "Done, not checked"
@@ -19316,8 +19316,10 @@ so it asked again and again, or ended its turn with a promise that nothing kept.
 - [x] A command that ends while the agent does something else is told before its next step, with the exit code and the
       last lines. When the turn is over, the app starts one, and the chat shows one quiet line for it. Not after Stop,
       a failed turn or a cap, and not for a command that the person or the agent stopped
-- [x] The card "Waiting" says for what only when a command will wake the agent. Such a chat has no "Go on now" and no
-      mark, and is not under "Needs attention". Else the card says "Write to me when it is finished."
+- [x] The card "Waiting" says for what, or "Write to me when it is finished." when the agent named nothing. When
+      nothing will wake the agent, it has the button "It's finished, go on"
+- [x] A chat that a command will wake has no button and no mark, and is not under "Needs attention". No notice, alert
+      or mail tells of that end; the woken turn is told when it ends
 - [x] Quitting asks first when a chat waits for a command. A server that nobody waits for doesn't count
 - [x] A scheduled run, `tst run`, an unattended run and a helper leave no command running when they end
 - [x] After a crash the next start ends the commands that were left, by process id and start time, so that none of
