@@ -60,6 +60,7 @@ from ..step_undo import keep_before_write
 from .aliases import resolve_call, unknown_arguments, unknown_tool
 from .arguments import RAW, raw_problem
 from .boundary import PathGuard, RefusalError, windows_unsafe_reason
+from .covered import CoveredCall
 from .desktop import peel_screenshot_png
 from .diff import render_diff, snapshot_text
 from .registry import Tool, ToolRegistry, path_values, runs_again
@@ -436,6 +437,21 @@ class ToolDispatcher:
         Returns:
             A ``ToolResult`` with the execution output or error.
         """
+        covered = CoveredCall(session, tool_call_id)
+        try:
+            return await self._dispatch(covered, tool_call_id, name, arguments, session)
+        finally:
+            covered.over()
+
+    async def _dispatch(
+        self,
+        covered: CoveredCall,
+        tool_call_id: str,
+        name: str,
+        arguments: dict[str, Any],
+        session: Any,
+    ) -> ToolResult:
+        """:meth:`dispatch`, with the call's points of the undo at hand (TD-5585)."""
         # 1. Resolve tool in registry. TD-5498: under its real name, before
         # anything judges the call. The loop has renamed its calls already;
         # this covers a caller that comes here directly.
@@ -826,6 +842,12 @@ class ToolDispatcher:
                     extra={"extra_fields": {"tool_call_id": tool_call_id, "tool": name}},
                 )
 
+        # TD-5585: how the project is before the call. The first one of a message
+        # may wait here for the message's own point; a Stop can come meanwhile.
+        waited = await covered.begins(tool, bool(classification.allowed_by), canonical_writes)
+        if waited and (stopped := _stopped(tool_call_id, name, session)) is not None:
+            return stopped
+
         # TD-5587: from here on the call may have done something: a restart in the
         # middle of it does not run it again.
         place = session.turn_place if isinstance(session, Session) else None
@@ -836,7 +858,7 @@ class ToolDispatcher:
 
         transcript: tuple[WorkerStep, ...] = ()
         try:
-            with result_cap(self.max_result_chars):
+            with result_cap(self.max_result_chars), covered.runs():
                 returned = await handler(session=session, tool_call_id=tool_call_id, **arguments)
         except (HandlerRefusal, DesktopError) as e:
             log.info(
@@ -928,6 +950,8 @@ class ToolDispatcher:
             lsp_note = await diagnostics_after_write(session, list(canonical_writes.values()))
             if lsp_note:
                 output = f"{output}\n\n{lsp_note}"
+
+        covered.over()
 
         # 3.2.1 Touch-tracking (TD-503).  The handler ran, so the call's
         #      path targets are genuinely in play: record them on the

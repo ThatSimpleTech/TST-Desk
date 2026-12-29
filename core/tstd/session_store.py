@@ -133,6 +133,9 @@ class SessionRecord:
     # The finished steps that fell short (TurnGoalSteps.kept), so a restart
     # does not forget them. None: there are none.
     goal_steps: dict[str, Any] | None = None
+    # The real folders the chat has worked in, for its undo (TD-5585): a row of
+    # undo_calls.Folder each. None on a row from before the field.
+    undo_folders: list[Any] | None = None
     # Keys this build does not know, from a newer build (UPGRADE-01): kept
     # and written back as they were, so running an older build once never
     # drops a row or the field. Not a field of the stored row itself.
@@ -423,6 +426,15 @@ class SessionStore:
         if record is None or record.goal_steps == steps:
             return False
         record.goal_steps = steps
+        await self._persist()
+        return True
+
+    async def set_undo_folders(self, session_id: str, folders: list[Any]) -> bool:
+        """Keep where the chat works, so that its undo finds the folder again (TD-5585)."""
+        record = self._records.get(session_id)
+        if record is None or record.undo_folders == folders:
+            return False
+        record.undo_folders = folders
         await self._persist()
         return True
 

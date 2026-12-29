@@ -112,6 +112,7 @@ if TYPE_CHECKING:
     from .todo_loop import TurnTodoLoop
     from .tools.registry import Tool
     from .turn_place import Keep, TurnFile, TurnPlace
+    from .undo_calls import ChatUndo
 
 log = get_logger("tstd.session")
 
@@ -804,6 +805,9 @@ class Session:
         # TD-5137: background shell jobs. The session owns them, so ending
         # it (``cancel``) kills them; each change logs ``shell_jobs``.
         self.shell_jobs = ShellJobs(self._log_shell_jobs)
+        # TD-5585: the points of the project at this chat's messages and calls.
+        # None without a data folder to keep them in, as in a bare loop.
+        self.undo: ChatUndo | None = None
         # TD-5299: background ``delegate`` workers, which belong to the turn
         # that started them. Cancel and Stop end them; each change logs
         # ``worker_jobs``. ``steer_arrived`` wakes a turn waiting on them.

@@ -832,6 +832,8 @@ from .turn_seal import (
     open_turn,
     repair_cut_conversation,
 )
+from .undo_calls import ChatUndo, folders_of
+from .undo_store import close_all as close_undo_stores
 from .voice import (
     MAX_AUDIO_BYTES,
     VoiceError,
@@ -4511,6 +4513,11 @@ class Daemon:
         from .lsp import default_pool
 
         await phases.run("lsp", default_pool().aclose())
+        # TD-5585: a look at a project that is under way ends without its point.
+        for session in sessions:
+            if session.undo is not None:
+                session.undo.close()
+        await phases.run("undo", asyncio.to_thread(close_undo_stores, self.data_dir))
 
     def _clear_deleted_words(self) -> None:
         """Take the words of deleted chats out of the search file, beside the work (TD-5569)."""
@@ -8132,6 +8139,17 @@ class Daemon:
             return session.preset
         return self.config.local_default()
 
+    def _attach_undo(self, sess: Session) -> None:
+        """The chat's points in the undo store, from its next message on (TD-5585)."""
+        store, record = self._session_store, self._session_store.get(sess.id)
+
+        async def keep(folders: list[Any]) -> None:
+            await store.set_undo_folders(sess.id, folders)
+
+        folders = folders_of(record.undo_folders if record is not None else None)
+        sess.undo = ChatUndo(sess, self.data_dir, folders, keep)
+        sess.event_log.subscribe(sess.undo.noticed)
+
     async def _attach_session_runtime(self, sess: Session) -> None:
         """Boundary, tools, persist hooks, and a running loop for *sess*."""
         store = self._session_store
@@ -8153,6 +8171,7 @@ class Daemon:
             else None
         )
         sess.event_log.subscribe(self._on_session_event)  # type: ignore[arg-type]
+        self._attach_undo(sess)
 
         saved_tools = list(sess.loaded_mcp_tools)
 
@@ -9595,8 +9614,19 @@ class Daemon:
         finally:
             self._closing_worktrees.discard(sid)
 
+    @staticmethod
+    def _undo_of_merge(
+        sess: Session | None, action: str | None, project: str
+    ) -> contextlib.AbstractAsyncContextManager[None]:
+        """What a merge back writes into the project can be taken back there (TD-5585)."""
+        if action != "merge" or sess is None or sess.undo is None:
+            return contextlib.nullcontext()
+        return sess.undo.merging_into(project)
+
     async def _close_worktree_now(self, msg: CloseWorktree) -> str:
         sid = msg.session_id
+        if msg.action == "merge":
+            await self._ensure_restored(sid)  # its undo needs the chat itself
         sess = self.session_registry.get(sid)
         record = self._session_store.get(sid)
         if record is None:
@@ -9622,7 +9652,8 @@ class Daemon:
         try:
             try:
                 title = record.title or f"Session {sid[:8]}"
-                note = await close_worktree(wt, msg.action, title=title, files=msg.files)
+                async with self._undo_of_merge(sess, msg.action, record.workspace_path):
+                    note = await close_worktree(wt, msg.action, title=title, files=msg.files)
             except WorktreeHasChanges as e:
                 loose = list(names_to_tick(e.found.paths))
                 return build_error("worktree_has_changes", str(e), session_id=sid, files=loose)

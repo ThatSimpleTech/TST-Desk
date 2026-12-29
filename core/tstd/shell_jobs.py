@@ -133,6 +133,8 @@ class ShellJob:
     #: say, once it has ended (:mod:`tstd.shell_watch`).
     said: str = ""
     watcher: asyncio.Task[None] | None = None
+    #: The call that started it, as the undo knows it (``tools.covered``).
+    call_id: str = ""
     _changed: asyncio.Event = field(default_factory=asyncio.Event)
 
     async def add(self, text: str, stream: str = "stdout") -> None:
@@ -182,6 +184,10 @@ class ShellJobs:
     def list(self) -> list[ShellJob]:
         return list(self._jobs.values())
 
+    def runs_for(self, call_id: str) -> bool:
+        """Whether something that the call *call_id* started still runs."""
+        return any(j.call_id == call_id and j.status == "running" for j in self._jobs.values())
+
     @property
     def running(self) -> int:
         return sum(1 for job in self._jobs.values() if job.status == "running")
@@ -197,9 +203,9 @@ class ShellJobs:
             )
         return None
 
-    def new_job(self, command: str, kill: Kill) -> ShellJob:
+    def new_job(self, command: str, kill: Kill, call_id: str = "") -> ShellJob:
         """A job, numbered in this session's order. ``add`` lists it."""
-        job = ShellJob(job_id=f"job-{self._next}", command=command, kill=kill)
+        job = ShellJob(job_id=f"job-{self._next}", command=command, kill=kill, call_id=call_id)
         self._next += 1
         return job
 
