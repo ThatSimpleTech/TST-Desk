@@ -13,8 +13,10 @@ import pytest
 from tstd.check_commands import read_line
 from tstd.checks_gone import checks_gone
 from tstd.job_checks import JobChecks
+from tstd.line_ends import _arms, _shells
 from tstd.look_only import looks_only
 from tstd.session import Session
+from tstd.shell_parts import parts
 from tstd.tools.results import ToolResult
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX command lines")
@@ -290,6 +292,17 @@ def test_a_code_that_tells_is_read(bash: Path, tmp_path: Path, line: str) -> Non
             assert _read(line, code)["failed"] & {
                 name for name, passed in did.items() if not passed
             }
+
+
+def test_the_pattern_of_a_case_ends_no_shell() -> None:
+    """Its ``)`` begins a clause; the subshell around the ``case`` goes on (TD-5571)."""
+    found = parts("(case b in a) ls;; b) npm test;; esac); pytest")
+    assert found is not None
+    inside = {part.words[:1]: shells for part, shells in zip(found, _shells(found), strict=True)}
+    assert inside[("ls",)] == inside[("npm",)] == ((0, "("),)
+    assert not inside[("pytest",)]
+    clause = {part.words[:1]: arms for part, arms in zip(found, _arms(found), strict=True)}
+    assert clause[("ls",)] != clause[("npm",)]
 
 
 def test_a_function_is_known_by_what_it_runs() -> None:
