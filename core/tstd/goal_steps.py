@@ -409,7 +409,7 @@ def _saves_goal(arguments: Mapping[str, Any]) -> bool:
     return goal is not None
 
 
-#: What a turn that waits for its model server keeps of its steps across a restart: the
+#: What a turn keeps of its steps across a restart: the
 #: open question, when each step was put back, what an edit waits for, and how often it was
 #: asked for a goal. What the ones left as done fall short in, the checks, and the calls that
 #: came back for want of a goal go beside it.
@@ -419,7 +419,12 @@ _PLACE = (
     *("_said_no", "_never_ran", "_told_again", "_looked_at"),
     *("step_seq", "_step_tools", "_step_open", "_unsure_at"),
     *("asked_at_end", "ended_by"),
-    *("gave_up_on_goal", "_goalless_replies", "_only_list"),
+    *("gave_up_on_goal", "_goalless_replies", "_only_list", "_at_once"),
+)
+#: And in the middle of a reply's calls: what the reply said and led to (TD-5587).
+_MIDWAY = (
+    *("unanswered", "acted", "undone_this_reply", "asks_the_person", "_last_chance"),
+    *("_held", "_held_back", "_batch_seq", "_asked_for"),
 )
 
 
@@ -582,8 +587,13 @@ class TurnGoalSteps:
         self.sent_back, self._never_ran = failed.sent_back, failed._never_ran
         self._goalless_replies = failed._goalless_replies
 
-    def place(self) -> dict[str, Any]:
-        """Where the steps stand, for the chat's row: a restart goes on from there."""
+    def place(self, *, midway: bool = False) -> dict[str, Any]:
+        """Where the steps stand, for the chat's row and ``turn.json``: a restart goes on
+        from there. *midway*: the calls of a reply are about to run."""
+        if midway:
+            before = [item.model_dump(mode="json") for item in self._before]
+            now = {name: getattr(self, name) for name in _MIDWAY}
+            return {**self.place(), "midway": {**now, "before": before}}
         return {
             **{name: getattr(self, name) for name in _PLACE},
             "short": {name: list(short) for name, short in self._short.items()},
@@ -613,6 +623,10 @@ class TurnGoalSteps:
         self._carried = frozenset(place.get("carried", ()))
         self._checks.stand_at(place.get("checks", {}))
         self.sent_back = SentBack.at(place.get("sent_back", {}))
+        if midway := place.get("midway"):
+            for name in _MIDWAY:
+                setattr(self, name, midway.get(name, getattr(self, name)))
+            self._before = [TaskListItem.model_validate(item) for item in midway["before"]]
 
     def _carry(self, before: TurnGoalSteps) -> None:
         """Keep the steps that earlier turns left done though they fell short."""

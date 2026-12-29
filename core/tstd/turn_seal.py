@@ -29,24 +29,32 @@ from .provider import ChatMessage, ToolCall
 if TYPE_CHECKING:
     from .router import TierName
 
-# The tool reply a cut call gets. It says what is known (the call may
-# have partly run) and nothing more.
+# The tool reply a cut call gets. It says what is known and nothing more: the
+# call may have partly run, and a command outlives an engine that crashed.
 CUT_BY_RESTART = (
-    "Not finished: TST Desk restarted during this call. It may have partly run; "
-    "check before running it again."
+    "Not finished: TST Desk restarted during this call. It may have partly run, or still "
+    "be running; check before running it again."
 )
 # The same for a call whose loop raised, in a daemon that goes on (TD-5605).
 CUT_BY_CRASH = (
     "Not finished: something in TST Desk failed during this call. It may have partly run; "
     "check before running it again."
 )
+#: Its code on the ``tool_result``.
+CUT_CODE = "cut_by_restart"
+# And one that the restart came before, in a turn that goes on (TD-5587).
+NOT_BEGUN = (
+    "Not run: TST Desk restarted before this call began. "
+    "See what the restart left, then make the call again if it still fits."
+)
+NOT_BEGUN_CODE = "not_begun"
 INTERRUPTED_BY_RESTART = "interrupted_by_restart"
-# The loop itself raised, so it never reported the turn it was in (TD-5507).
-LOOP_CRASHED = "loop_crashed"
 # The reason a clean stop gives each loop it ends (TD-5018). Like a revive's
 # ``running``, it is the daemon's lifecycle, not use of the chat: neither
 # moves the row's ``updated_at`` (TD-5201).
 SHUTDOWN_REASON = "daemon shutdown"
+# The loop itself raised, so it never reported the turn it was in (TD-5507).
+LOOP_CRASHED = "loop_crashed"
 # The reason of a loop whose task was cancelled and its session was not.
 TASK_CANCELLED = "task cancelled"
 # The result a review a restart cut off gets (TD-5158).

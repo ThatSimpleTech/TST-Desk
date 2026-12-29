@@ -2659,18 +2659,19 @@ export interface AssistantReasoning extends DaemonEvent {
  *  off (`stream_interrupted`, TD-5183), one the reply guard cut (`reply_guarded`, TD-5175),
  *  and one that spent the whole output cap thinking and is asked again with a larger cap
  *  (`output_cap_thinking`, TD-5233), or stopped there inside a tool call
- *  (`output_cap_tool_call`, TD-5461). One goes and is not asked again: an answer that is
- *  only a line for the app, so the reply before it stands. That is "Not asked for" to its
- *  question about older open work (`not_asked_for`, after `todo_loop` `older_asked`),
- *  "Goal: met" to one about the goal (`goal_met`) and "Nothing to do now" (`nothing_to_do`,
- *  after `promise_asked`), and an answer that repeats the reply before it or the app's own
- *  words, that is only "Goal: needs the user, ..." once more, or that broke off
- *  (`nothing_new`). Every `assistant_delta` and `assistant_reasoning` carrying this
- *  `response_id` is no longer part of the reply: a client removes it, and the retry streams
- *  under a new id. Nothing else on the row goes: tool calls that already ran, and text from
- *  earlier responses in the turn, stay. The partial text never entered the model's
- *  conversation. A client that does not know this event drops it and keeps showing the
- *  withdrawn text above the retry. */
+ *  (`output_cap_tool_call`, TD-5461), and for one that TST Desk's own restart cut off
+ *  (`restart`, TD-5587). One goes and is not asked again: an answer that is only a line for
+ *  the app, so the reply before it stands. That is "Not asked for" to its question about
+ *  older open work (`not_asked_for`, after `todo_loop` `older_asked`), "Goal: met" to one
+ *  about the goal (`goal_met`) and "Nothing to do now" (`nothing_to_do`, after
+ *  `promise_asked`), and an answer that repeats the reply before it or the app's own words,
+ *  that is only "Goal: needs the user, ..." once more, or that broke off (`nothing_new`).
+ *  Every `assistant_delta` and `assistant_reasoning` carrying this `response_id` is no
+ *  longer part of the reply: a client removes it, and the retry streams under a new id.
+ *  Nothing else on the row goes: tool calls that already ran, and text from earlier
+ *  responses in the turn, stay. The partial text never entered the model's conversation. A
+ *  client that does not know this event drops it and keeps showing the withdrawn text above
+ *  the retry. */
 export interface AssistantRetract extends DaemonEvent {
   type: "assistant_retract";
   session_id: string;
@@ -3435,6 +3436,16 @@ export interface TurnComplete extends DaemonEvent {
  *  `user_turn` it runs again. A `turn_complete` ends it. */
 export interface TurnRetried extends DaemonEvent {
   type: "turn_retried";
+  session_id: string;
+  turn_id: string;
+}
+
+/** An open turn goes on after TST Desk was restarted (TD-5587).
+ *
+ *  `turn_id` is the `user_turn` it goes on with. Nothing ended: the turn's own
+ *  `turn_complete` is still to come. */
+export interface TurnResumed extends DaemonEvent {
+  type: "turn_resumed";
   session_id: string;
   turn_id: string;
 }
@@ -6411,6 +6422,7 @@ export type DaemonEventUnion =
   | BoundaryUpdate
   | TurnComplete
   | TurnRetried
+  | TurnResumed
   | ProviderRetry
   | TierState
   | ChatPermissionsChanged

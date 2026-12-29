@@ -62,7 +62,7 @@ from .arguments import RAW, raw_problem
 from .boundary import PathGuard, RefusalError, windows_unsafe_reason
 from .desktop import peel_screenshot_png
 from .diff import render_diff, snapshot_text
-from .registry import Tool, ToolRegistry, path_values
+from .registry import Tool, ToolRegistry, path_values, runs_again
 from .results import (
     DEFAULT_MAX_RESULT_CHARS,
     TURN_STOPPED,
@@ -825,6 +825,14 @@ class ToolDispatcher:
                     "state probe failed before actuation; verification skipped",
                     extra={"extra_fields": {"tool_call_id": tool_call_id, "tool": name}},
                 )
+
+        # TD-5587: from here on the call may have done something: a restart in the
+        # middle of it does not run it again.
+        place = session.turn_place if isinstance(session, Session) else None
+        if place is not None and not runs_again(tool):
+            await place.begins(tool_call_id, name, arguments)
+            if (stopped := _stopped(tool_call_id, name, session)) is not None:
+                return stopped
 
         transcript: tuple[WorkerStep, ...] = ()
         try:

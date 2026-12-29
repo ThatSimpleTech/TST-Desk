@@ -20,7 +20,7 @@
 // activity kinds shown here.
 
 import type { ContextCompacted, DaemonEventUnion, AfterWriteRun, ModelFallback, SessionState, TurnComplete, UserTurn } from "./protocol";
-import { HELD_BACK, MASKED_NOTE, NOT_RUN } from "./chat-message";
+import { CUT, HELD_BACK, MASKED_NOTE, NOT_BEGUN, NOT_RUN } from "./chat-message";
 import { formatTokens } from "./context-gauge";
 import { wasForApp } from "./app-ask";
 
@@ -292,6 +292,7 @@ function retractTitle(reason: string): string {
   if (reason === "reply_guarded") return "Reply guard cut the reply";
   if (reason === "output_cap_thinking") return "Thinking used the output limit";
   if (reason === "output_cap_tool_call") return "Tool call ran past the output limit";
+  if (reason === "restart") return "Reply cut off by a restart";
   if (SPENT[reason]) return "Account ran out of credit";
   return "Provider went quiet";
 }
@@ -339,11 +340,13 @@ export function eventToEntry(event: DaemonEventUnion): TimelineEntry | null {
               ? "Waiting for the goal first"
               : event.error_code === HELD_BACK
                 ? "Not run yet"
-                : event.error_code === NOT_RUN
+                : event.error_code === NOT_RUN || event.error_code === NOT_BEGUN
                   ? "Not run"
-                  : event.status === "success"
-                    ? "Result"
-                    : "Error",
+                  : event.error_code === CUT
+                    ? "Cut off by a restart"
+                    : event.status === "success"
+                      ? "Result"
+                      : "Error",
         preview: truncate(event.output),
         details: {
           status: event.status,
@@ -537,6 +540,15 @@ export function eventToEntry(event: DaemonEventUnion): TimelineEntry | null {
         preview: retractPreview(event.reason),
         details: { reason: event.reason, response_id: event.response_id },
       };
+    case "turn_resumed":
+      return {
+        id: `resumed:${event.seq}`,
+        kind: "retry",
+        seq: event.seq,
+        title: "TST Desk restarted",
+        preview: "The agent goes on.",
+        details: { turn_id: event.turn_id },
+      };
     case "error":
       return {
         id: entryId("error", event),
@@ -713,6 +725,12 @@ export class Timeline {
       }
       return;
     }
+    if (event.type === "turn_resumed") {
+      // TD-5587: the stop settled the header; the turn runs on.
+      const turn = this._findTurn();
+      if (turn !== null) turn.details.status = "running";
+    }
+    if (event.type === "approval_request" && this._isAskedAgain(event.tool_call_id)) return;
     if (event.type === "turn_complete") {
       this._closeTurn(event);
       return;
@@ -843,6 +861,15 @@ export class Timeline {
   }
 
   /** Most recent approval entry for the given tool_call_id, if any. */
+  /** The card is open again after a restart (TD-5587): one entry for one question. */
+  private _isAskedAgain(toolCallId: string): boolean {
+    const approval = this._findApproval(toolCallId);
+    if (approval?.details.status !== "pending") return false;
+    // A later turn can use the id for a call of its own.
+    const turn = this._findTurn();
+    return turn !== null && (approval.seq ?? 0) > (turn.seq ?? 0);
+  }
+
   private _findApproval(toolCallId: string): TimelineEntry | null {
     const at = this._approvalAt.get(toolCallId);
     return at === undefined ? null : this._entries[at];

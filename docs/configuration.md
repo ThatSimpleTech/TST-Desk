@@ -2074,13 +2074,34 @@ once, whatever else is running.
 tries its turn ends with the server's error, and the command with exit code 1.
 
 An update or `tst drain` does not hold for a waiting turn, and after a
-restart the turn goes on waiting by itself, its steps and review rounds
-where they were. Only a turn that was waiting does: one cut off in the
-middle of its work ends as before (TD-5018), and so do a scheduled run and
-a charter. The calls and hours counted toward the turn's caps start again
-then.
+restart the turn goes on waiting by itself, as a turn in the middle of its
+work goes on ("When TST Desk stops in the middle of a turn" below).
 
 `max_retries: 0` turns this off too: the first failure ends the turn.
+
+### When TST Desk stops in the middle of a turn
+
+A turn that an update, a restart or a crash cut goes on by itself when TST Desk
+is back (TD-5587). The chat says "TST Desk restarted. The agent goes on." with
+**Stop** beside it. There is nothing to set.
+
+- Work that was done is not done again. A command or a file change that ran at
+  that moment is not repeated: the agent reads that it was cut, looks at what
+  is there and decides.
+- An approval card, a question or a plan that was open is there again.
+- The steps, the review rounds, the cost and the calls and hours that count
+  toward the turn's caps go on from where they were. The time that TST Desk was
+  off does not count.
+- A turn you stopped stays stopped.
+- After a second crash at the same step the turn waits for you, with the alert
+  that a pause sends. **Resume** goes on.
+- Helpers and background commands do not outlive the restart. The agent reads
+  that.
+- A message that waited in the queue still waits for **Send**.
+
+These end instead, as they did before: a chat on the Grok engine, a scheduled
+run, an autonomous run, `tst run`, and a chat whose folder is gone. **Continue**
+in the chat goes on with the first and the last.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|

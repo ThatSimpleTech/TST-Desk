@@ -32,6 +32,8 @@ async def waiting_messages_after_a_hard_stop(j: Job) -> None:
     j.model.will(
         say("Hello."),
         say("One. ", wait("never"), "Two.", asked="Count to two."),
+        # The cut turn goes on by itself: the same question again, and nobody pressed anything.
+        say("One, two.", asked="Count to two."),
         say("Watered.", asked="Water the roses."),
         say("Yes.", asked="Is that all?"),
         say("Really.", asked="Really?"),
@@ -50,10 +52,11 @@ async def waiting_messages_after_a_hard_stop(j: Job) -> None:
     true((j.data / "port.json").exists(), "the hard stop took the port file away: it was none")
 
     (row,) = await _again(j, window)
-    equal((row["attention"], row["busy"]), ("cut_off", False), "the chat's mark in the list")
+    equal((row["attention"], row["busy"]), (None, False), "the chat's mark in the list")
     await window.show(window.chat)
-    end = window.all("turn_complete")[-1]
-    equal(end["error_code"], "interrupted_by_restart", "how the turn that was cut off ended")
+    equal(window.all("turn_complete")[-1]["failed"], False, "how the turn that was cut off ended")
+    equal(window.answer(), "One, two.", "its answer, with nothing twice")
+    equal(len(window.all("turn_resumed")), 1, "the lines that say it goes on")
     held = window.all("queued_messages")[-1]["messages"]
     equal([message["content"] for message in held], texts, "the messages that wait")
     (row,) = (await window.ask("list_sessions", "session_list"))["sessions"]
@@ -86,12 +89,16 @@ async def waiting_messages_after_a_hard_stop(j: Job) -> None:
 
 
 @job(
-    "A hard stop in an answer longer than what the chat's file keeps leaves the chat cut off, too.",
+    "A hard stop in an answer longer than what the chat's file keeps is gone on from, too.",
     may_swap=WOKEN,
 )
-async def long_answer_is_cut_off(j: Job) -> None:
+async def long_answer_goes_on(j: Job) -> None:
     numbers = [f"{number} " for number in range(11_000)]
-    j.model.will(say(*numbers, wait("never"), "never said"), say("Here.", asked="Go on."))
+    j.model.will(
+        say(*numbers, wait("never"), "never said"),
+        say("That was far.", asked="Count very far."),
+        say("Here.", asked="Go on."),
+    )
     window = await j.open_chat()
     await window.write("Count very far.")
     await window.sees(numbers[-1])
@@ -101,10 +108,8 @@ async def long_answer_is_cut_off(j: Job) -> None:
     lacks(kept, "Count very far.", "the chat's file, so the answer was too short for this job")
     (row,) = await _again(j, window)
     await window.show(window.chat, window.last_seq() + 1)
-    told = row["attention"], [end["error_code"] for end in window.all("turn_complete")]
-    if true(told != (None, []), "nothing says that the long answer was cut off"):
-        right = "cut_off", ["interrupted_by_restart"]
-        equal(told, right, "the chat's mark in the list, and how its turn ended")
-    equal(row["busy"], False, "whether the chat is at work")
+    equal([end["failed"] for end in window.all("turn_complete")], [False], "how its turn ended")
+    equal((row["attention"], row["busy"]), (None, False), "the chat's mark in the list")
+    equal(window.answer(), "That was far.", "the answer, with nothing of the lost one")
     await window.say("Go on.")
     equal(window.answer(), "Here.", "the next answer")

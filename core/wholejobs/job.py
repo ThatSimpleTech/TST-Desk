@@ -28,7 +28,7 @@ KEY = "sk-stand-in-7Qm2Xv9LrT4bWc8NzK1pYd6H"
 #: For ``may_swap`` in a job that uses a chat after ``start_again``.
 WOKEN = {
     "cost_update": "A chat that is woken after a start tells what it has cost so far, while the "
-    "engine tells its settings or ends the turn that was cut off. Either can come first."
+    "engine tells its settings or goes on with the turn that was cut off. Either can come first."
 }
 
 Run = Callable[["Job"], Awaitable[None]]

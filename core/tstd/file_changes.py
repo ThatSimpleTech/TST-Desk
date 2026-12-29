@@ -89,6 +89,17 @@ class FileChanges:
         self._there = _there(root) if any(self._may_take(*call) for call in calls) else None
         self._before = self._states(self._known.union(*(self._said(*call) for call in calls)))
 
+    def forget(self, calls: Sequence[Call]) -> None:
+        """Nobody read what these calls were to change: their words decide."""
+        for name, arguments in calls:
+            places = {resolved(str(arguments.get("path") or ""), self._root)}
+            if name == "shell":
+                line = line_writes(str(arguments.get("command") or ""), self._root)
+                places = {placed(write.file, self._root) for write in line.writes}
+            for place in places:
+                if place is not None:
+                    self._before.pop(place, None)
+
     async def after(self, calls: Sequence[Call]) -> None:
         """Read the same files again, once *calls* have run: those of the batch that took
         effect and may have changed files."""

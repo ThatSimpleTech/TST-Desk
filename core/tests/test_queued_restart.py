@@ -33,7 +33,6 @@ from tstd.router import TierRouter
 from tstd.session import QueuedUserMessage, Session
 from tstd.session_persist import SessionPersist
 from tstd.session_store import SessionStore
-from tstd.turn_seal import INTERRUPTED_BY_RESTART
 
 
 @pytest.fixture
@@ -107,15 +106,20 @@ async def test_a_message_sent_while_paused_survives_a_restart(tmp_path: Path, fl
         assert [m["content"] for m in held["messages"]] == ["also check b.txt"]
         assert held["messages"][0]["images_dropped"] == 0
         queued_id = held["messages"][0]["queued_id"]
-        # Held, not sent: the cut turn is sealed and nothing asks the model.
+        # Held, not sent: the turn waits at the limit again (TD-5587), and nothing asks
+        # the model.
         sess = second.session_registry.get(sid)
         assert sess is not None
-        assert any(
-            isinstance(e, TurnComplete) and e.error_code == INTERRUPTED_BY_RESTART
-            for e in sess.event_log.all_events
-        )
+        for _ in range(1000):
+            if sess.state == "paused":
+                break
+            await asyncio.sleep(0.01)
+        assert sess.state == "paused"
         await asyncio.sleep(0.3)
         assert mock.calls == []
+        assert not any(isinstance(e, TurnComplete) for e in sess.event_log.all_events)
+        await ws.send(json.dumps({"type": "stop_turn", "session_id": sid}))
+        await recv_until(ws, lambda f: f.get("type") == "turn_complete", within=10)
 
         await ws.send(
             json.dumps({"type": "send_queued", "session_id": sid, "queued_id": queued_id})

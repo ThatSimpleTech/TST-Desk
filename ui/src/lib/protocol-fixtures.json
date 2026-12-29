@@ -2053,6 +2053,12 @@
     "session_id": "sess-1",
     "turn_id": "turn-1"
   },
+  "turn_resumed": {
+    "type": "turn_resumed",
+    "seq": 14,
+    "session_id": "sess-1",
+    "turn_id": "turn-1"
+  },
   "provider_retry": {
     "type": "provider_retry",
     "seq": 15,

@@ -57,6 +57,9 @@ async def ask(session: Session, tool_call_id: str, questions: Sequence[Question]
     With ``policy.approval_timeout_seconds`` set, the wait expires as
     ``timed_out``, the same budget an approval gets.
     """
+    before = session.said_before(QuestionAnswered, tool_call_id)
+    if before is not None and before.outcome in ("answered", "declined"):
+        return QuestionReply(before.outcome, tuple(before.answers))
     fut: asyncio.Future[QuestionReply] = asyncio.get_running_loop().create_future()
     # Stop or cancel may land before the question parks; it ends at once.
     if session.cancel_requested:
@@ -65,6 +68,7 @@ async def ask(session: Session, tool_call_id: str, questions: Sequence[Question]
         fut.set_result(QuestionReply("stopped"))
     session.pending_questions[tool_call_id] = PendingQuestion(fut, tuple(questions))
     try:
+        await session.note_card(tool_call_id)
         await session.event_log.add(
             QuestionRequest(
                 session_id=session.id,
@@ -78,6 +82,8 @@ async def ask(session: Session, tool_call_id: str, questions: Sequence[Question]
     finally:
         session.pending_questions.pop(tool_call_id, None)
         await session.leave_awaiting("question resolved")
+    if reply.outcome == "cancelled" and session.leaves_turn_open:
+        return reply  # nobody answered: it is asked again when TST Desk is back
     await session.event_log.add(
         QuestionAnswered(
             session_id=session.id,

@@ -4039,7 +4039,8 @@ class AssistantRetract(DaemonEvent):
     TD-5183), one the reply guard cut (``reply_guarded``, TD-5175), and
     one that spent the whole output cap thinking and is asked again with
     a larger cap (``output_cap_thinking``, TD-5233), or stopped there
-    inside a tool call (``output_cap_tool_call``, TD-5461). One goes and is
+    inside a tool call (``output_cap_tool_call``, TD-5461), and for one that
+    TST Desk's own restart cut off (``restart``, TD-5587). One goes and is
     not asked again: an answer that is only a line for the app, so the reply
     before it stands. That is "Not asked for" to its question about older open
     work (``not_asked_for``, after ``todo_loop`` ``older_asked``), "Goal:
@@ -5033,11 +5034,11 @@ class TurnFailure(BaseModel):
 
 #: @always failed, error_code
 #: @guide A finished turn: tokens, cost, tier, duration, and any failure code. A turn a
-#: restart cut is sealed once at revive with `failed`, zeros and `error_code:
-#: interrupted_by_restart` (TD-5018), except one that was waiting for its model server:
-#: that one goes on. A turn whose loop raised ends once with `failed` and `error_code:
-#: loop_crashed`, before the `failed` state (TD-5507). A turn that was a job (it wrote a
-#: file, worked from a list, or was judged by a done-check) says how it ended in
+#: restart cut goes on (`turn_resumed`, TD-5587); one that cannot is sealed once at revive
+#: with `failed`, zeros and `error_code: interrupted_by_restart` (TD-5018). A turn whose
+#: loop raised ends once with `failed` and `error_code: loop_crashed`, before the
+#: `failed` state (TD-5507). A turn that was a job (it wrote a file, worked from a
+#: list, or was judged by a done-check) says how it ended in
 #: `outcome` (TD-5521): `checked` (its last check passed after the last edit, and none
 #: that failed is left), `unchecked` (no check says so), or `needs_you`, with `needs`
 #: listing the blocked and open items and the checks that still fail (nothing passed
@@ -5153,6 +5154,24 @@ class TurnRetried(DaemonEvent):
     """
 
     type: Literal["turn_retried"] = "turn_retried"
+    session_id: str
+    turn_id: str
+
+
+#: @guide TST Desk stopped in the middle of this turn and goes on with it (TD-5587): the same
+#: `turn_id`, no new message, and the turn is still open. What the chat showed of an answer that
+#: was lost is withdrawn before it (`assistant_retract`, reason `restart`), and a call that was
+#: cut has its `tool_result` (`cut_by_restart`: it may have partly run; `not_begun`: it never
+#: ran). A card, a question or a plan that was open is asked again under the same
+#: `tool_call_id`. A client shows one line with Stop.
+class TurnResumed(DaemonEvent):
+    """An open turn goes on after TST Desk was restarted (TD-5587).
+
+    ``turn_id`` is the ``user_turn`` it goes on with. Nothing ended: the turn's own
+    ``turn_complete`` is still to come.
+    """
+
+    type: Literal["turn_resumed"] = "turn_resumed"
     session_id: str
     turn_id: str
 
@@ -6520,10 +6539,11 @@ class SessionSummary(BaseModel):
 #: pause, `failed`, `cut_off` or `needs_you` (that `outcome`, TD-5521) for how its last
 #: turn ended, null for nothing. Those three are kept in `sessions.json` until the chat
 #: is opened (an `attach` from the first event) or runs again, and after a restart a
-#: turn that never ended reads as `cut_off` from the tail of its log, before any chat is
-#: opened. `ended` is the same for a chat that was opened, and `stopped` for a turn the
-#: person stopped, until it runs again (TD-5522): the mark is gone, and the row's word
-#: stays true. `waiting_for_server` is true while the turn waits for its model server
+#: turn that never ended and does not go on (TD-5587) reads as `cut_off` from the tail of
+#: its log, before any chat is opened. `ended` is the same for a chat that was opened,
+#: and `stopped` for a turn the person stopped, until it runs again (TD-5522): the mark
+#: is gone, and the row's word stays true. `waiting_for_server` is true while the turn
+#: waits for its model server
 #: and goes on by itself: the row says "Waiting for the model server", and it is no
 #: `attention`. When a mark or that wait comes or goes the windows get the list without
 #: asking.
@@ -9132,6 +9152,7 @@ DaemonEventT = Annotated[
     | BoundaryUpdate
     | TurnComplete
     | TurnRetried
+    | TurnResumed
     | ProviderRetry
     | TierState
     | ChatPermissionsChanged
@@ -9510,6 +9531,7 @@ _KNOWN_EVENT_TYPES = frozenset(
         "cost_update",
         "boundary_update",
         "turn_complete",
+        "turn_resumed",
         "turn_retried",
         "provider_retry",
         "tier_state",

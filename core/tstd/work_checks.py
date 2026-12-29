@@ -28,6 +28,7 @@ from .scratch import SCRATCH_PARTS
 from .shell_edits import ShellEdits, changes_files, shell_edits
 from .shell_read_only import READ_ONLY_ENTRIES
 from .shell_read_only import match as read_only_match
+from .turn_seal import CUT_CODE
 from .worker_jobs import STOPPED_CODE
 
 if TYPE_CHECKING:
@@ -247,8 +248,8 @@ GATE_CODE = "goal_gate"
 
 def took_effect(result: ToolResult | ToolResultEvent) -> bool:
     """Whether the call did something: it succeeded, or it is a helper that was
-    cut off, whose edits so far are in the files (TD-5501)."""
-    return result.status == "success" or result.error_code == STOPPED_CODE
+    cut off, whose edits so far are in the files (TD-5501), or a restart cut it (TD-5587)."""
+    return result.status == "success" or result.error_code in (STOPPED_CODE, CUT_CODE)
 
 
 def _file_of(arguments: Mapping[str, Any], root: Path | None) -> Path | None:

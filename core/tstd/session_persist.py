@@ -45,6 +45,8 @@ _EARLIER = "earlier.json"
 _QUEUED = "queued.json"
 # The ids of the messages the daemon accepted, one a line (TD-5508).
 _ACCEPTED = "accepted_ids.txt"
+# TD-5587: where the open turn stands (turn_place.py). Gone once it has ended.
+_TURN = "turn.json"
 # MCP tools ``tool_search`` loaded (TD-5127). The conversation alone loses
 # them: compaction folds the calls that used them into a summary.
 _MCP_TOOLS = "mcp_tools.json"
@@ -588,6 +590,39 @@ class SessionPersist:
             keep_damaged(path, "queue")
             return []
         return [row for row in raw if isinstance(row, dict)]
+
+    def save_turn(self, session_id: str, row: dict[str, Any] | None) -> None:
+        """Replace the file that says where the open turn stands; None removes it (TD-5587).
+
+        Raises:
+            OSError: The file could not be written or removed.
+        """
+        path = self.dir_for(session_id) / _TURN
+        with self._write_lock:
+            if row is None:
+                if read_only() is None:  # UPGRADE-02: a newer version's folder
+                    path.unlink(missing_ok=True)
+                return
+            if self._folder(session_id):
+                _replace_with(path, json.dumps(row))
+
+    def load_turn(self, session_id: str) -> object:
+        """What that file holds, or None when there is none or it cannot be read.
+
+        The turn that a damaged one was about is sealed, as before there was this file, and
+        its end removes it: it held nothing of the person's.
+        """
+        path = self.dir_for(session_id) / _TURN
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError) as e:  # ValueError: bad JSON or not UTF-8
+            log.warning(
+                "a turn's place is unreadable",
+                extra={"extra_fields": {"session_id": session_id, "error": str(e)}},
+            )
+            return None
 
     def append_accepted(self, session_id: str, message_id: str) -> None:
         """Add one accepted message's id to the session's file (TD-5508).

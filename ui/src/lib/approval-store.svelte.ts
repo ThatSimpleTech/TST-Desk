@@ -39,6 +39,11 @@ let boundSessionId: string | null = null;
  *  `tool_result` that proves the decision arrived, by tool call id. */
 const sentRemote = new Map<string, PendingApproval>();
 
+/** Calls decided here that have no result yet. After a restart the turn asks
+ *  for a card's call again, and takes the decision that came before it did
+ *  (TD-5587): the card doesn't come back for it. */
+const decided = new Set<string>();
+
 // The array is mutated (never reassigned) so `pending` can stay an exported
 // `$state` binding: Svelte 5 deep-proxies the array, so push/splice invalidate
 // through it (mirrors timeline-store.svelte.ts / chat-store.svelte.ts).
@@ -46,10 +51,17 @@ onDaemonEvent((event) => {
   if (event.type === 'approval_request') {
     if (boundSessionId === null || event.session_id !== boundSessionId) return;
     if (pending.some((p) => p.toolCallId === event.tool_call_id)) return;
+    if (decided.has(event.tool_call_id)) return;
     pending.push(approvalFromEvent(event));
+  } else if (event.type === 'turn_resumed') {
+    // A decision from before this restart may have been lost with it.
+    if (event.session_id === boundSessionId) decided.clear();
+  } else if (event.type === 'error' && event.code === 'no_pending_approval') {
+    decided.clear();
   } else if (event.type === 'tool_result') {
     if (boundSessionId === null || event.session_id !== boundSessionId) return;
     sentRemote.delete(event.tool_call_id);
+    decided.delete(event.tool_call_id);
     dismiss(event.tool_call_id);
     // TD-5268: a child's cards go when the call that started the child returns.
     for (const card of pending.filter((p) => settledBy(p, event.tool_call_id))) {
@@ -65,6 +77,7 @@ onDaemonEvent((event) => {
 function restoreUndelivered(): void {
   for (const approval of sentRemote.values()) {
     if (!isPending(approval.toolCallId)) pending.push(approval);
+    decided.delete(approval.toolCallId);
   }
   sentRemote.clear();
 }
@@ -82,6 +95,7 @@ export function bindApprovals(sessionId: string | null): void {
   boundSessionId = sessionId;
   pending.splice(0, pending.length);
   sentRemote.clear();
+  decided.clear();
 }
 
 function dismiss(toolCallId: string): void {
@@ -106,6 +120,7 @@ function decide(approval: PendingApproval, msg: ClientMessageUnion): void {
   if (!isPending(approval.toolCallId) || !canDecide(approval)) return;
   if (!sendToDaemon(msg)) return;
   if (isBridged(approval.sessionId)) sentRemote.set(approval.toolCallId, approval);
+  decided.add(approval.toolCallId);
   dismiss(approval.toolCallId);
 }
 

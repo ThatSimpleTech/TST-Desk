@@ -679,6 +679,21 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       wait.begin();
       return;
     }
+    case "turn_resumed": {
+      // TD-5587: TST Desk stopped in the middle of this turn and goes on with it. The
+      // reply it was writing is this turn's still, also when the stop closed the row.
+      if (event.session_id !== state.sessionId) return;
+      const reply = state.messages[state.messages.length - 1];
+      if (reply?.role === "assistant") reply.complete = false;
+      const row = currentAssistant(ctx, eventMs(event));
+      if (row.parts?.[row.parts.length - 1]?.kind !== "resumed") {
+        pushPart(row, { kind: "resumed" }, clockOf(event));
+      }
+      state.lastTurnError = null;
+      state.turnState = "running";
+      if (runningCall(state.messages) === undefined) wait.begin();
+      return;
+    }
     case "provider_retry": {
       if (event.session_id !== state.sessionId) return;
       if (event.waiting) {

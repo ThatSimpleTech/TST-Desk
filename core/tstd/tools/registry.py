@@ -183,6 +183,31 @@ class UnknownToolError:
 # ── Tool registry ──────────────────────────────────────────────────────
 
 
+#: What neither changes anything nor sends anything anywhere, besides the calls that run
+#: side by side. The question, the plan and the proposals are put to the person anew.
+_AGAIN = frozenset(
+    {
+        *("ask_user", "exit_plan_mode", "propose_steering_edit", "schedule_propose"),
+        *("fs_read", "task_list", "tool_search", "show_artifact", "consult"),
+        *("browser_wait", "shell_job_output", "shell_job_stop", "delegate_stop"),
+    }
+)
+#: Of those that run side by side, the ones that do more than read.
+_ONCE = frozenset({"delegate", "send_file"})
+
+
+def runs_again(tool: Tool) -> bool:
+    """Whether a call that a restart cut off can simply run once more (TD-5587).
+
+    A tool that is not known here cannot: the agent is told that its call was cut.
+    """
+    if tool.provenance is not None:
+        return tool.read_only
+    if tool.mutates or tool.actuates or tool.name in _ONCE:
+        return False
+    return tool.parallel_safe or tool.name in _AGAIN
+
+
 class ToolRegistry:
     """Registry of all available tools.
 

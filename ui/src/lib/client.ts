@@ -87,6 +87,7 @@ const KNOWN_EVENT_TYPES = new Set([
   "boundary_update",
   "turn_complete",
   "turn_retried", // TD-5530
+  "turn_resumed", // TD-5587
   "provider_retry", // TD-5530
   "tier_state",
   "chat_permissions", // TD-5586

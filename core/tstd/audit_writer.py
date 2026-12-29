@@ -23,7 +23,7 @@ import asyncio
 import contextlib
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -50,6 +50,7 @@ from .protocol import (
 from .protocol import ToolCall as ToolCallEvent
 from .sandbox.proxy import EgressDecision
 from .session import EventSubscriber, Session, SessionEventLog
+from .turn_retry import last_turn
 
 if TYPE_CHECKING:
     from .audit_chain import ChainReport
@@ -404,6 +405,8 @@ class AuditWriter:
         key: str | None = None
         if not (is_classifier or between_turns):
             key = self._turn_keys.setdefault(session_id, uuid.uuid4().hex)
+            if session is not None and session.turn_place is not None:
+                session.turn_place.audit_key = key
         self._enqueue(
             session_id,
             lambda: _write_model_call(self._store, session_id, key, record, is_classifier),
@@ -447,6 +450,21 @@ class AuditWriter:
             # Other event types carry no audit obligation.
 
         return _on_event
+
+    def goes_on(self, sid: str, events: Sequence[DaemonEvent], key: str) -> None:
+        """The chat goes on with a turn that a restart cut (TD-5587). Its model calls stay
+        one turn's, under *key*, and the calls of its log that have no result yet get one
+        now, each under its own name."""
+        if key:
+            self._turn_keys[sid] = key
+        turn = last_turn(events)
+        for event in events:
+            if turn is not None and event.seq < turn.seq:
+                continue
+            if isinstance(event, ToolCallEvent):
+                self._on_tool_call(sid, event)
+            elif isinstance(event, ToolResult):
+                self._pending_calls.get(sid, {}).pop(event.tool_call_id, None)
 
     def _on_tool_call(self, sid: str, event: ToolCallEvent) -> None:
         calls = self._pending_calls.setdefault(sid, {})

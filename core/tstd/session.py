@@ -17,7 +17,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from itertools import chain, pairwise
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, TypeVar, cast
 
 from .abortable import TurnAborted, call_until_abort
 from .approval_record import (
@@ -56,6 +56,8 @@ from .protocol import (
     ConversationReset,
     DaemonEvent,
     LineCommentAnchor,
+    PlanReviewed,
+    QuestionAnswered,
     RunPermissions,
     ShellJobInfo,
     ShellOutput,
@@ -72,7 +74,7 @@ from .protocol import (
 from .protocol import SessionState as SessionStateEvent
 from .protocol import ShellJobs as ShellJobsEvent
 from .protocol import WorkerJobs as WorkerJobsEvent
-from .provider import ChatMessage
+from .provider import ChatMessage, content_as_text
 from .questions import PendingQuestion, resolve_all
 from .reasoning_echo import ReasoningEcho
 from .reply_limit import ReplyLimits
@@ -109,8 +111,12 @@ if TYPE_CHECKING:
     from .steering_proposals import ParkedSteering
     from .todo_loop import TurnTodoLoop
     from .tools.registry import Tool
+    from .turn_place import Keep, TurnFile, TurnPlace
 
 log = get_logger("tstd.session")
+
+#: What the person says to a card of the agent's own.
+_Said = TypeVar("_Said", QuestionAnswered, PlanReviewed)
 
 
 @dataclass(frozen=True)
@@ -352,6 +358,8 @@ class SessionEventLog:
         # Gives the pieces of an answer that wait to be joined (piece_join.py).
         # They came before the next event, whatever that is.
         self.waiting: Callable[[], DaemonEvent | None] | None = None
+        # What a restart does again and the log has from before it (TD-5587).
+        self._again: list[tuple[str, DaemonEvent]] = []
         # A command's streams that hold text: when each has been quiet long
         # enough for it to go out, and the sends of that text (TD-5569).
         self._quiet: dict[tuple[str, str | None, str | None], asyncio.TimerHandle] = {}
@@ -380,6 +388,8 @@ class SessionEventLog:
         Returns:
             The event with its seq set, for convenience.
         """
+        if self._again and (known := self._logged_before(event)) is not None:
+            return known
         # Before the first await, so a stream's chunks are read in the order
         # they are added.
         waiting = self.waiting() if self.waiting is not None else None
@@ -393,6 +403,20 @@ class SessionEventLog:
             self._wait_for_quiet(event)
         # All of it held back: it goes out with a later chunk.
         return events[-1] if events else _redact_event(_with_text(event, ""))
+
+    def expect_again(self, events: Iterable[DaemonEvent]) -> None:
+        """The step a restart cut is done again (TD-5587): what it logged before, *events*,
+        comes again, and each is logged once."""
+        self._again = [(_without_place(event), event) for event in events]
+
+    def _logged_before(self, event: DaemonEvent) -> DaemonEvent | None:
+        """The event that a cut step logged already, when it is the same as *event*."""
+        text = _without_place(_redact_event(event))
+        for index, (known, logged) in enumerate(self._again):
+            if known == text:
+                del self._again[index]
+                return logged
+        return None
 
     def _scrubbed(self, event: DaemonEvent) -> list[DaemonEvent]:
         """What goes into the log for *event*: what its stream lets go, and itself."""
@@ -656,6 +680,11 @@ def _saved_first(event: DaemonEvent) -> bool:
     return isinstance(event, UserTurn | ConversationReset | TurnComplete)
 
 
+def _without_place(event: DaemonEvent) -> str:
+    """What *event* says, without its number and its time."""
+    return f"{event.type} {event.model_dump_json(exclude={'seq', 'ts'})}"
+
+
 def _seq_of(event: DaemonEvent) -> int:
     return event.seq
 
@@ -719,6 +748,12 @@ class Session:
         self._waiting: list[QueuedUserMessage] = []
         self.held_messages: list[QueuedUserMessage] = []
         self._queue_hook: Callable[[list[QueuedUserMessage]], Awaitable[None]] | None = None
+        # TD-5587: where the running turn stands, kept in ``turn.json`` through
+        # ``_turn_hook`` so that a restart goes on with it.
+        self.turn_place: TurnPlace | None = None
+        self._turn_hook: Keep | None = None
+        # Why this chat's loop was cancelled, once it was.
+        self.cancel_reason: str | None = None
         self._queue_lock = asyncio.Lock()
         # TD-5508: the ids of the messages accepted, so a copy the window
         # sends after a reconnect is not a second turn.
@@ -1236,6 +1271,7 @@ class Session:
         *reason* lands on the ``cancelled`` state event. Daemon shutdown
         passes its own so the log does not blame the user (TD-5018).
         """
+        self.cancel_reason = self.cancel_reason or reason
         self._cancel_event.set()
         # Nothing will answer the queued turns now.
         self._open_turns = 0
@@ -1244,6 +1280,8 @@ class Session:
             pending.future.cancel()
         resolve_all(self, "cancelled")
         resolve_plans(self, "cancelled")
+        if self.turn_place is not None and self.cancel_reason != SHUTDOWN_REASON:
+            await self.turn_place.over()
         if self._state in ("running", "awaiting_approval", "paused"):
             await self.set_state("cancelled", reason=reason)
         await self.close_cu_session()
@@ -1294,11 +1332,60 @@ class Session:
                 pending.future.set_result((False, "stopped"))
         resolve_all(self, "stopped")
         resolve_plans(self, "stopped")
+        if self.turn_place is not None and self.turn_in_flight:
+            # TD-5587: a restart takes up no turn that the person stopped, also when it
+            # comes before the turn has ended.
+            await self.turn_place.over()
         if self._state == "paused":
             await self.set_state("running", reason="turn stopped")
         # After the state change, so a loop parked on the pause wakes
         # into ``running`` and seals the turn.
         self._resume_event.set()
+
+    def open_turn_place(self, turn_id: str, stood: TurnFile | None = None) -> TurnPlace:
+        """The place of the turn that begins, or of the one that *stood* there when TST Desk
+        stopped (TD-5587)."""
+        from .turn_place import TurnPlace
+
+        keep = self._turn_hook if self.delegate_depth < 1 else None
+        self.turn_place = TurnPlace(self, turn_id, keep, stood)
+        return self.turn_place
+
+    async def note_card(self, tool_call_id: str) -> None:
+        """A card, a question or a plan of this call is about to open: a restart asks again."""
+        if self.turn_place is not None:
+            await self.turn_place.asks(tool_call_id)
+
+    def asks_again(self, tool_call_id: str) -> bool:
+        """The chat shows a card, a question or a plan of this call from before a restart, and
+        the turn that goes on has yet to open it again (TD-5587)."""
+        if self.turn_place is None or not self.turn_place.will_ask(tool_call_id):
+            return False
+        open_now = (self._pending_approvals, self.pending_questions, self.pending_plans)
+        return not any(tool_call_id in cards for cards in open_now)
+
+    def said_before(self, kind: type[_Said], tool_call_id: str) -> _Said | None:
+        """What the person had answered to this call when a restart cut the step it is in, or
+        None: they are not asked twice (TD-5587)."""
+        if self.turn_place is None or self.turn_place.stood is None:
+            return None
+        for event in reversed(self.event_log.all_events):
+            if isinstance(event, kind) and event.tool_call_id == tool_call_id:
+                return event
+            if isinstance(event, ToolCall) and event.tool_call_id == tool_call_id:
+                return None
+        return None
+
+    @property
+    def does_again(self) -> bool:
+        """The turn does the step again that a restart cut."""
+        return self.turn_place is not None and self.turn_place.stood is not None
+
+    @property
+    def leaves_turn_open(self) -> bool:
+        """TST Desk stops, and the running turn goes on after it: what waits for the person
+        stays unanswered."""
+        return self.turn_place is not None and self.turn_place.leaves
 
     def acknowledge_stop_turn(self) -> None:
         """Drop the stop flag once the loop has finished that turn."""
@@ -1573,6 +1660,7 @@ class Session:
         site = self.browser_site_cards.get(tool_call_id) if worker is None else None
         if site is not None:
             proposed = None
+        await self.note_card(tool_call_id)
         await self.event_log.add(
             ApprovalRequestEvent(
                 session_id=self.id,
@@ -1758,6 +1846,7 @@ class Session:
                 arguments={"path": str(path)},
                 decision_class=DecisionClass.C,
             )
+            await self.note_card(tool_call_id)
             await self.event_log.add(
                 ApprovalRequestEvent(
                     session_id=self.id,
@@ -2311,16 +2400,25 @@ class Session:
     def run_last_turn(self, *, resumed: bool) -> None:
         """Hand the loop the last turn again, with its message where it is.
 
-        *resumed*: the turn never ended. It waited for its model server when
-        TST Desk stopped, and goes on waiting.
+        *resumed*: the turn never ended. TST Desk stopped in the middle of it, and it
+        goes on from there (``turn_place``), waiting for its model server if it did.
         """
         turn = last_turn(self.event_log.all_events)
+        stood = self.turn_place.stood if resumed and self.turn_place is not None else None
         text = turn.content if turn is not None else ""
+        if turn is None and stood is not None:
+            # So long a turn that its start fell out of the log: the conversation has it.
+            asked = [index for index in window_user_turns(self.conversation) if index is not None]
+            text = content_as_text(self.conversation[asked[-1]].content) if asked else ""
         rules = turn.run_permissions if turn is not None else None
         queued = QueuedUserMessage(
             display=text,
             provider=text,
-            id=turn.turn_id if turn is not None else str(uuid.uuid4()),
+            id=turn.turn_id
+            if turn is not None
+            else stood.turn_id
+            if stood is not None
+            else str(uuid.uuid4()),
             run_permissions=RunPermissions(deny=rules.deny) if rules and rules.deny else None,
             retry=True,
             resumed=resumed,
