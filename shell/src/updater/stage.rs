@@ -58,6 +58,35 @@ pub fn note_opened(data_dir: &Path, app: &Path, version: &str) {
     let _ = std::fs::write(opened_record(&updates, app), version);
 }
 
+/// An install that failed after its window had quit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failure {
+    pub version: String,
+    pub why: String,
+}
+
+/// Where the installer writes it: the version, then why.
+pub fn failure_note(updates_dir: &Path) -> PathBuf {
+    updates_dir.join("failed.txt")
+}
+
+/// The failure that no window has told yet; told once.
+pub fn take_failure(data_dir: &Path) -> Option<Failure> {
+    let note = failure_note(&data_dir.join("updates"));
+    let bytes = std::fs::read(&note).ok()?;
+    let _ = std::fs::remove_file(&note);
+    let text = String::from_utf8_lossy(&bytes);
+    // PowerShell begins the file with a byte order mark.
+    let (version, why) = text
+        .trim_start_matches('\u{feff}')
+        .trim()
+        .split_once('\n')?;
+    Some(Failure {
+        version: version.trim().to_string(),
+        why: why.split_whitespace().collect::<Vec<_>>().join(" "),
+    })
+}
+
 /// Remove the folders whose window has quit and whose installer is done.
 /// A package opened in the system installer is not known here.
 pub fn sweep(data_dir: &Path, alive: impl Fn(u32) -> bool) {

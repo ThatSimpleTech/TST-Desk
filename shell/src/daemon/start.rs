@@ -5,8 +5,8 @@ use std::future::Future;
 use std::path::Path;
 use std::time::Duration;
 
-use super::daemon_pid::port_file_is_unrelated;
-use super::{live_port_file, wait_for_port_file, PortFile};
+use super::daemon_pid::{pid_is_alive, port_file_is_unrelated};
+use super::{live_port_file, read_beat, wait_for_port_file, PortFile};
 
 const LOOK_EVERY: Duration = Duration::from_millis(250);
 
@@ -35,6 +35,24 @@ where
             Ok(Start::Another(theirs, joined))
         }
     }
+}
+
+/// Resolves once the daemon this window spawned has ended without listening.
+/// The host waited half a minute for it all the same (TD-5583). While another
+/// daemon is at work in the folder, ours only gave way to it.
+pub(super) async fn ended(dir: &Path, child: &mut tokio::process::Child) -> String {
+    let status = match child.wait().await {
+        Ok(status) => status.to_string(),
+        Err(e) => e.to_string(),
+    };
+    while live_port_file(dir).is_some()
+        || read_beat(dir)
+            .await
+            .is_some_and(|(pid, _)| pid_is_alive(pid))
+    {
+        tokio::time::sleep(LOOK_EVERY).await;
+    }
+    format!("tstd ended while it was starting ({status})")
 }
 
 /// The daemon in the port file, once it answers, when it is not *spawned*
@@ -140,6 +158,37 @@ mod tests {
         end(ours);
         end(silent);
         assert!(matches!(start, Ok(Start::Ours(pf)) if pf.pid == pid));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// EN-89: an engine that ends at once was waited for as long as a slow one.
+    #[tokio::test]
+    async fn a_daemon_that_ended_is_not_waited_for() {
+        let dir = data_dir("ended");
+        let ends = || {
+            let argv = ["/bin/sh", "-c", "exit 3"].map(String::from);
+            spawn_daemon_with(&dir, &argv).unwrap()
+        };
+        let began = std::time::Instant::now();
+        let Err(why) = start_or_join(&dir, ends()).await else {
+            panic!("nobody listens");
+        };
+        assert!(why.contains("exit status: 3"), "{why}");
+        assert!(
+            began.elapsed() < Duration::from_secs(15),
+            "{:?}",
+            began.elapsed()
+        );
+
+        // It gave way to another window's daemon that does not listen yet.
+        let other = daemon();
+        let beat = format!(r#"{{"pid": {}, "progress": 1}}"#, other.id());
+        std::fs::write(dir.join("starting.json"), beat).unwrap();
+        let wait = start_or_join(&dir, ends());
+        assert!(tokio::time::timeout(Duration::from_secs(3), wait)
+            .await
+            .is_err());
+        end(other);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

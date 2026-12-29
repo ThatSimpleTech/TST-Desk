@@ -64,7 +64,7 @@ pub fn ready_detail(version: &str, kind: PackageKind, can_apply: bool) -> String
             PackageKind::AppImage => format!(
                 "TST Desk {version} matches SHA256SUMS.txt. Open the AppImage to run it."
             ),
-            PackageKind::Msi => format!(
+            PackageKind::Msi | PackageKind::Nsis => format!(
                 "TST Desk {version} matches SHA256SUMS.txt. Open the installer. Windows will ask for permission."
             ),
         };
@@ -79,9 +79,34 @@ pub fn ready_detail(version: &str, kind: PackageKind, can_apply: bool) -> String
         PackageKind::Msi => format!(
             "TST Desk {version} matches SHA256SUMS.txt. Restart to run the installer. Windows will ask for permission."
         ),
+        PackageKind::Nsis => {
+            format!("TST Desk {version} matches SHA256SUMS.txt. Restart to run the installer.")
+        }
         PackageKind::Deb => format!(
             "TST Desk {version} matches SHA256SUMS.txt. Open the package to install it."
         ),
+    }
+}
+
+/// What the window that opens after a failed install says.
+pub fn install_failed_detail(version: &str, current: &str, why: &str) -> String {
+    let why = reason(why);
+    format!("TST Desk {version} was not installed: {why}. You still have {current}.")
+}
+
+/// Goes with the next offer to install.
+pub fn last_try_detail(version: &str, why: &str) -> String {
+    format!("The last try to install {version} failed: {}.", reason(why))
+}
+
+/// An installer's reason, with the two codes of Windows Installer that a
+/// person can do something about in words.
+fn reason(why: &str) -> String {
+    let why = why.trim().trim_end_matches('.');
+    match why.rsplit(' ').next() {
+        Some("1602") => format!("{why} (it was cancelled)"),
+        Some("1618") => format!("{why} (Windows was installing something else)"),
+        _ => why.to_string(),
     }
 }
 

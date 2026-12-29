@@ -27,6 +27,8 @@ pub enum PackageKind {
     MacosDmg,
     AppImage,
     Msi,
+    /// `setup.exe`.
+    Nsis,
     Deb,
 }
 
@@ -56,6 +58,8 @@ pub struct Platform {
     pub os: &'static str,
     pub arch: &'static str,
     pub appimage: bool,
+    /// Windows: installed with `setup.exe`, not the `.msi`.
+    pub setup_exe: bool,
 }
 
 pub fn host_platform() -> Platform {
@@ -63,6 +67,10 @@ pub fn host_platform() -> Platform {
         os: std::env::consts::OS,
         arch: std::env::consts::ARCH,
         appimage: std::env::var_os("APPIMAGE").is_some(),
+        setup_exe: cfg!(windows)
+            && super::apply::current_exe().is_ok_and(|exe| {
+                super::apply::installed_by_setup(tauri::utils::platform::bundle_type(), &exe)
+            }),
     }
 }
 
@@ -196,6 +204,14 @@ fn preferred_names(version: &str, platform: &Platform) -> Vec<(String, PackageKi
                 PackageKind::AppImage,
             ),
         ],
+        // The kind it was installed with: the other one would put a second
+        // app beside it, or in its place (TD-5583).
+        ("windows", "x86_64", _) if platform.setup_exe => {
+            vec![(
+                format!("TST.Desk_{version}_x64-setup.exe"),
+                PackageKind::Nsis,
+            )]
+        }
         ("windows", "x86_64", _) => {
             vec![(
                 format!("TST.Desk_{version}_x64_en-US.msi"),
@@ -355,9 +371,9 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 mod copy;
 
 pub use copy::{
-    checksum_failed_detail, downloading_detail, held_detail, managed_toggle_detail, manual_detail,
-    no_release_detail, off_line_detail, policy_broken_detail, ready_detail, unpackaged_detail,
-    up_to_date_detail,
+    checksum_failed_detail, downloading_detail, held_detail, install_failed_detail,
+    last_try_detail, managed_toggle_detail, manual_detail, no_release_detail, off_line_detail,
+    policy_broken_detail, ready_detail, unpackaged_detail, up_to_date_detail,
 };
 
 /// Absent or unreadable means on — the same default as Claude Desktop.

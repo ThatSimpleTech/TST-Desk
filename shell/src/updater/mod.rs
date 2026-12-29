@@ -14,6 +14,8 @@
 
 mod apply;
 mod drive;
+#[cfg(test)]
+mod failed_update_test;
 mod fetch;
 mod managed;
 mod managed_scan;
@@ -77,6 +79,8 @@ struct Inner {
     staged: Option<Staged>,
     /// What the last check says about a release the policy kept back.
     held: Option<String>,
+    /// The install that failed just before this app opened.
+    failed: Option<stage::Failure>,
 }
 
 #[derive(Clone)]
@@ -174,6 +178,21 @@ impl Updater {
         self.emit(app, status);
     }
 
+    /// An installer runs when this app has quit, so the next one tells how it
+    /// went (TD-5583).
+    fn tell_failure(&self, app: &AppHandle, failure: Option<stage::Failure>) {
+        let current = self.snapshot().current;
+        let Some(failure) = failure
+            .filter(|f| plan::compare_versions(&current, &f.version) == std::cmp::Ordering::Less)
+        else {
+            return;
+        };
+        let detail = plan::install_failed_detail(&failure.version, &current, &failure.why);
+        log::warn!("{detail}");
+        self.lock().failed = Some(failure);
+        self.fail(app, true, &detail);
+    }
+
     /// The window shows only what is emitted, so a refused install says why
     /// in the status as well as in the command's error.
     fn allow_install(&self, app: &AppHandle, version: &str) -> Result<(), String> {
@@ -196,6 +215,9 @@ impl Updater {
             return Err("this update opens in the system installer".into());
         }
         self.allow_install(app, &staged.version)?;
+        if !crate::quit_question::may_leave(app, crate::quit_question::Leaving::Update).await {
+            return Ok(self.snapshot());
+        }
         let payload = staged.payload.clone();
         let expected = staged.sha256.clone();
         let actual = tokio::task::spawn_blocking(move || file_sha256(&payload))
@@ -291,6 +313,7 @@ pub fn install(app: &AppHandle) {
             pending: None,
             staged: None,
             held: None,
+            failed: None,
         })),
     });
 }
@@ -306,6 +329,7 @@ pub fn start(app: &AppHandle) {
         let current = Updater::from_app(app).snapshot().current;
         stage::note_opened(&data_dir, &PathBuf::from(appimage), &current);
     }
+    Updater::from_app(app).tell_failure(app, stage::take_failure(&data_dir));
     if cfg!(debug_assertions) {
         return;
     }

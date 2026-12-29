@@ -13,6 +13,7 @@ mod edit_menu;
 mod nav_guard;
 mod open_check;
 mod quick_entry;
+mod quit_question;
 mod read_text;
 mod received_files;
 mod sent_files;
@@ -45,7 +46,6 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_notification::NotificationExt;
-use tauri_plugin_opener::OpenerExt;
 
 /// Set at the start of [`request_quit`] so CloseRequested during Quit
 /// does not hide, and a second ExitRequested is allowed to finish.
@@ -77,20 +77,19 @@ fn get_daemon_info(state: tauri::State<DaemonHandle>) -> Option<serde_json::Valu
 /// pane links out to the workspace ledger file). Goes through the opener
 /// plugin already registered on the app (TD-4809): its per-platform
 /// implementation never routes the path through a shell, so a path is
-/// always one argv element — nothing to inject, no quoting to get right.
+/// always one argv element. A file that the system would run is shown in
+/// an editor or its folder (TD-5583).
 #[tauri::command]
 fn open_path(app: tauri::AppHandle, path: String) -> Result<(), String> {
     // PKG-12: checked here, at call time; the window has no open-path grant.
-    let real = open_check::openable(&path)?;
-    app.opener()
-        .open_path(real.to_string_lossy(), None::<&str>)
-        .map_err(|e| format!("Could not open {}: {e}", real.display()))
+    let real = sent_files::for_opener(open_check::openable(&path)?);
+    open_check::open(&app, &real).map_err(|e| format!("Could not open {}: {e}", real.display()))
 }
 
 /// Palette / menu **Quit TST Desk** (TD-2903). Same path as Cmd+Q.
 #[tauri::command]
 fn quit_app(app: tauri::AppHandle) {
-    request_quit(&app);
+    quit_question::quit(&app);
 }
 
 /// Dock / taskbar badge while a hidden session is still working (TD-2904).
@@ -218,7 +217,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
             "tray-new-window" => {
                 let _ = open_desk_window(app);
             }
-            "tray-quit" => request_quit(app),
+            "tray-quit" => quit_question::quit(app),
             _ => {}
         })
         .on_tray_icon_event(|tray_icon, event| {
@@ -235,6 +234,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Quits without a question; a person's Quit is [`quit_question::quit`].
 pub(crate) fn request_quit(app: &tauri::AppHandle) {
     if !begin_quit() {
         // A relaunch may be waiting for tstd to stop: Quit then means quit,
@@ -450,6 +450,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_daemon_info,
+            daemon::again::daemon_status,
+            daemon::again::start_engine_again,
             open_path,
             read_text_file,
             sent_files::sent_file_status,
@@ -486,7 +488,7 @@ pub fn run() {
             browser::browser_tabs,
         ])
         .on_menu_event(|app, event| match event.id().as_ref() {
-            "quit-tst-desk" => request_quit(app),
+            "quit-tst-desk" => quit_question::quit(app),
             "check-for-updates" => updater::on_menu(app),
             id => {
                 if let Some(command) = edit_menu::command_for(id) {
@@ -527,7 +529,7 @@ pub fn run() {
                     }
                     CloseAction::Shutdown => {
                         api.prevent_close();
-                        request_quit(window.app_handle());
+                        quit_question::quit(window.app_handle());
                     }
                 }
             }
@@ -551,7 +553,7 @@ pub fn run() {
                         }
                         ExitAction::Shutdown => {
                             api.prevent_exit();
-                            request_quit(app_handle);
+                            quit_question::quit(app_handle);
                         }
                     }
                 }

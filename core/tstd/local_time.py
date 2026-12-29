@@ -9,7 +9,9 @@ matches, and a turn once sent is never rewritten.
 
 from __future__ import annotations
 
+import ctypes
 import os
+import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -40,15 +42,38 @@ def known_zone(raw: str | None) -> str | None:
     return name
 
 
+def _icu_zone(icu: Any) -> str | None:
+    """The zone of this computer as the library *icu* names it."""
+    # The first reads the computer's setting anew each time; older ones lack it.
+    ask = getattr(icu, "ucal_getHostTimeZone", None) or icu.ucal_getDefaultTimeZone
+    name = (ctypes.c_uint16 * 128)()
+    error = ctypes.c_int(0)
+    length = ask(name, ctypes.c_int32(len(name)), ctypes.byref(error))
+    if error.value > 0 or not 0 < length < len(name):
+        return None
+    return known_zone(bytes(name)[: 2 * length].decode("utf-16-le", "replace"))
+
+
+def _windows_zone() -> str | None:
+    """Windows keeps names of its own; its ICU knows the IANA name (TD-5583)."""
+    root = os.environ.get("SYSTEMROOT", r"C:\Windows")
+    try:
+        # Part of Windows since 10, version 1903.
+        return _icu_zone(ctypes.CDLL(rf"{root}\System32\icu.dll"))
+    except (OSError, AttributeError):
+        return None
+
+
 def local_zone() -> str | None:
     """This computer's IANA zone, or None when it does not name one.
 
-    Windows keeps names of its own, so there it is None: the window sends the
-    zone, and without one the line still has the local time and its offset.
+    Without one the line still has the local time and its offset.
     """
     env = os.environ.get("TZ")
     if env:
         return known_zone(env.removeprefix(":"))
+    if sys.platform == "win32":
+        return _windows_zone()
     # A link into the zone database on Linux and macOS; its target is the name.
     target = os.path.realpath(_LOCALTIME)
     if _ZONEINFO in target and (found := known_zone(target.rpartition(_ZONEINFO)[2])):

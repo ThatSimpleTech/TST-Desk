@@ -270,6 +270,25 @@ pub fn kill_spawned_group(leader_pid: u32) {
     }
 }
 
+/// Stop an engine this host only attached to, with a new one asked for
+/// (EN-88). Its pid is the one in the port file, and in a packaged app that
+/// is not the leader of the group: the group signal reaches nobody then.
+pub fn stop_attached(pid: u32, force: bool) {
+    if force {
+        kill_spawned_group(pid);
+    } else {
+        term_spawned_group(pid);
+    }
+    #[cfg(unix)]
+    if let Some(target) = group_target(pid) {
+        let signal = if force { libc::SIGKILL } else { libc::SIGTERM };
+        // SAFETY: kill(2) takes plain integers; the pid is above 1.
+        unsafe {
+            libc::kill(-target, signal);
+        }
+    }
+}
+
 /// The process-group id `kill(2)` should get for `leader_pid`, negated.
 /// `None` for 0 and 1: `kill(0)` is our own group and `kill(-1)` is every
 /// process we may signal, so neither may ever be a daemon's group.

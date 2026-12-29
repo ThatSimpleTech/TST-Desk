@@ -184,7 +184,7 @@ pub(crate) fn open_target_with(
 /// On Windows `fs::canonicalize` gives `\\?\C:\...`, and many apps that
 /// ShellExecuteExW hands that form to as `%1` (Photos, Office, older PDF
 /// readers) cannot open it, so the opener gets the plain form.
-fn for_opener(path: PathBuf) -> PathBuf {
+pub(crate) fn for_opener(path: PathBuf) -> PathBuf {
     #[cfg(windows)]
     if let Some(plain) = path.to_str().and_then(without_verbatim) {
         return PathBuf::from(plain);
@@ -278,9 +278,7 @@ pub fn sent_file_open(
         &session_id,
         &artifact_id,
     )?;
-    app.opener()
-        .open_path(path.to_string_lossy(), None::<&str>)
-        .map_err(|e| format!("no_app: {e}"))
+    crate::open_check::open(&app, &path).map_err(|e| format!("no_app: {e}"))
 }
 
 #[tauri::command]

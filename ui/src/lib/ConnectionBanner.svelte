@@ -1,6 +1,12 @@
 <script lang="ts">
 	import { ws, daemon, pairAgain, remoteAttach } from './connection-status.svelte.js';
-	import { bannerLabel, bannerOffersPairAgain, bannerTone } from './connection-banner';
+	import {
+		bannerLabel,
+		bannerOffersEngineStart,
+		bannerOffersPairAgain,
+		bannerTone,
+	} from './connection-banner';
+	import { engine, startEngineAgain } from './engine-watch.svelte.js';
 	import { isTauri } from './open-file';
 	import { states } from './looks/parts';
 
@@ -14,11 +20,14 @@
 	let remote = $derived(
 		phone ? { unreachable: remoteAttach.unreachable, note: remoteAttach.note } : {},
 	);
+	// TD-5583: an engine on this computer that is silent or does not stay up.
+	let here = $derived(phone ? {} : { restart: daemon.restart, quiet: engine.quiet });
 	let label = $derived(
-		bannerLabel(ws.state, daemon.state, phone ? remoteAttach.desktopName : null, remote),
+		bannerLabel(ws.state, daemon.state, phone ? remoteAttach.desktopName : null, remote, here),
 	);
-	let tone = $derived(bannerTone(ws.state, daemon.state, remote));
+	let tone = $derived(bannerTone(ws.state, daemon.state, remote, here));
 	let offerPairAgain = $derived(phone && bannerOffersPairAgain(ws.state, remote));
+	let offerEngineStart = $derived(bannerOffersEngineStart(daemon.state, here));
 
 	// Connected is the normal state and shows nothing at all: a healthy
 	// socket is not news, and a permanent green dot only teaches the eye to
@@ -26,7 +35,7 @@
 	// this same spot, so the header changes exactly when something is wrong.
 	// The live region stays mounted either way, so assistive tech hears the
 	// transition in both directions.
-	let quiet = $derived(ws.state === 'connected');
+	let quiet = $derived(ws.state === 'connected' && !engine.quiet);
 
 	let hint = $derived(
 		daemon.state === 'crashed' && daemon.restart > 0
@@ -55,6 +64,10 @@
 </span>
 {#if offerPairAgain}
 	<button class="pair-again" data-part="connection-pair-again link-button" type="button" onclick={pairAgain}>Pair again</button>
+{/if}
+{#if offerEngineStart}
+	<!-- The same part as "Pair again": the looks place and draw both alike. -->
+	<button class="pair-again" data-part="connection-pair-again link-button" type="button" onclick={startEngineAgain}>Start the engine again</button>
 {/if}
 
 <style>

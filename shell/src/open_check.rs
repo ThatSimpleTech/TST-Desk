@@ -7,8 +7,16 @@
 //! in whichever workspace the person picked), the host checks each path when
 //! it is asked: it must exist, and it must not be something the OS opener
 //! would run instead of show.
+//!
+//! What "open" does with a file depends on the system. Windows runs a `.bat`
+//! or `.js`, so a click on a name in the chat could run what an agent had
+//! written (TD-5583). [`open`] shows such a file in the text editor there, or
+//! in its folder when it is not text.
 
 use std::path::{Path, PathBuf};
+
+use tauri::AppHandle;
+use tauri_plugin_opener::OpenerExt;
 
 /// Binary installers and OS launchers that should not be launched blindly.
 /// Source code and scripts (`.js`, `.sh`, `.py`, `.ps1`, etc.) open normally in
@@ -17,6 +25,100 @@ const RUNNABLE: &[&str] = &[
     "desktop", "app", "appimage", "bin", "exe", "com", "msi", "msp", "scr", "lnk", "url", "deb",
     "rpm", "pkg", "dmg", "apk", "reg",
 ];
+
+/// Text that Windows runs when it is opened: by itself, or once the program
+/// for it is installed (Python, Git, Perl, Ruby, PHP, Tcl, AutoHotkey).
+const WINDOWS_RUNS_TEXT: &[&str] = &[
+    "bat", "cmd", "vbs", "vbe", "js", "jse", "mjs", "cjs", "wsf", "wsh", "ws", "hta", "sct", "py",
+    "pyw", "sh", "bash", "zsh", "pl", "rb", "rbw", "php", "tcl", "ahk",
+];
+/// The same for files that no text editor shows.
+const WINDOWS_RUNS_OTHER: &[&str] = &[
+    "jar",
+    "jnlp",
+    "pif",
+    "cpl",
+    "msc",
+    "chm",
+    "scf",
+    "gadget",
+    "application",
+    "appref-ms",
+    "settingcontent-ms",
+    "diagcab",
+    "pyz",
+    "pyzw",
+    "pyc",
+    "pyo",
+    "xll",
+    "msix",
+    "appx",
+    "msixbundle",
+    "appxbundle",
+    "appinstaller",
+];
+/// Terminal runs these on macOS.
+const MACOS_RUNS_TEXT: &[&str] = &["command", "tool", "terminal"];
+/// Folders that macOS starts as programs.
+const MACOS_PROGRAMS: &[&str] = &["app", "workflow", "action", "prefpane"];
+
+/// How a file is shown to the person who clicked on its name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Show {
+    /// With the program the system has for it.
+    Program,
+    TextEditor,
+    InFolder,
+}
+
+/// `os` is `std::env::consts::OS`, so that every system can be tested on one.
+fn show_on(os: &str, path: &Path, is_dir: bool) -> Show {
+    // Windows drops spaces and dots at the end of a name.
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let ext = name
+        .trim_end_matches([' ', '.'])
+        .rsplit_once('.')
+        .map(|(_, ext)| ext)
+        .unwrap_or_default();
+    match os {
+        "windows" if !is_dir && WINDOWS_RUNS_TEXT.contains(&ext) => Show::TextEditor,
+        "windows" if !is_dir && WINDOWS_RUNS_OTHER.contains(&ext) => Show::InFolder,
+        "macos" if !is_dir && MACOS_RUNS_TEXT.contains(&ext) => Show::TextEditor,
+        "macos" if is_dir && MACOS_PROGRAMS.contains(&ext) => Show::InFolder,
+        _ => Show::Program,
+    }
+}
+
+/// Show a checked file or folder; never run it.
+pub(crate) fn open(app: &AppHandle, path: &Path) -> Result<(), String> {
+    let opener = app.opener();
+    let text = path.to_string_lossy();
+    let os = std::env::consts::OS;
+    match show_on(os, path, path.is_dir()) {
+        Show::Program => opener.open_path(text, None::<&str>),
+        Show::TextEditor => {
+            let (file, editor) = text_editor(os, &text);
+            opener.open_path(file, Some(editor))
+        }
+        Show::InFolder => opener.reveal_item_in_dir(path),
+    }
+    .map_err(|e| e.to_string())
+}
+
+/// The file and the editor that is always there. By its full path on
+/// Windows, and the file in quotes: it becomes a command line, and a file
+/// name there cannot hold a quote.
+fn text_editor(os: &str, file: &str) -> (String, String) {
+    if os != "windows" {
+        return (file.to_string(), "TextEdit".into());
+    }
+    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    let editor = format!(r"{root}\System32\notepad.exe");
+    (format!("\"{file}\""), editor)
+}
 
 /// The canonical path to open, or why it is refused (a sentence for a toast).
 pub fn openable(path: &str) -> Result<PathBuf, String> {
@@ -100,6 +202,50 @@ mod tests {
         assert!(openable(dir.to_str().unwrap()).is_ok());
     }
 
+    /// m-click-runs: an agent writes `build.bat`, the person clicks on its
+    /// name, and Windows runs it.
+    #[test]
+    fn a_click_never_runs_a_file() {
+        let show = |os: &str, name: &str| show_on(os, Path::new(name), false);
+        for name in [
+            "a.bat", "a.CMD", "a.vbs", "index.js", "a.wsf", "a.hta", "a.py", "a.sh",
+        ] {
+            assert_eq!(show("windows", name), Show::TextEditor, "{name}");
+        }
+        // Windows opens these as `a.bat` too.
+        assert_eq!(show("windows", "a.bat. ."), Show::TextEditor);
+        for name in ["a.jar", "a.pif", "a.msc", "a.chm", "a.pyz"] {
+            assert_eq!(show("windows", name), Show::InFolder, "{name}");
+        }
+        for name in ["a.md", "run.ps1", "a.html", "a.ts", "bat", "notes"] {
+            assert_eq!(show("windows", name), Show::Program, "{name}");
+        }
+        assert_eq!(show("macos", "a.command"), Show::TextEditor);
+        // An editor is the program for these on the other systems.
+        for name in ["index.js", "a.py", "a.sh", "a.bat"] {
+            assert_eq!(show("linux", name), Show::Program, "{name}");
+            assert_eq!(show("macos", name), Show::Program, "{name}");
+        }
+    }
+
+    #[test]
+    fn notepad_gets_a_path_with_spaces_as_one() {
+        let (file, editor) = text_editor("windows", r"C:\my work\a.bat");
+        assert_eq!(file, r#""C:\my work\a.bat""#);
+        assert!(editor.ends_with(r"\System32\notepad.exe"), "{editor}");
+        let mac = text_editor("macos", "/w/a b.command");
+        assert_eq!(mac, ("/w/a b.command".into(), "TextEdit".into()));
+    }
+
+    #[test]
+    fn a_folder_that_is_a_program_is_shown_not_started() {
+        let show = |os: &str, name: &str| show_on(os, Path::new(name), true);
+        assert_eq!(show("macos", "/w/Tool.app"), Show::InFolder);
+        assert_eq!(show("macos", "/w/src"), Show::Program);
+        assert_eq!(show("windows", r"next.js"), Show::Program);
+        assert_eq!(show("linux", "/w/Tool.app"), Show::Program);
+    }
+
     #[test]
     fn a_missing_path_is_refused_with_a_sentence() {
         let err = openable("/nonexistent/tst/nowhere.md").unwrap_err();
@@ -110,7 +256,13 @@ mod tests {
     #[test]
     fn binary_installers_and_launchers_are_refused() {
         let dir = scratch("run");
-        for name in ["evil.desktop", "Install.EXE", "pkg.msi", "x.appimage", "app.dmg"] {
+        for name in [
+            "evil.desktop",
+            "Install.EXE",
+            "pkg.msi",
+            "x.appimage",
+            "app.dmg",
+        ] {
             let file = dir.join(name);
             fs::write(&file, "x").unwrap();
             let err = openable(file.to_str().unwrap()).unwrap_err();

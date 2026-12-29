@@ -8,6 +8,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
+use tauri::utils::config::BundleType;
+
 use super::plan::PackageKind;
 use super::stage;
 
@@ -90,7 +92,7 @@ pub fn assess(kind: PackageKind, exe: &Path) -> ApplyTarget {
                 dest: None,
             },
         },
-        PackageKind::Msi => ApplyTarget {
+        PackageKind::Msi | PackageKind::Nsis => ApplyTarget {
             packaged: true,
             can_apply: true,
             can_open_installer: false,
@@ -111,6 +113,16 @@ fn unpackaged() -> ApplyTarget {
         can_apply: false,
         can_open_installer: false,
         dest: None,
+    }
+}
+
+/// Whether this app was installed with `setup.exe` (NSIS). The bundler writes
+/// into the program what it is packed in; an app without that mark is told by
+/// the uninstaller, which only `setup.exe` puts beside it.
+pub fn installed_by_setup(mark: Option<BundleType>, exe: &Path) -> bool {
+    match mark {
+        Some(mark) => mark == BundleType::Nsis,
+        None => exe.with_file_name("uninstall.exe").is_file(),
     }
 }
 
@@ -176,12 +188,23 @@ pub fn extract_macos_app(_dmg: &Path, _dest_dir: &Path) -> Result<PathBuf, Strin
     Err("disk images are only installed on macOS".into())
 }
 
-const MACOS_HELPER: &str = r#"#!/bin/bash
-# Args: pid, staged.app, dest.app. Paths are arguments so nothing here is expanded.
-set -euo pipefail
+// Each helper opens the app again whatever becomes of the copy, and leaves a
+// note for the next window when it failed (TD-5583, `stage::take_failure`).
+// Before, a failed copy ended the helper: no app, and no word about it.
+
+pub(super) const MACOS_HELPER: &str = r#"#!/bin/bash
+# Args: pid, staged.app, dest.app, version, note. Paths are arguments so
+# nothing here is expanded.
+set -uo pipefail
 pid="$1"
 src="$2"
 dest="$3"
+version="$4"
+note="$5"
+failed() {
+  echo "$1" >&2
+  printf '%s\n%s\n' "$version" "$1" > "$note"
+}
 i=0
 while [ "$i" -lt 120 ]; do
   if ! kill -0 "$pid" 2>/dev/null; then
@@ -191,22 +214,27 @@ while [ "$i" -lt 120 ]; do
   sleep 0.5
 done
 if kill -0 "$pid" 2>/dev/null; then
-  echo "TST Desk did not exit" >&2
+  failed "TST Desk did not quit"
   exit 1
 fi
 parent="$(dirname "$dest")"
 base="$(basename "$dest")"
 old="$parent/.$base.previous"
 rm -rf "$old"
-mv "$dest" "$old"
-if ditto "$src" "$dest"; then
-  xattr -dr com.apple.quarantine "$dest" 2>/dev/null || true
-  rm -rf "$old"
-  open "$dest"
+if why="$(mv "$dest" "$old" 2>&1)"; then
+  if why="$(ditto "$src" "$dest" 2>&1)"; then
+    xattr -dr com.apple.quarantine "$dest" 2>/dev/null || true
+    rm -rf "$old"
+  else
+    failed "${why:-the app could not be copied}"
+    # Half a copy: the old app would be moved into it.
+    rm -rf "$dest"
+    mv "$old" "$dest"
+  fi
 else
-  mv "$old" "$dest" || true
-  exit 1
+  failed "${why:-the old app could not be moved aside}"
 fi
+open "$dest"
 "#;
 
 pub(super) const APPIMAGE_HELPER: &str = r#"#!/bin/bash
@@ -216,6 +244,11 @@ src="$2"
 dest="$3"
 version="$4"
 record="$5"
+note="${6:-/dev/null}"
+failed() {
+  echo "$1" >&2
+  printf '%s\n%s\n' "$version" "$1" > "$note" || true
+}
 i=0
 while [ "$i" -lt 120 ]; do
   if ! kill -0 "$pid" 2>/dev/null; then
@@ -225,7 +258,7 @@ while [ "$i" -lt 120 ]; do
   sleep 0.5
 done
 if kill -0 "$pid" 2>/dev/null; then
-  echo "TST Desk did not exit" >&2
+  failed "TST Desk did not quit"
   exit 1
 fi
 # Two windows can restart together with different downloads: one installer at
@@ -244,28 +277,58 @@ if [ "$newest" = "$version" ]; then
   done
   tmp="$dest.tst-new.$$"
   trap 'rm -f "$tmp"' EXIT
-  cp -f "$src" "$tmp"
-  chmod +x "$tmp"
-  mv -f "$tmp" "$dest"
-  printf '%s\n' "$version" > "$record"
+  if why="$( { cp -f "$src" "$tmp" && chmod +x "$tmp" && mv -f "$tmp" "$dest"; } 2>&1 )"; then
+    printf '%s\n' "$version" > "$record" || true
+  else
+    failed "${why:-the new version could not be copied}"
+  fi
 fi
 exec 9>&-
 nohup "$dest" >/dev/null 2>&1 &
 exit 0
 "#;
 
-const MSI_HELPER: &str = r#"param(
+/// For the `.msi` and for `setup.exe`. The path goes in quotes: msiexec got
+/// `/i C:\Users\Jane Doe\...` as two arguments and refused it.
+const WINDOWS_HELPER: &str = r#"param(
   [Parameter(Mandatory = $true)][int]$WaitPid,
-  [Parameter(Mandatory = $true)][string]$Msi
+  [Parameter(Mandatory = $true)][string]$Installer,
+  [Parameter(Mandatory = $true)][string]$App,
+  [Parameter(Mandatory = $true)][string]$Version,
+  [Parameter(Mandatory = $true)][string]$Note
 )
+function Write-Failure([string]$Why) {
+  Write-Output $Why
+  Set-Content -LiteralPath $Note -Encoding UTF8 -Value @($Version, $Why)
+}
 $deadline = (Get-Date).AddMinutes(2)
 while (Get-Process -Id $WaitPid -ErrorAction SilentlyContinue) {
-  if ((Get-Date) -gt $deadline) { exit 1 }
+  if ((Get-Date) -gt $deadline) {
+    Write-Failure "TST Desk did not quit"
+    exit 1
+  }
   Start-Sleep -Milliseconds 500
 }
-$proc = Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" -ArgumentList @("/i", $Msi, "/passive", "/norestart") -Wait -PassThru
-if ($proc.ExitCode -ne 0 -and $proc.ExitCode -ne 3010) { exit $proc.ExitCode }
+$code = 0
+try {
+  if ([System.IO.Path]::GetExtension($Installer) -eq ".msi") {
+    $program = "$env:SystemRoot\System32\msiexec.exe"
+    $options = @("/i", "`"$Installer`"", "/passive", "/norestart")
+  } else {
+    $program = $Installer
+    $options = @("/P", "/UPDATE")
+  }
+  $proc = Start-Process -FilePath $program -ArgumentList $options -Wait -PassThru -ErrorAction Stop
+  $code = $proc.ExitCode
+  if ($code -ne 0 -and $code -ne 3010) {
+    Write-Failure "the installer ended with code $code"
+  }
+} catch {
+  $code = 1
+  Write-Failure $_.Exception.Message
+}
 $candidates = @(
+  $App,
   "$env:ProgramFiles\TST Desk\tst-desk.exe",
   "${env:ProgramFiles(x86)}\TST Desk\tst-desk.exe",
   "$env:LOCALAPPDATA\TST Desk\tst-desk.exe"
@@ -273,10 +336,10 @@ $candidates = @(
 foreach ($exe in $candidates) {
   if (Test-Path -LiteralPath $exe) {
     Start-Process -FilePath $exe
-    exit 0
+    break
   }
 }
-exit 0
+exit $code
 "#;
 
 fn write_script(dir: &Path, name: &str, body: &str) -> Result<PathBuf, String> {
@@ -331,13 +394,14 @@ pub fn spawn_helper(
                 .arg(&pid)
                 .arg(src)
                 .arg(dest)
+                .arg(version)
                 .stdin(Stdio::null())
                 .stdout(log)
                 .stderr(err);
             if kind == PackageKind::AppImage {
-                cmd.arg(version)
-                    .arg(stage::opened_record(updates_dir, dest));
+                cmd.arg(stage::opened_record(updates_dir, dest));
             }
+            cmd.arg(stage::failure_note(updates_dir));
             // TD-5427: the new version decides about compositing itself.
             crate::webview_watch::drop_own_variable(&mut cmd);
             #[cfg(unix)]
@@ -349,15 +413,21 @@ pub fn spawn_helper(
                 .map(|child| child.id())
                 .map_err(|e| format!("could not start the installer: {e}"))
         }
-        PackageKind::Msi => {
-            let script = write_script(stage, "apply-windows.ps1", MSI_HELPER)?;
+        PackageKind::Msi | PackageKind::Nsis => {
+            let script = write_script(stage, "apply-windows.ps1", WINDOWS_HELPER)?;
             let mut cmd = std::process::Command::new("powershell");
             cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
                 .arg(&script)
                 .arg("-WaitPid")
                 .arg(&pid)
-                .arg("-Msi")
+                .arg("-Installer")
                 .arg(src)
+                .arg("-App")
+                .arg(current_exe()?)
+                .arg("-Version")
+                .arg(version)
+                .arg("-Note")
+                .arg(stage::failure_note(updates_dir))
                 .stdin(Stdio::null())
                 .stdout(log)
                 .stderr(err);
@@ -386,6 +456,20 @@ mod tests {
         let bundle = macos_bundle_from_exe(exe).unwrap();
         assert_eq!(bundle, Path::new("/Applications/TST Desk.app"));
         assert!(macos_bundle_from_exe(Path::new("/usr/local/bin/tst-desk")).is_none());
+    }
+
+    /// m-win-msi: the updater put the .msi beside an app from `setup.exe`.
+    #[test]
+    fn setup_exe_is_told_from_the_msi() {
+        let dir = std::env::temp_dir().join(format!("tst-5583-setup-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("tst-desk.exe");
+        assert!(!installed_by_setup(None, &exe));
+        assert!(installed_by_setup(Some(BundleType::Nsis), &exe));
+        std::fs::write(dir.join("uninstall.exe"), "").unwrap();
+        assert!(installed_by_setup(None, &exe));
+        assert!(!installed_by_setup(Some(BundleType::Msi), &exe));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

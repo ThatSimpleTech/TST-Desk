@@ -143,13 +143,18 @@ across a set-aside's new connection) and applies the key at start and on every c
 
 **The host (`shell/`)** manages the window and the daemon process lifecycle: it resolves the
 `tstd` binary, attaches when `port.json` names a live listener, and otherwise spawns with
-`--data-dir` and `--parent-pid`. It probes the handshake and
-supervises with a bounded restart budget. Closing the window hides it and leaves `tstd`
-running; Quit still shuts the daemon down and reaps the process group. It also exposes the
+`--data-dir` and `--parent-pid`. It probes the handshake and supervises: a daemon that ends is
+started again, three times quickly and then with a pause that grows to half an hour, for as long
+as the app is open (TD-5583). A daemon that runs but answers nothing is not restarted; the window
+says so and offers "Start the engine again" (`start_engine_again`). Closing the window hides it and
+leaves `tstd` running; Quit shuts down the daemon this host started and reaps the process group. A
+host that only attached closes its own connection and leaves the daemon to its owner. Quit and
+"Restart to update" ask first while turns are open. The host also exposes the
 daemon's port and token to the webview through a Tauri command, so the window never reads the
 port file itself. AGENTS.md §6
 states the rule plainly: *"Keep it thin. … Business logic belongs in Python."* The host never
-parses a protocol message beyond checking for `hello_ack`. When you find yourself wanting to add
+parses a protocol message beyond checking for `hello_ack` and, before Quit, counting the busy rows
+of one `session_list`. When you find yourself wanting to add
 a decision to the Rust side, that is the signal that it belongs in `tstd` instead.
 
 One correction to the layout you may have read elsewhere: **the keychain is not in the host.**

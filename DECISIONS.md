@@ -24633,3 +24633,30 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
   the rules are in force.
 - A search page counts as "nothing found" by its words in English or Spanish, or by its markup in any language.
   Everything else without a result is an error the agent sees, also when a site says "nothing" in other words.
+
+## 2026-12-28 — TD-5583: the outer app: start, quit, restart and update (Class B)
+
+- An engine that runs and is silent is never restarted by the app. The window says so after a minute, four missed
+  pings, and offers the button. Other option: restart it. An engine that is only slow would lose the work of its
+  agents. The minute counts anew after the computer slept.
+- The host goes on trying to start the engine, with pauses of 30 s that double up to half an hour. Other option: a try
+  every few seconds. On Windows a packaged engine that has to be stopped while it starts leaves some 90 MB in the temp
+  folder each time. The button starts at once and begins the count anew.
+- An engine has to live for a minute before its earlier failures are forgotten. They were forgotten at each connection,
+  so an engine that died a second after its start was started again without end and without a word.
+- The question at Quit is the host's, not the window's: the tray and the menu quit without a window. The host asks the
+  engine for its list of chats and counts those at work. An engine that doesn't answer within 3 s can't be asked, and
+  the app quits as before.
+- The end of a computer session, a quit from the Dock and a kill ask nothing: they give the app no time for it.
+- A window that attached leaves the engine to its owner, also when it restarts for an update. It then attaches to the
+  same engine again, in the version that runs.
+- An installer runs when the app is gone, so it writes a failure into `updates/failed.txt` and the next window tells it
+  once. Other option: only the log. Nobody looks there.
+- Windows and macOS decide by a file's ending what a click does. Other option: ask the system what kind of file it is.
+  That answer can be "a program" only after the click. A script opens in the editor of the system even if the person
+  chose another one: the chosen one can be the program that runs it.
+- What an app on Windows was installed with is read from the mark the bundler leaves in the program, else from the
+  `uninstall.exe` beside it.
+- The name of the time zone on Windows comes from the ICU library that is part of it since version 1903 of Windows 10.
+  Other option: a table of names. It would have to be kept up to date. An older Windows has the distance from UTC, as
+  before.

@@ -47,6 +47,7 @@ import {
 } from "./phone-pairing";
 import { StoreRetry, UnreachableWatch } from "./remote-watch";
 import { UNREACHABLE_AFTER_MS } from "./connection-banner";
+import { EngineWatch } from "./engine-watch.svelte.js";
 import { hub, noteHandshake } from "./hub.svelte.js";
 import { refusedForBridged } from "./bridged-id";
 import { unsentNotice } from "./unsent";
@@ -72,7 +73,9 @@ let unlistenDaemon: UnlistenFn | null = null;
 let client: ProtocolClient | null = null;
 
 export const ws = $state<{ state: ConnectionState }>({ state: "disconnected" });
-export const daemon = $state<DaemonStatus>({ state: "stopped", port: null, restart: 0 });
+// "starting" until the host says otherwise: the banner began with "Couldn't
+// start the daemon" (TD-5583).
+export const daemon = $state<DaemonStatus>({ state: "starting", port: null, restart: 0 });
 // Latest validated daemon event, for subscribers that want the stream.
 export const lastEvent = $state<{ event: DaemonEventUnion | null }>({ event: null });
 
@@ -92,6 +95,32 @@ const storeRetry = new StoreRetry(reopenSavedTarget, () => {
 const unreachable = new UnreachableWatch(UNREACHABLE_AFTER_MS, (on) => {
   remoteAttach.unreachable = on;
 });
+
+const engineWatch = new EngineWatch(() => client?.heardAt ?? 0);
+
+/** What the host says about the engine it looks after. */
+function takeHostStatus(status: DaemonStatus): void {
+  daemon.state = status.state;
+  daemon.port = status.port;
+  daemon.restart = status.restart;
+  engineWatch.told(status.state);
+  if (status.state === "connected") client?.wake();
+}
+
+/** Follow the host. What it said before this window listened is asked for,
+ *  unless it says something newer first. */
+async function followHost(): Promise<void> {
+  const { listen } = await import("@tauri-apps/api/event");
+  let told = false;
+  unlistenDaemon = await listen<DaemonStatus>("daemon-status", (ev) => {
+    told = true;
+    takeHostStatus(ev.payload);
+  });
+  const { invoke } = await import("@tauri-apps/api/core");
+  void invoke<DaemonStatus | null>("daemon_status").then((said) => {
+    if (said && !told && unlistenDaemon !== null) takeHostStatus(said);
+  });
+}
 
 bindPairingHost({
   saved: () => remoteTarget ?? loadStoredTarget(),
@@ -535,16 +564,7 @@ export function connectRemote(wsUrl: string, token: string): boolean {
 /** Bring the daemon connection up and start following host supervision events. */
 export async function connect(): Promise<void> {
   if (isTauri()) {
-    if (unlistenDaemon === null) {
-      const { listen } = await import("@tauri-apps/api/event");
-      unlistenDaemon = await listen<DaemonStatus>("daemon-status", (ev) => {
-        const payload = ev.payload;
-        daemon.state = payload.state;
-        daemon.port = payload.port;
-        daemon.restart = payload.restart;
-        if (payload.state === "connected") client?.wake();
-      });
-    }
+    if (unlistenDaemon === null) await followHost();
   } else {
     watchPairing();
     if (remoteTarget === null) {
@@ -572,6 +592,7 @@ export function disconnect(): void {
   clearNotifications();
   unlistenDaemon?.();
   unlistenDaemon = null;
+  engineWatch.stop();
   stopResumeWatch?.();
   stopResumeWatch = null;
   unwatchPairing();

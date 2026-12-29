@@ -478,7 +478,8 @@ Closing the window is not quitting the app. The daemon keeps working after the w
 - **Linux** — the window close button hides the window the same way. **Quit TST Desk**
   from the app menu or the command palette is what stops `tstd`.
 
-The first time you close the window: that hides TST Desk. **Quit TST Desk** is what stops it.
+The first time you close the window: that hides TST Desk. **Quit TST Desk** is what stops it,
+and it asks first while agents are at work.
 
 OS notifications for an approval or a finished turn still fire while the window is hidden.
 While hidden, a running session or a parked approval badges the Dock (macOS) or the
