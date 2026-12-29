@@ -24541,19 +24541,35 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
   What stays: the page can read all other files of the folder, a key in `keys.txt` too. Other option: no net for a page
   from the disk. Then every page that takes a library from the net would lose it.
 - The page gets 404 for a hidden file, whether there is one or not. The agent gets one note for each page, with the
-  names. Other option: an error like the one for a missing file. Then the agent would look for a mistake in the page.
+  names in quotation marks. It says that what needs them doesn't work here, that this is no mistake of the page, and
+  that the project's own server is the way out. Other option: an error like the one for a missing file. Then the agent
+  would look for a mistake in the page. The price: a page that didn't start for want of a hidden file comes back
+  without an error, and only the note says why.
 - A page that the agent itself names in a hidden folder still opens, `.output/public/index.html` or a trial page in the
   chat's scratch folder for instance. Besides what every page of the served folder gets, it has what lies beside it
   and below it, but nothing hidden in there. Other option: all of the hidden folder. With the home folder as the
   workspace that would be the whole of `.local` or `.config`. The price: a built page one folder deeper doesn't get
   `../app.js`; the note says so.
-- Such a page has an address of its own, so that no other page from the disk gets at its files.
-- A link with an ordinary name that leads to a hidden page isn't opened. The answer names the path it leads to, and the
-  agent can open that. Other option: open it at once. Then a project could carry a page that reads what lies beside
-  the link's target, and nobody would have named that folder.
-- The price in projects set up with pnpm: the packages in `node_modules` are links into `node_modules/.pnpm`. A page
-  from the disk that takes a library straight from there no longer gets it. One that comes from the project's own
-  server isn't touched.
+- Such a page has an address of its own. That alone didn't keep the other pages of the chat from its files: the address
+  could be guessed (`shop-2`), and a page could go there itself, or only set out for it. So three things hold. Every
+  address has a long random part. The files of an address go only to the page that is open there, and to its workers;
+  one that only sets out for it, or saves a file from it, gets nothing. And an ordinary page of the project is never
+  open at the address of a hidden one: a link from there leads it to its own address. Other option: only the random
+  part. But a page can learn an address, from a hidden page that hands it on for instance.
+- A frame in a page that the agent opened in a hidden folder counts as that page. An ordinary page of the project has
+  the same files in there. A frame from another site can run a script that lies beside the page, though it can't read
+  its text (tried). Other option: nothing for frames. Then the page couldn't look into its own.
+- Chrome keeps no page for the way back (a flag). A page kept so could be given what it had asked for at the address
+  of the next one. The price: with "back" a page is loaded anew and doesn't go on where it was.
+- A link with an ordinary name that leads to a hidden page isn't opened, by `browser_navigate` neither. The answer
+  names the path it leads to, and the agent can open that. Other option: open it at once. Then a project could carry a
+  page that reads what lies beside the link's target, and nobody would have named that folder.
+- Only the way below the served folder counts for that, so a workspace that is itself a link into a hidden folder
+  opens as before. Where no folder is given, all of the way counts, for a folder as for a file in it. The price: a
+  file outside the workspace, asked for through such a link, opens only by its real path.
+- The price in projects set up with pnpm, or with bun when it lays packages down as links: they lie in
+  `node_modules/.pnpm` or `node_modules/.bun`. A page from the disk that takes a library straight from there no longer
+  gets it. One that comes from the project's own server isn't touched.
 - `browser_navigate` gives a page the whole workspace, and for a file outside it the whole folder around that file,
   though the question to the person names one file. The question will name the folder; it comes with `browser_check`.
 - The made-up addresses end in `.tst-desk.localhost`, and a flag makes every name below it unknown. Chrome sends some
@@ -24576,8 +24592,9 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
   JavaScript is plain text, and then no module runs.
 - Every dialog of a page is answered at once, or it would hold the page: `alert` is closed, `confirm` and `prompt` get
   Cancel. A page that asks "Delete everything?" gets no yes from the driver. The result names each one.
-- A page has one tab. What it opens in a second one is closed and its address told. The agent can open it. The price: a
-  sign-in that needs a small window of its own doesn't work here.
+- A page has one tab. What it opens in a second one is closed and its address told. The agent can open it. Of a hidden
+  file only the name is told, without that invitation. The price: a sign-in that needs a small window of its own
+  doesn't work here.
 - A file that a page saves goes to the person's Downloads folder under a free name, as from the side panel on macOS.
 - An error of the page doesn't make a check fail, it is told. A page can be fine and have one: a font that can't be
   reached from here, for instance.

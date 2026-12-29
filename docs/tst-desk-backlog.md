@@ -18374,9 +18374,10 @@ The driver, used by the older `browser_*` tools on Windows and Linux; nothing us
 - [x] `check(...)` opens an address, a file or a folder, goes through window sizes and steps (click, type, key, scroll,
       wait, run, expect, picture) and brings back values, pictures, and what went wrong in the page: its mistakes,
       `console.error`, files that are missing. The page stays open for the next call
-- [x] A page from the disk gets the address `http://<name>.tst-desk.localhost/`, so its modules and workers run. The
-      driver answers from the page's folder and from nowhere else, links that lead out of it included. What Chrome
-      asks for without asking the driver goes nowhere, not to a program that listens at port 80
+- [x] A page from the disk gets the address `http://<name>-<16 random letters and digits>.tst-desk.localhost/`, so its
+      modules and workers run. It stays the same in a chat, and no other page can guess it. The driver answers from the
+      page's folder and from nowhere else, links that lead out of it included. What Chrome asks for without asking the
+      driver goes nowhere, not to a program that listens at port 80
 - [x] Such a page can talk to the project's own server on this computer
 - [x] A page that nobody looks at draws nothing: after each call an empty tab lies in front of it. Its scripts go on:
       a worker in an endless loop keeps a processor busy until the page is closed
@@ -18392,7 +18393,10 @@ The driver, used by the older `browser_*` tools on Windows and Linux; nothing us
 - [x] A page from the disk gets no file or folder whose name begins with a dot, `.env` or `.git` for instance, however
       it asks: other spellings of the address, a frame, a worker, a style, a download, a link that leads to one. One
       note for each page names what was asked for, so that the agent doesn't have to guess
-- [x] A page that the agent names in a hidden folder still opens, with what lies beside it and below it
+- [x] A page that the agent names in a hidden folder still opens, with what lies beside it and below it. No other page
+      of the chat gets that, not even one that knows the address and goes there
+- [x] A file that was kept back isn't also told as a missing one, however late the browser tells of it. For a missing
+      file that a script waits for on the spot, the error names the file and not the page
 
 The scripts of such a page can read all the other files of its folder and send them anywhere (`DECISIONS.md`).
 
@@ -18403,6 +18407,9 @@ line in Settings, the key `computer_use.browser_program`, and Windows, where the
 - [ ] When a page lies outside the workspace, the question to the person names the whole folder the page can read
 - [ ] A check that fails is an ending: an `expect` that is false, a step that can't be done, a page that doesn't open
 - [ ] A chat's page closes when its turn ends
+- [ ] A picture is loaded in a frame that is closed off (`sandbox`) and has its text in the page itself (`srcdoc`). Now
+      it is missing, with "net::ERR_NAME_NOT_RESOLVED"
+- [ ] A worker that another worker starts runs. Now it doesn't, and the agent isn't told
 - [ ] Settings, Computer use: "Browser for the agent: Google Chrome 159", or why there is none
 - [ ] The packaged app opens a page on Windows and macOS
 

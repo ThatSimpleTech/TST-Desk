@@ -25,7 +25,7 @@ from ..logging import get_logger
 from .chrome_beside import Beside
 from .chrome_code import ScriptFailed
 from .chrome_errors import PageErrors, exception_text
-from .chrome_files import LocalSite
+from .chrome_files import Answer, LocalSite
 from .chrome_pipe import ChromePipe, Refused
 from .chrome_scripts import SETTLED_FN
 from .chrome_words import PHONE_BELOW
@@ -115,9 +115,10 @@ class ChromePage:
         self.documents = 0
         self.failure = ""
         self._document = ""
-        #: The address of the page that is there, and whose files its parts are given.
-        #: Only while a page of this chat's folders is on its way are they two.
-        self._there = self._at = ""
+        #: The address of the page that is there, and of one that is on its way.
+        self._there = self._coming = ""
+        #: The workers that belong to no page, by session: the address of each.
+        self._workers: dict[str, str] = {}
         self._empty = True
         self._size = (0, 0)
         #: The tab that is to be in front: the page's while it is looked at, else the empty one.
@@ -494,6 +495,31 @@ class ChromePage:
         address = address.removeprefix("blob:")
         return next((s for s in self.sites.values() if s.path_of(address) is not None), None)
 
+    async def _site_asking(self, session: str, site: LocalSite) -> LocalSite | None:
+        """The folder of the page that asks for something of *site*, if it has one.
+
+        That is the page that is open. One that is on its way may ask for its parts
+        before Chrome says that it is there, so its arrival is waited for. Setting
+        out is not enough: a page can start for another address, save a file from
+        it or stop, and all the while ask as if it were there.
+        """
+        if session in self._workers:
+            return self._site_of(self._workers[session])
+        while (page := self._site_of(self._there)) is not site:
+            if self._site_of(self._coming) is not site:
+                break
+            await self.next_change()
+        return page
+
+    async def look_up(self, address: str) -> Answer | None:
+        """What the open page would get for *address*; None when that is no file of a folder."""
+        site = self._site_of(address)
+        if site is None:
+            return None
+        if (page := self._site_of(self._there)) is not site:
+            return await asyncio.to_thread(site.refuse, address, page)
+        return await asyncio.to_thread(site.answer, "HEAD", address, {"Range": "bytes=0-0"})
+
     async def _answer(self, session: str, params: dict[str, Any]) -> None:
         number, request = params["requestId"], params["request"]
         address = str(request["url"])
@@ -508,13 +534,18 @@ class ChromePage:
                 session,
             )
             return
-        page = self._site_of(self._at)
+        itself = params.get("resourceType") == "Document" and params.get("frameId") == self.target
+        page = site if itself else await self._site_asking(session, site)
         async with self._at_once:
-            given = await asyncio.to_thread(
-                site.answer, request["method"], address, request.get("headers") or {}, page
-            )
+            if page is site:
+                headers = request.get("headers") or {}
+                given = await asyncio.to_thread(
+                    site.answer, request["method"], address, headers, itself
+                )
+            else:
+                given = await asyncio.to_thread(site.refuse, address, page)
             if given.hidden:
-                self.beside.on_hidden(given.hidden)
+                self.beside.on_hidden(given.hidden, given.leads_to)
                 self.errors.leave_out(address)
             elif given.why:
                 self.errors.explain(address, given.why)
@@ -538,7 +569,8 @@ class ChromePage:
             self._handing.add(handing)
             handing.add_done_callback(self._handing.discard)
         elif method == "Target.attachedToTarget":
-            self.run.keep(self._on_child(params["sessionId"], params["targetInfo"]["type"]))
+            info = params["targetInfo"]
+            self.run.keep(self._on_child(params["sessionId"], info["type"], str(info["url"])))
         elif method == "Target.detachedFromTarget":
             self._on_child_gone(params["sessionId"])
         elif method == "Page.javascriptDialogOpening":
@@ -549,8 +581,11 @@ class ChromePage:
             self.beside.on_download(params)
         elif method == "Page.frameNavigated":
             if params["frame"]["id"] == self.target:
-                self._there = self._at = str(params["frame"]["url"])
+                self._there = str(params["frame"]["url"])
+                if params["frame"].get("loaderId") == self._document:
+                    self._coming = ""
                 self.beside.new_page()
+                self.changed.set()
         elif session == self.session and params.get("frameId") == self.target:
             if method in ("Page.frameStartedLoading", "Page.frameStoppedLoading"):
                 begins = method == "Page.frameStartedLoading"
@@ -567,35 +602,36 @@ class ChromePage:
         """What was asked for and what has come: the page itself, and the parts it waits for."""
         kind, part = params.get("type"), str(params.get("requestId"))
         itself = kind == "Document" and params.get("frameId") == self.target
-        if method == "Network.requestWillBeSent" and kind in PARTS:
+        if method == "Network.requestWillBeSent":
             address = str(params["request"]["url"])
+            self.errors.asked(part, address)
+        if method == "Network.requestWillBeSent" and kind in PARTS:
             self._missing[part] = (session, address)
             if itself:
                 self.errors.document, self._document = address, part
                 self.status, self.failure = 0, ""
                 self.documents += 1
                 self.beside.new_page()
-                if self._site_of(address):
-                    # Its parts may be asked for before Chrome says that it is there. Any
-                    # other address changes nothing yet: a page could set out for one that
-                    # never answers, and go on as if it weren't one of these folders.
-                    self._at = address
+                self._coming = address
         elif method == "Network.responseReceived" and itself:
             self.status = int(params["response"]["status"])
         elif method == "Network.loadingFailed" and part == self._document:
             self.failure = str(params.get("errorText") or "")
-            self._at = self._there
+            self._coming = ""  # or it was a file to save, and the page stays
+            self.changed.set()
         if part in self._missing:
             self._news = asyncio.get_running_loop().time()
             if method in ("Network.loadingFinished", "Network.loadingFailed"):
                 del self._missing[part]
 
-    def _on_child(self, child: str, kind: str) -> Coroutine[Any, Any, None]:
+    def _on_child(self, child: str, kind: str, address: str) -> Coroutine[Any, Any, None]:
         """A frame from another site, or a worker: it is held until it is told to go on."""
         self._sessions.add(child)
         self.run.route(child, self)
         if kind == "iframe":
             self._frames.add(child)
+        elif kind in ("service_worker", "shared_worker"):
+            self._workers[child] = address
         return self._begin(child, kind)
 
     async def _begin(self, child: str, kind: str) -> None:
@@ -615,16 +651,17 @@ class ChromePage:
             del self._missing[part]
         self._sessions.discard(child)
         self._frames.discard(child)
+        self._workers.pop(child, None)
         self.run.route(child, None)
         self.run.pipe.give_up(child, "It is gone.")
 
-    def on_shared_worker(self, target: str) -> None:
+    def on_shared_worker(self, target: str, address: str) -> None:
         """A worker for several pages belongs to none, so Chrome doesn't hand it over by itself."""
 
         async def begin() -> None:
             to = {"targetId": target, "flatten": True}
             answer = await self.run.pipe.ask("Target.attachToTarget", to)
-            await self._on_child(answer["sessionId"], "shared_worker")
+            await self._on_child(answer["sessionId"], "shared_worker", address)
 
         started = self.run.keep(begin())
         self._shared.add(started)

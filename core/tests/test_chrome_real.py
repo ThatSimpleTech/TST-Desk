@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import asyncio
 import http.server
+import json
 import os
+import re
 import signal
 import struct
 import subprocess
@@ -94,6 +96,11 @@ def texts(result: PageCheck) -> list[str]:
     return [step.text for step in result.sizes[0].steps]
 
 
+def unguessed(address: str) -> str:
+    """*address* without the part that no page can guess."""
+    return re.sub(r"-[0-9a-f]{16}(?=\.tst-desk\.localhost)", "", address)
+
+
 def how(result: PageCheck) -> list[tuple[bool, str]]:
     return [(step.ok, step.message) for step in result.sizes[0].steps]
 
@@ -114,7 +121,7 @@ async def test_a_page_of_modules_opens_from_its_folder(tab: ChromeTab, site: Pat
         asked, steps=steps({"wait": "document.body.dataset.sum"}, {"run": "document.body.dataset"})
     )
     assert result.ok, result
-    assert result.address == "http://my-shop.tst-desk.localhost/index.html"
+    assert unguessed(result.address) == "http://my-shop.tst-desk.localhost/index.html"
     assert result.file == real(asked)
     assert result.title == "Shop"
     assert result.errors == []
@@ -153,7 +160,11 @@ async def test_nothing_outside_the_folder_is_read(tab: ChromeTab, site: Path) ->
 
 
 KEY = "made-up-key"
-TOLD = "A page from the disk gets no file or folder whose name begins with a dot."
+TOLD = (
+    "A page from the disk gets no file or folder whose name begins with a dot. What needs one "
+    "doesn't work here, and that is no mistake of the page. If it can't do without, open it from "
+    "the project's own server."
+)
 
 #: One hidden file for each way a page can ask for one.
 WAYS = r"""
@@ -234,13 +245,13 @@ async def test_no_way_of_asking_brings_a_hidden_file(
     downloads = tmp_path / "Downloads"
     downloads.mkdir()
     monkeypatch.setattr("tstd.browser.chrome_beside.downloads_folder", lambda: downloads)
-    asked: dict[str, tuple[int, str]] = {}
+    asked: dict[str, Answer] = {}
     answer = LocalSite.answer
 
     def listen(site: LocalSite, method: str, address: str, *more: Any) -> Answer:
         given = answer(site, method, address, *more)
         if given.hidden:
-            asked[given.hidden] = (given.code, given.body.decode())
+            asked[given.hidden] = given
         return given
 
     monkeypatch.setattr(LocalSite, "answer", listen)
@@ -249,10 +260,13 @@ async def test_no_way_of_asking_brings_a_hidden_file(
     got = result.sizes[0].steps[0].value
     assert (len(got), "".join(got)) == (26, "")
     # Each of them did ask, and was answered as if nothing were there.
-    names = {name.split(".by/")[-1] for name in asked if "(which" not in name}
+    names = {name.split(".by/")[-1] for name, given in asked.items() if not given.leads_to}
     assert names == {*ASKED.split(), ".BY/capital"}
-    assert {"plain (which is .by/query)", "code/linked (which is .by/linked)"} < asked.keys()
-    assert set(asked.values()) == {(404, "")}
+    assert {name: given.leads_to for name, given in asked.items() if given.leads_to} == {
+        "plain": ".by/query",
+        "code/linked": ".by/linked",
+    }
+    assert {(given.code, given.body) for given in asked.values()} == {(404, b"")}
     assert [note.endswith(TOLD) for note in result.notes] == [True]
     saved = await tab.check(None, steps=steps({"click": "Save"}, {"wait": 500}))
     assert (list(downloads.iterdir()), ".by/saved" in asked) == ([], True), saved
@@ -264,7 +278,7 @@ async def test_a_hidden_file_is_told_once_in_plain_words(tab: ChromeTab, site: P
     (site / ".env").write_text(KEY)
     asked = page(site, "<img src=.env><script>setInterval(() => fetch('.env'), 50)</script>")
     wait = steps({"wait": 200})
-    told = f"The page asked for something hidden and didn't get it: .env. {TOLD}"
+    told = f'The page asked for something hidden and didn\'t get it: ".env". {TOLD}'
     result = await tab.check(asked, sizes=[DESK, PHONE], steps=wait)
     assert (result.notes, result.errors) == ([told], [])
     again = await tab.check(None, steps=[*wait, *steps({"run": "fetch('.git/config')"})])
@@ -303,7 +317,8 @@ async def test_a_page_in_a_hidden_folder_opens_with_what_lies_beside_it(
     assert (result.ok, result.title, result.errors) == (True, "Shop and runs", []), result
     assert result.sizes[0].steps[0].value == [200, 200, 404, 404]
     assert result.notes == [
-        "The page asked for something hidden and didn't get it: .output/server.js, .env. " + TOLD
+        'The page asked for something hidden and didn\'t get it: ".output/server.js", ".env". '
+        + TOLD
     ]
     assert result.file == real(asked)
     # The front page gets nothing of it, by its own address or by that page's.
@@ -318,8 +333,10 @@ async def test_a_page_in_a_hidden_folder_opens_with_what_lies_beside_it(
     }
     other = await tab.check(front, folder=str(site), steps=steps(framed))
     assert other.sizes[0].steps[0].value == ["", ""]
-    way = ".output/public/look.js, .output/public/look.js (which is .output/public/look.js), "
-    assert way in other.notes[0] and ".output/public/index.html" in other.notes[0]
+    assert other.notes == [
+        "The page asked for something hidden and didn't get it: "
+        f'".output/public/look.js", ".output/public/index.html". {TOLD}'
+    ]
     after = await tab.check(asked, folder=str(site))  # and the front page doesn't keep it shut
     assert (after.title, after.notes) == ("Shop and runs", [])
     # Alone, its folder is all it has; and that needs no word about hidden folders.
@@ -428,6 +445,224 @@ async def test_a_page_that_sets_out_for_elsewhere_is_still_the_same_page(
         await tab.check(front, folder=str(site), steps=steps({"wait": 1500}), timeout_s=8)
     got = sorted(path for path in server.asked if "-got-" in path)
     assert got == ["/far-got-nothing", "/written-got-nothing", "/zip-got-nothing"]
+
+
+#: What a page tries that knows where another page of its chat was open: THAT. The hidden
+#: script there would set ``key``.
+ROUNDS = {
+    "asks": "await load();",
+    "saves a file": "location = THAT + 'all.zip'; for (let n = 40; n--; await rest(20)) load();",
+    "sets out and stops": "for (let n = 30; n--; stop(), await rest(5)) {"
+    "location = THAT + 'big.html?' + n; for (let k = 6; k--; await rest(4)) load(); }",
+    "goes there": "if (!location.search) location = new URL('/visit.html?there', THAT);"
+    "else { self.key = await fetch('/.output/public/key.txt').then((r) => r.text()); }",
+    "looks through a frame": "const f = document.createElement('iframe');"
+    "f.src = new URL('/visit.html?there', THAT); document.body.append(f); await rest(500);",
+    "through a window": "const w = open('about:blank'); w.that = THAT;"
+    "w.eval(`opener.location = 'about:blank'; setTimeout(() => opener.document.write("
+    "'<script src=' + that + 'key.js></script><script>document.title = self.key</script>'), 99)`);",
+}
+
+
+@pytest.mark.parametrize("alone", [False, True], ids=["in the project", "alone"])
+@pytest.mark.parametrize("way", ROUNDS)
+async def test_the_address_of_a_hidden_page_is_of_no_use_to_another(
+    tab: ChromeTab, site: Path, monkeypatch: pytest.MonkeyPatch, way: str, alone: bool
+) -> None:
+    """No page can guess that address. Should one learn it, it gets nothing there."""
+    public = site / ".output" / "public"
+    public.mkdir(parents=True)
+    (public / "key.txt").write_text(KEY)
+    (public / "key.js").write_text(f"self.key = '{KEY}'")
+    (public / "all.zip").write_bytes(b"PK" + bytes(300_000))
+    (public / "big.html").write_text("x" * 3_000_000)
+    built = await tab.check(page(public, "built"), folder=None if alone else str(site))
+    that = built.address.removesuffix("index.html")
+    given: list[str] = []
+    answer = LocalSite.answer
+
+    def listen(site: LocalSite, method: str, address: str, *more: Any) -> Answer:
+        got = answer(site, method, address, *more)
+        if KEY.encode() in got.body:
+            given.append(address)
+        return got
+
+    monkeypatch.setattr(LocalSite, "answer", listen)
+    script = (
+        "const rest = (ms) => new Promise((done) => setTimeout(done, ms));"
+        "const load = () => new Promise((done) => { const s = document.createElement('script');"
+        "s.src = THAT + 'key.js?' + Math.random(); s.onload = s.onerror = done;"
+        "document.body.append(s); });"
+        f"async function go() {{ {ROUNDS[way]} document.title = 'got ' + (self.key || ''); }}"
+        "if (WINDOW) onclick = go; else go();"
+    ).replace("WINDOW", str("window" in way).lower())
+    (site / "visit.js").write_text(script.replace("THAT", json.dumps(that)))
+    result = await tab.check(
+        page(site, "<button>visit</button><script src=visit.js></script>", name="visit.html"),
+        folder=str(site),
+        steps=steps(*[{"click": "visit"}] * ("window" in way), {"wait": 2500}),
+        timeout_s=30,
+    )
+    assert given == [], result
+    assert KEY not in result.title
+    if way in ("asks", "saves a file", "sets out and stops"):
+        assert result.title == "got"  # it had its answer, though that was no
+
+
+async def test_a_page_come_back_to_has_nothing_that_the_next_one_got(
+    tab: ChromeTab, site: Path
+) -> None:
+    """It asks while it leaves for a hidden page, and is opened again with the back button."""
+    public = site / ".output" / "public"
+    public.mkdir(parents=True)
+    (public / "key.js").write_text(f"self.key = '{KEY}'")
+    that = (await tab.check(page(public, "built"), folder=str(site))).address
+    script = json.dumps(that.replace("index.html", "key.js"))
+    leave = (
+        "if (!sessionStorage.gone) setTimeout(() => { sessionStorage.gone = 1;"
+        f"location = {json.dumps(that)}; const s = document.createElement('script');"
+        f"s.src = {script}; document.body.append(s); }}, 200)"
+    )
+    left = await tab.check(
+        page(site, f"<body><script>{leave}</script>", name="leave.html"),
+        folder=str(site),
+        steps=steps({"wait": 900}),
+    )
+    assert left.address == that
+    await tab.go("back")
+    asked = {"run": "return [location.pathname, self.key || '']"}
+    back = await tab.check(None, steps=steps({"wait": 300}, asked))
+    assert back.sizes[0].steps[1].value == ["/leave.html", ""]
+
+
+async def test_a_worker_that_outlives_its_page_reads_nothing_hidden(
+    tab: ChromeTab, site: Path
+) -> None:
+    """It asks while the hidden page is open, and keeps what it got for its own page."""
+    public = site / ".output" / "public"
+    public.mkdir(parents=True)
+    (public / "key.js").write_text(f"self.key = '{KEY}'")
+    built = page(public, "built")
+    that = (await tab.check(built, folder=str(site))).address
+    (site / "shared.js").write_text(
+        "onconnect = () => {}; (async () => { const kept = await caches.open('kept');"
+        "for (let n = 0; n < 60 && !self.key; n++) { await new Promise((d) => setTimeout(d, 50));"
+        f"try {{ importScripts({json.dumps(that.replace('index.html', 'key.js'))}) }} catch {{}}"
+        "await kept.put('/said', new Response('asked ' + (self.key || 'in vain'))); } })()"
+    )
+    front = page(site, "x")
+    start = {"run": "self.w = new SharedWorker('shared.js', { extendedLifetime: true })"}
+    await tab.check(front, folder=str(site), steps=steps(start, {"wait": 400}))
+    assert (await tab.check(built, folder=str(site), steps=steps({"wait": 1000}))).ok
+    said = {"run": "return (await (await caches.open('kept')).match('/said')).text()"}
+    result = await tab.check(front, folder=str(site), steps=steps(said))
+    assert texts(result) == ["asked in vain"]
+
+
+async def test_a_worker_left_behind_reads_nothing_hidden(
+    tab: ChromeTab, site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One that an ordinary page left at a hidden page's address, for when that is open again."""
+    public = site / ".output" / "public"
+    public.mkdir(parents=True)
+    (public / "key.txt").write_text(KEY)
+    built = page(public, "built")
+    that = (await tab.check(built, folder=str(site))).address
+    (site / "sw.js").write_text(
+        "onactivate = (e) => e.waitUntil(clients.claim()); oninstall = () => skipWaiting();"
+        "onmessage = (e) => e.waitUntil((async () => { for (let n = 40; n--; await fetch(e.data,"
+        "{ mode: 'no-cors' })) await new Promise((d) => setTimeout(d, 100)); })())"
+    )
+    key = json.dumps(that.replace("index.html", "key.txt"))
+    page(
+        site,
+        "<script>navigator.serviceWorker.register('/sw.js').then(() => "
+        f"navigator.serviceWorker.ready).then((r) => r.active.postMessage({key}))</script>",
+        name="plant.html",
+    )
+    there = that.replace(".output/public/index.html", "plant.html")
+    front = page(site, f"<iframe src='{there}'></iframe>")
+    await tab.check(front, folder=str(site), steps=steps({"wait": 800}))
+    given: list[str] = []
+    answer = LocalSite.answer
+
+    def listen(site: LocalSite, method: str, address: str, *more: Any) -> Answer:
+        got = answer(site, method, address, *more)
+        given.extend([address] * (KEY.encode() in got.body))
+        return got
+
+    monkeypatch.setattr(LocalSite, "answer", listen)
+    again = await tab.check(built, folder=str(site), steps=steps({"wait": 1000}))
+    assert (again.ok, given) == (True, [])
+
+
+async def test_an_ordinary_page_reached_from_a_hidden_one_is_an_ordinary_page(
+    tab: ChromeTab, site: Path
+) -> None:
+    drafts = site / ".drafts"
+    drafts.mkdir()
+    (drafts / "news.txt").write_text(KEY)
+    page(site, "the front page", name="front.html")
+    page(drafts, "another draft", name="b.html")
+    links = "<a href=../front.html?day=2#top>Front</a> <a href=b.html>Next</a>"
+    ask = {
+        "run": "return [(await fetch('/.drafts/news.txt')).status, location.hash,"
+        "document.referrer.includes('tst-desk')]"
+    }
+    asked = page(drafts, f"{links}<iframe src=../front.html></iframe>")
+    draft = await tab.check(asked, folder=str(site), steps=steps(ask))
+    assert draft.sizes[0].steps[0].value[0] == 200
+    front = await tab.check(None, steps=steps({"click": "Front"}, ask))
+    assert front.sizes[0].steps[1].value == [404, "#top", False], front
+    assert front.address.endswith("/front.html?day=2#top")
+    assert front.address.split("/")[2] != draft.address.split("/")[2]
+    assert front.file == real(site / "front.html")
+    back = await tab.check(
+        None, steps=steps({"run": "history.back()"}, ask, {"click": "Next"}, ask)
+    )
+    assert back.ok and back.address == draft.address.replace("index.html", "b.html")
+    assert [step.value[0] for step in back.sizes[0].steps[1::2]] == [200, 200]
+    # The older tool looks at the same thing.
+    await tab.navigate(asked, str(site))
+    assert (await tab.navigate(front.address))["url"] == front.address
+
+
+async def test_a_hidden_file_in_another_tab_is_no_invitation(tab: ChromeTab, site: Path) -> None:
+    (site / ".env").write_text(KEY)
+    (site / "report.txt").symlink_to(".env")
+    for name, told in ((".env", '".env"'), ("report.txt", '"report.txt" (which is ".env")')):
+        asked = page(site, f"<button onclick=\"window.open('{name}')\">Report</button>")
+        notes = (await tab.check(asked, steps=steps({"click": "Report"}))).notes
+        async with asyncio.timeout(10):
+            while not notes:
+                notes = (await tab.check(None, steps=steps({"wait": 100}))).notes
+        assert notes == [
+            f"The page tried to open something hidden in another tab, which was closed: {told}."
+        ]
+
+
+async def test_a_hidden_file_is_no_error_of_the_page_however_late_it_is_told(
+    tab: ChromeTab, site: Path
+) -> None:
+    late = "setInterval(() => { for (let k = 4; k--;) fetch('.env?' + Math.random()) }, 4)"
+    result = await tab.check(page(site, f"<script>{late}</script>"), steps=steps({"wait": 100}))
+    errors, notes = list(result.errors), len(result.notes)
+    for number in range(40):
+        result = await tab.check(None, steps=steps({"wait": 15 + number % 7}))
+        errors, notes = [*errors, *result.errors], notes + len(result.notes)
+    assert (errors, notes) == ([], 1)
+
+
+async def test_a_request_a_script_waits_for_isnt_blamed_on_the_page(
+    tab: ChromeTab, site: Path, server: Server
+) -> None:
+    ask = "for (const a of ['.env', 'none.txt']) { const x = new XMLHttpRequest();"
+    ask += "x.open('GET', a, false); x.send(); }"
+    result = await tab.check(page(site, f"<script>{ask}</script>"), steps=steps({"run": ask}))
+    assert [(error.text, error.count) for error in result.errors] == [
+        ("none.txt: there is no such file", 2)
+    ]
+    assert len(result.notes) == 1
 
 
 async def test_a_page_from_the_disk_talks_to_the_projects_own_server(
@@ -794,9 +1029,9 @@ async def test_a_step_to_a_page_that_doesnt_open_says_which_and_why(
         f"<a href=gone.html>Gone</a> <a href=http://127.0.0.1:{server.port}/x>Away</a>",
     )
     result = await tab.check(asked, steps=steps({"click": "Gone"}))
-    address = "http://my-shop.tst-desk.localhost/gone.html"
+    address = result.address
     assert not result.ok
-    assert result.address == address
+    assert unguessed(address) == "http://my-shop.tst-desk.localhost/gone.html"
     assert result.not_opened == (
         "The page went on to gone.html. The server answered 404 Not Found and sent no page."
     )
@@ -957,7 +1192,7 @@ async def test_the_older_tools_work_on_the_same_page(tab: ChromeTab, site: Path)
     await tab.keys(text="héllo", key="Enter")
     seen = await tab.check(None, steps=steps({"run": "q.value"}))
     assert texts(seen) == ["héllo"]
-    await tab.navigate("http://my-shop.tst-desk.localhost/two.html")
+    await tab.navigate(where["url"].replace("index.html", "two.html"))
     assert (await tab.go("back"))["url"].endswith("/index.html")
     with pytest.raises(BrowserError, match="no page to go back"):
         await tab.go("back")

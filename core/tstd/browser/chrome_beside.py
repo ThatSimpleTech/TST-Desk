@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
@@ -25,6 +26,9 @@ POPUP_ADDRESS_LOOKS = 10
 DOWNLOADS_KEPT = 20
 #: Different notes kept between two calls; a page can show a dialog every second.
 NOTES_KEPT = 20
+#: Letters of a file's name in the note about hidden files. A page may ask for
+#: whole sentences.
+NAME_CAP = 120
 #: The address of a tab that has none yet.
 NOWHERE = ("", "about:blank")
 
@@ -63,9 +67,9 @@ class Beside:
 
     # -- hidden files ------------------------------------------------------
 
-    def on_hidden(self, name: str) -> None:
-        """The page asked for *name*, which is hidden, and didn't get it."""
-        shown = name if name.isprintable() else quote(name)
+    def on_hidden(self, name: str, leads_to: str = "") -> None:
+        """The page asked for *name*, which is hidden or *leads_to* it, and didn't get it."""
+        shown = _hidden_name(name, leads_to)
         if shown not in self._hidden and len(self._hidden) <= NOTES_KEPT:
             self._hidden.append(shown if len(self._hidden) < NOTES_KEPT else "others")
 
@@ -79,9 +83,17 @@ class Beside:
         new, self._hidden_told = self._hidden[self._hidden_told :], len(self._hidden)
         if not new:
             return ""
+        named = ""
+        for name in new:
+            if len(named) + len(name) > TEXT_CAP:
+                named += ", others"
+                break
+            named += f", {name}" if named else name
         return (
-            f"The page asked for something hidden and didn't get it: {_cut(', '.join(new))}. "
-            "A page from the disk gets no file or folder whose name begins with a dot."
+            f"The page asked for something hidden and didn't get it: {named}. "
+            "A page from the disk gets no file or folder whose name begins with a dot. What needs "
+            "one doesn't work here, and that is no mistake of the page. If it can't do without, "
+            "open it from the project's own server."
         )
 
     # -- dialogs -----------------------------------------------------------
@@ -163,10 +175,30 @@ class Beside:
         if address in NOWHERE:
             self.note("The page opened another, empty window, which was closed.")
             return
+        given = await self._page.look_up(address)
+        if given is not None and given.hidden:
+            # Nothing here may send the agent there.
+            name = _hidden_name(given.hidden, given.leads_to)
+            self.note(
+                f"The page tried to open something hidden in another tab, which was closed: {name}."
+            )
+            return
         self.note(
             f"The page opened another tab, which was closed: {_cut(self._page.short(address))}. "
             "Open that address to look at it."
         )
+
+
+def _hidden_name(name: str, leads_to: str) -> str:
+    """A hidden file as a note names it. In quotation marks: the page chose the words, not we."""
+    shown = []
+    for path in filter(None, (name, leads_to)):
+        plain = path if path.isprintable() else quote(path)
+        if len(plain) > NAME_CAP:
+            half = NAME_CAP // 2
+            plain = f"{plain[:half]}\u2026{plain[-half:]}"
+        shown.append(json.dumps(plain, ensure_ascii=False))
+    return shown[0] + (f" (which is {shown[1]})" if leads_to else "")
 
 
 def _cut(text: object) -> str:

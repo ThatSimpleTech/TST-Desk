@@ -31,6 +31,7 @@ def test_its_protection_stays_on_and_nothing_listens(drawing: chrome_start.Drawi
     assert "--remote-debugging-pipe" in flags
     assert "--password-store=basic" in flags
     assert "--use-mock-keychain" in flags
+    assert "--disable-back-forward-cache" in flags
     assert len([flag for flag in flags if flag.startswith("--enable-features=")]) == 1
     assert len([flag for flag in flags if flag.startswith("--disable-features=")]) == 1
 

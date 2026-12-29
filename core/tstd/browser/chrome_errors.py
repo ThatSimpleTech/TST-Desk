@@ -10,8 +10,9 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, TypeVar
 
+_Kept = TypeVar("_Kept")
 ErrorKind = Literal["script", "console", "missing", "load", "other"]
 
 #: How many different ones are kept between two calls; a page that writes the
@@ -19,6 +20,11 @@ ErrorKind = Literal["script", "console", "missing", "load", "other"]
 KEPT = 200
 #: How long one entry may be.
 TEXT_CAP = 1_000
+#: Of how many requests the address is known, and of how many addresses why
+#: nothing came. The browser's own message may come after a call has ended.
+REMEMBERED = 1_000
+#: An address longer than this is not kept: some carry a whole file in them.
+ADDRESS_CAP = 8_000
 
 _STATUS = re.compile(r"status of (\d{3})\s*(?:\((.*?)\))?")
 _FORMAT = re.compile(r"%[sdifoOc%]")
@@ -50,9 +56,10 @@ class PageErrors:
         #: Makes an address readable, "js/app.js" for a file of the page's folder.
         self._short = short
         self._seen: dict[tuple[str, str, str], PageError] = {}
-        self._why: dict[str, str] = {}
-        #: Addresses that a note tells about.
-        self._noted: set[str] = set()
+        #: Why the driver had nothing, by the address; None when a note tells it.
+        self._why: dict[str, str | None] = {}
+        #: What was asked for, by the browser's number for the request.
+        self._asked: dict[str, str] = {}
         #: By the browser's own number, for a promise somebody waits for after all.
         self._thrown: dict[int, PageError] = {}
         self.dropped = 0
@@ -66,8 +73,7 @@ class PageErrors:
         """All since the last time, and how many more different ones there were."""
         taken = [error for error in self._seen.values() if error.count > 0]
         dropped = self.dropped
-        self._seen, self._why, self._thrown, self.dropped = {}, {}, {}, 0
-        self._noted.clear()
+        self._seen, self._thrown, self.dropped = {}, {}, 0
         return taken, dropped
 
     def add(self, kind: ErrorKind, text: str, where: str = "") -> PageError | None:
@@ -92,11 +98,16 @@ class PageErrors:
 
     def explain(self, address: str, why: str) -> None:
         """Why the driver had no file for *address*; Chrome's own message follows later."""
-        self._why[address] = why
+        _remember(self._why, _file_in(address), why)
 
     def leave_out(self, address: str) -> None:
         """A note tells why nothing came for *address*: Chrome's own message isn't told too."""
-        self._noted.add(address)
+        _remember(self._why, _file_in(address), None)
+
+    def asked(self, number: str, address: str) -> None:
+        """The page asked for *address*; *number* is the browser's own for that request."""
+        if len(address) <= ADDRESS_CAP:
+            _remember(self._asked, number, address)
 
     # -- the browser's events ----------------------------------------------
 
@@ -123,6 +134,8 @@ class PageErrors:
         if entry.get("level") != "error":
             return
         address, text = str(entry.get("url") or ""), str(entry.get("text") or "")
+        # For a request that a script waits for on the spot, Chrome names the page instead.
+        address = self._asked.get(str(entry.get("networkRequestId") or ""), address)
         if entry.get("source") != "network":
             self.add("other", text, self._place(entry))
             return
@@ -130,11 +143,10 @@ class PageErrors:
             address = self.document or address
         if address.split("?")[0].endswith("/favicon.ico"):
             return  # Chrome asks for it by itself; no page needs one
-        asked = address.split("#")[0]  # the driver is never told of a #place
-        if asked in self._noted:
+        why = self._why.get(_file_in(address), "")
+        if why is None:
             return
         status = _STATUS.search(text)
-        why = self._why.get(asked, "")
         if status is None:
             self.add("load", f"{self._short(address)}: {why or text}")
             return
@@ -152,6 +164,19 @@ class PageErrors:
         place = f"{self._short(address)}:{int(at.get('lineNumber') or 0) + 1}"
         column = at.get("columnNumber")
         return place if column is None else f"{place}:{int(column) + 1}"
+
+
+def _file_in(address: str) -> str:
+    """*address* without what doesn't choose the file: "?v=2" and "#top"."""
+    return address.split("#")[0].split("?")[0]
+
+
+def _remember(book: dict[str, _Kept], key: str, value: _Kept) -> None:
+    """Keep *value*; when there are too many, the oldest goes."""
+    book.pop(key, None)
+    book[key] = value
+    if len(book) > REMEMBERED:
+        del book[next(iter(book))]
 
 
 def exception_text(details: dict[str, Any]) -> str:

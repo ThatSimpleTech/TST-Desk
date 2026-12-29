@@ -58,6 +58,9 @@ FLAGS: tuple[str, ...] = (
     "--disable-extensions",
     "--disable-component-extensions-with-background-pages",
     "--mute-audio",
+    # A page that was left is gone. Kept for the way back, it could be given what the
+    # next page asked for.
+    "--disable-back-forward-cache",
     # The files of a folder have an address that only the driver answers. What it
     # isn't asked about (a worker's script, a page fetched ahead) finds nobody.
     f"--host-resolver-rules=MAP *.{SITES} ~NOTFOUND",

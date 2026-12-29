@@ -111,7 +111,7 @@ class _Run:
             elif info.get("type") == "shared_worker" and method == "Target.targetCreated":
                 for page in self.pages:
                     if page.context == info.get("browserContextId"):
-                        page.on_shared_worker(str(info["targetId"]))
+                        page.on_shared_worker(str(info["targetId"]), str(info.get("url") or ""))
         elif method in ("Target.targetCrashed", "Target.targetDestroyed"):
             page = by_target.get(str(info.get("targetId")))
             if page is not None:

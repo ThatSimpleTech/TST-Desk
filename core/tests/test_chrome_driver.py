@@ -10,11 +10,13 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import signal
 import sys
 import time
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -23,6 +25,8 @@ import tstd.browser.chrome as chrome
 import tstd.browser.chrome_check as chrome_check
 from tstd.browser import BrowserError, ChromeBrowser, ChromeTab, PageCheck, size_from, step_from
 from tstd.browser.chrome_find import Found
+from tstd.tools.browser import browser_navigate
+from tstd.tools.results import HandlerRefusal
 
 pytestmark = pytest.mark.skipif(
     sys.platform == "win32", reason="the stand-in takes its pipes at the descriptors 3 and 4"
@@ -94,6 +98,13 @@ async def look(tab: ChromeTab, *raw: dict[str, Any], **more: Any) -> PageCheck:
 
 def how(result: PageCheck) -> list[tuple[bool, str]]:
     return [(step.ok, step.message) for step in result.sizes[0].steps]
+
+
+def unguessed(address: str) -> str:
+    """*address* without the part that no page can guess."""
+    plain, times = re.subn(r"-[0-9a-f]{16}(?=\.tst-desk\.localhost/)", "", address)
+    assert times == 1, address
+    return plain
 
 
 def real(path: Path) -> str:
@@ -409,15 +420,18 @@ async def test_a_page_in_a_hidden_folder_has_an_address_of_its_own(
     for asked in (*pages, *pages):
         asked.write_text("x")
         await tab.check(str(asked), folder=str(drafts.parent))
-    assert bench.opened()[:4] == [
+    opened = bench.opened()
+    assert [unguessed(address) for address in opened[:4]] == [
         "http://site.tst-desk.localhost/index.html",
-        "http://site-2.tst-desk.localhost/.drafts/a.html",
-        "http://site-2.tst-desk.localhost/.drafts/b.html",
-        "http://site-3.tst-desk.localhost/.drafts/.c.html",
+        "http://site.tst-desk.localhost/.drafts/a.html",
+        "http://site.tst-desk.localhost/.drafts/b.html",
+        "http://site.tst-desk.localhost/.drafts/.c.html",
     ]
-    assert bench.opened()[4:] == bench.opened()[:4]
+    front, one, two, third = (address.split("/")[2] for address in opened[:4])
+    assert one == two and len({front, one, third}) == 3
+    assert opened[4:] == opened[:4]
     await tab.check(str(pages[1]))  # nobody gave a wider folder: its own is all it has
-    assert bench.opened()[-1] == "http://drafts.tst-desk.localhost/a.html"
+    assert unguessed(bench.opened()[-1]) == "http://drafts.tst-desk.localhost/a.html"
 
 
 async def test_a_link_to_a_hidden_page_says_where_it_leads(
@@ -448,10 +462,52 @@ async def test_a_link_to_a_hidden_page_says_where_it_leads(
         assert refused.value.code == "bad_request"
         assert f"is a link to {os.path.dirname(page)}" in refused.value.message
     assert not bench.log.exists()
+    # Where nobody gives the folder, a link to one isn't told from a link into one.
+    for asked in (tmp_path / "code", tmp_path / "code" / "index.html"):
+        with pytest.raises(BrowserError, match=r"is a link to .*hidden") as refused:
+            await tab.check(str(asked))
+        assert real(asked) in refused.value.message
+        assert (await tab.check(real(asked))).ok
     # Its own path is a yes, and where the whole project lies is nobody's secret.
-    for asked, given in ((page, folder), (tmp_path / "code" / "index.html", tmp_path / "code")):
+    code = tmp_path / "code"
+    for asked, given in ((page, folder), (code / "index.html", code), (code, code)):
         assert (await tab.check(str(asked), folder=str(given))).ok
-    assert (await tab.check(str(tmp_path / "code" / "index.html"))).ok
+
+
+async def test_the_older_tool_opens_no_link_to_a_hidden_page_either(
+    bench: Bench, tmp_path: Path
+) -> None:
+    """It looks at the link before the folder is worked out, inside the workspace and outside."""
+    shop, notes = tmp_path / "shop", tmp_path / ".notes"
+    shop.mkdir()
+    notes.mkdir()
+    (shop / "index.html").write_text("x")
+    (notes / "plan.html").write_text("x")
+    for folder in (tmp_path, shop):
+        (folder / "plan.html").symlink_to(notes / "plan.html")
+        (folder / "notes").symlink_to(notes)
+    browser = bench.browser()
+
+    async def go(url: str, workspace: Path = shop) -> None:
+        chat = SimpleNamespace(id="chat-1", workspace_path=str(workspace))
+        await browser_navigate(chat, browser, url=url)
+
+    for folder in (tmp_path, shop):
+        for asked in (folder / "plan.html", folder / "notes" / "plan.html"):
+            for url in (str(asked), asked.as_uri(), f"{asked.as_uri()}?day=2"):
+                with pytest.raises(HandlerRefusal, match=r"is a link to .*hidden"):
+                    await go(url)
+    assert not bench.log.exists()  # and no browser was started for it
+    # Its own path is a yes; so is a workspace that is a link itself.
+    await go(str(notes / "plan.html"))
+    (tmp_path / ".work").mkdir()
+    (shop.rename(tmp_path / ".work" / "shop") / "plan.html").unlink()
+    (tmp_path / "code").symlink_to(".work/shop")
+    await go(str(tmp_path / "code" / "index.html"), tmp_path / "code")
+    assert [unguessed(address) for address in bench.opened()] == [
+        "http://notes.tst-desk.localhost/plan.html",
+        "http://shop.tst-desk.localhost/index.html",
+    ]
 
 
 async def test_two_folders_of_one_name_have_two_addresses(
@@ -461,16 +517,19 @@ async def test_two_folders_of_one_name_have_two_addresses(
         (tmp_path / part / "site").mkdir(parents=True)
         (tmp_path / part / "site" / "index.html").write_text("x")
         await tab.check(f"{tmp_path / part / 'site' / 'index.html'}?level=2#top")
-    assert bench.opened() == [
-        "http://site.tst-desk.localhost/index.html?level=2#top",
-        "http://site-2.tst-desk.localhost/index.html?level=2#top",
-    ]
+    opened = bench.opened()
+    assert [unguessed(address) for address in opened] == [
+        "http://site.tst-desk.localhost/index.html?level=2#top"
+    ] * 2
+    origins = [address.removesuffix("index.html?level=2#top") for address in opened]
+    assert origins[0] != origins[1]
     patterns = {p["urlPattern"] for p in bench.asked("Fetch.enable")[-1]["patterns"]}
-    assert patterns == {
-        "http://site.tst-desk.localhost/*",
-        "http://site-2.tst-desk.localhost/*",
-        "file:*",
-    }
+    assert patterns == {*(f"{origin}*" for origin in origins), "file:*"}
+    # Another chat has other addresses for the same folder.
+    other = tab._browser.tab("chat-2")
+    await other.check(str(tmp_path / "a" / "site" / "index.html"))
+    assert unguessed(bench.opened()[-1]) == "http://site.tst-desk.localhost/index.html"
+    assert not bench.opened()[-1].startswith(tuple(origins))
 
 
 # -- when it goes wrong --------------------------------------------------------

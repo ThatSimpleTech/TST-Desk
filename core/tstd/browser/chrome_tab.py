@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import secrets
 import time
 from collections.abc import AsyncIterator, Sequence
 from typing import TYPE_CHECKING, Any
@@ -67,10 +68,11 @@ class ChromeTab:
         *address* is a web address, ``localhost:3000/shop``, or the full path
         (or ``file://`` address) of a file or of a folder with an
         ``index.html``. ``None`` goes on with the page that is open. A file
-        needs no server: its page gets the address
-        ``http://<name>.tst-desk.localhost/`` and the files of *folder* (its
-        own folder when ``None``), and nothing outside it. It may talk to
-        servers on this computer, as the project's own page may.
+        needs no server: its page gets an address, the one in the result, and
+        the files of *folder* (its own folder when ``None``), and nothing
+        outside it. A part of that address is random, so it can't be worked
+        out, only used as it was given; it stays the same in a chat. The page
+        may talk to servers on this computer, as the project's own page may.
 
         The caller decides whether that folder may be read, and that means by
         whatever scripts the page has, and nothing keeps a script from sending
@@ -79,7 +81,8 @@ class ChromeTab:
         handed out, ``.env`` and ``.git`` for instance, and a note names what the
         page asked for in vain. When *address* itself lies in a hidden folder of
         *folder*, the page also has what is beside it and below, but no further
-        hidden things in there.
+        hidden things in there. What needs a hidden thing doesn't work then,
+        often without an error: the note is all there is to see of it.
 
         *sizes* are gone through one after the other, and all *steps* in each.
         With an *address* the page is opened anew in each size, as somebody
@@ -159,18 +162,24 @@ class ChromeTab:
         """The address to open for *place*; its folder is made known to the page."""
         if not place.file:
             return place.address
-        same = (place.folder, place.named)
-        site = next((s for s in self._sites.values() if (s.folder, s.named) == same), None)
-        if site is None:
-            name = host_name(place.folder)
-            taken, number = f"{name}.{SITES}", 2
-            while taken in self._sites:
-                taken, number = f"{name}-{number}.{SITES}", number + 1
-            site = self._sites[taken] = LocalSite(taken, place.folder, place.named)
+        site = self._site(place.folder, place.named)
         await page.answer_for_files()
         await page.allow_local_servers()
         address = await asyncio.to_thread(site.address_of, place.file)
         return f"{address}{place.rest}"
+
+    def _site(self, folder: str, named: tuple[str, ...] = ()) -> LocalSite:
+        """The address of *folder* in this chat: the same as last time, or a new one.
+
+        No page can guess the address of another one: a part of it is random.
+        """
+        for site in self._sites.values():
+            if (site.folder, site.named) == (folder, named):
+                return site
+        plain = self._site(folder) if named else None
+        host = f"{host_name(folder)}-{secrets.token_hex(8)}.{SITES}"
+        self._sites[host] = LocalSite(host, folder, named, plain)
+        return self._sites[host]
 
     # -- the page behind it ------------------------------------------------
 
