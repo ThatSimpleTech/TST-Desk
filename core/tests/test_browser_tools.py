@@ -7,6 +7,7 @@ crash and stall as ordinary tool_result errors.
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -115,6 +116,9 @@ class TestSixVerbsAndGate:
         assert (session.persist_dir / saved).read_bytes().startswith(b"\x89PNG")
         sidecar = session.persist_dir / saved.replace(".png", ".dataurl")
         assert sidecar.read_text(encoding="utf-8").startswith("data:image/png;base64,")
+        if sys.platform != "win32":
+            for kept in (sidecar, session.persist_dir / saved):
+                assert kept.stat().st_mode & 0o777 == 0o600
         # The model gets a copy its own tools can open (test_screenshot_path.py).
         assert body["path"] == f".tst/scratch/{session.id}/{saved}"
         dumped = json.loads(frames[0].model_dump_json())

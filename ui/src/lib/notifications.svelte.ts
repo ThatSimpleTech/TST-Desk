@@ -20,6 +20,7 @@
 
 import pkg from "../../package.json";
 import {
+	agentBrowserNotice,
 	checkpointNoticeCopy,
 	daemonErrorCopy,
 	machineErrorCopy,
@@ -175,6 +176,9 @@ export function notifyEvent(event: DaemonEventUnion): void {
 		// a user with a non-git workspace was never told undo was off.
 		case "checkpoint_notice":
 			notify(`checkpoint:${event.code}`, checkpointNoticeCopy(event.code, event.message));
+			break;
+		case "agent_browser_first_use":
+			notify("agent-browser", agentBrowserNotice(event.name));
 			break;
 		case "event_unreadable":
 			// ERR2B-05: once per chat in this window, however many lines were

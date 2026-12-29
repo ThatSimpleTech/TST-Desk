@@ -60,6 +60,16 @@ export function checkpointNoticeCopy(code: string, message: string): NoticeSpec 
 	};
 }
 
+/** The one line at the agent's first page in the person's own browser (TD-5591). It stays until
+ *  it is dismissed: it is said once on this computer, and nobody may be watching. */
+export function agentBrowserNotice(name: string): NoticeSpec {
+	return {
+		severity: "banner",
+		title: "The agent uses a browser of yours",
+		body: `It opens pages in ${name || "your browser"}, out of sight and with an empty profile, and acts there without asking. computer_use.browser_asks in config.yaml makes it ask.`,
+	};
+}
+
 // ── Turn failures (turn_complete.failed + error_code) ────────────────────
 
 const TURN_ERROR_COPY: Record<string, NoticeSpec> = {

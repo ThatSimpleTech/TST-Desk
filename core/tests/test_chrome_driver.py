@@ -146,6 +146,7 @@ async def test_what_draws_is_tried_once_and_kept(
     assert result.by_card is (tried[-1] != "software")
     assert bench.starts() == tried
     kept = json.loads((bench.data / "browser.json").read_text())
+    assert (bench.data / "browser.json").stat().st_mode & 0o777 == 0o600
     assert kept == {
         "program": bench.found.program,
         "version": "1.2.3.4",

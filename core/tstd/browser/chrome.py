@@ -160,6 +160,11 @@ class ChromeBrowser:
         tab = self._tabs.get(tab_id)
         return tab is not None and tab.is_open
 
+    @property
+    def is_running(self) -> bool:
+        """Whether the browser has been started, for whatever chat."""
+        return self._run is not None
+
     async def forget(self, tab_id: str) -> None:
         """Close the page of *tab_id*, which never comes again: a helper that has ended."""
         if tab := self._tabs.pop(tab_id, None):

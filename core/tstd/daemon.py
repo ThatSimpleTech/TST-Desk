@@ -387,6 +387,7 @@ from .protocol import (
     AddModel,
     AddPin,
     AgentBrowser,
+    AgentBrowserFirstUse,
     AlwaysAllow,
     AlwaysAllowTool,
     AnswerQuestion,
@@ -911,6 +912,8 @@ _R = TypeVar("_R")
 #: revived sessions and the first turns go first.
 #: How often the daemon checks the computer-use stop-file (TD-5223).
 CU_STOP_POLL_SECONDS = 1.0
+#: In the data folder, empty: the person was told once that the agent uses their browser.
+BROWSER_TOLD_FILE = "browser-told"
 
 CARD_REFRESH_FIRST_DELAY = 30.0
 #: How long a chat has had no new turn when its notes are proposed (TD-5581).
@@ -2010,6 +2013,8 @@ class Daemon:
         # beside it for pages from the disk; elsewhere that Chrome alone,
         # without a window. Each chat drives a tab of its own.
         self.browser_driver: BrowserBackend = browser_driver_from_config(self.config, self.data_dir)
+        #: Whether BROWSER_TOLD_FILE needs no more looking at.
+        self._browser_told = False
         # TD-5472: saved logins (passwords in the keychain only), and the
         # signed-in sites the person always allows (TD-5471).
         self.browser_logins = LoginStore(self.data_dir)
@@ -5394,6 +5399,8 @@ class Daemon:
         )
         if task is not None:
             self._tasks.append(task)
+        if isinstance(event, ToolResultEvent) and not self._browser_told:
+            await self._tell_browser_used(event.session_id)
         ended = isinstance(event, TurnComplete) or (
             isinstance(event, SessionStateEvent) and event.state in TERMINAL_STATES
         )
@@ -5455,6 +5462,25 @@ class Daemon:
         await keep_goal_visible(session)
         # TD-5123: the pinned plan's newest event is its only copy too.
         await keep_pinned_plan_visible(session)
+
+    async def _tell_browser_used(self, session_id: str) -> None:
+        """One line, once on this computer: the agent uses the person's own browser (TD-5591).
+
+        It waits for a chat that somebody has open.
+        """
+        chrome = agents_chrome(self.browser_driver)
+        if chrome is None or not chrome.is_running or not self._attached_clients.get(session_id):
+            return
+        self._browser_told = True
+        told = self.data_dir / BROWSER_TOLD_FILE
+        if read_only() is not None or await asyncio.to_thread(told.exists):
+            return
+        try:
+            await asyncio.to_thread(told.touch, 0o600)
+            line = AgentBrowserFirstUse(name=(await chrome.describe()).name)
+            await self.ws_server.broadcast(line.model_dump_json(), audience="loopback")
+        except Exception:
+            log.exception("could not tell that the agent uses the browser")
 
     async def _maybe_broadcast_cu_focus(self, closed_session_id: str) -> None:
         """Broadcast ``focus_window`` when no session still actuates (TD-4832).

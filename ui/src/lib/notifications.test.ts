@@ -481,6 +481,19 @@ describe("diagnostics", () => {
   });
 });
 
+describe("the agent's first page in the person's own browser (TD-5591)", () => {
+  it("is told in one line that stays until it is dismissed", () => {
+    const event = { type: "agent_browser_first_use", seq: 1, name: "Google Chrome" } as DaemonEventUnion;
+    notifyEvent(event);
+    notifyEvent(event);
+    expect(toasts).toEqual([]);
+    expect(banners).toHaveLength(1);
+    expect(banners[0].body).toBe(
+      "It opens pages in Google Chrome, out of sight and with an empty profile, and acts there without asking. computer_use.browser_asks in config.yaml makes it ask.",
+    );
+  });
+});
+
 // TD-705 / TD-2104. The daemon has always emitted these and the client gate
 // has always let them through; nothing reduced them, so a user whose
 // workspace is not a git repository was never told checkpoints were off.

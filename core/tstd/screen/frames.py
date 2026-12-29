@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import os
 import struct
 import uuid
 from pathlib import Path
@@ -38,13 +39,18 @@ def persist_dir_of(session: object) -> Path | None:
     return Path(raw)
 
 
+def _write_new(path: Path, data: bytes) -> None:
+    """A picture of somebody's screen is for them alone (TD-5591)."""
+    with open(path, "xb", opener=lambda name, flags: os.open(name, flags, 0o600)) as file:
+        file.write(data)
+
+
 def _write_pair(dest_dir: Path, png: bytes) -> str:
     dest_dir.mkdir(parents=True, exist_ok=True)
     stem = uuid.uuid4().hex
     png_name = f"{stem}.png"
-    (dest_dir / png_name).write_bytes(png)
-    dataurl = "data:image/png;base64," + base64.b64encode(png).decode("ascii")
-    (dest_dir / f"{stem}.dataurl").write_text(dataurl, encoding="utf-8")
+    _write_new(dest_dir / png_name, png)
+    _write_new(dest_dir / f"{stem}.dataurl", b"data:image/png;base64," + base64.b64encode(png))
     return f"{_SCREENS}/{png_name}"
 
 

@@ -102,7 +102,9 @@ Desktop Design-mode hit-test (TD-3406) is observe-only: AT-SPI when
 the library is present, otherwise the EWMH window under the point on
 X11. Wayland still has no Design AX path.
 
-The browser computer-use path (Playwright) is not X11-specific.
+The agent's browser needs no display: it works in a Wayland session and over SSH too. It is the
+Google Chrome, Chromium, Edge or Brave of a `.deb` or `.rpm` package; one from Snap or Flatpak
+can't be used. Chrome's own sandbox has to work, so it is not started as root.
 
 ---
 

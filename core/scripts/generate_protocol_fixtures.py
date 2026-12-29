@@ -34,6 +34,7 @@ from tstd.protocol import (
     AddPin,
     AfterWriteRun,
     AgentBrowser,
+    AgentBrowserFirstUse,
     AlwaysAllow,
     AlwaysAllowTool,
     AnswerQuestion,
@@ -2563,6 +2564,7 @@ FIXTURES = {
     # TD-3407: episode open/close. Session-scoped; it lives in the session log.
     "cu_session": CuSession(session_id="sess-1", active=True, seq=24),
     "focus_window": FocusWindow(reason="cu_session_closed"),
+    "agent_browser_first_use": AgentBrowserFirstUse(name="Google Chrome"),
     "design_hit": DesignHit(
         session_id="sess-1",
         x=12.0,

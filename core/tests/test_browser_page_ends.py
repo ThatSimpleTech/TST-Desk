@@ -1,4 +1,8 @@
-"""The agent's page goes with its turn, and Settings names its browser: the daemon (TD-5591)."""
+"""The daemon and the agent's Chrome (TD-5591).
+
+The page goes with its turn, the person is told once that their browser is used, and
+Settings names it.
+"""
 
 from __future__ import annotations
 
@@ -16,7 +20,7 @@ from tstd.browser import ChromeBrowser, MockBrowserDriver
 from tstd.browser.chrome_find import Found
 from tstd.daemon import Daemon
 from tstd.protocol import SessionState as SessionStateEvent
-from tstd.protocol import TurnComplete
+from tstd.protocol import ToolResult, TurnComplete
 from tstd.session import Session
 
 pytestmark = pytest.mark.skipif(
@@ -82,6 +86,42 @@ async def test_a_turn_without_a_page_starts_nothing(daemon: Daemon, tmp_path: Pa
         daemon.browser_driver = backend
         await session.event_log.add(_ended(session))
     assert "browser-page-close" not in {task.get_name() for task in daemon._tasks}
+
+
+async def test_the_person_is_told_once_that_the_agent_uses_their_browser(
+    daemon: Daemon, bench: Bench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    told: list[tuple[str, dict[str, Any]]] = []
+
+    async def broadcast(payload: str, *, audience: str = "all", **_: Any) -> None:
+        if json.loads(payload)["type"] == "agent_browser_first_use":
+            told.append((audience, json.loads(payload)))
+
+    monkeypatch.setattr(daemon.ws_server, "broadcast", broadcast)
+    session = await _chat(daemon, tmp_path / "one")
+
+    async def result(engine: Daemon = daemon) -> None:
+        await engine._on_session_event(
+            ToolResult(session_id=session.id, tool_call_id="1", status="success", output="", seq=1),
+            session.event_log,
+        )
+
+    daemon.browser_driver = chrome = bench.browser()
+    await result()
+    assert told == []  # another tool's: no page was opened yet
+    await chrome.tab(session.id).check(WEB)
+    await result()
+    assert told == []  # nobody has the chat open; it waits
+    daemon._attached_clients[session.id] = {object()}  # type: ignore[assignment]
+    await result()
+    await result()
+    line = {"type": "agent_browser_first_use", "seq": 1, "name": "Google Chrome"}
+    assert told == [("loopback", line)]
+    # The next start of the engine knows it, too.
+    daemon._browser_told = False
+    await result()
+    assert len(told) == 1
+    daemon._attached_clients.clear()
 
 
 async def _shown(daemon: Daemon) -> Any:

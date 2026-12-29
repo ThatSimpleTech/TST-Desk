@@ -18697,7 +18697,7 @@ The app has a browser of its own on macOS only. On Windows and Linux no `browser
 said so. So the agent wrote its own scripts to look at a page, and 171 recorded calls switched Chrome's own protection
 off in them.
 
-The driver, used by the older `browser_*` tools on Windows and Linux; nothing uses `check(...)` yet:
+The driver:
 
 - [x] The person's Chrome, Edge, Chromium or Brave is found where it usually lies, or it says why there is none: not
       there, a snap or flatpak, forbidden by the administrator, run as root
@@ -18734,20 +18734,33 @@ The driver, used by the older `browser_*` tools on Windows and Linux; nothing us
 
 The scripts of such a page can read all the other files of its folder and send them anywhere (`DECISIONS.md`).
 
-Still to come: the tool and what it says to the agent, its place in the work checks, the page's end with the turn, the
-line in Settings, the key `computer_use.browser_program`, and Windows, where the driver is written but hasn't run.
+The tool, and what a person gets:
 
-- [ ] The agent has one tool, `browser_check`, that does this in one call and says to use it instead of a script
-- [ ] When a page lies outside the workspace, the question to the person names the whole folder the page can read
-- [ ] A check that fails is an ending: an `expect` that is false, a step that can't be done, a page that doesn't open
-- [ ] A chat's page closes when its turn ends
+- [x] The agent has one tool, `browser_check`, that does this in one call and says to use it instead of a script. The
+      answer begins with what is wrong. The todo list's guide names it while there is a browser
+- [x] When a page lies outside the workspace, the question to the person names the whole folder the page can read:
+      "The page can read everything in the folder /home/ana/notes, except hidden files". The last words are left out
+      where another browser opens the page
+- [x] A check that fails is an ending: an `expect` that is false, a step that can't be done, a page that doesn't open.
+      It is named with its page, and the same page has to pass before the job is done. Other pages answer nothing for it
+- [x] A chat's page closes when its turn ends, also by Stop. A helper has a page of its own, which ends with the helper
+- [x] On macOS the side panel shows the web, as before. Pages from the disk open in the agent's Chrome, so that hidden
+      files stay back there too
+- [x] Settings, Computer use: "Browser for the agent: Google Chrome 159", or why there is none
+- [x] One line, once on a computer, when the agent first uses the person's browser
+- [x] What it types stands nowhere but in the page: its length is in the chat, the log and a helper's report
+- [x] The key `computer_use.browser_program`, in the file only
+- [x] A picture of the screen in the data folder is for its owner alone, as every file there
+
+Still to come:
+
 - [ ] A picture is loaded in a frame that is closed off (`sandbox`) and has its text in the page itself (`srcdoc`). Now
       it is missing, with "net::ERR_NAME_NOT_RESOLVED"
 - [ ] A worker that another worker starts runs. Now it doesn't, and the agent isn't told
-- [ ] Settings, Computer use: "Browser for the agent: Google Chrome 159", or why there is none
-- [ ] The packaged app opens a page on Windows and macOS
+- [ ] The packaged app opens a page on Windows and macOS: the check stands in the packaging job and hasn't run
+- [ ] Several pages at a time in one chat
 
-**Size:** 8 · **Depends on:** TD-5471 · **Status:** In progress
+**Size:** 8 · **Depends on:** TD-5471 · **Status:** In review
 
 ### TD-5592 — A closed-off space that stays open for a chat
 

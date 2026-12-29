@@ -6016,6 +6016,16 @@ export interface AgentBrowser {
   why?: string;
 }
 
+/** The agent's own browser was used on this computer for the first time (TD-5591).
+ *
+ *  Connection-scoped, with seq fixed at 1, and never written to a session log: a chat that
+ *  is shown again doesn't say it again. */
+export interface AgentBrowserFirstUse extends DaemonEvent {
+  type: "agent_browser_first_use";
+  /** "Google Chrome". */
+  name: string;
+}
+
 /** Computer-use OS permission / integrity report (TD-3302, TD-3303).
  *
  *  Connection-scoped (seq is fixed at 1). `first_run` is true when this is the first
@@ -6552,6 +6562,7 @@ export type DaemonEventUnion =
   | CuKillState
   | CuSession
   | FocusWindow
+  | AgentBrowserFirstUse
   | DesignHit
   | CuPermissions
   | JobList

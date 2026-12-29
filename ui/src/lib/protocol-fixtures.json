@@ -4234,6 +4234,11 @@
     "seq": 1,
     "reason": "cu_session_closed"
   },
+  "agent_browser_first_use": {
+    "type": "agent_browser_first_use",
+    "seq": 1,
+    "name": "Google Chrome"
+  },
   "design_hit": {
     "type": "design_hit",
     "seq": 1,

@@ -8429,6 +8429,22 @@ class AgentBrowser(BaseModel):
     why: str = ""
 
 
+#: @guide The agent opened its first page in the person's own Chrome, Edge, Chromium or
+#: Brave (TD-5591). The window says so in one line, once on this computer. Live-only, sent
+#: to loopback connections.
+class AgentBrowserFirstUse(DaemonEvent):
+    """The agent's own browser was used on this computer for the first time (TD-5591).
+
+    Connection-scoped, with seq fixed at 1, and never written to a session log: a chat
+    that is shown again doesn't say it again.
+    """
+
+    type: Literal["agent_browser_first_use"] = "agent_browser_first_use"
+    seq: int = 1
+    #: "Google Chrome".
+    name: str
+
+
 #: @always first_run, platform, no_gate, uipi, secure_desktop, elevated, uipi_applies,
 #: secure_desktop_applies, session_type, wayland, wayland_applies, xtest, xtest_applies,
 #: no_display, no_display_applies
@@ -9291,6 +9307,7 @@ DaemonEventT = Annotated[
     | CuKillState
     | CuSession
     | FocusWindow
+    | AgentBrowserFirstUse
     | DesignHit
     | CuPermissions
     | JobList
@@ -9670,6 +9687,7 @@ _KNOWN_EVENT_TYPES = frozenset(
         "cu_kill_state",
         "cu_session",
         "focus_window",
+        "agent_browser_first_use",
         "design_hit",
         "cu_permissions",
         "job_list",

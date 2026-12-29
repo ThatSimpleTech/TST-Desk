@@ -24953,7 +24953,7 @@ say it is, when a step is settled, when a stronger model is asked, and what a sm
   `node_modules/.pnpm` or `node_modules/.bun`. A page from the disk that takes a library straight from there no longer
   gets it. One that comes from the project's own server isn't touched.
 - `browser_navigate` gives a page the whole workspace, and for a file outside it the whole folder around that file,
-  though the question to the person names one file. The question will name the folder; it comes with `browser_check`.
+  though the question to the person names one file. The question names the folder since `browser_check` (below).
 - The made-up addresses end in `.tst-desk.localhost`, and a flag makes every name below it unknown. Chrome sends some
   requests without asking the driver: a service worker's update, a page fetched ahead, a socket. With plain
   `<name>.localhost` they reached whatever listens at port 80. Other option: the flag for all of `*.localhost`. Then
@@ -25157,3 +25157,38 @@ Left as it was:
 - Files kept as `.damaged-…` stay as they are when a chat is deleted, and the guide says that they can hold its title.
   Other option: delete them. They are the only copy of what was damaged.
 - The name of a usage export has microseconds, and the file is owner-only like the audit export.
+
+## 2026-12-29 — TD-5591: `browser_check`, the tool on the agent's Chrome (Class B)
+
+- One tool with a list of steps, not one tool for each step. The older `browser_*` tools stay and act on the same page
+  as long as the turn lasts. Other option: only better single tools. Then a look at two widths with three expectations
+  is a dozen calls, and the agent went on writing scripts for that. The price: about 500 tokens in every request, and
+  on Windows and Linux, where no browser tool was offered before, about 1,100.
+- **A failed look is a failed check** (exit code 1), named `browser_check <page>`. The page's own errors alone don't
+  fail it, they are told first. Other option: every error in the console fails it. A page can be fine and have one.
+- The name is the page and not the steps, so the agent may mend its own expectation, as it may mend a test. The price:
+  an easier `expect` on the same page answers for the harder one before. A look without any `expect` doesn't: after an
+  untrue one it counts apart.
+- A check that clicks, types or runs code counts as something done, as a single click does. One that only looks doesn't
+  turn a question into a job.
+- **The question names the folder that is really served**, found out before it is asked. A page that can't be opened
+  (not there, a hidden link, outside the folder named) is told to the agent without a question. The rules for folders
+  judge the folder too: a page in the workspace served with the folder above it asks, and an unattended run refuses it.
+- With `browser: playwright` the page is opened as a `file:` address. Hidden files are not kept back there, and the
+  question doesn't say that they are. The same on a Mac without a Chrome, where the side panel opens the page.
+- **On macOS pages from the disk open in Chrome, out of sight, and no longer in the side panel** (the owner's point 7).
+  The panel can't keep hidden files back. The price: such a page isn't seen live, only in the Screen pane's pictures,
+  and Design mode can't pick from it. The tools act on whatever was opened last, in the panel or in Chrome; the next
+  turn begins with the panel. The panel's Stop button holds for both.
+- The page is closed when the turn ends, not when the chat does. Nobody sees it, and an animated one would keep the
+  computer busy. While a turn waits for the person it stays. The next turn opens it again, at 1280x720.
+- `browser_sign_in` isn't offered with the agent's Chrome: its profile is empty, and a password typed there would go
+  with it. In the side panel it is as before.
+- One page in a chat at a time, for now. Two pages side by side need a name for each, in every tool.
+- The line that the agent uses the person's browser stays until it is dismissed. It comes once, and a note that goes
+  after six seconds would be missed. It waits for a window with the chat open.
+- In a run with the network off `browser_check` is refused like the other browser tools: a page can reach the net.
+- pnpm's and bun's packages (`node_modules/.pnpm`, `.bun`) stay back like all hidden folders, and the note names the
+  way out: the project's own server, or built files.
+- Opening Settings, Computer use asks the engine for the browser and for the two grants. Until now the grants said
+  "Not granted" there until somebody had opened the explanation.

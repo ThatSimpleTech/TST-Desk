@@ -371,28 +371,67 @@ is not empty.
 The browser (TD-1710, TD-5471): `browser` picks the browser the
 `browser_*` tools drive.
 
-- `panel`, the default, is TST Desk's own browser, shown on the Browser tab
-  of the right-hand panel. Each chat has its own tab (a delegated worker gets
-  its own too), and you can browse there as well, for example to sign in
-  once. Logins are kept in the browser's own saved profile, apart from TST
-  Desk's window and from Chrome, for every chat and across restarts. The
-  daemon reaches it over `browser.sock` in the data dir, a Unix socket only
-  your user can open, which the TST Desk app serves; nothing listens on the
-  network. The tools are offered only while the app answers there (checked
-  once a turn), so with no TST Desk window running (`tst` on its own, or on
-  Windows and Linux, where the panel is not built yet) they are not offered,
-  and a call that still comes is refused with the reason. Deleting a chat
-  closes its tab.
+- `panel`, the default, is TST Desk's own browser. **On macOS** it is shown on
+  the Browser tab of the right-hand panel. Each chat has its own tab (a
+  delegated worker gets its own too), and you can browse there as well, for
+  example to sign in once. Logins are kept in the browser's own saved profile,
+  apart from TST Desk's window and from Chrome, for every chat and across
+  restarts. The daemon reaches it over `browser.sock` in the data dir, a Unix
+  socket only your user can open, which the TST Desk app serves; nothing
+  listens on the network. The tools are offered only while the app answers
+  there (checked once a turn), and a call that still comes is refused with the
+  reason. Deleting a chat closes its tab. Pages from the disk, and pages that
+  `browser_check` looks at, open in the agent's Chrome instead (below), out of
+  sight; the panel keeps the page it has.
+- **On Windows and Linux** `panel` is the agent's Chrome alone: there is no
+  live page in the side panel yet. The pictures the agent takes are in the
+  Screen pane.
 - `playwright` is a headless Chromium with a persistent profile under the
   user data dir, when Playwright is installed. Without it there is no real
   browser: the tools are not offered, and a call is refused with
   `no_real_browser` instead of reporting a page it never opened (CU-09).
+  `browser_check` is not offered with it, and a page from the disk is opened
+  as a `file:` address, so hidden files are not kept back there.
 - `mock` is the in-process stand-in the tests drive, and it is never offered
   to a model. A `config.yaml` written before TD-5471 says `mock`, the old
   default, which never opened a page; it loads as `panel`, and the file is
   not changed.
 
-The tools: `browser_read` returns the page's URL, title and visible text (up
+**The agent's Chrome** (TD-5591) is the Google Chrome, Microsoft Edge,
+Chromium or Brave that is already on the computer, started on its own beside
+yours: without a window, with an empty profile that is thrown away, over a
+pipe and not a port. Yours is not touched, and it is signed in nowhere.
+Settings, Computer use, names it, or says why there is none: a browser from
+Snap or Flatpak can't be used, nor one that a company's rule
+(`RemoteDebuggingAllowed`) keeps from being driven. The first time the agent
+uses it the window says so in one line. Nothing is downloaded for it.
+
+- Each chat has one page there at a time, and a delegated worker one of its
+  own. The page closes when the turn ends, with whatever runs in it.
+- A page from the disk is served to that Chrome from its folder, under an
+  address that only it knows, so modules, `fetch` and workers do what they do
+  on a server. It can read that folder and what is below, and nothing else of
+  the disk. Files and folders in it whose names begin with a dot (`.env`,
+  `.git`) are kept back, and a note tells the agent which ones the page asked
+  for. `node_modules/.pnpm` is one of them, so a page that loads pnpm's
+  packages from the disk doesn't work; built files or a development server
+  do. When the page itself lies in a hidden folder (`.output/public`), what is
+  beside it is there.
+- A page can reach the internet and servers on this computer, as in any
+  browser.
+
+`browser_check` looks at a page the agent has built. One call opens it (a
+file, a folder with an `index.html`, or an address) at one or more window
+sizes, goes through steps there (click, type, key, scroll, wait, run code,
+expect, picture) and gives back what wasn't true, the page's own errors,
+content that is wider than the window, and pictures. A page that didn't open
+(an answer of 404 or 500 too), a step that couldn't be done and an `expect`
+that isn't true are a failed check, like a command that ends with 1: the job
+is not done until the same page passes. Without the agent's Chrome the tool
+is not offered. In a run with the network off it is refused, as every tool
+that can reach the network is.
+
+The other tools: `browser_read` returns the page's URL, title and visible text (up
 to 12,000 characters) and the clickable elements in view (up to 200), each
 with its centre point for `browser_click`, and says when either is cut. It
 also lists the files the chat's tab has downloaded (the newest 20, as full
@@ -425,7 +464,11 @@ Four guardrails hold whatever `browser_asks` says (TD-5471, TD-5472):
   is a read of that file: inside the workspace it runs, outside it asks as
   `fs_read` does there (Class C, never always-allowed), and an unattended run
   refuses it. The page itself may read only the workspace (when it is inside
-  it) or its own folder.
+  it) or its own folder; `browser_check` gives it its own folder, or the
+  wider one the agent names. What the page can read is judged by the same
+  rules, and when it lies outside the workspace the question names the whole
+  folder: "The page can read everything in the folder /home/ana/notes, except
+  hidden files."
 - **Ask once per signed-in site.** The model's first action (open, click,
   type, `browser_pick`, `browser_sign_in`) on a site where you are signed in
   asks, Class B. A site counts as signed in when a password was typed there in
@@ -452,7 +495,8 @@ Four guardrails hold whatever `browser_asks` says (TD-5471, TD-5472):
 | `command` | string or list | *empty* | Argv for the computer-use MCP sidecar. A string is split with the shell; a list is used as-is. Empty or omitted is mock-only. With `backend: deskdive`, empty runs `deskdive mcp` from `PATH`. |
 | `backend` | `tst-cu-mcp` or `deskdive` | `tst-cu-mcp` | Which desktop server runs the `desktop_*` tools: TST Desk's own, or DeskDive, an outside one, for comparing the two. See [Comparing with DeskDive](#comparing-with-deskdive). Read at start. |
 | `skip_unchanged_frames` | bool | `false` | `true`: when a screenshot finds the screen the same as in the model's last one, the model gets a short note instead of the same image again. The note says the screen was just captured and is the same, and that `desktop_screenshot` with `fresh: true` sends the picture anyway. `false`: every screenshot has its picture. Works with both backends. A chat reads it when it opens. |
-| `browser` | `panel`, `playwright` or `mock` | `panel` | Which browser the model drives: TST Desk's own in the side panel, headless Playwright, or the test stand-in, which is never offered. See above. |
+| `browser` | `panel`, `playwright` or `mock` | `panel` | Which browser the model drives: TST Desk's own (the side panel on macOS, and the agent's Chrome), headless Playwright, or the test stand-in, which is never offered. See above. |
+| `browser_program` | string | *empty* | Full path of the Chrome, Edge, Chromium or Brave for the agent, when it lies in an odd place. Empty: the usual places are looked through. In this file only, not in Settings. Read at start. |
 | `browser_asks` | bool | `false` | `true` puts the approval card back on browser actions (open, click, type, scroll, `browser_pick`). Off, they run without asking. |
 | `grounding` | mapping | see below | Local vision model for click targeting (TD-3902). |
 | `accessibility` | mapping | see below | Element-level desktop tools on the accessibility tree (TD-5220). Off by default. |
@@ -1450,14 +1494,14 @@ loop:
 
 Which tools go in every request to the model (TD-5483). TST Desk has about 57 builtin tools,
 about 42,000 characters of definitions. Most turns use a few of them, and the rest still cost
-prompt tokens on every call. With the core set on, a request carries only the core tools, TST Desk's own browser tools while
-the browser is there, and `tool_search`; every other tool is named in `tool_search`'s description
+prompt tokens on every call. With the core set on, a request carries only the core tools, the browser tools while
+the agent has a browser, and `tool_search`; every other tool is named in `tool_search`'s description
 with a one-line summary, and the agent loads the ones it needs. One setting picks the behaviour, so one build can compare
 the two.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `core_set` | bool | `true` | `true`: every request carries `fs_read`, `fs_list`, `fs_grep`, `fs_write`, `fs_edit`, `shell`, `shell_job_output`, `shell_job_stop`, `web_search`, `web_fetch`, `task_list`, `ask_user`, `load_skill`, `send_file` and `tool_search`, and the `browser_*` tools whenever TST Desk's own browser is there (the app is running), so the agent uses it rather than writing a browser script of its own. With no browser (`tst run` with no window) they are left out, as before; if the browser comes mid-session, its tools go at the end of the list. Every other tool (the desktop tools, `delegate`, `workflow`, `consult`, the GitHub tools, `show_artifact`, `session_search`, the schedule and steering tools, language-server and plugin tools) is listed by name and first sentence in `tool_search`'s description; the agent loads one with `tool_search` (keywords, or `select:<name>`), or by calling it by name. A loaded tool goes at the end of the list and stays for the rest of the session, through compaction and a restart, so the earlier definitions never change and the provider's prompt cache holds. Plan mode loads `exit_plan_mode`; Ultracode loads `workflow` and `delegate` with `delegate_output` and `delegate_stop`; a message that names a worker as `@name` loads `delegate` and its two job tools. Computer use still hides the desktop tools when it is off or stopped, loaded or not. `false`: every tool goes in every request, as before. A tier's `deferred_tools` (§2 "A tier") applies either way, the browser tools included. On a coding turn in `tst run` the request goes from 42 tools (about 35,200 characters, 8,800 tokens) to 15 (about 19,200 characters, 4,800 tokens); in the app with the browser there, from 50 tools (about 37,600 characters, 9,400 tokens) to 23 (about 21,700 characters, 5,400 tokens), and with computer use on as well, from 56 to 23. A model with a window of 32,768 tokens or less finds `send_file` through `tool_search`; there every definition counts. |
+| `core_set` | bool | `true` | `true`: every request carries `fs_read`, `fs_list`, `fs_grep`, `fs_write`, `fs_edit`, `shell`, `shell_job_output`, `shell_job_stop`, `web_search`, `web_fetch`, `task_list`, `ask_user`, `load_skill`, `send_file` and `tool_search`, and the `browser_*` tools whenever the agent has a browser (on macOS the app is running, on Windows and Linux a Chrome, Edge, Chromium or Brave is installed; `browser_check` wherever one is), so the agent uses it rather than writing a browser script of its own. With no browser (`tst run` with no window) they are left out, as before; if the browser comes mid-session, its tools go at the end of the list. Every other tool (the desktop tools, `delegate`, `workflow`, `consult`, the GitHub tools, `show_artifact`, `session_search`, the schedule and steering tools, language-server and plugin tools) is listed by name and first sentence in `tool_search`'s description; the agent loads one with `tool_search` (keywords, or `select:<name>`), or by calling it by name. A loaded tool goes at the end of the list and stays for the rest of the session, through compaction and a restart, so the earlier definitions never change and the provider's prompt cache holds. Plan mode loads `exit_plan_mode`; Ultracode loads `workflow` and `delegate` with `delegate_output` and `delegate_stop`; a message that names a worker as `@name` loads `delegate` and its two job tools. Computer use still hides the desktop tools when it is off or stopped, loaded or not. `false`: every tool goes in every request, as before. A tier's `deferred_tools` (§2 "A tier") applies either way, the browser tools included. On a coding turn in `tst run` the request goes from 42 tools (about 35,200 characters, 8,800 tokens) to 15 (about 19,200 characters, 4,800 tokens); in the app with the browser there, from 50 tools (about 37,600 characters, 9,400 tokens) to 23 (about 21,700 characters, 5,400 tokens), and with computer use on as well, from 56 to 23. `browser_check` (TD-5591) came later: one tool more in each of these, with about 2,000 characters, 500 tokens. A model with a window of 32,768 tokens or less finds `send_file` through `tool_search`; there every definition counts. |
 
 <!-- verify: model -->
 ```yaml
